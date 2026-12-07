@@ -158,22 +158,62 @@ fn a_whole_snapshot_of_the_core_tables_refuses_a_fact_it_leaves_out() {
 
 #[test]
 fn hello_keeps_the_core_scene_bytes() {
-    use exact_engine_api::{Engine, Metrics, Platform};
-    use exact_engine_interim::{Interim, Links, DEFAULT_VIEWPORT};
+    use exact_core_engine::{CoreEngine, HostInputs};
+    use exact_engine_api::{Engine, Metrics, StyledPlatform, Viewport};
 
     struct Measure;
-    impl Platform for Measure {
-        fn measure(&self, _: &str, size: f32, width: f32) -> Metrics {
+    impl StyledPlatform for Measure {
+        fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
+            let width = match r.width {
+                exact_scene::text::AxisOffer::Definite(w) => w,
+                exact_scene::text::AxisOffer::MinContent => 0.,
+                exact_scene::text::AxisOffer::MaxContent => f32::INFINITY,
+            };
+            let size = r.runs[0].style.font_size;
             Metrics { width: width.min(100.), height: size, baseline: size }
         }
     }
+    impl exact_kernel::TextMeasurer for Measure {
+        fn measure(
+            &mut self,
+            r: &exact_kernel::TextMeasureRequest<'_>,
+        ) -> exact_kernel::TextMetrics {
+            let width = match r.width {
+                exact_kernel::AxisOffer::Definite(w) => w,
+                exact_kernel::AxisOffer::MinContent => 0.,
+                exact_kernel::AxisOffer::MaxContent => f32::INFINITY,
+            };
+            let size = r.runs[0].style.font_size;
+            exact_kernel::TextMetrics {
+                width: width.min(100.),
+                height: size,
+                first_baseline: Some(size),
+                pending: false,
+            }
+        }
+    }
     let plan = contract::compile(include_str!("../../../apps/hello/app.contract")).unwrap();
-    let mut engine =
-        Interim::from_plan(&plan.encode(), 7, Box::new(Measure), DEFAULT_VIEWPORT, Links::CORE)
-            .unwrap();
+    let mut engine = CoreEngine::new(
+        plan.clone(),
+        7,
+        HostInputs {
+            viewport: Viewport { width: 390., height: 844., font: 17. },
+            platform: Box::new(Measure),
+            column: exact_kernel::style::metrics::column(),
+        },
+    )
+    .unwrap();
     engine.open("/").unwrap();
     let published = engine.take_revision().unwrap().unwrap();
-    let core = engine.image_read(|kernel, _, _| Revision::after(kernel, 7, 0)).unwrap().unwrap();
+    let mut runner =
+        Runner::boot(plan, NoData, Kernel::new(Box::new(Measure)), Default::default(), "/")
+            .unwrap();
+    runner.set_root_font_size(17.).unwrap();
+    for root in runner.roots() {
+        runner.kernel_mut().compute_layout(root, Offer::definite(390., 844.)).unwrap();
+    }
+    let mut core = Revision::after(runner.kernel(), 7, 0).unwrap();
+    core.header.generation = published.header.generation;
     assert_eq!(serde_json::to_vec(&published).unwrap(), serde_json::to_vec(&core).unwrap());
 }
 

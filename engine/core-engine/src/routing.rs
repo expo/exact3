@@ -14,6 +14,24 @@ pub(super) struct Entries {
 /// in another spelling: `None` when the table refuses it. A router write is admitted by
 /// this rule and a committed router's URL is spelled by it.
 fn spelled(plan: &Plan, router: &exact_route::Router) -> Option<String> {
+    #[cfg(exact_native)]
+    {
+        let has_tabs = plan.routes.iter().any(|r| r.tab);
+        let declared = |name: &str| {
+            if has_tabs {
+                plan.routes
+                    .iter()
+                    .any(|r| r.tab && plan.str(r.name) == name)
+            } else {
+                plan.routes
+                    .first()
+                    .is_some_and(|r| plan.str(r.name) == name)
+            }
+        };
+        if !router.tabs.iter().all(|tab| declared(&tab.name)) {
+            return None;
+        }
+    }
     let top = exact_route::top(router)?;
     exact_engine_host::canonical_url(plan, Some(&top.location())).ok()
 }

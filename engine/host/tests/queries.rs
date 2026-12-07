@@ -1,8 +1,8 @@
 mod support;
 
+use exact_core_engine::{CoreEngine, HostInputs};
 use exact_engine_api::*;
 use exact_engine_host::canonical_url;
-use exact_engine_interim::{Interim, Links, DEFAULT_VIEWPORT};
 use exact_location::Reason;
 use exact_plan::Plan;
 use std::path::Path;
@@ -12,8 +12,9 @@ fn root() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 struct Fixed;
-impl Platform for Fixed {
-    fn measure(&self, _: &str, size: f32, _: f32) -> Metrics {
+impl StyledPlatform for Fixed {
+    fn measure(&self, r: &Measurement<'_>) -> Metrics {
+        let size = r.runs[0].style.font_size;
         Metrics {
             width: 40.,
             height: size,
@@ -21,9 +22,21 @@ impl Platform for Fixed {
         }
     }
 }
-fn engine(plan: &Plan) -> Interim {
-    let bytes = plan.encode();
-    Interim::from_plan(&bytes, 1, Box::new(Fixed), DEFAULT_VIEWPORT, Links::ALL).unwrap()
+fn engine(plan: &Plan) -> CoreEngine {
+    CoreEngine::new(
+        plan.clone(),
+        1,
+        HostInputs {
+            viewport: Viewport {
+                width: 390.,
+                height: 844.,
+                font: 17.,
+            },
+            platform: Box::new(Fixed),
+            column: exact_kernel::style::metrics::column(),
+        },
+    )
+    .unwrap()
 }
 #[test]
 fn products_delivered_query_is_declared_by_reading_it() {
@@ -46,10 +59,7 @@ fn unused_query_table_costs_hello_no_plan_bytes() {
     assert!(hello_bytes(&plan.encode()));
     assert_eq!(plan.encode().len(), 442);
     assert!(plan.query_params.is_empty());
-    assert!(Interim::required_links(&plan.encode())
-        .unwrap()
-        .router
-        .is_none());
+    assert!(exact_core_link::admit(&plan).unwrap().missing.is_empty());
     assert!(plan.router.is_none());
     assert!(canonical_url(&plan, None).is_err());
 }
@@ -118,11 +128,8 @@ component Home
       button "go" press=bad() testId="go"
       text value testId="value"
 "#;
-    let app = std::env::temp_dir().join(format!("exact-refused-url-{}", std::process::id()));
-    std::fs::create_dir_all(&app).unwrap();
-    std::fs::write(app.join("app.contract"), source).unwrap();
-    let mut interim = Interim::new(&app.join("app.contract"), 1).unwrap();
-    std::fs::remove_dir_all(app).unwrap();
+    let plan = contract::compile(source).unwrap();
+    let mut core = engine(&plan);
     fn press<E: Engine>(engine: &mut E) -> Verdict {
         let Answered::Node(Some(node)) = engine
             .sync(Question::Find {
@@ -135,25 +142,25 @@ component Home
         assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
         engine.run()
     }
-    interim.open("/").unwrap();
-    let before_url = interim.url();
-    let before = interim.walk().unwrap();
-    assert_eq!(press(&mut interim), Verdict::CommitRefused);
-    assert_eq!(interim.url(), before_url);
-    assert_eq!(interim.walk().unwrap(), before);
-    let turn = interim.turns(0).pop().unwrap();
+    core.open("/").unwrap();
+    let before_url = core.url();
+    let before = core.take_revision().unwrap().unwrap();
+    core.acknowledge(Acknowledgement::new(
+        before.header.session,
+        before.header.revision,
+        before.header.generation,
+    ));
+    assert_eq!(press(&mut core), Verdict::CommitRefused);
+    assert_eq!(core.url(), before_url);
+    assert!(core.take_revision().unwrap().is_none());
+    let turn = core.turns(0).pop().unwrap();
     assert!(turn.writes.is_empty());
     assert!(turn.released.is_empty());
-    let message = interim
-        .detail(turn.index)
-        .unwrap()
-        .refusal
-        .as_deref()
-        .unwrap();
-    assert!(
-        message.contains("UnknownParameter") && message.contains("colour"),
-        "{message}"
-    );
+    let message = core.action_refusal(turn.index).unwrap().message(&plan);
+    assert!(message.contains("router"), "{message}");
+    let refusal = canonical_url(&plan, Some("/?colour=red")).unwrap_err();
+    assert_eq!(refusal.reason, Reason::UnknownParameter);
+    assert!(refusal.detail.contains("colour"), "{refusal}");
 }
 
 #[test]

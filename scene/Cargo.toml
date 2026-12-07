@@ -26,7 +26,9 @@ exact-scene-focus = { path = "focus" }
 exact-scene-images = { path = "images" }
 contract = { path = "../contract/cli" }
 exact-engine-api = { path = "../engine/api" }
-exact-engine-interim = { path = "../engine/interim" }
+exact-core-engine = { path = "../engine/core-engine" }
+exact-core-link = { path = "../engine/core-link" }
+exact-core-plan = { path = "../engine/core-plan" }
 exact-engine-slice = { path = "../engine/slice" }
 exact-plan = { path = "../plan" }
 exact-runner = { path = "../runner" }

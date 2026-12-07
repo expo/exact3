@@ -25,7 +25,13 @@ impl DevelopmentSites {
         }
         input = &input[36..];
         let mut entries = BTreeMap::new();
-        while !input.is_empty() {
+        while let Some(&kind) = input.first() {
+            if kind == 9 {
+                if input.len() != 33 {
+                    return Err(invalid.into());
+                }
+                break;
+            }
             let (key, value) = read_entry(&mut input).ok_or(invalid)?;
             if entries.insert(key, value).is_some() {
                 return Err(invalid.into());
@@ -87,7 +93,7 @@ fn read_entry(input: &mut &[u8]) -> Option<((u8, u64), (String, [u32; 2]))> {
     for value in &mut n {
         *value = u32::from_le_bytes(take(input, 4)?.try_into().ok()?);
     }
-    if kind > 7
+    if kind > 8
         || !public_path(&path)
         || n[0] > n[1]
         || n[2..].contains(&0)

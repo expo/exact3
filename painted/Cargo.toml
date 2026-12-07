@@ -11,7 +11,7 @@ exact-scene = { path = "../scene" }
 [dev-dependencies]
 contract = { path = "../contract/cli" }
 exact-engine-api = { path = "../engine/api" }
-exact-engine-interim = { path = "../engine/interim" }
+exact-core-engine = { path = "../engine/core-engine" }
 exact-engine-slice = { path = "../engine/slice" }
 exact-kernel = { path = "../kernel" }
 exact-plan = { path = "../plan" }

@@ -284,26 +284,24 @@ impl Template {
     ) -> Result<Self, &'static str> {
         let span = interval(p).ok_or("regions.container")?.map(|id| id.0);
         let root = p.node(NodesId(span.parent));
-        if root.arm.is_some()
-            || !matches!(
-                kind(&root),
-                Some(
-                    LayoutKind::Container
-                        | LayoutKind::Scroll
-                        | LayoutKind::ButtonBox
-                        | LayoutKind::Link
-                        | LayoutKind::Table
-                        | LayoutKind::TableCaption
-                        | LayoutKind::TableHead
-                        | LayoutKind::TableBody
-                        | LayoutKind::TableFoot
-                        | LayoutKind::TableRow
-                        | LayoutKind::TableCell
-                        | LayoutKind::Popover
-                        | LayoutKind::Canvas,
-                )
-            )
-        {
+        use LayoutKind as K;
+        const CONTAINERS: &[K] = &[
+            K::Container,
+            K::Scroll,
+            K::ButtonBox,
+            K::Link,
+            K::Table,
+            K::TableCaption,
+            K::TableHead,
+            K::TableBody,
+            K::TableFoot,
+            K::TableRow,
+            K::TableCell,
+            K::Popover,
+            K::Canvas,
+            K::Svg,
+        ];
+        if root.arm.is_some() || !kind(&root).is_some_and(|k| CONTAINERS.contains(&k)) {
             return Err("regions.container");
         }
         let places = p

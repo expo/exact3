@@ -321,6 +321,7 @@ grow = [
   [40, "Route DoubleTap, LongPress, and PanRelease native gesture commits through engine/interim and engine/core-engine (LLP 1215.003)."],
   [854, "Load a paged served collection one page at a time and reload it whole: the origin engine's page loop, the paged writer's door answer, reload resume/next-load admission, and normal durable start (Worker::start_paged, Collection::paged_worker), the page op and reply, paging carried in the admitted plan, and the cursor walk and mapped page decoder reached only from the paged entries (LLP 1198.001 D1)."],
   [1841, "Admit Canvas/WebView boxes, synchronous host-owned facts (exactTime/exactDelivery/exactActivities/exactSurface), activity mutations, gesture transforms, ColourScope, and live time elements with width reservation in Core, closing all remaining workspace admission gaps."],
+  [26, "Admit Svg region containers, select IMAGES region templates on boot, accept XST component-use/contract-revision records, and enforce declared tabs in CoreEngine routing (Wave 5A)."],
 ]
 
 [[piece]]

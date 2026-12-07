@@ -6,10 +6,10 @@ license.workspace = true
 publish = false
 
 [dev-dependencies]
+exact-core-engine = { path = "../core-engine" }
 exact-engine-api = { path = "../api" }
-exact-engine-calls = { path = "../calls" }
 exact-engine-carrier = { path = "../carrier" }
-exact-engine-interim = { path = "../interim" }
+exact-kernel = { path = "../../kernel" }
 exact-plan = { path = "../../plan" }
 exact-runner = { path = "../../runner" }
 contract = { path = "../../contract/cli" }

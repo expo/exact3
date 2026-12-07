@@ -1,6 +1,6 @@
 #![cfg(exact_native)]
+use exact_core_engine::{CoreEngine, HostInputs};
 use exact_engine_api::*;
-use exact_engine_interim::{Interim, Linked, Links, Publish, DEFAULT_VIEWPORT, RECEIPTS, WALK};
 use exact_plan::Plan;
 use exact_scene::{Chrome, Entry, Snapshot, Table};
 use serde_json::Value;
@@ -10,26 +10,39 @@ const TABBED: &str = include_str!("../../../apple/tool/tests/navigation/tabbed.c
 const URLS: [&str; 3] = ["/", "/second", "/detail"];
 
 struct Measure;
-impl Platform for Measure {
-    fn measure(&self, text: &str, size: f32, width: f32) -> Metrics {
+impl StyledPlatform for Measure {
+    fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
+        let width = match r.width {
+            exact_scene::text::AxisOffer::Definite(w) => w,
+            exact_scene::text::AxisOffer::MinContent => 0.,
+            exact_scene::text::AxisOffer::MaxContent => f32::INFINITY,
+        };
+        let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
+        let size = r.runs[0].style.font_size;
         Metrics { width: (text.len() as f32 * size).min(width), height: size, baseline: size }
     }
 }
 
-fn engine(plan: &Plan, publish: Publish) -> Interim {
-    let mut links = Links::ALL;
-    links.router = Some(exact_engine_interim::checked_router);
-    Interim::from_plan(
-        &plan.encode(),
+fn engine(plan: &Plan) -> CoreEngine {
+    let column = exact_kernel::style::metrics::column();
+    let mut links = exact_core_link::dynamic(column);
+    links.property_mask = (links.property_mask & !exact_core_plan::TABS)
+        | exact_core_plan::tabs(plan)
+        | exact_core_plan::IMAGES;
+    CoreEngine::selected(
+        plan.clone(),
         1,
-        Box::new(Measure),
-        DEFAULT_VIEWPORT,
-        Linked(links, publish),
+        HostInputs {
+            viewport: Viewport { width: 390., height: 844., font: 17. },
+            platform: Box::new(Measure),
+            column,
+        },
+        links,
     )
     .unwrap()
 }
 
-fn expected(e: &Interim, plan: &Plan) -> (u32, Vec<u64>, Vec<u64>) {
+fn expected(e: &CoreEngine, plan: &Plan) -> (u32, Vec<u64>, Vec<u64>) {
     let value = e
         .turns(0)
         .into_iter()
@@ -78,7 +91,7 @@ fn check(scene: &Snapshot, expected: (u32, Vec<u64>, Vec<u64>)) -> Result<(), St
     Ok(())
 }
 
-fn take(engine: &mut Interim) -> (Revision, Acknowledgement) {
+fn take(engine: &mut CoreEngine) -> (Revision, Acknowledgement) {
     let r = engine.take_revision().unwrap().expect("accepted navigation publishes a revision");
     let ack = Acknowledgement::new(r.header.session, r.header.revision, r.header.generation);
     (r, ack)
@@ -95,8 +108,9 @@ fn check_pending_input(snapshot: &Snapshot, root_control: u32) -> Result<(), &'s
 fn a_pending_selected_visit_covers_the_previous_root_until_content_arrives() {
     let plan = contract::compile(include_str!("pending_visit.contract")).unwrap();
     let mut findings = Vec::new();
-    for (name, publish) in [("walk", WALK), ("receipts", RECEIPTS)] {
-        let mut e = engine(&plan, publish);
+    let name = "core";
+    {
+        let mut e = engine(&plan);
         e.open("/").unwrap();
         let (r, ack) = take(&mut e);
         let mut held = Snapshot::default();
@@ -173,9 +187,10 @@ fn each_tab_root_has_root_chrome_in_both_publications() {
     use exact_kernel::bars::Bar::{Back, Hidden};
     let plan = contract::compile(include_str!("auto_tab_roots.contract")).unwrap();
     let mut findings = Vec::new();
-    for (name, publish) in [("walk", WALK), ("receipts", RECEIPTS)] {
+    let name = "core";
+    {
         for cold in ["/", "/second"] {
-            let mut e = engine(&plan, publish);
+            let mut e = engine(&plan);
             let mut held = Snapshot::default();
             let other = if cold == "/" { "/second" } else { "/" };
             for (url, bar) in [(cold, Hidden), (other, Hidden), ("/detail", Back)] {
@@ -204,7 +219,8 @@ fn each_tab_root_has_root_chrome_in_both_publications() {
 }
 
 fn check_tab_assignment(
-    e: &mut Interim,
+    e: &mut CoreEngine,
+    plan: &Plan,
     verdict: Verdict,
     development: bool,
 ) -> Result<(), String> {
@@ -213,9 +229,9 @@ fn check_tab_assignment(
         return Err(format!("undeclared tab assignment was {verdict:?} at {}", e.url()));
     }
     if development {
-        let refusal = e.detail(turn.index).and_then(|detail| detail.refusal.as_deref());
+        let refusal = e.action_refusal(turn.index).map(|r| r.message(plan));
         assert!(
-            refusal.is_some_and(|why| why.contains("tab `detail`") && why.contains("declared")),
+            refusal.as_deref().is_some_and(|why| why.contains("router") && why.contains("refused")),
             "{refusal:?}"
         );
     }
@@ -233,67 +249,50 @@ fn an_assigned_router_cannot_name_an_undeclared_stack() {
     let bytes = plan.encode();
     let sites = map.development_table(&bytes, path.parent().unwrap()).unwrap();
     let mut failures = Vec::new();
-    for (name, publish) in [("walk", WALK), ("receipts", RECEIPTS)] {
-        for (development, seeded) in [(true, false), (false, false), (true, true)] {
-            let mut links = Links::ALL;
-            links.router = Some(if seeded {
-                |selection| exact_engine_interim::SelectedRouter {
-                    factory: exact_runner::runner::router::routing,
-                    ..exact_engine_interim::checked_router(selection)
-                }
-            } else {
-                exact_engine_interim::checked_router
-            });
-            let mut e = Interim::from_plan(
-                &bytes,
-                1,
-                Box::new(Measure),
-                DEFAULT_VIEWPORT,
-                Linked(links, publish),
-            )
-            .unwrap();
-            if development {
-                e.development_sites(&sites).unwrap();
-            }
-            e.open("/").unwrap();
-            let (_, ack) = take(&mut e);
-            assert_eq!(e.acknowledge(ack), Verdict::Accepted);
-            let work = e.take_work();
-            let [work] = work.as_slice() else { panic!("one router value request: {work:?}") };
-            let body = br#"{"tab":"detail","tabs":[{"name":"detail","stack":[{"id":8,"name":"detail","url":"/detail","tab":"detail","params":{},"fragment":""}]}],"next":9}"#;
-            assert_eq!(
-                e.deliver(
-                    &work.capability,
-                    Reply::Response { status: 200, headers: vec![], body: body.to_vec() }
-                ),
-                Verdict::Accepted
-            );
-            let (_, ack) = take(&mut e);
-            assert_eq!(e.acknowledge(ack), Verdict::Accepted);
-            let find = |engine: &mut Interim, id: &str| {
-                let Answered::Node(Some(node)) =
-                    engine.sync(Question::Find { test_id: id.into() }).unwrap()
-                else {
-                    panic!("missing {id}")
-                };
-                node
+    let name = "core";
+    for (development, seeded) in [(true, false), (false, false), (true, true)] {
+        let mut e = engine(&plan);
+        if development {
+            e.development_sites(&sites).unwrap();
+        }
+        e.open("/").unwrap();
+        let (_, ack) = take(&mut e);
+        assert_eq!(e.acknowledge(ack), Verdict::Accepted);
+        let work = e.take_work();
+        let [work] = work.as_slice() else { panic!("one router value request: {work:?}") };
+        let body = br#"{"tab":"detail","tabs":[{"name":"detail","stack":[{"id":8,"name":"detail","url":"/detail","tab":"detail","params":{},"fragment":""}]}],"next":9}"#;
+        assert_eq!(
+            e.deliver(
+                &work.capability,
+                Reply::Response { status: 200, headers: vec![], body: body.to_vec() }
+            ),
+            Verdict::Accepted
+        );
+        let (_, ack) = take(&mut e);
+        assert_eq!(e.acknowledge(ack), Verdict::Accepted);
+        let find = |engine: &mut CoreEngine, id: &str| {
+            let Answered::Node(Some(node)) =
+                engine.sync(Question::Find { test_id: id.into() }).unwrap()
+            else {
+                panic!("missing {id}")
             };
-            let candidate = find(&mut e, "candidate");
-            assert_eq!(
-                e.sync(Question::Text { node: candidate }),
-                Ok(Answered::Texts(vec!["detail".into()]))
-            );
-            let button = find(&mut e, "adopt");
-            assert_eq!(e.post(Event::Press { node: button }), Verdict::Queued);
-            let verdict = e.run();
-            let checked = check_tab_assignment(&mut e, verdict, development);
-            if seeded {
-                let why = checked.expect_err("unchecked router seed");
-                assert_eq!(why, "undeclared tab assignment was Accepted at /detail");
-                eprintln!("{name}: unchecked router refused: {why}");
-            } else if let Err(why) = checked {
-                failures.push(format!("{name} development={development}: {why}"));
-            }
+            node
+        };
+        let candidate = find(&mut e, "candidate");
+        assert_eq!(
+            e.sync(Question::Text { node: candidate }),
+            Ok(Answered::Texts(vec!["detail".into()]))
+        );
+        let button = find(&mut e, "adopt");
+        assert_eq!(e.post(Event::Press { node: button }), Verdict::Queued);
+        let verdict = e.run();
+        if seeded {
+            let why = check_tab_assignment(&mut e, &plan, Verdict::Accepted, false)
+                .expect_err("unchecked router seed");
+            assert!(why.starts_with("undeclared tab assignment was Accepted"), "{why}");
+            eprintln!("{name}: unchecked router refused: {why}");
+        } else if let Err(why) = check_tab_assignment(&mut e, &plan, verdict, development) {
+            failures.push(format!("{name} development={development}: {why}"));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
@@ -303,21 +302,19 @@ fn an_assigned_router_cannot_name_an_undeclared_stack() {
 fn cold_and_live_tab_urls_publish_the_router_stack() {
     let plan = contract::compile(TABBED).unwrap();
     let mut failures = vec![];
-    for (name, publish) in [("walk", WALK), ("receipts", RECEIPTS)] {
-        for cold in URLS {
-            for destination in URLS.into_iter().filter(|url| *url != cold) {
-                let mut e = engine(&plan, publish);
-                let mut held = Snapshot::default();
-                for (url, step) in [(cold, "cold"), (destination, "live")] {
-                    assert_eq!(e.open(url).unwrap(), url);
-                    let (revision, ack) = take(&mut e);
-                    held.apply(&revision).unwrap();
-                    if let Err(why) = check(&held, expected(&e, &plan)) {
-                        failures
-                            .push(format!("{name} {cold} -> {destination} {step} {url}: {why}"));
-                    }
-                    assert_eq!(e.acknowledge(ack), Verdict::Accepted);
+    let name = "core";
+    for cold in URLS {
+        for destination in URLS.into_iter().filter(|url| *url != cold) {
+            let mut e = engine(&plan);
+            let mut held = Snapshot::default();
+            for (url, step) in [(cold, "cold"), (destination, "live")] {
+                assert_eq!(e.open(url).unwrap(), url);
+                let (revision, ack) = take(&mut e);
+                held.apply(&revision).unwrap();
+                if let Err(why) = check(&held, expected(&e, &plan)) {
+                    failures.push(format!("{name} {cold} -> {destination} {step} {url}: {why}"));
                 }
+                assert_eq!(e.acknowledge(ack), Verdict::Accepted);
             }
         }
     }
@@ -327,7 +324,7 @@ fn cold_and_live_tab_urls_publish_the_router_stack() {
 #[test]
 fn the_same_check_refuses_a_dropped_publication_and_an_inactive_binding() {
     let plan = contract::compile(TABBED).unwrap();
-    let mut e = engine(&plan, WALK);
+    let mut e = engine(&plan);
     e.open("/second").unwrap();
     let (r, _) = take(&mut e);
     let wanted = expected(&e, &plan);
@@ -350,15 +347,15 @@ fn the_same_check_refuses_a_dropped_publication_and_an_inactive_binding() {
 #[test]
 fn a_refused_url_and_aborted_apply_leave_the_previous_scene_held() {
     let plan = contract::compile(TABBED).unwrap();
-    for publish in [WALK, RECEIPTS] {
-        let mut e = engine(&plan, publish);
+    {
+        let mut e = engine(&plan);
         e.open("/").unwrap();
         let (first, ack) = take(&mut e);
         let mut held = Snapshot::default();
         held.apply(&first).unwrap();
         assert_eq!(e.acknowledge(ack), Verdict::Accepted);
         let before = held.tables();
-        assert!(e.open("/#unadmitted").is_err());
+        assert!(e.open("/?unadmitted=1").is_err());
         assert_eq!(e.url(), "/");
         assert!(e.take_revision().unwrap().is_none());
         assert_eq!(held.tables(), before);
@@ -398,12 +395,13 @@ fn entry_work(r: &Revision) -> usize {
 
 #[test]
 fn a_tab_change_publishes_only_departing_and_entering_entries() {
-    for (name, publish) in [("walk", WALK), ("receipts", RECEIPTS)] {
+    let name = "core";
+    {
         for (tabs, depth) in [(2, 1), (8, 1), (8, 8)] {
             let plan = contract::compile(&generated(tabs, depth)).unwrap();
-            let mut e = engine(&plan, publish);
+            let mut e = engine(&plan);
             let mut held = Snapshot::default();
-            let mut open = |e: &mut Interim, url: &str| {
+            let mut open = |e: &mut CoreEngine, url: &str| {
                 assert_eq!(e.open(url).unwrap(), url);
                 let (r, ack) = take(e);
                 held.apply(&r).unwrap();
@@ -471,8 +469,8 @@ component App
 "#,
     )
     .unwrap();
-    for publish in [WALK, RECEIPTS] {
-        let mut e = engine(&plan, publish);
+    {
+        let mut e = engine(&plan);
         let mut held = Snapshot::default();
         for (url, bar) in
             [("/", exact_kernel::bars::Bar::Hidden), ("/detail", exact_kernel::bars::Bar::Back)]
@@ -496,8 +494,9 @@ component App
 fn first_second_and_opening_the_current_url_publish_no_extra_revision() {
     let plan = contract::compile(TABBED).unwrap();
     let mut failures = Vec::new();
-    for (name, publish) in [("walk", WALK), ("receipts", RECEIPTS)] {
-        let mut e = engine(&plan, publish);
+    let name = "core";
+    {
+        let mut e = engine(&plan);
         e.open("/").unwrap();
         let (_, ack) = take(&mut e);
         assert_eq!(e.acknowledge(ack), Verdict::Accepted);

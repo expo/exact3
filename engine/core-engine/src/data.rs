@@ -14,7 +14,7 @@ pub struct Capability {
 }
 
 impl Capability {
-    pub(super) fn info(&self) -> CapabilityInfo {
+    pub fn info(&self) -> CapabilityInfo {
         self.info.clone()
     }
 }

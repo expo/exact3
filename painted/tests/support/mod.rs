@@ -112,6 +112,18 @@ impl exact_engine_api::Platform for Mono {
     }
 }
 
+impl exact_scene::text::StyledPlatform for Mono {
+    fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> exact_scene::Metrics {
+        let width = match r.width {
+            exact_scene::text::AxisOffer::Definite(w) => w,
+            exact_scene::text::AxisOffer::MinContent => 0.,
+            exact_scene::text::AxisOffer::MaxContent => f32::INFINITY,
+        };
+        let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
+        exact_engine_api::Platform::measure(self, &text, r.runs[0].style.font_size, width)
+    }
+}
+
 pub fn check_gates(
     k: &Kernel,
     visits: &[(u64, String)],
