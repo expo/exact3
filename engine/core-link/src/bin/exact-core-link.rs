@@ -2,8 +2,20 @@ use std::{env, fs, process};
 
 fn main() {
     let args: Vec<String> = env::args().collect();
+    if args.len() == 3 && args[1] == "--has-images" {
+        let bytes = fs::read(&args[2]).unwrap_or_else(|e| {
+            eprintln!("read {}: {e}", args[2]);
+            process::exit(1);
+        });
+        let plan = exact_plan::Plan::decode(&bytes).unwrap_or_else(|e| {
+            eprintln!("decode {}: {e}", args[2]);
+            process::exit(1);
+        });
+        println!("{}", u8::from(exact_core_link::plan_uses_images(&plan)));
+        return;
+    }
     if args.len() < 3 {
-        eprintln!("usage: exact-core-link <app.plan> <core-links.rs> [--images]");
+        eprintln!("usage: exact-core-link <app.plan> <core-links.rs> [--images] | --has-images <app.plan>");
         process::exit(2);
     }
     let bytes = fs::read(&args[1]).unwrap_or_else(|e| {

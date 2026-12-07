@@ -186,9 +186,7 @@ component App
 #[test]
 fn plant_life_contract_hud_surface_record_and_post_message_round_trip() {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let src = std::fs::read_to_string(manifest_dir.join("../../apps/plant-life/app.contract"))
-        .expect("read apps/plant-life/app.contract");
-    let plan = contract::compile(&src)
+    let plan = contract::compile_path(&manifest_dir.join("../../apps/plant-life/app.contract"))
         .expect("compile plant-life")
         .encode();
     let viewport = Viewport {

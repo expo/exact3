@@ -359,6 +359,7 @@ grow = [
   [4, "Expose exact_core_eval::equal for canonical compile-time assert evaluation (LLP 1223.002 D1)."],
   [19, "Read a component-owned resource's mount entry in CoreEngine: unmounted, its request is retired and its value is the stand-in, so a remounted instance never shows the previous one's answer (LLP 1191 S4b); the rest of the lines fit in the row's slack."],
   [8, "Guard iOS/no_std-unused bindings and helpers in core-plan and core-engine for zero -D warnings (LLP 1224.000 D1)."],
+  [43, "Add opt-in CoreEngine portable_symbols publication seam, CoreEngine<false> surface no-ops, and exact-core-link plan_uses_images CLI (LLP 1224.000 D2)."],
 ]
 
 [[piece]]
@@ -1108,6 +1109,7 @@ grow = [
   [539, "Add Android hybrid Table::Reorder delta encoding, JNI reorder exports, private RenderNode overlay, edge auto-scroll, and TalkBack reorder actions (LLP 1215.004)."],
   [-215, "Delete interim/images/kernel fallback paths from android/hybrid and make CoreEngine unconditional (Wave 5D-1)."],
   [42, "Expose Native surface record/postMessage JNI, opt-in ExactWorldHost, and plant-life HUD W1 test (LLP 1221.000 D4.3)."],
+  [32, "Add Material/forma vector symbol encoder, ImageStyle tint forwarding, opt-in ExactSymbolRenderer HWUI renderer, and JniMeasure::new deduplication (LLP 1224.000 D2)."],
 ]
 
 [[piece]]

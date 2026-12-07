@@ -128,15 +128,15 @@ component PlantLifeHud
         // Left status capsule
         row background-color="#0f1a14de" border="1px solid #68a66c55" border-radius=12 padding-top=8 padding-bottom=8 padding-left=12 padding-right=12 gap=10 align-items="center" flex-wrap="wrap" max-width="100%" pointer-events="auto" testId="status-bar"
           row gap=5 align-items="center"
-            image "symbol:sf/dollarsign.circle.fill" width=14 height=14 color="#f5cb5c" aria-hidden=true testId="icon-coins"
+            image "symbol:icon.coins" width=14 height=14 color="#f5cb5c" aria-hidden=true testId="icon-coins"
             text `${hud.coins}c` font-size=15 font-weight=700 color="#f5cb5c" font-variant-numeric="tabular-nums" testId="coins"
           text "|" font-size=12 color="#557060"
           row gap=5 align-items="center"
-            image "symbol:sf/leaf.fill" width=13 height=13 color="#8ee09c" aria-hidden=true
+            image "symbol:icon.leaf" width=13 height=13 color="#8ee09c" aria-hidden=true
             text `Held: ${hud.heldName} (${hud.heldCount})` font-size=13 font-weight=600 color="#e6f4ea" font-variant-numeric="tabular-nums" testId="held"
           text "|" font-size=12 color="#557060"
           row gap=4 align-items="center"
-            image "symbol:sf/drop.fill" width=12 height=13 color="#7cc4fa" aria-hidden=true
+            image "symbol:icon.drop" width=12 height=13 color="#7cc4fa" aria-hidden=true
             text `Water ${hud.water}/${hud.waterMax}` font-size=13 font-weight=500 color="#7cc4fa" font-variant-numeric="tabular-nums"
           text `Food ${hud.food}/${hud.foodMax}` font-size=13 font-weight=500 color="#9ae6b4" font-variant-numeric="tabular-nums"
           text "|" font-size=12 color="#557060"
@@ -165,7 +165,7 @@ component PlantLifeHud
         column position="absolute" top=62 right=14 width=410 background-color="#0f1a14eb" border="1px solid #68a66c77" border-radius=14 padding=14 gap=9 pointer-events="auto" testId="panel-shop"
           row justify-content="space-between" align-items="center"
             row gap=8 align-items="center"
-              image "symbol:sf/storefront.fill" width=15 height=15 color="#8ee09c" aria-hidden=true
+              image "symbol:icon.storefront" width=15 height=15 color="#8ee09c" aria-hidden=true
               text "Seed Shop" font-size=15 font-weight=700 color="#f2fbf4"
               text `Restock ${hud.restockS}s` font-size=12 color="#94b8a0" font-variant-numeric="tabular-nums"
             button press=closePanel background-color="#22362a" border="1px solid #68a66c55" border-radius=7 padding-top=4 padding-bottom=4 padding-left=9 padding-right=9 testId="btn-close-panel"
@@ -309,7 +309,7 @@ component PlantLifeHud
         row background-color="#0f1a14de" border="1px solid #68a66c55" border-radius=13 padding-top=7 padding-bottom=7 padding-left=8 padding-right=8 gap=6 align-items="center" flex-wrap="wrap" max-width="100%" pointer-events="auto" testId="panel-tabs"
           button press=togglePanel("shop") min-width=44 min-height=44 background-color=(panel == "shop" ? "#2e7d52" : "#1b2e23") border="1px solid #68a66c55" border-radius=8 padding-top=10 padding-bottom=10 padding-left=11 padding-right=12 testId="tab-shop"
             row gap=5 align-items="center"
-              image "symbol:sf/storefront.fill" width=13 height=13 color="#c7f0d2" aria-hidden=true
+              image "symbol:icon.storefront" width=13 height=13 color="#c7f0d2" aria-hidden=true
               text "Shop" font-size=13 font-weight=700 color="#f2fbf4"
           button press=togglePanel("bag") min-width=44 min-height=44 background-color=(panel == "bag" ? "#2e7d52" : "#1b2e23") border="1px solid #68a66c55" border-radius=8 padding-top=10 padding-bottom=10 padding-left=11 padding-right=12 testId="tab-bag"
             row gap=5 align-items="center"
@@ -317,7 +317,7 @@ component PlantLifeHud
               text `Bag (${hud.bag})` font-size=13 font-weight=700 color="#f2fbf4" font-variant-numeric="tabular-nums"
           button press=togglePanel("market") min-width=44 min-height=44 background-color=(panel == "market" ? "#2e7d52" : (hud.orderReady ? "#8c6d1f" : "#1b2e23")) border="1px solid #f5cb5c66" border-radius=8 padding-top=10 padding-bottom=10 padding-left=11 padding-right=12 testId="tab-market"
             row gap=5 align-items="center"
-              image "symbol:sf/list.bullet.clipboard.fill" width=12 height=13 color="#f5cb5c" aria-hidden=true
+              image "symbol:icon.clipboard" width=12 height=13 color="#f5cb5c" aria-hidden=true
               text "Market" font-size=13 font-weight=700 color="#f2fbf4"
           button press=togglePanel("garden") min-width=44 min-height=44 background-color=(panel == "garden" ? "#2e7d52" : "#1b2e23") border="1px solid #68a66c55" border-radius=8 padding-top=10 padding-bottom=10 padding-left=11 padding-right=12 testId="tab-garden"
             row gap=5 align-items="center"

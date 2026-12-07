@@ -800,11 +800,13 @@ dependencies = [
  "exact-core-layout",
  "exact-core-plan",
  "exact-engine-api",
+ "exact-kernel",
  "exact-loader",
  "exact-motion",
  "exact-plan",
  "exact-route",
  "exact-scene",
+ "exact-svg-parse",
 ]
 
 [[package]]

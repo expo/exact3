@@ -1336,3 +1336,4 @@
 {"command":"cargo test --locked -p exact-js-ibex --test ibc_fuzz --test fault_locations","seconds":0.984,"build_seconds":0.0,"evidence":"measured"}
 {"command":"cargo test -p exact-scene --test cfg_matrix","seconds":1.63,"build_seconds":86.13,"evidence":"measured"}
 {"command":"cargo test --manifest-path game/Cargo.toml -p exact-game-render-core --test baked_warnings","seconds":0.27,"build_seconds":21.85,"evidence":"measured"}
+{"command":"env RUSTFLAGS='--cfg exact_native --cfg exact_typography --cfg exact_canvas_images' cargo test -p exact-android","seconds":0.40,"build_seconds":4.66,"evidence":"measured"}

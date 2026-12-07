@@ -46,6 +46,7 @@ class ExactCanvasView(
     private val onGestureCommit: (Long, Int, Int, Int, String) -> Unit,
 ) : View(context) {
     private val density = resources.displayMetrics.density
+    private val symbols = ExactSymbolRenderer()
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val minFlingVel = ViewConfiguration.get(context).scaledMinimumFlingVelocity
     private val maxFlingVel = ViewConfiguration.get(context).scaledMaximumFlingVelocity
@@ -455,16 +456,20 @@ class ExactCanvasView(
         }
 
         if (node.kind == KIND_IMAGE && node.imageUrl.isNotEmpty() && wPx > 0f && hPx > 0f) {
-            val bmp = images.getOrFetch(node.imageUrl, ceil(wPx).toInt(), ceil(hPx).toInt())
-            if (bmp != null) {
-                drawFittedBitmap(canvas, bmp, node, wPx, hPx, hasRadius)
-            } else if (node.bgColor == 0) {
-                fillPaint.color = 0xFFE2E8F0.toInt()
-                if (hasRadius) {
-                    val r = node.radiusTL * density
-                    canvas.drawRoundRect(0f, 0f, wPx, hPx, r, r, fillPaint)
-                } else {
-                    canvas.drawRect(0f, 0f, wPx, hPx, fillPaint)
+            if (node.imageUrl.startsWith("exact-vec:")) {
+                symbols.draw(canvas, node.imageUrl, node.textColor, wPx, hPx)
+            } else {
+                val bmp = images.getOrFetch(node.imageUrl, ceil(wPx).toInt(), ceil(hPx).toInt())
+                if (bmp != null) {
+                    drawFittedBitmap(canvas, bmp, node, wPx, hPx, hasRadius)
+                } else if (node.bgColor == 0) {
+                    fillPaint.color = 0xFFE2E8F0.toInt()
+                    if (hasRadius) {
+                        val r = node.radiusTL * density
+                        canvas.drawRoundRect(0f, 0f, wPx, hPx, r, r, fillPaint)
+                    } else {
+                        canvas.drawRect(0f, 0f, wPx, hPx, fillPaint)
+                    }
                 }
             }
         }
@@ -1244,6 +1249,11 @@ class ExactCanvasView(
             }
             return false
         }
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        symbols.clear()
     }
 
     override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider = axProvider

@@ -33,6 +33,8 @@ pub mod entries_delta;
 pub mod gestures;
 #[cfg(target_os = "android")]
 mod jni;
+#[cfg(exact_canvas_images)]
+pub mod symbols;
 pub mod window;
 
 /// Maximum accepted HTTP response body size (16 MiB).
@@ -1082,10 +1084,22 @@ impl Session {
                 #[allow(unused_mut)]
                 let mut opacity = 1.0f32;
                 #[cfg(exact_canvas_images)]
-                let object_fit = self
-                    .snapshot
-                    .row::<ImageStyle>(id)
-                    .map_or(0u8, |(s, _)| s.fit.saturating_sub(1) as u8);
+                let object_fit = self.snapshot.row::<ImageStyle>(id).map_or(0u8, |(s, _)| {
+                    if s.tint != 0 {
+                        text_color = rgba_to_argb(if dark { s.dark } else { s.light });
+                    }
+                    s.fit.saturating_sub(1) as u8
+                });
+                #[cfg(exact_canvas_images)]
+                if text_color == 0
+                    && n.kind == Kind::Image as u32
+                    && self
+                        .snapshot
+                        .row::<ImageSource>(id)
+                        .is_some_and(|(src, _)| src.kind == 2)
+                {
+                    text_color = if dark { 0xFFF8FAFC } else { 0xFF0F172A };
+                }
                 #[cfg(not(exact_canvas_images))]
                 let object_fit = 0u8;
 
@@ -1180,10 +1194,22 @@ impl Session {
                     .map_or("", |(_, s)| s.as_str());
                 let test_id = self.test_ids.get(&id).map_or("", String::as_str);
                 #[cfg(exact_canvas_images)]
-                let image_url = self
-                    .snapshot
-                    .row::<ImageSource>(id)
-                    .map_or("", |(_, s)| s.as_str());
+                let encoded_symbol: Option<String> =
+                    self.snapshot.row::<ImageSource>(id).and_then(|(src, s)| {
+                        if src.kind == 2 {
+                            Some(crate::symbols::encode_symbol(s).unwrap_or_default())
+                        } else {
+                            None
+                        }
+                    });
+                #[cfg(exact_canvas_images)]
+                let image_url = match encoded_symbol.as_deref() {
+                    Some(vec_spec) => vec_spec,
+                    None => self
+                        .snapshot
+                        .row::<ImageSource>(id)
+                        .map_or("", |(_, s)| s.as_str()),
+                };
                 #[cfg(not(exact_canvas_images))]
                 let image_url = "";
                 #[cfg(exact_native)]

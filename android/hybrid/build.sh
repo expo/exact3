@@ -138,17 +138,25 @@ cat > "$root/target/android/jni.map" <<'MAP'
     *;
 };
 MAP
+has_images=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
+    -p exact-core-link --bin exact-core-link -- \
+    --has-images "$stage/assets/app.plan")
 rustflags="--cfg exact_native -C force-unwind-tables=no -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--no-eh-frame-hdr -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--exclude-libs,ALL -C link-arg=-Wl,--version-script=$root/target/android/jni.map -C link-arg=-Wl,-z,max-page-size=16384"
-if [ -n "$world_game" ]; then
+if [ "$has_images" = "1" ]; then
     rustflags="--cfg exact_typography --cfg exact_canvas_images $rustflags"
 fi
 if [ "$use_core" = "1" ]; then
-    echo "      Emitting incremental core links -> $stage/core-links.rs..."
+    echo "      Emitting incremental core links -> $stage/core-links.rs (has_images=$has_images)..."
+    link_images_flag=""
+    if [ "$has_images" = "1" ]; then
+        link_images_flag="--images"
+    fi
+    # shellcheck disable=SC2086
     cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
         -p exact-core-link --bin exact-core-link -- \
-        "$stage/assets/app.plan" "$stage/core-links.rs" --images
+        "$stage/assets/app.plan" "$stage/core-links.rs" $link_images_flag
     export EXACT_CORE_LINKS="$stage/core-links.rs"
-    rustflags="--cfg exact_core_product --cfg exact_typography --cfg exact_canvas_images $rustflags"
+    rustflags="--cfg exact_core_product $rustflags"
 fi
 sysroot=$(rustc --print sysroot 2>/dev/null || true)
 if [ "$profile" = "web" ] && [ -n "$sysroot" ] && [ -d "$sysroot/lib/rustlib/src/rust/library/std" ]; then
@@ -216,8 +224,14 @@ for f in "$root"/android/hybrid/app/src/main/java/exact/android/*.kt; do
     if [ -n "$world_game" ] && [ "$base" = "ExactWorldHostStub.kt" ]; then
         continue
     fi
+    if [ "$has_images" = "1" ] && [ "$base" = "ExactSymbolStub.kt" ]; then
+        continue
+    fi
     kt_sources="$kt_sources $f"
 done
+if [ "$has_images" = "1" ]; then
+    kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/symbols/ExactSymbolRenderer.kt"
+fi
 if [ -n "$world_game" ]; then
     javac -source 17 -target 17 -cp "$android_jar" -d "$stage/classes" \
         "$root/android/shell/java/dev/exact/shell/ExactWorldSurface.java"
