@@ -201,3 +201,19 @@ pub fn frame(count: u32) -> u64 {
     }
     std::hint::black_box(hash)
 }
+
+pub fn validate_shader(name: &str, source: impl AsRef<str>) {
+    use naga::valid::{Capabilities, ValidationFlags, Validator};
+    let whole = exact_game_render_core::Shader::assemble("snippet", source.as_ref());
+    let module = naga::front::wgsl::parse_str(&whole.text).unwrap_or_else(|error| {
+        panic!(
+            "effect `{name}`, WGSL diagnostic: {}",
+            error.emit_to_string(&whole.text)
+        )
+    });
+    Validator::new(ValidationFlags::all(), Capabilities::all())
+        .validate(&module)
+        .unwrap_or_else(|error| {
+            panic!("effect `{name}` has an invalid signature or module: {error}")
+        });
+}

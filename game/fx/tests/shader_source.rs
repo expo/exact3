@@ -1,8 +1,9 @@
 #![cfg(debug_assertions)]
+mod common;
 use exact_game_fx::{definition, WGSL};
 
 fn exported_definition(text: &str) {
-    exact_game_render_core::validate_shader("exported particle definition", text);
+    common::validate_shader("exported particle definition", text);
     let expected = exact_game_math::shader_text!(exact_game_core::TRACK_WGSL, definition::TEXT);
     assert!(
         text == expected,
@@ -24,7 +25,7 @@ fn seeded_stale_exports_are_refused_through_the_export_check() {
     ] {
         let stale = WGSL.replace(from, to);
         assert_ne!(stale, WGSL, "seed must change the exported text");
-        exact_game_render_core::validate_shader("stale but valid export", stale.clone());
+        common::validate_shader("stale but valid export", stale.clone());
         assert!(std::panic::catch_unwind(|| exported_definition(&stale)).is_err());
     }
 }

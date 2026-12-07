@@ -12,6 +12,7 @@ exact-game-math.workspace = true
 
 [dev-dependencies]
 exact-game-render-core.workspace = true
+naga.workspace = true
 
 [[example]]
 name = "reading_wasm"

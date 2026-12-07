@@ -261,6 +261,12 @@ fn same_depth_draws(renderer: &mut Renderer, prepass: &[Plan], scene: &[Plan]) -
     }
 }
 
+#[cfg(exact_baked_shaders)]
+fn raster_only(_source: &str) -> bool {
+    false
+}
+
+#[cfg(not(exact_baked_shaders))]
 fn raster_only(source: &str) -> bool {
     let mut tokens = crate::snippet::tokens(source).map(|(start, end)| &source[start..end]);
     while let Some(token) = tokens.next() {

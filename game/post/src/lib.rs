@@ -11,9 +11,9 @@ use exact_game_core::data::{self, Data, KeyMap};
 use exact_game_core::{components, Component, Look, Owner, Tick, ViewTick};
 use exact_game_derive::Data;
 use exact_game_render_core::{
-    validate_shader, Batch, Changes, Draw, EffectReport, GeometryId, OrderedChange, Pass,
-    PassTarget, Pipeline, PipelineId, Producer, Records, Registrar, Reported, Role, Sampled,
-    ScheduledPass, ShaderSnippet, VertexFormat, ViewMath,
+    Batch, Changes, Draw, EffectReport, GeometryId, OrderedChange, Pass, PassTarget, Pipeline,
+    PipelineId, Producer, Records, Registrar, Reported, Role, Sampled, ScheduledPass,
+    ShaderSnippet, VertexFormat, ViewMath,
 };
 pub use exact_game_render_core::{FieldBlend as ParameterKind, SnippetField};
 
@@ -383,10 +383,27 @@ impl Entry {
             name: E::NAME,
             pipelines: None,
             scene_pipelines: None,
-            snippet: if E::STEPS.is_some() || E::GLOBALS {
-                ShaderSnippet::module::<E>(E::NAME, E::WGSL, E::FIELDS)
-            } else {
-                ShaderSnippet::new::<E>(E::NAME, E::WGSL, E::FIELDS)
+            snippet: {
+                #[cfg(exact_baked_shaders)]
+                {
+                    ShaderSnippet::keyed::<E>(
+                        E::NAME,
+                        const { exact_game_core::data::fnv1a(E::WGSL.as_bytes()) },
+                        E::FIELDS,
+                    )
+                }
+                #[cfg(not(exact_baked_shaders))]
+                {
+                    #[cfg(test)]
+                    if E::STEPS.is_none() && !E::GLOBALS {
+                        test_validate::effect_snippet(E::NAME, E::WGSL);
+                    }
+                    if E::STEPS.is_some() || E::GLOBALS {
+                        ShaderSnippet::module::<E>(E::NAME, E::WGSL, E::FIELDS)
+                    } else {
+                        ShaderSnippet::new::<E>(E::NAME, E::WGSL, E::FIELDS)
+                    }
+                }
             },
             look: |r| match E::STEPS {
                 Some(_) => r.named_look::<E>(E::NAME),
@@ -433,8 +450,8 @@ impl Entry {
         &mut self,
         r: &mut Registrar<'_>,
         number: usize,
-        source: &mut String,
-        seed: bool,
+        #[cfg(not(exact_baked_shaders))] source: &mut String,
+        #[cfg(not(exact_baked_shaders))] seed: bool,
         lit: bool,
     ) {
         (self.look)(r);
@@ -447,13 +464,16 @@ impl Entry {
         if MULTI && self.steps.is_some() {
             return;
         }
-        let function = numbered("post_", number, "_effect");
-        source.push_str(&match seed {
-            #[cfg(debug_assertions)]
-            true => self.snippet.assemble_seeded(numbered("post_", number, "")),
-            _ => self.snippet.assemble(numbered("post_", number, "")),
-        });
-        source.push_str(&shader_stage::<true>(number, &function));
+        #[cfg(not(exact_baked_shaders))]
+        {
+            let function = numbered("post_", number, "_effect");
+            source.push_str(&match seed {
+                #[cfg(debug_assertions)]
+                true => self.snippet.assemble_seeded(numbered("post_", number, "")),
+                _ => self.snippet.assemble(numbered("post_", number, "")),
+            });
+            source.push_str(&shader_stage::<true>(number, &function));
+        }
         self.pipelines = Some(effect_pipelines::<true>(r, number));
     }
 
@@ -489,6 +509,7 @@ fn effect_pipelines<const DEPTH: bool>(r: &mut Registrar<'_>, number: usize) -> 
     })
 }
 
+#[cfg(not(exact_baked_shaders))]
 fn shader_stage<const DEPTH: bool>(number: usize, function: &str) -> String {
     let depth = if DEPTH {
         r#"    let limit = vec2i(exact_globals.viewport) - vec2i(1);
@@ -815,6 +836,7 @@ impl Post {
         }
         r.payload(PAYLOAD_BYTES);
         self.geometry = Some(r.geometry(&[VertexFormat::Float32], vec![0; 12], None));
+        #[cfg(not(exact_baked_shaders))]
         let mut source = String::from(
             r#"struct PostPayload { before: array<vec4f, 8>, now: array<vec4f, 8>, stepped: vec4u }
 @group(1) @binding(0) var<storage, read> post_payloads: array<PostPayload>;
@@ -845,17 +867,40 @@ fn post_linear_to_srgb(x: vec3f) -> vec3f {
         // built-in is.
         r.shader_part(1, &[u32::from(self.lit.is_some()), u32::from(seed)]);
         for (number, entry) in self.entries.iter_mut().enumerate() {
-            entry.register::<MULTI>(r, number, &mut source, seed, LIT);
+            entry.register::<MULTI>(
+                r,
+                number,
+                #[cfg(not(exact_baked_shaders))]
+                &mut source,
+                #[cfg(not(exact_baked_shaders))]
+                seed,
+                LIT,
+            );
         }
         if LIT {
-            (self.lit.unwrap().register)(&mut self.entries, r, &mut source);
+            (self.lit.unwrap().register)(
+                &mut self.entries,
+                r,
+                #[cfg(not(exact_baked_shaders))]
+                &mut source,
+            );
         }
         if MULTI {
             let pipelines = self.multi.as_mut().unwrap();
-            steps::register(&mut self.entries, &mut source, r, pipelines);
+            steps::register(
+                &mut self.entries,
+                #[cfg(not(exact_baked_shaders))]
+                &mut source,
+                r,
+                pipelines,
+            );
         }
-        validate_shader("post", &source);
-        r.shader(source);
+        #[cfg(not(exact_baked_shaders))]
+        {
+            #[cfg(test)]
+            test_validate::shader("post", &source);
+            r.shader(source);
+        }
     }
 
     fn schedule_with<const MULTI: bool, const LIT: bool>(
@@ -1109,12 +1154,16 @@ fn post_schedule<const LIT: bool>(
 }
 
 struct LitHooks {
+    #[cfg(not(exact_baked_shaders))]
     register: fn(&mut [Entry], &mut Registrar<'_>, &mut String),
+    #[cfg(exact_baked_shaders)]
+    register: fn(&mut [Entry], &mut Registrar<'_>),
     scene: fn(&mut Post, exact_game_core::ViewId, bool),
     sync: fn(&mut ViewState, &[Entry], &mut Records<'_>),
     schedule: fn(&ViewState, &[Entry], bool, bool) -> Vec<ScheduledPass>,
 }
 const LIT: LitHooks = LitHooks {
+    #[cfg(not(exact_baked_shaders))]
     register: |entries, r, source| {
         let count = entries.len();
         for (number, entry) in entries
@@ -1125,6 +1174,18 @@ const LIT: LitHooks = LitHooks {
             let function = numbered("post_", number, "_effect");
             let variant = count + number;
             source.push_str(&shader_stage::<false>(variant, &function));
+            entry.scene_pipelines = Some(effect_pipelines::<false>(r, variant));
+        }
+    },
+    #[cfg(exact_baked_shaders)]
+    register: |entries, r| {
+        let count = entries.len();
+        for (number, entry) in entries
+            .iter_mut()
+            .enumerate()
+            .filter(|(_, e)| e.has_colour_only_entry())
+        {
+            let variant = count + number;
             entry.scene_pipelines = Some(effect_pipelines::<false>(r, variant));
         }
     },
@@ -1195,225 +1256,36 @@ impl Entry {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+#[cfg(all(test, not(exact_baked_shaders)))]
+mod test_validate {
+    use naga::valid::{Capabilities, ValidationFlags, Validator};
 
-    #[cfg(debug_assertions)]
-    #[test]
-    fn seeded_leaked_registration_name_is_refused() {
-        let accept = |source: &str| {
-            let compact: String = source.split_whitespace().collect();
-            assert!(
-                !compact.contains("Box::leak("),
-                "retain or borrow registration names"
-            );
-        };
-        let source = include_str!("lib.rs").split("#[cfg(test)]").next().unwrap();
-        accept(source);
-        let seeded = source.replace(
-            "name: E::NAME,",
-            "name: Box::leak(E::NAME.to_owned().into_boxed_str()),",
+    pub(super) fn effect_snippet(name: &str, source: &str) {
+        let check = format!(
+            "{source}\nfn exact_check_signature() {{ let exact_value: vec4f = effect(vec4f(0.0), vec4f(0.0), vec2f(0.0), vec2f(0.0), array<vec4f, 8>()); }}"
         );
-        assert_ne!(source, seeded);
-        assert!(std::panic::catch_unwind(|| accept(&seeded)).is_err());
+        run(name, &check);
     }
 
-    #[derive(Clone, Copy, Debug, PartialEq, Data)]
-    struct Broken;
-    #[derive(Clone, Copy, Debug, PartialEq, Data)]
-    struct WrongSignature;
-    #[derive(Clone, Copy, Debug, PartialEq, Data)]
-    struct WrongFields {
-        amount: f32,
-    }
-    components! { looks: [Broken, WrongSignature, WrongFields], }
-    impl Effect for Broken {
-        const NAME: &'static str = "broken-lines";
-        const WGSL: &'static str = "fn effect( -> vec4f {";
-        const FIELDS: &'static [SnippetField] = &[];
-        fn parameters(&self, _: &mut Parameters) {}
-    }
-    impl Effect for WrongSignature {
-        const NAME: &'static str = "wrong-signature";
-        const WGSL: &'static str = "fn effect() -> vec4f { return vec4f(1.0); }";
-        const FIELDS: &'static [SnippetField] = &[];
-        fn parameters(&self, _: &mut Parameters) {}
-    }
-    impl Effect for WrongFields {
-        const NAME: &'static str = "wrong-fields";
-        const WGSL: &'static str = r#"fn effect(colour: vec4f, depth: vec4f, size: vec2f, point: vec2f, p: array<vec4f, 8>) -> vec4f { return colour; }"#;
-        const FIELDS: &'static [SnippetField] = &[SnippetField {
-            name: "other",
-            blend: ParameterKind::Step,
-        }];
-        fn parameters(&self, out: &mut Parameters) {
-            out.f32(self.amount);
-        }
+    pub(super) fn shader(name: &str, source: &str) {
+        let whole = exact_game_render_core::Shader::assemble("snippet", source);
+        run(name, &whole.text);
     }
 
-    #[test]
-    fn tone_curves_map_three_stated_inputs() {
-        for (input, none, reinhard, filmic) in [
-            (0.0, 0.0, 0.0, 0.0),
-            (0.5, 0.5, 1.0 / 3.0, 0.6163069),
-            (1.0, 1.0, 0.5, 0.8037974),
-        ] {
-            assert_eq!(ToneCurve::None.map(input), none);
-            assert!((ToneCurve::Reinhard.map(input) - reinhard).abs() < 0.000001);
-            assert!((ToneCurve::Filmic.map(input) - filmic).abs() < 0.000001);
-        }
-    }
-
-    #[test]
-    fn parameters_keep_both_ticks_and_step_classification() {
-        let old = ToneMap {
-            curve: ToneCurve::None,
-        };
-        let new = ToneMap {
-            curve: ToneCurve::Filmic,
-        };
-        let snippet = ShaderSnippet::new::<ToneMap>(ToneMap::NAME, ToneMap::WGSL, ToneMap::FIELDS);
-        let bytes = encoded(&snippet, &old, &new);
-        assert_eq!(bytes.len(), PAYLOAD_BYTES);
-        assert_eq!(&bytes[0..4], &0.0f32.to_le_bytes());
-        assert_eq!(&bytes[SLOTS * 16..SLOTS * 16 + 4], &2.0f32.to_le_bytes());
-        assert_eq!(
-            u32::from_le_bytes(bytes[SLOTS * 32..SLOTS * 32 + 4].try_into().unwrap()),
-            1
-        );
-    }
-
-    #[test]
-    fn seeded_bad_effect_names_itself_and_its_line() {
-        let panic = match std::panic::catch_unwind(|| Post::new().effect::<Broken>()) {
-            Ok(_) => panic!("the broken effect was accepted"),
-            Err(panic) => panic,
-        };
-        let text = panic.downcast_ref::<String>().unwrap();
-        assert!(
-            text.contains("broken-lines") && text.contains("wgsl:1:"),
-            "{text}"
-        );
-    }
-
-    #[test]
-    fn seeded_effect_signature_is_refused_at_registration() {
-        let panic = match std::panic::catch_unwind(|| Post::new().effect::<WrongSignature>()) {
-            Ok(_) => panic!("an incompatible effect signature was accepted"),
-            Err(panic) => panic,
-        };
-        let text = panic.downcast_ref::<String>().unwrap();
-        assert!(
-            text.contains("wrong-signature") && text.contains("signature"),
-            "{text}"
-        );
-    }
-
-    #[test]
-    fn seeded_field_list_must_match_data_shape_and_drive_blending() {
-        let panic = match std::panic::catch_unwind(|| Post::new().effect::<WrongFields>()) {
-            Ok(_) => panic!("a conflicting field declaration was accepted"),
-            Err(panic) => panic,
-        };
-        let text = panic.downcast_ref::<String>().unwrap();
-        assert!(
-            text.contains("wrong-fields") && text.contains("amount"),
-            "{text}"
-        );
-    }
-
-    #[test]
-    fn forgetting_a_view_leaves_no_zombie_view_state() {
-        use exact_game_core::{
-            Camera, Game, Identity, Input, Lens, Registration, Settings, Sim, Size, View, ViewId,
-            World,
-        };
-        use exact_game_render_core::Renderer;
-        use std::cell::RefCell;
-        use std::rc::Rc;
-
-        struct SharedPost(Rc<RefCell<Post>>);
-        impl Producer for SharedPost {
-            fn register(&mut self, r: &mut Registrar<'_>) {
-                self.0.borrow_mut().register(r);
-            }
-            fn sync(&mut self, changes: &Changes<'_>, out: &mut Records<'_>) {
-                self.0.borrow_mut().sync(changes, out);
-            }
-            fn schedule(
-                &mut self,
-                view: ViewId,
-                pixels: [u32; 2],
-                reversed: bool,
-                skipped: bool,
-            ) -> Option<Vec<ScheduledPass>> {
-                self.0
-                    .borrow_mut()
-                    .schedule(view, pixels, reversed, skipped)
-            }
-            fn view_moving(&self, view: ViewId) -> bool {
-                self.0.borrow().view_moving(view)
-            }
-            fn forget_view(&mut self, view: ViewId) {
-                self.0.borrow_mut().forget_view(view);
-            }
-            fn draw(&self, role: Role, pass: &mut Pass<'_>) {
-                self.0.borrow().draw(role, pass);
-            }
-            fn report(&self, view: &ViewMath, out: &mut Reported<'_>) {
-                self.0.borrow().report(view, out);
-            }
-        }
-
-        struct TwoViews;
-        impl Game for TwoViews {
-            type Args = ();
-            fn registration() -> Registration {
-                Registration::new().list(list())
-            }
-            fn setup(_: &mut World, _: &()) {}
-            fn tick(_: &mut World, _: &Input, _: &()) {}
-            fn view(_: &exact_game_core::Read, v: &mut ViewTick) {
-                v.camera(Camera::new(
-                    exact_game_core::math::Pose::IDENTITY,
-                    Lens::orthographic(2.0),
-                ));
-                if v.anchor("effected").is_some() {
-                    v.post(Vignette {
-                        strength: 0.5,
-                        ..Vignette::default()
-                    });
-                }
-            }
-        }
-
-        let mut sim = Sim::new::<TwoViews>((), 1, Identity::default()).unwrap();
-        let post = Rc::new(RefCell::new(Post::builtins()));
-        let mut renderer = Renderer::new(Default::default(), 1, 1);
-        renderer.add(SharedPost(post.clone()));
-        let size = Size {
-            width: 64.0,
-            height: 64.0,
-        };
-        let mut effected =
-            View::new(ViewId(0), size, 1.0).with_anchor("effected", Default::default());
-        let mut plain = View::new(ViewId(1), size, 1.0);
-        renderer.advance(
-            &mut sim,
-            &mut [&mut effected, &mut plain],
-            2,
-            &Settings::default(),
-        );
-        assert_eq!(post.borrow().views.len(), 2);
-        renderer.forget(ViewId(0));
-        assert_eq!(post.borrow().views.len(), 1);
-        assert!(post.borrow().views.contains_key(ViewId(1).0));
-        renderer.forget(ViewId(1));
-        assert!(
-            post.borrow().views.is_empty(),
-            "zombie ViewState remained: {}",
-            post.borrow().views.len()
-        );
+    fn run(name: &str, source: &str) {
+        let module = naga::front::wgsl::parse_str(source).unwrap_or_else(|error| {
+            panic!(
+                "effect `{name}`, WGSL diagnostic: {}",
+                error.emit_to_string(source)
+            )
+        });
+        Validator::new(ValidationFlags::all(), Capabilities::all())
+            .validate(&module)
+            .unwrap_or_else(|error| {
+                panic!("effect `{name}` has an invalid signature or module: {error}")
+            });
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -3,7 +3,21 @@
 //! definition made the same way. Each `seeded_` test is a failure the validator
 //! refuses.
 use exact_game_core::TRACK_WGSL;
-use exact_game_render_core::validate_shader;
+fn validate_shader(name: &str, source: impl AsRef<str>) {
+    use naga::valid::{Capabilities, ValidationFlags, Validator};
+    let whole = exact_game_render_core::Shader::assemble("snippet", source.as_ref());
+    let module = naga::front::wgsl::parse_str(&whole.text).unwrap_or_else(|error| {
+        panic!(
+            "effect `{name}`, WGSL diagnostic: {}",
+            error.emit_to_string(&whole.text)
+        )
+    });
+    Validator::new(ValidationFlags::all(), Capabilities::all())
+        .validate(&module)
+        .unwrap_or_else(|error| {
+            panic!("effect `{name}` has an invalid signature or module: {error}")
+        });
+}
 
 /// A minimal vertex stage after `text` that calls the track functions with the
 /// frame's phase.

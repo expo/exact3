@@ -1,3 +1,4 @@
+mod common;
 use exact_game_fx::*;
 
 effects! {
@@ -67,17 +68,14 @@ fn all_five_rates_are_within_one_percent() {
 
 #[test]
 fn shader_text_is_hostlessly_validated() {
-    exact_game_render_core::validate_shader("particles", format!("{WGSL}\n@vertex fn v(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {{ return vec4f(fx_motion(0.0, 1.0, -1.0, 0.001, f32(fx_div(1u, i, 0u, 256u, false)))); }}"));
+    common::validate_shader("particles", format!("{WGSL}\n@vertex fn v(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {{ return vec4f(fx_motion(0.0, 1.0, -1.0, 0.001, f32(fx_div(1u, i, 0u, 256u, false)))); }}"));
 }
 
 #[cfg(debug_assertions)]
 #[test]
 #[should_panic(expected = "particles")]
 fn seeded_invalid_text_is_refused() {
-    exact_game_render_core::validate_shader(
-        "particles",
-        WGSL.replace("return age;", "return missing;"),
-    );
+    common::validate_shader("particles", WGSL.replace("return age;", "return missing;"));
 }
 
 fn fractional_slots_check(slots: u32) {

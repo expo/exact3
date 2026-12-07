@@ -128,12 +128,13 @@ fn variants(
 
 pub(super) fn register(
     entries: &mut [Entry],
-    source: &mut String,
+    #[cfg(not(exact_baked_shaders))] source: &mut String,
     r: &mut Registrar<'_>,
     table: &mut StepPipelines,
 ) {
     for entry in entries {
         if let Some(steps) = &mut entry.steps {
+            #[cfg(not(exact_baked_shaders))]
             source.push_str(entry.snippet.source());
             entry.pipelines = Some(steps.register(r, table));
         }

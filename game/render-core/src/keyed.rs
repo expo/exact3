@@ -2,8 +2,6 @@
 //! checks every registration against the table and changes nothing, then
 //! committed, which cannot fail. A host registers the bundle's manifest with its
 //! device between the two, so a refusal by either leaves both as they were.
-#[cfg(not(target_arch = "wasm32"))]
-use crate::renderer::{key_of, pixel_clear};
 use crate::Renderer;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::ShaderKeys;
@@ -123,4 +121,51 @@ pub(crate) fn unrecorded(name: &str) -> String {
          baked shaders; fix: ask the renderer to record selections (Renderer::record_selections, \
          Session::record_shader_selections) before its producers are added"
     )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+/// A registration's selection: the parts it recorded, and the displayed time
+/// where it asked for it, which modifies the text a declared selection names.
+pub(crate) fn selection(registered: &crate::producer::Registered) -> Option<crate::Selection> {
+    let mut words = registered.selection.clone()?;
+    if registered.time.is_some() {
+        words.extend([crate::keys::DISPLAYED_TICK, 0]);
+    }
+    let name = registered.name.to_string();
+    Some(crate::Selection { name, words })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn pixel_clear() -> crate::Selection {
+    let name = crate::PIXEL_CLEAR.to_string();
+    crate::Selection {
+        name,
+        words: Vec::new(),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn key_of(
+    keys: &crate::ShaderKeys,
+    registered: &crate::producer::Registered,
+    text: &str,
+) -> Result<exact_gpu_device::ShaderKey, String> {
+    if !registered.record {
+        return Err(crate::keyed::unrecorded(registered.name));
+    }
+    if registered.pixel.is_some() {
+        #[cfg(exact_baked_shaders)]
+        let clear = "";
+        #[cfg(not(exact_baked_shaders))]
+        let clear = crate::pixel::CLEAR;
+        keys.key(&pixel_clear(), clear)?;
+    }
+    let named = |e: String| match registered.named.is_empty() {
+        true => e,
+        false => format!("{e} (its parts name {})", registered.named.join(", ")),
+    };
+    match selection(registered) {
+        Some(selection) => keys.key(&selection, text).map_err(named),
+        None => Err(crate::keys::undeclared(registered.name)),
+    }
 }

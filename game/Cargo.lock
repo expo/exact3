@@ -855,6 +855,7 @@ dependencies = [
  "exact-game-core",
  "exact-game-math",
  "exact-game-render-core",
+ "naga",
 ]
 
 [[package]]
@@ -1280,6 +1281,7 @@ dependencies = [
  "exact-game-render-core",
  "exact-gpu-device",
  "exact-gpu-wgpu",
+ "naga",
  "pollster",
 ]
 

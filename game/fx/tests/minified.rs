@@ -1,3 +1,4 @@
+mod common;
 #[path = "../src/minify.rs"]
 mod minify;
 #[cfg(debug_assertions)]
@@ -11,7 +12,7 @@ fn check(text: &str) {
     for name in ["fx_slot", "fx_initial", "fx_frame", "exact_track_started"] {
         assert!(text.contains(&format!("fn {name}(")), "function anchor");
     }
-    exact_game_render_core::validate_shader("minified particle definition", text);
+    common::validate_shader("minified particle definition", text);
 }
 #[test]
 fn compile_time_minification_keeps_valid_anchors_under_its_bar() {
@@ -30,5 +31,5 @@ fn compaction_preserves_separate_operator_and_word_tokens() {
     let text = minify::text(&packed);
     assert!(text.contains("- -"));
     assert!(text.contains("return _a"));
-    exact_game_render_core::validate_shader("operator boundaries", text);
+    common::validate_shader("operator boundaries", text);
 }

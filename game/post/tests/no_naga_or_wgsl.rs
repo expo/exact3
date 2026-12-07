@@ -1,0 +1,115 @@
+//! `LLP 1219.000` D3.1 (`P18`, `1187/no-translator-shipped`): a native release
+//! binary linking `exact-game-post` ships zero `naga` symbols in its pre-strip
+//! link map and zero WGSL source strings when built with `--cfg exact_baked_shaders`.
+#![cfg(not(target_arch = "wasm32"))]
+
+const WGSL_MARKERS: &[&str] = &[
+    "struct PostPayload",
+    "post_srgb_to_linear",
+    "post_linear_to_srgb",
+    "fn effect(colour: vec4f",
+    "@group(1) @binding(0) var<storage, read> post_payloads",
+];
+
+fn check_link_map(map: &str) -> Result<(), String> {
+    for line in map.lines() {
+        if line.contains("libnaga") || line.contains("4naga") || line.contains("naga::") {
+            return Err(format!(
+                "found naga symbol/object in release link map: {line}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn check_binary_wgsl(bytes: &[u8]) -> Result<(), String> {
+    for marker in WGSL_MARKERS {
+        if bytes.windows(marker.len()).any(|w| w == marker.as_bytes()) {
+            return Err(format!(
+                "found WGSL source string `{marker}` in release binary"
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn seeded_link_map_with_naga_is_refused() {
+    assert!(check_link_map("0x1000 0x20 libexact_game_post.rlib(post.o)").is_ok());
+    for bad in [
+        "0x1000 0x20 /t/deps/libnaga-abc.rlib(naga.o):(.text)",
+        "0x1000 0x20 _ZN4naga5front4wgsl9parse_str17h1234E",
+    ] {
+        assert!(
+            check_link_map(bad).is_err(),
+            "accepted seeded naga line: {bad}"
+        );
+    }
+}
+
+#[test]
+fn seeded_binary_with_wgsl_source_is_refused() {
+    assert!(check_binary_wgsl(b"plain binary bytes with no shader text").is_ok());
+    for marker in WGSL_MARKERS {
+        let seeded = format!("prefix {marker} suffix");
+        assert!(
+            check_binary_wgsl(seeded.as_bytes()).is_err(),
+            "accepted seeded WGSL marker: {marker}"
+        );
+    }
+}
+
+#[test]
+fn release_post_binary_links_zero_naga_and_zero_wgsl() {
+    let post_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let game_dir = post_dir.parent().unwrap();
+    let render_core_dir = game_dir.join("render-core");
+    let scratch =
+        std::env::temp_dir().join(format!("exact-post-baked-probe-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&scratch);
+    let src_dir = scratch.join("src");
+    std::fs::create_dir_all(&src_dir).unwrap();
+    let probe_toml = format!(
+        "[workspace]\n\n[package]\nname = \"post-baked-probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nexact-game-post = {{ path = {:?} }}\nexact-game-render-core = {{ path = {:?} }}\n\n[profile.release]\noverflow-checks = true\ncodegen-units = 1\n",
+        post_dir.display().to_string(),
+        render_core_dir.display().to_string(),
+    );
+    std::fs::write(scratch.join("Cargo.toml"), probe_toml).unwrap();
+    std::fs::copy(game_dir.join("Cargo.lock"), scratch.join("Cargo.lock")).unwrap();
+    std::fs::write(
+        src_dir.join("main.rs"),
+        "use exact_game_post::{post, AmbientOcclusion, Bloom};\nuse exact_game_render_core::Renderer;\nfn main() {\n    let mut r = Renderer::new(Default::default(), 1, 1);\n    r.record_selections().unwrap();\n    r.add(post!(lit; builtins, AmbientOcclusion, Bloom));\n    std::hint::black_box(r.selections().len());\n}\n",
+    )
+    .unwrap();
+    let map_path = scratch.join("probe.map");
+    let target_dir = game_dir.join("target/post-baked-probe");
+    #[cfg(target_os = "macos")]
+    let map_flag = format!("-Clink-arg=-Wl,-map,{}", map_path.display());
+    #[cfg(not(target_os = "macos"))]
+    let map_flag = format!("-Clink-arg=-Wl,-Map={}", map_path.display());
+    let rustflags = ["--cfg=exact_baked_shaders".to_string(), map_flag].join("\x1f");
+    let output = std::process::Command::new("cargo")
+        .env("CARGO_ENCODED_RUSTFLAGS", rustflags)
+        .env("CARGO_TARGET_DIR", &target_dir)
+        .args([
+            "build",
+            "--offline",
+            "--release",
+            "--manifest-path",
+            scratch.join("Cargo.toml").to_str().unwrap(),
+        ])
+        .output()
+        .expect("spawn cargo build for post-baked-probe");
+    assert!(
+        output.status.success(),
+        "post-baked-probe release build failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let map = std::fs::read_to_string(&map_path).expect("read pre-strip link map");
+    assert!(!map.is_empty(), "empty link map");
+    check_link_map(&map).unwrap();
+    let bin_path = target_dir.join("release/post-baked-probe");
+    let bin = std::fs::read(&bin_path).expect("read post-baked-probe binary");
+    check_binary_wgsl(&bin).unwrap();
+    let _ = std::fs::remove_dir_all(&scratch);
+}

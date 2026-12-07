@@ -318,7 +318,6 @@ dependencies = [
  "exact-game-math",
  "exact-gpu-device",
  "exact-gpu-manifest",
- "naga",
 ]
 
 [[package]]

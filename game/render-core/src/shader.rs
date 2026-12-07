@@ -136,7 +136,8 @@ pub struct Shader {
 }
 
 impl Shader {
-    pub(crate) fn assemble(name: &'static str, text: &str) -> Shader {
+    #[doc(hidden)]
+    pub fn assemble(name: &'static str, text: &str) -> Shader {
         let mut source = String::from(PRELUDE[0]);
         source.push_str(&exact_game_core::data::decimal(crate::MAX_READS as u64));
         source.push_str(PRELUDE[1]);

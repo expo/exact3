@@ -267,3 +267,71 @@ pub(crate) fn interfaces(
     }
     Ok(all)
 }
+
+/// Validates a complete WGSL shader module at build time (`P18`).
+pub fn validate_wgsl(name: &str, source: &str) -> Result<(), String> {
+    let module = naga::front::wgsl::parse_str(source).map_err(|error| {
+        format!(
+            "shader `{name}`, WGSL diagnostic: {}",
+            error.emit_to_string(source)
+        )
+    })?;
+    Validator::new(ValidationFlags::all(), Capabilities::all())
+        .validate(&module)
+        .map_err(|error| format!("shader `{name}` has an invalid module: {error}"))?;
+    Ok(())
+}
+
+/// Validates a post-effect fragment snippet signature and WGSL body at build time (`P18`).
+pub fn validate_effect_snippet(name: &str, source: &str) -> Result<(), String> {
+    let check = format!(
+        "{source}\nfn exact_check_signature() {{ let exact_value: vec4f = effect(vec4f(0.0), vec4f(0.0), vec2f(0.0), vec2f(0.0), array<vec4f, 8>()); }}"
+    );
+    let module = naga::front::wgsl::parse_str(&check).map_err(|error| {
+        format!(
+            "effect `{name}`, WGSL diagnostic: {}",
+            error.emit_to_string(&check)
+        )
+    })?;
+    Validator::new(ValidationFlags::all(), Capabilities::all())
+        .validate(&module)
+        .map_err(|error| format!("effect `{name}` has an invalid signature or module: {error}"))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod validate_tests {
+    use super::*;
+
+    #[test]
+    fn valid_effect_snippet_and_shader_pass() {
+        let snippet = "fn effect(colour: vec4f, depth: vec4f, size: vec2f, point: vec2f, p: array<vec4f, 8>) -> vec4f { return colour; }";
+        validate_effect_snippet("identity", snippet).unwrap();
+        validate_wgsl(
+            "trivial",
+            "@vertex fn v() -> @builtin(position) vec4f { return vec4f(0.0); }",
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn seeded_broken_wgsl_and_wrong_signature_are_refused() {
+        let broken = validate_effect_snippet("broken-lines", "fn effect( -> vec4f {").unwrap_err();
+        assert!(
+            broken.contains("broken-lines") && broken.contains("wgsl:1:"),
+            "{broken}"
+        );
+        let wrong_sig = validate_effect_snippet(
+            "wrong-signature",
+            "fn effect() -> vec4f { return vec4f(1.0); }",
+        )
+        .unwrap_err();
+        assert!(
+            wrong_sig.contains("wrong-signature") && wrong_sig.contains("signature"),
+            "{wrong_sig}"
+        );
+        let bad_shader =
+            validate_wgsl("bad-shader", "@vertex fn v() -> vec4f { return missing; }").unwrap_err();
+        assert!(bad_shader.contains("bad-shader"), "{bad_shader}");
+    }
+}

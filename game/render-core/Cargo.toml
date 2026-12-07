@@ -29,7 +29,6 @@ path = "tests/measure.rs"
 exact-game-core.workspace = true
 exact-game-math.workspace = true
 exact-gpu-device.workspace = true
-naga.workspace = true
 
 # The key a text has, which a keyed install holds each row to; a page sends text.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
@@ -43,7 +42,8 @@ exact-game-2d.workspace = true
 exact-game-drift.workspace = true
 exact-game-mesh.workspace = true
 exact-gpu-wgpu.workspace = true
+naga.workspace = true
 pollster.workspace = true
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_post_seed)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_post_seed)', 'cfg(exact_baked_shaders)'] }

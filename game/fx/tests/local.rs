@@ -1,3 +1,4 @@
+mod common;
 use exact_game_core::math::Pose;
 #[cfg(debug_assertions)]
 use exact_game_fx::WGSL;
@@ -8,7 +9,7 @@ fn shader(text: &str) {
         !text.contains("fn exact_track_fraction"),
         "unused track clock"
     );
-    exact_game_render_core::validate_shader("local particle definition", text);
+    common::validate_shader("local particle definition", text);
 }
 #[test]
 fn local_shader_is_valid_without_the_unused_track_clock() {

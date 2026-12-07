@@ -26,3 +26,5 @@ mod lit_cost;
 mod lit_cull;
 #[path = "lit_regressions.rs"]
 mod lit_regressions;
+#[path = "no_naga_or_wgsl.rs"]
+mod no_naga_or_wgsl;

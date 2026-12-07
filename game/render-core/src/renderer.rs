@@ -3,6 +3,8 @@
 
 use crate::frame::Stamp;
 use crate::gpu::Gpu;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::keyed::{key_of, pixel_clear, selection};
 use crate::looks::Place;
 use crate::pixel::PixelHook;
 use crate::poses::{Poses, Scope, ScopeKey, ViewKey};
@@ -495,10 +497,19 @@ impl Renderer {
         // shader the installed keys refuse leaves it as it was.
         #[cfg(not(target_arch = "wasm32"))]
         let (shader, key) = {
-            let mut shader = Shader::assemble(registered.name, &registered.shader);
-            if let Some(time) = registered.time {
-                (time.shader)(&mut shader.text);
-            }
+            #[cfg(exact_baked_shaders)]
+            let shader = Shader {
+                name: registered.name,
+                text: String::new(),
+            };
+            #[cfg(not(exact_baked_shaders))]
+            let shader = {
+                let mut shader = Shader::assemble(registered.name, &registered.shader);
+                if let Some(time) = registered.time {
+                    (time.shader)(&mut shader.text);
+                }
+                shader
+            };
             let key = match &self.keys {
                 Some(keys) => Some(key_of(keys, &registered, &shader.text)?),
                 None => None,
@@ -1452,48 +1463,5 @@ impl PoseMap {
                 self.sub_count += 1;
             }
         }
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-/// A registration's selection: the parts it recorded, and the displayed time
-/// where it asked for it, which modifies the text a declared selection names.
-pub(crate) fn selection(registered: &crate::producer::Registered) -> Option<crate::Selection> {
-    let mut words = registered.selection.clone()?;
-    if registered.time.is_some() {
-        words.extend([crate::keys::DISPLAYED_TICK, 0]);
-    }
-    let name = registered.name.to_string();
-    Some(crate::Selection { name, words })
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn pixel_clear() -> crate::Selection {
-    let name = crate::PIXEL_CLEAR.to_string();
-    crate::Selection {
-        name,
-        words: Vec::new(),
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn key_of(
-    keys: &crate::ShaderKeys,
-    registered: &crate::producer::Registered,
-    text: &str,
-) -> Result<exact_gpu_device::ShaderKey, String> {
-    if !registered.record {
-        return Err(crate::keyed::unrecorded(registered.name));
-    }
-    if registered.pixel.is_some() {
-        keys.key(&pixel_clear(), crate::pixel::CLEAR)?;
-    }
-    let named = |e: String| match registered.named.is_empty() {
-        true => e,
-        false => format!("{e} (its parts name {})", registered.named.join(", ")),
-    };
-    match selection(registered) {
-        Some(selection) => keys.key(&selection, text).map_err(named),
-        None => Err(crate::keys::undeclared(registered.name)),
     }
 }

@@ -110,5 +110,5 @@ pub use producer::{
 pub use records::Record;
 pub use renderer::{RenderCounters, RenderFault, Renderer};
 pub use shader::Shader;
-pub use snippet::{validate_shader, FieldBlend, ShaderSnippet, SnippetField, SnippetValue};
+pub use snippet::{FieldBlend, ShaderSnippet, SnippetField, SnippetValue};
 pub use view::{ViewMath, ORTHOGRAPHIC_DEPTH};

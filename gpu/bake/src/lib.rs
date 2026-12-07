@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 mod reflect;
 mod rewrite;
-pub use reflect::{reflect_wgsl, shader_key};
+pub use reflect::{reflect_wgsl, shader_key, validate_effect_snippet, validate_wgsl};
 pub use rewrite::{RewrittenRecording, rewrite_frames, rewrite_frames_source_only};
 
 mod compiler;

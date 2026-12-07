@@ -27,8 +27,13 @@ exact-game-2d.workspace = true
 exact-game-drift.workspace = true
 exact-gpu-device.workspace = true
 exact-gpu-wgpu.workspace = true
+naga.workspace = true
 pollster.workspace = true
 
 [[example]]
 name = "lit_wasm"
 crate-type = ["cdylib"]
+
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_baked_shaders)'] }

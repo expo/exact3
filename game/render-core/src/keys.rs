@@ -176,23 +176,28 @@ impl ShaderKeys {
                 named(selection)
             )
         })?;
-        if cfg!(debug_assertions) && row.text != text_digest(text) {
-            return Err(format!(
-                "{} was baked from other text than this build assembles: the game's shader \
-                 bundle is stale; fix: rebuild it (gpu/census README, \"A game's shader \
-                 bundle\")",
-                selection.name
-            ));
+        #[cfg(not(exact_baked_shaders))]
+        {
+            if cfg!(debug_assertions) && row.text != text_digest(text) {
+                return Err(format!(
+                    "{} was baked from other text than this build assembles: the game's shader \
+                     bundle is stale; fix: rebuild it (gpu/census README, \"A game's shader \
+                     bundle\")",
+                    selection.name
+                ));
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if row.key != text_key(text) {
+                return Err(format!(
+                    "{} is keyed for another text than this build assembles: the game's shader \
+                     bundle is stale or altered; fix: rebuild it (gpu/census README, \"A game's \
+                     shader bundle\")",
+                    named(selection)
+                ));
+            }
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        if row.key != text_key(text) {
-            return Err(format!(
-                "{} is keyed for another text than this build assembles: the game's shader \
-                 bundle is stale or altered; fix: rebuild it (gpu/census README, \"A game's \
-                 shader bundle\")",
-                named(selection)
-            ));
-        }
+        #[cfg(exact_baked_shaders)]
+        let _ = text;
         Ok(row.key)
     }
 }

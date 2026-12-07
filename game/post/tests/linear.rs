@@ -678,7 +678,25 @@ fn seeded_narrow_targets_are_refused() {
 #[test]
 #[should_panic(expected = "invalid field accessor `post_0_x`")]
 fn seeded_unscoped_namespacing_is_refused() {
-    scene(7, Post::new().effect::<Gain>().seeded(PostSeed::Unscoped));
+    let built = scene(7, Post::new().effect::<Gain>().seeded(PostSeed::Unscoped));
+    let shader = built
+        .renderer
+        .shaders()
+        .into_iter()
+        .find(|shader| shader.name == "post")
+        .expect("post shader");
+    let module = naga::front::wgsl::parse_str(&shader.text).unwrap_or_else(|error| {
+        panic!(
+            "effect `post`, WGSL diagnostic: {}",
+            error.emit_to_string(&shader.text)
+        )
+    });
+    naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::all(),
+    )
+    .validate(&module)
+    .unwrap_or_else(|error| panic!("effect `post` has an invalid module: {error}"));
 }
 
 #[test]

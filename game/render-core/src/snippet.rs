@@ -21,30 +21,52 @@ pub struct SnippetField {
 /// One field read from a packed pair at a presentation phase.
 pub type SnippetValue = crate::frame::ParameterReport;
 
-/// A fragment-function snippet, its typed fields, and its private namespace.
+/// A fragment-function snippet, its typed fields, its precomputed digest, and
+/// (when WGSL source is kept for baking, development, or WebGPU) its source text.
 ///
 /// The field list is the authority for packing, reporting and interpolation. The
 /// constructor refuses a list whose names or order differ from `T`'s `Data` shape.
-/// Assembly gives every module declaration a private prefix and validation checks
-/// both the function's fixed signature and the assembled module.
+/// Build-time WGSL validation runs in `exact-gpu-bake` (`P18`), never in shipped
+/// `exact-game-render-core`.
 pub struct ShaderSnippet {
+    #[cfg(not(exact_baked_shaders))]
     name: &'static str,
+    #[cfg(not(exact_baked_shaders))]
     source: &'static str,
+    digest: u64,
     fields: &'static [SnippetField],
 }
 
 impl ShaderSnippet {
+    /// Constructs a snippet carrying only its compile-time source digest and field
+    /// layout, keeping WGSL source text out of baked native release binaries (`P18`).
+    pub fn keyed<T: Data>(
+        name: &'static str,
+        digest: u64,
+        fields: &'static [SnippetField],
+    ) -> Self {
+        validate_fields::<T>(name, fields);
+        Self {
+            #[cfg(not(exact_baked_shaders))]
+            name,
+            #[cfg(not(exact_baked_shaders))]
+            source: "",
+            digest,
+            fields,
+        }
+    }
+
+    #[cfg(not(exact_baked_shaders))]
     pub fn new<T: Data>(
         name: &'static str,
         source: &'static str,
         fields: &'static [SnippetField],
     ) -> Self {
-        validate(name, source, true);
         Self::module::<T>(name, source, fields)
     }
 
-    /// Packs and reports parameters for a complete shader module. The producer
-    /// validates the module with its globals and entry points at registration.
+    /// Packs and reports parameters for a complete shader module.
+    #[cfg(not(exact_baked_shaders))]
     pub fn module<T: Data>(
         name: &'static str,
         source: &'static str,
@@ -54,11 +76,13 @@ impl ShaderSnippet {
         Self {
             name,
             source,
+            digest: exact_game_core::data::fnv1a(source.as_bytes()),
             fields,
         }
     }
 
     /// The source before the producer adds its globals or namespace.
+    #[cfg(not(exact_baked_shaders))]
     pub fn source(&self) -> &'static str {
         self.source
     }
@@ -71,7 +95,7 @@ impl ShaderSnippet {
     /// source (FNV-1a over its bytes): two snippets with one digest assemble one
     /// text under one namespace, whatever their types are named.
     pub fn digest(&self) -> u64 {
-        exact_game_core::data::fnv1a(self.source.as_bytes())
+        self.digest
     }
 
     /// Packs two generations and the interpolation mask from the field list.
@@ -133,6 +157,7 @@ impl ShaderSnippet {
     /// # Panics
     /// When a function's parameter or local (`let`, `var`, `const`) has the name
     /// of a module declaration of the snippet: rename one.
+    #[cfg(not(exact_baked_shaders))]
     pub fn assemble<N: AsRef<str>>(&self, namespace: N) -> String {
         self.namespaced(namespace.as_ref(), false)
     }
@@ -140,11 +165,12 @@ impl ShaderSnippet {
     /// Assembles with no scope: a declaration at any depth is the module's, and
     /// every token of its name is prefixed, members and fields included.
     #[doc(hidden)]
-    #[cfg(debug_assertions)]
+    #[cfg(all(debug_assertions, not(exact_baked_shaders)))]
     pub fn assemble_seeded<N: AsRef<str>>(&self, namespace: N) -> String {
         self.namespaced(namespace.as_ref(), true)
     }
 
+    #[cfg(not(exact_baked_shaders))]
     fn namespaced(&self, namespace: &str, unscoped: bool) -> String {
         let source = self.source;
         let tokens: Vec<_> = tokens(source).collect();
@@ -216,45 +242,6 @@ impl ShaderSnippet {
     }
 }
 
-/// Validates a complete producer shader after snippets have been assembled.
-pub fn validate_shader<N: AsRef<str>, S: AsRef<str>>(name: N, source: S) {
-    #[cfg(any(debug_assertions, not(target_arch = "wasm32")))]
-    {
-        let whole = crate::Shader::assemble("snippet", source.as_ref());
-        validate(name.as_ref(), &whole.text, false);
-    }
-    let _ = (name, source);
-}
-
-#[cfg(any(debug_assertions, not(target_arch = "wasm32")))]
-// Keep the validator with the snippet that calls it. An ELF link can retain
-// unwind data from an archive pulled in by even an unused reference.
-#[inline]
-fn validate(name: &str, source: &str, signature: bool) {
-    use naga::valid::{Capabilities, ValidationFlags, Validator};
-    let check = if signature {
-        format!(
-            "{source}\nfn exact_check_signature() {{ let exact_value: vec4f = effect(vec4f(0.0), vec4f(0.0), vec2f(0.0), vec2f(0.0), array<vec4f, 8>()); }}"
-        )
-    } else {
-        source.to_owned()
-    };
-    let module = naga::front::wgsl::parse_str(&check).unwrap_or_else(|error| {
-        panic!(
-            "effect `{name}`, WGSL diagnostic: {}",
-            error.emit_to_string(&check)
-        )
-    });
-    Validator::new(ValidationFlags::all(), Capabilities::all())
-        .validate(&module)
-        .unwrap_or_else(|error| {
-            panic!("effect `{name}` has an invalid signature or module: {error}")
-        });
-}
-
-#[cfg(all(not(debug_assertions), target_arch = "wasm32"))]
-fn validate(_name: &str, _source: &str, _signature: bool) {}
-
 #[cfg(any(debug_assertions, not(target_arch = "wasm32")))]
 fn validate_fields<T: Data>(name: &str, fields: &[SnippetField]) {
     let Shape::Record(record) = T::shape() else {
@@ -272,6 +259,7 @@ fn validate_fields<T: Data>(name: &str, fields: &[SnippetField]) {
 fn validate_fields<T: Data>(_name: &str, _fields: &[SnippetField]) {}
 
 /// Byte ranges of the words, numbers and punctuation outside WGSL comments.
+#[cfg(not(exact_baked_shaders))]
 pub(crate) fn tokens(source: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
     let line_break = |c| matches!(c, '\n'..='\r' | '\u{85}' | '\u{2028}' | '\u{2029}');
     let space = move |c| line_break(c) || matches!(c, ' ' | '\t' | '\u{200e}' | '\u{200f}');
