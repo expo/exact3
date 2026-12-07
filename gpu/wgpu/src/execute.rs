@@ -296,107 +296,32 @@ impl WgpuDevice {
         None
     }
     fn pipeline(&mut self, frame: &Frame, h: Handle<RenderPipeline>, d: &PipelineDesc) {
-        let attributes: Vec<Vec<_>> = d
-            .vertices
-            .iter()
-            .map(|v| {
-                v.attributes
-                    .iter()
-                    .map(|a| wgpu::VertexAttribute {
-                        format: cv::vertex(a.format),
-                        offset: a.offset,
-                        shader_location: a.location,
-                    })
-                    .collect()
-            })
-            .collect();
-        let buffers: Vec<_> = d
-            .vertices
-            .iter()
-            .zip(&attributes)
-            .map(|(v, attributes)| {
-                Some(wgpu::VertexBufferLayout {
-                    array_stride: v.stride,
-                    step_mode: cv::step(v.step),
-                    attributes,
-                })
-            })
-            .collect();
-        let targets: Vec<_> = d
-            .targets
-            .iter()
-            .map(|t| {
-                Some(wgpu::ColorTargetState {
-                    format: cv::format(t.format),
-                    blend: t.blend.as_ref().map(|b| wgpu::BlendState {
-                        color: cv::blend(&b.color),
-                        alpha: cv::blend(&b.alpha),
-                    }),
-                    write_mask: wgpu::ColorWrites::from_bits_truncate(t.write_mask),
-                })
-            })
-            .collect();
-        let entry = |r| {
-            std::str::from_utf8(arena(frame, r).expect("validated range"))
-                .expect("validated entry point")
-        };
-        let p = self
-            .raw
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: None,
-                layout: Some(&self.resources.pipeline_layouts[&d.layout.index]),
-                vertex: wgpu::VertexState {
-                    module: &self.resources.shaders[&d.shader.index],
-                    entry_point: Some(entry(d.vertex_entry)),
-                    compilation_options: Default::default(),
-                    buffers: &buffers,
-                },
-                primitive: wgpu::PrimitiveState {
-                    topology: cv::topology(d.topology),
-                    strip_index_format: d.strip_index.map(cv::index),
-                    front_face: cv::front(d.front),
-                    cull_mode: match d.cull {
-                        Cull::None => None,
-                        Cull::Front => Some(wgpu::Face::Front),
-                        Cull::Back => Some(wgpu::Face::Back),
-                    },
-                    ..Default::default()
-                },
-                depth_stencil: d.depth.as_ref().map(|s| wgpu::DepthStencilState {
-                    format: cv::format(s.format),
-                    depth_write_enabled: Some(s.write),
-                    depth_compare: Some(cv::compare(s.compare)),
-                    stencil: wgpu::StencilState {
-                        front: cv::stencil(&s.stencil.front),
-                        back: cv::stencil(&s.stencil.back),
-                        read_mask: s.stencil.read_mask,
-                        write_mask: s.stencil.write_mask,
-                    },
-                    bias: wgpu::DepthBiasState {
-                        constant: self.bias_constant(s),
-                        slope_scale: self.bias_slope(s),
-                        clamp: 0.0,
-                    },
-                }),
-                multisample: wgpu::MultisampleState {
-                    count: cv::samples(d.samples),
-                    ..Default::default()
-                },
-                fragment: d.fragment_entry.map(|entry_range| wgpu::FragmentState {
-                    module: &self.resources.shaders[&d.shader.index],
-                    entry_point: Some(entry(entry_range)),
-                    compilation_options: Default::default(),
-                    targets: &targets,
-                }),
-                multiview_mask: None,
-                cache: None,
-            });
+        let p = build_render_pipeline(
+            &self.raw,
+            &self.resources.pipeline_layouts,
+            &self.resources.shaders,
+            self.zero_bias(),
+            frame,
+            d,
+        );
         self.resources.pipelines.insert(h.index, p);
     }
-    pub(crate) fn render(&mut self, d: &PassDesc, commands: &[Command]) {
-        let mut encoder = self
-            .raw
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    pub(crate) fn zero_bias(&self) -> bool {
+        #[cfg(debug_assertions)]
+        {
+            self.seed_bias
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            false
+        }
+    }
+    pub(crate) fn render(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        d: &PassDesc,
+        commands: &[Command],
+    ) {
         let colors: Vec<_> = d
             .colors
             .iter()
@@ -483,7 +408,6 @@ impl WgpuDevice {
                 }
             }
         }
-        self.queue.submit([encoder.finish()]);
         self.reply(ReplyBody::PassTime {
             pass: d.pass,
             nanos: None,
@@ -574,32 +498,25 @@ impl WgpuDevice {
             });
         });
     }
-    pub(crate) fn compute(&mut self, commands: &[Command]) {
-        let mut encoder = self.raw.create_command_encoder(&Default::default());
-        {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
-            for c in commands {
-                match c {
-                    Command::SetComputePipeline(h) => {
-                        pass.set_pipeline(&self.resources.compute_pipelines[&h.index]);
-                    }
-                    Command::SetComputeBindGroup(slot, h) => {
-                        pass.set_bind_group(*slot, &self.resources.groups[&h.index], &[]);
-                    }
-                    Command::DispatchWorkgroups(x, y, z) => {
-                        pass.dispatch_workgroups(*x, *y, *z);
-                    }
-                    Command::DispatchWorkgroupsIndirect(b, offset) => {
-                        pass.dispatch_workgroups_indirect(
-                            &self.resources.buffers[&b.index],
-                            *offset,
-                        );
-                    }
-                    _ => unreachable!("non-compute command inside compute pass"),
+    pub(crate) fn compute(&mut self, encoder: &mut wgpu::CommandEncoder, commands: &[Command]) {
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
+        for c in commands {
+            match c {
+                Command::SetComputePipeline(h) => {
+                    pass.set_pipeline(&self.resources.compute_pipelines[&h.index]);
                 }
+                Command::SetComputeBindGroup(slot, h) => {
+                    pass.set_bind_group(*slot, &self.resources.groups[&h.index], &[]);
+                }
+                Command::DispatchWorkgroups(x, y, z) => {
+                    pass.dispatch_workgroups(*x, *y, *z);
+                }
+                Command::DispatchWorkgroupsIndirect(b, offset) => {
+                    pass.dispatch_workgroups_indirect(&self.resources.buffers[&b.index], *offset);
+                }
+                _ => unreachable!("non-compute command inside compute pass"),
             }
         }
-        self.queue.submit([encoder.finish()]);
     }
     fn read_buffer(
         &mut self,
@@ -690,19 +607,105 @@ impl crate::Resources {
     }
 }
 
-impl WgpuDevice {
-    fn bias_constant(&self, state: &DepthState) -> i32 {
-        #[cfg(debug_assertions)]
-        if self.seed_bias {
-            return 0;
-        }
-        state.bias_constant
-    }
-    fn bias_slope(&self, state: &DepthState) -> f32 {
-        #[cfg(debug_assertions)]
-        if self.seed_bias {
-            return 0.0;
-        }
-        state.bias_slope.value()
-    }
+pub(crate) fn build_render_pipeline(
+    raw: &wgpu::Device,
+    layouts: &std::collections::BTreeMap<u32, wgpu::PipelineLayout>,
+    shaders: &std::collections::BTreeMap<u32, wgpu::ShaderModule>,
+    zero_bias: bool,
+    frame: &Frame,
+    d: &PipelineDesc,
+) -> wgpu::RenderPipeline {
+    let attributes: Vec<Vec<_>> = d
+        .vertices
+        .iter()
+        .map(|v| {
+            v.attributes
+                .iter()
+                .map(|a| wgpu::VertexAttribute {
+                    format: cv::vertex(a.format),
+                    offset: a.offset,
+                    shader_location: a.location,
+                })
+                .collect()
+        })
+        .collect();
+    let buffers: Vec<_> = d
+        .vertices
+        .iter()
+        .zip(&attributes)
+        .map(|(v, attributes)| {
+            Some(wgpu::VertexBufferLayout {
+                array_stride: v.stride,
+                step_mode: cv::step(v.step),
+                attributes,
+            })
+        })
+        .collect();
+    let targets: Vec<_> = d
+        .targets
+        .iter()
+        .map(|t| {
+            Some(wgpu::ColorTargetState {
+                format: cv::format(t.format),
+                blend: t.blend.as_ref().map(|b| wgpu::BlendState {
+                    color: cv::blend(&b.color),
+                    alpha: cv::blend(&b.alpha),
+                }),
+                write_mask: wgpu::ColorWrites::from_bits_truncate(t.write_mask),
+            })
+        })
+        .collect();
+    let entry = |r| {
+        std::str::from_utf8(arena(frame, r).expect("validated range"))
+            .expect("validated entry point")
+    };
+    raw.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: None,
+        layout: Some(&layouts[&d.layout.index]),
+        vertex: wgpu::VertexState {
+            module: &shaders[&d.shader.index],
+            entry_point: Some(entry(d.vertex_entry)),
+            compilation_options: Default::default(),
+            buffers: &buffers,
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: cv::topology(d.topology),
+            strip_index_format: d.strip_index.map(cv::index),
+            front_face: cv::front(d.front),
+            cull_mode: match d.cull {
+                Cull::None => None,
+                Cull::Front => Some(wgpu::Face::Front),
+                Cull::Back => Some(wgpu::Face::Back),
+            },
+            ..Default::default()
+        },
+        depth_stencil: d.depth.as_ref().map(|s| wgpu::DepthStencilState {
+            format: cv::format(s.format),
+            depth_write_enabled: Some(s.write),
+            depth_compare: Some(cv::compare(s.compare)),
+            stencil: wgpu::StencilState {
+                front: cv::stencil(&s.stencil.front),
+                back: cv::stencil(&s.stencil.back),
+                read_mask: s.stencil.read_mask,
+                write_mask: s.stencil.write_mask,
+            },
+            bias: wgpu::DepthBiasState {
+                constant: if zero_bias { 0 } else { s.bias_constant },
+                slope_scale: if zero_bias { 0.0 } else { s.bias_slope.value() },
+                clamp: 0.0,
+            },
+        }),
+        multisample: wgpu::MultisampleState {
+            count: cv::samples(d.samples),
+            ..Default::default()
+        },
+        fragment: d.fragment_entry.map(|entry_range| wgpu::FragmentState {
+            module: &shaders[&d.shader.index],
+            entry_point: Some(entry(entry_range)),
+            compilation_options: Default::default(),
+            targets: &targets,
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
 }

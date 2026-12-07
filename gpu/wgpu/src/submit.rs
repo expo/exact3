@@ -173,7 +173,14 @@ impl WgpuDevice {
             }
         };
         let mut scopes = vec![];
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut pending_pipelines: Vec<(usize, Handle<RenderPipeline>, &PipelineDesc)> = Vec::new();
         for (index, command) in frame.commands.iter().enumerate() {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Command::CreateRenderPipeline(h, d) = command {
+                pending_pipelines.push((index, *h, d));
+                continue;
+            }
             if create_key(command).is_some() {
                 let oom = self.raw.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
                 let internal = self.raw.push_error_scope(wgpu::ErrorFilter::Internal);
@@ -181,6 +188,82 @@ impl WgpuDevice {
                 self.command(frame, index);
                 for scope in [validation, internal, oom] {
                     scopes.push((index as u32, Box::pin(scope.pop()) as ErrorFuture));
+                }
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if !pending_pipelines.is_empty() {
+            #[cfg(debug_assertions)]
+            let serial = self.seed_serial_pipelines;
+            #[cfg(not(debug_assertions))]
+            let serial = false;
+            if pending_pipelines.len() == 1 || serial {
+                for (index, _, _) in pending_pipelines {
+                    let oom = self.raw.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+                    let internal = self.raw.push_error_scope(wgpu::ErrorFilter::Internal);
+                    let validation = self.raw.push_error_scope(wgpu::ErrorFilter::Validation);
+                    self.command(frame, index);
+                    for scope in [validation, internal, oom] {
+                        scopes.push((index as u32, Box::pin(scope.pop()) as ErrorFuture));
+                    }
+                }
+            } else {
+                // Shader modules and pipeline layouts created earlier in the frame are resident;
+                // each worker pushes thread-local error scopes so refusals carry exact indices.
+                let workers = std::thread::available_parallelism()
+                    .map(|n| n.get())
+                    .unwrap_or(4)
+                    .clamp(2, 6)
+                    .min(pending_pipelines.len());
+                let chunk_size = pending_pipelines.len().div_ceil(workers);
+                let built: Vec<(u32, u32, wgpu::RenderPipeline, [Option<wgpu::Error>; 3])> =
+                    std::thread::scope(|scope| {
+                        let raw = &self.raw;
+                        let layouts = &self.resources.pipeline_layouts;
+                        let shaders = &self.resources.shaders;
+                        let zero_bias = self.zero_bias();
+                        let mut handles = Vec::with_capacity(workers);
+                        for chunk in pending_pipelines.chunks(chunk_size) {
+                            handles.push(scope.spawn(move || {
+                                chunk
+                                    .iter()
+                                    .map(|&(cmd_idx, h, d)| {
+                                        let oom =
+                                            raw.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+                                        let internal =
+                                            raw.push_error_scope(wgpu::ErrorFilter::Internal);
+                                        let validation =
+                                            raw.push_error_scope(wgpu::ErrorFilter::Validation);
+                                        let pipeline = crate::execute::build_render_pipeline(
+                                            raw, layouts, shaders, zero_bias, frame, d,
+                                        );
+                                        let errors = [
+                                            poll_native_error(validation.pop()),
+                                            poll_native_error(internal.pop()),
+                                            poll_native_error(oom.pop()),
+                                        ];
+                                        (cmd_idx as u32, h.index, pipeline, errors)
+                                    })
+                                    .collect::<Vec<_>>()
+                            }));
+                        }
+                        handles
+                            .into_iter()
+                            .flat_map(|t| t.join().expect("pipeline compile worker"))
+                            .collect()
+                    });
+                for (cmd_idx, handle_idx, pipeline, errors) in built {
+                    self.resources.pipelines.insert(handle_idx, pipeline);
+                    for err in errors.into_iter().flatten() {
+                        scopes.push((
+                            cmd_idx,
+                            Box::pin(std::future::ready(Some(err))) as ErrorFuture,
+                        ));
+                    }
+                }
+                #[cfg(debug_assertions)]
+                {
+                    self.parallel_pipeline_batches += 1;
                 }
             }
         }
@@ -207,6 +290,45 @@ impl WgpuDevice {
             });
         }
     }
+    fn submit_pass_encoder(&mut self, start: u32, encoder: wgpu::CommandEncoder) {
+        let scope = self.raw.push_error_scope(wgpu::ErrorFilter::Validation);
+        self.queue.submit([encoder.finish()]);
+        self.errors
+            .push((self.current, start, Box::pin(scope.pop())));
+        #[cfg(debug_assertions)]
+        {
+            self.pass_submits += 1;
+        }
+    }
+    fn open_pass_encoder(
+        &self,
+        encoder: &mut Option<(u32, wgpu::CommandEncoder)>,
+        start: u32,
+    ) -> (u32, wgpu::CommandEncoder) {
+        encoder.take().unwrap_or_else(|| {
+            (
+                start,
+                self.raw
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
+            )
+        })
+    }
+    fn park_pass_encoder(
+        &mut self,
+        encoder: &mut Option<(u32, wgpu::CommandEncoder)>,
+        batch_start: u32,
+        enc: wgpu::CommandEncoder,
+    ) {
+        #[cfg(debug_assertions)]
+        let flush_each = self.seed_unbatched_passes;
+        #[cfg(not(debug_assertions))]
+        let flush_each = false;
+        if flush_each {
+            self.submit_pass_encoder(batch_start, enc);
+        } else {
+            *encoder = Some((batch_start, enc));
+        }
+    }
     fn finish(&mut self, frame: &Frame, changes: ResourceChanges, refusal: Option<Refusal>) {
         if let Some(refusal) = refusal {
             #[cfg(test)]
@@ -229,33 +351,55 @@ impl WgpuDevice {
             }
         }
         let mut picture = None;
+        let mut encoder: Option<(u32, wgpu::CommandEncoder)> = None;
         let mut i = 0;
         while i < frame.commands.len() {
             if create_key(&frame.commands[i]).is_some() {
                 i += 1;
                 continue;
             }
-            let scope = self.raw.push_error_scope(wgpu::ErrorFilter::Validation);
             let start = i;
             if let Command::BeginRenderPass(pass) = &frame.commands[i] {
+                let scope = self.raw.push_error_scope(wgpu::ErrorFilter::Validation);
                 let end = i
                     + 1
                     + frame.commands[i + 1..]
                         .iter()
                         .position(|c| matches!(c, Command::EndRenderPass))
                         .expect("validated pass end");
-                self.render(pass, &frame.commands[i + 1..end]);
+                let (batch_start, mut enc) = self.open_pass_encoder(&mut encoder, start as u32);
+                self.render(&mut enc, pass, &frame.commands[i + 1..end]);
+                self.errors
+                    .push((self.current, start as u32, Box::pin(scope.pop())));
+                self.park_pass_encoder(&mut encoder, batch_start, enc);
                 i = end;
             } else if matches!(frame.commands[i], Command::BeginComputePass(_)) {
+                let scope = self.raw.push_error_scope(wgpu::ErrorFilter::Validation);
                 let end = i
                     + 1
                     + frame.commands[i + 1..]
                         .iter()
                         .position(|c| matches!(c, Command::EndComputePass))
                         .expect("validated compute pass end");
-                self.compute(&frame.commands[i + 1..end]);
+                let (batch_start, mut enc) = self.open_pass_encoder(&mut encoder, start as u32);
+                self.compute(&mut enc, &frame.commands[i + 1..end]);
+                self.errors
+                    .push((self.current, start as u32, Box::pin(scope.pop())));
+                self.park_pass_encoder(&mut encoder, batch_start, enc);
                 i = end;
+            } else if matches!(frame.commands[i], Command::Destroy(_, _)) {
+                // Resources::remove drops wgpu handles without calling Buffer::destroy or
+                // Texture::destroy; recorded passes retain references until submit. If remove
+                // ever destroys backing buffers or textures directly, flush encoder first.
+                let scope = self.raw.push_error_scope(wgpu::ErrorFilter::Validation);
+                self.command(frame, i);
+                self.errors
+                    .push((self.current, start as u32, Box::pin(scope.pop())));
             } else if matches!(frame.commands[i], Command::WriteBuffer { .. }) {
+                if let Some((batch_start, enc)) = encoder.take() {
+                    self.submit_pass_encoder(batch_start, enc);
+                }
+                let scope = self.raw.push_error_scope(wgpu::ErrorFilter::Validation);
                 let mut end = i;
                 while let Some(c) = frame.commands.get(end) {
                     if let Command::WriteBuffer {
@@ -280,13 +424,22 @@ impl WgpuDevice {
                 }
                 self.uploads
                     .flush(&self.raw, &self.queue, &self.resources.buffers);
+                self.errors
+                    .push((self.current, start as u32, Box::pin(scope.pop())));
                 i = end - 1;
             } else {
+                if let Some((batch_start, enc)) = encoder.take() {
+                    self.submit_pass_encoder(batch_start, enc);
+                }
+                let scope = self.raw.push_error_scope(wgpu::ErrorFilter::Validation);
                 picture = self.command(frame, i).or(picture);
+                self.errors
+                    .push((self.current, start as u32, Box::pin(scope.pop())));
             }
-            self.errors
-                .push((self.current, start as u32, Box::pin(scope.pop())));
             i += 1;
+        }
+        if let Some((batch_start, enc)) = encoder.take() {
+            self.submit_pass_encoder(batch_start, enc);
         }
         self.table.commit(changes);
         self.reply(ReplyBody::Committed);
@@ -339,12 +492,19 @@ impl WgpuDevice {
     }
 }
 #[cfg(not(target_arch = "wasm32"))]
-fn wait_native(future: &mut ErrorFuture) {
-    // Native pop_error_scope is immediately ready. Preserve its result for the shared resolver.
+fn poll_native_error(
+    future: impl std::future::Future<Output = Option<wgpu::Error>>,
+) -> Option<wgpu::Error> {
+    let mut future = std::pin::pin!(future);
     let mut cx = Context::from_waker(Waker::noop());
-    let result = match future.as_mut().poll(&mut cx) {
+    match future.as_mut().poll(&mut cx) {
         Poll::Ready(result) => result,
         Poll::Pending => panic!("native error scope did not resolve inside submit"),
-    };
+    }
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn wait_native(future: &mut ErrorFuture) {
+    // Native pop_error_scope is immediately ready. Preserve its result for the shared resolver.
+    let result = poll_native_error(future.as_mut());
     *future = Box::pin(std::future::ready(result));
 }

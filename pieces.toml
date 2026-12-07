@@ -670,6 +670,7 @@ grow = [
     [179, "Keep a link whose invalidation failed for recovery to refuse, retire a callback begun while paused, hold the forecast target across poll deadlines, make the poll deadline only for an executor that reads it, and count in-flight uploads per LLP 1187.000."],
     [31, "Honor shorter silence bounds in forecast pacing while keeping the forecast target, and deterministically test three-buffer ring saturation per LLP 1187.000."],
     [242, "Implement surface-scoped rate and generation-end FrameExecutor hooks on MetalFrameExecutor and reconcile gpu ceiling after merging Vulkan pacing work."],
+    [190, "Batch consecutive render and compute passes onto one command encoder and compile native render pipeline batches in parallel in exact-gpu-wgpu"],
 ]
 
 [[piece]]
