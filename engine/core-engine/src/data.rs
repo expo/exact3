@@ -25,6 +25,13 @@ pub trait DataPath {
     fn deliver_reply(&mut self, cap: &Capability, reply: Reply) -> Verdict;
     fn issued_deadline(&self) -> Option<Deadline>;
     fn clock_due(&mut self, by_ms: Option<f64>) -> Option<Verdict>;
+    #[cfg(not(exact_core_no_std))]
+    fn clock_due_armed(
+        &mut self,
+        arm: &ArmedDeadline,
+        end: f64,
+        arrival: Option<Arrival>,
+    ) -> (Verdict, bool);
     fn live_due(&mut self, arrival_ms: f64);
     fn released_http(&mut self) -> Vec<Work<Capability>>;
     fn released_calls(&mut self) -> Vec<Call<Capability>>;
@@ -50,6 +57,19 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
             self.run_clock_due(by_ms)
         } else {
             None
+        }
+    }
+    #[cfg(not(exact_core_no_std))]
+    fn clock_due_armed(
+        &mut self,
+        arm: &ArmedDeadline,
+        end: f64,
+        arrival: Option<Arrival>,
+    ) -> (Verdict, bool) {
+        if const { SELECT & (exact_core_plan::TIMERS | exact_core_plan::CARRIED) != 0 } {
+            self.drive_due_with(end, Some((arm, arrival)))
+        } else {
+            (Verdict::Accepted, false)
         }
     }
     fn live_due(&mut self, arrival_ms: f64) {
@@ -82,6 +102,15 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
     }
     fn clock_due(&mut self, by_ms: Option<f64>) -> Option<Verdict> {
         self.run_clock_due(by_ms)
+    }
+    #[cfg(not(exact_core_no_std))]
+    fn clock_due_armed(
+        &mut self,
+        arm: &ArmedDeadline,
+        end: f64,
+        arrival: Option<Arrival>,
+    ) -> (Verdict, bool) {
+        self.drive_due_with(end, Some((arm, arrival)))
     }
     fn live_due(&mut self, arrival_ms: f64) {
         self.run_live_due(arrival_ms);
@@ -171,6 +200,14 @@ where
     }
 
     fn drive_due(&mut self, end: f64) -> (Verdict, bool) {
+        self.drive_due_with(end, None)
+    }
+
+    fn drive_due_with(
+        &mut self,
+        end: f64,
+        armed: Option<(&ArmedDeadline, Option<Arrival>)>,
+    ) -> (Verdict, bool) {
         let mut result = Verdict::Accepted;
         let mut timer_refused = false;
         let live = self.clock.is_some();
@@ -237,14 +274,31 @@ where
                         (verdict, Vec::new())
                     }
                 };
-                journal::record(
+                let (cause, arrival) = match armed {
+                    Some((arm, arrival)) => (
+                        Cause::ClockFired(Box::new(ClockFiring {
+                            arm: *arm,
+                            now_ms: at,
+                            step: Some(ClockStep {
+                                scheduled_ms: Some(at),
+                                by_ms: by,
+                            }),
+                            live: None,
+                            arrival,
+                        })),
+                        arrival,
+                    ),
+                    None => (Cause::Event(Event::Clock { by_ms: Some(by) }), None),
+                };
+                journal::record_with_arrival(
                     &mut self.turns,
                     index,
                     &self.url,
-                    Cause::Event(Event::Clock { by_ms: Some(by) }),
+                    cause,
                     verdict,
                     writes,
                     session.take_work_events(),
+                    arrival,
                 );
                 verdict == Verdict::Accepted
             });

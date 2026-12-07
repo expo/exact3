@@ -20,7 +20,7 @@ plan	chronobounce	app	0	0
 plan	duo-lab	app	4	37	layout.image-paint-order=12 list.row-image=1 node.Image=12 prop.imageSource=12
 plan	forma-starter	app	3	3	layout.image-paint-order=1 node.Image=1 prop.imageSource=1
 plan	hello	app	0	0
-plan	navigation-forms	app	5	5	handlers.event.submit=1 layout.image-paint-order=1 node.Image=1 prop.imageSource=1 regions.arm-shape=1
+plan	navigation-forms	app	4	4	layout.image-paint-order=1 node.Image=1 prop.imageSource=1 regions.arm-shape=1
 plan	notes	app	0	0
 plan	plant-life	app	4	31	layout.image-paint-order=10 node.Image=10 prop.imageSource=10 regions.arm-shape=1
 plan	product-tabs	app	0	0
@@ -28,7 +28,7 @@ plan	sdui-demo	app	0	0
 plan	shop	app	4	26	layout.image-paint-order=8 list.row-image=2 node.Image=8 prop.imageSource=8
 plan	studio	app	0	0
 plan	studio	whole.contract	0	0
-plan	web-fixture	app	6	19	handlers.event.submit=1 layout.image-paint-order=3 node.Head=8 node.Image=3 prop.imageSource=3 regions.arm-shape=1
+plan	web-fixture	app	5	18	layout.image-paint-order=3 node.Head=8 node.Image=3 prop.imageSource=3 regions.arm-shape=1
 plan	web-fixture/back-hint	app	0	0
 plan	web-fixture/clock	app	0	0
 plan	web-fixture/counter	app	0	0
@@ -44,7 +44,7 @@ plan	web-fixture/events	paging.contract	0	0
 plan	web-fixture/expr	app	0	0
 plan	web-fixture/feed	app	0	0
 plan	web-fixture/finite-values	app	0	0
-plan	web-fixture/form	app	1	1	handlers.event.submit=1
+plan	web-fixture/form	app	0	0
 plan	web-fixture/form/items	app	0	0
 plan	web-fixture/layout-defaults	app	0	0
 plan	web-fixture/list-default	app	0	0
@@ -544,7 +544,6 @@ missing	node.Image	12	55
 missing	prop.imageSource	12	55
 missing	layout.image-paint-order	10	47
 missing	regions.arm-shape	7	9
-missing	handlers.event.submit	3	3
 missing	node.Head	2	9
 missing	list.row-image	2	3
 missing	layout.positioned-viewport-geometry	1	1

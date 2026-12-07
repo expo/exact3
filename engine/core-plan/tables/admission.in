@@ -253,6 +253,7 @@ admission! {
         ("routes.navigation-effect", Metadata),
         ("handlers.event.input", Metadata),
         ("handlers.event.change", Metadata),
+        ("handlers.event.submit", Metadata),
         ("handlers.event.close", Metadata),
         ("handlers.event.cancel", Metadata),
         ("handlers.event.focus", Metadata),
@@ -329,7 +330,6 @@ admission! {
         "mutations.assigned",
     }
     native {
-        "handlers.event.submit",
     }
     field_events {
     }

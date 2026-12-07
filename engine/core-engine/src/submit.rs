@@ -8,7 +8,7 @@ use exact_plan::{BindingKind, EventKind, NodesId, Opcode, Operand};
 use exact_scene::flag;
 
 pub(super) struct Receiver {
-    epoch: reply_authority::ReplyEpoch,
+    pub(super) epoch: reply_authority::ReplyEpoch,
     pub captured: bool,
     #[cfg(exact_native)]
     pub refused: Vec<u64>,

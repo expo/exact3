@@ -325,6 +325,7 @@ grow = [
   [1841, "Admit Canvas/WebView boxes, synchronous host-owned facts (exactTime/exactDelivery/exactActivities/exactSurface), activity mutations, gesture transforms, ColourScope, and live time elements with width reservation in Core, closing all remaining workspace admission gaps."],
   [539, "Add pre-flush per-column split layout styles, native empty= placeholder admission and projection, foldable hinge geometry, and Router::launch_rooted secondary window boot (LLP 1212.003 D1)."],
   [26, "Admit Svg region containers, select IMAGES region templates on boot, accept XST component-use/contract-revision records, and enforce declared tabs in CoreEngine routing (Wave 5A)."],
+  [929, "Add CoreEngine armed-deadline clock arm, Lifecycle wrapper, non-native composition observations, standard exactViewport defaults, and ordinary submit admission (Wave 5B)."],
 ]
 
 [[piece]]

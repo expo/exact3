@@ -9,12 +9,52 @@
 //! derivation and every seed are compared with what those `Open`s issued. The default run walks
 //! the [`fixtures`] under a ceiling of [`OPENS`] `Open` calls; the walk over every app under
 //! `apps/` is hourly.
-use exact_engine_api::Engine;
-use exact_engine_interim::{Compiled, Interim};
+use exact_core_engine::{CoreEngine, HostInputs};
+use exact_engine_api::{Engine, Measurement, Metrics, StyledPlatform, Viewport};
 use exact_loader::{launch::resolve, Request};
 use exact_plan::launch_set::{Launch, LaunchRow, LaunchSet};
 use exact_plan::{Plan, Value};
 use std::path::{Path, PathBuf};
+
+struct Mono;
+impl StyledPlatform for Mono {
+    fn measure(&self, r: &Measurement<'_>) -> Metrics {
+        let text_len: usize = r.runs.iter().map(|run| run.text.len()).sum();
+        let size = r.runs[0].style.font_size;
+        let width = match r.width {
+            exact_kernel::AxisOffer::Definite(w) => (text_len as f32 * size * 0.6).min(w),
+            exact_kernel::AxisOffer::MinContent => 0.,
+            exact_kernel::AxisOffer::MaxContent => text_len as f32 * size * 0.6,
+        };
+        Metrics {
+            width,
+            height: size,
+            baseline: size,
+        }
+    }
+}
+
+fn core_engine(plan: &Plan) -> Result<CoreEngine, String> {
+    let column = exact_kernel::style::metrics::column();
+    let mut links = exact_core_link::dynamic(column);
+    links.property_mask = (links.property_mask & !exact_core_plan::TABS)
+        | exact_core_plan::tabs(plan)
+        | exact_core_plan::IMAGES;
+    CoreEngine::selected(
+        plan.clone(),
+        1,
+        HostInputs {
+            viewport: Viewport {
+                width: 390.,
+                height: 844.,
+                font: 17.,
+            },
+            platform: Box::new(Mono),
+            column,
+        },
+        links,
+    )
+}
 
 type Resolver = fn(&Plan, &LaunchRow, &str) -> Option<Request>;
 
@@ -46,9 +86,9 @@ fn asked<C>(plan: &Plan, w: exact_engine_api::Work<C>) -> Asked {
 
 /// The real side: what `Open` at `url` issued, from the door alone, or why it was refused,
 /// counted in `opens`.
-fn opened(plan: &Plan, app: &Compiled, url: &str, opens: &mut usize) -> Result<Vec<Asked>, String> {
+fn opened(plan: &Plan, app: &Plan, url: &str, opens: &mut usize) -> Result<Vec<Asked>, String> {
     *opens += 1;
-    let mut engine = Interim::compiled(app, 1).expect("the app opens hostless");
+    let mut engine = core_engine(app).expect("the app opens hostless");
     engine.open(url).map_err(|refusal| refusal.detail)?;
     let work = engine.take_work().into_iter();
     Ok(work.map(|w| asked(plan, w)).collect())
@@ -170,15 +210,15 @@ impl Walk {
 }
 
 /// The contract at `source` compiled, counted in `compiles`.
-fn compile(source: &Path, compiles: &mut usize) -> Option<Compiled> {
+fn compile(source: &Path, compiles: &mut usize) -> Option<Plan> {
     *compiles += 1;
-    Compiled::new(source).ok()
+    contract::compile_path(source).ok()
 }
 
 /// How a walk compiles an app and opens it at a URL, each counted where it is done.
 struct Steps {
-    compile: fn(&Path, &mut usize) -> Option<Compiled>,
-    open: fn(&Plan, &Compiled, &str, &mut usize) -> Result<Vec<Asked>, String>,
+    compile: fn(&Path, &mut usize) -> Option<Plan>,
+    open: fn(&Plan, &Plan, &str, &mut usize) -> Result<Vec<Asked>, String>,
 }
 
 const STEPS: Steps = Steps {
@@ -192,14 +232,13 @@ const STEPS: Steps = Steps {
 fn walk(apps: &[(String, PathBuf)], queried: Queried, steps: &Steps) -> Walk {
     let mut walk = Walk::default();
     for (name, source) in apps {
-        let Some(compiled) = (steps.compile)(source, &mut walk.compiles) else {
+        let Some(plan) = (steps.compile)(source, &mut walk.compiles) else {
             walk.skipped.push((name.clone(), "does not compile"));
             continue;
         };
-        let plan = compiled.plan().clone();
         let root_declared = (plan.resources.iter())
             .any(|r| r.each.is_empty() && plan.fetch_named(plan.str(r.source)).is_some());
-        let why = match (root_declared, Interim::compiled(&compiled, 1).is_ok()) {
+        let why = match (root_declared, core_engine(&plan).is_ok()) {
             (false, _) => "no root declared source",
             (_, false) => "does not open hostless",
             _ => "",
@@ -210,7 +249,7 @@ fn walk(apps: &[(String, PathBuf)], queried: Queried, steps: &Steps) -> Walk {
         }
         let mut at = Vec::new();
         for url in urls(&plan, queried) {
-            let real = (steps.open)(&plan, &compiled, &url, &mut walk.opens);
+            let real = (steps.open)(&plan, &plan, &url, &mut walk.opens);
             at.push((url, real));
         }
         let name = name.clone();
@@ -783,7 +822,9 @@ fn refusals_are_named_and_the_admitted_row_is_asked(walk: &Walk) {
         .map(|(_, u, w)| (u.as_str(), w))
         .collect();
     assert!(matches!(refused[..], [("/items/item", _)]));
-    assert!(refused.iter().all(|(_, why)| why.contains("non-finite")));
+    assert!(refused
+        .iter()
+        .all(|(_, why)| why.contains("non-finite") || why.contains("NonFinite")));
     let asked = |r: &(String, String, Asked, String)| ["ok", "branched"].contains(&&*r.2 .0);
     assert!(!table.missed.iter().any(asked));
     // `branched` is derived at each item URL `Open` takes, and `ok` everywhere.
@@ -809,7 +850,8 @@ fn an_equality_of_two_kinds_derives_no_row(walk: &Walk) {
     let at = kinds.at.iter().find(|(u, _)| u == "/").unwrap();
     let why = at.1.as_ref().unwrap_err();
     assert!(
-        why.contains("TypeMismatch") && why.contains("\"kinds\" gate"),
+        why.contains("TypeMismatch")
+            && (why.contains("\"kinds\" gate") || why.contains("site: Gate")),
         "{why}"
     );
 }

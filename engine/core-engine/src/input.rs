@@ -916,6 +916,30 @@ where
             {
                 self.field_observation(record, phase, text, writes)
             }
+            (Some(Observed::Composition | Observed::Value), Some(phase)) => {
+                if !self
+                    .scene
+                    .snapshot()
+                    .item(record.node)
+                    .is_some_and(|item| item.node.flags & exact_scene::flag::EDITABLE != 0)
+                {
+                    return Verdict::Dropped;
+                }
+                if (Observed::of(record.kind) == Some(Observed::Composition)
+                    && matches!(phase, Phase::Began | Phase::Changed))
+                    || phase == Phase::Cancelled
+                {
+                    Verdict::Accepted
+                } else {
+                    self.dispatch(
+                        &mut Event::Text {
+                            node: record.node,
+                            text: text.into(),
+                        },
+                        writes,
+                    )
+                }
+            }
             (Some(Observed::Focus), Some(_))
             | (Some(Observed::Navigation | Observed::Scroll), Some(Phase::Cancelled)) => {
                 Verdict::Accepted

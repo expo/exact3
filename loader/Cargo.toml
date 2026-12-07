@@ -19,7 +19,9 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_core_no_std)'] }
 [dev-dependencies]
 toml = "0.8"
 exact-engine-slice = { path = "../engine/slice" }
-exact-engine-interim = { path = "../engine/interim" }
+exact-core-engine = { path = "../engine/core-engine" }
+exact-core-link = { path = "../engine/core-link" }
+exact-core-plan = { path = "../engine/core-plan" }
 exact-runner = { path = "../runner" }
 contract = { path = "../contract/cli" }
 exact-kernel = { path = "../kernel" }

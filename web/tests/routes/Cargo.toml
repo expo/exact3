@@ -10,7 +10,6 @@ name = "routes"
 path = "check.rs"
 
 [dev-dependencies]
-exact-engine-interim = { path = "../../../engine/interim" }
 proc-macro2 = { version = "1", features = ["span-locations"] }
 syn = "2"
 exact-route = { path = "../../../route" }

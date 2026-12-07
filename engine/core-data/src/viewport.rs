@@ -25,10 +25,23 @@ pub fn project(plan: &Plan, ty: TypesId, [width, height]: [f32; 2]) -> Option<Va
             let value = match plan.str(field.name) {
                 "width" => Value::Number(width.into()),
                 "height" => Value::Number(height.into()),
+                "devicePixelRatio" => Value::NONE,
+                "keyboardHeight" | "safeAreaTop" | "safeAreaRight" | "safeAreaBottom"
+                | "safeAreaLeft" => Value::Number(0.),
+                "prefersReducedMotion" | "prefersReducedTransparency" => Value::Bool(false),
+                "prefersContrast" => Value::str("no-preference"),
+                "prefersColorScheme" => Value::str("light"),
+                "colorGamut" => Value::str("srgb"),
+                "dynamicRange" => Value::str("standard"),
+                "displayMode" => Value::str("browser"),
                 "devicePosture" => Value::str("continuous"),
                 "horizontalViewportSegments" | "verticalViewportSegments" => Value::Number(1.),
                 "pointer" => Value::str("fine"),
                 "hover" => Value::str("hover"),
+                "update" => Value::str("fast"),
+                "accessibilityTextSize" => Value::str("normal"),
+                "gpuTier" => Value::str("unknown"),
+                "segments" => Value::list(Vec::new()),
                 _ => return None,
             };
             value.conforms(plan, field.ty).then_some(value)

@@ -1,5 +1,5 @@
+use exact_core_engine::{CoreEngine, HostInputs, Lifecycle};
 use exact_engine_api::*;
-use exact_engine_interim::{Interim, Lifecycle, Linked, DEFAULT_VIEWPORT, WALK};
 use exact_loader::{
     faults::{Action, Faults, Row},
     Loaded, Loader,
@@ -8,22 +8,39 @@ use std::time::Instant;
 
 struct Measure;
 
-impl Platform for Measure {
-    fn measure(&self, text: &str, size: f32, width: f32) -> Metrics {
+impl StyledPlatform for Measure {
+    fn measure(&self, r: &Measurement<'_>) -> Metrics {
+        let len: usize = r.runs.iter().map(|run| run.text.len()).sum();
+        let size = r.runs[0].style.font_size;
+        let width = match r.width {
+            exact_kernel::AxisOffer::Definite(w) => (len as f32 * size * 0.5).min(w),
+            exact_kernel::AxisOffer::MinContent => 0.,
+            exact_kernel::AxisOffer::MaxContent => len as f32 * size * 0.5,
+        };
         Metrics {
-            width: (text.len() as f32 * size * 0.5).min(width),
+            width,
             height: size,
             baseline: size,
         }
     }
 }
 
-fn selected(source: &str) -> Lifecycle<Interim> {
-    let plan = contract::compile(source).unwrap().encode();
-    let links = Linked(Interim::required_links(&plan).unwrap(), WALK);
-    let engine =
-        Interim::from_plan_inputs::<false>(&plan, 7, Box::new(Measure), DEFAULT_VIEWPORT, links)
-            .unwrap();
+fn selected(source: &str) -> Lifecycle<CoreEngine> {
+    let plan = contract::compile(source).unwrap();
+    let engine = CoreEngine::new(
+        plan,
+        7,
+        HostInputs {
+            viewport: Viewport {
+                width: 390.,
+                height: 844.,
+                font: 17.,
+            },
+            platform: Box::new(Measure),
+            column: exact_kernel::style::metrics::column(),
+        },
+    )
+    .unwrap();
     let mut engine = Lifecycle::select(engine);
     engine.open("/").unwrap();
     let header = engine.take_revision().unwrap().unwrap().header;
@@ -231,7 +248,7 @@ fn held_replies_keep_their_ready_order_ahead_of_new_answers() {
             .post_session_activity(SessionActivity::Suspended),
         Verdict::Accepted
     );
-    let pump = |loaded: &mut Loaded<Lifecycle<Interim>>| {
+    let pump = |loaded: &mut Loaded<Lifecycle<CoreEngine>>| {
         loaded
             .loader
             .pump(&mut loaded.engine, &mut loaded.faults, 0)

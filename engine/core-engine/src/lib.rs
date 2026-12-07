@@ -24,6 +24,8 @@ pub mod app;
 pub use app::{ExactApp, NavSnapshot, WindowWaker, NAV_SNAPSHOT_SCHEMA};
 mod border;
 mod carried;
+#[cfg(not(exact_core_no_std))]
+mod clock_arm;
 mod covered;
 mod data;
 pub use data::{Capability, DataPath};
@@ -31,6 +33,10 @@ pub use data::{Capability, DataPath};
 pub mod ibex_carrier;
 mod input;
 mod journal;
+#[cfg(not(exact_core_no_std))]
+mod lifecycle;
+#[cfg(not(exact_core_no_std))]
+pub use lifecycle::{CoreLifecycle, Lifecycle, LifecycleDialogs, LifecyclePublisher};
 #[cfg(exact_native)]
 mod native;
 mod publication;
@@ -99,6 +105,12 @@ struct QueuedInput {
     secure: bool,
     #[cfg(not(exact_core_no_std))]
     captured: bool,
+    #[cfg(not(exact_core_no_std))]
+    wake: Option<(ArmedDeadline, f64)>,
+    #[cfg(not(exact_core_no_std))]
+    arrival: Option<Arrival>,
+    #[cfg(not(exact_core_no_std))]
+    order: clock_arm::PostedOrder,
 }
 
 /// `DATA` is the product's source selection, fixed at compile time: a product without
@@ -156,6 +168,8 @@ pub struct CoreEngine<
     /// The solver's refusal of the last resize, if one refused it.
     resize_refused: Option<LayoutRefusalKey>,
     clock: Option<Box<dyn FnMut() -> f64>>,
+    #[cfg(not(exact_core_no_std))]
+    clock_arm: clock_arm::ClockArm,
     scene: Scene,
     reply_epoch: Option<reply_authority::ReplyEpoch>,
     generation: u32,
@@ -400,6 +414,8 @@ where
             refused: Vec::new(),
             resize_refused: None,
             clock: None,
+            #[cfg(not(exact_core_no_std))]
+            clock_arm: clock_arm::ClockArm::default(),
             scene,
             generation,
             sites: publication::Sites::new(shared.clone(), used, links)?,
@@ -452,27 +468,38 @@ where
     }
 
     fn enqueue(&mut self, event: Event, secure: bool, _captured: bool) -> Verdict {
-        if self.queue.len() == QUEUE_BOUND {
-            return Verdict::QueueFull;
-        }
-        #[cfg(exact_native)]
-        let secure = secure || self.secure(&event);
-        let arrival_ms = if DATA
-            && self.links.data.is_some_and(|links| links.has_schedule())
-            && !matches!(event, Event::Clock { .. })
+        #[cfg(not(exact_core_no_std))]
         {
-            self.clock.as_mut().map(|sample| sample())
-        } else {
-            None
-        };
-        self.queue.push_back(QueuedInput {
-            arrival_ms,
-            event,
-            secure,
-            #[cfg(not(exact_core_no_std))]
-            captured: _captured,
-        });
-        Verdict::Queued
+            self.push_input(
+                event,
+                secure,
+                _captured,
+                None,
+                clock_arm::PostedOrder::Arrival,
+            )
+        }
+        #[cfg(exact_core_no_std)]
+        {
+            if self.queue.len() == QUEUE_BOUND {
+                return Verdict::QueueFull;
+            }
+            #[cfg(exact_native)]
+            let secure = secure || self.secure(&event);
+            let arrival_ms = if DATA
+                && self.links.data.is_some_and(|links| links.has_schedule())
+                && !matches!(event, Event::Clock { .. })
+            {
+                self.clock.as_mut().map(|sample| sample())
+            } else {
+                None
+            };
+            self.queue.push_back(QueuedInput {
+                arrival_ms,
+                event,
+                secure,
+            });
+            Verdict::Queued
+        }
     }
 
     /// Configure whether initial `open()` boots via `Router::launch_rooted` (secondary
@@ -587,9 +614,19 @@ where
     }
 
     fn record(&mut self, cause: Cause, verdict: Verdict, writes: Vec<Write>) {
+        self.record_with_arrival(cause, verdict, writes, None);
+    }
+
+    fn record_with_arrival(
+        &mut self,
+        cause: Cause,
+        verdict: Verdict,
+        writes: Vec<Write>,
+        arrival: Option<Arrival>,
+    ) {
         let effects = self.work_events();
         let index = self.recorded();
-        journal::record(
+        journal::record_with_arrival(
             &mut self.turns,
             index,
             &self.url,
@@ -597,7 +634,12 @@ where
             verdict,
             writes,
             effects,
+            arrival,
         );
+        #[cfg(not(exact_core_no_std))]
+        if matches!(verdict, Verdict::Accepted | Verdict::CommitRefused) {
+            self.retire_clock_arm();
+        }
     }
 }
 
@@ -647,17 +689,30 @@ where
                 return self.enqueue(event, false, false);
             }
         }
+        #[cfg(not(exact_core_no_std))]
+        if self.refuses_raw_clock(&event) {
+            return Verdict::AppRefused;
+        }
         if let Some(refused) = input::refused_at_posting(&event) {
             return refused;
         }
         self.enqueue(event, false, false)
     }
 
+    #[cfg(not(exact_core_no_std))]
+    fn post_worker(&mut self, event: Event, arrival: Option<Arrival>) -> Result<Verdict, Event> {
+        self.post_worker_input(event, arrival)
+    }
+
     fn run(&mut self) -> Verdict {
         self.sync_auth_fence();
-        let Some(queued) = self.queue.pop_front() else {
+        let Some(mut queued) = self.queue.pop_front() else {
             return Verdict::Idle;
         };
+        #[cfg(not(exact_core_no_std))]
+        if let Some((arm, end)) = queued.wake {
+            return self.fire_deadline(arm, end);
+        }
         #[cfg(not(exact_core_no_std))]
         let mut event = match self.admit_shown_input(queued.event, queued.captured) {
             Ok(event) => event,
@@ -667,6 +722,10 @@ where
         let mut event = queued.event;
         if self.session.is_none() && matches!(event, Event::Clock { .. }) {
             return Verdict::Ended;
+        }
+        #[cfg(not(exact_core_no_std))]
+        if queued.arrival.is_some() {
+            self.settle_timed_arrival(&mut queued.arrival, queued.order);
         }
         if DATA || const { SELECT & exact_core_plan::TIMERS != 0 } {
             if let Some(arrival) = queued.arrival_ms {
@@ -705,7 +764,11 @@ where
         if secure {
             input::mask(&mut event, &mut writes);
         }
-        self.record(Cause::Event(event), verdict, writes);
+        #[cfg(not(exact_core_no_std))]
+        let arrival = queued.arrival;
+        #[cfg(exact_core_no_std)]
+        let arrival = None;
+        self.record_with_arrival(Cause::Event(event), verdict, writes, arrival);
         verdict
     }
 
@@ -910,6 +973,8 @@ where
             self.covered_headers.clear();
         }
         self.session = Some(session);
+        #[cfg(not(exact_core_no_std))]
+        self.install_before_open_clock();
         self.url = canonical.clone();
         self.sync_window_target();
         self.publication.changed(false);
@@ -969,11 +1034,18 @@ where
     Self: DataPath,
 {
     fn live_clock(&mut self, clock: Box<dyn FnMut() -> f64>) -> Verdict {
-        if self.session.is_none() {
-            return Verdict::Ended;
+        #[cfg(not(exact_core_no_std))]
+        {
+            return self.lend_clock(clock);
         }
-        self.clock = Some(clock);
-        Verdict::Accepted
+        #[cfg(exact_core_no_std)]
+        {
+            if self.session.is_none() {
+                return Verdict::Ended;
+            }
+            self.clock = Some(clock);
+            Verdict::Accepted
+        }
     }
 
     fn deadline(&self) -> Option<Deadline> {
@@ -981,12 +1053,25 @@ where
     }
 
     fn armed_deadline(&mut self) -> Option<ArmedDeadline> {
+        #[cfg(not(exact_core_no_std))]
+        {
+            return self.capture_arm();
+        }
+        #[cfg(exact_core_no_std)]
         None
     }
 
-    /// Mutation deadlines resume through a posted clock interval.
-    fn post_deadline(&mut self, _: ArmedDeadline, _: f64) -> Verdict {
-        Verdict::AppRefused
+    /// Mutation deadlines resume through a posted clock interval or armed deadline wake.
+    fn post_deadline(&mut self, arm: ArmedDeadline, now_ms: f64) -> Verdict {
+        #[cfg(not(exact_core_no_std))]
+        {
+            return self.queue_deadline(arm, now_ms);
+        }
+        #[cfg(exact_core_no_std)]
+        {
+            let _ = (arm, now_ms);
+            Verdict::AppRefused
+        }
     }
 }
 
