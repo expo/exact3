@@ -863,6 +863,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-apple-auth"
+version = "0.1.0"
+dependencies = [
+ "exact-auth-oauth",
+ "exact-auth-test-idp",
+ "exact-secrets",
+ "libc",
+ "tempfile",
+ "ureq",
+ "url",
+]
+
+[[package]]
 name = "exact-apple-delivery"
 version = "0.1.0"
 dependencies = [
@@ -1633,9 +1646,10 @@ name = "exact-engine-host"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-core-engine",
+ "exact-core-link",
  "exact-diag",
  "exact-engine-api",
- "exact-engine-interim",
  "exact-kernel",
  "exact-location",
  "exact-plan",
@@ -1764,10 +1778,10 @@ name = "exact-engine-wire"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-core-engine",
  "exact-engine-api",
- "exact-engine-calls",
  "exact-engine-carrier",
- "exact-engine-interim",
+ "exact-kernel",
  "exact-plan",
  "exact-runner",
  "quote",
@@ -1781,11 +1795,11 @@ name = "exact-engine-worker"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-core-engine",
  "exact-engine-api",
- "exact-engine-interim",
  "exact-engine-slice",
+ "exact-kernel",
  "exact-plan",
- "exact-runner",
  "exact-scene",
 ]
 
@@ -2247,8 +2261,10 @@ name = "exact-loader"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-core-engine",
+ "exact-core-link",
+ "exact-core-plan",
  "exact-engine-api",
- "exact-engine-interim",
  "exact-engine-slice",
  "exact-kernel",
  "exact-location",
@@ -2506,8 +2522,8 @@ name = "exact-painted"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-core-engine",
  "exact-engine-api",
- "exact-engine-interim",
  "exact-engine-slice",
  "exact-kernel",
  "exact-plan",
@@ -3301,8 +3317,10 @@ name = "exact-scene"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-core-engine",
+ "exact-core-link",
+ "exact-core-plan",
  "exact-engine-api",
- "exact-engine-interim",
  "exact-engine-slice",
  "exact-kernel",
  "exact-plan",
@@ -3355,11 +3373,15 @@ dependencies = [
  "contract",
  "exact-android-session",
  "exact-core",
+ "exact-engine-wire",
+ "exact-kernel",
  "exact-markdown",
+ "exact-plan",
  "exact-sdui-host",
  "exact-sdui-wire",
  "exact-static-web",
  "exact-vector",
+ "serde",
  "serde_json",
  "tempfile",
 ]
@@ -3377,7 +3399,6 @@ dependencies = [
 name = "exact-secrets"
 version = "0.1.0"
 dependencies = [
- "cc",
  "exact-data",
  "exact-grants",
  "exact-runner",
@@ -4019,10 +4040,11 @@ name = "exact-vector"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-core-engine",
  "exact-engine-api",
- "exact-engine-interim",
  "exact-kernel",
  "exact-plan",
+ "exact-runner",
  "serde",
  "serde_json",
 ]
@@ -4110,7 +4132,6 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "exact-engine-host",
- "exact-engine-interim",
  "exact-kernel",
  "exact-location",
  "exact-op",
@@ -4397,7 +4418,7 @@ dependencies = [
 [[package]]
 name = "ibex-bc"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?rev=4c7aec7b0aa876d06f1224813cb05b07732a6352#4c7aec7b0aa876d06f1224813cb05b07732a6352"
+source = "git+https://github.com/expo/ibex3?rev=7939faad3fbe13a2be626a11c6d9d178b7dae0ff#7939faad3fbe13a2be626a11c6d9d178b7dae0ff"
 dependencies = [
  "ibex-value",
 ]
@@ -4405,7 +4426,7 @@ dependencies = [
 [[package]]
 name = "ibex-compile"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?rev=4c7aec7b0aa876d06f1224813cb05b07732a6352#4c7aec7b0aa876d06f1224813cb05b07732a6352"
+source = "git+https://github.com/expo/ibex3?rev=7939faad3fbe13a2be626a11c6d9d178b7dae0ff#7939faad3fbe13a2be626a11c6d9d178b7dae0ff"
 dependencies = [
  "ibex-bc",
  "ibex-value",
@@ -4420,7 +4441,7 @@ dependencies = [
 [[package]]
 name = "ibex-heap"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?rev=4c7aec7b0aa876d06f1224813cb05b07732a6352#4c7aec7b0aa876d06f1224813cb05b07732a6352"
+source = "git+https://github.com/expo/ibex3?rev=7939faad3fbe13a2be626a11c6d9d178b7dae0ff#7939faad3fbe13a2be626a11c6d9d178b7dae0ff"
 dependencies = [
  "ibex-value",
  "libc",
@@ -4429,7 +4450,7 @@ dependencies = [
 [[package]]
 name = "ibex-seam"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?rev=4c7aec7b0aa876d06f1224813cb05b07732a6352#4c7aec7b0aa876d06f1224813cb05b07732a6352"
+source = "git+https://github.com/expo/ibex3?rev=7939faad3fbe13a2be626a11c6d9d178b7dae0ff#7939faad3fbe13a2be626a11c6d9d178b7dae0ff"
 dependencies = [
  "ibex-heap",
  "ibex-value",
@@ -4439,12 +4460,12 @@ dependencies = [
 [[package]]
 name = "ibex-value"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?rev=4c7aec7b0aa876d06f1224813cb05b07732a6352#4c7aec7b0aa876d06f1224813cb05b07732a6352"
+source = "git+https://github.com/expo/ibex3?rev=7939faad3fbe13a2be626a11c6d9d178b7dae0ff#7939faad3fbe13a2be626a11c6d9d178b7dae0ff"
 
 [[package]]
 name = "ibex-vm"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?rev=4c7aec7b0aa876d06f1224813cb05b07732a6352#4c7aec7b0aa876d06f1224813cb05b07732a6352"
+source = "git+https://github.com/expo/ibex3?rev=7939faad3fbe13a2be626a11c6d9d178b7dae0ff#7939faad3fbe13a2be626a11c6d9d178b7dae0ff"
 dependencies = [
  "cc",
  "ibex-bc",

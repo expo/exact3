@@ -12,7 +12,10 @@ convert!(format, Format, Format,
     Rgba8Unorm => R8G8B8A8_UNORM, Rgba8UnormSrgb => R8G8B8A8_SRGB,
     Bgra8Unorm => B8G8R8A8_UNORM, Bgra8UnormSrgb => B8G8R8A8_SRGB,
     Depth32Float => D32_SFLOAT, R8Unorm => R8_UNORM, Rgba16Float => R16G16B16A16_SFLOAT,
-    Rg16Float => R16G16_SFLOAT, R32Uint => R32_UINT, R32Float => R32_SFLOAT);
+    Rg16Float => R16G16_SFLOAT, R32Uint => R32_UINT, R32Float => R32_SFLOAT,
+    Astc4x4Unorm => ASTC_4X4_UNORM_BLOCK, Astc4x4UnormSrgb => ASTC_4X4_SRGB_BLOCK,
+    Astc8x8Unorm => ASTC_8X8_UNORM_BLOCK, Astc8x8UnormSrgb => ASTC_8X8_SRGB_BLOCK,
+    Bc7RgbaUnorm => BC7_UNORM_BLOCK, Bc7RgbaUnormSrgb => BC7_SRGB_BLOCK);
 convert!(samples, SampleCount, SampleCountFlags, One => TYPE_1, Two => TYPE_2, Four => TYPE_4);
 convert!(vertex, VertexFormat, Format,
     Float32 => R32_SFLOAT, Float32x2 => R32G32_SFLOAT, Float32x3 => R32G32B32_SFLOAT,

@@ -1,7 +1,7 @@
 check = "cargo test -p exact-auth-oauth"
-measured_ms = 586
-budget_ms = 1200
-readings_ms = [586, 536, 503, 499, 479]
+measured_ms = 1280
+budget_ms = 2600
+readings_ms = [1274, 1257, 1280, 1247, 1239]
 
 gate = true
 

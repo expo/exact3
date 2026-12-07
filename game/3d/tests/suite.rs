@@ -60,6 +60,8 @@ mod cluster_slack;
 mod cluster_slices;
 #[path = "clusters.rs"]
 mod clusters;
+#[path = "compressed_models.rs"]
+mod compressed_models;
 #[path = "cover.rs"]
 mod cover;
 #[path = "culling.rs"]
@@ -74,6 +76,8 @@ mod flip;
 mod glossy;
 #[path = "glow.rs"]
 mod glow;
+#[path = "ibl_and_surface_fx.rs"]
+mod ibl_and_surface_fx;
 #[path = "light.rs"]
 mod light;
 #[path = "lobe.rs"]

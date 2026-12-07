@@ -150,10 +150,10 @@ fn hoist_inline_styles(html: &str) -> String {
 /// Upgrade `mutation-dom.js` / `resource.js` `node.setAttribute(name,value)` calls on SDUI
 /// documents so `name==="style"` writes via CSP3-exempt CSSOM `node.style.setProperty(...)`
 /// instead of `setAttribute("style", ...)` (`LLP 1210.000` D5.2, `P9`: 0 B on non-SDUI apps).
-fn rewrite_dynamic_styles_to_cssom(html: &str) -> String {
+pub(crate) fn rewrite_dynamic_styles_to_cssom(html: &str) -> String {
     const NEEDLE: &str =
         "if(node.getAttribute(name)!==String(value))node.setAttribute(name,value);";
-    const CSSOM: &str = "if(name==='style'){const sv=String(value);if(node._x3st!==sv){node._x3st=sv;for(let p=node.style.length-1;p>=0;p--)node.style.removeProperty(node.style[p]);for(const d of sv.split(';')){const c=d.indexOf(':');if(c>0)node.style.setProperty(d.slice(0,c).trim(),d.slice(c+1).trim());}}}else if(node.getAttribute(name)!==String(value))node.setAttribute(name,value);";
+    const CSSOM: &str = "if(name==='style'){const sv=String(value);const bad=/[\\\\;{}<>]|[\\x00-\\x1f\\x7f]|url\\(|image-set\\(|@import|expression\\(|javascript:|data:|\\/\\*/i;if(node._x3st!==sv){node._x3st=sv;for(let p=node.style.length-1;p>=0;p--)node.style.removeProperty(node.style[p]);for(const d of sv.split(';')){const c=d.indexOf(':');if(c>0){const k=d.slice(0,c).trim(),val=d.slice(c+1).trim();if(k&&val.length<=256&&!bad.test(k)&&!bad.test(val))node.style.setProperty(k,val);}}}}else if(node.getAttribute(name)!==String(value))node.setAttribute(name,value);";
     html.replace(NEEDLE, CSSOM)
 }
 
@@ -284,9 +284,7 @@ pub(crate) fn attach_if_used(
             .collect();
         let mut script_hashes = vec![import_map_hash.clone()];
         for body in extract_inline_blocks(&updated, "script", |attrs| {
-            !attrs.contains("src=")
-                && !attrs.contains("type=\"importmap\"")
-                && !attrs.contains("type=\"application/json\"")
+            !attrs.contains("src=") && !attrs.contains("type=\"application/json\"")
         }) {
             let h = sha256_b64(body.as_bytes());
             if !script_hashes.contains(&h) {

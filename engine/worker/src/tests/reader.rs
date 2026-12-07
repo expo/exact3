@@ -1,72 +1,33 @@
 #![allow(unexpected_cfgs)]
 
 use super::*;
-use exact_engine_interim::{
-    Answering, Calling, Capability, ClockArm, Links, TicketHistory, DEFAULT_VIEWPORT,
-};
-use exact_plan::{Plan, Value};
-use exact_runner::{DataError, DataSource, Outcome, RequestOut, Runner};
+use exact_core_engine::{CoreEngine, HostInputs};
 use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
     Weak,
 };
 
-#[derive(Default)]
-struct CallbackSource {
-    post: RefCell<Option<Box<dyn FnOnce()>>>,
+const DEFAULT_VIEWPORT: Viewport = Viewport {
+    width: 390.,
+    height: 844.,
+    font: 17.,
+};
+
+struct CallbackPlatform {
+    post: Rc<RefCell<Option<Box<dyn FnOnce()>>>>,
 }
 
-impl DataSource for CallbackSource {
-    fn query(&mut self, _: &str, args: &[Value]) -> Result<Value, DataError> {
-        if let [Value::Number(1.)] = args {
-            if let Some(callback) = self.post.get_mut().take() {
+impl StyledPlatform for CallbackPlatform {
+    fn measure(&self, r: &Measurement<'_>) -> Metrics {
+        let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
+        if text == "1/0" {
+            if let Some(callback) = self.post.borrow_mut().take() {
                 callback();
             }
         }
-        Ok(args[0].clone())
-    }
-
-    fn selects_timer_index() -> bool {
-        true
-    }
-}
-
-impl TicketHistory for CallbackSource {
-    fn finished_ticket(&mut self, _: Ticket, _: Verdict) {}
-    fn ticket_verdict(&self, _: Ticket) -> Option<Verdict> {
-        None
-    }
-    #[cfg(exact_app_calls)]
-    fn keep_finished_tickets(&self) -> bool {
-        false
-    }
-    #[cfg(exact_app_calls)]
-    fn visit_ticket(&self) {}
-}
-
-impl Answering for CallbackSource {
-    type Clock = ClockArm;
-    const CALLS: bool = false;
-    const LEGACY_CLOCK: bool = false;
-    fn fresh() -> Self {
-        Self::default()
-    }
-    fn issued(&mut self, _: &RequestOut, _: &Capability) -> bool {
-        false
-    }
-    fn released(&mut self) -> Vec<exact_engine_api::Call<Capability>> {
-        vec![]
-    }
-    fn land(&mut self, _: &Plan, _: Ticket, reply: Reply) -> Result<Outcome, String> {
-        exact_engine_interim::http(reply)
-    }
-    fn wrote(_: &mut Runner<Self>, _: Verdict, _: &mut Vec<Write>) {}
-}
-
-struct Fixed;
-impl Platform for Fixed {
-    fn measure(&self, text: &str, size: f32, _: f32) -> Metrics {
+        let size = r.runs[0].style.font_size;
         Metrics {
             width: text.len() as f32 * size,
             height: size,
@@ -97,13 +58,10 @@ fn reader_clockless_worker_does_not_order_a_press_after_a_due_timer() {
 }
 
 fn callback_post(rows: usize, advance_inside_callback: bool, timed_worker: bool) {
-    let mut source = r#"source callback(n: number) as shape number
-  url "https://fixture.example/{n}"
-component App
+    let mut source = r#"component App
   state first = 0
   state second = 0
   state armed = true
-  resource value = callback(first) as shape number else empty()
   action tick
     first = 1
   action late
@@ -120,15 +78,13 @@ component App
     column
       button "Cancel" testId="cancel" press=cancel
       button "Observe" testId="observe" press=observe
-      text `${value}/${second}`
+      text `${first}/${second}`
 "#
     .to_owned();
     source.push_str(&format!(
         "      for row in range({rows}) key=row\n        text `${{row}}`\n"
     ));
-    let mut plan = contract::compile(&source).unwrap();
-    plan.fetches.clear();
-    let plan = plan.encode();
+    let plan = contract::compile(&source).unwrap();
     let time = Arc::new(AtomicU64::new(0));
     let read = time.clone();
     let queued_at = time.clone();
@@ -137,14 +93,22 @@ component App
     let read_at_enqueue = samples.clone();
     let pause = Arc::new(AtomicBool::new(false));
     let pause_on_wake = pause.clone();
-    let (worker_tx, worker_rx) = channel::<Weak<Worker<Calling<CallbackSource>>>>();
+    let (worker_tx, worker_rx) = channel::<Weak<Worker<CoreEngine>>>();
     let (paused, after_wake) = channel();
     let (resume, continue_worker) = channel();
     let continue_worker = Mutex::new(continue_worker);
     let construct = move || {
-        let mut engine =
-            Calling::<CallbackSource>::new(&plan, 7, Box::new(Fixed), DEFAULT_VIEWPORT, Links::ALL)
-                .unwrap();
+        let post: Rc<RefCell<Option<Box<dyn FnOnce()>>>> = Rc::new(RefCell::new(None));
+        let mut engine = CoreEngine::new(
+            plan,
+            7,
+            HostInputs {
+                viewport: DEFAULT_VIEWPORT,
+                platform: Box::new(CallbackPlatform { post: post.clone() }),
+                column: exact_kernel::style::metrics::column(),
+            },
+        )
+        .unwrap();
         engine.open("/").unwrap();
         let shown = engine.take_revision().unwrap().unwrap().header;
         assert_eq!(
@@ -164,20 +128,16 @@ component App
             panic!("missing cancel button")
         };
         let handle = worker_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        engine
-            .source()
-            .unwrap()
-            .post
-            .replace(Some(Box::new(move || {
-                handle
-                    .upgrade()
-                    .unwrap()
-                    .post(Event::Press { node })
-                    .unwrap();
-                if advance_inside_callback {
-                    completion.store(10, Ordering::Relaxed);
-                }
-            })));
+        post.replace(Some(Box::new(move || {
+            handle
+                .upgrade()
+                .unwrap()
+                .post(Event::Press { node })
+                .unwrap();
+            if advance_inside_callback {
+                completion.store(10, Ordering::Relaxed);
+            }
+        })));
         assert_eq!(
             engine.live_clock(Box::new(move || read.load(Ordering::Relaxed) as f64)),
             Verdict::Accepted

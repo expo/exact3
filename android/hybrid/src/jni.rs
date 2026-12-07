@@ -60,12 +60,14 @@ const FN_SET_OBJECT_ARRAY_ELEMENT: usize = 174;
 const FN_NEW_BYTE_ARRAY: usize = 176;
 const FN_NEW_INT_ARRAY: usize = 179;
 const FN_NEW_FLOAT_ARRAY: usize = 181;
+const FN_NEW_DOUBLE_ARRAY: usize = 182;
 const FN_GET_BYTE_ARRAY_ELEMENTS: usize = 184;
 const FN_RELEASE_BYTE_ARRAY_ELEMENTS: usize = 192;
 const FN_GET_LONG_ARRAY_REGION: usize = 204;
 const FN_GET_FLOAT_ARRAY_REGION: usize = 205;
 const FN_SET_BYTE_ARRAY_REGION: usize = 208;
 const FN_SET_INT_ARRAY_REGION: usize = 211;
+const FN_SET_LONG_ARRAY_REGION: usize = 212;
 const FN_SET_FLOAT_ARRAY_REGION: usize = 213;
 const FN_SET_DOUBLE_ARRAY_REGION: usize = 214;
 const FN_GET_JAVA_VM: usize = 219;
@@ -875,6 +877,215 @@ pub unsafe extern "C" fn Java_exact_android_Native_gestureObserveStyle(
     }
     let session = &mut *(handle as *mut HybridGestureSession);
     u8::from(session.observe_style(node_id as u64, prop_code as u32, x, y, now_s))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_gestureSyncReorder(
+    env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    data: JByteArray,
+    now_s: JDouble,
+) -> JBoolean {
+    if handle == 0 || data.is_null() {
+        return 0;
+    }
+    let bytes = read_byte_array(env, data);
+    let session = &mut *(handle as *mut HybridGestureSession);
+    u8::from(session.sync_reorder_bytes(&bytes, now_s))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_gestureReorderStepPointer(
+    env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    pointer_id: JInt,
+    phase: JInt,
+    root_x: JDouble,
+    root_y: JDouble,
+    time_s: JDouble,
+    hit_nodes: JLongArray,
+) -> JInt {
+    if handle == 0 || phase < 0 {
+        return 0;
+    }
+    let mut hit: Vec<u64> = Vec::new();
+    if !hit_nodes.is_null() {
+        let len_fn: extern "C" fn(JNIEnv, *mut c_void) -> JSize =
+            std::mem::transmute(env_fn(env, FN_GET_ARRAY_LENGTH));
+        let len = len_fn(env, hit_nodes).max(0) as usize;
+        if len > 0 {
+            let mut raw = vec![0i64; len];
+            let get: extern "C" fn(JNIEnv, JLongArray, JSize, JSize, *mut JLong) =
+                std::mem::transmute(env_fn(env, FN_GET_LONG_ARRAY_REGION));
+            get(env, hit_nodes, 0, len as JSize, raw.as_mut_ptr());
+            hit.extend(raw.into_iter().map(|v| v as u64));
+        }
+    }
+    let session = &mut *(handle as *mut HybridGestureSession);
+    session.reorder_step_pointer(
+        pointer_id as u32,
+        phase as u32,
+        root_x,
+        root_y,
+        time_s,
+        &hit,
+    ) as JInt
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_gestureReorderStepScroll(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    list_node: JLong,
+    scroll_y: JDouble,
+    now_s: JDouble,
+) -> JBoolean {
+    if handle == 0 {
+        return 0;
+    }
+    let session = &mut *(handle as *mut HybridGestureSession);
+    u8::from(session.reorder_step_scroll(list_node as u64, scroll_y, now_s))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_gestureReorderRejectHold(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    now_s: JDouble,
+) {
+    if handle != 0 {
+        let session = &mut *(handle as *mut HybridGestureSession);
+        session.reorder_reject_hold(now_s);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_gestureReorderCancel(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    now_s: JDouble,
+) {
+    if handle != 0 {
+        let session = &mut *(handle as *mut HybridGestureSession);
+        session.reorder_cancel(now_s);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_gestureReorderAutoscroll(
+    env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    out3: JDoubleArray,
+) -> JBoolean {
+    if handle == 0 || out3.is_null() {
+        return 0;
+    }
+    let session = &*(handle as *const HybridGestureSession);
+    let Some(vals) = session.reorder_autoscroll() else {
+        return 0;
+    };
+    let set: extern "C" fn(JNIEnv, JDoubleArray, JSize, JSize, *const JDouble) =
+        std::mem::transmute(env_fn(env, FN_SET_DOUBLE_ARRAY_REGION));
+    set(env, out3, 0, 3, vals.as_ptr());
+    1
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_gestureReorderLifted(
+    env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    now_s: JDouble,
+    out_nodes4: JLongArray,
+    out_vals9: JDoubleArray,
+) -> JBoolean {
+    if handle == 0 || out_nodes4.is_null() || out_vals9.is_null() {
+        return 0;
+    }
+    let session = &mut *(handle as *mut HybridGestureSession);
+    let Some((nodes, vals)) = session.reorder_lifted(now_s) else {
+        return 0;
+    };
+    let set_l: extern "C" fn(JNIEnv, JLongArray, JSize, JSize, *const JLong) =
+        std::mem::transmute(env_fn(env, FN_SET_LONG_ARRAY_REGION));
+    set_l(env, out_nodes4, 0, 4, nodes.as_ptr());
+    let set_d: extern "C" fn(JNIEnv, JDoubleArray, JSize, JSize, *const JDouble) =
+        std::mem::transmute(env_fn(env, FN_SET_DOUBLE_ARRAY_REGION));
+    set_d(env, out_vals9, 0, 9, vals.as_ptr());
+    1
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_gestureReorderSiblingOffsets(
+    env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    now_s: JDouble,
+) -> JDoubleArray {
+    if handle == 0 {
+        return ptr::null_mut();
+    }
+    let session = &mut *(handle as *mut HybridGestureSession);
+    let vals = session.reorder_sibling_offsets(now_s);
+    let mk: extern "C" fn(JNIEnv, JSize) -> JDoubleArray =
+        std::mem::transmute(env_fn(env, FN_NEW_DOUBLE_ARRAY));
+    let arr = mk(env, vals.len() as JSize);
+    if !arr.is_null() {
+        let set: extern "C" fn(JNIEnv, JDoubleArray, JSize, JSize, *const JDouble) =
+            std::mem::transmute(env_fn(env, FN_SET_DOUBLE_ARRAY_REGION));
+        set(env, arr, 0, vals.len() as JSize, vals.as_ptr());
+    }
+    arr
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_gestureReorderActions(
+    env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    handle_node: JLong,
+) -> JObjectArray {
+    if handle == 0 {
+        return ptr::null_mut();
+    }
+    let session = &*(handle as *const HybridGestureSession);
+    let avail = session.reorder_available_actions(handle_node as u64);
+    let bits = u32::from(avail.can_move_up) | (u32::from(avail.can_move_down) << 1);
+    let mut flat = Vec::with_capacity(1 + avail.target_lists.len() * 2);
+    flat.push(bits.to_string());
+    for (lid, id) in avail.target_lists {
+        flat.push(lid.to_string());
+        flat.push(id);
+    }
+    new_string_array(env, &flat)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_gestureReorderStepAction(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    handle_node: JLong,
+    kind: JInt,
+    target_list_node: JLong,
+    now_s: JDouble,
+) -> JBoolean {
+    if handle == 0 || kind < 0 {
+        return 0;
+    }
+    let session = &mut *(handle as *mut HybridGestureSession);
+    u8::from(session.reorder_step_action(
+        handle_node as u64,
+        kind as u32,
+        target_list_node as u64,
+        now_s,
+    ))
 }
 
 // ---------------------------------------------------------------------------

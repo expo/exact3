@@ -68,11 +68,7 @@ impl AuthConfig {
             .ok_or(AuthError::InvalidConfig(
                 "Use a valid token URL and omit OAuth parameters from its query.",
             ))?;
-        let callback = parse_callback(&self.callback_uri)
-            .filter(|url| clean_query(url, CALLBACK_FIELDS))
-            .ok_or(AuthError::InvalidConfig(
-                "Use a custom callback scheme and omit OAuth parameters from its query.",
-            ))?;
+        let callback = callback_url(&self.callback_uri)?;
         if self.client_id.trim().is_empty() {
             return Err(AuthError::InvalidConfig("Configure the OAuth client ID."));
         }
@@ -85,6 +81,20 @@ impl AuthConfig {
             callback,
         })
     }
+}
+
+/// The scheme a system sign-in sheet waits on for `callback_uri`, by the rule
+/// [`AuthConfig::validate`] applies to the callback.
+pub fn callback_scheme(callback_uri: &str) -> Result<String, AuthError> {
+    callback_url(callback_uri).map(|url| url.scheme().to_owned())
+}
+
+fn callback_url(raw: &str) -> Result<Url, AuthError> {
+    parse_callback(raw)
+        .filter(|url| clean_query(url, CALLBACK_FIELDS))
+        .ok_or(AuthError::InvalidConfig(
+            "Use a custom callback scheme and omit OAuth parameters from its query.",
+        ))
 }
 
 fn clean_query(url: &Url, reserved: &[&str]) -> bool {

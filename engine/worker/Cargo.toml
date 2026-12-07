@@ -9,9 +9,9 @@ publish = false
 exact-engine-api = { path = "../api" }
 
 [dev-dependencies]
-exact-engine-interim = { path = "../interim" }
+exact-core-engine = { path = "../core-engine" }
 exact-engine-slice = { path = "../slice" }
+exact-kernel = { path = "../../kernel" }
 contract = { path = "../../contract/cli" }
 exact-scene = { path = "../../scene" }
-exact-runner = { path = "../../runner" }
 exact-plan = { path = "../../plan" }

@@ -1,6 +1,5 @@
 use super::*;
 use sha2::{Digest, Sha256};
-use std::process::Command;
 
 /// The C declarations of the delivery link unit, kept beside its source.
 pub(super) const C_HEADER: &str = include_str!("../../../delivery/include/exact_delivery.h");
@@ -88,45 +87,36 @@ fn record(bundle: &Path, canonical: Option<&[u8]>, name: &str, plan: &[u8]) -> R
 /// adds only its own code and replaces nothing the app links (P9).
 pub(super) fn link(args: &mut Vec<String>, delivery: bool, simulator: bool) -> Result<()> {
     if delivery {
-        let archive = build_archive(&root(), catalogue::target(simulator))?;
+        let archive = build_archive(&root(), catalogue::target(simulator), "delivery")?;
         args.push(archive.display().to_string());
     }
     Ok(())
 }
 
-/// Builds `libexact_apple_delivery.a` for `target` with the catalogue's release profile.
-fn build_archive(root: &Path, target: &str) -> Result<PathBuf> {
-    let target_dir = root.join("target/skelios/rust-delivery");
-    let output = Command::new("cargo")
-        .current_dir(root)
-        .args([
-            "rustc",
-            "--locked",
-            "-p",
-            "exact-apple-delivery",
-            "--release",
-            "--lib",
-            "--target",
-            target,
-            "--crate-type",
-            "staticlib",
-            "--target-dir",
-            &target_dir.display().to_string(),
-            "--config",
-            "apple/tool/release.toml",
-            "--message-format=json",
-        ])
-        .stderr(std::process::Stdio::inherit())
-        .output()
-        .map_err(|e| format!("failed to spawn cargo for exact-apple-delivery: {e}"))?;
-    if !output.status.success() {
-        return Err(format!("exact-apple-delivery build failed for {target}").into());
-    }
-    String::from_utf8_lossy(&output.stdout)
+/// Builds the opt-in link unit `exact-apple-<unit>` (`delivery` or `auth`) as a static archive
+/// for `target` with the device recipe, through its wrapper snapshot like every device archive.
+/// An hourly row builds it in the compiler directory it owns.
+pub(super) fn build_archive(root: &Path, target: &str, unit: &str) -> Result<PathBuf> {
+    let (package, library) = (format!("exact-apple-{unit}"), format!("exact_apple_{unit}"));
+    let name = format!("rust-{unit}");
+    let target_dir = std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET")
+        .map(|target| PathBuf::from(target).join(&name))
+        .or_else(|| {
+            std::env::var_os("EXACT_HOURLY_PRODUCTS")
+                .map(|products| PathBuf::from(products).with_file_name(&name))
+        })
+        .unwrap_or_else(|| root.join("target/skelios").join(&name));
+    let directory = target_dir.to_str().ok_or("the archive path is not UTF-8")?;
+    let mut args = rust_archive_in(target, directory, &package);
+    args.push("--message-format=json".into());
+    let cargo = catalogue::device_cargo(root, &target_dir, &mut args)?;
+    let output = catalogue::run_recipe_command(root, cargo, "cargo", &args)
+        .map_err(|e| format!("{package} build failed for {target}: {e}"))?;
+    output
         .lines()
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
         .filter(|row| {
-            row["reason"] == "compiler-artifact" && row["target"]["name"] == "exact_apple_delivery"
+            row["reason"] == "compiler-artifact" && row["target"]["name"] == library.as_str()
         })
         .filter_map(|row| {
             row["filenames"]
@@ -137,7 +127,7 @@ fn build_archive(root: &Path, target: &str) -> Result<PathBuf> {
                 .find(|path| path.extension().is_some_and(|ext| ext == "a"))
         })
         .next()
-        .ok_or_else(|| "Cargo did not report the exact-apple-delivery archive".into())
+        .ok_or_else(|| format!("Cargo did not report the {package} archive").into())
 }
 
 #[cfg(test)]

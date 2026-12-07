@@ -101,14 +101,14 @@ fn dimensions_entry_order_leaves_room_for_the_back_guard() {
 
 /// A revision written as the walk or the producer goes, with no table kept beside it. It
 /// takes the side tables `T` names.
-struct Pack<const T: u32>(Revision);
+struct Pack<const T: u64>(Revision);
 
 /// What hello's records need: the node, text and font tables, which nearly every app uses.
 #[cfg(not(exact_core_no_std))]
-const CORE: u32 = 1 << Table::Text as u32 | 1 << Table::Font as u32;
+const CORE: u64 = (1u64 << Table::Text as u32) | (1u64 << Table::Font as u32);
 
-impl<const T: u32> Sink for Pack<T> {
-    const TABLES: u32 = T;
+impl<const T: u64> Sink for Pack<T> {
+    const TABLES: u64 = T;
     fn roots(&mut self, roots: Vec<u32>) -> Refusal {
         self.0.header.roots = len32(roots.len())?;
         self.0.children = roots;
@@ -120,7 +120,7 @@ impl<const T: u32> Sink for Pack<T> {
         n.children_count = len32(item.children.len())?;
         r.children.extend(&item.children);
         r.nodes.push(n);
-        r.header.tables |= 1 << Table::Node as u32;
+        r.header.tables |= 1u64 << Table::Node as u32;
         Ok(())
     }
     fn row<R: Side>(&mut self, mut row: R, text: String) -> Refusal {
@@ -128,7 +128,7 @@ impl<const T: u32> Sink for Pack<T> {
         row.set_text((len32(r.utf8.len())?, len32(text.len())?));
         r.utf8.extend_from_slice(text.as_bytes());
         R::rows_mut(r).push(row);
-        r.header.tables |= 1 << R::TABLE as u32;
+        r.header.tables |= 1u64 << R::TABLE as u32;
         Ok(())
     }
 }
@@ -147,7 +147,7 @@ fn encode(
     let mut feed = sides::Feed(&mut pack, sides, Ok(()));
     each_side(&mut feed);
     feed.2?;
-    pack.0.header.tables |= removals.iter().fold(0, |m, r| m | 1 << r.table);
+    pack.0.header.tables |= removals.iter().fold(0u64, |m, r| m | (1u64 << r.table));
     pack.0.removals = removals;
     Ok(pack.0)
 }

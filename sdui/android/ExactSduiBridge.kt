@@ -36,11 +36,20 @@ class ExactSduiBridge(
     fun setWidgetNumberCell(arenaId: Int, cellIdx: Int, value: Double): Int =
         nativeSetNumberCell(handle, arenaId, cellIdx, value)
 
+    fun setWidgetBoolCell(arenaId: Int, cellIdx: Int, value: Boolean): Int =
+        nativeSetBoolCell(handle, arenaId, cellIdx, value)
+
+    fun setWidgetStringCell(arenaId: Int, cellIdx: Int, value: String): Int =
+        nativeSetStringCell(handle, arenaId, cellIdx, value)
+
     fun pressWidgetNode(arenaId: Int, nodeIdx: Int, userGesture: Boolean): Int =
         nativePressNode(handle, arenaId, nodeIdx, userGesture)
 
     fun deliverRemoteFrame(arenaId: Int, streamId: Long, frame: ByteArray): Int =
         nativeDeliverX3rsFrame(handle, arenaId, streamId, frame)
+
+    fun deliverRemoteStream(arenaId: Int, streamId: Long, stream: ByteArray): Int =
+        nativeDeliverX3rsStream(handle, arenaId, streamId, stream)
 
     fun setRemoteIslandNumber(
         arenaId: Int,
@@ -66,6 +75,12 @@ class ExactSduiBridge(
     fun copyLastTextsJson(): ByteArray? = nativeCopyLastTextsJson(handle)
 
     fun copyProjectedSceneJson(): ByteArray? = nativeCopyProjectedSceneJson(handle)
+
+    fun copyArenaProjectedSceneJson(arenaId: Int): ByteArray? =
+        nativeCopyArenaProjectedSceneJson(handle, arenaId)
+
+    fun copyArenaProjectedSceneBin(arenaId: Int, sinceRevision: Int = 0): ByteArray? =
+        nativeCopyArenaProjectedSceneBin(handle, arenaId, sinceRevision)
 
     /**
      * Present one ephemeral jailed Android WebView in a Material BottomSheetDialog (`LLP 1020` §1-§2).
@@ -192,8 +207,11 @@ class ExactSduiBridge(
             fallback: String,
         ): Int
         @JvmStatic external fun nativeSetNumberCell(handle: Long, arenaId: Int, cellIdx: Int, value: Double): Int
+        @JvmStatic external fun nativeSetBoolCell(handle: Long, arenaId: Int, cellIdx: Int, value: Boolean): Int
+        @JvmStatic external fun nativeSetStringCell(handle: Long, arenaId: Int, cellIdx: Int, value: String): Int
         @JvmStatic external fun nativePressNode(handle: Long, arenaId: Int, nodeIdx: Int, userGesture: Boolean): Int
         @JvmStatic external fun nativeDeliverX3rsFrame(handle: Long, arenaId: Int, streamId: Long, frame: ByteArray): Int
+        @JvmStatic external fun nativeDeliverX3rsStream(handle: Long, arenaId: Int, streamId: Long, stream: ByteArray): Int
         @JvmStatic external fun nativeSetRemoteIslandNumber(
             handle: Long,
             arenaId: Int,
@@ -220,5 +238,11 @@ class ExactSduiBridge(
         @JvmStatic external fun nativeDismissArtifactSheet(handle: Long): Int
         @JvmStatic external fun nativeCopyLastTextsJson(handle: Long): ByteArray?
         @JvmStatic external fun nativeCopyProjectedSceneJson(handle: Long): ByteArray?
+        @JvmStatic external fun nativeCopyArenaProjectedSceneJson(handle: Long, arenaId: Int): ByteArray?
+        @JvmStatic external fun nativeCopyArenaProjectedSceneBin(
+            handle: Long,
+            arenaId: Int,
+            sinceRevision: Int,
+        ): ByteArray?
     }
 }

@@ -720,7 +720,7 @@ impl Renderer {
     }
 
     #[inline(never)]
-    fn view_math(&self, facts: &Facts, phase: f32) -> ViewMath {
+    pub(crate) fn view_math(&self, facts: &Facts, phase: f32) -> ViewMath {
         match self.pixel.as_ref().zip(facts.pixel) {
             Some((pixel, config)) => pixel.view_math(
                 config,

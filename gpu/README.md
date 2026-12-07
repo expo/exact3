@@ -1,7 +1,7 @@
 # GPU runtime
 
 This pure leaf workspace contains the session's GPU interface, build-time shader
-baker, 2D GPU painter, and executors (LLP 1219.000 D1). It has zero dependencies
+baker, 2D GPU painter, and executors (LLP 1221.000 D1). It has zero dependencies
 on the root or `game/` workspaces (`root` reaches `gpu/` via `canvas-painter`,
 and `game/` depends on `gpu/`).
 The design is LLP 1183 D0 to D2 and D14. The lifecycle follows the slice contract;

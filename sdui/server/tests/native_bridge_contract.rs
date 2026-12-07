@@ -125,8 +125,8 @@ fn c_header_rust_ffi_and_swift_bridge_are_in_1_to_1_symbol_parity() {
 
     assert_eq!(
         header_syms.len(),
-        15,
-        "expected 15 exact_sdui_* C-ABI entry points"
+        20,
+        "expected 20 exact_sdui_* C-ABI entry points"
     );
     check_symbol_parity(&header_syms, &ffi_syms).expect("exact_sdui.h <-> ffi.rs");
     check_symbol_parity(&header_syms, &swift_syms).expect("exact_sdui.h <-> SduiBridge.swift");
@@ -136,19 +136,31 @@ fn c_header_rust_ffi_and_swift_bridge_are_in_1_to_1_symbol_parity() {
 fn kotlin_bridge_and_rust_jni_are_in_1_to_1_symbol_parity() {
     let root = repo_root();
     let kt = fs::read_to_string(root.join("sdui/android/ExactSduiBridge.kt")).unwrap();
+    let java =
+        fs::read_to_string(root.join("apps/sdui-demo/android/ExactSduiBridge.java")).unwrap();
     let jni = fs::read_to_string(root.join("sdui/host/src/jni.rs")).unwrap();
     let example = fs::read_to_string(root.join("sdui/host/examples/sdui_android.rs")).unwrap();
     let cargo_toml = fs::read_to_string(root.join("sdui/host/Cargo.toml")).unwrap();
 
     let kotlin_natives = extract_ident_after(&kt, "external fun ");
+    let java_natives: BTreeSet<String> = java
+        .lines()
+        .filter(|l| l.contains("public static native "))
+        .filter_map(|l| {
+            let before_paren = l.split('(').next()?;
+            before_paren.split_whitespace().last().map(str::to_owned)
+        })
+        .collect();
     let jni_exports = extract_ident_after(&jni, "Java_dev_exact_sdui_ExactSduiBridge_");
 
     assert_eq!(
         kotlin_natives.len(),
-        15,
-        "expected 15 ExactSduiBridge JNI methods"
+        20,
+        "expected 20 ExactSduiBridge JNI methods"
     );
     check_symbol_parity(&kotlin_natives, &jni_exports).expect("ExactSduiBridge.kt <-> jni.rs");
+    check_symbol_parity(&kotlin_natives, &java_natives)
+        .expect("ExactSduiBridge.kt <-> ExactSduiBridge.java");
     assert!(example.contains("exact_sdui_host::android_sdui_jni!()"));
     assert!(cargo_toml.contains("name = \"sdui_android\""));
     assert!(cargo_toml.contains("crate-type = [\"cdylib\"]"));
@@ -240,4 +252,69 @@ fn seeded_native_bridge_contract_refuses_symbol_drift_and_javascript_interface()
     // Seeded mutation 3: inject @JavascriptInterface in Kotlin and verify jail check fails closed.
     let unsafe_kt = format!("{kt}\n@JavascriptInterface fun leak() {{}}\n");
     assert!(check_android_jail_source(&unsafe_kt).is_err());
+}
+
+#[test]
+fn native_tree_views_enforce_profile_split_ceilings_and_drive_sdui_demo() {
+    let root = repo_root();
+    let swift_tree = fs::read_to_string(root.join("sdui/apple/ExactSduiTreeView.swift")).unwrap();
+    let android_tree =
+        fs::read_to_string(root.join("sdui/android/ExactSduiTreeView.java")).unwrap();
+    // Single canonical Android tree renderer (zero duplicate Kotlin/demo copies, LLP 1220.000 D5).
+    assert!(
+        !root.join("sdui/android/ExactSduiTreeView.kt").exists(),
+        "duplicate ExactSduiTreeView.kt must remain deleted"
+    );
+    assert!(
+        !root
+            .join("apps/sdui-demo/android/ExactSduiTreeView.java")
+            .exists(),
+        "duplicate demo ExactSduiTreeView.java must remain deleted"
+    );
+
+    for (name, src) in [
+        ("ExactSduiTreeView.swift", &swift_tree),
+        ("ExactSduiTreeView.java", &android_tree),
+    ] {
+        for required in [
+            "first_party",
+            "sandboxed",
+            "512",
+            "16",
+            "component-island",
+            "Profile mismatch refused",
+            "copyArenaProjectedSceneBin",
+            "decodePrj1",
+        ] {
+            assert!(
+                src.contains(required),
+                "{name} missing profile-split/ceiling/PRJ1 guard {required:?}"
+            );
+        }
+    }
+    assert!(swift_tree.contains("slider.isTracking"));
+    assert!(swift_tree.contains("markedTextRange"));
+    assert!(swift_tree.contains(".update(record:"));
+    assert!(android_tree.contains("trackingSliders"));
+    assert!(android_tree.contains("et.hasFocus()"));
+
+    let vec_swift = fs::read_to_string(root.join("apple/vectors/swift/VectorView.swift")).unwrap();
+    assert!(vec_swift.contains("private var record: VectorRecord"));
+    assert!(vec_swift.contains("public func update(record newRecord: VectorRecord)"));
+
+    let vec_java =
+        fs::read_to_string(root.join("apps/sdui-demo/android/VectorChartView.java")).unwrap();
+    assert!(vec_java.contains("cachedGradient"));
+
+    // Both native demos must mount ExactSduiTreeView with zero hardcoded Mortgage sliders or Quiz buttons.
+    let ios_demo =
+        fs::read_to_string(root.join("apps/sdui-demo/ios/SduiDemoViewController.swift")).unwrap();
+    let android_demo =
+        fs::read_to_string(root.join("apps/sdui-demo/android/SduiDemoMainActivity.java")).unwrap();
+    assert!(ios_demo.contains("ExactSduiTreeView("));
+    assert!(!ios_demo.contains("makeSlider("));
+    assert!(!ios_demo.contains("Choose A"));
+    assert!(android_demo.contains("new ExactSduiTreeView("));
+    assert!(!android_demo.contains("new SeekBar("));
+    assert!(!android_demo.contains("Choose A"));
 }

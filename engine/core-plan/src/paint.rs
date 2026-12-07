@@ -893,6 +893,9 @@ impl<'a> Reader<'a> {
         }
         self.list_generations?.get(&id).copied()
     }
+    pub fn list_total_count(&self, id: exact_core::SlotId) -> Option<u32> {
+        self.windows?.total_count(id)
+    }
     pub fn paint(
         &self,
         declaration: u32,

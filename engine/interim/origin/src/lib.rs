@@ -673,7 +673,7 @@ impl<A: Application> Collecting<A> {
     }
 
     /// Whether a reply under `capability` is admitted, checked as its delivery checks it.
-    fn admit(&self, capability: &Capability) -> Result<(), Verdict> {
+    pub fn admit(&self, capability: &Capability) -> Result<(), Verdict> {
         match capability {
             Capability::Engine(capability) => self.engine.admits_reply(capability),
             Capability::Source(capability) => self.admit_served(capability),

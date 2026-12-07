@@ -1,15 +1,17 @@
 mod support;
-use exact_engine_api::{Calls, Engine, Event, Metrics, Platform, Reply, Verdict};
-use exact_engine_calls::AppSources;
+use exact_core_engine::{Capability, CoreEngine, HostInputs};
+use exact_engine_api::{
+    Calls, Engine, Event, Measurement, Metrics, Reply, StyledPlatform, Verdict, Viewport,
+};
 use exact_engine_carrier::{serve_on, Adapter, Answered, Asked, MARK};
-use exact_engine_interim::{Calling, Interim, DEFAULT_VIEWPORT};
 use exact_engine_wire as wire;
 use exact_runner::{DataError, DataSource, Value};
 use serde_json::Value as Json;
 use std::collections::{BTreeMap, BTreeSet};
 struct Fixed;
-impl Platform for Fixed {
-    fn measure(&self, _: &str, size: f32, _: f32) -> Metrics {
+impl StyledPlatform for Fixed {
+    fn measure(&self, r: &Measurement<'_>) -> Metrics {
+        let size = r.runs[0].style.font_size;
         Metrics {
             width: 40.,
             height: size,
@@ -28,12 +30,24 @@ impl DataSource for Probe {
         }
     }
 }
-fn engine(session: u64) -> Calling<AppSources> {
-    let plan=contract::compile("shape Answer\n  value: string\ncomponent App\n  state argument = \"first\"\n  action change(value: string)\n    argument = value\n  resource result = query(argument) as shape Answer\n  view\n    column\n      input value=argument input=change testId=\"argument\" aria-label=\"Argument\"\n      text result.value\n").unwrap().encode();
-    let links = Interim::required_links(&plan).unwrap();
-    Calling::new(&plan, session, Box::new(Fixed), DEFAULT_VIEWPORT, links).unwrap()
+fn engine(session: u64) -> CoreEngine {
+    let plan = contract::compile("shape Answer\n  value: string\ncomponent App\n  state argument = \"first\"\n  action change(value: string)\n    argument = value\n  resource result = query(argument) as shape Answer\n  view\n    column\n      input value=argument input=change testId=\"argument\" aria-label=\"Argument\"\n      text result.value\n").unwrap();
+    CoreEngine::new(
+        plan,
+        session,
+        HostInputs {
+            viewport: Viewport {
+                width: 390.,
+                height: 844.,
+                font: 17.,
+            },
+            platform: Box::new(Fixed),
+            column: exact_kernel::style::metrics::column(),
+        },
+    )
+    .unwrap()
 }
-fn answer(call: &exact_engine_api::Call<exact_engine_interim::Capability>) -> Reply {
+fn answer(call: &exact_engine_api::Call<Capability>) -> Reply {
     let asked = Asked {
         key: 11,
         source: call.source.clone(),
@@ -101,7 +115,7 @@ fn native(case: &Json) -> Result<Observation, String> {
     let mut engine = engine(7);
     engine.open("/").unwrap();
     let call = engine.take_calls().remove(0);
-    let info = Interim::info(&call.capability);
+    let info = call.capability.info();
     if case.get("generation").and_then(Json::as_u64) == Some(0) {
         return Err(
             "native authority exposes no independently supplied zero carrier generation".into(),

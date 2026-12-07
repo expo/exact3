@@ -6,6 +6,7 @@ use crate::cells::{
     MAX_SERIES, MAX_STRING_BYTES, MAX_TABLES, MAX_TABLE_ROWS_TOTAL,
 };
 use crate::format::{canonical_f64, NumFmt};
+use crate::style_preset::{StylePresetTable, SPT1_MAGIC};
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -13,7 +14,6 @@ use exact_core::style_ir::StyleIr;
 use exact_engine_wire::CumulativeBudget;
 
 const SANDBOXED_MAX_STYLE_BYTES: usize = 16_384;
-const SANDBOXED_MAX_STYLE_RULES: usize = 64;
 
 pub const MAGIC_X3RS: [u8; 4] = *b"X3RS";
 pub const MAGIC_X3WD: [u8; 4] = *b"X3WD";
@@ -21,6 +21,7 @@ pub const WIRE_VERSION: u8 = 1;
 pub const MAX_DEPTH_FIRST_PARTY: usize = 32;
 pub const MAX_DEPTH_SANDBOXED: usize = 16;
 pub const MAX_EVENT_PAYLOAD_BYTES: usize = 4_096;
+pub const MAX_SLOT_DELTA_PATCHES: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Profile {
@@ -502,14 +503,24 @@ fn decode_with_profile(
             } else {
                 65_536
             })?;
-            if !style_ir.is_empty() {
-                let max_rules = if profile == Profile::Sandboxed {
-                    SANDBOXED_MAX_STYLE_RULES
-                } else {
-                    1_024
-                };
-                StyleIr::decode_bounded(&style_ir, style_ir.len(), max_rules)
+            let spt1_count = if style_ir.is_empty() {
+                0usize
+            } else if style_ir.starts_with(&SPT1_MAGIC) {
+                StylePresetTable::decode(&style_ir)?.len()
+            } else if profile == Profile::Sandboxed {
+                // LLP 1219.000 D1: ban raw SIR1 in X3WD (prevents POSITION/OVERFLOW escape).
+                return Err(WireError::ProfileMismatch);
+            } else {
+                StyleIr::decode_bounded(&style_ir, style_ir.len(), 1_024)
                     .map_err(|_| WireError::InvalidStyleIr)?;
+                usize::MAX
+            };
+            if spt1_count != usize::MAX {
+                for node in &nodes {
+                    if usize::from(node.style_rule) > spt1_count {
+                        return Err(WireError::InvalidTag);
+                    }
+                }
             }
             Frame::Skeleton {
                 skeleton_id,
@@ -526,6 +537,9 @@ fn decode_with_profile(
             let skeleton_id = r.u64()?;
             let seq = r.u64()?;
             let count = usize::from(r.u16()?);
+            if count > MAX_SLOT_DELTA_PATCHES {
+                return Err(WireError::BudgetExceeded);
+            }
             let rem = r.remaining();
             r.budget
                 .charge_items(count, rem)

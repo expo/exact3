@@ -222,4 +222,6 @@ pub enum RenderFault {
     RetargetInPlace,
     /// The encoded pass's drawability is found again at every frame.
     EncodedPassRescanned,
+    /// `frame_lit_scheduled` omits producer-declared depth passes.
+    ScheduledSkipsDepthMerge,
 }

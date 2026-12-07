@@ -636,6 +636,7 @@ macro_rules! host {
             exact_apple_session::core_entries!($prefix, E);
             host_entries!($prefix, E);
             exact_apple_session::drive_entries!($prefix, E);
+            exact_apple_session::window_entries!($prefix, E);
             #[cfg(exact_native)]
             exact_apple_session::viewport_entries!($prefix, E);
             $(enable!($extra, $prefix $(, $flag)?);)*
@@ -653,6 +654,84 @@ macro_rules! host {
                 plain_scroll: "create_inputs", core_unstyled_engine, Option<Measure>;
                 styled_scroll: "create_styled_inputs", core_styled_engine, StyledMeasure;
             );
+            #[cfg(all(exact_core_product, not(exact_apple_canvas)))]
+            #[export_name = concat!($prefix, "create_in_app")]
+            #[allow(clippy::too_many_arguments)]
+            pub unsafe extern "C" fn create_in_app(
+                app_raw: *mut c_void,
+                id: u64,
+                primary: bool,
+                rooted: bool,
+                width: f32,
+                height: f32,
+                font: f32,
+                measure: Option<Measure>,
+                links: *mut c_void,
+                initial_url: *const u8,
+                initial_url_len: usize,
+                wake_ctx: *mut c_void,
+                wake_fn: Option<unsafe extern "C" fn(*mut c_void)>,
+                wake_drop: Option<unsafe extern "C" fn(*mut c_void)>,
+            ) -> *mut c_void {
+                let open_default = links.is_null();
+                let res = exact_apple_session::window::build_core_in_app(
+                    app_raw,
+                    id,
+                    primary,
+                    rooted,
+                    Viewport { width, height, font },
+                    measure,
+                    initial_url,
+                    initial_url_len,
+                    wake_ctx,
+                    wake_fn,
+                    wake_drop,
+                )
+                .and_then(|(engine, initial)| {
+                    let url = initial.as_deref().or_else(|| open_default.then_some("/"));
+                    Session::prepare_with_url(engine, url)
+                });
+                Box::into_raw(Box::new(res.unwrap_or_else(Session::failed))).cast()
+            }
+            #[cfg(all(exact_core_product, not(exact_apple_canvas)))]
+            #[export_name = concat!($prefix, "create_styled_in_app")]
+            #[allow(clippy::too_many_arguments)]
+            pub unsafe extern "C" fn create_styled_in_app(
+                app_raw: *mut c_void,
+                id: u64,
+                primary: bool,
+                rooted: bool,
+                width: f32,
+                height: f32,
+                font: f32,
+                measure: StyledMeasure,
+                links: *mut c_void,
+                initial_url: *const u8,
+                initial_url_len: usize,
+                wake_ctx: *mut c_void,
+                wake_fn: Option<unsafe extern "C" fn(*mut c_void)>,
+                wake_drop: Option<unsafe extern "C" fn(*mut c_void)>,
+            ) -> *mut c_void {
+                let open_default = links.is_null();
+                let res = exact_apple_session::window::build_core_styled_in_app(
+                    app_raw,
+                    id,
+                    primary,
+                    rooted,
+                    Viewport { width, height, font },
+                    measure,
+                    initial_url,
+                    initial_url_len,
+                    wake_ctx,
+                    wake_fn,
+                    wake_drop,
+                )
+                .and_then(|(engine, initial)| {
+                    let url = initial.as_deref().or_else(|| open_default.then_some("/"));
+                    Session::prepare_with_url(engine, url)
+                });
+                Box::into_raw(Box::new(res.unwrap_or_else(Session::failed))).cast()
+            }
         }
     }
 }

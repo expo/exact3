@@ -347,7 +347,12 @@ final class SessionView: UIView {
     #endif
     #if NAVIGATION
       if let c = viewportOutlet.flatMap({ navigation[$0] })?.topViewController {
-        return c.view.convert(c.view.safeAreaLayoutGuide.layoutFrame, to: self)
+        let content = c.view.safeAreaLayoutGuide.layoutFrame
+        let whole = c.view.bounds
+        return bounds.inset(
+          by: UIEdgeInsets(
+            top: content.minY - whole.minY, left: content.minX - whole.minX,
+            bottom: whole.maxY - content.maxY, right: whole.maxX - content.maxX))
       }
     #endif
     return bounds
@@ -541,6 +546,8 @@ final class SessionView: UIView {
     #if ALERTS
       dialogues.resetRequests()
     #endif
+    // The open sign-in sheet ends while the session it answers still exists.
+    closeAuthHost(self)
     if let session { exact_session_free(session) }
     session = nil
     closeDeliveryHost(self)
@@ -587,3 +594,8 @@ private func loadDeliveryPlan<T: UIView>(_: T) -> Data? { nil }
 
 @inline(__always)
 private func closeDeliveryHost<T: UIView>(_: T) {}
+
+// The sign-in host's close for an app that does not sign in; an app that does gets the
+// non-generic hook in `Links.swift`, which ends the view's open sheet.
+@inline(__always)
+private func closeAuthHost<T: UIView>(_: T) {}

@@ -402,4 +402,177 @@ console.log("OK");
             String::from_utf8_lossy(&out.stderr)
         );
     }
+
+    #[test]
+    fn seeded_web_spt1_stream_decoder_slot_delta_and_server_action_guards() {
+        let script = r##"
+import {
+  decodeFrame,
+  applyRemoteSlotDelta,
+  patchRemoteDom,
+  verifyServerAction,
+  MAGIC_X3RS,
+  MAGIC_X3WD,
+} from "./web/src/sdui/host-core.mjs";
+
+// Helper to build minimal X3RS/X3WD wire frames in JS.
+function u16(v) { return [v & 255, (v >>> 8) & 255]; }
+function u32(v) { return [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255]; }
+function u64(v) {
+  const b = new Uint8Array(8);
+  new DataView(b.buffer).setBigUint64(0, BigInt(v), true);
+  return [...b];
+}
+function str(s) {
+  const b = new TextEncoder().encode(s);
+  return [...u16(b.length), ...b];
+}
+function bytes(arr) { return [...u32(arr.length), ...arr]; }
+function frame(magic, tag, body) {
+  return new Uint8Array([...u32(magic), 1, tag, ...body]);
+}
+
+// 1. Seeded: raw SIR1 inside X3WD MUST be refused with ProfileMismatch.
+const sir1 = [0x53, 0x49, 0x52, 0x31, 1, 0, 0, 0];
+const badSir1 = frame(MAGIC_X3WD, 2, [
+  ...u64(1), ...u32(1), ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...bytes(sir1),
+]);
+let err = "";
+try { decodeFrame(badSir1, MAGIC_X3WD); } catch (e) { err = e.message; }
+if (err !== "ProfileMismatch") throw new Error(`expected ProfileMismatch for raw SIR1, got ${err}`);
+
+// 2. Seeded: valid SPT1 decodes, while non-zero high byte fails closed.
+const goodSpt1 = [0x53, 0x50, 0x54, 0x31, 1, 0x21, 0x43, 0x12, 0x00];
+const okWd = frame(MAGIC_X3WD, 2, [
+  ...u64(2), ...u32(1), ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...bytes(goodSpt1),
+]);
+const decOk = decodeFrame(okWd, MAGIC_X3WD);
+if (decOk.stylePresets.length !== 1) throw new Error("SPT1 preset did not decode");
+
+const badHigh = [0x53, 0x50, 0x54, 0x31, 1, 0x21, 0x43, 0x12, 0x01];
+const badSpt = frame(MAGIC_X3WD, 2, [
+  ...u64(3), ...u32(1), ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...bytes(badHigh),
+]);
+err = "";
+try { decodeFrame(badSpt, MAGIC_X3WD); } catch (e) { err = e.message; }
+if (err !== "InvalidTag") throw new Error(`expected InvalidTag for non-zero SPT1 high byte, got ${err}`);
+
+// 3. Seeded: SlotDelta with 65 patches fails with BudgetExceeded.
+const overPatches = [];
+for (let i = 0; i < 65; i++) overPatches.push(...u16(i), 0, 0,0,0,0,0,0,0,0);
+const badDelta = frame(MAGIC_X3RS, 3, [...u64(99), ...u64(1), ...u16(65), ...overPatches]);
+err = "";
+try { decodeFrame(badDelta, MAGIC_X3RS); } catch (e) { err = e.message; }
+if (err !== "BudgetExceeded") throw new Error(`expected BudgetExceeded for >64 patches, got ${err}`);
+
+// 4. Seeded: verifyServerAction refuses mismatched envelopeDigest and unlisted action names.
+let refused = 0;
+try { verifyServerAction({ kind: 2, name: "save", digest: 11n }, { envelopeDigest: 22n, allowedActions: ["save"] }); }
+catch (e) { if (e.message === "ProfileMismatch") refused++; }
+try { verifyServerAction({ kind: 2, name: "deleteAll", digest: 11n }, { envelopeDigest: 11n, allowedActions: ["save"] }); }
+catch (e) { if (e.message === "ProfileMismatch") refused++; }
+verifyServerAction({ kind: 2, name: "save", digest: 11n }, { envelopeDigest: 11n, allowedActions: ["save"] });
+if (refused !== 2) throw new Error(`verifyServerAction refusals=${refused}`);
+
+// 5. In-place SlotDelta patching preserves DOM node identity and refuses ComponentIsland target.
+function makeEl(tag) {
+  return {
+    tag, textContent: "", children: [], attrs: {},
+    style: { props: {}, setProperty(k, v) { this.props[k] = v; } },
+    setAttribute(k, v) { this.attrs[k] = v; },
+    appendChild(c) { this.children.push(c); return c; },
+    replaceChildren(...xs) { this.children = [...xs]; },
+    addEventListener() {},
+    querySelector() { return null; },
+  };
+}
+const mockDoc = {
+  createElement: makeEl,
+  createDocumentFragment: () => makeEl("#frag"),
+};
+const host = makeEl("div");
+host.ownerDocument = mockDoc;
+const skel = {
+  tag: 2, skeletonId: 77n, version: 1, stylePresets: [0x00124321],
+  nodes: [
+    { parent: 0xffff, kind: 4, styleRule: 1, attrs: [{ at: 0, sink: 0, expr: { t: 0, v: { k: 2, v: "Hello" } } }], action: null },
+    { parent: 0xffff, kind: 128, styleRule: 0, attrs: [{ at: 7, cid: "Pad", slot: "s", fb: 0xffff }], action: null },
+  ],
+};
+patchRemoteDom(host, skel, { Pad: (el) => { el.padId = 42; } }, null, { envelopeDigest: 11n });
+const textElBefore = host._x3state.nodes.get(0).el;
+const islandElBefore = host._x3state.nodes.get(1).el;
+const changed = applyRemoteSlotDelta(host, { tag: 3, skeletonId: 77n, seq: 1n, patches: [[0, { k: 2, v: "Patched!" }]] });
+if (!changed || textElBefore.textContent !== "Patched!" || host._x3state.nodes.get(0).el !== textElBefore || islandElBefore.padId !== 42) {
+  throw new Error("in-place SlotDelta failed to preserve DOM identity");
+}
+// Stale seq <= 1 drops idempotently.
+if (applyRemoteSlotDelta(host, { tag: 3, skeletonId: 77n, seq: 1n, patches: [[0, { k: 2, v: "Stale" }]] }) !== false) {
+  throw new Error("stale SlotDelta seq was not dropped");
+}
+// Targeting ComponentIsland (kind=128) fails closed!
+err = "";
+try { applyRemoteSlotDelta(host, { tag: 3, skeletonId: 77n, seq: 2n, patches: [[1, { k: 2, v: "Hijack" }]] }); }
+catch (e) { err = e.message; }
+if (err !== "InvalidTag") throw new Error(`expected InvalidTag for island SlotDelta, got ${err}`);
+
+// 6. Test StreamDecoder from surface-host.mjs (rewrite bare specifier in memory via Blob/vm-free inline check).
+import fs from "node:fs";
+const surfSrc = fs.readFileSync("./web/src/sdui/surface-host.mjs", "utf8");
+const tmpFile = "/tmp/exact-sdui-stream-test.mjs";
+fs.writeFileSync(
+  tmpFile,
+  surfSrc
+    .replace('"exact-sdui/host-core"', `"${process.cwd()}/web/src/sdui/host-core.mjs"`)
+    .replace('"exact-sdui/cell-graph"', `"${process.cwd()}/web/src/sdui/cell-graph.mjs"`)
+    .replace('"exact-sdui/chart"', `"${process.cwd()}/web/src/sdui/chart.mjs"`),
+);
+const { StreamDecoder } = await import(tmpFile);
+fs.unlinkSync(tmpFile);
+
+const initF = frame(MAGIC_X3RS, 1, [...str("s"), ...str("S"), ...u64(11)]);
+const doneF = frame(MAGIC_X3RS, 7, [...u64(77)]);
+const stream = new Uint8Array([...u32(initF.length), ...initF, ...u32(doneF.length), ...doneF]);
+const dec = new StreamDecoder(MAGIC_X3RS);
+const got = [];
+for (let i = 0; i < stream.length; i++) got.push(...dec.push(stream.subarray(i, i + 1)));
+dec.finish();
+if (got.length !== 2) throw new Error(`expected 2 streamed frames, got ${got.length}`);
+
+// Seeded: len === 0 and len === 0xFFFFFFFF fail closed pre-alloc.
+err = "";
+try { new StreamDecoder(MAGIC_X3RS).push(new Uint8Array([0, 0, 0, 0])); } catch (e) { err = e.message; }
+if (err !== "InvalidTag") throw new Error(`expected InvalidTag for len=0, got ${err}`);
+err = "";
+try { new StreamDecoder(MAGIC_X3RS).push(new Uint8Array([0xff, 0xff, 0xff, 0xff])); } catch (e) { err = e.message; }
+if (err !== "BudgetExceeded") throw new Error(`expected BudgetExceeded for len=0xFFFFFFFF, got ${err}`);
+
+// Seeded: mid-stream X3WD inside X3RS fails ProfileMismatch.
+const badWdDone = frame(MAGIC_X3WD, 7, [...u64(1)]);
+const mixed = new Uint8Array([...u32(initF.length), ...initF, ...u32(badWdDone.length), ...badWdDone]);
+err = "";
+try { new StreamDecoder(MAGIC_X3RS).push(mixed); } catch (e) { err = e.message; }
+if (err !== "ProfileMismatch") throw new Error(`expected ProfileMismatch for mid-stream X3WD, got ${err}`);
+
+// Seeded: missing Done fails finish() with Truncated.
+const noDone = new StreamDecoder(MAGIC_X3RS);
+noDone.push(new Uint8Array([...u32(initF.length), ...initF]));
+err = "";
+try { noDone.finish(); } catch (e) { err = e.message; }
+if (err !== "Truncated") throw new Error(`expected Truncated for missing Done, got ${err}`);
+console.log("OK");
+"##;
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let out = Command::new("node")
+            .args(["--input-type=module", "-e", script])
+            .current_dir(&root)
+            .output()
+            .expect("node must run SPT1/stream/SlotDelta verification");
+        assert!(
+            out.status.success(),
+            "Web SPT1/stream/SlotDelta test failed:\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
 }

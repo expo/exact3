@@ -1,8 +1,8 @@
 mod support;
 
+use exact_core_engine::{CoreEngine, HostInputs};
 use exact_engine_api::*;
 use exact_engine_host::canonical_url;
-use exact_engine_interim::Interim;
 use exact_location::*;
 use exact_plan::{builder::PlanBuilder, Plan, SourcesId};
 use std::path::Path;
@@ -227,11 +227,11 @@ component Home
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-fn engine(plan: &Plan) -> Interim {
-    use exact_engine_interim::DEFAULT_VIEWPORT;
+fn engine(plan: &Plan) -> CoreEngine {
     struct Fixed;
-    impl Platform for Fixed {
-        fn measure(&self, _: &str, size: f32, _: f32) -> Metrics {
+    impl StyledPlatform for Fixed {
+        fn measure(&self, r: &Measurement<'_>) -> Metrics {
+            let size = r.runs[0].style.font_size;
             Metrics {
                 width: 40.,
                 height: size,
@@ -239,22 +239,27 @@ fn engine(plan: &Plan) -> Interim {
             }
         }
     }
-    let bytes = plan.encode();
-    Interim::from_plan(
-        &bytes,
+    CoreEngine::new(
+        plan.clone(),
         1,
-        Box::new(Fixed),
-        DEFAULT_VIEWPORT,
-        Interim::required_links(&bytes).unwrap(),
+        HostInputs {
+            viewport: Viewport {
+                width: 390.,
+                height: 844.,
+                font: 17.,
+            },
+            platform: Box::new(Fixed),
+            column: exact_kernel::style::metrics::column(),
+        },
     )
     .unwrap()
 }
 
 fn construction(plan: &Plan) -> Result<(), String> {
-    use exact_engine_interim::{Links, DEFAULT_VIEWPORT};
     struct Fixed;
-    impl Platform for Fixed {
-        fn measure(&self, _: &str, size: f32, _: f32) -> Metrics {
+    impl StyledPlatform for Fixed {
+        fn measure(&self, r: &Measurement<'_>) -> Metrics {
+            let size = r.runs[0].style.font_size;
             Metrics {
                 width: 40.,
                 height: size,
@@ -262,8 +267,20 @@ fn construction(plan: &Plan) -> Result<(), String> {
             }
         }
     }
-    let bytes = plan.encode();
-    Interim::from_plan(&bytes, 1, Box::new(Fixed), DEFAULT_VIEWPORT, Links::ALL).map(|_| ())
+    CoreEngine::new(
+        plan.clone(),
+        1,
+        HostInputs {
+            viewport: Viewport {
+                width: 390.,
+                height: 844.,
+                font: 17.,
+            },
+            platform: Box::new(Fixed),
+            column: exact_kernel::style::metrics::column(),
+        },
+    )
+    .map(|_| ())
 }
 
 #[test]

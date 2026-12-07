@@ -1,6 +1,6 @@
-// Chunk 1: Opt-in Exact SDUI Web Host Core (LLP 1210.000 D5.2, target <= 4.5 KiB Br).
-// Disjoint X3RS/X3WD binary frame decoder, CSSOM style writer, text-only DOM patcher
-// preserving IME composition and focus, and gesture-gated <= 4 KiB WidgetEvent port.
+// Chunk 1: Opt-in Exact SDUI Web Host Core (LLP 1210.000 D5.2, LLP 1219.000/1219.001, <= 4.5 KiB Br).
+// Disjoint X3RS/X3WD binary frame decoder, closed SPT1 Forma style presets, in-place SlotDelta
+// patching preserving focus/IME/islands, and gesture-gated <= 4 KiB WidgetEvent port.
 
 export const MAGIC_X3RS = 0x53523358; // "X3RS" LE
 export const MAGIC_X3WD = 0x44573358; // "X3WD" LE
@@ -16,6 +16,17 @@ const STYLE_PROPS = [
 const TAGS = [
   "div", "div", "section", "div", "p", "div", "button", "input",
   "input", "input", "select", "div", "table", "div", "div", "div", "div", "article",
+];
+const SURF_BG = [
+  "", "var(--x3-card,#fff)", "var(--x3-subtle,#f1f5f9)", "var(--x3-accent-soft,#eff6ff)",
+  "var(--x3-danger-soft,#fef2f2)", "var(--x3-success-soft,#f0fdf4)", "transparent", "var(--x3-card,#fff)",
+];
+const TONE_FG = ["", "#64748b", "#2563eb", "#15803d", "#b45309", "#dc2626", "#ffffff"];
+const SPACE_PX = ["", "4px", "8px", "12px", "16px", "24px"];
+const ALIGN_CSS = ["", "flex-start", "center", "flex-end", "space-between"];
+const EMPH = [
+  null, ["20px", "700"], ["15px", "600"], ["12px", "400"],
+  ["24px", "700"], ["13px", "500", "ui-monospace,monospace"], ["14px", "600"],
 ];
 
 class BinReader {
@@ -140,6 +151,29 @@ class BinReader {
   }
 }
 
+function decodeSpt1(bytes, sandboxed) {
+  if (!bytes.byteLength) return [];
+  if (bytes.byteLength >= 4 && bytes[0] === 83 && bytes[1] === 80 && bytes[2] === 84 && bytes[3] === 49) {
+    if (bytes.byteLength < 5) throw new Error("Truncated");
+    const cnt = bytes[4];
+    if (cnt > 64) throw new Error("BudgetExceeded");
+    if (bytes.byteLength !== 5 + cnt * 4) throw new Error("InvalidTag");
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const out = [];
+    for (let i = 0; i < cnt; i++) {
+      const w = dv.getUint32(5 + i * 4, true);
+      if ((w >>> 24) || (w & 15) > 7 || ((w >>> 4) & 15) > 6 || ((w >>> 8) & 15) > 6
+        || ((w >>> 12) & 15) > 5 || ((w >>> 16) & 15) > 5 || ((w >>> 20) & 15) > 4) {
+        throw new Error("InvalidTag");
+      }
+      out.push(w);
+    }
+    return out;
+  }
+  if (sandboxed) throw new Error("ProfileMismatch");
+  return null;
+}
+
 export function decodeFrame(buf, expectedMagic) {
   const sandboxed = expectedMagic === MAGIC_X3WD;
   const r = new BinReader(buf, sandboxed ? 131072 : 1048576);
@@ -192,9 +226,16 @@ export function decodeFrame(buf, expectedMagic) {
       nodes.push(n);
     }
     const styleIr = r.bytes(sandboxed ? 16384 : 65536);
-    frame = { tag, skeletonId, version, cells, tables, calcs, series, nodes, styleIr };
+    const stylePresets = decodeSpt1(styleIr, sandboxed);
+    if (stylePresets !== null) {
+      for (const n of nodes) {
+        if (n.styleRule > stylePresets.length) throw new Error("InvalidTag");
+      }
+    }
+    frame = { tag, skeletonId, version, cells, tables, calcs, series, nodes, styleIr, stylePresets: stylePresets || [] };
   } else if (tag === 3) {
     const skeletonId = r.u64(), seq = r.u64(), pc = r.u16(), patches = [];
+    if (pc > 64) throw new Error("BudgetExceeded");
     for (let i = 0; i < pc; i++) patches.push([r.u16(), r.scalar()]);
     frame = { tag, skeletonId, seq, patches };
   } else if (tag === 7) frame = { tag, skeletonId: r.u64() };
@@ -211,9 +252,48 @@ export function setSafeStyle(el, propId, value) {
   el.style.setProperty(name, value);
 }
 
+function applySpt1(el, w, kind) {
+  if (!w || !el?.style) return;
+  const s = w & 15, t = (w >>> 4) & 15, e = (w >>> 8) & 15;
+  const p = (w >>> 12) & 15, g = (w >>> 16) & 15, a = (w >>> 20) & 15;
+  if (s) {
+    el.style.setProperty("background-color", SURF_BG[s]);
+    el.style.setProperty("border-radius", "10px");
+    if (s === 1 || s === 6 || s === 7) el.style.setProperty("border", "1px solid var(--x3-border,#cbd5e1)");
+    if (s === 7) el.style.setProperty("box-shadow", "0 4px 12px rgba(15,23,42,.08)");
+  }
+  if (t) el.style.setProperty("color", TONE_FG[t]);
+  if (e && EMPH[e]) {
+    el.style.setProperty("font-size", EMPH[e][0]);
+    el.style.setProperty("font-weight", EMPH[e][1]);
+    if (EMPH[e][2]) el.style.setProperty("font-family", EMPH[e][2]);
+  }
+  if (p) el.style.setProperty("padding", SPACE_PX[p]);
+  if (g || a || kind <= 2) {
+    if (kind <= 2) {
+      el.style.setProperty("display", "flex");
+      el.style.setProperty("flex-direction", kind === 1 ? "row" : "column");
+      if (kind === 1) el.style.setProperty("flex-wrap", "wrap");
+    }
+    if (g) el.style.setProperty("gap", SPACE_PX[g]);
+    if (a) el.style.setProperty(a === 4 ? "justify-content" : "align-items", ALIGN_CSS[a]);
+  }
+}
+
+export function verifyServerAction(action, opts) {
+  if (!action || action.kind !== 2) throw new Error("InvalidTag");
+  if (opts?.envelopeDigest != null && action.digest !== BigInt(opts.envelopeDigest)) {
+    throw new Error("ProfileMismatch");
+  }
+  if (opts?.allowedActions && !opts.allowedActions.includes(action.name)) {
+    throw new Error("ProfileMismatch");
+  }
+}
+
 export function patchWidgetDom(root, skeleton, graph, onEvent, leaves) {
   const els = root._x3els || (root._x3els = []);
   const nodes = skeleton.nodes;
+  const presets = skeleton.stylePresets || [];
   for (let i = 0; i < nodes.length; i++) {
     const n = nodes[i];
     let el = els[i];
@@ -221,6 +301,7 @@ export function patchWidgetDom(root, skeleton, graph, onEvent, leaves) {
       el = document.createElement(TAGS[n.kind] || "div");
       if (n.kind === 7) el.type = "range";
       else if (n.kind === 8) el.type = "checkbox";
+      if (n.styleRule) applySpt1(el, presets[n.styleRule - 1] || 0, n.kind);
       els[i] = el;
       const parent = n.parent === 0xffff ? root : els[n.parent] || root;
       parent.appendChild(el);
@@ -297,13 +378,27 @@ export function patchWidgetDom(root, skeleton, graph, onEvent, leaves) {
   }
 }
 
-export function patchRemoteDom(root, skeleton, islands, onAction) {
+export function patchRemoteDom(root, skeleton, islands, onAction, opts) {
+  const prev = root._x3state;
+  if (prev?.hasSkeleton && prev.skeletonId === skeleton.skeletonId && skeleton.version < prev.version) {
+    throw new Error("InvalidTag");
+  }
   const pool = root._x3islands || (root._x3islands = new Map());
   const next = new Map();
+  const nodeMap = new Map();
   const els = [];
   const doc = root.ownerDocument || document;
   const frag = doc.createDocumentFragment();
+  const presets = skeleton.stylePresets || [];
+  const hiddenFb = new Set();
+  for (const n of skeleton.nodes) {
+    if (n.kind === 128) {
+      const ref = n.attrs.find((a) => a.at === 7);
+      if (ref && ref.fb !== 0xffff && islands?.[ref.cid]) hiddenFb.add(ref.fb);
+    }
+  }
   for (let i = 0; i < skeleton.nodes.length; i++) {
+    if (hiddenFb.has(i)) continue;
     const n = skeleton.nodes[i];
     let el = null;
     if (n.kind === 128) {
@@ -323,20 +418,53 @@ export function patchRemoteDom(root, skeleton, islands, onAction) {
     }
     if (!el) {
       el = doc.createElement(TAGS[n.kind] || "div");
+      if (n.styleRule) applySpt1(el, presets[n.styleRule - 1] || 0, n.kind);
       for (const a of n.attrs) {
         if (a.at === 0 && a.expr?.t === 0 && (a.sink === 0 || a.sink === 1)) {
           el.textContent = String(a.expr.v.v ?? "");
         }
       }
       if (n.action?.kind === 2 && onAction) {
-        el.addEventListener("click", () => onAction(n.action.name, n.action.digest));
+        el.addEventListener("click", () => {
+          verifyServerAction(n.action, opts);
+          onAction(n.action.name, n.action.digest, el);
+        });
       }
     }
     els[i] = el;
+    nodeMap.set(i, { el, kind: n.kind });
     const p = n.parent === 0xffff ? null : els[n.parent];
     const target = p ? (p.querySelector?.("[data-exact-island-slot]") || p) : frag;
     target.appendChild(el);
   }
   root._x3islands = next;
+  root._x3state = {
+    hasSkeleton: true,
+    skeletonId: skeleton.skeletonId,
+    version: skeleton.version,
+    lastSeq: prev?.skeletonId === skeleton.skeletonId ? prev.lastSeq : 0n,
+    digest: opts?.envelopeDigest ?? prev?.digest ?? null,
+    nodes: nodeMap,
+  };
   root.replaceChildren(frag);
+}
+
+export function applyRemoteSlotDelta(root, delta) {
+  const st = root._x3state;
+  if (!st?.hasSkeleton || st.skeletonId !== delta.skeletonId) throw new Error("InvalidTag");
+  if (delta.patches.length > 64) throw new Error("BudgetExceeded");
+  if (delta.seq <= st.lastSeq) return false;
+  for (const [idx] of delta.patches) {
+    const entry = st.nodes.get(idx);
+    if (!entry || (entry.kind !== 4 && entry.kind !== 5 && entry.kind !== 6 && entry.kind !== 129)) {
+      throw new Error("InvalidTag");
+    }
+  }
+  st.lastSeq = delta.seq;
+  for (const [idx, val] of delta.patches) {
+    const entry = st.nodes.get(idx);
+    const txt = String(val?.v ?? "");
+    if (entry.el.textContent !== txt) entry.el.textContent = txt;
+  }
+  return true;
 }

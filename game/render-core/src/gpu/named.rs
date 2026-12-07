@@ -122,6 +122,11 @@ impl Gpu {
         self.named_target(view, name).map(|target| target.texture)
     }
 
+    /// The texture view a schedule named, if a pass has drawn into one of that name.
+    pub fn texture_view(&self, view: u32, name: &'static str) -> Option<Handle<TextureView>> {
+        self.named_target(view, name).map(|target| target.view)
+    }
+
     /// Makes the input group of a producer's pipeline, when it has none or a
     /// texture it held was made again.
     ///

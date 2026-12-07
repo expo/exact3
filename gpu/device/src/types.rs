@@ -114,7 +114,7 @@ impl Capabilities {
         self.0 & (1 << capability as u32) != 0
     }
 }
-variants!(Format { Rgba8Unorm=0, Rgba8UnormSrgb=1, Bgra8Unorm=2, Bgra8UnormSrgb=3, Depth32Float=4, R8Unorm=5, Rgba16Float=6, Rg16Float=7, R32Uint=8, R32Float=9 });
+variants!(Format { Rgba8Unorm=0, Rgba8UnormSrgb=1, Bgra8Unorm=2, Bgra8UnormSrgb=3, Depth32Float=4, R8Unorm=5, Rgba16Float=6, Rg16Float=7, R32Uint=8, R32Float=9, Astc4x4Unorm=10, Astc4x4UnormSrgb=11, Astc8x8Unorm=12, Astc8x8UnormSrgb=13, Bc7RgbaUnorm=14, Bc7RgbaUnormSrgb=15 });
 impl Format {
     pub fn bytes_per_pixel(&self) -> u32 {
         match self {
@@ -122,6 +122,48 @@ impl Format {
             Self::Rgba16Float => 8,
             _ => 4,
         }
+    }
+    /// Texel dimensions `(width, height)` of one encoded block (`(1, 1)` for uncompressed formats).
+    pub const fn block_size(&self) -> (u32, u32) {
+        match self {
+            Self::Astc4x4Unorm
+            | Self::Astc4x4UnormSrgb
+            | Self::Bc7RgbaUnorm
+            | Self::Bc7RgbaUnormSrgb => (4, 4),
+            Self::Astc8x8Unorm | Self::Astc8x8UnormSrgb => (8, 8),
+            _ => (1, 1),
+        }
+    }
+    /// Encoded bytes per block (`bytes_per_pixel()` for uncompressed formats, `16` for ASTC/BC7).
+    pub fn bytes_per_block(&self) -> u32 {
+        if self.is_compressed() {
+            16
+        } else {
+            self.bytes_per_pixel()
+        }
+    }
+    pub const fn is_compressed(&self) -> bool {
+        self.block_size().0 > 1
+    }
+    pub const fn required_capability(&self) -> Option<Capability> {
+        match self {
+            Self::Astc4x4Unorm
+            | Self::Astc4x4UnormSrgb
+            | Self::Astc8x8Unorm
+            | Self::Astc8x8UnormSrgb => Some(Capability::TextureCompressionAstc),
+            Self::Bc7RgbaUnorm | Self::Bc7RgbaUnormSrgb => Some(Capability::TextureCompressionBc),
+            _ => None,
+        }
+    }
+    /// Minimum bytes per row of blocks for a region `width` texels wide.
+    pub fn row_bytes(&self, width: u32) -> u64 {
+        let (bw, _) = self.block_size();
+        u64::from(width.div_ceil(bw)) * u64::from(self.bytes_per_block())
+    }
+    /// Number of block rows for a region `height` texels tall.
+    pub const fn block_rows(&self, height: u32) -> u32 {
+        let (_, bh) = self.block_size();
+        height.div_ceil(bh)
     }
 }
 variants!(SampleCount { One=1, #[native_only = "wasm32"] Two=2, Four=4 });

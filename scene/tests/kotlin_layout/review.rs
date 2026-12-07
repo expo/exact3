@@ -65,8 +65,8 @@ fn header_extent_follows_the_last_declared_field() {
     let fields = table["records"][0]["fields"].as_array_mut().unwrap();
     fields.push(serde_json::json!(["spare", "u32"]));
     let (kotlin, _) = generator::android_reader_from_source(table, &runtime());
-    assert!(kotlin.contains("const val LENT_EXTENT: Int = 48"));
-    assert!(kotlin.contains("const val OFFSET_SPARE: Int = 44"));
+    assert!(kotlin.contains("const val LENT_EXTENT: Int = 52"));
+    assert!(kotlin.contains("const val OFFSET_SPARE: Int = 48"));
 }
 
 #[test]

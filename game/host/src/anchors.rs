@@ -1,5 +1,5 @@
 //! Host-neutral 3D world-anchor projection for split content/placement callouts
-//! (`LLP 1187.000` A3, `LLP 1219.000` D2.2).
+//! (`LLP 1187.000` A3, `LLP 1221.000` D2.2).
 //!
 //! Standardized on `u32` IDs matching `apple/world/include/exact_world.h` so
 //! native and embedded hosts carry anchors across the C ABI without allocations.

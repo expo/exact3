@@ -29,6 +29,11 @@ func closeOriginDelivery(_ startup: OriginStartup) { DeliveryHost.detach(from: s
 
 /// C header declarations for the opt-in hybrid gesture bridge (`exact-apple-session --features gestures`).
 pub const GESTURE_BRIDGE_C_HEADER: &str = "\
+typedef void (*ExactGestureCommitEmit)(void *, uint64_t, uint32_t, const uint8_t *, size_t);\n\
+typedef void (*ExactReorderOffsetEmit)(void *, uint64_t, double);\n\
+typedef void (*ExactReorderTargetEmit)(void *, uint64_t, const uint8_t *, size_t);\n\
+typedef bool (*ExactReorderListQuery)(void *, uint32_t, double *);\n\
+typedef void (*ExactReorderHandleEmit)(void *, uint32_t, bool);\n\
 void *exact_gesture_session_create(void);\n\
 void exact_gesture_session_free(void *);\n\
 uint32_t exact_gesture_register_dsl(void *, uint64_t, const uint8_t *, size_t);\n\
@@ -38,17 +43,43 @@ uint32_t exact_gesture_advance(void *, double);\n\
 double exact_gesture_next_deadline(void *);\n\
 void exact_gesture_detach_node(void *, uint64_t);\n\
 size_t exact_gesture_take_haptics(void *, uint32_t *, size_t);\n\
-size_t exact_gesture_take_commits(void *, uint64_t *, uint32_t *, double *, size_t);\n\
+size_t exact_gesture_take_commits(void *, void *, ExactGestureCommitEmit);\n\
 bool exact_gesture_observe_style(void *, uint64_t, uint32_t, double, double, double);\n\
 bool exact_gesture_sample_transform(void *, uint64_t, double, double *);\n\
-bool exact_gesture_handoff_bounds(void *, uint64_t, double *, double *);\n";
+bool exact_gesture_handoff_bounds(void *, uint64_t, double *, double *);\n\
+bool exact_gesture_reorder_sync_snapshot(void *, void *, double, void *, ExactReorderListQuery, ExactReorderHandleEmit);\n\
+uint32_t exact_gesture_reorder_step_pointer(void *, uint32_t, uint32_t, double, double, double, const uint64_t *, size_t);\n\
+bool exact_gesture_reorder_step_scroll(void *, uint64_t, double, double, double);\n\
+void exact_gesture_reorder_reject_hold(void *, double);\n\
+void exact_gesture_reorder_cancel(void *, double);\n\
+bool exact_gesture_reorder_autoscroll(void *, uint64_t *, uint32_t *, double *);\n\
+bool exact_gesture_reorder_lifted(void *, double, uint64_t *, double *);\n\
+bool exact_gesture_reorder_sibling_offsets(void *, double, void *, ExactReorderOffsetEmit);\n\
+uint32_t exact_gesture_reorder_available_actions(void *, uint64_t, void *, ExactReorderTargetEmit);\n\
+bool exact_gesture_reorder_step_action(void *, uint64_t, uint32_t, uint64_t, double);\n";
 
 /// Returns `true` when `plan` declares a `gesture="..."` DSL (`exact-gesture` dataset key).
 pub(super) fn plan_uses_gestures(plan: &exact_plan::Plan) -> bool {
     (0..plan.strings.len()).any(|i| plan.str(exact_plan::StrId(i as u32)) == "exact-gesture")
 }
 
-/// Returns `true` when `plan` binds any declarative gesture commit handler (`LLP 1215.003` D1).
+/// Returns `true` when `plan` declares drag-to-reorder (`reorderdrop`, `reorderFor`, or `reorderGroup`).
+pub(super) fn plan_uses_reorder(plan: &exact_plan::Plan) -> bool {
+    use exact_kernel::PropId;
+    use exact_plan::{BindingKind, EventKind};
+    plan.handlers
+        .iter()
+        .any(|h| h.event == EventKind::Reorderdrop)
+        || plan.bindings.iter().any(|b| {
+            b.kind == BindingKind::Prop
+                && matches!(
+                    PropId::from_wire(b.id),
+                    Some(PropId::ReorderFor | PropId::ReorderGroup)
+                )
+        })
+}
+
+/// Returns `true` when `plan` binds any declarative gesture commit handler (`LLP 1215.003` D1, `LLP 1215.004`).
 pub(super) fn plan_uses_gesture_commits(plan: &exact_plan::Plan) -> bool {
     use exact_plan::EventKind;
     plan.handlers.iter().any(|h| {
@@ -62,6 +93,7 @@ pub(super) fn plan_uses_gesture_commits(plan: &exact_plan::Plan) -> bool {
                 | EventKind::Longpress
                 | EventKind::Dblclick
                 | EventKind::Panrelease
+                | EventKind::Reorderdrop
         )
     })
 }
@@ -263,6 +295,8 @@ pub(super) struct SwiftHooks {
     pub native_callback_acceptance: bool,
     pub ibex_carrier: bool,
     pub delivery: DeliveryHooks,
+    /// The sign-in hooks of an app whose manifest signs in, for its callback (`auth.rs`).
+    pub auth: Option<String>,
     pub gestures: bool,
     pub gesture_commits: bool,
     pub window_host: bool,
@@ -452,7 +486,7 @@ impl SwiftHooks {
         if self.gestures {
             let paint = if self.appearance { "layers[id]" } else { "nil" };
             let commit_arg = if self.gesture_commits {
-                ", onCommit: { [weak self] nid, wire, vals in self?.dispatchGestureCommit(nid, wire, vals) }"
+                ", onCommit: { [weak self] nid, wire, payload in self?.dispatchGestureCommit(nid, wire, payload) }"
             } else {
                 ""
             };
@@ -460,20 +494,41 @@ impl SwiftHooks {
                 out,
                 "  @MainActor func gestureFace(_ id: UInt32) {{ guard let view = views[id], let s = snapshot else {{ return }}; let row: ExactSceneGesture? = s.row(id, .gesture); let dsl: String? = row.map {{ _ in stringBytes {{ exact_snapshot_side_text(s.raw, SceneTable.gesture.rawValue, UInt64(id), $0) }} }}; ExactGestureBridge.sync(view, in: self, nodeId: UInt64(id), dsl: dsl, paintLayer: {paint}{commit_arg}, styleMask: row?.style_mask ?? 0, tx: Double(row?.tx ?? 0), ty: Double(row?.ty ?? 0), scale: Double(row?.scale ?? 1), rotate: Double(row?.rotate ?? 0), opacity: Double(row?.opacity ?? 1), height: Double(row?.height ?? 0)) }}"
             );
+            let _ = writeln!(
+                out,
+                "  @MainActor func syncReorderScene() {{ ExactGestureBridge.syncReorder(in: self{}) }}",
+                if self.gesture_commits {
+                    ", onCommit: { [weak self] nid, wire, payload in self?.dispatchGestureCommit(nid, wire, payload) }"
+                } else {
+                    ""
+                }
+            );
+            let _ = writeln!(
+                out,
+                "  @inline(__always) func reorderPaintLayer(_ id: UInt32) -> CALayer? {{ {paint} }}"
+            );
+            if self.row_recycle {
+                out.push_str("  @MainActor func reorderEnqueueScroll(_ scroll: UIScrollView, interactive: Bool) { enqueueReorderAutoScroll(scroll, interactive: interactive) }\n");
+            } else {
+                out.push_str("  @inline(__always) func reorderEnqueueScroll(_ scroll: UIScrollView, interactive: Bool) {}\n");
+            }
             if self.gesture_commits {
-                out.push_str("  @MainActor func dispatchGestureCommit(_ nodeId: UInt64, _ wire: UInt32, _ vals: [Double]) {\n");
-                out.push_str("    guard let target = snapshot?.nativeTarget(UInt32(nodeId)), let kind = SceneNativeEvent(rawValue: wire) else { return }\n");
-                out.push_str("    let payload: String\n");
-                out.push_str("    switch wire {\n");
-                out.push_str("    case 9, 10, 14, 15: payload = \"\"\n");
-                out.push_str("    case 11, 12, 16: payload = \"\\(vals[0]),\\(vals[1])\"\n");
-                out.push_str("    case 13: payload = \"\\(vals[0]),\\(vals[1]),\\(vals[2]),\\(vals[3]),\\(vals[4]),\\(vals[5])\"\n");
-                out.push_str("    default: return\n");
+                out.push_str("  @MainActor func dispatchGestureCommit(_ nodeId: UInt64, _ wire: UInt32, _ payload: String) {\n");
+                out.push_str("    guard let target = snapshot?.nativeTarget(UInt32(nodeId)), let kind = SceneNativeEvent(rawValue: wire) else {\n");
+                out.push_str(
+                    "      if wire == 17 { ExactGestureBridge.rejectReorderHold(in: self) }\n",
+                );
+                out.push_str("      return\n");
                 out.push_str("    }\n");
-                out.push_str("    nativeInput(target, kind, value: payload, reportError: false)\n");
+                out.push_str(
+                    "    let ok = nativeInput(target, kind, value: payload, reportError: false)\n",
+                );
+                out.push_str(
+                    "    if wire == 17 && !ok { ExactGestureBridge.rejectReorderHold(in: self) }\n",
+                );
                 out.push_str("  }\n");
             }
-            out.push_str("  @MainActor func resetRecycledGesture(_ view: UIView) { ExactGestureBridge.detach(view) }\n");
+            out.push_str("  @MainActor func resetRecycledGesture(_ view: UIView) { ExactGestureBridge.resetRecycled(view, in: self) }\n");
             let _ = writeln!(
                 out,
                 "  @MainActor func syncGestureBridge(_ id: UInt32, dsl: String?) {{ if let view = views[id] {{ ExactGestureBridge.sync(view, in: self, nodeId: UInt64(id), dsl: dsl, paintLayer: {paint}) }} }}"
@@ -484,6 +539,7 @@ impl SwiftHooks {
             out.push_str("  @inline(__always) func frameLayer(_ l: CALayer, _ f: CGRect) { if CATransform3DIsIdentity(l.transform) { if l.frame != f { l.frame = f } } else { (l.bounds.size, l.position) = (f.size, CGPoint(x: f.midX, y: f.midY)) } }\n");
         } else {
             out.push_str("  @inline(__always) func gestureFace(_ id: UInt32) {}\n");
+            out.push_str("  @inline(__always) func syncReorderScene() {}\n");
             out.push_str("  @inline(__always) func resetRecycledGesture(_ view: UIView) {}\n");
             out.push_str(
                 "  @inline(__always) func syncGestureBridge(_ id: UInt32, dsl: String?) {}\n",
@@ -767,7 +823,7 @@ impl SwiftHooks {
                 "@inline(__always) func isSceneScrollSurface(_ view: UIView) -> Bool {{ {surface} }}"
             );
             let gesture = if self.gestures {
-                "view.gestureRecognizers?.contains(where: { $0 is ExactGestureBridge }) == true"
+                "view.gestureRecognizers?.contains(where: { $0 is ExactGestureBridge || $0 is ExactReorderRecognizer }) == true"
             } else {
                 "false"
             };
@@ -807,6 +863,9 @@ impl SwiftHooks {
         }
         if self.delivery == DeliveryHooks::Origin {
             out.push_str(ORIGIN_DELIVERY_HOOKS);
+        }
+        if let Some(hooks) = &self.auth {
+            out.push_str(hooks);
         }
         window_hooks::emit_app_hooks(out, self.window_host, self.in_app_abi);
         out.push_str("extension ScreenController {\n");
@@ -1315,7 +1374,7 @@ mod tests {
         }
         .emit(&mut wired);
         assert!(wired.contains("ExactGestureBridge(nodeId: nodeId, dsl: dsl)"));
-        assert!(wired.contains("func hasGestureBridge(_ view: UIView) -> Bool { view.gestureRecognizers?.contains(where: { $0 is ExactGestureBridge }) == true }"));
+        assert!(wired.contains("func hasGestureBridge(_ view: UIView) -> Bool { view.gestureRecognizers?.contains(where: { $0 is ExactGestureBridge || $0 is ExactReorderRecognizer }) == true }"));
         assert!(wired.contains("ExactSceneGesture?"));
         assert!(wired.contains("SceneTable.gesture.rawValue"));
         assert!(wired.contains(

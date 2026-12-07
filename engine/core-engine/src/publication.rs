@@ -38,6 +38,8 @@ pub(super) struct Sites<const SELECT: u32> {
     pub field_policy: bool,
     #[cfg(exact_native)]
     pub snap: bool,
+    #[cfg(exact_native)]
+    pub reorder: bool,
     /// Seed: an update in place fails after its first rebuilt row.
     #[cfg(all(test, not(exact_native)))]
     pub refuse_after_row: bool,
@@ -167,6 +169,10 @@ impl<const SELECT: u32> Sites<SELECT> {
             snap: links.native.is_some_and(|n| n.snap.is_some())
                 && (_uses.contains_key("style.scroll_snap_type")
                     || _uses.contains_key("style.scroll_snap_align")),
+            #[cfg(exact_native)]
+            reorder: _uses.contains_key("handlers.event.reorderdrop")
+                || _uses.contains_key("prop.reorderFor")
+                || _uses.contains_key("prop.reorderGroup"),
             #[cfg(all(test, not(exact_native)))]
             refuse_after_row: false,
             #[cfg(test)]
@@ -419,6 +425,16 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(exact_native)]
         if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
             dialogs.publish(&mut tables, native_links)?;
+        }
+        #[cfg(exact_native)]
+        if self.reorder {
+            crate::reorder::publish_reorder(
+                core,
+                &reader,
+                numbers,
+                |slot| self.site(core, slot),
+                &mut tables.sides,
+            );
         }
         if SELECT & exact_core_plan::PAINT_ORDER != 0 {
             if let Some(stacking) = stacking {

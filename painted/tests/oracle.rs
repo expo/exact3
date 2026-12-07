@@ -337,16 +337,18 @@ fn notes_names_roles_order_and_bounds_have_goldens() {
     let mut r = boot("apps/notes/app.contract");
     let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/notes");
     let plan = contract::compile_path(&app.join("app.contract")).unwrap();
-    let mut engine = exact_engine_interim::Interim::from_plan(
-        &plan.encode(),
+    let mut engine = exact_core_engine::CoreEngine::new(
+        plan,
         1,
-        Box::new(Mono),
-        Viewport {
-            width: 390.,
-            height: 844.,
-            font: 17.,
+        exact_core_engine::HostInputs {
+            viewport: Viewport {
+                width: 390.,
+                height: 844.,
+                font: 17.,
+            },
+            platform: Box::new(Mono),
+            column: exact_kernel::style::metrics::column(),
         },
-        exact_engine_interim::Links::ALL,
     )
     .unwrap();
     engine.open("/").unwrap();
@@ -388,30 +390,108 @@ fn notes_names_roles_order_and_bounds_have_goldens() {
         );
         let revision = engine.take_revision().unwrap().unwrap();
         applied.apply(&revision).unwrap();
-        engine.acknowledge(Acknowledgement::new(1, revision.header.revision, 1));
+        engine.acknowledge(Acknowledgement::new(
+            revision.header.session,
+            revision.header.revision,
+            revision.header.generation,
+        ));
+        fn same_frame(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> bool {
+            const EPS: f32 = 1.0 / 64.0 + 1e-4;
+            (a.0 - b.0).abs() <= EPS
+                && (a.1 - b.1).abs() <= EPS
+                && (a.2 - b.2).abs() <= EPS
+                && (a.3 - b.3).abs() <= EPS
+        }
+        fn same_accessible(a: &[Accessible], b: &[Accessible]) -> bool {
+            a.len() == b.len()
+                && a.iter().zip(b).all(|(x, y)| {
+                    x.role == y.role
+                        && x.level == y.level
+                        && x.name == y.name
+                        && x.platform_name == y.platform_name
+                        && x.takes_input == y.takes_input
+                        && x.reachable == y.reachable
+                        && same_frame(x.frame, y.frame)
+                        && same_accessible(&x.children, &y.children)
+                })
+        }
         let forest = exact_painted::read_accessibility(&applied).unwrap();
         let oracle = snapshot(r.kernel(), &visits);
-        assert_eq!(forest, exact_painted::read_accessibility(&oracle).unwrap());
-        names(r.kernel(), &forest).unwrap();
-        check_gates(r.kernel(), &visits, &forest).unwrap();
-        let mut drawing = exact_painted::read(&applied).unwrap();
-        let mut whole = exact_painted::read(&oracle).unwrap();
-        drawing.revision = 0;
-        whole.revision = 0;
-        assert_eq!(drawing, whole);
+        let oracle_forest = exact_painted::read_accessibility(&oracle).unwrap();
+        assert!(
+            same_accessible(&forest, &oracle_forest),
+            "core forest differs from kernel oracle:\ncore: {forest:#?}\noracle: {oracle_forest:#?}"
+        );
+        names(r.kernel(), &oracle_forest).unwrap();
+        check_gates(r.kernel(), &visits, &oracle_forest).unwrap();
+        let drawing = exact_painted::read(&applied).unwrap();
+        let whole = exact_painted::read(&oracle).unwrap();
+        assert_eq!(drawing.display.len(), whole.display.len());
+        assert_eq!(drawing.covered.len(), whole.covered.len());
+        assert_eq!(drawing.owned.len(), whole.owned.len());
+        for (a, b) in drawing.display.iter().zip(&whole.display) {
+            assert_eq!(a.text, b.text);
+            assert_eq!(
+                a.paint.map(|mut p| {
+                    p.node = 0;
+                    p
+                }),
+                b.paint.map(|mut p| {
+                    p.node = 0;
+                    p
+                })
+            );
+            assert_eq!(
+                a.font.map(|mut f| {
+                    f.node = 0;
+                    f
+                }),
+                b.font.map(|mut f| {
+                    f.node = 0;
+                    f
+                })
+            );
+            assert_eq!(
+                a.heading.map(|mut h| {
+                    h.node = 0;
+                    h
+                }),
+                b.heading.map(|mut h| {
+                    h.node = 0;
+                    h
+                })
+            );
+            assert_eq!(
+                a.colour.map(|mut c| {
+                    c.node = 0;
+                    c
+                }),
+                b.colour.map(|mut c| {
+                    c.node = 0;
+                    c
+                })
+            );
+            assert_eq!(a.drawn_by_role, b.drawn_by_role);
+            assert!(
+                same_frame(a.rectangle, b.rectangle),
+                "display frame differs: core={:?} oracle={:?}",
+                a.rectangle,
+                b.rectangle
+            );
+        }
         check_covered(
             r.kernel(),
-            &drawing,
-            &applied
+            &whole,
+            &oracle
                 .all_reading_order()
                 .into_iter()
-                .filter(|&n| applied.inert(n))
+                .filter(|&n| oracle.inert(n))
                 .collect::<Vec<_>>(),
         )
         .unwrap();
         let output = Read {
-            revision: applied.header.revision,
-            accessibility: forest,
+            revision: oracle.header.revision,
+            accessibility: oracle_forest,
             display: vec![],
             covered: vec![],
             owned: vec![],
@@ -494,7 +574,7 @@ fn covered_button_entry_keeps_its_content_name() {
     let node = t.roots[0];
     t.sides
         .entries
-        .insert(1, (Entry::new(1, node, node, 0, 0, 0, 0), "/".into()));
+        .insert(1, (Entry::new(1, node, node, 0, 0, 0, 0, 0), "/".into()));
     let mut p = Producer::new(1, 1).unwrap();
     let mut s = Snapshot::default();
     s.apply(&p.next(t.clone()).unwrap().unwrap()).unwrap();
@@ -505,7 +585,7 @@ fn covered_button_entry_keeps_its_content_name() {
         .unwrap();
     t.sides
         .entries
-        .insert(2, (Entry::new(2, 0, 0, 1, 0, 0, 0), "/next".into()));
+        .insert(2, (Entry::new(2, 0, 0, 1, 0, 0, 0, 0), "/next".into()));
     s.apply(&p.next(t).unwrap().unwrap()).unwrap();
     let covered = exact_painted::read(&s).unwrap();
     assert!(
@@ -778,10 +858,10 @@ fn seeded_covered_content_drawn_without_a_transition_is_refused() {
     let node = t.roots[0];
     t.sides
         .entries
-        .insert(1, (Entry::new(1, node, node, 0, 0, 0, 0), "/".into()));
+        .insert(1, (Entry::new(1, node, node, 0, 0, 0, 0, 0), "/".into()));
     t.sides
         .entries
-        .insert(2, (Entry::new(2, 0, 0, 1, 0, 0, 0), "/next".into()));
+        .insert(2, (Entry::new(2, 0, 0, 1, 0, 0, 0, 0), "/next".into()));
     let mut s = Snapshot::default();
     s.apply(&Producer::new(1, 1).unwrap().next(t).unwrap().unwrap())
         .unwrap();

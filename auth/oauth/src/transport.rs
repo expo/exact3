@@ -1,6 +1,7 @@
 use crate::{config::parse_endpoint, AuthError};
-use serde::Deserialize;
-use std::time::Duration;
+use serde::de::{Error as _, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer};
+use std::{fmt, time::Duration};
 use ureq::tls::{RootCerts, TlsConfig};
 use url::Url;
 
@@ -47,16 +48,65 @@ impl TokenResponse {
         {
             return Err(AuthError::InvalidTokenResponse);
         }
-        if response.expires_in == Some(0) {
-            return Err(AuthError::ExpiredToken);
-        }
         Ok(Self(response, None))
+    }
+
+    /// The access token's lifetime in seconds, as the provider gave it.
+    pub fn expires_in(&self) -> Option<u64> {
+        self.0.expires_in
     }
 
     /// This reply, whose answer arrived at `at` (since the Unix epoch) on the host's thread:
     /// the token's lifetime counts from then, not from when the controller reads it.
     pub fn received_at(self, at: Option<Duration>) -> Self {
         Self(self.0, at)
+    }
+
+    /// The error of a token request answered `status`, with `body`: the provider's refusal
+    /// of the grant itself, which no retry mends, only when a 400 or 401 names
+    /// `invalid_grant` as the one `error` of an OAuth error object. Any other status or body
+    /// (an array, a string, text, an object naming `error` twice) is the endpoint's, whatever
+    /// it says.
+    pub fn refusal(status: u16, body: &[u8]) -> AuthError {
+        let grant = body.len() <= BODY_LIMIT as usize
+            && serde_json::from_slice::<InvalidGrant>(body).is_ok();
+        match (status, grant) {
+            (400 | 401, true) => AuthError::InvalidGrant,
+            _ => AuthError::TokenHttp(status),
+        }
+    }
+}
+
+/// An OAuth error object whose one `error` member is the string `invalid_grant`; nothing
+/// else deserializes as one.
+struct InvalidGrant;
+
+impl<'de> Deserialize<'de> for InvalidGrant {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_map(InvalidGrant)
+    }
+}
+
+impl<'de> Visitor<'de> for InvalidGrant {
+    type Value = InvalidGrant;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str("an OAuth error object naming invalid_grant")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut fields: A) -> Result<Self, A::Error> {
+        let mut error = None;
+        while let Some(key) = fields.next_key::<String>()? {
+            if key != "error" {
+                fields.next_value::<serde_json::Value>()?;
+            } else if error.replace(fields.next_value::<String>()?).is_some() {
+                return Err(A::Error::custom("error named twice"));
+            }
+        }
+        match error.as_deref() {
+            Some("invalid_grant") => Ok(self),
+            _ => Err(A::Error::custom("not invalid_grant")),
+        }
     }
 }
 
@@ -133,14 +183,15 @@ fn post(endpoint: &Url, form: &str, host: Option<&str>) -> Result<TokenResponse,
     let mut response = request
         .send(form.as_bytes())
         .map_err(|_| AuthError::TokenTransport)?;
-    if !response.status().is_success() {
-        return Err(AuthError::TokenHttp(response.status().as_u16()));
-    }
+    let status = response.status().as_u16();
     let body = response
         .body_mut()
         .with_config()
         .limit(BODY_LIMIT)
-        .read_to_vec()
-        .map_err(|_| AuthError::InvalidTokenResponse)?;
-    TokenResponse::from_json(&body)
+        .read_to_vec();
+    match (response.status().is_success(), body) {
+        (true, Ok(body)) => TokenResponse::from_json(&body),
+        (true, Err(_)) => Err(AuthError::InvalidTokenResponse),
+        (false, body) => Err(TokenResponse::refusal(status, &body.unwrap_or_default())),
+    }
 }

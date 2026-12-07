@@ -1,4 +1,4 @@
-# The game engine: an optional engine in its own workspace (LLP 1183, LLP 1219.000 D1).
+# The game engine: an optional engine in its own workspace (LLP 1183, LLP 1221.000 D1).
 # Root never Cargo-depends on a crate here (compiled C-ABI/JNI/Worker artifacts only),
 # nothing here depends on root, and `gpu/` is a pure leaf workspace.
 [workspace]

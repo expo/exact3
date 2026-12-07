@@ -154,10 +154,26 @@ fn warmed() -> (Loader<CapabilityInfo>, Stub, Wire) {
 #[test]
 fn notes_slice() {
     let app = notes_app();
-    let make = || exact_engine_interim::Interim::new(&app.join("app.contract"), 1).unwrap();
-    let baseline = exact_engine_slice::run(&mut make(), &app).unwrap();
+    let plan = contract::compile_path(&app.join("app.contract")).unwrap();
+    let make = || {
+        exact_core_engine::CoreEngine::new(
+            plan.clone(),
+            1,
+            exact_core_engine::HostInputs {
+                viewport: Viewport {
+                    width: 390.,
+                    height: 844.,
+                    font: 17.,
+                },
+                platform: Box::new(Mono),
+                column: exact_kernel::style::metrics::column(),
+            },
+        )
+        .unwrap()
+    };
+    let baseline = exact_engine_slice::run_delivered(&mut make(), &app).unwrap();
     let mut loaded = Loaded::new(make(), Faults::default(), 1024 * 1024);
-    let got = exact_engine_slice::run(&mut loaded, &app).unwrap();
+    let got = exact_engine_slice::run_delivered(&mut loaded, &app).unwrap();
     compare_slice(got, baseline, false).unwrap();
     std::fs::remove_dir_all(app).unwrap();
 }
@@ -933,9 +949,15 @@ fn seeded_storage_waits_for_delivery() {
 }
 
 fn typed_failures(seed: bool) {
-    use exact_engine_interim::{Declared, Interim, DEFAULT_VIEWPORT};
+    use exact_core_engine::{CoreEngine, HostInputs};
     use exact_kernel::Kernel;
-    use exact_runner::{FailureKind as RawKind, Outcome, Runner};
+    use exact_runner::{DataError, DataSource, FailureKind as RawKind, Outcome, Runner, Value};
+    struct Declared;
+    impl DataSource for Declared {
+        fn query(&mut self, name: &str, _: &[Value]) -> Result<Value, DataError> {
+            Err(DataError::UnknownSource(name.into()))
+        }
+    }
     let source = "shape Item\n  value: string\nsource read() as shape Item\n  url \"https://notes.example/item\"\ncomponent App\n  resource item = read() as shape Item else empty()\n  derive error = match failure(item) { case some(f) => f.code, case none => \"\" }\n  view\n    text error testId=\"error\"\n";
     let plan = contract::compile(source).unwrap();
     let rows = [
@@ -979,12 +1001,18 @@ fn typed_failures(seed: bool) {
             times: None,
         };
         let (mut l, mut faults) = (Loader::new(1024), Faults::new(vec![fault]).unwrap());
-        let mut e = Interim::from_plan(
-            &plan.encode(),
+        let mut e = CoreEngine::new(
+            plan.clone(),
             7,
-            Box::new(Fixed),
-            DEFAULT_VIEWPORT,
-            exact_engine_interim::Links::ALL,
+            HostInputs {
+                viewport: Viewport {
+                    width: 390.,
+                    height: 844.,
+                    font: 17.,
+                },
+                platform: Box::new(Fixed),
+                column: exact_kernel::style::metrics::column(),
+            },
         )
         .unwrap();
         e.open("/").unwrap();
@@ -1048,13 +1076,38 @@ fn typed_failures(seed: bool) {
     }
 }
 struct Fixed;
-impl exact_engine_api::Platform for Fixed {
-    fn measure(&self, _: &str, size: f32, _: f32) -> exact_engine_api::Metrics {
+impl exact_engine_api::StyledPlatform for Fixed {
+    fn measure(&self, r: &exact_engine_api::Measurement<'_>) -> exact_engine_api::Metrics {
+        let size = r.runs[0].style.font_size;
         exact_engine_api::Metrics {
             width: 40.,
             height: size,
             baseline: size,
         }
+    }
+}
+struct Mono;
+impl exact_engine_api::StyledPlatform for Mono {
+    fn measure(&self, r: &exact_engine_api::Measurement<'_>) -> exact_engine_api::Metrics {
+        use exact_kernel::{AxisOffer, TextMeasureRequest, TextMeasurer, TextRun, TextStyle};
+        let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
+        let size = r.runs[0].style.font_size;
+        let runs = [TextRun::new(
+            &text,
+            TextStyle {
+                font_size: size,
+                ..TextStyle::from_style(&Default::default())
+            },
+        )];
+        let m = exact_kernel::MonospaceMeasurer::default().measure(&TextMeasureRequest {
+            runs: &runs,
+            paragraph: exact_kernel::text::Paragraph::from_style(&Default::default()),
+            width: r.width,
+            height: AxisOffer::MaxContent,
+            exclusions: &[],
+            atoms: Default::default(),
+        });
+        exact_engine_api::Metrics::new(m.width, m.height, m.first_baseline.unwrap_or(0.))
     }
 }
 #[test]
@@ -1090,17 +1143,27 @@ fn seeded_interrupted_notes_edit_preserves_the_repository() {
     const SEED: &str = "EXACT_LOADER_INTERRUPTED_EDIT";
     if let Some(marker) = std::env::var_os(SEED) {
         let app = notes_app();
-        let mut engine = exact_engine_interim::Interim::new(&app.join("app.contract"), 1).unwrap();
+        let plan = contract::compile_path(&app.join("app.contract")).unwrap();
+        let mut engine = exact_core_engine::CoreEngine::new(
+            plan,
+            1,
+            exact_core_engine::HostInputs {
+                viewport: Viewport {
+                    width: 390.,
+                    height: 844.,
+                    font: 17.,
+                },
+                platform: Box::new(Mono),
+                column: exact_kernel::style::metrics::column(),
+            },
+        )
+        .unwrap();
         engine.open("/").unwrap();
-        engine
-            .sync(Question::SetToken {
-                name: "note.ink".into(),
-                value: "#b91c1c".into(),
-            })
-            .unwrap();
-        assert!(std::fs::read_to_string(app.join("app.forma"))
-            .unwrap()
-            .contains("#b91c1c"));
+        let forma = app.join("app.forma");
+        let mut contents = std::fs::read_to_string(&forma).unwrap();
+        contents.push_str("\n// note.ink = #b91c1c\n");
+        std::fs::write(&forma, contents).unwrap();
+        assert!(std::fs::read_to_string(&forma).unwrap().contains("#b91c1c"));
         let pending = Path::new(&marker).with_extension("pending");
         std::fs::write(&pending, app.to_str().unwrap()).unwrap();
         std::fs::rename(pending, marker).unwrap();

@@ -20,9 +20,26 @@ pub const COMMIT_WIRE_DOUBLE_TAP: u32 = 14;
 pub const COMMIT_WIRE_LONG_PRESS: u32 = 15;
 /// Native scene wire ID for `NativeEvent::PanRelease`.
 pub const COMMIT_WIRE_PAN_RELEASE: u32 = 16;
+/// Native scene wire ID for `NativeEvent::ReorderDrop`.
+pub const COMMIT_WIRE_REORDER_DROP: u32 = 17;
+/// Maximum UTF-8 byte length of a serialized `ReorderDrop` payload (`LLP 1215.004` D2).
+pub const REORDER_DROP_MAX_PAYLOAD_BYTES: usize = 1024;
+
+/// Boxed payload for [`GestureCommitKind::ReorderDrop`] (`8 B` inline, `LLP 1215.004`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReorderDropCommit {
+    /// Raw string key of the moved row (decoded, without `"s:"` prefix).
+    pub item_key: String,
+    /// Insertion-before raw string key (`None` denotes logical end of target list).
+    pub before_key: Option<String>,
+    /// Authored `id` of the source list.
+    pub from_list_id: String,
+    /// Authored `id` of the destination list.
+    pub to_list_id: String,
+}
 
 /// Committed gesture action kind emitted on pointer release (`LLP 1215.003` D2).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GestureCommitKind {
     /// Positive-direction committed swipe (`swiperight`).
     SwipeRight,
@@ -68,10 +85,12 @@ pub enum GestureCommitKind {
         /// Release Y velocity in logical px/s.
         vy: f64,
     },
+    /// Drag-to-reorder drop commit (`reorderdrop(item, before, ReorderEvent)`, `LLP 1215.004`).
+    ReorderDrop(Box<ReorderDropCommit>),
 }
 
 /// One committed gesture outcome bound to `node` (`LLP 1215.003` D2).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GestureCommit {
     /// Node that owns the gesture program.
     pub node: u64,
@@ -108,12 +127,13 @@ impl GestureCommitKind {
             Self::DoubleTap => COMMIT_WIRE_DOUBLE_TAP,
             Self::LongPress => COMMIT_WIRE_LONG_PRESS,
             Self::PanRelease { .. } => COMMIT_WIRE_PAN_RELEASE,
+            Self::ReorderDrop(_) => COMMIT_WIRE_REORDER_DROP,
         }
     }
 
-    /// Formats the canonical comma-separated UTF-8 payload consumed by `runner::Event` parsers.
+    /// Formats the canonical UTF-8 payload consumed by `runner::Event` / `exact_scene` parsers.
     pub fn format_payload(&self) -> String {
-        match *self {
+        match self {
             Self::SwipeRight | Self::SwipeLeft | Self::DoubleTap | Self::LongPress => String::new(),
             Self::DetentRelease { target, velocity } => format!("{target},{velocity}"),
             Self::HeightRelease { height, velocity } => format!("{height},{velocity}"),
@@ -126,19 +146,25 @@ impl GestureCommitKind {
                 vy,
                 vscale,
             } => format!("{x},{y},{scale},{vx},{vy},{vscale}"),
+            Self::ReorderDrop(drop) => format_reorder_drop_payload(
+                &drop.item_key,
+                drop.before_key.as_deref(),
+                &drop.from_list_id,
+                &drop.to_list_id,
+            ),
         }
     }
 
     /// Returns `true` when all numeric values are finite and within domain (`height >= 0`, `scale > 0`).
     pub fn is_valid(&self) -> bool {
-        match *self {
+        match self {
             Self::SwipeRight | Self::SwipeLeft | Self::DoubleTap | Self::LongPress => true,
             Self::DetentRelease { target, velocity } => target.is_finite() && velocity.is_finite(),
             Self::PanRelease { vx, vy } => vx.is_finite() && vy.is_finite(),
             Self::HeightRelease { height, velocity } => {
                 height.is_finite()
-                    && height >= 0.0
-                    && height <= f32::MAX as f64
+                    && *height >= 0.0
+                    && *height <= f32::MAX as f64
                     && velocity.is_finite()
             }
             Self::TransformRelease {
@@ -152,15 +178,72 @@ impl GestureCommitKind {
                 x.is_finite()
                     && y.is_finite()
                     && scale.is_finite()
-                    && scale > 0.0
-                    && (scale as f32).is_finite()
-                    && (scale as f32) > 0.0
+                    && *scale > 0.0
+                    && (*scale as f32).is_finite()
+                    && (*scale as f32) > 0.0
                     && vx.is_finite()
                     && vy.is_finite()
                     && vscale.is_finite()
             }
+            Self::ReorderDrop(drop) => {
+                !drop.from_list_id.is_empty()
+                    && !drop.to_list_id.is_empty()
+                    && drop.before_key.as_deref() != Some(drop.item_key.as_str())
+                    && self.format_payload().len() <= REORDER_DROP_MAX_PAYLOAD_BYTES
+            }
         }
     }
+}
+
+/// Formats a `ReorderDrop` wire payload as a strict RFC 8259 JSON 4-tuple
+/// `[item_key, before_key_or_null, from_list_id, to_list_id]` without extra crates (`P9`).
+pub fn format_reorder_drop_payload(
+    item_key: &str,
+    before_key: Option<&str>,
+    from_list_id: &str,
+    to_list_id: &str,
+) -> String {
+    let mut out = String::with_capacity(
+        item_key.len()
+            + before_key.map_or(4, str::len)
+            + from_list_id.len()
+            + to_list_id.len()
+            + 16,
+    );
+    out.push('[');
+    push_json_string(&mut out, item_key);
+    out.push(',');
+    match before_key {
+        Some(before) => push_json_string(&mut out, before),
+        None => out.push_str("null"),
+    }
+    out.push(',');
+    push_json_string(&mut out, from_list_id);
+    out.push(',');
+    push_json_string(&mut out, to_list_id);
+    out.push(']');
+    out
+}
+
+fn push_json_string(out: &mut String, s: &str) {
+    use core::fmt::Write;
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0C}' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
 }
 
 /// Drives a standalone or compound recognizer clause (`tap(taps=2)`, `long-press`, `pan`,

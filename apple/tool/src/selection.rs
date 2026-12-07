@@ -776,6 +776,12 @@ fn pushes_str(plan: &exact_plan::Plan, code: exact_plan::Code, target: &str) -> 
     }
     false
 }
+fn has_reorder_handle(plan: &exact_plan::Plan, node: &exact_plan::NodesRow) -> bool {
+    node.bindings.iter().map(|id| plan.binding(id)).any(|b| {
+        b.kind == exact_plan::BindingKind::Prop
+            && exact_kernel::PropId::from_wire(b.id) == Some(exact_kernel::PropId::ReorderFor)
+    })
+}
 fn gesture_carried_style(id: u32) -> bool {
     id == exact_kernel::StyleId::Translate as u32
         || id == exact_kernel::StyleId::TranslatePercent as u32
@@ -784,6 +790,7 @@ fn gesture_carried_style(id: u32) -> bool {
         || id == exact_kernel::StyleId::Rotate as u32
         || id == exact_kernel::StyleId::RotateAxis as u32
         || id == exact_kernel::StyleId::Opacity as u32
+        || id == exact_kernel::StyleId::TouchAction as u32
 }
 /// Translation styles select the styled measurement and presentation link.
 pub fn text_styles(plan: &exact_plan::Plan) -> bool {
@@ -804,6 +811,7 @@ pub fn style_refusals(plan: &exact_plan::Plan) -> Vec<(u32, &'static str)> {
         .filter(|(i, _)| !vectors.contains(&(*i as u32)))
         .flat_map(|(i, n)| {
             let gesture = has_gesture(plan, &n);
+            let reorder_handle = has_reorder_handle(plan, &n);
             n.bindings
                 .iter()
                 .map(|id| plan.binding(id))
@@ -814,7 +822,9 @@ pub fn style_refusals(plan: &exact_plan::Plan) -> Vec<(u32, &'static str)> {
                             .expect("a plan style has a kernel row");
                     let carried = carried
                         || exact_scene::uikit_style(b.id.into()).is_some_and(|r| r.1)
-                        || (gesture && gesture_carried_style(b.id.into()));
+                        || (gesture && gesture_carried_style(b.id.into()))
+                        || (reorder_handle
+                            && b.id as u32 == exact_kernel::StyleId::TouchAction as u32);
                     (!carried && !(heading_only && has_heading(plan, &n)))
                         .then_some((i as u32, name))
                 })

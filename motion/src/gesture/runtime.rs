@@ -167,6 +167,7 @@ pub struct GestureRuntime {
     programs: BTreeMap<ProgramId, RegisteredProgram>,
     by_gesture: BTreeMap<GestureId, ProgramId>,
     feel: Option<PlatformFeel>,
+    reorder: super::reorder::ReorderSession,
 }
 
 impl GestureRuntime {
@@ -574,9 +575,22 @@ impl GestureRuntime {
         self.arena.touch_action_for_node(node)
     }
 
-    /// Returns the minimum pending arena deadline, or `None` at rest (`P1`).
+    /// Borrows the session-scoped drag-to-reorder engine (`LLP 1215.004`).
+    pub fn reorder(&self) -> &super::reorder::ReorderSession {
+        &self.reorder
+    }
+
+    /// Mutably borrows the session-scoped drag-to-reorder engine (`LLP 1215.004`).
+    pub fn reorder_mut(&mut self) -> &mut super::reorder::ReorderSession {
+        &mut self.reorder
+    }
+
+    /// Returns the minimum pending arena or reorder deadline, or `None` at rest (`P1`).
     pub fn next_deadline(&self) -> Option<f64> {
-        self.arena.next_deadline()
+        match (self.arena.next_deadline(), self.reorder.next_deadline()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 
     /// Steps a `Down` sample with `hit_chain` and drives matching Gesture Programs against `engine`.
@@ -619,6 +633,7 @@ impl GestureRuntime {
         for ev in arena_events {
             self.apply_arena_event(ev, engine, &mut out)?;
         }
+        out.extend(self.reorder.advance(now_s, engine));
         Ok(out)
     }
 

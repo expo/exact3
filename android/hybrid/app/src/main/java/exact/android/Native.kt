@@ -83,6 +83,24 @@ object Native {
     @JvmStatic external fun gestureTakeHaptics(handle: Long): IntArray?
     @JvmStatic external fun gestureTakeCommits(handle: Long): Array<String>?
     @JvmStatic external fun gestureObserveStyle(handle: Long, nodeId: Long, propCode: Int, x: Double, y: Double, nowS: Double): Boolean
+    @JvmStatic external fun gestureSyncReorder(handle: Long, data: ByteArray, nowS: Double): Boolean
+    @JvmStatic external fun gestureReorderStepPointer(
+        handle: Long,
+        pointerId: Int,
+        phase: Int,
+        rootX: Double,
+        rootY: Double,
+        timeS: Double,
+        hitNodes: LongArray,
+    ): Int
+    @JvmStatic external fun gestureReorderStepScroll(handle: Long, listNode: Long, scrollY: Double, nowS: Double): Boolean
+    @JvmStatic external fun gestureReorderRejectHold(handle: Long, nowS: Double)
+    @JvmStatic external fun gestureReorderCancel(handle: Long, nowS: Double)
+    @JvmStatic external fun gestureReorderAutoscroll(handle: Long, out3: DoubleArray): Boolean
+    @JvmStatic external fun gestureReorderLifted(handle: Long, nowS: Double, outNodes4: LongArray, outVals9: DoubleArray): Boolean
+    @JvmStatic external fun gestureReorderSiblingOffsets(handle: Long, nowS: Double): DoubleArray?
+    @JvmStatic external fun gestureReorderActions(handle: Long, handleNode: Long): Array<String>?
+    @JvmStatic external fun gestureReorderStepAction(handle: Long, handleNode: Long, kind: Int, targetListNode: Long, nowS: Double): Boolean
 
     // Multi-window ExactApp, NavSnapshot, WindowIntent, auth-fence, and foldable hinge bindings (LLP 1212.003 D3).
     @JvmStatic external fun appCreate(planBytes: ByteArray): Long

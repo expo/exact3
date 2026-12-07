@@ -9,9 +9,10 @@ use exact_core::sub_arena::{SubArenaId, SubArenaProfile, SubArenaQuota, SubArena
 use exact_core::{CoreSession, SlotId};
 use exact_engine_wire::DecodeBudget;
 use exact_sdui_wire::{
-    decode_x3wd, Frame, NodeAction, NodeAttr, NumFmt, ScalarValue, WidgetCellGraph, WireError,
-    WireNode, MAX_EVENT_PAYLOAD_BYTES,
+    decode_x3wd, Frame, NodeAction, NodeAttr, NumFmt, ScalarValue, StylePresetTable,
+    WidgetCellGraph, WireError, WireNode, MAX_EVENT_PAYLOAD_BYTES, MAX_STRING_BYTES,
 };
+use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WidgetRenderState {
@@ -57,9 +58,12 @@ pub struct WidgetRegion {
     pub widget_hash: u64,
     pub fallback_summary: String,
     pub state: WidgetRenderState,
+    pub skeleton_id: u64,
+    pub revision: u32,
     pub graph: Option<WidgetCellGraph>,
     pub nodes: Vec<WireNode>,
-    pub mounted_slots: Vec<SlotId>,
+    pub style_presets: StylePresetTable,
+    pub mounted_slots: BTreeMap<u16, SlotId>,
     pub projected: ProjectedScene,
     pub quota: SubArenaQuota,
 }
@@ -77,11 +81,17 @@ impl WidgetRegion {
             widget_hash,
             fallback_summary: fallback_summary.into(),
             state: WidgetRenderState::Streaming,
+            skeleton_id: 0,
+            revision: 0,
             graph: None,
             nodes: Vec::new(),
-            mounted_slots: Vec::new(),
+            style_presets: StylePresetTable::new(),
+            mounted_slots: BTreeMap::new(),
             projected: ProjectedScene {
                 arena_id,
+                profile: "sandboxed",
+                skeleton_id: 0,
+                revision: 0,
                 nodes: Vec::new(),
             },
             quota: SubArenaQuota::SANDBOXED_DEFAULT,
@@ -127,11 +137,13 @@ impl WidgetRegion {
             calcs,
             series,
             nodes,
+            style_ir,
             ..
         } = frame
         else {
             return Err(WireError::InvalidTag);
         };
+        let style_presets = StylePresetTable::decode(&style_ir)?;
         let graph = match WidgetCellGraph::build(cells, tables, calcs, series) {
             Ok(g) => g,
             Err(e) => {
@@ -141,13 +153,16 @@ impl WidgetRegion {
                 return Err(e);
             }
         };
-        let projected_nodes = build_widget_nodes(&nodes, &graph)?;
+        let projected_nodes = build_widget_nodes(&nodes, &graph, &style_presets)?;
+        let next_rev = self.revision.wrapping_add(1);
         match commit_projected_scene(
             &mut host.session,
             &mut host.arenas,
             self.arena_id,
             SubArenaProfile::Sandboxed,
             quota,
+            skeleton_id,
+            next_rev,
             &self.mounted_slots,
             projected_nodes,
         ) {
@@ -157,8 +172,11 @@ impl WidgetRegion {
                     skeleton_id,
                     slots: slots.len(),
                 };
+                self.skeleton_id = skeleton_id;
+                self.revision = next_rev;
                 self.graph = Some(graph);
                 self.nodes = nodes;
+                self.style_presets = style_presets;
                 self.mounted_slots = slots;
                 self.quota = quota;
                 self.projected = projected.clone();
@@ -177,25 +195,34 @@ impl WidgetRegion {
         }
     }
 
-    /// Update a scalar control cell (e.g. slider drag) and re-project into `CoreSession`.
+    /// Update a scalar control cell (e.g. slider drag, switch toggle, text input) and re-project into `CoreSession`.
     pub fn set_cell(
         &mut self,
         host: &mut WidgetHost,
         cell_idx: u16,
         value: ScalarValue,
     ) -> Result<WidgetStepOutcome, WireError> {
+        if let ScalarValue::Str(s) = &value {
+            if s.len() > MAX_STRING_BYTES {
+                return Err(WireError::BudgetExceeded);
+            }
+        }
         let graph = self.graph.as_mut().ok_or(WireError::InvalidTag)?;
         graph.set_cell(cell_idx, value)?;
-        let projected_nodes = build_widget_nodes(&self.nodes, graph)?;
+        let projected_nodes = build_widget_nodes(&self.nodes, graph, &self.style_presets)?;
+        let next_rev = self.revision.wrapping_add(1);
         let (slots, projected) = commit_projected_scene(
             &mut host.session,
             &mut host.arenas,
             self.arena_id,
             SubArenaProfile::Sandboxed,
             self.quota,
+            self.skeleton_id,
+            next_rev,
             &self.mounted_slots,
             projected_nodes,
         )?;
+        self.revision = next_rev;
         self.mounted_slots = slots;
         self.projected = projected.clone();
         Ok(WidgetStepOutcome {
@@ -203,6 +230,29 @@ impl WidgetRegion {
             projected,
             emitted_event: None,
         })
+    }
+
+    /// Update a boolean control cell (native `switch`).
+    pub fn set_bool_cell(
+        &mut self,
+        host: &mut WidgetHost,
+        cell_idx: u16,
+        value: bool,
+    ) -> Result<WidgetStepOutcome, WireError> {
+        self.set_cell(host, cell_idx, ScalarValue::Bool(value))
+    }
+
+    /// Update a bounded (`<= 1,024 B` UTF-8) string control cell (native `input`).
+    pub fn set_string_cell(
+        &mut self,
+        host: &mut WidgetHost,
+        cell_idx: u16,
+        value: &str,
+    ) -> Result<WidgetStepOutcome, WireError> {
+        if value.len() > MAX_STRING_BYTES {
+            return Err(WireError::BudgetExceeded);
+        }
+        self.set_cell(host, cell_idx, ScalarValue::Str(value.to_owned()))
     }
 
     /// Press a button node with user-activation check; runs simultaneous pure cell assignments
@@ -246,16 +296,20 @@ impl WidgetRegion {
                 emitted = Some((action_name, payload));
             }
         }
-        let projected_nodes = build_widget_nodes(&self.nodes, graph)?;
+        let projected_nodes = build_widget_nodes(&self.nodes, graph, &self.style_presets)?;
+        let next_rev = self.revision.wrapping_add(1);
         let (slots, projected) = commit_projected_scene(
             &mut host.session,
             &mut host.arenas,
             self.arena_id,
             SubArenaProfile::Sandboxed,
             self.quota,
+            self.skeleton_id,
+            next_rev,
             &self.mounted_slots,
             projected_nodes,
         )?;
+        self.revision = next_rev;
         self.mounted_slots = slots;
         self.projected = projected.clone();
         Ok(WidgetStepOutcome {
@@ -334,6 +388,9 @@ impl WidgetRegion {
             rendered_texts: vec![self.fallback_summary.clone()],
             projected: ProjectedScene {
                 arena_id: self.arena_id,
+                profile: "sandboxed",
+                skeleton_id: self.skeleton_id,
+                revision: self.revision,
                 nodes: Vec::new(),
             },
             emitted_event: None,

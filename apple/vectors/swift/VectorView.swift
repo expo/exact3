@@ -44,7 +44,7 @@ public struct ChartScrubTarget: Equatable {
 }
 
 public final class VectorView: UIView {
-  private let record: VectorRecord
+  private var record: VectorRecord
   private let root = CALayer()
   private var layers: [CALayer] = []
   private var rowColors: [UIColor?]
@@ -85,40 +85,94 @@ public final class VectorView: UIView {
     isOpaque = false
     root.anchorPoint = .zero
     layer.addSublayer(root)
-    layers.reserveCapacity(record.nodes.count)
-    for node in record.nodes {
-      let l: CALayer
-      if let s = node.shape {
-        let shape = CAShapeLayer()
-        shape.path = s.path
-        shape.fillRule = s.evenOdd ? .evenOdd : .nonZero
-        shape.lineWidth = s.width
-        switch s.cap {
-        case .round: shape.lineCap = .round
-        case .square: shape.lineCap = .square
-        default: shape.lineCap = .butt
-        }
-        switch s.join {
-        case .round: shape.lineJoin = .round
-        case .bevel: shape.lineJoin = .bevel
-        default: shape.lineJoin = .miter
-        }
-        shape.miterLimit = s.miter
-        #if VECTOR_SEEDS
-          if Self.seed == "butt" { shape.lineCap = .butt }
-          if Self.seed == "nonzero" { shape.fillRule = .nonZero }
-        #endif
-        l = shape
-      } else {
-        l = CALayer()
+    buildSublayers(for: record)
+    updateAccessibility(for: record)
+    repaint()
+  }
+
+  /// Update the displayed `VectorRecord` in place, reusing existing `CAShapeLayer`s inside
+  /// `CATransaction.setDisableActions(true)` when the node structure matches (`LLP 1219.002` D2).
+  public func update(record newRecord: VectorRecord) {
+    let canReuse =
+      newRecord.nodes.count == record.nodes.count
+      && layers.count == newRecord.nodes.count
+      && zip(record.nodes, newRecord.nodes).allSatisfy { oldNode, newNode in
+        (oldNode.shape != nil) == (newNode.shape != nil) && oldNode.parent == newNode.parent
       }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    if newRecord.rows.count != rowColors.count {
+      rowColors = Array(repeating: nil, count: newRecord.rows.count)
+    }
+    self.record = newRecord
+    if canReuse {
+      for (node, layer) in zip(newRecord.nodes, layers) {
+        applyGeometry(node, to: layer)
+      }
+    } else {
+      for sub in root.sublayers ?? [] { sub.removeFromSuperlayer() }
+      layers.removeAll(keepingCapacity: true)
+      buildSublayers(for: newRecord)
+    }
+    if bounds.size != .zero {
+      let t = newRecord.viewBoxTransform(bounds.size)
+      root.setAffineTransform(t)
+      if let grad = gradientLayer, let firstShape = layers.compactMap({ $0 as? CAShapeLayer }).first
+      {
+        grad.frame = bounds
+        if let mask = grad.mask as? CAShapeLayer {
+          mask.path = firstShape.path
+          mask.setAffineTransform(t)
+        }
+      }
+    }
+    updateAccessibility(for: newRecord)
+    CATransaction.commit()
+    repaint()
+  }
+
+  private func buildSublayers(for rec: VectorRecord) {
+    layers.reserveCapacity(rec.nodes.count)
+    for node in rec.nodes {
+      let l: CALayer = node.shape != nil ? CAShapeLayer() : CALayer()
       l.anchorPoint = .zero
-      if let t = node.transform { l.setAffineTransform(t) }
-      l.opacity = node.opacity
+      applyGeometry(node, to: l)
       (node.parent.map { layers[$0] } ?? root).addSublayer(l)
       layers.append(l)
     }
-    if let label = record.label {
+  }
+
+  private func applyGeometry(_ node: VectorNode, to l: CALayer) {
+    if let s = node.shape, let shape = l as? CAShapeLayer {
+      shape.path = s.path
+      shape.fillRule = s.evenOdd ? .evenOdd : .nonZero
+      shape.lineWidth = s.width
+      switch s.cap {
+      case .round: shape.lineCap = .round
+      case .square: shape.lineCap = .square
+      default: shape.lineCap = .butt
+      }
+      switch s.join {
+      case .round: shape.lineJoin = .round
+      case .bevel: shape.lineJoin = .bevel
+      default: shape.lineJoin = .miter
+      }
+      shape.miterLimit = s.miter
+      #if VECTOR_SEEDS
+        if Self.seed == "butt" { shape.lineCap = .butt }
+        if Self.seed == "nonzero" { shape.fillRule = .nonZero }
+      #endif
+    }
+    if let t = node.transform {
+      l.setAffineTransform(t)
+    } else {
+      l.setAffineTransform(.identity)
+    }
+    l.opacity = node.opacity
+  }
+
+  private func updateAccessibility(for rec: VectorRecord) {
+    if let label = rec.label {
       isAccessibilityElement = true
       accessibilityLabel = label
       accessibilityTraits = .image
@@ -126,7 +180,6 @@ public final class VectorView: UIView {
       isAccessibilityElement = false
       accessibilityElementsHidden = true
     }
-    repaint()
   }
 
   @available(*, unavailable)

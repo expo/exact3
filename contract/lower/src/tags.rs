@@ -1463,9 +1463,10 @@ impl crate::Lowerer<'_> {
         let word = |w: &str| Expr::Str(w.into(), span);
         Some(match href.map(|a| &a.value) {
             Some(Expr::Str(to, _)) if to.is_empty() => return None,
-            // A written target, a template with words of its own, or a
-            // block `link` that is its `press`: a link whatever happens.
+            // A written target, a `path(...)` route URL, a template with words of its own,
+            // or a block `link` that is its `press`: a link whatever happens.
             None | Some(Expr::Str(..)) => word("LinkText"),
+            Some(Expr::Call(name, _, _)) if name == "path" => word("LinkText"),
             Some(Expr::Template(parts, _))
                 if parts
                     .iter()

@@ -10,8 +10,8 @@ use exact_core::scene_delta::StringProperty;
 use exact_core::sub_arena::{SubArenaId, SubArenaProfile, SubArenaQuota, SubArenaTable};
 use exact_core::{CoreSession, SlotId};
 use exact_sdui_wire::{
-    FormulaExpr, NodeAction, NodeAttr, NodeKind, NumFmt, ScalarValue, WidgetCellGraph, WireError,
-    WireNode,
+    FormulaExpr, NodeAction, NodeAttr, NodeKind, NumFmt, ScalarValue, StylePresetTable,
+    WidgetCellGraph, WireError, WireNode,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -99,9 +99,12 @@ pub struct ProjectedNode {
     pub slot_id: SlotId,
     pub kind: NodeKind,
     pub semantic_tag: &'static str,
+    pub style: u32,
     pub text: String,
     pub label: Option<String>,
     pub value: Option<String>,
+    pub number_value: Option<f64>,
+    pub bool_value: Option<bool>,
     pub placeholder: Option<String>,
     pub aria_label: Option<String>,
     pub bound_cell: Option<u16>,
@@ -111,12 +114,16 @@ pub struct ProjectedNode {
     pub action: ProjectedAction,
     pub island: Option<(String, String)>,
     pub chart: Option<ProjectedChartSpec>,
+    pub chart_index: Option<u32>,
 }
 
 /// Structured live UI tree committed into a single `SubArenaId`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ProjectedScene {
     pub arena_id: SubArenaId,
+    pub profile: &'static str,
+    pub skeleton_id: u64,
+    pub revision: u32,
     pub nodes: Vec<ProjectedNode>,
 }
 
@@ -158,6 +165,9 @@ impl ProjectedScene {
                 );
                 obj.insert("slot".into(), serde_json::Value::from(n.slot_id.slot));
                 obj.insert("tag".into(), serde_json::Value::from(n.semantic_tag));
+                if n.style != 0 {
+                    obj.insert("style".into(), serde_json::Value::from(n.style));
+                }
                 if !n.text.is_empty() {
                     obj.insert("text".into(), serde_json::Value::from(n.text.as_str()));
                 }
@@ -166,6 +176,14 @@ impl ProjectedScene {
                 }
                 if let Some(value) = &n.value {
                     obj.insert("value".into(), serde_json::Value::from(value.as_str()));
+                }
+                if let Some(nv) = n.number_value {
+                    if nv.is_finite() {
+                        obj.insert("numberValue".into(), serde_json::Value::from(nv));
+                    }
+                }
+                if let Some(bv) = n.bool_value {
+                    obj.insert("boolValue".into(), serde_json::Value::from(bv));
                 }
                 if let Some(ph) = &n.placeholder {
                     obj.insert("placeholder".into(), serde_json::Value::from(ph.as_str()));
@@ -197,6 +215,9 @@ impl ProjectedScene {
                         serde_json::json!({ "mark": chart.mark, "seriesIdx": chart.series_idx }),
                     );
                 }
+                if let Some(chart_idx) = n.chart_index {
+                    obj.insert("chartIndex".into(), serde_json::Value::from(chart_idx));
+                }
                 match &n.action {
                     ProjectedAction::None => {}
                     ProjectedAction::Local {
@@ -227,10 +248,429 @@ impl ProjectedScene {
             .collect();
         serde_json::to_vec(&serde_json::json!({
             "arenaId": self.arena_id.0,
+            "profile": self.profile,
+            "skeletonId": self.skeleton_id.to_string(),
+            "revision": self.revision,
             "nodes": arr,
         }))
         .unwrap_or_else(|_| b"{}".to_vec())
     }
+
+    /// Encode this `ProjectedScene` into compact little-endian `PRJ1` binary format
+    /// (`LLP 1220.000` D1), automatically emitting a `Delta` (`frame_kind = 2`) with only changed
+    /// nodes when `since_revision` matches `prev` (or `self.revision`) and topology is unchanged.
+    pub fn to_prj1_bytes(&self, prev: Option<&ProjectedScene>, since_revision: u32) -> Vec<u8> {
+        let same_rev = since_revision != 0 && since_revision == self.revision;
+        let can_delta = same_rev
+            || prev.is_some_and(|p| {
+                since_revision != 0
+                    && p.revision == since_revision
+                    && p.arena_id == self.arena_id
+                    && p.profile == self.profile
+                    && p.skeleton_id == self.skeleton_id
+                    && p.nodes.len() == self.nodes.len()
+                    && p.nodes.iter().zip(self.nodes.iter()).all(|(a, b)| {
+                        a.node_idx == b.node_idx && a.parent_idx == b.parent_idx && a.kind == b.kind
+                    })
+            });
+
+        let selected: Vec<&ProjectedNode> = if same_rev {
+            Vec::new()
+        } else if can_delta {
+            let p = prev.expect("prev checked above");
+            self.nodes
+                .iter()
+                .zip(p.nodes.iter())
+                .filter_map(|(cur, old)| (cur != old).then_some(cur))
+                .collect()
+        } else {
+            self.nodes.iter().collect()
+        };
+
+        let frame_kind = if can_delta {
+            PRJ1_KIND_DELTA
+        } else {
+            PRJ1_KIND_FULL
+        };
+        let profile_byte = match self.profile {
+            "first_party" => PRJ1_PROFILE_FIRST_PARTY,
+            _ => PRJ1_PROFILE_SANDBOXED,
+        };
+        let count = selected.len().min(PRJ1_MAX_NODES);
+        let mut out = Vec::with_capacity(25 + count * 32);
+        out.extend_from_slice(&PRJ1_MAGIC);
+        out.push(PRJ1_VERSION);
+        out.push(frame_kind);
+        out.push(profile_byte);
+        out.extend_from_slice(&self.arena_id.0.to_le_bytes());
+        out.extend_from_slice(&self.skeleton_id.to_le_bytes());
+        out.extend_from_slice(&self.revision.to_le_bytes());
+        out.extend_from_slice(&(count as u16).to_le_bytes());
+        for node in selected.into_iter().take(count) {
+            encode_prj1_node(node, &mut out);
+        }
+        out
+    }
+
+    /// Decode and validate a `PRJ1` binary projection payload (`LLP 1220.000` D1).
+    /// Returns `(is_delta, ProjectedScene)`.
+    pub fn from_prj1_bytes(bytes: &[u8]) -> Result<(bool, Self), WireError> {
+        if bytes.len() < 25 {
+            return Err(WireError::Truncated);
+        }
+        if bytes[0..4] != PRJ1_MAGIC {
+            return Err(WireError::InvalidTag);
+        }
+        if bytes[4] != PRJ1_VERSION {
+            return Err(WireError::BadVersion);
+        }
+        let is_delta = match bytes[5] {
+            PRJ1_KIND_FULL => false,
+            PRJ1_KIND_DELTA => true,
+            _ => return Err(WireError::InvalidTag),
+        };
+        let profile = match bytes[6] {
+            PRJ1_PROFILE_FIRST_PARTY => "first_party",
+            PRJ1_PROFILE_SANDBOXED => "sandboxed",
+            _ => return Err(WireError::ProfileMismatch),
+        };
+        let arena_id = SubArenaId(u32::from_le_bytes(bytes[7..11].try_into().unwrap()));
+        let skeleton_id = u64::from_le_bytes(bytes[11..19].try_into().unwrap());
+        let revision = u32::from_le_bytes(bytes[19..23].try_into().unwrap());
+        let node_count = usize::from(u16::from_le_bytes(bytes[23..25].try_into().unwrap()));
+        if node_count > PRJ1_MAX_NODES {
+            return Err(WireError::BudgetExceeded);
+        }
+        let mut cur = 25usize;
+        let mut nodes = Vec::with_capacity(node_count);
+        for _ in 0..node_count {
+            let node = decode_prj1_node(bytes, &mut cur, profile == "sandboxed")?;
+            nodes.push(node);
+        }
+        if cur != bytes.len() {
+            return Err(WireError::TrailingBytes);
+        }
+        Ok((
+            is_delta,
+            Self {
+                arena_id,
+                profile,
+                skeleton_id,
+                revision,
+                nodes,
+            },
+        ))
+    }
+}
+
+pub const PRJ1_MAGIC: [u8; 4] = *b"PRJ1";
+pub const PRJ1_VERSION: u8 = 1;
+pub const PRJ1_KIND_FULL: u8 = 1;
+pub const PRJ1_KIND_DELTA: u8 = 2;
+pub const PRJ1_PROFILE_FIRST_PARTY: u8 = 1;
+pub const PRJ1_PROFILE_SANDBOXED: u8 = 2;
+pub const PRJ1_MAX_NODES: usize = 512;
+
+const PRJ1_FLAG_TEXT: u32 = 1 << 0;
+const PRJ1_FLAG_LABEL: u32 = 1 << 1;
+const PRJ1_FLAG_VALUE: u32 = 1 << 2;
+const PRJ1_FLAG_NUMBER_VALUE: u32 = 1 << 3;
+const PRJ1_FLAG_BOOL_VALUE: u32 = 1 << 4;
+const PRJ1_FLAG_PLACEHOLDER: u32 = 1 << 5;
+const PRJ1_FLAG_ARIA_LABEL: u32 = 1 << 6;
+const PRJ1_FLAG_BOUND_CELL: u32 = 1 << 7;
+const PRJ1_FLAG_RANGE: u32 = 1 << 8;
+const PRJ1_FLAG_ISLAND: u32 = 1 << 9;
+const PRJ1_FLAG_CHART: u32 = 1 << 10;
+const PRJ1_FLAG_ACTION_LOCAL: u32 = 1 << 11;
+const PRJ1_FLAG_ACTION_SERVER: u32 = 1 << 12;
+
+fn push_prj1_str(out: &mut Vec<u8>, s: &str) {
+    let bytes = s.as_bytes();
+    let len = bytes.len().min(u16::MAX as usize);
+    out.extend_from_slice(&(len as u16).to_le_bytes());
+    out.extend_from_slice(&bytes[..len]);
+}
+
+fn read_prj1_u8(buf: &[u8], cur: &mut usize) -> Result<u8, WireError> {
+    let b = *buf.get(*cur).ok_or(WireError::Truncated)?;
+    *cur += 1;
+    Ok(b)
+}
+
+fn read_prj1_u16(buf: &[u8], cur: &mut usize) -> Result<u16, WireError> {
+    let end = cur.checked_add(2).ok_or(WireError::Truncated)?;
+    let slice = buf.get(*cur..end).ok_or(WireError::Truncated)?;
+    *cur = end;
+    Ok(u16::from_le_bytes([slice[0], slice[1]]))
+}
+
+fn read_prj1_u32(buf: &[u8], cur: &mut usize) -> Result<u32, WireError> {
+    let end = cur.checked_add(4).ok_or(WireError::Truncated)?;
+    let slice = buf.get(*cur..end).ok_or(WireError::Truncated)?;
+    *cur = end;
+    Ok(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
+}
+
+fn read_prj1_f64(buf: &[u8], cur: &mut usize) -> Result<f64, WireError> {
+    let end = cur.checked_add(8).ok_or(WireError::Truncated)?;
+    let slice = buf.get(*cur..end).ok_or(WireError::Truncated)?;
+    *cur = end;
+    Ok(f64::from_le_bytes(slice.try_into().unwrap()))
+}
+
+fn read_prj1_str(buf: &[u8], cur: &mut usize) -> Result<String, WireError> {
+    let len = usize::from(read_prj1_u16(buf, cur)?);
+    let end = cur.checked_add(len).ok_or(WireError::Truncated)?;
+    let slice = buf.get(*cur..end).ok_or(WireError::Truncated)?;
+    *cur = end;
+    std::str::from_utf8(slice)
+        .map(str::to_owned)
+        .map_err(|_| WireError::InvalidUtf8)
+}
+
+fn encode_prj1_node(n: &ProjectedNode, out: &mut Vec<u8>) {
+    let mut flags = 0u32;
+    if !n.text.is_empty() {
+        flags |= PRJ1_FLAG_TEXT;
+    }
+    if n.label.is_some() {
+        flags |= PRJ1_FLAG_LABEL;
+    }
+    if n.value.is_some() {
+        flags |= PRJ1_FLAG_VALUE;
+    }
+    if n.number_value.is_some_and(|v| v.is_finite()) {
+        flags |= PRJ1_FLAG_NUMBER_VALUE;
+    }
+    if n.bool_value.is_some() {
+        flags |= PRJ1_FLAG_BOOL_VALUE;
+    }
+    if n.placeholder.is_some() {
+        flags |= PRJ1_FLAG_PLACEHOLDER;
+    }
+    if n.aria_label.is_some() {
+        flags |= PRJ1_FLAG_ARIA_LABEL;
+    }
+    if n.bound_cell.is_some() {
+        flags |= PRJ1_FLAG_BOUND_CELL;
+    }
+    if n.min.is_some() || n.max.is_some() || n.step.is_some() {
+        flags |= PRJ1_FLAG_RANGE;
+    }
+    if n.island.is_some() {
+        flags |= PRJ1_FLAG_ISLAND;
+    }
+    if n.chart.is_some() || n.chart_index.is_some() {
+        flags |= PRJ1_FLAG_CHART;
+    }
+    match &n.action {
+        ProjectedAction::None => {}
+        ProjectedAction::Local { .. } => flags |= PRJ1_FLAG_ACTION_LOCAL,
+        ProjectedAction::ServerAction { .. } => flags |= PRJ1_FLAG_ACTION_SERVER,
+    }
+
+    out.extend_from_slice(&n.node_idx.to_le_bytes());
+    out.extend_from_slice(&n.parent_idx.unwrap_or(u16::MAX).to_le_bytes());
+    out.extend_from_slice(&n.slot_id.slot.to_le_bytes());
+    out.push(n.kind as u8);
+    out.extend_from_slice(&n.style.to_le_bytes());
+    out.extend_from_slice(&flags.to_le_bytes());
+
+    if flags & PRJ1_FLAG_TEXT != 0 {
+        push_prj1_str(out, &n.text);
+    }
+    if let Some(label) = &n.label {
+        push_prj1_str(out, label);
+    }
+    if let Some(value) = &n.value {
+        push_prj1_str(out, value);
+    }
+    if let Some(nv) = n.number_value.filter(|v| v.is_finite()) {
+        out.extend_from_slice(&nv.to_le_bytes());
+    }
+    if let Some(bv) = n.bool_value {
+        out.push(u8::from(bv));
+    }
+    if let Some(ph) = &n.placeholder {
+        push_prj1_str(out, ph);
+    }
+    if let Some(aria) = &n.aria_label {
+        push_prj1_str(out, aria);
+    }
+    if let Some(cell) = n.bound_cell {
+        out.extend_from_slice(&cell.to_le_bytes());
+    }
+    if flags & PRJ1_FLAG_RANGE != 0 {
+        out.extend_from_slice(&n.min.unwrap_or(0.0).to_le_bytes());
+        out.extend_from_slice(&n.max.unwrap_or(100.0).to_le_bytes());
+        out.extend_from_slice(&n.step.unwrap_or(1.0).to_le_bytes());
+    }
+    if let Some((comp, slot)) = &n.island {
+        push_prj1_str(out, comp);
+        push_prj1_str(out, slot);
+    }
+    if flags & PRJ1_FLAG_CHART != 0 {
+        let mark = n.chart.map(|c| c.mark).unwrap_or(0);
+        let series_idx = n.chart.map(|c| c.series_idx).unwrap_or(0);
+        let chart_idx = n.chart_index.unwrap_or(0);
+        out.push(mark);
+        out.extend_from_slice(&series_idx.to_le_bytes());
+        out.extend_from_slice(&chart_idx.to_le_bytes());
+    }
+    match &n.action {
+        ProjectedAction::None => {}
+        ProjectedAction::Local {
+            assignment_count,
+            emit_action,
+        } => {
+            out.extend_from_slice(
+                &((*assignment_count).min(u16::MAX as usize) as u16).to_le_bytes(),
+            );
+            push_prj1_str(out, emit_action.as_deref().unwrap_or(""));
+        }
+        ProjectedAction::ServerAction { action_name } => {
+            push_prj1_str(out, action_name);
+        }
+    }
+}
+
+fn decode_prj1_node(
+    buf: &[u8],
+    cur: &mut usize,
+    sandboxed: bool,
+) -> Result<ProjectedNode, WireError> {
+    let node_idx = read_prj1_u16(buf, cur)?;
+    let raw_parent = read_prj1_u16(buf, cur)?;
+    let parent_idx = (raw_parent != u16::MAX).then_some(raw_parent);
+    let slot = read_prj1_u32(buf, cur)?;
+    let kind_tag = read_prj1_u8(buf, cur)?;
+    let kind = NodeKind::from_tag(kind_tag).ok_or(WireError::InvalidTag)?;
+    if sandboxed && kind_tag >= 128 {
+        return Err(WireError::ProfileMismatch);
+    }
+    let style = read_prj1_u32(buf, cur)?;
+    let flags = read_prj1_u32(buf, cur)?;
+    if flags & !((1u32 << 13) - 1) != 0 {
+        return Err(WireError::InvalidTag);
+    }
+
+    let text = if flags & PRJ1_FLAG_TEXT != 0 {
+        read_prj1_str(buf, cur)?
+    } else {
+        String::new()
+    };
+    let label = if flags & PRJ1_FLAG_LABEL != 0 {
+        Some(read_prj1_str(buf, cur)?)
+    } else {
+        None
+    };
+    let value = if flags & PRJ1_FLAG_VALUE != 0 {
+        Some(read_prj1_str(buf, cur)?)
+    } else {
+        None
+    };
+    let number_value = if flags & PRJ1_FLAG_NUMBER_VALUE != 0 {
+        Some(read_prj1_f64(buf, cur)?)
+    } else {
+        None
+    };
+    let bool_value = if flags & PRJ1_FLAG_BOOL_VALUE != 0 {
+        Some(read_prj1_u8(buf, cur)? != 0)
+    } else {
+        None
+    };
+    let placeholder = if flags & PRJ1_FLAG_PLACEHOLDER != 0 {
+        Some(read_prj1_str(buf, cur)?)
+    } else {
+        None
+    };
+    let aria_label = if flags & PRJ1_FLAG_ARIA_LABEL != 0 {
+        Some(read_prj1_str(buf, cur)?)
+    } else {
+        None
+    };
+    let bound_cell = if flags & PRJ1_FLAG_BOUND_CELL != 0 {
+        Some(read_prj1_u16(buf, cur)?)
+    } else {
+        None
+    };
+    let (min, max, step) = if flags & PRJ1_FLAG_RANGE != 0 {
+        (
+            Some(read_prj1_f64(buf, cur)?),
+            Some(read_prj1_f64(buf, cur)?),
+            Some(read_prj1_f64(buf, cur)?),
+        )
+    } else {
+        (None, None, None)
+    };
+    let island = if flags & PRJ1_FLAG_ISLAND != 0 {
+        if sandboxed {
+            return Err(WireError::ProfileMismatch);
+        }
+        Some((read_prj1_str(buf, cur)?, read_prj1_str(buf, cur)?))
+    } else {
+        None
+    };
+    let (chart, chart_index) = if flags & PRJ1_FLAG_CHART != 0 {
+        let mark = read_prj1_u8(buf, cur)?;
+        let series_idx = read_prj1_u16(buf, cur)?;
+        let cidx = read_prj1_u32(buf, cur)?;
+        (
+            Some(ProjectedChartSpec {
+                mark,
+                series_idx,
+                fmt: NumFmt::Plain,
+            }),
+            Some(cidx),
+        )
+    } else {
+        (None, None)
+    };
+    let action = if flags & PRJ1_FLAG_ACTION_LOCAL != 0 {
+        let assignment_count = usize::from(read_prj1_u16(buf, cur)?);
+        let emit = read_prj1_str(buf, cur)?;
+        ProjectedAction::Local {
+            assignment_count,
+            emit_action: (!emit.is_empty()).then_some(emit),
+        }
+    } else if flags & PRJ1_FLAG_ACTION_SERVER != 0 {
+        if sandboxed {
+            return Err(WireError::ProfileMismatch);
+        }
+        ProjectedAction::ServerAction {
+            action_name: read_prj1_str(buf, cur)?,
+        }
+    } else {
+        ProjectedAction::None
+    };
+
+    Ok(ProjectedNode {
+        node_idx,
+        parent_idx,
+        slot_id: SlotId {
+            slot,
+            generation: 0,
+        },
+        kind,
+        semantic_tag: semantic_tag(kind),
+        style,
+        text,
+        label,
+        value,
+        number_value,
+        bool_value,
+        placeholder,
+        aria_label,
+        bound_cell,
+        min,
+        max,
+        step,
+        action,
+        island,
+        chart,
+        chart_index,
+    })
 }
 
 fn project_action(action: &NodeAction) -> ProjectedAction {
@@ -250,8 +690,10 @@ fn project_action(action: &NodeAction) -> ProjectedAction {
 pub fn build_widget_nodes(
     nodes: &[WireNode],
     graph: &WidgetCellGraph,
+    style_presets: &StylePresetTable,
 ) -> Result<Vec<ProjectedNode>, WireError> {
     let mut out = Vec::with_capacity(nodes.len());
+    let mut next_chart_idx: u32 = 0;
     for (idx, node) in nodes.iter().enumerate() {
         let mut visible = true;
         for attr in &node.attrs {
@@ -265,6 +707,8 @@ pub fn build_widget_nodes(
         let mut text = String::new();
         let mut label = None;
         let mut value = None;
+        let mut number_value = None;
+        let mut bool_value = None;
         let mut placeholder = None;
         let mut aria_label = None;
         let mut bound_cell = None;
@@ -299,9 +743,14 @@ pub fn build_widget_nodes(
                 },
                 NodeAttr::BindingCell(c) => {
                     bound_cell = Some(*c);
-                    if value.is_none() {
-                        if let Some(sv) = graph.cell_value(*c) {
+                    if let Some(sv) = graph.cell_value(*c) {
+                        if value.is_none() {
                             value = Some(sv.to_display());
+                        }
+                        match sv {
+                            ScalarValue::Number(v) if v.is_finite() => number_value = Some(*v),
+                            ScalarValue::Bool(b) => bool_value = Some(*b),
+                            _ => {}
                         }
                     }
                 }
@@ -310,11 +759,21 @@ pub fn build_widget_nodes(
                 _ => {}
             }
         }
-        let chart = chart_raw.map(|(mark, series_idx)| ProjectedChartSpec {
-            mark,
-            series_idx,
-            fmt,
-        });
+        let (chart, chart_index) = match chart_raw {
+            Some((mark, series_idx)) => {
+                let ci = next_chart_idx;
+                next_chart_idx = next_chart_idx.saturating_add(1);
+                (
+                    Some(ProjectedChartSpec {
+                        mark,
+                        series_idx,
+                        fmt,
+                    }),
+                    Some(ci),
+                )
+            }
+            None => (None, None),
+        };
         out.push(ProjectedNode {
             node_idx: idx as u16,
             parent_idx: (node.parent != u16::MAX).then_some(node.parent),
@@ -324,9 +783,12 @@ pub fn build_widget_nodes(
             },
             kind: node.kind,
             semantic_tag: semantic_tag(node.kind),
+            style: style_presets.get_word(node.style_rule),
             text,
             label,
             value,
+            number_value,
+            bool_value,
             placeholder,
             aria_label,
             bound_cell,
@@ -336,17 +798,19 @@ pub fn build_widget_nodes(
             action: project_action(&node.action),
             island: None,
             chart,
+            chart_index,
         });
     }
     Ok(out)
 }
 
 /// Evaluate visible `X3RS` nodes into structured `ProjectedNode` descriptors, honoring
-/// registered Client `ComponentDef` islands and active fallback subtrees.
+/// registered Client `ComponentDef` islands, active fallback subtrees, and `SlotDelta` overrides.
 pub fn build_remote_nodes(
     nodes: &[WireNode],
     registered_components: &BTreeSet<String>,
     slot_values: &BTreeMap<u16, ScalarValue>,
+    style_presets: &StylePresetTable,
 ) -> Vec<ProjectedNode> {
     let mut fallback_owned: BTreeSet<u16> = BTreeSet::new();
     let mut active_fallbacks: BTreeSet<u16> = BTreeSet::new();
@@ -379,9 +843,15 @@ pub fn build_remote_nodes(
         let mut placeholder = None;
         let mut aria_label = None;
         let mut island = None;
-        if node.kind == NodeKind::DeferredSlot {
-            if let Some(val) = slot_values.get(&idx16) {
-                text = val.to_display();
+        if let Some(val) = slot_values.get(&idx16) {
+            match node.kind {
+                NodeKind::DeferredSlot | NodeKind::Text | NodeKind::Kpi => {
+                    text = val.to_display();
+                }
+                NodeKind::Button => {
+                    label = Some(val.to_display());
+                }
+                _ => {}
             }
         }
         for attr in &node.attrs {
@@ -391,7 +861,7 @@ pub fn build_remote_nodes(
                         let s = v.to_display();
                         match *sink {
                             0 if text.is_empty() => text = s,
-                            1 => label = Some(s),
+                            1 if label.is_none() => label = Some(s),
                             2 => value = Some(s),
                             3 => placeholder = Some(s),
                             4 => aria_label = Some(s),
@@ -418,9 +888,12 @@ pub fn build_remote_nodes(
             },
             kind: node.kind,
             semantic_tag: semantic_tag(node.kind),
+            style: style_presets.get_word(node.style_rule),
             text,
             label,
             value,
+            number_value: None,
+            bool_value: None,
             placeholder,
             aria_label,
             bound_cell: None,
@@ -430,27 +903,41 @@ pub fn build_remote_nodes(
             action: project_action(&node.action),
             island,
             chart: None,
+            chart_index: None,
         });
     }
     out
 }
 
-/// Atomically commit `nodes` into `CoreSession` via `SubArenaTable::run_turn`, writing
-/// real `Text`, `SemanticTag`, `Id`, `Label`, `Value`, `Placeholder`, and `Role` on every slot.
+/// Atomically commit `nodes` into `CoreSession` via `SubArenaTable::run_turn`, keying slot reuse
+/// stably by `node_idx` and propagating arena registration/profile failures fail-closed (`LLP 1219.002` D1).
+#[allow(clippy::too_many_arguments)]
 pub fn commit_projected_scene(
     session: &mut CoreSession,
     arenas: &mut SubArenaTable,
     arena_id: SubArenaId,
     profile: SubArenaProfile,
     quota: SubArenaQuota,
-    old_slots: &[SlotId],
+    skeleton_id: u64,
+    revision: u32,
+    old_slots: &BTreeMap<u16, SlotId>,
     mut nodes: Vec<ProjectedNode>,
-) -> Result<(Vec<SlotId>, ProjectedScene), WireError> {
-    let _ = arenas.register(arena_id, profile, quota);
+) -> Result<(BTreeMap<u16, SlotId>, ProjectedScene), WireError> {
+    match arenas.profile(arena_id) {
+        None => {
+            arenas
+                .register(arena_id, profile, quota)
+                .map_err(|_| WireError::BudgetExceeded)?;
+        }
+        Some(existing) if existing != profile => {
+            return Err(WireError::ProfileMismatch);
+        }
+        Some(_) => {}
+    }
     let slots = arenas
         .run_turn(session, arena_id, profile, |turn| {
-            let mut next = Vec::with_capacity(nodes.len());
-            for (i, node) in nodes.iter().enumerate() {
+            let mut next = BTreeMap::new();
+            for node in &nodes {
                 let primary_text = if !node.text.is_empty() {
                     node.text.as_str()
                 } else if let Some(l) = &node.label {
@@ -460,7 +947,7 @@ pub fn commit_projected_scene(
                 } else {
                     ""
                 };
-                let slot = if let Some(&existing) = old_slots.get(i) {
+                let slot = if let Some(&existing) = old_slots.get(&node.node_idx) {
                     turn.set_text(existing, primary_text)?;
                     existing
                 } else {
@@ -487,16 +974,33 @@ pub fn commit_projected_scene(
                     turn.clear_string_property(slot, StringProperty::Placeholder)?;
                 }
                 turn.set_role(slot, role_for_kind(node.kind))?;
-                next.push(slot);
+                next.insert(node.node_idx, slot);
             }
-            for &extra in old_slots.iter().skip(nodes.len()) {
-                turn.remove(extra)?;
+            for (&old_idx, &old_slot) in old_slots {
+                if !next.contains_key(&old_idx) {
+                    turn.remove(old_slot)?;
+                }
             }
             Ok(next)
         })
         .map_err(|_| WireError::BudgetExceeded)?;
-    for (node, &slot) in nodes.iter_mut().zip(slots.iter()) {
-        node.slot_id = slot;
+    for node in &mut nodes {
+        if let Some(&slot) = slots.get(&node.node_idx) {
+            node.slot_id = slot;
+        }
     }
-    Ok((slots, ProjectedScene { arena_id, nodes }))
+    let profile_str = match profile {
+        SubArenaProfile::FirstParty => "first_party",
+        SubArenaProfile::Sandboxed => "sandboxed",
+    };
+    Ok((
+        slots,
+        ProjectedScene {
+            arena_id,
+            profile: profile_str,
+            skeleton_id,
+            revision,
+            nodes,
+        },
+    ))
 }

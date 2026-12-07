@@ -347,9 +347,13 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
             .selected_regions::<SELECT>(p)
             .ok_or("link the declared region")?;
         let columns = links.selected_columns::<SELECT>();
-        let template = links
-            .selects_list_shape::<SELECT>(p)
-            .then_some(crate::regions::shape::<true, SELECT> as crate::regions::RegionTemplate);
+        let template = if links.selects_list_shape::<SELECT>(p) {
+            Some(crate::regions::shape::<true, SELECT> as crate::regions::RegionTemplate)
+        } else if SELECT & links.property_mask & crate::IMAGES != 0 {
+            Some(crate::regions::shape::<false, SELECT> as crate::regions::RegionTemplate)
+        } else {
+            None
+        };
         let program = (link.lower)(p, lower, links.styles, columns, template)?;
         let (link, program) =
             if SELECT & crate::LISTS != 0 && links.property_mask & crate::LISTS != 0 {
@@ -644,7 +648,7 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
             (columns.store.lines)(turn, &mut journal);
         }
         if !p.route_splits.is_empty() {
-            splits::apply_column_styles(p, &state, router.as_ref(), turn, split_geom)?;
+            splits::apply_column_styles(p, &mut state, router.as_ref(), turn, split_geom)?;
         }
         let live_times = if let Some(lt) = state.live_times.as_deref() {
             let (next, _) = lt.stage(turn, &mut mounted.names, state.now_ms, &lt.context)?;

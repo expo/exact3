@@ -1,0 +1,14 @@
+check = "cargo test -p exact-apple-auth --test host -- --ignored"
+builds = "Compiles the Swift sign-in host and seven seeded mutations of it with swiftc."
+hourly_seconds = 15.0
+
+gate = false
+platform = "macos"
+
+package = "exact-apple-auth"
+
+paths = ["apple/auth"]
+
+requires = ["xcrun --find swiftc"]
+
+reason = "Compiles AuthHost.swift with the hooks Links.swift carries and a harness whose sheets are doubles: a foreign redirect opens no sheet, a closed sheet is cancelled, one sheet at a time, a late completion ends nothing, close ends the open sheet, an off-thread completion ends it on the host's thread, a detaching host opens no sheet, the door's C entry carries a callback and a cancellation through the hooks and back, the system sheet shares the browser's sign-in; each seeded mutation fails it."

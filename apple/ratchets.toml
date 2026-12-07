@@ -2,8 +2,8 @@
 # Row recycling (RowRecycle.swift and the six reset surfaces, linked only by list plans) takes applier lines from 6,898 to 7,023.
 # Opt-in delivery's launch, first-pixel and close hooks on the session view (LLP 1172.014) take applier lines from 7,497 to 7,517.
 applier_lines = 8000
-# Cross-revision view/layer pooling, multi-window/split hosts, and opt-in gesture commit dispatch in GestureBridge.swift (LLP 1215.003) take total Swift lines past 10,500.
-swift_lines = 11000
+# Opt-in native drag-to-reorder in GestureBridge.swift (LLP 1215.004) combined with multi-window/split host Swift (LLP 1212.003) takes total Swift lines from 10,997 to 11,224 while applier_lines stays under 8,000.
+swift_lines = 11500
 
 [device.hello]
 owed = 3781968

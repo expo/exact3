@@ -1,4 +1,4 @@
-//! `LLP 1219.000` D3.1 (`P18`, `1187/no-translator-shipped`): a native release
+//! `LLP 1221.000` D3.1 (`P18`, `1187/no-translator-shipped`): a native release
 //! binary linking `exact-game-post` ships zero `naga` symbols in its pre-strip
 //! link map and zero WGSL source strings when built with `--cfg exact_baked_shaders`.
 #![cfg(not(target_arch = "wasm32"))]

@@ -444,11 +444,8 @@ impl Array {
         let size = self.size.map(|s| s.checked_shr(level).unwrap_or(0).max(1));
         let offset = (0..level)
             .map(|l| {
-                self.size
-                    .map(|s| (s >> l).max(1) as usize)
-                    .iter()
-                    .product::<usize>()
-                    * 4
+                let (w, h) = ((self.size[0] >> l).max(1), (self.size[1] >> l).max(1));
+                self.format.row_bytes(w) as usize * self.format.block_rows(h) as usize
             })
             .sum();
         (size, offset)
@@ -646,12 +643,16 @@ impl Registrar<'_> {
         format: Format,
         levels: u32,
     ) {
+        let (bw, bh) = format.block_size();
         if layers == 0
             || size.contains(&0)
+            || !size[0].is_multiple_of(bw)
+            || !size[1].is_multiple_of(bh)
             || (MIPS
                 && (levels == 0
                     || levels > u32::BITS - size[0].max(size[1]).leading_zeros()
-                    || !matches!(format, Format::Rgba8Unorm | Format::Rgba8UnormSrgb)))
+                    || !(matches!(format, Format::Rgba8Unorm | Format::Rgba8UnormSrgb)
+                        || format.is_compressed())))
         {
             crate::refusal::layer_array(name, layers, size[0], size[1]);
         }

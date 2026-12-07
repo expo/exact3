@@ -111,7 +111,7 @@ pub struct Sides {
     pub anchors: AnchorSlot,
     pub haptics: HapticQueue,
     pub wake: Arc<dyn Fn() + Send + Sync>,
-    /// Optional per-session non-fatal fault sink (LLP 1209.004 D1, LLP 1219.000 D3.3).
+    /// Optional per-session non-fatal fault sink (LLP 1209.004 D1, LLP 1221.000 D3.3).
     pub fault_sink: Option<Arc<dyn Fn(&str) + Send + Sync>>,
     /// A behaviour broken on purpose in the world these sides are handed to.
     #[cfg(test)]

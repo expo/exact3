@@ -1,7 +1,5 @@
+use exact_core_engine::{CoreEngine, CoreLifecycle, HostInputs, Lifecycle};
 use exact_engine_api::*;
-use exact_engine_interim::{
-    Declared, Interim, Lifecycle, LifecycleCore, Linked, DEFAULT_VIEWPORT, WALK,
-};
 use exact_loader::{faults::Faults, Loader};
 use std::{cell::Cell, rc::Rc};
 
@@ -15,8 +13,9 @@ component App
 
 struct Measure;
 
-impl Platform for Measure {
-    fn measure(&self, _: &str, size: f32, _: f32) -> Metrics {
+impl StyledPlatform for Measure {
+    fn measure(&self, r: &Measurement<'_>) -> Metrics {
+        let size = r.runs[0].style.font_size;
         Metrics {
             width: 40.,
             height: size,
@@ -28,24 +27,34 @@ impl Platform for Measure {
 type Buffer = (usize, usize);
 
 struct Receiver {
-    engine: Interim,
+    engine: CoreEngine,
     received: Rc<Cell<Option<Buffer>>>,
     copy_reply: bool,
 }
 
-impl LifecycleCore for Receiver {
-    type Source = Declared;
-
-    fn core(&mut self) -> &mut Interim {
-        &mut self.engine
+impl CoreLifecycle for Receiver {
+    fn lifecycle_session(&self) -> u64 {
+        self.engine.lifecycle_session()
+    }
+    fn lifecycle_posted_len(&self) -> usize {
+        self.engine.lifecycle_posted_len()
+    }
+    fn lifecycle_clock_selected(&self) -> bool {
+        self.engine.lifecycle_clock_selected()
+    }
+    fn lifecycle_queued_wake_owner(&self) -> Option<u64> {
+        self.engine.lifecycle_queued_wake_owner()
+    }
+    fn lifecycle_turns_from_mut(&mut self, from: u64) -> &mut [Turn] {
+        self.engine.lifecycle_turns_from_mut(from)
     }
 }
 
 impl Engine for Receiver {
-    type Capability = <Interim as Engine>::Capability;
+    type Capability = <CoreEngine as Engine>::Capability;
 
     fn info(capability: &Self::Capability) -> CapabilityInfo {
-        Interim::info(capability)
+        <CoreEngine as Engine>::info(capability)
     }
     fn post(&mut self, event: Event) -> Verdict {
         self.engine.post(event)
@@ -102,11 +111,21 @@ fn buffer(body: &[u8]) -> Buffer {
 }
 
 fn receiver(copy_reply: bool) -> (Receiver, Rc<Cell<Option<Buffer>>>) {
-    let plan = contract::compile(REQUEST).unwrap().encode();
-    let links = Linked(Interim::required_links(&plan).unwrap(), WALK);
-    let engine =
-        Interim::from_plan_inputs::<false>(&plan, 7, Box::new(Measure), DEFAULT_VIEWPORT, links)
-            .unwrap();
+    let plan = contract::compile(REQUEST).unwrap();
+    let engine = CoreEngine::new(
+        plan,
+        7,
+        HostInputs {
+            viewport: Viewport {
+                width: 390.,
+                height: 844.,
+                font: 17.,
+            },
+            platform: Box::new(Measure),
+            column: exact_kernel::style::metrics::column(),
+        },
+    )
+    .unwrap();
     let received = Rc::new(Cell::new(None));
     (
         Receiver {

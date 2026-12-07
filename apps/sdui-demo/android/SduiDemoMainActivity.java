@@ -1,24 +1,29 @@
-// Standalone Android showcase Activity loading `libsdui_android.so` via JNI (`LLP 1210.000`, `LLP 1020`).
+// Standalone Android showcase Activity loading `libsdui_android.so` via JNI and rendering
+// 100% server-driven `X3RS` and `X3WD` trees through `ExactSduiTreeView` (`LLP 1210.000`, `LLP 1219.002`).
 package dev.exact.sduidemo;
 
 import android.app.Activity;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.SeekBar;
 import android.widget.TextView;
 import dev.exact.sdui.ExactSduiBridge;
+import dev.exact.sdui.ExactSduiTreeView;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import org.json.JSONArray;
 import org.json.JSONObject;
 
 public final class SduiDemoMainActivity extends Activity {
@@ -27,9 +32,13 @@ public final class SduiDemoMainActivity extends Activity {
     private ExactSduiBridge bridge;
     private TextView statusView;
     private LinearLayout bodyContainer;
-    private double localIslandClicks = 0.0;
-    private String localIslandDraft = "";
     private String currentSection = "overview";
+    private long streamId = 0L;
+    private double localIslandClicks = 0.0;
+
+    private ExactSduiTreeView remoteTreeView;
+    private ExactSduiTreeView mortgageTreeView;
+    private ExactSduiTreeView quizTreeView;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -48,14 +57,15 @@ public final class SduiDemoMainActivity extends Activity {
         TextView heading = new TextView(this);
         heading.setText("Exact SDUI Showcase (Android JNI)");
         heading.setTextSize(21f);
+        heading.setTypeface(null, Typeface.BOLD);
         heading.setTextColor(Color.BLACK);
         heading.setPadding(0, 0, 0, 16);
         root.addView(heading);
 
         LinearLayout tabs = new LinearLayout(this);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
-        tabs.addView(makeButton("X3RS Feed", () -> loadRemoteFeed(currentSection)));
-        tabs.addView(makeButton("X3WD Widgets", this::loadWidgets));
+        tabs.addView(makeButton("X3RS Feed", this::mountRemoteTab));
+        tabs.addView(makeButton("X3WD Widgets", this::loadWidgetsTab));
         tabs.addView(makeButton("Tier 2b Jail", this::showArtifactPreview));
         root.addView(tabs);
 
@@ -89,7 +99,7 @@ public final class SduiDemoMainActivity extends Activity {
     }
 
     private void bootstrapSession() {
-        fetchBytes(baseUrl + "/api/meta", "GET", bytes -> {
+        fetchBytes(baseUrl + "/api/meta", "GET", Collections.emptyMap(), bytes -> {
             long digest = 0L;
             try {
                 JSONObject meta = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
@@ -102,174 +112,145 @@ public final class SduiDemoMainActivity extends Activity {
             bridge.registerAction("bump_counter");
             bridge.registerAction("refresh_feed");
             bridge.registerAction("toggle_unknown");
-            loadRemoteFeed(currentSection);
+
+            remoteTreeView = new ExactSduiTreeView(this, ExactSduiTreeView.Profile.FIRST_PARTY, bridge, 1);
+            remoteTreeView.registerIsland("NoteScratchpad", "scratch", this::buildNoteScratchpadIsland);
+            remoteTreeView.setServerActionListener(this::triggerServerAction);
+
+            mortgageTreeView = new ExactSduiTreeView(this, ExactSduiTreeView.Profile.SANDBOXED, bridge, 2);
+            mortgageTreeView.setChartHostFactory(ctx -> {
+                LinearLayout box = new LinearLayout(ctx);
+                box.setOrientation(LinearLayout.VERTICAL);
+                final TextView scrub = new TextView(ctx);
+                scrub.setTextSize(11f);
+                scrub.setTextColor(0xFF64748B);
+                scrub.setText("Touch & drag chart for 120 Hz scrub reticle (0 engine wakes)");
+                final VectorChartView chart = new VectorChartView(ctx);
+                chart.setScrubListener(nx -> {
+                    int step = Math.max(1, Math.min(30, Math.round(nx * 29f) + 1));
+                    scrub.setText("Scrubbing point " + step + " (0 engine wakes)");
+                });
+                int chartHeight = Math.round(200f * ctx.getResources().getDisplayMetrics().density);
+                box.addView(chart, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, chartHeight));
+                box.addView(scrub);
+                return new ExactSduiTreeView.ChartHost() {
+                    @Override
+                    public android.view.View getView() {
+                        return box;
+                    }
+
+                    @Override
+                    public void setVectorWire(byte[] wire) {
+                        chart.setVectorWire(wire);
+                    }
+                };
+            });
+            quizTreeView = new ExactSduiTreeView(this, ExactSduiTreeView.Profile.SANDBOXED, bridge, 3);
+
+            mountRemoteTab();
         });
+    }
+
+    private ExactSduiTreeView.IslandHost buildNoteScratchpadIsland() {
+        LinearLayout card = makeCard("Client Island: NoteScratchpad (survives X3RS refreshes)");
+        LinearLayout slotBox = new LinearLayout(this);
+        slotBox.setOrientation(LinearLayout.VERTICAL);
+        EditText draft = new EditText(this);
+        draft.setHint("Type local note — survives server refresh...");
+        final Button counterBtn = new Button(this);
+        counterBtn.setAllCaps(false);
+        counterBtn.setText("Local Island Clicks: 0");
+        counterBtn.setOnClickListener(v -> {
+            localIslandClicks += 1.0;
+            bridge.setRemoteIslandNumber(1, "NoteScratchpad", "scratch", "clicks", localIslandClicks);
+            counterBtn.setText("Local Island Clicks: " + (int) localIslandClicks);
+        });
+        card.addView(slotBox);
+        card.addView(draft);
+        card.addView(counterBtn);
+        return new ExactSduiTreeView.IslandHost(card, slotBox);
+    }
+
+    private void mountRemoteTab() {
+        if (bridge == null || remoteTreeView == null) return;
+        bodyContainer.removeAllViews();
+        LinearLayout sectionRow = new LinearLayout(this);
+        sectionRow.setOrientation(LinearLayout.HORIZONTAL);
+        for (final String sec : new String[] { "overview", "finance", "study" }) {
+            sectionRow.addView(makeButton(sec, () -> {
+                currentSection = sec;
+                loadRemoteFeed(sec);
+            }));
+        }
+        bodyContainer.addView(sectionRow);
+        bodyContainer.addView(remoteTreeView);
+        loadRemoteFeed(currentSection);
     }
 
     private void loadRemoteFeed(String section) {
-        currentSection = section;
-        if (bridge == null) return;
-        statusView.setText("Fetching FirstParty X3RS frame (" + section + ")...");
-        fetchBytes(baseUrl + "/api/screen?section=" + section, "GET", bytes -> {
-            int rc = bridge.deliverRemoteFrame(1, 1L, bytes);
-            statusView.setText("X3RS delivered via JNI (" + bytes.length + " B, rc=" + rc + ")");
-            renderRemoteFeed(section);
+        statusView.setText("Streaming FirstParty X3RS (" + section + ")...");
+        Map<String, String> headers = Collections.singletonMap("Accept", "application/vnd.exact.x3rs+stream");
+        fetchBytes(baseUrl + "/api/screen?section=" + section, "GET", headers, bytes -> {
+            streamId += 1L;
+            int rc = bridge.deliverRemoteStream(1, streamId, bytes);
+            statusView.setText("X3RS stream delivered via JNI (" + bytes.length + " B, rc=" + rc + ")");
+            remoteTreeView.refreshFromBridge();
         });
     }
 
-    private void triggerServerAction(String action, String section) {
-        if (bridge == null) return;
+    private void triggerServerAction(String action, Button btn) {
+        if (bridge == null || remoteTreeView == null) return;
+        btn.setEnabled(false);
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Accept", "application/vnd.exact.x3rs+stream");
+        String skel = remoteTreeView.getSkeletonId();
+        if (skel != null && !skel.isEmpty()) {
+            headers.put("X-Exact-Skeleton-Id", skel);
+        }
         fetchBytes(
-            baseUrl + "/api/action?name=" + action + "&section=" + section,
+            baseUrl + "/api/action?name=" + action + "&section=" + currentSection,
             "POST",
+            headers,
             bytes -> {
-                int rc = bridge.deliverRemoteFrame(1, 1L, bytes);
+                btn.setEnabled(true);
+                streamId += 1L;
+                int rc = bridge.deliverRemoteStream(1, streamId, bytes);
                 statusView.setText(
-                    "Server Action '" + action + "' -> X3RS (" + bytes.length + " B, rc=" + rc + ")"
+                    "Server Action '" + action + "' -> X3RS stream (" + bytes.length + " B, rc=" + rc + ")"
                 );
-                renderRemoteFeed(section);
+                remoteTreeView.refreshFromBridge();
             }
         );
     }
 
-    private void renderRemoteFeed(String section) {
-        bodyContainer.removeAllViews();
-        Double saved = bridge.getRemoteIslandNumber(1, "NoteScratchpad", "scratch", "clicks");
-        if (saved != null) localIslandClicks = saved;
-
-        TextView textsView = new TextView(this);
-        textsView.setTextColor(Color.BLACK);
-        textsView.setText(formatTextsJson(bridge.copyLastTextsJson()));
-        textsView.setPadding(0, 8, 0, 16);
-        bodyContainer.addView(textsView);
-
-        EditText draft = new EditText(this);
-        draft.setHint("Client Island draft (survives X3RS refresh)");
-        draft.setText(localIslandDraft);
-        bodyContainer.addView(draft);
-
-        bodyContainer.addView(makeButton(
-            "Client Island Local Clicks: " + (int) localIslandClicks,
-            () -> {
-                localIslandDraft = draft.getText().toString();
-                localIslandClicks += 1.0;
-                bridge.setRemoteIslandNumber(
-                    1, "NoteScratchpad", "scratch", "clicks", localIslandClicks
-                );
-                renderRemoteFeed(section);
-            }
-        ));
-        bodyContainer.addView(makeButton(
-            "Dispatch Server Action (+1)",
-            () -> {
-                localIslandDraft = draft.getText().toString();
-                triggerServerAction("bump_counter", section);
-            }
-        ));
-        bodyContainer.addView(makeButton(
-            "Toggle Unknown Component Fallback",
-            () -> {
-                localIslandDraft = draft.getText().toString();
-                triggerServerAction("toggle_unknown", section);
-            }
-        ));
-    }
-
-    private void loadWidgets() {
-        if (bridge == null) return;
+    private void loadWidgetsTab() {
+        if (bridge == null || mortgageTreeView == null || quizTreeView == null) return;
         bodyContainer.removeAllViews();
         statusView.setText("Fetching Sandboxed X3WD Mortgage + Quiz frames...");
-        fetchBytes(baseUrl + "/api/widget/mortgage", "GET", mortgageBytes -> {
+        fetchBytes(baseUrl + "/api/widget/mortgage", "GET", Collections.emptyMap(), mortgageBytes -> {
             int rc1 = bridge.mountSandboxedWidget(
                 2, 1L, 0x1210L, mortgageBytes, "Mortgage unavailable"
             );
-            fetchBytes(baseUrl + "/api/widget/quiz", "GET", quizBytes -> {
+            fetchBytes(baseUrl + "/api/widget/quiz", "GET", Collections.emptyMap(), quizBytes -> {
                 int rc2 = bridge.mountSandboxedWidget(
                     3, 2L, 0x1211L, quizBytes, "Quiz unavailable"
                 );
                 statusView.setText(
-                    "X3WD mounted via JNI: Mortgage (" + mortgageBytes.length + " B, rc=" + rc1
+                    "X3WD mounted via ExactSduiTreeView: Mortgage (" + mortgageBytes.length + " B, rc=" + rc1
                         + ") + Quiz (" + quizBytes.length + " B, rc=" + rc2 + ")"
                 );
-                renderWidgets();
+                bodyContainer.removeAllViews();
+                LinearLayout mortgageCard = makeCard("Mortgage Calculator + 120 Hz Chart (Server-Driven X3WD)");
+                mortgageCard.addView(mortgageTreeView);
+                bodyContainer.addView(mortgageCard);
+                mortgageTreeView.refreshFromBridge();
+
+                LinearLayout quizCard = makeCard("Interactive SDUI Quiz (Server-Driven X3WD)");
+                quizCard.addView(quizTreeView);
+                bodyContainer.addView(quizCard);
+                quizTreeView.refreshFromBridge();
             });
         });
-    }
-
-    private void renderWidgets() {
-        bodyContainer.removeAllViews();
-        TextView output = new TextView(this);
-        output.setTextColor(Color.BLACK);
-
-        final TextView scrubView = new TextView(this);
-        scrubView.setTextColor(Color.DKGRAY);
-        scrubView.setText("Touch & drag chart below for 120 Hz Canvas scrub reticle.");
-
-        final VectorChartView chartView = new VectorChartView(this);
-        int chartHeightPx = (int) (210 * getResources().getDisplayMetrics().density);
-        LinearLayout.LayoutParams chartParams = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            chartHeightPx
-        );
-        chartParams.setMargins(0, 12, 0, 12);
-        chartView.setLayoutParams(chartParams);
-        chartView.setScrubListener(nx -> {
-            int year = Math.max(1, Math.min(30, Math.round(nx * 29f) + 1));
-            scrubView.setText("Scrubbing year " + year + " of 30 (0 engine wakes)");
-        });
-
-        SeekBar slider = new SeekBar(this);
-        slider.setMax(95);
-        slider.setProgress(35);
-        Runnable refreshCalc = () -> {
-            double loan = 50_000.0 + slider.getProgress() * 10_000.0;
-            bridge.setWidgetNumberCell(2, 0, loan);
-            byte[] vec = bridge.lowerChartVectorWire(2, 0, 360f, 200f);
-            chartView.setVectorWire(vec);
-            output.setText(
-                formatTextsJson(bridge.copyLastTextsJson())
-                    + "\nLive Canvas VectorScene chart: " + (vec != null ? vec.length : 0) + " B"
-            );
-        };
-        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
-                refreshCalc.run();
-            }
-
-            @Override
-            public void onStartTrackingTouch(SeekBar sb) {}
-
-            @Override
-            public void onStopTrackingTouch(SeekBar sb) {}
-        });
-        bodyContainer.addView(slider);
-        bodyContainer.addView(output);
-        bodyContainer.addView(scrubView);
-        bodyContainer.addView(chartView);
-        refreshCalc.run();
-
-        TextView quizOut = new TextView(this);
-        quizOut.setTextColor(Color.BLACK);
-        quizOut.setPadding(0, 24, 0, 8);
-        quizOut.setText("Interactive X3WD Quiz (tap Choice A or B):");
-        bodyContainer.addView(quizOut);
-
-        LinearLayout quizRow = new LinearLayout(this);
-        quizRow.setOrientation(LinearLayout.HORIZONTAL);
-        quizRow.addView(makeButton("Choose A", () -> {
-            bridge.pressWidgetNode(3, 2, true);
-            quizOut.setText(formatTextsJson(bridge.copyLastTextsJson()));
-        }));
-        quizRow.addView(makeButton("Choose B", () -> {
-            bridge.pressWidgetNode(3, 3, true);
-            quizOut.setText(formatTextsJson(bridge.copyLastTextsJson()));
-        }));
-        quizRow.addView(makeButton("Reset", () -> {
-            bridge.pressWidgetNode(3, 6, true);
-            quizOut.setText(formatTextsJson(bridge.copyLastTextsJson()));
-        }));
-        bodyContainer.addView(quizRow);
     }
 
     private void showArtifactPreview() {
@@ -277,30 +258,42 @@ public final class SduiDemoMainActivity extends Activity {
         bodyContainer.removeAllViews();
         statusView.setText("Tier 2b Artifact Preview Card (0 live WebViews in hierarchy).");
         bodyContainer.addView(makeButton("Open Jailed Android WebView Sheet", () ->
-            fetchBytes(baseUrl + "/api/artifact/html", "GET", bytes -> {
+            fetchBytes(baseUrl + "/api/artifact/html", "GET", Collections.emptyMap(), bytes -> {
                 String html = new String(bytes, StandardCharsets.UTF_8);
                 bridge.openArtifactSheet(this, "pendulum", html);
             })
         ));
     }
 
-    private String formatTextsJson(byte[] bytes) {
-        if (bytes == null) return "";
-        try {
-            JSONArray arr = new JSONArray(new String(bytes, StandardCharsets.UTF_8));
-            StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < arr.length(); i++) {
-                if (i > 0) sb.append('\n');
-                sb.append(arr.optString(i, ""));
-            }
-            return sb.toString();
-        } catch (Exception e) {
-            return new String(bytes, StandardCharsets.UTF_8);
-        }
+    private LinearLayout makeCard(String title) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        int pad = Math.round(12f * getResources().getDisplayMetrics().density);
+        card.setPadding(pad, pad, pad, pad);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xFFF8FAFC);
+        bg.setCornerRadius(12f * getResources().getDisplayMetrics().density);
+        bg.setStroke(2, 0xFFCBD5E1);
+        card.setBackground(bg);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        lp.setMargins(0, pad / 2, 0, pad);
+        card.setLayoutParams(lp);
+        TextView heading = new TextView(this);
+        heading.setText(title);
+        heading.setTextSize(15f);
+        heading.setTypeface(null, Typeface.BOLD);
+        heading.setTextColor(0xFF0F172A);
+        heading.setPadding(0, 0, 0, pad / 2);
+        card.addView(heading);
+        return card;
     }
 
     private Button makeButton(String label, Runnable action) {
         Button b = new Button(this);
+        b.setAllCaps(false);
         b.setText(label);
         b.setOnClickListener(v -> action.run());
         return b;
@@ -310,7 +303,7 @@ public final class SduiDemoMainActivity extends Activity {
         void onReady(byte[] bytes);
     }
 
-    private void fetchBytes(String urlStr, String method, BytesCallback cb) {
+    private void fetchBytes(String urlStr, String method, Map<String, String> headers, BytesCallback cb) {
         io.execute(() -> {
             HttpURLConnection conn = null;
             try {
@@ -318,6 +311,9 @@ public final class SduiDemoMainActivity extends Activity {
                 conn.setRequestMethod(method);
                 conn.setConnectTimeout(5000);
                 conn.setReadTimeout(5000);
+                for (Map.Entry<String, String> e : headers.entrySet()) {
+                    conn.setRequestProperty(e.getKey(), e.getValue());
+                }
                 try (InputStream in = conn.getInputStream()) {
                     ByteArrayOutputStream buf = new ByteArrayOutputStream();
                     byte[] tmp = new byte[4096];

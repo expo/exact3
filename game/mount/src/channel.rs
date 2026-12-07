@@ -353,7 +353,7 @@ mod poison_tests {
         }));
         assert!(notices.windows.is_poisoned());
         // Dropping Notices and calling Handle::end_window must recover via into_inner
-        // instead of double-panicking during unwind teardown (LLP 1219.000 D3.3).
+        // instead of double-panicking during unwind teardown (LLP 1221.000 D3.3).
         drop(notices);
         let wait = handle
             .end_window(WindowId::INITIAL, WallTime(0))

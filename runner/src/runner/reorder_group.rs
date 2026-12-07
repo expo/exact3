@@ -362,6 +362,118 @@ impl<D: DataSource> Runner<D> {
         result.map(Some)
     }
 
+    /// Validates and dispatches a native `ReorderDrop` commit (`LLP 1215.004` D3)
+    /// against full `SizeIndex` membership, cross-group rules, and scoped `dropping_from`.
+    /// Returns `Ok(None)` when the drop is stale, spoofed, or a no-op (`Verdict::Dropped`).
+    pub fn dispatch_native_reorder_drop(
+        &mut self,
+        target: exact_kernel::ViewId,
+        item: String,
+        before: Option<String>,
+        from_list_id: &str,
+        to_list_id: &str,
+    ) -> Result<Option<CommitReceipt>, RunnerError> {
+        let Some(target_node) = self.kernel.node(target) else {
+            return Ok(None);
+        };
+        if target_node.node_type != exact_kernel::NodeType::List
+            || target_node.props.str(PropId::Id) != Some(to_list_id)
+            || !self.handlers_of(target).contains(&EventKind::Reorderdrop)
+        {
+            return Ok(None);
+        }
+        let target_key = target_node.key;
+        let target_group = target_node
+            .props
+            .str(PropId::ReorderGroup)
+            .map(str::to_owned);
+
+        let source_key = if from_list_id == to_list_id {
+            target_key
+        } else {
+            let Some(group) = target_group.as_deref().filter(|g| !g.is_empty()) else {
+                return Ok(None);
+            };
+            let mut found = None;
+            let mut count = 0usize;
+            for lk in self.group_lists(group) {
+                if self
+                    .kernel
+                    .node_by_key(lk)
+                    .is_some_and(|n| n.props.str(PropId::Id) == Some(from_list_id))
+                    && self.list_live(lk)
+                {
+                    found = Some(lk);
+                    count += 1;
+                }
+            }
+            if count != 1 {
+                return Ok(None);
+            }
+            found.unwrap()
+        };
+
+        let item_ident = format!("s:{item}");
+        let before_ident = before.as_deref().map(|b| format!("s:{b}"));
+
+        // Full SizeIndex validation (passes even when source row is scrolled off-screen!).
+        let Some(source_col) = self.reorder_collection(source_key) else {
+            return Ok(None);
+        };
+        let Some((_, current_next)) = source_col.place_of(&item_ident) else {
+            return Ok(None);
+        };
+        let Some(target_col) = self.reorder_collection(target_key) else {
+            return Ok(None);
+        };
+        if let Some(ref b_ident) = before_ident {
+            if target_col.place_of(b_ident).is_none() {
+                return Ok(None);
+            }
+        }
+        if source_key == target_key {
+            if current_next == before_ident {
+                return Ok(None);
+            }
+        } else if target_col.place_of(&item_ident).is_some() {
+            return Ok(None);
+        }
+
+        let now_ms = self.now_ms;
+        let _ = self.edit_reorder(target_key, |c, _, _| {
+            c.remember_native_drop(target_key, item_ident.clone(), before_ident.clone(), now_ms);
+            Ok(())
+        });
+        if source_key != target_key {
+            let _ = self.edit_reorder(source_key, |c, _, _| {
+                c.remember_native_drop(source_key, item_ident.clone(), None, now_ms);
+                Ok(())
+            });
+        }
+
+        self.dropping_from = Some(source_key);
+        let result = self.dispatch(target, Event::ReorderDrop { item, before });
+        self.dropping_from = None;
+        result.map(Some)
+    }
+
+    fn list_live(&self, list: NodeKey) -> bool {
+        let mut cur = self.kernel.node_by_key(list);
+        while let Some(n) = cur {
+            if n.style.display == exact_kernel::Display::None
+                || n.props.bool(PropId::Disabled) == Some(true)
+                || n.props.bool(PropId::Inert) == Some(true)
+            {
+                return false;
+            }
+            if n.is_root {
+                break;
+            }
+            cur = n.parent.and_then(|p| self.kernel.node(p));
+        }
+        true
+    }
+
     /// `reorderdrop`'s `ReorderEvent` (D2): the list the row came from and
     /// the one it was dropped on, by `id`; the same list for a drop within
     /// one and for a host's own `reorderdrop`.

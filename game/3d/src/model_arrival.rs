@@ -89,26 +89,37 @@ impl $($generic)* ModelArrival<$mode> {
         mut room: u32,
     ) -> Result<bool, Refused> {
         let p = Mips::read(data)?;
+        let expected = self.assets.0.borrow().encodings[pool(&e)];
+        if p.encoding != expected {
+            return Err(Refused::Unlike);
+        }
+        let bs = p.encoding.block_size();
+        let bpb = p.encoding.bytes_per_block();
         // Rows and levels until the step's bound is spent: a picture takes the
         // steps its bytes need, not one for each row.
         while let Some((side, bytes)) = p.level(self.stage) {
-            let x = self.at as u32 % side;
-            let y = self.at as u32 / side;
-            let count = (room / 4).min(side - x);
+            let blocks_per_row = side.div_ceil(bs);
+            let bx = self.at as u32 % blocks_per_row;
+            let by = self.at as u32 / blocks_per_row;
+            let count = (room / bpb).min(blocks_per_row - bx);
             if count == 0 {
                 return Ok(false);
             }
+            let px_x = bx * bs;
+            let px_y = by * bs;
+            let px_w = (side - px_x).min(count * bs);
+            let px_h = (side - px_y).min(bs);
             renderer.write_layer_mip(
                 POOLS[pool(&e)],
                 e.layer,
                 self.stage,
-                [x, y, count, 1],
-                &bytes[self.at * 4..(self.at + count as usize) * 4],
+                [px_x, px_y, px_w, px_h],
+                &bytes[self.at * bpb as usize..(self.at + count as usize) * bpb as usize],
             );
             self.at += count as usize;
-            self.written += count * 4;
-            room -= count * 4;
-            if self.at == side as usize * side as usize {
+            self.written += count * bpb;
+            room -= count * bpb;
+            if self.at == blocks_per_row as usize * blocks_per_row as usize {
                 self.stage += 1;
                 self.at = 0;
             }
@@ -238,13 +249,16 @@ impl<M: Mode> ModelArrival<M> {
     fn finish(&mut self, renderer: &mut Renderer) {
         let mut s = self.assets.0.borrow_mut();
         while s.unwritten_placeholders != 0 {
-            if self.bound.saturating_sub(self.written) < 4 {
+            let i = s.unwritten_placeholders.trailing_zeros() as usize;
+            let enc = s.encodings[i];
+            let block = white_block(enc);
+            if self.bound.saturating_sub(self.written) < block.len() as u32 {
                 return;
             }
-            let i = s.unwritten_placeholders.trailing_zeros() as usize;
-            renderer.write_layer_mip(POOLS[i], 0, 0, [0, 0, 1, 1], &[255; 4]);
+            let bs = enc.block_size();
+            renderer.write_layer_mip(POOLS[i], 0, 0, [0, 0, bs, bs], block);
             s.unwritten_placeholders &= !(1 << i);
-            self.written += 4;
+            self.written += block.len() as u32;
         }
         if let Some(bounds) = &s.culling {
             if !(cfg!(debug_assertions) && self.fault == Some(ArrivalFault::StaleBounds)) {

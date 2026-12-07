@@ -72,9 +72,22 @@ fn snapshot_bytes() {
     let runner = boot("apps/hello/app.contract");
     assert_eq!(whole(runner.kernel()).size(), 115);
     println!("hello whole bytes {}", whole(runner.kernel()).size());
-    let mut e = exact_engine_interim::Interim::new(
+    let plan = contract::compile_path(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/notes/app.contract"),
+    )
+    .unwrap();
+    let mut e = exact_core_engine::CoreEngine::new(
+        plan,
         1,
+        exact_core_engine::HostInputs {
+            viewport: exact_engine_api::Viewport {
+                width: 390.,
+                height: 844.,
+                font: 17.,
+            },
+            platform: Box::new(support::Mono),
+            column: exact_kernel::style::metrics::column(),
+        },
     )
     .unwrap();
     use exact_engine_api::*;

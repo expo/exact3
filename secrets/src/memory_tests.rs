@@ -182,3 +182,20 @@ fn seeded_lock_during_predicate_refuses_memory_write() {
     store.set_locked(false);
     assert_eq!(lease.read_credential("session").unwrap(), None);
 }
+
+#[test]
+fn a_memory_flight_is_held_once_apart_from_the_lease_until_it_drops() {
+    let store = OAuthMemoryStore::new();
+    let flight = store.try_flight("auth.flight.a").unwrap();
+    assert_eq!(
+        store.try_flight("auth.flight.a").err(),
+        Some(SecretError::Busy)
+    );
+    // Another flight, and the lease, are free while it is held, and it while the lease is.
+    let other = store.try_flight("auth.flight.b").unwrap();
+    let lease = store.try_lease().unwrap();
+    drop(flight);
+    let again = store.try_flight("auth.flight.a").unwrap();
+    drop((lease, other, again));
+    assert!(store.try_flight("auth.flight.b").is_ok());
+}

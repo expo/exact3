@@ -478,6 +478,16 @@ where
         core::mem::take(&mut self.window_intents)
     }
 
+    /// Pop the next commit-scoped outbound [`exact_engine_api::WindowIntent`] in FIFO order.
+    pub fn pop_window_intent(&mut self) -> Option<exact_engine_api::WindowIntent> {
+        self.sync_auth_fence();
+        if self.window_intents.is_empty() {
+            None
+        } else {
+            Some(self.window_intents.remove(0))
+        }
+    }
+
     /// Compute canonical `targetContentIdentifier` for the currently committed URL
     /// (`LLP 1212.000` D3).
     pub fn target_content_identifier(&self) -> Option<String> {

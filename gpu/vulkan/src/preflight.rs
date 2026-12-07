@@ -60,6 +60,12 @@ pub(super) fn formats(cx: &ffi::Context) -> Formats {
         Format::Rg16Float,
         Format::R32Uint,
         Format::R32Float,
+        Format::Astc4x4Unorm,
+        Format::Astc4x4UnormSrgb,
+        Format::Astc8x8Unorm,
+        Format::Astc8x8UnormSrgb,
+        Format::Bc7RgbaUnorm,
+        Format::Bc7RgbaUnormSrgb,
     ] {
         let format = cv::format(format);
         // Only combinations the format's features allow are queried; others are unsupported.
@@ -134,9 +140,9 @@ pub(super) struct Preflight<'a> {
 pub(super) type Minimums = BTreeMap<(u32, u32), u64>;
 
 pub(super) fn footprint(size: Size, format: Format, max_buffer: u64) -> Result<usize, String> {
-    u64::from(size.width)
-        .checked_mul(u64::from(size.height))
-        .and_then(|n| n.checked_mul(u64::from(format.bytes_per_pixel())))
+    format
+        .row_bytes(size.width)
+        .checked_mul(u64::from(format.block_rows(size.height)))
         .filter(|&n| n <= max_buffer)
         .and_then(|n| usize::try_from(n).ok())
         .ok_or_else(|| "Vulkan transfer footprint exceeds the host or a buffer; fix: use a smaller texture or region".into())
@@ -597,8 +603,9 @@ impl<'a> Preflight<'a> {
                 (d.size.width >> level).max(1),
                 (d.size.height >> level).max(1),
             );
-            u64::from(w)
-                .checked_mul(u64::from(h) * u64::from(d.format.bytes_per_pixel()) * layers)
+            d.format
+                .row_bytes(w)
+                .checked_mul(u64::from(d.format.block_rows(h)) * layers)
                 .and_then(|n| n.checked_add(sum))
         });
         if bytes.is_none_or(|n| n > limits.max_resource_size) {

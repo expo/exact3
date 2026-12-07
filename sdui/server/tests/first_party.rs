@@ -25,6 +25,7 @@ fn sample_manifest() -> EnvelopeManifest {
             schema_hash: 0xDEAD_BEEF_1234,
         }],
         server_actions: vec!["save_note".into(), "archive_note".into()],
+        server_action_params: Default::default(),
     }
 }
 
@@ -212,5 +213,111 @@ fn seeded_reorder_drop_cancel_credit_transport_and_profile_isolation_hold() {
     assert_eq!(
         wreg.mount_skeleton_frame(&mut whost, &skel_bytes, SubArenaQuota::SANDBOXED_DEFAULT),
         Err(WireError::ProfileMismatch)
+    );
+}
+
+#[test]
+fn seeded_push_hub_resumable_catchup_keepalives_and_slow_subscriber_eviction_hold() {
+    use exact_sdui_server::{PushHub, MAX_SUBSCRIBER_QUEUE};
+    use exact_sdui_wire::{encode_frame, Frame, Profile, KEEPALIVE_PING};
+
+    let manifest = EnvelopeManifest {
+        linked_primitives: vec!["column".into(), "text".into()],
+        forma_tokens: vec![],
+        components: vec![],
+        server_actions: vec![],
+        server_action_params: Default::default(),
+    };
+    let digest = manifest.envelope_digest();
+    let mut sb = ScreenBuilder::new("push-screen", "Push Feed", digest);
+    let root = sb.column(u16::MAX);
+    let slot_idx = sb.text(root, "Initial");
+    let (skel_id, skel_bytes) = sb.encode_skeleton(1);
+    let init_bytes = encode_frame(
+        Profile::FirstParty,
+        &Frame::Init {
+            id: "push-screen".into(),
+            title: "Push Feed".into(),
+            envelope_digest: digest,
+        },
+    );
+
+    let hub = PushHub::new();
+    hub.publish_skeleton("feed", skel_id, 0, &init_bytes, &skel_bytes);
+
+    let d1 = ScreenBuilder::encode_slot_delta(
+        skel_id,
+        1,
+        vec![(slot_idx, ScalarValue::Str("Rev 1".into()))],
+    );
+    let d2 = ScreenBuilder::encode_slot_delta(
+        skel_id,
+        2,
+        vec![(slot_idx, ScalarValue::Str("Rev 2".into()))],
+    );
+    hub.publish_delta("feed", skel_id, 1, &d1);
+    hub.publish_delta("feed", skel_id, 2, &d2);
+
+    // 1. Cold subscriber (no skeleton_id) gets full Init + Skeleton + 2 deltas.
+    let sub_cold = hub.subscribe("feed", None, 0);
+    assert_eq!(sub_cold.catchup_frames.len(), 4);
+
+    let mut host = WidgetHost::new(901);
+    let mut remote = RemoteRegion::new(SubArenaId(1), digest, [], []);
+    for chunk in &sub_cold.catchup_frames {
+        remote
+            .feed_push_chunk(&mut host.session, &mut host.arenas, 1, chunk)
+            .unwrap();
+    }
+    assert_eq!(remote.resume_cursor(), (Some(skel_id), 2));
+    assert!(remote.visible_texts().contains(&"Rev 2".to_string()));
+
+    // 2. Resuming subscriber at (skel_id, seq=1) gets ONLY delta seq=2 (1 frame, no Skeleton re-send!).
+    let sub_resume = hub.subscribe("feed", Some(skel_id), 1);
+    assert_eq!(sub_resume.catchup_frames.len(), 1);
+
+    // 3. Live broadcast + keepalive ping reaches live subscribers immediately.
+    let d3 = ScreenBuilder::encode_slot_delta(
+        skel_id,
+        3,
+        vec![(slot_idx, ScalarValue::Str("Rev 3 Live".into()))],
+    );
+    hub.publish_delta("feed", skel_id, 3, &d3);
+    hub.send_keepalive("feed");
+    let live_msg = sub_cold.rx.try_recv().unwrap();
+    let ping_msg = sub_cold.rx.try_recv().unwrap();
+    assert_eq!(ping_msg, KEEPALIVE_PING);
+    let (applied, keepalives) = remote
+        .feed_push_chunk(
+            &mut host.session,
+            &mut host.arenas,
+            1,
+            &[live_msg.as_slice(), ping_msg.as_slice()].concat(),
+        )
+        .unwrap();
+    assert_eq!((applied, keepalives), (1, 1));
+    assert!(remote.visible_texts().contains(&"Rev 3 Live".to_string()));
+
+    // 4. Duplicate replayed seq=3 is idempotently ignored without failing the stream.
+    let (dup_applied, _) = remote
+        .feed_push_chunk(&mut host.session, &mut host.arenas, 1, &live_msg)
+        .unwrap();
+    assert_eq!(dup_applied, 1);
+    assert_eq!(remote.resume_cursor(), (Some(skel_id), 3));
+
+    // 5. Seeded backpressure: unread subscriber saturating MAX_SUBSCRIBER_QUEUE is evicted cleanly.
+    let _slow = hub.subscribe("feed", Some(skel_id), 3);
+    let before = hub.subscriber_count("feed");
+    for i in 4..=(4 + MAX_SUBSCRIBER_QUEUE as u64 + 5) {
+        let di = ScreenBuilder::encode_slot_delta(
+            skel_id,
+            i,
+            vec![(slot_idx, ScalarValue::Str(format!("Burst {i}")))],
+        );
+        hub.publish_delta("feed", skel_id, i, &di);
+    }
+    assert!(
+        hub.subscriber_count("feed") < before,
+        "saturated slow subscriber must be evicted cleanly"
     );
 }

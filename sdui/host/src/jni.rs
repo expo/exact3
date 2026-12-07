@@ -5,12 +5,15 @@
 //! `hello_android.so` links zero bytes of this module (`P9`).
 
 use crate::ffi::{
+    exact_sdui_copy_arena_projected_scene_bin, exact_sdui_copy_arena_projected_scene_json,
     exact_sdui_copy_last_texts_json, exact_sdui_copy_projected_scene_json,
-    exact_sdui_deliver_x3rs_frame, exact_sdui_dismiss_artifact_sheet, exact_sdui_host_create,
-    exact_sdui_host_destroy, exact_sdui_mount_x3wd_widget, exact_sdui_open_artifact_sheet,
-    exact_sdui_register_action, exact_sdui_register_component, exact_sdui_remote_get_island_number,
+    exact_sdui_deliver_x3rs_frame, exact_sdui_deliver_x3rs_stream,
+    exact_sdui_dismiss_artifact_sheet, exact_sdui_host_create, exact_sdui_host_destroy,
+    exact_sdui_mount_x3wd_widget, exact_sdui_open_artifact_sheet, exact_sdui_register_action,
+    exact_sdui_register_component, exact_sdui_remote_get_island_number,
     exact_sdui_remote_set_island_number, exact_sdui_widget_lower_chart,
-    exact_sdui_widget_press_node, exact_sdui_widget_set_number_cell, ExactSduiHost,
+    exact_sdui_widget_press_node, exact_sdui_widget_set_bool_cell,
+    exact_sdui_widget_set_number_cell, exact_sdui_widget_set_string_cell, ExactSduiHost,
     SDUI_ERR_BUFFER_TOO_SMALL, SDUI_ERR_INVALID_ARG, SDUI_OK,
 };
 pub use ::jni::errors::{Result, ThrowRuntimeExAndDefault};
@@ -110,6 +113,32 @@ pub unsafe fn set_number_cell(raw: jlong, arena_id: jint, cell_idx: jint, value:
 
 /// # Safety
 /// `raw` must be an active handle returned by [`create_host`].
+pub unsafe fn set_bool_cell(raw: jlong, arena_id: jint, cell_idx: jint, value: jboolean) -> jint {
+    let (Some(ptr), Ok(arena), Ok(cell)) = (
+        handle_from_jlong(raw),
+        u32::try_from(arena_id),
+        u16::try_from(cell_idx),
+    ) else {
+        return SDUI_ERR_INVALID_ARG;
+    };
+    unsafe { exact_sdui_widget_set_bool_cell(ptr, arena, cell, value) }
+}
+
+/// # Safety
+/// `raw` must be an active handle returned by [`create_host`].
+pub unsafe fn set_string_cell(raw: jlong, arena_id: jint, cell_idx: jint, value: &str) -> jint {
+    let (Some(ptr), Ok(arena), Ok(cell)) = (
+        handle_from_jlong(raw),
+        u32::try_from(arena_id),
+        u16::try_from(cell_idx),
+    ) else {
+        return SDUI_ERR_INVALID_ARG;
+    };
+    unsafe { exact_sdui_widget_set_string_cell(ptr, arena, cell, value.as_ptr(), value.len()) }
+}
+
+/// # Safety
+/// `raw` must be an active handle returned by [`create_host`].
 pub unsafe fn press_node(
     raw: jlong,
     arena_id: jint,
@@ -139,6 +168,22 @@ pub unsafe fn deliver_x3rs_frame(
     };
     unsafe {
         exact_sdui_deliver_x3rs_frame(ptr, arena, stream_id as u64, frame.as_ptr(), frame.len())
+    }
+}
+
+/// # Safety
+/// `raw` must be an active handle returned by [`create_host`].
+pub unsafe fn deliver_x3rs_stream(
+    raw: jlong,
+    arena_id: jint,
+    stream_id: jlong,
+    stream: &[u8],
+) -> jint {
+    let (Some(ptr), Ok(arena)) = (handle_from_jlong(raw), u32::try_from(arena_id)) else {
+        return SDUI_ERR_INVALID_ARG;
+    };
+    unsafe {
+        exact_sdui_deliver_x3rs_stream(ptr, arena, stream_id as u64, stream.as_ptr(), stream.len())
     }
 }
 
@@ -281,6 +326,46 @@ pub unsafe fn copy_projected_scene_bytes(raw: jlong) -> Option<Vec<u8>> {
     })
 }
 
+/// # Safety
+/// `raw` must be an active handle returned by [`create_host`].
+pub unsafe fn copy_arena_projected_scene_bytes(raw: jlong, arena_id: jint) -> Option<Vec<u8>> {
+    let (Some(ptr), Ok(arena)) = (handle_from_jlong(raw), u32::try_from(arena_id)) else {
+        return None;
+    };
+    copy_sized(|out_ptr, out_cap, out_len| unsafe {
+        exact_sdui_copy_arena_projected_scene_json(
+            ptr.cast_const(),
+            arena,
+            out_ptr,
+            out_cap,
+            out_len,
+        )
+    })
+}
+
+/// # Safety
+/// `raw` must be an active handle returned by [`create_host`].
+pub unsafe fn copy_arena_projected_scene_bin_bytes(
+    raw: jlong,
+    arena_id: jint,
+    since_revision: jint,
+) -> Option<Vec<u8>> {
+    let (Some(ptr), Ok(arena)) = (handle_from_jlong(raw), u32::try_from(arena_id)) else {
+        return None;
+    };
+    let since_rev = u32::try_from(since_revision).unwrap_or(0);
+    copy_sized(|out_ptr, out_cap, out_len| unsafe {
+        exact_sdui_copy_arena_projected_scene_bin(
+            ptr.cast_const(),
+            arena,
+            since_rev,
+            out_ptr,
+            out_cap,
+            out_len,
+        )
+    })
+}
+
 pub fn optional_byte_array(env: &mut Env<'_>, bytes: Option<Vec<u8>>) -> Result<jbyteArray> {
     match bytes {
         Some(buf) => Ok(env.byte_array_from_slice(&buf)?.into_raw()),
@@ -288,8 +373,8 @@ pub fn optional_byte_array(env: &mut Env<'_>, bytes: Option<Vec<u8>>) -> Result<
     }
 }
 
-/// Export all 15 `Java_dev_exact_sdui_ExactSduiBridge_native*` JNI entry points from an opt-in
-/// Android `cdylib` (`LLP 1210.000`, `P9`).
+/// Export all 19 `Java_dev_exact_sdui_ExactSduiBridge_native*` JNI entry points from an opt-in
+/// Android `cdylib` (`LLP 1210.000`, `LLP 1219.002`, `P9`).
 #[macro_export]
 macro_rules! android_sdui_jni {
     () => {
@@ -345,6 +430,19 @@ macro_rules! android_sdui_jni {
                 Ok(unsafe { set_number_cell(handle, arena_id, cell_idx, value) })
             });
 
+            $crate::android_sdui_jni!(@entry Java_dev_exact_sdui_ExactSduiBridge_nativeSetBoolCell(
+                _env, handle: jlong, arena_id: jint, cell_idx: jint, value: jboolean
+            ) -> jint {
+                Ok(unsafe { set_bool_cell(handle, arena_id, cell_idx, value) })
+            });
+
+            $crate::android_sdui_jni!(@entry Java_dev_exact_sdui_ExactSduiBridge_nativeSetStringCell(
+                env, handle: jlong, arena_id: jint, cell_idx: jint, value: JString<'frame>
+            ) -> jint {
+                let value = value.try_to_string(env)?;
+                Ok(unsafe { set_string_cell(handle, arena_id, cell_idx, &value) })
+            });
+
             $crate::android_sdui_jni!(@entry Java_dev_exact_sdui_ExactSduiBridge_nativePressNode(
                 _env, handle: jlong, arena_id: jint, node_idx: jint, user_gesture: jboolean
             ) -> jint {
@@ -356,6 +454,13 @@ macro_rules! android_sdui_jni {
             ) -> jint {
                 let frame = env.convert_byte_array(&frame)?;
                 Ok(unsafe { deliver_x3rs_frame(handle, arena_id, stream_id, &frame) })
+            });
+
+            $crate::android_sdui_jni!(@entry Java_dev_exact_sdui_ExactSduiBridge_nativeDeliverX3rsStream(
+                env, handle: jlong, arena_id: jint, stream_id: jlong, stream: JByteArray<'frame>
+            ) -> jint {
+                let stream = env.convert_byte_array(&stream)?;
+                Ok(unsafe { deliver_x3rs_stream(handle, arena_id, stream_id, &stream) })
             });
 
             $crate::android_sdui_jni!(@entry Java_dev_exact_sdui_ExactSduiBridge_nativeSetRemoteIslandNumber(
@@ -427,6 +532,20 @@ macro_rules! android_sdui_jni {
                 let bytes = unsafe { copy_projected_scene_bytes(handle) };
                 optional_byte_array(env, bytes)
             });
+
+            $crate::android_sdui_jni!(@entry Java_dev_exact_sdui_ExactSduiBridge_nativeCopyArenaProjectedSceneJson(
+                env, handle: jlong, arena_id: jint
+            ) -> jbyteArray {
+                let bytes = unsafe { copy_arena_projected_scene_bytes(handle, arena_id) };
+                optional_byte_array(env, bytes)
+            });
+
+            $crate::android_sdui_jni!(@entry Java_dev_exact_sdui_ExactSduiBridge_nativeCopyArenaProjectedSceneBin(
+                env, handle: jlong, arena_id: jint, since_revision: jint
+            ) -> jbyteArray {
+                let bytes = unsafe { copy_arena_projected_scene_bin_bytes(handle, arena_id, since_revision) };
+                optional_byte_array(env, bytes)
+            });
         }
     };
     (@entry $name:ident($env:ident $(, $arg:ident: $ty:ty)*) -> $out:ty $body:block) => {
@@ -445,7 +564,7 @@ macro_rules! android_sdui_jni {
 mod tests {
     use super::*;
 
-    // Expand all 15 JNI entry points under Linux tests so every signature typechecks against jni 0.22.4.
+    // Expand all 19 JNI entry points under Linux tests so every signature typechecks against jni 0.22.4.
     crate::android_sdui_jni!();
 
     #[test]

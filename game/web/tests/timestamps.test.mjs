@@ -1,6 +1,6 @@
 // Cross-thread event.timeStamp capture and clock-origin rebasing across both
 // the plain `input` path (`host.mjs`) and the `devices` path (`device-seams.mjs`)
-// into `worker.mjs` -> `wasm.stamp(pointer, rebasedMs)` (LLP 1219.000 D3.2).
+// into `worker.mjs` -> `wasm.stamp(pointer, rebasedMs)` (LLP 1221.000 D3.2).
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'bun:test';

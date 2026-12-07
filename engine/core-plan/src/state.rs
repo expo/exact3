@@ -99,6 +99,7 @@ struct State {
     last_turn_reset: bool,
     timers: Vec<timers::TimerSlot>,
     split_geometry: Option<exact_core_eval::routes::ViewportGeometry>,
+    split_saved_styles: BTreeMap<SlotId, [Option<exact_core::style_ir::StyleOperand>; 6]>,
     live_times: Option<Box<crate::live_time::LiveTimes>>,
 }
 impl State {
@@ -470,6 +471,29 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.sampled(now, missing, |s| {
             let (action, mut args, context) = s.invocation(target, kind, None)?;
             args.extend_from_slice(extra_args);
+            s.invoke(action, &args, context, |_, _| Ok(()))
+        })
+    }
+
+    /// Dispatches `reorderdrop`, appending `(item, before)` and optionally `ReorderEvent`
+    /// only when the handler action declares the trailing record parameter (`LLP 1215.004` D3).
+    pub fn dispatch_reorder_drop(
+        &mut self,
+        target: SlotId,
+        item: Value,
+        before: Value,
+        record: Value,
+        now: Option<f64>,
+    ) -> Result<Vec<SlotsId>, ActionError> {
+        let missing = ActionError::Event(EventError::UnknownTarget(target));
+        self.sampled(now, missing, |s| {
+            let (action, mut args, context) = s.invocation(target, EventKind::Reorderdrop, None)?;
+            args.push(item);
+            args.push(before);
+            let declared = s.plan.action(action).params.len as usize;
+            if declared > args.len() {
+                args.push(record);
+            }
             s.invoke(action, &args, context, |_, _| Ok(()))
         })
     }

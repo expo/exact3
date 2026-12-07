@@ -4,7 +4,8 @@
 
 use exact_motion::gesture::{
     EdgeDistances, GestureCommit, GestureEventKind, GestureId, GestureProgramEvent, GestureRuntime,
-    HapticCue, HapticKind, PlatformFeel, PointerPhase, PointerSample, ScrollAxes,
+    HapticCue, HapticKind, PlatformFeel, PointerPhase, PointerSample, ReorderAvailableActions,
+    ReorderHandleDesc, ReorderListDesc, ReorderPhase, ReorderSlot, ReorderStepAction, ScrollAxes,
 };
 use exact_motion::{
     Change, Engine, Property, TimingFunction, Transition, TransitionProperty, Transitions, Value,
@@ -277,6 +278,168 @@ impl HybridGestureSession {
             .collect()
     }
 
+    /// Decodes a packed little-endian reorder scene snapshot and syncs `ReorderSession`.
+    pub fn sync_reorder_bytes(&mut self, bytes: &[u8], now_s: f64) -> bool {
+        let Some((lists, handles)) = decode_reorder_sync(bytes) else {
+            return false;
+        };
+        let evs = self
+            .runtime
+            .reorder_mut()
+            .sync_lists(lists, handles, &mut self.engine, now_s);
+        let _ = self.record_events(evs);
+        self.runtime.reorder().is_active()
+    }
+
+    /// Steps one root-space pointer sample through `ReorderSession`.
+    /// Returns bitmask: bit 0 = `claimed`, bit 1 = `is_active`, bit 2 = `is_dragging`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn reorder_step_pointer(
+        &mut self,
+        pointer_id: u32,
+        phase: u32,
+        root_x: f64,
+        root_y: f64,
+        time_s: f64,
+        hit_chain: &[u64],
+    ) -> u32 {
+        let phase = match phase {
+            0 => PointerPhase::Down,
+            1 => PointerPhase::Move,
+            2 => PointerPhase::Up,
+            4 => PointerPhase::LostCapture,
+            _ => PointerPhase::Cancel,
+        };
+        let slop = self
+            .runtime
+            .platform_feel()
+            .map_or(PlatformFeel::android().slop, |f| f.slop);
+        let (claimed, evs) = self.runtime.reorder_mut().step_pointer_root(
+            pointer_id,
+            phase,
+            root_x,
+            root_y,
+            time_s,
+            hit_chain,
+            slop,
+            &mut self.engine,
+        );
+        let _ = self.record_events(evs);
+        let mut bits = u32::from(claimed);
+        if self.runtime.reorder().is_active() {
+            bits |= 1 << 1;
+        }
+        if self.runtime.reorder().phase() == ReorderPhase::Dragging {
+            bits |= 1 << 2;
+        }
+        bits
+    }
+
+    /// Feeds live scroll offset into `ReorderSession` during drag/auto-scroll.
+    pub fn reorder_step_scroll(&mut self, list_node: u64, scroll_y: f64, now_s: f64) -> bool {
+        let evs =
+            self.runtime
+                .reorder_mut()
+                .step_scroll(list_node, scroll_y, now_s, &mut self.engine);
+        let _ = self.record_events(evs);
+        self.runtime.reorder().is_active()
+    }
+
+    /// Rejects an active post-drop hold immediately when native drop input is refused.
+    pub fn reorder_reject_hold(&mut self, now_s: f64) {
+        let evs = self
+            .runtime
+            .reorder_mut()
+            .reject_hold(now_s, &mut self.engine);
+        let _ = self.record_events(evs);
+    }
+
+    /// Cancels any active reorder interaction cleanly.
+    pub fn reorder_cancel(&mut self, now_s: f64) {
+        let evs = self.runtime.reorder_mut().cancel(now_s, &mut self.engine);
+        let _ = self.record_events(evs);
+    }
+
+    /// Queries the active edge auto-scroll hint `[list_node, axis, vel_dp_s]`.
+    pub fn reorder_autoscroll(&self) -> Option<[f64; 3]> {
+        let h = self.runtime.reorder().autoscroll_hint()?;
+        Some([h.list_node as f64, f64::from(h.axis), h.velocity_dp_s])
+    }
+
+    /// Samples the elevated lifted overlay visual state.
+    pub fn reorder_lifted(&mut self, now_s: f64) -> Option<([i64; 4], [f64; 9])> {
+        let t = now_s.max(self.engine.now());
+        let evs = self.runtime.reorder_mut().advance(t, &mut self.engine);
+        self.record_events(evs);
+        let v = self.runtime.reorder().lifted_visual(&self.engine)?;
+        Some((
+            [
+                v.origin_row_node as i64,
+                v.origin_list_node as i64,
+                v.hidden_row_node.unwrap_or(0) as i64,
+                v.target_list_node as i64,
+            ],
+            [
+                v.origin_rect[0],
+                v.origin_rect[1],
+                v.origin_rect[2],
+                v.origin_rect[3],
+                v.dx,
+                v.dy,
+                v.scale,
+                v.elevation,
+                v.opacity,
+            ],
+        ))
+    }
+
+    /// Samples additive vertical sibling offsets as `[row0, dy0, ..., active_flag]`.
+    pub fn reorder_sibling_offsets(&mut self, now_s: f64) -> Vec<f64> {
+        let t = now_s.max(self.engine.now());
+        let _ = self.engine.advance(t);
+        let _ = self.engine.frame();
+        let rows = self.runtime.reorder().active_sibling_nodes();
+        let mut out = Vec::with_capacity(rows.len() * 2 + 1);
+        for row in rows {
+            let dy = self.runtime.reorder().sibling_offset(row, &self.engine);
+            out.push(row as f64);
+            out.push(dy);
+        }
+        let active = self.runtime.reorder().is_active() || self.engine.settle_time().is_some();
+        out.push(if active { 1.0 } else { 0.0 });
+        out
+    }
+
+    /// Queries available atomic screen-reader actions for `handle_node`.
+    pub fn reorder_available_actions(&self, handle_node: u64) -> ReorderAvailableActions {
+        self.runtime.reorder().available_actions(handle_node)
+    }
+
+    /// Executes an atomic screen-reader reorder action (`0=MoveUp, 1=MoveDown, 2=MoveToList`).
+    pub fn reorder_step_action(
+        &mut self,
+        handle_node: u64,
+        kind: u32,
+        target_list_node: u64,
+        now_s: f64,
+    ) -> bool {
+        let action = match kind {
+            0 => ReorderStepAction::MoveUp,
+            1 => ReorderStepAction::MoveDown,
+            2 => ReorderStepAction::MoveToList(target_list_node),
+            _ => return false,
+        };
+        let Some(ev) =
+            self.runtime
+                .reorder_mut()
+                .step_action(handle_node, action, now_s, &mut self.engine)
+        else {
+            return false;
+        };
+        let _ = self.record_events(vec![ev]);
+        true
+    }
+
     fn record_events(&mut self, evs: Vec<GestureProgramEvent>) -> u32 {
         let mut state = STATE_POSSIBLE;
         for ev in evs {
@@ -374,6 +537,105 @@ pub(crate) fn encode_gesture_tail(
             push_f32(buf, v);
         }
     }
+    // Trailing Table::Reorder snapshot section (`LLP 1215.004` D5).
+    #[cfg(exact_native)]
+    {
+        let reorders = &snapshot.tables().sides.reorders;
+        push_u32(buf, reorders.len() as u32);
+        for (row, text) in reorders.values() {
+            push_u32(buf, row.node);
+            buf.push((row.role & 0xFF) as u8);
+            buf.push((row.flags & 0xFF) as u8);
+            push_u32(buf, row.parent_list);
+            push_u32(buf, row.row_node);
+            push_u32(buf, row.index);
+            push_u32(buf, row.id_len);
+            let bytes = text.as_bytes();
+            push_u32(buf, bytes.len() as u32);
+            buf.extend_from_slice(bytes);
+        }
+    }
+    #[cfg(not(exact_native))]
+    {
+        push_u32(buf, 0);
+    }
+}
+
+fn decode_reorder_sync(bytes: &[u8]) -> Option<(Vec<ReorderListDesc>, Vec<ReorderHandleDesc>)> {
+    let mut off = 0usize;
+    let read_u32 = |o: &mut usize| -> Option<u32> {
+        let s = bytes.get(*o..*o + 4)?;
+        *o += 4;
+        Some(u32::from_le_bytes(s.try_into().ok()?))
+    };
+    let read_f32 = |o: &mut usize| -> Option<f32> { Some(f32::from_bits(read_u32(o)?)) };
+    let read_str = |o: &mut usize| -> Option<String> {
+        let len = read_u32(o)? as usize;
+        let s = bytes.get(*o..*o + len)?;
+        *o += len;
+        core::str::from_utf8(s).ok().map(str::to_owned)
+    };
+    let list_count = read_u32(&mut off)? as usize;
+    let mut lists = Vec::with_capacity(list_count.min(64));
+    for _ in 0..list_count {
+        let list_node = u64::from(read_u32(&mut off)?);
+        let total_count = read_u32(&mut off)? as usize;
+        let vp_x = f64::from(read_f32(&mut off)?);
+        let vp_y = f64::from(read_f32(&mut off)?);
+        let vp_w = f64::from(read_f32(&mut off)?);
+        let vp_h = f64::from(read_f32(&mut off)?);
+        let scroll_y = f64::from(read_f32(&mut off)?);
+        let max_scroll_y = f64::from(read_f32(&mut off)?);
+        let content_extent = f64::from(read_f32(&mut off)?);
+        let list_id = read_str(&mut off)?;
+        let group_raw = read_str(&mut off)?;
+        let group = (!group_raw.is_empty()).then_some(group_raw);
+        let slot_count = read_u32(&mut off)? as usize;
+        let mut slots = Vec::with_capacity(slot_count.min(256));
+        for _ in 0..slot_count {
+            let row_node = u64::from(read_u32(&mut off)?);
+            let logical_index = read_u32(&mut off)? as usize;
+            let y = f64::from(read_f32(&mut off)?);
+            let height = f64::from(read_f32(&mut off)?);
+            let key = read_str(&mut off)?;
+            slots.push(ReorderSlot {
+                row_node,
+                logical_index,
+                key,
+                y,
+                height,
+            });
+        }
+        slots.sort_by_key(|s| s.logical_index);
+        lists.push(ReorderListDesc {
+            list_node,
+            list_id,
+            group,
+            viewport_origin: [vp_x, vp_y],
+            viewport_size: [vp_w, vp_h],
+            scroll_y,
+            max_scroll_y,
+            content_extent,
+            total_count,
+            slots,
+        });
+    }
+    let handle_count = read_u32(&mut off)? as usize;
+    let mut handles = Vec::with_capacity(handle_count.min(256));
+    for _ in 0..handle_count {
+        let handle_node = u64::from(read_u32(&mut off)?);
+        let row_node = u64::from(read_u32(&mut off)?);
+        let list_node = u64::from(read_u32(&mut off)?);
+        let disabled = *bytes.get(off)? != 0;
+        off += 1;
+        handles.push(ReorderHandleDesc {
+            handle_node,
+            row_node,
+            list_node,
+            disabled,
+        });
+    }
+    Some((lists, handles))
 }
 
 #[cfg(test)]
@@ -582,5 +844,106 @@ component App
             d3.windows(b"Detent: 0".len()).any(|w| w == b"Detent: 0"),
             "expected button press to reset detent to 0"
         );
+    }
+
+    #[test]
+    fn hybrid_reorder_delta_and_gesture_session_round_trip() {
+        let src = r#"component App
+  state rows = ["a", "b", "c"]
+  state log = ""
+  action onDrop(item: string, before: option<string>, ev: ReorderEvent)
+    let b = match before { case some(v) => v, case none => "end" }
+    log = `${item}->${b}:${ev.from}->${ev.to}`
+  view
+    column
+      list id="tasks" testId="tasks" virtualized=true reorderdrop=onDrop estimated-item-height=50 height=200
+        for r in rows key=r
+          column height=50
+            box reorderFor="tasks" width=24 height=24
+            text r
+      text log testId="log"
+"#;
+        struct StubMeasure;
+        impl crate::AndroidMeasure for StubMeasure {
+            fn measure(
+                &self,
+                text: &str,
+                size_dp: f32,
+                _: u16,
+                _: f32,
+                _: bool,
+                _: f32,
+            ) -> exact_engine_api::Metrics {
+                exact_engine_api::Metrics {
+                    width: text.len() as f32 * size_dp * 0.5,
+                    height: size_dp * 1.2,
+                    baseline: size_dp,
+                }
+            }
+        }
+        let plan = contract::compile(src).expect("compile").encode();
+        let vp = exact_engine_api::Viewport {
+            width: 390.0,
+            height: 600.0,
+            font: 16.0,
+        };
+        let mut session =
+            crate::Session::boot(&plan, 1, vp, crate::SafeAreaInsets::default(), StubMeasure)
+                .expect("session");
+        let delta = session.take_delta().expect("initial delta");
+        assert!(delta.windows(5).any(|w| w == b"tasks"));
+
+        let mut g = HybridGestureSession::new(8.0);
+        let mut buf = Vec::new();
+        let push_u32 = |b: &mut Vec<u8>, v: u32| b.extend_from_slice(&v.to_le_bytes());
+        let push_f32 = |b: &mut Vec<u8>, v: f32| b.extend_from_slice(&v.to_le_bytes());
+        let push_str = |b: &mut Vec<u8>, s: &str| {
+            push_u32(b, s.len() as u32);
+            b.extend_from_slice(s.as_bytes());
+        };
+        push_u32(&mut buf, 1);
+        push_u32(&mut buf, 100);
+        push_u32(&mut buf, 3);
+        for v in [0.0f32, 100.0, 320.0, 200.0, 0.0, 0.0, 150.0] {
+            push_f32(&mut buf, v);
+        }
+        push_str(&mut buf, "tasks");
+        push_str(&mut buf, "");
+        push_u32(&mut buf, 3);
+        for (idx, (row, y, key)) in [(101u32, 0.0f32, "a"), (102, 50.0, "b"), (103, 100.0, "c")]
+            .into_iter()
+            .enumerate()
+        {
+            push_u32(&mut buf, row);
+            push_u32(&mut buf, idx as u32);
+            push_f32(&mut buf, y);
+            push_f32(&mut buf, 50.0);
+            push_str(&mut buf, key);
+        }
+        push_u32(&mut buf, 3);
+        for row in [101u32, 102, 103] {
+            push_u32(&mut buf, row + 100);
+            push_u32(&mut buf, row);
+            push_u32(&mut buf, 100);
+            buf.push(0);
+        }
+        assert!(!g.sync_reorder_bytes(&buf, 0.0));
+        let down = g.reorder_step_pointer(1, 0, 20.0, 125.0, 0.0, &[201]);
+        assert_eq!(down, 0b010);
+        let drag = g.reorder_step_pointer(1, 1, 20.0, 190.0, 0.05, &[]);
+        assert_eq!(drag, 0b111);
+        let (nodes, vals) = g.reorder_lifted(0.05).expect("lifted");
+        assert_eq!(nodes[0], 101);
+        assert!((vals[5] - 65.0).abs() < 1e-3);
+        let offsets = g.reorder_sibling_offsets(0.15);
+        assert_eq!(*offsets.last().unwrap(), 1.0);
+        let _ = g.reorder_step_pointer(1, 2, 20.0, 190.0, 0.2, &[]);
+        let commits = g.take_commits();
+        assert_eq!(commits.len(), 1);
+        assert_eq!(
+            commits[0].wire_id(),
+            exact_motion::gesture::COMMIT_WIRE_REORDER_DROP
+        );
+        assert_eq!(commits[0].format_payload(), r#"["a","c","tasks","tasks"]"#);
     }
 }

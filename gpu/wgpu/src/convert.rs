@@ -4,7 +4,38 @@ macro_rules! convert {
         pub(crate) fn $name(v:d::$from) -> wgpu::$to { match v {$(d::$from::$a=>wgpu::$to::$b),*} }
     };
 }
-convert!(format,Format,TextureFormat,{Rgba8Unorm=>Rgba8Unorm,Rgba8UnormSrgb=>Rgba8UnormSrgb,Bgra8Unorm=>Bgra8Unorm,Bgra8UnormSrgb=>Bgra8UnormSrgb,Depth32Float=>Depth32Float,R8Unorm=>R8Unorm,Rgba16Float=>Rgba16Float,Rg16Float=>Rg16Float,R32Uint=>R32Uint,R32Float=>R32Float});
+pub(crate) fn format(v: d::Format) -> wgpu::TextureFormat {
+    match v {
+        d::Format::Rgba8Unorm => wgpu::TextureFormat::Rgba8Unorm,
+        d::Format::Rgba8UnormSrgb => wgpu::TextureFormat::Rgba8UnormSrgb,
+        d::Format::Bgra8Unorm => wgpu::TextureFormat::Bgra8Unorm,
+        d::Format::Bgra8UnormSrgb => wgpu::TextureFormat::Bgra8UnormSrgb,
+        d::Format::Depth32Float => wgpu::TextureFormat::Depth32Float,
+        d::Format::R8Unorm => wgpu::TextureFormat::R8Unorm,
+        d::Format::Rgba16Float => wgpu::TextureFormat::Rgba16Float,
+        d::Format::Rg16Float => wgpu::TextureFormat::Rg16Float,
+        d::Format::R32Uint => wgpu::TextureFormat::R32Uint,
+        d::Format::R32Float => wgpu::TextureFormat::R32Float,
+        d::Format::Astc4x4Unorm => wgpu::TextureFormat::Astc {
+            block: wgpu::AstcBlock::B4x4,
+            channel: wgpu::AstcChannel::Unorm,
+        },
+        d::Format::Astc4x4UnormSrgb => wgpu::TextureFormat::Astc {
+            block: wgpu::AstcBlock::B4x4,
+            channel: wgpu::AstcChannel::UnormSrgb,
+        },
+        d::Format::Astc8x8Unorm => wgpu::TextureFormat::Astc {
+            block: wgpu::AstcBlock::B8x8,
+            channel: wgpu::AstcChannel::Unorm,
+        },
+        d::Format::Astc8x8UnormSrgb => wgpu::TextureFormat::Astc {
+            block: wgpu::AstcBlock::B8x8,
+            channel: wgpu::AstcChannel::UnormSrgb,
+        },
+        d::Format::Bc7RgbaUnorm => wgpu::TextureFormat::Bc7RgbaUnorm,
+        d::Format::Bc7RgbaUnormSrgb => wgpu::TextureFormat::Bc7RgbaUnormSrgb,
+    }
+}
 convert!(compare,Compare,CompareFunction,{Never=>Never,Less=>Less,Equal=>Equal,LessEqual=>LessEqual,Greater=>Greater,NotEqual=>NotEqual,GreaterEqual=>GreaterEqual,Always=>Always});
 convert!(topology,Topology,PrimitiveTopology,{PointList=>PointList,LineList=>LineList,LineStrip=>LineStrip,TriangleList=>TriangleList,TriangleStrip=>TriangleStrip});
 convert!(vertex,VertexFormat,VertexFormat,{Float32=>Float32,Float32x2=>Float32x2,Float32x3=>Float32x3,Float32x4=>Float32x4,Uint32=>Uint32,Unorm8x4=>Unorm8x4});

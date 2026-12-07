@@ -11,8 +11,11 @@ use exact_sdui_host::ffi::{
 };
 use exact_sdui_server::demo::{
     build_math_diagram_payload, build_mortgage_x3wd, build_pendulum_artifact_html, build_quiz_x3wd,
-    build_screen_x3rs, demo_envelope_digest, ARTIFACT_CSP,
+    build_screen_x3rs, build_screen_x3rs_push_frames, build_screen_x3rs_stream,
+    demo_envelope_digest, ARTIFACT_CSP,
 };
+use exact_sdui_server::PushHub;
+use exact_sdui_wire::KEEPALIVE_PING;
 use exact_static_web::sdui::stream::sha256_b64;
 use exact_static_web::Build;
 use exact_vector::record::validate_runtime_wire;
@@ -21,8 +24,10 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -243,12 +248,21 @@ fn sdui_demo_contract_compiles_for_native_bridges_and_drives_x3rs_x3wd_and_tier_
         std::fs::read_to_string(app_dir.join("ios/SduiDemoViewController.swift")).unwrap();
     assert!(ios_src.contains("ExactSduiSessionBridge"));
     assert!(ios_src.contains("presentArtifactSheet"));
-    assert!(ios_src.contains("lowerChartVector"));
+    assert!(ios_src.contains("ExactSduiTreeView"));
+    let ios_tree_src =
+        std::fs::read_to_string(root.join("sdui/apple/ExactSduiTreeView.swift")).unwrap();
+    assert!(ios_tree_src.contains("lowerChartVector"));
 
     let android_src = std::fs::read_to_string(app_dir.join("android/SduiDemoActivity.kt")).unwrap();
     assert!(android_src.contains("ExactSduiBridge.loadLibrary(\"sdui_android\")"));
     assert!(android_src.contains("openArtifactSheet"));
     assert!(android_src.contains("lowerChartVectorWire"));
+    let android_java_src =
+        std::fs::read_to_string(app_dir.join("android/SduiDemoMainActivity.java")).unwrap();
+    assert!(android_java_src.contains("ExactSduiTreeView"));
+    let android_tree_src =
+        std::fs::read_to_string(root.join("sdui/android/ExactSduiTreeView.java")).unwrap();
+    assert!(android_tree_src.contains("lowerChartVectorWire"));
 }
 
 fn collect_dir(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
@@ -410,128 +424,275 @@ fn sdui_demo_runs_all_three_routes_live_in_chromium_with_zero_csp_errors() {
     let quiz = Arc::new(build_quiz_x3wd());
     let math_diag = Arc::new(serde_json::to_vec(&build_math_diagram_payload()).unwrap());
     let state = Arc::new(Mutex::new((1u32, 0u32, false)));
+    let push_hub = Arc::new(PushHub::new());
+    for sec in ["overview", "finance", "study"] {
+        let (skel_id, init_f, skel_f, _) = build_screen_x3rs_push_frames(sec, 1, 0, false, 1);
+        push_hub.publish_skeleton(sec, skel_id, 1, &init_f, &skel_f);
+    }
     let sb_origin_clone = sandbox_origin.clone();
 
     thread::spawn(move || {
-        for mut stream in app_listener.incoming().flatten() {
-            let mut line = String::new();
-            let _ = BufReader::new(stream.try_clone().unwrap()).read_line(&mut line);
-            let mut parts = line.split_whitespace();
-            let method = parts.next().unwrap_or("GET");
-            let target = parts.next().unwrap_or("/");
-            let (path, qs) = target.split_once('?').unwrap_or((target, ""));
-            if path == "/api/meta" {
-                let body = serde_json::json!({ "sandboxOrigin": sb_origin_clone }).to_string();
-                write_http(
-                    &mut stream,
-                    "200 OK",
-                    "application/json",
-                    &[],
-                    body.as_bytes(),
-                );
-            } else if path == "/api/resource-screen" {
-                write_http(&mut stream, "200 OK", "application/json", &[], b"{}");
-            } else if path == "/api/screen" {
-                let sec = qs
-                    .split('&')
-                    .find_map(|p| p.strip_prefix("section="))
-                    .unwrap_or("overview");
-                let (rev, clicks, unk) = *state.lock().unwrap();
-                let b = build_screen_x3rs(sec, rev, clicks, unk);
-                write_http(
-                    &mut stream,
-                    "200 OK",
-                    "application/vnd.exact.x3rs+bin",
-                    &[],
-                    &b,
-                );
-            } else if path == "/api/action" && method == "POST" {
-                let sec = qs
-                    .split('&')
-                    .find_map(|p| p.strip_prefix("section="))
-                    .unwrap_or("overview");
-                let name = qs
-                    .split('&')
-                    .find_map(|p| p.strip_prefix("name="))
-                    .unwrap_or("");
-                let mut st = state.lock().unwrap();
-                st.0 += 1;
-                if name == "bump_counter" {
-                    st.1 += 1;
-                } else if name == "toggle_unknown" {
-                    st.2 = !st.2;
+        for stream in app_listener.incoming().flatten() {
+            let files = Arc::clone(&files);
+            let policies = Arc::clone(&policies);
+            let mortgage = Arc::clone(&mortgage);
+            let quiz = Arc::clone(&quiz);
+            let math_diag = Arc::clone(&math_diag);
+            let state = Arc::clone(&state);
+            let push_hub = Arc::clone(&push_hub);
+            let sb_origin_clone = sb_origin_clone.clone();
+            thread::spawn(move || {
+                let mut stream = stream;
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                let _ = reader.read_line(&mut line);
+                let mut headers = BTreeMap::new();
+                loop {
+                    let mut hline = String::new();
+                    if reader.read_line(&mut hline).unwrap_or(0) == 0 || hline.trim().is_empty() {
+                        break;
+                    }
+                    if let Some((k, v)) = hline.trim().split_once(':') {
+                        headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_owned());
+                    }
                 }
-                let b = build_screen_x3rs(sec, st.0, st.1, st.2);
-                write_http(
-                    &mut stream,
-                    "200 OK",
-                    "application/vnd.exact.x3rs+bin",
-                    &[],
-                    &b,
-                );
-            } else if path == "/api/widget/mortgage" {
-                write_http(
-                    &mut stream,
-                    "200 OK",
-                    "application/vnd.exact.x3wd+bin",
-                    &[],
-                    &mortgage,
-                );
-            } else if path == "/api/widget/quiz" {
-                write_http(
-                    &mut stream,
-                    "200 OK",
-                    "application/vnd.exact.x3wd+bin",
-                    &[],
-                    &quiz,
-                );
-            } else if path == "/api/widget/math-diagram" {
-                write_http(&mut stream, "200 OK", "application/json", &[], &math_diag);
-            } else {
-                let rel = match path {
-                    "/" => "index.html",
-                    "/widgets" => "widgets/index.html",
-                    "/artifacts" => "artifacts/index.html",
-                    p if p.starts_with("/section/") => "routes/1.html",
-                    other => other.trim_start_matches('/'),
-                };
-                if let Some(bytes) = files.get(rel) {
-                    let ct = if rel.ends_with(".mjs") {
-                        "text/javascript; charset=utf-8"
-                    } else if rel.ends_with(".css") {
-                        "text/css; charset=utf-8"
-                    } else {
-                        "text/html; charset=utf-8"
+                let mut parts = line.split_whitespace();
+                let method = parts.next().unwrap_or("GET");
+                let target = parts.next().unwrap_or("/");
+                let (path, qs) = target.split_once('?').unwrap_or((target, ""));
+                let wants_stream = headers
+                    .get("accept")
+                    .is_some_and(|a| a.contains("application/vnd.exact.x3rs+stream"));
+                let client_skel = headers
+                    .get("x-exact-skeleton-id")
+                    .and_then(|s| s.parse::<u64>().ok());
+                let client_last_seq = headers
+                    .get("x-exact-last-seq")
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .unwrap_or(0);
+                if path == "/api/meta" {
+                    let body = serde_json::json!({
+                        "envelopeDigest": demo_envelope_digest().to_string(),
+                        "sandboxOrigin": sb_origin_clone,
+                    })
+                    .to_string();
+                    write_http(
+                        &mut stream,
+                        "200 OK",
+                        "application/json",
+                        &[],
+                        body.as_bytes(),
+                    );
+                } else if path == "/api/resource-screen" {
+                    write_http(&mut stream, "200 OK", "application/json", &[], b"{}");
+                } else if path == "/api/stream" {
+                    let sec = match qs.split('&').find_map(|p| p.strip_prefix("section=")) {
+                        Some("finance") => "finance",
+                        Some("study") => "study",
+                        _ => "overview",
                     };
-                    if let Some(base_csp) = policies.get(rel) {
-                        let csp = if rel == "artifacts/index.html" {
-                            base_csp.replace(
-                                "frame-src 'none'",
-                                &format!("frame-src {sb_origin_clone}"),
-                            )
-                        } else {
-                            base_csp.clone()
-                        };
+                    let sub = push_hub.subscribe(sec, client_skel, client_last_seq);
+                    let head = concat!(
+                        "HTTP/1.1 200 OK\r\n",
+                        "Content-Type: application/vnd.exact.x3rs+stream\r\n",
+                        "Cache-Control: no-cache\r\n",
+                        "Transfer-Encoding: chunked\r\n",
+                        "Connection: keep-alive\r\n\r\n",
+                    );
+                    if stream.write_all(head.as_bytes()).is_err() || stream.flush().is_err() {
+                        return;
+                    }
+                    let send_chunk = |s: &mut TcpStream, data: &[u8]| -> std::io::Result<()> {
+                        if data.is_empty() {
+                            return Ok(());
+                        }
+                        write!(s, "{:x}\r\n", data.len())?;
+                        s.write_all(data)?;
+                        s.write_all(b"\r\n")?;
+                        s.flush()
+                    };
+                    for frame in &sub.catchup_frames {
+                        if send_chunk(&mut stream, frame).is_err() {
+                            return;
+                        }
+                    }
+                    loop {
+                        match sub.rx.recv_timeout(Duration::from_secs(5)) {
+                            Ok(frame) => {
+                                if send_chunk(&mut stream, &frame).is_err() {
+                                    break;
+                                }
+                            }
+                            Err(RecvTimeoutError::Timeout) => {
+                                if send_chunk(&mut stream, &KEEPALIVE_PING).is_err() {
+                                    break;
+                                }
+                            }
+                            Err(RecvTimeoutError::Disconnected) => break,
+                        }
+                    }
+                } else if path == "/api/screen" {
+                    let sec = qs
+                        .split('&')
+                        .find_map(|p| p.strip_prefix("section="))
+                        .unwrap_or("overview");
+                    let (rev, clicks, unk) = *state.lock().unwrap();
+                    if wants_stream {
+                        let b = build_screen_x3rs_stream(
+                            sec,
+                            rev,
+                            clicks,
+                            unk,
+                            client_skel,
+                            u64::from(rev),
+                        );
                         write_http(
                             &mut stream,
                             "200 OK",
-                            ct,
-                            &[("Content-Security-Policy", csp.as_str())],
-                            bytes,
+                            "application/vnd.exact.x3rs+stream",
+                            &[],
+                            &b,
                         );
                     } else {
-                        write_http(&mut stream, "200 OK", ct, &[], bytes);
+                        let b = build_screen_x3rs(sec, rev, clicks, unk);
+                        write_http(
+                            &mut stream,
+                            "200 OK",
+                            "application/vnd.exact.x3rs+bin",
+                            &[],
+                            &b,
+                        );
                     }
-                } else {
+                } else if path == "/api/action" && method == "POST" {
+                    let sec = qs
+                        .split('&')
+                        .find_map(|p| p.strip_prefix("section="))
+                        .unwrap_or("overview");
+                    let name = qs
+                        .split('&')
+                        .find_map(|p| p.strip_prefix("name="))
+                        .unwrap_or("");
+                    let (rev, clicks, unk) = {
+                        let mut st = state.lock().unwrap();
+                        st.0 += 1;
+                        if name == "bump_counter" {
+                            st.1 += 1;
+                        } else if name == "toggle_unknown" {
+                            st.2 = !st.2;
+                        }
+                        *st
+                    };
+                    let clean_sec = match sec {
+                        "finance" => "finance",
+                        "study" => "study",
+                        _ => "overview",
+                    };
+                    let (skel_id, init_f, skel_f, delta_f) =
+                        build_screen_x3rs_push_frames(clean_sec, rev, clicks, unk, u64::from(rev));
+                    if name == "toggle_unknown" {
+                        push_hub.publish_skeleton(
+                            clean_sec,
+                            skel_id,
+                            u64::from(rev),
+                            &init_f,
+                            &skel_f,
+                        );
+                        push_hub.publish_delta(clean_sec, skel_id, u64::from(rev), &delta_f);
+                    } else {
+                        push_hub.publish_delta(clean_sec, skel_id, u64::from(rev), &delta_f);
+                    }
+                    if wants_stream {
+                        let b = build_screen_x3rs_stream(
+                            sec,
+                            rev,
+                            clicks,
+                            unk,
+                            client_skel,
+                            u64::from(rev),
+                        );
+                        write_http(
+                            &mut stream,
+                            "200 OK",
+                            "application/vnd.exact.x3rs+stream",
+                            &[],
+                            &b,
+                        );
+                    } else {
+                        let b = build_screen_x3rs(sec, rev, clicks, unk);
+                        write_http(
+                            &mut stream,
+                            "200 OK",
+                            "application/vnd.exact.x3rs+bin",
+                            &[],
+                            &b,
+                        );
+                    }
+                } else if path == "/api/widget/mortgage" {
                     write_http(
                         &mut stream,
-                        "404 Not Found",
-                        "text/plain",
+                        "200 OK",
+                        "application/vnd.exact.x3wd+bin",
                         &[],
-                        b"not found",
+                        &mortgage,
                     );
+                } else if path == "/api/widget/quiz" {
+                    write_http(
+                        &mut stream,
+                        "200 OK",
+                        "application/vnd.exact.x3wd+bin",
+                        &[],
+                        &quiz,
+                    );
+                } else if path == "/api/widget/math-diagram" {
+                    write_http(&mut stream, "200 OK", "application/json", &[], &math_diag);
+                } else {
+                    let rel = match path {
+                        "/" => "index.html",
+                        "/widgets" => "widgets/index.html",
+                        "/artifacts" => "artifacts/index.html",
+                        p if p.starts_with("/section/") => "routes/1.html",
+                        other => other.trim_start_matches('/'),
+                    };
+                    if let Some(bytes) = files.get(rel) {
+                        let ct = if rel.ends_with(".mjs") || rel.ends_with(".js") {
+                            "text/javascript; charset=utf-8"
+                        } else if rel.ends_with(".css") {
+                            "text/css; charset=utf-8"
+                        } else if rel.ends_with(".json") {
+                            "application/json; charset=utf-8"
+                        } else {
+                            "text/html; charset=utf-8"
+                        };
+                        if let Some(base_csp) = policies.get(rel) {
+                            let csp = if rel == "artifacts/index.html" {
+                                base_csp.replace(
+                                    "frame-src 'none'",
+                                    &format!("frame-src {sb_origin_clone}"),
+                                )
+                            } else {
+                                base_csp.clone()
+                            };
+                            write_http(
+                                &mut stream,
+                                "200 OK",
+                                ct,
+                                &[("Content-Security-Policy", csp.as_str())],
+                                bytes,
+                            );
+                        } else {
+                            write_http(&mut stream, "200 OK", ct, &[], bytes);
+                        }
+                    } else {
+                        write_http(
+                            &mut stream,
+                            "404 Not Found",
+                            "text/plain",
+                            &[],
+                            b"not found",
+                        );
+                    }
                 }
-            }
+            });
         }
     });
 
@@ -569,13 +730,26 @@ try {
     });
   });
 
-  // Route 1: Live Feed (X3RS + Client Island persistence + Server Actions + Unknown Fallback)
-  await page.goto(`${cfg.base}/`, { waitUntil: "networkidle" });
+  // Route 1: Live Feed (X3RS + Client Island persistence + Server Actions + Out-of-Band Binary Push + Unknown Fallback)
+  await page.goto(`${cfg.base}/`, { waitUntil: "domcontentloaded" });
   await page.waitForSelector('[data-testid="island-draft"]');
   await page.fill('[data-testid="island-draft"]', "survives refresh");
+  await page.evaluate(() => { window.__draftEl = document.querySelector('[data-testid="island-draft"]'); });
   await page.click('[data-testid="island-counter-btn"]');
   await page.click('button:has-text("Server Action (+1)")');
   await page.waitForFunction(() => document.body.textContent.includes("Server revision: v2"));
+  const metaAfterDelta = await page.textContent('[data-testid="x3rs-meta"]');
+  const sameEl = await page.evaluate(() => document.querySelector('[data-testid="island-draft"]') === window.__draftEl);
+  if (!metaAfterDelta.includes("SlotDelta patch") || !sameEl) {
+    throw new Error(`Expected in-place SlotDelta without DOM teardown: meta=${metaAfterDelta}, sameEl=${sameEl}`);
+  }
+  // Out-of-band server mutation from a simulated second client pushes live via binary X3RS stream!
+  await fetch(`${cfg.base}/api/action?name=bump_counter&section=overview`, { method: "POST" });
+  await page.waitForFunction(() => document.body.textContent.includes("Server revision: v3"));
+  const sameElAfterPush = await page.evaluate(() => document.querySelector('[data-testid="island-draft"]') === window.__draftEl);
+  if (!sameElAfterPush) {
+    throw new Error("Expected persistent binary push SlotDelta to preserve Client Island DOM identity");
+  }
   await page.click('button:has-text("Test Unknown Component Fallback")');
   await page.waitForFunction(() => document.body.textContent.includes("FutureChartV9"));
   const draft = await page.inputValue('[data-testid="island-draft"]');

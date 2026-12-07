@@ -739,8 +739,8 @@ fn native_tabs_keep_their_scene_catalogue() -> Result<()> {
         if development {
             assert_eq!(tree["colourScopeReads"], 0, "{tree}");
         }
-        if tree["sceneSchema"] != 18 {
-            findings.push(format!("development={development}: empty admission selection published schema {}, expected 18", tree["sceneSchema"]));
+        if tree["sceneSchema"] != 23 {
+            findings.push(format!("development={development}: empty admission selection published schema {}, expected 23", tree["sceneSchema"]));
         }
     }
     device.delete()?;

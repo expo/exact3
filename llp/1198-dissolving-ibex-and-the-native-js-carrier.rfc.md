@@ -45,7 +45,7 @@ This RFC sets six decisions (**D1–D6**) to dissolve `vendor/ibex/` cleanly and
 | `fs_more` (`access`, `chmod`, `symlink`, `digest`, `flock`) | **Split:** stateless ops + streaming `digest` into `fs/`; `flock` lock handles owned per session/runtime (`D2`) | `fs/` |
 | `storage.d.ts` (`contract/cli/src/typescript.rs:42`, `apple/tool/src/build/catalogue_inputs.rs:41`) | **Moved** to first-party `data/storage.d.ts`; update `typescript.rs`, `catalogue_inputs.rs`, and `copied/contract.toml` | `data/` |
 | Desktop process supervision (`ibex2/src/process/`) | **Extracted** from exact2 `9c0431fd5` into desktop-only `process/` (`exact-process`) (`D2`) | `process/` |
-| Secrets (`secrets/darwin_keychain.mm` + fallbacks) | **Extracted & completed** into `secrets/` (`exact-secrets`), implementing `exact_data::secrets::Backend` (`D2`) | `secrets/` |
+| Secrets (`secrets/darwin_keychain.mm` + fallbacks) | **Extracted & completed** into `secrets/` (`exact-secrets`), implementing `exact_data::secrets::Backend` (`D2`); the Apple Keychain store is the opt-in sign-in unit `exact-apple-auth` | `secrets/`, `apple/auth/` |
 | Lean Hermes archive linker (`hermes-lean-sys`) | **Retired** with the Hermes carrier trial; `ibex3` is the native carrier (`LLP 1208` D4) | `js/` |
 | Ibex JS bindings, C++/JSI layer, WinterTC JS | **Replaced** by single-layer `js/runtime/` + `js/prelude/` + `js/crypto/` + `js/intl/` (`D3`, `D4`; carrier per `LLP 1208` D4) | `js/` |
 | Unused Ibex pieces (`KV`, `BLOB`, `TIMERS`, `CONSOLE`, `ENV`, `Host` struct, nested workspaces) | **Dropped** | — |
@@ -62,7 +62,7 @@ Each extracted crate has one narrow responsibility, zero dependency on any JS en
    - Carries desktop process supervision (`posix_spawn`, `PR_SET_PDEATHSIG`, `waitid(WNOWAIT)`, `pidfd`, Windows Job Objects) gated behind `grants/` process grants. Linked only on desktop hosts whose plan declares process execution.
 3. **`secrets/` (`exact-secrets`, ceiling ≤ 1,500 lines):**
    - **Implements `exact_data::secrets::Backend`** (no second trait or second lease implementation, honoring P11). Extends `Backend` with a typed `SecretError` enum distinguishing `UnavailableBeforeFirstUnlock` from `NotFound` and `Io` (`LLP 1172.009` E5, E11).
-   - **Apple:** carries `darwin_keychain.mm` (already using `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` at `:217–218` and `errSecItemNotFound` at `:183–184`), mapping `errSecInteractionNotAllowed` to `UnavailableBeforeFirstUnlock`.
+   - **Apple:** the Keychain store is its own link unit, `apple/auth/` (`exact-apple-auth`), linked only by an app whose manifest signs in (P9). It implements `TypedBackend` and `LeasedBackend` over Security's item calls with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`; only `errSecItemNotFound` is absent, and `errSecInteractionNotAllowed` is `UnavailableBeforeFirstUnlock`.
    - **Android:** Keystore-wrapped encrypted storage excluded from `fullBackupContent` and `dataExtractionRules`.
    - **Windows:** Windows Credential Manager (`CredReadW` / `CredWriteW` / `CredDeleteW`), replacing Ibex's unencrypted `FileStore`.
    - **Linux:** Secret Service over D-Bus where present, else a `0600` file explicitly logged in the journal (`LLP 1172.009` E5).

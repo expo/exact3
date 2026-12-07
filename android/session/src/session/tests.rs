@@ -446,7 +446,7 @@ fn header_range_excludes_only_its_trailing_padding() {
     revision.header.revision = 42;
     let view = RevisionView(&revision);
     let header = view.header();
-    assert_eq!(header.byte_len, 44);
+    assert_eq!(header.byte_len, 48);
     assert_eq!(header.address, (&raw const revision.header).cast());
     assert_eq!(unsafe { header.address.cast::<u64>().add(1).read() }, 42);
 }

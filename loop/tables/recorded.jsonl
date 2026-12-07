@@ -1296,3 +1296,9 @@
 {"command":"cargo test -p exact-sdui-host","seconds":0.177,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-sdui-wire -p exact-sdui-server -- --skip sdui_demo_runs_all_three_routes_live_in_chromium","seconds":1.676,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-sdui-server --test sdui_demo_e2e","seconds":2.727,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test -p exact-apple-auth --test host -- --ignored","seconds":15.0,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test -p exact-apple-auth","seconds":0.25,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test -p exact-apple-tool --test sign_in -- --ignored --nocapture","seconds":120.0,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test -p exact-auth-door --test refresh","seconds":2.843,"build_seconds":0.0,"evidence":"measured"}
+{"command":"cargo test -p exact-auth-oauth","seconds":1.28,"build_seconds":0.0,"evidence":"measured"}
+{"command":"cargo test -p exact-auth-test-idp","seconds":0.482,"build_seconds":0.0,"evidence":"measured"}

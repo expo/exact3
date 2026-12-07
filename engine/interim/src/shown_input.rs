@@ -94,6 +94,11 @@ impl<S: Answering> Interim<S> {
                         return Verdict::AppRefused;
                     }
                 }
+                exact_scene::NativeEvent::ReorderDrop => {
+                    if exact_scene::parse_reorder_drop_payload(value).is_none() {
+                        return Verdict::AppRefused;
+                    }
+                }
                 _ => {}
             }
         }
@@ -434,7 +439,8 @@ pub(super) fn captured_field(event: &Event) -> Option<(Node, Option<u32>)> {
             | NativeEvent::TransformRelease
             | NativeEvent::DoubleTap
             | NativeEvent::LongPress
-            | NativeEvent::PanRelease => None,
+            | NativeEvent::PanRelease
+            | NativeEvent::ReorderDrop => None,
             #[cfg(exact_canvas_field_events)]
             NativeEvent::Focus | NativeEvent::Blur => None,
         },

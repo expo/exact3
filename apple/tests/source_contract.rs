@@ -162,7 +162,11 @@ fn swift_files_are_formatted() {
         "seeded compressed Swift must differ from swift-format output"
     );
     let mut unformatted = Vec::new();
-    for entry in fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("swift")).unwrap() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let entries = ["swift", "auth/swift"]
+        .into_iter()
+        .flat_map(|dir| fs::read_dir(root.join(dir)).unwrap());
+    for entry in entries {
         let path = entry.unwrap().path();
         if path.extension().is_none_or(|e| e != "swift") {
             continue;
@@ -175,7 +179,7 @@ fn swift_files_are_formatted() {
     }
     assert!(
         unformatted.is_empty(),
-        "run `xcrun swift-format format -i apple/swift/*.swift` on: {}",
+        "run `xcrun swift-format format -i` on: {}",
         unformatted.join(", ")
     );
 }

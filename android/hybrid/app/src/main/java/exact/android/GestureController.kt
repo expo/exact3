@@ -1,13 +1,22 @@
 package exact.android
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RenderNode
 import android.os.Build
 import android.os.SystemClock
 import android.view.Choreographer
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.charset.StandardCharsets
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 /**
  * UI-thread session-scoped gesture controller for the Android hybrid canvas (LLP 1215.002).
@@ -23,6 +32,7 @@ class GestureController(
     private val density: Float,
     private val touchSlopDp: Float,
     private val onCommit: (Int, Int, String) -> Unit,
+    private val onAutoScroll: (SceneNode, Boolean) -> Unit = { _, _ -> },
 ) {
     class TransformState {
         var tx: Float = 0f
@@ -55,8 +65,41 @@ class GestureController(
     private val handoffBounds = HashMap<Int, FloatArray>(4)
     private val tmp6 = DoubleArray(6)
     private val tmp2 = DoubleArray(2)
+    private val tmp3 = DoubleArray(3)
+    private val tmpNodes4 = LongArray(4)
+    private val tmpVals9 = DoubleArray(9)
     private val startNs = SystemClock.uptimeMillis() * 1_000_000L
     private var lastNowS = 0.0
+    private var lastFrameS = 0.0
+
+    // Reorder host state (LLP 1215.004): private overlay RenderNode, additive sibling offsets, auto-scroll.
+    private val reorderSiblingOffsets = HashMap<Int, Float>(16)
+    private val composedTransforms = HashMap<Int, TransformState>(16)
+    private val initialScrollReported = HashSet<Int>(4)
+    private var reorderArmed = false
+    private var reorderDragging = false
+    private var reorderActive = false
+    private var reorderPointerId = -1
+    private var autoScrollListId = 0
+    var hiddenReorderRowId: Int = 0
+        private set
+    private var liftedActive = false
+    private var liftedOriginRowId = 0
+    private var liftedOriginX = 0f
+    private var liftedOriginY = 0f
+    private var liftedOriginW = 0f
+    private var liftedOriginH = 0f
+    private var liftedDx = 0f
+    private var liftedDy = 0f
+    private var liftedScale = 1f
+    private var liftedElevation = 0f
+    private var liftedOpacity = 1f
+    private var overlayCapturedRowId = 0
+    private var overlayCapturedW = 0
+    private var overlayCapturedH = 0
+    private val overlayRenderNode = RenderNode("reorder-overlay")
+    private var overlayBitmap: Bitmap? = null
+    private val overlayShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
     private var animating = false
     private var activeHitChain: LongArray = EMPTY_LONGS
@@ -78,12 +121,17 @@ class GestureController(
         override fun doFrame(frameTimeNanos: Long) {
             if (!animating || handle == 0L) {
                 animating = false
+                lastFrameS = 0.0
                 return
             }
             val nowS = nowSeconds()
+            val dt = if (lastFrameS > 0.0) (nowS - lastFrameS).coerceIn(0.0, 0.05) else 0.0
+            lastFrameS = nowS
             Native.gestureAdvance(handle, nowS)
             drainHaptics()
-            var anyActive = false
+            drainCommits()
+            var anyActive = stepReorderAutoScroll(nowS, dt)
+            if (sampleReorderNow(nowS)) anyActive = true
             for (nodeId in registeredSpecs.keys) {
                 val active = Native.gestureSampleTransform(handle, nodeId.toLong(), nowS, tmp6)
                 val tr = transforms.getOrPut(nodeId) { TransformState() }
@@ -100,17 +148,44 @@ class GestureController(
                 Choreographer.getInstance().postFrameCallback(this)
             } else {
                 animating = false
+                lastFrameS = 0.0
             }
         }
     }
 
-    fun hasGestures(): Boolean = registeredSpecs.isNotEmpty()
+    fun hasReorderLists(): Boolean = scene.reorderLists.isNotEmpty()
 
-    fun transformFor(nodeId: Int): TransformState? = transforms[nodeId]
+    fun isReorderAutoScrolling(): Boolean = autoScrollListId != 0
+
+    fun hasGestures(): Boolean = registeredSpecs.isNotEmpty() || hasReorderLists() || reorderActive || liftedActive
+
+    fun transformFor(nodeId: Int): TransformState? {
+        val base = transforms[nodeId]
+        val rdy = reorderSiblingOffsets[nodeId]
+        if (rdy == null || abs(rdy) <= 0.01f) return base
+        val out = composedTransforms.getOrPut(nodeId) { TransformState() }
+        if (base != null) {
+            out.tx = base.tx
+            out.ty = base.ty + rdy
+            out.scale = base.scale
+            out.rotateDeg = base.rotateDeg
+            out.opacity = base.opacity
+            out.heightOverride = base.heightOverride
+        } else {
+            out.tx = 0f
+            out.ty = rdy
+            out.scale = 1f
+            out.rotateDeg = 0f
+            out.opacity = 1f
+            out.heightOverride = Float.NaN
+        }
+        return out
+    }
 
     fun syncFromScene() {
-        if (scene.gestureNodeIds.isEmpty() && registeredSpecs.isEmpty()) return
-        if (handle == 0L && scene.gestureNodeIds.isNotEmpty()) {
+        val wantHandle = scene.gestureNodeIds.isNotEmpty() || scene.reorderLists.isNotEmpty()
+        if (!wantHandle && registeredSpecs.isEmpty() && !reorderActive && !liftedActive && reorderSiblingOffsets.isEmpty()) return
+        if (handle == 0L && wantHandle) {
             handle = Native.gestureCreate(touchSlopDp.toDouble())
         }
         val h = handle
@@ -167,9 +242,255 @@ class GestureController(
             }
         }
 
-        if (registeredSpecs.isEmpty()) {
+        syncReorderToNative(h)
+
+        if (registeredSpecs.isEmpty() && !reorderActive && !liftedActive && reorderSiblingOffsets.isEmpty()) {
             stopAnimation()
         }
+    }
+
+    private fun syncReorderToNative(h: Long) {
+        val nowS = nowSeconds()
+        val activeLists = HashSet<Int>(scene.reorderLists.size)
+        val out = ByteArrayOutputStream(256)
+        val scratch = ByteBuffer.allocate(36).order(ByteOrder.LITTLE_ENDIAN)
+        fun writeU32(v: Int) {
+            scratch.clear(); scratch.putInt(v); out.write(scratch.array(), 0, 4)
+        }
+        fun writeF32(v: Float) {
+            scratch.clear(); scratch.putFloat(v); out.write(scratch.array(), 0, 4)
+        }
+        fun writeStr(s: String) {
+            val b = s.toByteArray(StandardCharsets.UTF_8)
+            writeU32(b.size)
+            if (b.isNotEmpty()) out.write(b)
+        }
+
+        val liveLists = ArrayList<Pair<ReorderListMeta, SceneNode>>(scene.reorderLists.size)
+        for (list in scene.reorderLists) {
+            val node = scene.nodes[list.node] ?: continue
+            liveLists.add(list to node)
+            activeLists.add(list.node)
+            if (initialScrollReported.add(list.node) && node.isScrollable) {
+                onAutoScroll(node, true)
+            }
+        }
+        initialScrollReported.retainAll(activeLists)
+
+        writeU32(liveLists.size)
+        for ((list, node) in liveLists) {
+            val origin = computeRootOrigin(node)
+            writeU32(list.node)
+            writeU32(list.totalCount)
+            writeF32(origin[0])
+            writeF32(origin[1])
+            writeF32(node.width)
+            writeF32(node.height)
+            writeF32(node.scrollY)
+            writeF32(node.maxScrollY)
+            writeF32(maxOf(node.contentHeight, node.height))
+            writeStr(list.listId)
+            writeStr(list.group)
+            val liveSlots = ArrayList<Pair<ReorderSlotMeta, SceneNode>>(list.slots.size)
+            for (slot in list.slots) {
+                val rn = scene.nodes[slot.rowNode] ?: continue
+                if (rn.height > 0f) liveSlots.add(slot to rn)
+            }
+            writeU32(liveSlots.size)
+            for ((slot, rn) in liveSlots) {
+                writeU32(slot.rowNode)
+                writeU32(slot.logicalIndex)
+                writeF32(rn.y)
+                writeF32(rn.height)
+                writeStr(slot.key)
+            }
+        }
+        writeU32(scene.reorderHandles.size)
+        for (rh in scene.reorderHandles) {
+            writeU32(rh.handleNode)
+            writeU32(rh.rowNode)
+            writeU32(rh.listNode)
+            out.write(if (rh.disabled) 1 else 0)
+        }
+        reorderActive = Native.gestureSyncReorder(h, out.toByteArray(), nowS)
+        drainHaptics()
+        drainCommits()
+        val vis = sampleReorderNow(nowS)
+        if (reorderActive || vis) {
+            ensureAnimating()
+        }
+        scheduleDeadline(nowS)
+    }
+
+    private fun computeRootOrigin(node: SceneNode): FloatArray {
+        var x = node.x
+        var y = node.y
+        var pid = node.parentId
+        var steps = 0
+        while (pid != 0 && steps < 64) {
+            val p = scene.nodes[pid] ?: break
+            x += p.x
+            y += p.y - if (p.isScrollable) p.scrollY else 0f
+            pid = p.parentId
+            steps++
+        }
+        return floatArrayOf(x, y)
+    }
+
+    fun rejectReorderHold() {
+        val h = handle
+        if (h == 0L) return
+        val nowS = nowSeconds()
+        Native.gestureReorderRejectHold(h, nowS)
+        if (sampleReorderNow(nowS)) ensureAnimating()
+        hostView.invalidate()
+    }
+
+    private fun stepReorderAutoScroll(nowS: Double, dt: Double): Boolean {
+        val h = handle
+        if (h == 0L) return false
+        if (Native.gestureReorderAutoscroll(h, tmp3) && abs(tmp3[2]) > 0.5) {
+            val listId = tmp3[0].toInt()
+            val vel = tmp3[2]
+            val listNode = scene.nodes[listId]
+            if (listNode != null && listNode.isScrollable) {
+                val prev = listNode.scrollY
+                val next = (prev + (vel * dt).toFloat()).coerceIn(0f, listNode.maxScrollY)
+                if (abs(next - prev) > 0.05f) {
+                    listNode.scrollY = next
+                    Native.gestureReorderStepScroll(h, listId.toLong(), next.toDouble(), nowS)
+                    onAutoScroll(listNode, false)
+                }
+                autoScrollListId = listId
+                return true
+            }
+        }
+        if (autoScrollListId != 0) {
+            val prevNode = scene.nodes[autoScrollListId]
+            autoScrollListId = 0
+            if (prevNode != null) onAutoScroll(prevNode, true)
+        }
+        return false
+    }
+
+    private fun sampleReorderNow(nowS: Double): Boolean {
+        val h = handle
+        if (h == 0L) return false
+        val lifted = Native.gestureReorderLifted(h, nowS, tmpNodes4, tmpVals9)
+        liftedActive = lifted
+        if (lifted) {
+            liftedOriginRowId = tmpNodes4[0].toInt()
+            hiddenReorderRowId = tmpNodes4[2].toInt()
+            liftedOriginX = tmpVals9[0].toFloat()
+            liftedOriginY = tmpVals9[1].toFloat()
+            liftedOriginW = tmpVals9[2].toFloat()
+            liftedOriginH = tmpVals9[3].toFloat()
+            liftedDx = tmpVals9[4].toFloat()
+            liftedDy = tmpVals9[5].toFloat()
+            liftedScale = tmpVals9[6].toFloat().coerceAtLeast(0.05f)
+            liftedElevation = tmpVals9[7].toFloat().coerceIn(0f, 1f)
+            liftedOpacity = tmpVals9[8].toFloat().coerceIn(0f, 1f)
+        } else {
+            liftedOriginRowId = 0
+            hiddenReorderRowId = 0
+            overlayCapturedRowId = 0
+            overlayBitmap?.recycle()
+            overlayBitmap = null
+        }
+
+        reorderSiblingOffsets.clear()
+        var siblingActive = false
+        val raw = Native.gestureReorderSiblingOffsets(h, nowS)
+        if (raw != null && raw.isNotEmpty()) {
+            siblingActive = raw[raw.size - 1] > 0.5
+            var i = 0
+            while (i + 1 < raw.size - 1) {
+                val rowId = raw[i].toInt()
+                val dy = raw[i + 1].toFloat()
+                if (abs(dy) > 0.01f) {
+                    reorderSiblingOffsets[rowId] = dy
+                }
+                i += 2
+            }
+        }
+        reorderActive = lifted || siblingActive || autoScrollListId != 0
+        return reorderActive
+    }
+
+    fun drawReorderOverlay(
+        canvas: Canvas,
+        drawRowBody: (Canvas, SceneNode) -> Unit,
+    ) {
+        if (!liftedActive || liftedOriginW <= 0f || liftedOriginH <= 0f) return
+        val wPx = liftedOriginW * density
+        val hPx = liftedOriginH * density
+        val rw = ceil(wPx).toInt().coerceAtLeast(1)
+        val rh = ceil(hPx).toInt().coerceAtLeast(1)
+        val hw = canvas.isHardwareAccelerated
+        if (overlayCapturedRowId != liftedOriginRowId || overlayCapturedW != rw || overlayCapturedH != rh) {
+            val src = scene.nodes[liftedOriginRowId]
+            if (src != null) {
+                if (hw) {
+                    overlayRenderNode.setPosition(0, 0, rw, rh)
+                    val rec = overlayRenderNode.beginRecording(rw, rh)
+                    drawRowBody(rec, src)
+                    overlayRenderNode.endRecording()
+                } else {
+                    overlayBitmap?.recycle()
+                    val bmp = Bitmap.createBitmap(rw, rh, Bitmap.Config.ARGB_8888)
+                    val bc = Canvas(bmp)
+                    drawRowBody(bc, src)
+                    overlayBitmap = bmp
+                }
+                overlayCapturedRowId = liftedOriginRowId
+                overlayCapturedW = rw
+                overlayCapturedH = rh
+            }
+        }
+        if (overlayCapturedRowId == 0) return
+        val leftPx = (liftedOriginX + liftedDx) * density
+        val topPx = (liftedOriginY + liftedDy) * density
+        val save = canvas.save()
+        canvas.translate(leftPx, topPx)
+        if (liftedScale != 1f) {
+            canvas.scale(liftedScale, liftedScale, wPx * 0.5f, hPx * 0.5f)
+        }
+        if (liftedElevation > 0.01f) {
+            val shadowAlpha = (liftedElevation * liftedOpacity * 48f).roundToInt().coerceIn(0, 255)
+            overlayShadowPaint.color = shadowAlpha shl 24
+            val spread = 3f * density * liftedElevation
+            val offY = 6f * density * liftedElevation
+            canvas.drawRoundRect(
+                -spread, offY - spread * 0.5f, wPx + spread, hPx + offY + spread,
+                10f * density, 10f * density, overlayShadowPaint,
+            )
+        }
+        if (liftedOpacity < 0.999f) {
+            canvas.saveLayerAlpha(0f, 0f, wPx, hPx, (liftedOpacity * 255f).roundToInt().coerceIn(0, 255))
+        }
+        if (hw && overlayRenderNode.hasDisplayList()) {
+            canvas.drawRenderNode(overlayRenderNode)
+        } else {
+            overlayBitmap?.let { canvas.drawBitmap(it, 0f, 0f, null) }
+        }
+        canvas.restoreToCount(save)
+    }
+
+    fun reorderAvailableActions(handleNode: Int): Array<String>? {
+        val h = handle
+        if (h == 0L) return null
+        return Native.gestureReorderActions(h, handleNode.toLong())
+    }
+
+    fun performReorderAction(handleNode: Int, kind: Int, targetListNode: Long): Boolean {
+        val h = handle
+        if (h == 0L) return false
+        val ok = Native.gestureReorderStepAction(h, handleNode.toLong(), kind, targetListNode, nowSeconds())
+        if (ok) {
+            drainHaptics()
+            drainCommits()
+        }
+        return ok
     }
 
     fun onTouchEvent(
@@ -178,7 +499,17 @@ class GestureController(
         hitScrollId: Int,
     ): TouchDecision {
         val h = handle
-        if (h == 0L || registeredSpecs.isEmpty()) return TouchDecision.PASS_THROUGH
+        if (h == 0L || (!hasReorderLists() && !reorderActive && registeredSpecs.isEmpty())) {
+            return TouchDecision.PASS_THROUGH
+        }
+
+        // Priority reorder handle routing (LLP 1215.004 D7).
+        if (hasReorderLists() || reorderArmed || reorderDragging) {
+            val reorderDecision = stepReorderTouch(h, event, hitGestureChain)
+            if (reorderDecision != null) return reorderDecision
+        }
+
+        if (registeredSpecs.isEmpty()) return TouchDecision.PASS_THROUGH
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -314,6 +645,92 @@ class GestureController(
             }
         }
         return TouchDecision.PASS_THROUGH
+    }
+
+    private fun stepReorderTouch(
+        h: Long,
+        event: MotionEvent,
+        hitGestureChain: IntArray,
+    ): TouchDecision? {
+        val nowS = nowSeconds()
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                reorderArmed = false
+                reorderDragging = false
+                reorderPointerId = -1
+                if (hitGestureChain.isEmpty()) return null
+                var hasHandle = false
+                for (id in hitGestureChain) {
+                    if (scene.nodes[id]?.isReorderHandle == true) {
+                        hasHandle = true
+                        break
+                    }
+                }
+                if (!hasHandle) return null
+                val pid = event.getPointerId(0)
+                val chain = LongArray(hitGestureChain.size) { hitGestureChain[it].toLong() }
+                val bits = Native.gestureReorderStepPointer(
+                    h, pid, PHASE_DOWN,
+                    (event.x / density).toDouble(), (event.y / density).toDouble(), nowS, chain,
+                )
+                drainHaptics()
+                drainCommits()
+                if ((bits and 2) != 0) {
+                    reorderArmed = true
+                    reorderPointerId = pid
+                    return TouchDecision.PASS_THROUGH
+                }
+                return null
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                if (!reorderArmed) return null
+                val idx = event.findPointerIndex(reorderPointerId)
+                if (idx < 0) return null
+                val bits = Native.gestureReorderStepPointer(
+                    h, reorderPointerId, PHASE_MOVE,
+                    (event.getX(idx) / density).toDouble(), (event.getY(idx) / density).toDouble(), nowS, EMPTY_LONGS,
+                )
+                drainHaptics()
+                drainCommits()
+                if ((bits and 4) != 0) {
+                    reorderDragging = true
+                    sampleReorderNow(nowS)
+                    ensureAnimating()
+                    hostView.invalidate()
+                    return TouchDecision.CLAIMED
+                }
+                if ((bits and 2) == 0) {
+                    reorderArmed = false
+                    reorderDragging = false
+                    reorderPointerId = -1
+                    return null
+                }
+                return TouchDecision.PASS_THROUGH
+            }
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (!reorderArmed) return null
+                val phase = if (event.actionMasked == MotionEvent.ACTION_UP) PHASE_UP else PHASE_CANCEL
+                val idx = event.findPointerIndex(reorderPointerId).coerceAtLeast(0)
+                val wasDragging = reorderDragging
+                Native.gestureReorderStepPointer(
+                    h, reorderPointerId, phase,
+                    (event.getX(idx) / density).toDouble(), (event.getY(idx) / density).toDouble(), nowS, EMPTY_LONGS,
+                )
+                reorderArmed = false
+                reorderDragging = false
+                reorderPointerId = -1
+                drainHaptics()
+                drainCommits()
+                val vis = sampleReorderNow(nowS)
+                if (vis) ensureAnimating()
+                scheduleDeadline(nowS)
+                hostView.invalidate()
+                return if (wasDragging) TouchDecision.CLAIMED else null
+            }
+        }
+        return null
     }
 
     private fun stepHandoffMove(event: MotionEvent, nowS: Double): TouchDecision {
@@ -465,6 +882,7 @@ class GestureController(
     private fun sampleAllNow(nowS: Double) {
         val h = handle
         if (h == 0L) return
+        if (sampleReorderNow(nowS)) ensureAnimating()
         for (nodeId in registeredSpecs.keys) {
             Native.gestureSampleTransform(h, nodeId.toLong(), nowS, tmp6)
             val tr = transforms.getOrPut(nodeId) { TransformState() }
@@ -514,7 +932,7 @@ class GestureController(
     }
 
     private fun ensureAnimating() {
-        if (!animating && handle != 0L && registeredSpecs.isNotEmpty()) {
+        if (!animating && handle != 0L && (registeredSpecs.isNotEmpty() || reorderActive || liftedActive || hasReorderLists())) {
             animating = true
             Choreographer.getInstance().postFrameCallback(frameCallback)
         }
@@ -553,6 +971,12 @@ class GestureController(
         if (h != 0L) {
             Native.gestureDestroy(h)
         }
+        overlayBitmap?.recycle()
+        overlayBitmap = null
+        overlayCapturedRowId = 0
+        reorderSiblingOffsets.clear()
+        composedTransforms.clear()
+        initialScrollReported.clear()
         registeredSpecs.clear()
         gestureIds.clear()
         transforms.clear()

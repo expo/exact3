@@ -22,6 +22,7 @@
 //! pumps it after each wake and after each call into its engine, dispatches the HTTP work it
 //! hands out, runs its sign-in steps and answers the app calls it passes on.
 use crate::fence::{Engine, Fence, Fenced, FencedDirectory};
+use crate::refresh::{Refreshes, Resend};
 use crate::sign_in::{Attempt, Deferred, Kept, SignInWork, Slot};
 use crate::{account, Committed, DoorWork, SharedStore, Unheld};
 use exact_auth_oauth::AuthSessionController;
@@ -88,6 +89,9 @@ pub struct DoorCapability {
     pub(crate) login: u64,
     pub(crate) credentialed: bool,
     pub(crate) inner: Capability,
+    /// A request carrying the login's OAuth credential, sent for the first time: what it is
+    /// sent again as after a refresh, once.
+    pub(crate) resend: Option<Resend>,
 }
 
 impl DoorCapability {
@@ -184,6 +188,8 @@ where
     /// An exchange that failed in a way a retry may mend: its callback, its nonce and the
     /// token endpoint's answer when the endpoint answered.
     pub(crate) kept: Option<Kept>,
+    /// Bearer requests waiting on a refresh, and the refresh step.
+    pub(crate) refresh: Refreshes,
     refused: Option<StartRefused>,
     /// When a start refused for this door's own held lease is tried again, and how often
     /// it was.
@@ -260,6 +266,7 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
             attempts: 0,
             steps: Vec::new(),
             kept: None,
+            refresh: Refreshes::default(),
             refused: None,
             retry: None,
             retries: 0,
@@ -321,7 +328,7 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
     /// Whether nothing waits on a writer or a retry: a host waits for a wake, or until
     /// [`Self::deadline`], only while this is false.
     pub fn settled(&self) -> bool {
-        if self.contended {
+        if self.contended || self.refresh.waiting() {
             return false;
         }
         match &self.stage {
@@ -337,7 +344,10 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
     pub fn deadline(&self) -> Option<Instant> {
         let retry = match self.contended {
             true => Some(Instant::now() + RETRY),
-            false => self.retry,
+            false => [self.retry, self.refresh.deadline()]
+                .into_iter()
+                .flatten()
+                .min(),
         };
         match &self.stage {
             Stage::Starting(starting, _) => {
@@ -375,6 +385,7 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
             }
         }
         self.replies.extend(replies);
+        self.land_held();
         if self.contended {
             return self.advance();
         }
@@ -400,6 +411,7 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
             _ => {}
         }
         self.advance();
+        self.advance_refresh();
     }
 
     /// The app calls the door does not answer, for the host's carrier.
@@ -418,7 +430,10 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
     /// or its login has passed, whichever engine is shown now and whoever signed out (E15).
     /// A credentialed request's failure is told in the door's own words. While another
     /// holder has the store's lease the reply is held (`Queued`), and a pump delivers it, or
-    /// refuses it, once the record reads again.
+    /// refuses it, once the record reads again. A 401 to a request that carried the login's
+    /// OAuth credential for the first time is held too (`Queued`): the request waits on a
+    /// refresh and is handed out again once ([`crate::RefreshWork`]); a second answer to it
+    /// is refused (`StaleGeneration`).
     pub fn deliver(&mut self, capability: &DoorCapability, reply: Reply) -> Verdict {
         self.follow();
         if self.contended {
@@ -436,9 +451,12 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
     /// handle, discards the reply and retires the engine. So does a record that cannot be
     /// read then, even once it reads again unmoved: an engine that lost a reply never takes
     /// another. While another holder has the lease the reply waits, queued, for a later pump.
-    fn hand_reply(&mut self, capability: &DoorCapability, reply: Reply) -> Verdict {
+    pub(crate) fn hand_reply(&mut self, capability: &DoorCapability, reply: Reply) -> Verdict {
         if !self.is_live(capability) {
             return Verdict::StaleGeneration;
+        }
+        if let Some(verdict) = self.intercept(capability, &reply) {
+            return verdict;
         }
         let reply = match reply {
             Reply::Failed { kind, .. } if capability.credentialed => Reply::Failed {
@@ -458,7 +476,12 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
             }
         });
         match (held, reply) {
-            (Ok(()), _) => verdict,
+            (Ok(()), _) => {
+                if let Some(resend) = &capability.resend {
+                    resend.answered();
+                }
+                verdict
+            }
             (Err(Unheld::Busy), Some(reply)) => {
                 self.contended = true;
                 self.replies.push((capability.clone(), reply));
@@ -483,12 +506,19 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
             && self.verified == self.opened
     }
 
+    /// Whether the shown engine still admits an answer to `capability`'s request: one it
+    /// cancelled or superseded, under the same login and generation, it does not.
+    pub(crate) fn admitted(&mut self, capability: &DoorCapability) -> bool {
+        current(&mut self.stage).is_some_and(|engine| engine.admit(&capability.inner).is_ok())
+    }
+
     pub(crate) fn capability(&self, inner: Capability, credentialed: bool) -> DoorCapability {
         DoorCapability {
             generation: self.generation(),
             login: self.controller.snapshot().generation,
             credentialed,
             inner,
+            resend: None,
         }
     }
 
@@ -626,6 +656,7 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
     /// engine posts, is answered or sends from now on is refused, on the writer's thread too.
     fn retire(&mut self) {
         self.live.fetch_add(1, SeqCst);
+        self.refresh.detach();
         self.leave();
     }
 

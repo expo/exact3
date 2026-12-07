@@ -208,7 +208,8 @@ fn bound_single_use_codes_and_rotating_tokens() {
     assert_eq!(
         log,
         serde_json::json!({
-            "authorize_count": 4, "token_count": 10, "me_count": 2, "last_error": "invalid_token"
+            "authorize_count": 4, "token_count": 10, "refresh_count": 2, "me_count": 2,
+            "last_error": "invalid_token"
         })
     );
 }
@@ -459,4 +460,86 @@ fn expired_authorization_codes_are_invalid_grants() {
     .unwrap();
     let code = issue_code(&idp);
     assert_invalid_grant(code_exchange(&idp, &code, CLIENT, CALLBACK, VERIFIER));
+}
+
+/// A refresh grant for `refresh` on `idp`.
+fn refresh_grant(idp: &TestIdp, refresh: &str) -> (u16, Value) {
+    let fields = [
+        ("grant_type", "refresh_token"),
+        ("client_id", CLIENT),
+        ("refresh_token", refresh),
+    ];
+    token(idp, &fields)
+}
+
+/// The bearer endpoint's status for `access`.
+fn bearer_status(idp: &TestIdp, access: &str) -> u16 {
+    let response = agent()
+        .get(endpoint(idp, "/api/me").as_str())
+        .header("Authorization", &format!("Bearer {access}"))
+        .call()
+        .unwrap();
+    response.status().as_u16()
+}
+
+/// A refresh token, once its grant was decided, is spent: a second grant for it is refused
+/// even while the first one's answer is still held.
+fn spent_before_answered(reuse: (u16, Value)) -> Result<(), String> {
+    match reuse {
+        (400, value) if value == serde_json::json!({"error":"invalid_grant"}) => Ok(()),
+        seen => Err(format!("a refresh token was granted twice: {seen:?}")),
+    }
+}
+
+#[test]
+fn seeded_a_held_refresh_answer_leaves_its_refresh_token_unspent() {
+    let idp = TestIdp::spawn(IdpConfig {
+        access_ttl: Some(std::time::Duration::from_secs(120)),
+        ..IdpConfig::default()
+    })
+    .unwrap();
+    let code = issue_code(&idp);
+    let (_, reply) = code_exchange(&idp, &code, CLIENT, CALLBACK, VERIFIER);
+    assert_eq!(reply["expires_in"], 120);
+    let refresh = reply["refresh_token"].as_str().unwrap().to_owned();
+    let access = reply["access_token"].as_str().unwrap().to_owned();
+
+    // The link: the answer is held after its grant was decided; the refresh token it spent
+    // is refused at once, and the held answer carries the rotated pair when released.
+    idp.hold_refresh();
+    let held = std::thread::scope(|scope| {
+        let first = scope.spawn(|| refresh_grant(&idp, &refresh));
+        assert!(idp.wait_refresh_held(std::time::Duration::from_secs(10)));
+        spent_before_answered(refresh_grant(&idp, &refresh)).unwrap();
+        idp.release_refresh();
+        first.join().unwrap()
+    });
+    assert_eq!(held.0, 200);
+    let rotated = held.1["refresh_token"].as_str().unwrap().to_owned();
+    assert_ne!(rotated, refresh);
+    assert_eq!(idp.refreshes(), 2);
+
+    // The controls: an expired access token and a bearer refused whatever it is answer 401;
+    // a revoked refresh token is an invalid grant.
+    let current = held.1["access_token"].as_str().unwrap().to_owned();
+    assert_eq!(bearer_status(&idp, &current), 200);
+    idp.set_faults(FaultConfig {
+        reject_bearer: true,
+        ..FaultConfig::default()
+    });
+    assert_eq!(bearer_status(&idp, &current), 401);
+    idp.set_faults(FaultConfig::default());
+    idp.expire_access();
+    assert_eq!(bearer_status(&idp, &current), 401);
+    assert_eq!(bearer_status(&idp, &access), 401);
+    idp.revoke_refresh();
+    spent_before_answered(refresh_grant(&idp, &rotated)).unwrap();
+    assert_eq!(idp.refreshes(), 3);
+
+    // The seed: a refresh token whose grant has not been decided yet, as a provider that
+    // held the request instead of its answer would leave it, is granted again.
+    let code = issue_code(&idp);
+    let (_, reply) = code_exchange(&idp, &code, CLIENT, CALLBACK, VERIFIER);
+    let unspent = reply["refresh_token"].as_str().unwrap();
+    assert!(spent_before_answered(refresh_grant(&idp, unspent)).is_err());
 }

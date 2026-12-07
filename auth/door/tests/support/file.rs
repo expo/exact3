@@ -2,7 +2,7 @@
 //! files, the lease is an exclusive lock on a file each lease opens anew, so two handles
 //! opened independently over one directory exclude each other as two processes would, and a
 //! marker file locks the store for every handle.
-use exact_secrets::{CredentialLease, LeasedBackend, SecretError, TypedBackend};
+use exact_secrets::{CredentialLease, Flight, LeasedBackend, SecretError, TypedBackend};
 use std::fs::{self, File, TryLockError};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -121,6 +121,21 @@ impl LeasedBackend for FileStore {
 
     fn try_lease(&self) -> Result<impl CredentialLease + '_, SecretError> {
         self.lease_within(Duration::ZERO)
+    }
+
+    /// An exclusive lock on the flight's own file, which closing the file lets go.
+    fn try_flight(&self, name: &str) -> Result<Flight, SecretError> {
+        let path = self.dir.join(format!("flight-{name}"));
+        let lock = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path)?;
+        match lock.try_lock() {
+            Ok(()) => Ok(Flight::new(lock)),
+            Err(TryLockError::WouldBlock) => Err(SecretError::Busy),
+            Err(TryLockError::Error(error)) => Err(error.into()),
+        }
     }
 }
 

@@ -1,5 +1,5 @@
 //! Cross-thread live timestamp placement and late-input clamping on both the
-//! plain `input` path and the `devices` path (LLP 1219.000 D3.2).
+//! plain `input` path and the `devices` path (LLP 1221.000 D3.2).
 use exact_game_core::{
     components, data, Data, Game, Identity, Input, InputEvent, InputKind, Player, Registration,
     Tick, World,

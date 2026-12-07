@@ -94,12 +94,14 @@ pub(super) fn emit_session_hooks(
         out.push_str("  func syncWindowAuthFence() { ensureWindowHost().syncAuthFence(self) }\n");
         out.push_str("  func exportWindowRestorationActivity() -> NSUserActivity? { ensureWindowHost().exportRestorationActivity(self) }\n");
         out.push_str("  func restoreWindowActivity(_ activity: NSUserActivity) -> Bool { ensureWindowHost().restoreActivity(self, activity) }\n");
+        out.push_str("  func isWindowAtURL(_ url: String) -> Bool { ensureWindowHost().committedWebpageURL == url }\n");
     } else {
         out.push_str("  @inline(__always) func publishWindowActivity() {}\n");
         out.push_str("  @inline(__always) func drainWindowIntents() {}\n");
         out.push_str("  @inline(__always) func syncWindowAuthFence() {}\n");
         out.push_str("  @inline(__always) func exportWindowRestorationActivity() -> NSUserActivity? { nil }\n");
         out.push_str("  @inline(__always) func restoreWindowActivity(_ activity: NSUserActivity) -> Bool { false }\n");
+        out.push_str("  @inline(__always) func isWindowAtURL(_ url: String) -> Bool { false }\n");
     }
     if window_host && route_split {
         let mut entries = String::new();

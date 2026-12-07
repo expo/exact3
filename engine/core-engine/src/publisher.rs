@@ -504,14 +504,17 @@ fn encode(header: Header, roots: &[u32], change: Change<'_>) -> Result<Revision,
                 row.set_text((at, count));
                 r.utf8.extend_from_slice(text.as_bytes());
                 R::rows_mut(r).push(row);
-                r.header.tables |= 1 << R::TABLE as u32;
+                r.header.tables |= 1u64 << R::TABLE as u32;
             }
         }
     }
     let mut feed = Feed(&mut r, &change.rows, Ok(()));
     each_side(&mut feed);
     feed.2?;
-    r.header.tables |= change.removals.iter().fold(0, |m, x| m | 1 << x.table);
+    r.header.tables |= change
+        .removals
+        .iter()
+        .fold(0u64, |m, x| m | (1u64 << x.table));
     r.removals = change.removals;
     Ok(r)
 }

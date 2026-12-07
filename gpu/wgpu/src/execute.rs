@@ -175,6 +175,8 @@ impl WgpuDevice {
                 #[cfg(debug_assertions)]
                 let layer = if self.seed_layers == 1 { &0 } else { layer };
                 let (texture, d) = &self.resources.textures[&h.index];
+                let (bw, bh) = d.format.block_size();
+                let block_rows = d.format.block_rows(r.height);
                 self.queue.write_texture(
                     wgpu::TexelCopyTextureInfo {
                         texture,
@@ -193,18 +195,17 @@ impl WgpuDevice {
                     wgpu::TexelCopyBufferLayout {
                         offset: 0,
                         bytes_per_row: Some(*pitch),
-                        rows_per_image: Some(r.height),
+                        rows_per_image: Some(block_rows),
                     },
                     wgpu::Extent3d {
-                        width: r.width,
-                        height: r.height,
+                        width: r.width.next_multiple_of(bw),
+                        height: r.height.next_multiple_of(bh),
                         depth_or_array_layers: 1,
                     },
                 );
                 #[cfg(debug_assertions)]
                 {
-                    self.uploaded +=
-                        r.width as u64 * r.height as u64 * d.format.bytes_per_pixel() as u64;
+                    self.uploaded += d.format.row_bytes(r.width) * u64::from(block_rows);
                 }
                 let _ = d;
             }

@@ -19,6 +19,8 @@ paths = [
   "session/web/Cargo.toml",
   "session/ios/Cargo.toml",
   "apple/origin/Cargo.toml",
+  "apple/delivery/Cargo.toml",
+  "apple/auth/Cargo.toml",
   "auth/oauth/Cargo.toml",
   "secrets/Cargo.toml",
   "apple/Cargo.toml",

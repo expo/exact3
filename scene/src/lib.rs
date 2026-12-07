@@ -48,6 +48,10 @@ mod producer;
 mod read;
 #[cfg(not(exact_core_no_std))]
 mod receipts;
+pub mod reorder_payload;
+pub use reorder_payload::{
+    parse_reorder_drop_payload, ReorderDropPayload, REORDER_DROP_MAX_PAYLOAD_BYTES,
+};
 mod sides;
 mod snapshot;
 pub mod text;
@@ -97,7 +101,7 @@ pub(crate) mod walk {
 
     pub(crate) trait Sink {
         #[allow(dead_code)]
-        const TABLES: u32;
+        const TABLES: u64;
         fn roots(&mut self, roots: Vec<u32>) -> Refusal;
         fn item(&mut self, item: Item) -> Refusal;
         fn row<R: Side>(&mut self, row: R, text: String) -> Refusal;

@@ -106,7 +106,7 @@ impl Session {
         self.pending_stamp = at.is_finite().then_some(at);
     }
 
-    /// Late live inputs clamped to the next open tick (LLP 1219.000 D3.2).
+    /// Late live inputs clamped to the next open tick (LLP 1221.000 D3.2).
     #[inline]
     pub fn clamped(&self) -> u64 {
         self.clamped

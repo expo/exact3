@@ -110,7 +110,7 @@ Without one of the two, a reviewer refuses the change.
   shipping consumer before opening the next slice).
 - **Android Beta embedded `SurfaceView` Contract-HUD game hosting (`apps/plant-life`), traded
   against retiring `game/native-ui`**
-  ([LLP 1219.000](../llp/1219.000-unified-graphics-gpu-and-game-architecture.rfc.md) D2.3, D4.3;
+  ([LLP 1221.000](../llp/1221.000-unified-graphics-gpu-and-game-architecture.rfc.md) D2.3, D4.3;
   owner trade/waiver 2026-12-07, amending LLP 1207 D9): retires `game/native-ui` in Wave 0 (deferring
   macOS desktop Contract-HUD live hot reload post-beta alongside the macOS host and unblocking
   `js/ibex` deletion) and admits embedded `SurfaceView` Contract-HUD hosting on Android Beta strictly

@@ -1096,7 +1096,7 @@ fn c_abi_a_refusal_after_the_mount_returned_ends_the_world_with_its_reason() {
 
 /// A game whose tick intentionally overflows under `overflow-checks = true` / panics,
 /// exercising frame-thread panic containment and optional per-session fault-sink
-/// forwarding (LLP 1219.000 D3.3, LLP 1209.004 D1).
+/// forwarding (LLP 1221.000 D3.3, LLP 1209.004 D1).
 struct PanickingTickGame;
 
 impl exact_game_core::Game for PanickingTickGame {

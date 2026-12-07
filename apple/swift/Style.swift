@@ -206,9 +206,9 @@ extension SessionView {
     #endif
     layers[id] = layer
     let (frame, scale) = (
-      views[id]?.frame ?? placement(id)?.1 ?? n.frame, window?.screen.scale ?? UIScreen.main.scale
+      placement(id)?.1 ?? n.frame, window?.screen.scale ?? UIScreen.main.scale
     )
-    if layer.frame != frame { layer.frame = frame }
+    frameLayer(layer, frame)
     if layer.contentsScale != scale { layer.contentsScale = scale }
     if layer.zPosition != z { layer.zPosition = z }
     if let view = views[id], let parent = view.layer.superlayer {

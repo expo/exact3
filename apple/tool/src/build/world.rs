@@ -162,7 +162,7 @@ pub(super) fn table_crate(
     fs::write(dir.join("Cargo.toml"), written).map_err(|e| e.to_string())?;
     fs::write(dir.join("lib.rs"), table_source(worlds)?).map_err(|e| e.to_string())?;
     // Start resolution from the app's own lockfile when present so its world
-    // packages resolve offline; fall back to the game workspace's lockfile (LLP 1219.000 D1.2, D3.3).
+    // packages resolve offline; fall back to the game workspace's lockfile (LLP 1221.000 D1.2, D3.3).
     let lock = [app_dir.join("Cargo.lock"), root.join("game/Cargo.lock")]
         .into_iter()
         .find(|p| p.is_file());
@@ -190,7 +190,7 @@ fn darwin_platform(
 
 /// Builds the `xcrun ld -r` arguments that prelink the generated world staticlib
 /// into a single relocatable Mach-O object exporting only `_exact_world_*`
-/// (LLP 1219.000 D3.3), hiding its internal `std`, allocator, and
+/// (LLP 1221.000 D3.3), hiding its internal `std`, allocator, and
 /// `panic_unwind`/`rust_eh_personality` symbols from root UI archives.
 fn ld_r_args(
     archive: &Path,
@@ -290,7 +290,7 @@ fn isolate_symbols(archive: &Path, target: &str, out_dir: &Path) -> Result<PathB
 }
 
 /// Builds the app's world archive (prelinked to an `_exact_world_*`-isolated
-/// relocatable Mach-O object on Darwin per LLP 1219.000 D3.3) for the requested
+/// relocatable Mach-O object on Darwin per LLP 1221.000 D3.3) for the requested
 /// Apple target triple into an isolated target directory under `out_dir`.
 pub(super) fn build_archive(
     root: &Path,
@@ -491,7 +491,7 @@ mod tests {
 
     /// ChronoBounce's world crate lives in `game/fixtures/chronobounce` and
     /// resolves cleanly from `game/Cargo.toml` without requiring an app-side
-    /// `Cargo.toml` (`LLP 1219.000` D2.2).
+    /// `Cargo.toml` (`LLP 1221.000` D2.2).
     #[test]
     fn chronobounce_resolves_its_split_world_crate_from_game_workspace() {
         let root = root();
@@ -748,7 +748,7 @@ mod link_check {
         );
     }
 
-    /// Wave 0 linked-binary falsification gate (LLP 1219.000 D3.3): builds a real
+    /// Wave 0 linked-binary falsification gate (LLP 1221.000 D3.3): builds a real
     /// release world staticlib with `overflow-checks = true` + `panic = "unwind"`,
     /// prelinks it with `xcrun ld -r -exported_symbol _exact_world_*`, verifies
     /// zero leaked global symbols, links it alongside a second C object defining

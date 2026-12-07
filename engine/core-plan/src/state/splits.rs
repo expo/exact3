@@ -24,14 +24,37 @@ fn enclosing_outlet(turn: &Turn<'_>, mut id: SlotId, outlets: &[SlotId]) -> Opti
     None
 }
 
+const SPLIT_PROPS: [StylePropId; 6] = [
+    StylePropId::POSITION,
+    StylePropId::TOP,
+    StylePropId::LEFT,
+    StylePropId::RIGHT,
+    StylePropId::BOX_SIZING,
+    StylePropId::WIDTH,
+];
+
 fn set_column_width(
     turn: &mut Turn<'_>,
+    saved: &mut BTreeMap<SlotId, [Option<StyleOperand>; 6]>,
     slot: SlotId,
     width_px: Option<u32>,
 ) -> Result<(), CoreFault> {
     match width_px {
         Some(w) => {
+            saved
+                .entry(slot)
+                .or_insert_with(|| SPLIT_PROPS.map(|prop| turn.inline_style_value(slot, prop)));
             let units = i32::try_from(w.saturating_mul(64)).unwrap_or(i32::MAX);
+            turn.set_style_value(
+                slot,
+                StylePropId::POSITION,
+                Some(StyleOperand::Value(StyleValue::Keyword(2))),
+            )?;
+            turn.set_style_value(
+                slot,
+                StylePropId::TOP,
+                Some(StyleOperand::Value(StyleValue::Length(0))),
+            )?;
             turn.set_style_value(
                 slot,
                 StylePropId::LEFT,
@@ -44,20 +67,30 @@ fn set_column_width(
             )?;
             turn.set_style_value(
                 slot,
+                StylePropId::BOX_SIZING,
+                Some(StyleOperand::Value(StyleValue::Keyword(1))),
+            )?;
+            turn.set_style_value(
+                slot,
                 StylePropId::WIDTH,
                 Some(StyleOperand::Value(StyleValue::Length(units))),
             )
         }
         None => {
-            turn.set_style_value(slot, StylePropId::LEFT, None)?;
-            turn.set_style_value(slot, StylePropId::RIGHT, None)?;
-            turn.set_style_value(slot, StylePropId::WIDTH, None)
+            let Some(prev) = saved.remove(&slot) else {
+                return Ok(());
+            };
+            for (prop, value) in SPLIT_PROPS.into_iter().zip(prev) {
+                turn.set_style_value(slot, prop, value)?;
+            }
+            Ok(())
         }
     }
 }
 
 fn set_placeholder_width(
     turn: &mut Turn<'_>,
+    saved: &mut BTreeMap<SlotId, [Option<StyleOperand>; 6]>,
     slot: SlotId,
     width_px: Option<u32>,
 ) -> Result<(), CoreFault> {
@@ -68,11 +101,15 @@ fn set_placeholder_width(
                 StylePropId::DISPLAY,
                 Some(StyleOperand::Value(StyleValue::Display(Display::Flex))),
             )?;
-            set_column_width(turn, slot, Some(w))
+            set_column_width(turn, saved, slot, Some(w))
         }
         None => {
-            turn.set_style_value(slot, StylePropId::DISPLAY, None)?;
-            set_column_width(turn, slot, None)
+            turn.set_style_value(
+                slot,
+                StylePropId::DISPLAY,
+                Some(StyleOperand::Value(StyleValue::Display(Display::None))),
+            )?;
+            set_column_width(turn, saved, slot, None)
         }
     }
 }
@@ -81,7 +118,7 @@ fn set_placeholder_width(
 /// hide native `empty=` placeholder boxes in the current `turn`.
 pub(super) fn apply_column_styles(
     plan: &Plan,
-    state: &super::State,
+    state: &mut super::State,
     router_override: Option<&Value>,
     turn: &mut Turn<'_>,
     geom: ViewportGeometry,
@@ -102,6 +139,9 @@ pub(super) fn apply_column_styles(
         return Ok(());
     };
     let sites = turn.split_sites(crate::vocab::PropId::NavigationSplit as u16);
+    state
+        .split_saved_styles
+        .retain(|&slot, _| turn.layout_parent(slot).is_some());
     if sites.outlets.is_empty() || (sites.keyed.is_empty() && sites.placeholders.is_empty()) {
         return Ok(());
     }
@@ -155,12 +195,13 @@ pub(super) fn apply_column_styles(
         rtl,
         !outlet_placeholders.is_empty(),
     );
+    let saved = &mut state.split_saved_styles;
     if active.columns.len() <= 1 {
         for &(slot, _, _) in &outlet_keyed {
-            set_column_width(turn, slot, None)?;
+            set_column_width(turn, saved, slot, None)?;
         }
         for &(slot, _) in &outlet_placeholders {
-            set_placeholder_width(turn, slot, None)?;
+            set_placeholder_width(turn, saved, slot, None)?;
         }
         return Ok(());
     }
@@ -179,7 +220,7 @@ pub(super) fn apply_column_styles(
     }
     for &(slot, visit, _) in &outlet_keyed {
         let width = visit_width.get(&visit).copied().flatten();
-        set_column_width(turn, slot, width)?;
+        set_column_width(turn, saved, slot, width)?;
     }
     let placeholder_width = active.placeholder.and_then(|(_, col)| {
         active
@@ -189,7 +230,7 @@ pub(super) fn apply_column_styles(
             .map(|r| r.width_px)
     });
     for &(slot, _) in &outlet_placeholders {
-        set_placeholder_width(turn, slot, placeholder_width)?;
+        set_placeholder_width(turn, saved, slot, placeholder_width)?;
     }
     Ok(())
 }

@@ -551,6 +551,7 @@ impl<S: Answering> Interim<S> {
                     exact_scene::NativeEvent::DoubleTap => EventKind::Dblclick,
                     exact_scene::NativeEvent::LongPress => EventKind::Longpress,
                     exact_scene::NativeEvent::PanRelease => EventKind::Panrelease,
+                    exact_scene::NativeEvent::ReorderDrop => EventKind::Reorderdrop,
                     #[cfg(exact_canvas_field_events)]
                     exact_scene::NativeEvent::Focus => EventKind::Focus,
                     #[cfg(exact_canvas_field_events)]

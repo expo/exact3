@@ -79,6 +79,8 @@ pub(crate) struct List {
     /// the list holds may be stale until a report measures it.
     remeasure: bool,
     mounts: generations::Mounts,
+    /// Pending native reorder drop for scroll-anchor preservation (`LLP 1215.004`).
+    pending_reorder_drop: Option<(String, Option<String>)>,
     #[cfg(test)]
     whole_invalidations: u64,
 }
@@ -552,6 +554,7 @@ impl List {
             edge_armed: true,
             remeasure: false,
             mounts: Default::default(),
+            pending_reorder_drop: None,
             #[cfg(test)]
             whole_invalidations: 0,
         };
@@ -1036,7 +1039,18 @@ impl List {
             }
         }
         if let (Some(anchor), Some((port, ..))) = (anchor, self.port) {
-            self.offset = index.restore_anchor(&anchor, port).map_err(corrupt)?;
+            if let Some((source, _)) = self.pending_reorder_drop.take() {
+                let moved = self.items.iter().position(|r| r.identity == source)
+                    != items.iter().position(|r| r.identity == source);
+                if moved {
+                    let max_off = (index.total_height() - port).max(0.0);
+                    self.offset = self.offset.clamp(0.0, max_off);
+                } else {
+                    self.offset = index.restore_anchor(&anchor, port).map_err(corrupt)?;
+                }
+            } else {
+                self.offset = index.restore_anchor(&anchor, port).map_err(corrupt)?;
+            }
         }
         let keys = items.len() as u64;
         self.duplicates = items.iter().any(|r| r.identity.starts_with('d'));

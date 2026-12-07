@@ -11,6 +11,7 @@ mod door;
 mod fence;
 mod headers;
 mod product;
+mod refresh;
 mod shared;
 mod sign_in;
 mod work;
@@ -22,6 +23,7 @@ pub use door::{
 pub use fence::{Engine, Fence, Fenced, FencedDirectory, FencedStore};
 pub use headers::fill;
 pub use product::Product;
+pub use refresh::{RefreshTicket, RefreshWork, Refreshing};
 pub use shared::{Committed, SharedStore, Unheld};
 pub use sign_in::{Exchanged, SignInStep, SignInTicket, SignInWork};
 pub use work::{DoorWork, Outgoing};

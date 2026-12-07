@@ -653,5 +653,9 @@ path = "auth/oauth"
 owner = "auths1"
 
 [[owner]]
+path = "apple/auth"
+owner = "auths5"
+
+[[owner]]
 path = "sdui"
 owner = "engine"

@@ -1,0 +1,20 @@
+check = "cargo test -p exact-apple-tool --test sign_in -- --ignored --nocapture"
+measured_ms = 120000
+budget_ms = 600000
+
+builds = "Builds the sign-in unit's Rust archive through the device recipe's wrapper snapshot in the row's own compiler directory, and links two Simulator release apps under private names."
+
+prebuilt = ["cache:apple-simulator"]
+exclusive = ["simulator", "cache:apple-auth"]
+simulator_slots = 1
+
+gate = false
+platform = "macos"
+
+package = "exact-apple-tool"
+
+paths = ["apple/auth", "apple/tool/src/build/auth.rs", "apple/tool/src/build/delivery.rs", "apple/tool/tests/sign_in.rs", "apps/hello"]
+
+requires = ["xcrun --sdk iphonesimulator --show-sdk-path", "xcrun --find simctl"]
+
+reason = "Builds Hello's source with a manifest that signs in, and Hello, for the iOS Simulator: the first product's Links.swift carries the sign-in hooks, its live symbols hold AuthHost, the system sheet, the door's C entry and the Rust launch check, and its executable loads AuthenticationServices; Hello holds none of these live and loads no AuthenticationServices (P9)."

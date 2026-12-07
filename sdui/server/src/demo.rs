@@ -5,11 +5,13 @@
 
 use crate::{
     compile_tex_to_wire, layout_diagram, lower_math_rules_to_vector, parse_tex_to_math_ast,
-    ComponentSignature, DiagramEdge, DiagramKind, DiagramNode, DiagramSpec, EnvelopeManifest,
-    JsonlCompiler, ScreenBuilder,
+    CompiledScreen, ComponentSignature, DiagramEdge, DiagramKind, DiagramNode, DiagramSpec,
+    EnvelopeManifest, JsonlCompiler, ScreenNode, ScreenSession, ScreenTemplate, StyleSpec,
 };
 use exact_sdui_wire::math_layout::{layout_math, GlyphMetrics, MathBox, MathTextMeasurer};
+use exact_sdui_wire::{ScalarValue, StylePreset};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 
 /// Mandatory Tier 2b zero-egress sandbox CSP (`LLP 1020` §2; strict CSP3 scheme grammar,
 /// omitting `data:image/svg+xml` and all network origins).
@@ -45,6 +47,7 @@ pub fn demo_manifest() -> EnvelopeManifest {
             "refresh_feed".into(),
             "toggle_unknown".into(),
         ],
+        server_action_params: BTreeMap::new(),
     }
 }
 
@@ -52,73 +55,201 @@ pub fn demo_envelope_digest() -> u64 {
     demo_manifest().envelope_digest()
 }
 
-/// Encode a live FirstParty `X3RS` remote screen with a persistent Client Island
-/// (`NoteScratchpad`), Server Action buttons, and optional unknown-component fallback.
-pub fn build_screen_x3rs(
+fn spt(surface: &str, tone: &str, emphasis: &str, padding: &str, gap: &str) -> StylePreset {
+    StylePreset {
+        surface: StylePreset::surface_from_name(surface).unwrap_or(0),
+        tone: StylePreset::tone_from_name(tone).unwrap_or(0),
+        emphasis: StylePreset::emphasis_from_name(emphasis).unwrap_or(0),
+        padding: StylePreset::spacing_from_name(padding).unwrap_or(0),
+        gap: StylePreset::spacing_from_name(gap).unwrap_or(0),
+        align: 0,
+    }
+}
+
+/// Compile the declarative `FirstParty` (`X3RS`) demo screen template using `ScreenTemplate`
+/// and closed `SPT1` Forma presets (`LLP 1219.000` D1, D2).
+pub fn compile_demo_screen(
     section: &str,
     revision: u32,
     server_clicks: u32,
     include_unknown: bool,
-) -> Vec<u8> {
+) -> CompiledScreen {
     let clean_section = match section {
         "finance" => "finance",
         "study" => "study",
         _ => "overview",
     };
     let digest = demo_envelope_digest();
-    let mut sb = ScreenBuilder::new(
-        format!("sdui-demo-{clean_section}"),
-        format!("SDUI Showcase — {clean_section}"),
-        digest,
-    );
-    let root = sb.column(u16::MAX);
     let headline = match clean_section {
         "finance" => "Finance Feed — Server-driven amortization & scenario stream",
         "study" => "Study Feed — Adaptive flashcard & formula coaching stream",
         _ => "Overview Feed — Live FirstParty X3RS screen from Rust server",
     };
-    sb.text(root, headline);
-    sb.text(
-        root,
-        format!(
-            "Section: {clean_section} | Server revision: v{revision} | Server action clicks: {server_clicks}"
-        ),
+    let summary_text = format!(
+        "Section: {clean_section} | Server revision: v{revision} | Server action clicks: {server_clicks}"
     );
+    let island_note =
+        format!("Server slot updated -> rev v{revision} ({clean_section}, clicks={server_clicks})");
+    let toggle_label = if include_unknown {
+        "Hide Unknown Component"
+    } else {
+        "Test Unknown Component Fallback"
+    };
 
-    // Pre-compiled Client Island whose local draft/counter state survives every X3RS refresh.
-    let island = sb.island(root, "NoteScratchpad", "scratch", None);
-    sb.text(
-        island,
-        format!("Server slot updated -> rev v{revision} ({clean_section}, clicks={server_clicks})"),
+    let mut tpl = ScreenTemplate::new(
+        format!("sdui-demo-{clean_section}"),
+        format!("SDUI Showcase — {clean_section}"),
+        digest,
     );
-
-    // Server Actions dispatched back to the Rust server.
-    let actions = sb.row(root);
-    sb.button_server_action(actions, "Server Action (+1)", "bump_counter");
-    sb.button_server_action(actions, "Refresh X3RS Screen", "refresh_feed");
-    sb.button_server_action(
-        actions,
+    tpl.column(spt("none", "default", "body", "none", "md"), |root| {
+        root.card(spt("card", "default", "body", "md", "sm"), |header| {
+            header.slot_text(
+                "headline",
+                spt("none", "default", "title", "none", "none"),
+                headline,
+            );
+            header.slot_text(
+                "summary",
+                spt("none", "muted", "caption", "none", "none"),
+                summary_text,
+            );
+        });
+        root.island("NoteScratchpad", "scratch", None, |isl| {
+            isl.slot_text(
+                "island_status",
+                spt("accent-soft", "accent", "body", "sm", "none"),
+                island_note,
+            );
+        });
+        root.row(spt("none", "default", "body", "none", "sm"), |actions| {
+            actions.button(
+                spt("accent-soft", "accent", "strong", "sm", "none"),
+                "Server Action (+1)",
+                "bump_counter",
+            );
+            actions.button(
+                spt("subtle", "default", "strong", "sm", "none"),
+                "Refresh X3RS Screen",
+                "refresh_feed",
+            );
+            actions.slot_button(
+                "toggle_btn",
+                spt("bordered", "default", "body", "sm", "none"),
+                toggle_label,
+                "toggle_unknown",
+            );
+        });
         if include_unknown {
-            "Hide Unknown Component"
-        } else {
-            "Test Unknown Component Fallback"
-        },
-        "toggle_unknown",
-    );
-
-    if include_unknown {
-        let fb = sb.text(
-            root,
-            "Fallback: FutureChartV9 is unknown on this binary and degraded safely to primitive text.",
-        );
-        let _ = sb.island(root, "FutureChartV9", "experimental", Some(fb));
-    }
-
-    let (_, bytes) = sb.encode_skeleton(revision);
-    bytes
+            let fallback = ScreenNode::Text {
+                slot: None,
+                style: StyleSpec::from(spt("danger-soft", "warning", "caption", "sm", "none")),
+                text: "Fallback: FutureChartV9 is unknown on this binary and degraded safely to primitive text."
+                    .into(),
+            };
+            root.island("FutureChartV9", "experimental", Some(fallback), |_| {});
+        }
+    });
+    tpl.compile(revision).expect("demo ScreenTemplate compiles")
 }
 
-/// Encode a Sandboxed `X3WD` interactive mortgage calculator + 30-year amortization `<chart>`.
+/// Encode a single-frame `FirstParty` `X3RS` skeleton (`application/vnd.exact.x3rs+bin`).
+pub fn build_screen_x3rs(
+    section: &str,
+    revision: u32,
+    server_clicks: u32,
+    include_unknown: bool,
+) -> Vec<u8> {
+    compile_demo_screen(section, revision, server_clicks, include_unknown).skeleton_bytes
+}
+
+/// Encode a bounded length-prefixed `FirstParty` `X3RS` stream (`application/vnd.exact.x3rs+stream`)
+/// containing `[Init, Skeleton, Done]` (or `[Init, SlotDelta, Done]` when `client_skeleton_id`
+/// matches the live skeleton structure for zero-teardown in-place patching).
+pub fn build_screen_x3rs_stream(
+    section: &str,
+    revision: u32,
+    server_clicks: u32,
+    include_unknown: bool,
+    client_skeleton_id: Option<u64>,
+    seq: u64,
+) -> Vec<u8> {
+    let clean_section = match section {
+        "finance" => "finance",
+        "study" => "study",
+        _ => "overview",
+    };
+    // Build a stable skeleton baseline (version 1) for matching in-place SlotDelta updates.
+    let base = compile_demo_screen(clean_section, 1, 0, include_unknown);
+    let summary_text = format!(
+        "Section: {clean_section} | Server revision: v{revision} | Server action clicks: {server_clicks}"
+    );
+    let island_note =
+        format!("Server slot updated -> rev v{revision} ({clean_section}, clicks={server_clicks})");
+    if client_skeleton_id == Some(base.skeleton_id) {
+        let mut session = ScreenSession::new(base.clone());
+        // Advance seq to caller's monotonic counter so re-sent deltas are never dropped as stale.
+        let patches: Vec<(u16, ScalarValue)> = [
+            ("summary", ScalarValue::Str(summary_text)),
+            ("island_status", ScalarValue::Str(island_note)),
+        ]
+        .into_iter()
+        .filter_map(|(k, v)| base.slots.get(k).map(|&idx| (idx, v)))
+        .collect();
+        let _ = &mut session;
+        let delta = crate::ScreenBuilder::encode_slot_delta(base.skeleton_id, seq.max(1), patches);
+        return base.encode_delta_stream(&delta);
+    }
+    if revision == 1 && server_clicks == 0 {
+        return base.stream_bytes;
+    }
+    let mut session = ScreenSession::new(base.clone());
+    let delta = session
+        .diff(&[
+            ("summary", ScalarValue::Str(summary_text)),
+            ("island_status", ScalarValue::Str(island_note)),
+        ])
+        .expect("demo slot diff");
+    base.encode_stream_with_delta(delta.as_deref())
+}
+
+/// Build the raw `(skeleton_id, init_frame, skeleton_frame, delta_frame)` components for
+/// persistent binary `X3RS` push distribution via [`crate::PushHub`] (`LLP 1220.000` D2).
+pub fn build_screen_x3rs_push_frames(
+    section: &str,
+    revision: u32,
+    server_clicks: u32,
+    include_unknown: bool,
+    seq: u64,
+) -> (u64, Vec<u8>, Vec<u8>, Vec<u8>) {
+    let clean_section = match section {
+        "finance" => "finance",
+        "study" => "study",
+        _ => "overview",
+    };
+    let base = compile_demo_screen(clean_section, 1, 0, include_unknown);
+    let summary_text = format!(
+        "Section: {clean_section} | Server revision: v{revision} | Server action clicks: {server_clicks}"
+    );
+    let island_note =
+        format!("Server slot updated -> rev v{revision} ({clean_section}, clicks={server_clicks})");
+    let patches: Vec<(u16, ScalarValue)> = [
+        ("summary", ScalarValue::Str(summary_text)),
+        ("island_status", ScalarValue::Str(island_note)),
+    ]
+    .into_iter()
+    .filter_map(|(k, v)| base.slots.get(k).map(|&idx| (idx, v)))
+    .collect();
+    let delta = crate::ScreenBuilder::encode_slot_delta(base.skeleton_id, seq.max(1), patches);
+    (
+        base.skeleton_id,
+        base.init_bytes,
+        base.skeleton_bytes,
+        delta,
+    )
+}
+
+/// Encode a Sandboxed `X3WD` interactive mortgage calculator + 30-year amortization `<chart>`
+/// styled with closed `SPT1` Forma presets (`LLP 1219.000` D1).
 pub fn build_mortgage_x3wd() -> Vec<u8> {
     let jsonl = concat!(
         "{\"op\":\"init\",\"id\":\"demo-mortgage\",\"title\":\"Mortgage Calculator\"}\n",
@@ -130,16 +261,16 @@ pub fn build_mortgage_x3wd() -> Vec<u8> {
         "{\"op\":\"calc\",\"id\":\"pmt\",\"expr\":\"loan * r * pow(1 + r, n) / (pow(1 + r, n) - 1)\"}\n",
         "{\"op\":\"calc\",\"id\":\"total_interest\",\"expr\":\"pmt * n - loan\"}\n",
         "{\"op\":\"series\",\"id\":\"amort\",\"var\":\"y\",\"from\":1,\"to\":\"years\",\"max\":60,\"x\":\"y\",\"y\":\"loan * (1 - y / years)\"}\n",
-        "{\"op\":\"node\",\"id\":\"l_loan\",\"parent\":\"root\",\"kind\":\"text\",\"text\":\"Loan amount: ${loan}\"}\n",
+        "{\"op\":\"node\",\"id\":\"l_loan\",\"parent\":\"root\",\"kind\":\"text\",\"text\":\"Loan amount: ${loan}\",\"style\":{\"emphasis\":\"strong\"}}\n",
         "{\"op\":\"node\",\"id\":\"s_loan\",\"parent\":\"root\",\"kind\":\"slider\",\"cell\":\"loan\",\"min\":50000,\"max\":1000000,\"step\":10000,\"fmt\":\"USD\"}\n",
-        "{\"op\":\"node\",\"id\":\"l_apr\",\"parent\":\"root\",\"kind\":\"text\",\"text\":\"Interest rate: {apr}% APR\"}\n",
+        "{\"op\":\"node\",\"id\":\"l_apr\",\"parent\":\"root\",\"kind\":\"text\",\"text\":\"Interest rate: {apr}% APR\",\"style\":{\"emphasis\":\"strong\"}}\n",
         "{\"op\":\"node\",\"id\":\"s_apr\",\"parent\":\"root\",\"kind\":\"slider\",\"cell\":\"apr\",\"min\":3,\"max\":10,\"step\":0.25}\n",
-        "{\"op\":\"node\",\"id\":\"l_years\",\"parent\":\"root\",\"kind\":\"text\",\"text\":\"Loan term: {years} years\"}\n",
+        "{\"op\":\"node\",\"id\":\"l_years\",\"parent\":\"root\",\"kind\":\"text\",\"text\":\"Loan term: {years} years\",\"style\":{\"emphasis\":\"strong\"}}\n",
         "{\"op\":\"node\",\"id\":\"s_years\",\"parent\":\"root\",\"kind\":\"slider\",\"cell\":\"years\",\"min\":10,\"max\":30,\"step\":5}\n",
-        "{\"op\":\"node\",\"id\":\"l_pmt\",\"parent\":\"root\",\"kind\":\"text\",\"text\":\"Monthly payment\"}\n",
-        "{\"op\":\"node\",\"id\":\"k_pmt\",\"parent\":\"root\",\"kind\":\"kpi\",\"ref\":\"pmt\",\"fmt\":\"USD\"}\n",
-        "{\"op\":\"node\",\"id\":\"l_int\",\"parent\":\"root\",\"kind\":\"text\",\"text\":\"Total interest\"}\n",
-        "{\"op\":\"node\",\"id\":\"k_int\",\"parent\":\"root\",\"kind\":\"kpi\",\"ref\":\"total_interest\",\"fmt\":\"USD\"}\n",
+        "{\"op\":\"node\",\"id\":\"l_pmt\",\"parent\":\"root\",\"kind\":\"text\",\"text\":\"Monthly payment\",\"style\":{\"tone\":\"muted\",\"emphasis\":\"caption\"}}\n",
+        "{\"op\":\"node\",\"id\":\"k_pmt\",\"parent\":\"root\",\"kind\":\"kpi\",\"ref\":\"pmt\",\"fmt\":\"USD\",\"style\":{\"surface\":\"accent-soft\",\"tone\":\"accent\",\"emphasis\":\"metric\",\"padding\":\"sm\"}}\n",
+        "{\"op\":\"node\",\"id\":\"l_int\",\"parent\":\"root\",\"kind\":\"text\",\"text\":\"Total interest\",\"style\":{\"tone\":\"muted\",\"emphasis\":\"caption\"}}\n",
+        "{\"op\":\"node\",\"id\":\"k_int\",\"parent\":\"root\",\"kind\":\"kpi\",\"ref\":\"total_interest\",\"fmt\":\"USD\",\"style\":{\"surface\":\"subtle\",\"emphasis\":\"metric\",\"padding\":\"sm\"}}\n",
         "{\"op\":\"node\",\"id\":\"c_amort\",\"parent\":\"root\",\"kind\":\"chart\",\"mark\":\"area\",\"series\":\"amort\",\"fmt\":\"USD\"}\n",
         "{\"op\":\"done\"}\n"
     );
@@ -152,7 +283,8 @@ pub fn build_mortgage_x3wd() -> Vec<u8> {
     frames[frames.len() - 2].bytes.clone()
 }
 
-/// Encode a Sandboxed `X3WD` interactive 3-question SDUI architecture quiz with gesture-gated emit.
+/// Encode a Sandboxed `X3WD` interactive 3-question SDUI architecture quiz with gesture-gated emit
+/// and closed `SPT1` Forma styling (`LLP 1219.000` D1).
 pub fn build_quiz_x3wd() -> Vec<u8> {
     let jsonl = concat!(
         "{\"op\":\"init\",\"id\":\"demo-quiz\",\"title\":\"SDUI Architecture Quiz\"}\n",
@@ -166,13 +298,13 @@ pub fn build_quiz_x3wd() -> Vec<u8> {
         "{\"op\":\"calc\",\"id\":\"cur_a\",\"expr\":\"qs[step].a\"}\n",
         "{\"op\":\"calc\",\"id\":\"cur_b\",\"expr\":\"qs[step].b\"}\n",
         "{\"op\":\"calc\",\"id\":\"cur_ans\",\"expr\":\"qs[step].ans\"}\n",
-        "{\"op\":\"node\",\"id\":\"status\",\"parent\":\"root\",\"kind\":\"text\",\"text\":\"Question {step + 1} of 3 | Score: {score}\",\"when\":\"step < 3\"}\n",
-        "{\"op\":\"node\",\"id\":\"qtext\",\"parent\":\"root\",\"kind\":\"text\",\"ref\":\"cur_q\",\"when\":\"step < 3\"}\n",
-        "{\"op\":\"node\",\"id\":\"btn_a\",\"parent\":\"root\",\"kind\":\"button\",\"label\":\"A: {cur_a}\",\"when\":\"step < 3\",\"onPress\":{\"set\":{\"score\":\"cur_ans == \\\"a\\\" ? score + 1 : score\",\"step\":\"step + 1\"}}}\n",
-        "{\"op\":\"node\",\"id\":\"btn_b\",\"parent\":\"root\",\"kind\":\"button\",\"label\":\"B: {cur_b}\",\"when\":\"step < 3\",\"onPress\":{\"set\":{\"score\":\"cur_ans == \\\"b\\\" ? score + 1 : score\",\"step\":\"step + 1\"}}}\n",
-        "{\"op\":\"node\",\"id\":\"done_txt\",\"parent\":\"root\",\"kind\":\"text\",\"text\":\"Quiz complete! Final score: {score}/3\",\"when\":\"step == 3\"}\n",
-        "{\"op\":\"node\",\"id\":\"btn_emit\",\"parent\":\"root\",\"kind\":\"button\",\"label\":\"Emit Score WidgetEvent\",\"when\":\"step == 3\",\"onPress\":{\"emit\":{\"action\":\"submit_quiz_score\",\"payload\":{\"score\":\"score\"}}}}\n",
-        "{\"op\":\"node\",\"id\":\"btn_reset\",\"parent\":\"root\",\"kind\":\"button\",\"label\":\"Restart Quiz\",\"when\":\"step == 3\",\"onPress\":{\"set\":{\"step\":0,\"score\":0}}}\n",
+        "{\"op\":\"node\",\"id\":\"status\",\"parent\":\"root\",\"kind\":\"text\",\"text\":\"Question {step + 1} of 3 | Score: {score}\",\"when\":\"step < 3\",\"style\":{\"tone\":\"muted\",\"emphasis\":\"caption\"}}\n",
+        "{\"op\":\"node\",\"id\":\"qtext\",\"parent\":\"root\",\"kind\":\"text\",\"ref\":\"cur_q\",\"when\":\"step < 3\",\"style\":{\"emphasis\":\"strong\"}}\n",
+        "{\"op\":\"node\",\"id\":\"btn_a\",\"parent\":\"root\",\"kind\":\"button\",\"label\":\"A: {cur_a}\",\"when\":\"step < 3\",\"style\":{\"surface\":\"subtle\",\"padding\":\"sm\"},\"onPress\":{\"set\":{\"score\":\"cur_ans == \\\"a\\\" ? score + 1 : score\",\"step\":\"step + 1\"}}}\n",
+        "{\"op\":\"node\",\"id\":\"btn_b\",\"parent\":\"root\",\"kind\":\"button\",\"label\":\"B: {cur_b}\",\"when\":\"step < 3\",\"style\":{\"surface\":\"subtle\",\"padding\":\"sm\"},\"onPress\":{\"set\":{\"score\":\"cur_ans == \\\"b\\\" ? score + 1 : score\",\"step\":\"step + 1\"}}}\n",
+        "{\"op\":\"node\",\"id\":\"done_txt\",\"parent\":\"root\",\"kind\":\"text\",\"text\":\"Quiz complete! Final score: {score}/3\",\"when\":\"step == 3\",\"style\":{\"surface\":\"success-soft\",\"tone\":\"success\",\"emphasis\":\"strong\",\"padding\":\"sm\"}}\n",
+        "{\"op\":\"node\",\"id\":\"btn_emit\",\"parent\":\"root\",\"kind\":\"button\",\"label\":\"Emit Score WidgetEvent\",\"when\":\"step == 3\",\"style\":{\"surface\":\"accent-soft\",\"tone\":\"accent\",\"emphasis\":\"strong\",\"padding\":\"sm\"},\"onPress\":{\"emit\":{\"action\":\"submit_quiz_score\",\"payload\":{\"score\":\"score\"}}}}\n",
+        "{\"op\":\"node\",\"id\":\"btn_reset\",\"parent\":\"root\",\"kind\":\"button\",\"label\":\"Restart Quiz\",\"when\":\"step == 3\",\"style\":{\"surface\":\"bordered\",\"padding\":\"sm\"},\"onPress\":{\"set\":{\"step\":0,\"score\":0}}}\n",
         "{\"op\":\"done\"}\n"
     );
     let (frames, degraded) =

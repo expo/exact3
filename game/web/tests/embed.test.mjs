@@ -20,7 +20,7 @@ test('the host and shipped script source stay within their ceilings', async () =
   // The lifecycle restorations' lines and a failed start's two, and a page played by its game's own bindings (5 host and worker lines, 49 shipped, 24 for its controls, pointer, keys and key target, and 2 for the seams' lines given up where a page has no device rules), as build.mjs states.
   // Captured pointer travel and its release add 68 lines to the device seams.
   // Eager worker wasm compilation, fallback adapter reuse, non-blocking steady-state frame drain, vsync timestamp pacing, and pagehide worker termination add 1 host line and 16 worker lines.
-  // Cross-thread event.timeStamp capture, clock-origin rebasing, and exact_game_host::place live-input clamping (LLP 1219.000 D3.2) add 2 host/worker lines and 3 shipped lines.
+  // Cross-thread event.timeStamp capture, clock-origin rebasing, and exact_game_host::place live-input clamping (LLP 1221.000 D3.2) add 2 host/worker lines and 3 shipped lines.
   const ceiling = { host: 488 + 2 + 5 + 17 + 2, shipped: 1314 + 6 + 2 + 49 + 24 + 2 + 68 + 20 + 33 + 17 + 3 };
   const accept = (host, shipped) => assert(host <= ceiling.host && shipped <= ceiling.shipped, `host ${host}/${ceiling.host}; shipped ${shipped}/${ceiling.shipped}`);
   accept(host, shipped);

@@ -2,11 +2,12 @@
 mod fold_cases;
 #[path = "support/oracle.rs"]
 mod reference;
-use exact_engine_api::{Engine, Metrics, Platform, Viewport};
-use exact_engine_interim::Interim;
+use exact_core_engine::{CoreEngine, HostInputs};
+use exact_engine_api::{Engine, Measurement, Metrics, StyledPlatform, Viewport};
 struct Text;
-impl Platform for Text {
-    fn measure(&self, _: &str, size: f32, _: f32) -> Metrics {
+impl StyledPlatform for Text {
+    fn measure(&self, r: &Measurement<'_>) -> Metrics {
+        let size = r.runs[0].style.font_size;
         Metrics { width: 40., height: size, baseline: size }
     }
 }
@@ -18,14 +19,19 @@ fn source(condition: &str, functions: &str, runtime: bool) -> String {
 }
 fn runtime(condition: &str, functions: &str) -> Result<(), String> {
     let plan = contract::compile(&source(condition, functions, true)).map_err(|e| e.to_string())?;
-    let mut engine = Interim::from_plan(
-        &plan.encode(),
+    let mut engine = CoreEngine::new(
+        plan,
         1,
-        Box::new(Text),
-        Viewport { width: 390., height: 844., font: 17. },
-        exact_engine_interim::Links::ALL,
+        HostInputs {
+            viewport: Viewport { width: 390., height: 844., font: 17. },
+            platform: Box::new(Text),
+            column: exact_kernel::style::metrics::column(),
+        },
     )?;
-    engine.open("/").map(|_| ()).map_err(|e| format!("{e:?}"))
+    engine.open("/").map(|_| ()).map_err(|e| {
+        let verdict = engine.turns(0).last().map(|t| t.verdict);
+        format!("{e:?} {verdict:?}")
+    })
 }
 #[test]
 fn folded_string_results_match_the_engines_size_boundary() {

@@ -1,6 +1,6 @@
 //! Mid-frame panic teardown verifies that `Mount` and its executor/device retire
 //! cleanly without double-panicking when caught at the frame-thread boundary
-//! (LLP 1219.000 D3.3).
+//! (LLP 1221.000 D3.3).
 #![cfg(not(target_arch = "wasm32"))]
 
 use exact_game_host::*;

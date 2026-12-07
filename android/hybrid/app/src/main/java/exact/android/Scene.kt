@@ -123,6 +123,10 @@ class SceneNode(var id: Int) {
     var gestureAuthoredRot: Float = 0f
     var gestureAuthoredOpacity: Float = 1f
     var gestureAuthoredHeight: Float = 0f
+    var isReorderHandle: Boolean = false
+    var reorderHandleDisabled: Boolean = false
+    var reorderRowNode: Int = 0
+    var reorderListNode: Int = 0
 
     // Platform-owned scroll state for scrollable containers.
     var scrollY: Float = 0f
@@ -166,6 +170,7 @@ class SceneNode(var id: Int) {
         text = ""; label = ""; testId = ""; imageUrl = ""; placeholder = ""; gestureSpec = ""
         gestureStyleMask = 0; gestureAuthoredTx = 0f; gestureAuthoredTy = 0f
         gestureAuthoredScale = 1f; gestureAuthoredRot = 0f; gestureAuthoredOpacity = 1f; gestureAuthoredHeight = 0f
+        isReorderHandle = false; reorderHandleDisabled = false; reorderRowNode = 0; reorderListNode = 0
         scrollY = 0f; renderDirty = true
         cachedLayout = null; cachedLayoutWidthPx = -1; singleLineState = 0; singleLineWidthPx = 0f
         cachedShader = null; cachedShaderBmp = null; cachedShaderW = -1f; cachedShaderH = -1f; cachedShaderFit = -1
@@ -175,6 +180,27 @@ class SceneNode(var id: Int) {
         val EMPTY_INTS = IntArray(0)
     }
 }
+
+class ReorderSlotMeta(
+    val rowNode: Int,
+    val logicalIndex: Int,
+    val key: String,
+)
+
+class ReorderListMeta(
+    val node: Int,
+    val listId: String,
+    val group: String,
+    val totalCount: Int,
+    val slots: ArrayList<ReorderSlotMeta> = ArrayList(16),
+)
+
+class ReorderHandleMeta(
+    val handleNode: Int,
+    val rowNode: Int,
+    val listNode: Int,
+    val disabled: Boolean,
+)
 
 class SceneState {
     var revision: Long = 0L
@@ -186,6 +212,9 @@ class SceneState {
     val scrollableIds = HashSet<Int>(8)
     val scrollAncestors = HashSet<Int>(32)
     val gestureNodeIds = HashSet<Int>(8)
+    val gestureAncestors = HashSet<Int>(32)
+    val reorderLists = ArrayList<ReorderListMeta>(4)
+    val reorderHandles = ArrayList<ReorderHandleMeta>(32)
     val entries = ArrayList<SceneEntry>(8)
     val entryByNode = HashMap<Int, SceneEntry>(8)
     var editableChanged: Boolean = true
@@ -239,6 +268,9 @@ class SceneState {
             scrollableIds.clear()
             scrollAncestors.clear()
             gestureNodeIds.clear()
+            gestureAncestors.clear()
+            reorderLists.clear()
+            reorderHandles.clear()
         } else {
             for (id in removedIds) {
                 val old = nodes.remove(id)
@@ -555,6 +587,66 @@ class SceneState {
                 }
             }
         }
+        if (buf.remaining() >= 4) {
+            val hadReorder = reorderLists.isNotEmpty() || reorderHandles.isNotEmpty()
+            for (h in reorderHandles) {
+                nodes[h.handleNode]?.let {
+                    it.isReorderHandle = false
+                    it.reorderHandleDisabled = false
+                    it.reorderRowNode = 0
+                    it.reorderListNode = 0
+                }
+            }
+            reorderLists.clear()
+            reorderHandles.clear()
+            val reorderCount = buf.int
+            val listsByNode = HashMap<Int, ReorderListMeta>(4)
+            val pendingSlots = ArrayList<Pair<Int, ReorderSlotMeta>>(32)
+            for (i in 0 until reorderCount) {
+                val nodeId = buf.int
+                val role = buf.get().toInt() and 0xFF
+                val flags = buf.get().toInt() and 0xFF
+                val parentList = buf.int
+                val rowNode = buf.int
+                val index = buf.int
+                val idLen = buf.int
+                val text = readUtf8(buf)
+                when (role) {
+                    0 -> {
+                        val rawBytes = text.toByteArray(StandardCharsets.UTF_8)
+                        val split = idLen.coerceIn(0, rawBytes.size)
+                        val lid = String(rawBytes, 0, split, StandardCharsets.UTF_8)
+                        val grp = String(rawBytes, split, rawBytes.size - split, StandardCharsets.UTF_8)
+                        val meta = ReorderListMeta(nodeId, lid, grp, index)
+                        reorderLists.add(meta)
+                        listsByNode[nodeId] = meta
+                    }
+                    1 -> {
+                        pendingSlots.add(parentList to ReorderSlotMeta(rowNode, index, text))
+                    }
+                    2 -> {
+                        val disabled = flags != 0
+                        reorderHandles.add(ReorderHandleMeta(nodeId, rowNode, parentList, disabled))
+                        nodes[nodeId]?.let {
+                            it.isReorderHandle = true
+                            it.reorderHandleDisabled = disabled
+                            it.reorderRowNode = rowNode
+                            it.reorderListNode = parentList
+                        }
+                    }
+                }
+            }
+            for ((parentList, slot) in pendingSlots) {
+                listsByNode[parentList]?.slots?.add(slot)
+            }
+            for (list in reorderLists) {
+                list.slots.sortBy { it.logicalIndex }
+            }
+            if (hadReorder || reorderLists.isNotEmpty() || reorderHandles.isNotEmpty()) {
+                gesturesChanged = true
+            }
+        }
+        rebuildGestureAncestors()
         entries.clear()
         entryByNode.clear()
         if (buf.remaining() >= 8) {
@@ -597,6 +689,25 @@ class SceneState {
             }
         }
         entriesChanged = true
+    }
+
+    private fun rebuildGestureAncestors() {
+        gestureAncestors.clear()
+        fun markAncestors(startId: Int) {
+            var cur = nodes[startId]?.parentId ?: 0
+            var steps = 0
+            while (cur != 0 && steps < 64) {
+                if (!gestureAncestors.add(cur)) break
+                cur = nodes[cur]?.parentId ?: 0
+                steps++
+            }
+        }
+        for (gid in gestureNodeIds) markAncestors(gid)
+        for (list in reorderLists) {
+            markAncestors(list.node)
+            for (slot in list.slots) markAncestors(slot.rowNode)
+        }
+        for (h in reorderHandles) markAncestors(h.handleNode)
     }
 
     /**

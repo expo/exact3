@@ -64,7 +64,7 @@ pub mod links;
 mod revision;
 mod snapshot;
 #[cfg(not(exact_core_no_std))]
-mod window;
+pub mod window;
 #[cfg(not(exact_core_no_std))]
 pub use drive::*;
 pub use revision::*;

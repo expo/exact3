@@ -174,7 +174,7 @@ impl Role {
 pub(crate) trait Sink {
     /// The side tables this sink takes, one bit each. The walk's code for any other is not
     /// reached for it, and a node with a fact for one is refused.
-    const TABLES: u32;
+    const TABLES: u64;
     fn roots(&mut self, roots: Vec<u32>) -> Refusal;
     fn item(&mut self, item: Item) -> Refusal;
     fn row<R: Side>(&mut self, row: R, text: String) -> Refusal;
@@ -188,7 +188,7 @@ pub(crate) trait Sink {
 }
 
 pub(crate) fn takes<S: Sink, R: Side>() -> bool {
-    S::TABLES & 1 << R::TABLE as u32 != 0
+    S::TABLES & (1u64 << R::TABLE as u32) != 0
 }
 
 pub(crate) fn row<S: Sink, R: Side>(

@@ -1,10 +1,22 @@
 mod support;
 
-use exact_engine_api::Engine;
-use exact_engine_interim::Interim;
+use exact_core_engine::{CoreEngine, HostInputs};
+use exact_engine_api::{Engine, Measurement, Metrics, StyledPlatform, Viewport};
 use exact_location::*;
 use std::path::Path;
 use support::{variants, Entry};
+
+struct Fixed;
+impl StyledPlatform for Fixed {
+    fn measure(&self, r: &Measurement<'_>) -> Metrics {
+        let size = r.runs[0].style.font_size;
+        Metrics {
+            width: 40.,
+            height: size,
+            baseline: size,
+        }
+    }
+}
 
 fn route(name: &'static str, pattern: &'static str) -> Route<'static> {
     Route {
@@ -41,8 +53,20 @@ fn generated_urls_agree_with_location() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let table = Routes::new(Box::leak(Box::new([route("note", "/notes/:id")]))).unwrap();
     let plan = contract::compile_path(&root.join("apps/notes/app.contract")).unwrap();
-    let app = root.join("apps/notes/app.contract");
-    let mut interim = Interim::new(&app, 1).unwrap();
+    let mut engine = CoreEngine::new(
+        plan.clone(),
+        1,
+        HostInputs {
+            viewport: Viewport {
+                width: 390.,
+                height: 844.,
+                font: 17.,
+            },
+            platform: Box::new(Fixed),
+            column: exact_kernel::style::metrics::column(),
+        },
+    )
+    .unwrap();
     let mut differences = vec![];
     let mut spelling_differences = 0;
     let mut checked = 0;
@@ -72,10 +96,10 @@ fn generated_urls_agree_with_location() {
                                 .push(format!("{entry:?} {raw}: {admitted:?} != {expected:?}"));
                         }
                         let actual = match entry {
-                            Entry::Strict => interim.open(&raw),
-                            Entry::Web => admitted.clone().and_then(|u| interim.open(&u)),
+                            Entry::Strict => engine.open(&raw),
+                            Entry::Web => admitted.clone().and_then(|u| engine.open(&u)),
                         };
-                        let current = interim.url();
+                        let current = engine.url();
                         if actual.as_ref().ok() != expected.as_ref().ok() {
                             spelling_differences += 1;
                         }

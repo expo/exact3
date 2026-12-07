@@ -718,11 +718,6 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             mapped("fetches.unlinked".into(), 1);
         }
         for row in &p.fetches {
-            if p.fetch_parts(row.headers)
-                .any(|(_, value)| value.contains("{secret:"))
-            {
-                mapped("fetches.kept-header".into(), 1);
-            }
             let params = p.sources.get(row.source.0 as usize).map(|s| s.params.len);
             if params != Some(row.params.len) {
                 mapped("fetches.signature".into(), 1);

@@ -103,6 +103,10 @@ describe('apps/apple-gestures Web-JS parity against iOS Simulator XCUITest (LLP 
       expect(js).toContain('long-press(duration=0.35); pan; sequence(0, 1)');
       expect(js).toContain('height-drag(min=64, max=124, detents=64 124)');
       expect(js).toContain('detents(translate, -220, -110, 0, resistance=0.2, scroll=handoff)');
+      expect(js).toContain('single-list');
+      expect(js).toContain('col-todo');
+      expect(js).toContain('col-done');
+      expect(js).toContain('board');
     } finally {
       rmSync(outDir, { recursive: true, force: true });
     }

@@ -60,6 +60,8 @@ mod lazy_pipelines;
 mod lifetime_and_unwind;
 #[path = "lifetimes.rs"]
 mod lifetimes;
+#[path = "lit_scheduled.rs"]
+mod lit_scheduled;
 #[path = "marked2.rs"]
 mod marked2;
 #[path = "mesh.rs"]

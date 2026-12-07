@@ -1,7 +1,7 @@
 check = "cargo test -p exact-auth-test-idp"
-measured_ms = 275
-budget_ms = 600
-readings_ms = [271, 241, 275, 252, 242]
+measured_ms = 482
+budget_ms = 1000
+readings_ms = [475, 468, 482, 475, 441]
 
 gate = true
 

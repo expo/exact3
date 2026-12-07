@@ -737,7 +737,7 @@ impl InputBindings {
 
 struct ValidateInputRecord;
 impl crate::Sink for ValidateInputRecord {
-    const TABLES: u32 = !0;
+    const TABLES: u64 = !0;
     fn roots(&mut self, _: Vec<u32>) -> crate::Refusal {
         Ok(())
     }

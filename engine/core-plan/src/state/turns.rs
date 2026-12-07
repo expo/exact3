@@ -104,12 +104,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         };
         let Some(previous) = previous else {
             let plan = &self.plan;
-            let state_ref = self.state.as_ref();
+            let mut state_ref = self.state.as_mut();
             let result = self
                 .core
                 .turn(|turn| {
                     edit(turn)?;
-                    if let (Some(state), Some((_, geom))) = (state_ref, prev_split_geom) {
+                    if let (Some(state), Some((_, geom))) =
+                        (state_ref.as_deref_mut(), prev_split_geom)
+                    {
                         super::splits::apply_column_styles(plan, state, None, turn, geom)?;
                     }
                     Ok(())

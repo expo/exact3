@@ -384,6 +384,13 @@ impl Turn<'_> {
             Ok(())
         })
     }
+    pub fn inline_style_value(&self, id: SlotId, property: StylePropId) -> Option<StyleOperand> {
+        self.session
+            .layout
+            .row(id)
+            .ok()
+            .and_then(|row| row.inline.get(property))
+    }
     pub fn set_style_value(
         &mut self,
         id: SlotId,
