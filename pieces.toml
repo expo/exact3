@@ -808,6 +808,9 @@ check = "cargo test --manifest-path game/Cargo.toml -p exact-game-upscale"
 seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-upscale seeded_"
 interface = "game/upscale/src/lib.rs"
 ceiling = 1200
+grow = [
+    [1689, "Add multi-pass FSR 3-style compute upscaler (Fsr3Pass) and end-to-end camera motion, bilinear, Filmic SDR, and EDR tonemap passes in exact-game-upscale (LLP 1183.028)."],
+]
 
 [[piece]]
 path = "game/clusters"
