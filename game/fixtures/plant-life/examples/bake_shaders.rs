@@ -11,10 +11,10 @@ fn main() {
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn bake_contract(target_name: &str, out: &std::path::Path) {
     use exact_game_host::{Frame, FrameClock, HostTime, Made, ViewFacts, WallTime};
-    use exact_game_plant_life::Args;
     use exact_game_plant_life::contract_hud::{contract_producers, hosted_with_bundle};
+    use exact_game_plant_life::Args;
     use exact_game_render_core::Renderer;
-    use exact_gpu_bake::{GameShaderLedger, GameTarget, ShaderRequest, bake_game, shader_key};
+    use exact_gpu_bake::{bake_game, shader_key, GameShaderLedger, GameTarget, ShaderRequest};
     use exact_gpu_device::{Capabilities, Command as GpuCmd, VertexLayout};
     use exact_gpu_manifest::sha256;
     #[cfg(target_os = "macos")]
@@ -182,6 +182,80 @@ fn bake_contract(target_name: &str, out: &std::path::Path) {
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
+fn verify_contract_vulkan(path: &std::path::Path) {
+    use exact_gpu_manifest::decode_vulkan_manifest;
+    let bytes = std::fs::read(path).expect("read Vulkan shader bundle");
+    let mut at = bytes.as_slice();
+    at = at
+        .strip_prefix(b"EXGSKEY1")
+        .expect("missing EXGSKEY1 shader key table header");
+    fn take<'a>(slice: &mut &'a [u8], n: usize) -> &'a [u8] {
+        assert!(slice.len() >= n, "truncated shader bundle");
+        let (head, rest) = slice.split_at(n);
+        *slice = rest;
+        head
+    }
+    let rows = u32::from_le_bytes(take(&mut at, 4).try_into().unwrap()) as usize;
+    assert!(rows > 0, "shader key table has zero rows");
+    for _ in 0..rows {
+        let name_len = u32::from_le_bytes(take(&mut at, 4).try_into().unwrap()) as usize;
+        let _ = take(&mut at, name_len);
+        let words = u32::from_le_bytes(take(&mut at, 4).try_into().unwrap()) as usize;
+        let _ = take(
+            &mut at,
+            words.checked_mul(4).unwrap().checked_add(40).unwrap(),
+        );
+    }
+    let shaders = decode_vulkan_manifest(at).expect("decode_vulkan_manifest failed");
+    assert!(!shaders.is_empty(), "Vulkan manifest contains zero shaders");
+    let spirv_val = std::env::var_os("EXACT_SPIRV_VAL").or_else(|| {
+        std::process::Command::new("spirv-val")
+            .arg("--version")
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|_| std::ffi::OsString::from("spirv-val"))
+    });
+    let tool = spirv_val
+        .expect("spirv-val not found; set EXACT_SPIRV_VAL or install SPIRV-Tools (fail-closed)");
+    let scratch = std::env::temp_dir().join(format!("exact-spirv-val-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&scratch);
+    for (si, shader) in shaders.iter().enumerate() {
+        assert!(
+            !shader.modules.is_empty(),
+            "shader #{si} has zero SPIR-V modules"
+        );
+        for (mi, module) in shader.modules.iter().enumerate() {
+            let spv_path = scratch.join(format!("s{si}_m{mi}.spv"));
+            let mut spv_bytes = Vec::with_capacity(module.len() * 4);
+            for &w in module {
+                spv_bytes.extend_from_slice(&w.to_le_bytes());
+            }
+            std::fs::write(&spv_path, &spv_bytes).expect("write spv");
+            let out = std::process::Command::new(&tool)
+                .arg("--target-env")
+                .arg("vulkan1.1")
+                .arg(&spv_path)
+                .output()
+                .expect("run spirv-val");
+            let _ = std::fs::remove_file(&spv_path);
+            assert!(
+                out.status.success(),
+                "spirv-val rejected shader #{si} module #{mi}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&scratch);
+    eprintln!(
+        "verified Vulkan shader bundle {}: {} key rows, {} manifest shaders",
+        path.display(),
+        rows,
+        shaders.len()
+    );
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("--contract") {
@@ -195,14 +269,22 @@ fn main() {
         bake_contract(target_name, &out);
         return;
     }
+    if args.get(1).map(String::as_str) == Some("--verify-vulkan") {
+        let path = std::path::PathBuf::from(
+            args.get(2)
+                .expect("usage: bake_shaders --verify-vulkan <bundle.shaders>"),
+        );
+        verify_contract_vulkan(&path);
+        return;
+    }
     use exact_game_core::{
-        Inbound, InputEvent, InputKind, Player, Settings, Sim, Size, View, ViewId, data,
+        data, Inbound, InputEvent, InputKind, Player, Settings, Sim, Size, View, ViewId,
     };
-    use exact_game_plant_life::drawn::{STYLE, ViewStyle, VisualLook};
+    use exact_game_plant_life::drawn::{ViewStyle, VisualLook, STYLE};
     use exact_game_plant_life::window::{self, Windowed};
-    use exact_game_plant_life::{Args, COMMAND, Command, IDENTITY, SEED};
+    use exact_game_plant_life::{Args, Command, COMMAND, IDENTITY, SEED};
     use exact_game_render_core::Renderer;
-    use exact_gpu_bake::{GameShaderLedger, GameTarget, ShaderRequest, bake_game, shader_key};
+    use exact_gpu_bake::{bake_game, shader_key, GameShaderLedger, GameTarget, ShaderRequest};
     use exact_gpu_device::{
         Capabilities, Command as GpuCmd, Handle, PresentTarget, SurfaceId, VertexLayout,
     };

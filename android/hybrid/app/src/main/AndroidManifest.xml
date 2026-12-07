@@ -8,7 +8,6 @@
         android:label="EXACT_APP_NAME"
         android:hardwareAccelerated="true"
         android:extractNativeLibs="false"
-        android:usesCleartextTraffic="true"
         android:resizeableActivity="true"
         android:enableOnBackInvokedCallback="true"
         android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">

@@ -2,11 +2,11 @@
 set -eu
 
 # Build a release ARM64 Android APK for any Exact Contract app using the hybrid HWUI host.
-# Usage: ./android/hybrid/build.sh <app-dir> [--out <apk>] [--pkg <package>] [--name <label>] [--profile <web|release|host-dev>] [--core]
+# Usage: ./android/hybrid/build.sh <app-dir> [--out <apk>] [--pkg <package>] [--name <label>] [--profile <web|release|host-dev>] [--core] [--allow-cleartext]
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 if [ $# -lt 1 ]; then
-    echo "usage: $0 <app-dir> [--out <apk>] [--pkg <package>] [--name <label>] [--profile <web|release|host-dev>] [--core]" >&2
+    echo "usage: $0 <app-dir> [--out <apk>] [--pkg <package>] [--name <label>] [--profile <web|release|host-dev>] [--core] [--allow-cleartext]" >&2
     exit 2
 fi
 
@@ -17,6 +17,7 @@ pkg=""
 app_name=""
 profile="web"
 use_core="0"
+allow_cleartext="0"
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -25,6 +26,7 @@ while [ $# -gt 0 ]; do
         --name) app_name="$2"; shift 2 ;;
         --profile) profile="$2"; shift 2 ;;
         --core) use_core="1"; shift ;;
+        --allow-cleartext) allow_cleartext="1"; shift ;;
         *) echo "unknown flag: $1" >&2; exit 2 ;;
     esac
 done
@@ -121,16 +123,18 @@ if [ ! -f "$r8_jar" ] && [ -f "$sdk/cmdline-tools/latest/lib/r8.jar" ]; then
 fi
 android_jar="$platform/android.jar"
 
-stage="$root/target/android/stage-$pkg"
-rm -rf "$stage"
-mkdir -p "$stage/assets" "$stage/lib/arm64-v8a" "$stage/classes" "$stage/dex" "$(dirname "$out_apk")"
+out_dir=$(dirname "$out_apk")
+mkdir -p "$out_dir" "$root/target/android"
+stage=$(mktemp -d "$out_dir/.exact-stage.XXXXXX")
+trap 'rm -rf "$stage"' EXIT
+mkdir -p "$stage/assets" "$stage/lib/arm64-v8a" "$stage/unstripped" "$stage/classes" "$stage/dex"
 
-echo "[1/5] Compiling Contract plan from $app_dir/app.contract..."
+echo "[1/6] Compiling Contract plan from $app_dir/app.contract..."
 cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev -p contract --bin contract -- \
     build "$app_dir/app.contract" -o "$stage/assets/app.plan"
 
-echo "[2/5] Building libexact_android.so (aarch64-linux-android, profile=$profile)..."
-cat > "$root/target/android/jni.map" <<'MAP'
+echo "[2/6] Building libexact_android.so (aarch64-linux-android, profile=$profile)..."
+cat > "$stage/jni.map" <<'MAP'
 {
   global:
     Java_exact_android_Native_*;
@@ -138,6 +142,9 @@ cat > "$root/target/android/jni.map" <<'MAP'
     *;
 };
 MAP
+if ! cmp -s "$stage/jni.map" "$root/target/android/jni.map" 2>/dev/null; then
+    mv "$stage/jni.map" "$root/target/android/jni.map"
+fi
 has_images=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
     -p exact-core-link --bin exact-core-link -- \
     --has-images "$stage/assets/app.plan")
@@ -164,24 +171,27 @@ if [ "$profile" = "web" ] && [ -n "$sysroot" ] && [ -d "$sysroot/lib/rustlib/src
     CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang" \
     CC_aarch64_linux_android="$clang" \
     RUSTFLAGS="$rustflags -Zunstable-options -C panic=immediate-abort" \
-    cargo build --manifest-path "$root/Cargo.toml" --profile "$profile" -p exact-android \
+    cargo build --manifest-path "$root/Cargo.toml" --profile "$profile" \
+        --config "profile.${profile}.strip=false" -p exact-android \
         --target aarch64-linux-android -Z build-std=std,panic_abort
 else
     CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang" \
     CC_aarch64_linux_android="$clang" \
     RUSTFLAGS="$rustflags" \
-    cargo build --manifest-path "$root/Cargo.toml" --profile "$profile" -p exact-android --target aarch64-linux-android
+    cargo build --manifest-path "$root/Cargo.toml" --profile "$profile" \
+        --config "profile.${profile}.strip=false" -p exact-android --target aarch64-linux-android
 fi
 
 so_path="$root/target/aarch64-linux-android/$profile/libexact_android.so"
+cp "$so_path" "$stage/unstripped/libexact_android.so"
 if [ -x "$strip_bin" ]; then
-    "$strip_bin" --strip-all -o "$stage/lib/arm64-v8a/libexact_android.so" "$so_path"
+    "$strip_bin" --strip-all -o "$stage/lib/arm64-v8a/libexact_android.so" "$stage/unstripped/libexact_android.so"
 else
-    cp "$so_path" "$stage/lib/arm64-v8a/libexact_android.so"
+    cp "$stage/unstripped/libexact_android.so" "$stage/lib/arm64-v8a/libexact_android.so"
 fi
 
 if [ -n "$world_game" ]; then
-    echo "[2b/5] Baking Vulkan shaders and building libexact_surface.so for world=$world_game..."
+    echo "[2b/6] Baking Vulkan shaders and building libexact_surface.so for world=$world_game..."
     printf '%s' "$world_game" > "$stage/assets/world.name"
     if [ -z "${EXACT_SPIRV_VAL:-}" ] && command -v bun >/dev/null 2>&1; then
         eval "$(bun "$root/gpu/scripts/vulkan-environment.mjs")"
@@ -210,14 +220,15 @@ if [ -n "$world_game" ]; then
         --config 'profile.release.overflow-checks=true' \
         --config 'profile.release.panic="unwind"'
     surf_so="$root/game/target/aarch64-linux-android/release/libexact_surface.so"
+    cp "$surf_so" "$stage/unstripped/libexact_surface.so"
     if [ -x "$strip_bin" ]; then
-        "$strip_bin" --strip-all -o "$stage/lib/arm64-v8a/libexact_surface.so" "$surf_so"
+        "$strip_bin" --strip-all -o "$stage/lib/arm64-v8a/libexact_surface.so" "$stage/unstripped/libexact_surface.so"
     else
-        cp "$surf_so" "$stage/lib/arm64-v8a/libexact_surface.so"
+        cp "$stage/unstripped/libexact_surface.so" "$stage/lib/arm64-v8a/libexact_surface.so"
     fi
 fi
 
-echo "[3/5] Compiling Kotlin/Java sources..."
+echo "[3/6] Compiling Kotlin/Java sources..."
 kt_sources=""
 for f in "$root"/android/hybrid/app/src/main/java/exact/android/*.kt; do
     base=$(basename "$f")
@@ -257,7 +268,7 @@ else
         $kt_sources
 fi
 
-echo "[4/5] Packaging DEX & APK..."
+echo "[4/6] Packaging DEX & APK..."
 class_files=$(find "$stage/classes" -name '*.class' | sort)
 if [ -f "$r8_jar" ]; then
     (cd "$stage/classes" && zip -q -r "$stage/app-classes.jar" .)
@@ -290,17 +301,22 @@ else
     sed -e "s/EXACT_PACKAGE/$pkg/g" -e "s/EXACT_APP_NAME/$app_name/g" \
         "$root/android/hybrid/app/src/main/AndroidManifest.xml" > "$stage/AndroidManifest.xml"
 fi
+if [ "$allow_cleartext" = "1" ]; then
+    python3 -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); s=p.read_text(); p.write_text(s.replace("android:extractNativeLibs=\"false\"", "android:extractNativeLibs=\"false\"\n        android:usesCleartextTraffic=\"true\"", 1))' "$stage/AndroidManifest.xml"
+fi
 
 "$build_tools/aapt2" link \
     -I "$android_jar" \
     --manifest "$stage/AndroidManifest.xml" \
     -A "$stage/assets" \
+    -0 .shaders \
+    -0 .name \
     -o "$stage/unsigned.apk"
 
 (
     cd "$stage"
     cp dex/classes*.dex .
-    zip -q -u unsigned.apk classes*.dex
+    zip -q -0 -u unsigned.apk classes*.dex
     zip -q -0 -u unsigned.apk lib/arm64-v8a/libexact_android.so
     if [ -f lib/arm64-v8a/libexact_surface.so ]; then
         zip -q -0 -u unsigned.apk lib/arm64-v8a/libexact_surface.so
@@ -311,18 +327,36 @@ fi
 
 keystore="$root/target/android/debug.keystore"
 if [ ! -f "$keystore" ]; then
-    keytool -genkeypair -v -keystore "$keystore" -storepass android -keypass android \
+    keytool -genkeypair -v -keystore "$stage/debug.keystore" -storepass android -keypass android \
         -alias exact -keyalg RSA -keysize 2048 -validity 10000 \
         -dname "CN=Exact,O=Exact,C=US" >/dev/null 2>&1
+    mv -n "$stage/debug.keystore" "$keystore" 2>/dev/null || true
 fi
 
-echo "[5/5] Signing APK -> $out_apk..."
+echo "[5/6] Signing staged APK (v2/v3 only)..."
 "$build_tools/apksigner" sign \
+    --v1-signing-enabled false \
     --ks "$keystore" \
     --ks-pass pass:android \
     --ks-key-alias exact \
     --key-pass pass:android \
-    --out "$out_apk" \
+    --out "$stage/signed.apk" \
     "$stage/aligned.apk"
 
+echo "[6/6] Verifying staged APK (exact-android-tool verify-hybrid)..."
+set -- \
+    verify-hybrid "$stage/signed.apk" \
+    --app-dir "$app_dir" \
+    --package "$pkg" \
+    --unstripped-android "$stage/unstripped/libexact_android.so"
+if [ -n "$world_game" ]; then
+    set -- "$@" --unstripped-surface "$stage/unstripped/libexact_surface.so"
+fi
+if [ "$allow_cleartext" = "1" ]; then
+    set -- "$@" --allow-cleartext
+fi
+cargo run --quiet --offline --manifest-path "$root/Cargo.toml" --profile host-dev \
+    -p exact-android-tool --bin exact-android-tool -- "$@"
+
+mv "$stage/signed.apk" "$out_apk"
 ls -lh "$out_apk" "$stage/lib/arm64-v8a/"*.so "$stage/dex/classes.dex"

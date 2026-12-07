@@ -17,7 +17,7 @@ use std::{env, fs, path::Path, path::PathBuf, process::Command};
 const PACKAGE: &str = "com.exact.game";
 const ACTIVITY: &str = "dev.exact.shell.ExactSurfaceActivity";
 const ACTIVITY_SOURCE: &str = "android/shell/java/dev/exact/shell/ExactSurfaceActivity.java";
-const GAME_MANIFEST: &str = "game/Cargo.toml";
+pub(crate) const GAME_MANIFEST: &str = "game/Cargo.toml";
 const APK: &str = "game.apk";
 /// The least API of the game host and the API it targets (N12).
 const MIN_SDK: u32 = 33;
@@ -30,7 +30,7 @@ const LIBRARY: &str = "lib/arm64-v8a/libexact_surface.so";
 /// One bundle for each game `libexact_surface.so` registers, opened as `<game>.shaders`.
 const SHADERS: [&str; 2] = ["assets/drift.shaders", "assets/greybox.shaders"];
 /// The libraries the platform provides; the package carries no other.
-const PLATFORM: [&str; 6] = [
+pub(crate) const PLATFORM: [&str; 6] = [
     "libandroid.so",
     "libc.so",
     "libdl.so",
@@ -164,7 +164,7 @@ pub fn verify_bundles(paths: &[PathBuf]) -> Result<()> {
     verify_bundles_with(&workspace, &Sdk::resolve(&workspace, false)?, paths)
 }
 
-fn verify_bundles_with(workspace: &Path, sdk: &Sdk, paths: &[PathBuf]) -> Result<()> {
+pub(crate) fn verify_bundles_with(workspace: &Path, sdk: &Sdk, paths: &[PathBuf]) -> Result<()> {
     run(
         bake(workspace, sdk).arg("--verify").args(paths),
         "decode the games' Vulkan bundles as the host registers them",

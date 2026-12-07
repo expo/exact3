@@ -1,0 +1,577 @@
+//! Two-stage, race-free, non-circular verification for Android hybrid and embedded-world APKs
+//! (`LLP 1224.000` D3).
+//!
+//! Stage 1 audits private unstripped `.so` copies via demangled `llvm-nm` (`no_driver` plus zero
+//! `naga::`/`4naga`/`libnaga` symbols on embedded world libraries). Stage 2 validates the staged
+//! signed APK before atomic publication: ZIP32 layout (`4..=16` allowlisted entries), stored
+//! uncompressed 16 KiB `PT_LOAD`-aligned ELF64 AArch64 libraries, platform-only `NEEDED` libs,
+//! zero WGSL payload bytes, `EXGSKEY1`+`EXVKMNF1` shader bundle framing + manifest/SPIR-V decode,
+//! `extractNativeLibs=false`, release-not-debuggable, no default cleartext traffic, cryptographic
+//! `apksigner verify`, and `ExactWorldSurface` DEX P9 zero-world isolation.
+
+use crate::build::linked_symbols;
+use crate::game::{self, GAME_MANIFEST, PLATFORM};
+use crate::sdk::{run, Sdk};
+use crate::verify::{
+    self, directory_in_range, elf, entry, half, launchable, native_extraction, signature,
+};
+use crate::{Result, TARGET_SDK};
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const HYBRID_LIB: &str = "lib/arm64-v8a/libexact_android.so";
+const SURFACE_LIB: &str = "lib/arm64-v8a/libexact_surface.so";
+const HYBRID_PLAN: &str = "assets/app.plan";
+const HYBRID_ADMISSION: &str = "assets/app.plan.admission.json";
+const WORLD_NAME_ASSET: &str = "assets/world.name";
+const WORLD_SURFACE_CLASS: &str = "dev.exact.shell.ExactWorldSurface";
+const HYBRID_ACTIVITY: &str = "exact.android.ExactActivity";
+const HYBRID_MIN_SDK: u32 = 29;
+const WORLD_MIN_SDK: u32 = 33;
+
+/// Options for [`verify_hybrid_apk`].
+#[derive(Clone, Debug, Default)]
+pub struct HybridVerifyOptions {
+    pub apk: PathBuf,
+    pub app_dir: Option<PathBuf>,
+    pub package_override: Option<String>,
+    pub world_override: Option<Option<String>>,
+    pub unstripped_android: Option<PathBuf>,
+    pub unstripped_surface: Option<PathBuf>,
+    pub allow_cleartext: bool,
+}
+
+/// Verified byte breakdown of a signed hybrid or embedded-world APK.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HybridSizes {
+    pub apk: u64,
+    pub android_library: u64,
+    pub surface_library: u64,
+    pub dex: u64,
+    pub resources: u64,
+    pub plan: u64,
+    pub shaders: u64,
+    pub signature: u64,
+    pub zip_overhead: u64,
+}
+
+/// Resolved package and world expectations derived independently from `app.json` and overrides.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HybridExpectation {
+    pub package: String,
+    pub world: Option<String>,
+    pub min_sdk: u32,
+    pub allow_cleartext: bool,
+}
+
+/// External tool interface for Stage 1 & Stage 2 verification (mocked in hostless W1 tests).
+pub(crate) trait HybridTools {
+    fn inspect(&self) -> Result<(String, String)>;
+    fn needed(&self, entry_name: &str, library: &[u8]) -> Result<String>;
+    fn unstripped_symbols(&self, label: &str, path: &Path) -> Result<String>;
+    fn verify_shader_bundle(&self, world: &str, entry_name: &str, bytes: &[u8]) -> Result<()>;
+}
+
+struct LiveTools<'a> {
+    sdk: &'a Sdk,
+    workspace: &'a Path,
+    apk: &'a Path,
+    scratch: &'a Path,
+}
+
+impl LiveTools<'_> {
+    fn extract(&self, name: &str, bytes: &[u8]) -> Result<PathBuf> {
+        let flat = name.rsplit('/').next().unwrap_or(name);
+        let path = self.scratch.join(flat);
+        fs::write(&path, bytes).map_err(|e| format!("extract hybrid APK entry {name}: {e}"))?;
+        Ok(path)
+    }
+}
+
+impl HybridTools for LiveTools<'_> {
+    fn inspect(&self) -> Result<(String, String)> {
+        verify::inspect(self.sdk, self.apk)
+    }
+
+    fn needed(&self, entry_name: &str, library: &[u8]) -> Result<String> {
+        let path = self.extract(entry_name, library)?;
+        run(
+            self.sdk
+                .command(&self.sdk.nm.with_file_name("llvm-readelf"))
+                .arg("--dynamic")
+                .arg(&path),
+            &format!("read {entry_name} dynamic section"),
+        )
+    }
+
+    fn unstripped_symbols(&self, _label: &str, path: &Path) -> Result<String> {
+        linked_symbols(self.sdk, path)
+    }
+
+    fn verify_shader_bundle(&self, world: &str, entry_name: &str, bytes: &[u8]) -> Result<()> {
+        let path = self.extract(entry_name, bytes)?;
+        if world == "plant-life" {
+            let mut cmd = self.sdk.command(&self.sdk.cargo);
+            cmd.current_dir(self.workspace)
+                .args([
+                    "run",
+                    "--offline",
+                    "--locked",
+                    "--manifest-path",
+                    GAME_MANIFEST,
+                    "-p",
+                    "exact-game-plant-life",
+                    "--example",
+                    "bake_shaders",
+                    "--",
+                    "--verify-vulkan",
+                ])
+                .arg(&path);
+            run(
+                &mut cmd,
+                "verify plant-life Vulkan shader bundle and SPIR-V modules",
+            )?;
+            Ok(())
+        } else {
+            game::verify_bundles_with(self.workspace, self.sdk, &[path])
+        }
+    }
+}
+
+/// Normalize a Contract `app.id` into an Android package name (matching `android/hybrid/build.sh`).
+pub(crate) fn normalize_package(raw: &str) -> Result<String> {
+    let folded = raw.trim().replace('-', "_");
+    if folded.is_empty()
+        || !folded.contains('.')
+        || !folded
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_')
+    {
+        return Err(format!("invalid Android package identifier {raw:?}"));
+    }
+    Ok(folded)
+}
+
+/// Map a declared `worlds.world` crate name in `app.json` to its baked Android world name.
+pub(crate) fn map_world_crate(crate_name: &str) -> Result<Option<String>> {
+    let trimmed = crate_name.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    match trimmed {
+        "exact-game-plant-life" => Ok(Some("plant-life".into())),
+        "exact-game-drift" => Ok(Some("drift".into())),
+        "exact-game-greybox" => Ok(Some("greybox".into())),
+        other => Err(format!(
+            "unsupported Android world crate {other:?} in app.json"
+        )),
+    }
+}
+
+/// Derive expected package ID and expected world non-circularly from `<app-dir>/app.json`,
+/// applying explicit `--package` override to package only without altering world detection.
+pub(crate) fn resolve_expectations(options: &HybridVerifyOptions) -> Result<HybridExpectation> {
+    let mut app_pkg: Option<String> = None;
+    let mut app_world: Option<String> = None;
+    if let Some(app_dir) = &options.app_dir {
+        let app_json = app_dir.join("app.json");
+        if app_json.is_file() {
+            let text = fs::read_to_string(&app_json)
+                .map_err(|e| format!("read {}: {e}", app_json.display()))?;
+            let value: serde_json::Value = serde_json::from_str(&text)
+                .map_err(|e| format!("parse {}: {e}", app_json.display()))?;
+            let id = value
+                .get("app")
+                .and_then(|a| a.get("id"))
+                .and_then(|v| v.as_str())
+                .or_else(|| value.get("id").and_then(|v| v.as_str()));
+            if let Some(id) = id {
+                app_pkg = Some(normalize_package(id)?);
+            }
+            if let Some(world_crate) = value
+                .get("worlds")
+                .and_then(|w| w.get("world"))
+                .and_then(|v| v.as_str())
+            {
+                app_world = map_world_crate(world_crate)?;
+            }
+        }
+    }
+    let package = match &options.package_override {
+        Some(raw) => normalize_package(raw)?,
+        None => app_pkg.unwrap_or_else(|| "org.exact.app".into()),
+    };
+    let world = match &options.world_override {
+        Some(explicit) => explicit.clone(),
+        None => app_world,
+    };
+    let min_sdk = if world.is_some() {
+        WORLD_MIN_SDK
+    } else {
+        HYBRID_MIN_SDK
+    };
+    Ok(HybridExpectation {
+        package,
+        world,
+        min_sdk,
+        allow_cleartext: options.allow_cleartext,
+    })
+}
+
+/// Delivery-mode refusal guards in `exact_game_core::development` (LLP 1183.012 V12) that
+/// intentionally ship in release game surfaces to reject `exact.dev/` commands.
+const SURFACE_DEV_GUARDS: [&str; 5] = [
+    "exact_game_core::development::topic_reserved",
+    "exact_game_core::development::reserved",
+    "exact_game_core::development::capsule_input",
+    "exact_game_core::development::delivery",
+    "exact_game_core::development::recording",
+];
+
+fn no_surface_driver_symbols(symbols: &str) -> Result<()> {
+    if symbols.trim().is_empty() {
+        return Err(
+            "surface symbol table is empty; build libexact_surface.so with strip=false before stripping".into(),
+        );
+    }
+    let filtered: String = symbols
+        .lines()
+        .filter(|line| {
+            !line
+                .split_whitespace()
+                .last()
+                .is_some_and(|sym| SURFACE_DEV_GUARDS.contains(&sym))
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    if filtered.trim().is_empty() {
+        return Ok(());
+    }
+    verify::no_driver(&filtered)
+}
+
+/// Refuse any `naga` translator symbol in demangled or mangled `llvm-nm` output (`LLP 1224.000` D3).
+pub(crate) fn no_naga_symbols(symbols: &str) -> Result<()> {
+    if symbols.trim().is_empty() {
+        return Err(
+            "surface symbol table is empty; build libexact_surface.so with strip=false before stripping".into(),
+        );
+    }
+    for line in symbols.lines() {
+        let lower = line.to_ascii_lowercase();
+        if ["naga::", "4naga", "libnaga"]
+            .iter()
+            .any(|needle| lower.contains(needle))
+        {
+            return Err(format!(
+                "surface library linked forbidden shader translator symbol {line}; build with --cfg exact_baked_shaders"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Refuse raw WGSL shader fragments in the stripped `libexact_surface.so` bytes.
+pub(crate) fn no_wgsl_payload(bytes: &[u8]) -> Result<()> {
+    for needle in [
+        b"@vertex" as &[u8],
+        b"@fragment",
+        b"fn vs_main",
+        b"fn fs_main",
+    ] {
+        if bytes.windows(needle.len()).any(|w| w == needle) {
+            let text = String::from_utf8_lossy(needle);
+            return Err(format!(
+                "{SURFACE_LIB} contains raw WGSL marker `{text}`; build with --cfg exact_baked_shaders"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Refuse any shared library in `llvm-readelf --dynamic` not provided by the Android platform.
+pub(crate) fn check_platform_needed(entry_name: &str, dynamic: &str) -> Result<()> {
+    let needed: Vec<_> = dynamic
+        .lines()
+        .filter(|line| line.contains("(NEEDED)"))
+        .filter_map(|line| line.split_once("Shared library: [")?.1.strip_suffix(']'))
+        .collect();
+    if needed.is_empty() {
+        return Err(format!("{entry_name} names no needed platform library"));
+    }
+    if let Some(bad) = needed.iter().find(|name| !PLATFORM.contains(name)) {
+        return Err(format!(
+            "{entry_name} needs {bad}, which Android does not provide; link it statically"
+        ));
+    }
+    Ok(())
+}
+
+/// Refuse `android:usesCleartextTraffic="true"` on `<application>` unless explicitly opted in.
+pub(crate) fn check_cleartext(tree: &str, allow_cleartext: bool) -> Result<()> {
+    let mut lines = tree.lines();
+    let application = lines.find(|line| line.starts_with("      E: application "));
+    let cleartext: Vec<_> = lines
+        .by_ref()
+        .take_while(|line| line.starts_with("        A: "))
+        .filter_map(|line| {
+            line.strip_prefix(
+                "        A: http://schemas.android.com/apk/res/android:usesCleartextTraffic(0x010104ec)=",
+            )
+        })
+        .collect();
+    if application.is_none() {
+        return Err("AndroidManifest.xml is missing <application>; rebuild the manifest".into());
+    }
+    if !allow_cleartext && cleartext.iter().any(|v| *v == "true") {
+        return Err(
+            "release hybrid APK enables android:usesCleartextTraffic=true; omit cleartext traffic or pass --allow-cleartext for local dev".into(),
+        );
+    }
+    Ok(())
+}
+
+fn is_dex_entry(name: &str) -> bool {
+    if name == "classes.dex" {
+        return true;
+    }
+    name.strip_prefix("classes")
+        .and_then(|rest| rest.strip_suffix(".dex"))
+        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Verify a hybrid or embedded-world APK end to end using live SDK tools.
+pub fn verify_hybrid_apk(options: &HybridVerifyOptions) -> Result<HybridSizes> {
+    let workspace = crate::workspace()?;
+    let sdk = Sdk::resolve(&workspace, false)?;
+    let bytes = fs::read(&options.apk)
+        .map_err(|e| format!("read staged APK {}: {e}", options.apk.display()))?;
+    let scratch = tempfile::tempdir().map_err(|e| format!("create verify scratch dir: {e}"))?;
+    let tools = LiveTools {
+        sdk: &sdk,
+        workspace: &workspace,
+        apk: &options.apk,
+        scratch: scratch.path(),
+    };
+    let expected = resolve_expectations(options)?;
+    verify_hybrid_with(&bytes, options, &expected, &tools)
+}
+
+/// Core Stage 1 + Stage 2 verifier decoupled from filesystem/SDK for hostless W1 tests.
+pub(crate) fn verify_hybrid_with(
+    bytes: &[u8],
+    options: &HybridVerifyOptions,
+    expected: &HybridExpectation,
+    tools: &dyn HybridTools,
+) -> Result<HybridSizes> {
+    // Stage 1: pre-strip symbol audit on private unstripped .so copies.
+    if let Some(unstripped_android) = &options.unstripped_android {
+        let symbols = tools.unstripped_symbols(HYBRID_LIB, unstripped_android)?;
+        verify::no_driver(&symbols)?;
+    }
+    if expected.world.is_some() {
+        if let Some(unstripped_surface) = &options.unstripped_surface {
+            let symbols = tools.unstripped_symbols(SURFACE_LIB, unstripped_surface)?;
+            no_surface_driver_symbols(&symbols)?;
+            no_naga_symbols(&symbols)?;
+        }
+    } else if options.unstripped_surface.is_some() {
+        return Err(
+            "non-world hybrid app supplied an unstripped libexact_surface.so; omit world artifacts (P9)".into(),
+        );
+    }
+
+    // Stage 2: staged signed APK ZIP/ELF/DEX/shader/manifest/signature verification.
+    let invalid = "hybrid APK ZIP directory is malformed; rebuild the APK";
+    let (directory, mut index, count) = directory_in_range(bytes, 4, 16).ok_or(invalid)?;
+    let block = signature(bytes, index)
+        .ok_or("hybrid APK signature block is missing or malformed; sign with apksigner")?;
+    let payload_end = index - block;
+
+    let mut seen = HashSet::with_capacity(count);
+    let mut sizes = HybridSizes {
+        apk: bytes.len() as u64,
+        signature: block as u64,
+        ..HybridSizes::default()
+    };
+    let mut android_lib: Option<&[u8]> = None;
+    let mut surface_lib: Option<&[u8]> = None;
+    let mut dex_entries: Vec<&[u8]> = Vec::new();
+    let mut world_name_bytes: Option<&[u8]> = None;
+    let mut shader_entry: Option<(&str, &[u8])> = None;
+    let expected_shader_path = expected
+        .world
+        .as_ref()
+        .map(|w| format!("assets/{w}.shaders"));
+
+    for _ in 0..count {
+        let central = bytes
+            .get(index..directory)
+            .filter(|row| row.len() >= 46 && row.starts_with(b"PK\x01\x02"))
+            .ok_or(invalid)?;
+        if half(central, 8) & 8 != 0 {
+            return Err(
+                "hybrid APK ZIP data descriptors are unsupported; rebuild with the SDK pipeline"
+                    .into(),
+            );
+        }
+        let (item, length) = entry(bytes, payload_end, central).ok_or(invalid)?;
+        index += length;
+        if !seen.insert(item.name) {
+            return Err(format!("duplicate hybrid APK entry {}", item.name));
+        }
+        let len = item.data.len() as u64;
+        match item.name {
+            "AndroidManifest.xml" => sizes.resources += len,
+            "resources.arsc" => {
+                if item.method != 0 {
+                    return Err("resources.arsc must be stored uncompressed".into());
+                }
+                sizes.resources += len;
+            }
+            HYBRID_PLAN => {
+                if item.data.is_empty() {
+                    return Err("assets/app.plan is empty".into());
+                }
+                sizes.plan += len;
+            }
+            HYBRID_ADMISSION => sizes.plan += len,
+            name if is_dex_entry(name) => {
+                if item.method != 0 {
+                    return Err(format!("{name} must be stored uncompressed (zip -0)"));
+                }
+                sizes.dex += len;
+                dex_entries.push(item.data);
+            }
+            HYBRID_LIB => {
+                if item.method != 0 {
+                    return Err(format!("{HYBRID_LIB} must be stored uncompressed (zip -0)"));
+                }
+                elf(item.data)?;
+                sizes.android_library = len;
+                android_lib = Some(item.data);
+            }
+            SURFACE_LIB => {
+                if expected.world.is_none() {
+                    return Err(format!(
+                        "non-world APK leaked {SURFACE_LIB} (violates P9 zero-world isolation)"
+                    ));
+                }
+                if item.method != 0 {
+                    return Err(format!(
+                        "{SURFACE_LIB} must be stored uncompressed (zip -0)"
+                    ));
+                }
+                elf(item.data)?;
+                no_wgsl_payload(item.data)?;
+                sizes.surface_library = len;
+                surface_lib = Some(item.data);
+            }
+            WORLD_NAME_ASSET => {
+                if expected.world.is_none() {
+                    return Err(format!(
+                        "non-world APK leaked {WORLD_NAME_ASSET} (violates P9 zero-world isolation)"
+                    ));
+                }
+                if item.method != 0 {
+                    return Err(format!("{WORLD_NAME_ASSET} must be stored uncompressed"));
+                }
+                sizes.plan += len;
+                world_name_bytes = Some(item.data);
+            }
+            name if expected_shader_path.as_deref() == Some(name) => {
+                if item.method != 0 {
+                    return Err(format!(
+                        "{name} must be stored uncompressed (aapt2 -0 .shaders)"
+                    ));
+                }
+                sizes.shaders += len;
+                shader_entry = Some((name, item.data));
+            }
+            name if name.starts_with("assets/") && name.ends_with(".shaders") => {
+                return Err(format!(
+                    "unexpected shader bundle entry {name} (expected {:?})",
+                    expected_shader_path
+                ));
+            }
+            name => {
+                return Err(format!(
+                    "unexpected hybrid APK entry {name}; remove v1 META-INF or unallowlisted assets"
+                ));
+            }
+        }
+    }
+    if index != directory {
+        return Err(invalid.into());
+    }
+    if !seen.contains("AndroidManifest.xml")
+        || !seen.contains("resources.arsc")
+        || !seen.contains(HYBRID_PLAN)
+        || dex_entries.is_empty()
+        || android_lib.is_none()
+    {
+        return Err("required hybrid APK entries are missing".into());
+    }
+
+    // Dynamic NEEDED checks on stored ELF libraries.
+    let android_dyn = tools.needed(HYBRID_LIB, android_lib.unwrap())?;
+    check_platform_needed(HYBRID_LIB, &android_dyn)?;
+
+    // DEX class-definition P9 isolation / presence check.
+    let has_world_surface_class = dex_entries
+        .iter()
+        .any(|dex| game::defines(dex, WORLD_SURFACE_CLASS).is_ok());
+
+    if let Some(world) = &expected.world {
+        let surf =
+            surface_lib.ok_or_else(|| format!("world app {world:?} is missing {SURFACE_LIB}"))?;
+        let surf_dyn = tools.needed(SURFACE_LIB, surf)?;
+        check_platform_needed(SURFACE_LIB, &surf_dyn)?;
+        let raw_name = world_name_bytes
+            .ok_or_else(|| format!("world app {world:?} is missing {WORLD_NAME_ASSET}"))?;
+        let actual_world = std::str::from_utf8(raw_name)
+            .map_err(|_| format!("{WORLD_NAME_ASSET} is not valid UTF-8"))?
+            .trim();
+        if actual_world != world {
+            return Err(format!(
+                "{WORLD_NAME_ASSET} contains {actual_world:?}, expected {world:?}"
+            ));
+        }
+        let (shader_name, shader_bytes) = shader_entry
+            .ok_or_else(|| format!("world app {world:?} is missing assets/{world}.shaders"))?;
+        game::shader_bundle(shader_name, shader_bytes)?;
+        tools.verify_shader_bundle(world, shader_name, shader_bytes)?;
+        if !has_world_surface_class {
+            return Err(format!(
+                "world app {world:?} DEX is missing {WORLD_SURFACE_CLASS}"
+            ));
+        }
+    } else if has_world_surface_class {
+        return Err(format!(
+            "non-world APK DEX leaked {WORLD_SURFACE_CLASS} (violates P9 zero-world isolation)"
+        ));
+    }
+
+    // Cryptographic signature, alignment, badging, extractNativeLibs, and cleartext policy.
+    let (badge, tree) = tools.inspect()?;
+    launchable(
+        &badge,
+        &expected.package,
+        expected.min_sdk,
+        TARGET_SDK,
+        HYBRID_ACTIVITY,
+    )?;
+    native_extraction(&tree)?;
+    check_cleartext(&tree, expected.allow_cleartext)?;
+
+    let accounted = sizes.android_library
+        + sizes.surface_library
+        + sizes.dex
+        + sizes.resources
+        + sizes.plan
+        + sizes.shaders
+        + sizes.signature;
+    sizes.zip_overhead = sizes.apk.checked_sub(accounted).ok_or(invalid)?;
+    Ok(sizes)
+}

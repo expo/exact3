@@ -165,13 +165,21 @@ pub(crate) struct Entry<'a> {
 // at most six entries: manifest, resources, dex, library, plan and a delivery bootstrap; the
 // game package six: manifest, resources, dex, library and two shader bundles.
 pub(crate) fn directory(bytes: &[u8]) -> Option<(usize, usize, usize)> {
+    directory_in_range(bytes, 3, 6)
+}
+
+pub(crate) fn directory_in_range(
+    bytes: &[u8],
+    min: usize,
+    max: usize,
+) -> Option<(usize, usize, usize)> {
     let end = bytes.len().checked_sub(22)?;
     let record = &bytes[end..];
     let offset = word(record, 16) as usize;
     let count = half(record, 10) as usize;
     (record.starts_with(b"PK\x05\x06\0\0\0\0")
         && half(record, 8) as usize == count
-        && (3..=6).contains(&count)
+        && (min..=max).contains(&count)
         && half(record, 20) == 0
         && offset.checked_add(word(record, 12) as usize)? == end)
         .then_some((end, offset, count))

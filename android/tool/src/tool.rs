@@ -4,6 +4,7 @@ mod activity;
 mod build;
 mod delivery;
 mod game;
+mod hybrid_verify;
 mod ledger;
 mod sdk;
 mod verify;
@@ -58,6 +59,7 @@ pub use build::build;
 pub use game::{
     build_game, build_game_with_key, game_signer, verify_bundles, verify_game_apk, GameSizes,
 };
+pub use hybrid_verify::{verify_hybrid_apk, HybridSizes, HybridVerifyOptions};
 
 fn workspace() -> Result<std::path::PathBuf> {
     Path::new(env!("CARGO_MANIFEST_DIR"))
