@@ -310,6 +310,23 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.core.turn(|t| t.set_intrinsic_size(id, size))?;
         Ok(())
     }
+    /// Cover or uncover native route headers in layout without mutating authored styles.
+    pub fn set_covered_headers(
+        &mut self,
+        leaving: &[SlotId],
+        entering: &[SlotId],
+    ) -> Result<(), exact_core::CoreVerdict> {
+        self.core.turn(|t| {
+            for &id in leaving {
+                t.set_covered(id, false)?;
+            }
+            for &id in entering {
+                t.set_covered(id, true)?;
+            }
+            Ok(())
+        })?;
+        Ok(())
+    }
     /// Close an open modal dialog by `id` (for host-driven Escape / backdrop dismiss).
     pub fn close_modal(&mut self, id: &str) -> bool {
         let Some(state) = self.state.as_mut() else {

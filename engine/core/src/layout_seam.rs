@@ -306,10 +306,12 @@ pub enum LayoutKind {
     TableFoot,
     TableRow,
     TableCell,
+    /// A top-layer popover laid out out-of-flow in its own viewport containing block (`fit-content`).
+    Popover,
 }
 impl LayoutKind {
     /// Every kind a plan or a wire can mount, in wire order.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::Container,
         Self::Text,
         Self::Field,
@@ -332,7 +334,11 @@ impl LayoutKind {
         Self::TableFoot,
         Self::TableRow,
         Self::TableCell,
+        Self::Popover,
     ];
+    pub fn is_top_layer(self) -> bool {
+        matches!(self, Self::Dialog | Self::Popover)
+    }
     pub fn is_text(self) -> bool {
         matches!(
             self,
@@ -972,11 +978,7 @@ impl LayoutSeam {
         if let Some(d) = driver.as_mut() {
             let mut next = before;
             while let Some(b) = next {
-                if self
-                    .rows
-                    .get(b)
-                    .is_some_and(|r| r.kind == LayoutKind::Dialog)
-                {
+                if self.rows.get(b).is_some_and(|r| r.kind.is_top_layer()) {
                     next = self.rows.get(b).and_then(|r| r.next);
                 } else {
                     break;

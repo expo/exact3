@@ -737,20 +737,9 @@ fn secure_field_sites_mask_plain_and_captured_turns() {
 "#;
     let secure = contract::compile(source).unwrap();
     let report = exact_core_link::admit(&secure).unwrap();
-    assert_eq!(report.missing.get("value.prop.type"), Some(&2));
-    // Use the ordinary evaluator with the secure plan's real publication and input
-    // sites. This test link exercises masking while public admission refuses the plan.
-    let evaluator =
-        contract::compile(&source.replace("type=\"password\"", "type=\"text\"")).unwrap();
+    assert!(report.missing.is_empty(), "{:?}", report.missing);
     for captured in [false, true] {
-        let mut host = Host::new(&evaluator);
-        let links = exact_core_link::DYNAMIC;
-        host.engine.sites = publication::Sites::new(
-            exact_core_plan::PlanRef::new(secure.clone()),
-            &report.used,
-            links,
-        )
-        .unwrap();
+        let mut host = Host::new(&secure);
         host.engine.open("/").unwrap();
         host.apply(&Op::Present);
         let identity = captured.then(|| host.engine.shown_identity());

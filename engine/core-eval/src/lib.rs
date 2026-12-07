@@ -21,6 +21,7 @@ mod bounds;
 mod callback;
 pub mod calls;
 mod expressions;
+mod native_props;
 mod record;
 pub use record::untyped;
 /// The `en-US` formatters, one source with the current engine's linked `format` module.
@@ -627,6 +628,26 @@ pub mod op {
         let value = f.pop(s.pc)?;
         f.scope.store(SlotsId(slot), value, s.pc)
     }
+    pub fn native_props(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        let count = (s.operand as usize)
+            .checked_mul(2)
+            .ok_or(Trap::StackUnderflow { pc: s.pc })?;
+        let start = f
+            .stack
+            .len()
+            .checked_sub(count)
+            .ok_or(Trap::StackUnderflow { pc: s.pc })?;
+        let pairs = f.stack.split_off(start);
+        let json = native_props::serialize(&pairs).ok_or(Trap::TypeMismatch {
+            pc: s.pc,
+            op: Opcode::NativeProps,
+        })?;
+        if json.len() > exact_plan::strings::MAX_STRING {
+            return Err(Trap::StringTooLong { pc: s.pc });
+        }
+        f.stack.push(Value::str(&json));
+        Ok(())
+    }
     pub fn finish(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         if !f.callbacks.is_empty() {
             return Err(Trap::Malformed { pc: s.pc });
@@ -664,7 +685,7 @@ handlers! {
     Lt => less, Le => at_most, Gt => greater, Ge => at_least, Not => not, JumpIfNone => if_none, Pop => pop, Unwrap => unwrap,
     Jump => jump, JumpIfFalse => conditional, LoadItem => item, LoadBound => bound, LoadIndex => index, LoadParam => param,
     BindLocal => bind, LoadLocal => local, DropLocal => drop_local, Map => map, Filter => filter,
-    Record => record, List => list, Some => some, None => none,
+    Record => record, List => list, NativeProps => native_props, Some => some, None => none,
 }
 
 /// Decode one validated wire instruction using the format's operand table.

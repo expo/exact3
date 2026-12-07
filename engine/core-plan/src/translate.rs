@@ -91,10 +91,7 @@ fn binding_in<const SELECT: u32>(
         {
             None
         }
-        (Lower::ControlType, Value::Str(s)) => (links.style_column
-            == Some(crate::StyleColumn::Terminal)
-            || !plan.str(s).eq_ignore_ascii_case("password"))
-        .then_some(Binding::NoLayout),
+        (Lower::ControlType, Value::Str(_)) => Some(Binding::NoLayout),
         (Lower::Property(Field::Role | Field::String(_)), Value::Str(_)) => Some(Binding::NoLayout),
         (Lower::Metadata, _) if SELECT & crate::LISTS != 0 => Some(Binding::NoLayout),
         // A style row another host honours: its literal is held by the plan and read by
@@ -131,7 +128,9 @@ fn binding_in<const SELECT: u32>(
                 crate::Declaration::Shadows(_) => {
                     Some(Binding::Paint(crate::paint::PaintField::Shadows))
                 }
-                crate::Declaration::EmptyShadow => Some(Binding::NoLayout),
+                crate::Declaration::EmptyShadow | crate::Declaration::Clear => {
+                    Some(Binding::NoLayout)
+                }
                 crate::Declaration::Paint(op) => Some(Binding::Paint(op.field)),
                 _ => None,
             }
@@ -199,6 +198,27 @@ pub fn linked_literal(
     }
 }
 
+/// Whether a style literal resolves to clearing the property in `links`' column (e.g. a
+/// platform metric whose value is `unset`).
+pub(crate) fn clears_literal(p: &Plan, b: &exact_plan::BindingsRow, links: crate::Links) -> bool {
+    if b.kind != exact_plan::BindingKind::Style {
+        return false;
+    }
+    let key = binding_name(b);
+    let Some(rule @ Lower::Style(_)) =
+        crate::support::lookup(&key).or_else(|| crate::terminal_style(&key))
+    else {
+        return false;
+    };
+    let Ok(v) = code::Scan::default().literal(p.code(b.expr)) else {
+        return false;
+    };
+    matches!(
+        binding::<{ crate::STYLED }>(p, b, rule, v, links),
+        Some(Binding::Clear(_))
+    )
+}
+
 /// Whether a style declaration can name a text style: a literal that is one, as a mount
 /// reads it, or a closed alternative of a computed one. A product whose plan has such a
 /// declaration links the named styles' reader, and no other product does.
@@ -235,7 +255,14 @@ fn measures_text(b: &exact_plan::BindingsRow) -> bool {
     b.kind == exact_plan::BindingKind::Style
         && matches!(
             crate::support::lookup(&binding_name(b)).and_then(|rule| rule.style()),
-            Some(P::LETTER_SPACING | P::LINE_CLAMP | P::WHITE_SPACE | P::TEXT_OVERFLOW)
+            Some(
+                P::LETTER_SPACING
+                    | P::LINE_CLAMP
+                    | P::WHITE_SPACE
+                    | P::TEXT_OVERFLOW
+                    | P::OVERFLOW_WRAP
+                    | P::HYPHENS
+            )
         )
 }
 
@@ -264,6 +291,7 @@ pub(super) fn with_support(
         let resource = match linked_literal(p, &b, links) {
             Some(StyleValue::GridColumns(_)) => "a grid template",
             Some(StyleValue::Inset(_)) => "a safe-area inset",
+            Some(StyleValue::Math(_)) => "a calculated length",
             // The program below measures text with no typography rows.
             _ if measures_text(&b) => "measurement typography",
             _ => continue,
@@ -351,6 +379,7 @@ pub(super) fn scene<const SELECT: u32>(
                 _ if crate::sites::button(p, &n) => LayoutKind::Button,
                 _ if crate::sites::button_box(p, &n) => LayoutKind::ButtonBox,
                 _ if crate::sites::dialog_block(p, &n) => LayoutKind::Dialog,
+                _ if crate::sites::popover_block(p, &n) => LayoutKind::Popover,
                 _ => kind,
             }
         };

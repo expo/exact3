@@ -84,7 +84,7 @@ fn compare_calling_plan(plan: Plan, edits: usize, ports: &[&str]) -> Outcome {
         7,
         Box::new(Measurer),
         VIEWPORT,
-        Links::ALL,
+        reference_links(),
     ) {
         Ok(e) => Host::new(e, &plan),
         Err(e) => {

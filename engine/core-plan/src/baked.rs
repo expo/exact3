@@ -4,7 +4,7 @@
 #[allow(unused_imports)]
 use crate::vocab::no_std_prelude::*;
 use crate::{translate, Links, PlanRef};
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use exact_core::style_ir::{literal::Literal, StylePropId, StyleValue};
 use exact_plan::{BindingKind, BindingsRow, Plan};
 
@@ -46,6 +46,30 @@ impl exact_core::style_ir::literal::Baked for Mounted {
             crate::Declaration::Set(v) => Some(v),
             _ => None,
         }
+    }
+    fn clears(&self, p: StylePropId, written: bool, value: Literal<'_>) -> bool {
+        if self
+            .values
+            .as_ref()
+            .is_some_and(|v| v.clears(p, written, value))
+        {
+            return true;
+        }
+        let Some((parse, bindings)) = self.dynamic.as_ref() else {
+            return false;
+        };
+        let Some(binding) = bindings.get(&(p, written)) else {
+            return false;
+        };
+        let val = match value {
+            Literal::Number(n) => exact_plan::Value::Number(n),
+            Literal::Str(s) => exact_plan::Value::str(s),
+            Literal::Bool(b) => exact_plan::Value::Bool(b),
+        };
+        matches!(
+            parse(&self.plan, binding, &val),
+            Some(crate::Declaration::Clear)
+        )
     }
     fn paint(&self, declaration: u32, ordinal: u16, value: Literal<'_>) -> Option<u32> {
         self.paint
@@ -112,6 +136,7 @@ pub type Prepare = fn(&Plan, Links) -> Option<Box<dyn exact_core::style_ir::lite
 struct Values {
     numbers: BTreeMap<(StylePropId, bool, u64), StyleValue>,
     strings: BTreeMap<(StylePropId, bool), BTreeMap<String, StyleValue>>,
+    clears: BTreeMap<(StylePropId, bool), BTreeSet<String>>,
 }
 impl exact_core::style_ir::literal::Baked for Values {
     fn get(&self, p: StylePropId, written: bool, value: Literal<'_>) -> Option<StyleValue> {
@@ -121,6 +146,16 @@ impl exact_core::style_ir::literal::Baked for Values {
             _ => None,
         }
         .copied()
+    }
+
+    fn clears(&self, p: StylePropId, written: bool, value: Literal<'_>) -> bool {
+        match value {
+            Literal::Str(s) => self
+                .clears
+                .get(&(p, written))
+                .is_some_and(|set| set.contains(s)),
+            _ => false,
+        }
     }
 
     fn paint(&self, _: u32, _: u16, _: Literal<'_>) -> Option<u32> {
@@ -244,11 +279,25 @@ fn prepare_with<const SELECT: u32>(
             };
             if let Some(typed) = translate::linked_literal(p, &b, links) {
                 table.insert(prop, b.written, crate::literal_value(p, &b)?, typed)?;
+            } else if translate::clears_literal(p, &b, links) {
+                if let Some(s) =
+                    crate::literal_value(p, &b).and_then(|v| v.as_str().map(str::to_owned))
+                {
+                    table.clears.entry((prop, b.written)).or_default().insert(s);
+                }
             } else if node.arm.is_some() && crate::literal_value(p, &b).is_none() {
                 let unit = links.styles?;
                 if let Some(forms) = crate::guarded_forms::<SELECT>(p, &b, unit.parse) {
                     for (v, d) in forms {
-                        if let Some(typed) = selected_in(prop, &v, &d, unit.named) {
+                        if matches!(d, crate::Declaration::Clear) {
+                            if let Some(s) = v.as_str() {
+                                table
+                                    .clears
+                                    .entry((prop, b.written))
+                                    .or_default()
+                                    .insert(s.to_owned());
+                            }
+                        } else if let Some(typed) = selected_in(prop, &v, &d, unit.named) {
                             table.insert(prop, b.written, v, typed)?;
                         }
                     }
@@ -261,5 +310,6 @@ fn prepare_with<const SELECT: u32>(
             }
         }
     }
-    (!table.numbers.is_empty() || !table.strings.is_empty()).then(|| Box::new(table) as _)
+    (!table.numbers.is_empty() || !table.strings.is_empty() || !table.clears.is_empty())
+        .then(|| Box::new(table) as _)
 }

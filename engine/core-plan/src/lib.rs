@@ -1243,8 +1243,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                     && b.id == crate::vocab::PropId::Type as u16
                     && direct(p.code(b.expr), Opcode::Str).is_some_and(|s| {
                         let word = p.str(exact_plan::StrId(s));
-                        !(links.style_column == Some(StyleColumn::Terminal)
-                            && word.eq_ignore_ascii_case("password"))
+                        !word.eq_ignore_ascii_case("password")
                             && !catalog::KEYBOARDS
                                 .iter()
                                 .any(|k| k.eq_ignore_ascii_case(word))

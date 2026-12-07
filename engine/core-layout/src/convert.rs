@@ -15,7 +15,12 @@ use exact_layout::*;
 
 impl CoreLayoutDriver {
     #[inline(never)]
-    fn box_length(&mut self, value: StyleValue) -> Result<LengthValue, CoreFault> {
+    fn box_length(
+        &mut self,
+        value: StyleValue,
+        signed: bool,
+        initial: LengthValue,
+    ) -> Result<LengthValue, CoreFault> {
         Ok(match value {
             StyleValue::Auto => LengthValue::Auto,
             StyleValue::Length(n) => LengthValue::Px(n as f32 / 64.),
@@ -28,6 +33,7 @@ impl CoreLayoutDriver {
                 fraction: 0.,
                 percent: AuthoredPercentage::from_basis_points(c.basis_points),
             })),
+            StyleValue::Math(id) => self.resolve_math(id, signed, initial)?,
             _ => return Err(CoreFault::MalformedStyle),
         })
     }
@@ -104,23 +110,23 @@ impl CoreLayoutDriver {
                 [LengthValue::Auto; 4]
             } else {
                 [
-                    self.box_length(style.insets[0])?,
-                    self.box_length(style.insets[1])?,
-                    self.box_length(style.insets[2])?,
-                    self.box_length(style.insets[3])?,
+                    self.box_length(style.insets[0], true, LengthValue::Auto)?,
+                    self.box_length(style.insets[1], true, LengthValue::Auto)?,
+                    self.box_length(style.insets[2], true, LengthValue::Auto)?,
+                    self.box_length(style.insets[3], true, LengthValue::Auto)?,
                 ]
             },
             size: [
-                self.box_length(style.width)?,
-                self.box_length(style.height)?,
+                self.box_length(style.width, false, LengthValue::Auto)?,
+                self.box_length(style.height, false, LengthValue::Auto)?,
             ],
             min_size: [
-                self.box_length(style.limits[0][0])?,
-                self.box_length(style.limits[0][1])?,
+                self.box_length(style.limits[0][0], false, LengthValue::Auto)?,
+                self.box_length(style.limits[0][1], false, LengthValue::Auto)?,
             ],
             max_size: [
-                self.box_length(style.limits[1][0])?,
-                self.box_length(style.limits[1][1])?,
+                self.box_length(style.limits[1][0], false, LengthValue::Auto)?,
+                self.box_length(style.limits[1][1], false, LengthValue::Auto)?,
             ],
             box_sizing: if style.border_box {
                 BoxSizing::BorderBox
@@ -128,16 +134,16 @@ impl CoreLayoutDriver {
                 BoxSizing::ContentBox
             },
             padding: [
-                self.box_length(style.padding[0])?,
-                self.box_length(style.padding[1])?,
-                self.box_length(style.padding[2])?,
-                self.box_length(style.padding[3])?,
+                self.box_length(style.padding[0], false, LengthValue::Px(0.))?,
+                self.box_length(style.padding[1], false, LengthValue::Px(0.))?,
+                self.box_length(style.padding[2], false, LengthValue::Px(0.))?,
+                self.box_length(style.padding[3], false, LengthValue::Px(0.))?,
             ],
             margin: [
-                self.box_length(style.margin[0])?,
-                self.box_length(style.margin[1])?,
-                self.box_length(style.margin[2])?,
-                self.box_length(style.margin[3])?,
+                self.box_length(style.margin[0], true, LengthValue::Px(0.))?,
+                self.box_length(style.margin[1], true, LengthValue::Px(0.))?,
+                self.box_length(style.margin[2], true, LengthValue::Px(0.))?,
+                self.box_length(style.margin[3], true, LengthValue::Px(0.))?,
             ],
             border: LayoutSides {
                 top: border_side(0)?,
@@ -158,10 +164,10 @@ impl CoreLayoutDriver {
             },
             flex_grow: style.grow(),
             flex_shrink: style.shrink(),
-            flex_basis: self.box_length(style.flex_basis)?,
+            flex_basis: self.box_length(style.flex_basis, false, LengthValue::Auto)?,
             gap: [
-                self.box_length(style.gap[1])?,
-                self.box_length(style.gap[0])?,
+                self.box_length(style.gap[1], false, LengthValue::Px(0.))?,
+                self.box_length(style.gap[0], false, LengthValue::Px(0.))?,
             ],
             align_items: match style.align {
                 Align::Start => AlignItems::Start,
@@ -225,6 +231,9 @@ impl CoreLayoutDriver {
         }
         if kind == LayoutKind::Dialog {
             self.apply_dialog_style(&mut out);
+        }
+        if kind == LayoutKind::Popover {
+            self.apply_popover_style(&mut out);
         }
         if kind == LayoutKind::TableCell {
             crate::table::apply_cell_padding(style, self.terminal_tables, &mut out);

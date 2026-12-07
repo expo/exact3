@@ -290,6 +290,7 @@ grow = [
   [285, "Admit SVG viewports/shapes, vector fill/stroke paint, CSS aspect-ratio, and currentColor border sides in Core with Core-vs-Interim tests."],
   [394, "Add plan-selected gesture commit native event intake, pre-queue byte caps, finite domain validation, and CoreEngine multi-arg commit dispatch (LLP 1215.003)."],
   [1253, "Admit HTML table layout (table, caption, thead, tbody, tfoot, tr, th, td, colspan, rowspan) in Core with Core-vs-Interim tests."],
+  [1095, "Admit NativeProps, CSS math/env(), inset-grouped list metrics, password inputs, top-layer popovers, overflow-wrap/hyphens, covered native route headers, and duo-lab/app with Core-vs-Interim tests."],
 ]
 
 [[piece]]
@@ -846,6 +847,7 @@ grow = [
   [111, "Classify every collapsible byte in one vectorized pass, and drop emptied leading dense page chunks, each with its check."],
   [144, "Undo a reparent across parents in two steps, hold at most 64 dense page chunks and free the slots of each emptied one in its removal, and hand a finished receipt's directory to the arena, each with its check."],
   [210, "Compact SparseIndex nodes in O(1) on removal so drained demoted chunks release storage, and preserve exact_core_no_std support."],
+  [2, "Expose LayoutJob::intern_calc_value for host-resolved CSS math calculations."],
 ]
 
 [[piece]]

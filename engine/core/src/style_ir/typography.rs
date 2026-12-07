@@ -12,6 +12,9 @@ pub struct TypographyRows {
     pub whitespace: u8,
     pub overflow: u8,
     pub decoration: u8,
+    pub overflow_wrap: u8,
+    /// `0` = unset (`manual`), otherwise `1 + Hyphens` wire ordinal (`1=none, 2=manual, 3=auto`).
+    pub hyphens: u8,
 }
 
 impl ComputedStyle {
@@ -55,7 +58,9 @@ impl ComputedStyle {
                 (P::LINE_CLAMP, Some(V::Integer(n))) => rows.clamp = n,
                 (P::WHITE_SPACE, Some(V::Keyword(n))) => rows.whitespace = n as u8,
                 (P::TEXT_OVERFLOW, Some(V::Keyword(n))) => rows.overflow = n as u8,
-                _ => break,
+                (P::OVERFLOW_WRAP, Some(V::Keyword(n))) => rows.overflow_wrap = n as u8,
+                (P::HYPHENS, Some(V::Keyword(n))) => rows.hyphens = n as u8 + 1,
+                _ => continue,
             }
         }
         (rows != TypographyRows::default()).then_some(rows)
@@ -82,14 +87,24 @@ impl ComputedStyle {
         if self.effective_decoration() != other.effective_decoration() {
             return true;
         }
-        [P::LETTER_SPACING, P::WHITE_SPACE]
-            .iter()
-            .any(|&p| self.extension(p) != other.extension(p))
+        [
+            P::LETTER_SPACING,
+            P::WHITE_SPACE,
+            P::OVERFLOW_WRAP,
+            P::HYPHENS,
+        ]
+        .iter()
+        .any(|&p| self.extension(p) != other.extension(p))
     }
 
     pub(super) fn finish_typography(&mut self, parent: Option<&Self>) -> Result<(), CoreFault> {
         let Some(parent) = parent else { return Ok(()) };
-        for p in [P::LETTER_SPACING, P::WHITE_SPACE] {
+        for p in [
+            P::LETTER_SPACING,
+            P::WHITE_SPACE,
+            P::OVERFLOW_WRAP,
+            P::HYPHENS,
+        ] {
             if let Some(value) = parent.extension(p).filter(|_| self.extension(p).is_none()) {
                 self.set_extension(p, value)?;
             }

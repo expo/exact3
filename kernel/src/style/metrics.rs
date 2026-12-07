@@ -32,7 +32,8 @@
 //! @ref LLP 1115.002 D6, D8.4
 //! @ref LLP 1115.000 D17
 
-use crate::generated::{Metric, MetricKind, MetricValue, StyleCodec, StyleId, METRICS};
+pub use crate::generated::MetricValue;
+use crate::generated::{Metric, MetricKind, StyleCodec, StyleId, METRICS};
 use crate::style::{roles, StyleValue};
 use std::sync::atomic::{AtomicU8, Ordering};
 

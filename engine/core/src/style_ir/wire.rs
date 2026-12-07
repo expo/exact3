@@ -75,6 +75,7 @@ fn read_value(tag: u8, input: &mut &[u8]) -> Result<StyleValue, CoreFault> {
             u32::from_le_bytes(bytes(input)?),
             u32::from_le_bytes(bytes(input)?),
         ]),
+        25 => V::Math(u32::from_le_bytes(bytes(input)?)),
         13 => V::Factor(u32::from_le_bytes(bytes(input)?)),
         9 if byte(input)? == 1 => V::Calc(CalcExpr {
             length: i32::from_le_bytes(bytes(input)?),
@@ -195,6 +196,10 @@ fn write_value(out: &mut Vec<u8>, value: StyleValue) {
             out.push(if matches!(value, V::Ratio(_)) { 23 } else { 24 });
             out.extend_from_slice(&w.to_le_bytes());
             out.extend_from_slice(&h.to_le_bytes());
+        }
+        V::Math(id) => {
+            out.push(25);
+            out.extend_from_slice(&id.to_le_bytes());
         }
     }
 }

@@ -94,14 +94,16 @@ pub(crate) fn quantize_terminal_style(style: &ComputedStyle) -> ComputedStyle {
 /// 44 px mobile touch target.
 fn terminal_kind(kind: LayoutKind) -> LayoutKind {
     match kind {
-        LayoutKind::Button | LayoutKind::Image | LayoutKind::Dialog | LayoutKind::Svg => {
-            LayoutKind::Container
-        }
+        LayoutKind::Button
+        | LayoutKind::Image
+        | LayoutKind::Dialog
+        | LayoutKind::Popover
+        | LayoutKind::Svg => LayoutKind::Container,
         other => other,
     }
 }
 
-struct TerminalLayoutDriver(CoreLayoutDriver);
+pub(crate) struct TerminalLayoutDriver(pub(crate) CoreLayoutDriver);
 
 /// Full solver set (block + flex + grid) with terminal cell-quantized borders, spaces,
 /// and button sizing (LLP 1211 D2).
@@ -191,6 +193,12 @@ impl LayoutDriver for TerminalLayoutDriver {
     }
     fn constrain_root(&mut self, id: SlotId, space: Constraints) -> Result<(), CoreFault> {
         self.0.constrain_root(id, space)
+    }
+    fn set_insets(&mut self, insets: [i32; 4]) -> Result<(), CoreFault> {
+        self.0.set_insets(insets)
+    }
+    fn set_covered(&mut self, id: SlotId, covered: bool) -> Result<(), CoreFault> {
+        self.0.set_covered(id, covered)
     }
     fn flush<'a>(
         &'a mut self,

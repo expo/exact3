@@ -89,7 +89,11 @@ impl Inputs {
             || row
                 .properties
                 .string(StringProperty::SemanticTag)
-                .is_some_and(|s| s == "dialog");
+                .is_some_and(|s| s == "dialog")
+            || row
+                .properties
+                .carried()
+                .is_some_and(|c| c.get(exact_kernel::PropId::Popover as u16).is_some());
         let own = if outside {
             Own {
                 outside: true,

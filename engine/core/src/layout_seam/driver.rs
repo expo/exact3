@@ -177,6 +177,15 @@ pub trait LayoutDriver: core::any::Any {
     ) -> Result<(), CoreFault> {
         Ok(())
     }
+    /// Update the viewport safe-area insets in 1/64 px (`[top, right, bottom, left]`).
+    fn set_insets(&mut self, _values: [i32; 4]) -> Result<(), CoreFault> {
+        Ok(())
+    }
+    /// Cover (`covered == true`, solver `display: none`) or uncover a box in layout without
+    /// changing its authored `ComputedStyle`.
+    fn set_covered(&mut self, _id: SlotId, _covered: bool) -> Result<(), CoreFault> {
+        Ok(())
+    }
     fn constrain_root(&mut self, id: SlotId, space: Constraints) -> Result<(), CoreFault>;
 
     /// Revalidate dirty subtrees and invoke `emit` only for nodes whose settled

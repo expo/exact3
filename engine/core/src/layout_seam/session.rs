@@ -142,6 +142,9 @@ impl CoreSession {
     pub fn set_layout_driver(&mut self, mut driver: Option<Box<dyn LayoutDriver>>) {
         if let Some(driver) = &mut driver {
             driver.set_text_source(&self.layout_links.text);
+            if let Some(insets) = self.layout.insets.as_deref() {
+                let _ = driver.set_insets(insets.values);
+            }
         }
         if let Some(previous) = core::mem::replace(&mut self.layout_links.driver, driver) {
             self.layout_links
@@ -268,6 +271,16 @@ impl Turn<'_> {
             }
             if let Some(driver) = s.layout_links.driver.as_mut() {
                 driver.set_table_span(id, row_span, span)?;
+            }
+            s.layout.needs_flush = true;
+            Ok(())
+        })
+    }
+    /// Cover (`covered == true`, solver `display: none`) or uncover a box in layout.
+    pub fn set_covered(&mut self, id: SlotId, covered: bool) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            if let Some(driver) = s.layout_links.driver.as_mut() {
+                driver.set_covered(id, covered)?;
             }
             s.layout.needs_flush = true;
             Ok(())

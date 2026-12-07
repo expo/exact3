@@ -40,6 +40,7 @@ use no_std_prelude::*;
 
 mod convert;
 mod leaf;
+pub mod math;
 mod modal;
 mod state;
 mod table;
@@ -50,6 +51,7 @@ mod unmount;
 pub use leaf::with_typography;
 #[cfg(test)]
 use leaf::CoreLeaf;
+pub use math::{with_math, MathResolver};
 use modal::viewport_style;
 pub use terminal::driver_terminal;
 use text_edit::{DriverText, TextEdit};
@@ -332,6 +334,11 @@ pub struct CoreLayoutDriver {
     /// The document root viewport, mirrored into out-of-flow modal dialog blocks.
     viewport_space: Constraints,
     viewport_space_before: Option<Constraints>,
+    safe_area: [i32; 4],
+    safe_area_before: Option<[i32; 4]>,
+    covered: BTreeSet<SlotId>,
+    covered_before: Option<BTreeSet<SlotId>>,
+    math: Option<math::MathResolver>,
     /// HTML table grids, allocated lazily only when a session mounts table parts.
     tables: Option<Box<table::Tables>>,
     tables_before: Option<Option<Box<table::Tables>>>,
@@ -409,6 +416,8 @@ impl CoreLayoutDriver {
         self.captions_before = None;
         self.intrinsic_before = None;
         self.viewport_space_before = None;
+        self.safe_area_before = None;
+        self.covered_before = None;
         self.tables_before = None;
         self.meta_saved.reclaim(self.job.arena());
         self.undo.settle();
@@ -446,6 +455,12 @@ impl CoreLayoutDriver {
         }
         if let Some(space) = self.viewport_space_before.take() {
             self.viewport_space = space;
+        }
+        if let Some(safe) = self.safe_area_before.take() {
+            self.safe_area = safe;
+        }
+        if let Some(covered) = self.covered_before.take() {
+            self.covered = covered;
         }
         if let Some(tables) = self.tables_before.take() {
             self.tables = tables;
@@ -561,6 +576,11 @@ impl CoreLayoutDriver {
             intrinsic_before: None,
             viewport_space: Constraints::default(),
             viewport_space_before: None,
+            safe_area: [0; 4],
+            safe_area_before: None,
+            covered: BTreeSet::new(),
+            covered_before: None,
+            math: None,
             tables: None,
             tables_before: None,
             terminal_tables: false,
@@ -599,9 +619,9 @@ impl CoreLayoutDriver {
         parent: Option<NodeKey>,
         space: Constraints,
     ) -> Result<NewBox, CoreFault> {
-        let modal = kind == LayoutKind::Dialog && parent.is_some();
+        let modal = kind.is_top_layer() && parent.is_some();
         let block_space = if modal { self.viewport_space } else { space };
-        let (shared, box_style) = self.styled(kind, style)?;
+        let (shared, box_style) = self.styled_for(id, kind, style)?;
         let viewport = (parent.is_none() || modal)
             .then(|| self.job.txn_insert(None, viewport_style(block_space)));
         let host = if modal { viewport } else { parent.or(viewport) };
@@ -723,7 +743,7 @@ impl CoreLayoutDriver {
         kind: LayoutKind,
         style: &ComputedStyle,
     ) -> Result<(Rc<ComputedStyle>, Rc<BoxStyle>), CoreFault> {
-        if kind == LayoutKind::Dialog {
+        if kind.is_top_layer() || math::has_math(style) {
             let mut solved = self.box_style(kind, style)?;
             solved.overflow = Overflow::computed_pair(solved.overflow);
             return Ok((Rc::new(style.clone()), Rc::new(solved)));
@@ -925,7 +945,7 @@ impl LayoutDriver for CoreLayoutDriver {
         if parent.is_none() {
             self.set_viewport_space(space);
         }
-        let modal = kind == LayoutKind::Dialog && parent.is_some();
+        let modal = kind.is_top_layer() && parent.is_some();
         let meta_space = if modal {
             Some(self.viewport_space)
         } else {
@@ -1057,7 +1077,7 @@ impl LayoutDriver for CoreLayoutDriver {
             None
         };
         self.save_meta(id);
-        let (shared, box_style) = self.styled(kind, style)?;
+        let (shared, box_style) = self.styled_for(id, kind, style)?;
         self.nodes.find_mut(&slot_key(id)).unwrap().style = shared;
         self.update_button_registration(key, kind, &box_style);
         let display = self.job.tree().style(key).display;
@@ -1145,7 +1165,7 @@ impl LayoutDriver for CoreLayoutDriver {
         let text = meta.text.clone();
         self.save_meta(id);
         self.nodes.find_mut(&slot_key(id)).unwrap().kind = kind;
-        if old_kind == LayoutKind::Dialog || kind == LayoutKind::Dialog {
+        if old_kind.is_top_layer() || kind.is_top_layer() {
             self.reparent_modal(id, key, old_kind, kind)?;
         }
         let (_, box_style) = self.styled(kind, &style)?;
@@ -1186,6 +1206,16 @@ impl LayoutDriver for CoreLayoutDriver {
         Ok(())
     }
 
+    fn set_insets(&mut self, values: [i32; 4]) -> Result<(), CoreFault> {
+        unmounted!(self, "set_insets");
+        self.update_safe_area(values)
+    }
+
+    fn set_covered(&mut self, id: SlotId, covered: bool) -> Result<(), CoreFault> {
+        unmounted!(self, "set_covered");
+        self.apply_covered(id, covered)
+    }
+
     fn constrain_root(&mut self, id: SlotId, space: Constraints) -> Result<(), CoreFault> {
         unmounted!(self, "constrain_root");
         let Some(meta) = self.nodes.find(&slot_key(id)) else {
@@ -1203,6 +1233,7 @@ impl LayoutDriver for CoreLayoutDriver {
         }
         if is_doc_root {
             self.resize_modal_blocks(space)?;
+            self.restyle_math_nodes()?;
         }
         Ok(())
     }
@@ -1425,44 +1456,9 @@ impl Drop for CoreLayoutDriver {
     }
 }
 
-/// `driver_flex_without_inline` for a plan no flex container of which is a column: it
-/// links nothing that lays a column out again from the layout it kept.
-pub fn driver_rows_without_inline() -> Box<dyn LayoutDriver> {
-    let mut reg = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
-    reg.flex = exact_layout_flex::measured_row_factory;
-    reg.register_measured_leaves();
-    Box::new(CoreLayoutDriver::new(reg, None))
-}
-
-/// `driver_flex_buttons_without_inline` for a plan no flex container of which is a column.
-pub fn driver_rows_buttons_without_inline() -> Box<dyn LayoutDriver> {
-    rows_with_buttons(false)
-}
-
-/// `driver_grid_flex_without_inline` for a plan no flex container of which is a column.
-pub fn driver_grid_rows_without_inline() -> Box<dyn LayoutDriver> {
-    let mut reg = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
-    reg.flex = exact_layout_flex::measured_row_factory;
-    table::register_grid_and_table(&mut reg);
-    reg.register_measured_leaves();
-    Box::new(CoreLayoutDriver::new(reg, None))
-}
-
-/// `driver_all_without_inline` for a plan no flex container of which is a column.
-pub fn driver_grid_rows_buttons_without_inline() -> Box<dyn LayoutDriver> {
-    rows_with_buttons(true)
-}
-
-#[inline(always)]
-fn rows_with_buttons(grid: bool) -> Box<dyn LayoutDriver> {
-    let buttons: ButtonMap = Rc::new(RefCell::new(HashMap::new()));
-    let reg = with_buttons(
-        exact_layout_block::block_factory_with_measured_leaves,
-        Some(exact_layout_flex::measured_row_factory),
-        grid,
-        buttons.clone(),
-    );
-    Box::new(CoreLayoutDriver::new(reg, Some(buttons)))
-}
+pub use modal::{
+    driver_grid_rows_buttons_without_inline, driver_grid_rows_without_inline,
+    driver_rows_buttons_without_inline, driver_rows_without_inline,
+};
 
 pub mod terminal;

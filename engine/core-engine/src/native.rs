@@ -145,7 +145,7 @@ impl Navigation {
             facts,
             children,
             name,
-            scrolls: node.node_type == NodeType::ScrollView,
+            scrolls: matches!(node.node_type, NodeType::ScrollView | NodeType::List),
             route,
         })
     }
@@ -285,7 +285,10 @@ pub(super) fn needs_dialogs(plan: &exact_plan::Plan) -> bool {
         .iter()
         .filter(|b| b.kind == exact_plan::BindingKind::Prop)
         .any(|b| {
-            if b.id == PropId::Commandfor as u16 {
+            if b.id == PropId::Commandfor as u16
+                || b.id == PropId::Popover as u16
+                || b.id == PropId::Popovertarget as u16
+            {
                 return true;
             }
             let word = if b.id == PropId::AccessibilityRole as u16 {
@@ -329,6 +332,7 @@ struct DialogRoot {
     kind: u32,
     commanded: bool,
     closes: u32,
+    popover: bool,
 }
 
 impl Dialogs {
@@ -341,9 +345,13 @@ impl Dialogs {
         let alert = props
             .string(StringProperty::RoleTokens)
             .is_some_and(|s| s == "alertdialog");
+        let has_popover = props
+            .carried()
+            .is_some_and(|c| c.get(PropId::Popover as u16).is_some());
         let commanded = props
             .string(StringProperty::SemanticTag)
-            .is_some_and(|s| s == "dialog");
+            .is_some_and(|s| s == "dialog")
+            || has_popover;
         let mut entry = DialogEntry {
             root: None,
             id: None,
@@ -362,6 +370,8 @@ impl Dialogs {
                 } else {
                     0
                 }
+            } else if has_popover {
+                3
             } else {
                 1
             };
@@ -371,6 +381,7 @@ impl Dialogs {
                 kind,
                 commanded,
                 closes,
+                popover: has_popover,
             });
         }
         if links.is_some_and(|l| l.dialog_part.is_some()) {
@@ -433,12 +444,62 @@ impl Dialogs {
         tables.sides.dialogs.clear();
         tables.sides.dialogparts.clear();
         tables.sides.invocations.clear();
+        const POPOVER_ERR: &str =
+            "popover commands are not presented by UIKit; use a dialog with show-modal or close";
+        for root in self.roots.values() {
+            if root.popover && root.kind == 3 {
+                return Err(POPOVER_ERR.into());
+            }
+        }
+        let popover_close_of = |props: &Properties| -> Option<u32> {
+            let columns = props.carried()?;
+            if columns.get(PropId::Commandfor as u16).is_some() {
+                return None;
+            }
+            let Value::Str(action) = columns.get(PropId::Popovertargetaction as u16)? else {
+                return None;
+            };
+            if !action.with_str(|s| s.eq_ignore_ascii_case("hide")) {
+                return None;
+            }
+            let Value::Str(target_name) = columns.get(PropId::Popovertarget as u16)? else {
+                return None;
+            };
+            let target = target_name.with_str(|id| {
+                self.targets
+                    .get(id)
+                    .and_then(|nodes| nodes.first().copied())
+            })?;
+            self.roots
+                .get(&target)
+                .is_some_and(|r| r.popover && r.kind != 3)
+                .then_some(target)
+        };
         for (&node, (props, _)) in &self.parts {
-            if let Some((cmd, id)) = command_of(props) {
+            let has_popovertarget = props
+                .carried()
+                .is_some_and(|c| c.get(PropId::Popovertarget as u16).is_some());
+            let popover_close = popover_close_of(props);
+            if has_popovertarget && popover_close.is_none() {
+                return Err(POPOVER_ERR.into());
+            }
+            if let Some(columns) = props.carried() {
+                if let Some(Value::Str(cmd)) = columns.get(PropId::Command as u16) {
+                    if cmd.with_str(|s| s.to_ascii_lowercase().ends_with("-popover")) {
+                        return Err(POPOVER_ERR.into());
+                    }
+                }
+            }
+            if let Some(target) = popover_close {
+                side(
+                    &mut tables.sides,
+                    Invocation::new(node, target, exact_scene::native_command("close")?),
+                );
+            } else if let Some((cmd, id)) = command_of(props) {
                 let command = match cmd {
                     Some(text) => text.with_str(|s| {
                         if s.to_ascii_lowercase().ends_with("-popover") {
-                            Err("popover commands are not presented by UIKit; use a dialog with show-modal or close".into())
+                            Err(POPOVER_ERR.into())
                         } else {
                             exact_scene::native_command(s)
                         }
@@ -475,9 +536,13 @@ impl Dialogs {
                     .zip(links.and_then(|l| l.dialog_part))
                     .map_or(Ok((None, false)), |((props, _), read)| read(props))?;
                 if item.node.kind == Kind::Button as u32 {
-                    let closes = authored
-                        .and_then(|(props, _)| close_id(props))
-                        .is_some_and(|id| root.id.as_ref() == Some(&id));
+                    let closes = if root.popover {
+                        authored.and_then(|(props, _)| popover_close_of(props)) == Some(node)
+                    } else {
+                        authored
+                            .and_then(|(props, _)| close_id(props))
+                            .is_some_and(|id| root.id.as_ref() == Some(&id))
+                    };
                     let style = if destructive {
                         2
                     } else {

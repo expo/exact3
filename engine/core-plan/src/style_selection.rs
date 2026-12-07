@@ -85,6 +85,8 @@ pub(super) fn typography_style(b: &BindingsRow) -> bool {
             StyleId::LineClamp,
             StyleId::WhiteSpace,
             StyleId::TextOverflow,
+            StyleId::OverflowWrap,
+            StyleId::Hyphens,
         ]
         .iter()
         .any(|&id| b.id == id as u16)

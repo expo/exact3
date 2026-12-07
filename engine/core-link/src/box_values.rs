@@ -85,11 +85,17 @@ pub(super) fn lower(
                 adjustment: units(points, 64.)?,
                 edge: edge as u8,
             }),
-            Dimension::Calc(percent, points) => V::Calc(CalcExpr {
-                length: units(points, 64.)?,
-                basis_points: units(percent, 100.)?,
-            }),
-            _ => return None,
+            Dimension::Region(..)
+            | Dimension::Segment(..)
+            | Dimension::Compare(_)
+            | Dimension::Viewport(..) => V::Math(super::math::intern(d)),
+            Dimension::Calc(percent, points) => match (units(points, 64.), units(percent, 100.)) {
+                (Some(length), Some(basis_points)) => V::Calc(CalcExpr {
+                    length,
+                    basis_points,
+                }),
+                _ => V::Math(super::math::intern(d)),
+            },
         },
         RowValue::Number(n)
             if p == P::SHRINK

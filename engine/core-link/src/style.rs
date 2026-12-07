@@ -14,6 +14,8 @@ use exact_plan::{BindingsRow, Plan, Value};
 
 #[path = "box_values.rs"]
 mod box_values;
+#[path = "math.rs"]
+pub mod math;
 #[path = "paint_values.rs"]
 mod paint_values;
 
@@ -48,19 +50,20 @@ pub(super) fn in_column(
     let id = exact_kernel::StyleId::from_bit(u32::from(b.id))?;
     let text = value.as_str()?;
     if let Some(row) = metrics::named(text) {
-        // A paint's metric is a role or a platform colour, which has no fixed operand.
-        if b.written || super::paint::field(id.name()).is_some() {
+        if b.written {
             return None;
         }
-        return Some(
-            match metrics::as_written(id, metrics::value(row, column))? {
-                K::Number(n) => Value::Number(n),
-                K::Text(s) => Value::str(&s),
-                K::Auto => Value::str("auto"),
-                K::Percent(n) => Value::str(&format!("{n}%")),
-                _ => return None,
-            },
-        );
+        let val = metrics::value(row, column);
+        if matches!(val, metrics::MetricValue::Text("unset")) {
+            return Some(Value::Option(None));
+        }
+        return Some(match metrics::as_written(id, val)? {
+            K::Number(n) => Value::Number(n),
+            K::Text(s) => Value::str(&s),
+            K::Auto => Value::str("auto"),
+            K::Percent(n) => Value::str(&format!("{n}%")),
+            _ => return None,
+        });
     }
     if !theme::admits(theme::Kind::Length, id) {
         return None;
@@ -120,6 +123,9 @@ fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration>
         return Some(Declaration::Shadows(ShadowList::new(layers)));
     }
     if let Some(field) = super::paint::field(id.name()) {
+        if matches!(value, Value::Option(None)) || exact_runner::bridge::unsets(binding.id, value) {
+            return Some(Declaration::Clear);
+        }
         return paint_values::parse(plan, binding, id, field, value).map(Declaration::Paint);
     }
     let box_property = super::style_operand(id).filter(|&p| box_values::supports(p));
@@ -145,6 +151,8 @@ fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration>
                 | K::WhiteSpace
                 | K::TextOverflow
                 | K::TextDecorationLine
+                | K::OverflowWrap
+                | K::Hyphens
         )
     {
         return None;
@@ -172,9 +180,12 @@ fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration>
     };
     if let Some(text) = value.as_str() {
         // Contextual lookups require a selected theme or a host colour receipt.
-        if text.to_ascii_lowercase().contains("color(--")
+        let lower = text.to_ascii_lowercase();
+        if lower.contains("color(--")
             || text.contains("-exact-platform-color(")
-            || box_property.is_some() && text.to_ascii_lowercase().contains("-exact-")
+            || (box_property.is_some()
+                && lower.contains("-exact-")
+                && !lower.contains("env(-exact-"))
             || (exact_kernel::style::theme::names(text.trim())
                 && exact_kernel::style::roles::role(text).is_none())
         {
@@ -185,6 +196,7 @@ fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration>
     if matches!(value, Value::Option(None)) || exact_runner::bridge::unsets(binding.id, value) {
         return Some(Declaration::Clear);
     }
+    math::link_segments();
     let mut patch = StyleProps::default();
     if exact_runner::bridge::set_binding_style(&mut patch, binding, value, plan).is_err() {
         if id == K::PlaceholderColor {
@@ -257,6 +269,8 @@ fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration>
         K::WhiteSpace => StyleValue::Keyword(patch.white_space as u16),
         K::TextOverflow => StyleValue::Keyword(patch.text_overflow as u16),
         K::TextDecorationLine => StyleValue::Keyword(patch.text_decoration_line as u16),
+        K::OverflowWrap => StyleValue::Keyword(patch.overflow_wrap as u16),
+        K::Hyphens => StyleValue::Keyword(patch.hyphens as u16),
         K::FontStyle => StyleValue::Keyword(patch.font_style as u16),
         K::FontFamily => StyleValue::Keyword(patch.font_family),
         K::FontVariantNumeric => StyleValue::Keyword(patch.font_variant_numeric.into()),

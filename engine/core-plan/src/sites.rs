@@ -104,6 +104,24 @@ pub(super) fn dialog_block(p: &Plan, n: &exact_plan::NodesRow) -> bool {
 pub(super) fn dialog_block(_p: &Plan, _n: &exact_plan::NodesRow) -> bool {
     false
 }
+pub(super) fn popover_block(p: &Plan, n: &exact_plan::NodesRow) -> bool {
+    if n.node_type != NodeType::View as u8 || literal_prop(p, n, PropId::Popover).is_none() {
+        return false;
+    }
+    let sticky = n
+        .bindings
+        .iter()
+        .map(|id| p.binding(id))
+        .filter(|b| {
+            b.written
+                && b.kind == BindingKind::Style
+                && b.id == crate::vocab::StyleId::PositionType as u16
+        })
+        .last()
+        .and_then(|b| crate::direct(p.code(b.expr), Opcode::Str))
+        .is_some_and(|s| p.str(StrId(s)) == "sticky");
+    !sticky
+}
 pub(crate) fn table_part(p: &Plan, n: &exact_plan::NodesRow) -> Option<LayoutKind> {
     if n.node_type != NodeType::View as u8 {
         return None;
@@ -271,6 +289,9 @@ pub(super) fn selected_layout_kind<const LISTS: bool, const ROWS: u32>(
     }
     if crate::sites::dialog_block(p, n) {
         return Some(LayoutKind::Dialog);
+    }
+    if crate::sites::popover_block(p, n) {
+        return Some(LayoutKind::Popover);
     }
     if let Some(kind) = crate::sites::table_part(p, n) {
         return Some(kind);

@@ -238,7 +238,14 @@ pub(super) fn measure_points(
             .checked_sub(1)
             .and_then(exact_kernel::TextAlign::from_wire)
             .unwrap_or(exact_kernel::TextAlign::Start);
-        let runs = [TextRun::new(r.text, style)];
+        let hyphens = r
+            .typography
+            .hyphens
+            .checked_sub(1)
+            .and_then(exact_kernel::Hyphens::from_wire)
+            .unwrap_or_default();
+        let shown = hyphens.shown(alloc::borrow::Cow::Borrowed(r.text));
+        let runs = [TextRun::new(shown, style)];
         let m = platform.measure(&TextMeasureRequest {
             runs: &runs,
             paragraph: Paragraph {
@@ -253,6 +260,9 @@ pub(super) fn measure_points(
                 } else {
                     plain.text_overflow
                 },
+                overflow_wrap: exact_kernel::OverflowWrap::from_wire(r.typography.overflow_wrap)
+                    .unwrap_or_default(),
+                hyphens,
                 white_space: field_white_space(
                     r.field,
                     if r.typography.whitespace != 0 {

@@ -298,7 +298,8 @@ impl Template {
                         | LayoutKind::TableBody
                         | LayoutKind::TableFoot
                         | LayoutKind::TableRow
-                        | LayoutKind::TableCell,
+                        | LayoutKind::TableCell
+                        | LayoutKind::Popover,
                 )
             )
         {

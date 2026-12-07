@@ -80,7 +80,9 @@ impl StylePropId {
     pub const SCROLL_SNAP_TYPE: Self = Self(65);
     pub const SCROLL_SNAP_ALIGN: Self = Self(66);
     pub const ASPECT_RATIO: Self = Self(67);
-    const LAST: Self = Self::ASPECT_RATIO;
+    pub const OVERFLOW_WRAP: Self = Self(68);
+    pub const HYPHENS: Self = Self(69);
+    const LAST: Self = Self::HYPHENS;
     pub fn margin_side(self) -> Option<usize> {
         self.0
             .checked_sub(Self::MARGIN_TOP.0)
@@ -194,6 +196,7 @@ impl StylePropId {
             Self::POINTER_EVENTS => matches!(v, Keyword(0..=1)),
             Self::SCROLL_SNAP_TYPE => matches!(v, Keyword(0..=6)),
             Self::SCROLL_SNAP_ALIGN => matches!(v, Keyword(0..=15)),
+            Self::OVERFLOW_WRAP | Self::HYPHENS => matches!(v, Keyword(0..=2)),
             Self::ASPECT_RATIO => match v {
                 Auto => true,
                 Ratio([w, h]) | AutoRatio([w, h]) => {
@@ -221,13 +224,13 @@ impl StylePropId {
             | Self::MARGIN_TOP
             | Self::MARGIN_RIGHT
             | Self::MARGIN_BOTTOM
-            | Self::MARGIN_LEFT => matches!(v, Length(_) | Percent(_) | Auto | Calc(_)),
+            | Self::MARGIN_LEFT => matches!(v, Length(_) | Percent(_) | Auto | Calc(_) | Math(1..)),
             Self::WIDTH
             | Self::HEIGHT
             | Self::MIN_WIDTH
             | Self::MIN_HEIGHT
             | Self::MAX_WIDTH
-            | Self::MAX_HEIGHT => matches!(v, Length(_) | Percent(_) | Auto | Calc(_)),
+            | Self::MAX_HEIGHT => matches!(v, Length(_) | Percent(_) | Auto | Calc(_) | Math(1..)),
             Self::FONT_SIZE if matches!(v, NamedFont(id) if named::valid(id)) => true,
             Self::GAP
             | Self::ROW_GAP
@@ -236,9 +239,10 @@ impl StylePropId {
             | Self::PAD_TOP
             | Self::PAD_RIGHT
             | Self::PAD_BOTTOM
-            | Self::PAD_LEFT
-            | Self::BORDER
-            | Self::FONT_SIZE => {
+            | Self::PAD_LEFT => {
+                matches!(v, Length(_) | Percent(_) | Calc(_) | Math(1..))
+            }
+            Self::BORDER | Self::FONT_SIZE => {
                 matches!(v, Length(_) | Percent(_) | Calc(_))
             }
             Self::COLOR => matches!(v, Color(_) | ColorPair(_) | ColorRole(1..)),
@@ -341,6 +345,8 @@ pub enum StyleValue {
     Points(u32),
     Ratio([u32; 2]),
     AutoRatio([u32; 2]),
+    /// A host-interned CSS math or environment expression (`min()`, `max()`, `clamp()`, `env()`).
+    Math(u32),
 }
 impl StyleValue {
     /// The scene identity of a closed border width or style, preserved at equal geometry.
@@ -1449,7 +1455,9 @@ impl ComputedStyle {
                 | P::POINTER_EVENTS
                 | P::SCROLL_SNAP_TYPE
                 | P::SCROLL_SNAP_ALIGN
-                | P::ASPECT_RATIO,
+                | P::ASPECT_RATIO
+                | P::OVERFLOW_WRAP
+                | P::HYPHENS,
                 v,
             ) => self.set_extension(p, v)?,
             // Resolve the share against the parent's binary32 size before rounding

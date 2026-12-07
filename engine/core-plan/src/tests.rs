@@ -21,7 +21,7 @@ pub(crate) const DYNAMIC: Links = Links {
         | WINDOWS
         | TIMERS,
     style_column: Some(StyleColumn::Web),
-    layout: Some(exact_core_layout::driver_all_without_inline),
+    layout: Some(dynamic_style::math::driver_all),
     body: exact_core_eval::lower,
     run: Some(exact_core_eval::run),
     styles: Some(&StyleUnit {
@@ -61,12 +61,24 @@ fn hello() -> Plan {
 
 #[test]
 fn seeded_opcode_claim_is_refused_by_translation() {
-    let mut p = hello();
+    let mut p = Plan::decode(
+        &contract::compile(
+            "shape R\n  x: string\ncomponent App\n  resource r = items() as shape R\n  view\n    text \"hi\"\n",
+        )
+        .unwrap()
+        .encode(),
+    )
+    .unwrap();
     let start = p.code.len();
-    // An opcode the evaluator has no step for, over no operands.
-    p.code
-        .to_mut()
-        .extend([Opcode::NativeProps as u8, 0, 0, 0, 0, Opcode::Return as u8]);
+    // An opcode the evaluator has no step for.
+    p.code.to_mut().extend([
+        Opcode::CurrentResource as u8,
+        0,
+        0,
+        0,
+        0,
+        Opcode::Return as u8,
+    ]);
     p.bindings.to_mut()[0].expr = Code {
         offset: start as u32,
         len: 6,
@@ -75,11 +87,11 @@ fn seeded_opcode_claim_is_refused_by_translation() {
     let report = admit(&plan).unwrap();
     assert_eq!(
         report.missing,
-        Counts::from([("opcode.NativeProps".into(), 1)])
+        Counts::from([("opcode.CurrentResource".into(), 1)])
     );
     // Links that claim the opcode: admission accepts an opcode by the links' names.
     let claimed = Links {
-        opcodes: |name| name == "NativeProps" || exact_core_eval::supports(name),
+        opcodes: |name| name == "CurrentResource" || exact_core_eval::supports(name),
         ..DYNAMIC
     };
     assert!(inspect(
@@ -95,15 +107,17 @@ fn seeded_opcode_claim_is_refused_by_translation() {
     .unwrap()
     .missing
     .is_empty());
-    let reason = translate::with_support(
+    let reason = translate::scene::<{ u32::MAX }>(
         &plan,
         Constraints::new(640, 640),
         support::lookup,
         &mut code::Scan::default(),
         claimed,
+        false,
+        &translate::mount_order(&plan, claimed.regions),
     )
     .unwrap_err();
-    assert_eq!(reason, "translation lacks opcode.NativeProps");
+    assert_eq!(reason, "translation lacks opcode.CurrentResource");
     println!("{reason}");
 }
 

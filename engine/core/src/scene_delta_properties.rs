@@ -351,7 +351,9 @@ impl Field {
                         value,
                         Literal::Str(s)
                             if matches!(s.trim(), "" | "inherit" | "unset" | "initial")
-                    ) =>
+                    ) || turn
+                        .baked
+                        .is_some_and(|b| b.clears(property, written, value)) =>
                     {
                         if let Some(ordinal) = edge {
                             turn.set_style_choice(id, ordinal, u32::MAX)?;

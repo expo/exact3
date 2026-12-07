@@ -410,6 +410,19 @@ impl Comparison {
         })
     }
 
+    /// Borrow the simplified calculation tree when this entry is not a fallback text.
+    pub fn node(&self) -> Option<&Node> {
+        match &self.0.value {
+            Entry::Tree(t) => Some(t),
+            Entry::Text { .. } => None,
+        }
+    }
+
+    /// Substitute `env()` fallbacks under `env` and re-parse as a `Dimension`.
+    pub fn resolve_substituted(&self, env: &Env) -> Option<Dimension> {
+        self.substituted(env)
+    }
+
     /// A text's value under `env` as its row reads it with every `env()`
     /// substituted (CSS Environment Variables 1 §3): a variable `env`
     /// defines is its own, an undefined one's fallback stands in its place;

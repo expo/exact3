@@ -10,6 +10,9 @@ use super::{Align, Direction, Display, FlexDirection, StylePropId as P, StyleVal
 /// The selected product's additional typed constants, shared by its mounted rows.
 pub trait Baked {
     fn get(&self, property: P, written: bool, value: Literal<'_>) -> Option<V>;
+    fn clears(&self, _property: P, _written: bool, _value: Literal<'_>) -> bool {
+        false
+    }
     fn paint(&self, declaration: u32, ordinal: u16, value: Literal<'_>) -> Option<u32>;
 }
 
@@ -328,6 +331,14 @@ pub fn value_in(
             Some(V::Ratio([(n as f32).to_bits(), 1.0f32.to_bits()]))
         }
         (P::ASPECT_RATIO, Literal::Str(s)) => aspect_ratio(s),
+        (P::OVERFLOW_WRAP, Literal::Str(s)) => ["normal", "break-word", "anywhere"]
+            .iter()
+            .position(|&word| word == s)
+            .map(|i| V::Keyword(i as u16)),
+        (P::HYPHENS, Literal::Str(s)) => ["none", "manual", "auto"]
+            .iter()
+            .position(|&word| word == s)
+            .map(|i| V::Keyword(i as u16)),
         _ => None,
     }
 }

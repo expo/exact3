@@ -132,8 +132,8 @@ where
         {
             return None;
         }
-        let verdict = self.drive_due(end);
-        if verdict == Verdict::Accepted {
+        let (verdict, halted) = self.drive_due(end);
+        if !halted {
             let session = self.session.as_mut().unwrap();
             let remaining = end - session.now();
             if remaining > 0. {
@@ -170,8 +170,9 @@ where
         self.drive_due(arrival_ms.min(now));
     }
 
-    fn drive_due(&mut self, end: f64) -> Verdict {
+    fn drive_due(&mut self, end: f64) -> (Verdict, bool) {
         let mut result = Verdict::Accepted;
+        let mut timer_refused = false;
         let live = self.clock.is_some();
         let completed = self
             .session
@@ -212,7 +213,10 @@ where
                         let action = match due {
                             exact_core_plan::Due::Then(i) => self.plan.mutations[i].then,
                             exact_core_plan::Due::Queue(_) => None,
-                            exact_core_plan::Due::Timer(i) => Some(self.plan.timers[i].action),
+                            exact_core_plan::Due::Timer(i) => {
+                                timer_refused = true;
+                                Some(self.plan.timers[i].action)
+                            }
                         };
                         let (reason, verdict) = refusal::Reason::delivery(action, error);
                         self.refused.push((index, reason));
@@ -236,7 +240,7 @@ where
         if !completed && result == Verdict::Accepted {
             result = Verdict::CommitRefused;
         }
-        result
+        (result, !completed || timer_refused)
     }
 }
 

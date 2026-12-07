@@ -161,6 +161,8 @@ pub struct CoreEngine<
     last: Option<publication::Projection>,
     entries: routing::Entries,
     covered: covered::Covered,
+    #[cfg(exact_native)]
+    covered_headers: alloc::collections::BTreeSet<exact_core::SlotId>,
     publication: exact_core::HostPublication,
     /// The entries of the scene the producer holds as acknowledged and of the one in
     /// flight, for the development counters.
@@ -400,6 +402,8 @@ where
             last: None,
             entries: Default::default(),
             covered: Default::default(),
+            #[cfg(exact_native)]
+            covered_headers: Default::default(),
             publication: Default::default(),
             #[cfg(exact_native)]
             held: (0, 0),
@@ -872,6 +876,8 @@ where
         self.entries = entries;
         if ROUTES {
             self.covered.clear();
+            #[cfg(exact_native)]
+            self.covered_headers.clear();
         }
         self.session = Some(session);
         self.url = canonical.clone();
@@ -1059,6 +1065,33 @@ where
                 .sites
                 .project::<EDITS>(core, &self.entries, &mut numbers)?,
         };
+        #[cfg(exact_native)]
+        if SELECT & exact_core_plan::NATIVE_BAR != 0 && self.sites.navigation {
+            let reader = session.reader();
+            let next_covered: alloc::collections::BTreeSet<exact_core::SlotId> = projection
+                .tables
+                .sides
+                .covered
+                .keys()
+                .filter_map(|&node| numbers.resolve(&reader, node as u32))
+                .collect();
+            if next_covered != self.covered_headers {
+                let leaving: Vec<exact_core::SlotId> = self
+                    .covered_headers
+                    .difference(&next_covered)
+                    .copied()
+                    .collect();
+                let entering: Vec<exact_core::SlotId> = next_covered
+                    .difference(&self.covered_headers)
+                    .copied()
+                    .collect();
+                self.covered_headers = next_covered;
+                if let Some(session) = &mut self.session {
+                    let _ = session.set_covered_headers(&leaving, &entering);
+                }
+                return self.walk(allowed);
+            }
+        }
         let tables = projection.tables.clone();
         let (entries, bytes) = publication::extent(&tables);
         core.table_work().count(|c| {

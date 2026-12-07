@@ -108,6 +108,9 @@ impl LayoutSeam {
         let readers = held.readers.reading(changed)?;
         j.before_insets(held.values)?;
         held.values = values;
+        if let Some(driver) = driver.as_deref_mut() {
+            driver.set_insets(values)?;
+        }
         for id in readers {
             self.restyle(id, j, driver)?;
         }
@@ -132,6 +135,9 @@ pub fn enable(session: &mut crate::CoreSession, values: [i32; 4]) {
         values,
         readers: Box::new(Subscribed::default()),
     }));
+    if let Some(driver) = session.layout_links.driver.as_deref_mut() {
+        let _ = driver.set_insets(values);
+    }
 }
 
 impl crate::Turn<'_> {

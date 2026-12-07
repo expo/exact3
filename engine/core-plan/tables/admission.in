@@ -29,7 +29,6 @@ admission! {
         Virtualized,
         InitialItemCount,
         ReachMargin,
-        Popover,
         BackgroundMaterial,
         Wakelock,
         Orientationlock,
@@ -48,14 +47,12 @@ admission! {
         (2, [ViewportFit]),
         (8, [DisabledStyled]),
         (16, [Closedby]),
-        (32, [Destructive, AlertPart, Commandfor, Command]),
+        (32, [Destructive, AlertPart, Commandfor, Command, Popover, Popovertarget, Popovertargetaction]),
     }
     scene_readers {
         (4, [HeadTitle]),
     }
     native_tables {
-        Popovertarget,
-        Popovertargetaction,
     }
     scene_nodes {
         Head => Metadata,
@@ -115,6 +112,8 @@ admission! {
         ("table.actions", Metadata),
         ("table.handlers", Metadata),
         ("table.args", Metadata),
+        ("table.hatches", Metadata),
+        ("table.icons", Metadata),
         ("node.Control", Node(LayoutKind::Container)),
         ("node.Pressable", Node(LayoutKind::Container)),
         ("table.params", Metadata),
@@ -180,6 +179,12 @@ admission! {
         ("style.white_space", Style(P::WHITE_SPACE)),
         ("style.text_overflow", Style(P::TEXT_OVERFLOW)),
         ("style.text_decoration_line", Style(P::TEXT_DECORATION)),
+        ("style.overflow_wrap", Style(P::OVERFLOW_WRAP)),
+        ("style.hyphens", Style(P::HYPHENS)),
+        ("style.corner_shape", Metadata),
+        ("style.position_area", Metadata),
+        ("style.touch_action", Metadata),
+        ("style.transition", Metadata),
         ("style.grid_template_columns", Style(P::GRID_COLUMNS)),
         ("style.flex_direction", Style(P::FLEX_DIRECTION)),
         ("style.justify_content", Style(P::JUSTIFY)),

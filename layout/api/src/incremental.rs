@@ -468,6 +468,12 @@ impl LayoutJob {
         }
         self.tree.calc.insert(expr)
     }
+
+    /// Intern a general CSS calculation or comparison tree (`min()`, `max()`, `clamp()`).
+    pub fn intern_calc_value(&mut self, value: crate::CalcValue) -> CalcId {
+        finished!(self, "intern_calc", "turn", "batch of writes", "layout");
+        self.tree.calc.insert_value(value)
+    }
 }
 
 impl<T: LayoutTree> LayoutJob<T> {

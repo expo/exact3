@@ -9,6 +9,7 @@ fn dimension(v: StyleValue) -> RowValue<'static> {
         StyleValue::Points(bits) => Dimension::Points(f32::from_bits(bits)),
         StyleValue::Percent(p) => Dimension::Percent(p as f32 / 100.),
         StyleValue::Calc(c) => Dimension::Calc(c.basis_points as f32 / 100., c.length as f32 / 64.),
+        StyleValue::Math(id) => exact_core_link::math_dimension(id).expect("interned math"),
         StyleValue::Auto => Dimension::Auto,
         _ => panic!("not a dimension: {v:?}"),
     })
@@ -98,6 +99,17 @@ pub(super) fn row(k: K, s: &ComputedStyle) -> Option<RowValue<'static>> {
         }
         K::TextDecorationLine => RowValue::Enum(
             exact_kernel::TextDecorationLine::from_wire(s.typography().decoration)?.name(),
+        ),
+        K::OverflowWrap => RowValue::Enum(
+            exact_kernel::OverflowWrap::from_wire(s.typography().overflow_wrap)?.name(),
+        ),
+        K::Hyphens => RowValue::Enum(
+            s.typography()
+                .hyphens
+                .checked_sub(1)
+                .and_then(exact_kernel::Hyphens::from_wire)
+                .unwrap_or_default()
+                .name(),
         ),
 
         K::LineHeight => {

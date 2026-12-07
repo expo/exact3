@@ -639,6 +639,29 @@ where
         if self.covers(id, node) {
             return Err(Verdict::Dropped);
         }
+        #[cfg(exact_native)]
+        if !self.covered_headers.is_empty() {
+            let mut leaving = Vec::new();
+            let mut cur = Some(id);
+            while let Some(slot) = cur {
+                if self.covered_headers.contains(&slot) {
+                    leaving.push(slot);
+                }
+                cur = reader
+                    .get(slot)
+                    .and_then(|n| n.layout)
+                    .and_then(|l| l.parent);
+            }
+            if !leaving.is_empty() {
+                for &slot in &leaving {
+                    self.covered_headers.remove(&slot);
+                }
+                if let Some(session) = self.session.as_mut() {
+                    let _ = session.set_covered_headers(&leaving, &[]);
+                }
+            }
+        }
+        let session = self.session.as_ref().ok_or(Verdict::Ended)?;
         #[cfg(test)]
         if self.seed == Seed::ChildWalk {
             let _ = self.texts(node);

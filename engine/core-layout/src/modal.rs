@@ -4,6 +4,46 @@ use super::*;
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 
+/// `driver_flex_without_inline` for a plan no flex container of which is a column: it
+/// links nothing that lays a column out again from the layout it kept.
+pub fn driver_rows_without_inline() -> Box<dyn LayoutDriver> {
+    let mut reg = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
+    reg.flex = exact_layout_flex::measured_row_factory;
+    reg.register_measured_leaves();
+    Box::new(CoreLayoutDriver::new(reg, None))
+}
+
+/// `driver_flex_buttons_without_inline` for a plan no flex container of which is a column.
+pub fn driver_rows_buttons_without_inline() -> Box<dyn LayoutDriver> {
+    rows_with_buttons(false)
+}
+
+/// `driver_grid_flex_without_inline` for a plan no flex container of which is a column.
+pub fn driver_grid_rows_without_inline() -> Box<dyn LayoutDriver> {
+    let mut reg = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
+    reg.flex = exact_layout_flex::measured_row_factory;
+    table::register_grid_and_table(&mut reg);
+    reg.register_measured_leaves();
+    Box::new(CoreLayoutDriver::new(reg, None))
+}
+
+/// `driver_all_without_inline` for a plan no flex container of which is a column.
+pub fn driver_grid_rows_buttons_without_inline() -> Box<dyn LayoutDriver> {
+    rows_with_buttons(true)
+}
+
+#[inline(always)]
+fn rows_with_buttons(grid: bool) -> Box<dyn LayoutDriver> {
+    let buttons: ButtonMap = Rc::new(RefCell::new(HashMap::new()));
+    let reg = with_buttons(
+        exact_layout_block::block_factory_with_measured_leaves,
+        Some(exact_layout_flex::measured_row_factory),
+        grid,
+        buttons.clone(),
+    );
+    Box::new(CoreLayoutDriver::new(reg, Some(buttons)))
+}
+
 /// The box a root is laid out in: its viewport, positioned so that it is the containing
 /// block of a box with no positioned box above it.
 pub(crate) fn viewport_style(space: Constraints) -> BoxStyle {
@@ -57,6 +97,75 @@ impl CoreLayoutDriver {
         }
     }
 
+    /// Apply HTML top-layer popover `HostBlock { width: Fit(W), height: Fit(H) }` rules.
+    pub(crate) fn apply_popover_style(&self, out: &mut BoxStyle) {
+        out.position = Position::Absolute;
+        out.inset = [LengthValue::Auto; 4];
+        for side in [0, 1, 2, 3] {
+            if matches!(out.margin[side], LengthValue::Auto) {
+                out.margin[side] = LengthValue::Px(0.);
+            }
+        }
+        let vp = [
+            self.viewport_space.width as f32 / 64.,
+            self.viewport_space.height as f32 / 64.,
+        ];
+        for axis in 0..2 {
+            if matches!(out.size[axis], LengthValue::Auto) {
+                let limit = vp[axis].max(0.);
+                out.max_size[axis] = match out.max_size[axis] {
+                    LengthValue::Px(own) => LengthValue::Px(own.min(limit)),
+                    LengthValue::AuthoredPercent(p) => {
+                        LengthValue::Px(((p.fraction() as f32) * vp[axis]).min(limit))
+                    }
+                    _ => LengthValue::Px(limit),
+                };
+            }
+        }
+    }
+
+    pub(crate) fn styled_for(
+        &mut self,
+        id: SlotId,
+        kind: LayoutKind,
+        style: &ComputedStyle,
+    ) -> Result<(Rc<ComputedStyle>, Rc<BoxStyle>), CoreFault> {
+        if self.covered.contains(&id) {
+            return Ok((
+                Rc::new(style.clone()),
+                Rc::new(BoxStyle {
+                    display: Display::None,
+                    ..Default::default()
+                }),
+            ));
+        }
+        self.styled(kind, style)
+    }
+
+    pub(crate) fn apply_covered(&mut self, id: SlotId, covered: bool) -> Result<(), CoreFault> {
+        let present = self.covered.contains(&id);
+        if present == covered {
+            return Ok(());
+        }
+        if self.txn_active && self.covered_before.is_none() {
+            self.covered_before = Some(self.covered.clone());
+        }
+        if covered {
+            self.covered.insert(id);
+        } else {
+            self.covered.remove(&id);
+        }
+        let Some(meta) = self.nodes.find(&slot_key(id)) else {
+            return Ok(());
+        };
+        let (Some(key), kind, style) = (meta.key, meta.kind, meta.style.clone()) else {
+            return Ok(());
+        };
+        let (_, box_style) = self.styled_for(id, kind, &style)?;
+        self.job.txn_set_shared_style(key, box_style);
+        Ok(())
+    }
+
     pub(crate) fn set_viewport_space(&mut self, space: Constraints) {
         if self.viewport_space != space {
             if self.txn_active && self.viewport_space_before.is_none() {
@@ -76,14 +185,15 @@ impl CoreLayoutDriver {
             .filter(|&slot| {
                 self.nodes
                     .find(&slot_key(slot))
-                    .is_some_and(|m| m.kind == LayoutKind::Dialog && m.parent.is_some())
+                    .is_some_and(|m| m.kind.is_top_layer() && m.parent.is_some())
             })
             .collect();
         for slot in modals {
             let Some(meta) = self.nodes.find(&slot_key(slot)) else {
                 continue;
             };
-            let (key, viewport, style) = (meta.key, meta.viewport(), meta.style.clone());
+            let (kind, key, viewport, style) =
+                (meta.kind, meta.key, meta.viewport(), meta.style.clone());
             self.save_meta(slot);
             self.nodes
                 .find_mut(&slot_key(slot))
@@ -94,14 +204,14 @@ impl CoreLayoutDriver {
                 self.job.txn_set_style(viewport, viewport_style(space));
             }
             if let Some(key) = key {
-                let (_, box_style) = self.styled(LayoutKind::Dialog, &style)?;
+                let (_, box_style) = self.styled(kind, &style)?;
                 self.job.txn_set_shared_style(key, box_style);
             }
         }
         Ok(())
     }
 
-    /// Reparent a mounted non-root box when its kind enters or leaves `LayoutKind::Dialog`.
+    /// Reparent a mounted non-root box when its kind enters or leaves a top-layer kind.
     pub(crate) fn reparent_modal(
         &mut self,
         id: SlotId,
@@ -115,7 +225,7 @@ impl CoreLayoutDriver {
         let Some(parent) = meta.parent else {
             return Ok(());
         };
-        if old_kind != LayoutKind::Dialog && new_kind == LayoutKind::Dialog {
+        if !old_kind.is_top_layer() && new_kind.is_top_layer() {
             let space = self.viewport_space;
             let viewport = self.job.txn_insert(None, viewport_style(space));
             self.job.txn_reparent(key, viewport, 0);
@@ -127,7 +237,7 @@ impl CoreLayoutDriver {
                     self.undo.push(DriverUndo::RootAdded(id));
                 }
             }
-        } else if old_kind == LayoutKind::Dialog && new_kind != LayoutKind::Dialog {
+        } else if old_kind.is_top_layer() && !new_kind.is_top_layer() {
             let old_vp = meta.viewport();
             let parent_key = self.key_of(parent).ok_or(CoreFault::StaleSlot)?;
             let at = self.job.tree().children(parent_key).len();
@@ -151,7 +261,26 @@ impl CoreLayoutDriver {
             return meta.placed_offset;
         };
         if meta.viewport().is_some() {
-            return meta.placed_offset;
+            let mut origin = LayoutPoint::default();
+            let mut cur = Some(parent);
+            while let Some(p) = cur {
+                let Some(pm) = self.nodes.find(&slot_key(p)) else {
+                    break;
+                };
+                let step = self.dom_offset(p);
+                origin = LayoutPoint {
+                    x: origin.x + step.x,
+                    y: origin.y + step.y,
+                };
+                if pm.viewport().is_some() {
+                    break;
+                }
+                cur = pm.parent;
+            }
+            return LayoutPoint {
+                x: meta.placed_offset.x - origin.x,
+                y: meta.placed_offset.y - origin.y,
+            };
         }
         let dom_parent_key = self.key_of(parent);
         if meta.placed_parent == dom_parent_key {

@@ -336,9 +336,6 @@ pub(super) fn inspect<const SELECT: u32>(
     {
         count("list.edge-without-window".into(), 1);
     }
-    if list && bindings(p, id).any(|b| option(&b, PropId::ListStyle)) {
-        count("list.grouped-cells".into(), 1);
-    }
     if list {
         let images = crate::IMAGE_NODES || (SELECT & links.property_mask & crate::IMAGES != 0);
         box_shape(p, id, virtualized, count);

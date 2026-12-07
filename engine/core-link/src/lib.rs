@@ -37,6 +37,8 @@ pub fn emit_collection(plan: &exact_plan::collection::CollectionPlan) -> String 
 }
 /// The current engine's rule for a binding written as a literal: a field's value policy.
 pub use exact_runner::vm::is_literal;
+/// Look up an interned CSS math / environment dimension by its `StyleValue::Math` id.
+pub use style::math::dimension as math_dimension;
 /// The current engine's style parser for one declaration.
 pub use style::parse as parse_style;
 
@@ -62,7 +64,7 @@ pub const DYNAMIC: Links = Links {
             0
         },
     style_column: None,
-    layout: Some(exact_core_layout::driver_all_without_inline),
+    layout: Some(style::math::driver_all),
     body: exact_core_eval::lower,
     run: Some(exact_core_eval::run),
     styles: Some(&StyleUnit {
@@ -194,7 +196,7 @@ const TERMINAL_DATA: exact_core_plan::SourceLinks = exact_core_plan::SOURCES
 /// terminal code (P9).
 pub const fn terminal() -> Links {
     Links {
-        layout: Some(exact_core_layout::driver_terminal),
+        layout: Some(style::math::driver_terminal),
         styles: Some(&TERMINAL_STYLES),
         data: Some(&TERMINAL_DATA),
         ..dynamic(StyleColumn::Terminal)

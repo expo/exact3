@@ -187,6 +187,8 @@ pub(crate) fn open_style_supported(p: exact_core::style_ir::StylePropId) -> bool
                 | P::WHITE_SPACE
                 | P::TEXT_OVERFLOW
                 | P::TEXT_DECORATION
+                | P::OVERFLOW_WRAP
+                | P::HYPHENS
                 | P::OPACITY
         )
 }
