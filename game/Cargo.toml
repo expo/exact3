@@ -2,7 +2,7 @@
 # Root never Cargo-depends on a crate here (compiled C-ABI/JNI/Worker artifacts only),
 # nothing here depends on root, and `gpu/` is a pure leaf workspace.
 [workspace]
-members = ["tiles", "data", "derive", "math", "store", "core", "audio", "camera", "input", "render-core", "2d", "mesh", "fixtures/drift", "fixtures/lantern-field", "fixtures/belfry", "guide", "replay", "spatial", "clips", "clips/indexed", "collide", "collide/rigid", "kinematic", "physics/core", "physics/sources", "physics/2d", "physics/3d", "physics/hulls", "physics/heightfields", "scenario", "steer", "audio/web", "player", "sound", "web/sound", "web/sounding", "bench", "trials/compare", "trials/cells", "host", "hosted", "mount", "session", "web", "web/fixture", "native", "native/sound", "native/pictures", "scene-text", "scene", "post", "asset", "asset-bake", "replay/page", "fixtures/easel", "web/pictures", "trials/compare/browser", "3d", "save-check", "durable", "web/store", "fixtures/plant-life", "fx", "foresight", "fixtures/bridge", "fixtures/look-rows", "fixtures/look-rows/literal", "fixtures/wharf", "fixtures/cairn", "fixtures/greybox", "starter/2d", "fixtures/lantern-isle", "fixtures/arena-shooter", "net", "id-pass", "music", "nav", "android", "android/surface", "playtest", "upscale", "clusters", "tools/gpu-census", "fixtures/chronobounce", "../apple/world", "../android/shell"]
+members = ["tiles", "data", "derive", "math", "store", "core", "audio", "camera", "input", "render-core", "2d", "mesh", "fixtures/drift", "fixtures/lantern-field", "fixtures/belfry", "guide", "replay", "spatial", "clips", "clips/indexed", "collide", "collide/rigid", "kinematic", "physics/core", "physics/sources", "physics/2d", "physics/3d", "physics/hulls", "physics/heightfields", "scenario", "steer", "audio/web", "player", "sound", "web/sound", "web/sounding", "bench", "trials/compare", "trials/cells", "host", "hosted", "mount", "session", "web", "web/fixture", "native", "native/sound", "native/pictures", "scene-text", "scene", "post", "asset", "asset-bake", "bake", "replay/page", "fixtures/easel", "web/pictures", "trials/compare/browser", "3d", "save-check", "durable", "web/store", "fixtures/plant-life", "fx", "foresight", "fixtures/bridge", "fixtures/look-rows", "fixtures/look-rows/literal", "fixtures/wharf", "fixtures/cairn", "fixtures/greybox", "starter/2d", "fixtures/lantern-isle", "fixtures/arena-shooter", "net", "id-pass", "music", "nav", "android", "android/surface", "playtest", "upscale", "clusters", "tools/gpu-census", "fixtures/chronobounce", "../apple/world", "../android/shell"]
 resolver = "2"
 
 [workspace.package]
@@ -61,6 +61,7 @@ exact-game-scene = { path = "scene" }
 exact-game-scene-text = { path = "scene-text" }
 exact-game-asset = { path = "asset" }
 exact-game-asset-bake = { path = "asset-bake" }
+exact-game-bake = { path = "bake" }
 exact-game-id-pass = { path = "id-pass" }
 exact-game-upscale = { path = "upscale" }
 exact-game-clusters = { path = "clusters" }

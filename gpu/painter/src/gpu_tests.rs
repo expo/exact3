@@ -721,3 +721,92 @@ fn a_destination_read_without_its_module_is_refused_before_submitting() {
     assert!(refusal.contains("with_destination"), "{refusal}");
     assert!(d.frames().is_empty() && p.charged_bytes() == 0);
 }
+
+/// Refusing an exhausted handle base must emit zero commands and leave `Submissions`
+/// untouched, and retiring the last admissible range must refuse reallocation without reuse
+/// (LLP 1225.000 D1, P13, W1).
+#[test]
+fn seeded_exhausted_handle_base_preserves_submission_id_and_blocks_reuse() {
+    struct Accepting {
+        submitted: Vec<SubmissionId>,
+        replies: Vec<Reply>,
+    }
+    impl Device for Accepting {
+        fn generation(&self) -> u32 {
+            1
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities::default()
+        }
+        fn compiles_source(&self) -> bool {
+            false
+        }
+        fn submit(&mut self, submission: SubmissionId, _frame: &Frame) {
+            self.submitted.push(submission);
+            self.replies.push(Reply {
+                generation: 1,
+                submission,
+                body: ReplyBody::Committed,
+            });
+            self.replies.push(Reply {
+                generation: 1,
+                submission,
+                body: ReplyBody::Readback {
+                    id: submission.0,
+                    format: d::Format::Rgba8Unorm,
+                    width: 0,
+                    height: 0,
+                    bytes: vec![],
+                },
+            });
+        }
+        fn poll(&mut self) -> Vec<Reply> {
+            std::mem::take(&mut self.replies)
+        }
+    }
+
+    let list = PaintList(vec![PainterCommand::Draw {
+        path: std::sync::Arc::new(Path::rect(0., 0., 4., 4.)),
+        rule: FillRule::NonZero,
+        ink: Ink::Solid([0.5; 4]),
+        op: CompositeOp::SourceOver,
+    }]);
+    let mut d = Accepting {
+        submitted: vec![],
+        replies: vec![],
+    };
+    let mut p = Painter::new(ShaderKey([0; 32]), u32::MAX - 2, SubmissionId(10));
+    let mut replay = Replay::new(Handle::new(1, 1), Handle::new(1, 1), 8, 8, &list);
+    let err = p.step(&mut d, &mut replay).unwrap_err();
+    assert!(err.contains("exhausted"), "{err}");
+    assert!(d.submitted.is_empty());
+    assert_eq!(p.next, 10, "refusal must not advance submission allocator");
+    // Move base to the last admissible range; submission ID must still be 10 (not 11).
+    p.base = u32::MAX - crate::resources::PIPELINES;
+    let first = p
+        .step(&mut d, &mut replay)
+        .expect("last admissible base succeeds");
+    assert_eq!(first, Progress::Submitted);
+    assert_eq!(d.submitted, vec![SubmissionId(10)]);
+    // Retire the last admissible range via trim; next step must fail closed without reuse.
+    p.trim(&mut d).expect("trim retires last admissible range");
+    assert_eq!(p.base, u32::MAX);
+    let mut replay2 = Replay::new(Handle::new(1, 1), Handle::new(1, 1), 8, 8, &list);
+    let err2 = p.step(&mut d, &mut replay2).unwrap_err();
+    assert!(err2.contains("exhausted"), "{err2}");
+    assert_eq!(
+        d.submitted.len(),
+        2,
+        "exhausted retry emitted no submission"
+    );
+}
+
+#[test]
+#[should_panic(expected = "painter handle index overflow")]
+fn seeded_resources_handle_offset_overflow_panics_instead_of_wrapping() {
+    let r = crate::resources::Resources {
+        base: u32::MAX - 1,
+        generation: 1,
+    };
+    let _: Handle<exact_gpu_device::Buffer> = r.h(2);
+}

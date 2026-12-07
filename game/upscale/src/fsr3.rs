@@ -1103,7 +1103,11 @@ impl Fsr3Pass {
     ) {
         self.emit_create_bind_groups(bindings, commands);
         self.emit_passes_bound(render_size, display_size, bindings, base_pass_id, commands);
-        for bg in [bindings.prepare_bg, bindings.accumulate_bg, bindings.rcas_bg] {
+        for bg in [
+            bindings.prepare_bg,
+            bindings.accumulate_bg,
+            bindings.rcas_bg,
+        ] {
             commands.push(Command::Destroy(
                 Kind::BindGroup,
                 Handle::new(bg.index, bg.generation),

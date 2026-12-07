@@ -8,7 +8,7 @@
 use exact_android_shell::android::RawJavaVm;
 use exact_game_android::{HostedProduct, Library, Owner, Registered};
 use exact_gpu_vulkan::AndroidWindow;
-use std::ffi::{CStr, c_void};
+use std::ffi::{c_void, CStr};
 
 /// The in-tree games, the first when the intent names none.
 pub struct InTree;

@@ -12,6 +12,22 @@ pub fn hosted(args: Args) -> Result<HostedWorld, Refusal> {
 
 /// Construct a hosted Grey Box [`HostedWorld`] with an optional baked shader bundle.
 pub fn hosted_with_bundle(args: Args, bundle: Option<&[u8]>) -> Result<HostedWorld, Refusal> {
+    hosted_with_bundle_for(
+        args,
+        bundle,
+        exact_gpu_device::Capabilities::default(),
+        false,
+    )
+}
+
+/// Construct a hosted Grey Box [`HostedWorld`] with explicit target capabilities
+/// and optional eager pipeline materialization for offline shader baking (LLP 1225.000 D2).
+pub fn hosted_with_bundle_for(
+    args: Args,
+    bundle: Option<&[u8]>,
+    capabilities: exact_gpu_device::Capabilities,
+    eager_pipelines: bool,
+) -> Result<HostedWorld, Refusal> {
     let mut session = Session::new(0, 0);
     if bundle.is_some() {
         session.record_shader_selections().map_err(Refusal)?;
@@ -26,7 +42,13 @@ pub fn hosted_with_bundle(args: Args, bundle: Option<&[u8]>) -> Result<HostedWor
                     producers,
                 ))
             },
-            |generation, lifetime| Renderer::for_post(Default::default(), generation, lifetime),
+            move |generation, lifetime| {
+                let mut renderer = Renderer::for_post(capabilities, generation, lifetime);
+                if eager_pipelines {
+                    renderer.materialize_pipelines();
+                }
+                renderer
+            },
         )
         .map_err(|why| Refusal(why.to_string()))?;
     session

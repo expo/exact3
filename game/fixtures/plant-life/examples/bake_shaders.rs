@@ -1,6 +1,5 @@
-//! Bakes Plant Life's native Metal (macOS) or Vulkan (Linux) shader bundle into
-//! `target/art/plant-life.shaders` so the native window runs directly on
-//! `exact-gpu-metal` / `exact-gpu-vulkan` with zero runtime shader compilation.
+//! Bakes and verifies Plant Life's native Metal (macOS/iOS) or Vulkan (Linux/Android)
+//! shader bundle through `exact-game-bake` (LLP 1225.000 D2/D3).
 #![forbid(unsafe_code)]
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
@@ -9,249 +8,111 @@ fn main() {
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-fn bake_contract(target_name: &str, out: &std::path::Path) {
-    use exact_game_host::{Frame, FrameClock, HostTime, Made, ViewFacts, WallTime};
-    use exact_game_plant_life::contract_hud::{contract_producers, hosted_with_bundle};
+fn plant_life_spec() -> exact_game_bake::BakeSpec {
+    use exact_game_bake::{BakeSpec, ProbeStep, RendererKind};
+    use exact_game_host::ViewFacts;
+    use exact_game_plant_life::contract_hud::{contract_producers, hosted_with_bundle_for};
     use exact_game_plant_life::Args;
-    use exact_game_render_core::Renderer;
-    use exact_gpu_bake::{bake_game, shader_key, GameShaderLedger, GameTarget, ShaderRequest};
-    use exact_gpu_device::{Capabilities, Command as GpuCmd, VertexLayout};
-    use exact_gpu_manifest::sha256;
-    #[cfg(target_os = "macos")]
-    use exact_gpu_manifest::{MetalMathMode, MetalTarget};
-    use std::collections::BTreeMap;
 
-    #[cfg(target_os = "macos")]
-    let (caps, format, bake_target) = match target_name {
-        "ios-sim" => (
-            Capabilities(0),
-            exact_gpu_metal::WINDOW_FORMAT,
-            GameTarget::Metal(MetalTarget::IosSimulator, MetalMathMode::DefaultFast),
-        ),
-        "ios" => (
-            Capabilities::BASE_INSTANCE,
-            exact_gpu_metal::WINDOW_FORMAT,
-            GameTarget::Metal(MetalTarget::Ios, MetalMathMode::DefaultFast),
-        ),
-        "macos" => (
-            Capabilities::BASE_INSTANCE,
-            exact_gpu_metal::WINDOW_FORMAT,
-            GameTarget::Metal(MetalTarget::MacOs, MetalMathMode::DefaultFast),
-        ),
-        other => panic!("unsupported macOS contract bake target: {other}"),
-    };
-    #[cfg(target_os = "linux")]
-    let (caps, format, bake_target) = match target_name {
-        "vulkan" => (
-            Capabilities::BASE_INSTANCE,
-            exact_gpu_device::Format::Rgba8Unorm,
-            GameTarget::Vulkan(
-                exact_gpu_bake::SpirvValidator::open(
-                    std::env::var_os("EXACT_SPIRV_VAL").unwrap_or_else(|| "spirv-val".into()),
-                )
-                .expect("spirv-val"),
-            ),
-        ),
-        other => panic!("unsupported Linux contract bake target: {other}"),
-    };
+    const PROBES: &[ProbeStep] = &[
+        ProbeStep {
+            frame: 1,
+            post: "act",
+        },
+        ProbeStep {
+            frame: 2,
+            post: "water",
+        },
+        ProbeStep {
+            frame: 3,
+            post: "away 3600",
+        },
+        ProbeStep {
+            frame: 4,
+            post: "look 1",
+        },
+        ProbeStep {
+            frame: 5,
+            post: "look 2",
+        },
+        ProbeStep {
+            frame: 6,
+            post: "look 3",
+        },
+    ];
 
-    let mut renderer = Renderer::for_post(caps, 1, 0);
-    renderer
-        .record_selections()
-        .expect("shader selection recording");
-    contract_producers(&mut renderer);
-    let table = renderer
-        .shader_table(|text| shader_key(text).expect("shader key"))
-        .expect("shader table");
-
-    let made = hosted_with_bundle(Args::default(), None)
-        .expect("hosted plant-life")
-        .into_made(None, WallTime(0))
-        .expect("into_made");
-    let Made::Ready { mut world, .. } = made else {
-        panic!("fresh world unexpectedly set save aside");
-    };
-    world
-        .shaders(format, 1, &mut |_| Ok(()))
-        .expect("bind format");
-    world
-        .view(ViewFacts {
+    BakeSpec {
+        name: "plant-life",
+        renderer: RendererKind::ForPost,
+        producers: contract_producers,
+        make_world: |caps, eager| hosted_with_bundle_for(Args::default(), None, caps, eager),
+        view: ViewFacts {
             points: [390.0, 844.0],
             scale: 2.0,
             safe: [0.0; 4],
-        })
-        .expect("attach view");
+        },
+        frames: 8,
+        period_ns: 16_666_667,
+        probes: PROBES,
+    }
+}
 
-    let mut modules: Vec<(String, Vec<Vec<VertexLayout>>)> = Vec::new();
-    let mut handles: BTreeMap<u32, usize> = BTreeMap::new();
-    for index in 0..8u64 {
-        let mut frame = Frame {
-            commands: Vec::new(),
-            bytes: Vec::new(),
-        };
-        let clock = FrameClock {
-            began: HostTime(index * 16_666_667),
-            target: HostTime((index + 1) * 16_666_667),
-            period: 16_666_667,
-        };
-        if index == 1 {
-            let _ = world.admit(exact_game_host::Input::Post {
-                at: clock.began,
-                text: "act",
-            });
-        } else if index == 2 {
-            let _ = world.admit(exact_game_host::Input::Post {
-                at: clock.began,
-                text: "water",
-            });
-        } else if index == 3 {
-            let _ = world.admit(exact_game_host::Input::Post {
-                at: clock.began,
-                text: "away 3600",
-            });
-        } else if index == 4 {
-            let _ = world.admit(exact_game_host::Input::Post {
-                at: clock.began,
-                text: "look 1",
-            });
-        } else if index == 5 {
-            let _ = world.admit(exact_game_host::Input::Post {
-                at: clock.began,
-                text: "look 2",
-            });
-        } else if index == 6 {
-            let _ = world.admit(exact_game_host::Input::Post {
-                at: clock.began,
-                text: "look 3",
-            });
-        }
-        let _ = world.frame(clock, &mut frame).expect("frame");
-        for cmd in &frame.commands {
-            match cmd {
-                GpuCmd::CreateShaderModule(handle, code, _) => {
-                    let bytes = &frame.bytes[code.offset as usize..][..code.length as usize];
-                    let text = String::from_utf8(bytes.to_vec()).expect("utf8 wgsl");
-                    handles.insert(handle.index, modules.len());
-                    modules.push((text, Vec::new()));
-                }
-                GpuCmd::CreateRenderPipeline(_, desc) => {
-                    if let Some(&idx) = handles.get(&desc.shader.index) {
-                        let layouts = &mut modules[idx].1;
-                        if !layouts.contains(&desc.vertices) {
-                            layouts.push(desc.vertices.clone());
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn bake_contract(target_name: &str, out: &std::path::Path, meta: Option<&std::path::Path>) {
+    let target = exact_game_bake::TargetKind::parse(target_name).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(1);
+    });
+    let report = exact_game_bake::bake_spec(&plant_life_spec(), target).unwrap_or_else(|e| {
+        eprintln!("plant-life shader bake failed: {e}");
+        std::process::exit(1);
+    });
+    exact_game_bake::write_bundle(out, &report).unwrap_or_else(|e| {
+        eprintln!("write shader bundle failed: {e}");
+        std::process::exit(1);
+    });
+    if let Some(meta_path) = meta {
+        exact_game_bake::write_meta(meta_path, &report).unwrap_or_else(|e| {
+            eprintln!("write shader metadata failed: {e}");
+            std::process::exit(1);
+        });
     }
-
-    let mut ledger = Vec::new();
-    for (text, layouts) in &modules {
-        for vertices in layouts {
-            ledger.push(ShaderRequest {
-                source_sha256: sha256(text.as_bytes()),
-                wgsl: text,
-                vertices,
-            });
-        }
-    }
-    let game_ledger: GameShaderLedger<'_> = [("plant-life", ledger)].into();
-    let manifest = bake_game(&game_ledger, "plant-life", &bake_target).expect("bake_game");
-    let mut bundle = table.encode();
-    bundle.extend_from_slice(&manifest);
-    if let Some(parent) = out.parent() {
-        std::fs::create_dir_all(parent).expect("create shader output dir");
-    }
-    std::fs::write(out, &bundle).expect("write contract shader bundle");
-    let digest = sha256(&manifest);
-    let mut hex = String::with_capacity(64);
-    for byte in digest {
-        use std::fmt::Write as _;
-        let _ = write!(&mut hex, "{byte:02x}");
-    }
-    println!("manifest_sha256={hex}");
+    println!("bundle_sha256={}", report.bundle_sha256_hex());
+    println!("manifest_sha256={}", report.manifest_sha256_hex());
     eprintln!(
-        "baked contract plant-life ({target_name}): {} modules ({} layouts) -> {} ({} bytes)",
-        modules.len(),
-        modules.iter().map(|(_, l)| l.len()).sum::<usize>(),
+        "baked plant-life contract shaders ({}): {} key rows, {} modules ({} layouts) -> {} ({} bytes)",
+        target.name(),
+        report.key_rows,
+        report.shader_count,
+        report.layout_count,
         out.display(),
-        bundle.len()
+        report.bundle.len()
     );
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-fn verify_contract_vulkan(path: &std::path::Path) {
-    use exact_gpu_manifest::decode_vulkan_manifest;
-    let bytes = std::fs::read(path).expect("read Vulkan shader bundle");
-    let mut at = bytes.as_slice();
-    at = at
-        .strip_prefix(b"EXGSKEY1")
-        .expect("missing EXGSKEY1 shader key table header");
-    fn take<'a>(slice: &mut &'a [u8], n: usize) -> &'a [u8] {
-        assert!(slice.len() >= n, "truncated shader bundle");
-        let (head, rest) = slice.split_at(n);
-        *slice = rest;
-        head
-    }
-    let rows = u32::from_le_bytes(take(&mut at, 4).try_into().unwrap()) as usize;
-    assert!(rows > 0, "shader key table has zero rows");
-    for _ in 0..rows {
-        let name_len = u32::from_le_bytes(take(&mut at, 4).try_into().unwrap()) as usize;
-        let _ = take(&mut at, name_len);
-        let words = u32::from_le_bytes(take(&mut at, 4).try_into().unwrap()) as usize;
-        let _ = take(
-            &mut at,
-            words.checked_mul(4).unwrap().checked_add(40).unwrap(),
-        );
-    }
-    let shaders = decode_vulkan_manifest(at).expect("decode_vulkan_manifest failed");
-    assert!(!shaders.is_empty(), "Vulkan manifest contains zero shaders");
-    let spirv_val = std::env::var_os("EXACT_SPIRV_VAL").or_else(|| {
-        std::process::Command::new("spirv-val")
-            .arg("--version")
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|_| std::ffi::OsString::from("spirv-val"))
+fn verify_contract(target_name: &str, path: &std::path::Path) {
+    let target = exact_game_bake::TargetKind::parse(target_name).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(1);
     });
-    let tool = spirv_val
-        .expect("spirv-val not found; set EXACT_SPIRV_VAL or install SPIRV-Tools (fail-closed)");
-    let scratch = std::env::temp_dir().join(format!("exact-spirv-val-{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&scratch);
-    for (si, shader) in shaders.iter().enumerate() {
-        assert!(
-            !shader.modules.is_empty(),
-            "shader #{si} has zero SPIR-V modules"
-        );
-        for (mi, module) in shader.modules.iter().enumerate() {
-            let spv_path = scratch.join(format!("s{si}_m{mi}.spv"));
-            let mut spv_bytes = Vec::with_capacity(module.len() * 4);
-            for &w in module {
-                spv_bytes.extend_from_slice(&w.to_le_bytes());
-            }
-            std::fs::write(&spv_path, &spv_bytes).expect("write spv");
-            let out = std::process::Command::new(&tool)
-                .arg("--target-env")
-                .arg("vulkan1.1")
-                .arg(&spv_path)
-                .output()
-                .expect("run spirv-val");
-            let _ = std::fs::remove_file(&spv_path);
-            assert!(
-                out.status.success(),
-                "spirv-val rejected shader #{si} module #{mi}: {}",
-                String::from_utf8_lossy(&out.stderr)
-            );
-        }
-    }
-    let _ = std::fs::remove_dir_all(&scratch);
+    let bytes = std::fs::read(path).unwrap_or_else(|e| {
+        eprintln!("read shader bundle {} failed: {e}", path.display());
+        std::process::exit(1);
+    });
+    let report =
+        exact_game_bake::verify_bundle(&plant_life_spec(), &bytes, target).unwrap_or_else(|e| {
+            eprintln!("verify shader bundle {} failed: {e}", path.display());
+            std::process::exit(1);
+        });
     eprintln!(
-        "verified Vulkan shader bundle {}: {} key rows, {} manifest shaders",
+        "verified {} shader bundle {} ({}): {} key rows, {} shaders, {} layouts",
+        report.world,
         path.display(),
-        rows,
-        shaders.len()
+        report.target.name(),
+        report.key_rows,
+        report.shader_count,
+        report.layout_count
     );
 }
 
@@ -259,22 +120,46 @@ fn verify_contract_vulkan(path: &std::path::Path) {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("--contract") {
-        let target_name = args
-            .get(2)
-            .expect("usage: bake_shaders --contract <target> <out>");
-        let out = std::path::PathBuf::from(
-            args.get(3)
-                .expect("usage: bake_shaders --contract <target> <out>"),
-        );
-        bake_contract(target_name, &out);
+        let Some(target_name) = args.get(2) else {
+            eprintln!("usage: bake_shaders --contract <target> <out> [--meta <path>]");
+            std::process::exit(2);
+        };
+        let Some(out_raw) = args.get(3) else {
+            eprintln!("usage: bake_shaders --contract <target> <out> [--meta <path>]");
+            std::process::exit(2);
+        };
+        let mut meta: Option<std::path::PathBuf> = None;
+        if let Some(flag) = args.get(4).map(String::as_str) {
+            if flag == "--meta" {
+                meta = Some(std::path::PathBuf::from(args.get(5).expect(
+                    "usage: bake_shaders --contract <target> <out> [--meta <path>]",
+                )));
+            } else {
+                eprintln!("unexpected argument `{flag}`");
+                std::process::exit(2);
+            }
+        }
+        bake_contract(target_name, std::path::Path::new(out_raw), meta.as_deref());
         return;
     }
     if args.get(1).map(String::as_str) == Some("--verify-vulkan") {
-        let path = std::path::PathBuf::from(
-            args.get(2)
-                .expect("usage: bake_shaders --verify-vulkan <bundle.shaders>"),
-        );
-        verify_contract_vulkan(&path);
+        let Some(path) = args.get(2) else {
+            eprintln!("usage: bake_shaders --verify-vulkan <bundle.shaders>");
+            std::process::exit(2);
+        };
+        verify_contract("vulkan", std::path::Path::new(path));
+        return;
+    }
+    if args.get(1).map(String::as_str) == Some("--verify") {
+        let Some(target_name) = args.get(2) else {
+            eprintln!("usage: bake_shaders --verify <target> <bundle.shaders>");
+            std::process::exit(2);
+        };
+        let Some(path) = args.get(3) else {
+            eprintln!("usage: bake_shaders --verify <target> <bundle.shaders>");
+            std::process::exit(2);
+        };
+        verify_contract(target_name, std::path::Path::new(path));
         return;
     }
     use exact_game_core::{

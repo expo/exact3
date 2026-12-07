@@ -423,8 +423,16 @@ fn dither_discard_false_omits_discard_from_opaque_lit_shade_and_renders() {
     solids.shape(Shape::torus(0.55, 0.18, 24, 12));
     solids.material(Material::new([0.28, 0.22, 0.16]).roughness(0.85));
     solids.material(Material::new([0.75, 0.35, 0.2]).clearcoat(0.5).rim(0.3));
-    solids.material(Material::new([0.9, 0.9, 0.9]).sway(0.4).surface_fx(SurfaceEffect::Rainbow));
-    solids.material(Material::new([0.85, 0.7, 0.2]).metallic(0.8).roughness(0.25));
+    solids.material(
+        Material::new([0.9, 0.9, 0.9])
+            .sway(0.4)
+            .surface_fx(SurfaceEffect::Rainbow),
+    );
+    solids.material(
+        Material::new([0.85, 0.7, 0.2])
+            .metallic(0.8)
+            .roughness(0.25),
+    );
     renderer.add(solids);
     renderer.add(Particles3D::new());
     renderer.add(Post::new().lit().effect::<Bloom>().effect::<Grade>());
@@ -459,7 +467,8 @@ fn dither_discard_false_omits_discard_from_opaque_lit_shade_and_renders() {
     );
     let raw = device::draw(&mut gpu, &[init, frame]).pop().unwrap();
     assert!(
-        raw.chunks_exact(4).any(|px| px[0] > 20 || px[1] > 20 || px[2] > 20),
+        raw.chunks_exact(4)
+            .any(|px| px[0] > 20 || px[1] > 20 || px[2] > 20),
         "expected visible lit pixels with dither_discard(false)"
     );
 }

@@ -560,6 +560,7 @@ name = "exact-game-android"
 version = "0.1.0"
 dependencies = [
  "exact-android-shell",
+ "exact-game-bake",
  "exact-game-core",
  "exact-game-data",
  "exact-game-drift",
@@ -645,6 +646,20 @@ name = "exact-game-audio-web"
 version = "0.1.0"
 dependencies = [
  "exact-game-audio-player",
+]
+
+[[package]]
+name = "exact-game-bake"
+version = "0.1.0"
+dependencies = [
+ "exact-game-drift",
+ "exact-game-greybox",
+ "exact-game-host",
+ "exact-game-hosted",
+ "exact-game-render-core",
+ "exact-gpu-bake",
+ "exact-gpu-device",
+ "exact-gpu-manifest",
 ]
 
 [[package]]
@@ -830,6 +845,7 @@ dependencies = [
  "exact-game-mesh",
  "exact-game-render-core",
  "exact-game-session",
+ "exact-gpu-device",
  "serde_json",
 ]
 
@@ -958,6 +974,7 @@ dependencies = [
  "exact-game-session",
  "exact-game-web-fixture",
  "exact-gpu-device",
+ "exact-gpu-manifest",
  "serde_json",
 ]
 
@@ -1254,6 +1271,7 @@ dependencies = [
  "exact-game-asset",
  "exact-game-asset-bake",
  "exact-game-audio",
+ "exact-game-bake",
  "exact-game-core",
  "exact-game-host",
  "exact-game-hosted",

@@ -192,7 +192,9 @@ impl Effects {
         let dither_line = if self.no_dither_discard {
             String::new()
         } else {
-            format!("if (fx_dither_discard(in.position.xy, in.world, m, {over_expr})) {{ discard; }}\n")
+            format!(
+                "if (fx_dither_discard(in.position.xy, in.world, m, {over_expr})) {{ discard; }}\n"
+            )
         };
         let after_base = format!(
             "{dither_line}let fx_s = fx_eval_surface(in.world, m, base, m[1].rgb, metallic, clamp(m[2].x, 0.045, 1.0), {over_expr});\nbase = fx_s.base;\nmetallic = fx_s.metallic;\nlet rough = clamp(fx_s.roughness, 0.045, 1.0);"

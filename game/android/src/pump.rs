@@ -33,7 +33,7 @@ use crate::pressure::PressureTracker;
 use exact_android_shell::{
     Batch, FrameHandle, Input, KeySample, Lifecycle, PointerSample, StampedLifecycle, Window,
 };
-use exact_game_host::{HostTime, Level, MAX_INPUTS, Next, Refusal, ViewFacts, WallTime};
+use exact_game_host::{HostTime, Level, Next, Refusal, ViewFacts, WallTime, MAX_INPUTS};
 use exact_game_hosted::DeviceEvent;
 use exact_game_mount::{
     FrameHost, Handle, Mount, NoticeWake, Posted, Reading, Turn, Unsent, WindowId,
@@ -41,8 +41,8 @@ use exact_game_mount::{
 use exact_gpu_device::{Device, Presentation, SubmissionId};
 use std::collections::VecDeque;
 use std::sync::{
-    Arc,
     atomic::{AtomicBool, Ordering},
+    Arc,
 };
 use std::time::Duration;
 

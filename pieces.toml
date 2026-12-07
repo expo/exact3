@@ -822,6 +822,7 @@ grow = [
     [45, "Write each in-tree game's Vulkan bundle for the game package from the bake the hosted checks register, and decode a packaged bundle as the host registers it (LLP 1183.014 N11)"],
     [13, "Use safe rustix::fs::flock in AtomicSaveWriter::lock on Android and Linux because std::fs::File::lock returns Unsupported on Android 16 (LLP 1221.000 D4.4)"],
   [61, "Wire embedded surface PostInbox/RecordSink loop and opt-in plant-life surface feature (LLP 1221.000 D4.3)."],
+  [83, "Delegate Android shader baking and verification to exact-game-bake with --game/--out/--meta CLI flags (LLP 1225.000 D2/D3)."],
 ]
 
 [[piece]]
@@ -845,6 +846,7 @@ grow = [
     [1689, "Add multi-pass FSR 3-style compute upscaler (Fsr3Pass) and end-to-end camera motion, bilinear, Filmic SDR, and EDR tonemap passes in exact-game-upscale (LLP 1183.028)."],
     [202, "Parameterize default-neutral ToneMapGrading uniforms in FilmicToneMapPass and EdrToneMapPass and add unified UpscalerBackend::encode_frame across TaauPass and Fsr3Pass."],
     [229, "Document GPU handle retirement and add persistent bind-group dispatch to exact-game-upscale (515e4ace84)."],
+    [4, "Canonical rustfmt line wrapping in game/upscale (LLP 1225.000 D1)."],
 ]
 
 [[piece]]

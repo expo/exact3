@@ -2,8 +2,8 @@
 //! plain-value JSON snapshots for `exactSurface("world")` and text commands
 //! delivered from `postMessage(text, "world")`.
 
-use crate::balance::{self, CROPS, KINDS, MUTATIONS, ORDERS, crop};
-use crate::drawn::{self, VisualLook, shown, view_style};
+use crate::balance::{self, crop, CROPS, KINDS, MUTATIONS, ORDERS};
+use crate::drawn::{self, shown, view_style, VisualLook};
 use crate::farm::{self, Farm, Plots, Shop};
 use crate::garden::{Bagged, Census, Sky, Weather};
 use crate::gardener::{self, Gardener};
@@ -11,7 +11,7 @@ use crate::hud::{self, Dir, Hint, Note, Prompt, What};
 use crate::published;
 use crate::{Args, Command, Drawn, GardenClock, Rules};
 use exact_game_core::*;
-use exact_game_host::{MAX_RECORD_BYTES, Origin};
+use exact_game_host::{Origin, MAX_RECORD_BYTES};
 use std::fmt::Write as _;
 
 /// Inbound topic carrying a Contract `postMessage(text, "world")` command.
@@ -841,6 +841,24 @@ pub fn hosted_with_bundle(
     args: Args,
     bundle: Option<&[u8]>,
 ) -> Result<exact_game_hosted::HostedWorld, exact_game_host::Refusal> {
+    hosted_with_bundle_for(
+        args,
+        bundle,
+        exact_gpu_device::Capabilities::default(),
+        false,
+    )
+}
+
+/// Construct a real GPU-rendered Plant Life [`exact_game_hosted::HostedWorld`]
+/// with explicit target capabilities and optional eager pipeline materialization
+/// for offline shader baking (LLP 1225.000 D2).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn hosted_with_bundle_for(
+    args: Args,
+    bundle: Option<&[u8]>,
+    capabilities: exact_gpu_device::Capabilities,
+    eager_pipelines: bool,
+) -> Result<exact_game_hosted::HostedWorld, exact_game_host::Refusal> {
     let mut session = exact_game_session::Session::new(0, 0);
     if bundle.is_some() {
         session
@@ -857,8 +875,13 @@ pub fn hosted_with_bundle(
                     contract_producers,
                 ))
             },
-            |generation, lifetime| {
-                exact_game_session::Renderer::for_post(Default::default(), generation, lifetime)
+            move |generation, lifetime| {
+                let mut renderer =
+                    exact_game_session::Renderer::for_post(capabilities, generation, lifetime);
+                if eager_pipelines {
+                    renderer.materialize_pipelines();
+                }
+                renderer
             },
         )
         .map_err(|why| exact_game_host::Refusal(why.to_string()))?;

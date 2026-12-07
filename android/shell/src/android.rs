@@ -1,23 +1,23 @@
 //! Android Activity adapter. Each product supplies its own frame thread.
 use crate::boundary::{
     boundary,
-    handlers::{Surface, extent_entry, fingerprint},
+    handlers::{extent_entry, fingerprint, Surface},
 };
 mod world_surface;
-use crate::LaunchClock;
 use crate::post::{PostInbox, RecordSink};
 use crate::status::report_to;
-use crate::thermal::{Thermal, start_frame};
+use crate::thermal::{start_frame, Thermal};
 use crate::view_reports::insets_entry;
+use crate::LaunchClock;
 use crate::{events, *};
 use jni::errors::{Result, ThrowRuntimeExAndDefault};
 use jni::objects::{Global, JClass, JObject, JString};
 use jni::strings::JNIStr;
 use jni::sys::{jboolean, jint, jlong};
-use jni::{EnvUnowned, JavaVM, NativeMethod, jni_str};
+use jni::{jni_str, EnvUnowned, JavaVM, NativeMethod};
 use ndk::asset::AssetManager;
 use ndk_sys::AAssetManager_fromJava;
-use std::ffi::{CStr, c_void};
+use std::ffi::{c_void, CStr};
 use std::path::PathBuf;
 use std::ptr::NonNull;
 

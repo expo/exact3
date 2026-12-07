@@ -26,6 +26,7 @@ exact-game-web-store = { path = "../../web/store" }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 exact-apple-world = { path = "../../../apple/world" }
 exact-game-hosted = { workspace = true }
+exact-gpu-device = { workspace = true }
 
 [target.'cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))'.dependencies]
 exact-game-native = { workspace = true }
@@ -43,8 +44,11 @@ exact-game-scene-text = { workspace = true }
 exact-gpu-wgpu = { workspace = true }
 pollster = { workspace = true }
 
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dev-dependencies]
+exact-game-bake = { path = "../../bake" }
+
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-exact-gpu-bake = { path = "../../../gpu/bake" }
+exact-gpu-bake = { path = "../../../gpu/bake", features = ["vulkan"] }
 exact-gpu-manifest = { workspace = true }
 exact-gpu-metal = { path = "../../../gpu/metal" }
 

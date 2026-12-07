@@ -32,6 +32,7 @@ exact-game-hosted = { workspace = true, features = ["dev-observer"] }
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dev-dependencies]
 exact-game-drift.workspace = true
 exact-game-greybox = { path = "../fixtures/greybox" }
+exact-game-bake.workspace = true
 exact-game-render-core.workspace = true
 exact-gpu-bake = { path = "../../gpu/bake", features = ["vulkan"] }
 exact-gpu-manifest.workspace = true

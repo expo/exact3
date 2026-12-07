@@ -581,3 +581,88 @@ fn out_of_range_travel_is_refused_at_admission_and_the_mount_goes_on() {
         assert_eq!(answer.occupancy, Occupancy::default());
     }
 }
+
+#[test]
+fn seeded_swapped_shader_key_table_with_intact_manifest_is_refused_by_bundle_pin() {
+    use exact_game_render_core::ShaderKeys;
+    use exact_gpu_manifest::{sha256, shader_text_key};
+
+    let mut renderer = Renderer::new(exact_gpu_device::Capabilities::default(), 1, 0);
+    renderer.record_selections().unwrap();
+    drift::interactive::producers(&mut renderer);
+    let table = renderer.shader_table(shader_text_key).unwrap();
+    assert!(
+        table.0.len() >= 2,
+        "Drift must expose at least two shader selections to test row swapping"
+    );
+
+    let fake_manifest = b"FAKE_MANIFEST_PAYLOAD_INTACT";
+    let mut good_bundle = table.encode();
+    good_bundle.extend_from_slice(fake_manifest);
+    let expected_digest = sha256(&good_bundle);
+    let expected_hex: String = expected_digest.iter().map(|b| format!("{b:02x}")).collect();
+
+    // Valid bundle with matching hex pin registers the intact manifest.
+    let mut hosted = drift::hosted_with_bundle(drift::Args::default(), Some(&good_bundle))
+        .unwrap()
+        .with_bundle_sha256_hex(&expected_hex)
+        .unwrap();
+    let mut registered = Vec::new();
+    hosted
+        .shaders(Format::Rgba8Unorm, 0, &mut |manifest| {
+            registered = manifest.to_vec();
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(registered, fake_manifest);
+
+    // Seeded mutation: swap the row values of the first two EXGSKEY1 entries while
+    // keeping the manifest suffix byte-identical and EXGSKEY1 framing valid.
+    let mut swapped = ShaderKeys(table.0.clone());
+    let keys: Vec<_> = swapped.0.keys().cloned().collect();
+    let r0 = swapped.0[&keys[0]];
+    let r1 = swapped.0[&keys[1]];
+    assert_ne!(r0, r1);
+    swapped.0.insert(keys[0].clone(), r1);
+    swapped.0.insert(keys[1].clone(), r0);
+    let mut tampered_bundle = swapped.encode();
+    tampered_bundle.extend_from_slice(fake_manifest);
+
+    let mut hosted_tampered =
+        drift::hosted_with_bundle(drift::Args::default(), Some(&tampered_bundle))
+            .unwrap()
+            .with_bundle_sha256(expected_digest);
+    let mut called_register = false;
+    let err = hosted_tampered
+        .shaders(Format::Rgba8Unorm, 0, &mut |_| {
+            called_register = true;
+            Ok(())
+        })
+        .unwrap_err();
+    assert!(
+        err.0.contains("shader bundle SHA-256 mismatch"),
+        "unexpected refusal: {}",
+        err.0
+    );
+    assert!(
+        !called_register,
+        "manifest registration must never run when full-bundle pin fails"
+    );
+
+    // Pinning with no bundle supplied must also fail closed.
+    let mut hosted_missing = drift::hosted_with_bundle(drift::Args::default(), None)
+        .unwrap()
+        .with_bundle_sha256(expected_digest);
+    let err = hosted_missing
+        .shaders(Format::Rgba8Unorm, 0, &mut |_| Ok(()))
+        .unwrap_err();
+    assert!(err.0.contains("no shader bundle was supplied"), "{}", err.0);
+
+    // Invalid hex pin is refused at construction.
+    let err = drift::hosted(drift::Args::default())
+        .unwrap()
+        .with_bundle_sha256_hex("not-a-sha256")
+        .err()
+        .expect("short hex must fail");
+    assert!(err.0.contains("64-character hex"), "{}", err.0);
+}

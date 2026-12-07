@@ -33,6 +33,6 @@ pub use clock::LaunchClock;
 #[cfg(any(target_os = "android", target_os = "linux"))]
 pub use clock::{boottime_ns, monotonic_ns};
 pub use crossing::*;
-pub use input::{INPUT_CAPACITY, Input, KeySample, Phase, PointerSample};
+pub use input::{Input, KeySample, Phase, PointerSample, INPUT_CAPACITY};
 pub use post::{PostInbox, RecordSink};
 pub use view::{Insets, RawViewFacts, ViewFacts};

@@ -231,7 +231,7 @@ fn probe_names() {
         let first = wgsl.trim().lines().next().unwrap_or_default();
         let words: Vec<_> = s.modules.iter().map(Vec::len).collect();
         let seal = s.manifest_sha256.map(|b| format!("{b:02x}")).concat();
-        let game_record = include_str!("../../../census/vulkan-seals.txt")
+        let game_record = include_str!("../../../../game/tools/gpu-census/vulkan-seals.txt")
             .lines()
             .any(|line| line == seal);
         eprintln!(

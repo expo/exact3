@@ -7,12 +7,12 @@
 use super::{Activity, Boot, Product};
 use crate::post::{PostInbox, RecordSink};
 use crate::status::report_to;
-use crate::thermal::{Thermal, start_frame};
+use crate::thermal::{start_frame, Thermal};
 use crate::{LaunchClock, ShellCrossing};
 use jni::errors::{Result, ThrowRuntimeExAndDefault};
 use jni::objects::{JClass, JObject, JString, JValue};
 use jni::sys::{jboolean, jlong};
-use jni::{Env, EnvUnowned, JavaVM, NativeMethod, jni_sig, jni_str};
+use jni::{jni_sig, jni_str, Env, EnvUnowned, JavaVM, NativeMethod};
 use ndk::asset::AssetManager;
 use ndk_sys::AAssetManager_fromJava;
 use std::ffi::c_void;
