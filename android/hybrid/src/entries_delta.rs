@@ -36,7 +36,7 @@ impl EntryDeltaRow {
 /// Extract navigation entries from a settled `Snapshot` together with outlet-local split
 /// column rectangles (`LLP 1212.003` D1, D3).
 pub fn extract_entries(
-    snapshot: &crate::exact_scene::Snapshot,
+    snapshot: &exact_scene::Snapshot,
     col_rects: &[ColumnRect],
 ) -> Vec<EntryDeltaRow> {
     let raw = snapshot.entries();

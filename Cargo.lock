@@ -797,15 +797,11 @@ dependencies = [
  "exact-core-layout",
  "exact-core-plan",
  "exact-engine-api",
- "exact-engine-images",
- "exact-engine-interim",
- "exact-kernel",
  "exact-loader",
  "exact-motion",
  "exact-plan",
  "exact-route",
  "exact-scene",
- "exact-scene-images",
 ]
 
 [[package]]
@@ -813,9 +809,13 @@ name = "exact-android-hello"
 version = "0.1.0"
 dependencies = [
  "exact-android-session",
- "exact-engine-interim",
- "exact-kernel",
- "exact-motion",
+ "exact-core",
+ "exact-core-engine",
+ "exact-core-eval",
+ "exact-core-fetch",
+ "exact-core-layout",
+ "exact-core-link",
+ "exact-core-plan",
  "exact-plan",
  "sha2 0.10.9",
 ]
@@ -825,9 +825,11 @@ name = "exact-android-session"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-core-engine",
+ "exact-core-link",
+ "exact-core-plan",
  "exact-delivery",
  "exact-engine-api",
- "exact-engine-interim",
  "exact-engine-worker",
  "exact-js-api",
  "exact-js-ibex",

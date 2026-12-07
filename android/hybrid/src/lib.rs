@@ -8,37 +8,26 @@
 use exact_engine_api::InsetViewport;
 use exact_engine_api::{
     Acknowledgement, Engine, Event, FailureKind, Measurement, Metrics, Reply, SafeAreaInsets,
-    ScrollMotion, ShownInputs, StyledPlatform, Verdict, Viewport,
+    ScrollMotion, StyledPlatform, Verdict, Viewport,
 };
-#[cfg(not(exact_core_product))]
-use exact_engine_images::Imaged;
-#[cfg(not(exact_core_product))]
-use exact_engine_interim::{CapturedInputs, Interim, Links};
-#[cfg(not(exact_core_product))]
-use exact_kernel::{generated::StyleId, AxisOffer, ColorValue, ObjectFit, PropId, TextAlign};
 use exact_loader::{Exchange, Loader, Request, Transport};
 use exact_plan::launch_set::LaunchSet;
 use exact_plan::Plan;
-#[cfg(exact_core_product)]
 use exact_scene::text::AxisOffer;
 #[cfg(exact_native)]
 use exact_scene::Gesture;
-#[cfg(exact_core_product)]
 use exact_scene::TextStyle;
 use exact_scene::{
     flag, ClipRect, Font, Heading, Kind, Label, Paint, Revision, Role, Snapshot, Table, Target,
     Text, TextColour,
 };
-#[cfg(all(exact_core_product, exact_native))]
+#[cfg(exact_native)]
 use exact_scene::{Effect, FieldHints};
-#[cfg(any(not(exact_core_product), exact_canvas_images))]
+#[cfg(exact_canvas_images)]
 use exact_scene::{ImageSource, ImageStyle};
-#[cfg(not(exact_core_product))]
-use exact_scene_images as exact_scene;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-#[cfg(exact_core_product)]
 mod core_engine;
 pub mod entries_delta;
 pub mod gestures;
@@ -251,16 +240,10 @@ const MASK_TEXT_STR: u8 = 1 << 6;
 const MASK_META_STR: u8 = 1 << 7;
 const MASK_ALL: u8 = 0xFF;
 
-#[cfg(not(exact_core_product))]
-type ActiveEngine = Interim<CapturedInputs<false, true>>;
-#[cfg(exact_core_product)]
 type ActiveEngine = core_engine::CoreEngine;
 
 /// One owner-thread Android session holding the engine, loader, and retained scene snapshot.
 pub struct Session {
-    #[cfg(not(exact_core_product))]
-    imaged: Imaged<CapturedInputs<false, true>>,
-    #[cfg(exact_core_product)]
     engine: core_engine::CoreEngine,
     loader: Loader<<ActiveEngine as Engine>::Capability>,
     transport: QueueTransport,
@@ -272,11 +255,8 @@ pub struct Session {
     sent_children: HashMap<u32, Vec<u32>>,
     gesture_nodes: BTreeSet<u32>,
     prev_gesture_styles: HashMap<u32, (u8, [u32; 6])>,
-    #[cfg(exact_core_product)]
     test_id_cursor: Option<(u64, u64)>,
-    #[cfg(exact_core_product)]
     test_ids: HashMap<u32, String>,
-    #[cfg(exact_core_product)]
     scrollables: BTreeSet<u32>,
     delta_buf: Vec<u8>,
     dark: bool,
@@ -293,38 +273,17 @@ pub struct Session {
 impl Session {
     #[inline]
     fn engine(&self) -> &ActiveEngine {
-        #[cfg(not(exact_core_product))]
-        {
-            &self.imaged.engine
-        }
-        #[cfg(exact_core_product)]
-        {
-            &self.engine
-        }
+        &self.engine
     }
 
     #[inline]
     fn engine_mut(&mut self) -> &mut ActiveEngine {
-        #[cfg(not(exact_core_product))]
-        {
-            &mut self.imaged.engine
-        }
-        #[cfg(exact_core_product)]
-        {
-            &mut self.engine
-        }
+        &mut self.engine
     }
 
     #[inline]
     fn run_engine(&mut self) -> Verdict {
-        #[cfg(not(exact_core_product))]
-        {
-            self.imaged.run()
-        }
-        #[cfg(exact_core_product)]
-        {
-            self.engine.run()
-        }
+        self.engine.run()
     }
 
     /// Boot a compiled plan with the initial viewport, safe-area insets, and text measurer.
@@ -335,23 +294,6 @@ impl Session {
         insets: SafeAreaInsets,
         measure: M,
     ) -> Result<Self, String> {
-        #[cfg(not(exact_core_product))]
-        let mut engine = {
-            let links = Interim::required_links(plan).unwrap_or(Links::ALL);
-            let mut engine = exact_engine_interim::Calling::<CapturedInputs<false, true>>::from_styled_plan_inputs::<true>(
-                plan,
-                session_id,
-                Box::new(CachedMeasure::new(measure)),
-                viewport,
-                links,
-            )?
-            .into_interim();
-            engine.set_row_reuse(true);
-            #[cfg(exact_native)]
-            engine.install_gesture_receiver();
-            engine
-        };
-        #[cfg(exact_core_product)]
         let mut engine = core_engine::boot(
             plan,
             session_id,
@@ -367,12 +309,7 @@ impl Session {
         engine
             .open("/")
             .map_err(|error| format!("open /: {error:?}"))?;
-        #[cfg(not(exact_core_product))]
-        let imaged = Imaged::new(engine, session_id)?;
         let mut out = Self {
-            #[cfg(not(exact_core_product))]
-            imaged,
-            #[cfg(exact_core_product)]
             engine,
             loader: Loader::new(BODY_CEILING),
             transport: QueueTransport::new(),
@@ -384,11 +321,8 @@ impl Session {
             sent_children: HashMap::with_capacity(256),
             gesture_nodes: BTreeSet::new(),
             prev_gesture_styles: HashMap::new(),
-            #[cfg(exact_core_product)]
             test_id_cursor: None,
-            #[cfg(exact_core_product)]
             test_ids: HashMap::with_capacity(256),
-            #[cfg(exact_core_product)]
             scrollables: BTreeSet::new(),
             delta_buf: Vec::with_capacity(16 * 1024),
             dark: false,
@@ -435,23 +369,10 @@ impl Session {
     }
 
     fn pump_loader(&mut self, now_ms: u64) {
-        #[cfg(not(exact_core_product))]
-        {
-            let _ = self
-                .loader
-                .pump(&mut self.imaged.engine, &mut self.transport, now_ms);
-            let _ = self
-                .imaged
-                .engine
-                .forget_turns(self.imaged.engine.next_turn_index());
-        }
-        #[cfg(exact_core_product)]
-        {
-            let _ = self
-                .loader
-                .pump(&mut self.engine, &mut self.transport, now_ms);
-            let _ = self.engine.forget_turns(self.engine.next_turn_index());
-        }
+        let _ = self
+            .loader
+            .pump(&mut self.engine, &mut self.transport, now_ms);
+        let _ = self.engine.forget_turns(self.engine.next_turn_index());
     }
 
     /// Take newly issued HTTP requests queued by the loader since the previous call.
@@ -509,24 +430,10 @@ impl Session {
         {
             return false;
         }
-        #[cfg(not(exact_core_product))]
-        let v = {
-            let target = ::exact_scene::Target::new(revision, node, generation);
-            let id = self.imaged.engine.shown_identity();
-            self.imaged.scene.dispatch_shown(
-                &mut self.imaged.engine,
-                id,
-                target,
-                Event::Press { node },
-            )
-        };
-        #[cfg(exact_core_product)]
-        let v = {
-            if self.engine_mut().post(Event::Press { node }) != Verdict::Queued {
-                return false;
-            }
-            self.run_engine()
-        };
+        if self.engine_mut().post(Event::Press { node }) != Verdict::Queued {
+            return false;
+        }
+        let v = self.run_engine();
         self.pump_loader(now_ms);
         matches!(v, Verdict::Accepted | Verdict::Idle | Verdict::Dropped)
     }
@@ -546,24 +453,10 @@ impl Session {
         {
             return false;
         }
-        #[cfg(not(exact_core_product))]
-        let v = {
-            let target = ::exact_scene::Target::new(revision, node, generation);
-            let id = self.imaged.engine.shown_identity();
-            self.imaged.scene.dispatch_shown(
-                &mut self.imaged.engine,
-                id,
-                target,
-                Event::Text { node, text: value },
-            )
-        };
-        #[cfg(exact_core_product)]
-        let v = {
-            if self.engine_mut().post(Event::Text { node, text: value }) != Verdict::Queued {
-                return false;
-            }
-            self.run_engine()
-        };
+        if self.engine_mut().post(Event::Text { node, text: value }) != Verdict::Queued {
+            return false;
+        }
+        let v = self.run_engine();
         self.pump_loader(now_ms);
         matches!(v, Verdict::Accepted | Verdict::Idle | Verdict::Dropped)
     }
@@ -578,28 +471,7 @@ impl Session {
         value: String,
         now_ms: u64,
     ) -> bool {
-        #[cfg(all(exact_native, not(exact_core_product)))]
-        {
-            let target = ::exact_scene::Target::new(revision, node, generation);
-            let Some(kind) = ::exact_scene::NativeEvent::of(wire_kind) else {
-                return false;
-            };
-            let id = self.imaged.engine.shown_identity();
-            let v = self.imaged.scene.dispatch_shown(
-                &mut self.imaged.engine,
-                id,
-                target,
-                Event::Native {
-                    target,
-                    kind,
-                    request: 0,
-                    value,
-                },
-            );
-            self.pump_loader(now_ms);
-            matches!(v, Verdict::Accepted | Verdict::Idle)
-        }
-        #[cfg(all(exact_native, exact_core_product))]
+        #[cfg(exact_native)]
         {
             let target = Target::new(revision, node, generation);
             let Some(kind) = exact_scene::NativeEvent::of(wire_kind) else {
@@ -677,11 +549,7 @@ impl Session {
     /// Take the next pending scene revision, apply it in place, acknowledge it, and encode the
     /// incremental binary delta for Android's HWUI canvas renderer.
     pub fn take_delta(&mut self) -> Option<&[u8]> {
-        #[cfg(not(exact_core_product))]
-        let taken = self.imaged.take_revision();
-        #[cfg(exact_core_product)]
-        let taken = self.engine.take_revision();
-        let rev = match taken {
+        let rev = match self.engine.take_revision() {
             Ok(Some(rev)) => rev,
             Ok(None) => {
                 if self.pending_theme_refresh && !self.roots.is_empty() {
@@ -704,9 +572,6 @@ impl Session {
                 rev.header.revision,
                 rev.header.generation,
             );
-            #[cfg(not(exact_core_product))]
-            let _ = self.imaged.scene.refuse(ack);
-            #[cfg(exact_core_product)]
             let _ = self.engine.refuse(ack);
             return None;
         }
@@ -715,11 +580,7 @@ impl Session {
             rev.header.revision,
             rev.header.generation,
         );
-        #[cfg(not(exact_core_product))]
-        let _ = self.imaged.acknowledge(ack);
-        #[cfg(exact_core_product)]
         let _ = self.engine.acknowledge(ack);
-        #[cfg(exact_core_product)]
         {
             let mut fresh = HashMap::new();
             let next = self
@@ -788,27 +649,22 @@ impl Session {
         if whole {
             self.sent_nodes.clear();
             self.sent_children.clear();
-            #[cfg(exact_core_product)]
-            {
-                self.scrollables.clear();
-                for id in self.snapshot.all_reading_order() {
-                    if self
-                        .snapshot
-                        .item(id)
-                        .is_some_and(|i| i.node.flags & flag::SCROLLS != 0)
-                    {
-                        self.scrollables.insert(id);
-                    }
+            self.scrollables.clear();
+            for id in self.snapshot.all_reading_order() {
+                if self
+                    .snapshot
+                    .item(id)
+                    .is_some_and(|i| i.node.flags & flag::SCROLLS != 0)
+                {
+                    self.scrollables.insert(id);
                 }
             }
         } else {
             for &id in &removed {
                 self.sent_nodes.remove(&id);
                 self.sent_children.remove(&id);
-                #[cfg(exact_core_product)]
                 self.scrollables.remove(&id);
             }
-            #[cfg(exact_core_product)]
             for n in &rev.nodes {
                 if n.flags & flag::SCROLLS != 0 {
                     self.scrollables.insert(n.node);
@@ -868,9 +724,6 @@ impl Session {
                     }
                 }
             }
-            #[cfg(not(exact_core_product))]
-            let scrollable_ids = self.imaged.engine.scrollable();
-            #[cfg(exact_core_product)]
             let scrollable_ids: Vec<u32> = self.scrollables.iter().copied().collect();
             for id in scrollable_ids {
                 if self.snapshot.item(id).is_some() {
@@ -909,19 +762,18 @@ impl Session {
                     add_mask(row.node, MASK_TEXT_STYLE);
                 }
             }
-            #[cfg(exact_core_product)]
             for row in &rev.typography {
                 if self.snapshot.item(row.node).is_some() {
                     add_mask(row.node, MASK_TEXT_STYLE);
                 }
             }
-            #[cfg(all(exact_core_product, exact_native))]
+            #[cfg(exact_native)]
             for row in &rev.effects {
                 if self.snapshot.item(row.node).is_some() {
                     add_mask(row.node, MASK_TEXT_STYLE);
                 }
             }
-            #[cfg(any(not(exact_core_product), exact_canvas_images))]
+            #[cfg(exact_canvas_images)]
             for row in &rev.images {
                 if self.snapshot.item(row.node).is_some() {
                     add_mask(row.node, MASK_META_STR);
@@ -942,13 +794,13 @@ impl Session {
                     add_mask(row.node, MASK_META_STR);
                 }
             }
-            #[cfg(all(exact_core_product, exact_native))]
+            #[cfg(exact_native)]
             for row in &rev.fields {
                 if self.snapshot.item(row.node).is_some() {
                     add_mask(row.node, MASK_META_STR);
                 }
             }
-            #[cfg(any(not(exact_core_product), exact_canvas_images))]
+            #[cfg(exact_canvas_images)]
             for row in &rev.imagery {
                 if self.snapshot.item(row.node).is_some() {
                     add_mask(row.node, MASK_TEXT_STYLE);
@@ -968,16 +820,16 @@ impl Session {
                     {
                         MASK_TEXT_STYLE
                     }
-                    #[cfg(all(exact_core_product, exact_native))]
+                    #[cfg(exact_native)]
                     t if t == Table::Effect as u32 => MASK_TEXT_STYLE,
-                    #[cfg(any(not(exact_core_product), exact_canvas_images))]
+                    #[cfg(exact_canvas_images)]
                     t if t == Table::ImageStyle as u32 => MASK_TEXT_STYLE,
                     t if t == Table::ClipRect as u32 => MASK_CLIP,
                     t if t == Table::Text as u32 => MASK_TEXT_STR,
                     t if t == Table::Label as u32 => MASK_META_STR,
-                    #[cfg(all(exact_core_product, exact_native))]
+                    #[cfg(exact_native)]
                     t if t == Table::FieldHints as u32 => MASK_META_STR,
-                    #[cfg(any(not(exact_core_product), exact_canvas_images))]
+                    #[cfg(exact_canvas_images)]
                     t if t == Table::ImageSource as u32 => MASK_META_STR,
                     _ => 0,
                 };
@@ -1126,8 +978,6 @@ impl Session {
         }
 
         push_u32(&mut buf, node_entries.len() as u32);
-        #[cfg(not(exact_core_product))]
-        let kernel = self.imaged.engine.kernel();
         for &(id, mask) in node_entries {
             let Some(item) = self.snapshot.item(id) else {
                 continue;
@@ -1194,20 +1044,11 @@ impl Session {
                 }
             }
 
-            #[cfg(not(exact_core_product))]
-            let kn = if mask & (MASK_TEXT_STYLE | MASK_META_STR) != 0 {
-                kernel.and_then(|k| k.node(id))
-            } else {
-                None
-            };
-
             if mask & MASK_TEXT_STYLE != 0 {
-                #[allow(unused_mut)]
                 let mut text_color = self.snapshot.row::<TextColour>(id).map_or(0u32, |(c, _)| {
                     rgba_to_argb(if dark { c.dark } else { c.light })
                 });
-                #[allow(unused_mut)]
-                let mut font_size = self
+                let font_size = self
                     .snapshot
                     .row::<Font>(id)
                     .map(|(f, _)| f.size)
@@ -1217,88 +1058,43 @@ impl Session {
                     .snapshot
                     .row::<Heading>(id)
                     .map_or(400, |(h, _)| h.weight as u16);
+                #[allow(unused_mut)]
                 let mut line_height = 0.0f32;
                 let mut text_align = 0u8;
-                let mut tabular_nums = 0u8;
-                let mut opacity = 1.0f32;
-                #[cfg(any(not(exact_core_product), exact_canvas_images))]
                 #[allow(unused_mut)]
-                let mut object_fit = self
+                let mut tabular_nums = 0u8;
+                #[allow(unused_mut)]
+                let mut opacity = 1.0f32;
+                #[cfg(exact_canvas_images)]
+                let object_fit = self
                     .snapshot
                     .row::<ImageStyle>(id)
                     .map_or(0u8, |(s, _)| s.fit.saturating_sub(1) as u8);
-                #[cfg(all(exact_core_product, not(exact_canvas_images)))]
+                #[cfg(not(exact_canvas_images))]
                 let object_fit = 0u8;
 
-                #[cfg(exact_core_product)]
-                {
-                    if let Some((ts, _)) = self.snapshot.row::<TextStyle>(id) {
-                        if ts.weight != 0 {
-                            font_weight = ts.weight as u16;
-                        }
-                        text_align = match ts.alignment {
-                            2 => 1,
-                            3 | 6 => 2,
-                            _ => 0,
-                        };
-                        #[cfg(exact_typography)]
-                        {
-                            if ts.line_height_set != 0 {
-                                line_height = ts.line_height;
-                            }
-                            if ts.numeric & 1 != 0 {
-                                tabular_nums = 1;
-                            }
-                        }
+                if let Some((ts, _)) = self.snapshot.row::<TextStyle>(id) {
+                    if ts.weight != 0 {
+                        font_weight = ts.weight as u16;
                     }
-                    #[cfg(exact_native)]
-                    if let Some((ef, _)) = self.snapshot.row::<Effect>(id) {
-                        opacity = ef.opacity;
-                    }
-                }
-
-                #[cfg(not(exact_core_product))]
-                if let Some(kn) = kn {
-                    let s = kn.style;
-                    if font_size <= 0.0 && s.font_size > 0.0 {
-                        font_size = s.font_size;
-                    }
-                    if s.font_weight != 0 {
-                        font_weight = s.font_weight;
-                    }
-                    if let Some(lh) =
-                        s.line_height
-                            .resolve(if font_size > 0.0 { font_size } else { 14.0 })
-                    {
-                        line_height = lh;
-                    }
-                    text_align = match s.text_align {
-                        TextAlign::Center => 1,
-                        TextAlign::Right | TextAlign::End => 2,
+                    text_align = match ts.alignment {
+                        2 => 1,
+                        3 | 6 => 2,
                         _ => 0,
                     };
-                    if u32::from(s.font_variant_numeric) & 1 != 0 {
-                        tabular_nums = 1;
-                    }
-                    if s.mask.has(StyleId::Opacity) {
-                        opacity = s.opacity;
-                    }
-                    object_fit = match s.object_fit {
-                        ObjectFit::Contain => 1,
-                        ObjectFit::Cover => 2,
-                        ObjectFit::None => 3,
-                        ObjectFit::ScaleDown => 4,
-                        ObjectFit::Fill => 0,
-                    };
-                    if text_color == 0 {
-                        match kn.text_color() {
-                            ColorValue::Fixed(c) => text_color = rgba_to_argb(c.0),
-                            ColorValue::LightDark(l, d) => {
-                                text_color = rgba_to_argb(if dark { d.0 } else { l.0 });
-                            }
-                            _ => {}
+                    #[cfg(exact_typography)]
+                    {
+                        if ts.line_height_set != 0 {
+                            line_height = ts.line_height;
+                        }
+                        if ts.numeric & 1 != 0 {
+                            tabular_nums = 1;
                         }
                     }
+                }
+                #[cfg(exact_native)]
+                if let Some((ef, _)) = self.snapshot.row::<Effect>(id) {
+                    opacity = ef.opacity;
                 }
                 if text_color == 0 && (n.kind == Kind::Text as u32 || n.kind == Kind::Field as u32)
                 {
@@ -1366,39 +1162,21 @@ impl Session {
                     .snapshot
                     .row::<Label>(id)
                     .map_or("", |(_, s)| s.as_str());
-                #[cfg(not(exact_core_product))]
-                let mut test_id = "";
-                #[cfg(exact_core_product)]
                 let test_id = self.test_ids.get(&id).map_or("", String::as_str);
-                #[cfg(any(not(exact_core_product), exact_canvas_images))]
-                #[allow(unused_mut)]
-                let mut image_url = self
+                #[cfg(exact_canvas_images)]
+                let image_url = self
                     .snapshot
                     .row::<ImageSource>(id)
                     .map_or("", |(_, s)| s.as_str());
-                #[cfg(all(exact_core_product, not(exact_canvas_images)))]
+                #[cfg(not(exact_canvas_images))]
                 let image_url = "";
-                #[cfg(not(exact_core_product))]
-                let mut placeholder = "";
-                #[cfg(all(exact_core_product, exact_native))]
+                #[cfg(exact_native)]
                 let placeholder = self
                     .snapshot
                     .row::<FieldHints>(id)
                     .map_or("", |(_, s)| s.as_str());
-                #[cfg(all(exact_core_product, not(exact_native)))]
+                #[cfg(not(exact_native))]
                 let placeholder = "";
-                #[cfg(not(exact_core_product))]
-                if let Some(kn) = kn {
-                    if let Some(tid) = kn.props.str(PropId::TestId) {
-                        test_id = tid;
-                    }
-                    if let Some(src) = kn.props.str(PropId::ImageSource) {
-                        image_url = src;
-                    }
-                    if let Some(ph) = kn.props.str(PropId::Placeholder) {
-                        placeholder = ph;
-                    }
-                }
                 push_str(&mut buf, label);
                 push_str(&mut buf, test_id);
                 push_str(&mut buf, image_url);
@@ -1416,10 +1194,7 @@ impl Session {
             &mut self.prev_gesture_styles,
             &self.snapshot,
         );
-        #[cfg(exact_core_product)]
         let col_rects = self.column_rects();
-        #[cfg(not(exact_core_product))]
-        let col_rects: Vec<exact_route::ColumnRect> = Vec::new();
         let entry_rows = crate::entries_delta::extract_entries(&self.snapshot, &col_rects);
         crate::entries_delta::encode_entries_tail(&mut buf, &entry_rows);
 

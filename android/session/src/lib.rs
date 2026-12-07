@@ -18,6 +18,7 @@ pub mod jni;
 /// Application state shared by its handles.
 pub struct App {
     plan: Plan,
+    #[allow(dead_code)]
     bytes: Box<[u8]>,
     files_dir: PathBuf,
     cache_dir: PathBuf,

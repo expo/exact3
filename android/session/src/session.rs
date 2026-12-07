@@ -1,7 +1,7 @@
 use crate::boot::{Boot, Measured};
 use crate::{App, RevisionView};
+use exact_core_plan::Links;
 use exact_engine_api::{Acknowledgement, Event, Verdict, Viewport};
-use exact_engine_interim::Links;
 use exact_engine_worker::{Notification, Published, Sequence, Worker};
 use exact_scene::{Header, Revision, Snapshot};
 use std::sync::{Arc, Mutex};
@@ -94,7 +94,26 @@ fn closed() -> String {
 /// Width and height are physical pixels. Density converts them to points.
 /// The palette is reserved for Android colour resolution. Wake schedules a host
 /// turn and must return promptly without waiting for or calling into the session.
+#[allow(clippy::too_many_arguments)]
 pub fn session_create(
+    app: &Arc<App>,
+    links: Links,
+    id: u64,
+    width: f32,
+    height: f32,
+    density: f32,
+    font_scale: f32,
+    palette: [u32; 24],
+    wake: impl Fn() + Send + Sync + 'static,
+) -> Result<Session, String> {
+    session_create_product::<true, true, { u32::MAX }>(
+        app, links, id, width, height, density, font_scale, palette, wake,
+    )
+}
+
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn session_create_product<const EDITS: bool, const ROUTES: bool, const SELECT: u32>(
     app: &Arc<App>,
     links: Links,
     id: u64,
@@ -108,7 +127,7 @@ pub fn session_create(
     let viewport = Viewport {
         width: width / density,
         height: height / density,
-        font: exact_engine_interim::DEFAULT_VIEWPORT.font * font_scale,
+        font: 17. * font_scale,
     };
     if ![density, viewport.width, viewport.height, viewport.font]
         .into_iter()
@@ -118,7 +137,7 @@ pub fn session_create(
     }
     let app = app.clone();
     Session::start(
-        move || Boot::from_app(&app, links, id, viewport, Measured),
+        move || Boot::from_product::<EDITS, ROUTES, SELECT>(&app, links, id, viewport, Measured),
         wake,
     )
 }
@@ -137,7 +156,7 @@ pub fn session_drain(session: &mut Session) -> Result<Drain, String> {
 }
 
 impl State {
-    fn receive(&mut self, published: Published<exact_engine_interim::Capability>) -> Drain {
+    fn receive(&mut self, published: Published<exact_core_engine::Capability>) -> Drain {
         let revision = if !published.work.is_empty() || !published.cancelled.is_empty() {
             Err("this Android session cannot deliver capability replies".into())
         } else {

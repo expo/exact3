@@ -5,9 +5,10 @@ use crate::handles::{Kind, Shell};
 #[cfg(feature = "ibex-carrier")]
 pub use crate::ibex_carrier::AndroidIbexWorker;
 use crate::{app_create, App, BorrowedRange, Drain, Session};
+pub use exact_core_engine::{edits, routes};
+pub use exact_core_plan::Links;
 #[cfg(feature = "ibex-carrier")]
 pub use exact_engine_api::Reply as IbexReply;
-pub use exact_engine_interim::Links;
 #[cfg(feature = "gestures")]
 pub use exact_motion::gesture::{
     EdgeDistances, GestureEventKind, GestureId, GestureProgramEvent, PointerPhase, PointerSample,
@@ -230,7 +231,7 @@ fn read_only(env: &mut Env<'_>, direct: &JByteBuffer<'_>) -> Result<jobject> {
 }
 
 /// Export the Android JNI entry points from a product's cdylib.
-/// Pass the product's build-selected `exact_engine_interim::Links` value.
+/// Pass the product's build-selected `exact_core_plan::Links` value.
 #[macro_export]
 macro_rules! android_jni {
     ($links:expr) => {
@@ -239,7 +240,7 @@ macro_rules! android_jni {
             use super::EXACT_ANDROID_LINKS;
             use $crate::jni::*;
             use $crate::{
-                session_acknowledge, session_create, session_drain, session_post_input,
+                session_acknowledge, session_create_product, session_drain, session_post_input,
                 session_revision,
             };
 
@@ -275,7 +276,11 @@ macro_rules! android_jni {
                 let mut colors = [0; 24];
                 palette.get_region(env, 0, &mut colors)?;
                 let wake = wake(env, runnable)?;
-                let created = session_create(
+                let created = session_create_product::<
+                    { edits(&EXACT_ANDROID_LINKS) },
+                    { routes(&EXACT_ANDROID_LINKS) },
+                    { EXACT_ANDROID_LINKS.selection() },
+                >(
                     &app.app,
                     EXACT_ANDROID_LINKS,
                     id as u64,

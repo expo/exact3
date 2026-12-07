@@ -1,13 +1,61 @@
 use crate::App;
+use exact_core_engine::{Capability, CoreEngine, HostInputs};
+use exact_core_plan::{Links, StyleColumn};
 use exact_engine_api::*;
-use exact_engine_interim::{Capability, Interim, Links};
+use exact_scene::text::AxisOffer;
 
 // The worker's constructor is infallible at the type boundary. Report a boot refusal
 // once through its publication slot, then refuse any calls already queued behind boot.
-pub(super) struct Boot(Result<Interim, Option<String>>);
+pub(super) struct Boot(Result<Box<dyn Erased>, Option<String>>);
+
+macro_rules! erased {
+    (mut: $(fn $m:ident($($ma:ident: $mt:ty),*) -> $mo:ty;)* ref: $(fn $r:ident($($ra:ident: $rt:ty),*) -> $ro:ty;)*) => {
+        trait Erased {
+            $(fn $m(&mut self $(, $ma: $mt)*) -> $mo;)*
+            $(fn $r(&self $(, $ra: $rt)*) -> $ro;)*
+        }
+        impl<E: Engine<Capability = Capability>> Erased for E {
+            $(fn $m(&mut self $(, $ma: $mt)*) -> $mo { Engine::$m(self $(, $ma)*) })*
+            $(fn $r(&self $(, $ra: $rt)*) -> $ro { Engine::$r(self $(, $ra)*) })*
+        }
+    };
+}
+erased! {
+    mut:
+    fn run() -> Verdict;
+    fn forget_turns(before: u64) -> ();
+    fn post(event: Event) -> Verdict;
+    fn sync(q: Question) -> Result<Answered, Verdict>;
+    fn resize(viewport: Viewport) -> Verdict;
+    fn acknowledge(ack: Acknowledgement) -> Verdict;
+    fn refuse(ack: Acknowledgement) -> Verdict;
+    fn take_revision() -> Result<Option<Revision>, String>;
+    ref:
+    fn next_turn_index() -> u64;
+    fn url() -> String;
+    fn turns(from: u64) -> Vec<Turn>;
+}
+
+struct Plain<P>(P);
+
+impl<P: Platform> StyledPlatform for Plain<P> {
+    fn measure(&self, r: &Measurement<'_>) -> Metrics {
+        let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
+        let size = r
+            .runs
+            .first()
+            .map_or(r.paragraph.strut.font_size, |run| run.style.font_size);
+        let max_width = match r.width {
+            AxisOffer::Definite(w) => w,
+            AxisOffer::MinContent => 0.,
+            AxisOffer::MaxContent => f32::INFINITY,
+        };
+        self.0.measure(&text, size, max_width)
+    }
+}
 
 impl Boot {
-    pub fn from_app(
+    pub fn from_product<const EDITS: bool, const ROUTES: bool, const SELECT: u32>(
         app: &App,
         links: Links,
         id: u64,
@@ -15,18 +63,22 @@ impl Boot {
         measure: impl Platform + 'static,
     ) -> Self {
         let start = || {
-            if links.requests.is_some() {
+            if links.data.is_some() || links.fetches.is_some() {
                 return Err("this Android session cannot deliver capability replies".into());
             }
-            let mut engine = Interim::from_plan_inputs::<false>(
-                &app.bytes,
-                id,
-                Box::new(measure),
+            let host = HostInputs {
                 viewport,
+                platform: Box::new(Plain(measure)),
+                column: StyleColumn::Web,
+            };
+            let mut engine = CoreEngine::<false, EDITS, ROUTES, SELECT>::product(
+                app.plan().clone(),
+                id,
+                host,
                 links,
             )?;
             engine.open("/").map_err(|why| why.to_string())?;
-            Ok(engine)
+            Ok(Box::new(engine) as Box<dyn Erased>)
         };
         Self(start().map_err(Some))
     }
@@ -59,7 +111,7 @@ impl Engine for Boot {
     type Capability = Capability;
 
     fn info(c: &Capability) -> CapabilityInfo {
-        Interim::info(c)
+        <CoreEngine as Engine>::info(c)
     }
     fn run(&mut self) -> Verdict {
         self.0.as_mut().map_or(Verdict::Ended, |e| {
@@ -74,8 +126,12 @@ impl Engine for Boot {
         fn resize(viewport: Viewport) -> Verdict => Verdict::Ended;
         fn acknowledge(ack: Acknowledgement) -> Verdict => Verdict::Ended;
         fn refuse(ack: Acknowledgement) -> Verdict => Verdict::Ended;
-        fn take_work() -> Vec<Work<Capability>> => vec![];
-        fn take_cancelled() -> Vec<Ticket> => vec![];
+    }
+    fn take_work(&mut self) -> Vec<Work<Capability>> {
+        vec![]
+    }
+    fn take_cancelled(&mut self) -> Vec<Ticket> {
+        vec![]
     }
     fn deliver(&mut self, _: &Capability, _: Reply) -> Verdict {
         Verdict::AppRefused
@@ -94,7 +150,7 @@ impl Engine for Boot {
         }
     }
     fn url(&self) -> String {
-        self.0.as_ref().map_or_else(|_| String::new(), Engine::url)
+        self.0.as_ref().map_or_else(|_| String::new(), |e| e.url())
     }
     fn turns(&self, from: u64) -> Vec<Turn> {
         self.0.as_ref().map_or_else(|_| vec![], |e| e.turns(from))

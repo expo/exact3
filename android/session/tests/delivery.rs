@@ -4,11 +4,11 @@ use exact_android_session::delivery::{
     AndroidDeliveryHost, BootstrapTrust, HostConfig, SignedUpdateBundle, SignedUpdateMetadata,
 };
 use exact_android_session::{app_create, session_create, session_destroy, session_drain, App};
+use exact_core_plan::Links;
 use exact_delivery::{
     encode_hex, ActiveRelease, BinaryEnvelope, Blob, BootId, BundleManifest, PriorTermination,
     Schema,
 };
-use exact_engine_interim::Links;
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -240,7 +240,12 @@ fn make_config(embedded_dir: &Path, keys: &Keys, base_now: u64, embedded_plan: &
 fn boot_and_verify_session_starts(app: &std::sync::Arc<exact_android_session::App>) {
     let mut session = session_create(
         app,
-        Links::required(app.plan()),
+        Links {
+            routes: None,
+            data: None,
+            fetches: None,
+            ..exact_core_link::DYNAMIC
+        },
         1,
         360.0,
         640.0,

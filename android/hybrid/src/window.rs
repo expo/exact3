@@ -4,19 +4,14 @@
 //! Hostless unit tests below run directly via `cargo test -p exact-android` on macOS/Linux
 //! without requiring the Android NDK or `EXACT_CORE_LINKS`.
 
-#[cfg(exact_core_product)]
 use crate::{AndroidMeasure, Session};
-#[cfg(exact_core_product)]
 use exact_engine_api::{Engine, SafeAreaInsets, Viewport, WindowIntent};
-#[cfg(exact_core_product)]
 use std::sync::Arc;
 
-#[cfg(exact_core_product)]
 pub struct AndroidApp {
     pub app: Arc<exact_core_engine::ExactApp>,
 }
 
-#[cfg(exact_core_product)]
 impl AndroidApp {
     pub fn from_bytes(plan_bytes: &[u8]) -> Result<Self, String> {
         let plan = exact_plan::Plan::decode(plan_bytes).map_err(|e| e.to_string())?;
@@ -34,7 +29,6 @@ impl AndroidApp {
     }
 }
 
-#[cfg(exact_core_product)]
 impl Session {
     /// Boot a multi-window session attached to a shared `AndroidApp` instance (`LLP 1212.003` D3).
     #[allow(clippy::too_many_arguments)]

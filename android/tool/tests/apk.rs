@@ -7,8 +7,8 @@ mod modules_fixture;
 
 use std::{collections::BTreeMap, fs, path::PathBuf, time::Instant};
 
-const CHECKED_ROUTER: &str = "exact_engine_interim::links::checked_router";
-const FORMATTING: &str = "exact_runner::format::formatting";
+const CHECKED_ROUTER: &str = "exact_core_engine::routing::checked";
+const FORMATTING: &str = "exact_core_eval::format";
 const SHARED_NAMESPACES: [&str; 4] = ["serde_json::", "cssparser::", "exact_motion::", "url::"];
 
 fn namespace_token(name: &str, namespace: &str) -> bool {
@@ -238,8 +238,13 @@ fn generated_hello_links(messages: &str) -> String {
 }
 
 fn selected_link(source: &str, field: &str) -> Result<()> {
-    let assignment = format!("links.{field} = exact_engine_interim::Links::ALL.{field};");
-    if source.lines().filter(|line| *line == assignment).count() == 1 {
+    let assignment = format!("{field}: Some(");
+    if source
+        .lines()
+        .filter(|line| line.trim_start().starts_with(&assignment))
+        .count()
+        == 1
+    {
         Ok(())
     } else {
         Err(format!(
@@ -722,9 +727,10 @@ fn hourly_builds_and_verifies_both_apks() {
                 "unchanged Hello CLI build must reuse the linked cdylib"
             );
             println!("unchanged Hello CLI cdylib: fresh={fresh}");
-            assert_eq!(
-                generated_hello_links(&fs::read_to_string(&messages).unwrap()),
-                "exact_engine_interim::Links::CORE"
+            assert!(
+                generated_hello_links(&fs::read_to_string(&messages).unwrap())
+                    .contains("routes: None"),
+                "core-only Hello must omit routes"
             );
             let signed = fs::read(&artifact).unwrap();
             cargo_plan_setting(&cargo_home, &wrong_plan, true);
