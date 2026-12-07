@@ -12,6 +12,7 @@ name = "exact"
 path = "src/main.rs"
 
 [dependencies]
+contract = { path = "../contract/cli", default-features = false }
 contract-lower = { path = "../contract/lower" }
 contract-syntax = { path = "../contract/syntax" }
 exact-delivery = { path = "../delivery" }

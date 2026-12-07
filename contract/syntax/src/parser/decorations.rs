@@ -16,7 +16,14 @@ impl Parser<'_> {
             self.literal_line(&owner)?
         };
         unique_attrs(&attrs, &owner)?;
-        Ok(StyleDecl { name, attrs, span })
+        Ok(StyleDecl {
+            name,
+            base: None,
+            params: Vec::new(),
+            attrs,
+            reduced_motion: Vec::new(),
+            span,
+        })
     }
 
     /// `atom <name> link="scheme:" | link="relative" | prefix="@"`, with an
@@ -37,6 +44,13 @@ impl Parser<'_> {
             }
         })?;
         unique_attrs(&attrs, &owner)?;
-        Ok(StyleDecl { name, attrs, span })
+        Ok(StyleDecl {
+            name,
+            base: None,
+            params: Vec::new(),
+            attrs,
+            reduced_motion: Vec::new(),
+            span,
+        })
     }
 }

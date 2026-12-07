@@ -217,8 +217,18 @@ fn summarize(e: &Expr, indices: &BTreeMap<&str, usize>, summaries: &[Summary]) -
             out.add(&part(subject));
             branches(&mut out, &part(some), &part(none));
         }
-        Expr::EnumMatch { subject, arms, .. } => {
+        Expr::EnumMatch {
+            subject,
+            outcome,
+            arms,
+            ..
+        } => {
             out.add(&part(subject));
+            if let Some(o) = outcome {
+                if let Some(g) = &o.gate {
+                    out.add(&part(g));
+                }
+            }
             for arm in arms {
                 out.add_sometimes(&part(&arm.body));
             }
@@ -306,16 +316,25 @@ impl Cx<'_> {
             },
             Expr::EnumMatch {
                 subject,
+                outcome,
                 arms,
                 span,
             } => Expr::EnumMatch {
                 subject: Box::new(self.place(subject, bound, false)),
+                outcome: outcome.as_ref().map(|o| {
+                    Box::new(crate::ast::OutcomeSubject {
+                        name: o.name.clone(),
+                        is_mutation: o.is_mutation,
+                        gate: o
+                            .gate
+                            .as_deref()
+                            .map(|g| Box::new(self.place(g, bound, false))),
+                    })
+                }),
                 arms: arms
                     .iter()
                     .map(|arm| EnumMatchArm {
-                        qualifier: arm.qualifier.clone(),
-                        variant: arm.variant.clone(),
-                        bindings: arm.bindings.clone(),
+                        pattern: arm.pattern.clone(),
                         body: self.place(&arm.body, bound, true),
                         span: arm.span,
                     })
@@ -369,33 +388,49 @@ fn freshen(e: &Expr, fresh: &mut u32) -> Expr {
         }
         Expr::EnumMatch {
             subject,
+            outcome,
             arms,
             span,
         } => Expr::EnumMatch {
             subject: Box::new(freshen(subject, fresh)),
+            outcome: outcome.as_ref().map(|o| {
+                Box::new(crate::ast::OutcomeSubject {
+                    name: o.name.clone(),
+                    is_mutation: o.is_mutation,
+                    gate: o.gate.as_deref().map(|g| Box::new(freshen(g, fresh))),
+                })
+            }),
             arms: arms
                 .iter()
                 .map(|arm| {
                     let mut renamed = BTreeMap::new();
-                    let bindings = arm
-                        .bindings
-                        .iter()
-                        .map(|b| {
-                            if b == "_" {
-                                b.clone()
-                            } else {
-                                *fresh += 1;
-                                let name = format!("{b}@b{fresh}");
-                                renamed.insert(b.clone(), name.clone());
-                                name
-                            }
-                        })
-                        .collect();
+                    let pattern = match &arm.pattern {
+                        crate::ast::MatchPattern::Variant {
+                            qualifier,
+                            variant,
+                            bindings,
+                        } => crate::ast::MatchPattern::Variant {
+                            qualifier: qualifier.clone(),
+                            variant: variant.clone(),
+                            bindings: bindings
+                                .iter()
+                                .map(|b| {
+                                    if b == "_" {
+                                        b.clone()
+                                    } else {
+                                        *fresh += 1;
+                                        let name = format!("{b}@b{fresh}");
+                                        renamed.insert(b.clone(), name.clone());
+                                        name
+                                    }
+                                })
+                                .collect(),
+                        },
+                        other => other.clone(),
+                    };
                     let body = freshen(&arm.body, fresh);
                     EnumMatchArm {
-                        qualifier: arm.qualifier.clone(),
-                        variant: arm.variant.clone(),
-                        bindings,
+                        pattern,
                         body: renamed_locals(&body, &renamed),
                         span: arm.span,
                     }
@@ -478,6 +513,22 @@ fn read_outside_derives(c: &Component) -> BTreeSet<&str> {
                     stmts(&some.1, out);
                     stmts(none, out);
                 }
+                Stmt::MatchArms {
+                    subject,
+                    outcome,
+                    arms,
+                    ..
+                } => {
+                    expr(subject, out);
+                    if let Some(o) = outcome {
+                        if let Some(g) = &o.gate {
+                            expr(g, out);
+                        }
+                    }
+                    for arm in arms {
+                        stmts(&arm.body, out);
+                    }
+                }
             }
         }
     }
@@ -526,18 +577,33 @@ fn map_children(e: &Expr, f: &mut dyn FnMut(&Expr) -> Expr) -> Expr {
             args: args.iter().map(&mut *f).collect(),
             span: *span,
         },
+        Expr::OutcomeIs {
+            subject,
+            variant,
+            span,
+        } => Expr::OutcomeIs {
+            subject: Box::new(f(subject)),
+            variant: *variant,
+            span: *span,
+        },
         Expr::EnumMatch {
             subject,
+            outcome,
             arms,
             span,
         } => Expr::EnumMatch {
             subject: Box::new(f(subject)),
+            outcome: outcome.as_ref().map(|o| {
+                Box::new(crate::ast::OutcomeSubject {
+                    name: o.name.clone(),
+                    is_mutation: o.is_mutation,
+                    gate: o.gate.as_deref().map(|g| Box::new(f(g))),
+                })
+            }),
             arms: arms
                 .iter()
                 .map(|arm| EnumMatchArm {
-                    qualifier: arm.qualifier.clone(),
-                    variant: arm.variant.clone(),
-                    bindings: arm.bindings.clone(),
+                    pattern: arm.pattern.clone(),
                     body: f(&arm.body),
                     span: arm.span,
                 })

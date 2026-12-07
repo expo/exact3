@@ -79,6 +79,29 @@ impl Lowerer<'_> {
         locals: u16,
         parent_tag: Option<&str>,
     ) -> Result<(), LowerError> {
+        let mut next_order = 0usize;
+        self.nodes_ordered(
+            nodes,
+            parent,
+            arm,
+            &mut next_order,
+            scope,
+            locals,
+            parent_tag,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn nodes_ordered(
+        &mut self,
+        nodes: &[Node],
+        parent: Option<NodesId>,
+        arm: Option<ArmsId>,
+        next_order: &mut usize,
+        scope: &Scope,
+        locals: u16,
+        parent_tag: Option<&str>,
+    ) -> Result<(), LowerError> {
         let outer = (self.sharing.arm, self.sharing.instance);
         self.sharing.arm = arm;
         // Expansion has substituted each instance's arguments. Flatten only
@@ -90,18 +113,45 @@ impl Lowerer<'_> {
         } else {
             nodes.iter().map(|node| (node, None)).collect()
         };
-        for (order, (n, svg_limit)) in selected.into_iter().enumerate() {
+        for (n, svg_limit) in selected {
             if theme::retained::stops_at_refusal() && !self.errors.is_empty() {
                 break;
             }
+            if let Node::Let {
+                name,
+                value,
+                body,
+                span,
+            } = n
+            {
+                if let Err(e) = self.lower_let_node(
+                    name, value, body, *span, parent, arm, next_order, scope, locals, parent_tag,
+                ) {
+                    self.errors.push(e);
+                }
+                continue;
+            }
+            if let Node::WithStyle { attrs, body, .. } = n {
+                if let Err(e) = self.lower_with_style_node(
+                    attrs, body, parent, arm, next_order, scope, locals, parent_tag,
+                ) {
+                    self.errors.push(e);
+                }
+                continue;
+            }
             self.sharing.instance = match n {
                 Node::Element { instance, .. } => *instance,
-                Node::When { tag, .. } | Node::Each { tag, .. } | Node::Match { tag, .. } => {
+                Node::When { tag, .. }
+                | Node::Each { tag, .. }
+                | Node::Match { tag, .. }
+                | Node::MatchArms { tag, .. } => {
                     self.sharing.regions.get(tag).copied().unwrap_or(outer.1)
                 }
                 _ => outer.1,
             };
-            let order = match crate::expr::members(order, n.span()) {
+            let order_idx = *next_order;
+            *next_order += 1;
+            let order = match crate::expr::members(order_idx, n.span()) {
                 Ok(order) => order,
                 Err(e) => {
                     self.errors.push(e);
@@ -114,6 +164,129 @@ impl Lowerer<'_> {
         }
         (self.sharing.arm, self.sharing.instance) = outer;
         Ok(())
+    }
+
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn prepare_when(
+        &mut self,
+        tag: u32,
+        cond: &Expr,
+        span: Span,
+        parent: Option<NodesId>,
+        arm: Option<ArmsId>,
+        order: u32,
+        scope: &Scope,
+        locals: u16,
+        svg_limit: Option<crate::keyframes::Limit>,
+    ) -> Result<(ArmsId, ArmsId, Scope, Option<Option<String>>), LowerError> {
+        let subject = self.expr_code(cond, scope, locals)?;
+        let key = self.when_key(svg_limit, cond);
+        let (_r, arms) = self.b.region(
+            exact_plan::RegionKind::When,
+            parent,
+            arm,
+            order,
+            subject,
+            key,
+            2,
+        );
+        if let Some(sites) = &mut self.sites {
+            sites.region(tag, span, self.components.active_instance);
+        }
+        let mut inner = scope.clone();
+        inner.push_none();
+        self.arm_scopes.insert((tag, 0), (arms[0], inner.clone()));
+        self.arm_scopes.insert((tag, 1), (arms[1], inner.clone()));
+        let prev_arm = if self.route_entry_var.is_some() {
+            crate::routes::route_arm_match(cond).map(|name| self.route_arm_name.replace(name))
+        } else {
+            None
+        };
+        Ok((arms[0], arms[1], inner, prev_arm))
+    }
+
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn prepare_each(
+        &mut self,
+        tag: u32,
+        var: &str,
+        index: Option<&str>,
+        list: &Expr,
+        key: &Expr,
+        span: Span,
+        parent: Option<NodesId>,
+        arm: Option<ArmsId>,
+        order: u32,
+        scope: &Scope,
+        locals: u16,
+    ) -> Result<(ArmsId, Scope, Option<Option<String>>), LowerError> {
+        let (subject, list_ty) = self.origin_subject(list, scope, locals)?;
+        let mut inner = scope.clone();
+        inner.push_each_of(var, index, list_ty);
+        let key = self.expr_code(key, &inner, locals)?;
+        let (region, arms) = self.b.region(
+            exact_plan::RegionKind::Each,
+            parent,
+            arm,
+            order,
+            subject,
+            key,
+            1,
+        );
+        if let Some(origin) = &mut self.origin {
+            origin.set_region(list, region);
+        }
+        if let Some(sites) = &mut self.sites {
+            sites.region(tag, span, self.components.active_instance);
+        }
+        self.arm_scopes.insert((tag, 0), (arms[0], inner.clone()));
+        let is_stack = self
+            .declared_routes
+            .as_ref()
+            .is_some_and(|m| crate::routes::is_stack_list(list, &m.slot));
+        let prev_entry = is_stack.then(|| self.route_entry_var.replace(var.to_owned()));
+        Ok((arms[0], inner, prev_entry))
+    }
+
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn prepare_match(
+        &mut self,
+        tag: u32,
+        subject: &Expr,
+        var: &str,
+        span: Span,
+        parent: Option<NodesId>,
+        arm: Option<ArmsId>,
+        order: u32,
+        scope: &Scope,
+        locals: u16,
+    ) -> Result<(ArmsId, ArmsId, Scope, Scope), LowerError> {
+        let (code, subject_ty) = self.typed_code(subject, scope, locals)?;
+        let unit = self.b.constant(&exact_plan::Value::Unit);
+        let (_r, arms) = self.b.region(
+            exact_plan::RegionKind::Match,
+            parent,
+            arm,
+            order,
+            code,
+            unit,
+            2,
+        );
+        if let Some(sites) = &mut self.sites {
+            sites.region(tag, span, self.components.active_instance);
+        }
+        let mut some_scope = scope.clone();
+        some_scope.push_some_of(var, subject_ty);
+        self.arm_scopes
+            .insert((tag, 0), (arms[0], some_scope.clone()));
+        let mut none_scope = scope.clone();
+        none_scope.push_none();
+        self.arm_scopes
+            .insert((tag, 1), (arms[1], none_scope.clone()));
+        Ok((arms[0], arms[1], some_scope, none_scope))
     }
 
     pub(super) fn when_key(

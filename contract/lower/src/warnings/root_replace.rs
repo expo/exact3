@@ -271,6 +271,27 @@ fn pushed_block<'a>(body: &'a [Stmt], nav: &str, scope: &mut Bound<'a>, out: &mu
                 scope.pop();
                 pushed_block(none, nav, scope, out);
             }
+            Stmt::MatchArms {
+                subject,
+                outcome,
+                arms,
+                ..
+            } => {
+                selects(subject, nav, scope, out);
+                if let Some(o) = outcome {
+                    if let Some(g) = &o.gate {
+                        selects(g, nav, scope, out);
+                    }
+                }
+                for arm in arms {
+                    let mark = scope.len();
+                    for b in arm.pattern.bindings().iter().filter(|b| b.as_str() != "_") {
+                        scope.push((b.as_str(), None));
+                    }
+                    pushed_block(&arm.body, nav, scope, out);
+                    scope.truncate(mark);
+                }
+            }
         }
     }
     scope.truncate(depth);

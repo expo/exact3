@@ -10,8 +10,7 @@ impl Parser<'_> {
     pub(super) fn enum_decl(&mut self) -> R<EnumDecl> {
         let span = self.expect_word("enum")?;
         let name = self.named_ident(span)?;
-        self.newline()?;
-        let variants = self.block(|p| {
+        let variants = self.block_or_brace(|p| {
             let (vname, vspan) = p.ident()?;
             if !vname.starts_with(|c: char| c.is_ascii_uppercase()) {
                 return Err(SyntaxError {
@@ -40,7 +39,7 @@ impl Parser<'_> {
                 }
                 p.expect_punct(")")?;
             }
-            p.newline()?;
+            p.item_end()?;
             Ok(VariantDecl {
                 name: vname,
                 fields,
@@ -117,15 +116,33 @@ impl Parser<'_> {
         Ok((entity, carrier))
     }
 
-    /// Whether the inline `match` block after `{` starts with an enum variant
-    /// arm (`case Uppercase…`) rather than an option arm (`case some`/`none`).
+    /// Whether the `match` block ahead starts with a multi-arm pattern
+    /// (`case Uppercase…`, `case "lit"`, or `case _`) rather than Option `case some`/`none`.
     pub(super) fn is_enum_match_ahead(&self) -> bool {
         let mut i = self.pos;
-        while matches!(
-            self.tokens.get(i).map(|t| &t.kind),
-            Some(TokenKind::Newline | TokenKind::Indent | TokenKind::Dedent)
-        ) {
-            i += 1;
+        loop {
+            while matches!(
+                self.tokens.get(i).map(|t| &t.kind),
+                Some(
+                    TokenKind::Newline
+                        | TokenKind::Indent
+                        | TokenKind::Dedent
+                        | TokenKind::Punct("{" | ";")
+                )
+            ) {
+                i += 1;
+            }
+            if matches!(
+                self.tokens.get(i).map(|t| &t.kind),
+                Some(TokenKind::Punct("/-"))
+            ) {
+                // Skip past the slashdashed arm's `case` token to peek at it? Even simpler:
+                // check the token right after `/-` if it's `case` — no, inspect next non-comment arm;
+                // conservatively inspect the token after `/- case` if no better arm exists.
+                i += 1;
+                continue;
+            }
+            break;
         }
         if !matches!(self.tokens.get(i).map(|t| &t.kind), Some(TokenKind::Ident(w)) if w == "case")
         {
@@ -133,11 +150,81 @@ impl Parser<'_> {
         }
         matches!(
             self.tokens.get(i + 1).map(|t| &t.kind),
-            Some(TokenKind::Ident(w)) if w.starts_with(|c: char| c.is_ascii_uppercase())
+            Some(TokenKind::Ident(w)) if w == "_" || w.starts_with(|c: char| c.is_ascii_uppercase())
+        ) || matches!(
+            self.tokens.get(i + 1).map(|t| &t.kind),
+            Some(TokenKind::Str(_))
         )
     }
 
-    /// Parse `{ case [Enum.]Variant[(a, b)] => expr, … }` after `{` has been consumed.
+    /// Parse a single multi-arm match pattern after `case` has been consumed:
+    /// `_`, `"a" | "b"`, or `[Enum.]Variant[(a, b)]`.
+    pub(super) fn parse_match_pattern(&mut self, arm_span: Span) -> R<MatchPattern> {
+        if self.at_ident("_") {
+            self.next();
+            return Ok(MatchPattern::Wildcard);
+        }
+        if matches!(self.peek_kind(), TokenKind::Str(_)) {
+            let mut lits = Vec::new();
+            loop {
+                let tok = self.next();
+                let TokenKind::Str(s) = tok.kind else {
+                    return self.err(
+                        "syntax-enum-match",
+                        format!(
+                            "expected a string literal pattern, found {}",
+                            describe(&tok.kind)
+                        ),
+                    );
+                };
+                if lits.contains(&s) {
+                    return duplicate("match pattern", &s, tok.span, arm_span);
+                }
+                lits.push(s);
+                if !self.eat_punct("|") {
+                    break;
+                }
+            }
+            return Ok(MatchPattern::StrLits(lits));
+        }
+        let (first, first_span) = self.ident()?;
+        let (qualifier, variant) = if self.eat_punct(".") {
+            let (v, _) = self.ident()?;
+            (Some(first), v)
+        } else {
+            (None, first)
+        };
+        if !variant.starts_with(|c: char| c.is_ascii_uppercase()) {
+            return Err(SyntaxError {
+                id: "syntax-enum-match",
+                message: format!(
+                    "expected an enum/outcome variant name, string literal, or `_`, found `{variant}`"
+                ),
+                span: first_span,
+            });
+        }
+        let mut bindings = Vec::new();
+        if self.eat_punct("(") {
+            while !self.at_punct(")") {
+                let (bname, bspan) = self.ident()?;
+                if bname != "_" && bindings.iter().any(|existing: &String| existing == &bname) {
+                    return duplicate("match binding", &bname, bspan, arm_span);
+                }
+                bindings.push(bname);
+                if !self.eat_punct(",") {
+                    break;
+                }
+            }
+            self.expect_punct(")")?;
+        }
+        Ok(MatchPattern::Variant {
+            qualifier,
+            variant,
+            bindings,
+        })
+    }
+
+    /// Parse `{ case <pattern> => expr, … }` after `{` has been consumed.
     pub(super) fn enum_match_expr(
         &mut self,
         subject: Expr,
@@ -155,47 +242,34 @@ impl Parser<'_> {
             if self.eat_punct("}") {
                 break;
             }
+            if self.at_slashdash() {
+                let sm = self.mark();
+                self.next();
+                let _ = self.discarding(|p| {
+                    let sp = p.expect_word("case")?;
+                    let _ = p.parse_match_pattern(sp)?;
+                    p.expect_punct("=>")?;
+                    p.skip_newlines();
+                    let _ = p.expr()?;
+                    p.skip_newlines();
+                    p.eat_punct(",");
+                    Ok(())
+                })?;
+                self.finish(sm, crate::cst::SyntaxKind::SlashdashItem);
+                continue;
+            }
             let arm_span = self.expect_word("case")?;
-            let (first, first_span) = self.ident()?;
-            let (qualifier, variant) = if self.eat_punct(".") {
-                let (v, _) = self.ident()?;
-                (Some(first), v)
-            } else {
-                (None, first)
-            };
-            if !variant.starts_with(|c: char| c.is_ascii_uppercase()) {
-                return Err(SyntaxError {
-                    id: "syntax-enum-match",
-                    message: format!(
-                        "expected an enum variant name starting with an uppercase letter, found `{variant}`"
-                    ),
-                    span: first_span,
-                });
-            }
-            let mut bindings = Vec::new();
-            if self.eat_punct("(") {
-                while !self.at_punct(")") {
-                    let (bname, bspan) = self.ident()?;
-                    if bname != "_" && bindings.iter().any(|existing: &String| existing == &bname) {
-                        return duplicate("match binding", &bname, bspan, arm_span);
-                    }
-                    bindings.push(bname);
-                    if !self.eat_punct(",") {
-                        break;
-                    }
-                }
-                self.expect_punct(")")?;
-            }
+            let pattern = self.parse_match_pattern(arm_span)?;
             self.expect_punct("=>")?;
+            self.skip_newlines();
             let body = self.expr()?;
             below = below.max(self.last);
             arms.push(EnumMatchArm {
-                qualifier,
-                variant,
-                bindings,
+                pattern,
                 body,
                 span: arm_span,
             });
+            self.skip_newlines();
             let comma = self.eat_punct(",");
             while matches!(
                 self.peek_kind(),
@@ -223,6 +297,7 @@ impl Parser<'_> {
         self.built(below, span)?;
         Ok(Expr::EnumMatch {
             subject: Box::new(subject),
+            outcome: None,
             arms,
             span,
         })

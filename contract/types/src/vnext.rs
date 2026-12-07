@@ -6,21 +6,102 @@
 //! - Source-resident `preview` typechecking
 
 use crate::{
-    check_injects, component, infer, routes, uses, ComponentTypes, Ref, Scope, Shapes, Sink, Ty,
-    TypeError, Types,
+    check_injects, component, infer, routes, uses, Ref, Scope, Shapes, Sink, Ty, TypeError, Types,
 };
-use contract_syntax::ast::vnext::{RefinementKind, ScalarRefinement, TYPED_HOLE_IDENT};
-use contract_syntax::{Attr, Component, Expr, File, Node, Span, Stmt, TemplatePart, TypeExpr};
+use contract_syntax::{Expr, File, Node, Span, Stmt, TypeExpr};
 use std::collections::{BTreeMap, BTreeSet};
 
 impl Shapes {
-    /// Resolve `action(T1, T2, ...)` or `action()` into `Ty::Action(Vec<Ty>)`.
+    /// Resolve `action(T1, T2, ...)` or `action()` into `Ty::Action(Some(Vec<Ty>))`.
     pub(crate) fn resolve_action_ty(&self, params: &[TypeExpr]) -> Result<Ty, TypeError> {
         let mut resolved = Vec::with_capacity(params.len());
         for p in params {
             resolved.push(self.resolve(p)?);
         }
-        Ok(Ty::Action(resolved))
+        Ok(Ty::Action(Some(resolved)))
+    }
+}
+
+/// Children are views over their props, checked standalone before the
+/// root inlines them, so an error in a child is reported in its own terms.
+pub(crate) fn check_children(file: &File, types: &mut Types, sink: &mut Sink) {
+    for c in file.components.iter().skip(1) {
+        let is_route_comp = types.shapes.route_components.contains(&c.name);
+        let data = c
+            .resources
+            .iter()
+            .any(|r| !contract_syntax::inline::reads_device(r));
+        if (!is_route_comp && data) || !c.mutations.is_empty() || !c.tasks.is_empty() {
+            let span = if !is_route_comp {
+                c.resources
+                    .iter()
+                    .find(|r| !contract_syntax::inline::reads_device(r))
+                    .map(|r| r.span)
+            } else {
+                None
+            }
+            .or(c.mutations.first().map(|m| m.span))
+            .or(c.tasks.first().map(|t| t.span))
+            .unwrap_or(c.span);
+            sink.push(TypeError {
+                id: "type-child-resource",
+                message: crate::tasks::child_owns(&file.components[0].name, c),
+                span,
+            });
+        } else if is_route_comp && data {
+            let state_names: BTreeSet<&str> = c.states.iter().map(|s| s.name.as_str()).collect();
+            let resolved_derives = contract_syntax::inline::resolved_derives(c).unwrap_or_default();
+            let state_derives: BTreeSet<&str> = resolved_derives
+                .iter()
+                .filter(|(_, e)| {
+                    e.walk().any(
+                        |n| matches!(n, Expr::Ident(id, _) if state_names.contains(id.as_str())),
+                    )
+                })
+                .map(|(d, _)| d.name.as_str())
+                .collect();
+            for r in c
+                .resources
+                .iter()
+                .filter(|r| !contract_syntax::inline::reads_device(r))
+            {
+                if r.keep {
+                    sink.push(TypeError {
+                        id: "type-route-resource-keep",
+                        message: format!(
+                            "route resource `{}` is visit-owned and cannot declare `keep`",
+                            r.name
+                        ),
+                        span: r.span,
+                    });
+                }
+                for expr in r.args.iter().chain(&r.gate) {
+                    if let Some(bad) = expr.walk().find_map(|n| match n {
+                        Expr::Ident(id, sp)
+                            if state_names.contains(id.as_str())
+                                || state_derives.contains(id.as_str()) =>
+                        {
+                            Some((id.as_str(), *sp))
+                        }
+                        _ => None,
+                    }) {
+                        sink.push(TypeError {
+                            id: "type-route-resource-state",
+                            message: format!(
+                                "route resource `{}` cannot read visit-local state `{}`: pass it as a route query parameter or root state",
+                                r.name, bad.0
+                            ),
+                            span: bad.1,
+                        });
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    for c in file.components.iter().skip(1) {
+        let ct = component::check_component(c, types, None, sink);
+        types.components.push(ct);
     }
 }
 
@@ -72,7 +153,7 @@ pub(crate) fn check_file(
     let has_typed_action_prop = file.components.iter().any(|c| {
         c.props
             .iter()
-            .any(|p| matches!(p.ty, Some(TypeExpr::Action(..))))
+            .any(|p| matches!(p.ty, Some(TypeExpr::Action(Some(_), _))))
     });
     if file.names.vnext().is_none() && !has_typed_action_prop {
         return;
@@ -86,12 +167,15 @@ pub(crate) fn check_file(
     // 2. Bounded scalar refinements (`where lo..hi`, `where !isEmpty`).
     if let Some(vn) = file.names.vnext() {
         if !vn.refinements.is_empty() {
-            check_refinements(file, &vn.refinements, sink);
+            crate::refinements::check(file, types, expanded, &vn.refinements, sink);
         }
 
-        // 3. Compile-time `assert` typechecking.
+        // 3. Compile-time `assert` typechecking (pure expressions & component scenarios).
         if !vn.asserts.is_empty() {
             check_asserts(file, types, sink);
+        }
+        if !vn.assert_scenarios.is_empty() {
+            check_assert_scenarios(file, types, expanded, sink);
         }
 
         // 4. Source-resident `preview` typechecking.
@@ -99,9 +183,9 @@ pub(crate) fn check_file(
             check_previews(file, types, sink);
         }
 
-        // 5. Dev-only typed holes `?` diagnostics without cascade.
+        // 5. Dev-only typed holes `?` diagnostics without cascade (`LLP 1223.003` D1).
         if !vn.holes.is_empty() {
-            report_typed_holes(file, types, expanded, &vn.holes, sink);
+            crate::holes::collect_and_report(file, types, expanded, &vn.holes, sink);
         }
     }
 }
@@ -130,7 +214,7 @@ fn check_typed_action_props(
             .props
             .iter()
             .filter_map(|p| {
-                let TypeExpr::Action(ps, _) = p.ty.as_ref()? else {
+                let TypeExpr::Action(Some(ps), _) = p.ty.as_ref()? else {
                     return None;
                 };
                 let resolved: Vec<Ty> = ps
@@ -191,46 +275,36 @@ fn walk_uses_for_typed_actions(
                     continue;
                 };
                 for p in &target_c.props {
-                    let Some(TypeExpr::Action(expected_exprs, _)) = &p.ty else {
+                    let Some(TypeExpr::Action(Some(expected_exprs), _)) = &p.ty else {
                         continue;
                     };
                     let Some(arg) = args.iter().find(|a| a.name == p.name) else {
                         continue;
                     };
-                    let Ok(Ty::Action(expected)) = types.shapes.resolve_action_ty(expected_exprs)
+                    let Ok(Ty::Action(Some(expected))) =
+                        types.shapes.resolve_action_ty(expected_exprs)
                     else {
                         continue;
                     };
                     let Ok(actual_ty) = infer(&arg.value, scope, &types.shapes) else {
                         continue;
                     };
-                    let Ty::Action(actual) = actual_ty else {
+                    let Ty::Action(actual_opt) = actual_ty else {
                         sink.push(TypeError {
                             id: "type-action-signature",
                             message: format!(
                                 "prop `{}` expects `{}`, given `{actual_ty}`",
                                 p.name,
-                                Ty::Action(expected)
+                                Ty::Action(Some(expected))
                             ),
                             span: arg.span,
                         });
                         continue;
                     };
-                    // Legacy bare `action` prop passed through an outer component has empty params
-                    // and is not marked zero-arity; allow it unless the outer prop was explicit `action()`.
-                    let is_untyped_outer_prop = match &arg.value {
-                        Expr::Ident(id, _) => {
-                            actual.is_empty()
-                                && matches!(scope.lookup(id), Some((Ref::Prop(_), _)))
-                                && !file.names.vnext().is_some_and(|v| {
-                                    v.action_zero_arity.iter().any(|(_, pn)| pn == id)
-                                })
-                        }
-                        _ => false,
-                    };
-                    if is_untyped_outer_prop {
+                    // Legacy bare `action` prop (`Ty::Action(None)`) is an untyped wildcard.
+                    let Some(actual) = actual_opt else {
                         continue;
-                    }
+                    };
                     if actual.len() != expected.len()
                         || !expected
                             .iter()
@@ -242,8 +316,8 @@ fn walk_uses_for_typed_actions(
                             message: format!(
                                 "prop `{}` expects `{}`, given `{}`",
                                 p.name,
-                                Ty::Action(expected),
-                                Ty::Action(actual)
+                                Ty::Action(Some(expected)),
+                                Ty::Action(Some(actual))
                             ),
                             span: arg.span,
                         });
@@ -299,7 +373,43 @@ fn walk_uses_for_typed_actions(
                 walk_uses_for_typed_actions(&some.1, &inner, types, file, sink);
                 walk_uses_for_typed_actions(none, scope, types, file, sink);
             }
-            Node::Children { .. } => {}
+            Node::MatchArms {
+                subject,
+                outcome,
+                arms,
+                ..
+            } => {
+                let kind =
+                    crate::match_arms::classify(subject, outcome.as_deref(), scope, &types.shapes)
+                        .unwrap_or(crate::match_arms::MatchKind::Unknown);
+                for arm in arms {
+                    let mut inner = scope.clone();
+                    let binds =
+                        crate::match_arms::arm_bindings_lenient(&kind, &arm.pattern, &types.shapes);
+                    if !binds.is_empty() {
+                        inner.push(
+                            binds
+                                .into_iter()
+                                .enumerate()
+                                .map(|(i, (b, t))| (b, Ref::Local(i as u32), t))
+                                .collect(),
+                        );
+                    }
+                    walk_uses_for_typed_actions(&arm.body, &inner, types, file, sink);
+                }
+            }
+            Node::Let {
+                name, value, body, ..
+            } => {
+                let ty = infer(value, scope, &types.shapes).unwrap_or(Ty::Unknown);
+                let mut inner = scope.clone();
+                inner.push(vec![(name.clone(), Ref::Local(0), ty)]);
+                walk_uses_for_typed_actions(body, &inner, types, file, sink);
+            }
+            Node::WithStyle { body, .. } | Node::Section { body, .. } => {
+                walk_uses_for_typed_actions(body, scope, types, file, sink);
+            }
+            Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
         }
     }
 }
@@ -314,10 +424,22 @@ fn check_child_action_calls_in_view(
     for n in nodes {
         match n {
             Node::Element {
-                attrs, children, ..
+                tag,
+                attrs,
+                children,
+                ..
             } => {
+                let control = contract_syntax::payload_control(tag, attrs);
                 for a in attrs {
-                    check_handler_expr(&a.name, &a.value, typed_props, scope, shapes, sink);
+                    check_handler_expr(
+                        &a.name,
+                        control,
+                        &a.value,
+                        typed_props,
+                        scope,
+                        shapes,
+                        sink,
+                    );
                 }
                 check_child_action_calls_in_view(children, typed_props, scope, shapes, sink);
             }
@@ -370,39 +492,76 @@ fn check_child_action_calls_in_view(
                 check_child_action_calls_in_view(&some.1, typed_props, &inner, shapes, sink);
                 check_child_action_calls_in_view(none, typed_props, scope, shapes, sink);
             }
-            Node::Children { .. } => {}
+            Node::MatchArms {
+                subject,
+                outcome,
+                arms,
+                ..
+            } => {
+                let kind = crate::match_arms::classify(subject, outcome.as_deref(), scope, shapes)
+                    .unwrap_or(crate::match_arms::MatchKind::Unknown);
+                for arm in arms {
+                    let mut inner = scope.clone();
+                    let binds =
+                        crate::match_arms::arm_bindings_lenient(&kind, &arm.pattern, shapes);
+                    if !binds.is_empty() {
+                        inner.push(
+                            binds
+                                .into_iter()
+                                .enumerate()
+                                .map(|(i, (b, t))| (b, Ref::Local(i as u32), t))
+                                .collect(),
+                        );
+                    }
+                    check_child_action_calls_in_view(&arm.body, typed_props, &inner, shapes, sink);
+                }
+            }
+            Node::Let {
+                name, value, body, ..
+            } => {
+                let ty = infer(value, scope, shapes).unwrap_or(Ty::Unknown);
+                let mut inner = scope.clone();
+                inner.push(vec![(name.clone(), Ref::Local(0), ty)]);
+                check_child_action_calls_in_view(body, typed_props, &inner, shapes, sink);
+            }
+            Node::WithStyle { body, .. } | Node::Section { body, .. } => {
+                check_child_action_calls_in_view(body, typed_props, scope, shapes, sink);
+            }
+            Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
         }
     }
 }
 
 fn check_handler_expr(
     attr: &str,
+    control: Option<&str>,
     expr: &Expr,
     typed_props: &BTreeMap<&str, Vec<Ty>>,
     scope: &Scope,
     shapes: &Shapes,
     sink: &mut Sink,
 ) {
-    let Expr::Call(name, args, span) = expr else {
+    if !crate::payload::is_handler(attr, expr) {
+        return;
+    }
+    let (name, args, span): (&str, &[Expr], Span) = match expr {
+        Expr::Ident(n, sp) => (n.as_str(), &[], *sp),
+        Expr::Call(n, args, sp) => (n.as_str(), args.as_slice(), *sp),
+        _ => return,
+    };
+    let Some(expected) = typed_props.get(name) else {
         return;
     };
-    let Some(expected) = typed_props.get(name.as_str()) else {
-        return;
-    };
-    let payload_arity: usize = match attr {
-        "input" | "change" | "submit" | "keydown" | "keyup" | "select" => 1,
-        _ => 0,
-    };
-    let total = args.len() + payload_arity;
-    if total != expected.len() && args.len() != expected.len() {
+    let checked_attr = contract_syntax::typed_event(attr, control);
+    if !crate::payload::handler_accepts(checked_attr, args.len(), expected) {
         sink.push(TypeError {
             id: "type-action-signature",
             message: format!(
-                "`{name}` is declared `{}`, but called with {} argument(s)",
-                Ty::Action(expected.clone()),
+                "`{name}` is declared `{}`, but `{attr}=` calls it with {} explicit argument(s)",
+                Ty::Action(Some(expected.clone())),
                 args.len()
             ),
-            span: *span,
+            span,
         });
         return;
     }
@@ -438,7 +597,7 @@ fn check_child_action_calls_in_stmts(
                             id: "type-action-signature",
                             message: format!(
                                 "`{name}` is declared `{}`, but called with {} argument(s)",
-                                Ty::Action(expected.clone()),
+                                Ty::Action(Some(expected.clone())),
                                 args.len()
                             ),
                             span: *span,
@@ -472,203 +631,6 @@ fn check_child_action_calls_in_stmts(
                 check_child_action_calls_in_stmts(none, typed_props, scope, shapes, sink);
             }
             _ => {}
-        }
-    }
-}
-
-/// Check bounded scalar refinements (`where lo..hi` and `where !isEmpty`) against
-/// shape constructors, state initializers, prop defaults, and component call sites.
-fn check_refinements(file: &File, refinements: &[ScalarRefinement], sink: &mut Sink) {
-    let by_key: BTreeMap<(&str, &str), &ScalarRefinement> = refinements
-        .iter()
-        .map(|r| ((r.owner.as_str(), r.field.as_str()), r))
-        .collect();
-
-    // Check prop defaults against component refinements.
-    if let Some(vn) = file.names.vnext() {
-        for ((comp, prop), def_expr) in &vn.prop_defaults {
-            if let Some(r) = by_key.get(&(comp.as_str(), prop.as_str())) {
-                check_expr_against_refinement(def_expr, r, sink);
-            }
-        }
-    }
-
-    // Check every `fn`, `assert`, and `component`.
-    for f in &file.fns {
-        walk_expr_refinements(&f.body, &by_key, sink);
-    }
-    if let Some(vn) = file.names.vnext() {
-        for a in &vn.asserts {
-            walk_expr_refinements(&a.lhs, &by_key, sink);
-            if let Some(r) = &a.rhs {
-                walk_expr_refinements(r, &by_key, sink);
-            }
-        }
-    }
-    for c in &file.components {
-        for st in &c.states {
-            if let Some(r) = by_key.get(&(c.name.as_str(), st.name.as_str())) {
-                check_expr_against_refinement(&st.expr, r, sink);
-            }
-            walk_expr_refinements(&st.expr, &by_key, sink);
-        }
-        for d in &c.derives {
-            walk_expr_refinements(&d.expr, &by_key, sink);
-        }
-        for a in &c.actions {
-            walk_stmts_refinements(&a.body, &c.name, &by_key, sink);
-        }
-        walk_nodes_refinements(&c.view, &by_key, sink);
-    }
-}
-
-fn check_expr_against_refinement(expr: &Expr, r: &ScalarRefinement, sink: &mut Sink) {
-    let inner = match expr {
-        Expr::Typed(e, _, _) => e.as_ref(),
-        other => other,
-    };
-    match (&r.kind, inner) {
-        (RefinementKind::Range { min, max }, Expr::Number(n, span)) => {
-            if *n < *min || *n > *max {
-                sink.push(TypeError {
-                    id: "type-refinement-violated",
-                    message: format!(
-                        "`{}.{}` requires `{min}..{max}`, given `{n}`",
-                        r.owner, r.field
-                    ),
-                    span: *span,
-                });
-            }
-        }
-        (
-            RefinementKind::Range { min, max },
-            Expr::Unary(contract_syntax::UnOp::Neg, boxed, span),
-        ) => {
-            if let Expr::Number(n, _) = boxed.as_ref() {
-                let val = -*n;
-                if val < *min || val > *max {
-                    sink.push(TypeError {
-                        id: "type-refinement-violated",
-                        message: format!(
-                            "`{}.{}` requires `{min}..{max}`, given `{val}`",
-                            r.owner, r.field
-                        ),
-                        span: *span,
-                    });
-                }
-            }
-        }
-        (RefinementKind::NonEmpty, Expr::Str(s, span)) => {
-            if s.is_empty() {
-                sink.push(TypeError {
-                    id: "type-refinement-violated",
-                    message: format!(
-                        "`{}.{}` requires `!isEmpty`, given empty string `\"\"`",
-                        r.owner, r.field
-                    ),
-                    span: *span,
-                });
-            }
-        }
-        _ => {}
-    }
-}
-
-fn walk_expr_refinements(
-    expr: &Expr,
-    by_key: &BTreeMap<(&str, &str), &ScalarRefinement>,
-    sink: &mut Sink,
-) {
-    for sub in expr.walk() {
-        if let Expr::Call(name, args, _) = sub {
-            for arg in args {
-                if let Expr::NamedArg(fname, val, _) = arg {
-                    if let Some(r) = by_key.get(&(name.as_str(), fname.as_str())) {
-                        check_expr_against_refinement(val, r, sink);
-                    }
-                }
-            }
-        }
-    }
-}
-
-fn walk_stmts_refinements(
-    stmts: &[Stmt],
-    comp_name: &str,
-    by_key: &BTreeMap<(&str, &str), &ScalarRefinement>,
-    sink: &mut Sink,
-) {
-    for st in stmts {
-        match st {
-            Stmt::Assign { target, expr, .. } => {
-                if let Some(r) = by_key.get(&(comp_name, target.as_str())) {
-                    check_expr_against_refinement(expr, r, sink);
-                }
-                walk_expr_refinements(expr, by_key, sink);
-            }
-            Stmt::Let { expr, .. } => walk_expr_refinements(expr, by_key, sink),
-            Stmt::Command { args, .. } | Stmt::Send { args, .. } => {
-                for a in args {
-                    walk_expr_refinements(a, by_key, sink);
-                }
-            }
-            Stmt::If {
-                cond,
-                then,
-                otherwise,
-                ..
-            } => {
-                walk_expr_refinements(cond, by_key, sink);
-                walk_stmts_refinements(then, comp_name, by_key, sink);
-                walk_stmts_refinements(otherwise, comp_name, by_key, sink);
-            }
-            Stmt::Match {
-                subject,
-                some,
-                none,
-                ..
-            } => {
-                walk_expr_refinements(subject, by_key, sink);
-                walk_stmts_refinements(&some.1, comp_name, by_key, sink);
-                walk_stmts_refinements(none, comp_name, by_key, sink);
-            }
-            _ => {}
-        }
-    }
-}
-
-fn walk_nodes_refinements(
-    nodes: &[Node],
-    by_key: &BTreeMap<(&str, &str), &ScalarRefinement>,
-    sink: &mut Sink,
-) {
-    for node in Node::walk(nodes) {
-        match node {
-            Node::Use { name, args, .. } => {
-                for a in args {
-                    if let Some(r) = by_key.get(&(name.as_str(), a.name.as_str())) {
-                        check_expr_against_refinement(&a.value, r, sink);
-                    }
-                    walk_expr_refinements(&a.value, by_key, sink);
-                }
-            }
-            Node::Element {
-                positional, attrs, ..
-            } => {
-                for p in positional {
-                    walk_expr_refinements(p, by_key, sink);
-                }
-                for a in attrs {
-                    walk_expr_refinements(&a.value, by_key, sink);
-                }
-            }
-            Node::When { cond, .. } => walk_expr_refinements(cond, by_key, sink),
-            Node::Each { list, key, .. } => {
-                walk_expr_refinements(list, by_key, sink);
-                walk_expr_refinements(key, by_key, sink);
-            }
-            Node::Match { subject, .. } => walk_expr_refinements(subject, by_key, sink),
-            Node::Children { .. } => {}
         }
     }
 }
@@ -709,12 +671,172 @@ fn check_asserts(file: &File, types: &Types, sink: &mut Sink) {
     }
 }
 
+/// Typecheck build-time pure component state-transition `assert` scenarios (`LLP 1223.002` D2).
+fn check_assert_scenarios(
+    file: &File,
+    types: &Types,
+    expanded: &contract_syntax::Expanded,
+    sink: &mut Sink,
+) {
+    let top_scope = Scope::default();
+    for sc in file.assert_scenarios() {
+        let Some(ci) = file.components.iter().position(|c| c.name == sc.component) else {
+            sink.push(TypeError {
+                id: "type-unknown-component",
+                message: file.unknown_component_message(&sc.component),
+                span: sc.span,
+            });
+            continue;
+        };
+        let comp = &file.components[ci];
+        let ct = &types.components[ci];
+
+        // Check passed prop arguments in pure top-level scope.
+        let mut provided: BTreeSet<&str> = BTreeSet::new();
+        for arg in &sc.args {
+            provided.insert(arg.name.as_str());
+            let Some(pi) = comp.props.iter().position(|p| p.name == arg.name) else {
+                sink.push(TypeError {
+                    id: "type-unknown-prop",
+                    message: format!("component `{}` has no prop `{}`", comp.name, arg.name),
+                    span: arg.span,
+                });
+                continue;
+            };
+            match infer(&arg.value, &top_scope, &types.shapes) {
+                Ok(got) => {
+                    let expected = &ct.props[pi];
+                    if !matches!(expected, Ty::Action(_)) && got.unify(expected).is_none() {
+                        sink.push(TypeError {
+                            id: "type-mismatch",
+                            message: format!(
+                                "prop `{}.{}` expects `{expected}`, got `{got}`",
+                                comp.name, arg.name
+                            ),
+                            span: arg.span,
+                        });
+                    }
+                }
+                Err(e) => sink.push(e),
+            }
+        }
+        // Check required non-action, non-default props are supplied.
+        for (pi, p) in comp.props.iter().enumerate() {
+            if provided.contains(p.name.as_str()) {
+                continue;
+            }
+            if matches!(ct.props.get(pi), Some(Ty::Action(_))) {
+                continue; // Omitted `action(...)` props receive `noop` stubs (`LLP 1223.002` D2).
+            }
+            if file.prop_default(&comp.name, &p.name).is_some() {
+                continue;
+            }
+            sink.push(TypeError {
+                id: "type-missing-prop",
+                message: format!(
+                    "`assert {}` is missing required prop `{}`",
+                    comp.name, p.name
+                ),
+                span: sc.span,
+            });
+        }
+
+        let comp_scope = if ci == 0 {
+            types.component_scope(&expanded.root, &types.components[0])
+        } else {
+            types.component_scope(comp, ct)
+        };
+
+        for step in &sc.steps {
+            match step {
+                contract_syntax::ast::vnext::AssertStep::Do { action, args, span } => {
+                    let Some(ai) = comp.actions.iter().position(|a| a.name == *action) else {
+                        sink.push(TypeError {
+                            id: "type-unknown-action",
+                            message: format!("component `{}` has no action `{action}`", comp.name),
+                            span: *span,
+                        });
+                        continue;
+                    };
+                    let expected_params = ct.actions.get(ai).map(Vec::as_slice).unwrap_or(&[]);
+                    if args.len() != expected_params.len() {
+                        sink.push(TypeError {
+                            id: "type-action-arity",
+                            message: format!(
+                                "action `{}.{action}` expects {} argument(s), got {}",
+                                comp.name,
+                                expected_params.len(),
+                                args.len()
+                            ),
+                            span: *span,
+                        });
+                        continue;
+                    }
+                    for (arg, expected) in args.iter().zip(expected_params) {
+                        match infer(arg, &top_scope, &types.shapes) {
+                            Ok(got) => {
+                                if got.unify(expected).is_none() {
+                                    sink.push(TypeError {
+                                        id: "type-mismatch",
+                                        message: format!(
+                                            "argument to `{}.{action}` expects `{expected}`, got `{got}`",
+                                            comp.name
+                                        ),
+                                        span: arg.span(),
+                                    });
+                                }
+                            }
+                            Err(e) => sink.push(e),
+                        }
+                    }
+                }
+                contract_syntax::ast::vnext::AssertStep::Expect { lhs, rhs, span } => {
+                    let tl = match infer(lhs, &comp_scope, &types.shapes) {
+                        Ok(t) => t,
+                        Err(e) => {
+                            sink.push(e);
+                            continue;
+                        }
+                    };
+                    if let Some(r) = rhs {
+                        let tr = match infer(r, &comp_scope, &types.shapes) {
+                            Ok(t) => t,
+                            Err(e) => {
+                                sink.push(e);
+                                continue;
+                            }
+                        };
+                        if tl.unify(&tr).is_none() {
+                            sink.push(TypeError {
+                                id: "type-assert-mismatch",
+                                message: format!(
+                                    "cannot expect `{tl}` === `{tr}`: sides have different types"
+                                ),
+                                span: *span,
+                            });
+                        }
+                    } else if tl != Ty::Bool && tl != Ty::Unknown {
+                        sink.push(TypeError {
+                            id: "type-assert-mismatch",
+                            message: format!("`expect` expects a `bool`, given `{tl}`"),
+                            span: *span,
+                        });
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Typecheck top-level `preview "..." (...)` blocks against declared components and props.
 fn check_previews(file: &File, types: &Types, sink: &mut Sink) {
     let scope = Scope::default();
     for p in file.previews() {
         for opt in &p.options {
             sink.keep(infer(&opt.value, &scope, &types.shapes));
+        }
+        for prov in &p.provides {
+            sink.keep(infer(&prov.expr, &scope, &types.shapes));
         }
         check_preview_nodes(&p.body, &scope, types, file, sink);
     }
@@ -821,424 +943,38 @@ fn check_preview_nodes(nodes: &[Node], scope: &Scope, types: &Types, file: &File
                 check_preview_nodes(&some.1, scope, types, file, sink);
                 check_preview_nodes(none, scope, types, file, sink);
             }
-            Node::Children { .. } => {}
-        }
-    }
-}
-
-/// Report dev-only typed holes (`?`) with expected type and in-scope bindings,
-/// suppressing secondary cascade diagnostics on hole spans.
-fn report_typed_holes(
-    file: &File,
-    types: &Types,
-    expanded: &contract_syntax::Expanded,
-    holes: &[Span],
-    sink: &mut Sink,
-) {
-    let hole_set: BTreeSet<Span> = holes.iter().copied().collect();
-    sink.errors.retain(|e| {
-        !(hole_set.contains(&e.span)
-            && matches!(
-                e.id,
-                "type-cannot-infer"
-                    | "type-condition"
-                    | "type-template-part"
-                    | "type-operand"
-                    | "type-prop"
-            ))
-    });
-
-    for &hole_span in holes {
-        let (expected, in_scope) = describe_hole(file, types, expanded, hole_span);
-        let scope_str = if in_scope.is_empty() {
-            "(none)".to_string()
-        } else {
-            in_scope
-                .into_iter()
-                .map(|(n, t)| format!("{n}: {t}"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
-        sink.push(TypeError {
-            id: "type-hole",
-            message: format!("typed hole `?`: expected `{expected}`; in scope: {scope_str}"),
-            span: hole_span,
-        });
-    }
-}
-
-fn describe_hole(
-    file: &File,
-    types: &Types,
-    expanded: &contract_syntax::Expanded,
-    hole_span: Span,
-) -> (String, Vec<(String, Ty)>) {
-    // Check top-level `fn`s.
-    for f in &file.fns {
-        if expr_contains_hole(&f.body, hole_span) {
-            let ret = types
-                .shapes
-                .resolve(&f.ret)
-                .map(|t| t.to_string())
-                .unwrap_or_else(|_| "?".into());
-            let expected = infer_expected_in_expr(&f.body, hole_span, Some(&ret), &types.shapes)
-                .unwrap_or(ret);
-            let binds = f
-                .params
-                .iter()
-                .filter_map(|p| {
-                    let ty = types.shapes.resolve(p.ty.as_ref()?).ok()?;
-                    Some((p.name.clone(), ty))
-                })
-                .collect();
-            return (expected, binds);
-        }
-    }
-
-    // Check components.
-    for (ci, c) in file.components.iter().enumerate() {
-        let ct = if ci == 0 {
-            &types.components[0]
-        } else {
-            &types.components[ci]
-        };
-        let comp_for_scope = if ci == 0 { &expanded.root } else { c };
-        let base_binds = collect_component_bindings(comp_for_scope, ct);
-
-        for (si, st) in c.states.iter().enumerate() {
-            if expr_contains_hole(&st.expr, hole_span) {
-                let hint = ct.slots.get(si).map(|t| t.to_string());
-                let expected =
-                    infer_expected_in_expr(&st.expr, hole_span, hint.as_deref(), &types.shapes)
-                        .or(hint)
-                        .unwrap_or_else(|| "?".into());
-                return (expected, base_binds);
-            }
-        }
-        for (di, d) in c.derives.iter().enumerate() {
-            if expr_contains_hole(&d.expr, hole_span) {
-                let hint = ct.derives.get(di).map(|t| t.to_string());
-                let expected =
-                    infer_expected_in_expr(&d.expr, hole_span, hint.as_deref(), &types.shapes)
-                        .or(hint)
-                        .unwrap_or_else(|| "?".into());
-                return (expected, base_binds);
-            }
-        }
-        if let Some((expected, extra)) =
-            find_hole_in_nodes(&c.view, hole_span, file, types, &types.shapes)
-        {
-            let mut binds = base_binds;
-            binds.extend(extra);
-            return (expected, binds);
-        }
-        for a in &c.actions {
-            if let Some(expected) = find_hole_in_stmts(&a.body, hole_span, c, ct, &types.shapes) {
-                let mut binds = base_binds;
-                for p in &a.params {
-                    if let Some(ty) = p.ty.as_ref().and_then(|t| types.shapes.resolve(t).ok()) {
-                        binds.push((p.name.clone(), ty));
-                    }
-                }
-                return (expected, binds);
-            }
-        }
-    }
-
-    ("?".into(), Vec::new())
-}
-
-fn collect_component_bindings(c: &Component, ct: &ComponentTypes) -> Vec<(String, Ty)> {
-    let mut out = Vec::new();
-    for (i, p) in c.props.iter().enumerate() {
-        if let Some(ty) = ct.props.get(i) {
-            out.push((p.name.clone(), ty.clone()));
-        }
-    }
-    for (i, s) in c.states.iter().enumerate() {
-        if !s.name.contains('#') {
-            if let Some(ty) = ct.slots.get(i) {
-                out.push((s.name.clone(), ty.clone()));
-            }
-        }
-    }
-    for (i, d) in c.derives.iter().enumerate() {
-        if !d.name.contains('#') {
-            if let Some(ty) = ct.derives.get(i) {
-                out.push((d.name.clone(), ty.clone()));
-            }
-        }
-    }
-    for (i, r) in c.resources.iter().enumerate() {
-        if !r.name.contains(['#', '@']) {
-            if let Some(ty) = ct.resources.get(i) {
-                out.push((r.name.clone(), ty.clone()));
-            }
-        }
-    }
-    out
-}
-
-fn expr_contains_hole(expr: &Expr, hole_span: Span) -> bool {
-    expr.walk()
-        .any(|e| matches!(e, Expr::Ident(name, sp) if name == TYPED_HOLE_IDENT && *sp == hole_span))
-}
-
-fn infer_expected_in_expr(
-    expr: &Expr,
-    hole_span: Span,
-    fallback: Option<&str>,
-    shapes: &Shapes,
-) -> Option<String> {
-    match expr {
-        Expr::Ident(name, sp) if name == TYPED_HOLE_IDENT && *sp == hole_span => {
-            fallback.map(String::from)
-        }
-        Expr::Typed(inner, ty, _) if expr_contains_hole(inner, hole_span) => {
-            let resolved = shapes.resolve(ty).ok().map(|t| t.to_string());
-            infer_expected_in_expr(inner, hole_span, resolved.as_deref().or(fallback), shapes)
-        }
-        Expr::Template(parts, _) => {
-            for p in parts {
-                if let TemplatePart::Expr(e) = p {
-                    if expr_contains_hole(e, hole_span) {
-                        return infer_expected_in_expr(e, hole_span, Some("string"), shapes);
-                    }
+            Node::MatchArms { subject, arms, .. } => {
+                sink.keep(infer(subject, scope, &types.shapes));
+                for arm in arms {
+                    check_preview_nodes(&arm.body, scope, types, file, sink);
                 }
             }
-            None
-        }
-        Expr::Ternary(c, t, f, _) => {
-            if expr_contains_hole(c, hole_span) {
-                return infer_expected_in_expr(c, hole_span, Some("bool"), shapes);
-            }
-            if expr_contains_hole(t, hole_span) {
-                return infer_expected_in_expr(t, hole_span, fallback, shapes);
-            }
-            if expr_contains_hole(f, hole_span) {
-                return infer_expected_in_expr(f, hole_span, fallback, shapes);
-            }
-            None
-        }
-        Expr::Binary(op, a, b, _) => {
-            let op_hint = match op {
-                contract_syntax::BinOp::Sub
-                | contract_syntax::BinOp::Mul
-                | contract_syntax::BinOp::Div
-                | contract_syntax::BinOp::Rem => Some("number"),
-                contract_syntax::BinOp::And | contract_syntax::BinOp::Or => Some("bool"),
-                _ => fallback,
-            };
-            if expr_contains_hole(a, hole_span) {
-                return infer_expected_in_expr(a, hole_span, op_hint, shapes);
-            }
-            if expr_contains_hole(b, hole_span) {
-                return infer_expected_in_expr(b, hole_span, op_hint, shapes);
-            }
-            None
-        }
-        Expr::Unary(op, inner, _) if expr_contains_hole(inner, hole_span) => {
-            let hint = match op {
-                contract_syntax::UnOp::Neg => "number",
-                contract_syntax::UnOp::Not => "bool",
-            };
-            infer_expected_in_expr(inner, hole_span, Some(hint), shapes)
-        }
-        _ => fallback.map(String::from),
-    }
-}
-
-fn find_hole_in_nodes(
-    nodes: &[Node],
-    hole_span: Span,
-    file: &File,
-    types: &Types,
-    shapes: &Shapes,
-) -> Option<(String, Vec<(String, Ty)>)> {
-    for n in nodes {
-        match n {
-            Node::Element {
-                tag,
-                positional,
-                attrs,
-                children,
-                ..
+            Node::Let {
+                name, value, body, ..
             } => {
-                for p in positional {
-                    if expr_contains_hole(p, hole_span) {
-                        let hint = if tag == "text" { "string" } else { "value" };
-                        let exp = infer_expected_in_expr(p, hole_span, Some(hint), shapes)
-                            .unwrap_or_else(|| hint.into());
-                        return Some((exp, Vec::new()));
-                    }
-                }
+                let ty = sink.keep(infer(value, scope, &types.shapes));
+                let mut inner = scope.clone();
+                inner.push(vec![(name.clone(), Ref::Local(0), ty)]);
+                check_preview_nodes(body, &inner, types, file, sink);
+            }
+            Node::WithStyle { attrs, body, .. } => {
                 for a in attrs {
-                    if expr_contains_hole(&a.value, hole_span) {
-                        let hint = attr_hint(&a.name);
-                        let exp = infer_expected_in_expr(&a.value, hole_span, Some(hint), shapes)
-                            .unwrap_or_else(|| hint.into());
-                        return Some((exp, Vec::new()));
-                    }
+                    sink.keep(infer(&a.value, scope, &types.shapes));
                 }
-                if let Some(found) = find_hole_in_nodes(children, hole_span, file, types, shapes) {
-                    return Some(found);
-                }
+                check_preview_nodes(body, scope, types, file, sink);
             }
-            Node::Use {
-                name,
-                args,
-                children,
-                ..
+            Node::Section {
+                attrs, when, body, ..
             } => {
-                let target_idx = file.components.iter().position(|c| &c.name == name);
-                for a in args {
-                    if expr_contains_hole(&a.value, hole_span) {
-                        let prop_ty = target_idx.and_then(|ci| {
-                            let pi = file.components[ci]
-                                .props
-                                .iter()
-                                .position(|p| p.name == a.name)?;
-                            types
-                                .components
-                                .get(ci)?
-                                .props
-                                .get(pi)
-                                .map(|t| t.to_string())
-                        });
-                        let exp =
-                            infer_expected_in_expr(&a.value, hole_span, prop_ty.as_deref(), shapes)
-                                .or(prop_ty)
-                                .unwrap_or_else(|| "?".into());
-                        return Some((exp, Vec::new()));
-                    }
+                for a in attrs {
+                    sink.keep(infer(&a.value, scope, &types.shapes));
                 }
-                if let Some(found) = find_hole_in_nodes(children, hole_span, file, types, shapes) {
-                    return Some(found);
+                if let Some(w) = when {
+                    sink.keep(infer(w, scope, &types.shapes));
                 }
+                check_preview_nodes(body, scope, types, file, sink);
             }
-            Node::When {
-                cond,
-                then,
-                otherwise,
-                ..
-            } => {
-                if expr_contains_hole(cond, hole_span) {
-                    return Some(("bool".into(), Vec::new()));
-                }
-                if let Some(found) = find_hole_in_nodes(then, hole_span, file, types, shapes) {
-                    return Some(found);
-                }
-                if let Some(found) = find_hole_in_nodes(otherwise, hole_span, file, types, shapes) {
-                    return Some(found);
-                }
-            }
-            Node::Each {
-                var,
-                list,
-                key,
-                body,
-                ..
-            } => {
-                if expr_contains_hole(list, hole_span) {
-                    return Some(("list<?>".into(), Vec::new()));
-                }
-                if expr_contains_hole(key, hole_span) {
-                    return Some(("string | number".into(), vec![(var.clone(), Ty::Unknown)]));
-                }
-                if let Some((exp, mut extra)) =
-                    find_hole_in_nodes(body, hole_span, file, types, shapes)
-                {
-                    extra.push((var.clone(), Ty::Unknown));
-                    return Some((exp, extra));
-                }
-            }
-            Node::Match {
-                subject,
-                some,
-                none,
-                ..
-            } => {
-                if expr_contains_hole(subject, hole_span) {
-                    return Some(("option<?>".into(), Vec::new()));
-                }
-                if let Some((exp, mut extra)) =
-                    find_hole_in_nodes(&some.1, hole_span, file, types, shapes)
-                {
-                    extra.push((some.0.clone(), Ty::Unknown));
-                    return Some((exp, extra));
-                }
-                if let Some(found) = find_hole_in_nodes(none, hole_span, file, types, shapes) {
-                    return Some(found);
-                }
-            }
-            Node::Children { .. } => {}
+            Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
         }
     }
-    None
 }
-
-fn find_hole_in_stmts(
-    stmts: &[Stmt],
-    hole_span: Span,
-    c: &Component,
-    ct: &ComponentTypes,
-    shapes: &Shapes,
-) -> Option<String> {
-    for st in stmts {
-        match st {
-            Stmt::Assign { target, expr, .. } if expr_contains_hole(expr, hole_span) => {
-                let slot_ty = c
-                    .states
-                    .iter()
-                    .position(|s| s.name == *target)
-                    .and_then(|i| ct.slots.get(i))
-                    .map(|t| t.to_string());
-                return Some(
-                    infer_expected_in_expr(expr, hole_span, slot_ty.as_deref(), shapes)
-                        .or(slot_ty)
-                        .unwrap_or_else(|| "?".into()),
-                );
-            }
-            Stmt::If {
-                cond,
-                then,
-                otherwise,
-                ..
-            } => {
-                if expr_contains_hole(cond, hole_span) {
-                    return Some("bool".into());
-                }
-                if let Some(e) = find_hole_in_stmts(then, hole_span, c, ct, shapes) {
-                    return Some(e);
-                }
-                if let Some(e) = find_hole_in_stmts(otherwise, hole_span, c, ct, shapes) {
-                    return Some(e);
-                }
-            }
-            Stmt::Match { some, none, .. } => {
-                if let Some(e) = find_hole_in_stmts(&some.1, hole_span, c, ct, shapes) {
-                    return Some(e);
-                }
-                if let Some(e) = find_hole_in_stmts(none, hole_span, c, ct, shapes) {
-                    return Some(e);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-fn attr_hint(name: &str) -> &'static str {
-    match name {
-        "disabled" | "checked" | "hidden" | "autofocus" | "open" => "bool",
-        "gap" | "padding" | "width" | "height" | "font-size" | "opacity" | "flex" => {
-            "number | string"
-        }
-        "press" | "input" | "change" | "submit" => "action",
-        _ => "string",
-    }
-}
-
-#[allow(dead_code)]
-fn _unused_attr_marker(_: &Attr) {}

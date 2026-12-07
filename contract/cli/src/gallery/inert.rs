@@ -235,7 +235,30 @@ fn calls<'a>(
                 calls(&some.1, &inner, c, file, f);
                 calls(none, items, c, file, f);
             }
-            Node::Children { .. } => {}
+            Node::MatchArms { arms, .. } => {
+                for arm in arms {
+                    let mut inner = items.clone();
+                    if let contract_syntax::ast::vnext::MatchPattern::Variant { bindings, .. } =
+                        &arm.pattern
+                    {
+                        for b in bindings {
+                            if b != "_" {
+                                inner.insert(b.as_str(), Bound::default());
+                            }
+                        }
+                    }
+                    calls(&arm.body, &inner, c, file, f);
+                }
+            }
+            Node::Let { name, body, .. } => {
+                let mut inner = items.clone();
+                inner.insert(name.as_str(), Bound::default());
+                calls(body, &inner, c, file, f);
+            }
+            Node::WithStyle { body, .. } | Node::Section { body, .. } => {
+                calls(body, items, c, file, f)
+            }
+            Node::Children { .. } | Node::Empty(_) | Node::Slot { .. } | Node::Hole(_) => {}
         }
     }
 }

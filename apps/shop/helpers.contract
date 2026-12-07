@@ -1,20 +1,219 @@
-use Card, CardRow, ResultRow, OptionValue, ProductOption, Variant, ProductDetail, Collection, Home, CollectionPage, SearchPage, Products, Line, Cart, CartReply, SortChip, NoVariables, Money, APIImage, MoneyRange, APICard, APICollection, Collections, Cards, HomeData, PageInfo, ProductPage, APICollectionPage, CollectionData, APISearch, SearchData, APIOptionValue, APIOption, APIVariant, Images, Variants, APIProduct, ProductData, CollectionVariables, SearchVariables, ProductVariables, AddLine, UpdateLine, CreateVariables, AddVariables, UpdateVariables, CartCost, LineCost, LineProduct, Merchandise, APILine, Lines, APICart, UserError, CartData from "./shapes.contract"
+use {
+  Card,
+  CardRow,
+  ResultRow,
+  OptionValue,
+  ProductOption,
+  Variant,
+  ProductDetail,
+  Collection,
+  Home,
+  CollectionPage,
+  SearchPage,
+  Products,
+  Line,
+  Cart,
+  CartReply,
+  SortChip,
+  NoVariables,
+  Money,
+  APIImage,
+  MoneyRange,
+  APICard,
+  APICollection,
+  Collections,
+  Cards,
+  HomeData,
+  PageInfo,
+  ProductPage,
+  APICollectionPage,
+  CollectionData,
+  APISearch,
+  SearchData,
+  APIOptionValue,
+  APIOption,
+  APIVariant,
+  Images,
+  Variants,
+  APIProduct,
+  ProductData,
+  CollectionVariables,
+  SearchVariables,
+  ProductVariables,
+  AddLine,
+  UpdateLine,
+  CreateVariables,
+  AddVariables,
+  UpdateVariables,
+  CartCost,
+  LineCost,
+  LineProduct,
+  Merchandise,
+  APILine,
+  Lines,
+  APICart,
+  UserError,
+  CartData,
+} from "./shapes.contract"
 
-fn money(m: Money): string = match parseNumber(m.amount) { case some(n) => `$${n.toFixed(2)}`, case none => "Invalid price" }
-fn greater(a: Money, b: Money): bool = match parseNumber(a.amount) { case some(x) => match parseNumber(b.amount) { case some(y) => x > y, case none => false }, case none => false }
-fn sized(url: string, width: number): string = url == "" ? "" : `${url}${url.includes("?") ? "&" : "?"}width=${width}`
-fn imageURL(img: option<APIImage>, width: number): string = match img { case some(i) => sized(i.url, width), case none => "" }
-fn card(c: APICard, i: number): Card = Card(id=c.id, handle=c.handle, title=c.title, image=imageURL(c.featuredImage, 480), price=money(c.priceRange.minVariantPrice), compare=greater(c.compareAtPriceRange.minVariantPrice, c.priceRange.minVariantPrice) ? money(c.compareAtPriceRange.minVariantPrice) : "", index=i)
-fn cards(cs: APICard[]): Card[] = cs.map((c, i) => card(c, i))
-fn homeView(h: HomeData, loaded: bool): Home = Home(loaded=loaded, collections=h.collections.nodes.map(c => Collection(id=c.id, handle=c.handle, title=c.title, banner=imageURL(c.image, 1080), image=imageURL(c.image, 480))), best=cards(h.products.nodes))
-fn rows(cs: Card[]): CardRow[] = range(ceil(cs.length / 2)).map(i => CardRow(key=`row-${i}`, kind="cards", cards=cs.slice(i * 2, i * 2 + 2)))
-fn collectionView(d: CollectionData, key: string, extra: APICard[]): CollectionPage = match d.collection { case some(c) => CollectionPage(key=key, loaded=true, title=c.title, description=c.description, hasNext=c.products.pageInfo.hasNextPage, rows=rows(cards(c.products.nodes.concat(extra)))), case none => CollectionPage(key=key, loaded=false, title="", description="", hasNext=false, rows=[]) }
-fn collectionCursor(d: CollectionData): option<string> = match d.collection { case some(c) => c.products.pageInfo.endCursor, case none => none }
-fn collectionHasNext(d: CollectionData): bool = match d.collection { case some(c) => c.products.pageInfo.hasNextPage, case none => false }
-fn collectionCards(d: CollectionData): APICard[] = match d.collection { case some(c) => c.products.nodes, case none => [] }
-fn searchView(d: SearchData, query: string, loaded: bool, extra: APICard[]): SearchPage = SearchPage(query=query, loaded=loaded, total=d.search.totalCount, hasNext=d.search.pageInfo.hasNextPage, results=d.search.nodes.concat(extra).map((c, i) => ResultRow(key=c.id, kind="card", card=Card(card(c, i), image=imageURL(c.featuredImage, 240)))))
-fn variant(v: APIVariant): Variant = Variant(id=v.id, title=v.title, available=v.availableForSale, options=v.selectedOptions, price=money(v.price), compare=match v.compareAtPrice { case some(c) => greater(c, v.price) ? money(c) : "", case none => "" })
-fn initialVariant(vs: APIVariant[]): string = match first(vs.filter(v => v.availableForSale)) { case some(v) => v.id, case none => match first(vs) { case some(v) => v.id, case none => "" } }
-fn productView(d: ProductData, requested: string): ProductDetail = match d.product { case some(p) => ProductDetail(handle=p.handle, status="ok", title=p.title, description=p.description, images=p.images.nodes.map(i => sized(i.url, 1080)), options=p.options.filter(o => not (o.name == "Title" and o.optionValues.length == 1 and o.optionValues.map(v => v.name).includes("Default Title"))).map(o => ProductOption(name=o.name, values=o.optionValues.map(v => v.name))), variants=p.variants.nodes.map(v => variant(v)), initialVariant=initialVariant(p.variants.nodes), recs=cards(d.productRecommendations)), case none => ProductDetail(handle=requested, status="missing", title="", description="", images=[], options=[], variants=[], initialVariant="", recs=[]) }
-fn emptyCart(): Cart = Cart(id="", checkoutUrl="", totalQuantity=0, subtotal="$0.00", lines=[])
-fn cartView(c: APICart): Cart = Cart(id=c.id, checkoutUrl=c.checkoutUrl, totalQuantity=c.totalQuantity, subtotal=money(c.cost.subtotalAmount), lines=c.lines.nodes.map((l, i) => Line(id=l.id, index=i, title=l.merchandise.product.title, variant=l.merchandise.title == "Default Title" ? "" : l.merchandise.title, image=match l.merchandise.image { case some(img) => sized(img.url, 240), case none => imageURL(l.merchandise.product.featuredImage, 240) }, quantity=l.quantity, total=money(l.cost.totalAmount))))
+fn money(m: Money): string {
+  match parseNumber(m.amount) {
+    case some(n) => `$${n.toFixed(2)}`,
+    case none => "Invalid price",
+  }
+}
+
+fn greater(a: Money, b: Money): bool {
+  match parseNumber(a.amount) {
+    case some(x) => match parseNumber(b.amount) {
+      case some(y) => x > y,
+      case none => false,
+    },
+    case none => false,
+  }
+}
+
+fn sized(url: string, width: number): string {
+  url == "" ? "" : `${url}${url.includes("?") ? "&" : "?"}width=${width}`
+}
+
+fn imageURL(img: APIImage?, width: number): string {
+  sized(img?.url ?? "", width)
+}
+
+fn card(c: APICard, i: number): Card {
+  Card(
+    id=c.id,
+    handle=c.handle,
+    title=c.title,
+    image=imageURL(c.featuredImage, 480),
+    price=money(c.priceRange.minVariantPrice),
+    compare=greater(c.compareAtPriceRange.minVariantPrice, c.priceRange.minVariantPrice) ? money(c.compareAtPriceRange.minVariantPrice) : "",
+    index=i
+  )
+}
+
+fn cards(cs: APICard[]): Card[] {
+  cs.map((c, i) => card(c, i))
+}
+
+fn homeView(h: HomeData, loaded: bool): Home {
+  Home(
+    loaded=loaded,
+    collections=h.collections.nodes.map(c => Collection(id=c.id, handle=c.handle, title=c.title, banner=imageURL(c.image, 1080), image=imageURL(c.image, 480))),
+    best=cards(h.products.nodes)
+  )
+}
+
+fn rows(cs: Card[]): CardRow[] {
+  range(ceil(cs.length / 2)).map(i => CardRow(key=`row-${i}`, kind="cards", cards=cs.slice(i * 2, i * 2 + 2)))
+}
+
+fn collectionView(d: CollectionData, key: string, extra: APICard[]): CollectionPage {
+  match d.collection {
+    case some(c) => CollectionPage(
+      key=key,
+      loaded=true,
+      title=c.title,
+      description=c.description,
+      hasNext=c.products.pageInfo.hasNextPage,
+      rows=rows(cards(c.products.nodes.concat(extra)))
+    ),
+    case none => CollectionPage(key=key, loaded=false, title="", description="", hasNext=false, rows=[]),
+  }
+}
+
+fn collectionCursor(d: CollectionData): string? {
+  match d.collection {
+    case some(c) => c.products.pageInfo.endCursor,
+    case none => none,
+  }
+}
+
+fn collectionHasNext(d: CollectionData): bool {
+  d.collection?.products?.pageInfo?.hasNextPage ?? false
+}
+
+fn collectionCards(d: CollectionData): APICard[] {
+  d.collection?.products?.nodes ?? []
+}
+
+fn searchView(d: SearchData, query: string, loaded: bool, extra: APICard[]): SearchPage {
+  SearchPage(
+    query=query,
+    loaded=loaded,
+    total=d.search.totalCount,
+    hasNext=d.search.pageInfo.hasNextPage,
+    results=d.search.nodes.concat(extra).map((c, i) => ResultRow(key=c.id, kind="card", card=Card(card(c, i), image=imageURL(c.featuredImage, 240))))
+  )
+}
+
+fn variant(v: APIVariant): Variant {
+  Variant(
+    id=v.id,
+    title=v.title,
+    available=v.availableForSale,
+    options=v.selectedOptions,
+    price=money(v.price),
+    compare=match v.compareAtPrice {
+      case some(c) => greater(c, v.price) ? money(c) : "",
+      case none => "",
+    }
+  )
+}
+
+fn initialVariant(vs: APIVariant[]): string {
+  vs.find(v => v.availableForSale)?.id ?? (first(vs)?.id ?? "")
+}
+
+fn productView(d: ProductData, requested: string): ProductDetail {
+  match d.product {
+    case some(p) => ProductDetail(
+      handle=p.handle,
+      status="ok",
+      title=p.title,
+      description=p.description,
+      images=p.images.nodes.map(i => sized(i.url, 1080)),
+      options=p.options.filter(o => !(o.name == "Title" && o.optionValues.length == 1 && o.optionValues.some(v => v.name == "Default Title"))).map(o => ProductOption(name=o.name, values=o.optionValues.map(v => v.name))),
+      variants=p.variants.nodes.map(v => variant(v)),
+      initialVariant=initialVariant(p.variants.nodes),
+      recs=cards(d.productRecommendations)
+    ),
+    case none => ProductDetail(
+      handle=requested,
+      status="missing",
+      title="",
+      description="",
+      images=[],
+      options=[],
+      variants=[],
+      initialVariant="",
+      recs=[]
+    )
+  }
+}
+
+fn emptyCart(): Cart {
+  Cart(id="", checkoutUrl="", totalQuantity=0, subtotal="$0.00", lines=[])
+}
+
+fn cartView(c: APICart): Cart {
+  Cart(
+    id=c.id,
+    checkoutUrl=c.checkoutUrl,
+    totalQuantity=c.totalQuantity,
+    subtotal=money(c.cost.subtotalAmount),
+    lines=c.lines.nodes.map((l, i) => Line(id=l.id, index=i, title=l.merchandise.product.title, variant=l.merchandise.title == "Default Title" ? "" : l.merchandise.title, image=match l.merchandise.image {
+          case some(img) => sized(img.url, 240),
+          case none => imageURL(l.merchandise.product.featuredImage, 240),
+        }, quantity=l.quantity, total=money(l.cost.totalAmount)))
+  )
+}
+
+assert money(Money(amount="142.37", currencyCode="USD")) === "$142.37"
+assert money(Money(amount="bad", currencyCode="USD")) === "Invalid price"
+assert greater(Money(amount="25", currencyCode="USD"), Money(amount="19.5", currencyCode="USD")) === true
+assert sized("https://shop.example/a.jpg", 480) === "https://shop.example/a.jpg?width=480"
+assert sized("https://shop.example/a.jpg?v=1", 480) === "https://shop.example/a.jpg?v=1&width=480"
+assert sized("", 480) === ""
+assert emptyCart().subtotal === "$0.00"

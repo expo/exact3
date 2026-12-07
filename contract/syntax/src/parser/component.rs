@@ -39,6 +39,7 @@ impl Parser<'_> {
     }
 
     fn component_body(&mut self, keyword: &'static str) -> R<Component> {
+        let cm = self.mark();
         let block = keyword == "members";
         let span = self.expect_word(keyword)?;
         // Reset with each top-level declaration.
@@ -54,7 +55,17 @@ impl Parser<'_> {
             .vnext()
             .and_then(|v| v.named_slots.get(&name))
             .is_some_and(|s| !s.is_empty());
-        self.newline()?;
+        let braced = self.eat_punct("{");
+        let bm = braced
+            .then(|| {
+                self.tokens[self.pos - 1]
+                    .raw_idx
+                    .map(super::blocks::CstMark)
+            })
+            .flatten();
+        if !braced {
+            self.newline()?;
+        }
         let mut c = Component {
             name,
             props: inline_props,
@@ -78,20 +89,73 @@ impl Parser<'_> {
             members: Default::default(),
             span,
         };
-        if !matches!(self.peek_kind(), TokenKind::Indent) {
-            return self.err("syntax-empty-component", "a component needs a body");
+        if !braced {
+            if !matches!(self.peek_kind(), TokenKind::Indent) {
+                return self.err("syntax-empty-component", "a component needs a body");
+            }
+            self.next();
         }
         let mut sections: Vec<(String, Span)> = Vec::new();
-        self.next();
         loop {
             match self.peek_kind().clone() {
-                TokenKind::Dedent => {
+                TokenKind::Dedent if !braced => {
                     self.next();
                     break;
                 }
-                TokenKind::Eof => break,
-                TokenKind::Newline => {
+                TokenKind::Punct("}") if braced => {
                     self.next();
+                    self.finish(bm, crate::cst::SyntaxKind::BraceBlock);
+                    if matches!(self.peek_kind(), TokenKind::Newline) {
+                        self.next();
+                    }
+                    break;
+                }
+                TokenKind::Eof => break,
+                TokenKind::Newline | TokenKind::Punct(";") => {
+                    self.next();
+                }
+                TokenKind::Punct("/-") => {
+                    let sm = self.mark();
+                    self.next();
+                    let _ = self.discarding(|p| {
+                        let mut dummy = c.clone();
+                        if let TokenKind::Ident(w) = p.peek_kind().clone() {
+                            match w.as_str() {
+                                "state" | "derive" | "resource" | "mutation" | "action"
+                                | "task" | "sequence" | "tool" => p.member(&mut dummy, &w),
+                                "fragment" => p.parse_fragment_member(&dummy.name),
+                                "chrome" => p.parse_chrome_member(&dummy.name),
+                                "query" => p.parse_query_member().map(|_| ()),
+                                "in" | "in-out" | "event" | "out" => {
+                                    p.parse_directional_member(&mut dummy, &w)
+                                }
+                                "props" | "inject" => {
+                                    p.next();
+                                    let _ = p.block_or_brace(|q| {
+                                        let _ = q.ident()?;
+                                        q.expect_punct(":")?;
+                                        let _ = q.type_expr()?;
+                                        if q.eat_punct("=") {
+                                            let _ = q.expr()?;
+                                        }
+                                        q.item_end()?;
+                                        Ok(())
+                                    })?;
+                                    Ok(())
+                                }
+                                _ => {
+                                    p.skip_member(p.pos);
+                                    Ok(())
+                                }
+                            }
+                        } else {
+                            p.err(
+                                "syntax-expected-section",
+                                "expected a component member after `/-`",
+                            )
+                        }
+                    })?;
+                    self.finish(sm, crate::cst::SyntaxKind::SlashdashItem);
                 }
                 TokenKind::Ident(w) => {
                     let named_slot = w == "slot" && matches!(self.peek2(), TokenKind::Ident(_));
@@ -120,20 +184,18 @@ impl Parser<'_> {
                     match w.as_str() {
                         "props" | "inject" => {
                             self.next();
-                            self.newline()?;
                             let comp_name = c.name.clone();
-                            let list = self.block(|p| {
+                            let list = self.block_or_brace(|p| {
                                 let (name, span) = p.ident()?;
                                 p.expect_punct(":")?;
                                 let ty = p.type_expr()?;
                                 if w == "props" {
-                                    if matches!(&ty, TypeExpr::Action(ps, _) if ps.is_empty()) {
-                                        p.names
-                                            .vnext_mut()
-                                            .action_zero_arity
-                                            .insert((comp_name.clone(), name.clone()));
-                                    }
-                                    p.parse_optional_refinement(&comp_name, &name)?;
+                                    p.parse_optional_refinement(
+                                        crate::ast::vnext::RefinementTarget::Prop {
+                                            component: comp_name.clone(),
+                                            prop: name.clone(),
+                                        },
+                                    )?;
                                     if p.eat_punct("=") {
                                         let def = p.expr()?;
                                         p.names
@@ -147,7 +209,7 @@ impl Parser<'_> {
                                         format!("an inject has no default: a component above `provide`s `{name}`"),
                                     );
                                 }
-                                p.newline()?;
+                                p.item_end()?;
                                 Ok(Param {
                                     name,
                                     ty: Some(ty),
@@ -164,10 +226,9 @@ impl Parser<'_> {
                         // bare name provides the in-scope value of that name.
                         "provide" => {
                             self.next();
-                            self.newline()?;
                             let mut provides = Vec::new();
                             let mut names = std::collections::HashMap::new();
-                            for b in self.block(|p| {
+                            for b in self.block_or_brace(|p| {
                                 let start = p.pos;
                                 let (name, span) = p.ident()?;
                                 let expr = if p.eat_punct("=") {
@@ -177,7 +238,7 @@ impl Parser<'_> {
                                     p.record_expression(start, &mut read);
                                     read
                                 };
-                                p.newline()?;
+                                p.item_end()?;
                                 Ok(Binding { name, expr, span })
                             })? {
                                 if let Some(first) = names.insert(b.name.clone(), b.span) {
@@ -335,6 +396,7 @@ impl Parser<'_> {
                 }
             }
         }
+        self.finish(cm, crate::cst::SyntaxKind::ComponentDecl);
         Ok(c)
     }
 
@@ -347,7 +409,10 @@ impl Parser<'_> {
                 // @ref LLP 1116.015 D2 — `state x: T = …` declares the type.
                 let declared = if w == "state" && self.eat_punct(":") {
                     let ty = self.type_expr()?;
-                    self.parse_optional_refinement(&c.name, &name)?;
+                    self.parse_optional_refinement(crate::ast::vnext::RefinementTarget::State {
+                        component: c.name.clone(),
+                        state: name.clone(),
+                    })?;
                     Some(ty)
                 } else {
                     self.type_annotation(w, &name, ":")?;
@@ -359,7 +424,7 @@ impl Parser<'_> {
                 let none = matches!(expr, Expr::None(_));
                 self.type_annotation(w, &name, if none { "as none" } else { "as" })?;
                 let persist = self.persist_word(w, &name)?;
-                self.newline()?;
+                self.item_end()?;
                 if let Some(span) = persist {
                     c.persist.push(Persist {
                         name: name.clone(),
@@ -383,7 +448,7 @@ impl Parser<'_> {
             }
             "resource" => c.resources.push(self.resource()?),
             "mutation" => c.mutations.push(self.mutation()?),
-            "action" => c.actions.push(self.action()?),
+            "action" => c.actions.push(self.action(&c.name)?),
             "task" => c.tasks.push(self.task()?),
             "tool" => self.tool(c)?,
             _ => c.sequences.push(self.sequence()?),

@@ -172,6 +172,11 @@ fn walk(root: &Component, body: &[Stmt], next: &mut Vec<usize>, out: &mut Vec<(S
                 walk(root, &some.1, next, out);
                 walk(root, none, next, out);
             }
+            Stmt::MatchArms { arms, .. } => {
+                for arm in arms {
+                    walk(root, &arm.body, next, out);
+                }
+            }
             Stmt::Call {
                 action: name, body, ..
             } => {

@@ -480,61 +480,64 @@ pub(crate) fn compile_file_lowered<'a>(
             fresh
         }
     };
-    vnext::eval_asserts(file)?;
     if !port {
         contract_lower::check_collection_port(file).map_err(CompileError::from)?;
     }
     let analysis = contract_analyze::check_all(&checked);
     let mut lower_warnings = Vec::new();
     let result = match analysis {
-        Ok(analysis) => match (asset_root.zip(manifest), port, inline, finalize_account) {
-            (Some(assets), _, _, finalize) => contract_lower::lower_admitted(
-                &checked,
-                assets,
-                capture,
-                profile,
-                port,
-                !inline,
-                warned.as_ref().map(|_| &mut lower_warnings),
-                finalize,
-            ),
-            (None, true, _, Some(finalize)) => {
-                contract_lower::lower_with_collection_port_finalizing_account(
-                    &checked, &analysis, asset_root, capture, finalize,
+        Ok(analysis) => {
+            vnext::eval_asserts(&checked)?;
+            crate::assert_scenarios::eval_scenarios(&checked)?;
+            match (asset_root.zip(manifest), port, inline, finalize_account) {
+                (Some(assets), _, _, finalize) => contract_lower::lower_admitted(
+                    &checked,
+                    assets,
+                    capture,
+                    profile,
+                    port,
+                    !inline,
+                    warned.as_ref().map(|_| &mut lower_warnings),
+                    finalize,
+                ),
+                (None, true, _, Some(finalize)) => {
+                    contract_lower::lower_with_collection_port_finalizing_account(
+                        &checked, &analysis, asset_root, capture, finalize,
+                    )
+                }
+                (None, true, _, None) => contract_lower::lower_with_collection_port_captured(
+                    &checked, &analysis, asset_root, capture,
+                ),
+                (None, false, true, _) => contract_lower::lower_all_inline(
+                    &checked,
+                    &analysis,
+                    asset_root,
+                    capture,
+                    profile,
+                    warned.as_ref().map(|_| &mut lower_warnings),
                 )
+                .map(|(plan, sites)| (LoweredPlan::Ordinary(plan), sites)),
+                (None, false, false, _) => contract_lower::lower_all(
+                    &checked,
+                    &analysis,
+                    asset_root,
+                    capture,
+                    profile,
+                    warned.as_ref().map(|_| &mut lower_warnings),
+                )
+                .map(|(plan, sites)| (LoweredPlan::Ordinary(plan), sites)),
             }
-            (None, true, _, None) => contract_lower::lower_with_collection_port_captured(
-                &checked, &analysis, asset_root, capture,
-            ),
-            (None, false, true, _) => contract_lower::lower_all_inline(
-                &checked,
-                &analysis,
-                asset_root,
-                capture,
-                profile,
-                warned.as_ref().map(|_| &mut lower_warnings),
-            )
-            .map(|(plan, sites)| (LoweredPlan::Ordinary(plan), sites)),
-            (None, false, false, _) => contract_lower::lower_all(
-                &checked,
-                &analysis,
-                asset_root,
-                capture,
-                profile,
-                warned.as_ref().map(|_| &mut lower_warnings),
-            )
-            .map(|(plan, sites)| (LoweredPlan::Ordinary(plan), sites)),
+            .map_err(|all| each(all, |e| e))
+            .and_then(|built| {
+                // A component nothing uses is not lowered; its literal values
+                // are checked as the lint checks them (LLP 1156.005 D3).
+                let unused = contract_lower::lint_unused(file);
+                match unused.is_empty() {
+                    true => Ok(built),
+                    false => Err(each(unused, |e| e)),
+                }
+            })
         }
-        .map_err(|all| each(all, |e| e))
-        .and_then(|built| {
-            // A component nothing uses is not lowered; its literal values
-            // are checked as the lint checks them (LLP 1156.005 D3).
-            let unused = contract_lower::lint_unused(file);
-            match unused.is_empty() {
-                true => Ok(built),
-                false => Err(each(unused, |e| e)),
-            }
-        }),
         Err(all) => {
             if warned.is_some() {
                 lower_warnings = contract_lower::warnings(&checked);

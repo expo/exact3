@@ -270,7 +270,7 @@ fn record_names(t: &Ty, out: &mut Vec<String>) {
     match t {
         Ty::Record(s) | Ty::TaggedEnum(s) => out.push(s.clone()),
         Ty::Option(t) | Ty::List(t) => record_names(t, out),
-        Ty::Action(ts) => ts.iter().for_each(|t| record_names(t, out)),
+        Ty::Action(ts) => ts.iter().flatten().for_each(|t| record_names(t, out)),
         _ => {}
     }
 }
@@ -1009,36 +1009,72 @@ impl Emitter<'_> {
                     fields.join(", ")
                 )
             }
-            Expr::EnumMatch { subject, arms, .. } => {
+            Expr::EnumMatch {
+                subject,
+                arms,
+                span,
+                ..
+            } => {
                 let subj = self.expr(subject)?;
                 let mut chain = String::new();
                 for (idx, arm) in arms.iter().enumerate().rev() {
                     let mut body = self.expr(&arm.body)?;
-                    if let Some(variants) = shapes
-                        .tagged_enums
-                        .values()
-                        .find(|vs| vs.iter().any(|(v, _)| v == &arm.variant))
-                    {
-                        if let Some((_, vfields)) = variants.iter().find(|(v, _)| v == &arm.variant)
-                        {
-                            for (bname, (fname, _)) in arm.bindings.iter().zip(vfields).rev() {
-                                if bname != "_" {
-                                    body = format!(
-                                        "(.letE {} (.member (.var \"#enum\") {}) {body})",
-                                        string(bname),
-                                        string(&format!("{}__{fname}", arm.variant))
-                                    );
+                    match &arm.pattern {
+                        contract_syntax::ast::vnext::MatchPattern::Variant {
+                            variant,
+                            bindings,
+                            ..
+                        } => {
+                            if let Some(variants) = shapes
+                                .tagged_enums
+                                .values()
+                                .find(|vs| vs.iter().any(|(v, _)| v == variant))
+                            {
+                                if let Some((_, vfields)) =
+                                    variants.iter().find(|(v, _)| v == variant)
+                                {
+                                    for (bname, (fname, _)) in bindings.iter().zip(vfields).rev() {
+                                        if bname != "_" {
+                                            body = format!(
+                                                "(.letE {} (.member (.var \"#enum\") {}) {body})",
+                                                string(bname),
+                                                string(&format!("{variant}__{fname}"))
+                                            );
+                                        }
+                                    }
                                 }
                             }
+                            if idx + 1 == arms.len() {
+                                chain = body;
+                            } else {
+                                chain = format!(
+                                    "(.ternary (.binary .eq (.member (.var \"#enum\") \"$\") (.str {})) {body} {chain})",
+                                    string(variant)
+                                );
+                            }
                         }
-                    }
-                    if idx + 1 == arms.len() {
-                        chain = body;
-                    } else {
-                        chain = format!(
-                            "(.ternary (.binary .eq (.member (.var \"#enum\") \"$\") (.str {})) {body} {chain})",
-                            string(&arm.variant)
-                        );
+                        contract_syntax::ast::vnext::MatchPattern::Wildcard => {
+                            chain = body;
+                        }
+                        contract_syntax::ast::vnext::MatchPattern::StrLits(lits) => {
+                            if idx + 1 == arms.len() {
+                                chain = body;
+                            } else if let Some(first) = lits.first() {
+                                let mut cond = format!(
+                                    "(.binary .eq (.var \"#enum\") (.str {}))",
+                                    string(first)
+                                );
+                                for lit in &lits[1..] {
+                                    cond = format!(
+                                        "(.binary .or {cond} (.binary .eq (.var \"#enum\") (.str {})))",
+                                        string(lit)
+                                    );
+                                }
+                                chain = format!("(.ternary {cond} {body} {chain})");
+                            } else {
+                                return Err(refuse("empty string match arm", *span));
+                            }
+                        }
                     }
                 }
                 format!("(.letE \"#enum\" {subj} {chain})")
@@ -1055,6 +1091,9 @@ impl Emitter<'_> {
                 self.expr(value)?,
                 self.expr(body)?
             ),
+            Expr::Hole(span) | Expr::OutcomeIs { span, .. } => {
+                return Err(refuse("vNext expression is not emitted to Lean", *span))
+            }
         })
     }
 
@@ -1127,6 +1166,12 @@ impl Emitter<'_> {
                 self.stmts(&some.1)?,
                 self.stmts(none)?
             ),
+            Stmt::MatchArms { span, .. } => {
+                return Err(refuse(
+                    "multi-arm `match` statement is not emitted to Lean",
+                    *span,
+                ))
+            }
         })
     }
 
@@ -1230,6 +1275,13 @@ impl Emitter<'_> {
                 return Err(refuse(format!("`{name}` was not expanded"), *span))
             }
             Node::Children { span } => return Err(refuse("`children` was not expanded", *span)),
+            Node::MatchArms { span, .. }
+            | Node::Let { span, .. }
+            | Node::WithStyle { span, .. }
+            | Node::Empty(span)
+            | Node::Section { span, .. }
+            | Node::Slot { span, .. }
+            | Node::Hole(span) => return Err(refuse("vNext node is not emitted to Lean", *span)),
         })
     }
 }

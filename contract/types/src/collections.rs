@@ -475,15 +475,28 @@ pub(super) fn check_placements(
                 },
                 _ => (repeat, repeat),
             };
-            let [first, second] = node.child_lists();
-            let left = branch(first, first_repeat, collections, expanded, file)?;
-            let right = branch(second, second_repeat, collections, expanded, file)?;
-            // Inside a repeat, different entries can reach both arms.
-            let arms = match repeat {
-                Repeat::None => [left.or(right), None],
-                _ => [left, right],
+            let mut child_results = Vec::new();
+            for (idx, list) in node.child_lists().enumerate() {
+                let child_repeat = if idx == 0 {
+                    first_repeat
+                } else {
+                    second_repeat
+                };
+                if let Some(found) = branch(list, child_repeat, collections, expanded, file)? {
+                    child_results.push(found);
+                }
+            }
+            // Inside a repeat, different entries can reach multiple arms; outside a repeat,
+            // mutually exclusive branches of `if`/`match` contribute at most one placement.
+            let exclusive_branch = matches!(
+                node,
+                Node::When { .. } | Node::Match { .. } | Node::MatchArms { .. }
+            );
+            let arms: Vec<_> = match repeat {
+                Repeat::None if exclusive_branch => child_results.into_iter().take(1).collect(),
+                _ => child_results,
             };
-            for here in [here].into_iter().chain(arms).flatten() {
+            for here in here.into_iter().chain(arms) {
                 if let Some(first) = seen {
                     let (first_id, second_id) =
                         distinct_placements(&expanded.instances, first.instance, here.instance);

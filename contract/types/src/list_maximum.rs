@@ -187,7 +187,11 @@ impl Ty {
         match self {
             Self::BoundedList(..) => true,
             Self::List(inner) | Self::Option(inner) => inner.contains_list_maximum(),
-            Self::Action(params) => params.iter().any(Self::contains_list_maximum),
+            Self::Action(params) => params
+                .as_deref()
+                .unwrap_or(&[])
+                .iter()
+                .any(Self::contains_list_maximum),
             _ => false,
         }
     }

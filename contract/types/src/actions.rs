@@ -315,7 +315,14 @@ impl Cx<'_, '_> {
                 // action after lifting (LLP 1089 D1, D7).
                 if !contract_syntax::HOST_COMMANDS.contains(&name.as_str()) {
                     if let Some((Ref::Prop(_), Ty::Action(params))) = scope.lookup(name) {
-                        return calls::prop_args(name, params, args, scope, shapes, *span);
+                        return calls::prop_args(
+                            name,
+                            params.as_deref(),
+                            args,
+                            scope,
+                            shapes,
+                            *span,
+                        );
                     }
                 }
                 // Refused as ambiguous (LLP 1089 D1): not a host command's too.
@@ -433,6 +440,44 @@ impl Cx<'_, '_> {
                 }
                 self.block(none, scope, lets);
             }
+            Stmt::MatchArms {
+                subject,
+                outcome,
+                arms,
+                span,
+            } => {
+                let kind = crate::match_arms::classify(subject, outcome.as_deref(), scope, shapes)?;
+                let mut covered = std::collections::BTreeSet::new();
+                let mut has_wildcard = false;
+                for arm in arms {
+                    let bindings = match crate::match_arms::check_arm_pattern(
+                        &kind,
+                        &arm.pattern,
+                        arm.span,
+                        shapes,
+                        &mut covered,
+                        &mut has_wildcard,
+                    ) {
+                        Ok(b) => b,
+                        Err(e) => {
+                            self.sink.push(e);
+                            continue;
+                        }
+                    };
+                    let mut inner_scope = scope.clone();
+                    if !bindings.is_empty() {
+                        inner_scope.push(
+                            bindings
+                                .into_iter()
+                                .enumerate()
+                                .map(|(i, (b, t))| (b, Ref::Local(i as u32), t))
+                                .collect(),
+                        );
+                    }
+                    self.block(&arm.body, &inner_scope, lets);
+                }
+                crate::match_arms::check_exhaustive(&kind, &covered, has_wildcard, *span, shapes)?;
+            }
         }
         Ok(())
     }
@@ -456,6 +501,18 @@ fn read_too_early(stmt: &Stmt, scope: &Scope, lets: &Lets<'_>) -> Option<TypeErr
         }
         Stmt::If { cond: e, .. } | Stmt::Match { subject: e, .. } => {
             names(e, &mut Vec::new(), &mut reads)
+        }
+        Stmt::MatchArms {
+            subject: e,
+            outcome,
+            ..
+        } => {
+            names(e, &mut Vec::new(), &mut reads);
+            if let Some(o) = outcome {
+                if let Some(g) = &o.gate {
+                    names(g, &mut Vec::new(), &mut reads);
+                }
+            }
         }
         Stmt::Refresh { .. } => {}
     }

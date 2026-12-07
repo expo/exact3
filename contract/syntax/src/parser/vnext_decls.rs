@@ -5,12 +5,14 @@
 
 use super::*;
 use crate::ast::vnext::{
-    AppCapability, AppDecl, AssertDecl, ChromeDecl, FragmentDecl, ParamStyleDecl, PreviewDecl,
+    AppCapability, AppDecl, AssertDecl, AssertScenarioDecl, AssertStep, ChromeDecl, FragmentDecl,
+    PreviewDecl,
 };
 
 impl Parser<'_> {
     /// Parse component-local pure view fragment: `fragment name(a: T, b: U)` + indented or `{ ... }` body.
     pub(super) fn parse_fragment_member(&mut self, comp_name: &str) -> R<()> {
+        let fm = self.mark();
         let span = self.expect_word("fragment")?;
         let name = self.named_ident(span)?;
         let mut params = Vec::new();
@@ -57,13 +59,14 @@ impl Parser<'_> {
                 span,
             },
         );
+        self.finish(fm, crate::cst::SyntaxKind::FragmentDecl);
         Ok(())
     }
 
-    /// Parse upward pure `chrome` section inside a component (`LLP 1218.000` D4).
+    /// Parse upward pure `chrome` section inside a component (`LLP 1218.000` D4, `1223.000` D2).
     pub(super) fn parse_chrome_member(&mut self, comp_name: &str) -> R<()> {
+        let cm = self.mark();
         let span = self.expect_word("chrome")?;
-        self.newline()?;
         let mut chrome = ChromeDecl {
             title: None,
             tab_bar: None,
@@ -71,7 +74,7 @@ impl Parser<'_> {
             scroll_edge_primary: false,
             span,
         };
-        self.block(|p| {
+        self.block_or_brace(|p| {
             let (key, kspan) = p.ident()?;
             p.expect_punct("=")?;
             match key.as_str() {
@@ -99,9 +102,10 @@ impl Parser<'_> {
                     });
                 }
             }
-            p.newline()?;
+            p.item_end()?;
             Ok(())
         })?;
+        self.finish(cm, crate::cst::SyntaxKind::ChromeBlock);
         self.names
             .vnext_mut()
             .chrome
@@ -112,6 +116,7 @@ impl Parser<'_> {
     /// Parse bounded relational `query name = from x in xs [where pred] [order by key [asc|desc]] [limit N]`.
     /// Lowers directly to a standard pure `derive` `Binding` (0 new Plan opcodes!).
     pub(super) fn parse_query_member(&mut self) -> R<Binding> {
+        let qm = self.mark();
         let span = self.expect_word("query")?;
         let name = self.named_ident(span)?;
         self.expect_punct("=")?;
@@ -179,10 +184,11 @@ impl Parser<'_> {
             );
         }
         let _ = vspan;
-        self.newline()?;
+        self.item_end()?;
         if continued && matches!(self.peek_kind(), TokenKind::Dedent) {
             self.next();
         }
+        self.finish(qm, crate::cst::SyntaxKind::QueryDecl);
         Ok(Binding { name, expr, span })
     }
 
@@ -190,7 +196,29 @@ impl Parser<'_> {
     pub(super) fn parse_grouped_use_names(&mut self, span: Span) -> R<Vec<UseName>> {
         self.expect_punct("{")?;
         let mut names = Vec::new();
-        while !self.at_punct("}") && !matches!(self.peek_kind(), TokenKind::Eof) {
+        loop {
+            self.skip_newlines();
+            if self.at_punct("}") || matches!(self.peek_kind(), TokenKind::Eof) {
+                break;
+            }
+            if self.at_slashdash() {
+                let sm = self.mark();
+                self.next();
+                let _ = self.discarding(|p| {
+                    let _ = p.ident()?;
+                    if p.at_ident("as") {
+                        p.next();
+                        let _ = p.ident()?;
+                    }
+                    Ok(())
+                })?;
+                self.finish(sm, crate::cst::SyntaxKind::SlashdashItem);
+                self.skip_newlines();
+                if !self.eat_punct(",") {
+                    break;
+                }
+                continue;
+            }
             let (name, name_span) = self.ident()?;
             if names.is_empty() {
                 self.names.names.insert(span, name_span);
@@ -206,12 +234,61 @@ impl Parser<'_> {
                 alias,
                 span: name_span,
             });
+            self.skip_newlines();
             if !self.eat_punct(",") {
                 break;
             }
         }
+        self.skip_newlines();
         self.expect_punct("}")?;
         Ok(names)
+    }
+
+    /// Parse braced `fn` body `{ let x = expr; ...; result_expr }` (`LLP 1223.000` D2).
+    pub(super) fn parse_braced_fn_body(&mut self) -> R<Expr> {
+        let mut lets: Vec<(String, Expr, Span)> = Vec::new();
+        loop {
+            self.skip_brace_seps();
+            if self.at_slashdash() {
+                let sm = self.mark();
+                self.next();
+                let _ = self.discarding(|p| {
+                    if p.at_ident("let") && matches!(p.peek2(), TokenKind::Ident(_)) {
+                        p.next();
+                        let _ = p.ident()?;
+                        p.expect_punct("=")?;
+                        let _ = p.expr()?;
+                    } else {
+                        let _ = p.expr()?;
+                    }
+                    p.item_end()?;
+                    Ok(())
+                })?;
+                self.finish(sm, crate::cst::SyntaxKind::SlashdashItem);
+                continue;
+            }
+            if self.at_ident("let") && matches!(self.peek2(), TokenKind::Ident(_)) {
+                self.next();
+                let (lname, lspan) = self.ident()?;
+                self.expect_punct("=")?;
+                let val = self.expr()?;
+                self.item_end()?;
+                lets.push((lname, val, lspan));
+                continue;
+            }
+            break;
+        }
+        let mut body = self.expr()?;
+        self.skip_brace_seps();
+        for (name, val, span) in lets.into_iter().rev() {
+            body = Expr::Let {
+                name,
+                value: Box::new(val),
+                body: Box::new(body),
+                span,
+            };
+        }
+        Ok(body)
     }
 
     /// Parse multi-line `fn` body supporting sequential `let x = expr` bindings before final expr.
@@ -250,6 +327,7 @@ impl Parser<'_> {
     /// - `style chip(active: bool)` + indented rows (admits expressions, `&:hover { ... }`, `@media ...`)
     /// - Standard `style Name` (also admits `&:hover { ... }` and `@media (prefers-reduced-motion: reduce) { ... }`)
     pub(super) fn parse_style_vnext(&mut self, file: &mut File) -> R<()> {
+        let sm = self.mark();
         let span = self.expect_word("style")?;
         let name = self.named_ident(span)?;
         let owner = format!("style {name}");
@@ -269,17 +347,15 @@ impl Parser<'_> {
                 self.parse_indented_style_rows(&owner, true)?
             };
             unique_attrs(&attrs, &owner)?;
-            self.names.vnext_mut().param_styles.insert(
-                name.clone(),
-                ParamStyleDecl {
-                    name,
-                    base: Some(base),
-                    params: Vec::new(),
-                    attrs,
-                    reduced_motion,
-                    span,
-                },
-            );
+            file.styles.push(StyleDecl {
+                name,
+                base: Some(base),
+                params: Vec::new(),
+                attrs,
+                reduced_motion,
+                span,
+            });
+            self.finish(sm, crate::cst::SyntaxKind::StyleDecl);
             return Ok(());
         }
 
@@ -311,38 +387,39 @@ impl Parser<'_> {
                 self.parse_indented_style_rows(&owner, true)?
             };
             unique_attrs(&attrs, &owner)?;
-            self.names.vnext_mut().param_styles.insert(
-                name.clone(),
-                ParamStyleDecl {
-                    name,
-                    base: None,
-                    params,
-                    attrs,
-                    reduced_motion,
-                    span,
-                },
-            );
+            file.styles.push(StyleDecl {
+                name,
+                base: None,
+                params,
+                attrs,
+                reduced_motion,
+                span,
+            });
+            self.finish(sm, crate::cst::SyntaxKind::StyleDecl);
             return Ok(());
         }
 
-        // Form 3: Standard constant `style Name` (now also supporting `&:hover { ... }`, `@media`, physical units)
-        self.newline()?;
-        let (attrs, reduced_motion) = self.parse_indented_style_rows(&owner, false)?;
+        // Form 3: Standard constant `style Name` (both indented and `{ ... }` Option B)
+        let (attrs, reduced_motion) = if self.at_punct("{") {
+            let rows = self.parse_brace_style_rows(&owner, false)?;
+            if matches!(self.peek_kind(), TokenKind::Newline) {
+                self.next();
+            }
+            rows
+        } else {
+            self.newline()?;
+            self.parse_indented_style_rows(&owner, false)?
+        };
         unique_attrs(&attrs, &owner)?;
-        if !reduced_motion.is_empty() {
-            self.names.vnext_mut().param_styles.insert(
-                name.clone(),
-                ParamStyleDecl {
-                    name: name.clone(),
-                    base: None,
-                    params: Vec::new(),
-                    attrs: attrs.clone(),
-                    reduced_motion,
-                    span,
-                },
-            );
-        }
-        file.styles.push(StyleDecl { name, attrs, span });
+        file.styles.push(StyleDecl {
+            name,
+            base: None,
+            params: Vec::new(),
+            attrs,
+            reduced_motion,
+            span,
+        });
+        self.finish(sm, crate::cst::SyntaxKind::StyleDecl);
         Ok(())
     }
 
@@ -351,28 +428,69 @@ impl Parser<'_> {
         owner: &str,
         allow_expr: bool,
     ) -> R<(Vec<Attr>, Vec<Attr>)> {
+        let bm = self.mark();
         self.expect_punct("{")?;
         let mut attrs = Vec::new();
         let mut reduced_motion = Vec::new();
         while !self.at_punct("}") && !matches!(self.peek_kind(), TokenKind::Eof) {
-            while self.eat_punct(";") || self.eat_punct(",") {}
+            while self.eat_punct(";")
+                || self.eat_punct(",")
+                || matches!(self.peek_kind(), TokenKind::Newline)
+            {
+                if matches!(self.peek_kind(), TokenKind::Newline) {
+                    self.next();
+                }
+            }
             if self.at_punct("}") {
                 break;
             }
-            if self.at_punct("&") && matches!(self.peek2(), TokenKind::Punct(":")) {
+            if self.at_slashdash() {
+                let sm = self.mark();
+                self.next();
+                let _ = self.discarding(|p| {
+                    let mut da = Vec::new();
+                    let mut dr = Vec::new();
+                    if p.at_part() {
+                        p.part(&format!("`{owner}`"), !allow_expr, &mut da)?;
+                    } else if p.at_state() {
+                        p.state_part(&format!("`{owner}`"), !allow_expr, &mut da)?;
+                    } else if p.at_punct("&") && matches!(p.peek2(), TokenKind::Punct(":")) {
+                        p.parse_amp_state_block(owner, allow_expr, &mut da)?;
+                    } else if p.at_punct("@")
+                        && matches!(p.peek2(), TokenKind::Ident(w) if w == "media")
+                    {
+                        p.parse_media_style_block(owner, allow_expr, &mut dr)?;
+                    } else {
+                        let _ = p.parse_one_style_row(owner, allow_expr)?;
+                    }
+                    Ok(())
+                })?;
+                self.finish(sm, crate::cst::SyntaxKind::SlashdashItem);
+                self.eat_punct(";");
+                self.eat_punct(",");
+                continue;
+            }
+            if self.at_part() {
+                self.part(&format!("`{owner}`"), !allow_expr, &mut attrs)?;
+            } else if self.at_state() {
+                self.state_part(&format!("`{owner}`"), !allow_expr, &mut attrs)?;
+            } else if self.at_punct("&") && matches!(self.peek2(), TokenKind::Punct(":")) {
                 self.parse_amp_state_block(owner, allow_expr, &mut attrs)?;
             } else if self.at_punct("@")
                 && matches!(self.peek2(), TokenKind::Ident(w) if w == "media")
             {
                 self.parse_media_style_block(owner, allow_expr, &mut reduced_motion)?;
             } else {
+                let rm = self.mark();
                 let row = self.parse_one_style_row(owner, allow_expr)?;
+                self.finish(rm, crate::cst::SyntaxKind::StyleRow);
                 attrs.push(row);
             }
             self.eat_punct(";");
             self.eat_punct(",");
         }
         self.expect_punct("}")?;
+        self.finish(bm, crate::cst::SyntaxKind::BraceBlock);
         Ok((attrs, reduced_motion))
     }
 
@@ -508,6 +626,7 @@ impl Parser<'_> {
         allow_expr: bool,
         out: &mut Vec<Attr>,
     ) -> R<()> {
+        let mm = self.mark();
         self.next(); // `@`
         self.expect_word("media")?;
         self.expect_punct("(")?;
@@ -517,29 +636,33 @@ impl Parser<'_> {
         let (val, _) = self.ident()?;
         self.expect_punct(")")?;
         if feat != "prefers-reduced-motion" || val != "reduce" {
+            let hint = if feat == "prefers-color-scheme" {
+                "use `light-dark(lightVal, darkVal)` for color-scheme adaptation"
+            } else {
+                "use `@media (prefers-reduced-motion: reduce)`"
+            };
             return Err(SyntaxError {
-                id: "syntax-media-query",
-                message: format!(
-                    "`@media ({feat}: {val})` is not yet admitted in `style`; use `@media (prefers-reduced-motion: reduce)`"
-                ),
+                id: "syntax-media-unsupported",
+                message: format!("`@media ({feat}: {val})` is not admitted in `style`; {hint}"),
                 span: fspan,
             });
         }
         let (rows, _) = self.parse_brace_style_rows(&format!("{owner} @media"), allow_expr)?;
+        self.finish(mm, crate::cst::SyntaxKind::MediaBlock);
         out.extend(rows);
         Ok(())
     }
 
-    /// Parse top-level `api name` shared transport group (`LLP 1217.000` D4) and lower
-    /// each nested `source` into standard [`SourceDecl`] entries in `file.sources`.
+    /// Parse top-level `api name` shared transport group (`LLP 1217.000` D4, `1223.000` D2)
+    /// supporting both indented and `{ ... }` Option B blocks and empty-body inherited endpoints.
     pub(super) fn parse_api_decl(&mut self, file: &mut File) -> R<()> {
+        let am = self.mark();
         let span = self.expect_word("api")?;
         let api_name = self.named_ident(span)?;
-        self.newline()?;
         let mut base_url = String::new();
         let mut shared_lines: Vec<SourceLine> = Vec::new();
         let mut endpoints: Vec<(String, Vec<Param>, TypeExpr, Vec<SourceLine>, Span)> = Vec::new();
-        self.block(|p| {
+        self.block_or_brace(|p| {
             if p.at_ident("source") {
                 let sspan = p.next().span;
                 let ep_name = p.named_ident(sspan)?;
@@ -566,8 +689,7 @@ impl Parser<'_> {
                     p.expect_word("shape")?;
                     p.type_expr()?
                 };
-                p.newline()?;
-                let ep_lines = p.required_block(sspan, "source", |q| {
+                let parse_ep_line = |q: &mut Self| -> R<SourceLine> {
                     let (key, kspan) = q.ident()?;
                     if matches!(key.as_str(), "get" | "post" | "patch" | "put" | "delete") {
                         let TokenKind::Str(path) = q.peek_kind().clone() else {
@@ -578,7 +700,7 @@ impl Parser<'_> {
                         };
                         q.next();
                         if !matches!(q.peek_kind(), TokenKind::Dedent) {
-                            q.newline()?;
+                            q.item_end()?;
                         }
                         Ok(SourceLine {
                             key: format!("__verb:{key}"),
@@ -595,7 +717,10 @@ impl Parser<'_> {
                                     let spelling = q.number_spelling(q.peek().span).to_owned();
                                     words.push(SourceWord::Number(spelling));
                                 }
-                                TokenKind::Newline | TokenKind::Eof | TokenKind::Dedent => break,
+                                TokenKind::Newline
+                                | TokenKind::Eof
+                                | TokenKind::Dedent
+                                | TokenKind::Punct("}" | ";") => break,
                                 other => {
                                     return q.err(
                                         "syntax-source-line",
@@ -606,7 +731,7 @@ impl Parser<'_> {
                             q.next();
                         }
                         if !matches!(q.peek_kind(), TokenKind::Dedent) {
-                            q.newline()?;
+                            q.item_end()?;
                         }
                         Ok(SourceLine {
                             key,
@@ -614,7 +739,26 @@ impl Parser<'_> {
                             span: kspan,
                         })
                     }
-                })?;
+                };
+                // Endpoints inside an `api` supplying `url` may omit a body or write `{}` (`LLP 1223.000` D2).
+                let ep_lines = if p.at_punct("{") {
+                    p.block_or_brace(parse_ep_line)?
+                } else {
+                    p.item_end()?;
+                    if matches!(p.peek_kind(), TokenKind::Indent) {
+                        p.block(parse_ep_line)?
+                    } else if !base_url.is_empty() {
+                        Vec::new()
+                    } else {
+                        return Err(SyntaxError {
+                            id: "syntax-empty-block",
+                            message:
+                                "`source` needs a body (or inherit `url` from enclosing `api`)"
+                                    .into(),
+                            span: sspan,
+                        });
+                    }
+                };
                 endpoints.push((ep_name, params, shape, ep_lines, sspan));
             } else {
                 let (key, kspan) = p.ident()?;
@@ -627,7 +771,10 @@ impl Parser<'_> {
                             let spelling = p.number_spelling(p.peek().span).to_owned();
                             words.push(SourceWord::Number(spelling));
                         }
-                        TokenKind::Newline | TokenKind::Eof | TokenKind::Dedent => break,
+                        TokenKind::Newline
+                        | TokenKind::Eof
+                        | TokenKind::Dedent
+                        | TokenKind::Punct("}" | ";") => break,
                         other => {
                             return p.err(
                                 "syntax-source-line",
@@ -638,7 +785,7 @@ impl Parser<'_> {
                     p.next();
                 }
                 if !matches!(p.peek_kind(), TokenKind::Dedent) {
-                    p.newline()?;
+                    p.item_end()?;
                 }
                 if key == "url" {
                     if let Some(SourceWord::Quoted(u)) = words.first() {
@@ -654,6 +801,7 @@ impl Parser<'_> {
             }
             Ok(())
         })?;
+        self.finish(am, crate::cst::SyntaxKind::ApiDecl);
 
         for (ep_name, params, shape, ep_lines, sspan) in endpoints {
             let lowered_name = format!("{api_name}__{ep_name}");
@@ -759,22 +907,22 @@ impl Parser<'_> {
         }
     }
 
-    /// Parse top-level compile-time assertion `assert lhs === rhs` or `assert expr`.
+    /// Parse top-level compile-time assertion (`assert lhs === rhs`, `assert expr`,
+    /// or `assert Component(props...) { do ...; expect ... }` per `LLP 1223.002` D2).
     pub(super) fn parse_assert_decl(&mut self) -> R<()> {
+        let am = self.mark();
         let span = self.expect_word("assert")?;
+        if self.looks_like_assert_scenario() {
+            return self.parse_assert_scenario(am, span);
+        }
         let lhs = self.expr_for_assert()?;
-        let rhs = if self.at_punct("==")
-            && matches!(self.peek2(), TokenKind::Punct("="))
-            && self.tokens[self.pos + 1].span.line == self.peek().span.line
-            && self.tokens[self.pos + 1].span.col == self.peek().span.end_col
-        {
-            self.next(); // `==`
-            self.next(); // `=`
+        let rhs = if self.eat_punct("===") {
             Some(self.expr()?)
         } else {
             None
         };
         self.newline()?;
+        self.finish(am, crate::cst::SyntaxKind::AssertDecl);
         self.names
             .vnext_mut()
             .asserts
@@ -782,16 +930,125 @@ impl Parser<'_> {
         Ok(())
     }
 
-    /// Parse LHS of `assert` stopping cleanly before `===` (`==` + `=`).
+    /// Lookahead disambiguation for `assert Component(...) { ... }` / indented scenario block
+    /// vs pure expression `assert Shape(...).field === ...` (`LLP 1223.002` D2).
+    fn looks_like_assert_scenario(&self) -> bool {
+        let TokenKind::Ident(name) = self.peek_kind() else {
+            return false;
+        };
+        if !name.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
+            return false;
+        }
+        if !matches!(self.peek2(), TokenKind::Punct("(")) {
+            return false;
+        }
+        let mut depth = 0usize;
+        let mut i = self.pos + 1;
+        while let Some(tok) = self.tokens.get(i) {
+            match tok.kind {
+                TokenKind::Punct("(") => depth += 1,
+                TokenKind::Punct(")") => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        let next = self.tokens.get(i + 1).map(|t| &t.kind);
+                        let after = self.tokens.get(i + 2).map(|t| &t.kind);
+                        return matches!(next, Some(TokenKind::Punct("{")))
+                            || (matches!(next, Some(TokenKind::Newline))
+                                && matches!(after, Some(TokenKind::Indent)));
+                    }
+                }
+                TokenKind::Eof => return false,
+                _ => {}
+            }
+            i += 1;
+        }
+        false
+    }
+
+    fn parse_assert_scenario(
+        &mut self,
+        am: Option<crate::parser::blocks::CstMark>,
+        span: Span,
+    ) -> R<()> {
+        let (component, _) = self.ident()?;
+        let mut dummy = Vec::new();
+        let mut args = Vec::new();
+        self.parse_paren_element_args(&component, &mut dummy, &mut args)?;
+        if !dummy.is_empty() {
+            return Err(SyntaxError {
+                id: "syntax-expected",
+                message: format!(
+                    "`assert {component}(...)` expects named `prop=expr` arguments, not positional arguments"
+                ),
+                span: dummy[0].span(),
+            });
+        }
+        let steps = self.block_or_brace(|p| {
+            if p.at_ident("do") {
+                let dspan = p.next().span;
+                let (action, _) = p.ident()?;
+                let args = if p.eat_punct("(") {
+                    let mut list = Vec::new();
+                    while !p.at_punct(")") && !matches!(p.peek_kind(), TokenKind::Eof) {
+                        list.push(p.expr()?);
+                        if !p.eat_punct(",") {
+                            break;
+                        }
+                    }
+                    p.expect_punct(")")?;
+                    list
+                } else {
+                    Vec::new()
+                };
+                p.item_end()?;
+                Ok(AssertStep::Do {
+                    action,
+                    args,
+                    span: dspan,
+                })
+            } else if p.at_ident("expect") {
+                let espan = p.next().span;
+                let lhs = p.expr_for_assert()?;
+                let rhs = if p.eat_punct("===") {
+                    Some(p.expr()?)
+                } else {
+                    None
+                };
+                p.item_end()?;
+                Ok(AssertStep::Expect {
+                    lhs,
+                    rhs,
+                    span: espan,
+                })
+            } else {
+                let other = p.peek_kind().clone();
+                p.err(
+                    "syntax-expected",
+                    format!(
+                        "expected `do <action>(...)` or `expect <expr>` inside `assert {component}` scenario, found {}",
+                        describe(&other)
+                    ),
+                )
+            }
+        })?;
+        self.finish(am, crate::cst::SyntaxKind::AssertScenario);
+        self.names
+            .vnext_mut()
+            .assert_scenarios
+            .push(AssertScenarioDecl {
+                component,
+                args,
+                steps,
+                span,
+            });
+        Ok(())
+    }
+
+    /// Parse LHS of `assert` stopping cleanly before `===`.
     fn expr_for_assert(&mut self) -> R<Expr> {
-        // Parse at precedence above `==` (prec 4) so `===` isn't eaten as `==` refusal.
+        // Parse at precedence above `==` (prec 4) so `===` isn't refused as `syntax-refused-idiom`.
         let mut left = self.binary(4)?;
-        // Allow ordinary `==`/`!=`/`&&`/`||` only when NOT touching `===`.
-        if self.at_punct("==")
-            && matches!(self.peek2(), TokenKind::Punct("="))
-            && self.tokens[self.pos + 1].span.line == self.peek().span.line
-            && self.tokens[self.pos + 1].span.col == self.peek().span.end_col
-        {
+        if self.at_punct("===") {
             return Ok(left);
         }
         // Otherwise finish parsing a normal boolean expression starting from `left`.
@@ -814,8 +1071,9 @@ impl Parser<'_> {
     }
 
     /// Parse top-level source-resident preview:
-    /// `preview "Cart · Empty" (scheme="dark", text-scale=1.5)` + indented or `{ ... }` body.
+    /// `preview "Cart · Empty" (scheme="dark", text-scale=1.5)` + optional `provide` + body.
     pub(super) fn parse_preview_decl(&mut self) -> R<()> {
+        let pm = self.mark();
         let span = self.expect_word("preview")?;
         let TokenKind::Str(name) = self.peek_kind().clone() else {
             return self.err(
@@ -829,28 +1087,68 @@ impl Parser<'_> {
             let mut dummy = Vec::new();
             self.parse_paren_element_args("preview", &mut dummy, &mut options)?;
         }
+        let mut provides = Vec::new();
         let body = if self.at_punct("{") {
-            let b = self.brace_view_block()?;
+            let bm = self.mark();
+            self.expect_punct("{")?;
+            self.skip_brace_seps();
+            if self.at_ident("provide") {
+                provides = self.parse_preview_provide()?;
+                self.skip_brace_seps();
+            }
+            let b = self.brace_view_rest()?;
+            self.expect_punct("}")?;
+            self.finish(bm, crate::cst::SyntaxKind::BraceBlock);
             if matches!(self.peek_kind(), TokenKind::Newline) {
                 self.next();
             }
             b
         } else {
             self.newline()?;
-            self.view_block()?
+            if matches!(self.peek_kind(), TokenKind::Indent) {
+                self.next();
+                if self.at_ident("provide") {
+                    provides = self.parse_preview_provide()?;
+                }
+                self.view_rest()?
+            } else {
+                Vec::new()
+            }
         };
+        self.finish(pm, crate::cst::SyntaxKind::PreviewDecl);
         self.names.vnext_mut().previews.push(PreviewDecl {
             name,
             options,
+            provides,
             body,
             span,
         });
         Ok(())
     }
 
+    fn parse_preview_provide(&mut self) -> R<Vec<Binding>> {
+        self.expect_word("provide")?;
+        let mut provides = Vec::new();
+        let mut seen = std::collections::HashMap::new();
+        for b in self.block_or_brace(|p| {
+            let (name, span) = p.ident()?;
+            p.expect_punct("=")?;
+            let expr = p.expr()?;
+            p.item_end()?;
+            Ok(Binding { name, expr, span })
+        })? {
+            if let Some(first) = seen.insert(b.name.clone(), b.span) {
+                return duplicate("provided name", &b.name, b.span, first);
+            }
+            provides.push(b);
+        }
+        Ok(provides)
+    }
+
     /// Parse top-level capability-closed header:
     /// `app Notes uses [http("https://notes.example"), routes, timers]`
     pub(super) fn parse_app_decl(&mut self) -> R<()> {
+        let am = self.mark();
         let span = self.expect_word("app")?;
         let root = self.named_ident(span)?;
         let mut capabilities = Vec::new();
@@ -858,6 +1156,24 @@ impl Parser<'_> {
             self.next();
             self.expect_punct("[")?;
             while !self.at_punct("]") && !matches!(self.peek_kind(), TokenKind::Eof) {
+                if self.at_slashdash() {
+                    let sm = self.mark();
+                    self.next();
+                    let _ = self.discarding(|p| {
+                        let (cap, _) = p.ident()?;
+                        if cap == "http" {
+                            p.expect_punct("(")?;
+                            let _ = p.str_lit("an origin URL")?;
+                            p.expect_punct(")")?;
+                        }
+                        Ok(())
+                    })?;
+                    self.finish(sm, crate::cst::SyntaxKind::SlashdashItem);
+                    if !self.eat_punct(",") {
+                        break;
+                    }
+                    continue;
+                }
                 let (cap, cspan) = self.ident()?;
                 match cap.as_str() {
                     "http" => {
@@ -884,6 +1200,7 @@ impl Parser<'_> {
             self.expect_punct("]")?;
         }
         self.newline()?;
+        self.finish(am, crate::cst::SyntaxKind::AppDecl);
         let vn = self.names.vnext_mut();
         if let Some(first) = &vn.app {
             return duplicate("app", &root, span, first.span);

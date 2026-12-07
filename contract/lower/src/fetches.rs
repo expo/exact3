@@ -97,39 +97,7 @@ fn expressions(template: &str) -> Result<Vec<&str>, String> {
 /// `scheme://host[:port]`, lowercased, the default port left out, from the
 /// literal head of `url`; or why the head names no origin.
 fn origin(url: &str) -> Result<String, String> {
-    let head = &url[..url.find('{').unwrap_or(url.len())];
-    let (scheme, rest) = head
-        .split_once("://")
-        .ok_or("the URL is absolute: `https://host/path`")?;
-    let scheme = scheme.to_ascii_lowercase();
-    if scheme != "https" && scheme != "http" {
-        return Err(format!(
-            "the URL's scheme is `https` or `http`, not `{scheme}`"
-        ));
-    }
-    // The authority ends at a path, a query or a fragment, or at the end of
-    // a URL with no `{…}` at all (`https://api.example.com`).
-    let end = match rest.find(['/', '?', '#']) {
-        Some(end) => end,
-        None if head.len() == url.len() => rest.len(),
-        None => return Err("the URL's origin is written out, before any `{…}`: `https://host/{id}`, not `https://{host}/…`".into()),
-    };
-    let authority = &rest[..end];
-    if authority.is_empty() {
-        return Err("the URL names no host".into());
-    }
-    if authority.contains('@') {
-        return Err("the URL has no user or password".into());
-    }
-    if authority.contains(char::is_whitespace) || authority.contains('\\') {
-        return Err("the URL's host has a space or `\\`".into());
-    }
-    let authority = authority.to_ascii_lowercase();
-    let authority = match (scheme.as_str(), authority.rsplit_once(':')) {
-        ("https", Some((host, "443"))) | ("http", Some((host, "80"))) => host.to_string(),
-        _ => authority,
-    };
-    Ok(format!("{scheme}://{authority}"))
+    contract_types::normalize_http_origin(url)
 }
 
 /// Whether `name` is an HTTP field name (RFC 9110 §5.6.2, a `token`).

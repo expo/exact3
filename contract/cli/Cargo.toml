@@ -39,6 +39,8 @@ exact-module-schema = { path = "../../modules/schema" }
 exact-filesystem = { path = "../../filesystem" }
 # `contract forma`: the design's own check, eval and IR (LLP 1121 D2).
 exact-forma = { path = "../../forma" }
+exact-core-eval = { path = "../../engine/core-eval" }
+exact-num = { path = "../../num" }
 exact-plan = { path = "../../plan" }
 exact-runner = { path = "../../runner" }
 # The app manifest, diagnostics and source maps as JSON; plan digests.

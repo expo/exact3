@@ -52,6 +52,7 @@ pub fn size(body: &[Stmt]) -> usize {
                     then, otherwise, ..
                 } => size(then) + size(otherwise),
                 Stmt::Match { some, none, .. } => size(&some.1) + size(none),
+                Stmt::MatchArms { arms, .. } => arms.iter().map(|arm| size(&arm.body)).sum(),
                 Stmt::Call { body, .. } => size(body),
                 _ => 0,
             }
@@ -107,8 +108,11 @@ pub fn ambiguous(file: &File) -> Vec<Ambiguous> {
                     // The primitive `action`, not a shape the file names so.
                     let action = |p: &&crate::ast::Param| {
                         p.name == *name
-                            && p.ty.as_ref().is_some_and(super::is_action)
-                            && !shapes.iter().any(|s| s.name == "action")
+                            && p.ty.as_ref().is_some_and(|ty| {
+                                matches!(ty, crate::TypeExpr::Action(Some(_), _))
+                                    || (super::is_action(ty)
+                                        && !shapes.iter().any(|s| s.name == "action"))
+                            })
                     };
                     let found = c
                         .actions
@@ -142,6 +146,11 @@ pub fn ambiguous(file: &File) -> Vec<Ambiguous> {
                     walk(&some.1, c, shapes, out);
                     walk(none, c, shapes, out);
                 }
+                Stmt::MatchArms { arms, .. } => {
+                    for arm in arms {
+                        walk(&arm.body, c, shapes, out);
+                    }
+                }
                 Stmt::Call { body, .. } => walk(body, c, shapes, out),
                 _ => {}
             }
@@ -171,6 +180,7 @@ fn any_call(body: &[Stmt], want: &dyn Fn(&Stmt) -> bool) -> bool {
                     then, otherwise, ..
                 } => any_call(then, want) || any_call(otherwise, want),
                 Stmt::Match { some, none, .. } => any_call(&some.1, want) || any_call(none, want),
+                Stmt::MatchArms { arms, .. } => arms.iter().any(|arm| any_call(&arm.body, want)),
                 Stmt::Call { body, .. } => any_call(body, want),
                 _ => false,
             }
@@ -303,6 +313,10 @@ fn drawn(body: &[Stmt]) -> u32 {
                     then, otherwise, ..
                 } => binders(then) + binders(otherwise),
                 Stmt::Match { some, none, .. } => 1 + binders(&some.1) + binders(none),
+                Stmt::MatchArms { arms, .. } => arms
+                    .iter()
+                    .map(|arm| arm.pattern.bindings().len() as u32 + binders(&arm.body))
+                    .sum(),
                 _ => 0,
             })
             .sum()
@@ -313,6 +327,7 @@ fn drawn(body: &[Stmt]) -> u32 {
                 then, otherwise, ..
             } => drawn(then) + drawn(otherwise),
             Stmt::Match { some, none, .. } => drawn(&some.1) + drawn(none),
+            Stmt::MatchArms { arms, .. } => arms.iter().map(|arm| drawn(&arm.body)).sum(),
             Stmt::Call { args, body, .. } => {
                 let own = &body[args.len().min(body.len())..];
                 1 + binders(own) + drawn(own)
@@ -367,6 +382,63 @@ fn apart(body: &[Stmt], tag: char, records: &BTreeSet<String>, fresh: &mut u32) 
                     subject,
                     some: (renamed, apart(&body, tag, records, fresh)),
                     none: apart(&none, tag, records, fresh),
+                    span,
+                });
+            }
+            Stmt::MatchArms {
+                subject,
+                outcome,
+                arms,
+                span,
+            } => {
+                let arms = arms
+                    .into_iter()
+                    .map(|arm| {
+                        let mut map = BTreeMap::new();
+                        let pattern = match arm.pattern {
+                            crate::ast::MatchPattern::Variant {
+                                qualifier,
+                                variant,
+                                bindings,
+                            } => crate::ast::MatchPattern::Variant {
+                                qualifier,
+                                variant,
+                                bindings: bindings
+                                    .into_iter()
+                                    .map(|b| {
+                                        if b == "_" {
+                                            b
+                                        } else {
+                                            *fresh += 1;
+                                            let renamed = format!("{b}@{tag}{fresh}");
+                                            map.insert(b, Expr::Ident(renamed.clone(), arm.span));
+                                            renamed
+                                        }
+                                    })
+                                    .collect(),
+                            },
+                            other => other,
+                        };
+                        let body = if map.is_empty() {
+                            arm.body
+                        } else {
+                            subst_stmts(
+                                &arm.body,
+                                &mut Subst::values(&map, records),
+                                &BTreeMap::new(),
+                            )
+                        };
+                        crate::ast::StmtMatchArm {
+                            pattern,
+                            body: apart(&body, tag, records, fresh),
+                            span: arm.span,
+                        }
+                    })
+                    .collect();
+                out.push(Stmt::MatchArms {
+                    subject,
+                    outcome,
+                    arms,
                     span,
                 });
             }
@@ -447,6 +519,24 @@ impl Cx<'_> {
                 subject: subject.clone(),
                 some: (some.0.clone(), self.block(&some.1)),
                 none: self.block(none),
+                span: *span,
+            },
+            Stmt::MatchArms {
+                subject,
+                outcome,
+                arms,
+                span,
+            } => Stmt::MatchArms {
+                subject: subject.clone(),
+                outcome: outcome.clone(),
+                arms: arms
+                    .iter()
+                    .map(|arm| crate::ast::StmtMatchArm {
+                        pattern: arm.pattern.clone(),
+                        body: self.block(&arm.body),
+                        span: arm.span,
+                    })
+                    .collect(),
                 span: *span,
             },
             Stmt::Command { name, args, span }
@@ -565,6 +655,9 @@ impl Cx<'_> {
                         }
                         Stmt::Match { some, none, .. } => {
                             blocks.extend([none.as_slice(), some.1.as_slice()]);
+                        }
+                        Stmt::MatchArms { arms, .. } => {
+                            blocks.extend(arms.iter().map(|arm| arm.body.as_slice()));
                         }
                         _ => {}
                     }

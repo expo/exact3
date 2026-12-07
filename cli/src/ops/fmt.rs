@@ -1,6 +1,7 @@
-//! `exact fmt`: source-preserving Contract formatter (LLP 1209.009 D3).
+//! `exact fmt`: source-preserving and canonical Option B Contract formatter
+//! (`LLP 1209.009` D3, `LLP 1223.003` D2).
 
-use exact_diag::{ids, Diagnostic};
+use exact_diag::{ids, revision, Applicability, Diagnostic, FileEdit, Fix, Range, Replacement};
 use exact_op::{Outcome, Request};
 use serde_json::json;
 
@@ -16,15 +17,31 @@ pub fn run(request: &Request) -> Outcome {
             )]);
         }
     };
-    let formatted = match contract_syntax::fmt::format(&src) {
+    let canonical = request.flag("canonical");
+    let formatted = if canonical {
+        contract_syntax::fmt::format_canonical(&src)
+    } else {
+        contract_syntax::fmt::format(&src)
+    };
+    let formatted = match formatted {
         Ok(out) => out,
         Err(err) => {
+            let mut diag =
+                Diagnostic::new(ids::CHECK_FINDING, format!("[{}] {}", err.id, err.message))
+                    .actual(format!("[{}]", err.id))
+                    .fix(Fix::command(
+                        "Explain `check.finding`",
+                        Applicability::None,
+                        ["exact", "explain", ids::CHECK_FINDING.name],
+                    ));
+            if let Some((start, end)) = contract::edits::span_byte_range(&src, err.span) {
+                diag = diag.range(Range::in_text(target, &src, start, end));
+            }
             let mut out = Outcome::new(
                 json!({ "file": target, "changed": false, "formatted": null }),
                 err.to_string(),
             );
-            out.findings
-                .push(Diagnostic::new(ids::CLI_INTERNAL, err.to_string()));
+            out.findings.push(diag);
             return out;
         }
     };
@@ -39,10 +56,30 @@ pub fn run(request: &Request) -> Outcome {
             },
         );
         if changed {
-            out.findings.push(Diagnostic::new(
-                ids::CLI_INTERNAL,
-                format!("`{target}` is not formatted; run `exact fmt {target}`"),
+            let cmd = if canonical {
+                format!("exact fmt --canonical {target}")
+            } else {
+                format!("exact fmt {target}")
+            };
+            let diag = Diagnostic::new(
+                ids::FMT_UNFORMATTED,
+                format!("`{target}` is not formatted; run `{cmd}`"),
+            )
+            .range(Range::in_text(target, &src, 0, src.len()))
+            .fix(Fix::edit(
+                format!("Format `{target}`"),
+                Applicability::MachineApplicable,
+                vec![FileEdit {
+                    file: target.to_string(),
+                    revision: revision(src.as_bytes()),
+                    replacements: vec![Replacement {
+                        start: 0,
+                        end: src.len(),
+                        text: formatted,
+                    }],
+                }],
             ));
+            out.findings.push(diag);
         }
         return out;
     }

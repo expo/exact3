@@ -9,17 +9,14 @@ use super::*;
 impl Parser<'_> {
     /// Whether the line starts a part: `::` and a name.
     pub(super) fn at_part(&self) -> bool {
-        matches!(
-            (self.peek_kind(), self.peek2()),
-            (TokenKind::Punct(":"), TokenKind::Punct(":"))
-        )
+        self.at_punct("::")
     }
 
     /// `::name`, through its block, its declarations added to `attrs`;
     /// `literal` in a `style`. `owner` names the style or element.
     pub(super) fn part(&mut self, owner: &str, literal: bool, attrs: &mut Vec<Attr>) -> R<()> {
-        let span = self.next().span;
-        self.next();
+        let pm = self.mark();
+        let span = self.next().span; // `::`
         let TokenKind::Ident(name) = self.peek_kind().clone() else {
             return Err(SyntaxError {
                 id: "syntax-part",
@@ -51,19 +48,19 @@ impl Parser<'_> {
                 span,
             });
         }
-        self.newline()?;
         let within = format!("{owner} {part}");
         let mut declared = Vec::new();
-        self.block(|p| {
+        self.block_or_brace(|p| {
             if literal {
                 declared.extend(p.literal_line(&within)?);
             } else {
                 let mut positional = Vec::new();
                 p.attr_line(&mut positional, &mut declared, true, None)?;
-                p.newline()?;
+                p.item_end()?;
             }
             Ok(())
         })?;
+        self.finish(pm, crate::cst::SyntaxKind::PartBlock);
         if declared.is_empty() {
             return Err(SyntaxError {
                 id: "syntax-empty-block",

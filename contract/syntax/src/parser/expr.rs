@@ -74,20 +74,10 @@ impl Parser<'_> {
 
     pub(super) fn ternary(&mut self) -> R<Expr> {
         let start = self.pos;
+        let m = self.mark();
         let mut cond = self.binary(0)?;
-        // vNext: `x ?? d` nullish coalescing over `option<T>` (`LLP 1218.000` D2).
-        while self.at_punct("?") {
-            let mark = self.peek().span;
-            let is_coalesce = self.tokens.get(self.pos + 1).is_some_and(|t| {
-                t.kind == TokenKind::Punct("?")
-                    && t.span.line == mark.line
-                    && t.span.col == mark.end_col
-            });
-            if !is_coalesce {
-                break;
-            }
-            self.next();
-            self.next();
+        // vNext: `x ?? d` nullish coalescing over `option<T>` (`LLP 1218.000` D2, `1223.000` D1).
+        while self.eat_punct("??") {
             let below = self.last;
             let rhs = self.binary(0)?;
             let span = cond.span();
@@ -120,6 +110,7 @@ impl Parser<'_> {
             self.built(below.max(self.last), span)?;
             let mut expr = Expr::Ternary(Box::new(cond), Box::new(a), Box::new(b), span);
             self.record_expression(start, &mut expr);
+            self.finish(m, crate::cst::SyntaxKind::TernaryExpr);
             return Ok(expr);
         }
         Ok(cond)
@@ -146,6 +137,22 @@ impl Parser<'_> {
                     continue;
                 }
                 unreachable!();
+            }
+            if self.at_punct("/-") {
+                return self.err(
+                    "syntax-slashdash-placement",
+                    "`/-` disables a whole declaration, member, view node, or list item — not a binary operand",
+                );
+            }
+            if let TokenKind::Punct(strict @ ("===" | "!==")) = self.peek_kind().clone() {
+                if 3 < min_prec {
+                    break;
+                }
+                let loose = if strict == "===" { "==" } else { "!=" };
+                return self.err(
+                    "syntax-refused-idiom",
+                    format!("Contract has no `{strict}`: write `{loose}`, which compares lists and records by value"),
+                );
             }
             let (op, prec) = match self.peek_kind() {
                 TokenKind::Punct("||") => (BinOp::Or, 1),
@@ -175,15 +182,6 @@ impl Parser<'_> {
                 break;
             }
             self.next();
-            // `a === b`: `==` then `=`.
-            if matches!(op, BinOp::Eq | BinOp::Ne) && self.at_punct("=") {
-                let strict = if op == BinOp::Eq { "===" } else { "!==" };
-                let loose = if op == BinOp::Eq { "==" } else { "!=" };
-                return self.err(
-                    "syntax-refused-idiom",
-                    format!("Contract has no `{strict}`: write `{loose}`, which compares lists and records by value"),
-                );
-            }
             let right = self.binary(prec + 1)?;
             let span = left.span();
             self.built(depth.max(self.last), span)?;
@@ -206,6 +204,27 @@ impl Parser<'_> {
         };
         let start = self.pos;
         let span = self.next().span;
+        // Fold `-8px` / `-300ms` directly into a signed physical unit string (`LLP 1223.000` D1).
+        if op == UnOp::Neg {
+            if let TokenKind::Unit(n, unit) = self.peek_kind().clone() {
+                let u_span = self.next().span;
+                let full_span = Span {
+                    end_col: if u_span.line == span.line {
+                        u_span.end_col
+                    } else {
+                        span.end_col
+                    },
+                    ..span
+                };
+                self.last = 1;
+                let mut expr = Expr::Str(
+                    format!("{}{unit}", super::vnext::format_unit_number(-n)),
+                    full_span,
+                );
+                self.record_expression(start, &mut expr);
+                return Ok(expr);
+            }
+        }
         self.nest()?;
         let e = self.unary();
         self.depth -= 1;
@@ -232,22 +251,12 @@ impl Parser<'_> {
                     "Contract has no `xs[i]`: write `xs.at(i)`, an option (`none` past the end; a negative index counts from the end, unlike `xs[i]`), read as `match xs.at(i) { case some(x) => x, case none => 0 }` with what `none` shows; for text, `s.slice(i, i + 1)`",
                 );
             }
-            if self.at_punct("?") {
-                let mark = self.peek().span;
-                let is_opt_dot = self.tokens.get(self.pos + 1).is_some_and(|t| {
-                    t.kind == TokenKind::Punct(".")
-                        && t.span.line == mark.line
-                        && t.span.col == mark.end_col
-                });
-                if is_opt_dot {
-                    self.next();
-                    self.next();
-                    let (field, span) = self.field_name()?;
-                    self.built(self.last, span)?;
-                    e = self.build_optional_member(e, field, span);
-                    self.record_expression(start, &mut e);
-                    continue;
-                }
+            if self.eat_punct("?.") {
+                let (field, span) = self.field_name()?;
+                self.built(self.last, span)?;
+                e = self.build_optional_member(e, field, span);
+                self.record_expression(start, &mut e);
+                continue;
             }
             if !self.at_punct(".") {
                 break;
@@ -371,6 +380,10 @@ impl Parser<'_> {
         self.last = 1;
         match t.kind {
             TokenKind::Number(n) => Ok(Expr::Number(n, span)),
+            TokenKind::Unit(n, unit) => Ok(Expr::Str(
+                format!("{}{unit}", super::vnext::format_unit_number(n)),
+                span,
+            )),
             TokenKind::Str(s) => Ok(Expr::Str(s, span)),
             TokenKind::Template(raw) => self.template(&raw, span),
             TokenKind::Punct("(") => {
@@ -379,7 +392,17 @@ impl Parser<'_> {
                 Ok(e)
             }
             TokenKind::Punct("[") => self.list_expression(span),
-            TokenKind::Punct("?") => Ok(self.parse_typed_hole(span)),
+            TokenKind::Punct("?") => {
+                let m = self.tokens[self.pos - 1].raw_idx.map(super::blocks::CstMark);
+                let h = self.parse_typed_hole(span);
+                self.finish(m, crate::cst::SyntaxKind::HoleExpr);
+                Ok(h)
+            }
+            TokenKind::Punct("/-") => Err(SyntaxError {
+                id: "syntax-slashdash-placement",
+                message: "`/-` disables a whole declaration, member, view node, or list item — not a binary operand".into(),
+                span,
+            }),
             TokenKind::Ident(w) => self.primary_ident(w, span),
             other => Err(expected_expression(&other, span)),
         }
@@ -391,6 +414,16 @@ impl Parser<'_> {
     fn list_expression(&mut self, span: Span) -> R<Expr> {
         let (mut items, mut deepest) = (Vec::new(), 0);
         while !self.at_punct("]") {
+            if self.at_slashdash() {
+                let sm = self.mark();
+                self.next(); // `/-`
+                let _ = self.discarding(|p| p.expr())?;
+                self.finish(sm, crate::cst::SyntaxKind::SlashdashItem);
+                if !self.eat_punct(",") {
+                    break;
+                }
+                continue;
+            }
             if self.at_punct(".") || self.at_punct("..") {
                 return self.err(
                     "syntax-refused-idiom",
@@ -474,6 +507,7 @@ impl Parser<'_> {
         let subject = self.expr()?;
         let below = self.last;
         self.expect_punct("{")?;
+        self.skip_newlines();
         if self.is_enum_match_ahead() {
             return self.enum_match_expr(subject, below, span);
         }
@@ -483,15 +517,21 @@ impl Parser<'_> {
         let var = self.named_ident(span)?;
         self.expect_punct(")")?;
         self.expect_punct("=>")?;
+        self.skip_newlines();
         let some = self.expr()?;
         let below = below.max(self.last);
+        self.skip_newlines();
         self.expect_punct(",")?;
+        self.skip_newlines();
         self.expect_word("case")?;
         self.case_word("none")?;
         self.expect_punct("=>")?;
+        self.skip_newlines();
         let none = self.expr()?;
         self.built(below.max(self.last), span)?;
+        self.skip_newlines();
         self.eat_punct(",");
+        self.skip_newlines();
         self.expect_punct("}")?;
         Ok(Expr::Match {
             subject: Box::new(subject),

@@ -32,7 +32,9 @@ pub use shortcuts::{
     check_shortcut_keys, check_windows_shortcuts, chord_codes, declares_shortcuts,
 };
 
-pub use contract_types::handler_arity_message;
+pub use contract_types::{
+    handler_accepts, handler_arity, handler_arity_message, handler_payload, is_handler, HANDLERS,
+};
 
 use contract_syntax::{Component, Expr, File, Node, Span};
 use contract_types::{Checked, Ref, Scope, Shapes, Ty};
@@ -175,6 +177,15 @@ pub fn check_routes_root(file: &File, root_file: bool) -> Result<(), AnalyzeErro
             );
         }
     }
+    if let Some(app) = file.app_decl() {
+        if !root_file {
+            return err(
+                "analyze-app-not-root",
+                "`app ... uses [...]` belongs to the app's root file",
+                app.span,
+            );
+        }
+    }
     Ok(())
 }
 
@@ -216,7 +227,7 @@ pub fn check_all(checked: &Checked<'_>) -> Result<Analysis, Vec<AnalyzeError>> {
     if let Err(e) = check_routes_root(file, true) {
         errors.push(e);
     }
-    vnext::check_capabilities(file, &mut errors);
+    vnext::check_capabilities(file, &expanded.root, &mut errors);
     let Some(root) = file.components.first() else {
         return Err(vec![AnalyzeError {
             id: "analyze-no-component",
@@ -370,221 +381,6 @@ fn check_tasks(c: &Component) -> Vec<AnalyzeError> {
     errors
 }
 
-/// The handler attributes (the web's events, LLP 1005 §3): `press`,
-/// `change`, `input`, `hover`, `focus`, `blur`, `key`, `submit`, `load`, `message`.
-pub const HANDLERS: [&str; 89] = [
-    "press",
-    "change",
-    "input",
-    // A file input's picker was dismissed (LLP 1069.002 D2).
-    "cancel",
-    "close",
-    "toggle",
-    "select",
-    "hover",
-    "focus",
-    "blur",
-    "focusin",
-    "focusout",
-    "keydown",
-    "key",
-    "keycapture",
-    // DOM's `keyup`: the key's release, a modifier's included, bubbling as
-    // `key` (keydown) does, with the same name and `KeyboardEvent`.
-    "keyup",
-    "submit",
-    "load",
-    "message",
-    "contextmenu",
-    // A list row's swipe to delete (LLP 1116.020 D1): lowering expands it
-    // to the row's swipe and its Delete button's `press`.
-    "delete",
-    "dblclick",
-    // A touch or button went down on the node, and came up or was cancelled (the DOM's
-    // event names, for hold-to-record, LLP 1005 §3); the pointer moved over it or while
-    // held (LLP 1056 §3 stage 3). Each may hand its action a `PointerEvent`.
-    "pointerdown",
-    "pointerup",
-    "pointermove",
-    // DOM's clipboard events at the focused node;
-    // each may hand its action a `ClipboardEvent`.
-    "copy",
-    "cut",
-    "paste",
-    // The part of the reader's text selection inside a paragraph; its action may take a
-    // `Selection`.
-    "selectionchange",
-    // DOM's `beforeunload`: the window closing or the app quitting; an action calling
-    // `preventDefault()` keeps it open.
-    "beforeunload",
-    "beforeinput",
-    // `MIDIInput`'s event (LLP 1125 D8), heard as `beforeunload` is: by every
-    // mounted element that declares it; it may hand its action a
-    // `MIDIMessageEvent`.
-    "midimessage",
-    // DOM's `wheel`: a wheel's or a trackpad's scroll, and a pinch as a Control-held wheel;
-    // it may hand its action a `WheelEvent`.
-    "wheel",
-    // DOM's `drop` of files from outside: each a `doc:` handle in the `DragEvent` its action
-    // may take. `dragenter` and `dragleave` bracket a file drag over the node, with the same
-    // record.
-    "drop",
-    "dragenter",
-    "dragleave",
-    // A press on an inline atom of a Markdown text or field (LLP 1045.000
-    // D7); it may hand its action an `AtomEvent`.
-    "atompress",
-    "swiperight",
-    // Its mirror.
-    "swipeleft",
-    "refresh",
-    "scroll",
-    // DOM's `scrollend`: a scroll finished, its momentum or animation
-    // included; no payload.
-    "scrollend",
-    // A drag of a scroller began, and let go: the release may hand its action a
-    // `ScrollDragEvent`.
-    "scrolldragstart",
-    "scrolldragend",
-    "pan",
-    // A pan that began ended (LLP 1057 §10.6 phase 2): release velocity.
-    "panrelease",
-    "loadedmetadata",
-    "durationchange",
-    "fullscreenchange",
-    "enterpictureinpicture",
-    "leavepictureinpicture",
-    "pictureinpictureerror",
-    "timeupdate",
-    "play",
-    "playing",
-    "pause",
-    "ended",
-    "waiting",
-    "seeking",
-    "seeked",
-    "ratechange",
-    "volumechange",
-    "error",
-    "canplay",
-    // The media session's actions (LLP 1098 D2): no payload, then the
-    // `MediaSessionActionDetails` record to take or leave.
-    "seekbackward",
-    "seekforward",
-    "seekto",
-    "previoustrack",
-    "nexttrack",
-    "stop",
-    "navigate",
-    // The platform's history swipe as it tracks it (LLP 1115.000 D5.5),
-    // on the navigation root: a `HistorySwipeEvent` to take or leave.
-    "historyswipe",
-    // An iframe's guest, by the Navigation API's names (LLP 1020.002 D2):
-    // each may hand its action a `FrameNavigation`.
-    "currententrychange",
-    "navigatesuccess",
-    "navigateerror",
-    // A guest's window request and its downloads (LLP 1020.002 D5), with a
-    // `FrameNewWindow` or a `FrameDownload`.
-    "newwindow",
-    "download",
-    // A frame's `captureScreenshot` answered (LLP 1020.002 D7), with a
-    // `FrameCapture`.
-    "capture",
-    // An agent-controlled frame's dialog (LLP 1020.002 D9), with a
-    // `FrameUserPrompt`.
-    "userpromptopened",
-    "detentrelease",
-    "longpress",
-    "heightrelease",
-    "transformgeometry",
-    "transformrelease",
-    "reorderdrop",
-    "reachstart",
-    "reachend",
-    // The element resize event, ResizeObserver's: an action given to
-    // `resize`, whose string is CSS's property ([`is_handler`]).
-    "resize",
-    "intersect",
-];
-
-/// Whether `name=value` is a handler: one of [`HANDLERS`], except `resize`
-/// with anything but an action (an `Ident` or a `Call`, never valid CSS
-/// there), which is CSS's `resize` property, and `capture` with anything
-/// but an action, which is a file input's attribute (refused by lowering).
-pub fn is_handler(name: &str, value: &Expr) -> bool {
-    HANDLERS.contains(&name)
-        && (!matches!(name, "resize" | "capture")
-            || matches!(value, Expr::Ident(..) | Expr::Call(..)))
-}
-
-/// What a handler's event carries as its action's last argument: `input`
-/// and `change` the new value (a text field's text, a checkbox's checked
-/// state: LLP 1069.001 D4), `hover` whether the pointer is over, `key` the
-/// key's name, `message` the posted string; the others nothing. An event
-/// may then offer its record ([`contract_types::event_record`]).
-pub fn handler_payload(attr: &str) -> Option<&'static str> {
-    match attr {
-        "change"
-        | "input"
-        | "keydown"
-        | "key"
-        | "keycapture"
-        | "keyup"
-        | "message"
-        | "navigate"
-        | "error"
-        | "pictureinpictureerror" => Some("string"),
-        "timeupdate" | "durationchange" => Some("number"),
-        "hover" | "fullscreenchange" => Some("bool"),
-        "select" => Some("MarkdownSelection"),
-        _ => None,
-    }
-}
-
-/// The permitted action parameter counts after an event appends its payload.
-/// `None` means that this event forbids the supplied explicit arguments.
-/// Analysis and lowering share this rule, including navigate's optional payload.
-/// A list's edges and a pull to refresh carry no payload, so their action takes
-/// exactly the arguments bound at the site (LLP 1054.000.006).
-pub fn handler_arity(attr: &str, given: usize) -> Option<std::ops::RangeInclusive<usize>> {
-    if attr == "navigate" {
-        return (given == 0).then_some(0..=1);
-    }
-    let payload = match attr {
-        "transformgeometry" => 4,
-        "transformrelease" => 6,
-        "scroll" | "pan" | "panrelease" | "detentrelease" | "heightrelease" | "reorderdrop"
-        | "resize" => 2,
-        _ => usize::from(handler_payload(attr).is_some()),
-    };
-    // Then the event's record, the action's to take or leave.
-    let record = usize::from(contract_types::event_record(attr).is_some());
-    Some(given + payload..=given + payload + record)
-}
-
-/// Whether an action whose parameters are `params` (its bound arguments
-/// first) can be `attr=`'s with `given` bound ([`handler_arity`]). The
-/// event's optional record is taken by a last parameter of the record's
-/// type, or one left to inference; any other type there is an argument
-/// left unbound, an arity mistake, as it was before the event offered a
-/// record (`press` and its `MouseEvent`).
-pub fn handler_accepts(attr: &str, given: usize, params: &[Ty]) -> bool {
-    let Some(range) = handler_arity(attr, given) else {
-        return false;
-    };
-    if !range.contains(&params.len()) {
-        return false;
-    }
-    match contract_types::event_record(attr) {
-        Some(record) if params.len() == *range.end() && range.start() < range.end() => {
-            matches!(params.last(), Some(Ty::Record(r)) if r == record)
-                || matches!(params.last(), Some(Ty::Unknown))
-        }
-        _ => true,
-    }
-}
-
 /// What the view check reads besides the scope: the file's components, the
 /// component whose actions the scope's `Ref::Action`s index, and the shapes.
 struct View<'a> {
@@ -684,6 +480,36 @@ fn check_node(n: &Node, scope: &Scope, view: &View<'_>, errors: &mut Vec<Analyze
                 none_scope.push_region(None);
                 errors.extend(check_view(none, &none_scope, view));
             }
+            Node::MatchArms { arms, .. } => {
+                for arm in arms {
+                    let mut inner = scope.clone();
+                    inner.push_region(None);
+                    let binds: Vec<_> = arm
+                        .pattern
+                        .bindings()
+                        .iter()
+                        .filter(|b| b.as_str() != "_")
+                        .enumerate()
+                        .map(|(i, b)| (b.clone(), Ref::Local(i as u32), Ty::Unknown))
+                        .collect();
+                    if !binds.is_empty() {
+                        inner.push(binds);
+                    }
+                    errors.extend(check_view(&arm.body, &inner, view));
+                }
+            }
+            Node::Let {
+                name, value, body, ..
+            } => {
+                let ty = contract_types::infer(value, scope, view.shapes).unwrap_or(Ty::Unknown);
+                let mut inner = scope.clone();
+                inner.push(vec![(name.clone(), Ref::Local(0), ty)]);
+                errors.extend(check_view(body, &inner, view));
+            }
+            Node::WithStyle { body, .. } | Node::Section { body, .. } => {
+                errors.extend(check_view(body, scope, view));
+            }
+            Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
         }
         Ok(())
     })();
@@ -741,6 +567,7 @@ fn check_handler(
     let given = args.len();
     // A prop of bare `action` type has unknown arity; only a real action is checked.
     if let Ref::Action(index) = r {
+        let params = params.as_deref().unwrap_or(&[]);
         let checked_attr = contract_syntax::typed_event(attr, control);
         let valid = handler_accepts(checked_attr, given, params);
         if !valid {

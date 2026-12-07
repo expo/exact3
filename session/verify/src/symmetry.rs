@@ -114,8 +114,15 @@ fn collect_type_entities(ty: &TypeExpr, out: &mut BTreeSet<String>) {
         TypeExpr::Option(inner, _)
         | TypeExpr::List(inner, _)
         | TypeExpr::BoundedList(inner, _, _) => collect_type_entities(inner, out),
-        TypeExpr::Action(params, _) => params.iter().for_each(|p| collect_type_entities(p, out)),
-        TypeExpr::Enum(..) | TypeExpr::Named(..) => {}
+        TypeExpr::Action(Some(params), _) => {
+            for p in params {
+                collect_type_entities(p, out);
+            }
+        }
+        TypeExpr::Action(None, _)
+        | TypeExpr::Infer(_)
+        | TypeExpr::Enum(..)
+        | TypeExpr::Named(..) => {}
     }
 }
 
@@ -339,6 +346,26 @@ fn scan_stmts(
                     format_id_hits,
                     raw_url_hits,
                 );
+            }
+            Stmt::MatchArms { subject, arms, .. } => {
+                scan_expr(
+                    subject,
+                    has_param_route,
+                    parse_id_hits,
+                    literal_route_id_hits,
+                    format_id_hits,
+                    raw_url_hits,
+                );
+                for arm in arms {
+                    scan_stmts(
+                        &arm.body,
+                        has_param_route,
+                        parse_id_hits,
+                        literal_route_id_hits,
+                        format_id_hits,
+                        raw_url_hits,
+                    );
+                }
             }
             Stmt::Refresh { .. } => {}
         }

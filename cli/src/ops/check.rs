@@ -1,51 +1,172 @@
-//! `exact check`: save-time Contract parser/lowering diagnostics and P15 editor grammar
-//! generation (LLP 1209.009 D3, LLP 1035.005.003).
+//! `exact check`: multi-file Contract compiler diagnostics with `exact fix`-compatible
+//! structured edits and P15 editor grammar generation (`LLP 1209.009` D3, `LLP 1223.003` D2).
 
-use exact_diag::{ids, Diagnostic};
+use exact_diag::{ids, Applicability, Diagnostic, FileEdit, Fix, Id, Range, Replacement};
 use exact_op::{Outcome, Request};
 use serde_json::{json, Value};
+use std::path::Path;
+
+fn diag_id_for(error: &contract::CompileError) -> Id {
+    if error.is_warning() {
+        return match error.id.as_str() {
+            "lower-termination-bound" => ids::LOWER_TERMINATION_BOUND,
+            _ => ids::CHECK_WARNING,
+        };
+    }
+    match error.id.as_str() {
+        "analyze-read-after-assign" => ids::ANALYZE_READ_AFTER_ASSIGN,
+        "lower-control-unnamed" => ids::LOWER_CONTROL_UNNAMED,
+        "lower-control-image-unnamed" => ids::LOWER_CONTROL_IMAGE_UNNAMED,
+        "lower-press-not-control" => ids::LOWER_PRESS_NOT_CONTROL,
+        _ => ids::CHECK_FINDING,
+    }
+}
+
+fn rel_display(cwd: &Path, file: &str) -> String {
+    let p = Path::new(file);
+    if let Ok(rel) = p.strip_prefix(cwd) {
+        return rel.to_string_lossy().to_string();
+    }
+    if let (Ok(canon_cwd), Ok(canon_p)) = (cwd.canonicalize(), p.canonicalize()) {
+        if let Ok(rel) = canon_p.strip_prefix(&canon_cwd) {
+            return rel.to_string_lossy().to_string();
+        }
+    }
+    file.to_string()
+}
+
+fn to_diag_fix(cwd: &Path, fix: &contract::DiagnosticFix) -> Fix {
+    let applicability = match fix.applicability {
+        contract::FixApplicability::MachineApplicable => Applicability::MachineApplicable,
+        contract::FixApplicability::PossiblyWrong => Applicability::PossiblyWrong,
+        contract::FixApplicability::None => Applicability::None,
+    };
+    let files = fix
+        .files
+        .iter()
+        .map(|f| FileEdit {
+            file: rel_display(cwd, &f.file),
+            revision: f.revision.clone(),
+            replacements: f
+                .replacements
+                .iter()
+                .map(|r| Replacement {
+                    start: r.start,
+                    end: r.end,
+                    text: r.text.clone(),
+                })
+                .collect(),
+        })
+        .collect();
+    Fix::edit(fix.title.clone(), applicability, files)
+}
 
 pub fn run(request: &Request) -> Outcome {
     if request.flag("grammar-textmate") {
         let grammar = contract_lower::editor_grammar::generate_textmate_grammar();
         let text = serde_json::to_string_pretty(&grammar).unwrap_or_default();
         return Outcome::new(
-            json!({ "file": null, "ok": true, "errors": 0, "grammar": grammar }),
+            json!({ "file": null, "ok": true, "errors": 0, "holes": [], "grammar": grammar }),
             text,
         );
     }
     if request.flag("grammar-treesitter") {
         let grammar = contract_lower::editor_grammar::generate_treesitter_grammar();
         return Outcome::new(
-            json!({ "file": null, "ok": true, "errors": 0, "grammar": Value::String(grammar.clone()) }),
+            json!({ "file": null, "ok": true, "errors": 0, "holes": [], "grammar": Value::String(grammar.clone()) }),
             grammar,
         );
     }
-    let target = request.target.as_deref().unwrap_or("app.contract");
+
+    let target = request
+        .string("stdin-as")
+        .or(request.target.as_deref())
+        .unwrap_or("app.contract");
     let path = request.cwd.join(target);
-    let src = match std::fs::read_to_string(&path) {
-        Ok(s) => s,
-        Err(e) => {
+
+    let report = if request.flag("stdin") {
+        use std::io::Read as _;
+        let mut buf = String::new();
+        if let Err(e) = std::io::stdin().read_to_string(&mut buf) {
             return Outcome::refused(vec![Diagnostic::new(
                 ids::CLI_INTERNAL,
-                format!("cannot read `{target}`: {e}"),
+                format!("cannot read stdin: {e}"),
             )]);
         }
+        contract::check_path_source(&path, &buf)
+    } else {
+        contract::check_path(&path)
     };
-    if let Err(errors) = contract_lower::editor_grammar::check_source(&src, path.parent()) {
-        let count = errors.len();
-        let text = errors.join("\n");
-        let mut out = Outcome::new(
-            json!({ "file": target, "ok": false, "errors": count, "grammar": null }),
-            text,
-        );
-        for err in errors {
-            out.findings.push(Diagnostic::new(ids::CLI_INTERNAL, err));
+
+    let error_count = report.error_count();
+    let mut findings = Vec::with_capacity(report.diagnostics.len());
+    let mut holes = Vec::new();
+    let mut text_lines = Vec::with_capacity(report.diagnostics.len());
+
+    for item in &report.diagnostics {
+        let err = &item.error;
+        let id = diag_id_for(err);
+        let is_generic = id == ids::CHECK_FINDING || id == ids::CHECK_WARNING;
+        let message = if is_generic {
+            format!("[{}] {}", err.id, err.message)
+        } else {
+            err.message.clone()
+        };
+        let mut diag = Diagnostic::new(id, message.clone());
+        if let Some(info) = &item.hole {
+            diag = diag.expected(info.expected.clone()).actual("?");
+        } else if is_generic {
+            diag = diag.actual(format!("[{}]", err.id));
         }
-        return out;
+
+        let file_key = err
+            .file
+            .as_deref()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|| report.file.clone());
+        let rel_file = rel_display(&request.cwd, &file_key);
+        if let Some(info) = &item.hole {
+            let mut h = contract::edits::hole_info_json(info);
+            h["file"] = json!(rel_file);
+            h["line"] = json!(err.span.line);
+            h["col"] = json!(err.span.col);
+            h["end_col"] = json!(err.span.end_col);
+            holes.push(h);
+        }
+        if let Some(src_text) = report
+            .files
+            .get(&file_key)
+            .or_else(|| report.files.get(&report.file))
+        {
+            if let Some((start, end)) = contract::edits::span_byte_range(src_text, err.span) {
+                diag = diag.range(Range::in_text(&rel_file, src_text, start, end));
+            }
+        }
+
+        if item.fixes.is_empty() {
+            diag = diag.fix(Fix::command(
+                format!("Explain `{}`", id.name),
+                Applicability::None,
+                ["exact", "explain", id.name],
+            ));
+        } else {
+            for fix in &item.fixes {
+                diag = diag.fix(to_diag_fix(&request.cwd, fix));
+            }
+        }
+        text_lines.push(format!("{rel_file}:{}: {message}", err.span.line));
+        findings.push(diag);
     }
-    Outcome::new(
-        json!({ "file": target, "ok": true, "errors": 0, "grammar": null }),
-        format!("{target}: ok"),
-    )
+
+    let text = if report.ok && findings.is_empty() {
+        format!("{target}: ok")
+    } else {
+        text_lines.join("\n")
+    };
+    let mut out = Outcome::new(
+        json!({ "file": target, "ok": report.ok, "errors": error_count, "holes": holes, "grammar": null }),
+        text,
+    );
+    out.findings = findings;
+    out
 }

@@ -1,0 +1,6 @@
+component App {
+  action tap { }
+  view {
+    button("Go", press=tap)
+  }
+}

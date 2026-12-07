@@ -192,6 +192,50 @@ pub fn runtime_safe_href_js(declared_custom_schemes: &[&str]) -> String {
     )
 }
 
+/// Extract and normalize `scheme://host[:port]` (lowercased, default `:80`/`:443`
+/// stripped) from the literal head of `url` before any `{...}` interpolation, or
+/// explain why the head names no valid HTTP(S) origin (`LLP 1223.002` D4).
+pub fn normalize_http_origin(url: &str) -> Result<String, String> {
+    let head = &url[..url.find('{').unwrap_or(url.len())];
+    let (scheme, rest) = head
+        .split_once("://")
+        .ok_or("the URL is absolute: `https://host/path`")?;
+    let scheme = scheme.to_ascii_lowercase();
+    if scheme != "https" && scheme != "http" {
+        return Err(format!(
+            "the URL's scheme is `https` or `http`, not `{scheme}`"
+        ));
+    }
+    // The authority ends at a path, a query or a fragment, or at the end of
+    // a URL with no `{…}` at all (`https://api.example.com`).
+    let end = match rest.find(['/', '?', '#']) {
+        Some(end) => end,
+        None if head.len() == url.len() => rest.len(),
+        None => {
+            return Err(
+                "the URL's origin is written out, before any `{…}`: `https://host/{id}`, not `https://{host}/…`"
+                    .into(),
+            )
+        }
+    };
+    let authority = &rest[..end];
+    if authority.is_empty() {
+        return Err("the URL names no host".into());
+    }
+    if authority.contains('@') {
+        return Err("the URL has no user or password".into());
+    }
+    if authority.contains(char::is_whitespace) || authority.contains('\\') {
+        return Err("the URL's host has a space or `\\`".into());
+    }
+    let authority = authority.to_ascii_lowercase();
+    let authority = match (scheme.as_str(), authority.rsplit_once(':')) {
+        ("https", Some((host, "443"))) | ("http", Some((host, "80"))) => host.to_string(),
+        _ => authority,
+    };
+    Ok(format!("{scheme}://{authority}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

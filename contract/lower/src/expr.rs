@@ -326,11 +326,33 @@ fn emit(
         )?,
         Expr::EnumMatch {
             subject,
+            outcome,
             arms,
             span,
         } => crate::tagged_enums::compile_match(
-            l, asm, e, subject, arms, *span, LocalScope { scope, locals },
+            l,
+            asm,
+            e,
+            subject,
+            outcome.as_deref(),
+            arms,
+            *span,
+            LocalScope { scope, locals },
         )?,
+        Expr::Hole(span) => {
+            return err(
+                "lower-typed-hole",
+                "typed hole `?` cannot be lowered into a plan (`P13`)",
+                *span,
+            )
+        }
+        Expr::OutcomeIs { span, .. } => {
+            return err(
+                "lower-unexpanded-outcome",
+                "`is` outcome test survived into lowering (`P13`)",
+                *span,
+            )
+        }
         Expr::Match {
             subject,
             var,

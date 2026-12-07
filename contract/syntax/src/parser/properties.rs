@@ -194,7 +194,7 @@ impl Parser<'_> {
     pub(super) fn action_body(&mut self, action: Span) -> R<(Vec<RequiresClause>, Vec<Stmt>)> {
         let mut requires = Vec::new();
         let mut body = Vec::new();
-        self.block(|p| {
+        self.block_or_brace(|p| {
             if body.is_empty()
                 && p.at_ident("requires")
                 && !matches!(p.peek2(), TokenKind::Punct("=" | "("))

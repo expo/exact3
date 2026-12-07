@@ -1148,6 +1148,7 @@ fn placeholder(
         TypeExpr::Option(..) => "none".into(),
         TypeExpr::List(..) | TypeExpr::BoundedList(..) => "[]".into(),
         TypeExpr::Action(..) => "noop".into(),
+        TypeExpr::Infer(_) => return Err("an inferred type".into()),
         TypeExpr::Named(t, _) => match t.as_str() {
             "string" => literal(name),
             "number" => "0".into(),

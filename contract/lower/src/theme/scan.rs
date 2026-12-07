@@ -701,10 +701,69 @@ impl Read {
                     stack.extend(some.1.iter().map(|c| (c, some_arm.clone())));
                     stack.extend(none.iter().map(|c| (c, none_arm.clone())));
                 }
+                Node::MatchArms {
+                    subject,
+                    outcome,
+                    arms,
+                    ..
+                } => {
+                    leave_expr(&mut uses_left, subject);
+                    if let Some(o) = outcome {
+                        if let Some(g) = &o.gate {
+                            leave_expr(&mut uses_left, g);
+                        }
+                    }
+                    let arm_ctx = Around {
+                        typing: here.as_ref().map(|t| t.pushed(|s| s.push_none())),
+                        ..around.clone()
+                    };
+                    for arm in arms {
+                        stack.extend(arm.body.iter().map(|c| (c, arm_ctx.clone())));
+                    }
+                }
+                Node::Let {
+                    name, value, body, ..
+                } => {
+                    leave_expr(&mut uses_left, value);
+                    let let_ctx = Around {
+                        typing: here.as_ref().map(|t| {
+                            let ty =
+                                super::rows::typed(value, t).unwrap_or(contract_types::Ty::Unknown);
+                            t.pushed(|s| {
+                                s.push(vec![(name.clone(), contract_types::Ref::Local(0), ty)])
+                            })
+                        }),
+                        ..around.clone()
+                    };
+                    stack.extend(body.iter().map(|c| (c, let_ctx.clone())));
+                }
+                Node::WithStyle {
+                    attrs: ws_attrs,
+                    body,
+                    ..
+                } => {
+                    attrs(ws_attrs);
+                    stack.extend(body.iter().map(|c| (c, around.clone())));
+                }
+                Node::Section {
+                    attrs: s_attrs,
+                    when,
+                    body,
+                    ..
+                } => {
+                    attrs(s_attrs);
+                    if let Some(w) = when {
+                        leave_expr(&mut uses_left, w);
+                    }
+                    stack.extend(body.iter().map(|c| (c, around.clone())));
+                }
                 // An uninlined `use` is lowering's refusal, its children
                 // never lowered.
-                Node::Use { .. } => {}
-                Node::Children { .. } => {}
+                Node::Use { .. }
+                | Node::Children { .. }
+                | Node::Empty(_)
+                | Node::Hole(_)
+                | Node::Slot { .. } => {}
             }
         }
         // A style row applied where the check leaves class rows to the build
@@ -982,6 +1041,22 @@ pub(crate) fn stmts(body: &[Stmt], f: &mut dyn FnMut(&Expr)) {
                 f(subject);
                 stmts(&some.1, f);
                 stmts(none, f);
+            }
+            Stmt::MatchArms {
+                subject,
+                outcome,
+                arms,
+                ..
+            } => {
+                f(subject);
+                if let Some(o) = outcome {
+                    if let Some(g) = &o.gate {
+                        f(g);
+                    }
+                }
+                for arm in arms {
+                    stmts(&arm.body, f);
+                }
             }
             Stmt::Call { args, body, .. } => {
                 args.iter().for_each(&mut *f);

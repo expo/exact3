@@ -71,6 +71,7 @@ fn usage() -> String {
     format!("usage:
   {build}
   {preflight}
+  contract check <file.contract> [--json] [--fix] [--stdin] [--stdin-as <path>]
   contract migrate <file.contract>
   contract symbols <file.contract> [--stdin] [--editor] [--name <exact-name>]
   contract sources <file.contract>
@@ -118,6 +119,7 @@ fn run() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("build") => build::run(&args[1..]),
+        Some("check") => check_cmd(&args[1..]),
         Some("preflight") => build::preflight(&args[1..]),
         Some("migrate") => migrate::run(&args[1..]),
         Some("symbols") => symbols(&args[1..]),
@@ -150,72 +152,164 @@ fn run() -> ExitCode {
     }
 }
 
-/// `contract previews <file.contract>`: structured JSON of `preview` declarations.
+/// `contract previews <file.contract> [--verify] [--json] [--filter <name>] [--stdin] [--stdin-as <path>]`:
+/// multi-file `preview` discovery and optional hostless layout + a11y verification (`LLP 1223.003` D3).
 fn previews_cmd(args: &[String]) -> ExitCode {
-    const USAGE: &str = "usage: contract previews <file.contract>";
-    match args {
-        [flag] if matches!(flag.as_str(), "--help" | "-h") => {
-            println!("{USAGE}");
-            ExitCode::SUCCESS
-        }
-        [path] => match std::fs::read_to_string(path) {
-            Ok(src) => match contract_syntax::parse(&src) {
-                Ok(file) => {
-                    println!(
-                        "{}",
-                        serde_json::to_string_pretty(&contract::previews_json(&file)).unwrap()
-                    );
-                    ExitCode::SUCCESS
-                }
-                Err(e) => {
-                    eprintln!("contract previews: {path}: {e}");
-                    ExitCode::from(1)
-                }
-            },
-            Err(e) => {
-                eprintln!("contract previews: {path}: {e}");
-                ExitCode::from(1)
+    const USAGE: &str = "usage: contract previews <file.contract> [--verify] [--json] [--filter <name>] [--stdin] [--stdin-as <path>]";
+    if args.iter().any(|a| matches!(a.as_str(), "--help" | "-h")) {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    let mut verify = false;
+    let mut json_flag = false;
+    let mut stdin = false;
+    let mut stdin_as: Option<String> = None;
+    let mut filter: Option<String> = None;
+    let mut positionals: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--verify" => verify = true,
+            "--json" => json_flag = true,
+            "--stdin" => stdin = true,
+            "--stdin-as" => {
+                i += 1;
+                let Some(p) = args.get(i) else {
+                    eprintln!("{USAGE}");
+                    return ExitCode::from(2);
+                };
+                stdin_as = Some(p.clone());
+                stdin = true;
             }
-        },
+            "--filter" => {
+                i += 1;
+                let Some(f) = args.get(i) else {
+                    eprintln!("{USAGE}");
+                    return ExitCode::from(2);
+                };
+                filter = Some(f.clone());
+            }
+            other if other.starts_with('-') => {
+                eprintln!("{USAGE}");
+                return ExitCode::from(2);
+            }
+            other => positionals.push(other.to_string()),
+        }
+        i += 1;
+    }
+    let path_str = match (positionals.as_slice(), stdin_as.as_deref()) {
+        ([p], _) => p.as_str(),
+        ([], Some(p)) => p,
         _ => {
             eprintln!("{USAGE}");
-            ExitCode::from(2)
+            return ExitCode::from(2);
+        }
+    };
+    let path = std::path::Path::new(path_str);
+    let stdin_buf = if stdin {
+        let mut s = String::new();
+        if let Err(e) = std::io::Read::read_to_string(&mut std::io::stdin(), &mut s) {
+            eprintln!("contract previews: stdin: {e}");
+            return ExitCode::from(1);
+        }
+        Some(s)
+    } else {
+        None
+    };
+    let result = if verify {
+        contract::verify_previews_path_json(path, filter.as_deref(), stdin_buf.as_deref())
+    } else {
+        contract::previews_path_json(path, filter.as_deref(), stdin_buf.as_deref())
+    };
+    match result {
+        Ok(val) => {
+            if json_flag || !verify {
+                println!("{}", serde_json::to_string_pretty(&val).unwrap());
+            } else {
+                for p in val["previews"].as_array().into_iter().flatten() {
+                    let name = p["name"].as_str().unwrap_or("");
+                    let status = p["status"].as_str().unwrap_or("error");
+                    let nodes = p["node_count"].as_u64().unwrap_or(0);
+                    println!("{status}: {name} ({nodes} nodes)");
+                    for d in p["diagnostics"].as_array().into_iter().flatten() {
+                        eprintln!(
+                            "  [{}] {}",
+                            d["id"].as_str().unwrap_or(""),
+                            d["message"].as_str().unwrap_or("")
+                        );
+                    }
+                }
+            }
+            if verify && val["ok"].as_bool() != Some(true) {
+                ExitCode::from(1)
+            } else {
+                ExitCode::SUCCESS
+            }
+        }
+        Err(errs) => {
+            for e in errs {
+                eprintln!("{e}");
+            }
+            ExitCode::from(1)
         }
     }
 }
 
-/// `contract why <file.contract> <name>`: structured JSON dependency provenance.
+/// `contract why <file.contract> <name> [--json] [--stdin] [--stdin-as <path>]`:
+/// multi-file structured dependency provenance (`LLP 1223.003` D3).
 fn why_cmd(args: &[String]) -> ExitCode {
-    const USAGE: &str = "usage: contract why <file.contract> <name>";
-    match args {
-        [flag] if matches!(flag.as_str(), "--help" | "-h") => {
-            println!("{USAGE}");
-            ExitCode::SUCCESS
-        }
-        [path, query] => match std::fs::read_to_string(path) {
-            Ok(src) => match contract_syntax::parse(&src) {
-                Ok(file) => {
-                    println!(
-                        "{}",
-                        serde_json::to_string_pretty(&contract::why_json(&file, query)).unwrap()
-                    );
-                    ExitCode::SUCCESS
-                }
-                Err(e) => {
-                    eprintln!("contract why: {path}: {e}");
-                    ExitCode::from(1)
-                }
-            },
-            Err(e) => {
-                eprintln!("contract why: {path}: {e}");
-                ExitCode::from(1)
+    const USAGE: &str =
+        "usage: contract why <file.contract> <name> [--json] [--stdin] [--stdin-as <path>]";
+    if args.iter().any(|a| matches!(a.as_str(), "--help" | "-h")) {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    let mut stdin = false;
+    let mut stdin_as: Option<String> = None;
+    let mut positionals: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--json" => {}
+            "--stdin" => stdin = true,
+            "--stdin-as" => {
+                i += 1;
+                let Some(p) = args.get(i) else {
+                    eprintln!("{USAGE}");
+                    return ExitCode::from(2);
+                };
+                stdin_as = Some(p.clone());
+                stdin = true;
             }
-        },
+            other if other.starts_with('-') => {
+                eprintln!("{USAGE}");
+                return ExitCode::from(2);
+            }
+            other => positionals.push(other.to_string()),
+        }
+        i += 1;
+    }
+    let (path_str, query) = match (positionals.as_slice(), stdin_as.as_deref()) {
+        ([p, q], _) => (p.as_str(), q.as_str()),
+        ([q], Some(p)) => (p, q.as_str()),
         _ => {
             eprintln!("{USAGE}");
-            ExitCode::from(2)
+            return ExitCode::from(2);
         }
-    }
+    };
+    let stdin_buf = if stdin {
+        let mut s = String::new();
+        if let Err(e) = std::io::Read::read_to_string(&mut std::io::stdin(), &mut s) {
+            eprintln!("contract why: stdin: {e}");
+            return ExitCode::from(1);
+        }
+        Some(s)
+    } else {
+        None
+    };
+    let val = contract::why_path_json(std::path::Path::new(path_str), query, stdin_buf.as_deref());
+    println!("{}", serde_json::to_string_pretty(&val).unwrap());
+    ExitCode::SUCCESS
 }
 
 /// `contract gallery <app> -o <dir>`: a line per cell refused, and a summary.
@@ -589,7 +683,7 @@ fn tests(args: &[String]) -> ExitCode {
 /// Explicit formatting, with read-only preview and check modes; `--uses` writes the `use`
 /// lines each file of the program lacks (LLP 1091 D1).
 fn fmt(args: &[String]) -> ExitCode {
-    const USAGE: &str = "usage: contract fmt [--check | --stdout] <file.contract>\n       contract fmt --uses <file.contract>";
+    const USAGE: &str = "usage: contract fmt [--canonical] [--check | --stdout] <file.contract>\n       contract fmt --uses <file.contract>";
     if matches!(args, [flag] if flag == "--help" || flag == "-h") {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
@@ -600,30 +694,36 @@ fn fmt(args: &[String]) -> ExitCode {
         }
         _ => {}
     }
-    let (input, mode) = match args {
-        [input] if !input.starts_with('-') => (input, ""),
-        [flag, input]
-            if matches!(flag.as_str(), "--check" | "--stdout") && !input.starts_with('-') =>
-        {
-            (input, flag.as_str())
+    let mut input: Option<&String> = None;
+    let mut mode = "";
+    let mut canonical = false;
+    for arg in args {
+        match arg.as_str() {
+            "--canonical" => canonical = true,
+            "--check" | "--stdout" if mode.is_empty() => mode = arg.as_str(),
+            s if !s.starts_with('-') && input.is_none() => input = Some(arg),
+            _ => {
+                eprintln!("{USAGE}");
+                return ExitCode::from(2);
+            }
         }
-        [input, flag]
-            if matches!(flag.as_str(), "--check" | "--stdout") && !input.starts_with('-') =>
-        {
-            (input, flag.as_str())
-        }
-        _ => {
-            eprintln!("{USAGE}");
-            return ExitCode::from(2);
-        }
+    }
+    let Some(input) = input else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
     };
     let result = std::fs::read_to_string(input)
         .map_err(|e| e.to_string())
         .and_then(|before| {
-            let after = contract_syntax::fmt::format_checked(&before, |file| {
-                contract_lower::check_collection_port(file).map_err(contract::CompileError::from)
-            })
-            .map_err(|e| e.to_string())?;
+            let after = if canonical {
+                contract_syntax::fmt::format_canonical(&before).map_err(|e| e.to_string())?
+            } else {
+                contract_syntax::fmt::format_checked(&before, |file| {
+                    contract_lower::check_collection_port(file)
+                        .map_err(contract::CompileError::from)
+                })
+                .map_err(|e| e.to_string())?
+            };
             Ok((before, after))
         });
     match result {
@@ -762,5 +862,89 @@ fn lean(args: &[String]) -> ExitCode {
             eprintln!("{error}");
             ExitCode::from(1)
         }
+    }
+}
+
+/// `contract check <file.contract> [--json] [--fix] [--stdin] [--stdin-as <path>]` (`LLP 1223.003` D2).
+fn check_cmd(args: &[String]) -> ExitCode {
+    const USAGE: &str =
+        "usage: contract check <file.contract> [--json] [--fix] [--stdin] [--stdin-as <path>]";
+    let mut input: Option<String> = None;
+    let mut json_mode = false;
+    let mut fix_mode = false;
+    let mut stdin_mode = false;
+    let mut stdin_as: Option<String> = None;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--help" | "-h" => {
+                println!("{USAGE}");
+                return ExitCode::SUCCESS;
+            }
+            "--json" => json_mode = true,
+            "--fix" => fix_mode = true,
+            "--stdin" => stdin_mode = true,
+            "--stdin-as" => match it.next() {
+                Some(p) => stdin_as = Some(p.clone()),
+                None => {
+                    eprintln!("{USAGE}");
+                    return ExitCode::from(2);
+                }
+            },
+            s if !s.starts_with('-') && input.is_none() => input = Some(s.to_string()),
+            _ => {
+                eprintln!("{USAGE}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+
+    let report = if stdin_mode {
+        if fix_mode {
+            eprintln!("contract check: `--fix` cannot be combined with `--stdin`");
+            return ExitCode::from(2);
+        }
+        use std::io::Read as _;
+        let mut buf = String::new();
+        if let Err(e) = std::io::stdin().read_to_string(&mut buf) {
+            eprintln!("contract check: stdin: {e}");
+            return ExitCode::from(2);
+        }
+        let target = stdin_as
+            .or(input)
+            .unwrap_or_else(|| "app.contract".to_string());
+        contract::check_path_source(std::path::Path::new(&target), &buf)
+    } else {
+        let Some(target) = input else {
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
+        };
+        let path = std::path::Path::new(&target);
+        if fix_mode {
+            match contract::check_and_fix_path(path) {
+                Ok((rep, _)) => rep,
+                Err(e) => {
+                    eprintln!("contract check --fix: {e}");
+                    return ExitCode::from(1);
+                }
+            }
+        } else {
+            contract::check_path(path)
+        }
+    };
+
+    if json_mode {
+        println!("{}", report.to_json_value());
+    } else if report.ok && report.diagnostics.is_empty() {
+        println!("{}: ok", report.file);
+    } else {
+        for d in &report.diagnostics {
+            eprintln!("{}{}", d.error, contract::excerpt(&d.error));
+        }
+    }
+    if report.ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
     }
 }

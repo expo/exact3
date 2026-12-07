@@ -4,12 +4,13 @@
 //! one edit here. A pass that rebuilds a tree, or that treats a kind
 //! differently, keeps its own match.
 
-use crate::ast::{Attr, EnumMatchArm, Expr, Node, TemplatePart};
+use crate::ast::{Attr, EnumMatchArm, Expr, Node, TemplatePart, ViewMatchArm};
 
 /// The names a node or an expression binds over one list or operand under
-/// it: a `for`'s item and position over its body, a `match`'s `some(x)`
-/// over that arm, an arrow's parameters over its body, a `let`'s name
-/// over its body. Empty everywhere else.
+/// it: a `for`'s item and position over its body, a `match`'s `some(x)` or
+/// variant pattern over that arm, a view `let`'s name over its body, an
+/// arrow's parameters over its body, an expression `let`'s name over its
+/// body. Empty everywhere else.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Binds<'a> {
     names: &'a [String],
@@ -29,6 +30,10 @@ impl<'a> Binds<'a> {
         }
     }
 
+    fn slice(names: &'a [String]) -> Self {
+        Binds { names, index: None }
+    }
+
     /// The bound names, in source order.
     pub fn iter(self) -> impl Iterator<Item = &'a str> {
         self.names.iter().chain(self.index).map(String::as_str)
@@ -45,33 +50,168 @@ impl<'a> Binds<'a> {
     }
 }
 
+/// Zero-allocation iterator over a [`Node`]'s direct child lists with their binders.
+pub enum ScopedChildLists<'a> {
+    /// Fixed 0..=2 child lists (`Element`, `Use`, `When`, `Each`, `Match`, `Let`, `WithStyle`, `Section`, leaf).
+    Fixed {
+        /// Slots in source order.
+        items: [(&'a [Node], Binds<'a>); 2],
+        /// Next front index.
+        front: u8,
+        /// Exclusive back index.
+        back: u8,
+    },
+    /// Multi-arm match child lists (`Node::MatchArms`).
+    Arms(std::slice::Iter<'a, ViewMatchArm>),
+}
+
+impl<'a> Iterator for ScopedChildLists<'a> {
+    type Item = (&'a [Node], Binds<'a>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Fixed { items, front, back } => {
+                if *front >= *back {
+                    return None;
+                }
+                let item = items[*front as usize];
+                *front += 1;
+                Some(item)
+            }
+            Self::Arms(it) => it
+                .next()
+                .map(|arm| (arm.body.as_slice(), Binds::slice(arm.pattern.bindings()))),
+        }
+    }
+}
+
+impl DoubleEndedIterator for ScopedChildLists<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Fixed { items, front, back } => {
+                if *front >= *back {
+                    return None;
+                }
+                *back -= 1;
+                Some(items[*back as usize])
+            }
+            Self::Arms(it) => it
+                .next_back()
+                .map(|arm| (arm.body.as_slice(), Binds::slice(arm.pattern.bindings()))),
+        }
+    }
+}
+
+/// Zero-allocation mutable iterator over a [`Node`]'s direct child lists with their binders.
+pub enum ScopedChildListsMut<'a> {
+    /// Fixed 0..=2 mutable child lists.
+    Fixed {
+        /// First child list.
+        first: Option<(&'a mut [Node], Binds<'a>)>,
+        /// Second child list.
+        second: Option<(&'a mut [Node], Binds<'a>)>,
+    },
+    /// Multi-arm match mutable child lists.
+    Arms(std::slice::IterMut<'a, ViewMatchArm>),
+}
+
+impl<'a> Iterator for ScopedChildListsMut<'a> {
+    type Item = (&'a mut [Node], Binds<'a>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Fixed { first, second } => first.take().or_else(|| second.take()),
+            Self::Arms(it) => it.next().map(|arm| {
+                (
+                    arm.body.as_mut_slice(),
+                    Binds::slice(arm.pattern.bindings()),
+                )
+            }),
+        }
+    }
+}
+
+impl DoubleEndedIterator for ScopedChildListsMut<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Fixed { first, second } => second.take().or_else(|| first.take()),
+            Self::Arms(it) => it.next_back().map(|arm| {
+                (
+                    arm.body.as_mut_slice(),
+                    Binds::slice(arm.pattern.bindings()),
+                )
+            }),
+        }
+    }
+}
+
+/// Zero-allocation iterator over a [`Node`]'s direct child lists.
+pub struct ChildLists<'a>(ScopedChildLists<'a>);
+
+impl<'a> Iterator for ChildLists<'a> {
+    type Item = &'a [Node];
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.0.next().map(|(list, _)| list)
+    }
+}
+
+impl DoubleEndedIterator for ChildLists<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.0.next_back().map(|(list, _)| list)
+    }
+}
+
+/// Zero-allocation mutable iterator over a [`Node`]'s direct child lists.
+pub struct ChildListsMut<'a>(ScopedChildListsMut<'a>);
+
+impl<'a> Iterator for ChildListsMut<'a> {
+    type Item = &'a mut [Node];
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.0.next().map(|(list, _)| list)
+    }
+}
+
+impl DoubleEndedIterator for ChildListsMut<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.0.next_back().map(|(list, _)| list)
+    }
+}
+
 impl Node {
-    /// The node lists directly under this one, in source order: an
-    /// element's or a use's children, `if`'s two arms, a `for`'s body (and
-    /// an empty list), `match`'s `some` and `none` arms. `children`, the
-    /// slot's place, has two empty lists.
-    pub fn child_lists(&self) -> [&[Node]; 2] {
-        self.scoped_child_lists().map(|(list, _)| list)
+    /// The node lists directly under this one, in source order.
+    pub fn child_lists(&self) -> ChildLists<'_> {
+        ChildLists(self.scoped_child_lists())
     }
 
     /// [`Node::child_lists`], mutably.
-    pub fn child_lists_mut(&mut self) -> [&mut [Node]; 2] {
-        self.scoped_child_lists_mut().map(|(list, _)| list)
+    pub fn child_lists_mut(&mut self) -> ChildListsMut<'_> {
+        ChildListsMut(self.scoped_child_lists_mut())
     }
 
     /// [`Node::child_lists`], each with the names bound over it.
-    pub fn scoped_child_lists(&self) -> [(&[Node], Binds<'_>); 2] {
+    pub fn scoped_child_lists(&self) -> ScopedChildLists<'_> {
+        let pair = |a, b| ScopedChildLists::Fixed {
+            items: [a, b],
+            front: 0,
+            back: 2,
+        };
+        let empty = (&[][..], Binds::NONE);
         match self {
-            Node::Element { children, .. } | Node::Use { children, .. } => {
-                [(children, Binds::NONE), (&[], Binds::NONE)]
+            Node::Element { children, .. }
+            | Node::Use { children, .. }
+            | Node::WithStyle { body: children, .. }
+            | Node::Section { body: children, .. } => pair((children, Binds::NONE), empty),
+            Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {
+                pair(empty, empty)
             }
-            Node::Children { .. } => [(&[], Binds::NONE), (&[], Binds::NONE)],
             Node::When {
                 then, otherwise, ..
-            } => [(then, Binds::NONE), (otherwise, Binds::NONE)],
+            } => pair((then, Binds::NONE), (otherwise, Binds::NONE)),
             Node::Each {
                 var, index, body, ..
-            } => [
+            } => pair(
                 (
                     body,
                     Binds {
@@ -79,61 +219,87 @@ impl Node {
                         index: index.as_ref(),
                     },
                 ),
-                (&[], Binds::NONE),
-            ],
-            Node::Match { some, none, .. } => [(&some.1, Binds::one(&some.0)), (none, Binds::NONE)],
+                empty,
+            ),
+            Node::Match { some, none, .. } => {
+                pair((&some.1, Binds::one(&some.0)), (none, Binds::NONE))
+            }
+            Node::Let { name, body, .. } => pair((body, Binds::one(name)), empty),
+            Node::MatchArms { arms, .. } => ScopedChildLists::Arms(arms.iter()),
         }
     }
 
     /// [`Node::scoped_child_lists`], mutably.
-    pub fn scoped_child_lists_mut(&mut self) -> [(&mut [Node], Binds<'_>); 2] {
+    pub fn scoped_child_lists_mut(&mut self) -> ScopedChildListsMut<'_> {
+        let one = |a| ScopedChildListsMut::Fixed {
+            first: Some(a),
+            second: None,
+        };
+        let two = |a, b| ScopedChildListsMut::Fixed {
+            first: Some(a),
+            second: Some(b),
+        };
         match self {
-            Node::Element { children, .. } | Node::Use { children, .. } => {
-                [(children, Binds::NONE), (&mut [], Binds::NONE)]
+            Node::Element { children, .. }
+            | Node::Use { children, .. }
+            | Node::WithStyle { body: children, .. }
+            | Node::Section { body: children, .. } => one((children, Binds::NONE)),
+            Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {
+                ScopedChildListsMut::Fixed {
+                    first: None,
+                    second: None,
+                }
             }
-            Node::Children { .. } => [(&mut [], Binds::NONE), (&mut [], Binds::NONE)],
             Node::When {
                 then, otherwise, ..
-            } => [(then, Binds::NONE), (otherwise, Binds::NONE)],
+            } => two((then, Binds::NONE), (otherwise, Binds::NONE)),
             Node::Each {
                 var, index, body, ..
-            } => [
-                (
-                    body,
-                    Binds {
-                        names: std::slice::from_ref(var),
-                        index: index.as_ref(),
-                    },
-                ),
-                (&mut [], Binds::NONE),
-            ],
+            } => one((
+                body,
+                Binds {
+                    names: std::slice::from_ref(var),
+                    index: index.as_ref(),
+                },
+            )),
             Node::Match { some, none, .. } => {
                 let (name, list) = some;
-                [(list, Binds::one(name)), (none, Binds::NONE)]
+                two((list, Binds::one(name)), (none, Binds::NONE))
             }
+            Node::Let { name, body, .. } => one((body, Binds::one(name))),
+            Node::MatchArms { arms, .. } => ScopedChildListsMut::Arms(arms.iter_mut()),
         }
     }
 
-    /// The nodes directly under this one, in source order: both lists of
-    /// [`Node::child_lists`].
+    /// The nodes directly under this one, in source order.
     pub fn children(&self) -> impl Iterator<Item = &Node> {
-        self.child_lists().into_iter().flatten()
+        self.child_lists().flatten()
     }
 
-    /// The expressions this node holds itself, in source order: an
-    /// element's positionals and attribute values, a use's arguments, `if`'s
-    /// condition, a `for`'s list and key, a `match`'s subject. A `for`'s key
-    /// may read the item and position it binds.
+    /// The expressions this node holds itself, in source order.
     pub fn exprs(&self) -> impl Iterator<Item = &Expr> {
         let (first, second, positional, attrs): (_, _, &[Expr], &[Attr]) = match self {
             Node::Element {
                 positional, attrs, ..
             } => (None, None, positional, attrs),
             Node::Use { args, .. } => (None, None, &[], args),
-            Node::Children { .. } => (None, None, &[], &[]),
+            Node::WithStyle { attrs, .. } => (None, None, &[], attrs),
+            Node::Section { attrs, when, .. } => (when.as_ref(), None, &[], attrs),
+            Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {
+                (None, None, &[], &[])
+            }
             Node::When { cond, .. } => (Some(cond), None, &[], &[]),
             Node::Each { list, key, .. } => (Some(list), Some(key), &[], &[]),
             Node::Match { subject, .. } => (Some(subject), None, &[], &[]),
+            Node::MatchArms {
+                subject, outcome, ..
+            } => (
+                Some(subject),
+                outcome.as_ref().and_then(|o| o.gate.as_deref()),
+                &[],
+                &[],
+            ),
+            Node::Let { value, .. } => (Some(value), None, &[], &[]),
         };
         first
             .into_iter()
@@ -162,9 +328,11 @@ impl<'a> Iterator for Walk<'a> {
     fn next(&mut self) -> Option<&'a Node> {
         while let Some(top) = self.stack.last_mut() {
             if let Some(node) = top.next() {
-                let [first, second] = node.child_lists();
-                self.stack.push(second.iter());
-                self.stack.push(first.iter());
+                for list in node.child_lists().rev() {
+                    if !list.is_empty() {
+                        self.stack.push(list.iter());
+                    }
+                }
                 return Some(node);
             }
             self.stack.pop();
@@ -191,10 +359,7 @@ type OperandsMut<'a> = (
 );
 
 impl Expr {
-    /// The expressions directly under this one, in source order: a list's
-    /// items, a template's holes, a call's arguments, every operand of an
-    /// operator, a `match`'s subject and arms, an arrow's body, a `let`'s
-    /// value and body. A literal or a name has none.
+    /// The expressions directly under this one, in source order.
     pub fn operands(&self) -> impl Iterator<Item = &Expr> {
         self.scoped_operands().map(|(e, _)| e)
     }
@@ -205,9 +370,12 @@ impl Expr {
             Some((e, Binds::NONE))
         }
         let (fixed, list, parts, arms): Operands<'_> = match self {
-            Expr::Number(..) | Expr::Str(..) | Expr::Bool(..) | Expr::None(_) | Expr::Ident(..) => {
-                ([None, None, None], &[], &[], &[])
-            }
+            Expr::Number(..)
+            | Expr::Str(..)
+            | Expr::Bool(..)
+            | Expr::None(_)
+            | Expr::Hole(_)
+            | Expr::Ident(..) => ([None, None, None], &[], &[], &[]),
             Expr::Template(parts, _) => ([None, None, None], &[], parts, &[]),
             Expr::List(items, _)
             | Expr::Call(_, items, _)
@@ -217,6 +385,7 @@ impl Expr {
             | Expr::NamedArg(_, a, _)
             | Expr::Unary(_, a, _)
             | Expr::Typed(a, _, _)
+            | Expr::OutcomeIs { subject: a, .. }
             | Expr::ParseId { expr: a, .. } => ([free(a), None, None], &[], &[], &[]),
             Expr::Binary(_, a, b, _) => ([free(a), free(b), None], &[], &[], &[]),
             Expr::Ternary(a, b, c, _) => ([free(a), free(b), free(c)], &[], &[], &[]),
@@ -232,7 +401,24 @@ impl Expr {
                 &[],
                 &[],
             ),
-            Expr::EnumMatch { subject, arms, .. } => ([free(subject), None, None], &[], &[], arms),
+            Expr::EnumMatch {
+                subject,
+                outcome,
+                arms,
+                ..
+            } => (
+                [
+                    free(subject),
+                    outcome
+                        .as_ref()
+                        .and_then(|o| o.gate.as_deref())
+                        .and_then(free),
+                    None,
+                ],
+                &[],
+                &[],
+                arms,
+            ),
             Expr::Arrow { params, body, .. } => (
                 [
                     Some((
@@ -270,7 +456,7 @@ impl Expr {
                 (
                     &arm.body,
                     Binds {
-                        names: &arm.bindings,
+                        names: arm.pattern.bindings(),
                         index: None,
                     },
                 )
@@ -288,9 +474,12 @@ impl Expr {
             Some((e, Binds::NONE))
         }
         let (fixed, list, parts, arms): OperandsMut<'_> = match self {
-            Expr::Number(..) | Expr::Str(..) | Expr::Bool(..) | Expr::None(_) | Expr::Ident(..) => {
-                ([None, None, None], &mut [], &mut [], &mut [])
-            }
+            Expr::Number(..)
+            | Expr::Str(..)
+            | Expr::Bool(..)
+            | Expr::None(_)
+            | Expr::Hole(_)
+            | Expr::Ident(..) => ([None, None, None], &mut [], &mut [], &mut []),
             Expr::Template(parts, _) => ([None, None, None], &mut [], parts, &mut []),
             Expr::List(items, _)
             | Expr::Call(_, items, _)
@@ -302,6 +491,7 @@ impl Expr {
             | Expr::NamedArg(_, a, _)
             | Expr::Unary(_, a, _)
             | Expr::Typed(a, _, _)
+            | Expr::OutcomeIs { subject: a, .. }
             | Expr::ParseId { expr: a, .. } => ([free(a), None, None], &mut [], &mut [], &mut []),
             Expr::Binary(_, a, b, _) => ([free(a), free(b), None], &mut [], &mut [], &mut []),
             Expr::Ternary(a, b, c, _) => ([free(a), free(b), free(c)], &mut [], &mut [], &mut []),
@@ -321,9 +511,24 @@ impl Expr {
                 &mut [],
                 &mut [],
             ),
-            Expr::EnumMatch { subject, arms, .. } => {
-                ([free(subject), None, None], &mut [], &mut [], arms)
-            }
+            Expr::EnumMatch {
+                subject,
+                outcome,
+                arms,
+                ..
+            } => (
+                [
+                    free(subject),
+                    outcome
+                        .as_mut()
+                        .and_then(|o| o.gate.as_deref_mut())
+                        .and_then(free),
+                    None,
+                ],
+                &mut [],
+                &mut [],
+                arms,
+            ),
             Expr::Arrow { params, body, .. } => (
                 [
                     Some((
@@ -361,7 +566,7 @@ impl Expr {
                 (
                     &mut arm.body,
                     Binds {
-                        names: &arm.bindings,
+                        names: arm.pattern.bindings(),
                         index: None,
                     },
                 )
@@ -369,8 +574,7 @@ impl Expr {
     }
 
     /// This expression and every one under it, each before its operands
-    /// and in source order otherwise. Binders are not tracked: a name read
-    /// here may be one an arrow, a `match` or a `let` above it binds.
+    /// and in source order otherwise.
     pub fn walk(&self) -> impl Iterator<Item = &Expr> {
         let mut stack = vec![self];
         std::iter::from_fn(move || {
@@ -401,7 +605,13 @@ mod tests {
                 Node::Children { .. } => "children".into(),
                 Node::When { .. } => "if".into(),
                 Node::Each { .. } => "for".into(),
-                Node::Match { .. } => "match".into(),
+                Node::Match { .. } | Node::MatchArms { .. } => "match".into(),
+                Node::Empty(_) => "empty".into(),
+                Node::Hole(_) => "?".into(),
+                Node::Let { .. } => "let".into(),
+                Node::WithStyle { .. } => "with-style".into(),
+                Node::Section { name, .. } => format!("@{name}"),
+                Node::Slot { name, .. } => format!("@{}", name.as_deref().unwrap_or("slot")),
             })
             .collect()
     }

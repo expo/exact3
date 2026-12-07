@@ -266,6 +266,8 @@ authored_kinds! {
     ParseId { .. } => "parseId<Item>(x)",
     EnumVariant { .. } => "Shape.Circle(1)",
     EnumMatch { .. } => "match x { case Circle(r) => r, case Square => 0 }",
+    Hole(..) => "?",
+    OutcomeIs { .. } => "x is Ok",
     Arrow { .. } => "xs.map((x) => x)",
 }
 

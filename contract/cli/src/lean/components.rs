@@ -263,6 +263,15 @@ impl Emitter<'_> {
                 )
             }
             Node::Children { .. } => format!("(.children {})", next(ids)),
+            Node::MatchArms { span, .. }
+            | Node::Let { span, .. }
+            | Node::WithStyle { span, .. }
+            | Node::Empty(span)
+            | Node::Section { span, .. }
+            | Node::Slot { span, .. }
+            | Node::Hole(span) => {
+                return Err(super::refuse("vNext node is not emitted to Lean", *span))
+            }
         })
     }
 }

@@ -7,7 +7,9 @@
 //! apart — to `x@1`, a spelling no author can write — so an expression a
 //! parent passes in can never be captured by a child's `match` or `let`.
 
-use crate::ast::{EnumMatchArm, Expr, Stmt, TemplatePart};
+use crate::ast::{
+    EnumMatchArm, Expr, MatchPattern, OutcomeSubject, Stmt, StmtMatchArm, TemplatePart,
+};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -324,32 +326,46 @@ pub(super) fn subst_expr<T: SubstitutionValue>(e: &Expr, s: &mut Subst<'_, T>) -
             args: args.iter().map(|a| subst_expr(a, s)).collect(),
             span: *span,
         },
+        Expr::OutcomeIs {
+            subject,
+            variant,
+            span,
+        } => {
+            if let Expr::Ident(target, target_span) = subject.as_ref() {
+                if let Some(lifted) = s.resource_name(target) {
+                    return Expr::OutcomeIs {
+                        subject: Box::new(Expr::Ident(lifted.to_owned(), *target_span)),
+                        variant: *variant,
+                        span: *span,
+                    };
+                }
+            }
+            Expr::OutcomeIs {
+                subject: Box::new(subst_expr(subject, s)),
+                variant: *variant,
+                span: *span,
+            }
+        }
         Expr::EnumMatch {
             subject,
+            outcome,
             arms,
             span,
         } => {
             let subject = Box::new(subst_expr(subject, s));
+            let outcome = outcome.as_ref().map(|o| subst_outcome_subject(o, s));
             let arms = arms
                 .iter()
                 .map(|arm| {
-                    let bindings: Vec<String> = arm
-                        .bindings
-                        .iter()
-                        .map(|b| {
-                            s.enter(b, &|n| {
-                                occurs(&arm.body, n) || arm.bindings.iter().any(|q| q == n)
-                            })
-                        })
-                        .collect();
+                    let (pattern, entered) = subst_pattern(&arm.pattern, s, &|n| {
+                        occurs(&arm.body, n) || arm.pattern.bindings().iter().any(|q| q == n)
+                    });
                     let body = subst_expr(&arm.body, s);
-                    for _ in &arm.bindings {
+                    for _ in 0..entered {
                         s.leave();
                     }
                     EnumMatchArm {
-                        qualifier: arm.qualifier.clone(),
-                        variant: arm.variant.clone(),
-                        bindings,
+                        pattern,
                         body,
                         span: arm.span,
                     }
@@ -357,6 +373,7 @@ pub(super) fn subst_expr<T: SubstitutionValue>(e: &Expr, s: &mut Subst<'_, T>) -
                 .collect();
             Expr::EnumMatch {
                 subject,
+                outcome,
                 arms,
                 span: *span,
             }
@@ -406,7 +423,62 @@ pub(super) fn subst_expr<T: SubstitutionValue>(e: &Expr, s: &mut Subst<'_, T>) -
         Expr::List(items, span) => {
             Expr::List(items.iter().map(|x| subst_expr(x, s)).collect(), *span)
         }
-        Expr::Number(..) | Expr::Str(..) | Expr::Bool(..) | Expr::None(_) => e.clone(),
+        Expr::Number(..) | Expr::Str(..) | Expr::Bool(..) | Expr::None(_) | Expr::Hole(_) => {
+            e.clone()
+        }
+    }
+}
+
+pub(super) fn subst_outcome_subject<T: SubstitutionValue>(
+    o: &OutcomeSubject,
+    s: &mut Subst<'_, T>,
+) -> Box<OutcomeSubject> {
+    let name = s
+        .resource_name(&o.name)
+        .map(str::to_owned)
+        .unwrap_or_else(|| o.name.clone());
+    let gate = o.gate.as_deref().map(|g| Box::new(subst_expr(g, s)));
+    Box::new(OutcomeSubject {
+        name,
+        is_mutation: o.is_mutation,
+        gate,
+    })
+}
+
+fn subst_pattern<T: SubstitutionValue>(
+    pattern: &MatchPattern,
+    s: &mut Subst<'_, T>,
+    occurs_fn: &dyn Fn(&str) -> bool,
+) -> (MatchPattern, usize) {
+    match pattern {
+        MatchPattern::Variant {
+            qualifier,
+            variant,
+            bindings,
+        } => {
+            let mut entered = 0;
+            let new_bindings = bindings
+                .iter()
+                .map(|b| {
+                    if b == "_" {
+                        b.clone()
+                    } else {
+                        entered += 1;
+                        s.enter(b, occurs_fn)
+                    }
+                })
+                .collect();
+            (
+                MatchPattern::Variant {
+                    qualifier: qualifier.clone(),
+                    variant: variant.clone(),
+                    bindings: new_bindings,
+                },
+                entered,
+            )
+        }
+        MatchPattern::StrLits(lits) => (MatchPattern::StrLits(lits.clone()), 0),
+        MatchPattern::Wildcard => (MatchPattern::Wildcard, 0),
     }
 }
 
@@ -499,6 +571,39 @@ pub(super) fn subst_stmts(
                     subject,
                     some: (var, body),
                     none,
+                    span: *span,
+                }
+            }
+            Stmt::MatchArms {
+                subject,
+                outcome,
+                arms,
+                span,
+            } => {
+                let subject = subst_expr(subject, s);
+                let outcome = outcome.as_ref().map(|o| subst_outcome_subject(o, s));
+                let arms = arms
+                    .iter()
+                    .map(|arm| {
+                        let (pattern, entered) = subst_pattern(&arm.pattern, s, &|n| {
+                            arm.body.iter().any(|st| stmt_occurs(st, n))
+                                || arm.pattern.bindings().iter().any(|q| q == n)
+                        });
+                        let body = subst_stmts(&arm.body, s, names);
+                        for _ in 0..entered {
+                            s.leave();
+                        }
+                        StmtMatchArm {
+                            pattern,
+                            body,
+                            span: arm.span,
+                        }
+                    })
+                    .collect();
+                Stmt::MatchArms {
+                    subject,
+                    outcome,
+                    arms,
                     span: *span,
                 }
             }
@@ -615,6 +720,22 @@ pub(super) fn stmt_occurs(st: &Stmt, name: &str) -> bool {
                 || occurs(subject, name)
                 || some.1.iter().any(|s| stmt_occurs(s, name))
                 || none.iter().any(|s| stmt_occurs(s, name))
+        }
+        Stmt::MatchArms {
+            subject,
+            outcome,
+            arms,
+            ..
+        } => {
+            occurs(subject, name)
+                || outcome
+                    .as_ref()
+                    .and_then(|o| o.gate.as_ref())
+                    .is_some_and(|g| occurs(g, name))
+                || arms.iter().any(|arm| {
+                    arm.pattern.bindings().iter().any(|b| b == name)
+                        || arm.body.iter().any(|s| stmt_occurs(s, name))
+                })
         }
     }
 }

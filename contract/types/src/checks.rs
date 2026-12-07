@@ -1,8 +1,6 @@
 //! Type diagnostics and component checks that require recursive traversal.
 
-use super::{
-    arms, disagree, err, infer, ComponentTypes, Ref, Scope, Shapes, Sink, Ty, TypeError, Types,
-};
+use super::{err, infer, ComponentTypes, Ref, Scope, Shapes, Sink, Ty, TypeError, Types};
 use contract_syntax::{
     Attr, Component, Expr, File, Node, Owner, Span, TypeExpr, UnOp, HOST_COMMANDS,
 };
@@ -133,10 +131,9 @@ pub(super) fn can_unify(a: &Ty, b: &Ty) -> bool {
             can_unify(a, b)
         }
         (Ty::BoundedList(a, max), Ty::BoundedList(b, actual)) => actual <= max && can_unify(a, b),
-        (Ty::Action(a), Ty::Action(b)) => {
-            a.is_empty()
-                || b.is_empty()
-                || (a.len() == b.len() && a.iter().zip(b).all(|(a, b)| can_unify(a, b)))
+        (Ty::Action(None), Ty::Action(_)) | (Ty::Action(_), Ty::Action(None)) => true,
+        (Ty::Action(Some(a)), Ty::Action(Some(b))) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| can_unify(a, b))
         }
         (a, b) => a == b,
     }
@@ -493,15 +490,17 @@ fn collect_owner_scopes(
                 body,
                 ..
             } => {
-                let Ok(Ty::List(item) | Ty::BoundedList(item, _)) = infer(list, scope, shapes)
-                else {
-                    complete = false;
-                    continue;
-                };
-                let mut inner = scope.clone();
-                inner.push_each(var, index.as_deref(), *item);
-                scopes.insert((*tag, 0), inner.clone());
-                complete &= collect_owner_scopes(body, &inner, shapes, scopes);
+                complete &= super::match_arms::collect_owner_each(
+                    *tag,
+                    var,
+                    index.as_deref(),
+                    list,
+                    body,
+                    scope,
+                    shapes,
+                    scopes,
+                    &mut collect_owner_scopes,
+                );
             }
             Node::Match {
                 tag,
@@ -510,19 +509,45 @@ fn collect_owner_scopes(
                 none,
                 ..
             } => {
-                let Ok(Ty::Option(item)) = infer(subject, scope, shapes) else {
+                let Some((inner, none_scope)) = super::match_arms::prepare_owner_match(
+                    *tag, subject, &some.0, scope, shapes, scopes,
+                ) else {
                     complete = false;
                     continue;
                 };
-                let mut inner = scope.clone();
-                inner.push_region(Some((some.0.clone(), Ref::Bound(0), *item)));
-                scopes.insert((*tag, 0), inner.clone());
                 complete &= collect_owner_scopes(&some.1, &inner, shapes, scopes);
-                let mut none_scope = scope.clone();
-                none_scope.push_region(None);
-                scopes.insert((*tag, 1), none_scope.clone());
                 complete &= collect_owner_scopes(none, &none_scope, shapes, scopes);
             }
+            Node::MatchArms {
+                tag,
+                subject,
+                outcome,
+                arms,
+                ..
+            } => {
+                complete &= super::match_arms::collect_owner_match_arms(
+                    *tag,
+                    subject,
+                    outcome.as_deref(),
+                    arms,
+                    scope,
+                    shapes,
+                    scopes,
+                    &mut collect_owner_scopes,
+                );
+            }
+            Node::Let {
+                name, value, body, ..
+            } => {
+                let ty = infer(value, scope, shapes).unwrap_or(Ty::Unknown);
+                let mut inner = scope.clone();
+                inner.push(vec![(name.clone(), Ref::Local(0), ty)]);
+                complete &= collect_owner_scopes(body, &inner, shapes, scopes);
+            }
+            Node::WithStyle { body, .. } | Node::Section { body, .. } => {
+                complete &= collect_owner_scopes(body, scope, shapes, scopes);
+            }
+            Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
         }
     }
     complete
@@ -1172,77 +1197,65 @@ pub(super) fn check_view(nodes: &[Node], scope: &Scope, shapes: &Shapes, sink: &
                 key,
                 body,
                 ..
-            } => {
-                let item = match infer(list, scope, shapes) {
-                    // `for x in []`: nothing says what `x` would be.
-                    Ok(Ty::List(item) | Ty::BoundedList(item, _)) if !item.is_complete() => {
-                        sink.push(TypeError {
-                            id: "type-cannot-infer",
-                            message: format!(
-                                "cannot infer what `{}` holds: `for` needs a typed list, and `[]` shows nothing",
-                                var
-                            ),
-                            span: list.span(),
-                        });
-                        continue;
-                    }
-                    Ok(Ty::List(item) | Ty::BoundedList(item, _)) => *item,
-                    Ok(lt) => {
-                        sink.push(TypeError {
-                            id: "type-each-list",
-                            message: format!("`for` needs a list, given `{lt}`"),
-                            span: list.span(),
-                        });
-                        continue;
-                    }
-                    Err(e) => {
-                        sink.push(e);
-                        continue;
-                    }
-                };
-                let mut inner = scope.clone();
-                inner.push_each(var, index.as_deref(), item);
-                match infer(key, &inner, shapes) {
-                    Ok(Ty::String | Ty::Enum(_) | Ty::Id(..) | Ty::Number | Ty::Bool) => {}
-                    Ok(kt) => sink.push(TypeError {
-                        id: "type-each-key",
-                        message: format!("a key must be a string, number, or bool, not `{kt}`"),
-                        span: key.span(),
-                    }),
-                    Err(e) => sink.push(e),
-                }
-                check_view(body, &inner, shapes, sink);
-            }
+            } => super::match_arms::check_view_each(
+                var,
+                index.as_deref(),
+                list,
+                key,
+                body,
+                scope,
+                shapes,
+                sink,
+            ),
             Node::Match {
                 subject,
                 some,
                 none,
                 ..
             } => {
-                let item = match infer(subject, scope, shapes) {
-                    Ok(Ty::Option(item)) => Some(*item),
-                    Ok(st) => {
-                        sink.push(TypeError {
-                            id: "type-match-subject",
-                            message: format!("`match` needs an option, given `{st}`"),
-                            span: subject.span(),
-                        });
-                        None
-                    }
-                    Err(e) => {
-                        sink.push(e);
-                        None
-                    }
-                };
-                if let Some(item) = item {
-                    let mut inner = scope.clone();
-                    inner.push_region(Some((some.0.clone(), Ref::Bound(0), item)));
+                let (some_scope, none_scope) = super::match_arms::prepare_view_option_match(
+                    subject, &some.0, scope, shapes, sink,
+                );
+                if let Some(inner) = some_scope {
                     check_view(&some.1, &inner, shapes, sink);
                 }
-                let mut none_scope = scope.clone();
-                none_scope.push_region(None);
                 check_view(none, &none_scope, shapes, sink);
             }
+            Node::MatchArms {
+                subject,
+                outcome,
+                arms,
+                span,
+                ..
+            } => super::match_arms::check_view_match(
+                subject,
+                outcome.as_deref(),
+                arms,
+                *span,
+                scope,
+                shapes,
+                sink,
+            ),
+            Node::Let {
+                name,
+                value,
+                body,
+                span,
+            } => super::match_arms::check_view_let(name, value, body, *span, scope, shapes, sink),
+            Node::WithStyle { attrs, body, .. } => {
+                super::match_arms::check_view_with_style(attrs, body, scope, shapes, sink)
+            }
+            Node::Section {
+                attrs, when, body, ..
+            } => super::match_arms::check_view_section(
+                attrs,
+                when.as_ref(),
+                body,
+                scope,
+                shapes,
+                sink,
+            ),
+            Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
         }
     }
 }
@@ -1289,7 +1302,7 @@ fn check_surface(a: &Attr, scope: &Scope, shapes: &Shapes) -> Result<Vec<Ty>, Ty
 }
 
 /// One element attribute's value.
-fn check_attr(a: &Attr, scope: &Scope, shapes: &Shapes) -> Result<(), TypeError> {
+pub(super) fn check_attr(a: &Attr, scope: &Scope, shapes: &Shapes) -> Result<(), TypeError> {
     if a.name == "class" {
         // `class=Name` names a `style`, resolved at lowering; `class=(cond ?
         // A : B)` chooses between two, and only its condition is typed here.
@@ -1354,8 +1367,14 @@ fn handler_action(
             // A call with any count of arguments, `pick()` too: `infer`
             // would type it as the fn.
             if matches!(value, Expr::Call(..)) && shapes.fns.contains_key(name) {
-                let checked =
-                    super::component::action_call(name, params, args, span, scope, shapes);
+                let checked = super::component::action_call(
+                    name,
+                    params.as_deref(),
+                    args,
+                    span,
+                    scope,
+                    shapes,
+                );
                 return Some(checked.map(|_| ()));
             }
             None
@@ -1379,119 +1398,9 @@ fn handler_action(
     }
 }
 
-/// `glassGroup`'s value: a number, the literal `"auto"` (typed as the number
-/// it lowers to), or a choice between them, through a `let` a shared derive
-/// makes. A number beside a string a component's prop forwards is unknown
-/// here; lowering sees the value expanded, the forwarded `"auto"` a literal.
-fn glass_group_value(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeError> {
-    match e {
-        Expr::Str(s, _) if s == "auto" => Ok(Ty::Number),
-        Expr::Ternary(..) | Expr::Match { .. } => {
-            let (ta, tb) = arms(e, scope, shapes, glass_group_value)?;
-            let either = |a: &Ty, b: &Ty| {
-                (a == &Ty::Number && b.is_string()) || (a.is_string() && b == &Ty::Number)
-            };
-            match ta.unify(&tb) {
-                Some(t) => Ok(t),
-                None if either(&ta, &tb) => Ok(Ty::Unknown),
-                None => Err(disagree(e, &ta, &tb)),
-            }
-        }
-        Expr::Let {
-            name, value, body, ..
-        } => {
-            let t = if spacing_tree(value) {
-                glass_group_value(value, scope, shapes)?
-            } else {
-                infer(value, scope, shapes)?
-            };
-            let mut inner = scope.clone();
-            inner.push(vec![(name.clone(), Ref::Local(0), t)]);
-            glass_group_value(body, &inner, shapes)
-        }
-        _ => infer(e, scope, shapes),
-    }
-}
-
-/// Whether a value is a spacing as written: `"auto"`, a number, or a choice
-/// of them — so a `let` binding one is rewritten and one binding a condition
-/// is not.
-fn spacing_tree(e: &Expr) -> bool {
-    match e {
-        Expr::Str(s, _) => s == "auto",
-        Expr::Number(..) => true,
-        Expr::Unary(_, inner, _) => matches!(**inner, Expr::Number(..)),
-        Expr::Ternary(_, a, b, _) => spacing_tree(a) && spacing_tree(b),
-        Expr::Match { some, none, .. } => spacing_tree(some) && spacing_tree(none),
-        _ => false,
-    }
-}
-
-/// A style row is one CSS value space — a length or a keyword — so a style
-/// attribute's ternary or `match` may put a number in one arm and a string
-/// in the other; lowering checks each literal against the row and the
-/// runner converts each value; `none` clears a row, as a one-sided class does.
-/// Arms that disagree otherwise are refused as
-/// any expression's are. A `let` around the choice (a shared derive's or
-/// prop's) leaves its arms the value's.
-fn style_value(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeError> {
-    if matches!(e, Expr::None(_)) {
-        return Ok(Ty::Unknown);
-    }
-    if let Expr::Let {
-        name, value, body, ..
-    } = e
-    {
-        let t = infer(value, scope, shapes)?;
-        let mut inner = scope.clone();
-        inner.push(vec![(name.clone(), Ref::Local(0), t)]);
-        return style_value(body, &inner, shapes);
-    }
-    if !matches!(e, Expr::Ternary(..) | Expr::Match { .. }) {
-        return infer(e, scope, shapes);
-    }
-    let (ta, tb) = arms(e, scope, shapes, style_value)?;
-    let dimension = |t: &Ty| t == &Ty::Number || t.is_string();
-    match ta.unify(&tb) {
-        Some(t) => Ok(t),
-        None if dimension(&ta) && dimension(&tb) => Ok(Ty::Unknown),
-        None => Err(disagree(e, &ta, &tb)),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{can_unify, Ty};
-
-    #[test]
-    fn compatibility_preserves_unknowns_nested_types_and_action_wildcards() {
-        let atoms = vec![
-            Ty::Number,
-            Ty::String,
-            Ty::Bool,
-            Ty::Unit,
-            Ty::Unknown,
-            Ty::Record("A".into()),
-            Ty::Record("B".into()),
-            Ty::Action(vec![]),
-        ];
-        let mut types = atoms.clone();
-        for t in &atoms {
-            types.push(Ty::Option(Box::new(t.clone())));
-            types.push(Ty::List(Box::new(t.clone())));
-            types.push(Ty::Action(vec![t.clone()]));
-            types.push(Ty::Option(Box::new(Ty::List(Box::new(t.clone())))));
-            for u in &atoms {
-                types.push(Ty::Action(vec![t.clone(), u.clone()]));
-            }
-        }
-        for a in &types {
-            for b in &types {
-                assert_eq!(can_unify(a, b), a.unify(b).is_some(), "{a:?} / {b:?}");
-            }
-        }
-    }
-}
+#[path = "checks/values.rs"]
+mod values;
+use values::{glass_group_value, style_value};
 
 #[cfg(test)]
 #[path = "checks/list_maximum_tests.rs"]

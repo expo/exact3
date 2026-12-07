@@ -93,7 +93,40 @@ pub(super) fn undeclared(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
                 view.push(subject);
                 stack.extend(some.1.iter().chain(none));
             }
-            Node::Children { .. } => {}
+            Node::MatchArms {
+                subject,
+                outcome,
+                arms,
+                ..
+            } => {
+                view.push(subject);
+                if let Some(o) = outcome {
+                    if let Some(g) = &o.gate {
+                        view.push(g);
+                    }
+                }
+                for arm in arms {
+                    stack.extend(&arm.body);
+                }
+            }
+            Node::Let { value, body, .. } => {
+                view.push(value);
+                stack.extend(body);
+            }
+            Node::WithStyle { attrs, body, .. } => {
+                view.extend(attrs.iter().map(|a| &a.value));
+                stack.extend(body);
+            }
+            Node::Section {
+                attrs, when, body, ..
+            } => {
+                view.extend(attrs.iter().map(|a| &a.value));
+                if let Some(w) = when {
+                    view.push(w);
+                }
+                stack.extend(body);
+            }
+            Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
         }
     }
     let mut seen = BTreeSet::new();

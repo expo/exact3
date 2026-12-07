@@ -24,9 +24,13 @@ pub mod ast_routes;
 mod clock;
 mod colours;
 pub mod cst;
+mod cst_build;
 pub mod fmt;
+mod fmt_canonical;
+pub mod grammar_table;
 pub mod idioms;
 pub mod inline;
+pub mod lex_raw;
 pub mod lexer;
 pub mod members;
 mod midi;
@@ -60,16 +64,17 @@ pub use inline::{
 pub use lexer::{Lexer, Token, TokenKind};
 pub use midi::MidiStep;
 pub use module_decl::{ModuleDecl, ModuleKind, PlatformWords};
+pub use normalize_vnext::{normalize_merged, EXACT_RM_RESOURCE, EXACT_RM_SHAPE};
 pub use notfound::implicit_notfound;
 pub use parser::{
     is_launch, is_reserved, parse, parse_source, parse_source_all, parse_source_partial,
-    same_launch, Partial, SyntaxError,
+    parse_source_partial_raw, same_launch, Partial, SyntaxError,
 };
 pub use sequence::Sequence;
 pub use share::share_calls;
 pub use spans::VisitSpans;
 pub use test_steps::{CallFailure, FetchFailure};
-pub use walk::{Binds, Walk};
+pub use walk::{Binds, ChildLists, ChildListsMut, ScopedChildLists, ScopedChildListsMut, Walk};
 
 /// A token range in one source file. Lines and byte columns are 1-based.
 /// Expression extents describe nodes in the parsed file.
@@ -332,7 +337,8 @@ impl std::fmt::Display for TypeExpr {
             TypeExpr::Option(t, _) => write!(f, "option<{t}>"),
             TypeExpr::List(t, _) => write!(f, "{t}[]"),
             TypeExpr::BoundedList(t, max, _) => write!(f, "{t}[{max}]"),
-            TypeExpr::Action(ps, _) => {
+            TypeExpr::Action(None, _) => write!(f, "action"),
+            TypeExpr::Action(Some(ps), _) => {
                 write!(f, "action(")?;
                 for (i, p) in ps.iter().enumerate() {
                     if i > 0 {
@@ -342,6 +348,7 @@ impl std::fmt::Display for TypeExpr {
                 }
                 write!(f, ")")
             }
+            TypeExpr::Infer(_) => write!(f, "_"),
         }
     }
 }

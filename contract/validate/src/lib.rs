@@ -311,7 +311,9 @@ fn eval_ast_stmts(
                 eff.push((pc, EffectObs::Refresh(rid)));
             }
             Stmt::Call { body, .. } => eval_ast_stmts(arena, ctx, body, pc, eff)?,
-            Stmt::Match { .. } => return Err("statement `match` outside Stage 2".into()),
+            Stmt::Match { .. } | Stmt::MatchArms { .. } => {
+                return Err("statement `match` outside Stage 2".into())
+            }
         }
     }
     ctx.locals = saved;

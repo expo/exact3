@@ -599,6 +599,7 @@ fn evaluate(
 pub mod op {
     use super::*;
     pub use crate::callback::{bind, drop_local, filter, local, map};
+    pub use crate::expressions::equal;
     pub use crate::expressions::*;
     pub fn number(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         f.stack.push(Value::Number(f64::from_bits(s.operand)));
@@ -883,6 +884,13 @@ pub fn linked_body(bytes: &[u8]) -> Result<String, String> {
     }
     source.push_str("]\n");
     Ok(source)
+}
+
+/// Canonical `Opcode::Eq` value equality (`LLP 1223.002` D1): IEEE-754 numbers
+/// (`NaN === NaN` is `false`, `-0.0 === 0.0` is `true`), structural lists/records/options,
+/// and exact UTF-16/UTF-8 strings. Returns `None` on mismatched value kinds.
+pub fn equal(a: &Value, b: &Value) -> Option<bool> {
+    expressions::compare(a, b, false)
 }
 
 /// Substitution preserves the sign of zero, including within records and lists.

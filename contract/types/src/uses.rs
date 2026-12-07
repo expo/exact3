@@ -288,9 +288,80 @@ fn walk_use(
                 none_scope.push_region(None);
                 walk_uses(none, &none_scope, types, file, actions, sink);
             }
+            Node::MatchArms {
+                subject,
+                outcome,
+                arms,
+                ..
+            } => walk_uses_match_arms(
+                subject,
+                outcome.as_deref(),
+                arms,
+                scope,
+                types,
+                file,
+                actions,
+                sink,
+            )?,
+            Node::Let {
+                name, value, body, ..
+            } => walk_uses_let(name, value, body, scope, types, file, actions, sink),
+            Node::WithStyle { body, .. } | Node::Section { body, .. } => {
+                walk_uses(body, scope, types, file, actions, sink);
+            }
+            Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
         }
     }
     Ok(())
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn walk_uses_match_arms(
+    subject: &Expr,
+    outcome: Option<&contract_syntax::ast::vnext::OutcomeSubject>,
+    arms: &[contract_syntax::ViewMatchArm],
+    scope: &Scope,
+    types: &Types,
+    file: &File,
+    actions: bool,
+    sink: &mut Sink,
+) -> Result<(), TypeError> {
+    let kind = crate::match_arms::classify(subject, outcome, scope, &types.shapes)?;
+    for arm in arms {
+        let mut inner = scope.clone();
+        inner.push_region(None);
+        let binds = crate::match_arms::arm_bindings_lenient(&kind, &arm.pattern, &types.shapes);
+        if !binds.is_empty() {
+            inner.push(
+                binds
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, (b, t))| (b, Ref::Local(i as u32), t))
+                    .collect(),
+            );
+        }
+        walk_uses(&arm.body, &inner, types, file, actions, sink);
+    }
+    Ok(())
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn walk_uses_let(
+    name: &str,
+    value: &Expr,
+    body: &[Node],
+    scope: &Scope,
+    types: &Types,
+    file: &File,
+    actions: bool,
+    sink: &mut Sink,
+) {
+    let ty = infer(value, scope, &types.shapes).unwrap_or(Ty::Unknown);
+    let mut inner = scope.clone();
+    inner.push(vec![(name.to_owned(), Ref::Local(0), ty)]);
+    walk_uses(body, &inner, types, file, actions, sink);
 }
 
 /// Props and injects substitute the supplied expression into a handler.

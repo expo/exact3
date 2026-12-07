@@ -24,6 +24,13 @@ pub use collection::{
 mod activities;
 /// Build-time agent capability manifest and platform projections (LLP 1213.001).
 pub mod agent_manifest;
+mod assert_scenarios;
+/// Multi-file check and machine-applicable `exact_diag::Fix` edit harvesting (`LLP 1223.003` D2).
+pub mod edits;
+pub use edits::{
+    check_and_fix_path, check_path, check_path_source, CheckDiagnostic, CheckReport, DiagnosticFix,
+    FileReplacement, FixApplicability, TextReplacement,
+};
 mod excerpt;
 #[doc(hidden)]
 pub mod testing;
@@ -48,6 +55,9 @@ use lowered::{
 mod manifest;
 mod preflight;
 pub use preflight::{preflight, PreflightDiagnostic};
+/// Multi-file preview listing and hostless layout + a11y verification (`LLP 1223.003` D3).
+pub mod previews;
+pub use previews::{previews_path_json, verify_previews_path_json};
 mod map;
 mod midi;
 mod module_events;
@@ -125,7 +135,7 @@ pub use sources::{
 };
 pub use symbols::{editor_symbols_json, symbols_json, PartialSymbols};
 pub use typescript::{design_exports, typescript, typescript_exporting};
-pub use vnext::{previews_json, why_json};
+pub use vnext::{previews_json, why_json, why_path_json};
 /// The app's strings tables (LLP 1060 D1), `None` for an app without a
 /// `strings` directory, every refusal in one message: the bake reads grant
 /// purposes from them (LLP 1069.008 D1).
@@ -234,7 +244,7 @@ impl CompileError {
     /// no location is guessed from message text. `severity` is `"error"` for
     /// a refusal and `"warning"` for a warning (LLP 1116 D6).
     pub fn to_json(&self) -> String {
-        serde_json::json!({
+        let mut obj = serde_json::json!({
             "id": self.id,
             "severity": if self.is_warning() { "warning" } else { "error" },
             "message": self.message,
@@ -249,8 +259,30 @@ impl CompileError {
                 "end_col": related.span.end_col,
                 "note": related.note,
             })).collect::<Vec<_>>(),
-        })
-        .to_string()
+        });
+        if self.id == "type-hole" {
+            if let Some(info) = contract_types::HoleInfo::from_message(&self.message) {
+                obj["hole"] = serde_json::json!({
+                    "context": info.context,
+                    "expected": info.expected,
+                    "inScope": info.in_scope.iter().map(|(n, t)| serde_json::json!({
+                        "name": n,
+                        "type": t,
+                    })).collect::<Vec<_>>(),
+                    "candidates": info.candidates,
+                });
+            }
+        }
+        let fixes = crate::edits::fixes_for_compile_error(self);
+        if !fixes.is_empty() {
+            obj["fixes"] = serde_json::Value::Array(
+                fixes
+                    .iter()
+                    .map(crate::edits::DiagnosticFix::to_json_value)
+                    .collect(),
+            );
+        }
+        obj.to_string()
     }
 }
 /// Render all findings in their compiler order.
@@ -1276,7 +1308,17 @@ fn fact_shape(
 /// label is a resource's empty zero. A zero-area pressable is still refused
 /// if its own `width` or `height` is explicitly zero.
 fn lint<D: DataSource>(runner: &mut Runner<D>, answered: bool) -> Result<(), BakeError> {
-    let (w, h) = LINT_VIEWPORT;
+    lint_at(runner, LINT_VIEWPORT, answered)
+}
+
+/// Lay out the runner's first frame at an explicit `(width, height)` viewport and run
+/// the layout lint (`bake-layout`, `bake-scroll-unbounded`, `bake-zero-size`).
+pub(crate) fn lint_at<D: DataSource>(
+    runner: &mut Runner<D>,
+    viewport: (f32, f32),
+    answered: bool,
+) -> Result<(), BakeError> {
+    let (w, h) = viewport;
     let roots = runner.roots();
     for root in &roots {
         let site = runner.site_of(*root).map(|(site, _)| site);

@@ -248,7 +248,36 @@ impl<'a> Walk<'a> {
                     self.loops.pop();
                     self.locals.truncate(count);
                 }
-                Node::Use { .. } | Node::Children { .. } => {}
+                Node::MatchArms {
+                    tag, subject, arms, ..
+                } => {
+                    let deps = self.dependencies(subject);
+                    for arm in arms {
+                        let count = self.locals.len();
+                        for b in arm.pattern.bindings() {
+                            if b != "_" {
+                                self.bind(b, *tag, deps.clone());
+                            }
+                        }
+                        self.arm(*tag, false, &arm.body, false, None);
+                        self.locals.truncate(count);
+                    }
+                }
+                Node::Let {
+                    name, value, body, ..
+                } => {
+                    let count = self.locals.len();
+                    let deps = self.dependencies(value);
+                    self.bind(name, 0, deps);
+                    self.nodes(body);
+                    self.locals.truncate(count);
+                }
+                Node::WithStyle { body, .. } | Node::Section { body, .. } => self.nodes(body),
+                Node::Use { .. }
+                | Node::Children { .. }
+                | Node::Empty(_)
+                | Node::Hole(_)
+                | Node::Slot { .. } => {}
             }
         }
     }
@@ -416,14 +445,25 @@ impl<'a> Walk<'a> {
                     self.collect_dependencies(e, out);
                 }
             }
-            Expr::EnumMatch { subject, arms, .. } => {
+            Expr::EnumMatch {
+                subject,
+                outcome,
+                arms,
+                ..
+            } => {
                 self.collect_dependencies(subject, out);
+                if let Some(o) = outcome {
+                    if let Some(g) = &o.gate {
+                        self.collect_dependencies(g, out);
+                    }
+                }
                 for arm in arms {
                     self.collect_dependencies(&arm.body, out);
                 }
             }
+            Expr::OutcomeIs { subject, .. } => self.collect_dependencies(subject, out),
             Expr::Arrow { body, .. } => self.collect_dependencies(body, out),
-            Expr::Number(..) | Expr::Str(..) | Expr::Bool(..) | Expr::None(_) => {}
+            Expr::Number(..) | Expr::Str(..) | Expr::Bool(..) | Expr::None(_) | Expr::Hole(_) => {}
         }
     }
 

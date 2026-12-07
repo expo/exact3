@@ -21,6 +21,7 @@ mod refused;
 mod tail;
 mod uses;
 pub use tail::GraphBase;
+pub(crate) use uses::{apply as apply_use_lines, use_fixes as collect_use_fixes, UseLine};
 
 pub(crate) use refused::Refused;
 
@@ -334,6 +335,8 @@ impl Loader<'_> {
         let library = library::read(&self.sources, self.app_root);
         match self.scope() {
             Ok((mut file, mut scopes)) => {
+                contract_syntax::normalize_merged(&mut file)
+                    .map_err(|e| resolve(&self.sources, vec![e.into()]))?;
                 let escaped = contract_lower::params::escaped(&file, &owned);
                 if !escaped.is_empty() {
                     let all = escaped.into_iter().map(CompileError::from).collect();
@@ -848,7 +851,7 @@ impl Loader<'_> {
         // Every syntax refusal in this file, not only its first; what parsed
         // is still loaded and checked, unless the file's declarations
         // cannot be told apart.
-        let mut file = match contract_syntax::parse_source_partial(src, source_id) {
+        let mut file = match contract_syntax::parse_source_partial_raw(src, source_id) {
             Ok(file) => file,
             Err(partial) => {
                 let sources = &self.sources;
@@ -1086,6 +1089,13 @@ impl Loader<'_> {
                         .iter()
                         .map(|s| &s.name)
                         .chain(unit.file.enums.iter().map(|e| &e.name))
+                        .chain(
+                            unit.file
+                                .names
+                                .vnext()
+                                .into_iter()
+                                .flat_map(|v| v.enum_vocabs.keys()),
+                        )
                         .filter_map(move |name| unique_of[u].get(&(Kind::Call, name.clone())))
                 })
                 .cloned()

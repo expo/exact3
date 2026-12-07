@@ -62,10 +62,12 @@ fn authored_refusals_name_the_fix() {
     let not_a_switch = |found: &str| {
         format!("a `match` case is `some(x)` or `none`, found {found}: `match` takes an option; to choose by a value, compare it: `if x == \"a\"` in a view or an action, `x == \"a\" ? a : b` in an expression")
     };
+    // `match` on a plain `string` with string-literal/wildcard arms parses as multi-arm `match`
+    // and is refused at type-check time (`LLP 1223.001` D6).
     says(
         "fn label(f: string): string = match f { case \"unread\" => \"Unread\", case _ => \"All\" }\ncomponent App\n  view\n    text (label(\"unread\"))\n",
-        "syntax-expected",
-        &not_a_switch("a string"),
+        "type-match-subject",
+        "exhaustive `match` needs a declared `enum`, string `enum<...>`, or `resource`/`mutation` outcome, given `string`",
     );
     says(
         "component App\n  state f = 1\n  view\n    match f\n      case 1\n        text \"one\"\n      case none\n        text \"none\"\n",

@@ -311,12 +311,14 @@ dependencies = [
  "contract-lower",
  "contract-syntax",
  "contract-types",
+ "exact-core-eval",
  "exact-data",
  "exact-filesystem",
  "exact-forma",
  "exact-kernel",
  "exact-module-schema",
  "exact-motion",
+ "exact-num",
  "exact-plan",
  "exact-runner",
  "glob",
@@ -412,6 +414,7 @@ dependencies = [
  "exact-num",
  "exact-plan",
  "exact-route",
+ "exact-stdlib",
 ]
 
 [[package]]
@@ -1225,6 +1228,7 @@ dependencies = [
 name = "exact-cli"
 version = "0.1.0"
 dependencies = [
+ "contract",
  "contract-lower",
  "contract-syntax",
  "exact-apple-tool",

@@ -37,11 +37,14 @@ mod frame_commands;
 mod frames;
 mod geometry;
 mod held;
+/// Bidirectional typed-hole inference and candidate ranking (`LLP 1223.003` D1).
+pub mod holes;
 mod ids;
 mod injects;
 mod list_maximum;
 mod lists;
 mod literals;
+mod match_arms;
 mod media;
 mod mutations;
 mod payload;
@@ -51,6 +54,7 @@ pub mod placeholder;
 mod posts;
 mod properties;
 pub mod records;
+mod refinements;
 pub mod routes;
 mod selection;
 mod shadows;
@@ -59,8 +63,13 @@ use surface_arguments::SurfaceArguments;
 mod tagged_enums;
 mod tasks;
 pub use bounds::MAX_TYPE_DEPTH;
-pub use payload::{handler_arity_message, handler_parameters, handler_signature};
+pub use holes::HoleInfo;
+pub use payload::{
+    handler_accepts, handler_arity, handler_arity_message, handler_parameters, handler_payload,
+    handler_signature, is_handler, HANDLERS,
+};
 pub use selection::event_record;
+pub use url::normalize_http_origin;
 /// The strings call and the tables it is checked against (LLP 1060).
 pub mod strings;
 /// Cross-host URL-scheme admission table (LLP 1191 D2.4).
@@ -102,8 +111,8 @@ pub enum Ty {
     BoundedList(Box<Ty>, u32),
     /// A shape, by name.
     Record(String),
-    /// An action reference with its parameter types.
-    Action(Vec<Ty>),
+    /// An action reference with optional explicit parameter types (`None` = bare `action` wildcard; `Some([])` = explicit `action()`).
+    Action(Option<Vec<Ty>>),
     /// Not yet known (only inside an `option` from `none`, a `list` from
     /// `[]`, or an untyped parameter).
     Unknown,
@@ -129,7 +138,7 @@ impl Ty {
         match self {
             Ty::Unknown => false,
             Ty::Option(t) | Ty::List(t) | Ty::BoundedList(t, _) => t.is_complete(),
-            Ty::Action(ps) => ps.iter().all(Ty::is_complete),
+            Ty::Action(ps) => ps.as_deref().unwrap_or(&[]).iter().all(Ty::is_complete),
             _ => true,
         }
     }
@@ -174,6 +183,7 @@ pub const MAX_REFUSALS: usize = 20;
 #[derive(Debug, Default)]
 pub(crate) struct Sink {
     pub(crate) errors: Vec<TypeError>,
+    pub(crate) holes: BTreeMap<Span, HoleInfo>,
     surfaces: Option<SurfaceArguments>,
 }
 
@@ -188,8 +198,9 @@ impl Sink {
                 id => id,
             }
         }
-        if self.errors.len() >= MAX_REFUSALS
-            || (!self.errors.is_empty() && e.message.contains("`?`"))
+        let is_hole = e.id == "type-hole";
+        if (!is_hole && self.errors.len() >= MAX_REFUSALS)
+            || (!is_hole && !self.errors.is_empty() && e.message.contains("`?`"))
             || self
                 .errors
                 .iter()
@@ -316,7 +327,7 @@ impl Shapes {
                         // Bare `action` is an action prop of inferred arity
                         // (LLP 1006 §2). Near-prefix names are ordinary
                         // unknown types, never action typos accepted silently.
-                        Ty::Action(Vec::new())
+                        Ty::Action(None)
                     } else {
                         return Err(self.unknown_type(other, *span));
                     }
@@ -327,7 +338,21 @@ impl Shapes {
             TypeExpr::BoundedList(inner, maximum, _) => {
                 Ty::BoundedList(Box::new(self.resolve_unbounded(inner)?), maximum.get())
             }
-            TypeExpr::Action(ps, _) => self.resolve_action_ty(ps)?,
+            TypeExpr::Action(None, _) => {
+                if self.map.contains_key("action") {
+                    Ty::Record("action".into())
+                } else {
+                    Ty::Action(None)
+                }
+            }
+            TypeExpr::Action(Some(ps), _) => self.resolve_action_ty(ps)?,
+            TypeExpr::Infer(span) => {
+                return err(
+                    "type-inferred-shape",
+                    "cannot infer shape here: declare `source` shape or write `as shape T`",
+                    *span,
+                );
+            }
         })
     }
 
@@ -628,11 +653,18 @@ impl Types {
                 Ty::Option(Box::new(ct.mutations[i].clone())),
             ));
         }
-        for (i, a) in c.actions.iter().enumerate() {
+        if self
+            .shapes
+            .map
+            .contains_key(contract_syntax::EXACT_RM_SHAPE)
+            && !names
+                .iter()
+                .any(|(n, _, _)| n == contract_syntax::EXACT_RM_RESOURCE)
+        {
             names.push((
-                a.name.clone(),
-                Ref::Action(i as u32),
-                Ty::Action(ct.actions[i].clone()),
+                contract_syntax::EXACT_RM_RESOURCE.into(),
+                Ref::Resource(u32::MAX),
+                Ty::Record(contract_syntax::EXACT_RM_SHAPE.into()),
             ));
         }
         if self.shapes.route_components.contains(&c.name) {
@@ -645,6 +677,13 @@ impl Types {
                     ));
                 }
             }
+        }
+        for (i, a) in c.actions.iter().enumerate() {
+            names.push((
+                a.name.clone(),
+                Ref::Action(i as u32),
+                Ty::Action(Some(ct.actions[i].clone())),
+            ));
         }
         let mut scope = Scope {
             component: Arc::from(c.name.as_str()),
@@ -804,7 +843,20 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
                 *span,
             )
         }
-        Expr::Ident(name, _) if name == contract_syntax::TYPED_HOLE_IDENT => Ty::Unknown,
+        Expr::Hole(_) => Ty::Unknown,
+        Expr::OutcomeIs { subject, span, .. } => {
+            let t = infer(subject, scope, shapes)?;
+            if t == Ty::Unknown {
+                return Ok(Ty::Bool);
+            }
+            return err(
+                "type-outcome-subject",
+                format!(
+                    "`is Ok|Pending|Failed|Idle` requires an unshadowed `resource` or `mutation`, given `{t}`"
+                ),
+                *span,
+            );
+        }
         Expr::Ident(name, span) => match scope.lookup(name) {
             Some(_) if shapes.collections.as_ref().is_some_and(|c| c.reads.contains(span)) => {
                 return err(
@@ -1011,9 +1063,18 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
         } => tagged_enums::infer_variant(enum_name, variant, args, *span, scope, shapes)?,
         Expr::EnumMatch {
             subject,
+            outcome,
             arms,
             span,
-        } => tagged_enums::infer_match(e, subject, arms, *span, scope, shapes)?,
+        } => match_arms::infer_expr_match(
+            e,
+            subject,
+            outcome.as_deref(),
+            arms,
+            *span,
+            scope,
+            shapes,
+        )?,
         Expr::Let {
             name, value, body, ..
         } => {
@@ -1236,7 +1297,9 @@ pub fn check_declarations(
 /// Check a file: shared declarations, then every component. The first
 /// refusal, as [`check_all`] orders them.
 pub fn check(file: &File, style_attr: fn(&str) -> bool) -> Result<Checked<'_>, TypeError> {
-    check_with_sites(file, (false, true), style_attr, None).map_err(|mut all| all.swap_remove(0))
+    check_with_sites(file, (false, true), style_attr, None)
+        .0
+        .map_err(|mut all| all.swap_remove(0))
 }
 
 /// Check a file and report every independent refusal (at most
@@ -1249,6 +1312,20 @@ pub fn check_all(
     style_attr: fn(&str) -> bool,
     strings: Option<Arc<strings::Strings>>,
 ) -> Result<Checked<'_>, Vec<TypeError>> {
+    check_with_sites(file, (mapped, true), style_attr, strings).0
+}
+
+/// Like [`check_all`], also returning the typed [`HoleInfo`] map collected directly by the
+/// hole pass so callers (`contract check`, `exact check`) never re-parse diagnostic prose.
+pub fn check_all_with_holes(
+    file: &File,
+    mapped: bool,
+    style_attr: fn(&str) -> bool,
+    strings: Option<Arc<strings::Strings>>,
+) -> (
+    Result<Checked<'_>, Vec<TypeError>>,
+    BTreeMap<Span, HoleInfo>,
+) {
     check_with_sites(file, (mapped, true), style_attr, strings)
 }
 
@@ -1258,7 +1335,7 @@ pub fn check_all_for_verification(
     style_attr: fn(&str) -> bool,
     strings: Option<Arc<strings::Strings>>,
 ) -> Result<Checked<'_>, Vec<TypeError>> {
-    check_with_sites(file, (true, false), style_attr, strings)
+    check_with_sites(file, (true, false), style_attr, strings).0
 }
 
 fn check_with_sites(
@@ -1266,16 +1343,27 @@ fn check_with_sites(
     (capture_sites, capture_callers): (bool, bool),
     style_attr: fn(&str) -> bool,
     strings: Option<Arc<strings::Strings>>,
-) -> Result<Checked<'_>, Vec<TypeError>> {
+) -> (
+    Result<Checked<'_>, Vec<TypeError>>,
+    BTreeMap<Span, HoleInfo>,
+) {
     if file.components.is_empty() {
-        return Err(vec![TypeError {
-            id: "analyze-no-component",
-            message: "a file needs a component".into(),
-            span: Span::point(1, 1),
-        }]);
+        return (
+            Err(vec![TypeError {
+                id: "analyze-no-component",
+                message: "a file needs a component".into(),
+                span: Span::point(1, 1),
+            }]),
+            BTreeMap::new(),
+        );
     }
-    let mut shapes = check_declarations(file, strings).map_err(|e| vec![e])?;
-    account::partition(file).map_err(|e| vec![e])?;
+    let mut shapes = match check_declarations(file, strings) {
+        Ok(s) => s,
+        Err(e) => return (Err(vec![e]), BTreeMap::new()),
+    };
+    if let Err(e) = account::partition(file) {
+        return (Err(vec![e]), BTreeMap::new());
+    }
     shapes.style_attr = Some(style_attr);
     // A call naming both a host command and an action in its component's
     // scope, refused before anything expands (LLP 1089 D1).
@@ -1323,7 +1411,7 @@ fn check_with_sites(
             span: e.span,
         });
     }
-    check_children(&called, &mut types, &mut sink);
+    vnext::check_children(&called, &mut types, &mut sink);
     // The root is checked against its inlined view, so a handler's real call
     // site (behind a child's prop) types the action's parameters.
     // The expanded root (LLP 1017 P4c): the inlined view plus every stateful
@@ -1345,7 +1433,7 @@ fn check_with_sites(
     if let Some(collections) = &types.shapes.collections {
         if let Err(e) = collections::check_placements(collections, &expanded, file) {
             sink.push(e);
-            return Err(sink.errors);
+            return (Err(sink.errors), sink.holes);
         }
     }
     sink.surfaces = capture_sites.then(BTreeMap::new);
@@ -1356,108 +1444,22 @@ fn check_with_sites(
     // What lowering lowers: each caller's names renamed apart from what its
     // callees read, after the checks spoke in the author's (LLP 1089 D7).
     contract_syntax::hygiene(&mut expanded, file);
+    let holes = sink.holes;
     if sink.errors.is_empty() {
-        Ok(Checked {
-            file,
-            types,
-            expanded,
-        })
+        (
+            Ok(Checked {
+                file,
+                types,
+                expanded,
+            }),
+            holes,
+        )
     } else {
         let mut errors = uses::prefer_call_sites(sink.errors, independent, file, &types, &expanded);
         for e in &mut errors {
             records::nominal(e, &types.shapes, file);
         }
-        Err(errors)
-    }
-}
-
-/// Children are views over their props, checked standalone before the
-/// root inlines them, so an error in a child is reported in its own terms.
-fn check_children(file: &File, types: &mut Types, sink: &mut Sink) {
-    // A child may own `state`, `derive`, and `action` (LLP 1017 P4c: its
-    // instances' own), never a `resource`, `mutation`, or `task` — a row
-    // must not open N requests, and only the root has a clock — but it may
-    // read the device's facts, which open none (`DEVICE_FACTS`).
-    for c in file.components.iter().skip(1) {
-        let is_route_comp = types.shapes.route_components.contains(&c.name);
-        let data = c
-            .resources
-            .iter()
-            .any(|r| !contract_syntax::inline::reads_device(r));
-        if (!is_route_comp && data) || !c.mutations.is_empty() || !c.tasks.is_empty() {
-            let span = if !is_route_comp {
-                c.resources
-                    .iter()
-                    .find(|r| !contract_syntax::inline::reads_device(r))
-                    .map(|r| r.span)
-            } else {
-                None
-            }
-            .or(c.mutations.first().map(|m| m.span))
-            .or(c.tasks.first().map(|t| t.span))
-            .unwrap_or(c.span);
-            sink.push(TypeError {
-                id: "type-child-resource",
-                // The rule and the root lead: a root written
-                // below its helpers reads as the child.
-                message: tasks::child_owns(&file.components[0].name, c),
-                span,
-            });
-        } else if is_route_comp && data {
-            let state_names: std::collections::BTreeSet<&str> =
-                c.states.iter().map(|s| s.name.as_str()).collect();
-            let resolved_derives = contract_syntax::inline::resolved_derives(c).unwrap_or_default();
-            let state_derives: std::collections::BTreeSet<&str> = resolved_derives
-                .iter()
-                .filter(|(_, e)| {
-                    e.walk().any(
-                        |n| matches!(n, Expr::Ident(id, _) if state_names.contains(id.as_str())),
-                    )
-                })
-                .map(|(d, _)| d.name.as_str())
-                .collect();
-            for r in c
-                .resources
-                .iter()
-                .filter(|r| !contract_syntax::inline::reads_device(r))
-            {
-                if r.keep {
-                    sink.push(TypeError {
-                        id: "type-route-resource-keep",
-                        message: format!(
-                            "route resource `{}` is visit-owned and cannot declare `keep`",
-                            r.name
-                        ),
-                        span: r.span,
-                    });
-                }
-                for expr in r.args.iter().chain(&r.gate) {
-                    if let Some(bad) = expr.walk().find_map(|n| match n {
-                        Expr::Ident(id, sp)
-                            if state_names.contains(id.as_str())
-                                || state_derives.contains(id.as_str()) =>
-                        {
-                            Some((id.as_str(), *sp))
-                        }
-                        _ => None,
-                    }) {
-                        sink.push(TypeError {
-                            id: "type-route-resource-state",
-                            message: format!(
-                                "route resource `{}` cannot read visit-local state `{}`: pass it as a route query parameter or root state",
-                                r.name, bad.0
-                            ),
-                            span: bad.1,
-                        });
-                        break;
-                    }
-                }
-            }
-        }
-    }
-    for c in file.components.iter().skip(1) {
-        let ct = component::check_component(c, types, None, sink);
-        types.components.push(ct);
+        (Err(errors), holes)
     }
 }
 

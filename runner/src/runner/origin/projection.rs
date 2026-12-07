@@ -432,7 +432,7 @@ impl<D: DataSource> Runner<D> {
             ..*env
         };
         for gate in row.gate.iter() {
-            self.record_projection(self.plan.arg(gate).expr, &top);
+            self.record_projection(self.plan.arg(gate).expr, env);
         }
         let Some(member) = self.member(i) else {
             return;

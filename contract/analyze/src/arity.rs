@@ -367,7 +367,7 @@ impl Graph<'_> {
         let target = match reference {
             Ref::Action(_) => Target::Action {
                 name: name.clone(),
-                params: params.clone(),
+                params: params.clone().unwrap_or_default(),
             },
             Ref::Prop(pi) => Target::Interface(self.params[ci][pi as usize]?),
             _ => return None,
@@ -507,6 +507,37 @@ impl Graph<'_> {
                     scope.pop();
                     self.nodes(ci, none, scope, providers)?;
                 }
+                Node::MatchArms { arms, .. } => {
+                    for arm in arms {
+                        scope.push_region(None);
+                        let binds: Vec<_> = arm
+                            .pattern
+                            .bindings()
+                            .iter()
+                            .filter(|b| b.as_str() != "_")
+                            .enumerate()
+                            .map(|(i, b)| (b.clone(), Ref::Local(i as u32), Ty::Unknown))
+                            .collect();
+                        let pushed = !binds.is_empty();
+                        if pushed {
+                            scope.push(binds);
+                        }
+                        self.nodes(ci, &arm.body, scope, providers)?;
+                        if pushed {
+                            scope.pop();
+                        }
+                        scope.pop();
+                    }
+                }
+                Node::Let { name, body, .. } => {
+                    scope.push(vec![(name.clone(), Ref::Local(0), Ty::Unknown)]);
+                    self.nodes(ci, body, scope, providers)?;
+                    scope.pop();
+                }
+                Node::WithStyle { body, .. } | Node::Section { body, .. } => {
+                    self.nodes(ci, body, scope, providers)?;
+                }
+                Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
             }
         }
         Ok(())

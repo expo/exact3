@@ -56,6 +56,31 @@ pub fn migrate(src: &str) -> Result<String, Vec<SyntaxError>> {
     Ok(after)
 }
 
+/// Byte-offset edits for every retired spelling found in `src` (`LLP 1223.003` D2).
+pub fn retired_edits(src: &str) -> Vec<(usize, usize, String)> {
+    let (_, edits) = crate::parser::parsed_with_edits(src, 0);
+    let mut starts = vec![0usize];
+    starts.extend(src.match_indices('\n').map(|(i, _)| i + 1));
+    let offset = |span: Span, end: bool| -> usize {
+        let base = starts
+            .get((span.line as usize).saturating_sub(1))
+            .copied()
+            .unwrap_or(src.len());
+        let col = if end { span.end_col } else { span.col };
+        let mut at = (base + col.saturating_sub(1) as usize).min(src.len());
+        while at > 0 && !src.is_char_boundary(at) {
+            at -= 1;
+        }
+        at
+    };
+    let mut out: Vec<_> = edits
+        .into_iter()
+        .map(|e| (offset(e.start, false), offset(e.end, true), e.text))
+        .collect();
+    out.sort_by_key(|(start, end, _)| (*start, *end));
+    out
+}
+
 /// Whether a diagnostic names a retired spelling repaired by this migrator.
 pub fn is_retired(id: &str) -> bool {
     matches!(

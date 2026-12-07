@@ -108,13 +108,7 @@ pub(crate) fn unreachable(view: &[Node], styles: &[StyleDecl], out: &mut Vec<Low
                 stack.extend(children.iter().rev().map(|c| (c, accent)));
                 continue;
             }
-            Node::When {
-                then, otherwise, ..
-            } => then.iter().chain(otherwise).collect(),
-            Node::Each { body, .. } => body.iter().collect(),
-            Node::Match { some, none, .. } => some.1.iter().chain(none).collect(),
-            Node::Use { children, .. } => children.iter().collect(),
-            Node::Children { .. } => Vec::new(),
+            other => other.child_lists().flatten().collect(),
         };
         stack.extend(children.into_iter().rev().map(|c| (c, around)));
     }

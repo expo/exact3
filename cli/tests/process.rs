@@ -134,3 +134,114 @@ fn an_argument_that_is_not_unicode_is_refused_in_an_envelope() {
     assert_eq!(envelope["findings"][0]["id"], "cli.argument-encoding");
     assert_eq!(envelope["receipt"]["argv"][2], "cli.\u{fffd}id");
 }
+
+#[test]
+fn exact_check_json_piped_into_exact_fix_stdin_repairs_in_one_shot() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("exact_check_fix_pipe_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    std::fs::write(
+        dir.join("parts.contract"),
+        "component Badge(label: string) {\n  view {\n    text(label)\n  }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("app.contract"),
+        "component App {\n  state n: number = 0\n  action inc { n = n + 1 }\n  view {\n    row(alignItems=\"center\") {\n      hstack {\n        Badge(label=\"ok\")\n      }\n      button(\"Go\", onClick=inc)\n    }\n  }\n}\n",
+    )
+    .unwrap();
+
+    // First check: exits 1 (`findings`, never 4 `cli.internal`), emits exact_diag::Fix edits.
+    let check1 = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .args(["check", "app.contract", "--json"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert_eq!(
+        check1.status.code(),
+        Some(1),
+        "expected exit 1 (findings), stderr: {}",
+        String::from_utf8_lossy(&check1.stderr)
+    );
+    let env1: serde_json::Value = serde_json::from_slice(&check1.stdout).unwrap();
+    assert_eq!(env1["verdict"], "findings");
+    assert!(
+        env1["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|f| f["id"] != "cli.internal"),
+        "exact check must never emit cli.internal: {env1}"
+    );
+
+    // Pipe check JSON straight into `exact fix - --json`.
+    let mut fix_child = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .args(["fix", "-", "--json"])
+        .current_dir(&dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    fix_child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(&check1.stdout)
+        .unwrap();
+    let fix_out = fix_child.wait_with_output().unwrap();
+    assert_eq!(
+        fix_out.status.code(),
+        Some(0),
+        "exact fix - must succeed, stdout={}, stderr={}",
+        String::from_utf8_lossy(&fix_out.stdout),
+        String::from_utf8_lossy(&fix_out.stderr)
+    );
+
+    // Re-check after one-shot pipe: exits 0 (pass)!
+    let check2 = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .args(["check", "app.contract", "--json"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert_eq!(
+        check2.status.code(),
+        Some(0),
+        "re-check after `exact check --json | exact fix -` must exit 0, stdout={}",
+        String::from_utf8_lossy(&check2.stdout)
+    );
+
+    // Structured `?` hole parity in `exact check --json`: emits typed `result.holes` and
+    // populates `expected` / `actual: "?"` on the `exact_diag::Diagnostic`.
+    std::fs::write(
+        dir.join("hole.contract"),
+        "component App {\n  state msg: string = \"hi\"\n  view {\n    text(?)\n  }\n}\n",
+    )
+    .unwrap();
+    let check_hole = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .args(["check", "hole.contract", "--json"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert_eq!(check_hole.status.code(), Some(1));
+    let hole_env: serde_json::Value = serde_json::from_slice(&check_hole.stdout).unwrap();
+    let holes = hole_env["result"]["holes"]
+        .as_array()
+        .expect("exact check --json must emit result.holes array");
+    assert_eq!(holes.len(), 1, "{hole_env}");
+    assert_eq!(holes[0]["expected"], "string", "{hole_env}");
+    assert_eq!(
+        holes[0]["candidates"],
+        serde_json::json!(["msg"]),
+        "{hole_env}"
+    );
+    assert_eq!(hole_env["findings"][0]["expected"], "string", "{hole_env}");
+    assert_eq!(hole_env["findings"][0]["actual"], "?", "{hole_env}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -19,14 +19,18 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+mod a11y_merge;
 mod alert_parts;
 pub mod anatomy;
+mod asserts;
+pub use asserts::{compile_assert_plan, AssertItem};
 mod atoms;
 mod box_transform;
 mod bundled;
 pub use bundled::image_svg_paths;
 mod buttons;
 mod cells;
+mod chrome;
 mod class;
 mod collection;
 mod components;
@@ -67,6 +71,7 @@ mod intersect;
 mod keyframes;
 mod lint;
 mod live_time;
+mod match_view;
 mod media;
 mod menu_rows;
 mod menus;
@@ -192,8 +197,8 @@ use exact_kernel::{NodeType, StyleId};
 use exact_plan::asm::Asm;
 use exact_plan::builder::PlanBuilder;
 use exact_plan::{
-    ArmsId, BindingKind, BindingsRow, Code, EventKind, NodesId, Plan, RegionKind, StacksId,
-    TypeKind, TypesId, Value,
+    ArmsId, BindingKind, BindingsRow, Code, EventKind, NodesId, Plan, StacksId, TypeKind, TypesId,
+    Value,
 };
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -343,6 +348,7 @@ pub(crate) struct Lowerer<'a> {
     /// Active route arm name when lowering `if e.name == "<route>"` inside a route stack loop.
     route_arm_name: Option<String>,
     host_transforms: std::collections::BTreeSet<(Span, u32)>,
+    pub(crate) inherited_styles: Vec<Vec<Attr>>,
     pub(crate) components: components::Compiled<'a>,
 }
 
@@ -455,6 +461,7 @@ fn lower_with_sites(
         route_entry_var: None,
         route_arm_name: None,
         host_transforms: Default::default(),
+        inherited_styles: Vec::new(),
         arm_scopes: BTreeMap::new(),
         font_stacks: BTreeMap::new(),
         declared_fonts: BTreeMap::new(),
@@ -547,74 +554,7 @@ fn lower_body<'a>(
     l.declare_decorations(file)?;
     l.declare_atoms(file)?;
     // Styles: rows only, literal only (the parser holds the second), by name.
-    for s in &file.styles {
-        for a in &s.attrs {
-            // A state part's row is checked as the row it is; `:active`
-            // targets resolve directly, and which rows a state takes is the
-            // fold's (`states`, LLP 1121 D8).
-            let target = if a.name == states::PRESS_OPACITY_TO {
-                None
-            } else {
-                tags::attr_valued(&a.name, &a.value).or_else(|| {
-                    contract_syntax::state::state_of(&a.name)
-                        .filter(|(_, row)| *row != states::PRESS_OPACITY_TO)
-                        .and_then(|(_, row)| tags::attr_valued(row, &a.value))
-                })
-            };
-            let hidden_press_opacity = contract_syntax::state::state_of(&a.name)
-                .map_or(a.name.as_str(), |(_, row)| row)
-                == states::PRESS_OPACITY_TO;
-            match target {
-                Some(tags::AttrTarget::Styles(_) | tags::AttrTarget::Flex | tags::AttrTarget::Shorthand) => {}
-                Some(tags::AttrTarget::Prop(p)) if p.styleable() => {} // LLP 1069.011 D12, 1081 Q3
-                // A list's projection, chosen when the view compiles from its class's rows
-                // with its own; `grouped::style` keeps it to a `list` after the expansion.
-                Some(tags::AttrTarget::Prop(exact_kernel::PropId::ListStyle)) => {}
-                Some(_) => l.errors.push(LowerError {
-                    id: "lower-style-attr",
-                    message: format!(
-                        "`{}` cannot be in `style {}`: a style holds style rows and styleable props (`backgroundMaterial`, `glassGroup`, `buttonStyle`, a list's `listStyle`) only — no `testId`, no handlers, no other props",
-                        a.name, s.name
-                    ),
-                    span: a.span,
-                }),
-                None => {
-                    let hint = hidden_press_opacity
-                        .then(|| "; the press's opacity is `opacity` in an `:active` part (LLP 1121 D8)".to_string())
-                        .or_else(|| fields::placeholder_hint(&a.name))
-                        .or_else(|| lint::css_hint(&a.name))
-                        .or_else(|| tags::renamed(&a.name).map(|n| {
-                            if n.starts_with(":active ") { lint::active_migration_hint(&a.name, n) }
-                            else { format!("; `{}` is spelled `{n}` here", a.name) }
-                        }))
-                        .or_else(|| tags::similar_attr(&a.name, true).map(|n| format!("; did you mean `{n}`?")))
-                        .unwrap_or_default();
-                    l.errors.push(LowerError {
-                        id: "lower-unknown-attr",
-                        message: format!("`style {}` has no attribute `{}`{hint}", s.name, a.name),
-                        span: a.span,
-                    });
-                }
-            }
-        }
-        let capture = l
-            .sites
-            .as_ref()
-            .is_some_and(|sites| sites.capture_omissions);
-        let (kept, omitted) = l.partition_inherited(&s.attrs, capture);
-        if omitted.is_empty() {
-            l.omitted_styles.remove(&s.name);
-        } else {
-            l.omitted_styles.insert(s.name.clone(), omitted);
-        }
-        if l.styles.insert(s.name.clone(), kept).is_some() {
-            l.errors.push(LowerError {
-                id: "lower-style-duplicate",
-                message: format!("`style {}` is declared twice", s.name),
-                span: s.span,
-            });
-        }
-    }
+    l.declare_styles(file);
     // Each component's parts and the rows its classes bring them (LLP 1139 D2).
     l.check_anatomy(file);
     let refused = l.declare_keyframes(file);
@@ -795,10 +735,19 @@ fn lower_body<'a>(
             root.span,
         ));
     }
-    if view.len() != 1 {
+    // Peel transparent lexical wrappers (`Node::Let`, `Node::WithStyle`) that emit no DOM/Plan
+    // wrapper node when verifying the single-element root invariant (`LLP 1223.001` D2/D5).
+    let mut root_view = view;
+    while root_view.len() == 1 {
+        match &root_view[0] {
+            Node::Let { body, .. } | Node::WithStyle { body, .. } => root_view = body,
+            _ => break,
+        }
+    }
+    if root_view.len() != 1 {
         // LLP 1116.018: a message that names no edit lets a repair regroup
         // the screen and drop what does not fit; this one keeps every node.
-        let names: Vec<String> = view
+        let names: Vec<String> = root_view
             .iter()
             .map(|n| match n {
                 Node::Element { tag, .. } => format!("`{tag}`"),
@@ -810,17 +759,17 @@ fn lower_body<'a>(
             "lower-one-root",
             format!(
                 "wrap the view's {} top-level nodes ({}) in one `column` to stack them, or one `row` to put them side by side, each node unchanged under it: the root view is exactly one node",
-                view.len(),
+                root_view.len(),
                 names.join(", ")
             ),
-            view.get(1).map_or(root.span, Node::span),
+            root_view.get(1).map_or(root.span, Node::span),
         ));
     }
-    if !matches!(view[0], Node::Element { .. }) {
+    if !matches!(root_view[0], Node::Element { .. }) {
         return Err(err_one(
             "lower-root-region",
             "the root of a view is a node; an `if`, `for`, or `match` cannot be the root (LLP 1010 §1: a keyed root could not reorder) — put it inside a `column` or a `main`",
-            view[0].span(),
+            root_view[0].span(),
         ));
     }
     if theme::retained::stops_before_view() {
@@ -1007,10 +956,11 @@ impl<'a> Lowerer<'a> {
                 let group = parent_tag == Some("dl") && tables::is_div(step.tag);
                 let in_dl_group = std::mem::replace(&mut self.in_dl_group, group);
                 let route_entry_var = self.route_entry_var.take();
-                let lowered = self.nodes(
+                let lowered = self.nodes_ordered(
                     step.children.as_ref(),
                     Some(step.id),
                     arm,
+                    &mut 0,
                     scope,
                     locals,
                     Some(step.tag),
@@ -1044,29 +994,24 @@ impl<'a> Lowerer<'a> {
                 otherwise,
                 span,
             } => {
-                let subject = self.expr_code(cond, scope, locals)?;
-                let key = self.when_key(svg_limit, cond);
-                let (_r, arms) =
-                    self.b
-                        .region(RegionKind::When, parent, arm, order, subject, key, 2);
-                if let Some(sites) = &mut self.sites {
-                    sites.region(*tag, *span, self.components.active_instance);
-                }
-                let mut inner = scope.clone();
-                inner.push_none();
-                self.arm_scopes.insert((*tag, 0), (arms[0], inner.clone()));
-                self.arm_scopes.insert((*tag, 1), (arms[1], inner.clone()));
-                let prev_arm = if self.route_entry_var.is_some() {
-                    routes::route_arm_match(cond).map(|name| self.route_arm_name.replace(name))
-                } else {
-                    None
-                };
-                let then_res = self.nodes(then, None, Some(arms[0]), &inner, locals, parent_tag);
+                let (arm0, arm1, inner, prev_arm) = self.prepare_when(
+                    *tag, cond, *span, parent, arm, order, scope, locals, svg_limit,
+                )?;
+                let then_res =
+                    self.nodes_ordered(then, None, Some(arm0), &mut 0, &inner, locals, parent_tag);
                 if let Some(old) = prev_arm {
                     self.route_arm_name = old;
                 }
                 then_res?;
-                self.nodes(otherwise, None, Some(arms[1]), &inner, locals, parent_tag)
+                self.nodes_ordered(
+                    otherwise,
+                    None,
+                    Some(arm1),
+                    &mut 0,
+                    &inner,
+                    locals,
+                    parent_tag,
+                )
             }
             Node::Each {
                 tag,
@@ -1077,26 +1022,21 @@ impl<'a> Lowerer<'a> {
                 body,
                 span,
             } => {
-                let (subject, list_ty) = self.origin_subject(list, scope, locals)?;
-                let mut inner = scope.clone();
-                inner.push_each_of(var, index.as_deref(), list_ty);
-                let key = self.expr_code(key, &inner, locals)?;
-                let (region, arms) =
-                    self.b
-                        .region(RegionKind::Each, parent, arm, order, subject, key, 1);
-                if let Some(origin) = &mut self.origin {
-                    origin.set_region(list, region);
-                }
-                if let Some(sites) = &mut self.sites {
-                    sites.region(*tag, *span, self.components.active_instance);
-                }
-                self.arm_scopes.insert((*tag, 0), (arms[0], inner.clone()));
-                let is_stack = self
-                    .declared_routes
-                    .as_ref()
-                    .is_some_and(|m| routes::is_stack_list(list, &m.slot));
-                let prev_entry = is_stack.then(|| self.route_entry_var.replace(var.clone()));
-                let res = self.nodes(body, None, Some(arms[0]), &inner, locals, parent_tag);
+                let (arm0, inner, prev_entry) = self.prepare_each(
+                    *tag,
+                    var,
+                    index.as_deref(),
+                    list,
+                    key,
+                    *span,
+                    parent,
+                    arm,
+                    order,
+                    scope,
+                    locals,
+                )?;
+                let res =
+                    self.nodes_ordered(body, None, Some(arm0), &mut 0, &inner, locals, parent_tag);
                 if let Some(old) = prev_entry {
                     self.route_entry_var = old;
                 }
@@ -1109,32 +1049,90 @@ impl<'a> Lowerer<'a> {
                 none,
                 span,
             } => {
-                let (code, subject_ty) = self.typed_code(subject, scope, locals)?;
-                let unit = self.b.constant(&Value::Unit);
-                let (_r, arms) =
-                    self.b
-                        .region(RegionKind::Match, parent, arm, order, code, unit, 2);
-                if let Some(sites) = &mut self.sites {
-                    sites.region(*tag, *span, self.components.active_instance);
-                }
-                let mut some_scope = scope.clone();
-                some_scope.push_some_of(&some.0, subject_ty);
-                self.arm_scopes
-                    .insert((*tag, 0), (arms[0], some_scope.clone()));
-                self.nodes(
+                let (arm0, arm1, some_scope, none_scope) = self.prepare_match(
+                    *tag, subject, &some.0, *span, parent, arm, order, scope, locals,
+                )?;
+                self.nodes_ordered(
                     &some.1,
                     None,
-                    Some(arms[0]),
+                    Some(arm0),
+                    &mut 0,
                     &some_scope,
                     locals,
                     parent_tag,
                 )?;
-                let mut none_scope = scope.clone();
-                none_scope.push_none();
-                self.arm_scopes
-                    .insert((*tag, 1), (arms[1], none_scope.clone()));
-                self.nodes(none, None, Some(arms[1]), &none_scope, locals, parent_tag)
+                self.nodes_ordered(
+                    none,
+                    None,
+                    Some(arm1),
+                    &mut 0,
+                    &none_scope,
+                    locals,
+                    parent_tag,
+                )
             }
+            Node::MatchArms {
+                tag,
+                subject,
+                outcome,
+                arms,
+                span,
+            } => self.lower_match_arms(
+                *tag,
+                subject,
+                outcome.as_deref(),
+                arms,
+                *span,
+                parent,
+                arm,
+                order,
+                scope,
+                locals,
+                parent_tag,
+            ),
+            Node::Let {
+                name,
+                value,
+                body,
+                span,
+            } => {
+                let mut next_order = order as usize;
+                self.lower_let_node(
+                    name,
+                    value,
+                    body,
+                    *span,
+                    parent,
+                    arm,
+                    &mut next_order,
+                    scope,
+                    locals,
+                    parent_tag,
+                )
+            }
+            Node::WithStyle { attrs, body, .. } => {
+                let mut next_order = order as usize;
+                self.lower_with_style_node(
+                    attrs,
+                    body,
+                    parent,
+                    arm,
+                    &mut next_order,
+                    scope,
+                    locals,
+                    parent_tag,
+                )
+            }
+            Node::Empty(span) | Node::Section { span, .. } | Node::Slot { span, .. } => err(
+                "lower-unexpanded-node",
+                "pre-expansion vNext node survived into lowering (`P13`)",
+                *span,
+            ),
+            Node::Hole(span) => err(
+                "lower-typed-hole",
+                "typed hole `?` cannot be lowered into a plan (`P13`)",
+                *span,
+            ),
         }
     }
 

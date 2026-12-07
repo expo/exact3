@@ -28,6 +28,8 @@ impl<'src> Parser<'src> {
             recovered: Vec::new(),
             hidden: Vec::new(),
             first_refused: false,
+            opt_seq: 0,
+            cst: None,
         }
     }
 
@@ -108,6 +110,14 @@ pub(crate) fn parsed_with_edits(
     src: &str,
     source_id: u32,
 ) -> (Result<File, Partial>, Vec<crate::migrate::Edit>) {
+    parsed_with_edits_mode(src, source_id, true)
+}
+
+pub(crate) fn parsed_with_edits_mode(
+    src: &str,
+    source_id: u32,
+    normalize: bool,
+) -> (Result<File, Partial>, Vec<crate::migrate::Edit>) {
     let (tokens, lexed) = Lexer::tokenize_recovering(
         src,
         Span {
@@ -116,7 +126,11 @@ pub(crate) fn parsed_with_edits(
         },
     );
     let mut p = Parser::for_file(tokens, src);
-    let parsed = p.file_all();
+    let parsed = if normalize {
+        p.file_all()
+    } else {
+        p.file_all_raw()
+    };
     if lexed.is_empty() {
         return (parsed, p.edits);
     }

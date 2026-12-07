@@ -10,6 +10,7 @@ use crate::members::Deferred;
 use crate::Span;
 
 mod anatomy;
+pub(crate) mod blocks;
 mod collections;
 mod color_profile;
 mod component;
@@ -114,6 +115,12 @@ pub fn parse_source_partial(src: &str, source_id: u32) -> Result<File, Partial> 
     parsed_with_edits(src, source_id).0
 }
 
+/// [`parse_source_partial`] without running cross-file post-merge vNext normalization
+/// (`LLP 1223.001` D1: multi-file `sources.rs` runs [`crate::normalize_merged`] after `scope::rescope`).
+pub fn parse_source_partial_raw(src: &str, source_id: u32) -> Result<File, Partial> {
+    migration::parsed_with_edits_mode(src, source_id, false).0
+}
+
 /// Parse lexer output and return its unchanged tokens for source-preserving tools.
 pub(crate) fn parse_tokens(
     src: &str,
@@ -122,6 +129,19 @@ pub(crate) fn parse_tokens(
     let mut p = Parser::for_file(tokens, src);
     let file = p.file()?;
     Ok((file, p.tokens))
+}
+
+/// Parse `src` with the zero-cost CST event sink enabled, returning the lossless
+/// raw token stream and completed grammar events (even on partial/malformed inputs).
+pub(crate) fn parse_cst_events(
+    src: &str,
+) -> (Vec<crate::lex_raw::RawToken>, Vec<blocks::CstEvent>) {
+    let (tokens, raw, _lex_errors) = Lexer::tokenize_with_raw(src, Span::point(1, 1));
+    let mut p = Parser::for_file(tokens, src);
+    p.cst = Some(blocks::CstSink::default());
+    let _ = p.file_all();
+    let events = p.cst.map_or_else(Vec::new, |s| s.events);
+    (raw, events)
 }
 
 struct Parser<'src> {
@@ -163,6 +183,10 @@ struct Parser<'src> {
     hidden: Vec<Hidden>,
     /// Whether a component was refused before any component parsed.
     first_refused: bool,
+    /// Deterministic sequential counter for `??` / `?.` synthetic binders (`__opt_0`, ...).
+    opt_seq: u32,
+    /// Optional parser-driven lossless CST event sink (`None` during normal compile).
+    cst: Option<blocks::CstSink>,
 }
 
 type R<T> = Result<T, SyntaxError>;
@@ -358,18 +382,22 @@ impl Parser<'_> {
     // ---- declarations -----------------------------------------------------
 
     fn file(&mut self) -> R<File> {
-        self.declarations(false)
+        self.declarations(false, true)
             .map_err(|mut partial| partial.errors.swap_remove(0))
     }
 
     fn file_all(&mut self) -> Result<File, Partial> {
-        self.declarations(true)
+        self.declarations(true, true)
+    }
+
+    fn file_all_raw(&mut self) -> Result<File, Partial> {
+        self.declarations(true, false)
     }
 
     /// The file's declarations. With `recover`, a refused declaration is
     /// recorded and parsing resumes at the next line starting in column 1,
     /// and a refused component member at the next member.
-    fn declarations(&mut self, recover: bool) -> Result<File, Partial> {
+    fn declarations(&mut self, recover: bool, normalize: bool) -> Result<File, Partial> {
         self.recover = recover;
         let mut file = File::default();
         let mut errors = Vec::new();
@@ -458,7 +486,10 @@ impl Parser<'_> {
                     );
                     file.names = std::mem::take(&mut self.names);
                     if errors.is_empty() {
-                        match crate::normalize_vnext::normalize_file(&mut file) {
+                        if !normalize {
+                            return Ok(file);
+                        }
+                        match crate::normalize_vnext::normalize_merged(&mut file) {
                             Ok(()) => return Ok(file),
                             Err(e) => {
                                 errors.push(e);
@@ -556,8 +587,17 @@ impl Parser<'_> {
         {
             match self.peek_kind() {
                 TokenKind::Eof => return Ok(false),
-                TokenKind::Newline => {
+                TokenKind::Newline | TokenKind::Punct(";") => {
                     self.next();
+                }
+                TokenKind::Punct("/-") => {
+                    let sm = self.mark();
+                    self.next();
+                    let _ = self.discarding(|p| {
+                        let mut dummy = File::default();
+                        p.declaration(&mut dummy)
+                    })?;
+                    self.finish(sm, crate::cst::SyntaxKind::SlashdashItem);
                 }
                 TokenKind::Ident(w) if w == "font" => file.fonts.push(self.font_decl()?),
                 TokenKind::Ident(w) if w == "sound" => file.sounds.push(self.sound_decl()?),
@@ -752,6 +792,10 @@ impl Parser<'_> {
             }
             self.expect_punct(":")?;
             let ty = self.type_expr()?;
+            self.parse_optional_refinement(crate::ast::vnext::RefinementTarget::FnParam {
+                func: name.clone(),
+                param: pname.clone(),
+            })?;
             params.push(Param {
                 name: pname,
                 ty: Some(ty),
@@ -764,20 +808,35 @@ impl Parser<'_> {
         self.expect_punct(")")?;
         self.expect_punct(":")?;
         let ret = self.type_expr()?;
-        self.expect_punct("=")?;
-        // LLP 1116.017 D2: the body may start on the next line, indented: one
-        // expression, as after `= (`.
-        let body = if matches!(self.peek_kind(), TokenKind::Newline)
-            && matches!(self.peek2(), TokenKind::Indent)
-        {
-            self.next();
-            self.next();
-            self.parse_indented_fn_body()?
+        self.parse_optional_refinement(crate::ast::vnext::RefinementTarget::FnRet {
+            func: name.clone(),
+        })?;
+        let body = if self.at_punct("{") {
+            let bm = self.mark();
+            self.expect_punct("{")?;
+            let b = self.parse_braced_fn_body()?;
+            self.expect_punct("}")?;
+            self.finish(bm, crate::cst::SyntaxKind::BraceBlock);
+            if matches!(self.peek_kind(), TokenKind::Newline) {
+                self.next();
+            }
+            b
         } else {
-            self.on_its_line("fn")?;
-            let body = self.expr()?;
-            self.newline()?;
-            body
+            self.expect_punct("=")?;
+            // LLP 1116.017 D2: the body may start on the next line, indented: one
+            // expression, as after `= (`.
+            if matches!(self.peek_kind(), TokenKind::Newline)
+                && matches!(self.peek2(), TokenKind::Indent)
+            {
+                self.next();
+                self.next();
+                self.parse_indented_fn_body()?
+            } else {
+                self.on_its_line("fn")?;
+                let body = self.expr()?;
+                self.newline()?;
+                body
+            }
         };
         Ok(FnDecl {
             name,
@@ -792,7 +851,10 @@ impl Parser<'_> {
     /// (several to a line, each name once) or a keyframe's.
     fn literal_line(&mut self, owner: &str) -> R<Vec<Attr>> {
         let mut attrs = Vec::new();
-        while !matches!(self.peek_kind(), TokenKind::Newline | TokenKind::Eof) {
+        while !matches!(
+            self.peek_kind(),
+            TokenKind::Newline | TokenKind::Eof | TokenKind::Punct("}" | ";")
+        ) {
             let (aname, aspan) = match (self.peek_kind().clone(), self.peek2().clone()) {
                 (TokenKind::Ident(n), TokenKind::Punct("=")) => (n, self.next().span),
                 // CSS's `background-color: "…"`: the row it meant,
@@ -840,21 +902,23 @@ impl Parser<'_> {
                 written: true,
             });
         }
-        self.newline()?;
+        self.item_end()?;
         Ok(attrs)
     }
 
     fn shape(&mut self) -> R<ShapeDecl> {
         let span = self.expect_word("shape")?;
         let name = self.named_ident(span)?;
-        self.newline()?;
         let shape_name = name.clone();
-        let fields = self.block(|p| {
+        let fields = self.block_or_brace(|p| {
             let (fname, fspan) = p.field_name()?;
             p.expect_punct(":")?;
             let ty = p.type_expr()?;
-            p.parse_optional_refinement(&shape_name, &fname)?;
-            p.newline()?;
+            p.parse_optional_refinement(crate::ast::vnext::RefinementTarget::ShapeField {
+                shape: shape_name.clone(),
+                field: fname.clone(),
+            })?;
+            p.item_end()?;
             Ok(Field {
                 name: fname,
                 ty,
@@ -956,7 +1020,7 @@ impl Parser<'_> {
         self.apply_optional_suffix(ty, span)
     }
 
-    fn action(&mut self) -> R<Action> {
+    fn action(&mut self, comp_name: &str) -> R<Action> {
         let span = self.expect_word("action")?;
         let name = self.named_ident(span)?;
         let mut params = Vec::new();
@@ -967,7 +1031,15 @@ impl Parser<'_> {
                     return duplicate("action parameter", &pname, pspan, first.span);
                 }
                 let ty = if self.eat_punct(":") {
-                    Some(self.type_expr()?)
+                    let t = self.type_expr()?;
+                    self.parse_optional_refinement(
+                        crate::ast::vnext::RefinementTarget::ActionParam {
+                            component: comp_name.to_string(),
+                            action: name.clone(),
+                            param: pname.clone(),
+                        },
+                    )?;
+                    Some(t)
                 } else {
                     None
                 };
@@ -991,7 +1063,6 @@ impl Parser<'_> {
                 ),
             );
         }
-        self.newline()?;
         let (requires, body) = self.action_body(span)?;
         Ok(Action {
             name,
@@ -1002,78 +1073,12 @@ impl Parser<'_> {
         })
     }
 
-    fn stmt(&mut self, action: Span) -> R<Stmt> {
+    pub(super) fn stmt(&mut self, action: Span) -> R<Stmt> {
         if self.at_ident("if") {
-            let span = self.expect_word("if")?;
-            let cond = self.expr()?;
-            self.newline()?;
-            let then = self.required_block(span, "if", |p| p.stmt(action))?;
-            let mut otherwise = Vec::new();
-            if self.at_ident("else") {
-                self.next();
-                // `else if` is an `else` whose one statement is the next
-                // `if`: the tree, so the plan and the semantics, is the
-                // nested form's.
-                if self.at_ident("if") {
-                    otherwise = vec![self.stmt(action)?];
-                } else if self.at_ident("when") {
-                    return self.err("syntax-else-keyword", "write `else if`");
-                } else {
-                    self.after_else("if")?;
-                    otherwise = self.required_block(span, "else", |p| p.stmt(action))?;
-                }
-            }
-            return Ok(Stmt::If {
-                cond,
-                then,
-                otherwise,
-                span,
-            });
+            return self.stmt_if(action);
         }
         if self.at_ident("match") {
-            let span = self.expect_word("match")?;
-            let subject = self.expr()?;
-            self.newline()?;
-            let mut some = None;
-            let mut none = None;
-            self.block(|p| {
-                let case_span = p.expect_word("case")?;
-                if p.at_ident("some") {
-                    if some.is_some() {
-                        return duplicate("match arm", "some", case_span, span);
-                    }
-                    p.next();
-                    p.expect_punct("(")?;
-                    let var = p.named_ident(span)?;
-                    p.expect_punct(")")?;
-                    p.case_end(Some(&var), "statements")?;
-                    some = Some((var, p.block(|q| q.stmt(action))?));
-                } else {
-                    p.case_word("none")?;
-                    if none.is_some() {
-                        return duplicate("match arm", "none", case_span, span);
-                    }
-                    p.case_end(None, "statements")?;
-                    none = Some(p.block(|q| q.stmt(action))?);
-                }
-                Ok(())
-            })?;
-            let some = some.ok_or(SyntaxError {
-                id: "contract-match-arms",
-                message: "`match` needs `case some(x)`".into(),
-                span,
-            })?;
-            let none = none.ok_or(SyntaxError {
-                id: "contract-match-arms",
-                message: "`match` needs `case none`".into(),
-                span,
-            })?;
-            return Ok(Stmt::Match {
-                subject,
-                some,
-                none,
-                span,
-            });
+            return self.stmt_match(action);
         }
         if self.at_write() {
             return self.collection_write(action);
@@ -1088,7 +1093,7 @@ impl Parser<'_> {
             let source = self.parse_source_target(span)?;
             self.expect_punct("(")?;
             let args = self.call_args()?;
-            self.newline()?;
+            self.item_end()?;
             return Ok(Stmt::Send {
                 target,
                 source,
@@ -1101,7 +1106,7 @@ impl Parser<'_> {
         if self.at_ident("refresh") && matches!(self.peek2(), TokenKind::Ident(_)) {
             let span = self.expect_word("refresh")?;
             let target = self.named_ident(span)?;
-            self.newline()?;
+            self.item_end()?;
             return Ok(Stmt::Refresh { target, span });
         }
         // @ref LLP 1035.005.000 D2 — `let` starts a statement only before a
@@ -1111,14 +1116,14 @@ impl Parser<'_> {
             let (name, span) = self.ident()?;
             self.expect_punct("=")?;
             let expr = self.expr()?;
-            self.newline()?;
+            self.item_end()?;
             return Ok(Stmt::Let { name, expr, span });
         }
         let (name, span) = self.ident()?;
         if self.eat_punct("=") {
             let expr = self.expr()?;
             self.record_extent(span);
-            self.newline()?;
+            self.item_end()?;
             return Ok(Stmt::Assign {
                 target: name,
                 expr,
@@ -1127,14 +1132,14 @@ impl Parser<'_> {
         }
         if self.eat_punct("(") {
             let args = self.call_args()?;
-            self.newline()?;
+            self.item_end()?;
             return Ok(Stmt::Command { name, args, span });
         }
         // A bare name is most often a call of another action written without
         // its parentheses.
         if matches!(
             self.peek_kind(),
-            TokenKind::Newline | TokenKind::Dedent | TokenKind::Eof
+            TokenKind::Newline | TokenKind::Dedent | TokenKind::Eof | TokenKind::Punct("}" | ";")
         ) {
             return Err(SyntaxError {
                 id: "syntax-expected-statement",
@@ -1453,6 +1458,7 @@ fn describe(k: &TokenKind) -> String {
     match k {
         TokenKind::Ident(w) => format!("`{w}`"),
         TokenKind::Number(n) => format!("number {n}"),
+        TokenKind::Unit(n, u) => format!("unit `{n}{u}`"),
         TokenKind::Str(_) => "a string".into(),
         TokenKind::Template(_) => "a template string".into(),
         TokenKind::Punct(p) => format!("`{p}`"),

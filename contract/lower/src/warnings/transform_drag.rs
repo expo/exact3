@@ -86,20 +86,12 @@ fn walk<'a>(
                 walk(children, styles, path, rooted, seen, out);
                 path.pop();
             }
-            Node::When {
-                then, otherwise, ..
-            } => {
-                walk(then, styles, path, rooted, seen, out);
-                walk(otherwise, styles, path, rooted, seen, out);
-            }
-            Node::Each { body, .. } => walk(body, styles, path, rooted, seen, out),
-            Node::Match { some, none, .. } => {
-                walk(&some.1, styles, path, rooted, seen, out);
-                walk(none, styles, path, rooted, seen, out);
-            }
-            // An unexpanded use or slot does not establish a direct kernel parent.
             Node::Use { children, .. } => walk(children, styles, &mut Vec::new(), false, seen, out),
-            Node::Children { .. } => {}
+            other => {
+                for list in other.child_lists() {
+                    walk(list, styles, path, rooted, seen, out);
+                }
+            }
         }
     }
 }

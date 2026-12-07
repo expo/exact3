@@ -209,10 +209,23 @@ impl LaunchWalk<'_> {
                 self.within(std::slice::from_ref(var), some)?;
                 self.expr(none)
             }
-            Expr::EnumMatch { subject, arms, .. } => {
+            Expr::EnumMatch {
+                subject,
+                outcome,
+                arms,
+                ..
+            } => {
                 self.expr(subject)?;
-                arms.iter().try_for_each(|arm| self.within(&arm.bindings, &arm.body))
+                if let Some(o) = outcome {
+                    if let Some(g) = &o.gate {
+                        self.expr(g)?;
+                    }
+                }
+                arms.iter()
+                    .try_for_each(|arm| self.within(arm.pattern.bindings(), &arm.body))
             }
+            Expr::OutcomeIs { subject, .. } => self.expr(subject),
+            Expr::Hole(_) => Ok(()),
             Expr::Arrow { params, body, .. } => self.within(params, body),
             Expr::Let { name, value, body, .. } => {
                 self.expr(value)?;

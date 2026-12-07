@@ -21,18 +21,12 @@ fn elements<'a>(nodes: &'a [Node], visit: &mut impl FnMut(&'a [Attr], Span)) {
                 visit(attrs, *span);
                 elements(children, visit);
             }
-            Node::When {
-                then, otherwise, ..
-            } => {
-                elements(then, visit);
-                elements(otherwise, visit);
-            }
-            Node::Each { body, .. } => elements(body, visit),
-            Node::Match { some, none, .. } => {
-                elements(&some.1, visit);
-                elements(none, visit);
-            }
             Node::Use { .. } | Node::Children { .. } => {}
+            other => {
+                for list in other.child_lists() {
+                    elements(list, visit);
+                }
+            }
         }
     }
 }
@@ -114,12 +108,8 @@ fn keyed(nodes: &[Node]) -> bool {
         Node::Element {
             attrs, children, ..
         } => has(attrs, "keydown") || has(attrs, "keycapture") || keyed(children),
-        Node::When {
-            then, otherwise, ..
-        } => keyed(then) || keyed(otherwise),
-        Node::Each { body, .. } => keyed(body),
-        Node::Match { some, none, .. } => keyed(&some.1) || keyed(none),
         Node::Use { .. } | Node::Children { .. } => true,
+        other => other.child_lists().any(keyed),
     })
 }
 

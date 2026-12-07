@@ -41,7 +41,7 @@ impl Parser<'_> {
                 self.type_expr()?
             }
         } else {
-            TypeExpr::Named("__infer__".into(), span)
+            TypeExpr::Infer(span)
         };
         let mut continued = false;
         // @ref LLP 1092 D1, LLP 1161.000 D1 — keywords only here: every
@@ -210,7 +210,7 @@ impl Parser<'_> {
                 self.type_expr()?
             }
         } else {
-            TypeExpr::Named("__infer__".into(), span)
+            TypeExpr::Infer(span)
         };
         // @ref LLP 1048.003 D6 — what shows until the source answers.
         let placeholder = if self.at_ident("else") {
@@ -300,10 +300,9 @@ impl Parser<'_> {
                 format!("`task {name}` starts at `mount`, or while a condition holds: `when cond`, `when cond key=expr` or `key=expr`"),
             );
         };
-        self.newline()?;
         let mut timer = None;
         let mut options = Vec::new();
-        self.block(|p| {
+        self.block_or_brace(|p| {
             let (f, fspan) = p.ident()?;
             let mut kind = match f.as_str() {
                 "every" => TaskKind::Every,
@@ -344,7 +343,7 @@ impl Parser<'_> {
                 options.push((name, p.expr()?, at));
             }
             p.expect_punct(")")?;
-            p.newline()?;
+            p.item_end()?;
             if timer.is_some() {
                 return duplicate("task entry", &f, fspan, span);
             }

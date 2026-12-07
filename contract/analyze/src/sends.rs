@@ -179,6 +179,11 @@ fn assigned<'a>(stmts: &'a [Stmt], into: &mut BTreeSet<&'a str>) {
                 assigned(&some.1, into);
                 assigned(none, into);
             }
+            Stmt::MatchArms { arms, .. } => {
+                for arm in arms {
+                    assigned(&arm.body, into);
+                }
+            }
             Stmt::Send { .. } | Stmt::Let { .. } | Stmt::Command { .. } | Stmt::Refresh { .. } => {}
         }
     }
@@ -304,6 +309,34 @@ impl<'a> Walk<'a> {
                     self.arms -= 1;
                     merge(sent, other);
                     guard.retain(|f| a.contains(f) && b.contains(f));
+                }
+                Stmt::MatchArms { arms, .. } => {
+                    let base_sent = sent.clone();
+                    let mut common_guard = guard.clone();
+                    self.arms += 1;
+                    for (idx, arm) in arms.iter().enumerate() {
+                        let mut arm_guard = guard.clone();
+                        let mut arm_sent = if idx == 0 {
+                            std::mem::take(sent)
+                        } else {
+                            base_sent.clone()
+                        };
+                        let bnd = self.binders.len();
+                        for b in arm.pattern.bindings().iter().filter(|b| b.as_str() != "_") {
+                            self.binders.push((b.as_str(), arm.span));
+                        }
+                        self.block(&arm.body, &mut arm_guard, &mut arm_sent);
+                        self.binders.truncate(bnd);
+                        if idx == 0 {
+                            *sent = arm_sent;
+                            common_guard = arm_guard;
+                        } else {
+                            merge(sent, arm_sent);
+                            common_guard.retain(|f| arm_guard.contains(f));
+                        }
+                    }
+                    self.arms -= 1;
+                    *guard = common_guard;
                 }
                 Stmt::Let { .. } | Stmt::Command { .. } | Stmt::Refresh { .. } => {}
             }
@@ -436,6 +469,40 @@ impl<'a> Both<'a> {
                     union(sent, other_sent);
                     union(assigned, other_assigned);
                     guard.retain(|f| a.contains(f) && b.contains(f));
+                }
+                Stmt::MatchArms { arms, .. } => {
+                    let base_sent = sent.clone();
+                    let base_assigned = assigned.clone();
+                    let mut common_guard = guard.clone();
+                    for (idx, arm) in arms.iter().enumerate() {
+                        let mut arm_guard = guard.clone();
+                        let mut arm_sent = if idx == 0 {
+                            std::mem::take(sent)
+                        } else {
+                            base_sent.clone()
+                        };
+                        let mut arm_assigned = if idx == 0 {
+                            std::mem::take(assigned)
+                        } else {
+                            base_assigned.clone()
+                        };
+                        let bnd = self.binders.len();
+                        for b in arm.pattern.bindings().iter().filter(|b| b.as_str() != "_") {
+                            self.binders.push((b.as_str(), arm.span));
+                        }
+                        self.block(&arm.body, &mut arm_guard, &mut arm_sent, &mut arm_assigned);
+                        self.binders.truncate(bnd);
+                        if idx == 0 {
+                            *sent = arm_sent;
+                            *assigned = arm_assigned;
+                            common_guard = arm_guard;
+                        } else {
+                            union(sent, arm_sent);
+                            union(assigned, arm_assigned);
+                            common_guard.retain(|f| arm_guard.contains(f));
+                        }
+                    }
+                    *guard = common_guard;
                 }
                 Stmt::Let { .. } | Stmt::Command { .. } | Stmt::Refresh { .. } => {}
             }

@@ -41,7 +41,12 @@ impl Collections {
                     Expr::Match { var, .. } => binding(var, named(expr.span()), None)?,
                     Expr::EnumMatch { arms, .. } => {
                         for arm in arms {
-                            for name in arm.bindings.iter().filter(|name| name.as_str() != "_") {
+                            for name in arm
+                                .pattern
+                                .bindings()
+                                .iter()
+                                .filter(|name| name.as_str() != "_")
+                            {
                                 binding(name, arm.span, None)?;
                             }
                         }
@@ -80,6 +85,14 @@ impl Collections {
                     }
                 }
                 Node::Match { some, span, .. } => check(&some.0, named(*span))?,
+                Node::MatchArms { arms, .. } => {
+                    for arm in arms {
+                        for name in arm.pattern.bindings().iter().filter(|n| n.as_str() != "_") {
+                            check(name, arm.span)?;
+                        }
+                    }
+                }
+                Node::Let { name, span, .. } => check(name, *span)?,
                 _ => {}
             }
             for expr in node.exprs() {
@@ -180,6 +193,25 @@ fn statements(
                 binding(&some.0, named(*span))?;
                 statements(&some.1, binding, expression, named)?;
                 statements(none, binding, expression, named)?;
+            }
+            Stmt::MatchArms {
+                subject,
+                outcome,
+                arms,
+                ..
+            } => {
+                expression(subject)?;
+                if let Some(o) = outcome {
+                    if let Some(g) = &o.gate {
+                        expression(g)?;
+                    }
+                }
+                for arm in arms {
+                    for name in arm.pattern.bindings().iter().filter(|n| n.as_str() != "_") {
+                        binding(name, arm.span)?;
+                    }
+                    statements(&arm.body, binding, expression, named)?;
+                }
             }
             Stmt::Refresh { .. } => {}
         }

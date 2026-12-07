@@ -194,45 +194,64 @@ impl Parser<'_> {
     #[inline(never)]
     pub(super) fn node_match(&mut self, span: Span, out: &mut Vec<Node>) -> R<()> {
         self.next();
-        let subject = self.expr()?;
-        self.newline()?;
+        let mut subject = Some(self.expr()?);
+        if self.is_enum_match_ahead() {
+            return self.node_match_arms(&mut subject, span, out);
+        }
         let mut some = None;
         let mut none = None;
-        if matches!(self.peek_kind(), TokenKind::Indent) {
-            self.next();
-            loop {
-                match self.peek_kind() {
-                    TokenKind::Dedent => {
-                        self.next();
-                        break;
-                    }
-                    TokenKind::Eof => break,
-                    TokenKind::Newline => {
-                        self.next();
-                    }
-                    _ => {
-                        let (var, case_span) = self.match_case_header(span)?;
-                        if let Some(var) = var {
-                            if some.is_some() {
-                                return duplicate("match arm", "some", case_span, span);
+        if self.at_punct("{") {
+            self.node_match_option_braced(span, &mut some, &mut none)?;
+        } else {
+            self.newline()?;
+            if matches!(self.peek_kind(), TokenKind::Indent) {
+                self.next();
+                loop {
+                    match self.peek_kind() {
+                        TokenKind::Dedent => {
+                            self.next();
+                            break;
+                        }
+                        TokenKind::Eof => break,
+                        TokenKind::Newline => {
+                            self.next();
+                        }
+                        _ => {
+                            let (var, case_span) = self.match_case_header(span)?;
+                            if let Some(var) = var {
+                                if some.is_some() {
+                                    return duplicate("match arm", "some", case_span, span);
+                                }
+                                some = Some((var, self.view_block()?));
+                            } else {
+                                if none.is_some() {
+                                    return duplicate("match arm", "none", case_span, span);
+                                }
+                                none = Some(self.view_block()?);
                             }
-                            some = Some((var, self.view_block()?));
-                        } else {
-                            if none.is_some() {
-                                return duplicate("match arm", "none", case_span, span);
-                            }
-                            none = Some(self.view_block()?);
                         }
                     }
                 }
             }
         }
-        let some = some.ok_or(SyntaxError {
+        self.finish_node_match(&mut subject, &mut some, &mut none, span, out)
+    }
+
+    #[inline(never)]
+    fn finish_node_match(
+        &mut self,
+        subject: &mut Option<Expr>,
+        some: &mut Option<(String, Vec<Node>)>,
+        none: &mut Option<Vec<Node>>,
+        span: Span,
+        out: &mut Vec<Node>,
+    ) -> R<()> {
+        let some = some.take().ok_or(SyntaxError {
             id: "contract-match-arms",
             message: "`match` needs `case some(x)`".into(),
             span,
         })?;
-        let none = none.ok_or(SyntaxError {
+        let none = none.take().ok_or(SyntaxError {
             id: "contract-match-arms",
             message: "`match` needs `case none`".into(),
             span,
@@ -240,7 +259,7 @@ impl Parser<'_> {
         self.record_extent(span);
         out.push(Node::Match {
             tag: 0,
-            subject,
+            subject: subject.take().expect("match subject"),
             some,
             none,
             span,
@@ -263,6 +282,88 @@ impl Parser<'_> {
             self.case_end(None, "elements")?;
             Ok((None, case_span))
         }
+    }
+
+    #[inline(never)]
+    fn node_match_option_braced(
+        &mut self,
+        span: Span,
+        some: &mut Option<(String, Vec<Node>)>,
+        none: &mut Option<Vec<Node>>,
+    ) -> R<()> {
+        self.block_or_brace(|p| {
+            let case_span = p.expect_word("case")?;
+            if p.at_ident("some") {
+                if some.is_some() {
+                    return duplicate("match arm", "some", case_span, span);
+                }
+                p.next();
+                p.expect_punct("(")?;
+                let var = p.named_ident(span)?;
+                p.expect_punct(")")?;
+                let body = p.brace_view_block()?;
+                *some = Some((var, body));
+            } else {
+                p.case_word("none")?;
+                if none.is_some() {
+                    return duplicate("match arm", "none", case_span, span);
+                }
+                *none = Some(p.brace_view_block()?);
+            }
+            Ok(())
+        })?;
+        if matches!(self.peek_kind(), TokenKind::Newline) {
+            self.next();
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn node_match_arms(
+        &mut self,
+        subject: &mut Option<Expr>,
+        span: Span,
+        out: &mut Vec<Node>,
+    ) -> R<()> {
+        let braced = self.at_punct("{");
+        let arms = self.block_or_brace(|p| {
+            let case_span = p.expect_word("case")?;
+            let pattern = p.parse_match_pattern(case_span)?;
+            let body = if p.at_punct("{") {
+                let b = p.brace_view_block()?;
+                if matches!(p.peek_kind(), TokenKind::Newline) {
+                    p.next();
+                }
+                b
+            } else {
+                p.case_end(None, "elements")?;
+                p.view_block()?
+            };
+            Ok(ViewMatchArm {
+                pattern,
+                body,
+                span: case_span,
+            })
+        })?;
+        if arms.is_empty() {
+            return Err(SyntaxError {
+                id: "syntax-enum-match",
+                message: "`match` must have at least one `case` arm".into(),
+                span,
+            });
+        }
+        if braced && matches!(self.peek_kind(), TokenKind::Newline) {
+            self.next();
+        }
+        self.record_extent(span);
+        out.push(Node::MatchArms {
+            tag: 0,
+            subject: subject.take().expect("match subject"),
+            outcome: None,
+            arms,
+            span,
+        });
+        Ok(())
     }
 
     /// The end of a block `match`'s `case some(var)` or `case none` line,

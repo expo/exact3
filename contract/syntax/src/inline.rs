@@ -15,7 +15,8 @@
 //! with its own state (owned by the arm around that `children`).
 
 use crate::ast::{
-    Action, Attr, Binding, Component, Expr, File, Node, Param, ResourceDecl, Stmt, TypeExpr,
+    Action, Attr, Binding, Component, Expr, File, Node, Param, ResourceDecl, Stmt, StmtMatchArm,
+    TypeExpr,
 };
 use crate::notfound::{implicit_notfound, implicit_notfound_view};
 use crate::parser::SyntaxError;
@@ -29,6 +30,7 @@ mod subst;
 #[cfg(test)]
 mod tests;
 mod use_node;
+mod vnext;
 
 pub use derives::resolved_derives;
 use subst::{renamed_locals, subst_expr, subst_stmts, Subst};
@@ -734,7 +736,10 @@ fn inline_nodes(
 ) -> Result<Vec<Node>, SyntaxError> {
     let mut out = Vec::with_capacity(nodes.len());
     for n in nodes {
-        let is_site = !matches!(n, Node::Use { .. } | Node::Children { .. });
+        let is_site = !matches!(
+            n,
+            Node::Use { .. } | Node::Children { .. } | Node::Slot { .. } | Node::Empty(_)
+        );
         if is_site && ctx.site_depth >= 256 {
             ctx.refuse(
                 "syntax-inline-depth",
@@ -751,29 +756,38 @@ fn inline_nodes(
                 children,
                 span,
             } if children.is_empty() && ctx.compiled.is_some_and(|set| set.contains(name)) => {
-                ctx.instances.push(Instance {
-                    component: name.clone(),
-                    parent: Some(ctx.instance),
-                    span: ctx.capture_callers.then_some(*span),
-                });
-                let args = args
-                    .iter()
-                    .map(|a| Attr {
-                        name: a.name.clone(),
-                        value: subst_expr(&a.value, subst),
-                        span: a.span,
-                        written: a.written,
-                    })
-                    .collect();
-                out.push(Node::Use {
-                    name: name.clone(),
-                    args,
-                    children: Vec::new(),
-                    span: *span,
-                });
+                vnext::inline_compiled_use(name, args, *span, subst, ctx, &mut out);
             }
             Node::Use { .. } => out.extend(use_node::inline_use(n, subst, ctx)?),
             Node::Children { span } => inline_fill(None, *span, ctx, &mut out)?,
+            Node::Slot { name, span } => inline_fill(name.as_deref(), *span, ctx, &mut out)?,
+            Node::Empty(_) => {}
+            Node::Hole(span) => out.push(Node::Hole(*span)),
+            Node::Let {
+                name,
+                value,
+                body,
+                span,
+            } => vnext::inline_let(name, value, body, *span, subst, ctx, &mut out)?,
+            Node::WithStyle { attrs, body, span } => {
+                vnext::inline_with_style(attrs, body, *span, subst, ctx, &mut out)?;
+            }
+            Node::Section {
+                name,
+                attrs,
+                when,
+                body,
+                span,
+            } => vnext::inline_section(
+                name,
+                attrs,
+                when.as_ref(),
+                body,
+                *span,
+                subst,
+                ctx,
+                &mut out,
+            )?,
             Node::Element {
                 tag,
                 positional,
@@ -782,75 +796,72 @@ fn inline_nodes(
                 span,
                 ..
             } => {
-                if let Some(slot_name) = tag.strip_prefix(crate::ast::SLOT_PLACEHOLDER_PREFIX) {
-                    inline_fill(Some(slot_name), *span, ctx, &mut out)?;
-                } else {
-                    let attrs: Vec<Attr> = attrs
-                        .iter()
-                        .map(|a| Attr {
-                            name: a.name.clone(),
-                            value: map_attr_value(a, |e| subst_expr(e, subst)),
-                            span: a.span,
-                            written: a.written,
-                        })
-                        .collect();
-                    let has = |name: &str| attrs.iter().any(|a| a.name == name);
-                    // A literal through the type ascriptions typed expansion
-                    // puts on a prop's argument (`expand_typed`), so both
-                    // expansions make the same arm.
-                    fn literal(mut e: &Expr) -> &Expr {
-                        while let Expr::Typed(inner, _, _) = e {
-                            e = inner;
-                        }
-                        e
-                    }
-                    // A virtualized list that is a panel waits whole
-                    // (`exact_runner::instance::panel_sites`); its one `for`
-                    // already owns its rows' state, and must stay its one child.
-                    let panel =
-                        ctx.tabs && !children.is_empty() && attrs.iter().any(|a| {
-                            a.name == "role"
-                                && matches!(literal(&a.value), Expr::Str(r, _) if r == "tabpanel")
-                        }) && attrs.iter().all(|a| {
-                            a.name != "virtualized"
-                                || matches!(literal(&a.value), Expr::Bool(false, _))
-                        });
-                    let tabs = ctx.tabs;
-                    if has("navigationKey") {
-                        ctx.tabs = has("navigationBack");
-                    }
-                    // @ref LLP 1075.003 §9.14 — a tab panel's contents are made
-                    // when its tab is first selected: they are one arm, which
-                    // owns the state of the children used in it, as an `if`'s
-                    // arm does, so that state starts when the tab is built.
-                    let children = if panel {
-                        let tag = ctx.tag();
-                        let then = ctx.in_arm(tag, 0, |ctx| inline_nodes(children, subst, ctx));
-                        then.map(|then| {
-                            vec![Node::When {
-                                tag,
-                                cond: Expr::Bool(true, *span),
-                                then,
-                                otherwise: Vec::new(),
-                                span: *span,
-                            }]
-                        })
-                    } else {
-                        inline_nodes(children, subst, ctx)
-                    };
-                    ctx.tabs = tabs;
-                    out.push(Node::Element {
-                        tag: tag.clone(),
-                        positional: positional
-                            .iter()
-                            .map(|e| map_positional(tag, e, |e| subst_expr(e, subst)))
-                            .collect(),
-                        attrs,
-                        children: children?,
-                        span: *span,
-                        instance: ctx.instance,
+                let attrs: Vec<Attr> = attrs
+                    .iter()
+                    .map(|a| Attr {
+                        name: a.name.clone(),
+                        value: map_attr_value(a, |e| subst_expr(e, subst)),
+                        span: a.span,
+                        written: a.written,
                     })
+                    .collect();
+                let has = |name: &str| attrs.iter().any(|a| a.name == name);
+                // A literal through the type ascriptions typed expansion
+                // puts on a prop's argument (`expand_typed`), so both
+                // expansions make the same arm.
+                fn literal(mut e: &Expr) -> &Expr {
+                    while let Expr::Typed(inner, _, _) = e {
+                        e = inner;
+                    }
+                    e
                 }
+                // A virtualized list that is a panel waits whole
+                // (`exact_runner::instance::panel_sites`); its one `for`
+                // already owns its rows' state, and must stay its one child.
+                let panel = ctx.tabs
+                    && !children.is_empty()
+                    && attrs.iter().any(|a| {
+                        a.name == "role"
+                            && matches!(literal(&a.value), Expr::Str(r, _) if r == "tabpanel")
+                    })
+                    && attrs.iter().all(|a| {
+                        a.name != "virtualized" || matches!(literal(&a.value), Expr::Bool(false, _))
+                    });
+                let tabs = ctx.tabs;
+                if has("navigationKey") {
+                    ctx.tabs = has("navigationBack");
+                }
+                // @ref LLP 1075.003 §9.14 — a tab panel's contents are made
+                // when its tab is first selected: they are one arm, which
+                // owns the state of the children used in it, as an `if`'s
+                // arm does, so that state starts when the tab is built.
+                let children = if panel {
+                    let tag = ctx.tag();
+                    let then = ctx.in_arm(tag, 0, |ctx| inline_nodes(children, subst, ctx));
+                    then.map(|then| {
+                        vec![Node::When {
+                            tag,
+                            cond: Expr::Bool(true, *span),
+                            then,
+                            otherwise: Vec::new(),
+                            span: *span,
+                        }]
+                    })
+                } else {
+                    inline_nodes(children, subst, ctx)
+                };
+                ctx.tabs = tabs;
+                out.push(Node::Element {
+                    tag: tag.clone(),
+                    positional: positional
+                        .iter()
+                        .map(|e| map_positional(tag, e, |e| subst_expr(e, subst)))
+                        .collect(),
+                    attrs,
+                    children: children?,
+                    span: *span,
+                    instance: ctx.instance,
+                })
             }
             Node::When {
                 cond,
@@ -885,6 +896,21 @@ fn inline_nodes(
                 span,
                 ..
             } => inline_match(subject, some, none, *span, subst, ctx, &mut out)?,
+            Node::MatchArms {
+                subject,
+                outcome,
+                arms,
+                span,
+                ..
+            } => vnext::inline_match_arms(
+                subject,
+                outcome.as_deref(),
+                arms,
+                *span,
+                subst,
+                ctx,
+                &mut out,
+            )?,
         }
         ctx.site_depth -= usize::from(is_site);
     }
@@ -1018,6 +1044,53 @@ fn rename_nodes(
                     span: *span,
                 }
             }
+            Node::MatchArms {
+                tag,
+                subject,
+                outcome,
+                arms,
+                span,
+            } => vnext::rename_match_arms(
+                *tag,
+                subject,
+                outcome.as_deref(),
+                arms,
+                *span,
+                map,
+                n,
+                discarded_slots,
+            ),
+            Node::Empty(span) => Node::Empty(*span),
+            Node::Hole(span) => Node::Hole(*span),
+            Node::Slot { name, span } => Node::Slot {
+                name: name.clone(),
+                span: *span,
+            },
+            Node::Let {
+                name,
+                value,
+                body,
+                span,
+            } => vnext::rename_let(name, value, body, *span, map, n, discarded_slots),
+            Node::WithStyle { attrs, body, span } => {
+                vnext::rename_with_style(attrs, body, *span, map, n, discarded_slots)
+            }
+            Node::Section {
+                name,
+                attrs,
+                when,
+                body,
+                span,
+            } => vnext::rename_section(
+                name,
+                attrs,
+                when.as_ref(),
+                body,
+                *span,
+                map,
+                n,
+                discarded_slots,
+            ),
         })
         .collect()
 }
@@ -1085,6 +1158,7 @@ fn commands(body: &[Stmt], name: &str) -> bool {
             then, otherwise, ..
         } => commands(then, name) || commands(otherwise, name),
         Stmt::Match { some, none, .. } => commands(&some.1, name) || commands(none, name),
+        Stmt::MatchArms { arms, .. } => arms.iter().any(|arm| commands(&arm.body, name)),
         Stmt::Call { body, .. } => commands(body, name),
         _ => false,
     })
@@ -1120,6 +1194,24 @@ fn with_captures(body: Vec<Stmt>, captures: &[(String, crate::Span)]) -> Vec<Stm
                 subject,
                 some: (some.0, with_captures(some.1, captures)),
                 none: with_captures(none, captures),
+                span,
+            },
+            Stmt::MatchArms {
+                subject,
+                outcome,
+                arms,
+                span,
+            } => Stmt::MatchArms {
+                subject,
+                outcome,
+                arms: arms
+                    .into_iter()
+                    .map(|arm| StmtMatchArm {
+                        pattern: arm.pattern,
+                        body: with_captures(arm.body, captures),
+                        span: arm.span,
+                    })
+                    .collect(),
                 span,
             },
             Stmt::Call {
@@ -1207,6 +1299,24 @@ fn call_marked(
                 subject,
                 some: (some.0, call_marked(some.1, called)),
                 none: call_marked(none, called),
+                span,
+            },
+            Stmt::MatchArms {
+                subject,
+                outcome,
+                arms,
+                span,
+            } => Stmt::MatchArms {
+                subject,
+                outcome,
+                arms: arms
+                    .into_iter()
+                    .map(|arm| StmtMatchArm {
+                        pattern: arm.pattern,
+                        body: call_marked(arm.body, called),
+                        span: arm.span,
+                    })
+                    .collect(),
                 span,
             },
             Stmt::Call {

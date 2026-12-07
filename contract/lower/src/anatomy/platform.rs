@@ -399,7 +399,54 @@ impl Cx<'_, '_> {
                     self.nodes(&some.1, &bound(held, &some.0, yes));
                     self.nodes(none, held);
                 }
-                Node::Children { .. } => {}
+                Node::MatchArms {
+                    subject,
+                    outcome,
+                    arms,
+                    ..
+                } => {
+                    self.expr(subject, held);
+                    if let Some(o) = outcome {
+                        if let Some(g) = &o.gate {
+                            self.expr(g, held);
+                        }
+                    }
+                    let yes = self.scan.viewport(subject, held);
+                    for arm in arms {
+                        let mut inner = held.to_vec();
+                        for b in arm.pattern.bindings() {
+                            if b != "_" {
+                                inner = bound(&inner, b, yes);
+                            }
+                        }
+                        self.nodes(&arm.body, &inner);
+                    }
+                }
+                Node::Let {
+                    name, value, body, ..
+                } => {
+                    self.expr(value, held);
+                    let yes = self.scan.viewport(value, held);
+                    self.nodes(body, &bound(held, name, yes));
+                }
+                Node::WithStyle { attrs, body, .. } => {
+                    for a in attrs {
+                        self.expr(&a.value, held);
+                    }
+                    self.nodes(body, held);
+                }
+                Node::Section {
+                    attrs, when, body, ..
+                } => {
+                    for a in attrs {
+                        self.expr(&a.value, held);
+                    }
+                    if let Some(w) = when {
+                        self.expr(w, held);
+                    }
+                    self.nodes(body, held);
+                }
+                Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
             }
         }
     }
@@ -509,6 +556,29 @@ impl Cx<'_, '_> {
                     let yes = self.scan.viewport(subject, &held);
                     self.stmts(&some.1, bound(&held, &some.0, yes));
                     self.stmts(none, held.clone());
+                }
+                Stmt::MatchArms {
+                    subject,
+                    outcome,
+                    arms,
+                    ..
+                } => {
+                    self.expr(subject, &held);
+                    if let Some(o) = outcome {
+                        if let Some(g) = &o.gate {
+                            self.expr(g, &held);
+                        }
+                    }
+                    let yes = self.scan.viewport(subject, &held);
+                    for arm in arms {
+                        let mut inner = held.clone();
+                        for b in arm.pattern.bindings() {
+                            if b != "_" {
+                                inner = bound(&inner, b, yes);
+                            }
+                        }
+                        self.stmts(&arm.body, inner);
+                    }
                 }
                 Stmt::Call {
                     args,

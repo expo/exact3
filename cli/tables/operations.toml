@@ -94,7 +94,8 @@ verbs = 50 # Add setup, build, push, symbolicate, and migrate for LLP 1209.002/0
 # +1398 buys `dev` (LLP 1199 D1): its page, flags, arguments, refusals and list entry.
 # +1800 buys `fmt` and `check` (LLP 1209.009 D3): pages, flags and list entries.
 # +3967 buys `setup`, `build`, `push`, `symbolicate`, and `migrate` (LLP 1209.002/004/008).
-help_bytes = 39295
+# +638 buys multi-file `check --stdin/--stdin-as`, `fmt --canonical`, and `fix -` (LLP 1223.003 D2).
+help_bytes = 39933
 
 [[flag]]
 name = "json"
@@ -321,7 +322,7 @@ edits, or left as it was. Every edit is listed with its outcome and reason.
 Command fixes are not run; they are next commands, with their applicability."""
 handler = "crate::ops::fix::run"
 hosts = []
-target = { name = "records", required = true, help = "The file of records, or of an envelope, to apply." }
+target = { name = "records", required = true, help = "The file of records, or of an envelope, to apply (`-` reads stdin)." }
 flags = [{ name = "dry-run", help = "Rehearse every step but the rename; change no file." }]
 side_effects = ["writes-files"]
 progress = "none"
@@ -2000,19 +2001,22 @@ verb = "fmt"
 summary = "Format a Contract source file without changing literal spelling."
 description = """
 Formats a Contract source file (default `app.contract`) using the compiler's
-source-preserving formatter (LLP 1209.009 D3). Pass `--check` to exit nonzero
-if formatting would change the file, or `--stdout` to return formatted text."""
+source-preserving formatter (LLP 1209.009 D3, LLP 1223.003 D2). Pass `--canonical`
+to normalize into canonical Option B `{ ... }` syntax, `--check` to exit nonzero
+with `fmt.unformatted` if formatting would change the file, or `--stdout` to
+return formatted text."""
 handler = "crate::ops::fmt::run"
 hosts = []
 target = { name = "path", required = false, help = "Contract file to format (default app.contract)." }
 flags = [
+  { name = "canonical", help = "Normalize into canonical Option B `{ ... }` vNext syntax." },
   { name = "check", help = "Check formatting without writing files." },
   { name = "stdout", help = "Return formatted source in the result without writing." },
 ]
 side_effects = ["writes-files"]
 progress = "none"
 cancellation = "per-file"
-refusals = []
+refusals = ["fmt.unformatted"]
 output = '''
 {
   "type": "object",
@@ -2030,29 +2034,36 @@ output = '''
 verb = "check"
 summary = "Check a Contract file or emit table-generated editor syntax grammars."
 description = """
-Parses and lowers a Contract source file (default `app.contract`) and reports
-save-time JSON diagnostics (LLP 1209.009 D3). Pass `--grammar-textmate` or
-`--grammar-treesitter` to emit compiler-table editor syntax grammars (P11/P15)."""
+Runs the full multi-file Contract compiler (`parse`, `types`, `analyze`, `assert`,
+`lower`) on a Contract source file (default `app.contract`) and reports structured
+diagnostics with `exact fix`-compatible edits (LLP 1209.009 D3, LLP 1223.003 D2).
+Pass `--stdin` (optionally with `--stdin-as <path>`) to check unsaved editor text,
+or `--grammar-textmate` / `--grammar-treesitter` to emit compiler-table grammars."""
 handler = "crate::ops::check::run"
 hosts = []
 target = { name = "path", required = false, help = "Contract file to check (default app.contract)." }
 flags = [
+  { name = "stdin", help = "Read the root Contract file from stdin." },
   { name = "grammar-textmate", help = "Emit the P15 table-generated TextMate grammar JSON." },
   { name = "grammar-treesitter", help = "Emit the P15 table-generated Tree-sitter grammar.js." },
+]
+args = [
+  { name = "stdin-as", type = "string", required = false, help = "Virtual path for resolving relative `use` imports with `--stdin`." },
 ]
 side_effects = []
 progress = "none"
 cancellation = "instant"
-refusals = []
+refusals = ["check.finding", "check.warning"]
 output = '''
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["file", "ok", "errors", "grammar"],
+  "required": ["file", "ok", "errors", "holes", "grammar"],
   "properties": {
     "file": { "type": ["string", "null"] },
     "ok": { "type": "boolean" },
     "errors": { "type": "integer", "minimum": 0 },
+    "holes": { "type": "array" },
     "grammar": {}
   }
 }

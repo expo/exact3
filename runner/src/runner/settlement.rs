@@ -545,7 +545,7 @@ impl<D: DataSource> Runner<D> {
                                     slots: &self.slots,
                                     derives: &derives,
                                     resources: (&resources).into(),
-                                    params: &[],
+                                    params: self.member_params(i),
                                     frames: &[],
                                     now_ms: self.now_ms,
                                     pending_resources: (&pending_res).into(),
