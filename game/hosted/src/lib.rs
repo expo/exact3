@@ -50,8 +50,8 @@ pub type Post = fn(Origin, &str) -> Result<Inbound, Refusal>;
 /// delivered on the first resumed tick.
 pub type Absence = fn(u64) -> Inbound;
 
-/// Optional host-supplied surface record producer reading the simulation.
-type RecordFn = Box<dyn FnMut(&Sim) -> Option<String> + Send>;
+/// Optional host-supplied surface record producer reading the simulation or session.
+type RecordFn = Box<dyn FnMut(&mut Session) -> Result<Option<String>, exact_game_session::Refusal>>;
 
 /// A made session, bridged to a mount. Only the frame thread calls it.
 pub struct HostedWorld {
@@ -155,9 +155,20 @@ impl HostedWorld {
 
     /// Supply a custom bounded JSON surface record producer (e.g. a Contract HUD
     /// snapshot read directly from the simulation, LLP 1221.000 D4.3).
-    pub fn with_record(
+    pub fn with_record(mut self, mut record: impl FnMut(&Sim) -> Option<String> + 'static) -> Self {
+        self.record_fn = Some(Box::new(move |session: &mut Session| {
+            session.read(|sim| record(sim))
+        }));
+        self
+    }
+
+    /// Supply a session-aware surface record producer that can drain unread
+    /// outbound cues (e.g. derived toast/refusal notes) beside reading `&Sim`
+    /// without mutating saved simulation state (LLP 1225.003 D1).
+    pub fn with_session_record(
         mut self,
-        record: impl FnMut(&Sim) -> Option<String> + Send + 'static,
+        record: impl FnMut(&mut Session) -> Result<Option<String>, exact_game_session::Refusal>
+            + 'static,
     ) -> Self {
         self.record_fn = Some(Box::new(record));
         self
@@ -638,10 +649,7 @@ impl World<DeviceEvent> for HostedWorld {
     fn record(&mut self, out: &mut String) -> Result<RecordAnswer, Refusal> {
         self.healthy()?;
         if let Some(record_fn) = self.record_fn.as_mut() {
-            let next = self
-                .session
-                .read(|sim| record_fn(sim))
-                .map_err(session_refusal)?;
+            let next = record_fn(&mut self.session).map_err(session_refusal)?;
             return if let Some(json) = next {
                 if json.len() > exact_game_host::MAX_RECORD_BYTES {
                     return Err(refusal("surface record exceeds MAX_RECORD_BYTES"));

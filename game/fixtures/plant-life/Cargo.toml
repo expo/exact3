@@ -8,6 +8,10 @@ license.workspace = true
 [lib]
 crate-type = ["rlib", "cdylib"]
 
+[features]
+default = ["standalone-web-export"]
+standalone-web-export = []
+
 [dependencies]
 exact-game-2d = { workspace = true }
 exact-game-3d = { workspace = true }

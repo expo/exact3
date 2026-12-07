@@ -505,10 +505,11 @@ export async function build(argv = process.argv) {
   const description = game.looks && resolve(place.scratch, `${game.wasm}${development ? '.development' : ''}.look-description`);
   if (game.looks) {
     await run(['cargo', 'run', ...(development ? [] : ['--release']), '--manifest-path', 'game/Cargo.toml', '-p', game.package, '--example', 'description', '--quiet', '--', description], native);
-    const lookPackage = game.package.replaceAll('-', '_').toUpperCase();
+    const lookPkg = game.lookPackage ?? game.package;
+    const lookPackage = lookPkg.replaceAll('-', '_').toUpperCase();
     env[`EXACT_LOOK_ROWS_${lookPackage}`] = resolve(place.scratch, `${game.wasm}.look-constants.rs`);
     env[`EXACT_LOOK_DESCRIPTION_${lookPackage}`] = (await readFile(description)).readBigUInt64LE((await readFile(description)).length - 8).toString();
-    await run(['cargo', 'run', ...(development ? [] : ['--release']), '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-scene-text', '--bin', 'scene-check', '--quiet', '--', description, join(game.dir, game.looks), '--look-package', game.package, '--look-rust', env[`EXACT_LOOK_ROWS_${lookPackage}`], ...(development ? ['--looks', `${dist}/looks`] : [])], native);
+    await run(['cargo', 'run', ...(development ? [] : ['--release']), '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-scene-text', '--bin', 'scene-check', '--quiet', '--', description, join(game.dir, game.looks), '--look-package', lookPkg, '--look-rust', env[`EXACT_LOOK_ROWS_${lookPackage}`], ...(development ? ['--looks', `${dist}/looks`] : [])], native);
     if (development) written.add('looks');
   }
   const sourcePath = await ownCopy(await wasmBuild(game.entry));

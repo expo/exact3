@@ -241,5 +241,15 @@
       {"bytes": 387, "for": "the record writer and pose notifier a renderer selects at registration, so that a page that opts in to culling on the processor links it and one that does not links none of it (LLP 1183.013)"}
     ],
     "tierAllowance": {"bytes": 19456, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and a sound heard through a filter or by a distance model, and captured pointer motion through the device rules, and the record writer and pose notifier a renderer selects at registration (LLP 1183.013)"}
+  },
+  "plant-life-contract-web-nightly": {
+    "total": 374773,
+    "grow": [],
+    "tierAllowance": {"bytes": 62464, "for": "Plant Life lit 3D world with shadows, clustered lamps, bloom, and single-source Contract HUD JSON projector (LLP 1225.003)"}
+  },
+  "plant-life-contract-web-stable": {
+    "total": 432039,
+    "grow": [],
+    "tierAllowance": {"bytes": 119808, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and Plant Life lit 3D world with shadows, clustered lamps, bloom, and single-source Contract HUD JSON projector (LLP 1225.003)"}
   }
 }

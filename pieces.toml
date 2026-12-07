@@ -768,6 +768,7 @@ grow = [
     [44, "Add Renderer::frame_lit_scheduled, Renderer::view_matrix, and Renderer::pass_target_view for scheduled lit-depth frames."],
     [182, "Support block-compressed (ASTC 4x4, ASTC 8x8, BC7) mip arrays and model picture pools across render-core, game/asset, and game/3d."],
     [271, "Add opt-in EnvironmentMap/Solids::ibl image-based lighting, Solids::mip_lod_bias texture sharpening, and Solids::translucency/ModelLook::translucency backlit foliage shading."],
+    [58, "Add single-source Contract HUD projector, plant-life-contract-web sibling WASM crate, and ordered-map-free lamps index (LLP 1225.003)."],
 ]
 
 [[piece]]

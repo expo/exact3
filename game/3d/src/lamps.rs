@@ -46,15 +46,14 @@ impl Spot {
 }
 components! { looks: [Lamp, Spot] }
 pub(crate) const CLASS: u64 = 127;
-use std::collections::BTreeMap;
 type RowKey = (Option<ViewId>, Owner, u32);
 type RowVal = (Lamp, [f32; 2], FramePosePair);
 #[derive(Default)]
 #[doc(hidden)]
 pub struct Lamps {
-    rows: BTreeMap<u64, (RowKey, RowVal)>,
-    by_key: BTreeMap<RowKey, u64>,
-    next_seq: u64,
+    rows: Vec<Option<(RowKey, RowVal)>>,
+    by_key: Vec<(RowKey, usize)>,
+    live: usize,
     views: Vec<(ViewId, Grid)>,
     #[cfg(debug_assertions)]
     pub work: ClusterWork,
@@ -232,8 +231,8 @@ macro_rules! lamp_frame {
             $(, $socket: &mut SocketPose<'_>)?
         ) {
             let splits = shadows.map_or([0.0; 4], |s| crate::cascade::splits(&at.camera, &s));
-            let mut lights = Vec::with_capacity(self.rows.len());
-            for ((scope, owner, part), (lamp, cone, cache)) in self.rows.values_mut() {
+            let mut lights = Vec::with_capacity(self.live);
+            for ((scope, owner, part), (lamp, cone, cache)) in self.rows.iter_mut().flatten() {
                 if lamp.range == 0.0 || scope.is_some_and(|v| v != at.view) {
                     continue;
                 }
@@ -348,21 +347,41 @@ impl Lamps {
             let key = (out.view(), owner.clone(), part);
             match value {
                 None => {
-                    if let Some(seq) = self.by_key.remove(&key) {
-                        self.rows.remove(&seq);
+                    if let Ok(pos) = self.by_key.binary_search_by(|(k, _)| k.cmp(&key)) {
+                        let (_, slot) = self.by_key.remove(pos);
+                        self.rows[slot] = None;
+                        self.live -= 1;
                         out.remove(owner, part);
+                        if self.live == 0 {
+                            self.rows.clear();
+                        } else if self.rows.len() > 64 && self.live * 4 <= self.rows.len() {
+                            let mut compacted = Vec::with_capacity(self.live);
+                            for entry in self.rows.drain(..).flatten() {
+                                if let Ok(p) =
+                                    self.by_key.binary_search_by(|(k, _)| k.cmp(&entry.0))
+                                {
+                                    self.by_key[p].1 = compacted.len();
+                                }
+                                compacted.push(Some(entry));
+                            }
+                            self.rows = compacted;
+                        }
                     }
                 }
                 Some((lamp, cone)) => {
-                    if let Some(&seq) = self.by_key.get(&key) {
-                        let row = &mut self.rows.get_mut(&seq).expect("indexed lamp row").1;
-                        (row.0, row.1) = (lamp, cone);
-                    } else {
-                        let seq = self.next_seq;
-                        self.next_seq += 1;
-                        self.by_key.insert(key.clone(), seq);
-                        self.rows
-                            .insert(seq, (key, (lamp, cone, FramePosePair::default())));
+                    match self.by_key.binary_search_by(|(k, _)| k.cmp(&key)) {
+                        Ok(pos) => {
+                            let slot = self.by_key[pos].1;
+                            let row = &mut self.rows[slot].as_mut().expect("indexed lamp row").1;
+                            (row.0, row.1) = (lamp, cone);
+                        }
+                        Err(pos) => {
+                            let slot = self.rows.len();
+                            self.by_key.insert(pos, (key.clone(), slot));
+                            self.rows
+                                .push(Some((key, (lamp, cone, FramePosePair::default()))));
+                            self.live += 1;
+                        }
                     }
                     let colour = lamp.colour.map(|v| (v.min(1.0) * 255.0) as u8);
                     out.set(

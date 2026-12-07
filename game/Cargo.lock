@@ -1307,6 +1307,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-game-plant-life-contract-web"
+version = "0.1.0"
+dependencies = [
+ "exact-game-asset",
+ "exact-game-core",
+ "exact-game-plant-life",
+ "exact-game-render-core",
+ "exact-game-session",
+ "exact-game-web",
+ "exact-game-web-sound",
+ "exact-game-web-store",
+]
+
+[[package]]
 name = "exact-game-playtest"
 version = "0.1.0"
 dependencies = [

@@ -1,175 +1,503 @@
-// Unified one-command playable Web build for Plant Life (Exact Contract UI + WASM 3D garden).
-// Usage: bun apps/plant-life/web/build.mjs [--out <dir>] [--skip-wasm] [--serve] [--port <n>]
+// Unified playable Web build for Plant Life (Exact Contract UI + single-source
+// Rust Contract HUD WASM, LLP 1225.003).
+//
+// Usage:
+//   bun apps/plant-life/web/build.mjs [--out <dir>] [--development]
+//       [--toolchain nightly|stable] [--serve] [--port <n>]
+// Test-only overrides:
+//   bun apps/plant-life/web/build.mjs --skip-wasm --world-dir <dir> --out <dir>
+//   bun apps/plant-life/web/build.mjs --skip-wasm --test-skip-wasm --out <dir>
 
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const here = dirname(fileURLToPath(import.meta.url));
-const root = resolve(here, '../../..');
-const args = process.argv.slice(2);
-const opt = (flag, fallback = null) => {
-  const i = args.indexOf(flag);
-  return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
-};
+const HERE = dirname(fileURLToPath(import.meta.url));
+const DEFAULT_ROOT = resolve(HERE, '../../..');
+const RELEASE_REQUIRED_WORLD_FILES = [
+  'embed.mjs',
+  'host.mjs',
+  'worker.mjs',
+  'fixture.wasm',
+  'bridge.json',
+  'bytes.json',
+];
+const RELEASE_FORBIDDEN_WORLD_ENTRIES = [
+  'looks',
+  'protocol.mjs',
+  'schema.mjs',
+  'plain.mjs',
+  'check',
+];
+const RELEASE_DEV_HOOK_PATTERNS = [
+  /\bdevelopment\s*:\s*\(\s*topic\s*,\s*bytes\s*\)/,
+  /data\.type\s*===\s*['"]development['"]/,
+];
 
-const out = resolve(opt('--out', join(root, 'target/plant-life-web-dist')));
-const skipWasm = args.includes('--skip-wasm');
-const serve = args.includes('--serve');
-const port = Number(opt('--port', '8088'));
+/** Parses CLI arguments; defaults to release delivery mode (`development: false`). */
+export function parseBuildArgs(argv, { root = DEFAULT_ROOT } = {}) {
+  const opt = (flag, fallback = null) => {
+    const i = argv.indexOf(flag);
+    if (i < 0) return fallback;
+    if (i + 1 >= argv.length || argv[i + 1].startsWith('--')) {
+      throw new Error(`flag ${flag} requires a value`);
+    }
+    return argv[i + 1];
+  };
 
-mkdirSync(out, { recursive: true });
+  const out = resolve(opt('--out', join(root, 'target/plant-life-web-dist')));
+  const development = argv.includes('--development');
+  const skipWasm = argv.includes('--skip-wasm');
+  const testSkipWasm = argv.includes('--test-skip-wasm');
+  const worldDirOpt = opt('--world-dir', null);
+  const worldDir = worldDirOpt ? resolve(worldDirOpt) : null;
+  const toolchain = opt('--toolchain', null);
+  const serve = argv.includes('--serve');
+  const port = Number(opt('--port', '8088'));
 
-// 1. Build the Exact Contract UI bundle (`apps/plant-life/app.contract`) via `host/web-js`.
-const uiBuild = Bun.spawnSync(
-  [process.execPath, 'host/web-js/build.mjs', 'apps/plant-life', '--out', out],
-  { cwd: root, stdio: ['inherit', 'inherit', 'inherit'] },
-);
-if (uiBuild.exitCode !== 0) {
-  process.exit(uiBuild.exitCode ?? 1);
+  if (skipWasm && !worldDir && !testSkipWasm) {
+    throw new Error(
+      '--skip-wasm is test-only and requires --world-dir <dir> or --test-skip-wasm; refusing to publish an empty world/',
+    );
+  }
+  if (toolchain && toolchain !== 'nightly' && toolchain !== 'stable') {
+    throw new Error(`unsupported --toolchain "${toolchain}"; expected nightly or stable`);
+  }
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error(`invalid --port "${port}"`);
+  }
+
+  return {
+    out,
+    development,
+    skipWasm,
+    testSkipWasm,
+    worldDir,
+    toolchain,
+    serve,
+    port,
+  };
 }
 
-// 2. Build (or stage) the Plant Life WASM 3D world under `<out>/world/`.
-if (!skipWasm) {
-  const gameBuild = Bun.spawnSync(
-    [process.execPath, 'game/fixtures/plant-life/build.mjs', '--development'],
-    { cwd: root, stdio: ['inherit', 'inherit', 'inherit'] },
+/** Builds the exact child-process plan for UI + WASM staging (release by default). */
+export function buildPlan(
+  config,
+  { root = DEFAULT_ROOT, stageDir, worldStageDir, bun = process.execPath } = {},
+) {
+  const uiCommand = [
+    bun,
+    'host/web-js/build.mjs',
+    'apps/plant-life',
+    '--out',
+    stageDir,
+    ...(config.development ? [] : ['--production']),
+  ];
+  const wasmCommand = config.skipWasm
+    ? null
+    : [
+        bun,
+        'game/web/build.mjs',
+        '--game',
+        'plant-life-contract-web',
+        ...(config.development ? ['--development'] : []),
+        ...(config.toolchain ? ['--toolchain', config.toolchain] : []),
+      ];
+  const wasmEnv = worldStageDir ? { GAME_WEB_DIST: worldStageDir } : {};
+  return { root, uiCommand, wasmCommand, wasmEnv };
+}
+
+/** Verifies a built or staged `world/` directory, failing closed on missing
+ *  files, wrong bridge contract, or development artifacts in release mode. */
+export function verifyWorldDist(worldDir, { development = false } = {}) {
+  if (!existsSync(worldDir)) {
+    throw new Error(`missing world dist directory: ${worldDir}`);
+  }
+  for (const file of RELEASE_REQUIRED_WORLD_FILES) {
+    if (!existsSync(join(worldDir, file))) {
+      throw new Error(`missing required world artifact "${file}" in ${worldDir}`);
+    }
+  }
+
+  let bridge;
+  try {
+    bridge = JSON.parse(readFileSync(join(worldDir, 'bridge.json'), 'utf8'));
+  } catch (err) {
+    throw new Error(`invalid bridge.json in ${worldDir}: ${err.message}`);
+  }
+  if (bridge?.command !== 'plant-life.say') {
+    throw new Error(
+      `world bridge.json must declare command "plant-life.say", got ${JSON.stringify(bridge?.command)}`,
+    );
+  }
+  if (!bridge?.publications?.hud_json) {
+    throw new Error('world bridge.json must declare single-source "hud_json" publication');
+  }
+
+  let meta;
+  try {
+    meta = JSON.parse(readFileSync(join(worldDir, 'bytes.json'), 'utf8'));
+  } catch (err) {
+    throw new Error(`invalid bytes.json in ${worldDir}: ${err.message}`);
+  }
+
+  if (!development) {
+    if (meta?.profile !== 'release') {
+      throw new Error(
+        `refusing non-release world artifact (bytes.json profile=${JSON.stringify(meta?.profile)}) in release build`,
+      );
+    }
+    if (!meta?.optimizer) {
+      throw new Error('refusing unoptimized world artifact (bytes.json optimizer=null) in release build');
+    }
+    for (const forbidden of RELEASE_FORBIDDEN_WORLD_ENTRIES) {
+      if (existsSync(join(worldDir, forbidden))) {
+        throw new Error(`refusing development artifact "${forbidden}" in release world dist`);
+      }
+    }
+    for (const jsFile of ['embed.mjs', 'host.mjs', 'worker.mjs']) {
+      const text = readFileSync(join(worldDir, jsFile), 'utf8');
+      for (const pattern of RELEASE_DEV_HOOK_PATTERNS) {
+        if (pattern.test(text)) {
+          throw new Error(`refusing development hook in release world file ${jsFile}`);
+        }
+      }
+    }
+  }
+  return { bridge, meta };
+}
+
+/** Verifies the combined staged Web distribution before atomic publication. */
+export function verifyCombinedDist(stageDir, { development = false, expectWorld = true } = {}) {
+  for (const file of ['index.html', 'app.js', 'world-bridge.mjs', 'world-boot.mjs']) {
+    if (!existsSync(join(stageDir, file))) {
+      throw new Error(`combined build missing "${file}" in ${stageDir}`);
+    }
+  }
+  const html = readFileSync(join(stageDir, 'index.html'), 'utf8');
+  const bootMatch = /<script\s+type="module"\s+src="\.\/world-boot\.mjs"><\/script>/i.exec(html);
+  const appMatch = /<script\s+type="module"\s+src="[^"]*app\.js"/i.exec(html);
+  if (!bootMatch || !appMatch || bootMatch.index > appMatch.index) {
+    throw new Error('index.html must load ./world-boot.mjs before app.js');
+  }
+  const boot = readFileSync(join(stageDir, 'world-boot.mjs'), 'utf8');
+  if (boot.includes('parseContractCommand') || boot.includes('./world/host.mjs')) {
+    throw new Error('world-boot.mjs must use ./world/embed.mjs without duplicated command parsing');
+  }
+  if (expectWorld) {
+    verifyWorldDist(join(stageDir, 'world'), { development });
+  }
+}
+
+/** Atomically swaps `stageDir` into `outDir` (both in the same parent dir),
+ *  restoring the prior `outDir` on rename failure. */
+export function atomicPublish(stageDir, outDir) {
+  const parent = dirname(outDir);
+  mkdirSync(parent, { recursive: true });
+  const hasExisting = existsSync(outDir);
+  const backupDir = join(
+    parent,
+    `.${basename(outDir)}.prev-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
   );
-  if (gameBuild.exitCode !== 0) {
-    process.exit(gameBuild.exitCode ?? 1);
+
+  if (hasExisting) {
+    renameSync(outDir, backupDir);
   }
-  const wasmDist = resolve(root, 'game/fixtures/plant-life/web/dist');
-  if (existsSync(wasmDist)) {
-    cpSync(wasmDist, join(out, 'world'), { recursive: true });
+  try {
+    renameSync(stageDir, outDir);
+  } catch (err) {
+    if (hasExisting && existsSync(backupDir) && !existsSync(outDir)) {
+      renameSync(backupDir, outDir);
+    }
+    throw err;
+  }
+  if (hasExisting) {
+    rmSync(backupDir, { recursive: true, force: true });
   }
 }
 
-// 3. Stage `world-bridge.mjs` and emit `world-boot.mjs` connecting Plant Life WASM to Contract UI.
-copyFileSync(join(here, 'world-bridge.mjs'), join(out, 'world-bridge.mjs'));
-
-const worldBoot = `// Connects Plant Life WASM (./world/host.mjs or ./world/embed.mjs) to the
-// compiled Exact Contract UI (exactSurface("world") + postMessage(cmd, "world")).
-import { attachWorldBridge } from './world-bridge.mjs';
-
-const COMMAND = 'plant-life.command';
-const PAGE = 'plant-life.page';
-const STYLE = 'plant-life.style';
-const LOOK_COUNT = 4;
-
-export function parseContractCommand(text, state) {
-  const parts = String(text).trim().split(/\\s+/);
-  const head = parts[0];
-  const arg = Number(parts[1]);
-  if (head === 'buy' && Number.isInteger(arg)) return { topic: COMMAND, value: { name: 'Buy', 0: arg } };
-  if (head === 'hold' && Number.isInteger(arg)) return { topic: COMMAND, value: { name: 'Hold', 0: arg } };
-  if (head === 'sell' && Number.isInteger(arg)) return { topic: COMMAND, value: { name: 'Sell', 0: arg } };
-  if (head === 'compost' && Number.isInteger(arg)) return { topic: COMMAND, value: { name: 'Compost', 0: arg } };
-  if (head === 'sell_all') return { topic: COMMAND, value: { name: 'SellAll' } };
-  if (head === 'deliver') return { topic: COMMAND, value: { name: 'Deliver' } };
-  if (head === 'expand') return { topic: COMMAND, value: { name: 'Expand' } };
-  if (head === 'harvest_all') return { topic: COMMAND, value: { name: 'HarvestAll' } };
-  if (head === 'away' && Number.isFinite(arg)) return { topic: COMMAND, value: { name: 'Away', 0: Math.round(arg * 60) } };
-  if (head === 'page' && Number.isInteger(arg)) return { topic: PAGE, value: Math.max(0, arg) };
-  if (head === 'look') {
-    const cur = Number(state?.style?.look ?? 0);
-    const next = parts[1] === 'next' ? (cur + 1) % LOOK_COUNT : (Number.isInteger(arg) ? arg : cur);
-    return { topic: STYLE, value: { look: next, closeup: Boolean(state?.style?.closeup) } };
-  }
-  if (head === 'closeup') {
-    return { topic: STYLE, value: { look: Number(state?.style?.look ?? 0), closeup: !state?.style?.closeup } };
-  }
-  if (['act', 'water', 'refill', 'feed', 'overview', 'smooth'].includes(head)) {
-    return { action: head };
-  }
-  return null;
-}
-
-export function createHostMount(openFn) {
+/** Per-mount lifecycle wrapper around an async module loader (`import('./world/embed.mjs')`)
+ *  ensuring close before import prevents mount/open and late handles close exactly once. */
+export function createLazyMount(loadModule) {
   return (canvas, options = {}) => {
-    const state = {};
-    let game = null;
     let closed = false;
-    let seq = 0;
-    const ready = Promise.resolve(
-      openFn(canvas, {
-        keyTarget: globalThis.window,
-        onPublish(key, value) {
-          if (closed) return;
-          if (value === null) delete state[key];
-          else state[key] = value;
-          options.onRecord?.({ ...state }, ++seq);
-        },
-        onMessage(topic, value) {
-          if (closed || topic !== 'plant-life.note') return;
-          state.note = typeof value === 'string' ? value : (value?.what?.name ?? '');
-          options.onRecord?.({ ...state }, ++seq);
-        },
-        onError: options.onError,
-      }),
-    ).then((opened) => {
-      game = opened;
-      return !closed;
-    });
+    let handleClosed = false;
+    let inner = null;
+
+    const closeInnerOnce = (target) => {
+      const h = target ?? inner;
+      if (handleClosed || !h) return;
+      handleClosed = true;
+      h.close?.();
+    };
+
+    const guardedOptions = {
+      ...options,
+      keyTarget: options.keyTarget ?? globalThis.window,
+      onRecord(record, seq) {
+        if (closed) return;
+        options.onRecord?.(record, seq);
+      },
+      onError(err) {
+        if (closed) return;
+        options.onError?.(err);
+      },
+      onRefused(reason) {
+        if (closed) return;
+        options.onRefused?.(reason);
+      },
+    };
+
+    let loaded;
+    try {
+      loaded = closed ? Promise.resolve(null) : Promise.resolve(loadModule());
+    } catch (err) {
+      loaded = Promise.reject(err);
+    }
+
+    const ready = loaded
+      .then((mod) => {
+        if (closed || !mod) return false;
+        const mountFn =
+          typeof mod.mount === 'function'
+            ? mod.mount
+            : typeof mod.open === 'function'
+              ? createHostMount(mod.open)
+              : null;
+        if (!mountFn) {
+          throw new Error('world module exports neither mount() nor open()');
+        }
+        const created = mountFn(canvas, guardedOptions);
+        inner = created;
+        if (closed) {
+          closeInnerOnce(created);
+          return false;
+        }
+        return Promise.resolve(created.ready).then((ok) => {
+          if (closed) {
+            closeInnerOnce(created);
+            return false;
+          }
+          return Boolean(ok);
+        });
+      })
+      .catch((err) => {
+        if (closed) {
+          closeInnerOnce();
+          return false;
+        }
+        options.onError?.(err);
+        return false;
+      });
+
     return {
       ready,
       post(text) {
-        if (closed || !game) return false;
-        const parsed = parseContractCommand(text, state);
-        if (!parsed) return false;
-        if (parsed.action) {
-          Promise.resolve(game.press(parsed.action)).then(() => game.release(parsed.action));
-          return true;
-        }
-        game.send(parsed.topic, parsed.value);
-        return true;
+        if (closed || !inner) return false;
+        return inner.post(text);
       },
       close() {
+        if (closed) return;
         closed = true;
-        game?.close?.();
+        closeInnerOnce();
       },
     };
   };
 }
 
+/** Single-source host mount adapter for async `open(canvas, opts)` handles:
+ *  forwards raw command strings to `plant-life.say`, passes `hud_json` through,
+ *  and closes late-resolving handles exactly once (LLP 1225.003 D1/D3). */
+export function createHostMount(openFn) {
+  const SAY_TOPIC = 'plant-life.say';
+  return (canvas, options = {}) => {
+    let game = null;
+    let closed = false;
+    let handleClosed = false;
+    let seq = 0;
+
+    const closeGameOnce = (target) => {
+      const g = target ?? game;
+      if (handleClosed || !g) return;
+      handleClosed = true;
+      g.close?.();
+    };
+
+    let opening;
+    try {
+      opening = closed
+        ? Promise.resolve(null)
+        : Promise.resolve(
+            openFn(canvas, {
+              keyTarget: options.keyTarget ?? globalThis.window,
+              onPublish(key, value) {
+                if (closed || key !== 'hud_json') return;
+                if (typeof value === 'string') {
+                  options.onRecord?.({ hud_json: value }, ++seq);
+                }
+              },
+              onError(err) {
+                if (closed) return;
+                options.onError?.(err);
+              },
+            }),
+          );
+    } catch (err) {
+      opening = Promise.reject(err);
+    }
+
+    const ready = opening
+      .then((opened) => {
+        if (!opened) return false;
+        game = opened;
+        if (closed) {
+          closeGameOnce(opened);
+          return false;
+        }
+        return true;
+      })
+      .catch((err) => {
+        if (closed) return false;
+        options.onError?.(err);
+        return false;
+      });
+
+    return {
+      ready,
+      post(text) {
+        if (closed || !game || typeof text !== 'string') return false;
+        try {
+          const out = game.send(SAY_TOPIC, text);
+          if (out && typeof out.catch === 'function') {
+            out.catch((err) => {
+              if (!closed) options.onRefused?.(String(err));
+            });
+          }
+          return true;
+        } catch (err) {
+          if (!closed) options.onRefused?.(String(err));
+          return false;
+        }
+      },
+      close() {
+        if (closed) return;
+        closed = true;
+        closeGameOnce();
+      },
+    };
+  };
+}
+
+/** Renders the emitted `world-boot.mjs` connecting `./world/embed.mjs` to `world-bridge.mjs`. */
+export function renderWorldBoot() {
+  return `// Connects Plant Life single-source Contract HUD WASM (./world/embed.mjs)
+// to the compiled Exact Contract UI (LLP 1225.003).
+import { attachWorldBridge } from './world-bridge.mjs';
+
+export const createHostMount = ${createHostMount.toString()};
+
+export const createLazyMount = ${createLazyMount.toString()};
+
 if (typeof globalThis.document === 'object') {
   attachWorldBridge({
     name: 'world',
-    mount(canvas, options) {
-      let inner = null;
-      const ready = import('./world/host.mjs')
-        .then(({ open }) => {
-          inner = createHostMount(open)(canvas, options);
-          return inner.ready;
-        })
-        .catch((err) => {
-          options.onError?.(err);
-          return false;
-        });
-      return {
-        ready,
-        post: (text) => inner?.post(text) ?? false,
-        close: () => inner?.close(),
-      };
-    },
+    mount: createLazyMount(() => import('./world/embed.mjs')),
   });
 }
 `;
-writeFileSync(join(out, 'world-boot.mjs'), worldBoot);
-
-// 4. Inject `<script type="module" src="./world-boot.mjs"></script>` before `app.js` in `index.html`.
-const indexPath = join(out, 'index.html');
-const html = readFileSync(indexPath, 'utf8');
-if (!html.includes('world-boot.mjs')) {
-  const injected = html.replace(
-    /<script\s+type="module"\s+src="([^"]*app\.js)"/i,
-    '<script type="module" src="./world-boot.mjs"></script><script type="module" src="$1"',
-  );
-  writeFileSync(indexPath, injected);
 }
 
-console.log(`Plant Life unified Web build ready at ${out}`);
+/** Runs the atomic staged Plant Life Web build. */
+export function buildWebApp(
+  config,
+  {
+    root = DEFAULT_ROOT,
+    here = HERE,
+    run = (cmd, opts) => Bun.spawnSync(cmd, opts),
+  } = {},
+) {
+  const parent = dirname(config.out);
+  mkdirSync(parent, { recursive: true });
+  const stageRoot = mkdtempSync(join(parent, '.plant-life-web-stage-'));
+  const stageDir = join(stageRoot, 'app');
+  const worldStageDir = join(stageRoot, 'world-src');
+  mkdirSync(stageDir, { recursive: true });
 
-if (serve) {
+  const plan = buildPlan(config, { root, stageDir, worldStageDir });
+  let published = false;
+  try {
+    // 1. Build the Exact Contract UI bundle into the private staging dir.
+    const uiRes = run(plan.uiCommand, {
+      cwd: root,
+      stdio: ['inherit', 'inherit', 'inherit'],
+    });
+    if ((uiRes?.exitCode ?? 1) !== 0) {
+      throw new Error(`UI build failed with exit code ${uiRes?.exitCode ?? 1}`);
+    }
+
+    // 2. Build or copy the single-source Contract HUD WASM world into `<stage>/world/`.
+    let expectWorld = true;
+    if (!config.skipWasm) {
+      mkdirSync(worldStageDir, { recursive: true });
+      const wasmRes = run(plan.wasmCommand, {
+        cwd: root,
+        env: { ...process.env, ...plan.wasmEnv },
+        stdio: ['inherit', 'inherit', 'inherit'],
+      });
+      if ((wasmRes?.exitCode ?? 1) !== 0) {
+        throw new Error(`WASM build failed with exit code ${wasmRes?.exitCode ?? 1}`);
+      }
+      verifyWorldDist(worldStageDir, { development: config.development });
+      cpSync(worldStageDir, join(stageDir, 'world'), { recursive: true });
+    } else if (config.worldDir) {
+      verifyWorldDist(config.worldDir, { development: config.development });
+      cpSync(config.worldDir, join(stageDir, 'world'), { recursive: true });
+    } else {
+      expectWorld = false;
+    }
+
+    // 3. Stage `world-bridge.mjs` and emit `world-boot.mjs`.
+    copyFileSync(join(here, 'world-bridge.mjs'), join(stageDir, 'world-bridge.mjs'));
+    writeFileSync(join(stageDir, 'world-boot.mjs'), renderWorldBoot());
+
+    // 4. Inject `<script type="module" src="./world-boot.mjs"></script>` before `app.js`.
+    const indexPath = join(stageDir, 'index.html');
+    const html = readFileSync(indexPath, 'utf8');
+    if (!html.includes('world-boot.mjs')) {
+      const injected = html.replace(
+        /<script\s+type="module"\s+src="([^"]*app\.js)"/i,
+        '<script type="module" src="./world-boot.mjs"></script><script type="module" src="$1"',
+      );
+      if (injected === html) {
+        throw new Error('failed to inject ./world-boot.mjs before app.js in index.html');
+      }
+      writeFileSync(indexPath, injected);
+    }
+
+    // 5. Verify combined distribution before atomic publish.
+    verifyCombinedDist(stageDir, { development: config.development, expectWorld });
+
+    // 6. Atomically publish into `config.out` (preserving prior release on failure).
+    atomicPublish(stageDir, config.out);
+    published = true;
+    return { out: config.out, plan, development: config.development };
+  } finally {
+    if (!published || existsSync(stageRoot)) {
+      rmSync(stageRoot, { recursive: true, force: true });
+    }
+  }
+}
+
+function serveDist(out, port) {
   const mime = (p) =>
     p.endsWith('.html')
       ? 'text/html; charset=utf-8'
@@ -201,4 +529,15 @@ if (serve) {
     },
   });
   console.log(`Serving Plant Life (Contract UI + WASM) at http://127.0.0.1:${port}/`);
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const config = parseBuildArgs(process.argv.slice(2));
+  const result = buildWebApp(config);
+  console.log(
+    `Plant Life unified Web build (${config.development ? 'development' : 'release'}) ready at ${result.out}`,
+  );
+  if (config.serve) {
+    serveDist(result.out, config.port);
+  }
 }

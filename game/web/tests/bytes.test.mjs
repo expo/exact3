@@ -497,6 +497,8 @@ const ALLOWANCES = {
   'host-count-nightly': [2048, `${ARRIVAL}, and ${ADMITTED}, and ${CROP}, and ${POSE}, and ${SELECTED}`],
   'starter-2d-stable': [9216, STABLE],
   'greybox-stable': [19456, `${STABLE}, and ${POSE}, and ${HEARD}, and ${CAPTURED}, and ${SELECTED}`],
+  'plant-life-contract-web-nightly': [62464, 'Plant Life lit 3D world with shadows, clustered lamps, bloom, and single-source Contract HUD JSON projector (LLP 1225.003)'],
+  'plant-life-contract-web-stable': [119808, `${STABLE}, and Plant Life lit 3D world with shadows, clustered lamps, bloom, and single-source Contract HUD JSON projector (LLP 1225.003)`],
 };
 const recordOf = row => row.total + row.grow.reduce((n, g) => n + g.bytes, 0);
 async function recordedPages() {

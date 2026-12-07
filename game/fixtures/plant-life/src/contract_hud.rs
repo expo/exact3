@@ -17,8 +17,43 @@ use std::fmt::Write as _;
 /// Inbound topic carrying a Contract `postMessage(text, "world")` command.
 pub const SAY: &str = "plant-life.say";
 
+/// Outbound cue emitted when a [`SAY`] command fails [`parse_say`] validation
+/// (non-saved derived feedback, LLP 1225.003 D1).
+pub const SAY_REFUSED: CueKind = CueKind::named("plant-life.say_refused");
+
+components! {
+    cues: [SAY_REFUSED],
+}
+
+/// Maximum UTF-8 byte length of [`HudJson`] across the Web bridge (under the
+/// 65,536-byte packet cap including `HostRecord` framing, LLP 1225.003 D1).
+pub const HUD_JSON_MAX_BYTES: u32 = 65_000;
+
+/// Plain UTF-8 JSON snapshot of Plant Life's Contract HUD with an explicit
+/// `65_000`-byte schema capacity (`Shape::Str(Cap(65_000))`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HudJson(pub String);
+
+impl Data for HudJson {
+    fn encode(&self, w: &mut data::Writer) {
+        w.str(&self.0);
+    }
+    fn decode(r: &mut data::Reader) -> Result<Self, data::DecodeError> {
+        r.str().map(|s| Self(s.to_owned()))
+    }
+    fn shape() -> data::Shape {
+        data::Shape::Str(data::Cap(HUD_JSON_MAX_BYTES))
+    }
+    fn skip(r: &mut data::Reader) -> Result<(), data::DecodeError> {
+        r.str().map(drop)
+    }
+}
+
+/// Publication field name read by `exactSurface("world")` over the Web bridge.
+pub const HUD_JSON_NAME: &str = "hud_json";
+
 /// Publication of the plain JSON record read by `exactSurface("world")`.
-pub const HUD_JSON: Publication<String> = Publication::named("hud_json");
+pub const HUD_JSON: Publication<HudJson> = Publication::named(HUD_JSON_NAME);
 
 /// Backpack page size emitted into the Contract HUD record (fits comfortably above bottom bar).
 pub const BAG_PAGE_SIZE: u32 = 7;
@@ -178,7 +213,7 @@ impl Game for ContractWindowed {
     }
 
     fn registration() -> Registration {
-        Drawn::registration()
+        Drawn::registration().list(list())
     }
 
     fn setup(w: &mut World, args: &Args) {
@@ -189,7 +224,13 @@ impl Game for ContractWindowed {
         Drawn::tick(w, input, args);
         for message in input.messages().iter().filter(|m| m.topic == SAY) {
             if let Ok(text) = message.value::<String>() {
-                apply_say(w, &text);
+                if !apply_say(w, &text) {
+                    w.cue(
+                        SAY_REFUSED,
+                        None,
+                        format!("Unknown command: {}", text.trim()),
+                    );
+                }
             }
         }
     }
@@ -200,6 +241,21 @@ impl Game for ContractWindowed {
 
     fn view(read: &Read, view: &mut ViewTick) {
         Drawn::view(read, view);
+    }
+}
+
+impl exact_game_web::WebGame for ContractWindowed {
+    #[cfg(not(plant_life_seed_unlit))]
+    fn renderer(generation: u32, lifetime: u64) -> exact_game_web::Renderer {
+        exact_game_web::Renderer::for_post(Default::default(), generation, lifetime)
+    }
+
+    fn producers(renderer: &mut exact_game_web::Renderer) {
+        crate::host::producers(renderer);
+    }
+
+    fn identity() -> exact_game_core::Identity {
+        crate::IDENTITY
     }
 }
 
@@ -403,9 +459,153 @@ fn write_json_str(out: &mut String, s: &str) {
     out.push('"');
 }
 
+/// Non-saved, session-owned Contract HUD projector shared by Web, iOS, Android,
+/// and Desktop hosts (LLP 1225.003 D1): tracks unread toast/refusal notes and
+/// caches the sorted 7-row backpack page keyed on `(bag_fingerprint, page_idx)`
+/// so time-only ticks keep countdowns fresh with zero redundant bag sorts.
+#[derive(Default)]
+pub struct HudProjector {
+    last_note: String,
+    last_json: String,
+    cached_bag_key: Option<(u64, u32)>,
+    cached_bag_rows_json: String,
+    sort_count: u64,
+}
+
+impl HudProjector {
+    /// Reset derived caches (must be called on save restore or history reset).
+    pub fn reset(&mut self) {
+        self.last_note.clear();
+        self.last_json.clear();
+        self.cached_bag_key = None;
+        self.cached_bag_rows_json.clear();
+    }
+
+    /// Update the derived toast note from unread outbound simulation cues.
+    pub fn observe_entries(&mut self, entries: &[exact_game_session::Entry]) {
+        for entry in entries {
+            let cue = match entry {
+                exact_game_session::Entry::Out {
+                    out: Outbound::Cue(c) | Outbound::Replayed(c),
+                    ..
+                } => c,
+                _ => continue,
+            };
+            if cue.key.kind == crate::NOTE.id {
+                if let Ok(note) = cue.value::<Note>() {
+                    self.last_note = describe_note(&note);
+                }
+            } else if cue.key.kind == SAY_REFUSED.id {
+                if let Ok(reason) = cue.value::<String>() {
+                    self.last_note = reason;
+                }
+            }
+        }
+    }
+
+    /// Current derived toast note (empty until a `NOTE` or `SAY_REFUSED` cue arrives).
+    pub fn last_note(&self) -> &str {
+        &self.last_note
+    }
+
+    /// Number of full `published::harvest_order` backpack sorts performed so far.
+    pub fn sort_count(&self) -> u64 {
+        self.sort_count
+    }
+
+    /// Project the full Contract HUD JSON from `read` using the cached bag page
+    /// whenever bagged items `(serial, kind, grams, muts)` and `page` are unchanged.
+    pub fn project_read(&mut self, read: &Read) -> String {
+        project_hud_json(
+            read,
+            &self.last_note,
+            Some((
+                &mut self.cached_bag_key,
+                &mut self.cached_bag_rows_json,
+                &mut self.sort_count,
+            )),
+        )
+    }
+
+    /// Project from `sim`, returning `Some(json)` only when the serialized record changed.
+    pub fn project_if_changed(&mut self, sim: &Sim) -> Option<String> {
+        let json = self.project_read(&sim.world());
+        if json != self.last_json {
+            self.last_json = json.clone();
+            Some(json)
+        } else {
+            None
+        }
+    }
+
+    /// Project from `sim`, unconditionally updating `last_json` and returning the snapshot.
+    pub fn project_force(&mut self, sim: &Sim) -> String {
+        let json = self.project_read(&sim.world());
+        self.last_json = json.clone();
+        json
+    }
+}
+
+fn bag_fingerprint(read: &Read) -> (u32, u64) {
+    let mut count = 0u32;
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    let mix = |h: &mut u64, bytes: &[u8]| {
+        for &b in bytes {
+            *h ^= u64::from(b);
+            *h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    read.query::<&Bagged>().for_each(|b| {
+        count = count.saturating_add(1);
+        mix(&mut hash, &b.serial.to_le_bytes());
+        mix(&mut hash, &[b.kind, b.muts, u8::from(b.fed)]);
+        mix(&mut hash, &hud::grams(b.weight).to_le_bytes());
+    });
+    mix(&mut hash, &count.to_le_bytes());
+    (count, hash)
+}
+
+fn format_bag_rows(read: &Read, first: u32) -> String {
+    let mut scratch = published::Scratch::default();
+    read.query::<&Bagged>()
+        .for_each_entity(|e, b| scratch.carried.push((e, *b)));
+    published::harvest_order(&mut scratch);
+    let mut rows = String::new();
+    for (idx, &(_, b)) in scratch.carried[first as usize..]
+        .iter()
+        .take(BAG_PAGE_SIZE as usize)
+        .enumerate()
+    {
+        if idx > 0 {
+            rows.push(',');
+        }
+        let muts = mutation_label(b.muts);
+        let _ = write!(rows, "{{\"serial\":{},\"name\":", b.serial);
+        write_json_str(&mut rows, crop(b.kind).name);
+        rows.push_str(",\"muts\":");
+        write_json_str(&mut rows, &muts);
+        let _ = write!(
+            rows,
+            ",\"grams\":{},\"value\":{},\"fed\":{}}}",
+            hud::grams(b.weight),
+            b.value(),
+            b.fed
+        );
+    }
+    rows
+}
+
 /// Builds the complete plain-value Contract HUD record JSON from a [`Read`] handle
 /// and the latest toast `note`. Guaranteed valid UTF-8 JSON `<= MAX_RECORD_BYTES`.
 pub fn hud_json_from_read(read: &Read, note: &str) -> String {
+    project_hud_json(read, note, None)
+}
+
+fn project_hud_json(
+    read: &Read,
+    note: &str,
+    bag_cache: Option<(&mut Option<(u64, u32)>, &mut String, &mut u64)>,
+) -> String {
     let farm = *read.resource::<Farm>();
     let size = read.resource::<Plots>().size;
     let census = *read.resource::<Census>();
@@ -453,14 +653,26 @@ pub fn hud_json_from_read(read: &Read, note: &str) -> String {
         };
 
     // Backpack page (capped at BAG_PAGE_SIZE so JSON stays compact and snappy).
-    let mut scratch = published::Scratch::default();
-    read.query::<&Bagged>()
-        .for_each_entity(|e, b| scratch.carried.push((e, *b)));
-    let bag_total = scratch.carried.len() as u32;
+    let (bag_total, bag_fp) = bag_fingerprint(read);
     let bag_pages = bag_total.div_ceil(BAG_PAGE_SIZE).max(1);
     let page_idx = (chosen.first / BAG_PAGE_SIZE).min(bag_pages - 1);
     let first = page_idx * BAG_PAGE_SIZE;
-    published::harvest_order(&mut scratch);
+    let uncached_bag_rows;
+    let bag_rows_json: &str = match bag_cache {
+        Some((key_slot, rows_slot, sort_count)) => {
+            let key = (bag_fp, page_idx);
+            if *key_slot != Some(key) {
+                *rows_slot = format_bag_rows(read, first);
+                *key_slot = Some(key);
+                *sort_count = sort_count.saturating_add(1);
+            }
+            rows_slot.as_str()
+        }
+        None => {
+            uncached_bag_rows = format_bag_rows(read, first);
+            uncached_bag_rows.as_str()
+        }
+    };
 
     let mut out = String::with_capacity(4096);
     out.push('{');
@@ -563,27 +775,7 @@ pub fn hud_json_from_read(read: &Read, note: &str) -> String {
 
     // Backpack rows (current page)
     out.push_str("],\"bagRows\":[");
-    for (idx, &(_, b)) in scratch.carried[first as usize..]
-        .iter()
-        .take(BAG_PAGE_SIZE as usize)
-        .enumerate()
-    {
-        if idx > 0 {
-            out.push(',');
-        }
-        let muts = mutation_label(b.muts);
-        let _ = write!(out, "{{\"serial\":{},\"name\":", b.serial);
-        write_json_str(&mut out, crop(b.kind).name);
-        out.push_str(",\"muts\":");
-        write_json_str(&mut out, &muts);
-        let _ = write!(
-            out,
-            ",\"grams\":{},\"value\":{},\"fed\":{}}}",
-            hud::grams(b.weight),
-            b.value(),
-            b.fed
-        );
-    }
+    out.push_str(bag_rows_json);
 
     // Market order rows
     out.push_str("],\"marketRows\":[");
@@ -618,10 +810,7 @@ pub fn hud_json_from_sim(sim: &Sim, note: &str) -> String {
 
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 #[derive(Default)]
-struct PlantLifeSurface {
-    last_json: String,
-    last_note: String,
-}
+struct PlantLifeSurface(HudProjector);
 
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 impl exact_game_native::Surface for PlantLifeSurface {
@@ -630,27 +819,8 @@ impl exact_game_native::Surface for PlantLifeSurface {
         sim: &exact_game_core::Sim,
         unread: exact_game_session::Unread<'_>,
     ) -> Option<String> {
-        for entry in unread.entries {
-            let cue = match entry {
-                exact_game_session::Entry::Out {
-                    out: Outbound::Cue(c) | Outbound::Replayed(c),
-                    ..
-                } => c,
-                _ => continue,
-            };
-            if cue.key.kind == crate::NOTE.id {
-                if let Ok(note) = cue.value::<Note>() {
-                    self.last_note = describe_note(&note);
-                }
-            }
-        }
-        let json = hud_json_from_sim(sim, &self.last_note);
-        if json != self.last_json {
-            self.last_json = json.clone();
-            Some(json)
-        } else {
-            None
-        }
+        self.0.observe_entries(unread.entries);
+        self.0.project_if_changed(sim)
     }
 }
 
@@ -668,33 +838,6 @@ pub fn contract_window() -> Result<exact_game_native::Options<ContractWindowed>,
         bindings: Some(crate::drawn::bindings()),
         size: [1200.0, 760.0],
     })
-}
-
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-#[derive(Default)]
-struct ApplePlantLifeSurface {
-    last_json: String,
-}
-
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-impl exact_apple_world::WorldSurface for ApplePlantLifeSurface {
-    fn command_topic(&self) -> &str {
-        SAY
-    }
-
-    fn record(&mut self, sim: &Sim) -> Option<String> {
-        let json = hud_json_from_sim(sim, "");
-        if json != self.last_json {
-            self.last_json = json.clone();
-            Some(json)
-        } else {
-            None
-        }
-    }
-
-    fn absence_topic(&self) -> Option<&str> {
-        Some(crate::AWAY)
-    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -893,19 +1036,24 @@ pub fn hosted_with_bundle_for(
     session
         .devices(crate::drawn::bindings())
         .map_err(|why| exact_game_host::Refusal(why.to_string()))?;
-    let mut last_json = String::new();
+    let cue_reader = session.reader();
+    let mut projector = HudProjector::default();
+    let mut last_history = 0u64;
     Ok(
         exact_game_hosted::HostedWorld::new(session, bundle.map(<[u8]>::to_vec))?
             .with_posts(plant_life_post)
             .with_absence(plant_life_absence)
-            .with_record(move |sim| {
-                let json = hud_json_from_sim(sim, "");
-                if json != last_json {
-                    last_json = json.clone();
-                    Some(json)
-                } else {
-                    None
-                }
+            .with_session_record(move |session| {
+                session.take(&cue_reader, &mut |_, unread| {
+                    if unread.history != last_history {
+                        if last_history != 0 {
+                            projector.reset();
+                        }
+                        last_history = unread.history;
+                    }
+                    projector.observe_entries(unread.entries);
+                })?;
+                session.read(|sim| projector.project_if_changed(sim))
             }),
     )
 }
@@ -931,13 +1079,7 @@ pub fn apple_world(
     sides: exact_apple_world::Sides,
 ) -> Result<exact_game_host::Made<exact_apple_world::AppleDeviceEvent>, exact_game_host::Refusal> {
     let hosted = hosted_with_bundle(Args::default(), sides.shaders)?;
-    exact_apple_world::RenderedWorld::from_hosted_with_surface(
-        hosted,
-        ApplePlantLifeSurface::default(),
-        sides,
-        kept,
-        at,
-    )
+    exact_apple_world::RenderedWorld::from_hosted(hosted, sides, kept, at)
 }
 
 #[cfg(test)]
@@ -1020,12 +1162,185 @@ mod tests {
         assert!(after_look.contains("\"lookName\":\"Golden hour\""));
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     #[test]
     fn apple_world_entry_matches_world_make_and_constructs_plant_life() {
         let make: exact_apple_world::WorldMake = apple_world;
         let sides = exact_apple_world::Sides::new(std::sync::Arc::new(|| {}));
         let made = make("", None, exact_game_host::WallTime(1), sides).expect("apple_world boots");
         assert!(matches!(made, exact_game_host::Made::Ready { .. }));
+    }
+
+    #[test]
+    fn contract_hud_single_source_parity_and_bag_cache_invariants() {
+        use exact_game_session::{Origin as SessionOrigin, Session};
+
+        // 1. HudJson declares Shape::Str(Cap(65_000)) so Web bridge allows full Contract HUD.
+        assert_eq!(HudJson::shape(), data::Shape::Str(data::Cap(65_000)));
+        assert_eq!(balance::Rarity::Legendary as u8, 3);
+        assert_eq!(rarity_word(balance::Rarity::Legendary), "Legendary");
+
+        // 2. Drawn and ContractWindowed produce byte-identical saves & digests (zero schema drift).
+        let mut drawn_sim =
+            Sim::new::<Drawn>(Args::default(), crate::SEED, crate::IDENTITY).unwrap();
+        let mut contract_sim =
+            Sim::new::<ContractWindowed>(Args::default(), crate::SEED, crate::IDENTITY).unwrap();
+        drawn_sim.step(10);
+        contract_sim.step(10);
+        assert_eq!(drawn_sim.hash(), contract_sim.hash());
+        assert_eq!(drawn_sim.save(), contract_sim.save());
+
+        // 3. Session-driven ContractWindowed checks: away 3600 == 108_000 ticks + MAX_AWAY clamp,
+        //    jump mutates sim, malformed `buy 0 extra` emits SAY_REFUSED note, valid `buy 0`
+        //    emits NOTE toast, timeLabel includes minutes, carried matches bag_kinds, and
+        //    time-only ticks perform zero extra harvest_order sorts!
+        let mut session = Session::new(0, 0);
+        session
+            .make(|| {
+                Ok(SessionOrigin::of::<ContractWindowed>(
+                    crate::IDENTITY,
+                    data::encode(&Args::default()),
+                    crate::SEED,
+                    |_| {},
+                ))
+            })
+            .expect("session make");
+        session.install_look_rows(default_look_rows()).unwrap();
+        let reader = session.reader();
+        let mut projector = HudProjector::default();
+
+        let send_say = |session: &mut Session, cmd: &str| {
+            let at = session.next_tick().unwrap();
+            session
+                .input(InputEvent {
+                    at,
+                    player: Player(0),
+                    kind: InputKind::Message(Inbound {
+                        topic: SAY.into(),
+                        payload: data::encode(&cmd.to_string()),
+                    }),
+                })
+                .unwrap();
+        };
+
+        session.advance(1).unwrap();
+        let initial = session.read(|sim| projector.project_force(sim)).unwrap();
+        assert!(initial.contains("\"rarity\":\"Legendary\""), "{initial}");
+        // timeLabel must include HH:MM minutes format.
+        let tl_idx = initial.find("\"timeLabel\":\"").unwrap() + 13;
+        let tl = &initial[tl_idx..tl_idx + 5];
+        assert_eq!(&tl[2..3], ":", "timeLabel must be HH:MM, got {tl:?}");
+        assert_eq!(projector.sort_count(), 1);
+
+        // `away 3600` advances GardenClock.away by exact 108_000 ticks (30 Hz, NOT 216_000!).
+        let away_before = session
+            .read(|sim| sim.world().resource::<GardenClock>().away)
+            .unwrap();
+        send_say(&mut session, "away 3600");
+        session.advance(1).unwrap();
+        let away_after = session
+            .read(|sim| sim.world().resource::<GardenClock>().away)
+            .unwrap();
+        assert_eq!(
+            away_after - away_before,
+            108_000,
+            "away 3600 must advance 108,000 ticks at 30 Hz"
+        );
+
+        // Clamping above MAX_AWAY succeeds without overflow.
+        send_say(&mut session, "away 999999999999");
+        session.advance(1).unwrap();
+        let away_clamped = session
+            .read(|sim| sim.world().resource::<GardenClock>().away)
+            .unwrap();
+        assert!(away_clamped >= away_after + farm::MAX_AWAY);
+
+        // `jump` mutates gardener simulation state (unlike the deleted JS parser).
+        let hash_before_jump = session.read(|sim| sim.hash()).unwrap();
+        send_say(&mut session, "jump");
+        session.advance(1).unwrap();
+        let hash_after_jump = session.read(|sim| sim.hash()).unwrap();
+        assert_ne!(hash_before_jump, hash_after_jump, "jump must mutate sim");
+
+        // Malformed command `buy 0 extra` emits observable SAY_REFUSED toast note.
+        send_say(&mut session, "buy 0 extra");
+        session.advance(1).unwrap();
+        session
+            .take(&reader, &mut |_, unread| {
+                projector.observe_entries(unread.entries)
+            })
+            .unwrap();
+        assert!(
+            projector
+                .last_note()
+                .contains("Unknown command: buy 0 extra"),
+            "got note {:?}",
+            projector.last_note()
+        );
+        let refused_json = session.read(|sim| projector.project_force(sim)).unwrap();
+        assert!(
+            refused_json.contains("\"note\":\"Unknown command: buy 0 extra\""),
+            "{refused_json}"
+        );
+
+        // Valid command emits a non-empty NOTE cue toast (buy 0 costs 10c).
+        send_say(&mut session, "buy 0");
+        session.advance(1).unwrap();
+        session
+            .take(&reader, &mut |_, unread| {
+                projector.observe_entries(unread.entries)
+            })
+            .unwrap();
+        assert!(
+            !projector.last_note().is_empty() && !projector.last_note().contains("Unknown command"),
+            "expected non-empty NOTE cue, got {:?}",
+            projector.last_note()
+        );
+
+        // Time-only ticks update timeLabel with ZERO extra harvest_order sorts!
+        let sorts_before_time_ticks = projector.sort_count();
+        let mut saw_time_change = false;
+        let first_time = session.read(|sim| projector.project_force(sim)).unwrap();
+        for _ in 0..30 {
+            session.advance(10).unwrap();
+            let next_json = session.read(|sim| projector.project_force(sim)).unwrap();
+            if next_json != first_time {
+                saw_time_change = true;
+            }
+        }
+        assert!(
+            saw_time_change,
+            "time ticks must update timeLabel/countdowns"
+        );
+        assert_eq!(
+            projector.sort_count(),
+            sorts_before_time_ticks,
+            "time-only ticks must perform 0 redundant harvest_order sorts"
+        );
+
+        // Plant, grow, harvest -> bag changes -> bag fingerprint changes -> sort_count increments!
+        send_say(&mut session, "act");
+        session.advance(1).unwrap();
+        send_say(&mut session, "away 300");
+        session.advance(1).unwrap();
+        send_say(&mut session, "harvest_all");
+        session.advance(1).unwrap();
+        let after_harvest = session.read(|sim| projector.project_force(sim)).unwrap();
+        assert!(
+            projector.sort_count() > sorts_before_time_ticks,
+            "bag change must invalidate cache and re-sort immediately"
+        );
+        let carried = session
+            .read(|sim| {
+                let farm = *sim.world().resource::<Farm>();
+                let k =
+                    balance::order(farm.orders).map_or(0, |(k, _, _)| farm.bag_kinds[k as usize]);
+                k
+            })
+            .unwrap();
+        assert!(
+            after_harvest.contains(&format!("\"carried\":{carried}")),
+            "{after_harvest}"
+        );
     }
 }
