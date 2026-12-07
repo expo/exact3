@@ -50,6 +50,7 @@ pub(super) fn viewport_geometry(
     }
 }
 
+#[cfg(not(exact_core_no_std))]
 pub(super) fn viewport_geometry_with_hinge(
     viewport: Constraints,
     dual_screen: bool,

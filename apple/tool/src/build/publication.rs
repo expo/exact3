@@ -145,9 +145,11 @@ pub(super) fn supports_multiple_scenes(plan: &exact_plan::Plan) -> bool {
         .any(|b| b.kind == exact_plan::BindingKind::Prop && b.id == target_prop)
 }
 
+#[cfg(test)]
 pub(super) fn plist(identifier: &str, images: bool) -> String {
     plist_for_world(identifier, images, false)
 }
+#[cfg(test)]
 pub(super) fn plist_for_world(identifier: &str, images: bool, high_refresh: bool) -> String {
     plist_with_network(
         identifier,

@@ -153,7 +153,9 @@ mod native_paint;
 #[path = "role_paint.rs"]
 mod paint;
 
-#[cfg(exact_canvas_images)]
+#[cfg(all(exact_canvas_images, not(exact_typography)))]
+compile_error!("exact_canvas_images requires exact_typography");
+#[cfg(all(exact_canvas_images, exact_typography))]
 include!(concat!(env!("OUT_DIR"), "/scene-images-typography.rs"));
 #[cfg(exact_canvas_images)]
 mod image;

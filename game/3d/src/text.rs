@@ -3,6 +3,7 @@
 //! comments; a page pays for none of them.
 
 /// Copies `text` as kept into `out` while it fits; the bytes kept.
+#[cfg(any(not(exact_baked_shaders), test))]
 const fn keep(text: &[u8], out: &mut [u8]) -> usize {
     let (mut at, mut n) = (0, 0);
     while at < text.len() {
@@ -39,11 +40,13 @@ const fn keep(text: &[u8], out: &mut [u8]) -> usize {
 }
 
 /// How many bytes of `text` are kept.
+#[cfg(any(not(exact_baked_shaders), test))]
 pub(crate) const fn kept_len(text: &str) -> usize {
     keep(text.as_bytes(), &mut [])
 }
 
 /// `text` as kept, in its `kept_len` bytes.
+#[cfg(any(not(exact_baked_shaders), test))]
 pub(crate) const fn kept<const N: usize>(text: &str) -> [u8; N] {
     let mut out = [0; N];
     keep(text.as_bytes(), &mut out);

@@ -1,0 +1,11 @@
+check = "cargo test --manifest-path game/Cargo.toml -p exact-game-render-core --test baked_warnings"
+builds = "Compiles exact-game-2d, exact-game-3d, exact-game-render-core, and exact-game-post under --cfg exact_baked_shaders -D warnings in game/target/baked-warnings-check."
+exclusive = ["build-directory"]
+gate = false
+paths = [
+    "game/2d",
+    "game/3d",
+    "game/post",
+    "game/render-core",
+]
+reason = "Locks zero warnings under --cfg exact_baked_shaders -D warnings across game 2D/3D/render-core/post crates with a seeded unguarded WGSL helper refusal (LLP 1224.000 D1)."

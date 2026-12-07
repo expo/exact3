@@ -671,6 +671,7 @@ where
 
     fn run(&mut self) -> Verdict {
         self.sync_auth_fence();
+        #[cfg_attr(exact_core_no_std, allow(unused_mut))]
         let Some(mut queued) = self.queue.pop_front() else {
             return Verdict::Idle;
         };

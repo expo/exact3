@@ -586,6 +586,7 @@ pub(super) fn cargo_messages(output: &str) -> impl Iterator<Item = serde_json::V
         .filter_map(|line| serde_json::from_str(line).ok())
 }
 
+#[cfg(test)]
 pub(super) fn compile_resident(
     workspace: &Path,
     args: Vec<String>,

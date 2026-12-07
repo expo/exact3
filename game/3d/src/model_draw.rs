@@ -1,6 +1,7 @@
 //! Model registration and drawing through the lit producer's existing passes.
 
 use super::*;
+#[cfg(any(not(exact_baked_shaders), test))]
 use exact_game_core::data::{self, Replaced};
 use exact_game_render_core::Blend;
 
@@ -248,6 +249,7 @@ pub(super) fn text(_: &Attached<()>, text: &mut String) {
     material_text(text);
 }
 
+#[cfg(any(not(exact_baked_shaders), test))]
 fn material_text(text: &mut String) {
     let vertex = text[data::find(text, "@vertex\nfn lit_vertex").expect("vertex")
         ..data::find(text, "\nfn lit_det").expect("vertex end")]

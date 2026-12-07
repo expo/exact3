@@ -11,10 +11,12 @@
 //! would be; a glyph picture's cells are placed past the text kind's atlas,
 //! where the vertex stage finds them and samples the picture instead.
 
-use crate::{refusal, Region};
+use crate::{Region, refusal};
 use exact_game_asset::record::ReadSeed;
-use exact_game_asset::{Arrival, Missed, Place, Sampling, Shelf, Target, NAMED};
-use exact_game_core::data::{decimal, text, Replaced};
+use exact_game_asset::{Arrival, Missed, NAMED, Place, Sampling, Shelf, Target};
+use exact_game_core::data::Replaced;
+#[cfg(not(exact_baked_shaders))]
+use exact_game_core::data::{decimal, text};
 use exact_game_core::math::Vec2;
 use exact_game_render_core::{Filter, Registrar, Renderer, Reported, ViewMath};
 use std::cell::RefCell;
@@ -171,7 +173,9 @@ impl Pictures for Arrays {
                 self.glyphs.push(Kept::new(handle, size));
                 self.glyphs.len() - 1
             }
-            None => panic!("one producer's text draws glyph sets from four pictures at most: bake the glyphs of several sets into one picture"),
+            None => panic!(
+                "one producer's text draws glyph sets from four pictures at most: bake the glyphs of several sets into one picture"
+            ),
         };
         (self.glyph_sets.clone(), at as u32)
     }
@@ -238,14 +242,14 @@ impl Pictures for Arrays {
                     ": texture_2d_array<f32>;",
                 ]);
                 sampled += &text(&[
-                "    if (kind == ",
-                &kind,
-                "u) { let s = textureSampleLevel(",
-                texture,
-                ", ",
-                sampler,
-                ", in.uv_or_local, (in.meta_word >> 8u) & 0xffu, 0.0) * in.colour; return select(s, vec4f(s.rgb, 1.0), blend == 0u); }\n",
-            ]);
+                    "    if (kind == ",
+                    &kind,
+                    "u) { let s = textureSampleLevel(",
+                    texture,
+                    ", ",
+                    sampler,
+                    ", in.uv_or_local, (in.meta_word >> 8u) & 0xffu, 0.0) * in.colour; return select(s, vec4f(s.rgb, 1.0), blend == 0u); }\n",
+                ]);
             }
             if layers[1].is_some() {
                 declared += "\n@group(1) @binding(8) var sprite_linear_sampler: sampler;";
@@ -254,10 +258,16 @@ impl Pictures for Arrays {
             // development build's: only a development build draws one.
             let placeholder = "    if (kind == 13u) { return in.colour; }\n";
             #[cfg(debug_assertions)]
-        let placeholder = match self.shelf.as_ref().filter(|s| s.seeded(ReadSeed::PlaceholderSampled)) {
-            Some(_) => "    if (kind == 13u) { return textureSampleLevel(sprite_atlas, sprite_sampler, in.uv_or_local, 0.0) * in.colour; }\n",
-            None => placeholder,
-        };
+            let placeholder = match self
+                .shelf
+                .as_ref()
+                .filter(|s| s.seeded(ReadSeed::PlaceholderSampled))
+            {
+                Some(_) => {
+                    "    if (kind == 13u) { return textureSampleLevel(sprite_atlas, sprite_sampler, in.uv_or_local, 0.0) * in.colour; }\n"
+                }
+                None => placeholder,
+            };
             sampled += placeholder;
             sampled += "    if (kind == 0u) {";
             let source = layer_kinds(source, hook).replaced(
@@ -419,6 +429,7 @@ impl Arrays {
     /// one: the vertex stage finds a glyph's cell a pixel past the text kind's
     /// atlas (`GLYPH_STRIDE` apart a picture), recovers its pixels exactly,
     /// and hands the fragment stage the picture's coordinates and which it is.
+    #[cfg(not(exact_baked_shaders))]
     fn register_glyphs(&self, r: &mut Registrar<'_>, shelf: &Shelf, source: String) -> String {
         let [aw, ah] = self.glyph_sets.borrow().atlas;
         let mut declared = String::new();
@@ -530,8 +541,13 @@ impl Arrays {
         }
         warned.push((picture, frame));
         match frame & NAMED != 0 {
-            true => eprintln!("warning: a sprite names a rectangle (key {:#x}) that the picture {picture:#018x} does not have, and draws its placeholder: the rectangle was renamed or removed since the name was saved; name one the picture has", frame & !NAMED),
-            false => eprintln!("warning: a sprite shows frame {frame} of the picture {picture:#018x}, past its last, and draws its placeholder: the picture was baked again with fewer frames since the frame was saved; show a frame the picture has"),
+            true => eprintln!(
+                "warning: a sprite names a rectangle (key {:#x}) that the picture {picture:#018x} does not have, and draws its placeholder: the rectangle was renamed or removed since the name was saved; name one the picture has",
+                frame & !NAMED
+            ),
+            false => eprintln!(
+                "warning: a sprite shows frame {frame} of the picture {picture:#018x}, past its last, and draws its placeholder: the picture was baked again with fewer frames since the frame was saved; show a frame the picture has"
+            ),
         }
     }
 }
@@ -637,6 +653,7 @@ impl crate::Sprites {
     }
 }
 
+#[cfg(any(not(exact_baked_shaders), test))]
 fn layer_kinds(source: String, hook: Option<LayerKinds>) -> String {
     match hook {
         Some(hook) => hook(source),

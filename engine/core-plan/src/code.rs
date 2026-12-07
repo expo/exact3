@@ -6,6 +6,7 @@ use exact_plan::{bytes::Reader, Opcode, Stdlib, StrId};
 pub(crate) struct Instruction {
     pub op: Opcode,
     pub operand: u64,
+    #[cfg_attr(exact_core_no_std, allow(dead_code))]
     pub second: u64,
     pub third: u64,
     pub string: Option<StrId>,

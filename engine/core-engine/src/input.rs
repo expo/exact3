@@ -1028,6 +1028,7 @@ where
     }
 }
 
+#[cfg(not(exact_core_no_std))]
 pub(super) fn is_secure_control(control: Option<&str>) -> bool {
     secure(control)
 }

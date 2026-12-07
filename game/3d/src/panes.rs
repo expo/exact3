@@ -3,6 +3,7 @@
 //! module through [`PANES`]; one not told links none of it, nor the phase.
 
 use crate::producer::Solids;
+#[cfg(not(exact_baked_shaders))]
 use crate::text::shader;
 use exact_game_render_core::{Blend, PipelineId, Registrar};
 

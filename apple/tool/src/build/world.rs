@@ -334,6 +334,7 @@ pub(super) fn table_crate(
 
 /// Darwin `ld -r` platform tuple for an Apple Rust target triple:
 /// `(arch, ld_platform, min_version, sdk_name)`.
+#[cfg(any(target_os = "macos", test))]
 fn darwin_platform(
     target: &str,
 ) -> Option<(&'static str, &'static str, &'static str, &'static str)> {
@@ -350,6 +351,7 @@ fn darwin_platform(
 /// into a single relocatable Mach-O object exporting only `_exact_world_*`
 /// (LLP 1221.000 D3.3), hiding its internal `std`, allocator, and
 /// `panic_unwind`/`rust_eh_personality` symbols from root UI archives.
+#[cfg(any(target_os = "macos", test))]
 fn ld_r_args(
     archive: &Path,
     isolated: &Path,
@@ -379,6 +381,7 @@ fn ld_r_args(
 /// Refuses any defined global symbol in `nm -gU` output that does not belong to
 /// the `_exact_world_*` C ABI surface (catching leaked `rust_eh_personality`,
 /// allocator, or `std` symbols before linking into the app Mach-O).
+#[cfg(any(target_os = "macos", test))]
 fn verify_isolated_exports(nm_output: &str) -> Result<()> {
     let leaked: Vec<&str> = nm_output
         .lines()

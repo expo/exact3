@@ -1,6 +1,7 @@
 //! Frame writes and projection of the same last composed matrices.
 
 use super::*;
+#[cfg(not(exact_baked_shaders))]
 use exact_game_core::data::Replaced;
 use exact_game_core::math::Vec3;
 

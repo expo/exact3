@@ -145,6 +145,7 @@ grow = [
   [11, "Project authored height in points through Table::Gesture for native height-drag presentation (LLP 1215.003)."],
   [11, "Omit opt-in SDUI scene tables on Android builds unless exact_sdui is selected (P9, LLP 1210.000)."],
   [267, "Add Table::Reorder side table, strict RFC 8259 reorder-drop payload parser, and native reorder projection (LLP 1215.004)."],
+  [2, "Fail closed on unreachable exact_canvas_images without exact_typography in scene/src/lib.rs (LLP 1224.000 D1)."],
 ]
 
 [[piece]]
@@ -228,6 +229,7 @@ grow = [
   [2611, "Add the Apple account origin unit (apple/account-origin): the account door over the Keychain store with per-account partitions and a lease the pumping thread only tries, an origin-owned start thread that makes the door's first read of the store, its lease included, for the door's open alone, the store read again off the pumping thread after an unlock, kept when heard while the door opens, the off-main token carrier with its exchange cancellation gate that numbers every request, token requests included, refuses redirects, caps bodies, stops a retired exchange before carrier registration or cancels it once registered, cancels retired requests and refuses a send after it closes, prewarm and first-unlock startup, mount-scoped session view entries, its Swift host and scene controller wired through Links.swift with the delivery host kept across remounts, build selection that refuses an account partition without a sign-in or using what the account archive lacks, and their lifecycle, Swift harness and P9 selection checks and seeds (LLP 1172.009 E4, E5, E11, E15; LLP 1172.026.006 §8)."],
   [432, "Wire iOS embedded Contract HUD WorldView bridge, baked Metal shader bundling, and plant-life P9 check (LLP 1221.000 D4.3)."],
   [48, "Give an account app's Simulator link the Keychain's entitlements in the sections the Simulator reads, refusing an identifier that is not letters, digits, `.` and `-` before it enters them, and answer the build's account selection for an app directory (LLP 1172.026.006 §8)."],
+  [7, "Guard no_std TurnRetention::Reading and macOS/test-only apple/tool helpers for zero -D warnings (LLP 1224.000 D1)."],
 ]
 
 [[piece]]
@@ -356,6 +358,7 @@ grow = [
   [1093, "Add opt-in CoreEngine development compilation, provenance, turn detail, and read-only style snapshot feature plus StyleRead for CoreEngine (Wave 5E-1b)."],
   [4, "Expose exact_core_eval::equal for canonical compile-time assert evaluation (LLP 1223.002 D1)."],
   [19, "Read a component-owned resource's mount entry in CoreEngine: unmounted, its request is retired and its value is the stand-in, so a remounted instance never shows the previous one's answer (LLP 1191 S4b); the rest of the lines fit in the row's slack."],
+  [8, "Guard iOS/no_std-unused bindings and helpers in core-plan and core-engine for zero -D warnings (LLP 1224.000 D1)."],
 ]
 
 [[piece]]

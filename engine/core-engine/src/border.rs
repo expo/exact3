@@ -81,7 +81,7 @@ fn inset_color(color: Option<Color>, shadowed: bool) -> Color {
 
 #[inline(never)]
 pub(super) fn paint<const BORDERS: bool>(
-    sides: &mut exact_scene::Sides,
+    #[cfg_attr(target_os = "ios", allow(unused_variables))] sides: &mut exact_scene::Sides,
     node: u32,
     border: BorderPaint,
     style: &ComputedStyle,
@@ -114,6 +114,7 @@ pub(super) fn paint<const BORDERS: bool>(
         return Ok(None);
     }
     let mut colours = [[0; 2]; 4];
+    #[cfg(not(target_os = "ios"))]
     let mut inset = 0;
     for (i, out) in colours.iter_mut().enumerate() {
         if widths[i] == 0. {
@@ -121,7 +122,10 @@ pub(super) fn paint<const BORDERS: bool>(
             continue;
         }
         if roles[i + 1] != 0 {
-            inset |= u32::from(style.border_style[i] == 3) << i;
+            #[cfg(not(target_os = "ios"))]
+            {
+                inset |= u32::from(style.border_style[i] == 3) << i;
+            }
             continue;
         }
         let color = paint.and_then(|p| p.borders[i]);
