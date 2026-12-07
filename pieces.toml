@@ -803,6 +803,7 @@ grow = [
     [275, "Latch the shell's wake as a turn's request not to wait, start a stopped mount before its batch's inputs, bound the inputs waiting for room and let a stop save past them, name a queued first picture apart from a shown one, check a loss inside the surface's detach over a device boundary, and report a development launch's frame times and named tick hashes (LLP 1183.014 N4, N6, N14)"],
     [107, "Place each input among a batch's edges on the wall clock by one reading of the shell's two clocks, latch the first picture as the earliest submission the display took, and keep named tick hashes apart from the tick ring, each with its unit checks and seeds (LLP 1183.014 N5, N14)"],
     [45, "Write each in-tree game's Vulkan bundle for the game package from the bake the hosted checks register, and decode a packaged bundle as the host registers it (LLP 1183.014 N11)"],
+    [13, "Use safe rustix::fs::flock in AtomicSaveWriter::lock on Android and Linux because std::fs::File::lock returns Unsupported on Android 16 (LLP 1221.000 D4.4)"],
 ]
 
 [[piece]]

@@ -218,8 +218,7 @@ impl AtomicSaveWriter {
             .write(true)
             .open(self.path("lock"))
             .map_err(|e| Refusal(format!("open Android save lock failed: {e}")))?;
-        file.lock()
-            .map_err(|e| Refusal(format!("lock Android save failed: {e}")))?;
+        lock_exclusive(&file).map_err(|e| Refusal(format!("lock Android save failed: {e}")))?;
         Ok(file)
     }
 
@@ -268,6 +267,22 @@ impl AtomicSaveWriter {
         parse_header(&envelope)?;
         Some(envelope.split_off(HEADER_LEN))
     }
+}
+
+#[cfg(any(target_os = "android", target_os = "linux"))]
+fn lock_exclusive(file: &fs::File) -> io::Result<()> {
+    loop {
+        match rustix::fs::flock(file, rustix::fs::FlockOperation::LockExclusive) {
+            Ok(()) => return Ok(()),
+            Err(rustix::io::Errno::INTR) => continue,
+            Err(err) => return Err(io::Error::from(err)),
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "android", target_os = "linux")))]
+fn lock_exclusive(file: &fs::File) -> io::Result<()> {
+    file.lock()
 }
 
 #[cfg(test)]

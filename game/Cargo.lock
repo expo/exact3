@@ -576,6 +576,7 @@ dependencies = [
  "exact-gpu-vulkan",
  "jni",
  "libc",
+ "rustix 1.1.6",
 ]
 
 [[package]]

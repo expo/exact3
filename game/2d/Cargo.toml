@@ -43,3 +43,6 @@ crate-type = ["cdylib"]
 [[example]]
 name = "picture_wait_wasm"
 crate-type = ["cdylib"]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_baked_shaders)'] }

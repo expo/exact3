@@ -216,26 +216,28 @@ impl Pictures for Arrays {
                 r.shader_part(9, &g.size);
             }
         }
-        let mut declared = String::from("@group(1) @binding(2) var sprite_sampler: sampler;");
-        let mut sampled = String::new();
-        let arrays = [
-            ("sprite_nearest", "sprite_sampler", KIND_NEAREST),
-            ("sprite_linear", "sprite_linear_sampler", KIND_LINEAR),
-        ];
-        for (i, (texture, sampler, kind)) in arrays.into_iter().enumerate() {
-            if layers[i].is_none() {
-                continue;
-            }
-            let binding = BINDINGS[i];
-            let (binding, kind) = (decimal(binding.into()), decimal(kind.into()));
-            declared += &text(&[
-                "\n@group(1) @binding(",
-                &binding,
-                ") var ",
-                texture,
-                ": texture_2d_array<f32>;",
-            ]);
-            sampled += &text(&[
+        #[cfg(not(exact_baked_shaders))]
+        let mut source = {
+            let mut declared = String::from("@group(1) @binding(2) var sprite_sampler: sampler;");
+            let mut sampled = String::new();
+            let arrays = [
+                ("sprite_nearest", "sprite_sampler", KIND_NEAREST),
+                ("sprite_linear", "sprite_linear_sampler", KIND_LINEAR),
+            ];
+            for (i, (texture, sampler, kind)) in arrays.into_iter().enumerate() {
+                if layers[i].is_none() {
+                    continue;
+                }
+                let binding = BINDINGS[i];
+                let (binding, kind) = (decimal(binding.into()), decimal(kind.into()));
+                declared += &text(&[
+                    "\n@group(1) @binding(",
+                    &binding,
+                    ") var ",
+                    texture,
+                    ": texture_2d_array<f32>;",
+                ]);
+                sampled += &text(&[
                 "    if (kind == ",
                 &kind,
                 "u) { let s = textureSampleLevel(",
@@ -244,30 +246,34 @@ impl Pictures for Arrays {
                 sampler,
                 ", in.uv_or_local, (in.meta_word >> 8u) & 0xffu, 0.0) * in.colour; return select(s, vec4f(s.rgb, 1.0), blend == 0u); }\n",
             ]);
-        }
-        if layers[1].is_some() {
-            declared += "\n@group(1) @binding(8) var sprite_linear_sampler: sampler;";
-        }
-        // The placeholder's path, in every build so a delivery's shader is a
-        // development build's: only a development build draws one.
-        let placeholder = "    if (kind == 13u) { return in.colour; }\n";
-        #[cfg(debug_assertions)]
+            }
+            if layers[1].is_some() {
+                declared += "\n@group(1) @binding(8) var sprite_linear_sampler: sampler;";
+            }
+            // The placeholder's path, in every build so a delivery's shader is a
+            // development build's: only a development build draws one.
+            let placeholder = "    if (kind == 13u) { return in.colour; }\n";
+            #[cfg(debug_assertions)]
         let placeholder = match self.shelf.as_ref().filter(|s| s.seeded(ReadSeed::PlaceholderSampled)) {
             Some(_) => "    if (kind == 13u) { return textureSampleLevel(sprite_atlas, sprite_sampler, in.uv_or_local, 0.0) * in.colour; }\n",
             None => placeholder,
         };
-        sampled += placeholder;
-        sampled += "    if (kind == 0u) {";
-        let source = layer_kinds(source, hook).replaced(
+            sampled += placeholder;
+            sampled += "    if (kind == 0u) {";
+            let source = layer_kinds(source, hook).replaced(
             "    out.meta_word = record.word1;",
             "    out.meta_word = record.word1;\n    if ((kind == 0u || kind == 11u || kind == 12u || kind == 13u) && p.b.x == p.b.z) {\n        out.colour = vec4f(1.0, 0.0, 1.0, out.colour.a);\n        out.meta_word = (record.word1 & ~15u) | 13u;\n        if (p.b.w == 0.0) { out.position = vec4f(2.0, 2.0, 2.0, 1.0); }\n    }",
         );
-        let mut source = source
-            .replaced(
-                "@group(1) @binding(2) var sprite_sampler: sampler;",
-                &declared,
-            )
-            .replaced("    if (kind == 0u) {", &sampled);
+            let source = source
+                .replaced(
+                    "@group(1) @binding(2) var sprite_sampler: sampler;",
+                    &declared,
+                )
+                .replaced("    if (kind == 0u) {", &sampled);
+            source
+        };
+        #[cfg(exact_baked_shaders)]
+        let _ = (&source, hook);
         let shelf = self.shelf.as_ref();
         #[cfg(debug_assertions)]
         if let Some(shelf) = shelf.filter(|s| s.seeded(ReadSeed::SecondRegistration)) {
@@ -279,20 +285,39 @@ impl Pictures for Arrays {
         // link the standard library's one-byte replacement into every page.
         if let (Some(kept), Some(shelf)) = (&self.atlas, shelf) {
             r.array(ATLAS, shelf.keep(kept.handle, kept.size), kept.size, 1);
-            source = source
-                .replaced(
-                    "textureSampleLevel(sprite_atlas, sprite_sampler, in.uv_or_local, 0.0)",
-                    "textureSampleLevel(sprite_atlas_kept, sprite_sampler, in.uv_or_local, 0, 0.0)",
-                )
-                .replaced(
-                    "struct VertexOut",
-                    "@group(1) @binding(9) var sprite_atlas_kept: texture_2d_array<f32>;\nstruct VertexOut",
-                );
+            #[cfg(not(exact_baked_shaders))]
+            {
+                source = source
+                    .replaced(
+                        "textureSampleLevel(sprite_atlas, sprite_sampler, in.uv_or_local, 0.0)",
+                        "textureSampleLevel(sprite_atlas_kept, sprite_sampler, in.uv_or_local, 0, 0.0)",
+                    )
+                    .replaced(
+                        "struct VertexOut",
+                        "@group(1) @binding(9) var sprite_atlas_kept: texture_2d_array<f32>;\nstruct VertexOut",
+                    );
+            }
         }
         if let (false, Some(shelf)) = (self.glyphs.is_empty(), shelf) {
-            source = self.register_glyphs(r, shelf, source);
+            #[cfg(not(exact_baked_shaders))]
+            {
+                source = self.register_glyphs(r, shelf, source);
+            }
+            #[cfg(exact_baked_shaders)]
+            {
+                for (i, g) in self.glyphs.iter().enumerate() {
+                    r.array(GLYPHS + i as u32, shelf.keep(g.handle, g.size), g.size, 1);
+                }
+            }
         }
-        source
+        #[cfg(not(exact_baked_shaders))]
+        {
+            source
+        }
+        #[cfg(exact_baked_shaders)]
+        {
+            String::new()
+        }
     }
 
     /// A sprite of a layer: its texture coordinates, its rectangle's first pixel

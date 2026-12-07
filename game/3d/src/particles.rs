@@ -12,6 +12,7 @@ use exact_game_render_core::{
 };
 
 const PAYLOAD: usize = 160;
+#[cfg(not(exact_baked_shaders))]
 const WGSL: &str = crate::text::shader!("particles.wgsl");
 
 /// Blending mode for a 3D particle emitter.
@@ -200,7 +201,10 @@ impl Producer for Particles3D {
         r.deadline();
         r.payload(PAYLOAD);
         r.shader_part(1, &[1]);
+        #[cfg(not(exact_baked_shaders))]
         r.shader(WGSL);
+        #[cfg(exact_baked_shaders)]
+        r.shader("");
         self.dummy = Some(r.geometry(
             &[exact_game_render_core::VertexFormat::Float32],
             vec![0; 4],

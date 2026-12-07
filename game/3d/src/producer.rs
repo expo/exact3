@@ -1255,7 +1255,7 @@ impl $($generic)* Producer for Solids<$mode> {
             ibl.register(r, &mut self.light, &initial);
             self.ibl = Some(ibl);
         }
-        r.shader(self.text());
+        r.shader(crate::text::baked_or(|| self.text()));
         if self.fault(SolidsFault::RewriteEachSync) {
             r.poses();
         }

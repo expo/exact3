@@ -79,7 +79,6 @@ pub use text::{Alignment, Glyph, GlyphSet, GlyphSetId, Text, TEXT_BYTES};
 
 #[cfg(debug_assertions)]
 use exact_game_core::data::OrderedSet;
-use exact_game_core::data::Replaced;
 use exact_game_core::math::{Vec2, Vec3};
 use exact_game_core::{components, Owner};
 use exact_game_render_core::{
@@ -1298,23 +1297,20 @@ impl Sprites {
         if let Some(extras) = &mut self.extras {
             extras.register(r, &mut parts, faults);
         }
-        let mut wgsl = shader::source(parts);
-        if let Some(extras) = &self.extras {
-            wgsl = extras.patch_shader(wgsl, faults);
-        }
-        if let Some(layers) = &self.layers {
-            wgsl = layers.register(r, wgsl, self.layer_kinds);
-        }
-        if cutout {
-            wgsl = wgsl.replaced(
-                "return select(s, vec4f(s.rgb, 1.0), blend == 0u);",
-                "if (blend == 0u && s.a < 0.5) { discard; } return select(s, vec4f(s.rgb, 1.0), blend == 0u);",
-            );
-        }
-        #[cfg(debug_assertions)]
-        if let Some(seed) = self.debug.depth_seed {
-            wgsl = shader::seed_depth(wgsl, seed);
-        }
+        let wgsl = shader::assemble(
+            parts,
+            cutout,
+            #[cfg(debug_assertions)]
+            self.debug.depth_seed,
+            |s| match &self.extras {
+                Some(extras) => extras.patch_shader(s, faults),
+                None => s,
+            },
+            |s| match &self.layers {
+                Some(layers) => layers.register(r, s, self.layer_kinds),
+                None => s,
+            },
+        );
         r.shader(wgsl);
         r.payload(PAYLOAD);
         r.texture(1, self.atlas.size, self.atlas.rgba.clone());

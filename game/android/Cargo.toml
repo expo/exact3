@@ -22,6 +22,7 @@ exact-gpu-device.workspace = true
 exact-game-session.workspace = true
 
 [target.'cfg(any(target_os = "android", target_os = "linux"))'.dependencies]
+rustix = { version = "1", features = ["fs"] }
 exact-gpu-vulkan = { path = "../../gpu/vulkan", features = ["frame-pacing"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]

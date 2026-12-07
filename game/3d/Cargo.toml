@@ -71,4 +71,4 @@ name = "socket_lamps_wasm"
 crate-type = ["cdylib"]
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_3d_seed_host)', 'cfg(exact_3d_empty_clusters)', 'cfg(exact_3d_linked_culling)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_3d_seed_host)', 'cfg(exact_3d_empty_clusters)', 'cfg(exact_3d_linked_culling)', 'cfg(exact_baked_shaders)'] }

@@ -101,6 +101,7 @@ const VERTEX: [VertexFormat; 2] = [VertexFormat::Float32x3, VertexFormat::Unorm8
 /// `MeshMaterial`.
 const MATERIAL: usize = 48;
 
+#[cfg(not(exact_baked_shaders))]
 const WGSL: &str = r#"struct MeshMaterial {
     translation: vec3f,
     tint: u32,
@@ -304,7 +305,10 @@ impl Producer for Meshes {
         r.name("meshes");
         r.look::<Mesh>();
         r.look::<PartTint>();
+        #[cfg(not(exact_baked_shaders))]
         r.shader(WGSL);
+        #[cfg(exact_baked_shaders)]
+        r.shader("");
         r.shader_part(1, &[]);
         r.payload(MATERIAL);
         // Every model's vertices and indices are one geometry: a batch draws a

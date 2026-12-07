@@ -383,3 +383,35 @@ const CAP_METRIC: &str = r#"    var metric = d;
     let screen_gradient = select(vec2f(dpdx(metric), dpdy(metric)), vec2f(dot(dpdx(pt), gradient), dot(dpdy(pt), gradient)), length(gradient) > 0.0);
     let px = max(length(screen_gradient), 1e-6) * PIXEL_SCALE;
 "#;
+
+pub(crate) fn assemble(
+    parts: Parts,
+    cutout: bool,
+    #[cfg(debug_assertions)] depth_seed: Option<crate::LayerDepthSeed>,
+    patch_extras: impl FnOnce(String) -> String,
+    register_layers: impl FnOnce(String) -> String,
+) -> String {
+    #[cfg(not(exact_baked_shaders))]
+    {
+        let mut wgsl = register_layers(patch_extras(source(parts)));
+        if cutout {
+            wgsl = wgsl.replaced(
+                "return select(s, vec4f(s.rgb, 1.0), blend == 0u);",
+                "if (blend == 0u && s.a < 0.5) { discard; } return select(s, vec4f(s.rgb, 1.0), blend == 0u);",
+            );
+        }
+        #[cfg(debug_assertions)]
+        if let Some(seed) = depth_seed {
+            wgsl = seed_depth(wgsl, seed);
+        }
+        wgsl
+    }
+    #[cfg(exact_baked_shaders)]
+    {
+        let _ = (parts, cutout, patch_extras);
+        #[cfg(debug_assertions)]
+        let _ = depth_seed;
+        let _ = register_layers(String::new());
+        String::new()
+    }
+}
