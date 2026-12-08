@@ -53,7 +53,7 @@ pub(crate) fn entry(app: &Path) -> std::path::PathBuf {
 
 /// A component `root` tested standalone has no app directory, so no data
 /// module to answer the app's own sources: one that asks any is refused.
-pub(crate) fn standalone(root: &str, engine: &exact_engine_interim::Interim) -> Result<(), String> {
+pub(crate) fn standalone(root: &str, engine: &exact_core_engine::CoreEngine) -> Result<(), String> {
     let asked = engine.own_app_sources();
     if asked.is_empty() {
         return Ok(());
