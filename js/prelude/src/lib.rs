@@ -1,11 +1,7 @@
-//! Stateless v1 JavaScript prelude and forbidden-global build admission (LLP 1198 D3).
+//! Forbidden-global build admission for native JS bundles (LLP 1198 D3).
 #![forbid(unsafe_code)]
 
 use exact_js_api::RuntimeFault;
-
-/// Pre-hardening v1 stateless prelude source compiled once per runtime and executed into
-/// every fresh per-call execution context.
-pub const V1_PRELUDE_JS: &str = include_str!("prelude.js");
 
 /// Browser globals intentionally omitted on native runtimes (LLP 1198 D3; LLP 1172.005 E17).
 pub const FORBIDDEN_GLOBALS: [&str; 4] = ["window", "navigator", "document", "self"];

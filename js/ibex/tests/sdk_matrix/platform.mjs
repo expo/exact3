@@ -1,6 +1,6 @@
 // The replay platform for one SDK fixture, evaluated before its bundle.
 //
-// It defines the platform units js/conformance/trace.mjs gives the recording
+// It defines the platform units js/ibex/sdk-matrix/trace.mjs gives the recording
 // host (fetch and Response, timers, WebSocket, the bell fixture's silence),
 // over ibex3's own URL, Headers and TextEncoder, and sends every request to
 // the turn host as the trace line node wrote. Completions wait in `queue`;

@@ -66,15 +66,6 @@ mod pieces {
                 "gpu",
                 "game",
                 "canvas-painter/checks",
-                "js/vm",
-                "js/vm-api",
-                "js/vm-fixtures",
-                "js/builtins",
-                "js/syntax",
-                "js/compile",
-                "js/bridge",
-                "js/conformance",
-                "js/bench",
                 "js/test262",
             ];
             let table: toml::Table = toml::from_str(manifest).expect("parse Cargo.toml");

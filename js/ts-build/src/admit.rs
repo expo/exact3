@@ -3,7 +3,11 @@ use exact_js_admit::{admit_and_rewrite_traps, admit_source, GrantedCapabilities,
 use exact_js_prelude::check_forbidden_globals;
 
 use oxc_allocator::Allocator;
-use oxc_ast::ast::{ExportNamedDeclaration, Statement};
+use oxc_ast::ast::{
+    ComputedMemberExpression, ExportNamedDeclaration, Expression, IdentifierReference, Statement,
+    StaticMemberExpression,
+};
+use oxc_ast_visit::Visit;
 use oxc_parser::Parser;
 use oxc_span::SourceType;
 use serde::Deserialize;
@@ -183,10 +187,76 @@ pub fn admit_bundle_with_origins(
     Ok((out, uses_intl, counts))
 }
 
+fn is_intl_member_method(name: &str) -> bool {
+    matches!(
+        name,
+        "localeCompare"
+            | "toLocaleString"
+            | "toLocaleDateString"
+            | "toLocaleTimeString"
+            | "toLocaleLowerCase"
+            | "toLocaleUpperCase"
+            | "formatToParts"
+            | "formatRangeToParts"
+    )
+}
+
+struct IntlVisitor {
+    found: bool,
+}
+
+impl<'a> Visit<'a> for IntlVisitor {
+    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+        if it.name == "Intl" {
+            self.found = true;
+        }
+    }
+
+    fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
+        if self.found {
+            return;
+        }
+        let prop = it.property.name.as_str();
+        if is_intl_member_method(prop)
+            || (prop == "Intl"
+                && matches!(
+                    it.object.get_inner_expression(),
+                    Expression::Identifier(id) if id.name == "globalThis"
+                ))
+        {
+            self.found = true;
+            return;
+        }
+        oxc_ast_visit::walk::walk_static_member_expression(self, it);
+    }
+
+    fn visit_computed_member_expression(&mut self, it: &ComputedMemberExpression<'a>) {
+        if self.found {
+            return;
+        }
+        if let Expression::StringLiteral(lit) = it.expression.get_inner_expression() {
+            let prop = lit.value.as_str();
+            if is_intl_member_method(prop)
+                || (prop == "Intl"
+                    && matches!(
+                        it.object.get_inner_expression(),
+                        Expression::Identifier(id) if id.name == "globalThis"
+                    ))
+            {
+                self.found = true;
+                return;
+            }
+        }
+        oxc_ast_visit::walk::walk_computed_member_expression(self, it);
+    }
+}
+
 fn detect_uses_intl(src: &str) -> bool {
-    !exact_js_syntax::intl_references(src, exact_js_syntax::Mode::Module)
-        .0
-        .is_empty()
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, src, SourceType::mjs()).parse();
+    let mut visitor = IntlVisitor { found: false };
+    visitor.visit_program(&parsed.program);
+    visitor.found
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

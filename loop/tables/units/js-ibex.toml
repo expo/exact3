@@ -5,6 +5,6 @@ readings_ms = [5377, 5378, 5545, 5668, 7032]
 gate = false
 
 package = "exact-js-ibex"
-paths = ["js", "host/web-js/typed-slab.js"]
+paths = ["js/ibex", "js/ibex-compile", "js/api", "js/value", "js/intl", "host/web-js/typed-slab.js"]
 
 reason = "Verifies the native ibex3 JsEngine carrier: Pair C RealmTemplate bursts, init-cap fallback, ordinary [[Get]] seam parity, detached buffers, and OOM/timeout containment."

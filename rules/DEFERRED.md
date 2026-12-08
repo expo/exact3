@@ -43,13 +43,11 @@ Without one of the two, a reviewer refuses the change.
   engine (LLP 1207 D2, Q1). Add no new long-term substrate investment to `engine/interim`, which
   stays only until `engine/core` finishes its cutover checklist and deletes `engine/interim`, copied
   `runner/`, `kernel/`, and `vendor/taffy/`.
-- **Further investment in Thin Hermes** (`js/hermes`, `js/hermes-sys`, `tools/hermes-thin`). Exact 3
-  is moving straight to `ibex3` (LLP 1207 D3, LLP 1208); Thin Hermes is retired once `ibex3` wires
-  behind `js/api`.
-- **The earlier custom JavaScript prototype** (`js/vm`, `js/builtins`, LLP 1189). It is outside the
-  root workspace, the gate and the hourly tier, and nothing in a product depends on it. Work on it
-  has stopped (D3). The accidental `js/ibex` wrapper over `js/vm` and its hourly unit
-  (`loop/tables/units/js-ibex.toml`) are to be removed and replaced by real `ibex3`.
+- **Further investment in Thin Hermes** (`js/hermes`, `js/hermes-sys`, `tools/hermes-thin`). Retired
+  in favor of `ibex3` behind `js/api` (LLP 1207 D3, LLP 1208).
+- **The earlier custom JavaScript prototype** (`js/vm`, `js/builtins`, LLP 1189) and W3 interim
+  QuickJS-NG runtime (`js/runtime`). Retired in favor of `ibex3` (D3). Last commit holding the
+  retired `js/` VM prototype and `js/runtime` code: `7970ef605`.
 - **A new unlinked speculative crate** outside the committed shipping paths (`engine/core` +
   `layout/`, `ibex3` + `TypedSlab`, Exact's store, and `game/` + `gpu/`).
 - **SQLite in an app.** `store/sqlite` is the yardstick Exact's store is measured against and an arm

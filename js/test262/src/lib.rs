@@ -9,11 +9,11 @@ pub mod cli;
 pub mod ibex3;
 pub mod meta;
 pub mod run;
-pub mod rust_vm;
 pub mod suite;
 pub mod totals;
+pub mod vm_api;
 
-pub use exact_js_vm_api::{Failure, JsRealm, Limits};
+pub use vm_api::{Failure, JsRealm, Limits};
 
 /// How a program text is to be read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,7 +121,7 @@ pub trait Engine: Sync {
     /// its message, from the thrown value or text at the door.
     fn thrown(
         &self,
-        thrown: &exact_js_vm_api::Thrown,
+        thrown: &crate::vm_api::Thrown,
         realm: Option<&mut Self::Realm>,
     ) -> (Option<String>, String);
 }

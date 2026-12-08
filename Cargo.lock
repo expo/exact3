@@ -2052,33 +2052,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "exact-js-runtime"
-version = "0.1.0"
-dependencies = [
- "exact-data",
- "exact-engine-api",
- "exact-js-api",
- "exact-js-prelude",
- "exact-js-value",
- "exact-plan",
- "rquickjs-sys",
- "url",
-]
-
-[[package]]
-name = "exact-js-syntax"
-version = "0.1.0"
-dependencies = [
- "exact-js-vm-api",
- "oxc_allocator 0.154.0",
- "oxc_ast 0.154.0",
- "oxc_diagnostics 0.154.0",
- "oxc_parser 0.154.0",
- "oxc_semantic 0.154.0",
- "oxc_span 0.154.0",
-]
-
-[[package]]
 name = "exact-js-ts-build"
 version = "0.1.0"
 dependencies = [
@@ -2086,10 +2059,10 @@ dependencies = [
  "exact-js-admit",
  "exact-js-ibex-compile",
  "exact-js-prelude",
- "exact-js-syntax",
  "exact-plan",
  "oxc_allocator 0.154.0",
  "oxc_ast 0.154.0",
+ "oxc_ast_visit 0.154.0",
  "oxc_parser 0.154.0",
  "oxc_span 0.154.0",
  "serde",
@@ -2105,14 +2078,6 @@ dependencies = [
  "exact-num",
  "exact-plan",
  "serde_json",
-]
-
-[[package]]
-name = "exact-js-vm-api"
-version = "0.1.0"
-dependencies = [
- "exact-js-value",
- "exact-plan",
 ]
 
 [[package]]
@@ -5913,15 +5878,6 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
-]
-
-[[package]]
-name = "rquickjs-sys"
-version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cee271d0eeba64f0915b846cb7ae02e16faf3dfdffdca91731101d9d30fe3423"
-dependencies = [
- "cc",
 ]
 
 [[package]]

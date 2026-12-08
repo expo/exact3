@@ -6,4 +6,4 @@ reason = "Holds the turn host and the SDK matrix's replay, burst and ledger chec
 
 gate = true
 
-paths = ["js/ibex", "js/ibex-compile", "js/conformance/matrix.toml"]
+paths = ["js/ibex", "js/ibex-compile"]

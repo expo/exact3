@@ -1,9 +1,9 @@
 //! One test file, run by the suite's rules over one engine, ending in exactly
 //! one [`State`].
 use crate::meta::{self, Meta};
+use crate::vm_api::{CallOutcome, Host, HostArg, HostValue, LimitKind, RequestId};
 use crate::{Called, Engine, Failure, JsRealm, Kind, Limits, Phase, Program, Refused};
 use exact_js_value::Shape;
-use exact_js_vm_api::{CallOutcome, Host, HostArg, HostValue, LimitKind, RequestId};
 use oxc_allocator::Allocator;
 use oxc_ast::ast::Expression;
 use oxc_ast::AstKind;
@@ -431,7 +431,7 @@ pub const IMAGES: &str = "EXACT_TEST262_IMAGES";
 
 fn round_trip<R: JsRealm>(realm: &R, limits: Limits) -> Result<(), String> {
     let refusal =
-        |step: &str, r: exact_js_vm_api::Refusal| format!("{step} {}: {}", r.code, r.message);
+        |step: &str, r: crate::vm_api::Refusal| format!("{step} {}: {}", r.code, r.message);
     let snapshot = realm.snapshot().map_err(|r| refusal("snapshot", r))?;
     let image = R::encode_snapshot(&snapshot);
     drop(snapshot);
