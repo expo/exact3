@@ -234,6 +234,7 @@ grow = [
   [25, "Extract read_test_identifiers in apple/src/identifiers.rs and cut apple/origin and apple/account-origin over to CoreEngine (Wave 5E-1c, LLP 1190 C10)."],
   [99, "Upgrade ChronoBounce generated world-table test to compile, link, mount, and dispatch fire/rewind (LLP 1225.001 D3)."],
   [502, "Add Apple HID key table, pressure/safe-area exports, scoped FFI UTF-8, ended-handle mount diagnostics, non-lossy record reads, and WorldView primary-touch parity (LLP 1225.004 D2-D4)."],
+  [537, "Add generalized two-phase Apple world shader baking, pre-ld-r demangled archive audit, WGSL/dev byte scan, and header-derived export verification in world_audit.rs (LLP 1225.002)."],
 ]
 
 [[piece]]

@@ -17,3 +17,6 @@ exact-game-math.workspace = true
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
 exact-apple-world = { path = "../../../apple/world" }
 exact-game-host = { path = "../../host" }
+
+[package.metadata.exact.world]
+renderer = "none"

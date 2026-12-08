@@ -70,3 +70,5 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_game_development)', 
 name = "wasm_drive"
 crate-type = ["cdylib"]
 
+[package.metadata.exact.world]
+renderer = "baked"
