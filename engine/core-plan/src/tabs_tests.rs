@@ -531,8 +531,8 @@ fn scrolling_merges_the_outgoing_and_new_windows_subscriptions() {
 
 #[test]
 fn an_enclosing_panel_opens_its_selected_nested_panel_in_the_same_turn() {
-    use exact_kernel::PropId;
     use exact_plan::StrId;
+    use exact_schema::PropId;
 
     let source = ordinary_sibling_panel()
         .replace("  state selected", "  state shown = true\n  state selected")

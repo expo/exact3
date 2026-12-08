@@ -234,3 +234,32 @@ impl NodeType {
         })
     }
 }
+
+impl crate::PropId {
+    /// Grammar descriptor `(is_list, keywords)` for SVG attribute-only lengths
+    /// covered by LLP 1055.000 D4 and D11; `None` for every other property.
+    pub fn svg_attribute_length_spec(self) -> Option<(bool, &'static [&'static str])> {
+        use crate::PropId;
+        let list = match self {
+            PropId::TextX | PropId::TextY | PropId::TextDx | PropId::TextDy => true,
+            PropId::X1
+            | PropId::Y1
+            | PropId::X2
+            | PropId::Y2
+            | PropId::Fx
+            | PropId::Fy
+            | PropId::Fr
+            | PropId::MarkerWidth
+            | PropId::MarkerHeight
+            | PropId::RefX
+            | PropId::RefY => false,
+            _ => return None,
+        };
+        let keywords: &[_] = match self {
+            PropId::RefX => &["left", "center", "right"],
+            PropId::RefY => &["top", "center", "bottom"],
+            _ => &[],
+        };
+        Some((list, keywords))
+    }
+}

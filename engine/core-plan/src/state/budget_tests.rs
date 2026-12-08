@@ -41,7 +41,7 @@ fn node(p: &Plan, name: &str) -> NodesId {
         .find(|&n| {
             p.node(n).bindings.iter().any(|id| {
                 let b = p.binding(id);
-                b.id == exact_kernel::PropId::TestId as u16
+                b.id == exact_schema::PropId::TestId as u16
                     && crate::literal_value(p, &b) == Some(Value::str(name))
             })
         })
@@ -108,7 +108,7 @@ fn a_later_binding_or_region_that_crosses_the_shared_limit_names_itself() {
         .node(node(&p, "label"))
         .bindings
         .iter()
-        .find(|&id| p.binding(id).id != exact_kernel::PropId::TestId as u16);
+        .find(|&id| p.binding(id).id != exact_schema::PropId::TestId as u16);
     let label = label.unwrap();
     let big = Value::str(&"x".repeat(20 << 20));
     let epoch = s.reader().epoch();

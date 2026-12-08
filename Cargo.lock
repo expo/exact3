@@ -1502,6 +1502,7 @@ dependencies = [
  "exact-plan",
  "exact-runner",
  "exact-scene",
+ "exact-schema",
  "libm",
  "serde_json",
 ]

@@ -1,7 +1,7 @@
 use crate::code::Scan;
 use alloc::{collections::BTreeSet, string::String, vec::Vec};
-use exact_kernel::{PropId, StyleId};
 use exact_plan::{BindingKind, Code, EventKind, MutationMode, Opcode, Plan, StrId};
+use exact_schema::{PropId, StyleId};
 
 fn any_command(plan: &Plan, mut pred: impl FnMut(&str, u64) -> bool) -> bool {
     let (mut hit, mut scan) = (false, Scan::default());
