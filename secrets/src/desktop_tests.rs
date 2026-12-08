@@ -146,47 +146,40 @@ fn drive_scoping_and_app_group_sharing_isolate_secrets_cleanly() {
         DesktopPlatform::WindowsCredentialManager,
         OsStoreProbe::Available,
     );
-    let drive_a = DesktopSecretStore::new(
-        SecretScope {
-            app_id: "com.example.app".into(),
-            drive_scope: Some("drive-1".into()),
-            app_group: None,
-        },
-        shared.clone(),
-        None,
-    )
-    .unwrap();
-    let drive_b = DesktopSecretStore::new(
-        SecretScope {
-            app_id: "com.example.app".into(),
-            drive_scope: Some("drive-2".into()),
-            app_group: None,
-        },
-        shared.clone(),
-        None,
-    )
-    .unwrap();
+    let scoped = |drive: Option<&str>, group: Option<&str>| {
+        DesktopSecretStore::new(
+            SecretScope {
+                app_id: "com.example.app".into(),
+                drive_scope: drive.map(Into::into),
+                app_group: group.map(Into::into),
+            },
+            shared.clone(),
+            None,
+        )
+        .unwrap()
+    };
+    let drive_a = scoped(Some("drive-1"), None);
+    let drive_b = scoped(Some("drive-2"), None);
 
-    // Backend trait integration check.
-    Backend::write(&drive_a, "oauth", Some("tok-a")).unwrap();
+    drive_a.write_secret("oauth", Some("tok-a")).unwrap();
     assert_eq!(
-        Backend::read(&drive_a, "oauth").unwrap().as_deref(),
+        drive_a.read_secret("oauth").unwrap().as_deref(),
         Some("tok-a")
     );
     // Fresh drive sees none of drive A's module secrets (E13).
-    assert_eq!(Backend::read(&drive_b, "oauth").unwrap(), None);
+    assert_eq!(drive_b.read_secret("oauth").unwrap(), None);
+    #[cfg(feature = "broker")]
+    {
+        assert_eq!(
+            Backend::read(&drive_a, "oauth").unwrap().as_deref(),
+            Some("tok-a")
+        );
+        Backend::write(&drive_a, "oauth", Some("tok-a2")).unwrap();
+        assert_eq!(Backend::read(&drive_b, "oauth").unwrap(), None);
+    }
 
     // App Group sharing lets main app and extension read the same group-scoped secret.
-    let ext = DesktopSecretStore::new(
-        SecretScope {
-            app_id: "com.example.app".into(),
-            drive_scope: None,
-            app_group: Some("group.com.example.shared".into()),
-        },
-        shared,
-        None,
-    )
-    .unwrap();
+    let ext = scoped(None, Some("group.com.example.shared"));
     ext.write_secret("session", Some("shared-tok")).unwrap();
     assert_eq!(
         ext.read_secret("session").unwrap().as_deref(),

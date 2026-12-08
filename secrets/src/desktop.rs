@@ -16,6 +16,7 @@
 #[path = "desktop_tests.rs"]
 mod tests;
 
+#[cfg(feature = "broker")]
 use exact_data::secrets::Backend;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -249,7 +250,7 @@ impl JournaledFileFallback {
         let bytes = serde_json::to_vec(&slot).map_err(|e| SecretStoreError::Io {
             message: e.to_string(),
         })?;
-        write_private_synced(&path, &bytes)?;
+        write_private_synced(&path, &bytes, false)?;
 
         // Append fallback audit record to journal (never logs secret value!).
         let target_hash = hex_lower(&Sha256::digest(target_name.as_bytes()));
@@ -266,7 +267,7 @@ impl JournaledFileFallback {
             message: e.to_string(),
         })?;
         line.push('\n');
-        append_private_synced(&self.journal_path(), line.as_bytes())?;
+        write_private_synced(&self.journal_path(), line.as_bytes(), true)?;
         sync_dir(&self.dir)?;
         Ok(())
     }
@@ -370,6 +371,7 @@ impl<B: OsCredentialBackend> DesktopSecretStore<B> {
     }
 }
 
+#[cfg(feature = "broker")]
 impl<B: OsCredentialBackend> Backend for DesktopSecretStore<B> {
     fn read(&self, name: &str) -> Result<Option<String>, String> {
         self.read_secret(name).map_err(|e| e.to_string())
@@ -421,23 +423,14 @@ fn open_nofollow_read(path: &Path) -> Result<File, SecretStoreError> {
     opts.open(path).map_err(io_err)
 }
 
-fn write_private_synced(path: &Path, bytes: &[u8]) -> Result<(), SecretStoreError> {
+fn write_private_synced(path: &Path, bytes: &[u8], append: bool) -> Result<(), SecretStoreError> {
     let mut opts = OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    opts.create(true);
+    if append {
+        opts.append(true);
+    } else {
+        opts.write(true).truncate(true);
     }
-    let mut file = opts.open(path).map_err(io_err)?;
-    file.write_all(bytes).map_err(io_err)?;
-    file.sync_all().map_err(io_err)?;
-    Ok(())
-}
-
-fn append_private_synced(path: &Path, bytes: &[u8]) -> Result<(), SecretStoreError> {
-    let mut opts = OpenOptions::new();
-    opts.create(true).append(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
