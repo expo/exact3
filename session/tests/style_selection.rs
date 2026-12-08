@@ -180,7 +180,7 @@ fn cli_selection(web: bool) {
         "web",
         Arc::new(|app, dir| Ok(Box::new(exact_session_web::Web::launch_at(app, dir)?))),
     );
-    let make = exact_session::interim_for(&app, &dir);
+    let make = exact_session::core_engine_for(&app, &dir);
     exact_session::start_for(Some(&app), &dir, make, hosts).unwrap();
     let result = std::panic::catch_unwind(|| {
         let words = |verb: &str, rest: &[&str]| {
@@ -686,7 +686,7 @@ fn omitted_accent_reaches_style_and_why_on_both_readers() {
     exact_session::start_for(
         Some(&scratch.0),
         &dir,
-        exact_session::interim_for(&scratch.0, &dir),
+        exact_session::core_engine_for(&scratch.0, &dir),
         hosts,
     )
     .unwrap();

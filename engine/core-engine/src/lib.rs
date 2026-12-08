@@ -49,6 +49,7 @@ pub use canonical::{CanonicalCore, CanonicalCoreOptions};
 mod development;
 #[cfg(all(exact_native, not(exact_core_no_std)))]
 mod dialogs;
+#[cfg(not(exact_core_no_std))]
 pub use clock_arm::PostedInputs;
 #[cfg(all(
     feature = "development",

@@ -492,7 +492,7 @@ fn transaction(case: &str, token: bool) {
     let exact_session::Started::New(running) = exact_session::start_for(
         Some(&app),
         &dir,
-        exact_session::interim_for(&app, &dir),
+        exact_session::core_engine_for(&app, &dir),
         hosts,
     )
     .unwrap() else {

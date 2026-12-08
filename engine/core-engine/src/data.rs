@@ -214,6 +214,7 @@ where
         if by_ms.is_none() && self.clock.is_some() {
             return None;
         }
+        #[cfg_attr(exact_core_no_std, allow(unused_mut))]
         let mut end = by_ms.map_or(first.at_ms.max(first.now_ms), |delta| first.now_ms + delta);
         if !end.is_finite() || end < first.now_ms || end > exact_core_plan::MAX_CLOCK {
             return None;
@@ -256,6 +257,7 @@ where
         let Some(first) = self.session_deadline() else {
             return;
         };
+        #[cfg(not(exact_core_no_std))]
         if self.clock_arm.uncaptured_live && !self.clock_arm.selected {
             let is_timer = self
                 .session
@@ -579,7 +581,14 @@ where
         let mut any_routed = false;
         let mut any_reset = false;
         let mut due_opened = Vec::new();
-        let (verdict, writes) = if let Some((at, due)) = scheduled {
+        #[cfg(all(feature = "development", not(exact_core_product)))]
+        let mut write_pcs = Vec::new();
+        #[cfg_attr(
+            not(all(feature = "development", not(exact_core_product))),
+            allow(unused_mut)
+        )]
+        let (verdict, mut writes) = if let Some((at, due)) = scheduled {
+            session.clear_last_write_pcs();
             let outcome = match session.run_due_at(live, cutoff) {
                 Ok(slots) => {
                     let routed = ROUTES && self.plan.router.is_some_and(|s| slots.contains(&s));
@@ -604,6 +613,8 @@ where
                     let writes = slots
                         .into_iter()
                         .map(|id| {
+                            #[cfg(all(feature = "development", not(exact_core_product)))]
+                            write_pcs.push(session.last_write_pc(id));
                             journal::write(
                                 &self.plan,
                                 id,
@@ -640,6 +651,8 @@ where
             (Verdict::Accepted, Vec::new())
         };
         let effects = session.take_work_events();
+        #[cfg(all(feature = "development", not(exact_core_product)))]
+        self.attach_write_sources(&mut writes, &write_pcs);
         journal::record_with_arrival(
             &mut self.turns,
             index,

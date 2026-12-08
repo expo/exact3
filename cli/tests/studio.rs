@@ -285,7 +285,7 @@ fn proxy(app: &Path, seed: Seed) {
             }))
         }),
     );
-    exact_session::start_with(&real, exact_session::interim_for(app, &real), hosts).unwrap();
+    exact_session::start_with(&real, exact_session::core_engine_for(app, &real), hosts).unwrap();
     let dir = exact_session::default_dir(app).unwrap();
     std::fs::create_dir_all(&dir).unwrap();
     let socket = exact_session::socket(&dir);

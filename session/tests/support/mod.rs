@@ -21,8 +21,8 @@ pub fn app() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/notes")
 }
 
-pub fn interim() -> exact_core_engine::CoreEngine {
-    exact_session::interim(&app()).expect("the notes app compiles")
+pub fn core_engine() -> exact_core_engine::CoreEngine {
+    exact_session::core_engine(&app()).expect("the notes app compiles")
 }
 
 pub fn print(report: &exact_engine_slice::Report) {
@@ -46,7 +46,7 @@ impl Scratch {
     /// Start a session for the notes app in `<scratch>/<name>`.
     pub fn start(&self, name: &str) -> PathBuf {
         let dir = self.0.join(name);
-        self.start_with(name, exact_session::interim_for(&app(), &dir))
+        self.start_with(name, exact_session::core_engine_for(&app(), &dir))
     }
 
     /// Start a session in `<scratch>/<name>` whose engine `make` builds.
@@ -708,7 +708,7 @@ pub struct Stub(pub CoreEngine, pub Option<Revision>);
 
 impl Stub {
     pub fn new(revision: Option<Revision>) -> Result<Stub, String> {
-        Ok(Stub(exact_session::interim(&app())?, revision))
+        Ok(Stub(exact_session::core_engine(&app())?, revision))
     }
 }
 

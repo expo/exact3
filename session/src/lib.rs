@@ -1203,8 +1203,8 @@ pub fn after_close<T>(
 /// each reopen. Every capability it mints carries an identity drawn when the session starts
 /// and kept across its reopens, so no other session, of this app or another, accepts its
 /// completions (LLP 1172.025 A7).
-pub fn interim_for(app: &Path, dir: &Path) -> impl Fn() -> Result<CoreEngine, String> + Send {
-    interim_for_with(app, dir, None)
+pub fn core_engine_for(app: &Path, dir: &Path) -> impl Fn() -> Result<CoreEngine, String> + Send {
+    core_engine_for_with(app, dir, None)
 }
 
 /// Mint a non-zero session identity for a host capture directory, kept across candidate
@@ -1216,33 +1216,33 @@ pub fn session_identity(dir: &Path) -> u64 {
 }
 
 /// An engine maker whose compile and checkpoint replay run on a private capture.
-pub fn interim_for_capture(
+pub fn core_engine_for_capture(
     app: &Path,
     dir: &Path,
     host: &'static str,
 ) -> impl Fn() -> Result<CoreEngine, String> + Send {
-    interim_for_session(app, session_identity(dir), Some(host))
+    core_engine_for_session(app, session_identity(dir), Some(host))
 }
 
-/// [`interim_for_capture`] reusing an existing capture's session identity across candidate
+/// [`core_engine_for_capture`] reusing an existing capture's session identity across candidate
 /// launches.
-pub fn interim_for_capture_session(
+pub fn core_engine_for_capture_session(
     app: &Path,
     session: u64,
     host: &'static str,
 ) -> impl Fn() -> Result<CoreEngine, String> + Send {
-    interim_for_session(app, session, Some(host))
+    core_engine_for_session(app, session, Some(host))
 }
 
-fn interim_for_with(
+fn core_engine_for_with(
     app: &Path,
     dir: &Path,
     host: Option<&'static str>,
 ) -> impl Fn() -> Result<CoreEngine, String> + Send {
-    interim_for_session(app, session_identity(dir), host)
+    core_engine_for_session(app, session_identity(dir), host)
 }
 
-fn interim_for_session(
+fn core_engine_for_session(
     app: &Path,
     session: u64,
     host: Option<&'static str>,
@@ -1265,11 +1265,11 @@ fn interim_for_session(
 
 /// The engine for an app directory, with an app-derived session identity and its own
 /// reply generation.
-pub fn interim(app: &Path) -> Result<CoreEngine, String> {
+pub fn core_engine(app: &Path) -> Result<CoreEngine, String> {
     CoreEngine::from_app(&app.join("app.contract"), identity(app))
 }
 
-/// [`interim`] for an app whose plan has an app source: the engine that issues its calls.
+/// [`core_engine`] for an app whose plan has an app source: the engine that issues its calls.
 pub fn calling(app: &Path) -> Result<CoreEngine, String> {
     CoreEngine::from_app(&app.join("app.contract"), identity(app))
 }

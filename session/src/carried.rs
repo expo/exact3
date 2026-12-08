@@ -556,7 +556,7 @@ fn start_module(
                     );
                 } else {
                     let _ = ready.send(Ok(()));
-                    begun.run(engine, Box::new(move || crate::interim(&app)), None);
+                    begun.run(engine, Box::new(move || crate::core_engine(&app)), None);
                 }
             }
             AppPlan::Collection(prepared) => {

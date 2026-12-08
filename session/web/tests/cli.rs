@@ -255,7 +255,7 @@ fn seeded_unregistered_web_is_refused_by_the_walk() {
     let dir = exact_session::default_dir(&app).unwrap();
     let _cleanup = Cleanup(vec![dir.clone()]);
     assert!(matches!(
-        exact_session::start(&dir, exact_session::interim_for(&app, &dir)),
+        exact_session::start(&dir, exact_session::core_engine_for(&app, &dir)),
         Ok(exact_session::Started::New(_))
     ));
     let wrong = walk::kept_web(&app).unwrap_err();

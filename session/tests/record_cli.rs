@@ -276,7 +276,7 @@ fn seeded(name: &str, seed: Seed) -> Option<String> {
     let scratch = Scratch::new(name);
     let app = copied(&scratch, "app");
     let (real, served) = (app.join(".exact/real"), app.clone());
-    let started = exact_session::start(&real, move || exact_session::interim(&served));
+    let started = exact_session::start(&real, move || exact_session::core_engine(&served));
     assert!(matches!(started, Ok(exact_session::Started::New(_))));
     support::proxy(&exact_session::default_dir(&app).unwrap(), &real, seed);
     let result = walk(&app).and_then(|w| checks(&app, &w));
@@ -382,7 +382,7 @@ fn an_emitted_reply_refused_answer_satisfies_its_output_schema() {
     let app = copied(&scratch, "notes");
     let real = app.join(".exact/engine");
     let served = app.clone();
-    let started = exact_session::start(&real, move || exact_session::interim(&served));
+    let started = exact_session::start(&real, move || exact_session::core_engine(&served));
     assert!(matches!(started, Ok(exact_session::Started::New(_))));
     let front = exact_session::default_dir(&app).unwrap();
     support::proxy(&front, &real, Seed::AnswersWithWrongReplyKind);

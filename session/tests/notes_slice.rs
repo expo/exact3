@@ -19,7 +19,7 @@ fn outcomes(report: &Report) -> Vec<(String, bool, Vec<String>)> {
 
 fn session(scratch: &Scratch, app: &Path, seed: Option<Seed>) -> Client {
     let backend = scratch.0.join("s");
-    let backend = scratch.start_with("s", exact_session::interim_for(app, &backend));
+    let backend = scratch.start_with("s", exact_session::core_engine_for(app, &backend));
     let front = if let Some(seed) = seed {
         let front = scratch.0.join("front");
         proxy(&front, &backend, seed);
@@ -37,7 +37,7 @@ fn notes_slice() {
     let served_app = scratch.0.join("served");
     copy_app(&direct_app);
     copy_app(&served_app);
-    let mut interim = exact_session::interim(&direct_app).expect("the notes app compiles");
+    let mut interim = exact_session::core_engine(&direct_app).expect("the notes app compiles");
     let direct = exact_engine_slice::run(&mut interim, &direct_app).expect("slice.toml reads");
     let mut client = session(&scratch, &served_app, None);
     let report = exact_engine_slice::run(&mut client, &served_app).expect("slice.toml reads");

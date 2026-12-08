@@ -55,7 +55,7 @@ fn walk(seed: bool) {
     exact_session::start_for(
         Some(app),
         &dir,
-        exact_session::interim_for(app, &dir),
+        exact_session::core_engine_for(app, &dir),
         hosts,
     )
     .unwrap();
@@ -200,7 +200,7 @@ fn build_target_transport_preserves_its_record_and_refuses_another_target() {
         exact_session::start_for(
             Some(&scratch.0),
             &dir,
-            exact_session::interim_for(&scratch.0, &dir),
+            exact_session::core_engine_for(&scratch.0, &dir),
             hosts,
         )
         .unwrap();

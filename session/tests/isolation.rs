@@ -38,7 +38,7 @@ fn a_second_start_attaches_rather_than_starting_another_engine() {
     let counted = built.clone();
     let again = exact_session::start(&dir, move || {
         counted.fetch_add(1, Ordering::SeqCst);
-        exact_session::interim(&app())
+        exact_session::core_engine(&app())
     });
     assert!(matches!(again, Ok(exact_session::Started::Attached)));
     assert_eq!(built.load(Ordering::SeqCst), 0);
