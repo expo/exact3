@@ -25,7 +25,104 @@ use exact_game_render_core::{Filter, Fitted, FrameAt, Pipeline, PipelineId, Regi
 const ROOM: f32 = 5.0;
 
 /// The depth passes' names, of which a producer declares its count.
-pub(crate) static NAMES: [&str; 3] = ["sun.0", "sun.1", "sun.2"];
+/// The sun shadow cascade pass names declared by [`crate::Solids::shadows`].
+pub const SHADOW_PASSES: [&str; 3] = ["sun.0", "sun.1", "sun.2"];
+
+pub(crate) static NAMES: [&str; 3] = SHADOW_PASSES;
+
+/// Parameterised WGSL cascade shadow receiver shared by sibling direct
+/// producers (`exact-game-terrain`, `exact-game-foliage`), matching `shadow.wgsl`
+/// (`P11`) without modifying `Solids`'s own legacy shadow shader digest.
+///
+/// Expects `@group(1) @binding(1)` comparison sampler (`Filter::Linear`) and
+/// `@group(2) @binding(0..cascades)` bound to [`SHADOW_PASSES`]`[..cascades]`.
+pub fn shadow_receiver_wgsl(cascades: u32) -> String {
+    assert!(
+        cascades <= 3,
+        "shadow_receiver_wgsl supports 0..=3 cascades, got {cascades}"
+    );
+    if cascades == 0 {
+        return String::from(
+            "fn exact_shadow_sunlit(world: vec3f, n: vec3f, toward_sun: vec3f) -> f32 { return 1.0; }
+",
+        );
+    }
+    let mut out = String::from(
+        "@group(1) @binding(1) var exact_shadow_sampler: sampler_comparison;
+",
+    );
+    for i in 0..cascades {
+        out.push_str(&format!(
+            "@group(2) @binding({i}) var exact_shadow{i}: texture_depth_2d;
+"
+        ));
+    }
+    out.push_str(
+        "fn exact_shadow_compared(i: u32, uv: vec2f, z: f32) -> f32 {
+",
+    );
+    out.push_str(
+        "    let a = textureSampleCompareLevel(exact_shadow0, exact_shadow_sampler, uv, z);
+",
+    );
+    if cascades >= 2 {
+        out.push_str(
+            "    let b = textureSampleCompareLevel(exact_shadow1, exact_shadow_sampler, uv, z);
+",
+        );
+    }
+    if cascades >= 3 {
+        out.push_str(
+            "    let c = textureSampleCompareLevel(exact_shadow2, exact_shadow_sampler, uv, z);
+",
+        );
+        out.push_str(
+            "    return select(select(a, b, i == 1u), c, i == 2u);
+",
+        );
+    } else if cascades == 2 {
+        out.push_str(
+            "    return select(a, b, i == 1u);
+",
+        );
+    } else {
+        out.push_str(
+            "    return a;
+",
+        );
+    }
+    out.push_str(
+        "}
+",
+    );
+    out.push_str(&format!(
+        r#"fn exact_shadow_filtered(i: u32, uv: vec2f, z: f32, size: f32) -> f32 {{
+    let d = 0.5 / size;
+    let low = exact_shadow_compared(i, uv + vec2f(-d, -d), z) + exact_shadow_compared(i, uv + vec2f(d, -d), z);
+    let high = exact_shadow_compared(i, uv + vec2f(-d, d), z) + exact_shadow_compared(i, uv + vec2f(d, d), z);
+    return 0.25 * (low + high);
+}}
+fn exact_shadow_sunlit(world: vec3f, n: vec3f, toward_sun: vec3f) -> f32 {{
+    let size = f32(textureDimensions(exact_shadow0).x);
+    let cosine = clamp(dot(n, toward_sun), 0.0, 1.0);
+    let lean = 1.5 + sqrt(1.0 - cosine * cosine);
+    for (var i = 0u; i < {cascades}u; i++) {{
+        let m = exact_globals.reads[i];
+        let texel = 2.0 / (length(vec3f(m[0].x, m[1].x, m[2].x)) * size);
+        let clip = m * vec4f(world + n * texel * lean, 1.0);
+        let uv = clip.xy * vec2f(0.5, -0.5) + 0.5;
+        let margin = 2.0 / size;
+        let inside = all(uv >= vec2f(margin)) && all(uv <= vec2f(1.0 - margin));
+        if (inside && clip.z >= 0.0 && clip.z <= 1.0) {{
+            return exact_shadow_filtered(i, uv, clip.z, size);
+        }}
+    }}
+    return 1.0;
+}}
+"#
+    ));
+    out
+}
 
 /// The depth bias a cascade's casters are drawn with: none constant, and a
 /// slope's worth and a half away from the sun.

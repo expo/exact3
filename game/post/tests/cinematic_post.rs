@@ -160,16 +160,13 @@ fn readback_frame(renderer: &mut Renderer, sim: &Sim, view: &View, size: [u32; 2
     frame
 }
 
-fn try_render_pixels(frame: &Frame) -> Option<Vec<u8>> {
-    let Ok(mut device) = pollster::block_on(WgpuDevice::new(Capabilities::default())) else {
-        return None;
-    };
-    device.submit(SubmissionId(1), frame);
+fn submit_readback(device: &mut WgpuDevice, id: u64, frame: &Frame) -> Vec<u8> {
+    device.submit(SubmissionId(id), frame);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     loop {
         for reply in device.poll() {
             match reply.body {
-                ReplyBody::Readback { bytes, .. } => return Some(bytes),
+                ReplyBody::Readback { bytes, .. } => return bytes,
                 ReplyBody::Fault { reason, .. } => panic!("{reason}"),
                 ReplyBody::Refused(e) => panic!("{e:?}"),
                 _ => {}
@@ -178,6 +175,13 @@ fn try_render_pixels(frame: &Frame) -> Option<Vec<u8>> {
         assert!(std::time::Instant::now() < deadline, "GPU watchdog");
         std::thread::yield_now();
     }
+}
+
+fn try_render_pixels(frame: &Frame) -> Option<Vec<u8>> {
+    let Ok(mut device) = pollster::block_on(WgpuDevice::new(Capabilities::default())) else {
+        return None;
+    };
+    Some(submit_readback(&mut device, 1, frame))
 }
 
 fn quad_meshes(colour: [u8; 4]) -> Meshes {
@@ -288,11 +292,39 @@ fn depth_steps_and_bloom_coexist_with_time_and_validate_in_naga() {
         1,
         &Settings::default(),
     );
-    let tiny = readback_frame(&mut renderer, &sim, &tiny_view, [1, 1]);
+    let mut tiny = renderer.frame(
+        &sim,
+        &tiny_view,
+        1.0,
+        PresentTarget::SharedTexture(Handle::new(1, 1)),
+    );
+    tiny.commands.insert(
+        0,
+        Command::CreateTexture(
+            Handle::new(1, 1),
+            TextureDesc {
+                size: exact_gpu_device::Size {
+                    width: 1,
+                    height: 1,
+                },
+                format: TARGET_FORMAT,
+                usage: TextureUsage::RENDER_ATTACHMENT
+                    | TextureUsage::COPY_SRC
+                    | TextureUsage::TEXTURE_BINDING,
+                samples: SampleCount::One,
+                layers: 0,
+            },
+        ),
+    );
+    tiny.commands.push(Command::ReadTexture {
+        texture: Handle::new(1, 1),
+        into: 2,
+    });
 
-    if let Some(px) = try_render_pixels(&frame) {
+    if let Ok(mut device) = pollster::block_on(WgpuDevice::new(Capabilities::default())) {
+        let px = submit_readback(&mut device, 1, &frame);
         assert_eq!(px.len(), 32 * 32 * 4);
-        let tiny_px = try_render_pixels(&tiny).unwrap();
+        let tiny_px = submit_readback(&mut device, 2, &tiny);
         assert_eq!(tiny_px.len(), 4);
     }
 

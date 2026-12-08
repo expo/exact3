@@ -1,0 +1,10 @@
+[package]
+name = "exact-game-mesh-gen"
+description = "Composable procedural 3D geometry builders outputting exact-game-3d Shape values."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+exact-game-3d.workspace = true
+exact-game-core.workspace = true
