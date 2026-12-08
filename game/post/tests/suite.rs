@@ -14,6 +14,8 @@ fn every_test_file_is_registered() {
 
 #[path = "bloom.rs"]
 mod bloom;
+#[path = "cinematic_post.rs"]
+mod cinematic_post;
 #[path = "declaration.rs"]
 mod declaration;
 #[path = "linear.rs"]

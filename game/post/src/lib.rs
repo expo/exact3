@@ -17,9 +17,13 @@ use exact_game_render_core::{
 };
 pub use exact_game_render_core::{FieldBlend as ParameterKind, SnippetField};
 
+mod aerial;
+mod agx;
 mod ao;
 mod bloom;
 mod steps;
+pub use aerial::{aerial_list, AerialPerspective};
+pub use agx::{agx_list, AgX};
 pub use ao::{ao_list, AmbientOcclusion};
 pub use bloom::{bloom_list, Bloom};
 pub use steps::{EffectStep, EffectSteps};
@@ -47,6 +51,8 @@ pub enum PostSeed {
     ProducerChoosesDepth,
     /// Teardown removes records without returning their payloads.
     PayloadFreeSkipped,
+    /// Active TIME effects omit their frame-liveness deadline.
+    TimeDeadlineDropped,
 }
 
 /// The values an effect function reads. Calls append fields in the record's
@@ -76,6 +82,10 @@ impl Parameters {
     pub fn step(&mut self, value: u32) {
         self.push([value as f32, 0.0, 0.0, 0.0]);
     }
+
+    pub fn vec4(&mut self, value: [f32; 4]) {
+        self.push(value);
+    }
 }
 
 /// Typed parameters and either a pass declaration or a WGSL function named `effect` over the post
@@ -91,6 +101,8 @@ pub trait Effect: Look + Data {
     const DEPTH: bool = false;
     /// Whether this effect reads `exact_globals` or `post_depth` directly (validated with the full post module).
     const GLOBALS: bool = false;
+    /// Whether this effect reads `exact_globals.time` and requests per-frame animation ticks when active.
+    const TIME: bool = false;
     /// Ordered fractional passes, when this effect needs neighbouring pixels.
     const STEPS: Option<&'static EffectSteps> = None;
     /// A namespaced effect function, or the complete step module when STEPS is set.
@@ -350,6 +362,7 @@ impl Effect for Outline {
 struct Entry {
     steps: Option<Box<steps::RegisteredSteps>>,
     depth: bool,
+    time: bool,
     id: u64,
     name: &'static str,
     pipelines: Option<[PipelineId; 6]>,
@@ -379,6 +392,7 @@ impl Entry {
         Self {
             steps,
             depth: E::DEPTH,
+            time: E::TIME,
             id: E::ID,
             name: E::NAME,
             pipelines: None,
@@ -395,10 +409,10 @@ impl Entry {
                 #[cfg(not(exact_baked_shaders))]
                 {
                     #[cfg(test)]
-                    if E::STEPS.is_none() && !E::GLOBALS {
+                    if E::STEPS.is_none() && !E::GLOBALS && !E::TIME {
                         test_validate::effect_snippet(E::NAME, E::WGSL);
                     }
-                    if E::STEPS.is_some() || E::GLOBALS {
+                    if E::STEPS.is_some() || E::GLOBALS || E::TIME {
                         ShaderSnippet::module::<E>(E::NAME, E::WGSL, E::FIELDS)
                     } else {
                         ShaderSnippet::new::<E>(E::NAME, E::WGSL, E::FIELDS)
@@ -579,6 +593,7 @@ pub struct Post {
     box_lit: Option<BoxPost>,
     multi: Option<Box<exact_game_render_core::StepPipelines>>,
     lit: Option<&'static LitHooks>,
+    time: Option<&'static TimeHooks>,
     entries: Vec<Entry>,
     views: KeyMap<u32, ViewState>,
     geometry: Option<GeometryId>,
@@ -593,6 +608,7 @@ impl Post {
             box_lit: None,
             multi: None,
             lit: None,
+            time: None,
             entries: Vec::new(),
             views: KeyMap::new(),
             geometry: None,
@@ -665,13 +681,12 @@ impl Post {
             "effect `{}` was registered twice",
             E::NAME
         );
-        if E::STEPS.is_some() {
-            assert!(
-                !E::DEPTH,
-                "effect `{}` reads depth: use a single-pass effect or declare colour-only steps",
-                E::NAME
-            );
+        if let Some(steps) = E::STEPS {
+            steps::validate_declaration::<E>(steps);
             self.multi.get_or_insert_with(Default::default);
+        }
+        if E::TIME {
+            self.time = Some(&TIME);
         }
         self.entries.push(Entry::new::<E>());
     }
@@ -834,6 +849,9 @@ impl Post {
         } else {
             r.post();
         }
+        if let Some(hooks) = self.time {
+            (hooks.register)(r);
+        }
         r.payload(PAYLOAD_BYTES);
         self.geometry = Some(r.geometry(&[VertexFormat::Float32], vec![0; 12], None));
         #[cfg(not(exact_baked_shaders))]
@@ -898,7 +916,7 @@ fn post_linear_to_srgb(x: vec3f) -> vec3f {
         #[cfg(not(exact_baked_shaders))]
         {
             #[cfg(test)]
-            test_validate::shader("post", &source);
+            test_validate::shader("post", &source, self.time.is_some());
             r.shader(source);
         }
     }
@@ -994,6 +1012,9 @@ impl<const MULTI: bool, const LIT: bool> Producer for RegisteredPost<MULTI, LIT>
     fn view_moving(&self, view: exact_game_core::ViewId) -> bool {
         self.0.view_moving(view)
     }
+    fn until(&self, view: exact_game_core::ViewId) -> Option<Tick> {
+        self.0.time.and_then(|hooks| (hooks.until)(&self.0, view))
+    }
     fn forget_view(&mut self, view: exact_game_core::ViewId) {
         self.0.forget_view(view);
     }
@@ -1070,6 +1091,10 @@ impl Producer for Post {
         self.views
             .get(view.0)
             .is_some_and(|state| state.active.iter().any(|active| active.transitioning))
+    }
+
+    fn until(&self, view: exact_game_core::ViewId) -> Option<Tick> {
+        self.time.and_then(|hooks| (hooks.until)(self, view))
     }
 
     fn forget_view(&mut self, view: exact_game_core::ViewId) {
@@ -1256,6 +1281,29 @@ impl Entry {
     }
 }
 
+struct TimeHooks {
+    register: fn(&mut Registrar<'_>),
+    until: fn(&Post, exact_game_core::ViewId) -> Option<Tick>,
+}
+
+const TIME: TimeHooks = TimeHooks {
+    register: |r| {
+        r.displayed_tick();
+        r.deadline();
+    },
+    until: |post, view| {
+        if post.seeded_with(PostSeed::TimeDeadlineDropped) {
+            return None;
+        }
+        let state = post.views.get(view.0)?;
+        state
+            .active
+            .iter()
+            .any(|active| post.entries[active.entry].time)
+            .then_some(Tick(u64::MAX))
+    },
+};
+
 #[cfg(all(test, not(exact_baked_shaders)))]
 mod test_validate {
     use naga::valid::{Capabilities, ValidationFlags, Validator};
@@ -1267,8 +1315,12 @@ mod test_validate {
         run(name, &check);
     }
 
-    pub(super) fn shader(name: &str, source: &str) {
-        let whole = exact_game_render_core::Shader::assemble("snippet", source);
+    pub(super) fn shader(name: &str, source: &str, with_time: bool) {
+        let whole = if with_time {
+            exact_game_render_core::Shader::assemble_with_time("snippet", source)
+        } else {
+            exact_game_render_core::Shader::assemble("snippet", source)
+        };
         run(name, &whole.text);
     }
 
