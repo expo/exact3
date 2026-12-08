@@ -73,10 +73,12 @@ pub(crate) fn can_cycle_gates(plan: &Plan) -> bool {
             matches!(
                 i.op,
                 exact_plan::Opcode::LoadResource
+                    | exact_plan::Opcode::LoadResourceCurrent
                     | exact_plan::Opcode::PendingResource
                     | exact_plan::Opcode::FailedResource
                     | exact_plan::Opcode::FailureResource
                     | exact_plan::Opcode::CurrentResource
+                    | exact_plan::Opcode::ResourcePhase
             )
         })
 }

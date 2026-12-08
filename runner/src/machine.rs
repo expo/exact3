@@ -831,7 +831,12 @@ pub fn exec<V: Val, H: Host<V>>(
         | Opcode::FloatToInt
         | Opcode::LoadSessionSlot
         | Opcode::StoreSessionSlot
-        | Opcode::Int => {
+        | Opcode::Int
+        | Opcode::ResourcePhase
+        | Opcode::LoadResourceCurrent
+        | Opcode::MutationPhase
+        | Opcode::MutationPhaseKeyed
+        | Opcode::StringScalarCompare => {
             return Err(Trap::Malformed { pc });
         }
         Opcode::StoreLocal => {

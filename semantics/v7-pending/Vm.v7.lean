@@ -22,7 +22,12 @@ def v7Opcodes : List (String × List Operand) :=
    ("I53Div", []), ("I53Rem", []), ("I53Neg", []),
    ("IntToFloat", []), ("FloatToInt", [.u8]),
    ("LoadSessionSlot", [.u32]), ("StoreSessionSlot", [.u32]),
-   ("Int", [.f64])]
+   ("Int", [.f64]),
+   ("ResourcePhase", [.idx, .u8]),
+   ("LoadResourceCurrent", [.idx]),
+   ("MutationPhase", [.idx, .u8]),
+   ("MutationPhaseKeyed", [.idx, .u8]),
+   ("StringScalarCompare", [.u8])]
 
 /-
 `Instr` constructors:

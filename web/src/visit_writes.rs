@@ -540,7 +540,7 @@ impl Graph {
                     continue;
                 }
                 LoadResource | PendingResource | FailedResource | FailureResource
-                | CurrentResource => {
+                | CurrentResource | ResourcePhase | LoadResourceCurrent => {
                     stack.push(self.resources + id);
                     continue;
                 }
@@ -560,12 +560,22 @@ impl Graph {
                     });
                     continue;
                 }
-                PendingMutation | FailedMutation | FailureMutation => {
+                PendingMutation | FailedMutation | FailureMutation | MutationPhase => {
                     stack.push(if self.carried {
                         self.clean
                     } else {
                         plan.mutations[id].slot.0 as usize
                     });
+                    continue;
+                }
+                MutationPhaseKeyed => {
+                    let key_v = pop(&mut stack)?;
+                    let mut_v = if self.carried {
+                        self.clean
+                    } else {
+                        plan.mutations[id].slot.0 as usize
+                    };
+                    stack.push(self.value([key_v, mut_v]));
                     continue;
                 }
                 LoadLocal => {
@@ -722,6 +732,7 @@ impl Graph {
                     continue;
                 }
                 CollectionWrite => 1,
+                StringScalarCompare => 2,
             };
             let start = stack.len().checked_sub(arity).ok_or_else(shape)?;
             let value = if carries {

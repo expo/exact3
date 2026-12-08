@@ -72,6 +72,73 @@ pub(crate) fn has_record(plan: &Plan) -> bool {
     }
     plan.resources.iter().any(|r| contains(plan, r.ty, 0))
 }
+/// Compact pre-`JSON.parse` schema describing `TypeKind::Int` leaves inside `ty`, or `None` when
+/// no `Int` leaf exists (`0 B` unused, `LLP 1229.005` D1.3).
+pub(crate) fn int_json_schema(plan: &Plan, ty: TypesId) -> Option<String> {
+    fn walk(plan: &Plan, ty: TypesId, depth: usize) -> Option<String> {
+        if depth > 64 {
+            return None;
+        }
+        let row = plan.type_(ty);
+        match row.kind {
+            TypeKind::Int => Some("1".into()),
+            TypeKind::Option => row
+                .elem
+                .and_then(|e| walk(plan, e, depth + 1))
+                .map(|s| format!("['o',{s}]")),
+            TypeKind::List => row
+                .elem
+                .and_then(|e| walk(plan, e, depth + 1))
+                .map(|s| format!("['a',{s}]")),
+            TypeKind::Record => {
+                let mut pairs = Vec::new();
+                for id in row.fields.iter() {
+                    let f = &plan.fields[id.0 as usize];
+                    if let Some(sub) = walk(plan, f.ty, depth + 1) {
+                        pairs.push(format!("{}:{sub}", quote(plan.str(f.name))));
+                    }
+                }
+                (!pairs.is_empty()).then(|| format!("{{{}}}", pairs.join(",")))
+            }
+            _ => None,
+        }
+    }
+    let out = walk(plan, ty, 0);
+    if out.is_some() {
+        crate::expr::Helper::JsonIntScan.require(plan);
+    }
+    out
+}
+
+/// Optional `intS`/`intP` JS object fragment for a resource/mutation row (`""` when no `Int` leaf).
+pub(crate) fn int_schema_prop(plan: &Plan, ty: TypesId, pointer: Option<&str>) -> String {
+    let Some(schema) = int_json_schema(plan, ty) else {
+        return String::new();
+    };
+    match pointer.filter(|p| !p.is_empty()) {
+        Some(ptr) => format!("intS:{schema},intP:{},", quote(ptr)),
+        None => format!("intS:{schema},"),
+    }
+}
+
+/// Inject pre-`JSON.parse` raw-token int validation into `mutation.js` / `resource.js` only when
+/// the plan decodes at least one HTTP `TypeKind::Int` (`0 B` unused, `LLP 1229.005` D1.3).
+pub(crate) fn patch_int_json_scan(plan: &Plan, runtime: String, is_mutation: bool) -> String {
+    if !crate::expr::Helper::JsonIntScan.needed(plan) {
+        return runtime;
+    }
+    if is_mutation {
+        runtime.replace(
+            "let parsed;try{parsed=JSON.parse(reply.body);}catch(error){return {failure:['error',source+': '+jsonError(reply.body,error),'']};}",
+            "let parsed;try{if(row.intS)$jsonCheckInts(reply.body,row.intS,row.intP||(entry.mutation!==undefined&&typeof sourcePointers!=='undefined'?sourcePointers[entry.source]:''));parsed=JSON.parse(reply.body);}catch(error){const sh=error&&(error.message==='InvalidIntJson'||error.message==='NumericFault');return {failure:[sh?'shape':'error',source+': '+(sh?error.message:jsonError(reply.body,error)),'']};}",
+        )
+    } else {
+        runtime.replace(
+            "let parsed;try{parsed=JSON.parse(reply.body)}catch{kind='Decode'}",
+            "let parsed;try{if(resource.intS)$jsonCheckInts(reply.body,resource.intS,resource.intP);parsed=JSON.parse(reply.body)}catch(e){kind=e&&(e.message==='InvalidIntJson'||e.message==='NumericFault')?'Shape':'Decode'}",
+        )
+    }
+}
 pub(crate) fn decode(plan: &Plan, ty: TypesId, value: &str, path: Option<&str>) -> Checked<String> {
     fn at(
         plan: &Plan,
@@ -87,6 +154,9 @@ pub(crate) fn decode(plan: &Plan, ty: TypesId, value: &str, path: Option<&str>) 
         let row = plan.type_(ty);
         let child = |ty, v: &str, path: Option<&str>| at(plan, ty, v, path, depth + 1, strict);
         Ok(match form(row.kind) {
+            Form::Scalar("number") if row.kind == TypeKind::Int => format!(
+                "(v=>{{if(typeof v!=='number'||!Number.isSafeInteger(v))throw Error('expected int');return v}})({value})"
+            ),
             Form::Scalar("string") if !row.fields.is_empty() => {
                 let words = row
                     .fields

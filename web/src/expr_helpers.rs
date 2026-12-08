@@ -119,7 +119,7 @@ impl Helper {
             ),
             Self::FloatToInt => concat!(
                 "const $f2i=(x,m)=>{if(!Number.isFinite(x))throw Error('NumericFault');",
-                "const r=m===0?Math.trunc(x):m===1?(x<0?-Math.floor(-x+0.5):Math.floor(x+0.5)):Math.floor(x);",
+                "let r;if(m===0)r=Math.trunc(x);else if(m===1){const t=Math.trunc(x),f=Math.abs(x-t);r=f>=0.5?t+(x<0?-1:1):t}else r=Math.floor(x);",
                 "if(!Number.isSafeInteger(r))throw Error('NumericFault');return r+0};"
             ),
             Self::ScalarToUtf16 => concat!(
@@ -150,9 +150,25 @@ impl Helper {
             ),
             Self::JsonIntScan => concat!(
                 "const $jsonInt=raw=>{const s=String(raw).trim();",
-                "if(!/^-?(?:0|[1-9]\\d*)$/.test(s))throw Error('InvalidIntJson');",
-                "const bi=BigInt(s);if(bi<-9007199254740991n||bi>9007199254740991n)throw Error('NumericFault');",
-                "return Number(bi)};"
+                "const m=/^(-?)(0|[1-9]\\d*)(?:\\.(\\d+))?(?:[eE]([+-]?\\d+))?$/.exec(s);",
+                "if(!m)throw Error('InvalidIntJson');",
+                "const sign=m[1],frac=m[3]||'',expStr=m[4]||'';",
+                "let d=(m[2]+frac).replace(/^0+/,'');if(!d)return 0;",
+                "const e=expStr?Number(expStr):0;if(!Number.isSafeInteger(e))throw Error('NumericFault');",
+                "let tz=0;while(tz<d.length&&d.charCodeAt(d.length-1-tz)===48)tz++;",
+                "const sig=d.slice(0,d.length-tz),shift=e-frac.length+tz;",
+                "if(shift<0)throw Error('InvalidIntJson');",
+                "if(sig.length+shift>16)throw Error('NumericFault');",
+                "const bi=BigInt(sign+sig+'0'.repeat(shift));",
+                "if(bi<-9007199254740991n||bi>9007199254740991n)throw Error('NumericFault');",
+                "return Number(bi)};",
+                "function $jsonCheckInts(src,schema,ptr){if(!schema)return;let i=0,n=src.length;",
+                "const ws=()=>{while(i<n&&' \\t\\r\\n'.includes(src[i]))i++};",
+                "const str=()=>{if(src[i]!=='\"')throw Error('InvalidJson');const st=i++;while(i<n){const c=src[i++];if(c==='\\\\'){if(i>=n)throw Error('InvalidJson');i++}else if(c==='\"')return JSON.parse(src.slice(st,i))}throw Error('InvalidJson')};",
+                "const skip=()=>{ws();const c=src[i];if(c==='\"'){str();return}if(c==='{'){i++;ws();if(src[i]==='}'){i++;return}for(;;){ws();str();ws();if(src[i++]!==':')throw Error('InvalidJson');skip();ws();if(src[i]===','){i++;continue}if(src[i]==='}'){i++;return}throw Error('InvalidJson')}}if(c==='['){i++;ws();if(src[i]===']'){i++;return}for(;;){skip();ws();if(src[i]===','){i++;continue}if(src[i]===']'){i++;return}throw Error('InvalidJson')}}while(i<n&&!',}] \\t\\r\\n'.includes(src[i]))i++};",
+                "const check=sc=>{ws();if(sc===0){skip();return}if(sc===1){const st=i;while(i<n&&!',}] \\t\\r\\n'.includes(src[i]))i++;$jsonInt(src.slice(st,i));return}if(Array.isArray(sc)){if(sc[0]==='o'){if(src.startsWith('null',i)){i+=4;return}check(sc[1]);return}if(src[i]!=='[')return skip();i++;ws();if(src[i]===']'){i++;return}for(;;){check(sc[1]);ws();if(src[i]===','){i++;continue}if(src[i]===']'){i++;return}return}}if(src[i]!=='{')return skip();i++;ws();if(src[i]==='}'){i++;return}for(;;){ws();const k=str();ws();if(src[i++]!==':')return;if(Object.hasOwn(sc,k))check(sc[k]);else skip();ws();if(src[i]===','){i++;continue}if(src[i]==='}'){i++;return}return}};",
+                "const segs=ptr?ptr.split('/').filter(Boolean).map(p=>p.replace(/~1/g,'/').replace(/~0/g,'~')):[];",
+                "const walk=(d)=>{if(d===segs.length){check(schema);return}ws();if(src[i]!=='{')return;i++;ws();if(src[i]==='}')return;for(;;){ws();const k=str();ws();if(src[i++]!==':')return;if(k===segs[d])walk(d+1);else skip();ws();if(src[i]===','){i++;continue}if(src[i]==='}')return;return}};walk(0)}"
             ),
         }
     }

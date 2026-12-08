@@ -329,6 +329,35 @@ impl Asm {
         self.op(Opcode::StoreSessionSlot, &[Arg::U32(idx)])
     }
 
+    /// Push Slate 6-way load phase/loading/faulted predicate (`LLP 1229.005` D2.4).
+    pub fn resource_phase(&mut self, r: ResourcesId, kind: u8) -> &mut Self {
+        assert!(kind <= 7, "invalid ResourcePhase kind");
+        self.op(Opcode::ResourcePhase, &[Arg::Idx(r.0), Arg::U8(kind)])
+    }
+
+    /// Push Slate load `.current` value (`option<T>`, `LLP 1229.005` D2.4).
+    pub fn load_resource_current(&mut self, r: ResourcesId) -> &mut Self {
+        self.op(Opcode::LoadResourceCurrent, &[Arg::Idx(r.0)])
+    }
+
+    /// Push Slate 2-axis send predicate (`LLP 1229.005` D2.4).
+    pub fn mutation_phase(&mut self, m: MutationsId, kind: u8) -> &mut Self {
+        assert!(kind <= 5, "invalid MutationPhase kind");
+        self.op(Opcode::MutationPhase, &[Arg::Idx(m.0), Arg::U8(kind)])
+    }
+
+    /// Pop key and push keyed Slate send predicate (`LLP 1229.005` D2.4).
+    pub fn mutation_phase_keyed(&mut self, m: MutationsId, kind: u8) -> &mut Self {
+        assert!(kind <= 2, "invalid MutationPhaseKeyed kind");
+        self.op(Opcode::MutationPhaseKeyed, &[Arg::Idx(m.0), Arg::U8(kind)])
+    }
+
+    /// Pop two strings and compare in Unicode scalar code point order (`0=lt, 1=le, 2=gt, 3=ge`).
+    pub fn string_scalar_compare(&mut self, kind: u8) -> &mut Self {
+        assert!(kind <= 3, "invalid StringScalarCompare kind");
+        self.op(Opcode::StringScalarCompare, &[Arg::U8(kind)])
+    }
+
     /// Emit an operand-free opcode.
     pub fn simple(&mut self, op: Opcode) -> &mut Self {
         self.op(op, &[])

@@ -278,6 +278,23 @@ pub fn compile_pic_web(plan: &Plan, opts: PicWebOptions) -> Result<PicWebBundle,
         }
         js.push_str(&boot);
         js.push('\n');
+        let mut expr_helper_defs = String::new();
+        if js.contains("$i53") {
+            expr_helper_defs.push_str(crate::expr::Helper::I53.source());
+            expr_helper_defs.push('\n');
+        }
+        if js.contains("$f2i(") {
+            expr_helper_defs.push_str(crate::expr::Helper::FloatToInt.source());
+            expr_helper_defs.push('\n');
+        }
+        if js.contains("$ucmp(") {
+            expr_helper_defs.push_str(crate::expr::Helper::UnicodeCmp.source());
+            expr_helper_defs.push('\n');
+        }
+        if !expr_helper_defs.is_empty() {
+            runtime_helper_bytes += expr_helper_defs.len();
+            js.insert_str(PIC_FRAME_RUNTIME_JS.len() + 1, &expr_helper_defs);
+        }
     }
 
     // Independent structural bound & independent JS lexer span scan (`LLP 1229.004` D1.3 / S1(b))!

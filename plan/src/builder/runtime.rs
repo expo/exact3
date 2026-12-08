@@ -643,4 +643,70 @@ impl PlanBuilder {
         self.use_sites.push(SitePlacement { parent, arm, order });
         ComponentUsesId(self.plan.component_uses.len() as u32 - 1)
     }
+
+    /// Record a Slate send concurrency policy and settlement actions (`LLP 1229.005` D2.4).
+    #[allow(clippy::too_many_arguments)]
+    pub fn mutation_policy(
+        &mut self,
+        owner_def: u32,
+        mutation: MutationsId,
+        policy: u8,
+        cap: u8,
+        key: Option<Code>,
+        on_ok: Option<ActionsId>,
+        on_err: Option<ActionsId>,
+        on_settled: Option<ActionsId>,
+        captures_sent: bool,
+    ) {
+        self.plan.mutation_policies.push(MutationPoliciesRow {
+            owner_def,
+            mutation,
+            policy,
+            cap,
+            key: key.unwrap_or_default(),
+            on_ok,
+            on_err,
+            on_settled,
+            captures_sent,
+        });
+    }
+
+    /// Record Slate load keep-cache flag and settlement actions (`LLP 1229.005` D2.4).
+    pub fn load_settlement(
+        &mut self,
+        owner_def: u32,
+        resource: ResourcesId,
+        keep: bool,
+        on_ok: Option<ActionsId>,
+        on_err: Option<ActionsId>,
+        on_settled: Option<ActionsId>,
+    ) {
+        self.plan.load_settlements.push(LoadSettlementsRow {
+            owner_def,
+            resource,
+            keep,
+            on_ok,
+            on_err,
+            on_settled,
+        });
+    }
+
+    /// Record an explicit persistence key for a root persistent slot (`LLP 1229.005` D2.4).
+    pub fn persist_key(&mut self, slot: SlotsId, key: &str) {
+        let key = self.str(key);
+        self.plan.persist_keys.push(PersistKeysRow {
+            owner_def: 0,
+            slot,
+            key,
+        });
+    }
+
+    /// Record an `on mount:` lifecycle hook (`LLP 1229.005` D2.4).
+    pub fn mount_hook(&mut self, owner_def: u32, owner: Option<ArmsId>, action: ActionsId) {
+        self.plan.mount_hooks.push(MountHooksRow {
+            owner_def,
+            owner,
+            action,
+        });
+    }
 }

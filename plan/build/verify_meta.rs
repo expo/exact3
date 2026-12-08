@@ -182,7 +182,7 @@ pub(super) fn validate_metadata(schema: &Schema) {
                     )
                 });
                 assert!(
-                    matches!(params, "Zero" | "ActionParams" | "ResourceEach"),
+                    matches!(params, "Zero" | "One" | "ActionParams" | "ResourceEach"),
                     "format: `{}.{}` invalid param_arity_source `{params}`",
                     t.name,
                     f.name
@@ -521,6 +521,7 @@ pub(super) fn write_each_code_site(w: &mut String, schema: &Schema) {
             let kind = fl.body_kind.as_deref().unwrap();
             let params_expr = match fl.param_arity_source.as_deref().unwrap() {
                 "Zero" => "0u32",
+                "One" => "1u32",
                 "ActionParams" => "r.params.len",
                 "ResourceEach" => "arg_arity[row]",
                 _ => unreachable!(),
@@ -544,6 +545,8 @@ pub(super) fn write_each_code_site(w: &mut String, schema: &Schema) {
             };
             let guard = if t.name == "component_event_bindings" && fl.name == "guard_expr" {
                 "if !r.has_guard { continue; } "
+            } else if t.name == "mutation_policies" && fl.name == "key" {
+                "if r.key.len == 0 { continue; } "
             } else {
                 ""
             };
@@ -597,24 +600,33 @@ fn write_each_code_site_in_def(w: &mut String, schema: &Schema) {
             };
             let guard = if t.name == "component_event_bindings" && fl.name == "guard_expr" {
                 "if !r.has_guard { continue; } "
+            } else if t.name == "mutation_policies" && fl.name == "key" {
+                "if r.owner_def != def_id || r.key.len == 0 { continue; } "
             } else {
                 ""
             };
             if t.scope == "root_global" {
                 let params_expr = match fl.param_arity_source.as_deref().unwrap() {
                     "Zero" => "0u32",
+                    "One" => "1u32",
                     "ActionParams" => "r.params.len",
                     "ResourceEach" => "arg_arity.get(row).copied().unwrap_or(0)",
                     _ => unreachable!(),
                 };
+                let cond = if t.name == "mutation_policies" && fl.name == "key" {
+                    "true"
+                } else {
+                    "def_id == 0"
+                };
                 let _ = writeln!(
                     w,
-                    "        if def_id == 0 {{ for (row, r) in self.{}.iter().enumerate() {{ {guard}f(CodeSite {{ code: r.{}, kind: {kind_expr}, param_arity: {params_expr}, result_arity: ResultArity::{result}, table: \"{}\", row: row as u32, field: \"{}\", owner_slot: None, writes: {writes} }}); }} }}",
+                    "        if {cond} {{ for (row, r) in self.{}.iter().enumerate() {{ {guard}f(CodeSite {{ code: r.{}, kind: {kind_expr}, param_arity: {params_expr}, result_arity: ResultArity::{result}, table: \"{}\", row: row as u32, field: \"{}\", owner_slot: None, writes: {writes} }}); }} }}",
                     t.name, fl.name, t.name, fl.name
                 );
             } else {
                 let params_expr = match fl.param_arity_source.as_deref().unwrap() {
                     "Zero" => "0u32",
+                    "One" => "1u32",
                     "ActionParams" => "r.params.len",
                     "ResourceEach" => "arg_arity[li]",
                     _ => unreachable!(),

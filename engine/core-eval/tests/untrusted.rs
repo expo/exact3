@@ -12,14 +12,17 @@ fn before(op: Opcode) -> &'static [u8] {
     match op {
         StoreSlot | Some | Field | Concat | Eq | Map | Send | Command | CollectionWrite
         | StoreLocal | Emit | StoreSessionSlot | I53Add | I53Sub | I53Mul | I53Div | I53Rem
-        | I53Neg | IntToFloat | FloatToInt => &[Unit as u8, Unit as u8],
+        | I53Neg | IntToFloat | FloatToInt | MutationPhaseKeyed | StringScalarCompare => {
+            &[Unit as u8, Unit as u8]
+        }
         Number | Bool | Str | None | Unit | LoadSlot | LoadDerive | LoadResource | LoadParam
         | LoadItem | LoadBound | Record | List | Add | Sub | Mul | Div | Rem | Neg | Ne | Lt
         | Le | Gt | Ge | Not | Jump | JumpIfFalse | JumpIfNone | Unwrap | Call | Pop
         | BindLocal | LoadLocal | DropLocal | Return | Refresh | PendingResource
         | PendingMutation | FailedResource | NativeProps | LoadIndex | Filter | FailureResource
         | FailedMutation | FailureMutation | CurrentResource | CollectionStatus | LoadEnv
-        | AbortTurn | LoadSessionSlot | Int => &[],
+        | AbortTurn | LoadSessionSlot | Int | ResourcePhase | LoadResourceCurrent
+        | MutationPhase => &[],
     }
 }
 
@@ -123,8 +126,8 @@ fn failures(lowering: impl Fn(&[u8]) -> Result<Vec<Step>, String>) -> (Vec<Strin
 fn every_table_operand_traps_as_malformed_at_its_position() {
     let (failures, trapped) = failures(lower);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    // Seventeen indexed operands, three values each (includes CurrentResource & route tables).
-    assert_eq!(trapped, 51);
+    // Twenty-one indexed operands, three values each (includes Slate v1 phase/current opcodes).
+    assert_eq!(trapped, 63);
 }
 
 /// The accessor this check replaced indexed the strings table directly.

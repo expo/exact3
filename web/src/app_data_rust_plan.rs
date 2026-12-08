@@ -249,9 +249,13 @@ fn known_at_entry(plan: &web_plan::Plan, row: &exact_plan::ResourcesRow) -> bool
                 | Opcode::LoadItem
                 | Opcode::LoadIndex
                 | Opcode::NativeProps
+                | Opcode::ResourcePhase
+                | Opcode::LoadResourceCurrent
                 | Opcode::PendingMutation
                 | Opcode::FailedMutation
-                | Opcode::FailureMutation => return false,
+                | Opcode::FailureMutation
+                | Opcode::MutationPhase
+                | Opcode::MutationPhaseKeyed => return false,
                 Opcode::Call
                     if matches!(
                         Stdlib::from_wire(index as u8),

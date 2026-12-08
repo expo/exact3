@@ -510,6 +510,28 @@ pub trait Scope {
     fn current_resource(&mut self, _index: u32, pc: usize) -> Result<Value, Trap> {
         Err(Trap::Malformed { pc })
     }
+    /// Read `Opcode::ResourcePhase(index, kind)` (`LLP 1229.005` D2.4).
+    fn resource_phase(&mut self, _index: u32, _kind: u8, pc: usize) -> Result<Value, Trap> {
+        Err(Trap::Malformed { pc })
+    }
+    /// Read `Opcode::LoadResourceCurrent(index)` (`option<T>`, `LLP 1229.005` D2.4).
+    fn load_resource_current(&mut self, _index: u32, pc: usize) -> Result<Value, Trap> {
+        Err(Trap::Malformed { pc })
+    }
+    /// Read `Opcode::MutationPhase(index, kind)` (`LLP 1229.005` D2.4).
+    fn mutation_phase(&mut self, _index: u32, _kind: u8, pc: usize) -> Result<Value, Trap> {
+        Err(Trap::Malformed { pc })
+    }
+    /// Read `Opcode::MutationPhaseKeyed(index, kind)` with popped `key` (`LLP 1229.005` D2.4).
+    fn mutation_phase_keyed(
+        &mut self,
+        _index: u32,
+        _kind: u8,
+        _key: Value,
+        pc: usize,
+    ) -> Result<Value, Trap> {
+        Err(Trap::Malformed { pc })
+    }
     /// Read a shared session cell (`Opcode::LoadSessionSlot`, `LLP 1229.003` D3.3).
     fn load_session_slot(&mut self, _index: u32, pc: usize) -> Result<Value, Trap> {
         Err(Trap::MissingCapability {
@@ -812,6 +834,60 @@ pub mod op {
         f.stack.push(f.scope.current_resource(index, s.pc)?);
         Ok(())
     }
+    pub fn resource_phase(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        let index = (s.operand >> 8) as u32;
+        let kind = (s.operand & 0xff) as u8;
+        if (index as usize) >= f.scope.resolve_resource_len(f.plan) || kind > 7 {
+            return Err(Trap::Malformed { pc: s.pc });
+        }
+        f.stack.push(f.scope.resource_phase(index, kind, s.pc)?);
+        Ok(())
+    }
+    pub fn load_resource_current(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        let index = f.index(s, f.scope.resolve_resource_len(f.plan))?;
+        f.stack.push(f.scope.load_resource_current(index, s.pc)?);
+        Ok(())
+    }
+    pub fn mutation_phase(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        let index = (s.operand >> 8) as u32;
+        let kind = (s.operand & 0xff) as u8;
+        if (index as usize) >= f.scope.resolve_mutation_len(f.plan) || kind > 5 {
+            return Err(Trap::Malformed { pc: s.pc });
+        }
+        f.stack.push(f.scope.mutation_phase(index, kind, s.pc)?);
+        Ok(())
+    }
+    pub fn mutation_phase_keyed(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        let index = (s.operand >> 8) as u32;
+        let kind = (s.operand & 0xff) as u8;
+        if (index as usize) >= f.scope.resolve_mutation_len(f.plan) || kind > 2 {
+            return Err(Trap::Malformed { pc: s.pc });
+        }
+        let key = f.pop(s.pc)?;
+        f.stack
+            .push(f.scope.mutation_phase_keyed(index, kind, key, s.pc)?);
+        Ok(())
+    }
+    pub fn string_scalar_compare(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        let kind = s.operand as u8;
+        if kind > 3 {
+            return Err(Trap::Malformed { pc: s.pc });
+        }
+        let rhs = f.pop(s.pc)?;
+        let lhs = f.pop(s.pc)?;
+        let (Some(a), Some(b)) = (lhs.as_str(), rhs.as_str()) else {
+            return Err(s.mismatch(Opcode::StringScalarCompare));
+        };
+        let ord = a.cmp(b);
+        let out = match kind {
+            0 => ord.is_lt(),
+            1 => ord.is_le(),
+            2 => ord.is_gt(),
+            _ => ord.is_ge(),
+        };
+        f.stack.push(Value::Bool(out));
+        Ok(())
+    }
     pub fn refresh(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         let index = f.index(s, f.scope.resolve_resource_len(f.plan))?;
         if f.depth != 0 || !f.callbacks.is_empty() {
@@ -969,9 +1045,12 @@ handlers! {
     Number => number, Int => int_lit, Str => string, LoadSlot => load_slot,
     LoadDerive => load_derive, StoreSlot => store_slot, Return => finish,
     LoadResource => load_resource, PendingResource => pending_resource, FailedResource => failed_resource, FailureResource => failure_resource, CurrentResource => current_resource,
+    ResourcePhase => resource_phase, LoadResourceCurrent => load_resource_current,
     Refresh => refresh,
     Command => command,
     Send => send, PendingMutation => pending_mutation, FailedMutation => failed_mutation, FailureMutation => failure_mutation,
+    MutationPhase => mutation_phase, MutationPhaseKeyed => mutation_phase_keyed,
+    StringScalarCompare => string_scalar_compare,
     Unit => unit, Bool => boolean, Add => add, Sub => sub, Mul => mul, Div => div, Rem => rem, Neg => neg, Field => field, Concat => concat, Eq => equal, Ne => equal,
     I53Add => i53_add, I53Sub => i53_sub, I53Mul => i53_mul, I53Div => i53_div, I53Rem => i53_rem, I53Neg => i53_neg,
     IntToFloat => int_to_float, FloatToInt => float_to_int,
@@ -1032,6 +1111,9 @@ fn resolve(bytes: &[u8]) -> Result<Vec<(Step, &'static str)>, String> {
             Opcode::Send => return Err("send.operand-range".into()),
             Opcode::Command => (args[0] << 16) | (args[1] & 0xffff),
             Opcode::Emit => ((args[0] & 0xffff) << 8) | (args[1] & 0xff),
+            Opcode::ResourcePhase | Opcode::MutationPhase | Opcode::MutationPhaseKeyed => {
+                (args[0] << 8) | (args[1] & 0xff)
+            }
             _ => operand,
         };
         steps.push((Step { run, pc, operand }, name));

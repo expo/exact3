@@ -2138,6 +2138,150 @@
       ],
       "abi": "optional",
       "link_group": "component"
+    },
+    {
+      "name": "mutation_policies",
+      "scope": "root_global",
+      "_comment": "Slate send concurrency policy, capacity, admission key expression, and L1 settlement actions (LLP 1229.005 D2.4; omitted when empty).",
+      "fields": [
+        {
+          "name": "owner_def",
+          "codec": "u32",
+          "ref_scope": "literal"
+        },
+        {
+          "name": "mutation",
+          "codec": "idx:mutations",
+          "ref_scope": "def_local(mutations)"
+        },
+        {
+          "name": "policy",
+          "codec": "u8",
+          "ref_scope": "literal"
+        },
+        {
+          "name": "cap",
+          "codec": "u8",
+          "ref_scope": "literal"
+        },
+        {
+          "name": "key",
+          "codec": "code",
+          "body_kind": "Expr",
+          "param_arity_source": "One",
+          "result_arity": "One",
+          "ref_scope": "def_local(code)"
+        },
+        {
+          "name": "on_ok",
+          "codec": "opt:actions",
+          "ref_scope": "def_local(actions)"
+        },
+        {
+          "name": "on_err",
+          "codec": "opt:actions",
+          "ref_scope": "def_local(actions)"
+        },
+        {
+          "name": "on_settled",
+          "codec": "opt:actions",
+          "ref_scope": "def_local(actions)"
+        },
+        {
+          "name": "captures_sent",
+          "codec": "bool",
+          "ref_scope": "literal"
+        }
+      ],
+      "abi": "optional",
+      "link_group": "base"
+    },
+    {
+      "name": "load_settlements",
+      "scope": "root_global",
+      "_comment": "Slate load keep-cache flag and L1 settlement actions (LLP 1229.005 D2.4; omitted when empty).",
+      "fields": [
+        {
+          "name": "owner_def",
+          "codec": "u32",
+          "ref_scope": "literal"
+        },
+        {
+          "name": "resource",
+          "codec": "idx:resources",
+          "ref_scope": "def_local(resources)"
+        },
+        {
+          "name": "keep",
+          "codec": "bool",
+          "ref_scope": "literal"
+        },
+        {
+          "name": "on_ok",
+          "codec": "opt:actions",
+          "ref_scope": "def_local(actions)"
+        },
+        {
+          "name": "on_err",
+          "codec": "opt:actions",
+          "ref_scope": "def_local(actions)"
+        },
+        {
+          "name": "on_settled",
+          "codec": "opt:actions",
+          "ref_scope": "def_local(actions)"
+        }
+      ],
+      "abi": "optional",
+      "link_group": "base"
+    },
+    {
+      "name": "persist_keys",
+      "scope": "root_global",
+      "_comment": "Explicit Slate persistence storage keys for root slots with persist=true (LLP 1229.005 D2.4; omitted when empty).",
+      "fields": [
+        {
+          "name": "owner_def",
+          "codec": "u32",
+          "ref_scope": "literal"
+        },
+        {
+          "name": "slot",
+          "codec": "idx:slots",
+          "ref_scope": "def_local(slots)"
+        },
+        {
+          "name": "key",
+          "codec": "str",
+          "ref_scope": "import(Str)"
+        }
+      ],
+      "abi": "optional",
+      "link_group": "base"
+    },
+    {
+      "name": "mount_hooks",
+      "scope": "root_global",
+      "_comment": "Slate `on mount:` lifecycle hooks executed once per mount in a nested rollbackable journal (LLP 1229.005 D2.4; omitted when empty).",
+      "fields": [
+        {
+          "name": "owner_def",
+          "codec": "u32",
+          "ref_scope": "literal"
+        },
+        {
+          "name": "owner",
+          "codec": "opt:arms",
+          "ref_scope": "def_local(arms)"
+        },
+        {
+          "name": "action",
+          "codec": "idx:actions",
+          "ref_scope": "def_local(actions)"
+        }
+      ],
+      "abi": "optional",
+      "link_group": "base"
     }
   ],
   "_enums": "Wire ordinal is the 0-based index. An unknown ordinal is a typed decode rejection.",
@@ -3843,6 +3987,140 @@
       ],
       "stack_effect": {
         "pop": 0,
+        "push": 1
+      },
+      "locals_effect": "None",
+      "allowed_kinds": [
+        "Expr",
+        "Turn",
+        "Optimistic",
+        "Init"
+      ],
+      "ref_scopes": [
+        "literal"
+      ],
+      "abi": "optional"
+    },
+    {
+      "name": "ResourcePhase",
+      "operands": [
+        "idx:resources",
+        "u8"
+      ],
+      "_comment": "@ref LLP 1229.005 D2.4: query Slate 6-way load phase/loading/faulted predicate (0=idle, 1=pending, 2=refreshing, 3=fresh, 4=failed, 5=stale, 6=loading, 7=faulted) -> bool.",
+      "operand_scopes": [
+        "DefLocal",
+        "Literal"
+      ],
+      "stack_effect": {
+        "pop": 0,
+        "push": 1
+      },
+      "locals_effect": "None",
+      "allowed_kinds": [
+        "Expr",
+        "Turn",
+        "Optimistic",
+        "Init"
+      ],
+      "ref_scopes": [
+        "def_local(resources)",
+        "literal"
+      ],
+      "abi": "optional"
+    },
+    {
+      "name": "LoadResourceCurrent",
+      "operands": [
+        "idx:resources"
+      ],
+      "_comment": "@ref LLP 1229.005 D2.4: read a Slate load's `.current` value as option<T> (none in idle/pending/failed, some(v) in fresh/refreshing/stale).",
+      "operand_scopes": [
+        "DefLocal"
+      ],
+      "stack_effect": {
+        "pop": 0,
+        "push": 1
+      },
+      "locals_effect": "None",
+      "allowed_kinds": [
+        "Expr",
+        "Turn",
+        "Optimistic",
+        "Init"
+      ],
+      "ref_scopes": [
+        "def_local(resources)"
+      ],
+      "abi": "optional"
+    },
+    {
+      "name": "MutationPhase",
+      "operands": [
+        "idx:mutations",
+        "u8"
+      ],
+      "_comment": "@ref LLP 1229.005 D2.4: query Slate 2-axis send predicate (0=idle, 1=pending, 2=ok, 3=failed, 4=faulted, 5=at_capacity) -> bool.",
+      "operand_scopes": [
+        "DefLocal",
+        "Literal"
+      ],
+      "stack_effect": {
+        "pop": 0,
+        "push": 1
+      },
+      "locals_effect": "None",
+      "allowed_kinds": [
+        "Expr",
+        "Turn",
+        "Optimistic",
+        "Init"
+      ],
+      "ref_scopes": [
+        "def_local(mutations)",
+        "literal"
+      ],
+      "abi": "optional"
+    },
+    {
+      "name": "MutationPhaseKeyed",
+      "operands": [
+        "idx:mutations",
+        "u8"
+      ],
+      "_comment": "@ref LLP 1229.005 D2.4: pop key and query keyed Slate send predicate (0=pending, 1=ok, 2=at_capacity) -> bool.",
+      "operand_scopes": [
+        "DefLocal",
+        "Literal"
+      ],
+      "stack_effect": {
+        "pop": 1,
+        "push": 1
+      },
+      "locals_effect": "None",
+      "allowed_kinds": [
+        "Expr",
+        "Turn",
+        "Optimistic",
+        "Init"
+      ],
+      "ref_scopes": [
+        "def_local(mutations)",
+        "literal"
+      ],
+      "abi": "optional"
+    },
+    {
+      "name": "StringScalarCompare",
+      "operands": [
+        "u8"
+      ],
+      "_comment": "@ref LLP 1229.005 D2.4: pop 2 strings and compare by Unicode scalar code point order (0=lt, 1=le, 2=gt, 3=ge) -> bool.",
+      "operand_scopes": [
+        "Literal"
+      ],
+      "stack_effect": {
+        "pop": 2,
         "push": 1
       },
       "locals_effect": "None",

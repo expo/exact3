@@ -226,8 +226,13 @@ mod domain {
                         | Opcode::LoadResource
                         | Opcode::PendingResource
                         | Opcode::FailedResource
+                        | Opcode::ResourcePhase
+                        | Opcode::LoadResourceCurrent
                         | Opcode::PendingMutation
                         | Opcode::FailedMutation
+                        | Opcode::MutationPhase
+                        | Opcode::MutationPhaseKeyed
+                        | Opcode::StringScalarCompare
                         | Opcode::LoadItem
                         | Opcode::LoadIndex
                         | Opcode::LoadBound

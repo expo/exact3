@@ -894,6 +894,30 @@ impl Emitter<'_, '_, '_, '_> {
                 })
             }
             CfgExprKind::LoadResource(id) => Ok(entry(format!("resources[{}].value", id.0), false)),
+            CfgExprKind::LoadResourceCurrent(id) => Ok(Entry {
+                option: true,
+                ..entry(
+                    format!(
+                        "(resources[{}].hasCurrent?resources[{}].payload:null)",
+                        id.0, id.0
+                    ),
+                    false,
+                )
+            }),
+            CfgExprKind::ResourcePhase(id, kind) => {
+                let i = id.0;
+                let js = match *kind {
+                    0 => format!("(!resources[{i}].enabled)"),
+                    1 => format!("(resources[{i}].enabled&&resources[{i}].pending&&!resources[{i}].hasCurrent)"),
+                    2 => format!("(resources[{i}].enabled&&resources[{i}].pending&&!!resources[{i}].hasCurrent)"),
+                    3 => format!("(resources[{i}].enabled&&!resources[{i}].pending&&!resources[{i}].failed&&!!resources[{i}].hasCurrent)"),
+                    4 => format!("(resources[{i}].enabled&&!resources[{i}].pending&&resources[{i}].failed&&!resources[{i}].hasCurrent)"),
+                    5 => format!("(resources[{i}].enabled&&!resources[{i}].pending&&resources[{i}].failed&&!!resources[{i}].hasCurrent)"),
+                    6 => format!("(resources[{i}].enabled&&resources[{i}].pending)"),
+                    _ => format!("(!!resources[{i}].faulted)"),
+                };
+                Ok(entry(js, true))
+            }
             CfgExprKind::ResourceStatus(op, id) => match op {
                 Opcode::PendingResource => Ok(entry(format!("resources[{}].pending", id.0), true)),
                 Opcode::FailedResource => Ok(entry(format!("resources[{}].failed", id.0), true)),
@@ -915,6 +939,46 @@ impl Emitter<'_, '_, '_, '_> {
                 Opcode::FailureMutation => Ok(entry(format!("mutations[{}].failure", id.0), false)),
                 other => self.record_expr_error(format!("resource {other:?} lowering"), false),
             },
+            CfgExprKind::MutationPhase(id, kind) => {
+                let i = id.0;
+                let js = match *kind {
+                    0 => format!("(!mutations[{i}].pending&&!mutations[{i}].settled)"),
+                    1 => format!("(!!mutations[{i}].pending)"),
+                    2 => format!("(mutations[{i}].settled==='ok')"),
+                    3 => format!("(mutations[{i}].settled==='failed')"),
+                    4 => format!("(!!mutations[{i}].faulted)"),
+                    _ => format!("(mutations[{i}].atCap?mutations[{i}].atCap():false)"),
+                };
+                Ok(entry(js, true))
+            }
+            CfgExprKind::MutationPhaseKeyed(id, kind, key_expr) => {
+                let i = id.0;
+                let k = self.emit_expr(key_expr, unwrapped)?;
+                let method = match *kind {
+                    0 => "kPending",
+                    1 => "kOk",
+                    _ => "kAtCap",
+                };
+                Ok(entry(
+                    format!(
+                        "(mutations[{i}].{method}?mutations[{i}].{method}({}):false)",
+                        k.js
+                    ),
+                    true,
+                ))
+            }
+            CfgExprKind::StringScalarCompare(kind, lhs, rhs) => {
+                let a = self.emit_expr(lhs, unwrapped)?;
+                let b = self.emit_expr(rhs, unwrapped)?;
+                Helper::UnicodeCmp.require(self.plan);
+                let cmp = match *kind {
+                    0 => "<0",
+                    1 => "<=0",
+                    2 => ">0",
+                    _ => ">=0",
+                };
+                Ok(entry(format!("($ucmp({},{ }){cmp})", a.js, b.js), true))
+            }
             CfgExprKind::LoadItem(depth) => {
                 let d = u64::from(*depth);
                 self.scope.record_outer_item_read(self.plan, d);

@@ -702,13 +702,19 @@ fn lower_expr(
         CfgExprKind::List(_) => return Err("List lowering".into()),
         CfgExprKind::Record(..) => return Err("Record lowering".into()),
         CfgExprKind::Field(..) => return Err("Field lowering".into()),
-        CfgExprKind::LoadResource(_) => return Err("LoadResource lowering".into()),
+        CfgExprKind::LoadResource(_) | CfgExprKind::LoadResourceCurrent(_) => {
+            return Err("LoadResource lowering".into())
+        }
         CfgExprKind::LoadItem(_) => return Err("LoadItem lowering".into()),
         CfgExprKind::LoadIndex(_) => return Err("LoadIndex lowering".into()),
         CfgExprKind::LoadBound(_) => return Err("LoadBound lowering".into()),
         CfgExprKind::ResourceStatus(op, _) | CfgExprKind::MutationStatus(op, _) => {
             return Err(format!("{op:?} lowering"));
         }
+        CfgExprKind::ResourcePhase(..)
+        | CfgExprKind::MutationPhase(..)
+        | CfgExprKind::MutationPhaseKeyed(..) => return Err("AsyncPhase lowering".into()),
+        CfgExprKind::StringScalarCompare(..) => return Err("StringScalarCompare lowering".into()),
         CfgExprKind::CollectionStatus(_) => return Err("CollectionStatus lowering".into()),
         CfgExprKind::LoadEnv(_) => return Err("LoadEnv lowering".into()),
         CfgExprKind::CollectionWrite(..) => return Err("CollectionWrite lowering".into()),

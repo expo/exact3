@@ -678,15 +678,20 @@ fn scan(
                     reads.union(&body, 0);
                 }
             },
-            Opcode::LoadResource => reads.bits.set(layout.resource(index)),
-            Opcode::PendingResource | Opcode::CurrentResource => {
+            Opcode::LoadResource | Opcode::LoadResourceCurrent => {
+                reads.bits.set(layout.resource(index))
+            }
+            Opcode::PendingResource | Opcode::CurrentResource | Opcode::ResourcePhase => {
                 // Known only once the resource settled, like its value.
                 reads.bits.set(layout.resource(index));
                 reads.bits.set(layout.pending_resource(index));
+                reads.bits.set(layout.failed_resource(index));
             }
-            Opcode::PendingMutation | Opcode::FailedMutation | Opcode::FailureMutation => {
-                reads.bits.set(layout.pending_mutation(index))
-            }
+            Opcode::PendingMutation
+            | Opcode::FailedMutation
+            | Opcode::FailureMutation
+            | Opcode::MutationPhase
+            | Opcode::MutationPhaseKeyed => reads.bits.set(layout.pending_mutation(index)),
             Opcode::FailedResource | Opcode::FailureResource => {
                 reads.bits.set(layout.resource(index));
                 reads.bits.set(layout.failed_resource(index));

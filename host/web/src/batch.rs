@@ -1095,8 +1095,14 @@ impl Batch {
 pub fn value_json(v: &exact_plan::Value, out: &mut String) {
     use exact_plan::Value;
     match v {
-        Value::Number(n) if n.is_finite() => Shortest(*n).push_to(out),
-        Value::Number(_) | Value::Unit | Value::Option(None) => out.push_str("null"),
+        Value::Int(i) => {
+            use std::fmt::Write as _;
+            let _ = write!(out, "{i}");
+        }
+        Value::Number(n) | Value::Float(n) if n.is_finite() => Shortest(*n).push_to(out),
+        Value::Number(_) | Value::Float(_) | Value::Unit | Value::Option(None) => {
+            out.push_str("null")
+        }
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         v @ exact_plan::str_value!() => quote(v.text(), out),
         Value::Option(Some(inner)) => value_json(inner, out),

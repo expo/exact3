@@ -40,13 +40,17 @@ fn dataset_reads_runtime(plan: &Plan, code: Code) -> bool {
             | Opcode::LoadBound
             | Opcode::LoadParam
             | Opcode::LoadResource
+            | Opcode::LoadResourceCurrent
             | Opcode::PendingResource
             | Opcode::CurrentResource
             | Opcode::FailedResource
             | Opcode::FailureResource
+            | Opcode::ResourcePhase
             | Opcode::PendingMutation
             | Opcode::FailedMutation
-            | Opcode::FailureMutation => true,
+            | Opcode::FailureMutation
+            | Opcode::MutationPhase
+            | Opcode::MutationPhaseKeyed => true,
             Opcode::Call => matches!(
                 Stdlib::from_wire(i.args[0] as u8),
                 Some(

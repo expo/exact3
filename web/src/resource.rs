@@ -369,7 +369,8 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         } else {
             String::new()
         };
-        js.push_str(&format!("{{{source}value:{initial},{reset}pending:false,failed:false,failure:null,gate:()=>{},decode:v=>{},request:()=>{request}}},",gate.first().map(String::as_str).unwrap_or("true"),decode(plan,r.ty,&sources::selected(plan,fetch.pointer,"v"),extended.then(|| plan.str(r.name)))?));
+        let int_s = sources::int_schema_prop(plan, r.ty, Some(plan.str(fetch.pointer)));
+        js.push_str(&format!("{{{source}{int_s}value:{initial},{reset}pending:false,failed:false,failure:null,gate:()=>{},decode:v=>{},request:()=>{request}}},",gate.first().map(String::as_str).unwrap_or("true"),decode(plan,r.ty,&sources::selected(plan,fetch.pointer,"v"),extended.then(|| plan.str(r.name)))?));
         let key = format!("resource {id}");
         if !census.drops(&key) {
             census.record(key, "script");
@@ -390,6 +391,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
     let template = crate::head::simple_patch(plan, &runtime, census)?;
     let mut runtime =
         crate::mutation::guard_gates(plan, each_runtime(plan, &template, false)?, false)?;
+    runtime = sources::patch_int_json_scan(plan, runtime, false);
     if extended {
         runtime = runtime
             .replace(

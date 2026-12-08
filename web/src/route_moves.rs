@@ -91,9 +91,12 @@ pub(super) fn stores_live(
             | O::FailedResource
             | O::CurrentResource
             | O::FailureResource
+            | O::ResourcePhase
+            | O::LoadResourceCurrent
             | O::PendingMutation
             | O::FailedMutation
             | O::FailureMutation
+            | O::MutationPhase
             | O::CollectionStatus
             | O::LoadEnv => (0, Some(Other)),
             O::Field
@@ -106,7 +109,8 @@ pub(super) fn stores_live(
             | O::Unwrap
             | O::Map
             | O::Filter
-            | O::CollectionWrite => (1, Some(Other)),
+            | O::CollectionWrite
+            | O::MutationPhaseKeyed => (1, Some(Other)),
             O::Add
             | O::Sub
             | O::Mul
@@ -123,7 +127,8 @@ pub(super) fn stores_live(
             | O::Le
             | O::Gt
             | O::Ge
-            | O::Concat => (2, Some(Other)),
+            | O::Concat
+            | O::StringScalarCompare => (2, Some(Other)),
             O::List => (id, Some(Other)),
             O::NativeProps => (id * 2, Some(Other)),
             O::Record => (

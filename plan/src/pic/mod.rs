@@ -425,12 +425,17 @@ pub fn check_code_in_def(
             match operand {
                 Operand::U8 => {
                     let v = r.u8().map_err(|_| CodeError::Truncated { pc })?;
-                    if op == Opcode::FloatToInt && v > 2 {
-                        return Err(CodeError::BadEnum {
-                            pc,
-                            name: "FloatToIntMode",
-                            value: v,
-                        });
+                    if let Some((name, max)) = match op {
+                        Opcode::FloatToInt => Some(("FloatToIntMode", 2)),
+                        Opcode::ResourcePhase => Some(("ResourcePhase", 7)),
+                        Opcode::MutationPhase => Some(("MutationPhase", 5)),
+                        Opcode::MutationPhaseKeyed => Some(("MutationPhaseKeyed", 2)),
+                        Opcode::StringScalarCompare => Some(("StringScalarCompare", 3)),
+                        _ => None,
+                    } {
+                        if v > max {
+                            return Err(CodeError::BadEnum { pc, name, value: v });
+                        }
                     }
                 }
                 Operand::U16 => {

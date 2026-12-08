@@ -361,11 +361,21 @@ fn push_names(names: &[String], json: &mut String) {
 fn push_value(value: &Value, out: &mut String) {
     use exact_num::Piece as _;
     match value {
-        Value::Number(n) if n.is_nan() => out.push_str("{\"n\":\"NaN\"}"),
-        Value::Number(n) if n.is_infinite() && *n > 0.0 => out.push_str("{\"n\":\"Infinity\"}"),
-        Value::Number(n) if n.is_infinite() => out.push_str("{\"n\":\"-Infinity\"}"),
-        Value::Number(n) if *n == 0.0 && n.is_sign_negative() => out.push_str("-0"),
-        Value::Number(n) => exact_runner::agent::num(*n).push_to(out),
+        Value::Int(i) => {
+            use std::fmt::Write as _;
+            let _ = write!(out, "{i}");
+        }
+        Value::Number(n) | Value::Float(n) if n.is_nan() => out.push_str("{\"n\":\"NaN\"}"),
+        Value::Number(n) | Value::Float(n) if n.is_infinite() && *n > 0.0 => {
+            out.push_str("{\"n\":\"Infinity\"}")
+        }
+        Value::Number(n) | Value::Float(n) if n.is_infinite() => {
+            out.push_str("{\"n\":\"-Infinity\"}")
+        }
+        Value::Number(n) | Value::Float(n) if *n == 0.0 && n.is_sign_negative() => {
+            out.push_str("-0")
+        }
+        Value::Number(n) | Value::Float(n) => exact_runner::agent::num(*n).push_to(out),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         text @ exact_plan::str_value!() => crate::json::quote(text.text(), out),
         Value::Unit => out.push_str("null"),

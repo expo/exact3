@@ -59,6 +59,8 @@ pub mod pool;
 pub mod scnf;
 #[path = "v7/semantics.rs"]
 mod semantics;
+#[path = "v7/slate_tables.rs"]
+pub mod slate_tables;
 mod unsettled;
 pub use canonical_key::{CanonicalKey, CanonicalKeyError};
 pub use entry::entry_identifier;

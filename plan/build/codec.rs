@@ -532,6 +532,9 @@ pub(super) fn write_decode_and_validate(
                 Codec::Code if t.name == "component_event_bindings" && f.name == "guard_expr" => {
                     "if r.has_guard { if r.guard_expr.offset as u64 + r.guard_expr.len as u64 > code_len { return Err(at(\"guard_expr\")); } self.check_code(r.guard_expr).map_err(|e| e.at(\"component_event_bindings\", i as u32, \"guard_expr\"))?; } else if r.guard_expr.offset != 0 || r.guard_expr.len != 0 { return Err(at(\"guard_expr\")); }".to_string()
                 }
+                Codec::Code if t.name == "mutation_policies" && f.name == "key" => {
+                    "if r.key.len > 0 { if r.key.offset as u64 + r.key.len as u64 > code_len { return Err(at(\"key\")); } self.check_code(r.key).map_err(|e| e.at(\"mutation_policies\", i as u32, \"key\"))?; } else if r.key.offset != 0 { return Err(at(\"key\")); }".to_string()
+                }
                 Codec::Code => format!("if r.{f}.offset as u64 + r.{f}.len as u64 > code_len {{ return Err(at(\"{f}\")); }} self.check_code(r.{f}).map_err(|e| e.at(\"{}\", i as u32, \"{f}\"))?;", t.name, f = f.name),
                 Codec::Bytes => format!("if r.{f}.offset as u64 + r.{f}.len as u64 > data_len {{ return Err(at(\"{f}\")); }}", f = f.name),
                 Codec::F64 => format!("if !r.{f}.is_finite() {{ return Err(at(\"{f}\")); }}", f = f.name),
@@ -576,7 +579,12 @@ pub(super) fn write_decode_and_validate(
         }
     }
     for (i, t) in schema.tables.iter().enumerate() {
-        if t.scope != "root_global" {
+        if t.scope != "root_global"
+            || matches!(
+                t.name.as_str(),
+                "mutation_policies" | "load_settlements" | "persist_keys" | "mount_hooks"
+            )
+        {
             let _ = writeln!(
                 w,
                 "        if (ADMITTED & (1u128 << {i})) == 0 && STRICT && !self.{}.is_empty() {{ return Err(PlanError::UnsupportedTable {{ id: {i}, table: \"{}\" }}); }}",
@@ -657,7 +665,7 @@ pub(super) fn write_decode_and_validate(
     );
     let _ = writeln!(
         w,
-        "                Operand::U8 => {{ let v = r.u8().map_err(|_| CodeError::Truncated {{ pc }})?; if op == Opcode::FloatToInt && v > 2 {{ return Err(CodeError::BadEnum {{ pc, name: \"FloatToIntMode\", value: v }}); }} }}"
+        "                Operand::U8 => {{ let v = r.u8().map_err(|_| CodeError::Truncated {{ pc }})?; if let Some((name, max)) = match op {{ Opcode::FloatToInt => Some((\"FloatToIntMode\", 2)), Opcode::ResourcePhase => Some((\"ResourcePhase\", 7)), Opcode::MutationPhase => Some((\"MutationPhase\", 5)), Opcode::MutationPhaseKeyed => Some((\"MutationPhaseKeyed\", 2)), Opcode::StringScalarCompare => Some((\"StringScalarCompare\", 3)), _ => None }} {{ if v > max {{ return Err(CodeError::BadEnum {{ pc, name, value: v }}); }} }} }}"
     );
     let _ = writeln!(w, "                Operand::U16 => {{ let v = r.u16().map_err(|_| CodeError::Truncated {{ pc }})?; if op == Opcode::CollectionWrite && (v as usize) >= self.collection_writes.len() {{ return Err(CodeError::BadIndex {{ pc, table: \"collection_writes\", index: u32::from(v) }}); }} if op == Opcode::Emit && (v as usize) >= self.actions.len() {{ return Err(CodeError::BadIndex {{ pc, table: \"actions\", index: u32::from(v) }}); }} }}");
     let _ = writeln!(w, "                Operand::U32 => {{ let v = r.u32().map_err(|_| CodeError::Truncated {{ pc }})?; if matches!(op, Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone) {{ jumps.push((inst_idx, pc, v)); }} if matches!(op, Opcode::Map | Opcode::Filter) {{ bodies.push((inst_idx, pc, v)); }} if matches!(op, Opcode::LoadSessionSlot | Opcode::StoreSessionSlot) && (v as usize) >= self.slots.len() {{ return Err(CodeError::BadIndex {{ pc, table: \"slots\", index: v }}); }} }}");

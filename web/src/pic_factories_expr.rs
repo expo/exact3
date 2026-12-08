@@ -305,7 +305,8 @@ impl PicJsLower<'_> {
             CfgExprKind::Unary(op, a) => {
                 let ajs = self.emit_expr(a, unwrapped)?;
                 match op {
-                    Opcode::Neg | Opcode::I53Neg => format!("(-({ajs}))"),
+                    Opcode::Neg => format!("(-({ajs}))"),
+                    Opcode::I53Neg => format!("$i53Neg({ajs})"),
                     Opcode::Not => format!("(!({ajs}))"),
                     Opcode::IntToFloat => format!("(+({ajs}))"),
                     _ => return None,
@@ -313,23 +314,26 @@ impl PicJsLower<'_> {
             }
             CfgExprKind::FloatToInt(mode, a) => {
                 let ajs = self.emit_expr(a, unwrapped)?;
-                match mode {
-                    0 => format!("Math.trunc({ajs})"),
-                    1 => format!("(({ajs})<0?-Math.floor(-({ajs})+0.5):Math.floor(({ajs})+0.5))"),
-                    _ => format!("Math.floor({ajs})"),
-                }
+                format!("$f2i({ajs},{mode})")
             }
             CfgExprKind::Binary(op, l, r) => {
                 let ljs = self.emit_expr(l, unwrapped)?;
                 let rjs = self.emit_expr(r, unwrapped)?;
-                let sym = match op {
-                    Opcode::Add | Opcode::I53Add => "+",
-                    Opcode::Sub | Opcode::I53Sub => "-",
-                    Opcode::Mul | Opcode::I53Mul => "*",
-                    Opcode::Div => "/",
-                    Opcode::Rem | Opcode::I53Rem => "%",
-                    Opcode::I53Div => return Some(format!("Math.trunc(({ljs})/({rjs}))")),
+                match op {
+                    Opcode::I53Add => return Some(format!("$i53Add({ljs},{rjs})")),
+                    Opcode::I53Sub => return Some(format!("$i53Sub({ljs},{rjs})")),
+                    Opcode::I53Mul => return Some(format!("$i53Mul({ljs},{rjs})")),
+                    Opcode::I53Div => return Some(format!("$i53Div({ljs},{rjs})")),
+                    Opcode::I53Rem => return Some(format!("$i53Rem({ljs},{rjs})")),
                     Opcode::Concat => return Some(format!("(String({ljs})+String({rjs}))")),
+                    _ => {}
+                }
+                let sym = match op {
+                    Opcode::Add => "+",
+                    Opcode::Sub => "-",
+                    Opcode::Mul => "*",
+                    Opcode::Div => "/",
+                    Opcode::Rem => "%",
                     Opcode::Eq => "===",
                     Opcode::Ne => "!==",
                     Opcode::Lt => "<",
@@ -339,6 +343,17 @@ impl PicJsLower<'_> {
                     _ => return None,
                 };
                 format!("(({ljs}){sym}({rjs}))")
+            }
+            CfgExprKind::StringScalarCompare(kind, l, r) => {
+                let ljs = self.emit_expr(l, unwrapped)?;
+                let rjs = self.emit_expr(r, unwrapped)?;
+                let cmp = match *kind {
+                    0 => "<0",
+                    1 => "<=0",
+                    2 => ">0",
+                    _ => ">=0",
+                };
+                format!("($ucmp({ljs},{rjs}){cmp})")
             }
             CfgExprKind::Record(_, items) | CfgExprKind::List(items) => {
                 let mut parts = Vec::with_capacity(items.len());

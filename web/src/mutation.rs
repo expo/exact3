@@ -390,7 +390,12 @@ pub(crate) fn script(
         } else {
             String::new()
         };
-        js.push_str(&format!("{{value:{},{reset}pending:false,failed:false,failure:null,active:null,gate:()=>{},request:()=>requestFor({source},[{args}]),decode:v=>{},source:{},origin:{}}},",initial,gates.first().map_or("true",String::as_str),crate::admission::auth::seen(plan,row,decode(plan,row.ty,&crate::resource::sources::selected(plan,plan.fetches[source].pointer,"v"),Some(plan.str(row.name)))?),quote(plan.str(row.source)),quote(plan.str(plan.fetches[source].origin))));
+        let int_s = crate::resource::sources::int_schema_prop(
+            plan,
+            row.ty,
+            Some(plan.str(plan.fetches[source].pointer)),
+        );
+        js.push_str(&format!("{{{int_s}value:{},{reset}pending:false,failed:false,failure:null,active:null,gate:()=>{},request:()=>requestFor({source},[{args}]),decode:v=>{},source:{},origin:{}}},",initial,gates.first().map_or("true",String::as_str),crate::admission::auth::seen(plan,row,decode(plan,row.ty,&crate::resource::sources::selected(plan,plan.fetches[source].pointer,"v"),Some(plan.str(row.name)))?),quote(plan.str(row.source)),quote(plan.str(plan.fetches[source].origin))));
         let key = format!("resource {i}");
         if !census.drops(&key) {
             census.record(key, "script");
@@ -403,7 +408,8 @@ pub(crate) fn script(
             .map_err(|_| "mutation slot")?;
         let refresh = &plan.mutation_refreshes
             [row.refreshes.start as usize..(row.refreshes.start + row.refreshes.len) as usize];
-        js.push_str(&format!("{{get value(){{return s{slot}}},set value(v){{s{slot}=v}},mode:{},pending:false,failure:null,active:[],waiting:[],then:{},due:Infinity,next:Infinity,stalled:null,concluded:0,refresh:[{}],decode:v=>{}}},",quote(match row.mode {exact_plan::MutationMode::Newest=>"newest",exact_plan::MutationMode::Queue=>"queue",_=>"parallel"}),row.then.map(|id| { let body=census.expression(plan,plan.action(id).body,&crate::expr::Scope::default(),&format!("mutation:{mutation_id}")); format!("({})=>{{{body}}}", crate::window_mode::argument(plan)) }).unwrap_or("null".into()),refresh.iter().map(|r|r.resource.0.to_string()).collect::<Vec<_>>().join(","),decode(plan,row.ty,"v",Some(plan.str(row.name)))?));
+        let int_s = crate::resource::sources::int_schema_prop(plan, row.ty, None);
+        js.push_str(&format!("{{{int_s}get value(){{return s{slot}}},set value(v){{s{slot}=v}},mode:{},pending:false,failure:null,active:[],waiting:[],then:{},due:Infinity,next:Infinity,stalled:null,concluded:0,refresh:[{}],decode:v=>{}}},",quote(match row.mode {exact_plan::MutationMode::Newest=>"newest",exact_plan::MutationMode::Queue=>"queue",_=>"parallel"}),row.then.map(|id| { let body=census.expression(plan,plan.action(id).body,&crate::expr::Scope::default(),&format!("mutation:{mutation_id}")); format!("({})=>{{{body}}}", crate::window_mode::argument(plan)) }).unwrap_or("null".into()),refresh.iter().map(|r|r.resource.0.to_string()).collect::<Vec<_>>().join(","),decode(plan,row.ty,"v",Some(plan.str(row.name)))?));
     }
     if crate::routes::joined(plan) {
         js.push_str(if crate::expr::indexed(plan) {
@@ -594,6 +600,7 @@ pub(crate) fn script(
             },
         );
     let runtime = runtime.replace("/*route.prepare*/", "");
+    let runtime = crate::resource::sources::patch_int_json_scan(plan, runtime, true);
     let window_pins = census.mode_children && crate::window_mode::managed_pins(plan);
     let runtime = crate::window_mode::turn(plan, runtime, window_pins)?;
     let runtime = crate::leaf_updates::turn(plan, runtime)?;

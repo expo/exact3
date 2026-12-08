@@ -119,6 +119,7 @@ grow = [
   [20, "Handle Value::{Int, Float} and 8 optional Slate stdlib entries in web address_check, app_data, dataset-format, expr_calls, and expr (LLP 1229.001 D3)."],
   [1353, "Close all 7 SCNF expr_cfg soundness bugs, unify Web expression/action lowering on cfg_fold, add canonical PIC factory CSS/HTML/DFS hydration/W10 checks, and add LLP 1229.004 tests (LLP 1229.004 D1/S0a/S1)."],
   [-1119, "Delete legacy Web lowerer (lowering_legacy.rs), flat decompiler (expr.rs), reused(), and dead legacy helpers after 0-fallback SCNF census (LLP 1229.004 S0b)."],
+  [248, "Add checked Web PIC i53/f2i/ucmp ops, pre-JSON.parse int schema scanner, and Slate async/comparison opcodes (LLP 1229.005 D1.3/D2.4)."],
 ]
 
 [[piece]]
@@ -389,6 +390,7 @@ grow = [
   [172, "Split baked vs OTA PlanCodec verification, isolate StaticView to root DefSlices, add Mode-1 display-string relocation parity in core-link/core-eval, and handle TypeKind::{Int, Float} in core-data (LLP 1229.003 D2)."],
   [916, "Delete duplicate core-eval frame_ops.rs (-812 lines), unify PIC execution onto single core-eval kernel with i53/Float/Emit/SessionSlot/stdlib, fix FrameArena with per-OpId optimistic layers, frame-local refreshes, lossless HiddenPaused L1+L2, no_std CollectionPort, and FrameLinks erasure, and add W1 single-engine tests (LLP 1229.001 D3, 1229.002 D3-D5, 1229.003 D3-D4)."],
   [941, "Add 5-step transport-faithful async settlement, keyed-queue replacement, entity fencing, nested on-mount journal, validate-before-submit_edit commit gate, post-commit persist, P14 ReconcileCapability barrier, and legacy core-data race fixes (LLP 1229.002 D1-D5)."],
+  [101, "Add Slate resource/mutation phase and Unicode scalar string comparison opcodes in core-eval, core-plan, core-engine, style, and interim (LLP 1229.005 D1.3/D2.4)."],
 ]
 
 [[piece]]
@@ -1300,4 +1302,5 @@ grow = [
   [222, "Add shared no_std i53/Float/IEEE-round/strict-UTF16 numeric module and branded CanonicalKey::IntId in plan/src/v7 (LLP 1229.001 D3)."],
   [43, "Add exact integer beat_after_ms and unified beat_after_phase timer helpers in plan/src/v7/numeric.rs (LLP 1229.002 D2.4)."],
   [16, "Refuse non-finite Float literals and preserve CfgExpr next_pc spans in plan/src/v7/cfg_fold.rs (P13, LLP 1229.004 D1.1)."],
+  [293, "Add Format-7 optional Slate side tables (mutation_policies, load_settlements, persist_keys, mount_hooks), phase/comparison opcodes, and verifier rules in plan/src/v7/slate_tables.rs (LLP 1229.005 D2.4)."],
 ]

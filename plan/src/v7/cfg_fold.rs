@@ -163,8 +163,18 @@ pub enum CfgExprKind {
     LoadLocal(u32, u16),
     /// Resource status query (`Pending`/`Failed`/`Failure`/`Current`).
     ResourceStatus(Opcode, ResourcesId),
+    /// Slate 6-way resource phase/loading/faulted predicate (`LLP 1229.005` D2.4).
+    ResourcePhase(ResourcesId, u8),
+    /// Slate load `.current` read (`option<T>`, `LLP 1229.005` D2.4).
+    LoadResourceCurrent(ResourcesId),
     /// Mutation status query (`Pending`/`Failed`/`Failure`).
     MutationStatus(Opcode, MutationsId),
+    /// Slate 2-axis mutation phase/at_capacity predicate (`LLP 1229.005` D2.4).
+    MutationPhase(MutationsId, u8),
+    /// Keyed Slate mutation phase/at_capacity predicate (`LLP 1229.005` D2.4).
+    MutationPhaseKeyed(MutationsId, u8, Box<CfgExpr>),
+    /// Unicode scalar string comparison (`0=lt, 1=le, 2=gt, 3=ge`, `LLP 1229.005` D2.4).
+    StringScalarCompare(u8, Box<CfgExpr>, Box<CfgExpr>),
     /// Packed collection/write-site status.
     CollectionStatus(u16),
     /// Read-only host environment value (`Opcode::LoadEnv`, `LLP 1228.002` D1.1).
@@ -723,8 +733,19 @@ impl Folder<'_> {
             | Opcode::FailedResource
             | Opcode::FailureResource
             | Opcode::CurrentResource => K::ResourceStatus(op, ResourcesId(a0)),
+            Opcode::ResourcePhase => K::ResourcePhase(ResourcesId(a0), inst.args[1] as u8),
+            Opcode::LoadResourceCurrent => K::LoadResourceCurrent(ResourcesId(a0)),
             Opcode::PendingMutation | Opcode::FailedMutation | Opcode::FailureMutation => {
                 K::MutationStatus(op, MutationsId(a0))
+            }
+            Opcode::MutationPhase => K::MutationPhase(MutationsId(a0), inst.args[1] as u8),
+            Opcode::MutationPhaseKeyed => {
+                let key = st.pop(pc)?;
+                K::MutationPhaseKeyed(MutationsId(a0), inst.args[1] as u8, Box::new(key))
+            }
+            Opcode::StringScalarCompare => {
+                let (rhs, lhs) = (st.pop(pc)?, st.pop(pc)?);
+                K::StringScalarCompare(a0 as u8, Box::new(lhs), Box::new(rhs))
             }
             Opcode::CollectionStatus => K::CollectionStatus(a0 as u16),
             Opcode::LoadEnv => K::LoadEnv(
@@ -1162,10 +1183,22 @@ fn emit_expr(asm: &mut Asm, expr: &CfgExpr) {
         CfgExprKind::ResourceStatus(Opcode::FailureResource, r) => asm.failure_resource(*r),
         CfgExprKind::ResourceStatus(Opcode::CurrentResource, r) => asm.current_resource(*r),
         CfgExprKind::ResourceStatus(op, _) => unreachable!("non-resource-status {op:?}"),
+        CfgExprKind::ResourcePhase(r, kind) => asm.resource_phase(*r, *kind),
+        CfgExprKind::LoadResourceCurrent(r) => asm.load_resource_current(*r),
         CfgExprKind::MutationStatus(Opcode::PendingMutation, m) => asm.pending_mutation(*m),
         CfgExprKind::MutationStatus(Opcode::FailedMutation, m) => asm.failed_mutation(*m),
         CfgExprKind::MutationStatus(Opcode::FailureMutation, m) => asm.failure_mutation(*m),
         CfgExprKind::MutationStatus(op, _) => unreachable!("non-mutation-status {op:?}"),
+        CfgExprKind::MutationPhase(m, kind) => asm.mutation_phase(*m, *kind),
+        CfgExprKind::MutationPhaseKeyed(m, kind, key) => {
+            emit_expr(asm, key);
+            asm.mutation_phase_keyed(*m, *kind)
+        }
+        CfgExprKind::StringScalarCompare(kind, l, r) => {
+            emit_expr(asm, l);
+            emit_expr(asm, r);
+            asm.string_scalar_compare(*kind)
+        }
         CfgExprKind::CollectionStatus(p) => asm.collection_status(*p),
         CfgExprKind::LoadEnv(k) => asm.load_env(*k),
         CfgExprKind::CollectionWrite(site, payload) => {

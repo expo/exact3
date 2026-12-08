@@ -164,6 +164,7 @@ impl Plan {
         if has::<ADMITTED>(table_id::TYPES) {
             self.validate_acyclic_types()?;
         }
+        self.validate_slate_side_tables_admitted::<ADMITTED>()?;
         Ok(())
     }
 
@@ -206,6 +207,7 @@ impl Plan {
         if has::<ADMITTED>(table_id::TYPES) {
             self.validate_acyclic_types()?;
         }
+        self.validate_slate_side_tables_admitted::<ADMITTED>()?;
         Ok(())
     }
 

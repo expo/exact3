@@ -57,16 +57,23 @@ pub(super) fn expr_may_have_effect(expr: &CfgExpr) -> bool {
         | CfgExprKind::LoadSlot(_)
         | CfgExprKind::LoadSessionSlot(_)
         | CfgExprKind::LoadResource(_)
+        | CfgExprKind::LoadResourceCurrent(_)
         | CfgExprKind::LoadParam(_)
         | CfgExprKind::LoadItem(_)
         | CfgExprKind::LoadIndex(_)
         | CfgExprKind::LoadBound(_)
         | CfgExprKind::LoadLocal(..)
         | CfgExprKind::ResourceStatus(..)
+        | CfgExprKind::ResourcePhase(..)
         | CfgExprKind::MutationStatus(..)
+        | CfgExprKind::MutationPhase(..)
         | CfgExprKind::CollectionStatus(_)
         | CfgExprKind::LoadEnv(_)
         | CfgExprKind::UnwrappedValue => false,
+        CfgExprKind::MutationPhaseKeyed(_, _, k) => expr_may_have_effect(k),
+        CfgExprKind::StringScalarCompare(_, l, r) => {
+            expr_may_have_effect(l) || expr_may_have_effect(r)
+        }
         CfgExprKind::LoadDerive(_)
         | CfgExprKind::CollectionWrite(..)
         | CfgExprKind::Unwrap(_)
@@ -205,15 +212,27 @@ fn scan_expr(plan: &Plan, expr: &CfgExpr, f: &mut CfgFlags) {
         | CfgExprKind::LoadSlot(_)
         | CfgExprKind::LoadSessionSlot(_)
         | CfgExprKind::LoadResource(_)
+        | CfgExprKind::LoadResourceCurrent(_)
         | CfgExprKind::LoadParam(_)
         | CfgExprKind::LoadItem(_)
         | CfgExprKind::LoadIndex(_)
         | CfgExprKind::LoadBound(_)
         | CfgExprKind::ResourceStatus(..)
+        | CfgExprKind::ResourcePhase(..)
         | CfgExprKind::MutationStatus(..)
+        | CfgExprKind::MutationPhase(..)
         | CfgExprKind::CollectionStatus(_)
         | CfgExprKind::LoadEnv(_)
         | CfgExprKind::UnwrappedValue => f.pure_noop_action = false,
+        CfgExprKind::MutationPhaseKeyed(_, _, k) => {
+            f.pure_noop_action = false;
+            scan_expr(plan, k, f);
+        }
+        CfgExprKind::StringScalarCompare(_, l, r) => {
+            f.pure_noop_action = false;
+            scan_expr(plan, l, f);
+            scan_expr(plan, r, f);
+        }
         CfgExprKind::LoadDerive(id) => {
             f.pure_noop_action = false;
             if crate::derive::read_may_refuse(plan, id.0) {

@@ -231,10 +231,14 @@ fn fragment_sources(
                 values.truncate(values.len().checked_sub(1)?);
                 (0, None)
             }
-            O::CollectionStatus | O::LoadEnv | O::LoadSessionSlot => {
-                (0, Some(FragmentSources::default()))
-            }
-            O::CollectionWrite => (1, Some(FragmentSources::default())),
+            O::CollectionStatus
+            | O::LoadEnv
+            | O::LoadSessionSlot
+            | O::ResourcePhase
+            | O::LoadResourceCurrent
+            | O::MutationPhase => (0, Some(FragmentSources::default())),
+            O::CollectionWrite | O::MutationPhaseKeyed => (1, Some(FragmentSources::default())),
+            O::StringScalarCompare => (2, Some(FragmentSources::default())),
         };
         let first = values.len().checked_sub(arity)?;
         if let Some(result) = result {

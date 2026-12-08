@@ -367,6 +367,8 @@ impl VerifiedPlan {
                 .map_err(VerifyError::Pic)?;
             build_imports_index(&plan).map_err(VerifyError::Pic)?
         } else {
+            plan.validate_slate_side_tables_admitted::<{ crate::table_id::ALL_MASK }>()
+                .map_err(VerifyError::Pic)?;
             vec![DefImportsTable::default()]
         };
         crate::collection_v7::validate_collections(&plan)?;
@@ -536,12 +538,17 @@ pub fn verify_site_in_def(
             match operand {
                 Operand::U8 => {
                     let v = r.u8().map_err(|_| code_err(CodeError::Truncated { pc }))?;
-                    if op == Opcode::FloatToInt && v > 2 {
-                        return Err(code_err(CodeError::BadEnum {
-                            pc,
-                            name: "FloatToIntMode",
-                            value: v,
-                        }));
+                    if let Some((name, max)) = match op {
+                        Opcode::FloatToInt => Some(("FloatToIntMode", 2)),
+                        Opcode::ResourcePhase => Some(("ResourcePhase", 7)),
+                        Opcode::MutationPhase => Some(("MutationPhase", 5)),
+                        Opcode::MutationPhaseKeyed => Some(("MutationPhaseKeyed", 2)),
+                        Opcode::StringScalarCompare => Some(("StringScalarCompare", 3)),
+                        _ => None,
+                    } {
+                        if v > max {
+                            return Err(code_err(CodeError::BadEnum { pc, name, value: v }));
+                        }
                     }
                     args[slot] = u32::from(v);
                 }

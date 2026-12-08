@@ -302,10 +302,16 @@ fn reads(
                 | Opcode::PendingResource
                 | Opcode::FailedResource
                 | Opcode::FailureResource
-                | Opcode::CurrentResource => {
+                | Opcode::CurrentResource
+                | Opcode::ResourcePhase
+                | Opcode::LoadResourceCurrent => {
                     out.extend(plan.resources.get(at).map(|r| plan.str(r.name).to_string()))
                 }
-                Opcode::PendingMutation | Opcode::FailedMutation | Opcode::FailureMutation => {
+                Opcode::PendingMutation
+                | Opcode::FailedMutation
+                | Opcode::FailureMutation
+                | Opcode::MutationPhase
+                | Opcode::MutationPhaseKeyed => {
                     out.extend(plan.mutations.get(at).map(|m| plan.str(m.name).to_string()))
                 }
                 Opcode::LoadDerive if seen.insert(at) => {

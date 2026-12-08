@@ -99,7 +99,8 @@ pub(crate) const fn opcode(op: Opcode) -> Disposition {
         O::LoadEnv => Elsewhere("PIC read-only environment lookup lowered in expr_cfg"),
         O::Emit | O::LoadSessionSlot | O::StoreSessionSlot => Elsewhere("PIC component session/emit opcodes lowered in expr_cfg"),
         O::I53Add | O::I53Sub | O::I53Mul | O::I53Div | O::I53Rem | O::I53Neg
-        | O::IntToFloat | O::FloatToInt | O::Int => Elsewhere("Slate v1 exact i53/float opcodes lowered in expr_cfg"),
+        | O::IntToFloat | O::FloatToInt | O::Int | O::StringScalarCompare => Elsewhere("Slate v1 exact i53/float/string opcodes lowered in expr_cfg"),
+        O::ResourcePhase | O::LoadResourceCurrent | O::MutationPhase | O::MutationPhaseKeyed => Elsewhere("Slate v1 async phase/current opcodes lowered in expr_cfg"),
         O::StoreLocal | O::AbortTurn => Elsewhere(ACTION),
         O::Command => Elsewhere("the declared browser command table, released after commit"),
         O::NativeProps => Refused(NATIVE),

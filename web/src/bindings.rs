@@ -326,15 +326,19 @@ fn is_dynamic(plan: &Plan, code: Code) -> bool {
             Opcode::LoadSlot
                 | Opcode::LoadDerive
                 | Opcode::LoadResource
+                | Opcode::LoadResourceCurrent
                 | Opcode::LoadItem
                 | Opcode::LoadIndex
                 | Opcode::LoadBound
                 | Opcode::PendingResource
                 | Opcode::FailedResource
                 | Opcode::FailureResource
+                | Opcode::ResourcePhase
                 | Opcode::PendingMutation
                 | Opcode::FailedMutation
                 | Opcode::FailureMutation
+                | Opcode::MutationPhase
+                | Opcode::MutationPhaseKeyed
         )
     })
 }
@@ -492,10 +496,15 @@ fn version_inputs(
                     }
                 }
                 Opcode::LoadResource => format!("resources[{id}].value"),
-                Opcode::PendingResource => format!("resources[{id}].pending"),
+                Opcode::LoadResourceCurrent => format!("resources[{id}].payload"),
+                Opcode::PendingResource | Opcode::ResourcePhase => {
+                    format!("resources[{id}].pending")
+                }
                 Opcode::FailedResource => format!("resources[{id}].failed"),
                 Opcode::FailureResource => format!("resources[{id}].failure"),
-                Opcode::PendingMutation => format!("mutations[{id}].pending"),
+                Opcode::PendingMutation | Opcode::MutationPhase | Opcode::MutationPhaseKeyed => {
+                    format!("mutations[{id}].pending")
+                }
                 Opcode::FailedMutation | Opcode::FailureMutation => {
                     format!("mutations[{id}].failure")
                 }

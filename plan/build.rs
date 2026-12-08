@@ -1040,6 +1040,12 @@ fn main() {
                     " for r in self.{}.iter() {{ if r.has_guard {{ f(r.{}); }} }}",
                     t.name, fl.name
                 );
+            } else if t.name == "mutation_policies" && fl.name == "key" {
+                let _ = write!(
+                    w,
+                    " for r in self.{}.iter() {{ if r.key.len > 0 {{ f(r.{}); }} }}",
+                    t.name, fl.name
+                );
             } else {
                 let _ = write!(
                     w,
@@ -1070,6 +1076,12 @@ fn main() {
                 let _ = write!(
                     w,
                     " for r in self.{}{mutable}.iter_mut() {{ if r.has_guard {{ f(&mut r.{}); }} }}",
+                    t.name, fl.name
+                );
+            } else if t.name == "mutation_policies" && fl.name == "key" {
+                let _ = write!(
+                    w,
+                    " for r in self.{}{mutable}.iter_mut() {{ if r.key.len > 0 {{ f(&mut r.{}); }} }}",
                     t.name, fl.name
                 );
             } else {

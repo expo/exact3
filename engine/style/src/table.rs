@@ -66,10 +66,16 @@ impl SelectionTable {
                     | Opcode::PendingResource
                     | Opcode::FailedResource
                     | Opcode::CurrentResource
-                    | Opcode::FailureResource => {
+                    | Opcode::FailureResource
+                    | Opcode::ResourcePhase
+                    | Opcode::LoadResourceCurrent => {
                         out.extend(plan.resources.get(n).map(|r| plan.str(r.name).to_string()))
                     }
-                    Opcode::PendingMutation | Opcode::FailedMutation | Opcode::FailureMutation => {
+                    Opcode::PendingMutation
+                    | Opcode::FailedMutation
+                    | Opcode::FailureMutation
+                    | Opcode::MutationPhase
+                    | Opcode::MutationPhaseKeyed => {
                         out.extend(plan.mutations.get(n).map(|m| plan.str(m.name).to_string()))
                     }
                     _ => {}

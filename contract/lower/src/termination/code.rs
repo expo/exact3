@@ -539,8 +539,15 @@ impl Pass<'_> {
                     work.stack.pop()?;
                     continue;
                 }
-                Opcode::LoadSessionSlot | Opcode::Int => self.other(),
-                Opcode::I53Neg | Opcode::IntToFloat | Opcode::FloatToInt => {
+                Opcode::LoadSessionSlot
+                | Opcode::Int
+                | Opcode::ResourcePhase
+                | Opcode::LoadResourceCurrent
+                | Opcode::MutationPhase => self.other(),
+                Opcode::I53Neg
+                | Opcode::IntToFloat
+                | Opcode::FloatToInt
+                | Opcode::MutationPhaseKeyed => {
                     work.stack.pop()?;
                     self.other()
                 }
@@ -548,7 +555,8 @@ impl Pass<'_> {
                 | Opcode::I53Sub
                 | Opcode::I53Mul
                 | Opcode::I53Div
-                | Opcode::I53Rem => {
+                | Opcode::I53Rem
+                | Opcode::StringScalarCompare => {
                     work.stack.pop()?;
                     work.stack.pop()?;
                     self.other()
