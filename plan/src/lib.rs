@@ -40,6 +40,7 @@ pub mod bytes;
 mod entry;
 pub mod i18n;
 pub mod pool;
+pub mod scnf;
 mod unsettled;
 pub use entry::entry_identifier;
 /// ActivityKit's ordered placement identities (LLP 1126.001 WP8).
