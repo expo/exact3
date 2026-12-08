@@ -7,11 +7,8 @@
 [feed]
 # A decoded record is checked to be a plain object with its own fields: document and script
 # +207 raw, +70 / +50 Brotli. The page has no control and links no control writer.
-# +444 raw for the observation and delivery code selected for this publication.
-raw = 8383
-# +170 brotli for the observation and delivery code selected for this publication.
-brotli = 2445
-# +427 script for the observation and delivery code selected for this publication.
-script = 7225
-# +171 script_brotli for the observation and delivery code selected for this publication.
-script_brotli = 2190
+# LLP 1229.002 D1/D2: request-key reset, .current, and placeholder re-init on gated/re-keyed resources (+146 raw / +99 brotli doc, +146 raw / +90 brotli script).
+raw = 8529
+brotli = 2544
+script = 7371
+script_brotli = 2280

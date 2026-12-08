@@ -38,8 +38,8 @@ fn leaf_updates_require_direct_leaf_reads_and_refuse_every_missing_hook() {
     assert!(runtime(&plan, caches.repeat(2)).is_err());
     for expression in ["quantity.trim()", "quantity + \"x\""] {
         let source = include_str!("../../apps/web-fixture/turn-shop/app.contract").replace(
-            "text quantity testId=",
-            &format!("text ({expression}) testId="),
+            "text(quantity, testId=",
+            &format!("text({expression}, testId="),
         );
         let compiled = fixture(&source);
         let plan = Plan::new(&compiled);

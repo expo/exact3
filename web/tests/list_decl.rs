@@ -23,9 +23,17 @@ fn build_app(app: &Path, development: bool) -> (serde_json::Value, String, Strin
 
 fn build_source(source: &str, development: bool) -> (serde_json::Value, String, String) {
     let dir = tempfile::tempdir().unwrap();
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(fixture_dir().join("app.json")).unwrap()).unwrap();
+    if source
+        .lines()
+        .any(|l| l.starts_with("component ") && !l.trim_end().ends_with(':'))
+    {
+        manifest.as_object_mut().unwrap().remove("contractEdition");
+    }
     fs::write(
         dir.path().join("app.json"),
-        fs::read(fixture_dir().join("app.json")).unwrap(),
+        serde_json::to_vec(&manifest).unwrap(),
     )
     .unwrap();
     fs::write(dir.path().join("app.contract"), source).unwrap();
@@ -95,7 +103,7 @@ fn expected_declared_script(control_script: &str) -> Result<String, String> {
 fn long_list_fixture_writes_both_declarations_and_zero_extra_script_logic() {
     let with_src = fs::read_to_string(fixture_dir().join("app.contract")).unwrap();
     let control_src = with_src.replace(
-        " content-visibility=\"auto\" contain-intrinsic-height=\"auto 36px\"",
+        ", content-visibility=\"auto\", contain-intrinsic-height=\"auto 36px\"",
         "",
     );
     assert_ne!(with_src, control_src);
@@ -286,9 +294,12 @@ component App
         text "Home"
 "#;
     let dir = tempfile::tempdir().unwrap();
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(fixture_dir().join("app.json")).unwrap()).unwrap();
+    manifest.as_object_mut().unwrap().remove("contractEdition");
     fs::write(
         dir.path().join("app.json"),
-        fs::read(fixture_dir().join("app.json")).unwrap(),
+        serde_json::to_vec(&manifest).unwrap(),
     )
     .unwrap();
     fs::write(dir.path().join("app.contract"), multi).unwrap();
@@ -481,13 +492,16 @@ fn control_publication_matches_main_bytes() {
 
     let with_src = fs::read_to_string(fixture_dir().join("app.contract")).unwrap();
     let control_src = with_src.replace(
-        " content-visibility=\"auto\" contain-intrinsic-height=\"auto 36px\"",
+        ", content-visibility=\"auto\", contain-intrinsic-height=\"auto 36px\"",
         "",
     );
     let dir = tempfile::tempdir().unwrap();
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(fixture_dir().join("app.json")).unwrap()).unwrap();
+    manifest.as_object_mut().unwrap().remove("contractEdition");
     fs::write(
         dir.path().join("app.json"),
-        fs::read(fixture_dir().join("app.json")).unwrap(),
+        serde_json::to_vec(&manifest).unwrap(),
     )
     .unwrap();
     fs::write(dir.path().join("app.contract"), control_src).unwrap();
@@ -539,7 +553,7 @@ fn export_publications_for_browser_suite() {
 
     let with_src = fs::read_to_string(fixture_dir().join("app.contract")).unwrap();
     let control_src = with_src.replace(
-        " content-visibility=\"auto\" contain-intrinsic-height=\"auto 36px\"",
+        ", content-visibility=\"auto\", contain-intrinsic-height=\"auto 36px\"",
         "",
     );
 

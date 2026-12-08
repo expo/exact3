@@ -1,5 +1,6 @@
 {
   "name": "Foldroom",
+  "contractEdition": "slate-1",
   "app": {
     "id": "org.exact.fixture.web",
     "name": "Foldroom"

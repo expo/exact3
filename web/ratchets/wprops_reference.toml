@@ -1,6 +1,7 @@
 # Marginal complete-document cost of one repeated id and its control reference.
 # Instance keys retain nested rows and duplicate-key ordinals.
 # +40 raw / +4 Brotli encodes suffixes so whitespace in data keys stays one ARIA token.
+# LLP 1229.002 D1/D2: 0 raw / +4 brotli marginal shift.
 [wprops_reference]
 raw = 213
-brotli = 67
+brotli = 71

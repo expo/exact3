@@ -116,14 +116,11 @@ impl<D: DataSource> Runner<D> {
             args: args.to_vec(),
             landed: None,
         });
-        if self.plan.mutations[m].mode == MutationMode::Newest {
-            self.end_pending(m, Some(id));
-        }
         Some(id)
     }
 
     /// The pending record a reply to `target` belongs to: a parallel send's
-    /// own, a queue's oldest (its head), a newest-wins mutation's newest.
+    /// own, a queue's or newest's oldest (its head in flight).
     fn in_flight_write(&self, target: Target) -> Option<usize> {
         let m = target.mutation()?;
         let mut pending = (self.writes.records.iter().enumerate())
@@ -131,7 +128,7 @@ impl<D: DataSource> Runner<D> {
             .map(|(i, _)| i);
         match (target, self.plan.mutations[m].mode) {
             (Target::Sent(_, n), _) => pending.find(|i| self.writes.records[*i].send == n),
-            (_, MutationMode::Queue) => pending.next(),
+            (_, MutationMode::Queue | MutationMode::Newest) => pending.next(),
             _ => pending.next_back(),
         }
     }
@@ -193,14 +190,13 @@ impl<D: DataSource> Runner<D> {
         });
     }
 
-    /// A send (`target`) ended without landing: its record goes, and
-    /// each refreshed resource is read again to reconcile.
+    /// A send (`target`) ended without landing: its record goes without
+    /// refreshing declared resources (`LLP 1229.002` D2.4).
     pub(super) fn end_write(&mut self, target: Target, write: Option<u64>) -> bool {
-        let (Some(i), Some(m)) = (self.pending_write(target, write), target.mutation()) else {
+        let (Some(i), Some(_m)) = (self.pending_write(target, write), target.mutation()) else {
             return false;
         };
         self.writes.records.remove(i);
-        self.reconcile_after(m);
         true
     }
 

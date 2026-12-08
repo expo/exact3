@@ -215,7 +215,6 @@ fn literal(plan: &exact_plan::Plan, overlay: &mut crate::plan::WebOverlay, value
             asm.str(id)
         }
     };
-    asm.op(Op::Return, &[]);
     overlay.push_code(plan, &asm.finish())
 }
 

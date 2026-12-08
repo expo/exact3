@@ -1,63 +1,64 @@
-routes nav
-  notes "/"
+routes nav:
+  notes "/":
     note "/notes/:id"
   notfound
 
-shape Note
-  id: number
-  title: string
+type Note = {
+  id: int,
+  title: string,
+}
 
-source allNotes() as shape Note[]
+source allNotes() -> Note[]:
   url "https://requests.example/notes"
 
-source oneNote(id: string) as shape Note
+source oneNote(id: string) -> Note:
   url "https://requests.example/notes/{id}"
 
-source rename(id: string, title: string) as shape Note
+source rename(id: string, title: string) -> Note:
   url "https://requests.example/notes/{id}"
   method "PATCH"
   body json
 
-component Notes
+component Notes:
   // A draft belongs to the note it was typed into.
   state draft = ""
   state chosen = 0
   state draftOf = ""
-  derive openId = top(nav).name == "note" ? top(nav).params.id : ""
+  derive openId = nav.current.name == "note" ? nav.current.params.id : ""
   derive title = draftOf == openId ? draft : detail.title
-  resource list = allNotes() as shape Note[] else empty()
-  resource detail = oneNote(openId) when openId != "" as shape Note else empty()
-  mutation saved as shape Note refreshes list
-  action pick(index: number)
+  load list: Note[] = allNotes() else empty()
+  load detail: Note = oneNote(openId) when openId != "" else empty()
+  send saved(id: string, title: string): Note = rename(id, title) refreshes list
+  def pick(index: int):
     chosen = index
-  action home
+  def home:
     nav = go(nav, path("notes"))
-  action open(id: number)
-    nav = push(nav, path("note", `${id}`))
-  action edit(v: string)
+  def open(id: int):
+    nav = push(nav, path("note", "{id}"))
+  def edit(v: string):
     draft = v
     draftOf = openId
-  action save
-    send saved = rename(openId, title)
-  view
-    main navigationKey=`${top(nav).id}` width="100%" height="100%"
-      text `${chosen}` testId="chosen"
-      for e in stack(nav) key=e.id
-        if e.name == "notes"
-          column navigationKey=`${e.id}` position="absolute" inset=0 testId="list"
-            for n, i in list key=n.id
-              button press=pick(i) appearance="none" testId=`row-${n.id}`
-                text n.title testId=`title-${n.id}`
-        if e.name == "note"
-          column navigationKey=`${e.id}` position="absolute" inset=0 gap=8
-            input value=title input=edit aria-label="Title" testId="title"
-            button press=save testId="save"
-              text "Save"
-            if failed(saved)
-              text "The note couldn't be saved." testId="error"
-        if e.name == "notfound"
-          column navigationKey=`${e.id}` position="absolute" inset=0 gap=8 testId="not-found"
-            h1 "Page not found" testId="not-found-title"
-            text `There is no page at ${e.url}.` testId="not-found-message"
-            button press=home testId="not-found-home"
-              text "Home"
+  def save:
+    start saved(openId, title)
+  view:
+    main(navigationKey="{nav.current.id}", width=100%, height=100%):
+      text("{chosen}", testId="chosen")
+      for e in stack(nav) key=e.id:
+        if e.name == "notes":
+          column(navigationKey="{e.id}", position="absolute", inset=0, testId="list"):
+            for n, i in list key=n.id:
+              button(press=pick(i), appearance="none", testId="row-{n.id}"):
+                text(n.title, testId="title-{n.id}")
+        if e.name == "note":
+          column(navigationKey="{e.id}", position="absolute", inset=0, gap=8):
+            input(value=title, input=edit, aria-label="Title", testId="title")
+            button(press=save, testId="save"):
+              text("Save")
+            if saved.failed:
+              text("The note couldn't be saved.", testId="error")
+        if e.name == "notfound":
+          column(navigationKey="{e.id}", position="absolute", inset=0, gap=8, testId="not-found"):
+            h1("Page not found", testId="not-found-title")
+            text("There is no page at {e.url}.", testId="not-found-message")
+            button(press=home, testId="not-found-home"):
+              text("Home")

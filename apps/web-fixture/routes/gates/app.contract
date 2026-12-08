@@ -1,44 +1,48 @@
-routes nav
-  home "/"
+routes nav:
+  home "/":
     item "/items/:id"
-shape Item
-  id: string
-  title: string
-source read(id: string) as shape Item
+
+type Item = {
+  id: string,
+  title: string,
+}
+
+source read(id: string) -> Item:
   url "https://routes.example/items/{id}"
-component Gates
-  derive identity = top(nav).name == "item" ? top(nav).params.id : ""
+
+component Gates:
+  derive identity = nav.current.name == "item" ? nav.current.params.id : ""
   state enabled = true
   state count = 0
-  action increment
+  def increment:
     count = count + 1
-  action next
+  def next:
     nav = push(nav, "/items/b")
-  action again
+  def again:
     nav = push(nav, "/items/b")
-  action cancelPrerequisite
+  def cancelPrerequisite:
     enabled = false
-  resource item = read(identity) when identity != "" and enabled as shape Item else empty()
-  resource dependent = read("dependent") when pending(item) as shape Item else empty()
-  action pushTo(url: string)
+  load item: Item = read(identity) when identity != "" && enabled else empty()
+  load dependent: Item = read("dependent") when item.pending else empty()
+  def pushTo(url: string):
     nav = push(nav, url)
-  action goTo(url: string)
+  def goTo(url: string):
     nav = go(nav, url)
-  action replaceTo(url: string)
+  def replaceTo(url: string):
     nav = replace(nav, url)
-  action openTo(url: string)
+  def openTo(url: string):
     nav = open(nav, url)
-  view
-    column
-      text top(nav).url testId="url"
-      text `${pending(item)}` testId="pending"
-      text `${pending(dependent)}` testId="dependent"
-      text `${count}` testId="value"
-      button press=increment testId="increment"
-        text "Increment"
-      button press=next testId="next"
-        text "Next"
-      button press=again testId="again"
-        text "Again"
-      button press=cancelPrerequisite testId="cancelPrerequisite"
-        text "Cancel prerequisite"
+  view:
+    column:
+      text(nav.current.url, testId="url")
+      text("{item.pending}", testId="pending")
+      text("{dependent.pending}", testId="dependent")
+      text("{count}", testId="value")
+      button(press=increment, testId="increment"):
+        text("Increment")
+      button(press=next, testId="next"):
+        text("Next")
+      button(press=again, testId="again"):
+        text("Again")
+      button(press=cancelPrerequisite, testId="cancelPrerequisite"):
+        text("Cancel prerequisite")

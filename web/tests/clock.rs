@@ -277,9 +277,12 @@ fn clock_uncovered_kinds_are_named_refusals() {
 #[test]
 fn clock_without_resources_still_emits_a_helper() {
     let dir = tempfile::tempdir().unwrap();
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(fixture().join("app.json")).unwrap()).unwrap();
+    manifest.as_object_mut().unwrap().remove("contractEdition");
     std::fs::write(
         dir.path().join("app.json"),
-        std::fs::read(fixture().join("app.json")).unwrap(),
+        serde_json::to_vec(&manifest).unwrap(),
     )
     .unwrap();
     std::fs::write(dir.path().join("app.contract"),"component App\n  state n = 0\n  action tick\n    n = 1\n  task once mount\n    after(300, tick)\n  view\n    text `${n}` testId=\"n\"\n").unwrap();

@@ -16,54 +16,57 @@ fn delivery_startup_publications() {
     publish("delivery-turn/startup", output);
 
     let source = include_str!("../../apps/web-fixture/delivery-turn/startup/app.contract");
-    let component = "component App\n";
-    let shell = "      text `${range(marks).length}` testId=\"marked\"";
-    let loaded = "resource loaded = inventory() when atCatalogue";
-    let other = "      link href=\"/other\" testId=\"away\"";
+    let component = "component App:\n";
+    let shell = "      text(\"{range(marks).length}\", testId=\"marked\")";
+    let loaded = "load loaded: Catalogue = inventory() when atCatalogue";
+    let other = "      link(href=\"/other\", testId=\"away\"):";
     let keyed = edit(source, &[
         (component, concat!(
-            "source supplement(id: string) as shape Catalogue\n",
-            "  url \"https://delivery.example/supplement/{id}\"\n\ncomponent App\n",
+            "source supplement(id: string) -> Catalogue:\n",
+            "  url \"https://delivery.example/supplement/{id}\"\n\ncomponent App:\n",
             "  state supplements = [\"one\", \"two\", \"three\", \"four\", \"five\", \"six\", \"seven\"]\n",
-            "  resource added = supplement(id) for id in supplements as shape Catalogue\n",
+            "  load added: Catalogue = supplement(id) for id in supplements\n",
         )),
-        (shell, &format!("{shell}\n      text \"/*resource.gates.end*/\" testId=\"authored-marker\"")),
+        (shell, &format!("{shell}\n      text(\"/*resource.gates.end*/\", testId=\"authored-marker\")")),
     ]);
     let pending = edit(source, &[(shell, &format!(
-        "{shell}\n      text `${{(pending(loaded) or pending(incoming)) ? \"Pending\" : \"Settled\"}} ${{marks}}` testId=\"load-state\"",
+        "{shell}\n      text(\"{{(loaded.pending || incoming.pending) ? \\\"Pending\\\" : \\\"Settled\\\"}} {{marks}}\", testId=\"load-state\")",
     ))]);
     let gate = edit(&pending, &[
-        ("  rows: Row[]", "  rows: Row[]\n  ok: bool"),
+        ("  rows: Row[],", "  rows: Row[],\n  ok: bool,"),
         (loaded,
-            "resource blocker = arrival(\"blocker\") when marks > 0 as shape Catalogue else empty()\n  resource loaded = inventory() when atCatalogue and not failed(blocker)"),
+            "load blocker: Catalogue = arrival(\"blocker\") when marks > 0 else empty()\n  load loaded: Catalogue = inventory() when atCatalogue && !blocker.failed"),
         (shell, &format!(
-            "{shell}\n      text `${{failed(blocker) ? \"Failed\" : \"Open\"}}` testId=\"gate-state\"",
+            "{shell}\n      text(blocker.failed ? \"Failed\" : \"Open\", testId=\"gate-state\")",
         )),
-        ("              column testId=\"collection\"", concat!(
-            "              column testId=\"collection\"\n",
-            "                text `${range(blocker.rows.length > 0 ? -1 : 0).length}`",
+        ("              column(testId=\"collection\"):", concat!(
+            "              column(testId=\"collection\"):\n",
+            "                text(\"{range(blocker.rows.length > 0 ? -1 : 0).length}\")",
         )),
     ]);
-    let first_panel = "            if visit.name == \"other\" and marks != 0\n";
+    let first_panel = "            if visit.name == \"other\" && marks != 0:\n";
     assert_eq!(gate.matches(first_panel).count(), 1);
     let gate_small = gate.split_once(first_panel).unwrap().0.to_owned();
     let replace = edit(&pending, &[(other, &format!(
-        "      link href=\"/arrivals/8\" testId=\"replace-request\"\n        text \"New arrival\"\n{other}",
+        "      link(href=\"/arrivals/8\", testId=\"replace-request\"):\n        text(\"New arrival\")\n{other}",
     ))]);
-    let referrer = edit(&pending, &[(loaded, "resource loaded = inventory()")]);
+    let referrer = edit(
+        &pending,
+        &[(loaded, "load loaded: Catalogue = inventory()")],
+    );
     let never = edit(
         &pending,
-        &[(loaded, "resource loaded = inventory() when false")],
+        &[(loaded, "load loaded: Catalogue = inventory() when false")],
     );
     let arguments = edit(&pending, &[
         ("source inventory()", "source inventory(id: string)"),
         ("delivery.example/inventory", "delivery.example/inventory/{id}"),
-        (loaded, "resource loaded = inventory(marks == 0 ? \"original\" : \"replacement\") when atCatalogue"),
+        (loaded, "load loaded: Catalogue = inventory(marks == 0 ? \"original\" : \"replacement\") when atCatalogue"),
     ]);
     // The seed: the same page, its gate one the launch set cannot read, so it keeps none.
     let unread = edit(
         &arguments,
-        &[("when atCatalogue", "when atCatalogue and marks >= 0")],
+        &[("when atCatalogue", "when atCatalogue && marks >= 0")],
     );
     let mutation = edit(
         &pending,
@@ -71,54 +74,56 @@ fn delivery_startup_publications() {
             (
                 component,
                 concat!(
-                    "source update() as shape Catalogue\n",
+                    "source update() -> Catalogue:\n",
                     "  url \"https://delivery.example/update\"\n",
-                    "  method \"POST\"\n\ncomponent App\n",
+                    "  method \"POST\"\n\ncomponent App:\n",
                 ),
             ),
             (
-                "  action mark",
+                "  def mark:",
                 concat!(
-                    "  mutation saved as shape Catalogue refreshes loaded\n",
-                    "  action save\n",
-                    "    send saved = update()\n",
-                    "  action mark",
+                    "  send saved: Catalogue refreshes loaded\n",
+                    "  def save:\n",
+                    "    start saved = update()\n",
+                    "  def mark:",
                 ),
             ),
             (
                 other,
-                &format!("      button press=save testId=\"save\"\n        text \"Save\"\n{other}"),
+                &format!(
+                    "      button(press=save, testId=\"save\"):\n        text(\"Save\")\n{other}"
+                ),
             ),
         ],
     );
     let input_view = concat!(
-        "      input keydown=remember testId=\"key\" aria-label=\"Key\"\n",
-        "      text lastKey testId=\"last-key\"\n",
-        "      text `${elapsed}` testId=\"elapsed\"\n",
-        "      row role=\"tablist\"\n",
-        "        button role=\"tab\" press=mark testId=\"tab-first\"\n",
-        "          text \"First\"\n",
-        "        button role=\"tab\" press=mark testId=\"tab-second\"\n",
-        "          text \"Second\"\n",
-        "      scroll height=64 width=\"100%\" overflow-y=\"auto\" testId=\"scroller\"\n",
-        "        box height=480 flex-shrink=0\n",
-        "      text \"startupBoundary(activate)\" testId=\"authored-marker\"\n",
+        "      input(keydown=remember, testId=\"key\", aria-label=\"Key\")\n",
+        "      text(lastKey, testId=\"last-key\")\n",
+        "      text(\"{elapsed}\", testId=\"elapsed\")\n",
+        "      row(role=\"tablist\"):\n",
+        "        button(role=\"tab\", press=mark, testId=\"tab-first\"):\n",
+        "          text(\"First\")\n",
+        "        button(role=\"tab\", press=mark, testId=\"tab-second\"):\n",
+        "          text(\"Second\")\n",
+        "      scroll(height=64, width=\"100%\", overflow-y=\"auto\", testId=\"scroller\"):\n",
+        "        box(height=480, flex-shrink=0)\n",
+        "      text(\"startupBoundary(activate)\", testId=\"authored-marker\")\n",
     );
     let inputs = edit(
         &pending,
         &[
             (
-                "  action mark",
+                "  def mark:",
                 concat!(
                     "  state lastKey = \"none\"\n",
                     "  state elapsed = 0\n",
-                    "  action remember(value: string)\n",
+                    "  def remember(value: string):\n",
                     "    lastKey = value\n",
-                    "  action sample\n",
+                    "  def sample:\n",
                     "    elapsed = performanceNow()\n",
-                    "  task once mount\n",
+                    "  task once mount:\n",
                     "    after(300, sample)\n",
-                    "  action mark",
+                    "  def mark:",
                 ),
             ),
             (other, &format!("{input_view}{other}")),
@@ -130,7 +135,7 @@ fn delivery_startup_publications() {
             (
                 "    arrival \"/arrivals/:id\" render=request",
                 concat!(
-                    "    middle \"/middle\"\n",
+                    "    middle \"/middle\":\n",
                     "      end \"/end\"\n",
                     "    arrival \"/arrivals/:id\" render=request",
                 ),
@@ -138,108 +143,111 @@ fn delivery_startup_publications() {
             (
                 "  state lastKey",
                 concat!(
-                    "  derive first = searchParam(top(nav), \"a\")\n",
-                    "  derive second = searchParam(top(nav), \"b\")\n",
+                    "  derive first = searchParam(nav.current, \"a\")\n",
+                    "  derive second = searchParam(nav.current, \"b\")\n",
                     "  state draft = \"initial\"\n",
                     "  state restores = 0\n",
-                    "  action restore(value: string)\n",
+                    "  def restore(value: string):\n",
                     "    draft = value\n",
                     "    restores = restores + 1\n",
-                    "  action pushMiddle\n",
+                    "  def pushMiddle:\n",
                     "    nav = push(nav, \"/middle\")\n",
-                    "  action pushEnd\n",
+                    "  def pushEnd:\n",
                     "    nav = push(nav, \"/end\")\n",
-                    "  action pop\n",
+                    "  def pop:\n",
                     "    nav = back(nav)\n",
                     "  state lastKey",
                 ),
             ),
             (
                 concat!(
-                    "      link href=\"/other\" testId=\"away\"\n",
-                    "        text \"Other\""
+                    "      link(href=\"/other\", testId=\"away\"):\n",
+                    "        text(\"Other\")"
                 ),
                 concat!(
-                    "      text `${first}|${second}` testId=\"query\"\n",
-                    "      text top(nav).url testId=\"route-url\"\n",
-                    "      text `${restores}` testId=\"restores\"\n",
-                    "      for label in [\"draft\"] key=label\n",
-                    "        input value=draft input=restore testId=label aria-label=\"Draft\"\n",
-                    "        input input=restore testId=\"kept-input\" aria-label=\"Kept input\"\n",
-                    "      button press=pushMiddle testId=\"middle\"\n",
-                    "        text \"Middle\"\n",
-                    "      button press=pushEnd testId=\"end\"\n",
-                    "        text \"End\"\n",
-                    "      button press=pop testId=\"back\"\n",
-                    "        text \"Back\"\n",
-                    "      link href=\"/other\" testId=\"away\"\n",
-                    "        text \"Other\"\n",
-                    "      box height=900 flex-shrink=0\n",
-                    "      text \"Fragment target\" id=\"target\"\n",
-                    "      box height=900 flex-shrink=0",
+                    "      text(\"{first}|{second}\", testId=\"query\")\n",
+                    "      text(nav.current.url, testId=\"route-url\")\n",
+                    "      text(\"{restores}\", testId=\"restores\")\n",
+                    "      for label in [\"draft\"] key=label:\n",
+                    "        input(value=draft, input=restore, testId=label, aria-label=\"Draft\")\n",
+                    "        input(input=restore, testId=\"kept-input\", aria-label=\"Kept input\")\n",
+                    "      button(press=pushMiddle, testId=\"middle\"):\n",
+                    "        text(\"Middle\")\n",
+                    "      button(press=pushEnd, testId=\"end\"):\n",
+                    "        text(\"End\")\n",
+                    "      button(press=pop, testId=\"back\"):\n",
+                    "        text(\"Back\")\n",
+                    "      link(href=\"/other\", testId=\"away\"):\n",
+                    "        text(\"Other\")\n",
+                    "      box(height=900, flex-shrink=0)\n",
+                    "      text(\"Fragment target\", id=\"target\")\n",
+                    "      box(height=900, flex-shrink=0)",
                 ),
             ),
             (
-                "            if visit.name == \"other\"\n",
+                "            if visit.name == \"other\":\n",
                 concat!(
-                    "            if visit.name == \"middle\"\n",
+                    "            if visit.name == \"middle\":\n",
                     "              Draft()\n",
-                    "            if visit.name == \"other\"\n",
+                    "            if visit.name == \"other\":\n",
                 ),
             ),
         ],
     ) + concat!(
-        "\ncomponent Draft\n",
+        "\ncomponent Draft:\n",
         "  state kept = 0\n",
-        "  action remember\n",
+        "  def remember:\n",
         "    kept = kept + 1\n",
-        "  view\n",
-        "    column\n",
-        "      button press=remember testId=\"keep\"\n",
-        "        text \"Keep\"\n",
-        "      text `${kept}` testId=\"kept\"\n",
+        "  view:\n",
+        "    column:\n",
+        "      button(press=remember, testId=\"keep\"):\n",
+        "        text(\"Keep\")\n",
+        "      text(\"{kept}\", testId=\"kept\")\n",
     );
     let restored_control = edit(
         &gap,
         &[(
-            "      for label in [\"draft\"] key=label\n",
+            "      for label in [\"draft\"] key=label:\n",
             concat!(
-                "      input type=\"checkbox\" checked=(restores > 0) testId=\"restore-check\" aria-label=\"Restored draft\"\n",
-                "      for label in [\"draft\"] key=label\n",
+                "      input(type=\"checkbox\", checked=restores > 0, testId=\"restore-check\", aria-label=\"Restored draft\")\n",
+                "      for label in [\"draft\"] key=label:\n",
             ),
         )],
     );
     let scroller = concat!(
-        "      scroll height=64 width=\"100%\" overflow-y=\"auto\" testId=\"scroller\"\n",
-        "        box height=480 flex-shrink=0\n",
+        "      scroll(height=64, width=\"100%\", overflow-y=\"auto\", testId=\"scroller\"):\n",
+        "        box(height=480, flex-shrink=0)\n",
     );
     let first_capture_ordinary = edit(
         &gap,
         &[
-            ("              Draft()\n", "              text \"Middle\"\n"),
-            ("  task once mount\n    after(300, sample)\n", ""),
+            (
+                "              Draft()\n",
+                "              text(\"Middle\")\n",
+            ),
+            ("  task once mount:\n    after(300, sample)\n", ""),
         ],
     );
     let first_capture = edit(
         &first_capture_ordinary,
         &[(
-            "input value=draft input=restore",
-            "input type=\"password\" value=draft input=restore",
+            "input(value=draft, input=restore",
+            "input(type=\"password\", value=draft, input=restore",
         )],
     );
     let first_capture_window = edit(&first_capture, &[(scroller, "")]);
     let first_capture_kept = edit(
         &first_capture_ordinary,
         &[(
-            "              column testId=\"collection\"",
-            "              if visit.name == \"catalogue\"\n                Draft()\n              column testId=\"collection\"",
+            "              column(testId=\"collection\"):",
+            "              if visit.name == \"catalogue\":\n                Draft()\n              column(testId=\"collection\"):",
         )],
     );
     let scrollers = |count| {
         edit(&gap, &[(scroller, &format!(concat!(
-            "      for i in range({}) key=i\n",
-            "        scroll height=64 width=\"100%\" overflow-y=\"auto\" testId=`count-scroll-${{i}}`\n",
-            "          box height=480 flex-shrink=0\n",
+            "      for i in range({}) key=i:\n",
+            "        scroll(height=64, width=\"100%\", overflow-y=\"auto\", testId=\"count-scroll-{{i}}\"):\n",
+            "          box(height=480, flex-shrink=0)\n",
         ), count))])
     };
     for (name, source) in [
@@ -325,14 +333,14 @@ fn delivery_mount_publications() {
 fn delivery_mount_split_publications() {
     let source = tabless_mount();
     delivery_variant(&source, "EXACT_DELIVERY_MOUNT_SPLIT_OUTPUT");
-    let notes = "                for note in range(16) key=note\n                  column\n                    text \"/*control.mount*/\"\n                    text `Entry ${note}`\n";
+    let notes = "                for note in range(16) key=note:\n                  column:\n                    text(\"/*control.mount*/\")\n                    text(\"Entry {note}\")\n";
     assert_eq!(source.matches(notes).count(), 1);
     let plain = source
-        .replace(notes, "                text \"/*control.mount*/\"\n")
-        .replace(" navigationSplit=260", "")
+        .replace(notes, "                text(\"/*control.mount*/\")\n")
+        .replace(", navigationSplit=260", "")
         .replace("  notfound\n", "  notfound render=build\n");
     delivery_variant(&plain, "EXACT_DELIVERY_MOUNT_PLAIN_OUTPUT");
-    let strip = "                      if strips\n                        column height=20 width=100 overflow-x=\"auto\" testId=`strip-${flipped ? rows - 1 - row : row}`\n                          box height=10 width=400 flex-shrink=0\n";
+    let strip = "                      if strips:\n                        column(height=20, width=100, overflow-x=\"auto\", testId=\"strip-{flipped ? rows - 1 - row : row}\"):\n                          box(height=10, width=400, flex-shrink=0)\n";
     let strip = strip
         .lines()
         .map(|line| &line[2..])
@@ -341,11 +349,11 @@ fn delivery_mount_split_publications() {
         + "\n";
     assert_eq!(source.matches(&strip).count(), 1);
     let fixed = plain.replace(&strip, "");
-    let parent = "              column testId=\"catalogue\"\n";
+    let parent = "              column(testId=\"catalogue\"):\n";
     assert_eq!(fixed.matches(parent).count(), 1);
     delivery_variant(&fixed, "EXACT_DELIVERY_MOUNT_SMALL_OUTPUT");
     let sibling = format!(
-        "{parent}                scroll height=20 testId=\"peer\"\n                  box height=100 min-height=100\n"
+        "{parent}                scroll(height=20, testId=\"peer\"):\n                  box(height=100, min-height=100)\n"
     );
     delivery_variant(
         &fixed.replace(parent, &sibling),
@@ -384,7 +392,7 @@ fn delivery_virtual_scroll_membership() {
 fn tabless_mount() -> String {
     let source = include_str!("../../apps/web-fixture/delivery-mount/app.contract");
     let tabs =
-        "      for tab in nav.tabs key=tab.name\n        for visit in tab.stack key=visit.id\n";
+        "      for tab in nav.tabs key=tab.name:\n        for visit in tab.stack key=visit.id:\n";
     assert_eq!(source.matches(tabs).count(), 1);
     let (before, rows) = source.split_once(tabs).unwrap();
     let before = before
@@ -395,26 +403,27 @@ fn tabless_mount() -> String {
         .map(|line| line.strip_prefix("  ").expect("an indented visit row"))
         .collect::<Vec<_>>()
         .join("\n");
-    let pane = "column navigationKey=`${visit.id}`";
+    let pane = "column(navigationKey=\"{visit.id}\"):";
     let wrapper = format!("        {pane}\n");
     assert_eq!(rows.matches(&wrapper).count(), 1);
     let mut rows = rows.replace(&wrapper, "");
-    for (name, split) in [("catalogue", " navigationSplit=260"), ("detail", "")] {
-        let arm = format!("          if visit.name == \"{name}\"");
+    for (name, split) in [("catalogue", ", navigationSplit=260"), ("detail", "")] {
+        let arm = format!("          if visit.name == \"{name}\":");
         assert_eq!(rows.matches(&arm).count(), 1);
-        rows = rows.replace(&arm, &format!("{}\n          {pane}{split}", &arm[2..]));
+        let split_pane = pane.replace("):", &format!("{split}):"));
+        rows = rows.replace(&arm, &format!("{}\n          {split_pane}", &arm[2..]));
     }
-    format!("{before}      for visit in stack(nav) key=visit.id\n{rows}\n")
+    format!("{before}      for visit in stack(nav) key=visit.id:\n{rows}\n")
 }
 
 #[test]
 fn delivery_outlet_publications() {
     let source = include_str!("../../apps/web-fixture/delivery-turn/app.contract");
-    let key = "main navigationKey=`${top(nav).id}`";
+    let key = "main(navigationKey=\"{nav.current.id}\"";
     assert_eq!(source.matches(key).count(), 1);
     let source = source.replace(
         key,
-        "main navigationKey=(pending(answer) ? `${top(nav).id}` : \"0\")",
+        "main(navigationKey=answer.pending ? \"{nav.current.id}\" : \"0\"",
     );
     delivery_variant(&source, "EXACT_DELIVERY_OUTLET_OUTPUT");
 }
@@ -430,9 +439,18 @@ fn delivery_covered_publications() {
 fn delivery_variant(source: &str, output: &str) {
     let app = tempfile::tempdir().unwrap();
     std::fs::write(app.path().join("app.contract"), source).unwrap();
+    let mut manifest: serde_json::Value = serde_json::from_str(include_str!(
+        "../../apps/web-fixture/delivery-turn/app.json"
+    ))
+    .unwrap();
+    if source.lines().any(|l| {
+        (l.starts_with("component ") || l.starts_with("routes ")) && !l.trim_end().ends_with(':')
+    }) {
+        manifest.as_object_mut().unwrap().remove("contractEdition");
+    }
     std::fs::write(
         app.path().join("app.json"),
-        include_str!("../../apps/web-fixture/delivery-turn/app.json"),
+        serde_json::to_vec(&manifest).unwrap(),
     )
     .unwrap();
     publish_app(app.path(), output);

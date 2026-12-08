@@ -1,50 +1,51 @@
-routes nav
-  home "/"
+routes nav:
+  home "/":
     detail "/detail/:id"
 
-shape Answer
-  title: string
+type Answer = {
+  title: string,
+}
 
-source read(key: string) as shape Answer
+source read(key: string) -> Answer:
   url "https://reuse.example/read/{key}"
 
-source write(key: string) as shape Answer
+source write(key: string) -> Answer:
   url "https://reuse.example/write/{key}"
   method "POST"
   body json
 
-component App
+component App:
   state query = ""
   state count = 0
-  derive entry = top(nav)
+  derive entry = nav.current
   derive key = entry.name == "detail" ? entry.params.id : query
-  resource answer = read(key) when key != "" as shape Answer else empty()
-  mutation saved as shape Answer refreshes answer
-  action typeQuery(value: string)
+  load answer: Answer = read(key) when key != "" else empty()
+  send saved(k: string): Answer = write(k) refreshes answer
+  def typeQuery(value: string):
     query = value
-  action openDetail
+  def openDetail:
     nav = push(nav, "/detail/one")
-  action refreshAnswer
-    refresh answer
-  action save
-    send saved = write(key)
-  action increment
+  def refreshAnswer:
+    reload answer
+  def save:
+    start saved(key)
+  def increment:
     count = count + 1
-  view
-    column
-      text entry.name testId="route"
-      text query testId="query-value"
-      text answer.title testId="answer"
-      text `${pending(answer)}` testId="pending"
-      text `${failed(answer)}` testId="failed"
-      text `${count}` testId="count"
-      if entry.name == "home"
-        input value=query input=typeQuery testId="query" aria-label="Query"
-        button press=openDetail testId="open-detail"
-          text "Open detail"
-      button press=refreshAnswer testId="refresh"
-        text "Refresh"
-      button press=save testId="save"
-        text "Save"
-      button press=increment testId="increment"
-        text "Increment"
+  view:
+    column:
+      text(entry.name, testId="route")
+      text(query, testId="query-value")
+      text(answer.title, testId="answer")
+      text("{answer.pending}", testId="pending")
+      text("{answer.failed}", testId="failed")
+      text("{count}", testId="count")
+      if entry.name == "home":
+        input(value=query, input=typeQuery, testId="query", aria-label="Query")
+        button(press=openDetail, testId="open-detail"):
+          text("Open detail")
+      button(press=refreshAnswer, testId="refresh"):
+        text("Refresh")
+      button(press=save, testId="save"):
+        text("Save")
+      button(press=increment, testId="increment"):
+        text("Increment")

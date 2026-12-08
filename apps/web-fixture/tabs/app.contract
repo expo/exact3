@@ -1,62 +1,61 @@
-routes nav
-  tab home "/"
+routes nav:
+  tab home "/":
     collection "/collections/:id"
     product "/products/:id"
   tab search "/search"
   tab cart "/cart"
   notfound
 
-shape Product
-  id: string
-  title: string
+type Product = {
+  id: string,
+  title: string,
+}
 
-source read(id: string) as shape Product
+source read(id: string) -> Product:
   url "https://tabs.example/products/{id}"
 
-component Shop
+component Shop:
   state count = 0
-  derive entry = top(nav)
+  derive entry = nav.current
   derive identity = entry.name == "product" ? entry.params.id : ""
-  resource product = read(identity) when identity != "" as shape Product else empty()
-  action pick(name: string)
+  load product: Product = read(identity) when identity != "" else empty()
+  def pick(name: string):
     nav = select(nav, name)
-  action productPage
+  def productPage:
     nav = push(nav, "/products/a")
-  action collectionPage
+  def collectionPage:
     nav = push(nav, "/collections/a")
-  action increment
+  def increment:
     count = count + 1
-  view
-    main navigationKey=`${top(nav).id}`
-      button appearance="none" press=pick("home") testId="tab-home"
-        text `Home ${count}`
-      button appearance="none" press=pick("search") testId="tab-search"
-        text "Search"
-      button appearance="none" press=pick("cart") testId="tab-cart"
-        text "Cart"
-      button appearance="none" press=productPage testId="push-product"
-        text "Product"
-      button appearance="none" press=collectionPage testId="push-collection"
-        text "Collection"
-      button appearance="none" press=increment testId="increment"
-        text "Increment"
-      text `${count}` testId="count"
-      for t in nav.tabs key=t.name
-        for e in t.stack key=e.id
-          column navigationKey=`${e.id}`
-            if e.name == "notfound"
-              text ""
-            if e.name == "product"
-              Draft(active=e.id == top(nav).id)
-      text entry.name testId="heading"
-      text `${pending(product)}` testId="pending"
-      text `${failed(product)}` testId="failed"
+  view:
+    main(navigationKey="{nav.current.id}"):
+      button(appearance="none", press=pick("home"), testId="tab-home"):
+        text("Home {count}")
+      button(appearance="none", press=pick("search"), testId="tab-search"):
+        text("Search")
+      button(appearance="none", press=pick("cart"), testId="tab-cart"):
+        text("Cart")
+      button(appearance="none", press=productPage, testId="push-product"):
+        text("Product")
+      button(appearance="none", press=collectionPage, testId="push-collection"):
+        text("Collection")
+      button(appearance="none", press=increment, testId="increment"):
+        text("Increment")
+      text("{count}", testId="count")
+      for t in nav.tabs key=t.name:
+        for e in t.stack key=e.id:
+          column(navigationKey="{e.id}"):
+            if e.name == "notfound":
+              text("")
+            if e.name == "product":
+              Draft(active=e.id == nav.current.id)
+      text(entry.name, testId="heading")
+      text("{product.pending}", testId="pending")
+      text("{product.failed}", testId="failed")
 
-component Draft
-  props
-    active: bool
+component Draft(active: bool):
   state draft = ""
-  action edit(value: string)
+  def edit(value: string):
     draft = value
-  view
-    input aria-label="Draft" value=draft input=edit testId=(active ? "title" : "inactive-draft")
+  view:
+    input(aria-label="Draft", value=draft, input=edit, testId=active ? "title" : "inactive-draft")

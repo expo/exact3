@@ -67,7 +67,7 @@ impl SourceMap {
             }
         }
         for (i, region) in plan.regions.iter().enumerate() {
-            let owner = self.sites.regions[i];
+            let owner = self.sites.regions.get(i).copied().unwrap_or(0);
             add(owner, region.subject);
             add(owner, region.key);
         }

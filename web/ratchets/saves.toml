@@ -22,7 +22,8 @@
 # close or go unread, so the writer links none of those parts, and the counts are the page
 # without the recorder plus the observation and delivery code selected for this publication:
 # +1354 raw and +442 Brotli document bytes, +1337 raw and +381 Brotli script bytes.
-raw = 34646
-brotli = 8290
-script = 31528
-script_brotli = 7818
+# LLP 1229.002 D1/D2: request-key invalidation, .current, newest coalescing: -179 raw / -17 brotli document, -179 raw / +2 brotli script.
+raw = 34467
+brotli = 8273
+script = 31349
+script_brotli = 7820

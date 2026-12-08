@@ -347,9 +347,9 @@ test('the engine retains an unanchored node through a typed spacing edit and und
   try {
     cpSync(join(root, 'apps/forma-starter'), app, { recursive: true });
     writeFileSync(join(app, 'app.contract'), source(app).replace(
-      /      button testId="starter-icon".*\n        image.*\n/, ''));
+      /      button\(testId="starter-icon".*\n        image\(.*\n/, ''));
     await run('open', '/');
-    const line = source(app).split('\n').findIndex(line => line.includes('h1 "A new workspace"')) + 1;
+    const line = source(app).split('\n').findIndex(line => line.includes('h1("A new workspace")')) + 1;
     const lookup = await run('lookup', 'app.contract:' + line);
     assert.equal(lookup.nodes.length, 1);
     const selected = await run('select', 'node ' + lookup.nodes[0].node);
@@ -369,9 +369,9 @@ test('the engine retains an unanchored node through a typed spacing edit and und
 
 function withOtherRoute(source) {
   return source.replace('  home "/" render=build', '  home "/" render=build\n  other "/other" render=build')
-  .replace('  view\n', '  derive current = top(nav)\n  action follow(url: string)\n    nav = go(nav, url)\n  view\n')
-  .replace(/    main[\s\S]+/, home => '    view navigationKey=`${current.id}` navigate=follow\n'
-    + '      if current.name == "other"\n        text "selectionNode(" testId="other"\n      else\n'
+  .replace('  view:\n', '  derive current = nav.current\n  def follow(url: string):\n    nav = go(nav, url)\n  view:\n')
+  .replace(/    main[\s\S]+/, home => '    view(navigationKey="{current.id}", navigate=follow):\n'
+    + '      if current.name == "other":\n        text("selectionNode(", testId="other")\n      else:\n'
     + home.trimEnd().replace(/^/gm, '    ') + '\n');
 }
 
@@ -392,7 +392,7 @@ test('selection visits are bounded at two sizes and refuse a whole-tree held rea
     const configurations = [
       ['single route', source => source],
       ['two routes and a scroll container', source => withOtherRoute(source.replace(
-        'testId="starter" padding=12', 'testId="starter" padding=12 height=320 overflow-y="scroll"'))],
+        'testId="starter", padding=12', 'testId="starter", padding=12, height=320, overflow-y="scroll"'))],
     ];
     for (const [configuration, prepare] of configurations) {
       const first = readings.length;
@@ -464,7 +464,7 @@ test('selection visits are bounded at two sizes and refuse a whole-tree held rea
           assert.equal((await show(app, env)).node.test_id, target);
           const seeded = (await counts()).at(-1);
           assert.throws(() => count(seeded, false), /unexpected number of whole-tree enumerations/);
-        }, source => prepare(source + Array.from({ length: extra }, (_, i) => '      text "work" testId="work-' + i + '"\n').join('')));
+        }, source => prepare(source + Array.from({ length: extra }, (_, i) => '      text("work", testId="work-' + i + '")\n').join('')));
       }
       assert(readings[first + 1].n >= 8 * readings[first].n, JSON.stringify(readings));
     }

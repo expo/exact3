@@ -342,39 +342,39 @@ pub fn product() -> Vec<Scenario> {
 pub fn source(s: &Scenario) -> String {
     let source = std::fs::read_to_string(app().join("app.contract")).unwrap();
     let source = if s.style == 1 {
-        source.replace("    column\n", "    column font-size=24\n")
+        source.replace("    column:\n", "    column(font-size=24):\n")
     } else {
         source
     };
     let gates = [
         "enabled",
-        "not pending(feed)",
-        "failed(feed)",
-        "enabled and not pending(feed)",
-        "enabled and failed(feed)",
+        "!feed.pending",
+        "feed.failed",
+        "enabled && !feed.pending",
+        "enabled && feed.failed",
     ];
     let source = if s.gated == 0 {
         source
             .replace(
-                "resource feed = entries(\"feed\") as",
-                "resource feed = entries(\"feed\") when enabled as",
+                "load feed: Entry[] = entries(\"feed\") else",
+                "load feed: Entry[] = entries(\"feed\") when enabled else",
             )
             .replace(
-                "resource extra = entries(\"extra\") when enabled as",
-                "resource extra = entries(\"extra\") as",
+                "load extra: Entry[] = entries(\"extra\") when enabled else",
+                "load extra: Entry[] = entries(\"extra\") else",
             )
     } else {
         source
     };
     let gate = gates[s.gate].replace("feed", if s.gated == 0 { "extra" } else { "feed" });
     let source = source.replace("when enabled", &format!("when {gate}"))
-        .replace("  action toggle", "  action refreshExtra\n    refresh extra\n  action toggle")
-        .replace("      button press=toggle", "      button press=refreshExtra testId=\"refresh-extra\"\n        text \"Refresh extra\"\n      button press=toggle")
-        .replace("text `${feed.length}` testId=\"count\"", &format!("text `${{feed.length}}` testId=\"count\" {}", ["width=100","font-size=\"1rem\"","display=\"block\""][s.style]));
-    let row = "          text entry.title testId=`row-${entry.id}`";
+        .replace("  def toggle:", "  def refreshExtra:\n    reload extra\n  def toggle:")
+        .replace("      button(press=toggle", "      button(press=refreshExtra, testId=\"refresh-extra\"):\n        text(\"Refresh extra\")\n      button(press=toggle")
+        .replace("text(\"{feed.length}\", testId=\"count\")", &format!("text(\"{{feed.length}}\", testId=\"count\", {})", ["width=100","font-size=\"1rem\"","display=\"block\""][s.style]));
+    let row = "          text(entry.title, testId=\"row-{entry.id}\")";
     match s.nesting {
-        1 => source.replace(row, "          match failure(feed)\n            case some(f)\n              text f.code\n            case none\n              text entry.title testId=`row-${entry.id}`"),
-        2 => source.replace("        for entry in feed key=entry.id\n          text entry.title testId=`row-${entry.id}`", "        match failure(feed)\n          case some(f)\n            text \"\"\n          case none\n            for entry in feed key=entry.id\n              text entry.title testId=`row-${entry.id}`"),
+        1 => source.replace(row, "          if let f = feed.err:\n            text(f.code)\n          else:\n            text(entry.title, testId=\"row-{entry.id}\")"),
+        2 => source.replace("        for entry in feed key=entry.id:\n          text(entry.title, testId=\"row-{entry.id}\")", "        if let f = feed.err:\n          text(\"\")\n        else:\n          for entry in feed key=entry.id:\n            text(entry.title, testId=\"row-{entry.id}\")"),
         _ => source,
     }
 }

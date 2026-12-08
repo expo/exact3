@@ -124,8 +124,11 @@ fn feed_admits_a_press_inside_a_keyed_row() {
 #[test]
 fn feed_refuses_projections_beyond_its_compared_slice() {
     for (from, to) in [
-        ("text f.code", "text f.message"),
-        ("`${feed.length}`", "`${feed}`"),
+        (
+            "text(f.code, testId=\"error\")",
+            "text(f.message, testId=\"error\")",
+        ),
+        ("\"{feed.length}\"", "\"{feed}\""),
     ] {
         let temp = tempfile::tempdir().unwrap();
         let app = temp.path().join("app");
@@ -155,7 +158,7 @@ fn feed_unreached_state_actions_and_sources_cost_no_bytes() {
     let temp = tempfile::tempdir().unwrap();
     let source = std::fs::read_to_string(feed::app().join("app.contract")).unwrap();
     let mut pages = vec![];
-    for (name,text) in [("control",source.clone()),("unused",source.replace("component App", "source unused() as shape Entry[]\n  url \"https://unused.example/entries\"\n\ncomponent App").replace("  state enabled", "  state unreachable = \"unused\"\n  action unusedAction\n    unreachable = \"changed\"\n  state enabled"))] {
+    for (name,text) in [("control",source.clone()),("unused",source.replace("component App:", "source unused() -> Entry[]:\n  url \"https://unused.example/entries\"\n\ncomponent App:").replace("  state enabled", "  state unreachable = \"unused\"\n  def unusedAction:\n    unreachable = \"changed\"\n  state enabled"))] {
         let app=temp.path().join(name);
         std::fs::create_dir(&app).unwrap();
         std::fs::copy(feed::app().join("app.json"),app.join("app.json")).unwrap();
@@ -177,8 +180,8 @@ fn feed_two_press_handlers_are_refused_before_publication() {
     let source = std::fs::read_to_string(feed::app().join("app.contract"))
         .unwrap()
         .replace(
-            "press=refreshFeed testId",
-            "press=refreshFeed press=toggle testId",
+            "press=refreshFeed, testId",
+            "press=refreshFeed, press=toggle, testId",
         );
     std::fs::write(app.join("app.contract"), source).unwrap();
     let options = support::options(&app, &temp.path().join("site"));
@@ -215,12 +218,12 @@ fn feed_refuses_a_live_style_without_constant_typed_conversion() {
         .unwrap()
         .replace("  state enabled", "  state size = 100\n  state enabled")
         .replace(
-            "    enabled = not enabled",
-            "    enabled = not enabled\n    size = size + 1",
+            "    enabled = !enabled",
+            "    enabled = !enabled\n    size = size + 1",
         )
         .replace(
-            "text `${feed.length}` testId=\"count\"",
-            "text `${feed.length}` testId=\"count\" width=size",
+            "text(\"{feed.length}\", testId=\"count\")",
+            "text(\"{feed.length}\", testId=\"count\", width=size)",
         );
     std::fs::write(app.join("app.contract"), source).unwrap();
     let options = support::options(&app, &temp.path().join("site"));

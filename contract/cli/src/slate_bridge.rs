@@ -176,7 +176,7 @@ pub(crate) fn compile_path(
             packages: Vec::new(),
             consulted: Vec::new(),
             digests: vec![crate::map::plan_digest(src.as_bytes())],
-            homes: vec![None],
+            homes: vec![Some(entry_key.clone())],
             texts: vec![std::sync::Arc::<str>::from(src)],
             manifest: crate::Manifest::read(base_dir).ok(),
             manifest_bytes: Vec::new(),

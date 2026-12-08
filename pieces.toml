@@ -278,6 +278,7 @@ grow = [
     [28, "Handle vNext typed AST variants in session/verify/src/symmetry.rs (LLP 1223.001 D1)."],
     [2, "Port session/verify/src/failure_view.rs onto Format-7 PlanView accessors (LLP 1228.002 S1)."],
     [140, "Thread explicit CompileOverlays and EngineMaker through session, session/web, and session/ios without TLS (P12, LLP 1229.004 D3.3)."],
+    [10, "Handle Format-7 TypeKind::Int/Float and Value::Int/Float in session/verify (LLP 1229.002)."],
 ]
 
 [[piece]]
@@ -1095,6 +1096,7 @@ ceiling = 7500
 grow = [
   [2505, "Add canonical Slate v1 grammar, table-driven props, formatter, strict semantic checks, and W1 tests (LLP 1229.001 S0-S3)."],
   [350, "Extend Slate v1 parser, AST, and presentation props table for full-stack apps conversion (LLP 1229.001, LLP 1229.004 Wave 4)."],
+  [282, "Fix direct-PIC method lowering, direct StoreSlot fast path, Each/When frame binding, fixed tag props/styles, GraphQL source parsing, and ternary formatter spacing (LLP 1229.001, LLP 1229.004 Wave 4b)."],
 ]
 
 [[piece]]

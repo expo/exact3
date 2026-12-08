@@ -100,11 +100,9 @@ impl<D: DataSource> Runner<D> {
     pub fn has_timers(&self) -> bool {
         !self.plan.timers.is_empty()
             || !self.plan.sequences.is_empty()
-            || self
-                .plan
-                .mutations
-                .iter()
-                .any(|m| m.then.is_some() || m.mode == MutationMode::Queue)
+            || self.plan.mutations.iter().any(|m| {
+                m.then.is_some() || matches!(m.mode, MutationMode::Queue | MutationMode::Newest)
+            })
     }
 
     /// Whether the plan has a frame task (LLP 1073 D4): a host keeps its

@@ -1,5 +1,6 @@
 {
   "name": "Foldroom objects",
+  "contractEdition": "slate-1",
   "app": {
     "id": "dev.exact.web.products",
     "name": "Products"

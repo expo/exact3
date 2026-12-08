@@ -407,12 +407,12 @@ fn requests_resource_features_are_refused_by_name() {
 fn requests_changed_read_arguments_name_the_missing_identity() {
     let source = include_str!("../../../apps/web-fixture/requests/resource.contract")
         .replace(
-            "  view",
-            "  action change\n    draft = Payload(values=[2], absent=none)\n  view",
+            "  view:",
+            "  def change:\n    draft = Payload(values=[2], absent=null)\n  view:",
         )
         .replace(
-            "    column",
-            "    column\n      button press=change\n        text \"Change\"",
+            "    column:",
+            "    column:\n      button(press=change):\n        text(\"Change\")",
         );
     let plan = contract::compile(&source).unwrap();
     let plan = crate::plan::Plan::new(&plan);
@@ -484,7 +484,7 @@ fn seeded_source_initializers_admit_earlier_state_and_refuse_unavailable_inputs(
         refusal.contains("initializer `draft`") && refusal.contains("reads state `draft`"),
         "{refusal}"
     );
-    let source=original.replace("component App", "source read() as shape Draft\n  url \"https://constructors.example/read\"\n\ncomponent App\n  resource answer = read() as shape Draft");
+    let source = original.replace("component App:", "source read() -> Draft:\n  url \"https://constructors.example/read\"\n\ncomponent App:\n  load answer: Draft = read()");
     let error = contract::compile(&source.replace(
         "Draft(Draft(title=\"seed\", tags=[\"one\"]), title=\"record\")",
         "Draft(answer, title=\"record\")",

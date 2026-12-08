@@ -146,8 +146,9 @@ pub fn lookup_node_type(tag: &str) -> NodeType {
     match tag {
         "text" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "span" | "label" | "code"
         | "pre" | "time" => NodeType::Text,
-        "button" | "link" | "a" => NodeType::Pressable,
-        "input" | "textarea" | "select" | "checkbox" => NodeType::TextInput,
+        "button" | "select" | "progress" => NodeType::Control,
+        "link" | "a" => NodeType::Pressable,
+        "input" | "textarea" | "checkbox" => NodeType::TextInput,
         "image" | "img" => NodeType::Image,
         "scroll" => NodeType::ScrollView,
         "list" => NodeType::List,

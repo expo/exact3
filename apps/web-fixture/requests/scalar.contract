@@ -1,24 +1,24 @@
-shape Answer
-  title: string
+type Answer = {
+  title: string,
+}
 
-source read() as shape Answer[]
+source read() -> Answer[]:
   url "https://requests.example/read"
 
-source write() as shape Answer
+source write() -> Answer:
   url "https://requests.example/write"
   method "POST"
 
-component App
-  resource answers = read() as shape Answer[] else empty()
-  mutation saved as shape Answer refreshes answers
-  action save
-    send saved = write()
-  view
-    column
-      match failure(answers)
-        case some(f)
-          text f.message testId="failure"
-        case none
-          text "none" testId="failure"
-      button press=save testId="save"
-        text "Save"
+component App:
+  load answers: Answer[] = read() else empty()
+  send saved(): Answer = write() refreshes answers
+  def save:
+    start saved()
+  view:
+    column:
+      if let f = answers.err:
+        text(f.message, testId="failure")
+      else:
+        text("none", testId="failure")
+      button(press=save, testId="save"):
+        text("Save")

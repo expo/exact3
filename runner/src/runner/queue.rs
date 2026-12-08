@@ -143,7 +143,9 @@ impl<D: DataSource> Runner<D> {
         args: &[Value],
         write: Option<u64>,
     ) -> Result<(), RunnerError> {
-        if self.queues.waiting[m].len() >= QUEUE_BOUND {
+        if self.plan.mutations[m].mode == MutationMode::Newest {
+            self.queues.waiting[m].clear();
+        } else if self.queues.waiting[m].len() >= QUEUE_BOUND {
             return Err(RunnerError::QueueFull {
                 mutation: self.plan.str(self.plan.mutations[m].name).to_string(),
             });

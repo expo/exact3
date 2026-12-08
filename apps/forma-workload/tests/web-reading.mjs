@@ -376,7 +376,7 @@ async function selectPanes(app, env, { page }) {
   const { url, file, component } = step('select-panes');
   const gap = 'gap=(anchored ? 0 : 12)';
   const lines = text(app, file).split('\n');
-  assert(lines.includes(`component ${component}`));
+  assert(lines.some(l => l.startsWith(`component ${component}:`) || l.startsWith(`component ${component}(`)));
   const line = lines.findIndex(row => row.includes(gap)) + 1;
   assert(line > 0 && lines.filter(row => row.includes(gap)).length === 1);
   const opened = await command(app, env, 'open', 'web', url);

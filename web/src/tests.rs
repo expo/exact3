@@ -139,7 +139,7 @@ fn literal_static_routes_have_their_own_documents() {
     let app = temp.path().join("app");
     std::fs::create_dir(&app).unwrap();
     std::fs::copy(hello().join("app.json"), app.join("app.json")).unwrap();
-    std::fs::write(app.join("app.contract"), "routes nav\n  tab home \"/\" render=build\n  tab about \"/about\" render=build\n  notfound render=build\ncomponent App\n  view\n    text \"Hello world\"\n").unwrap();
+    std::fs::write(app.join("app.contract"), "routes nav:\n  tab home \"/\" render=build\n  tab about \"/about\" render=build\n  notfound render=build\ncomponent App:\n  view:\n    text \"Hello world\"\n").unwrap();
     let request = options(&app, &temp.path().join("site"));
     let result = build(&request);
     assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);

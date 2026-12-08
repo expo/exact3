@@ -902,10 +902,9 @@ impl Emitter<'_, '_, '_, '_> {
                     option: true,
                     ..entry(format!("resources[{}].failure", id.0), false)
                 }),
-                Opcode::CurrentResource => Ok(Entry {
-                    option: true,
-                    ..entry(format!("(resources[{}].current??null)", id.0), false)
-                }),
+                Opcode::CurrentResource => {
+                    Ok(entry(format!("!!resources[{}].current", id.0), true))
+                }
                 other => self.record_expr_error(format!("resource {other:?} lowering"), false),
             },
             CfgExprKind::MutationStatus(op, id) => match op {

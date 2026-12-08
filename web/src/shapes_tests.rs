@@ -35,9 +35,17 @@ fn document(app: &tempfile::TempDir, development: bool) -> String {
 #[test]
 fn seeded_shared_table_follows_the_guard_and_precedes_activation() {
     let marker = r#"</script><script><script type=\"application/json\">"#;
-    let source = format!("shape Window\n  width: number\n{LABELS}")
-        .replace("  state title", "  resource viewport = exactViewport() as shape Window\n  state title")
-        .replace("      text `${summary}`", &format!("      text `${{summary}}`\n      text `${{viewport.width}}`\n      text \"{marker}\""))
+    let source = format!("type Window = {{\n  width: int,\n}}\n{LABELS}")
+        .replace(
+            "  state title",
+            "  load viewport: Window = exactViewport()\n  state title",
+        )
+        .replace(
+            "      text(\"{summary}\")",
+            &format!(
+                "      text(\"{{summary}}\")\n      text(\"{{viewport.width}}\")\n      text(\"{marker}\")"
+            ),
+        )
         .replace("choose(\"North\")", &format!("choose(\"{marker}\")"));
     let app = app(&source);
     let table = "<script type=\"application/json\">";
@@ -78,10 +86,10 @@ fn seeded_shared_table_follows_the_guard_and_precedes_activation() {
 
 #[test]
 fn shared_environment_layout_keeps_keyed_lists_on_ordinary_rows() {
-    let (prefix, columns) = LABELS.split_once("      column\n").unwrap();
-    let columns = format!("      column\n{columns}");
+    let (prefix, columns) = LABELS.split_once("      column:\n").unwrap();
+    let columns = format!("      column:\n{columns}");
     let rows: String = columns.lines().map(|line| format!("  {line}\n")).collect();
-    let source = format!("{prefix}      for item in [title] key=1\n        text item\n{rows}");
+    let source = format!("{prefix}      for item in [title] key=1:\n        text(item)\n{rows}");
     assert_eq!(selected(LABELS).sites.len(), 6);
     assert!(selected(&source).sites.is_empty());
     let shared = app(LABELS);
@@ -217,24 +225,19 @@ fn only_explicit_columns_with_matching_operations_and_constant_arguments_share()
     assert_eq!(controls.sites.len(), 6);
     assert_ne!(controls.groups[0][0][5], controls.groups[0][1][5]);
     assert_eq!(selected(VISITS).sites.len(), 24);
-    let (prefix, columns) = LABELS.split_once("      column\n").unwrap();
+    let (prefix, columns) = LABELS.split_once("      column:\n").unwrap();
     for source in [
         LABELS.replace("choose(\"South\")", "choose(label)"),
         LABELS.replace("choose(\"South\")", "rename(\"South\")"),
-        LABELS.replace("          text label", "          text (label + title)"),
+        LABELS.replace("          text(label)", "          text(label + title)"),
         format!(
-            "{prefix}      for ix in [1] key=ix\n{}",
-            format!("      column\n{columns}")
+            "{prefix}      for ix in [1] key=ix:\n{}",
+            format!("      column:\n{columns}")
                 .lines()
                 .map(|line| format!("  {line}\n"))
                 .collect::<String>()
         ),
-        VISITS
-            .replace("testId=\"activation-", "testId=`a-${e.name}-")
-            .replace(
-                "\"\n                  text `${count}`",
-                "`\n                  text `${count}`",
-            ),
+        VISITS.replace("testId=\"activation-", "testId=\"a-{e.name}-"),
     ] {
         assert!(selected(&source).sites.is_empty());
     }

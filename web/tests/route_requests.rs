@@ -720,13 +720,13 @@ fn every_published_document_defines_its_encoder_once() {
 #[test]
 fn a_gate_false_at_the_document_selects_no_deferred_start() {
     let source = include_str!("../../apps/web-fixture/delivery-turn/startup/app.contract");
-    let gate = "inventory() when atCatalogue as";
-    let built = "tab catalogue \"/\" render=build";
+    let gate = "inventory() when atCatalogue else";
+    let built = "tab catalogue \"/\" render=build:";
     assert_eq!(source.matches(gate).count(), 1);
     assert_eq!(source.matches(built).count(), 1);
     let source = source
-        .replace(gate, "inventory() when route.params.id != \"\" as")
-        .replace(built, "tab catalogue \"/\" render=client");
+        .replace(gate, "inventory() when route.params.id != \"\" else")
+        .replace(built, "tab catalogue \"/\" render=client:");
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
     fs::create_dir(&app).unwrap();

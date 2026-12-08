@@ -385,7 +385,12 @@ pub(crate) fn script(
             .iter()
             .map(|a| expr(plan, plan.arg(a).expr))
             .collect::<Checked<Vec<_>>>()?;
-        js.push_str(&format!("{{value:{},pending:false,failed:false,failure:null,active:null,gate:()=>{},request:()=>requestFor({source},[{args}]),decode:v=>{},source:{},origin:{}}},",initial,gates.first().map_or("true",String::as_str),crate::admission::auth::seen(plan,row,decode(plan,row.ty,&crate::resource::sources::selected(plan,plan.fetches[source].pointer,"v"),Some(plan.str(row.name)))?),quote(plan.str(row.source)),quote(plan.str(plan.fetches[source].origin))));
+        let reset = if !row.gate.is_empty() || !row.args.is_empty() {
+            format!("i:()=>{initial},")
+        } else {
+            String::new()
+        };
+        js.push_str(&format!("{{value:{},{reset}pending:false,failed:false,failure:null,active:null,gate:()=>{},request:()=>requestFor({source},[{args}]),decode:v=>{},source:{},origin:{}}},",initial,gates.first().map_or("true",String::as_str),crate::admission::auth::seen(plan,row,decode(plan,row.ty,&crate::resource::sources::selected(plan,plan.fetches[source].pointer,"v"),Some(plan.str(row.name)))?),quote(plan.str(row.source)),quote(plan.str(plan.fetches[source].origin))));
         let key = format!("resource {i}");
         if !census.drops(&key) {
             census.record(key, "script");

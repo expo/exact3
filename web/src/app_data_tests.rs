@@ -42,11 +42,10 @@ fn baked_guard_fixture(app: &std::path::Path, development: bool) -> crate::Compi
     use std::fs;
     fs::create_dir(app).unwrap();
     let app = app.canonicalize().unwrap();
-    fs::write(
-        app.join("app.json"),
-        include_str!("../../apps/web-fixture/data/app.json"),
-    )
-    .unwrap();
+    let mut manifest: serde_json::Value =
+        serde_json::from_str(include_str!("../../apps/web-fixture/data/app.json")).unwrap();
+    manifest.as_object_mut().unwrap().remove("contractEdition");
+    fs::write(app.join("app.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
     fs::write(
         app.join("app.forma"),
         "forma guards\n\naxes\n  density = compact | roomy\n\ntheme\n  space = 4px\n    when density=roomy: 8px\n",
@@ -177,16 +176,16 @@ fn plan_with_launch_argument(input: &str) -> exact_plan::Plan {
     std::fs::write(
         app.join("app.contract"),
         format!(
-            r#"routes nav
+            r#"routes nav:
   home "/" render=build
   answerPage "/answer" render=build
 
-component App
-  derive raw = searchParam(top(nav), "q")
+component App:
+  derive raw = searchParam(nav.current, "q")
   derive text = raw == "" ? "{input}" : raw
-  resource answer = countLetters(text) as shape number
-  view
-    text `${{answer}}`
+  load answer: int = countLetters(text)
+  view:
+    text("{{answer}}")
 "#
         ),
     )

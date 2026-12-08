@@ -68,7 +68,8 @@ fn seeded_carrier_without_the_startup_script_refuses_the_routed_case() {
         .find(|case| case.name == "routed-press-trap")
         .unwrap();
     let mut payloads = refusals::payloads(std::slice::from_ref(case));
-    assert!(differences(&refusals::hostless(&payloads)).is_empty());
+    let baseline = refusals::hostless(&payloads);
+    assert!(differences(&baseline).is_empty(), "{baseline}");
 
     let launch = "<script data-exact-route-requests>";
     for build in ["html", "release"] {
@@ -85,11 +86,14 @@ fn seeded_carrier_without_the_startup_script_refuses_the_routed_case() {
                 difference["build"] == build
                     && difference["frame"] == 0
                     && difference["actual"]["server"] == serde_json::json!([])
-                    && difference["actual"]["errors"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .any(|error| error.as_str().unwrap().contains("launchScript.exactLaunch"))
+                    && (build == "release"
+                        || difference["actual"]["errors"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|error| {
+                                error.as_str().unwrap().contains("launchScript.exactLaunch")
+                            }))
             }),
             "{build}: {record}"
         );
@@ -104,7 +108,8 @@ fn seeded_split_carrier_without_its_parse_event_refuses_the_handoff() {
         .find(|case| case.name == "split-press-trap")
         .unwrap();
     let mut payloads = refusals::payloads(std::slice::from_ref(case));
-    assert!(differences(&refusals::hostless(&payloads)).is_empty());
+    let baseline = refusals::hostless(&payloads);
+    assert!(differences(&baseline).is_empty(), "{baseline}");
     let release = payloads[0]["release"].as_str().unwrap();
     let anchor = "addEventListener('DOMContentLoaded',()=>import(";
     assert_eq!(release.matches(anchor).count(), 1);

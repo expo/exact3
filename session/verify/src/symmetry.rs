@@ -536,6 +536,14 @@ fn encode_plain(v: &Value, out: &mut Vec<u8>) {
             out.push(2);
             out.extend_from_slice(&n.to_bits().to_le_bytes());
         }
+        Value::Int(i) => {
+            out.push(8);
+            out.extend_from_slice(&i.to_le_bytes());
+        }
+        Value::Float(f) => {
+            out.push(9);
+            out.extend_from_slice(&f.to_bits().to_le_bytes());
+        }
         Value::InlineStr(_) | Value::HeapStr(_) => {
             out.push(3);
             encode_str(v.as_str().unwrap_or(""), out);

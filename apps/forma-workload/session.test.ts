@@ -15,7 +15,7 @@ function target(row: any) {
   expect([row.node, row.token, row.component].filter(Boolean).length).toBe(1);
   if (row.node) expect(source).toContain(`testId="${row.node}"`);
   if (row.token) expect(source).toMatch(new RegExp(`^  ${row.token.replaceAll(".", "\\.")}(?::[^=]+)? = `, "m"));
-  if (row.component) expect(source).toContain(`component ${row.component}\n`);
+  if (row.component) expect(source).toMatch(new RegExp(`^component ${row.component}[:(]`, "m"));
 }
 
 test("the Forma session binds every target, budget, edit class and brief baseline", () => {
@@ -122,7 +122,7 @@ function sourceDigestFailures(reading: any): string[] {
   const checks: [string, string, string][] = [
     ["forma-starter/app.contract", sources.starter_input_sha256, sha256(starter)],
     ["forma-starter/app.contract (spacing)", sources.starter_spacing_sha256,
-      sha256(starter.replace('testId="starter" padding=12', 'testId="starter" padding=16'))],
+      sha256(starter.replace('testId="starter", padding=12', 'testId="starter", padding=16'))],
     ["forma-starter/app.forma", sources.starter_forma_sha256,
       sha256(readFileSync(new URL("forma-starter/app.forma", root)))],
     ...duoInputFiles.map((file): [string, string, string] => [

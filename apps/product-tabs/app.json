@@ -6,6 +6,7 @@
   "display": "standalone",
   "theme_color": "#ffffff",
   "background_color": "#ffffff",
+  "contractEdition": "slate-1",
   "app": {
     "id": "org.exact.product-tabs",
     "name": "Product"

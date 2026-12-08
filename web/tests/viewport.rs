@@ -12,8 +12,8 @@ const WIDTH_ONLY: &str = "shape Window\n  width: number\ncomponent App\n  resour
 
 fn eight_pointer_reads() -> String {
     POINTER.replace(
-        "      text viewport.pointer testId=\"pointer\"\n",
-        &"      text viewport.pointer testId=\"pointer\"\n".repeat(8),
+        "      text(viewport.pointer, testId=\"pointer\")\n",
+        &"      text(viewport.pointer, testId=\"pointer\")\n".repeat(8),
     )
 }
 #[allow(dead_code)]
@@ -32,15 +32,20 @@ fn publish(
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
     std::fs::create_dir(&app).unwrap();
-    if name.starts_with("pointer") {
-        std::fs::write(
-            app.join("app.json"),
-            include_str!("../../apps/web-fixture/viewport-pointer/app.json"),
-        )
-        .unwrap();
+    let mut manifest: serde_json::Value = if name.starts_with("pointer") {
+        serde_json::from_str(include_str!(
+            "../../apps/web-fixture/viewport-pointer/app.json"
+        ))
+        .unwrap()
     } else {
-        std::fs::copy(fixture().join("app.json"), app.join("app.json")).unwrap();
+        serde_json::from_slice(&std::fs::read(fixture().join("app.json")).unwrap()).unwrap()
+    };
+    if source.lines().any(|l| {
+        (l.starts_with("component ") || l.starts_with("routes ")) && !l.trim_end().ends_with(':')
+    }) {
+        manifest.as_object_mut().unwrap().remove("contractEdition");
     }
+    std::fs::write(app.join("app.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
     std::fs::write(app.join("app.contract"), source).unwrap();
     if name.starts_with("snapshot-") {
         std::fs::write(app.join("reply.json"), "\"Ready\"").unwrap();
@@ -366,9 +371,15 @@ component App
     }
 }
 fn emit(name: &str, source: &str, development: bool) {
+    let slate = source.contains("component App:");
+    let header = if slate {
+        "routes nav:\n"
+    } else {
+        "routes nav\n"
+    };
     for two in [false, true] {
         let source = format!(
-            "routes nav\n  home \"/\" render=build\n{}{source}",
+            "{header}  home \"/\" render=build\n{}{source}",
             if two {
                 "  away \"/away\" render=build\n"
             } else {
@@ -472,13 +483,13 @@ fn viewport_publication_pointer() {
     let repeated = eight_pointer_reads();
     let topology = pointer_style_with_topology();
     let compare = POINTER
-        .replace("  view\n", "  derive isCoarse = viewport.pointer == \"coarse\"\n  state answer = \"Unrecorded\"\n  action remember(coarse: bool)\n    answer = coarse ? \"coarse\" : \"other\"\n  view\n")
-        .replace("text viewport.pointer", "text (isCoarse ? \"coarse\" : \"other\")")
-        + "      button press=remember(isCoarse) testId=\"pointer-call\"\n        text \"list.addEventListener('change',platformChanged)\"\n      text answer testId=\"pointer-answer\"\n";
+        .replace("  view:\n", "  derive isCoarse = viewport.pointer == \"coarse\"\n  state answer = \"Unrecorded\"\n  def remember(coarse: bool):\n    answer = coarse ? \"coarse\" : \"other\"\n  view:\n")
+        .replace("text(viewport.pointer,", "text(isCoarse ? \"coarse\" : \"other\",")
+        + "      button(press=remember(isCoarse), testId=\"pointer-call\"):\n        text(\"list.addEventListener('change',platformChanged)\")\n      text(answer, testId=\"pointer-answer\")\n";
     let refused = POINTER.replace(
-        "  view\n",
-        "  state armed = false\n  action arm\n    armed = true\n  derive division = 100 / (armed && viewport.pointer != \"coarse\" ? 0 : 2)\n  view\n",
-    ) + "      button press=arm disabled=armed testId=\"pointer-arm\"\n        text \"Arm\"\n      text `${division}` testId=\"pointer-result\"\n";
+        "  view:\n",
+        "  state armed = false\n  def arm:\n    armed = true\n  derive division = 100 / (armed && viewport.pointer != \"coarse\" ? 0 : 2)\n  view:\n",
+    ) + "      button(press=arm, disabled=armed, testId=\"pointer-arm\"):\n        text(\"Arm\")\n      text(\"{division}\", testId=\"pointer-result\")\n";
     for development in [false, true] {
         let suffix = if development { "-dev" } else { "" };
         for (name, source) in [
@@ -495,18 +506,18 @@ fn viewport_publication_pointer() {
 }
 
 const TOPOLOGY_DECLARATIONS: &str =
-    "  devicePosture: string\n  horizontalViewportSegments: number\n  verticalViewportSegments: number\n";
+    "  devicePosture: string,\n  horizontalViewportSegments: int,\n  verticalViewportSegments: int,\n";
 
 fn pointer_style_with_topology() -> String {
     POINTER_STYLE.replace(
-        "  pointer: string\n",
-        &format!("  pointer: string\n{TOPOLOGY_DECLARATIONS}"),
+        "  pointer: string,\n",
+        &format!("  pointer: string,\n{TOPOLOGY_DECLARATIONS}"),
     )
 }
 
 #[test]
 fn viewport_pointer_css_refuses_an_empty_placeholder() {
-    let source = POINTER_STYLE.replace("as shape Window", "as shape Window else empty()");
+    let source = POINTER_STYLE.replace("= exactViewport()", "= exactViewport() else empty()");
     for development in [false, true] {
         let (_, result) = publish("pointer-style", &source, false, development);
         assert_ne!(
@@ -526,16 +537,16 @@ fn viewport_pointer_css_refuses_an_empty_placeholder() {
 
 #[test]
 fn viewport_pointer_css_ignores_unread_topology() {
-    for fields in ["  devicePosture: string\n", TOPOLOGY_DECLARATIONS] {
+    for fields in ["  devicePosture: string,\n", TOPOLOGY_DECLARATIONS] {
         let topology = POINTER_STYLE.replace(
-            "  pointer: string\n",
-            &format!("  pointer: string\n{fields}"),
+            "  pointer: string,\n",
+            &format!("  pointer: string,\n{fields}"),
         );
         // Keep the published source positions fixed when comparing executable bytes.
         let padding = fields.replace(|c: char| c != '\n', " ");
         let aligned = POINTER_STYLE.replace(
-            "  pointer: string\n",
-            &format!("  pointer: string\n{padding}"),
+            "  pointer: string,\n",
+            &format!("  pointer: string,\n{padding}"),
         );
         for development in [false, true] {
             let html = |source| {

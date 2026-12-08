@@ -595,12 +595,31 @@ impl<'a> CheckCtx<'a> {
                 out
             }
             Expr::Call { callee, args, span } => {
-                let _ = self.infer_expr(callee, None);
+                let method_recv = match callee.as_ref() {
+                    Expr::Field { base, field, .. } => {
+                        Some((self.infer_expr(base, None), field.as_str()))
+                    }
+                    _ => {
+                        let _ = self.infer_expr(callee, None);
+                        None
+                    }
+                };
                 let mut arg_tys = Vec::with_capacity(args.len());
                 for a in args {
                     arg_tys.push(self.infer_expr(a, None));
                 }
-                let out = if let Expr::Ident(cname, _) = callee.as_ref() {
+                let out = if let Some((bt, method)) = method_recv {
+                    match method {
+                        "indexOf" | "lastIndexOf" => Ty::Int,
+                        "includes" | "startsWith" | "endsWith" | "isEmpty" | "some" | "every" => {
+                            Ty::Bool
+                        }
+                        "trim" | "toLowerCase" | "toUpperCase" | "toString" | "toFixed"
+                        | "join" | "replace" | "padStart" | "padEnd" => Ty::Str,
+                        "slice" | "concat" | "filter" | "reverse" | "sortBy" => bt,
+                        _ => Ty::Unit,
+                    }
+                } else if let Expr::Ident(cname, _) = callee.as_ref() {
                     if let Some((param_tys, ret_ty)) = self.fns.get(cname).cloned() {
                         for (pt, (at, aexpr)) in param_tys.iter().zip(arg_tys.iter().zip(args)) {
                             self.check_id_compat(pt, at, aexpr.span(), &format!("call `{cname}`"));
@@ -611,11 +630,12 @@ impl<'a> CheckCtx<'a> {
                             "IntToFloat" | "performanceNow" | "round" | "floor" | "ceil" => {
                                 Ty::Float
                             }
-                            "truncToInt" | "roundToInt" | "floorToInt" => Ty::Int,
+                            "truncToInt" | "roundToInt" | "floorToInt" | "indexOf" => Ty::Int,
                             "Color" | "alpha" => Ty::Color,
-                            "trim" | "t" | "formatId" => Ty::Str,
-                            "isEmpty" => Ty::Bool,
-                            "clamp" | "min" | "max" | "abs" => {
+                            "trim" | "t" | "formatId" | "toLowerCase" | "toUpperCase"
+                            | "toString" | "toFixed" | "join" => Ty::Str,
+                            "isEmpty" | "includes" | "startsWith" | "endsWith" => Ty::Bool,
+                            "clamp" | "min" | "max" | "abs" | "slice" => {
                                 arg_tys.first().cloned().unwrap_or(Ty::Int)
                             }
                             s if s.starts_with("parseId<") => {

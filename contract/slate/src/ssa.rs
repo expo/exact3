@@ -25,6 +25,12 @@ pub trait CodeSymbols {
     fn derive_expr(&self, name: &str) -> Option<&DefExpr>;
     fn prop_derive_index(&self, name: &str) -> Option<u32>;
     fn param_index(&self, name: &str) -> Option<u16>;
+    fn item_depth(&self, _name: &str) -> Option<u16> {
+        None
+    }
+    fn index_depth(&self, _name: &str) -> Option<u16> {
+        None
+    }
     fn send_index(&self, name: &str) -> Option<(u32, String)>;
     fn record_write(&mut self, slot: u32);
 }
@@ -62,6 +68,10 @@ pub fn emit_pure_expr<S: CodeSymbols>(
                 asm.load_local(loc);
             } else if let Some(pidx) = syms.param_index(name) {
                 asm.load_param(pidx);
+            } else if let Some(depth) = syms.item_depth(name) {
+                asm.load_item(depth);
+            } else if let Some(depth) = syms.index_depth(name) {
+                asm.load_index(depth);
             } else if let Some(slot) = syms.slot_index(name) {
                 asm.load_slot(SlotsId(slot));
             } else if let Some(prop_drv) = syms.prop_derive_index(name) {
@@ -211,15 +221,6 @@ pub fn emit_pure_expr<S: CodeSymbols>(
                 emit_pure_expr(a, syms, locals, dirty_slots, asm);
             }
             match name.as_str() {
-                "trim" => {
-                    asm.call(exact_plan::Stdlib::Trim);
-                }
-                "clamp" => {
-                    asm.call(exact_plan::Stdlib::Clamp);
-                }
-                "round" => {
-                    asm.call(exact_plan::Stdlib::Round);
-                }
                 "IntToFloat" => {
                     asm.simple(Opcode::IntToFloat);
                 }
@@ -232,10 +233,13 @@ pub fn emit_pure_expr<S: CodeSymbols>(
                 "floorToInt" => {
                     asm.float_to_int(2);
                 }
-                _ if args.is_empty() => {
-                    asm.simple(Opcode::Unit);
+                other => {
+                    if let Some(f) = exact_plan::Stdlib::from_name(other) {
+                        asm.call(f);
+                    } else if args.is_empty() {
+                        asm.simple(Opcode::Unit);
+                    }
                 }
-                _ => {}
             }
         }
         DefExpr::List(items) => {
@@ -259,10 +263,126 @@ fn is_string_expr(e: &DefExpr) -> bool {
     matches!(e, DefExpr::Str(_) | DefExpr::Interpolated(_))
 }
 
-/// Emit a sequential `def` handler body using SSA `StoreLocal` slots, structured
-/// `returned: bool`, `AbortTurn`, and ONE final `StoreSlot` commit per modified slot!
+fn is_direct_store_body<S: CodeSymbols>(stmts: &[DefStmt], syms: &S) -> bool {
+    let mut written = BTreeSet::<&str>::new();
+    let mut lets = BTreeSet::<&str>::new();
+    for s in stmts {
+        match s {
+            DefStmt::Let(name, expr) => {
+                if !written.is_empty()
+                    && expr_reads_written(expr, &written, &lets, syms, &mut BTreeSet::new())
+                {
+                    return false;
+                }
+                lets.insert(name.as_str());
+            }
+            DefStmt::Assign(target, expr) => {
+                if written.contains(target.as_str()) || lets.contains(target.as_str()) {
+                    return false;
+                }
+                if !written.is_empty()
+                    && expr_reads_written(expr, &written, &lets, syms, &mut BTreeSet::new())
+                {
+                    return false;
+                }
+                written.insert(target.as_str());
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
+fn expr_reads_written<S: CodeSymbols>(
+    expr: &DefExpr,
+    written: &BTreeSet<&str>,
+    lets: &BTreeSet<&str>,
+    syms: &S,
+    visiting: &mut BTreeSet<String>,
+) -> bool {
+    match expr {
+        DefExpr::Ident(name) => {
+            if lets.contains(name.as_str()) {
+                return false;
+            }
+            if written.contains(name.as_str()) {
+                return true;
+            }
+            if let Some(dexpr) = syms.derive_expr(name) {
+                if visiting.insert(name.clone()) {
+                    let hit = expr_reads_written(dexpr, written, lets, syms, visiting);
+                    visiting.remove(name);
+                    return hit;
+                }
+                return true;
+            }
+            false
+        }
+        DefExpr::Interpolated(parts) | DefExpr::List(parts) => parts
+            .iter()
+            .any(|p| expr_reads_written(p, written, lets, syms, visiting)),
+        DefExpr::Unary(_, e) | DefExpr::Field(e, _) => {
+            expr_reads_written(e, written, lets, syms, visiting)
+        }
+        DefExpr::Binary(_, l, r) => {
+            expr_reads_written(l, written, lets, syms, visiting)
+                || expr_reads_written(r, written, lets, syms, visiting)
+        }
+        DefExpr::Ternary(c, y, n) => {
+            expr_reads_written(c, written, lets, syms, visiting)
+                || expr_reads_written(y, written, lets, syms, visiting)
+                || expr_reads_written(n, written, lets, syms, visiting)
+        }
+        DefExpr::Call(_, args) => args
+            .iter()
+            .any(|a| expr_reads_written(a, written, lets, syms, visiting)),
+        DefExpr::Record(fields) => fields
+            .iter()
+            .any(|(_, e)| expr_reads_written(e, written, lets, syms, visiting)),
+        DefExpr::Int(_)
+        | DefExpr::Float(_)
+        | DefExpr::Bool(_)
+        | DefExpr::Str(_)
+        | DefExpr::Null => false,
+    }
+}
+
+/// Emit a sequential `def` handler body using direct `StoreSlot` when statements
+/// have no intra-turn data hazards, or SSA `StoreLocal` slots + structured
+/// `returned: bool` + ONE final `StoreSlot` commit per modified slot (`LLP 1228.001` D1).
 pub fn emit_handler_body<S: CodeSymbols>(stmts: &[DefStmt], syms: &mut S) -> Asm {
     let mut asm = Asm::new();
+    if is_direct_store_body(stmts, syms) {
+        let empty = BTreeMap::new();
+        let mut locals = BTreeMap::<String, u16>::new();
+        let mut n_locals: u16 = 0;
+        for stmt in stmts {
+            match stmt {
+                DefStmt::Let(name, expr) => {
+                    emit_pure_expr(expr, syms, &locals, &empty, &mut asm);
+                    asm.bind_local();
+                    locals.insert(name.clone(), n_locals);
+                    n_locals += 1;
+                }
+                DefStmt::Assign(target, expr) => {
+                    emit_pure_expr(expr, syms, &locals, &empty, &mut asm);
+                    if let Some(slot_id) = syms.slot_index(target) {
+                        syms.record_write(slot_id);
+                        asm.store_slot(SlotsId(slot_id));
+                    } else {
+                        asm.simple(Opcode::Pop);
+                    }
+                }
+                _ => unreachable!(),
+            }
+        }
+        for _ in 0..n_locals {
+            asm.drop_local();
+        }
+        asm.simple(Opcode::Unit);
+        return asm;
+    }
+
     let mut written_slots = BTreeSet::<String>::new();
     let mut has_return = false;
     collect_stmt_effects(stmts, &mut written_slots, &mut has_return);

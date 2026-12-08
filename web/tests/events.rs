@@ -150,11 +150,14 @@ fn build_source(source: &str) -> (tempfile::TempDir, exact_op::Envelope) {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
     std::fs::create_dir(&app).unwrap();
-    std::fs::write(
-        app.join("app.json"),
-        include_str!("../../apps/web-fixture/events/app.json"),
-    )
-    .unwrap();
+    let mut manifest: serde_json::Value =
+        serde_json::from_str(include_str!("../../apps/web-fixture/events/app.json")).unwrap();
+    if source.lines().any(|l| {
+        (l.starts_with("component ") || l.starts_with("routes ")) && !l.trim_end().ends_with(':')
+    }) {
+        manifest.as_object_mut().unwrap().remove("contractEdition");
+    }
+    std::fs::write(app.join("app.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
     std::fs::write(app.join("app.contract"), source).unwrap();
     let result = exact_static_web::build(&exact_static_web::Build {
         app,
@@ -380,7 +383,12 @@ fn seeded_page_baseline_names_changed_page_and_bless_command() {
     recorded_directory_checks();
     let expected = publication_hashes("apps/hello");
     let seed = tempfile::tempdir().unwrap();
-    std::fs::write(seed.path().join("app.json"), std::fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", ""))
+    std::fs::write(
+        seed.path().join("app.json"),
+        std::fs::read_to_string(root().join("apps/hello/app.json"))
+            .unwrap()
+            .replace("  \"contractEdition\": \"slate-1\",\n", ""),
+    )
     .unwrap();
     std::fs::write(
         seed.path().join("app.contract"),
@@ -606,16 +614,12 @@ fn cases() -> serde_json::Value {
     ] {
         assert_eq!(html.matches(from).count(), 1, "seed hook {from}");
     }
-    let mut active_source = events::replace_once(
-        source,
-        "  resource entries = rows() as shape Row[] else empty()\n",
-        "",
-    )
-    .unwrap();
-    active_source = events::replace_once(&active_source, "      scroll scroll=moved height=100 width=200 overflow-x=\"auto\" overflow-y=\"auto\" testId=\"scroll\"\n        box height=800 width=600\n", "").unwrap();
+    let mut active_source =
+        events::replace_once(source, "  load entries: Row[] = rows() else empty()\n", "").unwrap();
+    active_source = events::replace_once(&active_source, "      scroll(scroll=moved, height=100, width=200, overflow-x=\"auto\", overflow-y=\"auto\", testId=\"scroll\"):\n        box(height=800, width=600)\n", "").unwrap();
     active_source = events::replace_once(
         &active_source,
-        "      text `${entries.length}` testId=\"rows\"\n",
+        "      text(\"{entries.length}\", testId=\"rows\")\n",
         "",
     )
     .unwrap();

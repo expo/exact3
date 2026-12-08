@@ -17,6 +17,11 @@ fn publish_options(
     let temp = tempfile::tempdir().unwrap();
     let manifest = include_str!("../../apps/web-fixture/shadow/app.json");
     let mut manifest: serde_json::Value = serde_json::from_str(manifest).unwrap();
+    if source.lines().any(|l| {
+        (l.starts_with("component ") || l.starts_with("routes ")) && !l.trim_end().ends_with(':')
+    }) {
+        manifest.as_object_mut().unwrap().remove("contractEdition");
+    }
     if let Some(scheme) = scheme {
         manifest["userInterfaceStyle"] = json!(scheme);
     }
@@ -218,9 +223,12 @@ fn shadow_routes() -> String {
 #[test]
 fn source_shadow_edit_prepares_the_candidate_document_scheme() {
     let app = tempfile::tempdir().unwrap();
+    let mut manifest: serde_json::Value =
+        serde_json::from_str(include_str!("../../apps/web-fixture/shadow/app.json")).unwrap();
+    manifest.as_object_mut().unwrap().remove("contractEdition");
     fs::write(
         app.path().join("app.json"),
-        include_str!("../../apps/web-fixture/shadow/app.json"),
+        serde_json::to_vec(&manifest).unwrap(),
     )
     .unwrap();
     let design =
@@ -270,9 +278,12 @@ fn source_shadow_edit_prepares_the_candidate_document_scheme() {
 #[test]
 fn token_edit_that_changes_live_shadow_alternatives_requires_rebuild() {
     let app = tempfile::tempdir().unwrap();
+    let mut manifest: serde_json::Value =
+        serde_json::from_str(include_str!("../../apps/web-fixture/shadow/app.json")).unwrap();
+    manifest.as_object_mut().unwrap().remove("contractEdition");
     fs::write(
         app.path().join("app.json"),
-        include_str!("../../apps/web-fixture/shadow/app.json"),
+        serde_json::to_vec(&manifest).unwrap(),
     )
     .unwrap();
     let design = "forma shadows\n\ntheme\n  ink = #555555\n  spare = #111111\n  shadow.rest: box-shadow = 0 2px 4px ink\n  shadow.raised: box-shadow = 3px -1px 4px 2px ink\n";
@@ -303,7 +314,12 @@ fn token_edit_that_changes_live_shadow_alternatives_requires_rebuild() {
 }
 
 fn build_routes(source: &str) -> String {
-    format!("routes nav\n  home \"/\" render=build\n  other \"/other\" render=build\n{source}")
+    let header = if source.contains("component Shadow:") {
+        "routes nav:\n"
+    } else {
+        "routes nav\n"
+    };
+    format!("{header}  home \"/\" render=build\n  other \"/other\" render=build\n{source}")
 }
 
 #[test]
@@ -324,7 +340,7 @@ fn two_build_routes_publish_the_same_local_shadow_region() {
         );
         record_html(temp.path(), other, "build-routes-other", development);
     }
-    let reads_router = source.replace("text \"Change shadow\"", "text top(nav).name");
+    let reads_router = source.replace("text(\"Change shadow\")", "text(nav.current.name)");
     let (temp, result) = publish("reads-router", &reads_router, false);
     assert!(!temp.path().join("site").exists());
     assert!(

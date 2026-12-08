@@ -5,8 +5,11 @@ fn main() {
     let contract_path = manifest_dir.join("terminal.contract");
     println!("cargo:rerun-if-changed={}", contract_path.display());
 
-    let plan = contract::compile_path_terminal(&contract_path)
-        .unwrap_or_else(|errs| panic!("compile apps/tui-fire/terminal.contract failed: {errs:?}"));
+    let plan = contract::compile_path_terminal_with_options(
+        &contract_path,
+        contract::CompileOptions::edition(contract::ContractEdition::Slate1),
+    )
+    .unwrap_or_else(|errs| panic!("compile apps/tui-fire/terminal.contract failed: {errs:?}"));
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     std::fs::write(out_dir.join("terminal.plan"), plan.encode())
         .expect("write compiled terminal.plan");

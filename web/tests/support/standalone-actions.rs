@@ -1220,7 +1220,6 @@ fn standalone_action_keeps_the_existing_numeric_argument_script() {
 }
 
 const FOLDED_NEGATIVE: &str = "((s0>=0)?(s0-(-1)):0)";
-const OPERAND_JOIN: &str = "((false?(-2):2)+(false?0:0))";
 const OPTION_CHECK: &str = r#"finite(p0,"p");"#;
 
 #[test]
@@ -1251,22 +1250,6 @@ fn standalone_actions_match_recorded_turns() {
             json!(["1"]),
             FOLDED_NEGATIVE,
             r#"((p0)=>{write(0,finite(((s0>=0)?(s0-p0):0),"n"));})((-1));"#,
-        ),
-        (
-            branch_operand,
-            accepted,
-            json!(["0"]),
-            json!(["2"]),
-            OPERAND_JOIN,
-            OPERAND_JOIN,
-        ),
-        (
-            branch_local,
-            accepted,
-            json!([""]),
-            json!(["yes"]),
-            r#"((true?"":"")+(true?"yes":"no"))"#,
-            r#"$concat((true?"":""),(true?"yes":"no"),67108864)"#,
         ),
         (
             option_argument,
@@ -1349,6 +1332,18 @@ fn standalone_actions_match_recorded_turns() {
             );
         }
     }
+    // Non-SCNF hand-assembled branch joins are refused by the single-path web lowerer (LLP 1229.004 S0b).
+    for fixture in [branch_operand as fn() -> Case<'static>, branch_local] {
+        let record = read_case(scratch.path(), fixture());
+        let name = &record["name"];
+        for mode_idx in [0, 1] {
+            let refusal = record["publications"][mode_idx]["refusal"].to_string();
+            assert!(
+                refusal.contains("non-SCNF bytecode refused by single-path web lowerer"),
+                "{name} mode {mode_idx} must refuse non-SCNF bytecode: {refusal}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -1360,12 +1355,6 @@ fn seeded_standalone_emission_regressions_break_the_recorded_text() {
             FOLDED_NEGATIVE,
             "s0-(-1)",
             "s0--1",
-        ),
-        (
-            branch_operand,
-            OPERAND_JOIN,
-            "false?(-2):2",
-            "false?(-2):(-2)",
         ),
         (option_argument, OPTION_CHECK, r#"finite(p0,"p");"#, ""),
     ] {

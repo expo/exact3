@@ -243,52 +243,26 @@ pub(super) fn call(
         Stdlib::Range,
         Stdlib::SortBy,
     ];
-    // Slate v1 optional stdlib helpers (linked strictly on demand; 0 B unused on apps/hello).
-    let slate_form = match f {
-        Stdlib::Scalars => Some("[...{0}].length"),
-        Stdlib::Utf16Length => Some("{0}.length"),
-        Stdlib::Utf8Bytes => Some("new TextEncoder().encode({0}).length"),
-        Stdlib::ScalarToUtf16 => Some("$s2u16({0},{1})"),
-        Stdlib::Utf16ToScalar => Some("$u162s({0},{1})"),
-        Stdlib::SliceScalars => Some("$sliceScalars({0},{1},{2})"),
-        Stdlib::Clamp => Some("$clamp({0},{1},{2})"),
-        Stdlib::ListLength => Some("{0}.length"),
-        _ => None,
-    };
-    let mut value = if let Some(form) = slate_form {
-        if let Some(helper) = function_helper(f) {
-            *traps |= matches!(helper, Helper::Clamp);
-            helper.require(plan);
+    let mut value = match function(f) {
+        Disposition::Lowered(_) if f == Stdlib::ToString && (args[0].js == "v" || scalarless) => {
+            Err("resource text needs a scalar projection".into())
         }
-        let option = optional_result(f);
-        Ok(Entry {
-            option,
-            ..entry(print(form, &args), !option)
-        })
-    } else {
-        match function(f) {
-            Disposition::Lowered(_)
-                if f == Stdlib::ToString && (args[0].js == "v" || scalarless) =>
-            {
-                Err("resource text needs a scalar projection".into())
+        Disposition::Lowered(form) => {
+            if let Some(helper) = function_helper(f) {
+                *traps |= matches!(helper, Helper::Range | Helper::Clamp);
+                helper.require(plan);
             }
-            Disposition::Lowered(form) => {
-                if let Some(helper) = function_helper(f) {
-                    *traps |= matches!(helper, Helper::Range);
-                    helper.require(plan);
-                }
-                let option = optional_result(f);
-                Ok(Entry {
-                    option,
-                    ..entry(print(form, &args), !option && !lists.contains(&f))
-                })
-            }
-            Disposition::Elsewhere(_) if plan.router.is_some() && f != Stdlib::PerformanceNow => {
-                let mut args = args.into_iter().map(|a| a.js).collect();
-                Ok(entry(crate::routes::call(plan, f, &mut args)?, false))
-            }
-            _ => Err(format!("resource standard function:{f:?}")),
+            let option = optional_result(f);
+            Ok(Entry {
+                option,
+                ..entry(print(form, &args), !option && !lists.contains(&f))
+            })
         }
+        Disposition::Elsewhere(_) if plan.router.is_some() && f != Stdlib::PerformanceNow => {
+            let mut args = args.into_iter().map(|a| a.js).collect();
+            Ok(entry(crate::routes::call(plan, f, &mut args)?, false))
+        }
+        _ => Err(format!("resource standard function:{f:?}")),
     }?;
     if ordered && super::calls::check(f) == super::calls::CallCheck::StringExtent {
         Helper::CheckedText.require(plan);

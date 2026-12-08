@@ -114,7 +114,7 @@ fn the_unnamed_icon_brief_introduces_a_new_compiled_name_and_keeps_activation() 
     assert!(!after.is_empty());
     let source = starter_source().replace(
         &format!("testId=\"{target}\""),
-        &format!("testId=\"{target}\" aria-label=\"{after}\""),
+        &format!("testId=\"{target}\", aria-label=\"{after}\""),
     );
     let (plan, warnings) = contract::compile_warned(&source);
     assert!(warnings.is_empty(), "{warnings:?}");

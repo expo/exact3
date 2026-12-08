@@ -100,6 +100,7 @@ pub enum DefViewNode {
     },
     Each {
         item: String,
+        index: Option<String>,
         list: DefExpr,
         key: DefExpr,
         body: Vec<DefViewNode>,
@@ -155,7 +156,21 @@ pub fn lower_hir_to_def_ir(
     check_no_holes(hir)?;
 
     let mut global_styles = BTreeMap::<String, StyleDecl>::new();
+    let mut global_types = BTreeMap::<String, Ty>::new();
     for m in &hir.modules {
+        for t in &m.types {
+            if matches!(t.body, crate::cst::TypeExpr::Sum(_)) {
+                global_types.insert(t.name.clone(), Ty::Named(t.name.clone()));
+            } else {
+                global_types.insert(
+                    t.name.clone(),
+                    crate::hir::resolve_type_expr(&t.body, &global_types),
+                );
+            }
+        }
+        for e in &m.enums {
+            global_types.insert(e.name.clone(), Ty::Named(e.name.clone()));
+        }
         for st in &m.styles {
             global_styles.insert(st.name.clone(), st.clone());
         }
@@ -222,7 +237,12 @@ pub fn lower_hir_to_def_ir(
                 params: d
                     .params
                     .iter()
-                    .map(|(pn, _)| (pn.clone(), Ty::Int))
+                    .map(|(pn, pty)| {
+                        (
+                            pn.clone(),
+                            crate::hir::resolve_type_expr(pty, &global_types),
+                        )
+                    })
                     .collect(),
                 when_guard: d
                     .when_guard
@@ -409,16 +429,24 @@ fn lower_expr(
         Expr::Field { base, field, .. } => {
             DefExpr::Field(Box::new(lower_expr(base, subst, diags)), field.clone())
         }
-        Expr::Call { callee, args, .. } => {
-            let name = match callee.as_ref() {
-                Expr::Ident(n, _) => n.clone(),
-                _ => String::new(),
-            };
-            DefExpr::Call(
-                name,
+        Expr::Call { callee, args, .. } => match callee.as_ref() {
+            Expr::Ident(n, _) => DefExpr::Call(
+                n.clone(),
                 args.iter().map(|a| lower_expr(a, subst, diags)).collect(),
-            )
-        }
+            ),
+            Expr::Field { base, field, .. } => {
+                let mut all_args = Vec::with_capacity(args.len() + 1);
+                all_args.push(lower_expr(base, subst, diags));
+                for a in args {
+                    all_args.push(lower_expr(a, subst, diags));
+                }
+                DefExpr::Call(field.clone(), all_args)
+            }
+            _ => DefExpr::Call(
+                String::new(),
+                args.iter().map(|a| lower_expr(a, subst, diags)).collect(),
+            ),
+        },
         Expr::Index { base, index, .. } => DefExpr::Call(
             "at".into(),
             vec![
@@ -756,6 +784,7 @@ fn lower_view_nodes(
             }
             ViewNode::For {
                 item,
+                index,
                 list,
                 key,
                 body,
@@ -765,6 +794,9 @@ fn lower_view_nodes(
                 let list_e = lower_expr(list, &local_subst, ctx.diags);
                 let mut body_subst = local_subst.clone();
                 body_subst.insert(item.clone(), DefExpr::Ident(item.clone()));
+                if let Some(idx) = index {
+                    body_subst.insert(idx.clone(), DefExpr::Ident(idx.clone()));
+                }
                 let key_e = key
                     .as_ref()
                     .map(|k| lower_expr(k, &body_subst, ctx.diags))
@@ -773,6 +805,7 @@ fn lower_view_nodes(
                 let empty_nodes = lower_view_nodes(empty, &local_subst, active_frags, ctx);
                 out.push(DefViewNode::Each {
                     item: item.clone(),
+                    index: index.clone(),
                     list: list_e,
                     key: key_e,
                     body: body_nodes,

@@ -18,9 +18,17 @@ fn build_mode(source: &str, development: bool) -> (tempfile::TempDir, exact_op::
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
     std::fs::create_dir(&app).unwrap();
-    std::fs::copy(
-        root().join("apps/web-fixture/wprops/app.json"),
+    let json = std::fs::read_to_string(root().join("apps/web-fixture/wprops/app.json")).unwrap();
+    let legacy = source
+        .lines()
+        .any(|l| l.starts_with("component ") && !l.trim_end().ends_with(':'));
+    std::fs::write(
         app.join("app.json"),
+        if legacy {
+            json.replace("  \"contractEdition\": \"slate-1\",\n", "")
+        } else {
+            json
+        },
     )
     .unwrap();
     std::fs::write(app.join("app.contract"), source).unwrap();
@@ -134,20 +142,20 @@ fn wprops_feature_costs_hold_their_ratchets() {
             "wprops_image_state",
             include_str!("../../apps/web-fixture/wprops/state.contract"),
             include_str!("../../apps/web-fixture/wprops/state.contract")
-                .replace("image source", "image \"/first.svg\""),
+                .replace("image(source,", "image(\"/first.svg\","),
         ),
         (
             "wprops_image",
             include_str!("../../apps/web-fixture/wprops/images.contract"),
             include_str!("../../apps/web-fixture/wprops/images.contract")
-                .replace("image product.image", "image \"/first.svg\""),
+                .replace("image(product.image,", "image(\"/first.svg\","),
         ),
         (
             "wprops_reference",
             include_str!("../../apps/web-fixture/wprops/references.contract"),
             include_str!("../../apps/web-fixture/wprops/references.contract")
-                .replace(" aria-controls=\"details\"", "")
-                .replace(" id=\"details\"", ""),
+                .replace("(aria-controls=#details)", "")
+                .replace(", id=\"details\"", ""),
         ),
     ] {
         let (temp, result) = build(source);
@@ -323,7 +331,7 @@ fn wprops_repeated_alerts_publish() {
 }
 #[test]
 fn wprops_raster_tint_keeps_its_named_mask_dependency() {
-    for source in ["component Raster\n  view\n    image \"/first.svg\" width=40 height=20 -exact-tint-color=\"#ff0000\"\n".to_string(),include_str!("../../apps/web-fixture/wprops/images.contract").replace("alt=\"Product\"","alt=\"Product\" -exact-tint-color=\"#ff0000\"")] {
+    for source in ["component Raster\n  view\n    image \"/first.svg\" width=40 height=20 -exact-tint-color=\"#ff0000\"\n".to_string(),include_str!("../../apps/web-fixture/wprops/images.contract").replace("alt=\"Product\"","alt=\"Product\", -exact-tint-color=#ff0000")] {
         let (_,result)=build(&source);
         assert_ne!(result.exit_code,0);
         assert!(format!("{:?}",result.findings).contains("template image mask"));

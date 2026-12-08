@@ -442,14 +442,15 @@ impl RegionInst {
         u.refusal_point("switch")?;
         if let Some(i) = want {
             frame.region = Some(region.0);
-            let arm_id = u.sites.view().region_arms(region).get(i).copied();
-            if let Some(id) = arm_id.filter(|id| owns_slots(plan, *id)) {
-                let slots: RowSlots = Rc::new(RefCell::new(BTreeMap::new()));
-                frame.region = Some(region.0);
-                frame.row = Some(slots.clone());
-                init_owned(u, id, &slots, &with_frame(frames, frame.scope()))?;
+            if let Some(arm_id) = u.sites.view().region_arms(region).get(i).copied() {
+                if owns_slots(plan, arm_id) {
+                    let slots: RowSlots = Rc::new(RefCell::new(BTreeMap::new()));
+                    frame.region = Some(region.0);
+                    frame.row = Some(slots.clone());
+                    init_owned(u, arm_id, &slots, &with_frame(frames, frame.scope()))?;
+                }
+                *roots = realize(u, None, Some(arm_id), &with_frame(frames, frame.scope()))?;
             }
-            *roots = realize(u, None, arm_id, &with_frame(frames, frame.scope()))?;
         }
         Ok(true)
     }

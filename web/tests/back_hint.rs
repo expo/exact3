@@ -23,7 +23,7 @@ fn navigation_back_is_an_inert_browser_history_hint() {
     std::fs::write(
         plain.join("app.contract"),
         include_str!("../../apps/web-fixture/back-hint/app.contract")
-            .replace(" navigationBack=\"back\"", ""),
+            .replace("(navigationBack=\"back\")", ""),
     )
     .unwrap();
     let baseline = build(&Build {
@@ -55,11 +55,10 @@ fn focus_guide_keeps_the_native_hint_and_emits_no_web_bytes() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
     std::fs::create_dir(&app).unwrap();
-    std::fs::write(
-        app.join("app.json"),
-        include_str!("../../apps/web-fixture/back-hint/app.json"),
-    )
-    .unwrap();
+    let mut manifest: serde_json::Value =
+        serde_json::from_str(include_str!("../../apps/web-fixture/back-hint/app.json")).unwrap();
+    manifest.as_object_mut().unwrap().remove("contractEdition");
+    std::fs::write(app.join("app.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
     let mut documents = Vec::new();
     for (index, hint) in ["", " focusGuide=\"auto\"", " focusGuide=guide"]
         .into_iter()

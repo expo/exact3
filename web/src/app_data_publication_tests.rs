@@ -1,7 +1,7 @@
 use crate::{build, Build};
 use std::{fs, path::Path};
 
-const RESOURCE: &str = "resource answer = countLetters(\"aaaaaabc\") as shape number";
+const RESOURCE: &str = "load answer: int = countLetters(\"aaaaaabc\")";
 
 fn fixture() -> &'static Path {
     Path::new(concat!(
@@ -191,9 +191,9 @@ fn app_data_refuses_ineligible_functions_and_carried_calls_by_name() {
         }
     }
     for (index, declaration) in [
-        r#"resource answer = countLetters(searchParam(top(nav), "q")) as shape number"#,
-        "state text = \"aaaaaabc\"\n  action write(newText: string)\n    text = newText\n  resource answer = countLetters(text) as shape number",
-        "action refreshAnswer\n    refresh answer\n  resource answer = countLetters(\"aaaaaabc\") as shape number",
+        r#"load answer: int = countLetters(searchParam(nav.current, "q"))"#,
+        "state text = \"aaaaaabc\"\n  def write(newText: string):\n    text = newText\n  load answer: int = countLetters(text)",
+        "def refreshAnswer:\n    reload answer\n  load answer: int = countLetters(\"aaaaaabc\")",
     ].into_iter().enumerate() {
         let app = temp.path().join(format!("variable-{index}"));
         copy_fixture(&app, declaration);
@@ -267,10 +267,10 @@ fn app_data_projects_settled_status_and_leaves_authored_text_alone() {
     copy_fixture(&app, RESOURCE);
     let path = app.join("app.contract");
     let contract = fs::read_to_string(&path).unwrap();
-    let at = "        link href=path(\"quiet\")";
+    let at = "        link(href=path(\"quiet\")):";
     assert_eq!(contract.matches(at).count(), 1);
-    let status = r#"        text "export function countLetters" testId="authored-module-text"
-        text `${current(answer)}:${pending(answer)}:${failed(answer)}` testId="settled-status"
+    let status = r#"        text("export function countLetters", testId="authored-module-text")
+        text("{answer.current}:{answer.pending}:{answer.failed}", testId="settled-status")
 "#;
     fs::write(&path, contract.replacen(at, &format!("{status}{at}"), 1)).unwrap();
     for development in [false, true] {

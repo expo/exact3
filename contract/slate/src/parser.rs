@@ -103,6 +103,19 @@ impl Parser {
         }
     }
 
+    /// Parse a CSS/view property name, including vendor-prefixed names such as `-exact-tint-color`.
+    pub(crate) fn expect_prop_name(&mut self, what: &str) -> String {
+        if self.peek().kind == TokenKind::Minus
+            && self.peek_at(1).kind == TokenKind::Ident
+            && !self.peek_at(1).spaced
+        {
+            self.bump();
+            format!("-{}", self.bump().text)
+        } else {
+            self.expect_ident(what)
+        }
+    }
+
     pub(crate) fn skip_newlines(&mut self) {
         while self.eat(TokenKind::Newline) {}
     }
@@ -592,7 +605,7 @@ impl Parser {
                         states.push((st, block));
                     } else {
                         let pspan = self.peek().span;
-                        let pname = self.expect_ident("style property");
+                        let pname = self.expect_prop_name("style property");
                         self.expect(TokenKind::Eq, "`=`");
                         let val = self.parse_expr_in(ExprMode::StyleValue);
                         props.push((pname, val, pspan));
@@ -790,12 +803,24 @@ impl Parser {
                         source = format!("{source}.{method}");
                     }
                     let args = self.parse_call_args();
+                    let mut for_each = None;
                     let mut when_gate = None;
                     let mut remote_profile = None;
                     let mut fallback = None;
                     let mut keep = false;
                     loop {
-                        if self.eat_kw("when") {
+                        if self.eat_kw("for") {
+                            let item = self.expect_ident("loop item");
+                            if !self.eat_kw("in") {
+                                self.diags.push(SlateDiag::new(
+                                    "S007",
+                                    "expected `in` after `for` item in `load`",
+                                    self.peek().span,
+                                ));
+                            }
+                            let list = self.parse_expr();
+                            for_each = Some((item, list));
+                        } else if self.eat_kw("when") {
                             when_gate = Some(self.parse_expr());
                         } else if self.eat_kw("as") {
                             let _ = self.eat_kw("remote");
@@ -814,6 +839,7 @@ impl Parser {
                         ty,
                         source,
                         args,
+                        for_each,
                         when_gate,
                         remote_profile,
                         fallback,
@@ -930,6 +956,8 @@ impl Parser {
                 policy = SendPolicyKind::Exclusive;
             } else if self.eat_kw("latest") {
                 policy = SendPolicyKind::Latest;
+            } else if self.eat_kw("parallel") {
+                policy = SendPolicyKind::Parallel;
             } else if self.eat_kw("queue") {
                 let mut cap = 1u8;
                 if self.eat(TokenKind::LParen) {

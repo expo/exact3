@@ -73,6 +73,8 @@ fn token_edit_publications() {
     let large = std::env::var_os("EXACT_TOKEN_EDIT_LARGE")
         .is_some()
         .then_some(5_000);
+    let legacy_manifest = include_str!("../../apps/forma-starter/app.json")
+        .replace("  \"contractEdition\": \"slate-1\",\n", "");
     for count in [0, 8, 64, 512].into_iter().chain(large) {
         let app = temp.path().join(count.to_string());
         fs::create_dir(&app).unwrap();
@@ -80,11 +82,11 @@ fn token_edit_publications() {
             fs::copy(starter.join(name), app.join(name)).unwrap();
         }
         let authored = fs::read_to_string(starter.join("app.contract")).unwrap();
-        let anchor = "testId=\"starter-primary\" press=increment";
+        let anchor = "testId=\"starter-primary\", press=increment";
         assert_eq!(authored.matches(anchor).count(), 1);
-        let before = authored.replace(anchor, &format!("{anchor} opacity=1"))
+        let before = authored.replace(anchor, &format!("{anchor}, opacity=1"))
             + &(0..count)
-                .map(|i| format!("      text \"Retained\" testId=\"retained-{i}\"\n"))
+                .map(|i| format!("      text(\"Retained\", testId=\"retained-{i}\")\n"))
                 .collect::<String>();
         let after = before.replace("opacity=1", "opacity=0.8");
         publish(&app, &dest.join(count.to_string()), &before, &after);
@@ -93,7 +95,7 @@ fn token_edit_publications() {
         let name = format!("keyed-{count}");
         let app = temp.path().join(&name);
         fs::create_dir(&app).unwrap();
-        fs::copy(starter.join("app.json"), app.join("app.json")).unwrap();
+        fs::write(app.join("app.json"), &legacy_manifest).unwrap();
         let covered = include_str!("fixtures/turn-covered.contract");
         let input = "input value=draft";
         let visits = "      for t in nav.tabs";
@@ -118,7 +120,7 @@ fn token_edit_publications() {
         let name = format!("index-{count}");
         let app = temp.path().join(&name);
         fs::create_dir(&app).unwrap();
-        fs::copy(starter.join("app.json"), app.join("app.json")).unwrap();
+        fs::write(app.join("app.json"), &legacy_manifest).unwrap();
         let before = format!(
             r#"routes nav
   tab home "/"
@@ -151,7 +153,7 @@ component App
         let name = format!("viewport-{count}");
         let app = temp.path().join(&name);
         fs::create_dir(&app).unwrap();
-        fs::copy(starter.join("app.json"), app.join("app.json")).unwrap();
+        fs::write(app.join("app.json"), &legacy_manifest).unwrap();
         let before = format!(
             r#"shape Window
   width: number
@@ -175,7 +177,7 @@ component App
         let name = format!("shared-{count}");
         let app = temp.path().join(&name);
         fs::create_dir(&app).unwrap();
-        fs::copy(starter.join("app.json"), app.join("app.json")).unwrap();
+        fs::write(app.join("app.json"), &legacy_manifest).unwrap();
         let mut before = String::from(
             "style Pad\n  padding=12\ncomponent App\n  state count = 0\n  action add\n    count = count + 1\n  view\n    column\n      button press=add\n        text `${count}`\n",
         );
@@ -193,7 +195,7 @@ component App
     }
     let mode = temp.path().join("mode-edit");
     fs::create_dir(&mode).unwrap();
-    fs::copy(starter.join("app.json"), mode.join("app.json")).unwrap();
+    fs::write(mode.join("app.json"), &legacy_manifest).unwrap();
     fs::write(
         mode.join("app.forma"),
         "forma mode
@@ -229,7 +231,7 @@ theme
     );
     let region = temp.path().join("cold-region");
     fs::create_dir(&region).unwrap();
-    fs::copy(starter.join("app.json"), region.join("app.json")).unwrap();
+    fs::write(region.join("app.json"), &legacy_manifest).unwrap();
     fs::write(
         region.join("app.contract"),
         r#"routes nav
@@ -263,7 +265,7 @@ component App
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let marker = temp.path().join("marker");
     fs::create_dir(&marker).unwrap();
-    fs::copy(starter.join("app.json"), marker.join("app.json")).unwrap();
+    fs::write(marker.join("app.json"), &legacy_manifest).unwrap();
     let before = include_str!("fixtures/token-shape.contract");
     publish(
         &marker,
@@ -322,7 +324,7 @@ component App
 
     let cold_counter = temp.path().join("cold-counter");
     fs::create_dir(&cold_counter).unwrap();
-    fs::copy(starter.join("app.json"), cold_counter.join("app.json")).unwrap();
+    fs::write(cold_counter.join("app.json"), &legacy_manifest).unwrap();
     let counter = before
         .replace(
             "  view\n",
@@ -383,7 +385,7 @@ component App
 
     let conditional = temp.path().join("conditional-token");
     fs::create_dir(&conditional).unwrap();
-    fs::copy(starter.join("app.json"), conditional.join("app.json")).unwrap();
+    fs::write(conditional.join("app.json"), &legacy_manifest).unwrap();
     fs::write(
         conditional.join("app.contract"),
         r#"routes nav
@@ -423,7 +425,7 @@ component App
 
     let pointer = temp.path().join("pointer-rule");
     fs::create_dir(&pointer).unwrap();
-    fs::copy(starter.join("app.json"), pointer.join("app.json")).unwrap();
+    fs::write(pointer.join("app.json"), &legacy_manifest).unwrap();
     let before = include_str!("../../apps/web-fixture/viewport-pointer/style/app.contract");
     let after = before
         .replace("\"red\"", "\"green\"")
@@ -434,7 +436,8 @@ component App
 #[test]
 fn resident_publications_select_optional_paint_helpers() {
     let app = tempfile::tempdir().unwrap();
-    let manifest = include_str!("../../apps/forma-starter/app.json");
+    let manifest = include_str!("../../apps/forma-starter/app.json")
+        .replace("  \"contractEdition\": \"slate-1\",\n", "");
     fs::write(app.path().join("app.json"), manifest).unwrap();
     let controls = "    button\n      text \"Button\"\n";
     let shadow = "    text \"Shadow\" box-shadow=\"0px 2px 4px #555555\"\n";

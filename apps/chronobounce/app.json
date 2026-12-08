@@ -1,4 +1,5 @@
 {
+  "contractEdition": "slate-1",
   "app": {
     "id": "org.exact3.chronobounce",
     "name": "ChronoBounce"

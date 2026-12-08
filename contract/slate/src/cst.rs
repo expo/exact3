@@ -257,6 +257,7 @@ pub struct SourceDecl {
     pub method: String,
     pub headers: Vec<(String, String)>,
     pub body_json: bool,
+    pub graphql: Option<String>,
     pub pointer: Option<String>,
     pub remote_profile: Option<String>,
     pub span: Span,
@@ -351,6 +352,7 @@ pub struct LoadDecl {
     pub ty: Option<TypeExpr>,
     pub source: String,
     pub args: Vec<Expr>,
+    pub for_each: Option<(String, Expr)>,
     pub when_gate: Option<Expr>,
     pub remote_profile: Option<String>,
     pub fallback: Option<Expr>,
@@ -363,6 +365,7 @@ pub enum SendPolicyKind {
     Exclusive,
     Latest,
     Queue(u8),
+    Parallel,
 }
 
 #[derive(Clone, Debug)]

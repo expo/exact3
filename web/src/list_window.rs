@@ -1373,11 +1373,11 @@ mod tests {
     #[test]
     fn kept_ports_follows_the_published_measured_lists() {
         let fixture = include_str!("../../apps/web-fixture/list-window/app.contract");
-        let measured = fixture.replace("row height=96", "row height=(position == 0 ? 100 : 96)");
-        let element = measured.replace("max-height=\"none\"", "height=480 overflow-y=\"auto\"");
-        let list = element.find("          list virtualized=").unwrap();
+        let measured = fixture.replace("row(height=96", "row(height=(position == 0 ? 100 : 96)");
+        let element = measured.replace("max-height=\"none\"", "height=480, overflow-y=\"auto\"");
+        let list = element.find("          list(virtualized=").unwrap();
         let pruned = format!(
-            "{}          if false\n{}          else\n            view\n",
+            "{}          if false:\n{}          else:\n            view\n",
             &element[..list],
             element[list..]
                 .lines()

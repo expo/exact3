@@ -121,9 +121,19 @@ fn journey(source: &str) -> Value {
 fn publication(source: &str) -> (exact_op::Envelope, PathBuf, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("app.contract"), source).unwrap();
-    std::fs::copy(
-        root().join("apps/web-fixture/requests/app.json"),
+    let mut manifest: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(root().join("apps/web-fixture/requests/app.json")).unwrap(),
+    )
+    .unwrap();
+    if source
+        .lines()
+        .any(|l| l.starts_with("component ") && !l.trim_end().ends_with(':'))
+    {
+        manifest.as_object_mut().unwrap().remove("contractEdition");
+    }
+    std::fs::write(
         dir.path().join("app.json"),
+        serde_json::to_vec(&manifest).unwrap(),
     )
     .unwrap();
     let out = dir.path().join("site");

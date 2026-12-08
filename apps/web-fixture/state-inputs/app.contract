@@ -1,46 +1,45 @@
-shape Item
-  id: number
-  title: string
-source loadRows() as shape Item[]
+type Item = {
+  id: int,
+  title: string,
+}
+
+source loadRows() -> Item[]:
   url "https://initializers.example/rows"
-component App
+
+component App:
   state base = "base"
   state copied = base + "!"
   state shown = true
-  resource rows = loadRows() as shape Item[] else empty()
-  action toggle
-    shown = not shown
-  action reload
-    refresh rows
-  view
-    column
-      text copied testId="copied"
+  load rows: Item[] = loadRows() else empty()
+  def toggle:
+    shown = !shown
+  def reloadRows:
+    reload rows
+  view:
+    column:
+      text(copied, testId="copied")
       Summary(seed=rows.length.toString())
-      button press=toggle testId="toggle"
-        text "Toggle"
-      button press=reload testId="reload"
-        text "Reload"
-      if shown
-        for row in rows key=row.id
+      button(press=toggle, testId="toggle"):
+        text("Toggle")
+      button(press=reloadRows, testId="reload"):
+        text("Reload")
+      if shown:
+        for row in rows key=row.id:
           Editor(seed=row.title, identity=row.id.toString())
-component Editor
-  props
-    seed: string
-    identity: string
+
+component Editor(seed: string, identity: string):
   state value = seed
   state copied = value + "!"
-  action edit
+  def edit:
     value = value + "+"
-  view
-    column
-      text value testId=`value-${identity}`
-      text copied testId=`copied-${identity}`
-      button press=edit testId=`edit-${identity}`
-        text "Edit"
+  view:
+    column:
+      text(value, testId="value-{identity}")
+      text(copied, testId="copied-{identity}")
+      button(press=edit, testId="edit-{identity}"):
+        text("Edit")
 
-component Summary
-  props
-    seed: string
+component Summary(seed: string):
   state snapshot = seed
-  view
-    text snapshot testId="summary"
+  view:
+    text(snapshot, testId="summary")

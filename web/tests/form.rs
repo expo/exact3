@@ -161,7 +161,15 @@ fn published(app: &Path, out: &Path, development: bool) -> String {
 fn derived_fixture(root: &Path, name: &str, source: &str) -> PathBuf {
     let app = root.join(name);
     std::fs::create_dir(&app).unwrap();
-    std::fs::copy(fixture().join("app.json"), app.join("app.json")).unwrap();
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(fixture().join("app.json")).unwrap()).unwrap();
+    if source
+        .lines()
+        .any(|l| l.starts_with("component ") && !l.trim_end().ends_with(':'))
+    {
+        manifest.as_object_mut().unwrap().remove("contractEdition");
+    }
+    std::fs::write(app.join("app.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
     std::fs::write(app.join("app.contract"), source).unwrap();
     app
 }
@@ -170,7 +178,7 @@ const FORM_SOURCE: &str = include_str!("../../apps/web-fixture/form/app.contract
 
 fn without_slice(source: &str) -> String {
     let (before, after) = source
-        .split_once("address.slice(at + 1, address.length).includes")
+        .split_once("address.slice(at + 1, address.scalars).includes")
         .unwrap();
     format!("{before}address.includes{after}")
 }
@@ -200,18 +208,18 @@ fn cold_source(state: &Value) -> String {
 }
 
 fn retained_source(size: usize) -> String {
-    let rest = FORM_SOURCE.strip_prefix("component App\n").unwrap();
+    let rest = FORM_SOURCE.strip_prefix("component App:\n").unwrap();
     let mut source = format!(
-        r#"component App
+        r#"component App:
   state retained = "Kept"
-  action updateRetained
+  def updateRetained:
     retained = "Changed"
-{rest}      button press=updateRetained
-        text "Update retained values"
+{rest}      button(press=updateRetained):
+        text("Update retained values")
 "#
     );
     for id in 0..size {
-        source.push_str(&format!("      text retained testId=\"retained-{id}\"\n"));
+        source.push_str(&format!("      text(retained, testId=\"retained-{id}\")\n"));
     }
     source
 }
@@ -529,7 +537,10 @@ component App
 fn the_small_emitter_names_every_refused_operation_on_the_same_node() {
     let scratch = tempfile::tempdir().unwrap();
     let app = scratch.path();
-    std::fs::copy(fixture().join("app.json"), app.join("app.json")).unwrap();
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(fixture().join("app.json")).unwrap()).unwrap();
+    manifest.as_object_mut().unwrap().remove("contractEdition");
+    std::fs::write(app.join("app.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
     std::fs::write(
         app.join("app.contract"),
         r#"component App

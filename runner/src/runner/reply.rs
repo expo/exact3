@@ -572,17 +572,15 @@ impl<D: DataSource> Runner<D> {
                 let slot = self.mutation_slot(m)?;
                 self.land_write(p.target, p.write, &value);
                 // A parallel send's reply concluding after a later send's
-                // leaves the slot and the failure (LLP 1161.000 D4).
+                // leaves the slot, failure, continuation and refreshes untouched
+                // (`LLP 1229.002` D2.4).
                 if self.conclude_send(p.target) {
                     self.failed_mut[m] = None;
                     self.slots[slot] = Value::some(value);
-                }
-                self.landed.push(m);
-                // The reply landed: what the mutation changed is asked again
-                // in this commit (LLP 1054.000.000 D1); its write shows until
-                // that answer lands.
-                for r in self.declared_refreshes(m) {
-                    self.force_refresh(r);
+                    self.landed.push(m);
+                    for r in self.declared_refreshes(m) {
+                        self.force_refresh(r);
+                    }
                 }
             }
         }

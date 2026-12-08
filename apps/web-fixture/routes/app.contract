@@ -1,85 +1,86 @@
 // URL state is read from the router; only the item route owns local state.
-routes nav
-  home "/"
+routes nav:
+  home "/":
     about "/about"
     item "/items/:id"
     person "/people/:person"
 
-shape Item
-  id: string
-  title: string
+type Item = {
+  id: string,
+  title: string,
+}
 
-source read(id: string) as shape Item
+source read(id: string) -> Item:
   url "https://routes.example/items/{id}"
 
-component Routes
-  derive entry = top(nav)
+component Routes:
+  derive entry = nav.current
   derive query = searchParam(entry, "q")
   derive order = searchParam(entry, "sort")
   derive identity = entry.name == "item" ? entry.params.id : ""
-  resource item = read(identity) when identity != "" as shape Item else empty()
-  mutation saved as shape Item refreshes item
+  load item: Item = read(identity) when identity != "" else empty()
+  send saved(id: string): Item = read(id) refreshes item
   state count = 0
   state destination = ""
-  action choose(value: string)
+  def choose(value: string):
     destination = value
-  action refreshItem
-    refresh item
-  action save
-    send saved = read(identity)
-  action pushTo(url: string)
+  def refreshItem:
+    reload item
+  def save:
+    start saved(identity)
+  def pushTo(url: string):
     nav = push(nav, url)
-  action replaceTo(url: string)
+  def replaceTo(url: string):
     nav = replace(nav, url)
-  action goTo(url: string)
+  def goTo(url: string):
     nav = go(nav, url)
-  action openTo(url: string)
+  def openTo(url: string):
     nav = open(nav, url)
-  action increment
+  def increment:
     count = count + 1
-  action next
+  def next:
     nav = push(nav, "/items/b?q=second")
-  action replaceItem
+  def replaceItem:
     nav = replace(nav, "/items/b?q=replaced")
-  action refused
+  def refused:
     nav = push(nav, "/items/b?unread=1")
-  view
-    column
-      text entry.url testId="url"
-      text query testId="query"
-      text order testId="sort"
-      input value=destination input=choose testId="destination" aria-label="Destination"
-      button press=pushTo(destination) testId="push"
-        text "Push"
-      button press=replaceTo(destination) testId="replaceTo"
-        text "Replace destination"
-      button press=goTo(destination) testId="go"
-        text "Go"
-      button press=openTo(destination) testId="open"
-        text "Open"
-      button press=increment appearance="none" disabled=true testId="unavailable"
-        text "Unavailable"
-      if entry.name == "home"
-        text "Home" testId="heading"
-      if entry.name == "about"
-        text "About" testId="heading"
-      if entry.name == "person"
-        text entry.params.person testId="heading"
-      if entry.name == "item"
-        text item.title testId="heading"
-        text `${pending(item)}` testId="pending"
-        text `${failed(item)}` testId="failed"
-        text `${count}` testId="count"
-        button press=increment testId="increment"
-          text "Increment"
-        button press=next testId="next"
-          text "Next"
-        button press=replaceItem testId="replace"
-          text "Replace"
-        button press=refused testId="refused"
-          text "Refuse unread parameter"
-      button press=refreshItem testId="refresh"
-        text "Refresh item"
-      button press=save testId="save"
-        text "Save"
-      text "End" testId="end" height=1800
+  view:
+    column:
+      text(entry.url, testId="url")
+      text(query, testId="query")
+      text(order, testId="sort")
+      input(value=destination, input=choose, testId="destination", aria-label="Destination")
+      button(press=pushTo(destination), testId="push"):
+        text("Push")
+      button(press=replaceTo(destination), testId="replaceTo"):
+        text("Replace destination")
+      button(press=goTo(destination), testId="go"):
+        text("Go")
+      button(press=openTo(destination), testId="open"):
+        text("Open")
+      button(press=increment, appearance="none", disabled=true, testId="unavailable"):
+        text("Unavailable")
+      if entry.name == "home":
+        text("Home", testId="heading")
+      if entry.name == "about":
+        text("About", testId="heading")
+      if entry.name == "person":
+        text(entry.params.person, testId="heading")
+      if entry.name == "item":
+        text(item.title, testId="heading")
+        text("{item.pending}", testId="pending")
+        text("{item.failed}", testId="failed")
+        text("{count}", testId="count")
+        button(press=increment, testId="increment"):
+          text("Increment")
+        button(press=next, testId="next"):
+          text("Next")
+        button(press=replaceItem, testId="replace"):
+          text("Replace")
+        button(press=refused, testId="refused"):
+          text("Refuse unread parameter")
+      button(press=refreshItem, testId="refresh"):
+        text("Refresh item")
+      button(press=save, testId="save"):
+        text("Save")
+      text("End", testId="end", height=1800)

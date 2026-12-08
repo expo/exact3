@@ -22,9 +22,9 @@ pub fn manifest(app: &str, file: &str) -> toml::Value {
 #[allow(dead_code)]
 pub fn web_plan() -> Plan {
     let source = read("web-fixture", "app.contract")
-        .replace("use FixtureArticle from \"./article.contract\"", "")
-        .replace(" fetchpriority=\"high\"", "");
-    let article = read("web-fixture", "article.contract").replace(" loading=\"lazy\"", "");
+        .replace("use { FixtureArticle } from \"./article.contract\"", "")
+        .replace(", fetchpriority=\"high\"", "");
+    let article = read("web-fixture", "article.contract").replace(", loading=\"lazy\"", "");
     let (plan, warnings) = contract::compile_warned(&format!("{source}\n{article}"));
     assert!(warnings.is_empty(), "{warnings:?}");
     plan.unwrap_or_else(|error| panic!("{error}"))
@@ -42,9 +42,9 @@ pub fn entry_plan(entry: &str) -> Plan {
 #[allow(dead_code)]
 pub fn starter_source() -> String {
     read("forma-starter", "app.contract")
-        .replace(" aria-label=\"Add an action\"", "")
+        .replace(", aria-label=\"Add an action\"", "")
         .replace(
-            " color=\"control.accent\" border-radius=\"control.radius\"",
+            ", color=\"control.accent\", border-radius=\"control.radius\"",
             "",
         )
 }
@@ -55,7 +55,7 @@ pub fn starter_source() -> String {
 pub fn starter_plan() -> Plan {
     let source = starter_source().replace(
         "testId=\"starter-icon\"",
-        "testId=\"starter-icon\" aria-label=\"Add an action\"",
+        "testId=\"starter-icon\", aria-label=\"Add an action\"",
     );
     contract::compile(&source).unwrap_or_else(|error| panic!("{error}"))
 }

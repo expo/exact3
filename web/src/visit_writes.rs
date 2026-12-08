@@ -676,7 +676,7 @@ impl Graph {
                     let tested = pop(&mut stack)?;
                     let otherwise = (op.op == JumpIfNone).then_some(tested);
                     branches.push(Branch {
-                        end: usize::MAX,
+                        end: id,
                         base: stack.len(),
                         callbacks: callbacks.len(),
                         locals: locals.len(),

@@ -1,16 +1,17 @@
-source answer() as shape number
+source answer() -> int:
   url "https://fixture.example/answer"
-component App
-  resource value = answer() as shape number else empty()
+
+component App:
+  load value: int = answer() else empty()
   state count = 0
-  action run
+  def run:
     focus()
     count = performanceNow()
-  view
-    column
-      image "symbol:sf/flag.checkered"
-      if false
-        column aria-controls="absent"
-          text "Hidden"
-      button press=run
-        text "Run"
+  view:
+    column:
+      image("symbol:sf/flag.checkered")
+      if false:
+        column(aria-controls="absent"):
+          text("Hidden")
+      button(press=run):
+        text("Run")

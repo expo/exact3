@@ -42,12 +42,14 @@ pub fn publish_with_cold_entries(
 ) -> Vec<Option<String>> {
     let app = root.join("apps").join(id);
     fs::create_dir_all(&app).unwrap();
-    let template = include_str!("../../../apps/hello/app.json").replace("  \"contractEdition\": \"slate-1\",\n", "").into_bytes();
+    let template = include_str!("../../../apps/hello/app.json")
+        .replace("  \"contractEdition\": \"slate-1\",\n", "")
+        .into_bytes();
     let mut fields = manifest_fields.into_iter().peekable();
     if fields.peek().is_none() {
         fs::write(app.join("app.json"), template).unwrap();
     } else {
-        let mut manifest: Value = serde_json::from_slice(template).unwrap();
+        let mut manifest: Value = serde_json::from_slice(&template).unwrap();
         for (key, value) in fields {
             manifest[key] = value;
         }

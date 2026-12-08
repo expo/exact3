@@ -15,8 +15,8 @@
     "fixture": "204",
     "edits": [
       {
-        "from": "if(success&&mutation.then)",
-        "to": "if(mutation.then)"
+        "from": "if(mutation.then)mutation.due=sample();}}",
+        "to": "}if(mutation.then)mutation.due=sample();}"
       }
     ],
     "browser": true
@@ -120,8 +120,8 @@
     "automatic": false,
     "edits": [
       {
-        "to": "if(success&&mutation.then){const original=mutation.then,values=read();mutation.then=()=>{const current=read();restore(values);original();restore(current)};mutation.due=sample();}",
-        "from": "if(success&&mutation.then)mutation.due=sample();"
+        "to": "if(mutation.then){const original=mutation.then,values=read();mutation.then=()=>{const current=read();restore(values);original();restore(current)};mutation.due=sample();}",
+        "from": "if(mutation.then)mutation.due=sample();"
       }
     ]
   },
@@ -131,8 +131,8 @@
     "automatic": false,
     "edits": [
       {
-        "to": "head={mutation:index,source,args,number:++sequence};if(mutation.blocked)throw Error('blocked');",
-        "from": "head={mutation:index,source,args,number:++sequence};"
+        "to": "head={mutation:index,source,args,number:++sequence},_=(()=>{if(mutation.blocked)throw Error('blocked');})(),",
+        "from": "head={mutation:index,source,args,number:++sequence},"
       },
       {
         "to": "if(mutation.waiting.length>=64){mutation.blocked=true;throw Error('queue full');}",
@@ -146,8 +146,8 @@
     "automatic": false,
     "edits": [
       {
-        "to": "r.pending=true;r.active=",
-        "from": "r.pending=true;r.failed=false;r.failure=null;r.active="
+        "to": "r.pending=true;r.k=k;r.active=",
+        "from": "r.pending=true;r.failed=false;r.failure=null;r.k=k;r.active="
       }
     ]
   },
@@ -413,8 +413,8 @@
     "fixture": "assignment-refused",
     "edits": [
       {
-        "from": "if(m.active.length)ended.add(writes[i]);",
-        "to": "ended.add(writes[i]);"
+        "from": "if(writes[i]>=0)mutations[writes[i]].failure=null;",
+        "to": "if(writes[i]>=0){mutations[writes[i]].failure=null;for(const r of mutations[writes[i]].refresh)forced.add(r);}"
       }
     ]
   },

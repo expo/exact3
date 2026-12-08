@@ -73,33 +73,43 @@ pub(crate) fn can_compile_direct_pic(path: Option<&Path>, m: &SlateModule) -> bo
 fn view_needs_full_stack(nodes: &[ViewNode]) -> bool {
     for n in nodes {
         match n {
-            ViewNode::Element { tag, children, .. } => {
-                if matches!(
-                    tag.as_str(),
-                    "svg"
-                        | "path"
-                        | "circle"
-                        | "rect"
-                        | "line"
-                        | "canvas"
-                        | "video"
-                        | "audio"
-                        | "list"
-                        | "scroll"
-                        | "remote-surface"
-                        | "widget-surface"
-                        | "link"
-                        | "time"
-                        | "markdown"
-                        | "outlet"
-                        | "table"
-                        | "iframe"
-                        | "picture"
-                        | "dialog"
-                        | "select"
-                        | "textarea"
-                        | "progress"
-                ) || view_needs_full_stack(children)
+            ViewNode::Element {
+                tag,
+                attrs,
+                children,
+                ..
+            } => {
+                let needs_full_attr = attrs
+                    .iter()
+                    .any(|a| matches!(a.name.as_str(), "font" | "box-shadow" | "shadow"));
+                if needs_full_attr
+                    || matches!(
+                        tag.as_str(),
+                        "svg"
+                            | "path"
+                            | "circle"
+                            | "rect"
+                            | "line"
+                            | "canvas"
+                            | "video"
+                            | "audio"
+                            | "list"
+                            | "scroll"
+                            | "remote-surface"
+                            | "widget-surface"
+                            | "link"
+                            | "time"
+                            | "markdown"
+                            | "outlet"
+                            | "table"
+                            | "iframe"
+                            | "picture"
+                            | "dialog"
+                            | "select"
+                            | "textarea"
+                            | "progress"
+                    )
+                    || view_needs_full_stack(children)
                 {
                     return true;
                 }
@@ -409,6 +419,7 @@ struct CompCtx {
     sends: BTreeMap<String, SendDecl>,
     nav_name: Option<String>,
     collections: BTreeSet<String>,
+    writes: BTreeSet<String>,
 }
 
 fn desugar_module(m: &SlateModule, orig_src: &str) -> (String, Vec<u32>) {
@@ -773,6 +784,9 @@ fn emit_source_decl(em: &mut Emitter<'_>, s: &SourceDecl, indent: usize) {
     if s.body_json {
         em.push_line(ln, indent + 1, "body json");
     }
+    if let Some(gql) = &s.graphql {
+        em.push_line(ln, indent + 1, &format!("graphql \"{}\"", escape_str(gql)));
+    }
     if let Some(ptr) = &s.pointer {
         em.push_line(ln, indent + 1, &format!("pointer \"{}\"", escape_str(ptr)));
     }
@@ -803,7 +817,12 @@ fn emit_style_decl(em: &mut Emitter<'_>, st: &StyleDecl, indent: usize) {
         );
     }
     for (state_name, props) in &st.states {
-        em.push_line(ln, indent + 1, &format!(":{state_name} {{"));
+        let prefix = if state_name == "placeholder" {
+            "::"
+        } else {
+            ":"
+        };
+        em.push_line(ln, indent + 1, &format!("{prefix}{state_name} {{"));
         for (pk, pv, psp) in props {
             em.push_line(
                 em.line_of(psp.start),
@@ -888,15 +907,46 @@ fn stmt_span(s: &Stmt) -> contract_slate::hir_api::Span {
     }
 }
 
+fn shadow_pattern(p: &MatchPattern, subst: &mut BTreeMap<String, String>) {
+    match p {
+        MatchPattern::Outcome { binders, .. } => {
+            for b in binders {
+                subst.remove(b);
+            }
+        }
+        MatchPattern::Variant { args, .. } => {
+            for a in args {
+                shadow_pattern(a, subst);
+            }
+        }
+        MatchPattern::Ident(n, _) => {
+            subst.remove(n);
+        }
+        _ => {}
+    }
+}
+
 fn lower_pure_stmts_to_expr(stmts: &[Stmt]) -> String {
+    lower_pure_stmts_with_subst(stmts, &BTreeMap::new())
+}
+
+fn lower_pure_stmts_with_subst(stmts: &[Stmt], subst: &BTreeMap<String, String>) -> String {
     let Some((first, rest)) = stmts.split_first() else {
         return "none".into();
     };
     match first {
         Stmt::Return { expr: Some(e), .. } | Stmt::Expr { expr: e, .. } => {
-            emit_expr_plain(e, false)
+            emit_expr_plain_subst(e, false, subst)
         }
         Stmt::Return { expr: None, .. } => "none".into(),
+        Stmt::Let { name, expr, .. } => {
+            let mut next = subst.clone();
+            next.insert(
+                name.clone(),
+                format!("({})", emit_expr_plain_subst(expr, false, subst)),
+            );
+            lower_pure_stmts_with_subst(rest, &next)
+        }
         Stmt::IfLet {
             name,
             expr,
@@ -904,12 +954,14 @@ fn lower_pure_stmts_to_expr(stmts: &[Stmt]) -> String {
             else_body,
             ..
         } => {
-            let subj = emit_expr_plain(expr, false);
-            let then_e = lower_pure_stmts_to_expr(then_body);
+            let subj = emit_expr_plain_subst(expr, false, subst);
+            let mut then_subst = subst.clone();
+            then_subst.remove(name);
+            let then_e = lower_pure_stmts_with_subst(then_body, &then_subst);
             let else_e = if !else_body.is_empty() {
-                lower_pure_stmts_to_expr(else_body)
+                lower_pure_stmts_with_subst(else_body, subst)
             } else {
-                lower_pure_stmts_to_expr(rest)
+                lower_pure_stmts_with_subst(rest, subst)
             };
             format!("match {subj} {{ case some({name}) => {then_e}, case none => {else_e} }}")
         }
@@ -921,39 +973,45 @@ fn lower_pure_stmts_to_expr(stmts: &[Stmt]) -> String {
             ..
         } => {
             let mut out = if !else_body.is_empty() {
-                lower_pure_stmts_to_expr(else_body)
+                lower_pure_stmts_with_subst(else_body, subst)
             } else {
-                lower_pure_stmts_to_expr(rest)
+                lower_pure_stmts_with_subst(rest, subst)
             };
             for (ec, eb) in elif_branches.iter().rev() {
-                let c = emit_expr_plain(ec, false);
-                let b = lower_pure_stmts_to_expr(eb);
+                let c = emit_expr_plain_subst(ec, false, subst);
+                let b = lower_pure_stmts_with_subst(eb, subst);
                 out = format!("({c} ? {b} : {out})");
             }
-            let c = emit_expr_plain(cond, false);
-            let b = lower_pure_stmts_to_expr(then_body);
+            let c = emit_expr_plain_subst(cond, false, subst);
+            let b = lower_pure_stmts_with_subst(then_body, subst);
             format!("({c} ? {b} : {out})")
         }
         Stmt::Match { subject, arms, .. } => {
-            let subj = emit_expr_plain(subject, false);
+            let subj = emit_expr_plain_subst(subject, false, subst);
             let ps: Vec<String> = arms
                 .iter()
                 .map(|(p, b)| {
+                    let mut arm_subst = subst.clone();
+                    shadow_pattern(p, &mut arm_subst);
                     format!(
                         "case {} => {}",
                         emit_pattern(p),
-                        lower_pure_stmts_to_expr(b)
+                        lower_pure_stmts_with_subst(b, &arm_subst)
                     )
                 })
                 .collect();
             format!("match {subj} {{ {} }}", ps.join(", "))
         }
-        _ => lower_pure_stmts_to_expr(rest),
+        _ => lower_pure_stmts_with_subst(rest, subst),
     }
 }
 
 fn emit_component(em: &mut Emitter<'_>, comp: &ComponentDecl, nav_name: Option<&str>) {
     let ln = em.line_of(comp.span.start);
+    let mut writes = BTreeSet::new();
+    for def in &comp.defs {
+        collect_write_names(&def.body, &em.collection_names, &mut writes);
+    }
     let ctx = CompCtx {
         loads: comp.loads.iter().map(|l| l.name.clone()).collect(),
         sends: comp
@@ -963,6 +1021,7 @@ fn emit_component(em: &mut Emitter<'_>, comp: &ComponentDecl, nav_name: Option<&
             .collect(),
         nav_name: nav_name.map(str::to_string),
         collections: em.collection_names.clone(),
+        writes,
     };
 
     let header = if comp.props.is_empty() {
@@ -1036,6 +1095,9 @@ fn emit_component(em: &mut Emitter<'_>, comp: &ComponentDecl, nav_name: Option<&
         let lln = em.line_of(ld.span.start);
         let args: Vec<String> = ld.args.iter().map(|a| emit_expr(a, &ctx, false)).collect();
         let mut line = format!("resource {} = {}({})", ld.name, ld.source, args.join(", "));
+        if let Some((item, list)) = &ld.for_each {
+            line.push_str(&format!(" for {item} in {}", emit_expr(list, &ctx, false)));
+        }
         if let Some(g) = &ld.when_gate {
             line.push_str(&format!(" when {}", emit_expr(g, &ctx, false)));
         }
@@ -1087,18 +1149,19 @@ fn emit_component(em: &mut Emitter<'_>, comp: &ComponentDecl, nav_name: Option<&
         }
         if matches!(sd.policy, SendPolicyKind::Queue(_)) {
             line.push_str(" queue");
+        } else if matches!(sd.policy, SendPolicyKind::Parallel) {
+            line.push_str(" parallel");
         }
         if !sd.refreshes.is_empty() {
             line.push_str(&format!(" refreshes {}", sd.refreshes.join(", ")));
         }
         if let Some(th) = &sd.then_action {
             line.push_str(&format!(" then {th}"));
-        } else if on_err_handlers.contains_key(&sd.name)
+        } else if on_ok_handlers.contains_key(&sd.name)
+            || on_err_handlers.contains_key(&sd.name)
             || on_settled_handlers.contains_key(&sd.name)
         {
             line.push_str(&format!(" then __on_{}_settled", sd.name));
-        } else if on_ok_handlers.contains_key(&sd.name) {
-            line.push_str(&format!(" then __on_{}_ok", sd.name));
         }
         em.push_line(sln, 1, &line);
     }
@@ -1194,59 +1257,40 @@ fn emit_component(em: &mut Emitter<'_>, comp: &ComponentDecl, nav_name: Option<&
         let ok_decl = on_ok_handlers.get(&target).copied();
         let err_decl = on_err_handlers.get(&target).copied();
         let settled_decl = on_settled_handlers.get(&target).copied();
-        if err_decl.is_some() || settled_decl.is_some() {
-            let oln = em.line_of(ok_decl.or(err_decl).or(settled_decl).unwrap().span.start);
-            em.push_line(oln, 1, &format!("action __on_{target}_settled {{"));
-            if ok_decl.is_some() || err_decl.is_some() {
-                let ok_param = ok_decl
-                    .and_then(|d| d.params.first().cloned())
-                    .unwrap_or_else(|| "_".into());
-                em.push_line(oln, 2, &format!("match {target} {{"));
-                em.push_line(oln, 3, &format!("case some({ok_param}) {{"));
-                if let Some(ok_d) = ok_decl {
-                    for stmt in &ok_d.body {
-                        emit_stmt(em, stmt, &ctx, 4);
-                    }
-                }
-                em.push_line(oln, 3, "}");
-                em.push_line(oln, 3, "case none {");
-                if let Some(err_d) = err_decl {
-                    for stmt in &err_d.body {
-                        emit_stmt(em, stmt, &ctx, 4);
-                    }
-                }
-                em.push_line(oln, 3, "}");
-                em.push_line(oln, 2, "}");
-            }
-            if let Some(set_d) = settled_decl {
-                for stmt in &set_d.body {
-                    emit_stmt(em, stmt, &ctx, 2);
+        let oln = em.line_of(ok_decl.or(err_decl).or(settled_decl).unwrap().span.start);
+        em.push_line(oln, 1, &format!("action __on_{target}_settled {{"));
+        if ok_decl.is_some() || err_decl.is_some() {
+            let ok_param = ok_decl
+                .and_then(|d| d.params.first().cloned())
+                .unwrap_or_else(|| "_".into());
+            em.push_line(oln, 2, &format!("match {target} {{"));
+            em.push_line(oln, 3, &format!("case some({ok_param}) {{"));
+            if let Some(ok_d) = ok_decl {
+                for stmt in &ok_d.body {
+                    emit_stmt(em, stmt, &ctx, 4);
                 }
             }
-            em.push_line(oln, 1, "}");
-        } else if let Some(on_decl) = ok_decl {
-            let oln = em.line_of(on_decl.span.start);
-            let reply_name = on_decl
-                .params
-                .first()
-                .cloned()
-                .unwrap_or_else(|| "reply".into());
-            let reply_ty = ctx
-                .sends
-                .get(&target)
-                .and_then(|s| s.ty.as_ref().or_else(|| em.source_ret_types.get(&s.source)))
-                .map(emit_type)
-                .unwrap_or_else(|| "string".into());
-            em.push_line(
-                oln,
-                1,
-                &format!("action __on_{target}_ok({reply_name}: {reply_ty}) {{"),
-            );
-            for stmt in &on_decl.body {
+            em.push_line(oln, 3, "}");
+            em.push_line(oln, 3, "case none {");
+            if let Some(err_d) = err_decl {
+                if let Some(err_p) = err_d.params.first() {
+                    if err_p != "_" {
+                        em.push_line(oln, 4, &format!("let {err_p} = failure({target})"));
+                    }
+                }
+                for stmt in &err_d.body {
+                    emit_stmt(em, stmt, &ctx, 4);
+                }
+            }
+            em.push_line(oln, 3, "}");
+            em.push_line(oln, 2, "}");
+        }
+        if let Some(set_d) = settled_decl {
+            for stmt in &set_d.body {
                 emit_stmt(em, stmt, &ctx, 2);
             }
-            em.push_line(oln, 1, "}");
         }
+        em.push_line(oln, 1, "}");
     }
 
     for frag in &comp.fragments {

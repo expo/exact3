@@ -1,5 +1,5 @@
-routes nav
-  tab home "/"
+routes nav:
+  tab home "/":
     collection "/collections/:collection"
     product "/products/:id"
     other "/other"
@@ -7,74 +7,82 @@ routes nav
   tab cart "/cart"
   notfound
 
-shape Product
-  id: number
-  price: string
+type Product = {
+  id: int,
+  price: string,
+}
 
-shape Card
-  id: number
-  price: string
+type Card = {
+  id: int,
+  price: string,
+}
 
-shape Group
-  cards: Card[]
+type Group = {
+  cards: Card[],
+}
 
-source products() as shape Product[]
+source products() -> Product[]:
   url "https://turn.example/products"
 
-source add() as shape Product
+source add() -> Product:
   url "https://turn.example/cart"
   method "POST"
 
-fn card(p: Product): Card = Card(id=p.id, price=(match parseNumber(p.price) { case some(price) => price.toFixed(2), case none => "-" }))
-fn groups(cards: Card[]): Group[] = range(ceil(cards.length / 4)).map(i => Group(cards=cards.slice(i * 4, i * 4 + 4)))
+fn fmtPrice(raw: string) -> string:
+  if let price = parseNumber(raw):
+    return price.toFixed(2)
+  return "-"
 
-component App
+fn card(p: Product) -> Card = Card(id=p.id, price=fmtPrice(p.price))
+fn groups(cards: Card[]) -> Group[] = range(ceil(cards.length / 4)).map(i => Group(cards=cards.slice(i * 4, i * 4 + 4)))
+
+component App:
   state quantity = "1"
-  action edit(value: string)
+  def edit(value: string):
     quantity = value
-  resource products = products() as shape Product[] else empty()
-  mutation saved as shape Product then added
-  derive rows = top(nav).params.collection == "hidden" ? [] : groups(products.map(p => card(p)))
-  action added
+  load products: Product[] = products() else empty()
+  send saved(): Product = add() then added
+  derive rows = nav.current.params.collection == "hidden" ? [] : groups(products.map(p => card(p)))
+  def added:
     nav = select(nav, "home")
-  action save
-    send saved = add()
-  action refresh
-    refresh products
-  action pick(name: string)
+  def save:
+    start saved()
+  def refresh:
+    reload products
+  def pick(name: string):
     nav = select(nav, name)
-  action open(id: number)
-    nav = push(nav, path("product", `${id}`))
-  action other
+  def open(id: int):
+    nav = push(nav, path("product", "{id}"))
+  def other:
     nav = push(nav, "/other")
-  view
-    main navigationKey=`${top(nav).id}`
-      button press=pick("home") testId="home"
-        text "Home"
-      button press=pick("search") testId="search"
-        text "Search"
-      button press=save testId="save"
-        text "Add"
-      button press=refresh testId="refresh"
-        text "Refresh"
-      button press=other testId="other"
-        text "Other"
-      button press=open(0) testId="product"
-        text "Product"
-      text top(nav).name testId="route"
-      text `${pending(saved)}` testId="pending"
-      text `${pending(products)}` testId="loading"
-      if top(nav).name == "product"
-        aside testId="product-detail"
-          text "Product"
-          text top(nav).params.id testId="product-id"
-      column testId="rows"
-        for group, index in rows key=index
-          column
-            for item in group.cards key=item.id
-              column
-                button press=open(item.id) testId=`open-${item.id}`
-                  text item.price testId=`price-${item.id}`
-                if item.id == 0
-                  input value=quantity input=edit testId="quantity" aria-label="Quantity"
-                  text quantity testId="accepted"
+  view:
+    main(navigationKey="{nav.current.id}"):
+      button(press=pick("home"), testId="home"):
+        text("Home")
+      button(press=pick("search"), testId="search"):
+        text("Search")
+      button(press=save, testId="save"):
+        text("Add")
+      button(press=refresh, testId="refresh"):
+        text("Refresh")
+      button(press=other, testId="other"):
+        text("Other")
+      button(press=open(0), testId="product"):
+        text("Product")
+      text(nav.current.name, testId="route")
+      text("{saved.pending}", testId="pending")
+      text("{products.pending}", testId="loading")
+      if nav.current.name == "product":
+        aside(testId="product-detail"):
+          text("Product")
+          text(nav.current.params.id, testId="product-id")
+      column(testId="rows"):
+        for group, index in rows key=index:
+          column:
+            for item in group.cards key=item.id:
+              column:
+                button(press=open(item.id), testId="open-{item.id}"):
+                  text(item.price, testId="price-{item.id}")
+                if item.id == 0:
+                  input(value=quantity, input=edit, testId="quantity", aria-label="Quantity")
+                  text(quantity, testId="accepted")

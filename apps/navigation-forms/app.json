@@ -1,4 +1,5 @@
 {
   "name": "Navigation and Forms",
+  "contractEdition": "slate-1",
   "app": { "id": "com.exact.navigation-forms", "name": "Navigation and Forms" }
 }

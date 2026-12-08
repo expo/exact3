@@ -8,8 +8,7 @@ exact --static-web build . --out dist
 
 Choose an output directory that does not exist. Exact publishes it after the build succeeds.
 
-Open `dist/index.html` in your browser to see the first page. To follow links between pages with literal paths, serve the output directory with any static file server. Configure the server to return `404.html` with HTTP status 404 for unknown paths.
-From an Exact checkout, run `exact --static-web build APP --out dist --json > dist.json` and `bun host/web/serve.mjs --publication dist` to serve the publication with its recorded per-document Content Security Policy. The server requires a valid build envelope adjacent to the publication directory.
+Open `dist/index.html` in your browser to see the first page. To follow links between pages with literal paths, serve the output directory with any static file server configured to return `404.html` with HTTP status 404 for unknown paths. From an Exact checkout, run `exact --static-web build APP --out dist --json > dist.json` and `bun host/web/serve.mjs --publication dist` to serve the publication with its recorded per-document Content Security Policy (requires a valid build envelope adjacent to the publication directory).
 
 If you are building Exact from source, see the [checkout instructions](README.md).
 
@@ -149,7 +148,8 @@ The tables show how Contract elements and styles map to the web. Some properties
 | `circle`, `clipPath`, `defs`, `ellipse`, `filter`, `foreignObject`, `g`, `line`, `linearGradient`, `marker`, `mask`, `path` | SVG element of the same name |
 | `pattern`, `polygon`, `polyline`, `radialGradient`, `rect`, `stop`, `svg`, `symbol`, `tspan`, `use` | SVG element of the same name |
 | `link` | `<a>` |
-| `blockquote`, `box`, `column`, `list`, `p`, `row`, `scroll`, `text`, `view` | `<div>` |
+| `blockquote`, `box`, `column`, `list`, `p`, `row`, `scroll`, `text`, `view`, `widget-surface` | `<div>` |
+| `remote-surface` | `<exact-slot>` |
 | `image` | `<img>` |
 | `input type="checkbox"`, `input type="range"` | `<input>` |
 

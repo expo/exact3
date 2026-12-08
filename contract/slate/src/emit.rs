@@ -317,6 +317,7 @@ struct DefEmitter<'a> {
     action_indices: BTreeMap<String, u32>,
     guard_derive_indices: BTreeMap<String, u32>,
     active_params: BTreeMap<String, u16>,
+    item_stack: Vec<(String, Option<String>)>,
     pending_writes: Vec<u32>,
 }
 
@@ -440,6 +441,24 @@ impl CodeSymbols for DefEmitter<'_> {
         self.active_params.get(name).copied()
     }
 
+    fn item_depth(&self, name: &str) -> Option<u16> {
+        self.item_stack
+            .iter()
+            .rev()
+            .enumerate()
+            .find_map(|(depth, (item, _))| (item == name).then_some(depth as u16))
+    }
+
+    fn index_depth(&self, name: &str) -> Option<u16> {
+        self.item_stack
+            .iter()
+            .rev()
+            .enumerate()
+            .find_map(|(depth, (_, index))| {
+                (index.as_deref() == Some(name)).then_some(depth as u16)
+            })
+    }
+
     fn send_index(&self, _name: &str) -> Option<(u32, String)> {
         None
     }
@@ -492,6 +511,7 @@ fn emit_single_def(
         action_indices: BTreeMap::new(),
         guard_derive_indices: BTreeMap::new(),
         active_params: BTreeMap::new(),
+        item_stack: Vec::new(),
         pending_writes: Vec::new(),
     };
 
@@ -683,27 +703,59 @@ fn emit_view_node(node: &DefViewNode, em: &mut DefEmitter<'_>) {
                 let mut a = Asm::new();
                 emit_pure_expr(txt, em, &empty_locals, &empty_dirty, &mut a);
                 let expr = em.push_asm(a);
+                let positional_prop = match tag.as_str() {
+                    "image" | "img" => PropId::ImageSource,
+                    "iframe" | "video" => PropId::Src,
+                    _ => PropId::Text,
+                };
                 em.art.bindings.push(BindingsRow {
                     kind: BindingKind::Prop,
-                    id: PropId::Text as u16,
+                    id: positional_prop as u16,
                     expr,
                     written: false,
                 });
             }
+            let mut authored_props = std::collections::BTreeSet::<u16>::new();
+            let mut authored_styles = std::collections::BTreeSet::<u16>::new();
             for DefAttr { name, value } in attrs {
                 if let Some(ev) = lookup_event_kind(name) {
-                    if let DefExpr::Ident(hname) = value {
-                        if let Some(&aid) = em.action_indices.get(hname) {
-                            em.art.handlers.push(HandlersRow {
-                                event: ev,
-                                action: ActionsId(aid),
-                                args: ArgsRange { start: 0, len: 0 },
-                            });
-                            continue;
+                    match value {
+                        DefExpr::Ident(hname) => {
+                            if let Some(&aid) = em.action_indices.get(hname) {
+                                em.art.handlers.push(HandlersRow {
+                                    event: ev,
+                                    action: ActionsId(aid),
+                                    args: ArgsRange { start: 0, len: 0 },
+                                });
+                                continue;
+                            }
                         }
+                        DefExpr::Call(callee, args) => {
+                            if let Some(&aid) = em.action_indices.get(callee) {
+                                let a_start = em.art.args.len() as u32;
+                                for arg in args {
+                                    let mut a = Asm::new();
+                                    emit_pure_expr(arg, em, &empty_locals, &empty_dirty, &mut a);
+                                    let expr = em.push_asm(a);
+                                    em.art.args.push(ArgsRow { expr });
+                                }
+                                let a_len = em.art.args.len() as u32 - a_start;
+                                em.art.handlers.push(HandlersRow {
+                                    event: ev,
+                                    action: ActionsId(aid),
+                                    args: ArgsRange {
+                                        start: a_start,
+                                        len: a_len,
+                                    },
+                                });
+                                continue;
+                            }
+                        }
+                        _ => {}
                     }
                 }
                 if let Some(pid) = lookup_prop_id(name) {
+                    authored_props.insert(pid as u16);
                     let mut a = Asm::new();
                     emit_pure_expr(value, em, &empty_locals, &empty_dirty, &mut a);
                     let expr = em.push_asm(a);
@@ -714,8 +766,108 @@ fn emit_view_node(node: &DefViewNode, em: &mut DefEmitter<'_>) {
                         written: false,
                     });
                 } else if let Some(sid) = lookup_style_id(name) {
+                    authored_styles.insert(sid as u16);
                     let mut a = Asm::new();
                     emit_pure_expr(value, em, &empty_locals, &empty_dirty, &mut a);
+                    let expr = em.push_asm(a);
+                    em.art.bindings.push(BindingsRow {
+                        kind: BindingKind::Style,
+                        id: sid as u16,
+                        expr,
+                        written: false,
+                    });
+                }
+            }
+            let fixed_props: &[(PropId, &str)] = match tag.as_str() {
+                "main" | "header" | "nav" | "section" | "footer" | "article" | "aside"
+                | "dialog" | "hr" | "time" | "textarea" => &[(PropId::SemanticTag, tag.as_str())],
+                "ul" | "ol" => &[
+                    (PropId::SemanticTag, tag.as_str()),
+                    (PropId::AccessibilityRole, "list"),
+                ],
+                "li" => &[
+                    (PropId::SemanticTag, "li"),
+                    (PropId::AccessibilityRole, "listitem"),
+                ],
+                "strong" => &[(PropId::SemanticTag, "strong")],
+                "em" => &[(PropId::SemanticTag, "em")],
+                "p" => &[(PropId::AccessibilityRole, "paragraph")],
+                "h1" => &[
+                    (PropId::AccessibilityRole, "heading"),
+                    (PropId::AccessibilityHeadingLevel, "1"),
+                ],
+                "h2" => &[
+                    (PropId::AccessibilityRole, "heading"),
+                    (PropId::AccessibilityHeadingLevel, "2"),
+                ],
+                "h3" => &[
+                    (PropId::AccessibilityRole, "heading"),
+                    (PropId::AccessibilityHeadingLevel, "3"),
+                ],
+                "h4" => &[
+                    (PropId::AccessibilityRole, "heading"),
+                    (PropId::AccessibilityHeadingLevel, "4"),
+                ],
+                "h5" => &[
+                    (PropId::AccessibilityRole, "heading"),
+                    (PropId::AccessibilityHeadingLevel, "5"),
+                ],
+                "h6" => &[
+                    (PropId::AccessibilityRole, "heading"),
+                    (PropId::AccessibilityHeadingLevel, "6"),
+                ],
+                "button" => &[
+                    (PropId::AccessibilityRole, "button"),
+                    (PropId::Type, "button"),
+                ],
+                "select" => &[
+                    (PropId::Type, "select"),
+                    (PropId::AccessibilityRole, "combobox"),
+                ],
+                "progress" => &[
+                    (PropId::Type, "progress"),
+                    (PropId::AccessibilityRole, "progressbar"),
+                ],
+                "link" => &[(PropId::AccessibilityRole, "link")],
+                _ => &[],
+            };
+            for &(pid, val) in fixed_props {
+                if !authored_props.contains(&(pid as u16)) {
+                    let mut a = Asm::new();
+                    let sid = em.ref_str(val);
+                    a.str(sid);
+                    let expr = em.push_asm(a);
+                    em.art.bindings.push(BindingsRow {
+                        kind: BindingKind::Prop,
+                        id: pid as u16,
+                        expr,
+                        written: false,
+                    });
+                }
+            }
+            let fixed_styles: &[(exact_kernel::StyleId, &str)] = match tag.as_str() {
+                "column" => &[
+                    (exact_kernel::StyleId::Display, "flex"),
+                    (exact_kernel::StyleId::FlexDirection, "column"),
+                ],
+                "row" => &[
+                    (exact_kernel::StyleId::Display, "flex"),
+                    (exact_kernel::StyleId::FlexDirection, "row"),
+                ],
+                "button" => &[
+                    (exact_kernel::StyleId::Appearance, "auto"),
+                    (exact_kernel::StyleId::Display, "flex"),
+                    (exact_kernel::StyleId::BoxSizing, "border-box"),
+                ],
+                "strong" => &[(exact_kernel::StyleId::FontWeight, "700")],
+                "em" => &[(exact_kernel::StyleId::FontStyle, "italic")],
+                _ => &[],
+            };
+            for &(sid, val) in fixed_styles {
+                if !authored_styles.contains(&(sid as u16)) {
+                    let mut a = Asm::new();
+                    let str_id = em.ref_str(val);
+                    a.str(str_id);
                     let expr = em.push_asm(a);
                     em.art.bindings.push(BindingsRow {
                         kind: BindingKind::Style,
@@ -867,6 +1019,7 @@ fn emit_view_node(node: &DefViewNode, em: &mut DefEmitter<'_>) {
                 payload: rid,
                 subtree_end: 0,
             });
+            em.item_stack.push((String::new(), None));
             let arm0 = em.art.arms.len() as u32;
             em.art.arms.push(ArmsRow {
                 region: RegionsId(rid),
@@ -882,30 +1035,35 @@ fn emit_view_node(node: &DefViewNode, em: &mut DefEmitter<'_>) {
             }
             em.art.view[a0pos].subtree_end = em.art.view.len() as u32;
 
-            if !else_children.is_empty() {
-                let arm1 = em.art.arms.len() as u32;
-                em.art.arms.push(ArmsRow {
-                    region: RegionsId(rid),
-                });
-                let a1pos = em.art.view.len();
-                em.art.view.push(ViewRow {
-                    kind: ViewKind::Arm,
-                    payload: arm1,
-                    subtree_end: 0,
-                });
-                for ch in else_children {
-                    emit_view_node(ch, em);
-                }
-                em.art.view[a1pos].subtree_end = em.art.view.len() as u32;
+            let arm1 = em.art.arms.len() as u32;
+            em.art.arms.push(ArmsRow {
+                region: RegionsId(rid),
+            });
+            let a1pos = em.art.view.len();
+            em.art.view.push(ViewRow {
+                kind: ViewKind::Arm,
+                payload: arm1,
+                subtree_end: 0,
+            });
+            for ch in else_children {
+                emit_view_node(ch, em);
             }
+            em.item_stack.pop();
+            em.art.view[a1pos].subtree_end = em.art.view.len() as u32;
             em.art.view[rpos].subtree_end = em.art.view.len() as u32;
         }
         DefViewNode::Each {
-            list, key, body, ..
+            item,
+            index,
+            list,
+            key,
+            body,
+            ..
         } => {
             let mut list_asm = Asm::new();
             emit_pure_expr(list, em, &empty_locals, &empty_dirty, &mut list_asm);
             let subject = em.push_asm(list_asm);
+            em.item_stack.push((item.clone(), index.clone()));
             let mut key_asm = Asm::new();
             emit_pure_expr(key, em, &empty_locals, &empty_dirty, &mut key_asm);
             let key_code = em.push_asm(key_asm);
@@ -934,6 +1092,7 @@ fn emit_view_node(node: &DefViewNode, em: &mut DefEmitter<'_>) {
             for ch in body {
                 emit_view_node(ch, em);
             }
+            em.item_stack.pop();
             em.art.view[a0pos].subtree_end = em.art.view.len() as u32;
             em.art.view[rpos].subtree_end = em.art.view.len() as u32;
         }

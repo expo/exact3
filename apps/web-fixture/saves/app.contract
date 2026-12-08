@@ -1,16 +1,17 @@
-shape Note
-  id: string
-  title: string
+type Note = {
+  id: string,
+  title: string,
+}
 
-source notes() as shape Note[]
+source notes() -> Note[]:
   url "https://feed.example/notes"
 
-source rename(id: string, title: string) as shape Note
+source rename(id: string, title: string) -> Note:
   url "https://feed.example/notes/{id}"
   method "PATCH"
   body json
 
-component App
+component App:
   state title = "First draft"
   state landed = 0
   state currentId = "a"
@@ -18,93 +19,93 @@ component App
   state enabled = true
   state divisor = 1
   state writes = 0
-  resource list = notes() as shape Note[] else empty()
-  mutation saved0 as shape Note queue refreshes list then follow0
-  action follow0
+  load list: Note[] = notes() else empty()
+  send saved0: Note queue refreshes list then follow0
+  def follow0:
     landed = landed + 1 / 1
-    captured = match saved0 { case some(n) => n.title + ":" + title, case none => title }
-  action assign0
+    if let n = saved0.value:
+      captured = n.title + ":" + title
+    else:
+      captured = title
+  def assign0:
     saved0 = some(Note(id="a", title="Assigned"))
-  action changeId
+  def changeId:
     currentId = "a/b ?"
-  action resetId
+  def resetId:
     currentId = "after"
-  action toggle
-    enabled = not enabled
-  action lock
+  def toggle:
+    enabled = !enabled
+  def lock:
     divisor = 0
-  action unlock
+  def unlock:
     divisor = 1
-  action refuseAssign
+  def refuseAssign:
     saved0 = some(Note(id="a", title="Assigned"))
     landed = 1 / 0
-  action pair
-    send saved0 = rename(currentId, title)
-    send saved0 = rename(currentId, title)
+  def pair:
+    start saved0 = rename(currentId, title)
+    start saved0 = rename(currentId, title)
     writes = writes + 1
-  action edit(value: string)
+  def edit(value: string):
     title = value
-  action save
-    send saved0 = rename(currentId, title)
-  view
-    column
-      text "Saved notes" testId="heading"
-      text "Edit the title, then save it to the list." testId="help"
-      input value="" aria-label="Unhandled input" testId="unhandled"
-      input value=title input=edit aria-label="Note title" testId="title"
-      button press=save testId="save"
-        text "Save" testId="save-label"
-      button press=assign0 testId="assign"
-        text "Use local title" testId="assign-label"
-      button press=pair testId="pair"
-        text "Send pair"
-      button press=changeId testId="changeId"
-        text "Change id"
-      button press=resetId testId="resetId"
-        text "Reset id"
-      button press=toggle testId="toggle"
-        text "Gate"
-      button press=lock testId="lock"
-        text "Lock"
-      button press=unlock testId="unlock"
-        text "Unlock"
-      button press=refuseAssign testId="refuseAssign"
-        text "Refuse assignment"
-      text captured testId="captured"
-      text `${writes}` testId="writes"
-      text `${landed}` testId="landed"
-      text `${list.length}` testId="count"
-      text `${pending(list)}` testId="pending"
-      text `${failed(list)}` testId="failed"
-      match failure(list)
-        case some(f)
-          column
-            text f.code testId="error"
-            text f.message testId="message"
-            text f.reason testId="reason"
-        case none
-          column
-            text "" testId="error"
-            text "" testId="message"
-            text "" testId="reason"
-      column testId="list"
-        for note in list key=note.id
-          text note.title testId=`row-${note.id}`
-      text `${pending(saved0)}` testId="saved0-pending"
-      text `${failed(saved0)}` testId="saved0-failed"
-      match failure(saved0)
-        case some(f)
-          column
-            text f.code testId="saved0-error"
-            text f.message testId="saved0-message"
-            text f.reason testId="saved0-reason"
-        case none
-          column
-            text "" testId="saved0-error"
-            text "" testId="saved0-message"
-            text "" testId="saved0-reason"
-      match saved0
-        case some(note)
-          text note.title testId="saved0-value"
-        case none
-          text "Not saved yet" testId="saved0-value"
+  def save:
+    start saved0 = rename(currentId, title)
+  view:
+    column:
+      text("Saved notes", testId="heading")
+      text("Edit the title, then save it to the list.", testId="help")
+      input(value="", aria-label="Unhandled input", testId="unhandled")
+      input(value=title, input=edit, aria-label="Note title", testId="title")
+      button(press=save, testId="save"):
+        text("Save", testId="save-label")
+      button(press=assign0, testId="assign"):
+        text("Use local title", testId="assign-label")
+      button(press=pair, testId="pair"):
+        text("Send pair")
+      button(press=changeId, testId="changeId"):
+        text("Change id")
+      button(press=resetId, testId="resetId"):
+        text("Reset id")
+      button(press=toggle, testId="toggle"):
+        text("Gate")
+      button(press=lock, testId="lock"):
+        text("Lock")
+      button(press=unlock, testId="unlock"):
+        text("Unlock")
+      button(press=refuseAssign, testId="refuseAssign"):
+        text("Refuse assignment")
+      text(captured, testId="captured")
+      text("{writes}", testId="writes")
+      text("{landed}", testId="landed")
+      text("{list.length}", testId="count")
+      text("{list.pending}", testId="pending")
+      text("{list.failed}", testId="failed")
+      if let f = list.err:
+        column:
+          text(f.code, testId="error")
+          text(f.message, testId="message")
+          text(f.reason, testId="reason")
+      else:
+        column:
+          text("", testId="error")
+          text("", testId="message")
+          text("", testId="reason")
+      column(testId="list"):
+        for note in list key=note.id:
+          text(note.title, testId="row-{note.id}")
+      text("{saved0.pending}", testId="saved0-pending")
+      text("{saved0.failed}", testId="saved0-failed")
+      if let f = saved0.err:
+        column:
+          text(f.code, testId="saved0-error")
+          text(f.message, testId="saved0-message")
+          text(f.reason, testId="saved0-reason")
+      else:
+        column:
+          text("", testId="saved0-error")
+          text("", testId="saved0-message")
+          text("", testId="saved0-reason")
+      if let note = saved0.value:
+        text(note.title, testId="saved0-value")
+      else:
+        text("Not saved yet", testId="saved0-value")

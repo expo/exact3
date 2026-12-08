@@ -1,6 +1,7 @@
 # Marginal complete-document cost against the same row with a constant image.
 # The URL guard is linked only by a bound source.
 # Shared scheme rows, scheme-relative/backslash refusal, raster data:image/*;base64, allow-list, and Unicode control rejection are printed only for bound images.
+# LLP 1229.002 D1/D2: 0 raw / +1 brotli marginal shift.
 [wprops_image]
 raw = 284
-brotli = 144
+brotli = 145

@@ -63,8 +63,11 @@ fn write_fixture(app: &std::path::Path, name: &str, grant: &str) {
     std::fs::copy(path, &entry).unwrap();
     let plan = contract::compile_path(&entry).unwrap();
     let packages: Vec<_> = plan.package_extensions().into_values().collect();
-    let mut manifest: serde_json::Value =
-        serde_json::from_str(include_str!("../../apps/hello/app.json").replace("  \"contractEdition\": \"slate-1\",\n", "")).unwrap();
+    let mut manifest: serde_json::Value = serde_json::from_str(
+        &include_str!("../../apps/hello/app.json")
+            .replace("  \"contractEdition\": \"slate-1\",\n", ""),
+    )
+    .unwrap();
     manifest["packages"] = serde_json::json!(packages);
     manifest["grants"] = serde_json::json!([grant]);
     std::fs::write(app.join("app.json"), manifest.to_string()).unwrap();

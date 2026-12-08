@@ -188,18 +188,23 @@ fn routed() -> String {
     std::fs::read_to_string(notes)
         .unwrap()
         .replace("https://notes.example", "https://feed.example")
-        .replace(" color=\"note.ink\"", "")
+        .replace(", color=\"note.ink\"", "")
         .replace(
             "  state draft = Draft.Clean\n",
             "  state draft = Draft.Clean\n  state k = 0\n",
         )
         .replace(
-            "    nav = push(nav, path(\"note\", id))\n",
-            "    nav = push(nav, path(\"note\", id))\n    k = k + 1 / (formatId(id) == \"1\" ? 0 : 1)\n",
+            "    list = list.value\n",
+            "    list = list.value\n    k = k\n",
         )
         .replace(
-            "testId=\"list\"\n",
-            "testId=\"list\"\n            text `${k}` testId=\"k\"\n",
+            "    go nav.note(id)\n",
+            "    go nav.note(id)\n    k = k + 1 / (formatId(id) == \"1\" ? 0 : 1)\n",
+        )
+        .replace("    list: Note[]\n", "    list: Note[]\n    k: int\n")
+        .replace(
+            "testId=\"list\"):\n",
+            "testId=\"list\"):\n      text(\"{k}\", testId=\"k\")\n",
         )
 }
 
@@ -499,7 +504,7 @@ component App
             reply(1, body(r#"{"id":"a"}"#)),
             Step::Again { ticket: 1 },
         ],
-        3,
+        2,
     ));
     // A refused press releases none of the work it asked for.
     out.push(mutation(
@@ -801,9 +806,11 @@ pub fn payloads(cases: &[Case]) -> Vec<Json> {
                 }
             }
             let mut chunks = BTreeMap::new();
+            let directory = temp.path().join(format!("{}-false/regions", case.name));
             if case.family == "split" {
                 assert!(release.contains("<script type=\"importmap\">"));
-                let directory = temp.path().join(format!("{}-false/regions", case.name));
+            }
+            if directory.is_dir() {
                 for file in std::fs::read_dir(directory).unwrap() {
                     let file = file.unwrap();
                     chunks.insert(format!("/regions/{}", file.file_name().to_str().unwrap()),

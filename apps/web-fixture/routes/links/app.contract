@@ -1,29 +1,30 @@
-routes nav
-  home "/"
+routes nav:
+  home "/":
     item "/items/:id"
     about "/about"
-component Links
+
+component Links:
   state choice = "a"
   derive ids = ["c", "d"]
-  action change
+  def change:
     choice = "b"
-  view
-    column
-      if top(nav).name == "home"
-        text "Home" testId="heading"
-      if top(nav).name == "item"
-        text "Item" testId="heading"
-      if top(nav).name == "about"
-        text "About" testId="heading"
-      link href="/items/%61" testId="item-link"
-        text "Item"
-      link href="/about" testId="about-link"
-        text "About"
-      button press=change testId="change"
-        text "Change"
-      link href=path("item", choice) testId="state-link"
-        text "State"
-      for id in ids key=id
-        link href=path("item", id + choice) testId=`row-${id}`
-          text id
-      text "End" testId="end" height=1800
+  view:
+    column:
+      if nav.current.name == "home":
+        text("Home", testId="heading")
+      if nav.current.name == "item":
+        text("Item", testId="heading")
+      if nav.current.name == "about":
+        text("About", testId="heading")
+      link(href="/items/%61", testId="item-link"):
+        text("Item")
+      link(href="/about", testId="about-link"):
+        text("About")
+      button(press=change, testId="change"):
+        text("Change")
+      link(href=path("item", choice), testId="state-link"):
+        text("State")
+      for id in ids key=id:
+        link(href=path("item", id + choice), testId="row-{id}"):
+          text(id)
+      text("End", testId="end", height=1800)

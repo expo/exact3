@@ -121,8 +121,8 @@ fn snapshot_does_not_admit_a_client_fragment() {
     let source = std::fs::read_to_string(app.join("app.contract"))
         .unwrap()
         .replace(
-            "text \"Objects for an invented room\"",
-            "text fragment(top(nav))",
+            "text(\"Objects for an invented room\")",
+            "text(fragment(nav.current))",
         );
     std::fs::write(app.join("app.contract"), source).unwrap();
     let result = exact_static_web::build(&support::options(&app, &temp.path().join("site")));
@@ -181,8 +181,8 @@ fn seeded_products_active_row_is_still_refused_by_name() {
     let source = std::fs::read_to_string(app.join("app.contract"))
         .unwrap()
         .replace(
-            "column testId=`product-${p.id}`",
-            "column press=follow(storage) role=\"button\" testId=`product-${p.id}`",
+            "column(testId=\"product-{p.id}\"):",
+            "column(press=follow(storage), role=\"button\", testId=\"product-{p.id}\"):",
         );
     std::fs::write(app.join("app.contract"), source).unwrap();
     let result = exact_static_web::build(&support::options(&app, &temp.path().join("site")));
@@ -220,8 +220,8 @@ fn reviewed_admission_holes_are_refused_and_controls_build() {
         (
             "nonanchor",
             (
-                "link role=\"link\" href=storage",
-                "column role=\"link\" href=storage",
+                "link(role=\"link\", href=storage",
+                "column(role=\"link\", href=storage",
             ),
             false,
             "web.static-required",

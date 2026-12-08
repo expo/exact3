@@ -152,8 +152,13 @@ pub(crate) const fn function(f: Stdlib) -> Disposition {
         F::PerformanceNow => Elsewhere("the elapsed time sampled once for an admitted timer action"),
         F::Frame | F::Measure | F::RangeFrame | F::ElementFromPoint | F::ElementsFromPoint | F::QuerySelectorAll => Refused(GEOMETRY),
         F::SharedFiles => Refused("a received share's files, which the web host does not receive"),
-        F::Scalars | F::Utf16Length | F::Utf8Bytes | F::ScalarToUtf16 | F::Utf16ToScalar
-        | F::SliceScalars | F::Clamp | F::ListLength => Elsewhere("Slate v1 string/list/math helper lowered in expr_print/expr_cfg"),
+        F::Scalars => Lowered("[...{0}].length"),
+        F::Utf16Length | F::ListLength => Lowered("{0}.length"),
+        F::Utf8Bytes => Lowered("new TextEncoder().encode({0}).length"),
+        F::ScalarToUtf16 => Lowered("$s2u16({0},{1})"),
+        F::Utf16ToScalar => Lowered("$u162s({0},{1})"),
+        F::SliceScalars => Lowered("$sliceScalars({0},{1},{2})"),
+        F::Clamp => Lowered("$clamp({0},{1},{2})"),
     }
 }
 

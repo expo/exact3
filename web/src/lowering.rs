@@ -115,7 +115,14 @@ impl Expr {
                 args.iter().any(|v| bounded(v, limit))
                     && args.iter().all(|v| v.finite_by_construction())
             }
-            Self::Function(Stdlib::Length | Stdlib::IndexOf, _) => true,
+            Self::Function(
+                Stdlib::Length
+                | Stdlib::IndexOf
+                | Stdlib::Scalars
+                | Stdlib::Utf16Length
+                | Stdlib::ListLength,
+                _,
+            ) => true,
             _ => false,
         }
     }
@@ -342,7 +349,7 @@ fn scalar_slot(plan: &Plan, id: u32) -> bool {
     !slot.persist
         && matches!(
             plan.type_(slot.ty).kind,
-            TypeKind::Number | TypeKind::String | TypeKind::Bool
+            TypeKind::Number | TypeKind::Int | TypeKind::Float | TypeKind::String | TypeKind::Bool
         )
 }
 
@@ -352,6 +359,9 @@ fn callable(f: Stdlib) -> bool {
         Stdlib::ToString
             | Stdlib::Trim
             | Stdlib::Length
+            | Stdlib::Scalars
+            | Stdlib::Utf16Length
+            | Stdlib::ListLength
             | Stdlib::IndexOf
             | Stdlib::Slice
             | Stdlib::Includes

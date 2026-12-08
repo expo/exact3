@@ -239,13 +239,13 @@ pub fn source(s: &Scenario) -> String {
             s.count
         };
     let declaration = source
-        .split_once("  mutation saved0")
+        .split_once("  send saved0")
         .unwrap()
         .1
-        .split_once("  action changeId")
+        .split_once("  def changeId:")
         .unwrap()
         .0;
-    let declaration = format!("  mutation saved0{declaration}");
+    let declaration = format!("  send saved0{declaration}");
     let rows: String = (0..count)
         .map(|i| {
             declaration
@@ -292,72 +292,69 @@ pub fn source(s: &Scenario) -> String {
                 } else {
                     ""
                 };
-                format!("{between}    send saved{i} = rename(currentId, title)\n")
+                format!("{between}    start saved{i} = rename(currentId, title)\n")
             })
         })
         .collect();
     let status = source
-        .split_once("      text `${pending(saved0)}`")
+        .split_once("      text(\"{saved0.pending}\"")
         .unwrap()
         .1;
-    let status = format!("      text `${{pending(saved0)}}`{status}");
+    let status = format!("      text(\"{{saved0.pending}}\"{status}");
     let statuses: String = (0..count)
         .map(|i| status.replace("saved0", &format!("saved{i}")))
         .collect();
     source = source
         .replace(&declaration, &rows)
         .replace(
-            "  action save\n    send saved0 = rename(currentId, title)\n",
-            &format!("  action save\n{sends}"),
+            "  def save:\n    start saved0 = rename(currentId, title)\n",
+            &format!("  def save:\n{sends}"),
         )
         .replace(&status, &statuses);
     let gate = match s.case.as_str() {
         "gate-slot" => " when enabled",
-        "gate-pending" => " when pending(saved0)",
-        "gate-not-pending" => " when not pending(saved0)",
+        "gate-pending" => " when saved0.pending",
+        "gate-not-pending" => " when !saved0.pending",
         _ => "",
     };
-    source = source.replace(
-        "notes() as shape Note[] else",
-        &format!("notes(){gate} as shape Note[] else"),
-    );
+    source = source.replace("notes() else", &format!("notes(){gate} else"));
     if s.case == "reply-refused" {
-        source=source.replace("  view", "  derive witness = match saved0 { case some(n) => n.title == \"Saved 2\" ? 1 / 0 : 1, case none => 1 }\n  view")
-          .replace("      text `${landed}`", "      text `${witness}` testId=\"witness\"\n      text `${landed}`");
+        source=source.replace("  view:", "  derive witness = (saved0.value?.title ?? \"\") == \"Saved 2\" ? 1 / 0 : 1\n  view:")
+          .replace("      text(\"{landed}\"", "      text(\"{witness}\", testId=\"witness\")\n      text(\"{landed}\"");
     }
     if s.case == "head-refused" {
         source = source
             .replace(
-                "  view",
-                "  derive witness = failed(saved0) ? 1 : 1 / divisor\n  view",
+                "  view:",
+                "  derive witness = saved0.failed ? 1 : 1 / divisor\n  view:",
             )
             .replace(
-                "      text `${landed}`",
-                "      text `${witness}` testId=\"witness\"\n      text `${landed}`",
+                "      text(\"{landed}\"",
+                "      text(\"{witness}\", testId=\"witness\")\n      text(\"{landed}\"",
             );
     }
     if mode == "newest" {
         source = source.replace(
-            "    send saved0 = rename(currentId, title)\n    send saved0 = rename(currentId, title)",
-            "    send saved0 = rename(currentId, title)",
+            "    start saved0 = rename(currentId, title)\n    start saved0 = rename(currentId, title)",
+            "    start saved0 = rename(currentId, title)",
         );
     }
     if s.case == "arguments" {
-        source=source.replace("  action pair\n    send saved0 = rename(currentId, title)\n    send saved0 = rename(currentId, title)\n    writes = writes + 1", "  action pair\n    send saved0 = rename(currentId, title)\n    send saved0 = rename(currentId, title)\n    title = \"say \\\"hi\\\"\"\n    currentId = \"a/b ?\"");
+        source=source.replace("  def pair:\n    start saved0 = rename(currentId, title)\n    start saved0 = rename(currentId, title)\n    writes = writes + 1", "  def pair:\n    start saved0 = rename(currentId, title)\n    start saved0 = rename(currentId, title)\n    title = \"say \\\"hi\\\"\"\n    currentId = \"a/b ?\"");
     }
     if s.case == "action-status" {
         source = source.replace(
-            "  action save\n    send saved0 = rename(currentId, title)\n",
-            "  action save\n    send saved0 = rename(currentId, title)\n    captured = `${failed(saved0)}`\n",
+            "  def save:\n    start saved0 = rename(currentId, title)\n",
+            "  def save:\n    start saved0 = rename(currentId, title)\n    captured = \"{saved0.failed}\"\n",
         );
     }
     if s.hide {
-        source=source.replace("  action changeId", "  mutation departing as shape Note refreshes list\n  action leaveSave\n    send departing = rename(currentId, title)\n  action changeId").replace("      text captured", "      button press=leaveSave testId=\"leaveSave\"\n        text \"Save before leaving\" testId=\"leave-label\"\n      text captured");
+        source=source.replace("  def changeId:", "  send departing: Note refreshes list\n  def leaveSave:\n    start departing = rename(currentId, title)\n  def changeId:").replace("      text(captured", "      button(press=leaveSave, testId=\"leaveSave\"):\n        text(\"Save before leaving\", testId=\"leave-label\")\n      text(captured");
     }
     if s.case == "send-order" {
         source = source.replace(
-            "    send saved0 = rename(currentId, title)\n    send saved1 = rename(currentId, title)",
-            "    send saved1 = rename(currentId, title)\n    send saved0 = rename(currentId, title)",
+            "    start saved0 = rename(currentId, title)\n    start saved1 = rename(currentId, title)",
+            "    start saved1 = rename(currentId, title)\n    start saved0 = rename(currentId, title)",
         );
     }
     if s.case.starts_with("equal-") {
@@ -370,28 +367,28 @@ pub fn source(s: &Scenario) -> String {
             }
             name if name.starts_with("equal-depth-") => {
                 let depth: usize = name.rsplit('-').next().unwrap().parse().unwrap();
-                let value = (0..depth).fold("none".to_owned(), |v, _| format!("some({v})"));
+                let value = (0..depth).fold("null".to_owned(), |v, _| format!("some({v})"));
                 return source
                     .replace(
-                        "  view",
-                        &format!("  derive witness = [{value}] == [none]\n  view"),
+                        "  view:",
+                        &format!("  derive witness = [{value}] == [null]\n  view:"),
                     )
                     .replace(
-                        "      text `${landed}`",
-                        "      text `${witness}` testId=\"witness\"\n      text `${landed}`",
+                        "      text(\"{landed}\"",
+                        "      text(\"{witness}\", testId=\"witness\")\n      text(\"{landed}\"",
                     );
             }
-            _ => "saved0 == some(Note(id=\"a\", title=\"Assigned\"))",
+            _ => "saved0.value == some(Note(id=\"a\", title=\"Assigned\"))",
         };
         source = source
-            .replace("  view", &format!("  derive witness = {value}\n  view"))
+            .replace("  view:", &format!("  derive witness = {value}\n  view:"))
             .replace(
-                "      text `${landed}`",
-                "      text `${witness}` testId=\"witness\"\n      text `${landed}`",
+                "      text(\"{landed}\"",
+                "      text(\"{witness}\", testId=\"witness\")\n      text(\"{landed}\"",
             );
     }
     if s.case == "derive-stall" {
-        source = source.replace("  view", "  derive ready = failed(saved0) ? true : failed(saved1)\n  derive witness = ready ? 1 : 1 / divisor\n  view").replace("      text `${landed}`", "      text `${witness}` testId=\"witness\"\n      text `${landed}`");
+        source = source.replace("  view:", "  derive ready = saved0.failed ? true : saved1.failed\n  derive witness = ready ? 1 : 1 / divisor\n  view:").replace("      text(\"{landed}\"", "      text(\"{witness}\", testId=\"witness\")\n      text(\"{landed}\"");
     }
     if s.case.starts_with("composition") {
         let body = match s.case.as_str() {
@@ -402,7 +399,7 @@ pub fn source(s: &Scenario) -> String {
         source = source.replace("    title = value", body);
     }
     if s.case == "removed-row" {
-        source = source.replace("          text note.title testId=`row-${note.id}`", "          button press=save testId=`button-${note.id}`\n            text note.title testId=`row-${note.id}`");
+        source = source.replace("          text(note.title, testId=\"row-{note.id}\")", "          button(press=save, testId=\"button-{note.id}\"):\n            text(note.title, testId=\"row-{note.id}\")");
     }
     source
 }

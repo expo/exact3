@@ -463,7 +463,7 @@ impl<D: DataSource> Runner<D> {
         for (m, source, sargs) in &outcome.sends {
             let m = *m as usize;
             let mode = self.plan.mutations[m].mode;
-            let queue = mode == MutationMode::Queue;
+            let queue = matches!(mode, MutationMode::Queue | MutationMode::Newest);
             if mode == MutationMode::Parallel {
                 let more = (later.iter().map(|l| l.0)).chain(unsent.iter().map(|u| u.0));
                 if let Err(e) =

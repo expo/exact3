@@ -490,7 +490,8 @@ style Bright
         let app = tempfile::tempdir().unwrap();
         fs::write(
             app.path().join("app.json"),
-            include_str!("../../../apps/hello/app.json").replace("  \"contractEdition\": \"slate-1\",\n", ""),
+            include_str!("../../../apps/hello/app.json")
+                .replace("  \"contractEdition\": \"slate-1\",\n", ""),
         )
         .unwrap();
         if !mode.is_empty() {
@@ -652,7 +653,8 @@ fn published_fixture(source: &str, design: Option<&str>) -> (tempfile::TempDir, 
     fs::write(app.path().join("app.contract"), source).unwrap();
     fs::write(
         app.path().join("app.json"),
-        include_str!("../../../apps/hello/app.json").replace("  \"contractEdition\": \"slate-1\",\n", ""),
+        include_str!("../../../apps/hello/app.json")
+            .replace("  \"contractEdition\": \"slate-1\",\n", ""),
     )
     .unwrap();
     if let Some(design) = design {
@@ -907,7 +909,8 @@ fn a_kept_edit_reuses_the_installed_fingerprint_of_a_twenty_megabyte_asset() {
 "#;
         fs::write(
             app.path().join("app.json"),
-            include_str!("../../../apps/hello/app.json").replace("  \"contractEdition\": \"slate-1\",\n", ""),
+            include_str!("../../../apps/hello/app.json")
+                .replace("  \"contractEdition\": \"slate-1\",\n", ""),
         )
         .unwrap();
         fs::write(app.path().join("app.contract"), source).unwrap();
@@ -975,7 +978,8 @@ component App
 "#;
     fs::write(
         app.join("app.json"),
-        include_str!("../../../apps/hello/app.json").replace("  \"contractEdition\": \"slate-1\",\n", ""),
+        include_str!("../../../apps/hello/app.json")
+            .replace("  \"contractEdition\": \"slate-1\",\n", ""),
     )
     .unwrap();
     fs::write(&entry, source).unwrap();
@@ -1019,7 +1023,7 @@ fn inherited_paint_dial_lowers_only_its_readers_in_candidate_order() {
     let form = include_str!("../../../apps/forma-starter/app.forma").to_owned()
         + "  ui.tint = accent\n  ui.width = 20px\n";
     let starter =
-        starter.to_owned() + "      text \"Reader\" color=\"ui.tint\" width=\"ui.width\"\n";
+        starter.to_owned() + "      text(\"Reader\", color=\"ui.tint\", width=\"ui.width\")\n";
     let value = "#245f93";
     let counts = |edit: &TokenEdit| {
         (
@@ -1035,11 +1039,11 @@ fn inherited_paint_dial_lowers_only_its_readers_in_candidate_order() {
     };
     let (routes, unrouted) = starter.split_once("\n\n").expect("starter has a route");
     let routed = format!("{routes}\n  other \"/other\" render=build\n\n{unrouted}");
-    let scroller = "testId=\"starter-rows\" gap=12";
+    let scroller = "testId=\"starter-rows\", gap=12";
     assert_eq!(routed.matches(scroller).count(), 1);
     let scrolled = routed.replace(
         scroller,
-        &format!("{scroller} height=64 overflow-y=\"scroll\""),
+        &format!("{scroller}, height=64, overflow-y=\"scroll\""),
     );
     for (selection, fixture) in [
         ("unrouted", unrouted),
@@ -1048,7 +1052,7 @@ fn inherited_paint_dial_lowers_only_its_readers_in_candidate_order() {
         ("two routes and scrolling", scrolled.as_str()),
     ] {
         for retained in [8, 64] {
-            let source = fixture.to_owned() + &"      text \"Unrelated\"\n".repeat(retained);
+            let source = fixture.to_owned() + &"      text(\"Unrelated\")\n".repeat(retained);
             let (_app, mut host) = published_fixture(&source, Some(&form));
             let mut full = host.clone();
             full.paint = None;

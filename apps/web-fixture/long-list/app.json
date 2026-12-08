@@ -1,5 +1,6 @@
 {
   "name": "Long list",
+  "contractEdition": "slate-1",
   "app": {
     "id": "dev.exact.web.long-list",
     "name": "Long list"

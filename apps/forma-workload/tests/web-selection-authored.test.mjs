@@ -43,14 +43,14 @@ browserTest('a short paint edit shifts named and selected declaration ranges tog
   const inspected = await read(app, env, 'inspect', 'web');
   assert.deepEqual(inspected.place, named.place);
   assert.equal(inspected.text, named.text);
-}, text => text.replace('testId="starter-primary"', 'testId="starter-primary" opacity=1'));
+}, text => text.replace('testId="starter-primary"', 'testId="starter-primary", opacity=1'));
 
-const importedSiblings = order => 'component Part\n  view\n    column\n' +
-  order.map(id => '      text "' + id + '" testId="' + id + '"\n').join('');
+const importedSiblings = order => 'component Part:\n  view:\n    column:\n' +
+  order.map(id => '      text("' + id + '", testId="' + id + '")\n').join('');
 
 browserTest('web inspect refuses a range from a changed import', async (app, env) => {
   await select(app, env, 'a');
-  assert.match((await read(app, env, 'inspect', 'web')).text, /text "a"/);
+  assert.match((await read(app, env, 'inspect', 'web')).text, /text\("a"/);
   writeFileSync(join(app, 'part.contract'), importedSiblings(['b', 'a']));
   for (const target of [[], ['a']]) {
     const { answer } = await command(app, env, 'inspect', 'web', ...target);
@@ -59,7 +59,7 @@ browserTest('web inspect refuses a range from a changed import', async (app, env
   }
 }, (text, app) => {
   writeFileSync(join(app, 'part.contract'), importedSiblings(['a', 'b']));
-  return 'use Part from "./part.contract"\n' + text + '      Part()\n';
+  return 'use { Part } from "./part.contract"\n' + text + '      Part()\n';
 });
 
 browserTest('point selection refuses a nested publication with the same site number', async (app, env, { page }) => {
@@ -71,11 +71,11 @@ browserTest('point selection refuses a nested publication with the same site num
   const nested = join(app, 'nested');
   cpSync(join(root, 'apps/forma-starter'), nested, { recursive: true });
   writeFileSync(join(nested, 'app.contract'), [
-    'component App',
-    '  view',
-    '    column',
-    ...Array.from({ length: collision - 1 }, () => '      text "Pad"'),
-    '      button testId="inner" aria-label="Inner" width=100 height=50',
+    'component App:',
+    '  view:',
+    '    column:',
+    ...Array.from({ length: collision - 1 }, () => '      text("Pad")'),
+    '      button(testId="inner", aria-label="Inner", width=100, height=50)',
     '',
   ].join('\n'));
   const out = join(nested, 'out');
@@ -113,8 +113,8 @@ browserTest('point selection refuses a nested publication with the same site num
   assert.match(answer.findings[0].message, /another publication/);
   assert.equal(answer.result.checkpoint, kept.checkpoint);
   assert.deepEqual(await show(app, env), kept.selection);
-}, text => text.replace(/( {8}button testId="starter-primary".*\n {10}text .*\n)/,
-  (_, arm) => '        if count != 1\n' + arm.replace(/^/gm, '  ').trimEnd() + '\n'));
+}, text => text.replace(/( {8}button\(testId="starter-primary".*\n {10}text\(.*\n)/,
+  (_, arm) => '        if count != 1:\n' + arm.replace(/^/gm, '  ').trimEnd() + '\n'));
 
 for (const [verb, args] of [['inspect', []], ['style', ['--property', 'text_color']]]) {
   browserTest(verb + ' refuses when a DOM removal reuses the selected index', async (app, env, { page }) => {
@@ -170,7 +170,7 @@ browserTest('a point on generated button text selects the authored button', asyn
   });
   assert.deepEqual(await select(app, env, '--point', point), picked);
   assert.deepEqual(await show(app, env), picked);
-}, text => text + '      button "Shorthand" testId="shorthand"\n');
+}, text => text + '      button("Shorthand", testId="shorthand")\n');
 
 browserTest('a kept style insertion carries the selected imported declaration', async (app, env, { page }) => {
   const initial = await select(app, env, 'imported');
@@ -191,8 +191,8 @@ browserTest('a kept style insertion carries the selected imported declaration', 
   assert.equal(readFileSync(join(app, 'app.contract'), 'utf8'), root);
   assert.match(readFileSync(join(app, 'part.contract'), 'utf8'), /opacity=0.5/);
 }, (text, app) => {
-  writeFileSync(join(app, 'part.contract'), 'component Part\n  view\n    text "Imported" testId="imported"\n');
-  return 'use Part from "./part.contract"\n' + text + '      Part()\n';
+  writeFileSync(join(app, 'part.contract'), 'component Part:\n  view:\n    text("Imported", testId="imported")\n');
+  return 'use { Part } from "./part.contract"\n' + text + '      Part()\n';
 });
 
 browserTest('a kept style insertion follows the selected heading through its child range', async (app, env, { page }) => {
@@ -209,7 +209,7 @@ browserTest('a kept style insertion follows the selected heading through its chi
   assert.deepEqual([inspected.place.file, inspected.place.start, inspected.place.end],
     [current.place.file, current.place.start, current.place.end]);
   assert.match(inspected.text, /testId="heading" opacity=0.5\n\s+text "Child"/);
-}, text => text + '      column role="heading" aria-level=1 testId="heading"\n        text "Child"\n');
+}, text => text + '      column(role="heading", aria-level=1, testId="heading"):\n        text("Child")\n');
 
 browserTest('a bound style refusal keeps the selection, range and publication revisions', async (app, env, { page }) => {
   const initial = await read(app, env, 'select', 'web', 'starter-primary');

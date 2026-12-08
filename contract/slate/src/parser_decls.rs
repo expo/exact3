@@ -191,10 +191,10 @@ impl Parser {
                         span,
                     ));
                 }
-                if !matches!(val.as_str(), "build" | "request") {
+                if !matches!(val.as_str(), "build" | "request" | "client") {
                     self.diags.push(SlateDiag::new(
                         "S007",
-                        format!("invalid `render={val}`; expected `build` or `request`"),
+                        format!("invalid `render={val}`; expected `build`, `request`, or `client`"),
                         span,
                     ));
                 }
@@ -335,6 +335,7 @@ impl Parser {
         let mut method = "GET".to_string();
         let mut headers = Vec::new();
         let mut body_json = false;
+        let mut graphql = None;
         let mut pointer = None;
         if self.eat(TokenKind::Colon) {
             self.skip_newlines();
@@ -381,6 +382,11 @@ impl Parser {
                         } else {
                             let _ = self.parse_expr();
                         }
+                    } else if self.eat_kw("graphql") {
+                        self.eat(TokenKind::Eq);
+                        if self.peek().kind == TokenKind::Str {
+                            graphql = Some(self.bump().text);
+                        }
                     } else if self.eat_kw("pointer") {
                         self.eat(TokenKind::Eq);
                         if self.peek().kind == TokenKind::Str {
@@ -409,6 +415,7 @@ impl Parser {
             method,
             headers,
             body_json,
+            graphql,
             pointer,
             remote_profile,
             span: start,
@@ -643,7 +650,7 @@ impl Parser {
                 continue;
             }
             let pspan = self.peek().span;
-            let pname = self.expect_ident("style property");
+            let pname = self.expect_prop_name("style property");
             self.expect(TokenKind::Eq, "`=`");
             let val = self.parse_expr_in(ExprMode::StyleValue);
             props.push((pname, val, pspan));

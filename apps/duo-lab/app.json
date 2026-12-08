@@ -1,5 +1,6 @@
 {
   "name": "Duo Lab",
+  "contractEdition": "slate-1",
   "app": {
     "id": "org.exact.fixture.duolab",
     "name": "Duo Lab"

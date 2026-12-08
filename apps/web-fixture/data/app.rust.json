@@ -1,5 +1,13 @@
 {
   "name": "Letter count",
-  "app": { "id": "org.exact.fixture.data", "name": "Letter count" },
-  "rust": { "module": { "package": "web-fixture-rust-data" } }
+  "contractEdition": "slate-1",
+  "app": {
+    "id": "org.exact.fixture.data",
+    "name": "Letter count"
+  },
+  "rust": {
+    "module": {
+      "package": "web-fixture-rust-data"
+    }
+  }
 }

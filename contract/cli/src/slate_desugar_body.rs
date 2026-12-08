@@ -215,6 +215,46 @@ pub(super) fn emit_stmt(em: &mut Emitter<'_>, stmt: &Stmt, ctx: &CompCtx, indent
     }
 }
 
+pub(super) fn collect_write_names(
+    stmts: &[Stmt],
+    collections: &BTreeSet<String>,
+    out: &mut BTreeSet<String>,
+) {
+    for s in stmts {
+        match s {
+            Stmt::Let { name, expr, .. } if is_collection_write(expr, collections) => {
+                out.insert(name.clone());
+            }
+            Stmt::If {
+                then_body,
+                elif_branches,
+                else_body,
+                ..
+            } => {
+                collect_write_names(then_body, collections, out);
+                for (_, b) in elif_branches {
+                    collect_write_names(b, collections, out);
+                }
+                collect_write_names(else_body, collections, out);
+            }
+            Stmt::IfLet {
+                then_body,
+                else_body,
+                ..
+            } => {
+                collect_write_names(then_body, collections, out);
+                collect_write_names(else_body, collections, out);
+            }
+            Stmt::Match { arms, .. } => {
+                for (_, b) in arms {
+                    collect_write_names(b, collections, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 fn is_collection_write(expr: &Expr, collections: &BTreeSet<String>) -> bool {
     if let Expr::Call { callee, .. } = expr {
         if let Expr::Field { base, field, .. } = callee.as_ref() {
@@ -422,6 +462,10 @@ pub(super) fn emit_view_node(em: &mut Emitter<'_>, node: &ViewNode, ctx: &CompCt
             ..
         } => {
             let ln = em.line_of(span.start);
+            if name.is_none() && fallback.is_empty() {
+                em.push_line(ln, indent, "children");
+                return;
+            }
             let head = match name {
                 Some(n) => format!("slot {n}"),
                 None => "slot".into(),
@@ -584,13 +628,22 @@ pub(super) fn emit_pattern(pat: &MatchPattern) -> String {
 }
 
 pub(super) fn emit_expr_plain(expr: &Expr, style_val: bool) -> String {
+    emit_expr_plain_subst(expr, style_val, &BTreeMap::new())
+}
+
+pub(super) fn emit_expr_plain_subst(
+    expr: &Expr,
+    style_val: bool,
+    subst: &BTreeMap<String, String>,
+) -> String {
     let empty = CompCtx {
         loads: BTreeSet::new(),
         sends: BTreeMap::new(),
         nav_name: None,
         collections: BTreeSet::new(),
+        writes: BTreeSet::new(),
     };
-    emit_expr(expr, &empty, style_val)
+    emit_expr_with_subst(expr, &empty, style_val, subst)
 }
 
 pub(super) fn emit_expr(expr: &Expr, ctx: &CompCtx, style_val: bool) -> String {
@@ -729,6 +782,14 @@ fn emit_expr_with_subst(
                             _ => format!("{bname}.{field}"),
                         };
                     }
+                    if ctx.writes.contains(bname) {
+                        return match field.as_str() {
+                            "pending" => format!("pending({bname})"),
+                            "failed" => format!("failed({bname})"),
+                            "err" => format!("failure({bname})"),
+                            _ => format!("{bname}.{field}"),
+                        };
+                    }
                 }
                 match field.as_str() {
                     "scalars" => {
@@ -820,7 +881,15 @@ fn emit_expr_with_subst(
             format!("match {s} {{ {} }}", ps.join(", "))
         }
         Expr::Lambda { params, body, .. } => {
-            let b = emit_expr_with_subst(body, ctx, false, subst);
+            let b = if subst.is_empty() {
+                emit_expr_with_subst(body, ctx, false, subst)
+            } else {
+                let mut inner = subst.clone();
+                for p in params {
+                    inner.remove(p);
+                }
+                emit_expr_with_subst(body, ctx, false, &inner)
+            };
             if params.len() == 1 {
                 format!("{} => {b}", params[0])
             } else {

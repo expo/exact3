@@ -108,16 +108,124 @@ pub fn contract_revision_label(revision: &[u8; 32]) -> String {
 impl SourceMap {
     pub(crate) fn for_slate(plan: &exact_plan::Plan, sources: Sources) -> Self {
         let mut sites = Sites::default();
+        let src = sources.texts.first().map(|s| s.as_ref()).unwrap_or("");
         let root_span = Span::at(1, 1, 2, 0);
+        let to_span = |start: u32, end: u32| -> Span {
+            let s = (start as usize).min(src.len());
+            let e = (end as usize).min(src.len()).max(s);
+            let prefix = &src[..s];
+            let line = prefix.bytes().filter(|&b| b == b'\n').count() as u32 + 1;
+            let line_start = prefix.rfind('\n').map_or(0, |i| i + 1);
+            let col = (s - line_start) as u32 + 1;
+            let line_end = src[line_start..]
+                .find('\n')
+                .map_or(src.len(), |i| line_start + i);
+            let end_col = (e.min(line_end) - line_start) as u32 + 1;
+            Span::at(line, col, end_col.max(col + 1), 0)
+        };
+        let mut node_spans: Vec<(Span, Span)> = Vec::new();
+        let mut region_spans: Vec<(Span, Span)> = Vec::new();
+        let mut comp_name = "App".to_string();
+        if let Ok(m) = contract_slate::parse_module(contract_slate::hir_api::ModuleId(0), src, None)
+        {
+            if let Some(comp) = m.components.first() {
+                comp_name = comp.name.clone();
+                fn collect(
+                    nodes: &[contract_slate::cst::ViewNode],
+                    src: &str,
+                    to_span: &dyn Fn(u32, u32) -> Span,
+                    node_spans: &mut Vec<(Span, Span)>,
+                    region_spans: &mut Vec<(Span, Span)>,
+                ) {
+                    use contract_slate::cst::ViewNode;
+                    for n in nodes {
+                        match n {
+                            ViewNode::Element {
+                                attrs,
+                                inline_content,
+                                children,
+                                span,
+                                ..
+                            } => {
+                                let mut end_byte = span.end;
+                                if let Some(ic) = inline_content {
+                                    end_byte = end_byte.max(ic.span().end);
+                                }
+                                if let Some(last_a) = attrs.last() {
+                                    end_byte = end_byte.max(last_a.span.end);
+                                }
+                                if let Some(rest) = src.get(end_byte as usize..) {
+                                    if rest.starts_with(')') {
+                                        end_byte += 1;
+                                    }
+                                }
+                                let sp = to_span(span.start, end_byte);
+                                node_spans.push((sp, sp));
+                                collect(children, src, to_span, node_spans, region_spans);
+                            }
+                            ViewNode::If {
+                                then_children,
+                                elif_branches,
+                                else_children,
+                                span,
+                                ..
+                            } => {
+                                let sp = to_span(span.start, span.end);
+                                region_spans.push((sp, sp));
+                                collect(then_children, src, to_span, node_spans, region_spans);
+                                for (_, eb) in elif_branches {
+                                    region_spans.push((sp, sp));
+                                    collect(eb, src, to_span, node_spans, region_spans);
+                                }
+                                collect(else_children, src, to_span, node_spans, region_spans);
+                            }
+                            ViewNode::For { body, span, .. } => {
+                                let sp = to_span(span.start, span.end);
+                                region_spans.push((sp, sp));
+                                collect(body, src, to_span, node_spans, region_spans);
+                            }
+                            ViewNode::IfLet {
+                                then_children,
+                                else_children,
+                                span,
+                                ..
+                            } => {
+                                let sp = to_span(span.start, span.end);
+                                region_spans.push((sp, sp));
+                                collect(then_children, src, to_span, node_spans, region_spans);
+                                collect(else_children, src, to_span, node_spans, region_spans);
+                            }
+                            ViewNode::Match { arms, .. } => {
+                                for (_, body) in arms {
+                                    collect(body, src, to_span, node_spans, region_spans);
+                                }
+                            }
+                            ViewNode::Chrome { body, .. } | ViewNode::WithStyle { body, .. } => {
+                                collect(body, src, to_span, node_spans, region_spans);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                collect(
+                    &comp.view,
+                    src,
+                    &to_span,
+                    &mut node_spans,
+                    &mut region_spans,
+                );
+            }
+        }
         sites.instances.push(contract_syntax::Instance {
-            component: "App".to_string(),
+            component: comp_name,
             parent: None,
             span: None,
         });
-        for _ in 0..plan.nodes.len() {
+        for i in 0..plan.nodes.len() {
+            let (span, end) = node_spans.get(i).copied().unwrap_or((root_span, root_span));
             sites.nodes.push(contract_lower::NodeSite {
-                span: root_span,
-                end: root_span,
+                span,
+                end,
                 instance: 0,
                 component_def: None,
                 parent: None,
@@ -129,9 +237,13 @@ impl SourceMap {
                 library: None,
             });
         }
-        for _ in 0..plan.regions.len() {
+        for i in 0..plan.regions.len() {
+            let (s, e) = region_spans
+                .get(i)
+                .copied()
+                .unwrap_or((root_span, root_span));
             sites.regions.push(0);
-            sites.region_spans.push((root_span, root_span));
+            sites.region_spans.push((s, e));
         }
         Self {
             sites: sites.into(),

@@ -202,11 +202,9 @@ impl Ty {
         match self {
             Ty::N => format!("({e}).toString()"),
             Ty::S => e.to_string(),
-            Ty::On => {
-                format!("(match {e} {{ case some(x) => x.toString(), case none => \"none\" }})")
-            }
-            Ty::Os => format!("(match {e} {{ case some(x) => x, case none => \"none\" }})"),
-            Ty::Ot => format!("(match {e} {{ case some(x) => x.name, case none => \"none\" }})"),
+            Ty::On => format!("fmtNum({e})"),
+            Ty::Os => format!("fmtStr({e})"),
+            Ty::Ot => format!("fmtTag({e})"),
             Ty::L => format!("({e}).join(\"|\")"),
             Ty::Lt => format!("({e}).map(x => x.name).join(\"|\")"),
             Ty::Ll => format!("({e}).map(x => x.join(\"+\")).join(\"|\")"),
@@ -222,13 +220,13 @@ const CASES: &[(Of, Ty, &str)] = &[
     (O(Opcode::Number), Ty::N, "-0"),
     (O(Opcode::Bool), Ty::N, "true"),
     (O(Opcode::Str), Ty::S, "\"a\\\"b</script>\""),
-    (O(Opcode::Some), Ty::On, "(r.n > 0 ? some(r.n) : none)"),
+    (O(Opcode::Some), Ty::On, "r.n > 0 ? some(r.n) : null"),
     (O(Opcode::LoadSlot), Ty::N, "k + r.m"),
     (O(Opcode::LoadDerive), Ty::N, "count"),
     (O(Opcode::LoadResource), Ty::N, "rows.length"),
-    (O(Opcode::PendingResource), Ty::N, "pending(rows)"),
-    (O(Opcode::FailedResource), Ty::N, "failed(rows)"),
-    (O(Opcode::FailureResource), Ty::S, "(match failure(rows) { case some(f) => f.code, case none => \"none\" })"),
+    (O(Opcode::PendingResource), Ty::N, "rows.pending"),
+    (O(Opcode::FailedResource), Ty::N, "rows.failed"),
+    (O(Opcode::FailureResource), Ty::S, "rows.err?.code ?? \"none\""),
     (O(Opcode::LoadItem), Ty::S, "r.s"),
     (O(Opcode::Field), Ty::S, "r.t"),
     (O(Opcode::List), Ty::L, "[r.n, 1, r.m]"),
@@ -250,11 +248,11 @@ const CASES: &[(Of, Ty, &str)] = &[
     (O(Opcode::Gt), Ty::N, "r.n > r.m"),
     (O(Opcode::Gt), Ty::N, "r.s > r.t"),
     (O(Opcode::Ge), Ty::N, "r.n >= -r.n"),
-    (O(Opcode::Not), Ty::N, "not (r.n > 0)"),
+    (O(Opcode::Not), Ty::N, "!(r.n > 0)"),
     (O(Opcode::Concat), Ty::S, "r.s + r.t"),
-    (O(Opcode::JumpIfFalse), Ty::S, "(r.n > 0 ? \"pos\" : r.n < 0 ? \"neg\" : \"zero\")"),
-    (O(Opcode::JumpIfFalse), Ty::N, "r.n > 0 and r.m > 0 or r.s == \"\""),
-    (O(Opcode::JumpIfNone), Ty::S, "(match first(r.ss) { case some(x) => x + r.id, case none => r.id })"),
+    (O(Opcode::JumpIfFalse), Ty::S, "r.n > 0 ? \"pos\" : r.n < 0 ? \"neg\" : \"zero\""),
+    (O(Opcode::JumpIfFalse), Ty::N, "r.n > 0 && r.m > 0 || r.s == \"\""),
+    (O(Opcode::JumpIfNone), Ty::S, "fmtFirst(first(r.ss), r.id)"),
     (O(Opcode::Map), Ty::L, "r.ns.map((x, i) => x * i)"),
     (O(Opcode::Filter), Ty::L, "r.ns.filter(x => x > 0)"),
     (O(Opcode::Filter), Ty::Lt, "r.tags.filter(t => t.n > r.n)"),
@@ -311,32 +309,31 @@ const CASES: &[(Of, Ty, &str)] = &[
     (F(Stdlib::FormatTime), Ty::S, "formatTime(r.m * 3600000 + r.n * 60000, r.n, \"2-digit\")"),
     (F(Stdlib::FormatTime), Ty::S, "formatTime(-r.m * 86400000 - 1, -r.n * 100, \"short\")"),
     (F(Stdlib::FormatDecimal), Ty::S, "formatDecimal(r.m, 2)"),
-    (O(Opcode::CurrentResource), Ty::N, "current(rows)"),
+    (O(Opcode::CurrentResource), Ty::N, "rows.current"),
     // Nested: a filter inside a map inside a list item, the first of a filter,
     // and a price parsed and formatted.
     (O(Opcode::Map), Ty::L, "r.tags.map(t => r.ns.filter(x => x > t.n).map(x => (x + t.n).toString()).join(\"+\"))"),
-    (F(Stdlib::First), Ty::Ot, "first(r.tags.filter(t => t.n > 0 and t.name != r.id))"),
-    (F(Stdlib::ToFixed), Ty::S, "(match parseNumber(r.s) { case some(p) => (p * 1.1).toFixed(2), case none => \"-\" })"),
+    (F(Stdlib::First), Ty::Ot, "first(r.tags.filter(t => t.n > 0 && t.name != r.id))"),
+    (F(Stdlib::ToFixed), Ty::S, "fmtTax(parseNumber(r.s))"),
 ];
 
 /// The view each data row repeats, beside its cases: an inner list's item
 /// reading the outer item, an index, a match's bound value with a list inside
 /// its arm, and a conditional arm, nested.
-const NESTING: &str = r#"        for t in r.tags key=t.name
-          text `${t.name}:${r.id}:${t.n > r.n}` testId=`inner-${r.id}-${t.name}`
-          for x, i in r.ns key=i
-            text `${x + t.n}@${i}/${r.ss.length}` testId=`deep-${r.id}-${t.name}-${i}`
-        for x, i in r.ns key=i
-          text `${i}:${x}` testId=`index-${r.id}-${i}`
-        match first(r.tags.filter(t => t.n > 0))
-          case some(t)
-            text t.name testId=`bound-${r.id}`
-            for y, j in r.ss key=j
-              text `${t.name}${y}${r.id}${j}` testId=`bound-${r.id}-${j}`
-          case none
-            text "none" testId=`bound-${r.id}`
-        if r.n > 0
-          text r.id testId=`when-${r.id}`
+const NESTING: &str = r#"        for t in r.tags key=t.name:
+          text("{t.name}:{r.id}:{t.n > r.n}", testId="inner-{r.id}-{t.name}")
+          for x, i in r.ns key=i:
+            text("{x + t.n}@{i}/{r.ss.length}", testId="deep-{r.id}-{t.name}-{i}")
+        for x, i in r.ns key=i:
+          text("{i}:{x}", testId="index-{r.id}-{i}")
+        if let t = first(r.tags.filter(t => t.n > 0)):
+          text(t.name, testId="bound-{r.id}")
+          for y, j in r.ss key=j:
+            text("{t.name}{y}{r.id}{j}", testId="bound-{r.id}-{j}")
+        else:
+          text("none", testId="bound-{r.id}")
+        if r.n > 0:
+          text(r.id, testId="when-{r.id}")
 "#;
 
 pub(crate) fn repository() -> &'static Path {
@@ -366,13 +363,18 @@ pub(crate) fn lowered() -> Vec<(usize, Of, String)> {
 pub(crate) fn source() -> String {
     let mut s = String::from(
         "// Generated by web/src/expr_tests.rs from the expression table; do not edit.\n\
-         shape Tag\n  name: string\n  n: number\n\n\
-         shape Row\n  id: string\n  n: number\n  m: number\n  s: string\n  t: string\n  ns: number[]\n  ss: string[]\n  tags: Tag[]\n  nns: number[][]\n\n\
-         source load() as shape Row[]\n  url \"https://expr.example/rows\"\n\n\
-         component App\n  state k = 2\n  resource rows = load() as shape Row[] else empty()\n  derive count = rows.length\n  view\n    column\n      for r in rows key=r.id\n",
+         type Tag = { name: string, n: float }\n\n\
+         type Row = { id: string, n: float, m: float, s: string, t: string, ns: float[], ss: string[], tags: Tag[], nns: float[][] }\n\n\
+         fn fmtNum(v: float?) -> string:\n  if let x = v:\n    return x.toString()\n  return \"none\"\n\
+         fn fmtStr(v: string?) -> string:\n  if let x = v:\n    return x\n  return \"none\"\n\
+         fn fmtTag(v: Tag?) -> string:\n  if let x = v:\n    return x.name\n  return \"none\"\n\
+         fn fmtFirst(v: string?, id: string) -> string:\n  if let x = v:\n    return x + id\n  return id\n\
+         fn fmtTax(v: float?) -> string:\n  if let p = v:\n    return (p * 1.1).toFixed(2)\n  return \"-\"\n\n\
+         source load() -> Row[]:\n  url \"https://expr.example/rows\"\n\n\
+         component App:\n  state k = 2\n  load rows: Row[] = load() else empty()\n  derive count = rows.length\n  view:\n    column:\n      for r in rows key=r.id:\n",
     );
     for (i, _, e) in lowered() {
-        s.push_str(&format!("        text {e} testId=`c{i}-${{r.id}}`\n"));
+        s.push_str(&format!("        text({e}, testId=\"c{i}-{{r.id}}\")\n"));
     }
     s.push_str(NESTING);
     s
@@ -631,7 +633,7 @@ fn every_lowered_row_presents_what_the_runner_presents() {
             for (i, of, e) in lowered() {
                 let one = source
                     .lines()
-                    .filter(|l| !l.contains("testId=`c") || l.contains(&format!("testId=`c{i}-")))
+                    .filter(|l| !l.contains("testId=\"c") || l.contains(&format!("testId=\"c{i}-")))
                     .collect::<Vec<_>>()
                     .join("\n");
                 if let Err(why) = build(&format!("{one}\n")) {

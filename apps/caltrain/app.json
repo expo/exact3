@@ -6,6 +6,7 @@
   "display": "standalone",
   "theme_color": "#1e3a5f",
   "background_color": "#ffffff",
+  "contractEdition": "slate-1",
   "icons": [
     {
       "src": "assets/caltrain.png",

@@ -335,7 +335,9 @@ fn sample(plan: &Plan, ty: TypesId, earlier: bool, remaining: &mut usize) -> Opt
     *remaining = remaining.checked_sub(1)?;
     let row = plan.type_(ty);
     Some(match row.kind {
-        TypeKind::Number => Value::from(if earlier { 1 } else { 2 }),
+        TypeKind::Number | TypeKind::Int | TypeKind::Float => {
+            Value::from(if earlier { 1 } else { 2 })
+        }
         TypeKind::Bool => Value::Bool(earlier),
         TypeKind::String if row.fields.iter().next().is_some() => {
             let field = row.fields.iter().next()?;

@@ -1,8 +1,10 @@
-shape Window
-  pointer: string
-component App
-  resource viewport = exactViewport() as shape Window
-  view
-    column
-      text viewport.pointer testId="pointer"
-      text "Primary pointer" color=(viewport.pointer == "coarse" ? "red" : "blue") testId="pointer-style"
+type Window = {
+  pointer: string,
+}
+
+component App:
+  load viewport: Window = exactViewport()
+  view:
+    column:
+      text(viewport.pointer, testId="pointer")
+      text("Primary pointer", color=viewport.pointer == "coarse" ? "red" : "blue", testId="pointer-style")

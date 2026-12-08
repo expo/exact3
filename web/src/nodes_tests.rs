@@ -340,7 +340,13 @@ fn nodes_cases_for_browser() {
         temp.join("app.contract"),
     )
     .unwrap();
-    std::fs::write(temp.join("app.json"), std::fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", "")).unwrap();
+    std::fs::write(
+        temp.join("app.json"),
+        std::fs::read_to_string(root().join("apps/hello/app.json"))
+            .unwrap()
+            .replace("  \"contractEdition\": \"slate-1\",\n", ""),
+    )
+    .unwrap();
     let out = temp.join("site");
     let built = crate::build(&crate::Build {
         app: temp.clone(),
@@ -468,7 +474,7 @@ fn nodes_live_reference_targets_are_checked_before_publication() {
     for (seed, accepted) in [
         (source.to_string(), true),
         (
-            source.replace("view id=\"target\"", "view id=\"absent\""),
+            source.replace("view(id=\"target\")", "view(id=\"absent\")"),
             false,
         ),
     ] {

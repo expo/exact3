@@ -64,6 +64,7 @@ fn canonicalize_code_segment(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
     let mut i = 0usize;
     let mut in_str = false;
+    let mut ternary_depth = 0usize;
 
     while i < bytes.len() {
         let b = bytes[i];
@@ -88,6 +89,22 @@ fn canonicalize_code_segment(line: &str) -> String {
             i += 1;
             continue;
         }
+        if b == b'?' {
+            let prev = out.as_bytes().last().copied();
+            let next = bytes.get(i + 1).copied();
+            if matches!(prev, Some(b' ')) && matches!(next, Some(b' ')) {
+                ternary_depth += 1;
+            }
+            out.push('?');
+            i += 1;
+            continue;
+        }
+        if b == b':' && ternary_depth > 0 {
+            ternary_depth -= 1;
+            out.push(':');
+            i += 1;
+            continue;
+        }
         if b == b' ' {
             while i < bytes.len() && bytes[i] == b' ' {
                 i += 1;
@@ -95,7 +112,8 @@ fn canonicalize_code_segment(line: &str) -> String {
             let prev = out.as_bytes().last().copied();
             let next = bytes.get(i).copied();
             let drop_space = matches!(prev, Some(b'(' | b'['))
-                || matches!(next, Some(b')' | b']' | b',' | b':') | None);
+                || matches!(next, Some(b')' | b']' | b',') | None)
+                || (next == Some(b':') && ternary_depth == 0);
             if !drop_space {
                 out.push(' ');
             }

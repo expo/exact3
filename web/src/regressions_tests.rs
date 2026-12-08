@@ -253,7 +253,6 @@ fn nested_option_lowering_refuses_each_generated_depth() {
             for _ in 0..depth {
                 asm.op(Opcode::Some, &[]);
             }
-            asm.op(Opcode::Return, &[]);
             let code = builder.code(asm);
             let plan = builder.finish().unwrap();
             let plan = crate::plan::Plan::new(&plan);

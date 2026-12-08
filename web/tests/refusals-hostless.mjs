@@ -29,7 +29,7 @@ class Element {
   insertBefore(n,cursor){n.remove();n.parentElement=this;const i=cursor?this.childNodes.indexOf(cursor):-1;if(i<0)this.childNodes.push(n);else this.childNodes.splice(i,0,n);}
   remove(){if(this.parentElement){const a=this.parentElement.childNodes;a.splice(a.indexOf(this),1);this.parentElement=null;}}
   contains(n){return n===this||this.childNodes.some(c=>c.contains(n));}
-  matches(selector){const m=/^\[([\w-]+)(\^?=)?["']?([^\]"']*)["']?\]$/.exec(selector);if(!m)throw Error(`unsupported selector ${selector}`);const v=this.attrs[m[1]];return v!==undefined&&(!m[2]||(m[2]==='='?v===m[3]:v.startsWith(m[3])));}
+  matches(selector){if(selector.includes(','))return selector.split(',').some(s=>this.matches(s.trim()));if(selector==='input:not([type=file])')return this.tagName==='input'&&this.attrs.type!=='file';if(/^[a-z]+$/.test(selector))return this.tagName===selector;const m=/^\[([\w-]+)(\^?=)?["']?([^\]"']*)["']?\]$/.exec(selector);if(!m)throw Error(`unsupported selector ${selector}`);const v=this.attrs[m[1]];return v!==undefined&&(!m[2]||(m[2]==='='?v===m[3]:v.startsWith(m[3])));}
   querySelectorAll(selector){const out=[];const visit=n=>{for(const c of n.children){if(c.matches(selector))out.push(c);visit(c);}};visit(this);return out;}
   querySelector(selector){return this.querySelectorAll(selector)[0]??null;}
   addEventListener(type,run){(this.listeners??=[]).push([type,run]);}
@@ -111,7 +111,7 @@ export async function run(p,html,door){
     go(url);
     for(const handler of [...handlers,interception.handler].filter(Boolean))await handler();
   }
-  const context=vm.createContext({document,navigation,requestAnimationFrame(){},scrollTo(){},console,crypto,AbortController,DOMException,structuredClone,performance,
+  const context=vm.createContext({document,navigation,scrollX:0,scrollY:0,requestAnimationFrame(){},scrollTo(){},console,crypto,AbortController,DOMException,structuredClone,performance,
     location,URL,URLSearchParams,history:{state:null,length:1,pushState(state,_,url){this.state=state;this.length++;go(url);},replaceState(state,_,url){this.state=state;go(url);},back(){},forward(){},go(){}},
     addEventListener(name,f){listeners.set(name,f);},
     removeEventListener(name,f){if(listeners.get(name)===f)listeners.delete(name);},

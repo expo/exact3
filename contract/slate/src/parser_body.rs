@@ -665,23 +665,27 @@ impl Parser {
             let before = self.pos;
             // Positional content expression on elements, e.g. `text(n.title, color=...)`,
             // `text(price, ...)`, `text(alertText)`, `image(img, ...)`.
-            let is_named = self.peek().kind == TokenKind::Ident
-                && (self.peek_at(1).kind == TokenKind::Eq
-                    || (matches!(self.peek_at(1).kind, TokenKind::Comma | TokenKind::RParen)
-                        && matches!(
-                            self.peek().text.as_str(),
-                            "disabled"
-                                | "checked"
-                                | "hidden"
-                                | "readonly"
-                                | "readOnly"
-                                | "required"
-                                | "autofocus"
-                                | "multiple"
-                                | "open"
-                                | "virtualized"
-                                | "selected"
-                        )));
+            let is_named = (self.peek().kind == TokenKind::Minus
+                && self.peek_at(1).kind == TokenKind::Ident
+                && !self.peek_at(1).spaced
+                && self.peek_at(2).kind == TokenKind::Eq)
+                || (self.peek().kind == TokenKind::Ident
+                    && (self.peek_at(1).kind == TokenKind::Eq
+                        || (matches!(self.peek_at(1).kind, TokenKind::Comma | TokenKind::RParen)
+                            && matches!(
+                                self.peek().text.as_str(),
+                                "disabled"
+                                    | "checked"
+                                    | "hidden"
+                                    | "readonly"
+                                    | "readOnly"
+                                    | "required"
+                                    | "autofocus"
+                                    | "multiple"
+                                    | "open"
+                                    | "virtualized"
+                                    | "selected"
+                            ))));
             if first && allow_style_props && !is_named {
                 positional = Some(self.parse_expr());
                 first = false;
@@ -695,7 +699,7 @@ impl Parser {
             }
             first = false;
             let aspan = self.peek().span;
-            let aname = self.expect_ident("attribute name");
+            let aname = self.expect_prop_name("attribute name");
             let mode = if is_anchor_prop(&aname) {
                 ExprMode::AnchorProp
             } else if allow_style_props && is_style_prop(&aname) {

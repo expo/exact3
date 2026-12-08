@@ -1,5 +1,6 @@
 {
   "name": "Hello",
+  "contractEdition": "slate-1",
   "short_name": "Hello",
   "id": "com.exact.hello",
   "start_url": "/",
