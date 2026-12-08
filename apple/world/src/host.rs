@@ -52,6 +52,7 @@ pub(crate) struct Status {
     pub(crate) pictures: AtomicU64,
     /// The frame thread has ended: the mount was refused, retired or closed.
     pub(crate) ended: AtomicBool,
+    terminal_fault_reported: AtomicBool,
     refusal: Mutex<Option<Refusal>>,
     untaken: Mutex<VecDeque<Refusal>>,
     saved: Mutex<Option<Vec<u8>>>,
@@ -60,22 +61,36 @@ pub(crate) struct Status {
 }
 
 impl Status {
+    /// Builds an already-ended status holding one synchronous mount refusal (LLP 1225.004 D3).
+    pub(crate) fn ended_refused(reason: String) -> Self {
+        let status = Self::default();
+        status.ended.store(true, Ordering::SeqCst);
+        status.refuse(Refusal(reason));
+        status
+    }
     /// Records a refusal as the latest, and for the view to take while fewer
-    /// than [`MAX_PENDING_REFUSALS`] wait.
+    /// than [`MAX_PENDING_REFUSALS`] wait. Recoverable refusals do not fire
+    /// the terminal fault sink (LLP 1225.004 D4).
     pub(crate) fn set_fault_sink(&self, sink: Option<Arc<dyn Fn(&str) + Send + Sync>>) {
         *lock(&self.fault_sink) = sink;
     }
     pub(crate) fn refuse(&self, why: Refusal) {
-        let sink = lock(&self.fault_sink).clone();
-        if let Some(sink) = sink {
-            sink(&why.0);
-        }
         let mut untaken = lock(&self.untaken);
         if untaken.len() < MAX_PENDING_REFUSALS {
             untaken.push_back(why.clone());
         }
         drop(untaken);
         *lock(&self.refusal) = Some(why);
+    }
+    /// Reports a terminal failure to the optional fault sink at most once (LLP 1225.004 D4).
+    pub(crate) fn report_terminal_fault(&self, why: &str) {
+        if self.terminal_fault_reported.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let sink = lock(&self.fault_sink).clone();
+        if let Some(sink) = sink {
+            sink(why);
+        }
     }
     pub(crate) fn refusal(&self) -> Option<Refusal> {
         lock(&self.refusal).clone()

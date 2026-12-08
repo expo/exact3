@@ -1,41 +1,14 @@
-// iOS UIKit World Host view over CAMetalLayer (LLP 1187.000 U1-U3).
-// Public UIKit and QuartzCore API only; zero process-global state.
+// UIKit host view for an embedded exact3 GPU World (`CAMetalLayer`, LLP 1187.000,
+// LLP 1225.004 D2-D4).
+//
+// Owns zero global state; every handle belongs to one WorldView instance and is
+// released deterministically in `deinit`. All rendering and simulation run on
+// the dedicated Rust world frame thread through `exact_world_*` C ABI.
+
 import QuartzCore
 import UIKit
 
-private final class LifecycleObservers {
-  private let tokens: [NSObjectProtocol]
-
-  init(_ tokens: [NSObjectProtocol]) {
-    self.tokens = tokens
-  }
-
-  deinit {
-    let center = NotificationCenter.default
-    for token in tokens {
-      center.removeObserver(token)
-    }
-  }
-}
-
-private final class WorldWake {
-  let source = DispatchSource.makeUserDataAddSource(queue: .main)
-
-  init(_ view: WorldView) {
-    source.setEventHandler { [weak view] in
-      MainActor.assumeIsolated {
-        view?.drainWorldOutputs()
-      }
-    }
-    source.resume()
-  }
-
-  deinit {
-    source.cancel()
-  }
-}
-
-/// Projected 3D world-space anchor in logical UIKit view points.
+/// A single projected 3D anchor delivered from the world frame thread.
 struct WorldAnchor: Equatable {
   let id: UInt32
   let screenX: Float
@@ -44,26 +17,69 @@ struct WorldAnchor: Equatable {
   let visible: Bool
 }
 
-/// UIKit canvas host backed directly by a `CAMetalLayer` for mounted 3D game
-/// worlds. Binds directly to `exact_world.h`, delivers monotonic-timestamp
-/// touches and hardware keyboard presses to the world frame thread, and wakes
-/// the main thread via a coalescing `DispatchSource` when a newer
-/// `exactSurface` JSON record is ready.
+/// Main-thread coalescing wake source owned by a mounted world. The Rust world
+/// calls `source.add(data: 1)` from its frame thread; GCD coalesces bursts into
+/// one main-thread drain and holds only a weak reference to the view.
+private final class WorldWake {
+  let source: DispatchSourceUserDataAdd
+
+  init(_ view: WorldView) {
+    let s = DispatchSource.makeUserDataAddSource(queue: .main)
+    s.setEventHandler { [weak view] in
+      MainActor.assumeIsolated {
+        view?.drainWorldOutputs()
+      }
+    }
+    s.resume()
+    self.source = s
+  }
+
+  deinit {
+    source.cancel()
+  }
+}
+
+/// Removes its notification observers when replaced or when the view deinitializes.
+private final class LifecycleObservers {
+  let tokens: [NSObjectProtocol]
+
+  init(_ tokens: [NSObjectProtocol]) {
+    self.tokens = tokens
+  }
+
+  deinit {
+    for token in tokens {
+      NotificationCenter.default.removeObserver(token)
+    }
+  }
+}
+
+/// Native UIKit view hosting a 3D/2D `exact-game` world on a `CAMetalLayer`.
 @MainActor
 final class WorldView: UIView {
   override class var layerClass: AnyClass { CAMetalLayer.self }
 
   var metalLayer: CAMetalLayer { layer as! CAMetalLayer }
 
+  /// Declared surface name routed to `exactSurface(<name>)` and `postMessage(..., <name>)`.
   var surfaceName: String = "world"
+
+  /// Called on the main thread when a fresher coalesced HUD JSON record arrives.
   var onRecord: ((String) -> Void)?
+
+  /// Called on the main thread when projected 3D anchor coordinates update.
   var onAnchors: (([WorldAnchor]) -> Void)?
-  /// Called with each refusal the world reports, after it is logged.
+
+  /// Called on the main thread when the world reports a refusal; if the world
+  /// ended, `failure` holds the terminal reason and no more records follow.
   var onRefusal: ((String) -> Void)?
-  /// Why the world could not mount or ended; no mount is tried after it.
+
+  /// Set when the mount failed or the world ended; the view does not silently
+  /// retry a failed mount.
   private(set) var failure: String?
 
-  var presentedFrameCount: UInt64 {
+  /// Cumulative frames presented while visible, answered by `exact-game-mount`.
+  var frameCount: UInt64 {
     guard let handle else { return 0 }
     return exact_world_frame_count(handle)
   }
@@ -72,6 +88,13 @@ final class WorldView: UIView {
   private var lifecycleObservers: LifecycleObservers?
   private var suspended: Bool = false
   private var lastRefusal: String?
+  private var terminalFailureReported: Bool = false
+  private weak var activeTouch: UITouch?
+  private var lastSafeArea: UIEdgeInsets = .zero
+  private var sentSafeArea: Bool = false
+  private var memoryPressure: UInt8 = 0
+  private var thermalPressure: UInt8 = 0
+  private var sentPressure: Bool = false
   private var recordBuffer = [UInt8](repeating: 0, count: 65_536)
   private var refusalBuffer = [UInt8](repeating: 0, count: 4_096)
   private var anchorBuffer = [ExactWorldAnchor](
@@ -104,6 +127,16 @@ final class WorldView: UIView {
   deinit {
     if let h = handle {
       exact_world_close(h)
+    }
+  }
+
+  private static func currentThermalLevel() -> UInt8 {
+    switch ProcessInfo.processInfo.thermalState {
+    case .nominal: return 0
+    case .fair: return 1
+    case .serious: return 2
+    case .critical: return 3
+    @unknown default: return 0
     }
   }
 
@@ -155,16 +188,48 @@ final class WorldView: UIView {
     }
     if let mounted {
       handle = mounted
+      if !exact_world_ended(mounted) {
+        thermalPressure = Self.currentThermalLevel()
+        pushSafeArea(force: true)
+        pushPressure(force: true)
+      }
       drainWorldOutputs()
     } else {
-      fail("the world table names no world \(surfaceName), or its layer could not be configured")
+      fail("world mount failed with null handle for \(surfaceName)")
     }
   }
 
   private func fail(_ reason: String) {
     failure = reason
     NSLog("Exact refused: world %@: %@", surfaceName, reason)
-    onRefusal?(reason)
+    if !terminalFailureReported {
+      terminalFailureReported = true
+      onRefusal?(reason)
+    }
+  }
+
+  private func pushSafeArea(force: Bool = false) {
+    guard let handle else { return }
+    let insets = safeAreaInsets
+    if !force && sentSafeArea && insets == lastSafeArea { return }
+    lastSafeArea = insets
+    sentSafeArea = true
+    exact_world_set_safe_area(
+      handle,
+      Float(insets.top),
+      Float(insets.right),
+      Float(insets.bottom),
+      Float(insets.left)
+    )
+  }
+
+  private func pushPressure(force: Bool = false) {
+    guard let handle else { return }
+    let nextThermal = Self.currentThermalLevel()
+    if !force && sentPressure && nextThermal == thermalPressure { return }
+    thermalPressure = nextThermal
+    sentPressure = true
+    _ = exact_world_set_pressure(handle, memoryPressure, thermalPressure)
   }
 
   /// Releases a Contract `postMessage(text, surface)` command to the world thread.
@@ -185,7 +250,7 @@ final class WorldView: UIView {
   }
 
   /// Logs each refusal the world reports; a world that ended is closed, and
-  /// its last refusal is the failure the view keeps.
+  /// its last refusal is the failure the view keeps (reported at most once on terminal end).
   func drainRefusals() {
     guard let handle else { return }
     var reasons: [String] = []
@@ -205,13 +270,24 @@ final class WorldView: UIView {
     collectRefusals()
     let ended = endedBefore || exact_world_ended(handle)
     if ended {
-      // Drain again after observing `ended` so any refusal queued right before
-      // the frame thread exited is collected before closing the handle.
       collectRefusals()
       self.handle = nil
       lifecycleObservers = nil
+      activeTouch = nil
       exact_world_close(handle)
-      failure = lastRefusal ?? "the world ended"
+      let terminalReason = lastRefusal ?? "the world ended"
+      failure = terminalReason
+      if !terminalFailureReported {
+        terminalFailureReported = true
+        if reasons.isEmpty {
+          onRefusal?(terminalReason)
+        } else {
+          for reason in reasons {
+            onRefusal?(reason)
+          }
+        }
+      }
+      return
     }
     for reason in reasons {
       onRefusal?(reason)
@@ -287,11 +363,21 @@ final class WorldView: UIView {
         exact_world_resize(handle, widthPx, heightPx, Float(scale))
       }
     }
+    pushSafeArea()
+  }
+
+  override func safeAreaInsetsDidChange() {
+    super.safeAreaInsetsDidChange()
+    pushSafeArea()
   }
 
   private func setSuspended(_ next: Bool) {
     guard suspended != next else { return }
     suspended = next
+    if !next && memoryPressure > 0 {
+      memoryPressure = 0
+      pushPressure(force: true)
+    }
     if let handle {
       exact_world_set_suspended(handle, next)
     }
@@ -318,13 +404,33 @@ final class WorldView: UIView {
         (UIApplication.didBecomeActiveNotification, nil, false),
       ]
     }
-    let tokens = entries.map { (name, object, shouldSuspend) in
+    var tokens: [NSObjectProtocol] = entries.map { (name, object, shouldSuspend) in
       center.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
         MainActor.assumeIsolated {
           self?.setSuspended(shouldSuspend)
         }
       }
     }
+    tokens.append(
+      center.addObserver(
+        forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main
+      ) { [weak self] _ in
+        MainActor.assumeIsolated {
+          self?.pushPressure(force: true)
+        }
+      }
+    )
+    tokens.append(
+      center.addObserver(
+        forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main
+      ) { [weak self] _ in
+        MainActor.assumeIsolated {
+          guard let self else { return }
+          self.memoryPressure = 2
+          self.pushPressure(force: true)
+        }
+      }
+    )
     lifecycleObservers = LifecycleObservers(tokens)
   }
 
@@ -342,24 +448,33 @@ final class WorldView: UIView {
       installLifecycleObservers(for: window)
       setNeedsLayout()
     } else if let handle {
+      activeTouch = nil
       exact_world_set_visible(handle, false)
     }
   }
 
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-    forwardTouches(touches, phase: 0, event: event)
+    if activeTouch == nil, let primary = touches.first {
+      activeTouch = primary
+      forwardTouch(primary, phase: 0, event: event)
+    }
   }
 
   override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-    forwardTouches(touches, phase: 1, event: event)
+    guard let primary = activeTouch, touches.contains(primary) else { return }
+    forwardTouch(primary, phase: 1, event: event)
   }
 
   override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-    forwardTouches(touches, phase: 2, event: event)
+    guard let primary = activeTouch, touches.contains(primary) else { return }
+    forwardTouch(primary, phase: 2, event: event)
+    activeTouch = nil
   }
 
   override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-    forwardTouches(touches, phase: 3, event: event)
+    guard let primary = activeTouch, touches.contains(primary) else { return }
+    forwardTouch(primary, phase: 3, event: event)
+    activeTouch = nil
   }
 
   override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
@@ -380,15 +495,13 @@ final class WorldView: UIView {
     }
   }
 
-  private func forwardTouches(_ touches: Set<UITouch>, phase: UInt8, event: UIEvent?) {
+  private func forwardTouch(_ touch: UITouch, phase: UInt8, event: UIEvent?) {
     guard let handle else { return }
-    for touch in touches {
-      let samples = event?.coalescedTouches(for: touch) ?? [touch]
-      for sample in samples {
-        let pt = sample.location(in: self)
-        let timestamp = sample.timestamp > 0 ? sample.timestamp : (event?.timestamp ?? 0)
-        exact_world_pointer(handle, phase, Double(pt.x), Double(pt.y), timestamp)
-      }
+    let samples = event?.coalescedTouches(for: touch) ?? [touch]
+    for sample in samples {
+      let pt = sample.location(in: self)
+      let timestamp = sample.timestamp > 0 ? sample.timestamp : (event?.timestamp ?? 0)
+      exact_world_pointer(handle, phase, Double(pt.x), Double(pt.y), timestamp)
     }
   }
 
@@ -398,13 +511,18 @@ final class WorldView: UIView {
     var handled = false
     for press in presses {
       guard let key = press.key else { continue }
-      let chars = key.charactersIgnoringModifiers
-      if !chars.isEmpty {
-        let bytes = Array(chars.utf8)
-        bytes.withUnsafeBufferPointer { buf in
-          exact_world_key(handle, buf.baseAddress, buf.count, down, timestamp)
-        }
+      let usage = UInt32(key.keyCode.rawValue)
+      if exact_world_key_usage(handle, usage, down, timestamp) {
         handled = true
+      } else {
+        let chars = key.charactersIgnoringModifiers
+        if !chars.isEmpty {
+          let bytes = Array(chars.utf8)
+          bytes.withUnsafeBufferPointer { buf in
+            exact_world_key(handle, buf.baseAddress, buf.count, down, timestamp)
+          }
+          handled = true
+        }
       }
     }
     return handled

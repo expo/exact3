@@ -1,5 +1,5 @@
 //! Window ownership and its completion travel beside the ordinary mailbox.
-use crate::{Refusal, Unsent, ViewFacts, WallTime};
+use crate::{Refusal, Unsent, UnsentKind, ViewFacts, WallTime};
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
@@ -109,18 +109,25 @@ impl<W> Windows<W> {
     ) -> Result<(), Unsent<W>> {
         let last = self.slots.back().map_or(self.completed, |s| s.id.0);
         let why = if self.sealed {
-            Some("open another mount before posting a window")
+            Some((
+                UnsentKind::Closed,
+                "open another mount before posting a window",
+            ))
         } else if last.checked_add(1) != Some(id.0) {
-            Some("use the next window identity")
+            Some((UnsentKind::Invalid, "use the next window identity"))
         } else if self.slots.len() >= super::channel::NORMAL {
-            Some("retry the window after outstanding windows are released")
+            Some((
+                UnsentKind::Capacity,
+                "retry the window after outstanding windows are released",
+            ))
         } else {
             None
         };
-        if let Some(why) = why {
+        if let Some((kind, why)) = why {
             return Err(Unsent {
                 value: window,
                 why: Refusal(why.into()),
+                kind,
             });
         }
         if let Some(old) = self.slots.back_mut() {

@@ -166,6 +166,7 @@ macro_rules! adapt {
     ($name:ident, stamp($handler:ident, $edge:expr $(, $arg:ident: $ty:ty)?)) => {
         entry!($name(_env, activity $(, $arg: $ty)?) -> () {
             let (wall, input) = activity.clock.stamps();
+            activity.posts.close();
             activity.surface.main.$handler($edge, wall, input);
             Ok(())
         });

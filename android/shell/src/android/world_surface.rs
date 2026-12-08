@@ -5,13 +5,13 @@
 //! `nativePostMessage`.
 
 use super::{Activity, Boot, Product};
-use crate::post::{PostInbox, RecordSink};
+use crate::post::{PostInbox, PostStatus, RecordSink};
 use crate::status::report_to;
 use crate::thermal::{start_frame, Thermal};
 use crate::{LaunchClock, ShellCrossing};
 use jni::errors::{Result, ThrowRuntimeExAndDefault};
 use jni::objects::{JClass, JObject, JString, JValue};
-use jni::sys::{jboolean, jlong};
+use jni::sys::{jint, jlong};
 use jni::{jni_sig, jni_str, Env, EnvUnowned, JavaVM, NativeMethod};
 use ndk::asset::AssetManager;
 use ndk_sys::AAssetManager_fromJava;
@@ -94,15 +94,18 @@ unsafe extern "system" fn world_post_message<'local>(
     _: JClass<'local>,
     handle: jlong,
     text: JString<'local>,
-) -> jboolean {
-    env.with_env(|env| -> Result<jboolean> {
-        if handle == 0 || text.is_null() {
-            return Ok(false);
+) -> jint {
+    env.with_env(|env| -> Result<jint> {
+        if handle == 0 {
+            return Ok(PostStatus::Closed as jint);
+        }
+        if text.is_null() {
+            return Ok(PostStatus::Oversized as jint);
         }
         let activity = unsafe { &*(handle as *const Activity) };
         let body = text.try_to_string(env)?;
         let (_, input_ns) = activity.clock.stamps();
-        Ok(activity.posts.push(input_ns, body.into_boxed_str()))
+        Ok(activity.posts.try_push(input_ns, body.into_boxed_str()) as jint)
     })
     .resolve::<ThrowRuntimeExAndDefault>()
 }
@@ -122,7 +125,7 @@ pub(super) unsafe fn register_world_surface<P: Product>(
             ),
             NativeMethod::from_raw_parts(
                 jni_str!("nativePostMessage"),
-                jni_str!("(JLjava/lang/String;)Z"),
+                jni_str!("(JLjava/lang/String;)I"),
                 world_post_message as *mut c_void,
             ),
         ]

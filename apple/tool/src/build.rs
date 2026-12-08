@@ -880,6 +880,7 @@ fn build_at(
                 || (origin.is_none() && selected_inputs.is_some_and(|s| s.clock)),
             canvas,
             worlds: !app_worlds.is_empty(),
+            world_surface: app_worlds.keys().next().cloned(),
             sdui,
             canvas_field_events,
             resident: resident.is_some(),

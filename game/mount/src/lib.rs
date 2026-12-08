@@ -7,7 +7,7 @@ mod host;
 mod ledger;
 mod record;
 mod windows;
-pub use channel::{channel, channel_with_wake, Handle, Notices, Posted, Unsent};
+pub use channel::{channel, channel_with_wake, Handle, Notices, Posted, Unsent, UnsentKind};
 pub use exact_gpu_device::{FrameExecutor, NoticeWake, TargetKind, Wait};
 pub use forecast::Forecast;
 pub use host::*;

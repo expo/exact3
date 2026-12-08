@@ -29,6 +29,7 @@ pub struct RenderedWorld {
     view_points: [f64; 2],
     last_anchors: Vec<WorldAnchor>,
     pending_record: Option<String>,
+    pending_record_error: Option<Refusal>,
     record_seq: u64,
 }
 
@@ -77,6 +78,7 @@ impl RenderedWorld {
                 view_points: [0.0, 0.0],
                 last_anchors: Vec::new(),
                 pending_record: None,
+                pending_record_error: None,
                 record_seq: 0,
             };
             rendered.refresh_surface();
@@ -97,6 +99,14 @@ impl RenderedWorld {
         if let Some(json) = surface.record(sim) {
             if json.len() <= MAX_RECORD_BYTES {
                 self.pending_record = Some(json);
+                self.pending_record_error = None;
+                woke = true;
+            } else {
+                self.pending_record = None;
+                self.pending_record_error = Some(Refusal(format!(
+                    "surface record exceeds {MAX_RECORD_BYTES} bytes ({})",
+                    json.len()
+                )));
                 woke = true;
             }
         }
@@ -171,6 +181,9 @@ impl World<AppleDeviceEvent> for RenderedWorld {
 
     fn record(&mut self, out: &mut String) -> Result<RecordAnswer, Refusal> {
         if self.surface.is_some() {
+            if let Some(err) = self.pending_record_error.take() {
+                return Err(err);
+            }
             let Some(json) = self.pending_record.take() else {
                 return Ok(RecordAnswer::default());
             };

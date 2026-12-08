@@ -36,7 +36,7 @@ use exact_android_shell::{
 use exact_game_host::{HostTime, Level, Next, Refusal, ViewFacts, WallTime, MAX_INPUTS};
 use exact_game_hosted::DeviceEvent;
 use exact_game_mount::{
-    FrameHost, Handle, Mount, NoticeWake, Posted, Reading, Turn, Unsent, WindowId,
+    FrameHost, Handle, Mount, NoticeWake, Posted, Reading, Turn, Unsent, UnsentKind, WindowId,
 };
 use exact_gpu_device::{Device, Presentation, SubmissionId};
 use std::collections::VecDeque;
@@ -593,29 +593,41 @@ impl<W: Send + Clone + 'static> Pump<W> {
         }
         loop {
             self.clear_wake();
+            let mut has_unsent_posts = false;
             if self.destroyed {
+                posts.close();
                 self.flush(handle)?;
             } else {
                 self.apply(frame.drain(), handle)?.refuse_overflow()?;
                 pending_posts.clear();
-                posts.drain(&mut pending_posts);
+                posts.take_batch(&mut pending_posts);
                 let mut iter = pending_posts.drain(..);
+                let mut unsent = Vec::new();
                 while let Some((at_ns, text)) = iter.next() {
-                    if let Err(Unsent { value, .. }) = handle.input(Posted::Post {
+                    if let Err(Unsent { value, why, kind }) = handle.input(Posted::Post {
                         at: HostTime(at_ns),
                         text,
                     }) {
-                        let Posted::Post { at, text } = value else {
-                            unreachable!()
-                        };
-                        let rest: Vec<_> = iter.collect();
-                        for (t, s) in rest.into_iter().rev() {
-                            posts.push_front(t, s);
+                        match kind {
+                            UnsentKind::Closed => {
+                                posts.close();
+                                posts.finish_batch(Vec::new(), false);
+                                return Err(why);
+                            }
+                            UnsentKind::Invalid => continue,
+                            UnsentKind::Capacity | UnsentKind::NotReady => {
+                                let Posted::Post { at, text } = value else {
+                                    unreachable!()
+                                };
+                                unsent.push((at.0, text));
+                                unsent.extend(iter);
+                                has_unsent_posts = true;
+                                break;
+                            }
                         }
-                        posts.push_front(at.0, text);
-                        break;
                     }
                 }
+                posts.finish_batch(unsent, false);
             }
             self.settle(handle)?;
             let turn = mount.turn(BOUND).map_err(|failed| failed.why)?;
@@ -647,7 +659,7 @@ impl<W: Send + Clone + 'static> Pump<W> {
                 Next::Rest => None,
                 Next::Frame => continue,
             };
-            match (deadline, self.waiting() == 0) {
+            match (deadline, self.waiting() == 0 && !has_unsent_posts) {
                 (Some(wait), _) => std::thread::park_timeout(wait),
                 (None, true) => std::thread::park(),
                 (None, false) => std::thread::park_timeout(RETRY),

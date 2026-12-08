@@ -1,5 +1,6 @@
 use super::*;
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::process::Command;
 
 pub(super) fn header() -> &'static str {
@@ -58,17 +59,28 @@ pub(super) fn link_if_selected(
 }
 
 /// Generated `Links.swift` methods connecting `WorldView` to `SessionView` (P9: zero cost when unused).
-pub(super) fn emit_swift_hooks(out: &mut String, worlds: bool) {
+pub(super) fn emit_swift_hooks(out: &mut String, worlds: bool, default_surface: Option<&str>) {
     if !worlds {
         out.push_str("  @inline(__always) func worldFace(_ id: UInt32) {}\n");
         out.push_str("  @inline(__always) func drainWorldCommands() {}\n");
         return;
     }
+    let fallback = serde_json::to_string(default_surface.unwrap_or("world"))
+        .unwrap_or_else(|_| "\"world\"".into());
+    let _ = writeln!(out, "  func worldFace(_ id: UInt32) {{");
+    let _ = writeln!(
+        out,
+        "    guard let world = views[id] as? WorldView else {{ return }}"
+    );
+    let _ = writeln!(out, "    if world.onRecord == nil {{");
+    let _ = writeln!(out, "      let nodeSurface = snapshot?.name(id) ?? \"\"");
+    let _ = writeln!(
+        out,
+        "      let surface = nodeSurface.isEmpty ? {fallback} : nodeSurface"
+    );
+    let _ = writeln!(out, "      world.surfaceName = surface");
     out.push_str(
-        r#"  func worldFace(_ id: UInt32) {
-    guard let world = views[id] as? WorldView else { return }
-    if world.onRecord == nil {
-      let surface = world.surfaceName
+        r#"
       world.onRecord = { [weak self] json in
         guard let self, let s = self.session else { return }
         let nb = Array(surface.utf8), jb = Array(json.utf8)
@@ -865,7 +877,7 @@ mod chronobounce_mount_check {
 #[cfg(test)]
 mod link_check {
     use super::exact_world_mount;
-    use exact_apple_world::ffi::{exact_world_close, exact_world_take_record};
+    use exact_apple_world::ffi::{exact_world_close, exact_world_ended, exact_world_take_record, exact_world_take_refusal};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::{Duration, Instant};
 
@@ -894,7 +906,13 @@ mod link_check {
                 Some(on_release),
             )
         };
-        assert!(null_handle.is_null(), "undeclared surface must be refused");
+        assert!(!null_handle.is_null(), "undeclared surface returns ended diagnostic handle");
+        assert!(unsafe { exact_world_ended(null_handle) });
+        let mut rbuf = [0u8; 256];
+        let rlen = unsafe { exact_world_take_refusal(null_handle, rbuf.as_mut_ptr(), rbuf.len()) };
+        let rmsg = String::from_utf8(rbuf[..rlen].to_vec()).unwrap();
+        assert!(rmsg.contains("garden"), "expected undeclared surface name in refusal: {rmsg}");
+        unsafe { exact_world_close(null_handle) };
         assert_eq!(rejected.load(Ordering::SeqCst), 1);
 
         let released = AtomicUsize::new(0);
@@ -1241,7 +1259,7 @@ int main(void) {
     #[test]
     fn world_swift_hooks_bind_hud_for_worlds_and_are_empty_for_hello() {
         let mut hello = String::new();
-        emit_swift_hooks(&mut hello, false);
+        emit_swift_hooks(&mut hello, false, None);
         assert!(hello.contains("@inline(__always) func worldFace(_ id: UInt32) {}"));
         assert!(hello.contains("@inline(__always) func drainWorldCommands() {}"));
         assert!(!hello.contains("WorldView"));
@@ -1249,17 +1267,19 @@ int main(void) {
         assert!(!hello.contains("exact_session_take_surface_message"));
 
         let mut plant = String::new();
-        emit_swift_hooks(&mut plant, true);
+        emit_swift_hooks(&mut plant, true, Some("arena"));
         assert!(plant.contains("exact_session_set_surface_record"));
         assert!(plant.contains("exact_session_take_surface_message"));
         assert!(plant.contains("world.postMessage(text)"));
         assert!(plant.contains("world.onRecord"));
+        assert!(plant.contains("world.surfaceName = surface"));
+        assert!(plant.contains("\"arena\""));
     }
 
     #[test]
     fn seeded_world_hooks_without_record_or_command_bridge_are_refused() {
         let mut plant = String::new();
-        emit_swift_hooks(&mut plant, true);
+        emit_swift_hooks(&mut plant, true, Some("arena"));
         let dropped_record = plant.replace("exact_session_set_surface_record", "noop");
         assert!(!dropped_record.contains("exact_session_set_surface_record"));
         let dropped_cmd = plant.replace("exact_session_take_surface_message", "noop");
