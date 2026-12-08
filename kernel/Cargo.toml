@@ -39,4 +39,4 @@ serde_json = "1.0"
 field_reassign_with_default = "allow"
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_layout_trial)', 'cfg(exact_native)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_native)'] }

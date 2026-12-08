@@ -141,11 +141,6 @@ fn cargo_output_selectors_used_by_hourly_rows_are_admitted() {
     repo.write("override.toml", "[build]\ntarget-dir = 'other'\n");
     repo.write("target/toolchain-seeds/src/.keep", "");
     repo.write("target/linking-control/.keep", "");
-    repo.write("trials/vectors/.keep", "");
-    repo.write(
-        "trials/layout-protocol/.cargo/config.toml",
-        "[build]\ntarget-dir = '../../target/layout-protocol'\n",
-    );
     let cases: &[(&[&str], &str, i32)] = &[
         (
             &["android-tool-apk"],
@@ -390,16 +385,6 @@ fn cargo_output_selectors_used_by_hourly_rows_are_admitted() {
         (
             &["python3-toolchain-pack-py-hourly"],
             r#"cargo build --help --locked --release --target-dir "$PWD/target" --config 'target.x86_64-unknown-linux-musl.linker="rust-lld"'"#,
-            0,
-        ),
-        (
-            &["vectors-trial", "cd-trials-vectors-bun-simulator-mjs"],
-            r#"cd trials/vectors && CARGO_TARGET_DIR="$PWD/target" cargo build --help --manifest-path "$PWD/Cargo.toml" --target-dir "$PWD/target""#,
-            0,
-        ),
-        (
-            &["layout-protocol-trial", "layout-protocol-trial-browser", "layout-protocol-author-trial"],
-            "cd trials/layout-protocol && cargo test --help --locked",
             0,
         ),
     ];

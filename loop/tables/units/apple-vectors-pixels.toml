@@ -7,7 +7,7 @@ gate = false
 daily = true
 platform = "macos"
 
-paths = ["apple/tool/simulator-pin.json", "apple/vectors", "apple/tool/tests/vectors", "apps/apple-vectors", "vector", "trials/vectors", "tools/browser"]
+paths = ["apple/tool/simulator-pin.json", "apple/vectors", "apple/tool/tests/vectors", "apps/apple-vectors", "vector", "tools/browser"]
 
 requires = ["command -v xcrun", "command -v bun", "bun apple/tool/tests/vectors/runtime.mjs"]
 

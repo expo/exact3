@@ -265,7 +265,7 @@
   {"id": "studio-api", "check": "cargo test -p exact-studio-api", "package": "exact-studio-api"},
   {"id": "studio-lib-subset", "check": "cargo test -p exact-studio --lib -- --skip hourly_", "package": "exact-studio"},
   {"id": "studio-server", "check": "cargo test -p exact-studio-server", "package": "exact-studio-server"},
-  {"id": "target-debug-exact-loop-locks", "check": "target/debug/exact-loop locks", "prepare": "trials/layout-contract/prepare"},
+  {"id": "target-debug-exact-loop-locks", "check": "target/debug/exact-loop locks"},
   {"id": "terminal-harness", "check": "cargo test -p harness-terminal", "package": "harness-terminal"},
   {"id": "terminal-host", "check": "cargo test -p exact-terminal", "package": "exact-terminal"},
   {"id": "terminal-llp", "check": "cargo test -p llp-terminal", "package": "llp-terminal"},

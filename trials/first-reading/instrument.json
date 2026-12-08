@@ -1,1 +1,0 @@
-{"checks":[{"batches":[359315471,359244015],"difference_fraction":0.00019890658442833775,"engine":"shell","n":1000,"turn":5,"within_two_percent":true},{"batches":[19469052,19400850],"difference_fraction":0.0035154129844825466,"engine":"interim","n":1000,"turn":5,"within_two_percent":true}],"empty_instructions_median":8819,"empty_instructions_min":8768}

@@ -1,5 +1,0 @@
-[
-  {"source": "loadNotes", "args": [], "reply": [{"id": "1", "text": "Buy milk"}]},
-  {"source": "loadNotes", "args": [], "after": "addNote(\"Call the office\")", "reply": [{"id": "1", "text": "Buy milk"}, {"id": "2", "text": "Call the office"}, {"id": "3", "text": "Water the plants"}]},
-  {"source": "addNote", "args": ["Call the office"], "reply": {"id": "2", "text": "Call the office"}}
-]

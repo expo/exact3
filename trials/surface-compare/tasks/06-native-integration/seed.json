@@ -1,5 +1,0 @@
-{
-  "test": "copy asks the platform and says so",
-  "reason": "`copied` is shown; expected it missing",
-  "why": "the notice never goes away: nothing hides it"
-}

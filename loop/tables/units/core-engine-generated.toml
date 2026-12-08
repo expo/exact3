@@ -223,7 +223,6 @@ paths = [
     "toolchain/Cargo.toml",
     "toolchain/api/Cargo.toml",
     "toolchain/web-bake/Cargo.toml",
-    "trials/layout-protocol/grid-engine/Cargo.toml",
     "trust/Cargo.toml",
     "vector/Cargo.toml",
     "web/Cargo.toml",

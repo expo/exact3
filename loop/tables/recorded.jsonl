@@ -1393,3 +1393,4 @@
 {"command":"cargo test -p exact-operation","seconds":3.62,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-pkg-media -p exact-pkg-photos","seconds":0.878,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test --locked -p exact-data","seconds":1.48,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"target/debug/exact-loop locks","seconds":1.484,"build_seconds":0.065,"evidence":"apportioned"}

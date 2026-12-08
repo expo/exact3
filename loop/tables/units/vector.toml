@@ -8,6 +8,6 @@ platform = "macos"
 
 package = "exact-vector"
 
-paths = ["vector", "contract/lower/src/keyframes.rs", "contract/lower/src/lib.rs", "contract/lower/src/sharing.rs", "contract/lower/src/svg.rs", "contract/lower/tests/support/fold_cases.rs", "apple/vectors/Host.swift", "apple/vectors/swift/VectorRecord.swift", "trials/vectors/corpus", "trials/vectors/src/seed.rs", "apps/apple-vectors"]
+paths = ["vector", "contract/lower/src/keyframes.rs", "contract/lower/src/lib.rs", "contract/lower/src/sharing.rs", "contract/lower/src/svg.rs", "contract/lower/tests/support/fold_cases.rs", "apple/vectors/Host.swift", "apple/vectors/swift/VectorRecord.swift", "apps/apple-vectors"]
 
 reason = "Bounded records and fold differentials run on every host. The macOS leg compares optimized and unoptimized Swift catalogue and path decoders with the engine scene, including alias and selection seeds. Chrome and presented pixels run hourly."

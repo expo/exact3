@@ -2,14 +2,13 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { openCorpus, raster, trial } from '../../../../trials/vectors/browser.mjs';
-import { pixelTolerance } from '../../../../trials/vectors/simulator.mjs';
+import { corpusRecords, openCorpus, pixelTolerance, raster } from './oracle.mjs';
 import { decodePng } from '../../../../tools/browser/png.mjs';
 import { pixelRuntime, pixelDevices } from './runtime.mjs';
 const runtime = pixelRuntime();
 const root = resolve(import.meta.dir, '../../../..');
 const product = JSON.parse(readFileSync(resolve(process.env.EXACT_HOURLY_PRODUCTS ?? resolve(root, 'target/skelios'), 'simulator-apple-vectors-development/product.json')));
-const records = JSON.parse(trial('corpus', '../../apps/apple-vectors')).records;
+const records = corpusRecords('apps/apple-vectors').records;
 if (records.length !== 5) throw Error(`expected five records, got ${records.length}`);
 const references = ['icon-search', 'icon-plus', 'tree-next', 'icon-chevron', 'tree-square'];
 const run = (args) => execFileSync('xcrun', ['simctl', ...args], { encoding:'utf8', maxBuffer:1<<28 }).trim();

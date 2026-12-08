@@ -593,11 +593,6 @@ exception = "copied"
 reason = "Changed in place against its oracle (copied/web.toml)."
 
 [[piece]]
-path = "trials"
-exception = "trial"
-reason = "Experiments settle designs before production pieces depend on them."
-
-[[piece]]
 path = "vendor"
 exception = "vendored"
 reason = "Third-party sources retain their licences and project tests."

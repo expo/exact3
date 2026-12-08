@@ -503,7 +503,7 @@ fn lower_with_sites(
                 Profile::Terminal => "terminal",
                 Profile::Web => "gui",
             }
-            .into(); #[cfg(exact_layout_trial)] layout_trial::finish(&mut plan, asset_root).map_err(|message| LowerError { id: "lower-layout-trial", message, span: root.span })?;
+            .into();
             l.selection_program(&plan, file)?;
             if let Some(sites) = &l.sites { sites.check_regions(plan.regions.len(), root.span)?; }
             Ok((plan, l.sites))
@@ -1478,6 +1478,3 @@ impl<'a> Lowerer<'a> {
         Ok(())
     }
 }
-/// The isolated defaults preparation; absent from ordinary builds.
-#[cfg(exact_layout_trial)]
-pub mod layout_trial;

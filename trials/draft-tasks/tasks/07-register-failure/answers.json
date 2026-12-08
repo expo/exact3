@@ -1,6 +1,0 @@
-[
-  {"source": "register", "args": ["taken"], "reply": {"ok": false, "message": "that name is taken"}},
-  {"source": "register", "args": [""], "reply": {"ok": false, "message": "a name is required"}},
-  {"source": "register", "args": ["ana"], "reply": {"ok": true, "message": "created"}},
-  {"source": "register", "args": ["bo"], "reply": {"ok": true, "message": "created"}}
-]

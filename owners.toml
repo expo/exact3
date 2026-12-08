@@ -319,10 +319,6 @@ path = "apple"
 owner = "apple"
 
 [[owner]]
-path = "trials"
-owner = "trials"
-
-[[owner]]
 path = "pieces.toml"
 owner = "root"
 

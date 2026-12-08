@@ -1,4 +1,0 @@
-{"author":"author-1","family_group":1,"smaller":false,"condition":"full","arm":"S","task":"01-counter-message","preflight_pass_first":true,"seconds":9.3,"author_pids":[88636],"program_alone":true,"planted_file_unreadable":true}
-{"author":"author-2","family_group":2,"smaller":false,"condition":"full","arm":"S","task":"01-counter-message","preflight_pass_first":true,"seconds":10.9,"author_pids":[88650],"program_alone":true,"planted_file_unreadable":true}
-{"author":"author-3","family_group":3,"smaller":false,"condition":"full","arm":"S","task":"01-counter-message","preflight_pass_first":true,"seconds":41.9,"author_pids":[90186],"program_alone":true,"planted_file_unreadable":true}
-{"author":"author-4","family_group":1,"smaller":true,"condition":"full","arm":"S","task":"01-counter-message","preflight_pass_first":true,"seconds":20.0,"author_pids":[88664],"program_alone":true,"planted_file_unreadable":true}

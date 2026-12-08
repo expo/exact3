@@ -1,5 +1,0 @@
-{
-  "test": "a failed save keeps the draft and can be retried",
-  "reason": "`save-error` is not shown",
-  "why": "the draft is cleared before the save lands and a failed save says nothing"
-}

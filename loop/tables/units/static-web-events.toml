@@ -8,6 +8,6 @@ gate = false
 
 package = "exact-static-web"
 
-paths = ["web", "apps", "trials/app-census"]
+paths = ["web", "apps"]
 
 reason = "All event checks include the 45-artifact main baseline and the four recorded event-policy audits. The census compilation has its own hourly row because source-importing the publisher compiles a second test target."

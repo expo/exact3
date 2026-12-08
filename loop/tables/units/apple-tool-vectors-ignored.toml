@@ -9,11 +9,11 @@ platform = "macos"
 
 package = "exact-apple-vectors"
 
-paths = ["apple", "scene", "vector", "apps/apple-vectors", "trials/vectors", "tools/browser", "web", "package.json", "bun.lock", "toolchain/device"]
+paths = ["apple", "scene", "vector", "apps/apple-vectors", "tools/browser", "web", "package.json", "bun.lock", "toolchain/device"]
 
 requires = ["command -v xcrun", "command -v bun", "bun apple/tool/tests/vectors/runtime.mjs"]
 
-exclusive = ["simulator", "browser", "build:apple-catalogue", "build:trial:vectors", "bun-install"]
+exclusive = ["simulator", "browser", "build:apple-catalogue", "bun-install"]
 
 prebuilt = ["cache:apple-device", "cache:apple-simulator"]
 
