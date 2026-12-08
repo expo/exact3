@@ -1,6 +1,6 @@
 //! Loading the file a `use` or a `members` line resolved to.
 
-use super::{entry_file::held_contract_text, name_error, File, Kind, Loader, Sources, Unit};
+use super::{name_error, File, Kind, Loader, Sources, Unit};
 use crate::resolve::Resolved;
 use crate::CompileError;
 use contract_syntax::Span;
@@ -40,7 +40,7 @@ impl Loader<'_> {
         let used_src = match resolved.builtin {
             Some(text) => Ok(std::sync::Arc::<str>::from(text)),
             None if is_declaration => self.declaration_files.read(&resolved, self.app_root),
-            None => match held_contract_text(&key) {
+            None => match self.overlays.held_contract_text(&key) {
                 Some(text) => Ok(text.into()),
                 None => resolved.read(self.app_root).map(Into::into),
             },

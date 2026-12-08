@@ -1,6 +1,6 @@
 use crate::{
     bundled, check_collection_port, lower_with_sites, origin::Origin, termination, theme, warnings,
-    CaptureSites, LowerError, Profile, Sites, MAX_REFUSALS,
+    CaptureSites, LowerCtx, LowerError, Profile, Sites, MAX_REFUSALS,
 };
 use contract_analyze::Analysis;
 use contract_types::Checked;
@@ -51,6 +51,22 @@ fn check_no_typed_holes(file: &contract_syntax::File) -> Result<(), Vec<LowerErr
 /// the same control appearance decisions as the plan.
 pub fn lower_all(
     checked: &Checked<'_>,
+    analysis: &Analysis,
+    asset_root: Option<&Path>,
+    capture: impl Into<CaptureSites>,
+    profile: Profile,
+    warned: Option<&mut Vec<LowerError>>,
+) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
+    let mut ctx = LowerCtx::default();
+    lower_all_with_ctx(
+        &mut ctx, checked, analysis, asset_root, capture, profile, warned,
+    )
+}
+
+/// [`lower_all`] using a caller-owned [`LowerCtx`] (`P12`).
+pub fn lower_all_with_ctx(
+    ctx: &mut LowerCtx,
+    checked: &Checked<'_>,
     _analysis: &Analysis,
     asset_root: Option<&Path>,
     capture: impl Into<CaptureSites>,
@@ -60,6 +76,7 @@ pub fn lower_all(
     check_no_typed_holes(checked.file)?;
     check_collection_port(checked.file).map_err(|error| vec![error])?;
     lower_for_port(
+        ctx,
         checked,
         (asset_root, None),
         capture.into(),
@@ -73,6 +90,22 @@ pub fn lower_all(
 /// [`lower_all`] with full inline component expansion for targets not yet reading `component_defs`.
 pub fn lower_all_inline(
     checked: &Checked<'_>,
+    analysis: &Analysis,
+    asset_root: Option<&Path>,
+    capture: impl Into<CaptureSites>,
+    profile: Profile,
+    warned: Option<&mut Vec<LowerError>>,
+) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
+    let mut ctx = LowerCtx::default();
+    lower_all_inline_with_ctx(
+        &mut ctx, checked, analysis, asset_root, capture, profile, warned,
+    )
+}
+
+/// [`lower_all_inline`] using a caller-owned [`LowerCtx`] (`P12`).
+pub fn lower_all_inline_with_ctx(
+    ctx: &mut LowerCtx,
+    checked: &Checked<'_>,
     _analysis: &Analysis,
     asset_root: Option<&Path>,
     capture: impl Into<CaptureSites>,
@@ -82,6 +115,7 @@ pub fn lower_all_inline(
     check_no_typed_holes(checked.file)?;
     check_collection_port(checked.file).map_err(|error| vec![error])?;
     lower_for_port(
+        ctx,
         checked,
         (asset_root, None),
         capture.into(),
@@ -96,6 +130,33 @@ pub fn lower_all_inline(
 #[allow(clippy::too_many_arguments)]
 pub fn lower_admitted(
     checked: &Checked<'_>,
+    assets: (&Path, &serde_json::Value),
+    capture: CaptureSites,
+    profile: Profile,
+    port: bool,
+    compile_components: bool,
+    warned: Option<&mut Vec<LowerError>>,
+    finalize_account: Option<&mut dyn FnMut(&mut Plan) -> Result<(), LowerError>>,
+) -> Result<(LoweredPlan, Option<Sites>), Vec<LowerError>> {
+    let mut ctx = LowerCtx::default();
+    lower_admitted_with_ctx(
+        &mut ctx,
+        checked,
+        assets,
+        capture,
+        profile,
+        port,
+        compile_components,
+        warned,
+        finalize_account,
+    )
+}
+
+/// [`lower_admitted`] using a caller-owned [`LowerCtx`] (`P12`).
+#[allow(clippy::too_many_arguments)]
+pub fn lower_admitted_with_ctx(
+    ctx: &mut LowerCtx,
+    checked: &Checked<'_>,
     (root, manifest): (&Path, &serde_json::Value),
     capture: CaptureSites,
     profile: Profile,
@@ -108,6 +169,7 @@ pub fn lower_admitted(
     let assets = (Some(root), Some(manifest));
     if port && !checked.file.collections().is_empty() {
         return lower_admitted_port(
+            ctx,
             checked,
             assets,
             capture,
@@ -119,6 +181,7 @@ pub fn lower_admitted(
     }
     check_collection_port(checked.file)?;
     lower_for_port(
+        ctx,
         checked,
         assets,
         capture,
@@ -130,7 +193,9 @@ pub fn lower_admitted(
     .map(|(plan, sites)| (LoweredPlan::Ordinary(plan), sites))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn lower_admitted_port(
+    ctx: &mut LowerCtx,
     checked: &Checked<'_>,
     assets: (Option<&Path>, Option<&serde_json::Value>),
     capture: CaptureSites,
@@ -144,6 +209,7 @@ fn lower_admitted_port(
         origin.finalize_account = finalize_account;
     }
     let (plan, sites) = lower_for_port(
+        ctx,
         checked,
         assets,
         capture,
@@ -161,7 +227,9 @@ fn lower_admitted_port(
     Ok((plan, sites))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn lower_for_port(
+    ctx: &mut LowerCtx,
     checked: &Checked<'_>,
     (asset_root, manifest): (Option<&Path>, Option<&serde_json::Value>),
     capture: CaptureSites,
@@ -199,7 +267,7 @@ fn lower_for_port(
     let checked = transformed_checked.as_ref().unwrap_or(checked);
     let targets = crate::icons::targets(asset_root, manifest);
     let (mut asset_errors, asset_warnings) = asset_root
-        .filter(|_| !theme::retained::stops_at_retention())
+        .filter(|_| !ctx.retention_only)
         .map(|root| {
             bundled::check(
                 &checked.expanded.root.view,
@@ -228,6 +296,7 @@ fn lower_for_port(
         }
     }
     let result = lower_with_sites(
+        ctx,
         checked,
         (asset_root, targets),
         capture,
@@ -240,6 +309,7 @@ fn lower_for_port(
     );
     if let Some(out) = warned {
         out.extend(warnings::with_text_styles(
+            ctx,
             checked,
             &text_styles,
             asset_warnings,
@@ -258,7 +328,7 @@ fn lower_for_port(
         asset_errors.truncate(MAX_REFUSALS);
         asset_errors
     });
-    result.map_err(theme::shown_errors)
+    result.map_err(|errors| theme::shown_errors(ctx, errors))
 }
 /// The output of compiling for a target with the origin collection port.
 #[derive(Debug)]
@@ -275,7 +345,9 @@ pub fn lower_with_collection_port(
     analysis: &Analysis,
     asset_root: Option<&Path>,
 ) -> Result<LoweredPlan, Vec<LowerError>> {
-    lower_selected(checked, analysis, asset_root, CaptureSites::None).map(|(plan, _)| plan)
+    let mut ctx = LowerCtx::default();
+    lower_selected(&mut ctx, checked, analysis, asset_root, CaptureSites::None)
+        .map(|(plan, _)| plan)
 }
 
 /// Lower for the collection port and retain development provenance beside the plan.
@@ -299,10 +371,23 @@ pub fn lower_with_collection_port_captured(
     asset_root: Option<&Path>,
     capture: CaptureSites,
 ) -> Result<(LoweredPlan, Option<Sites>), Vec<LowerError>> {
-    lower_selected(checked, analysis, asset_root, capture)
+    let mut ctx = LowerCtx::default();
+    lower_selected(&mut ctx, checked, analysis, asset_root, capture)
+}
+
+/// [`lower_with_collection_port_captured`] using a caller-owned [`LowerCtx`] (`P12`).
+pub fn lower_with_collection_port_captured_with_ctx(
+    ctx: &mut LowerCtx,
+    checked: &Checked<'_>,
+    analysis: &Analysis,
+    asset_root: Option<&Path>,
+    capture: CaptureSites,
+) -> Result<(LoweredPlan, Option<Sites>), Vec<LowerError>> {
+    lower_selected(ctx, checked, analysis, asset_root, capture)
 }
 
 fn lower_selected(
+    ctx: &mut LowerCtx,
     checked: &Checked<'_>,
     analysis: &Analysis,
     asset_root: Option<&Path>,
@@ -310,10 +395,18 @@ fn lower_selected(
 ) -> Result<(LoweredPlan, Option<Sites>), Vec<LowerError>> {
     check_no_typed_holes(checked.file)?;
     let Some(mut origin) = Origin::new(checked.file)? else {
-        return lower_all(checked, analysis, asset_root, capture, Profile::Web, None)
-            .map(|(plan, sites)| (LoweredPlan::Ordinary(plan), sites));
+        return lower_all_with_ctx(
+            ctx,
+            checked,
+            analysis,
+            asset_root,
+            capture,
+            Profile::Web,
+            None,
+        )
+        .map(|(plan, sites)| (LoweredPlan::Ordinary(plan), sites));
     };
-    lower_origin(checked, asset_root, capture, &mut origin)
+    lower_origin(ctx, checked, asset_root, capture, &mut origin)
 }
 
 /// Lower a collection target, finalizing an account plan before it is encoded.
@@ -324,21 +417,45 @@ pub fn lower_with_collection_port_finalizing_account(
     capture: CaptureSites,
     finalize_account: &mut dyn FnMut(&mut Plan) -> Result<(), LowerError>,
 ) -> Result<(LoweredPlan, Option<Sites>), Vec<LowerError>> {
+    let mut ctx = LowerCtx::default();
+    lower_with_collection_port_finalizing_account_with_ctx(
+        &mut ctx,
+        checked,
+        analysis,
+        asset_root,
+        capture,
+        finalize_account,
+    )
+}
+
+/// [`lower_with_collection_port_finalizing_account`] using a caller-owned [`LowerCtx`] (`P12`).
+pub fn lower_with_collection_port_finalizing_account_with_ctx(
+    ctx: &mut LowerCtx,
+    checked: &Checked<'_>,
+    analysis: &Analysis,
+    asset_root: Option<&Path>,
+    capture: CaptureSites,
+    finalize_account: &mut dyn FnMut(&mut Plan) -> Result<(), LowerError>,
+) -> Result<(LoweredPlan, Option<Sites>), Vec<LowerError>> {
     check_no_typed_holes(checked.file)?;
     let Some(mut origin) = Origin::new(checked.file)? else {
-        return lower_with_collection_port_captured(checked, analysis, asset_root, capture);
+        return lower_with_collection_port_captured_with_ctx(
+            ctx, checked, analysis, asset_root, capture,
+        );
     };
     origin.finalize_account = Some(finalize_account);
-    lower_origin(checked, asset_root, capture, &mut origin)
+    lower_origin(ctx, checked, asset_root, capture, &mut origin)
 }
 
 pub(super) fn lower_origin(
+    ctx: &mut LowerCtx,
     checked: &Checked<'_>,
     asset_root: Option<&Path>,
     capture: CaptureSites,
     origin: &mut Origin,
 ) -> Result<(LoweredPlan, Option<Sites>), Vec<LowerError>> {
     let (plan, sites) = lower_for_port(
+        ctx,
         checked,
         (asset_root, None),
         capture,

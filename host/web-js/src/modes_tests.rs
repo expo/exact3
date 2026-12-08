@@ -459,10 +459,10 @@ fn the_design_readers_structure_moves_for_what_the_plan_keeps() {
     let read = |dir: &std::path::Path, text: &str| {
         let src = dir.join("app.contract");
         let path = contract::design_path(&src).unwrap();
-        let (plan, _) = contract::with_design_text(&path, text.to_string(), || {
-            contract::compile_path_all(&src, false)
-        })
-        .unwrap();
+        let (plan, _) = contract::CompileCtx::default()
+            .with_design_text(&path, text.to_string())
+            .compile_path_all(&src, false)
+            .unwrap();
         let _every = crate::modes::every(true);
         crate::modes::design(&plan)["structure"]
             .as_str()

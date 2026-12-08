@@ -1067,6 +1067,29 @@ pub(super) fn stamp_with<'a>(
     output: impl FnOnce() -> Result<Output<'a>>,
     source: &Path,
     data_app: &Path,
+    stage: impl FnMut(&str) -> Result<()>,
+    previous: Option<&Publication>,
+    input: Option<BuildInput>,
+) -> Result<Publication> {
+    stamp_with_ctx(
+        &mut contract::CompileCtx::default(),
+        session,
+        output,
+        source,
+        data_app,
+        stage,
+        previous,
+        input,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn stamp_with_ctx<'a>(
+    ctx: &mut contract::CompileCtx,
+    session: &str,
+    output: impl FnOnce() -> Result<Output<'a>>,
+    source: &Path,
+    data_app: &Path,
     mut stage: impl FnMut(&str) -> Result<()>,
     previous: Option<&Publication>,
     input: Option<BuildInput>,
@@ -1081,7 +1104,7 @@ pub(super) fn stamp_with<'a>(
             "captured app.json is missing; restore it or close and reopen the iOS host".into(),
         );
     }
-    let (plan, map) = origin::compile(source, origin::Target::Resident, |errors| {
+    let (plan, map) = origin::compile_in(ctx, source, origin::Target::Resident, |errors| {
         Failure::Admission(
             errors
                 .into_iter()

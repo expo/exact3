@@ -55,7 +55,7 @@ impl Scratch {
     >(
         &self,
         name: &str,
-        make: impl Fn() -> Result<E, String> + Send + 'static,
+        make: impl exact_session::EngineMaker<E> + Send + 'static,
     ) -> PathBuf {
         let dir = self.0.join(name);
         let started = exact_session::start(&dir, make);

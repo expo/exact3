@@ -25,7 +25,7 @@ pub(crate) fn one_scheme_tokens(file: &File) -> Vec<(String, String, bool)> {
     // Folded with its packages' tokens, which an app token may name (D11);
     // only the app's own are judged.
     let app = design.tokens.len();
-    let Some(mut design) = packages::merge(Some(design), &file.package_designs).0 else {
+    let Some(mut design) = packages::merge(None, Some(design), &file.package_designs).0 else {
         return Vec::new();
     };
     // As the build stands one in (`profiles`): nothing to judge.

@@ -1,6 +1,20 @@
 use super::*;
 use crate::Resolved;
 
+fn make_interim(
+    path: PathBuf,
+    session: u64,
+) -> (
+    exact_engine_interim::Interim,
+    Box<dyn crate::EngineMaker<exact_engine_interim::Interim>>,
+) {
+    let engine = exact_engine_interim::Interim::new(&path, session).unwrap();
+    let maker = crate::OverlayMaker(move |overlays: &contract::CompileOverlays| {
+        exact_engine_interim::Interim::new_in(&mut overlays.to_ctx(), &path, session)
+    });
+    (engine, Box::new(maker))
+}
+
 #[test]
 fn compiled_argument_edits_replay_the_same_source_and_driver_answers() {
     let app = tempfile::tempdir().unwrap();
@@ -18,14 +32,8 @@ component Badge
     text label testId=label opacity=alpha
 "#;
     std::fs::write(&entry, source).unwrap();
-    let made = entry.clone();
-    let make = move || exact_engine_interim::Interim::new(&made, 7);
-    let mut state = State::new(
-        make().unwrap(),
-        Box::new(make),
-        Some(app.path()),
-        String::new(),
-    );
+    let (engine, maker) = make_interim(entry.clone(), 7);
+    let mut state = State::new(engine, maker, Some(app.path()), String::new());
     assert!(matches!(
         state.handle(Op::Open("/".into())).unwrap(),
         Answer::Opened(Ok(_))
@@ -97,13 +105,8 @@ fn badge_state(source: &str) -> (tempfile::TempDir, State<exact_engine_interim::
     let app = tempfile::tempdir().unwrap();
     let entry = app.path().join("app.contract");
     std::fs::write(&entry, source).unwrap();
-    let make = move || exact_engine_interim::Interim::new(&entry, 1);
-    let mut state = State::new(
-        make().unwrap(),
-        Box::new(make),
-        Some(app.path()),
-        String::new(),
-    );
+    let (engine, maker) = make_interim(entry, 1);
+    let mut state = State::new(engine, maker, Some(app.path()), String::new());
     assert!(matches!(
         state.handle(Op::Open("/".into())).unwrap(),
         Answer::Opened(Ok(_))
@@ -173,14 +176,8 @@ component App
       Badge(id="b", alpha=0.5)
 "#;
     std::fs::write(&entry, source).unwrap();
-    let mounted_entry = entry.clone();
-    let make = move || exact_engine_interim::Interim::new(&mounted_entry, 1);
-    let mut state = State::new(
-        make().unwrap(),
-        Box::new(make),
-        Some(app.path()),
-        String::new(),
-    );
+    let (engine, maker) = make_interim(entry.clone(), 1);
+    let mut state = State::new(engine, maker, Some(app.path()), String::new());
     assert!(matches!(
         state.handle(Op::Open("/".into())).unwrap(),
         Answer::Opened(Ok(_))
@@ -311,14 +308,8 @@ component App
         "component Badge\n  props\n    id: string\n    alpha: number\n  view\n    text id testId=id opacity=alpha\n",
     )
     .unwrap();
-    let path = entry.clone();
-    let make = move || exact_engine_interim::Interim::new(&path, 1);
-    let mut state = State::new(
-        make().unwrap(),
-        Box::new(make),
-        Some(app.path()),
-        String::new(),
-    );
+    let (engine, maker) = make_interim(entry.clone(), 1);
+    let mut state = State::new(engine, maker, Some(app.path()), String::new());
     state.handle(Op::Open("/".into())).unwrap();
     assert!(matches!(
         state.select(Query::Select(Target::TestId("b".into()))).unwrap(),
@@ -470,14 +461,8 @@ component Badge
         let caller = app.path().join("panel.contract");
         std::fs::write(&entry, before).unwrap();
         std::fs::write(&caller, panel).unwrap();
-        let path = entry.clone();
-        let make = move || exact_engine_interim::Interim::new(&path, 1);
-        let mut state = State::new(
-            make().unwrap(),
-            Box::new(make),
-            Some(app.path()),
-            String::new(),
-        );
+        let (engine, maker) = make_interim(entry.clone(), 1);
+        let mut state = State::new(engine, maker, Some(app.path()), String::new());
         assert!(matches!(
             state.handle(Op::Open("/".into())).unwrap(),
             Answer::Opened(Ok(_))
@@ -585,13 +570,8 @@ component Badge
         source.to_owned()
     };
     std::fs::write(&entry, source).unwrap();
-    let make = move || exact_engine_interim::Interim::new(&entry, 1);
-    let mut state = State::new(
-        make().unwrap(),
-        Box::new(make),
-        Some(app.path()),
-        String::new(),
-    );
+    let (engine, maker) = make_interim(entry, 1);
+    let mut state = State::new(engine, maker, Some(app.path()), String::new());
     state.handle(Op::Open("/".into())).unwrap();
     let Selection::Mounted(before) = state
         .select(Query::Select(Target::TestId("first".into())))
@@ -671,14 +651,8 @@ component Panel
 "#,
         )
         .unwrap();
-        let mounted_entry = entry.clone();
-        let make = move || exact_engine_interim::Interim::new(&mounted_entry, 1);
-        let mut state = State::new(
-            make().unwrap(),
-            Box::new(make),
-            Some(app.path()),
-            String::new(),
-        );
+        let (engine, maker) = make_interim(entry.clone(), 1);
+        let mut state = State::new(engine, maker, Some(app.path()), String::new());
         state.handle(Op::Open("/".into())).unwrap();
         if token {
             let edited = state
@@ -781,13 +755,8 @@ component App
             source.push_str("      button \"Action\" testId=\"action\"\n");
         }
         std::fs::write(&entry, source).unwrap();
-        let make = move || exact_engine_interim::Interim::new(&entry, 1);
-        let mut state = State::new(
-            make().unwrap(),
-            Box::new(make),
-            Some(app.path()),
-            String::new(),
-        );
+        let (engine, maker) = make_interim(entry, 1);
+        let mut state = State::new(engine, maker, Some(app.path()), String::new());
         state.handle(Op::Open("/".into())).unwrap();
         let target = if generated_child {
             "action".to_owned()
@@ -963,14 +932,8 @@ component App
     std::fs::write(&badge, declaration).unwrap();
     let one = "component Extra\n  view\n    column\n      text \"one\"\n";
     std::fs::write(&extra, one).unwrap();
-    let mounted_entry = entry.clone();
-    let make = move || exact_engine_interim::Interim::new(&mounted_entry, 1);
-    let mut state = State::new(
-        make().unwrap(),
-        Box::new(make),
-        Some(app.path()),
-        String::new(),
-    );
+    let (engine, maker) = make_interim(entry.clone(), 1);
+    let mut state = State::new(engine, maker, Some(app.path()), String::new());
     state.handle(Op::Open("/".into())).unwrap();
     let selected = state
         .select(Query::Select(Target::TestId("a".into())))

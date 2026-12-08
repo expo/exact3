@@ -12,7 +12,7 @@ use exact_plan::{
     scnf::{check_scnf, ScnfError},
     Code, Plan, Value, VerifiedPlan, VerifyMode,
 };
-use exact_runner::Runner;
+use exact_runner::{Answer, DataError, DataSource, Request, Runner, Store};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -56,7 +56,28 @@ fn collect_texts(kernel: &Kernel) -> Vec<String> {
     out
 }
 
-fn observe_plan(plan: &Plan) -> AppOracle {
+/// Hostless oracle source that accepts any declared data-module query as a pending
+/// async request so apps with TypeScript/Rust data modules (e.g. `apps/caltrain`)
+/// boot cleanly and record their exact pending sources while real boot traps still
+/// fail loudly (`LLP 1229.004` D3.2).
+struct OracleSource;
+
+impl DataSource for OracleSource {
+    fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
+        Err(DataError::UnknownSource(source.into()))
+    }
+
+    fn answer(
+        &mut self,
+        _store: &mut Store,
+        source: &str,
+        _args: &[Value],
+    ) -> Result<Answer, DataError> {
+        Ok(Answer::Later(Request::get(&format!("oracle://{source}"))))
+    }
+}
+
+fn observe_plan(plan: &Plan) -> Result<AppOracle, String> {
     let routes = plan
         .routes
         .iter()
@@ -75,42 +96,40 @@ fn observe_plan(plan: &Plan) -> AppOracle {
         .filter(|s| s.persist)
         .map(|s| plan.str(s.name).to_owned())
         .collect();
-    let sdui_exports = plan
+    let mut sdui_exports: Vec<(String, u32)> = plan
         .component_defs
         .iter()
         .map(|d| (plan.str(d.name).to_owned(), d.props.len))
         .collect();
-    let boot_res = Runner::boot(
+    for exp in &plan.sdui_exports {
+        sdui_exports.push((plan.str(exp.name).to_owned(), exp.prop_names.len));
+    }
+    let mut runner = Runner::boot(
         plan.clone(),
-        (),
+        OracleSource,
         Kernel::with_monospace(),
         Default::default(),
         "/",
-    );
-    let (boot_location, boot_texts, pending_sources) = match boot_res {
-        Ok(mut runner) => {
-            let loc = runner
-                .take_router_change()
-                .map_or_else(|| "/".to_owned(), |c| c.url);
-            let texts = collect_texts(runner.kernel());
-            let mut pending: Vec<String> = runner
-                .pending()
-                .into_iter()
-                .map(|(source, _)| source)
-                .collect();
-            pending.sort();
-            (loc, texts, pending)
-        }
-        Err(err) => (format!("ERR:{err:?}"), Vec::new(), Vec::new()),
-    };
-    AppOracle {
+    )
+    .map_err(|err| format!("boot failed: {err:?}"))?;
+    let boot_location = runner
+        .take_router_change()
+        .map_or_else(|| "/".to_owned(), |c| c.url);
+    let boot_texts = collect_texts(runner.kernel());
+    let mut pending_sources: Vec<String> = runner
+        .pending()
+        .into_iter()
+        .map(|(source, _)| source)
+        .collect();
+    pending_sources.sort();
+    Ok(AppOracle {
         routes,
         persist_keys,
         sdui_exports,
         boot_location,
         boot_texts,
         pending_sources,
-    }
+    })
 }
 
 fn assert_oracle_matches(
@@ -201,6 +220,40 @@ fn cutover_oracle_catches_seeded_route_persist_sdui_and_scene_drift() {
     assert!(assert_oracle_matches("seed", &baseline, &bad_req)
         .unwrap_err()
         .contains("pending request drift"));
+
+    // Real source-mutation W1 seeds (LLP 1229.004 D3.2): mutate Contract source before compilation.
+    let hello_base = observe_plan(
+        &contract::compile("component Hello\n  view\n    text \"Hello world\"\n").unwrap(),
+    )
+    .expect("clean hello boots");
+    let hello_mut = observe_plan(
+        &contract::compile("component Hello\n  view\n    text \"Goodbye world\"\n").unwrap(),
+    )
+    .expect("mutated hello boots");
+    assert!(
+        assert_oracle_matches("hello-source-seed", &hello_base, &hello_mut)
+            .unwrap_err()
+            .contains("boot scene text drift")
+    );
+
+    // Boot-trap W1 seed: a valid plan whose slot initializer traps at boot (AbortTurn / malformed op)
+    // MUST return Err from observe_plan rather than encoding "ERR:..." into boot_location.
+    let mut bad_boot =
+        contract::compile("component Hello\n  state x = 1\n  view\n    text \"Hello world\"\n")
+            .unwrap();
+    let mut trap_code = exact_plan::asm::Asm::new();
+    trap_code.abort_turn();
+    let trap_bytes = trap_code.finish();
+    let offset = bad_boot.code.len() as u32;
+    bad_boot.code.to_mut().extend_from_slice(&trap_bytes);
+    bad_boot.slots[0].init = Code {
+        offset,
+        len: trap_bytes.len() as u32,
+    };
+    assert!(
+        observe_plan(&bad_boot).is_err(),
+        "boot failure must return Err instead of encoding ERR:... into boot_location"
+    );
 }
 
 /// Tier-1 Format-6 baselines frozen before any Format-7 wire flip or Slate
@@ -209,12 +262,12 @@ fn cutover_oracle_catches_seeded_route_persist_sdui_and_scene_drift() {
 fn tier1_apps_hold_frozen_cutover_oracle_baselines() {
     let root = repo_root();
 
-    // 1. apps/hello: 249 B on Format 7 (down from 442 B on Format 6; < 300 B gate, LLP 1228.000 S1).
+    // 1. apps/hello: 250 B on Format 7 (down from 442 B on Format 6; < 300 B gate, LLP 1228.000 S1).
     let hello_plan = contract::compile_path(&root.join("apps/hello/app.contract")).unwrap();
     let hello_bytes = hello_plan.encode();
-    assert_eq!(hello_bytes.len(), 249, "Format-7 apps/hello.plan baseline");
+    assert_eq!(hello_bytes.len(), 250, "Format-7 apps/hello.plan baseline");
     assert!(hello_bytes.len() < 300);
-    let hello_obs = observe_plan(&hello_plan);
+    let hello_obs = observe_plan(&hello_plan).expect("hello must boot cleanly");
     assert_oracle_matches(
         "hello",
         &AppOracle {
@@ -231,7 +284,7 @@ fn tier1_apps_hold_frozen_cutover_oracle_baselines() {
 
     // 2. apps/notes: routes, requests, and multi-turn navigation + edit trace.
     let notes_plan = contract::compile_path(&root.join("apps/notes/app.contract")).unwrap();
-    let notes_obs = observe_plan(&notes_plan);
+    let notes_obs = observe_plan(&notes_plan).expect("notes must boot cleanly");
     assert_oracle_matches(
         "notes",
         &AppOracle {
@@ -265,7 +318,7 @@ fn tier1_apps_hold_frozen_cutover_oracle_baselines() {
 
     // 3. apps/sdui-demo: routes + initial rendered feed shell + remote source.
     let sdui_plan = contract::compile_path(&root.join("apps/sdui-demo/app.contract")).unwrap();
-    let sdui_obs = observe_plan(&sdui_plan);
+    let sdui_obs = observe_plan(&sdui_plan).expect("sdui-demo must boot cleanly");
     assert_eq!(
         sdui_obs.routes,
         vec![
@@ -295,10 +348,12 @@ fn tier1_apps_hold_frozen_cutover_oracle_baselines() {
             .unwrap_or_else(|e| panic!("compile {rel}: {e:?}"));
         let decoded = Plan::decode(&plan.encode())
             .unwrap_or_else(|e| panic!("round-trip decode {rel}: {e:?}"));
-        let obs = observe_plan(&decoded);
+        let obs = observe_plan(&decoded)
+            .unwrap_or_else(|err| panic!("{rel} failed to boot cleanly: {err}"));
         assert!(
-            !obs.boot_location.is_empty(),
-            "{rel} should boot with a canonical location"
+            !obs.boot_location.is_empty() && !obs.boot_location.starts_with("ERR:"),
+            "{rel} should boot with a canonical location, got {:?}",
+            obs.boot_location
         );
     }
 }
@@ -308,15 +363,17 @@ fn tier1_apps_hold_frozen_cutover_oracle_baselines() {
 #[test]
 fn dry_run_scnf_census_over_corpus_and_apps() {
     let root = repo_root();
-    let mut paths = Vec::new();
+    let mut corpus_paths = Vec::new();
     let corpus = root.join("contract/corpus");
     for entry in std::fs::read_dir(&corpus).unwrap() {
         let path = entry.unwrap().path();
         if path.extension().is_some_and(|e| e == "contract") {
-            paths.push(path);
+            corpus_paths.push(path);
         }
     }
-    for rel in [
+    corpus_paths.sort();
+
+    let tier1_apps: Vec<PathBuf> = [
         "apps/hello/app.contract",
         "apps/notes/app.contract",
         "apps/shop/app.contract",
@@ -326,10 +383,10 @@ fn dry_run_scnf_census_over_corpus_and_apps() {
         "apps/product-tabs/app.contract",
         "apps/navigation-forms/app.contract",
         "apps/forma-starter/app.contract",
-    ] {
-        paths.push(root.join(rel));
-    }
-    paths.sort();
+    ]
+    .into_iter()
+    .map(|rel| root.join(rel))
+    .collect();
 
     let mut plans_checked = 0usize;
     let mut total_bodies = 0usize;
@@ -337,10 +394,20 @@ fn dry_run_scnf_census_over_corpus_and_apps() {
     let mut fail_kinds: BTreeMap<String, usize> = BTreeMap::new();
     let mut sample_failures: Vec<String> = Vec::new();
 
-    for path in &paths {
-        let Ok(plan) = contract::compile_path(path) else {
-            continue;
-        };
+    let mut compiled: Vec<(PathBuf, Plan)> = Vec::new();
+    // Tier-1 apps MUST NOT fail to compile (LLP 1229.004 D3.2).
+    for path in &tier1_apps {
+        let plan = contract::compile_path(path)
+            .unwrap_or_else(|e| panic!("Tier-1 app {} failed to compile: {e:?}", path.display()));
+        compiled.push((path.clone(), plan));
+    }
+    for path in &corpus_paths {
+        if let Ok(plan) = contract::compile_path(path) {
+            compiled.push((path.clone(), plan));
+        }
+    }
+
+    for (path, plan) in &compiled {
         plans_checked += 1;
         let name = path.strip_prefix(&root).unwrap_or(path).display();
         VerifiedPlan::verify(plan.clone(), VerifyMode::LegacyScnfExempt)
@@ -351,10 +418,10 @@ fn dry_run_scnf_census_over_corpus_and_apps() {
                 return;
             }
             total_bodies += 1;
-            match check_scnf(&plan, code) {
+            match check_scnf(plan, code) {
                 Ok(_) => {
                     scnf_ok += 1;
-                    let folded = exact_plan::cfg_fold::fold(&plan, code).unwrap_or_else(|e| {
+                    let folded = exact_plan::cfg_fold::fold(plan, code).unwrap_or_else(|e| {
                         panic!(
                             "{name} [{}:{}]: cfg_fold failed on SCNF-valid body: {e:?}",
                             code.offset, code.len

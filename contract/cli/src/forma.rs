@@ -298,8 +298,17 @@ pub(crate) fn admission(
     svgs: &[(PathBuf, &str, Option<PathBuf>)],
     app: Option<PathBuf>,
 ) -> Result<Vec<(Option<PathBuf>, u32, u32, String, String)>, String> {
+    admission_with_ctx(&mut contract::CompileCtx::default(), src, svgs, app)
+}
+
+pub(crate) fn admission_with_ctx(
+    ctx: &mut contract::CompileCtx,
+    src: &str,
+    svgs: &[(PathBuf, &str, Option<PathBuf>)],
+    app: Option<PathBuf>,
+) -> Result<Vec<(Option<PathBuf>, u32, u32, String, String)>, String> {
     if let Some(app) = app {
-        return Ok(match contract::compile_path_all(&app, false) {
+        return Ok(match ctx.compile_path_all(&app, false) {
             Ok(_) => Vec::new(),
             Err(all) => all
                 .into_iter()

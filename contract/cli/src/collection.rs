@@ -61,8 +61,18 @@ fn ported(
     capture: CaptureSites,
     target: Option<&str>,
 ) -> Result<PortCompiled, Vec<CompileError>> {
+    let mut ctx = crate::CompileCtx::default();
+    ported_in(&mut ctx, path, capture, target)
+}
+
+pub(crate) fn ported_in(
+    ctx: &mut crate::CompileCtx,
+    path: &Path,
+    capture: CaptureSites,
+    target: Option<&str>,
+) -> Result<PortCompiled, Vec<CompileError>> {
     let (lowered, map) =
-        lowered::compile_publication(path, None, capture, true, target, None, None)?;
+        lowered::compile_publication_in(ctx, path, None, capture, true, target, None, None)?;
     let map = map.expect("a mapped compile has a map");
     Ok(match lowered {
         contract_lower::LoweredPlan::Ordinary(plan) => PortCompiled::Ordinary(plan, map),

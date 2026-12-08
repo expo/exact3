@@ -329,9 +329,10 @@ impl<'a> Sources<'a> {
                 .iter()
                 .map(|(&p, &s)| (p.into(), s.into()))
                 .collect();
-            let symbols =
-                contract::with_contract_texts(text, || contract::symbols_json(self.entry, None))
-                    .ok()?;
+            let symbols = contract::CompileCtx::default()
+                .with_contract_texts(text)
+                .symbols_json(self.entry, None)
+                .ok()?;
             let Symbols {
                 definitions,
                 references,

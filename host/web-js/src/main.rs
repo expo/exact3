@@ -95,9 +95,10 @@ fn scrub_design(input: &std::path::Path, text: &str) -> ExitCode {
         eprintln!("{}: no design, or the text unreadable", input.display());
         return ExitCode::from(1);
     };
-    match contract::with_design_text(&path, text, || {
-        contract::compile_path_all_inline(input, false)
-    }) {
+    match contract::CompileCtx::default()
+        .with_design_text(&path, text)
+        .compile_path_all_inline(input, false)
+    {
         Ok((plan, _)) => {
             let _every = modes::every(true);
             println!("{}", modes::design(&plan));

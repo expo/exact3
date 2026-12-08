@@ -46,7 +46,9 @@ pub fn compile_assert_plan(
         .map(|f| contract_syntax::share_calls(&f.body, &is_fn))
         .collect();
 
+    let mut ctx = crate::LowerCtx::default();
     let mut l = Lowerer {
+        ctx: &mut ctx,
         authored_choices: None,
         b: PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, compiler_identity()),
         theme: Vec::new(),

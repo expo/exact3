@@ -1,4 +1,4 @@
-use crate::CompileError;
+use crate::{CompileError, CompileOverlays};
 use exact_filesystem::Directory;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -8,8 +8,12 @@ pub(crate) struct EntrySource {
     pub(crate) text: String,
 }
 
-pub(crate) fn read_entry_source(root: &Path, path: &Path) -> Result<EntrySource, CompileError> {
-    resolve_entry(root, path)?.read()
+pub(crate) fn read_entry_source(
+    overlays: &CompileOverlays,
+    root: &Path,
+    path: &Path,
+) -> Result<EntrySource, CompileError> {
+    resolve_entry(root, path)?.read(overlays)
 }
 
 struct ValidatedEntry<'a> {
@@ -20,7 +24,7 @@ struct ValidatedEntry<'a> {
 }
 
 impl ValidatedEntry<'_> {
-    fn read(self) -> Result<EntrySource, CompileError> {
+    fn read(self, overlays: &CompileOverlays) -> Result<EntrySource, CompileError> {
         let Self {
             directory,
             root,
@@ -30,7 +34,10 @@ impl ValidatedEntry<'_> {
         let relative = key
             .strip_prefix(root)
             .expect("entry checked inside its root");
-        let text = match held_contract_text(&key).or_else(|| held_contract_text(path)) {
+        let text = match overlays
+            .held_contract_text(&key)
+            .or_else(|| overlays.held_contract_text(path))
+        {
             Some(text) => text,
             None => read_relative(directory, relative)
                 .map_err(|error| entry_error(path, "contract-use-unreadable", error.to_string()))?,
@@ -79,15 +86,6 @@ fn entry_error(path: &Path, id: &str, message: String) -> CompileError {
     error
 }
 
-pub(super) fn held_contract_text(key: &Path) -> Option<String> {
-    super::CONTRACT_TEXT.with(|t| {
-        t.borrow()
-            .iter()
-            .find(|(p, _)| p == key)
-            .map(|(_, s)| s.clone())
-    })
-}
-
 fn utf8(path: &Path) -> io::Result<&str> {
     path.to_str()
         .ok_or_else(|| exact_filesystem::refuse("entry path must be UTF-8"))
@@ -131,7 +129,7 @@ mod tests {
             fs::write(outside.join("main.contract"), "outside").unwrap();
             let alias = app.join("app.contract");
             symlink("ui/main.contract", &alias).unwrap();
-            let captured = read_entry_source(&app, &alias).unwrap();
+            let captured = read_entry_source(&CompileOverlays::default(), &app, &alias).unwrap();
             assert_eq!(captured.text, "inside");
             assert_eq!(captured.key, app.join("ui/main.contract"));
             let before_alias_swap = resolve_entry(&app, &alias).unwrap();
@@ -139,15 +137,27 @@ mod tests {
 
             fs::remove_file(&alias).unwrap();
             symlink(outside.join("main.contract"), &alias).unwrap();
-            assert_eq!(before_alias_swap.read().unwrap().text, "inside");
             assert_eq!(
-                read_entry_source(&app, &alias).err().unwrap().id,
+                before_alias_swap
+                    .read(&CompileOverlays::default())
+                    .unwrap()
+                    .text,
+                "inside"
+            );
+            assert_eq!(
+                read_entry_source(&CompileOverlays::default(), &app, &alias)
+                    .err()
+                    .unwrap()
+                    .id,
                 "contract-use-path"
             );
 
             fs::rename(app.join("ui"), app.join("previous")).unwrap();
             symlink(outside, app.join("ui")).unwrap();
-            let error = before_parent_swap.read().err().unwrap();
+            let error = before_parent_swap
+                .read(&CompileOverlays::default())
+                .err()
+                .unwrap();
             assert!(error.to_string().contains("cannot be symlinks"), "{error}");
         });
         fs::remove_dir_all(fixture).unwrap();

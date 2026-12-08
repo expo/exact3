@@ -47,7 +47,12 @@ pub(crate) fn rows(name: &str) -> &'static [StyleId] {
     }
 }
 
-pub(crate) fn component(value: &Expr, name: &str, index: usize) -> Result<Expr, LowerError> {
+pub(crate) fn component(
+    ctx: Option<&crate::LowerCtx>,
+    value: &Expr,
+    name: &str,
+    index: usize,
+) -> Result<Expr, LowerError> {
     let mut out = value.clone();
     // A longhand whose keywords the row does not hold: a literal keyword
     // becomes its number, anything else is the row's own value.
@@ -78,18 +83,18 @@ pub(crate) fn component(value: &Expr, name: &str, index: usize) -> Result<Expr, 
             out = Expr::Str(text_box(name, text, *span)?[i].clone(), *span);
         }
         Expr::Ternary(_, yes, no, _) => {
-            **yes = component(yes, name, index)?;
-            **no = component(no, name, index)?;
+            **yes = component(ctx, yes, name, index)?;
+            **no = component(ctx, no, name, index)?;
         }
         Expr::Match { some, none, .. } => {
-            **some = component(some, name, index)?;
-            **none = component(none, name, index)?;
+            **some = component(ctx, some, name, index)?;
+            **none = component(ctx, none, name, index)?;
         }
-        Expr::Let { body, .. } => **body = component(body, name, index)?,
+        Expr::Let { body, .. } => **body = component(ctx, body, name, index)?,
         Expr::Str(text, span) => {
             if name == "text-decoration" { out = Expr::Str(decoration(text, *span)?, *span); }
             else {
-                let part = border(name, text, *span)?[index % 3].clone();
+                let part = border(ctx, name, text, *span)?[index % 3].clone();
                 // A named width (`-exact-hairline`) stays its name: the kernel resolves it.
                 out = if index.is_multiple_of(3) && exact_kernel::style::relative::named_length(&part).is_none() {
                     let pt = part.ends_with("pt");
@@ -211,7 +216,12 @@ fn words(text: &str) -> Vec<&str> {
     .collect()
 }
 
-fn border(name: &str, text: &str, span: Span) -> Result<[String; 3], LowerError> {
+fn border(
+    ctx: Option<&crate::LowerCtx>,
+    name: &str,
+    text: &str,
+    span: Span,
+) -> Result<[String; 3], LowerError> {
     let mut width = None;
     let mut style = None;
     let mut color = None;
@@ -283,7 +293,8 @@ fn border(name: &str, text: &str, span: Span) -> Result<[String; 3], LowerError>
                 // token is a length, which the refusal below names.
                 use exact_kernel::style::{scale, theme};
                 let length = scale::is_base(word)
-                    || crate::theme::measure_named(word) == Some(exact_forma::Kind::Length);
+                    || ctx.and_then(|c| crate::theme::measure_named(c, word))
+                        == Some(exact_forma::Kind::Length);
                 if crate::theme::scan::dotted_name(word)
                     && theme::bound()
                     && !theme::names(word)
@@ -574,6 +585,7 @@ impl Lowerer<'_> {
                 };
                 let (code, ty) = self.typed_code(&clear.value, scope, locals)?;
                 values::check_style_value(
+                    self.ctx,
                     &clear,
                     FONT_LONGHANDS,
                     &ty,
@@ -592,10 +604,18 @@ impl Lowerer<'_> {
             return Ok(());
         }
         for (index, row) in rows(&a.name).iter().copied().enumerate() {
-            let value = component(&a.value, &a.name, index)?;
+            let value = component(Some(self.ctx), &a.value, &a.name, index)?;
             let component = Attr { value, ..a.clone() };
             let (code, ty) = self.typed_code(&component.value, scope, locals)?;
-            values::check_style_value(&component, &[row], &ty, font, scope, &self.types.shapes)?;
+            values::check_style_value(
+                self.ctx,
+                &component,
+                &[row],
+                &ty,
+                font,
+                scope,
+                &self.types.shapes,
+            )?;
             bindings.push(crate::style_row(row, code, a.written));
         }
         if a.name == "font" {
@@ -786,7 +806,7 @@ pub fn style_values(name: &str, value: &Expr) -> Result<Vec<(StyleId, Expr)>, Lo
         Some(tags::AttrTarget::Shorthand) => super::shorthands::rows(name)
             .iter()
             .enumerate()
-            .map(|(i, row)| Ok((*row, super::shorthands::component(value, name, i)?)))
+            .map(|(i, row)| Ok((*row, super::shorthands::component(None, value, name, i)?)))
             .collect(),
         _ => Ok(Vec::new()),
     }

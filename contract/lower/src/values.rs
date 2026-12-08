@@ -348,10 +348,11 @@ impl crate::Lowerer<'_> {
         fonts: &[FontUse],
         scope: &Scope,
     ) -> Result<(), LowerError> {
-        check_style_value(a, rows, ty, fonts, scope, &self.types.shapes)
+        check_style_value(self.ctx, a, rows, ty, fonts, scope, &self.types.shapes)
     }
 }
 pub(crate) fn check_style_value(
+    ctx: &crate::LowerCtx,
     a: &Attr,
     rows: &[StyleId],
     ty: &Ty,
@@ -362,21 +363,22 @@ pub(crate) fn check_style_value(
     // A pin names the design's axes, which the runner resolves (LLP 1121 D5).
     let syntax = row_syntax(rows);
     if syntax == StyleSyntax::ModePins {
-        return crate::theme::mode_pins(a);
+        return crate::theme::mode_pins(ctx, a);
     }
     // A length or number token in a row of another kind (LLP 1121 D3).
-    crate::theme::measure_row(a, rows, ty.is_string(), &|alt| {
+    crate::theme::measure_row(ctx, a, rows, ty.is_string(), &|alt| {
         let ty = match alt.value {
             Expr::Number(..) => Ty::Number,
             _ => Ty::String,
         };
-        style_value(alt, rows, &ty, fonts, scope, shapes, syntax)
+        style_value(ctx, alt, rows, &ty, fonts, scope, shapes, syntax)
     })?;
     // A name the design lacks, or a colour token in another row (LLP 1121 D3).
-    style_value(a, rows, ty, fonts, scope, shapes, syntax)
-        .map_err(|e| crate::theme::token_error(a, rows, e))
+    style_value(ctx, a, rows, ty, fonts, scope, shapes, syntax)
+        .map_err(|e| crate::theme::token_error(ctx, a, rows, e))
 }
 fn style_value(
+    ctx: &crate::LowerCtx,
     a: &Attr,
     rows: &[StyleId],
     ty: &Ty,
@@ -396,7 +398,15 @@ fn style_value(
         if let Some(sides) = super::shorthands::sides(&a.name, &a.value)? {
             for (row, value) in rows.iter().zip(sides) {
                 let side = Attr { value, ..a.clone() };
-                check_style_value(&side, std::slice::from_ref(row), ty, fonts, scope, shapes)?;
+                check_style_value(
+                    ctx,
+                    &side,
+                    std::slice::from_ref(row),
+                    ty,
+                    fonts,
+                    scope,
+                    shapes,
+                )?;
             }
             return Ok(());
         }
@@ -551,7 +561,7 @@ fn style_value(
             // A shadow token's name: its values were checked as this row's
             // (`theme::measure_row`), not the name's own text.
             // A metric's name in a sheet the compiler wrote is its platform's value (LLP 1115.002 D6).
-            let why = if crate::theme::measure_named(v).is_some()
+            let why = if crate::theme::measure_named(ctx, v).is_some()
                 || (!a.written && exact_kernel::style::metrics::named(v).is_some())
             {
                 None
@@ -806,8 +816,8 @@ fn style_value(
     // So is a number token's name, which the runner reads as its number
     // (LLP 1121 D3).
     // A computed string may name one too, when the design has one (D7).
-    let token = crate::theme::names_measures(&a.value)
-        || crate::theme::number_tokens()
+    let token = crate::theme::names_measures(ctx, &a.value)
+        || crate::theme::number_tokens(ctx)
             && rows.iter().all(|r| {
                 exact_kernel::style::theme::admits(exact_kernel::style::theme::Kind::Number, *r)
             });
@@ -988,6 +998,7 @@ fn target_literal(s: &str) -> bool {
 /// A prop attribute's value by the prop's type: text for most, a bool for
 /// `disabled`, a whole number for `aria-level`, either for [`bool_words`].
 pub(crate) fn check_prop_value(
+    ctx: &crate::LowerCtx,
     name: &str,
     value: &Expr,
     span: Span,
@@ -1137,7 +1148,7 @@ pub(crate) fn check_prop_value(
         }
     }
     if prop == PropId::ImageSource {
-        symbols::check(value, span)?;
+        symbols::check(ctx, value, span)?;
     }
     if syntax == PropSyntax::Integer {
         if let Some(number) = numeric_literal(value) {

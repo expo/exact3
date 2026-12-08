@@ -116,7 +116,26 @@ impl Publication {
         source: &Path,
         input: Option<BuildInput>,
     ) -> Result<Self> {
-        prebuilt::stamp_with(
+        self.replace_with_overlays(
+            &contract::CompileOverlays::default(),
+            session,
+            out,
+            source,
+            input,
+        )
+    }
+
+    pub fn replace_with_overlays(
+        &self,
+        overlays: &contract::CompileOverlays,
+        session: &str,
+        out: &Path,
+        source: &Path,
+        input: Option<BuildInput>,
+    ) -> Result<Self> {
+        let mut ctx = overlays.to_ctx();
+        prebuilt::stamp_with_ctx(
+            &mut ctx,
             session,
             || Output::claim(out),
             source,

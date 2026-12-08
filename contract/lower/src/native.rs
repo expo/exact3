@@ -76,23 +76,27 @@ pub(crate) fn leftover(tag: &str, a: &Attr) -> bool {
 /// (`exact-camera` declares `object-fit`, which its viewfinders read, LLP
 /// 1133.008 D2). Only where written on the tag: a class's rows are its
 /// box's style. A renamed spelling is refused whatever is declared.
-pub(crate) fn declared(tag: &str, a: &Attr) -> bool {
+pub(crate) fn declared(ctx: &crate::LowerCtx, tag: &str, a: &Attr) -> bool {
     is_module_tag(tag)
         && a.name != "class"
         && a.name != "gesture"
         && crate::dataset::word(&a.name).is_none()
         && tags::renamed(&a.name).is_none()
-        && crate::native_typed::declares_prop(tag, &a.name)
+        && crate::native_typed::declares_prop(ctx, tag, &a.name)
 }
 
 /// `attrs`, written on module tag `tag`, split into the declared props
 /// ([`declared`]) and the rest, which lower as any module tag's do; `None`
 /// when there are no declared props among them.
-pub(crate) fn split_declared(tag: &str, attrs: &[Attr]) -> Option<(Vec<Attr>, Vec<Attr>)> {
+pub(crate) fn split_declared(
+    ctx: &crate::LowerCtx,
+    tag: &str,
+    attrs: &[Attr],
+) -> Option<(Vec<Attr>, Vec<Attr>)> {
     attrs
         .iter()
-        .any(|a| declared(tag, a))
-        .then(|| attrs.iter().cloned().partition(|a| declared(tag, a)))
+        .any(|a| declared(ctx, tag, a))
+        .then(|| attrs.iter().cloned().partition(|a| declared(ctx, tag, a)))
 }
 
 /// A known attribute a module tag cannot use, refused by name. The table
@@ -107,8 +111,8 @@ pub(crate) fn split_declared(tag: &str, attrs: &[Attr]) -> Option<(Vec<Attr>, Ve
 /// or prop (`value`), or another element's attribute (`command`, `href`).
 /// `class` and `data-*` never reach here, and an SVG element's own props
 /// (`svg_only_prop`, `mode`) stay the module's.
-pub(crate) fn refused(tag: &str, a: &Attr) -> Option<LowerError> {
-    if !is_module_tag(tag) || leftover(tag, a) || declared(tag, a) {
+pub(crate) fn refused(ctx: &crate::LowerCtx, tag: &str, a: &Attr) -> Option<LowerError> {
+    if !is_module_tag(tag) || leftover(tag, a) || declared(ctx, tag, a) {
         return None;
     }
     let what = match tags::attr(&a.name)? {
@@ -271,7 +275,7 @@ impl Lowerer<'_> {
             module,
             crate::IMPLIED,
         ));
-        let declared = crate::native_typed::declared(tag);
+        let declared = crate::native_typed::declared(self.ctx, tag);
         let is_package_view = declared.is_some();
         let view = declared.unwrap_or_default();
         let mut keyed: std::collections::BTreeMap<&str, &Attr> = Default::default();
@@ -412,6 +416,7 @@ mod tests {
             span: Default::default(),
             written: true,
         };
+        let ctx = crate::LowerCtx::default();
         for name in [
             "appearance",
             "accent-color",
@@ -442,7 +447,7 @@ mod tests {
             "timeupdate",
             "scroll",
         ] {
-            let e = super::refused("ghostty-terminal", &attr(name))
+            let e = super::refused(&ctx, "ghostty-terminal", &attr(name))
                 .unwrap_or_else(|| panic!("{name} was not refused"));
             assert_eq!(e.id, "lower-native-attr");
             assert!(
@@ -452,6 +457,7 @@ mod tests {
                 e.message
             );
         }
+        let ctx = crate::LowerCtx::default();
         for name in [
             "width",
             "height",
@@ -486,12 +492,12 @@ mod tests {
             "fontSize",
         ] {
             assert!(
-                super::refused("ghostty-terminal", &attr(name)).is_none(),
+                super::refused(&ctx, "ghostty-terminal", &attr(name)).is_none(),
                 "{name}"
             );
         }
-        assert!(super::refused("text", &attr("appearance")).is_none());
-        assert!(super::refused("input", &attr("value")).is_none());
+        assert!(super::refused(&ctx, "text", &attr("appearance")).is_none());
+        assert!(super::refused(&ctx, "input", &attr("value")).is_none());
     }
 
     #[test]

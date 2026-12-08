@@ -27,12 +27,13 @@ pub enum BodyVerdict {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanValidationReport {
+    pub expected_sites: usize,
     pub verdicts: Vec<BodyVerdict>,
 }
 
 impl PlanValidationReport {
     pub fn require_all_validated(&self) -> Result<(), Vec<String>> {
-        let issues: Vec<String> = self
+        let mut issues: Vec<String> = self
             .verdicts
             .iter()
             .filter_map(|v| match v {
@@ -45,6 +46,13 @@ impl PlanValidationReport {
                 }
             })
             .collect();
+        if self.verdicts.len() != self.expected_sites {
+            issues.push(format!(
+                "obligation site count mismatch: expected {} verdicts, got {}",
+                self.expected_sites,
+                self.verdicts.len()
+            ));
+        }
         if issues.is_empty() {
             Ok(())
         } else {
@@ -121,22 +129,30 @@ pub fn validate_plan_with_mode(
     hash_cons: bool,
 ) -> PlanValidationReport {
     let (root, px, empty) = (&expanded.root, PlanIdx::from_plan(plan), BTreeSet::new());
-    let mut verdicts = Vec::new();
+    let expected_sites = root.derives.len() + root.actions.len();
+    let mut verdicts = Vec::with_capacity(expected_sites);
     for d in &root.derives {
         let Some(&did) = px.derives.get(&d.name) else {
+            verdicts.push(BodyVerdict::Mismatch {
+                body: format!("derive {}", d.name),
+                detail: format!("declared derive `{}` missing from compiled Plan", d.name),
+            });
             continue;
         };
         let (mut arena, ctx) = (
             DagArena::new(hash_cons),
             AstCtx::new(&px, BTreeMap::new(), BTreeSet::new()),
         );
+        let no_abort = arena.mk(DagNode::Bool(false));
         let ast = eval_ast_expr(&mut arena, &ctx, &d.expr).map(|return_val| BodyObs {
             return_val,
             writes: BTreeMap::new(),
             writes_mask: BTreeMap::new(),
             effects: vec![],
+            aborted_cond: no_abort,
             write_allowlist_ok: true,
             post_store_load_ok: true,
+            single_store_ok: true,
             instructions: 0,
             dag_nodes: arena.created,
         });
@@ -151,6 +167,10 @@ pub fn validate_plan_with_mode(
     }
     for a in &root.actions {
         let Some(row) = plan.actions.iter().find(|row| plan.str(row.name) == a.name) else {
+            verdicts.push(BodyVerdict::Mismatch {
+                body: format!("action {}", a.name),
+                detail: format!("declared action `{}` missing from compiled Plan", a.name),
+            });
             continue;
         };
         let declared: BTreeSet<u32> = row.writes.iter().map(|w| plan.write(w).slot.0).collect();
@@ -172,15 +192,21 @@ pub fn validate_plan_with_mode(
             DagArena::new(hash_cons),
             AstCtx::new(&px, params, str_params),
         );
-        let (cond, mut effects) = (arena.mk(DagNode::Bool(true)), Vec::new());
+        let (cond, no_abort, mut effects) = (
+            arena.mk(DagNode::Bool(true)),
+            arena.mk(DagNode::Bool(false)),
+            Vec::new(),
+        );
         let ast =
             eval_ast_stmts(&mut arena, &mut ctx, &a.body, cond, &mut effects).map(|()| BodyObs {
                 return_val: arena.mk(DagNode::Unit),
                 writes: ctx.slot_vals.clone(),
                 writes_mask: ctx.writes_mask.clone(),
                 effects,
+                aborted_cond: no_abort,
                 write_allowlist_ok: true,
                 post_store_load_ok: true,
+                single_store_ok: true,
                 instructions: 0,
                 dag_nodes: arena.created,
             });
@@ -193,7 +219,10 @@ pub fn validate_plan_with_mode(
             &declared,
         ));
     }
-    PlanValidationReport { verdicts }
+    PlanValidationReport {
+        expected_sites,
+        verdicts,
+    }
 }
 
 fn compare_verdict(
@@ -549,6 +578,7 @@ fn decode_bytecode(plan: &Plan, code: Code) -> Result<Vec<Instr>, String> {
                 dec(r.u16())?,
             ),
             Opcode::Refresh => VmOp::Refresh(dec(r.u32())?),
+            Opcode::LoadEnv => VmOp::Push(DagNode::LoadEnv(dec(r.u8())?)),
             Opcode::CollectionWrite => VmOp::CollectionWrite(dec(r.u16())?),
             Opcode::CollectionStatus => VmOp::CollectionStatus(dec(r.u16())?),
             other => return Err(format!("opcode `{other:?}` outside Stage 2")),
@@ -567,6 +597,7 @@ struct VmState {
     effects: Vec<(NodeId, EffectObs)>,
     allowlist_ok: bool,
     post_store_load_ok: bool,
+    single_store_ok: bool,
     aborted: bool,
     aborted_cond: NodeId,
     collection_seq: u32,
@@ -618,6 +649,7 @@ fn eval_vm_body(
         effects: Vec::new(),
         allowlist_ok: true,
         post_store_load_ok: true,
+        single_store_ok: true,
         aborted: false,
         aborted_cond: f,
         collection_seq: 0,
@@ -640,8 +672,10 @@ fn eval_vm_body(
         writes: st.writes,
         writes_mask: st.writes_mask,
         effects: st.effects,
+        aborted_cond: st.aborted_cond,
         write_allowlist_ok: st.allowlist_ok,
         post_store_load_ok: st.post_store_load_ok,
+        single_store_ok: st.single_store_ok,
         instructions: instrs.len(),
         dag_nodes: arena.created,
     })
@@ -705,7 +739,10 @@ fn exec_range(
             }
             VmOp::StoreSlot(s) => {
                 let v = st.pop()?;
-                st.allowlist_ok &= vc.declared.is_empty() || vc.declared.contains(s);
+                st.allowlist_ok &= vc.declared.contains(s);
+                if st.writes_mask.contains_key(s) {
+                    st.single_store_ok = false;
+                }
                 st.writes.insert(*s, v);
                 st.writes_mask.insert(*s, arena.mk(DagNode::Bool(true)));
             }
@@ -794,6 +831,10 @@ fn exec_range(
                 exec_range(arena, vc, else_idx, join_idx, ec, &mut st_e)?;
                 st.aborted_cond = arena.mk_or(st_t.aborted_cond, st_e.aborted_cond);
                 st.collection_seq = st_t.collection_seq.max(st_e.collection_seq);
+                // Always propagate safety invariants across both branches, including aborted paths (`LLP 1229.004` D3.1).
+                st.allowlist_ok &= st_t.allowlist_ok && st_e.allowlist_ok;
+                st.post_store_load_ok &= st_t.post_store_load_ok && st_e.post_store_load_ok;
+                st.single_store_ok &= st_t.single_store_ok && st_e.single_store_ok;
                 if st_t.aborted && st_e.aborted {
                     st.aborted = true;
                     st.writes.clear();
@@ -806,16 +847,12 @@ fn exec_range(
                     st.writes = st_e.writes;
                     st.writes_mask = st_e.writes_mask;
                     st.effects.extend(st_e.effects);
-                    st.allowlist_ok &= st_e.allowlist_ok;
-                    st.post_store_load_ok &= st_e.post_store_load_ok;
                 } else if st_e.aborted {
                     st.stack = st_t.stack;
                     st.locals = st_t.locals;
                     st.writes = st_t.writes;
                     st.writes_mask = st_t.writes_mask;
                     st.effects.extend(st_t.effects);
-                    st.allowlist_ok &= st_t.allowlist_ok;
-                    st.post_store_load_ok &= st_t.post_store_load_ok;
                 } else {
                     if st_t.stack.len() != st_e.stack.len() {
                         return Err("stack height mismatch".into());
@@ -844,8 +881,6 @@ fn exec_range(
                     );
                     st.effects.extend(st_t.effects);
                     st.effects.extend(st_e.effects);
-                    st.allowlist_ok &= st_t.allowlist_ok && st_e.allowlist_ok;
-                    st.post_store_load_ok &= st_t.post_store_load_ok && st_e.post_store_load_ok;
                 }
                 i = join_idx;
                 continue;
@@ -1038,5 +1073,103 @@ mod store_local_tests {
                 "AbortTurn must gate prior CollectionWrite by guard={guard}"
             );
         }
+    }
+
+    #[test]
+    fn llp1229_004_s2a_seeded_failures_refuse_bypass_double_store_and_abort_leaks() {
+        let mut b = PlanBuilder::new(0, 0);
+        let num = b.primitive(TypeKind::Number);
+        let bool_ty = b.primitive(TypeKind::Bool);
+        let zero = b.constant(&Value::Number(0.0));
+        let f = b.constant(&Value::Bool(false));
+        let x = b.slot("x", num, zero);
+        let flag = b.slot("flag", bool_ty, f);
+
+        // 1. Unauthorized StoreSlot inside a zero-declared-write body (e.g., derive or read-only action).
+        let mut unauth = Asm::new();
+        unauth.number(1.0).store_slot(x);
+        let c_unauth = b.code(unauth);
+
+        // 2. Double StoreSlot on the same slot along one path.
+        let mut dbl = Asm::new();
+        dbl.number(1.0).store_slot(x).number(2.0).store_slot(x);
+        let c_dbl = b.code(dbl);
+
+        // 3. Unauthorized StoreSlot + LoadSlot-after-StoreSlot BEFORE AbortTurn on an aborted branch.
+        let mut pre_abort = Asm::new();
+        let skip = pre_abort.label();
+        pre_abort
+            .load_slot(flag)
+            .jump_if_false(skip)
+            .number(1.0)
+            .store_slot(x)
+            .load_slot(x)
+            .simple(Opcode::Pop)
+            .abort_turn()
+            .place(skip);
+        let c_pre_abort = b.code(pre_abort);
+
+        // 4. Swapped returning vs aborting branch predicates.
+        let mut abort_if_true = Asm::new();
+        let skip1 = abort_if_true.label();
+        abort_if_true
+            .load_slot(flag)
+            .jump_if_false(skip1)
+            .abort_turn()
+            .place(skip1);
+        let c_abort_true = b.code(abort_if_true);
+
+        let mut abort_if_false = Asm::new();
+        let skip2 = abort_if_false.label();
+        abort_if_false
+            .load_slot(flag)
+            .simple(Opcode::Not)
+            .jump_if_false(skip2)
+            .abort_turn()
+            .place(skip2);
+        let c_abort_false = b.code(abort_if_false);
+
+        let plan = b.finish().expect("plan");
+        let empty = BTreeSet::new();
+        let decl_x: BTreeSet<u32> = [x.0].into_iter().collect();
+
+        let mut arena = DagArena::new(true);
+        let obs_unauth = eval_vm_body(&mut arena, &plan, c_unauth, &empty).expect("eval unauth");
+        assert!(
+            !obs_unauth.write_allowlist_ok,
+            "zero-declared-write body must refuse StoreSlot fail-closed"
+        );
+
+        let obs_dbl = eval_vm_body(&mut arena, &plan, c_dbl, &decl_x).expect("eval double");
+        assert!(
+            !obs_dbl.single_store_ok,
+            "double StoreSlot on one execution path must be refused"
+        );
+
+        let obs_pre_abort =
+            eval_vm_body(&mut arena, &plan, c_pre_abort, &empty).expect("eval pre_abort");
+        assert!(
+            !obs_pre_abort.write_allowlist_ok && !obs_pre_abort.post_store_load_ok,
+            "illegal writes/reads prior to AbortTurn must not be masked by branch abort"
+        );
+
+        let obs_t = eval_vm_body(&mut arena, &plan, c_abort_true, &empty).expect("eval t");
+        let obs_f = eval_vm_body(&mut arena, &plan, c_abort_false, &empty).expect("eval f");
+        assert!(
+            arena.structurally_equal(&obs_t, &obs_f, &empty).is_err(),
+            "swapping returning and aborting branches must fail structural equality"
+        );
+
+        // 5. Empty verdict set is accepted iff expected_sites == 0 (e.g., apps/hello).
+        let ok_empty = PlanValidationReport {
+            expected_sites: 0,
+            verdicts: vec![],
+        };
+        assert!(ok_empty.require_all_validated().is_ok());
+        let bad_empty = PlanValidationReport {
+            expected_sites: 2,
+            verdicts: vec![],
+        };
+        assert!(bad_empty.require_all_validated().is_err());
     }
 }

@@ -72,7 +72,15 @@ fn build_app(
 }
 
 fn compile_publication(entry: &Path, development: bool) -> Result<Plan, RustBakeRefusal> {
-    contract::compile_path_mapped_with_omissions(entry, development)
+    compile_publication_with_ctx(&mut contract::CompileCtx::default(), entry, development)
+}
+
+fn compile_publication_with_ctx(
+    ctx: &mut contract::CompileCtx,
+    entry: &Path,
+    development: bool,
+) -> Result<Plan, RustBakeRefusal> {
+    ctx.compile_path_mapped_with_omissions(entry, development)
         .map(|(plan, _)| plan)
         .map_err(|errors| protocol(contract::format_compile_errors(&errors)))
 }
@@ -109,9 +117,9 @@ fn build_prepares_the_rust_sources_selected_in_each_publication_mode() {
                     release
                 };
                 let text = selected.map_or_else(|| no_data.to_owned(), source);
-                contract::with_contract_texts(vec![(path.into(), text)], || {
-                    compile_publication(path, development)
-                })
+                let mut ctx =
+                    contract::CompileCtx::default().with_contract_texts(vec![(path.into(), text)]);
+                compile_publication_with_ctx(&mut ctx, path, development)
             },
             |path, package, names| {
                 assert_eq!(path, app);

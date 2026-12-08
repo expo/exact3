@@ -239,9 +239,8 @@ impl Server {
         let root = self.dir.join("app.contract");
         let mut kept = self.kept.take().map(|(_, kept)| kept);
         let check = |kept: &mut Option<contract::Kept>, stop| {
-            contract::with_design_text(&design, after.clone(), || {
-                contract::check_path_reusing(&root, kept, stop)
-            })
+            let mut ctx = contract::CompileCtx::default().with_design_text(&design, after.clone());
+            ctx.check_path_reusing(&root, kept, stop)
         };
         let view = check(&mut kept, contract::Stop::View);
         // A whole build of the design as it is passed, the sources load to
@@ -576,9 +575,10 @@ mod tests {
         );
         let reply = server.handle(&request("#202020"));
         let written = design.replace("measure.late = 8px", "measure.late = #202020");
-        let built = contract::with_design_text(&dir.join("app.forma"), written, || {
-            contract::compile_path(&dir.join("app.contract")).unwrap_err()
-        });
+        let built = contract::CompileCtx::default()
+            .with_design_text(&dir.join("app.forma"), written)
+            .compile_path(&dir.join("app.contract"))
+            .unwrap_err();
         let d = &reply[0]["error"]["diagnostics"][0];
         assert_eq!(
             (&d["id"], &d["message"], &d["line"], &d["col"], &d["file"]),

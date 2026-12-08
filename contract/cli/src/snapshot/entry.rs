@@ -925,7 +925,9 @@ pub(super) fn compile_file(
         None => None,
     };
     let (root, manifest) = app.unzip();
+    let mut ctx = crate::CompileCtx::default();
     let (plan, sites) = crate::lowered::compile_file_lowered(
+        &mut ctx,
         &file,
         (root, manifest.map(|manifest| &manifest.json)),
         strings,

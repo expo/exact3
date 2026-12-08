@@ -13,13 +13,14 @@ use contract_syntax::{Expr, FnDecl, Node};
 use contract_types::{infer, Ref, Scope, Shapes, Ty};
 use std::collections::{BTreeSet, HashMap};
 
-/// How deep a `fn` calling a `fn` is followed to a walk of its parameter.
-const DEPTH: usize = 4;
-
+/// Depth-independent bottom-up fixed-point `fn` walk summaries (`LLP 1229.004` D3.3):
+/// `walks[(fn_idx, param_idx)] == true` iff `fns[fn_idx]` walks its `param_idx`-th
+/// parameter directly via `WALKS` or transitively through any chain of helper `fn` calls.
 struct WalkMemo<'a> {
     fns: &'a [FnDecl],
     by_name: HashMap<&'a str, usize>,
-    cache: HashMap<(usize, usize, usize), bool>,
+    /// Fixed-point summary table indexed by `[fn_idx][param_idx]`.
+    walks: Vec<Vec<bool>>,
 }
 
 impl<'a> WalkMemo<'a> {
@@ -28,28 +29,37 @@ impl<'a> WalkMemo<'a> {
         for (i, f) in fns.iter().enumerate() {
             by_name.entry(f.name.as_str()).or_insert(i);
         }
+        let mut walks: Vec<Vec<bool>> = fns.iter().map(|f| vec![false; f.params.len()]).collect();
+        // Fixed-point iteration converges in at most `total_params + 1` steps (strictly monotone).
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for (fn_idx, f) in fns.iter().enumerate() {
+                for (param_idx, p) in f.params.iter().enumerate() {
+                    if walks[fn_idx][param_idx] {
+                        continue;
+                    }
+                    if Self::expr_walks_param(&f.body, &p.name, fns, &by_name, &walks) {
+                        walks[fn_idx][param_idx] = true;
+                        changed = true;
+                    }
+                }
+            }
+        }
         Self {
             fns,
             by_name,
-            cache: HashMap::new(),
+            walks,
         }
     }
 
-    fn fn_walks_param(&mut self, fn_idx: usize, param_idx: usize, depth: usize) -> bool {
-        if let Some(&cached) = self.cache.get(&(fn_idx, param_idx, depth)) {
-            return cached;
-        }
-        let f = &self.fns[fn_idx];
-        let param_name = f.params[param_idx].name.as_str();
-        let result = self.walks_expr(&f.body, param_name, depth);
-        self.cache.insert((fn_idx, param_idx, depth), result);
-        result
-    }
-
-    /// Whether `e` walks the parameter `name` (never rebound in a `fn` body
-    /// but by an arrow, `let` or `match`, which are followed as `rows::reads`
-    /// follows them).
-    fn walks_expr(&mut self, e: &Expr, name: &str, depth: usize) -> bool {
+    fn expr_walks_param(
+        e: &Expr,
+        name: &str,
+        fns: &[FnDecl],
+        by_name: &HashMap<&str, usize>,
+        walks: &[Vec<bool>],
+    ) -> bool {
         if let Expr::Call(callee, args, _) = e {
             if WALKS.contains(&callee.as_str()) {
                 if args
@@ -58,26 +68,23 @@ impl<'a> WalkMemo<'a> {
                 {
                     return true;
                 }
-            } else if depth > 0 {
-                if let Some(&fn_idx) = self.by_name.get(callee.as_str()) {
-                    let param_len = self.fns[fn_idx].params.len();
-                    for (i, arg) in args.iter().take(param_len).enumerate() {
-                        if matches!(arg, Expr::Ident(n, _) if n == name)
-                            && self.fn_walks_param(fn_idx, i, depth - 1)
-                        {
-                            return true;
-                        }
+            } else if let Some(&fn_idx) = by_name.get(callee.as_str()) {
+                let param_len = fns[fn_idx].params.len();
+                for (i, arg) in args.iter().take(param_len).enumerate() {
+                    if matches!(arg, Expr::Ident(n, _) if n == name) && walks[fn_idx][i] {
+                        return true;
                     }
                 }
             }
         }
-        e.scoped_operands()
-            .any(|(x, binds)| !binds.contains(name) && self.walks_expr(x, name, depth))
+        e.scoped_operands().any(|(x, binds)| {
+            !binds.contains(name) && Self::expr_walks_param(x, name, fns, by_name, walks)
+        })
     }
 
     /// The receiver as written when `e` walks one: a roster walk's first
     /// argument, or an argument a `fn` walks, as its parameter.
-    fn walked<'e>(&mut self, e: &'e Expr, depth: usize) -> Vec<(&'e Expr, String)> {
+    fn walked<'e>(&self, e: &'e Expr) -> Vec<(&'e Expr, String)> {
         let Expr::Call(name, args, _) = e else {
             return Vec::new();
         };
@@ -89,16 +96,13 @@ impl<'a> WalkMemo<'a> {
             };
             return args.first().map(|a| (a, how)).into_iter().collect();
         }
-        if depth == 0 {
-            return Vec::new();
-        }
         let Some(&fn_idx) = self.by_name.get(name.as_str()) else {
             return Vec::new();
         };
         let param_len = self.fns[fn_idx].params.len();
         let mut out = Vec::new();
         for (i, a) in args.iter().take(param_len).enumerate() {
-            if self.fn_walks_param(fn_idx, i, depth - 1) {
+            if self.walks[fn_idx][i] {
                 out.push((a, format!("`{name}(…)`")));
             }
         }
@@ -120,7 +124,7 @@ impl Own<'_> {
     /// The walks `e` makes of a list in `rows` (each enclosing `for`'s list
     /// as written, and the name it starts from).
     fn expr(&mut self, e: &Expr, rows: &[(String, String)]) {
-        for (receiver, how) in self.walks.walked(e, DEPTH) {
+        for (receiver, how) in self.walks.walked(e) {
             let Some((list, _)) = path(receiver) else {
                 continue;
             };

@@ -400,6 +400,11 @@ fn a_refused_input_leaves_the_session_at_its_checkpoint() {
     assert_eq!(state.checkpoint(), before);
 }
 
+fn exact_session_engine_initial<E>(make: &dyn crate::EngineMaker<E>) -> E {
+    make.make_with_overlays(&contract::CompileOverlays::default())
+        .unwrap()
+}
+
 struct EditApp(std::path::PathBuf);
 impl Drop for EditApp {
     fn drop(&mut self) {
@@ -423,8 +428,11 @@ fn hostless_edit_app(name: &str) -> (EditApp, State<exact_engine_interim::Interi
         "forma edit\n\ntheme\n  note.ink = #111111  scheme=fixed\n",
     )
     .unwrap();
-    let make = move || exact_engine_interim::Interim::new(&entry, 7);
-    let mut state = State::new(make().unwrap(), Box::new(make), Some(&app), String::new());
+    let make = crate::OverlayMaker(move |overlays: &contract::CompileOverlays| {
+        exact_engine_interim::Interim::new_in(&mut overlays.to_ctx(), &entry, 7)
+    });
+    let engine = exact_session_engine_initial(&make);
+    let mut state = State::new(engine, Box::new(make), Some(&app), String::new());
     assert!(matches!(
         state.handle(Op::Open("/".into())).unwrap(),
         Answer::Opened(Ok(_))
@@ -501,10 +509,12 @@ fn a_hostless_edit_aborts_if_the_checked_source_changes_during_replay() {
         .replace("\"A\"", "\"B\"");
     let saved = external.clone();
     let source = path.canonicalize().unwrap();
-    state.make = Box::new(move || {
-        std::fs::write(&source, &external).unwrap();
-        exact_engine_interim::Interim::new(&source, 7)
-    });
+    state.make = Box::new(crate::OverlayMaker(
+        move |overlays: &contract::CompileOverlays| {
+            std::fs::write(&source, &external).unwrap();
+            exact_engine_interim::Interim::new_in(&mut overlays.to_ctx(), &source, 7)
+        },
+    ));
     let prior = state.checkpoint();
     let refused = state.handle(edit_opacity("0.7")).unwrap();
     assert!(
@@ -523,8 +533,15 @@ fn ordering_hostless_style_refuses_an_external_save_after_a_board_edit() {
     original.push_str("  note.other = #6b7280  scheme=fixed\n");
     std::fs::write(&design, original).unwrap();
     let made = app.join("app.contract");
-    let make = move || exact_engine_interim::Interim::new(&made, 7);
-    let mut state = State::new(make().unwrap(), Box::new(make), Some(&app), String::new());
+    let make = crate::OverlayMaker(move |overlays: &contract::CompileOverlays| {
+        exact_engine_interim::Interim::new_in(&mut overlays.to_ctx(), &made, 7)
+    });
+    let mut state = State::new(
+        exact_session_engine_initial(&make),
+        Box::new(make),
+        Some(&app),
+        String::new(),
+    );
     state.board_config = Some((
         app.join(".exact/board"),
         exact_session_host::Hosts::default(),
@@ -573,8 +590,11 @@ fn awaited_hostless_reopen_reports_the_two_file_write_gap() {
     let design = app.join("app.forma");
     let opened_design = std::fs::read(&design).unwrap();
     let entry = source.clone();
-    let make = move || exact_engine_interim::Interim::new(&entry, 7);
-    let mut state = State::new(make().unwrap(), Box::new(make), Some(&app), String::new());
+    let make = crate::OverlayMaker(move |overlays: &contract::CompileOverlays| {
+        exact_engine_interim::Interim::new_in(&mut overlays.to_ctx(), &entry, 7)
+    });
+    let engine = exact_session_engine_initial(&make);
+    let mut state = State::new(engine, Box::new(make), Some(&app), String::new());
     state.handle(Op::Open("/".into())).unwrap();
     let checkpoint = state.checkpoint();
     let token = state
@@ -1394,7 +1414,13 @@ fn posted_arrival_is_written_to_the_session_record() {
     assert!(old.arrival.is_none());
     state.journal[1] = Entry::Event(Event::Press { node }, old.arrival);
     let (mut restored, ..) = state
-        .replay(2, state.between.len(), true, &state.engine.turns(0))
+        .replay(
+            2,
+            state.between.len(),
+            true,
+            &state.engine.turns(0),
+            &contract::CompileOverlays::default(),
+        )
         .unwrap();
     assert_eq!(restored.turns(1), [old]);
     assert_eq!(restored.post_at(Event::Back, 2.), Verdict::Queued);

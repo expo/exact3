@@ -729,10 +729,13 @@ pub(crate) fn check_target<'a>(
     value: impl Into<StyleChange<&'a str>>,
     host: Option<&str>,
 ) -> Result<Edit, Refusal> {
-    let edit = locate_in_with(app, target, property, value, &[], host)?;
+    let empty = contract::CompileOverlays::default();
+    let edit = locate_in_with(app, target, property, value, &[], &empty, host)?;
     edit.entry_only()?;
     compile(&edit, false, |entry, texts| {
-        contract::with_contract_texts(texts, || contract::compile_path(entry))
+        contract::CompileCtx::default()
+            .with_contract_texts(texts)
+            .compile_path(entry)
     })
     .map_err(|error| compile_refusal(error, app, host))?;
     Ok(edit)
@@ -748,7 +751,8 @@ pub(crate) fn locate<'a>(
     let timing = in_place
         .then(exact_session_host::edit_timing::start)
         .flatten();
-    let edit = locate_in_with(app, target, property, value, &[], None)?;
+    let empty = contract::CompileOverlays::default();
+    let edit = locate_in_with(app, target, property, value, &[], &empty, None)?;
     if timing.is_some() {
         exact_session_host::edit_timing::finish(
             timing,
@@ -767,7 +771,20 @@ pub fn locate_in<'a>(
     value: impl Into<StyleChange<&'a str>>,
     overlays: &[(PathBuf, String)],
 ) -> Result<Edit, Refusal> {
-    locate_in_with(app, test_id.into(), property, value, overlays, None)
+    let empty = contract::CompileOverlays::default();
+    locate_in_with(app, test_id.into(), property, value, overlays, &empty, None)
+}
+
+/// Resolve one authored element under held design/source compiler overlays.
+pub fn locate_in_with_design<'a>(
+    app: &Path,
+    test_id: &str,
+    property: &str,
+    value: impl Into<StyleChange<&'a str>>,
+    overlays: &[(PathBuf, String)],
+    design: &contract::CompileOverlays,
+) -> Result<Edit, Refusal> {
+    locate_in_with(app, test_id.into(), property, value, overlays, design, None)
 }
 
 /// Locate a style target in a host's private source directory.
@@ -778,8 +795,17 @@ pub fn locate_in_capture<'a>(
     property: &str,
     value: impl Into<StyleChange<&'a str>>,
     overlays: &[(PathBuf, String)],
+    design: &contract::CompileOverlays,
 ) -> Result<Edit, Refusal> {
-    locate_in_with(app, test_id.into(), property, value, overlays, Some(host))
+    locate_in_with(
+        app,
+        test_id.into(),
+        property,
+        value,
+        overlays,
+        design,
+        Some(host),
+    )
 }
 
 /// Replay a style edit at the declaration already admitted by the session.
@@ -790,6 +816,7 @@ pub fn locate_at<'a>(
     property: &str,
     value: impl Into<StyleChange<&'a str>>,
     overlays: &[(PathBuf, String)],
+    design: &contract::CompileOverlays,
 ) -> Result<Edit, Refusal> {
     let target = StyleTarget {
         test_id,
@@ -799,7 +826,7 @@ pub fn locate_at<'a>(
         component: None,
         call: None,
     };
-    locate_in_with(app, target, property, value, overlays, None)
+    locate_in_with(app, target, property, value, overlays, design, None)
 }
 
 fn locate_in_with<'a>(
@@ -808,6 +835,7 @@ fn locate_in_with<'a>(
     property: &str,
     value: impl Into<StyleChange<&'a str>>,
     overlays: &[(PathBuf, String)],
+    design: &contract::CompileOverlays,
     host: Option<&str>,
 ) -> Result<Edit, Refusal> {
     let StyleTarget {
@@ -871,7 +899,10 @@ fn locate_in_with<'a>(
             .iter()
             .map(|(path, (text, _))| (path.clone(), text.to_string()))
             .collect();
-        contract::with_contract_texts(texts, || contract::compile_path_mapped(&entry))
+        design
+            .to_ctx()
+            .with_contract_texts(texts)
+            .compile_path_mapped(&entry)
             .map_err(compile_error)
     };
     let mut before_build = None;
@@ -1172,8 +1203,16 @@ fn compile<T>(
 
 /// Compile the candidate at the app's original entry, with the selected file overlaid.
 pub fn mapped(edit: &Edit) -> Result<exact_session_host::CompiledStyle, contract::CompileError> {
+    mapped_with_design(edit, &contract::CompileOverlays::default())
+}
+
+/// Compile the candidate under held design/source compiler overlays.
+pub fn mapped_with_design(
+    edit: &Edit,
+    design: &contract::CompileOverlays,
+) -> Result<exact_session_host::CompiledStyle, contract::CompileError> {
     compile(edit, true, |entry, texts| {
-        mapped_source(entry, edit.path.clone(), texts)
+        mapped_source_with_design(entry, edit.path.clone(), texts, design)
     })
 }
 
@@ -1183,15 +1222,26 @@ pub fn mapped_source(
     path: PathBuf,
     texts: Vec<(PathBuf, String)>,
 ) -> Result<exact_session_host::CompiledStyle, contract::CompileError> {
-    let plan = contract::with_contract_texts(texts, || {
-        contract::compile_path_mapped_with_omissions(entry, true)
-    })
-    .map_err(|errors| {
-        errors
-            .into_iter()
-            .next()
-            .expect("compiler refused with a diagnostic")
-    })?;
+    mapped_source_with_design(entry, path, texts, &contract::CompileOverlays::default())
+}
+
+/// Compile mapped source against held source and design compiler overlays.
+pub fn mapped_source_with_design(
+    entry: &Path,
+    path: PathBuf,
+    texts: Vec<(PathBuf, String)>,
+    design: &contract::CompileOverlays,
+) -> Result<exact_session_host::CompiledStyle, contract::CompileError> {
+    let plan = design
+        .to_ctx()
+        .with_contract_texts(texts)
+        .compile_path_mapped_with_omissions(entry, true)
+        .map_err(|errors| {
+            errors
+                .into_iter()
+                .next()
+                .expect("compiler refused with a diagnostic")
+        })?;
     Ok(exact_session_host::CompiledStyle { path, plan })
 }
 

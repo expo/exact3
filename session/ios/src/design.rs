@@ -3,7 +3,26 @@ use exact_plan::Plan;
 use exact_session_host::BuildInput;
 use std::{fs, path::Path};
 
+#[cfg(test)]
 pub fn prepare(
+    bundle: &Path,
+    source: &Path,
+    current: Option<&str>,
+    name: &str,
+    value: &str,
+) -> Result<(String, Option<Vec<u8>>, Option<BuildInput>), String> {
+    prepare_with_overlays(
+        &contract::CompileOverlays::default(),
+        bundle,
+        source,
+        current,
+        name,
+        value,
+    )
+}
+
+pub fn prepare_with_overlays(
+    overlays: &contract::CompileOverlays,
     bundle: &Path,
     source: &Path,
     current: Option<&str>,
@@ -21,9 +40,10 @@ pub fn prepare(
                 .to_owned()
         })?,
     };
-    let params = contract::forma_params::params_of(source);
+    let mut ctx = overlays.to_ctx();
+    let params = ctx.params_of(source);
     if params.failed {
-        if let Err(error) = contract::compile_path(source) {
+        if let Err(error) = ctx.compile_path(source) {
             let app = source.parent().expect("private app directory");
             return Err(
                 exact_session::edit::compile_refusal(error, app, Some("iOS"))

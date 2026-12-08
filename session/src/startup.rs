@@ -159,7 +159,15 @@ fn start_process(
     if !calls(&plain, &app) {
         drop(compiled);
         let _ = ready.send(Ok(()));
-        return begun.run(plain, Box::new(move || mode.engine(&app)), None);
+        return begun.run(
+            plain,
+            Box::new(crate::OverlayMaker(
+                move |overlays: &contract::CompileOverlays| {
+                    mode.engine_in(&mut overlays.to_ctx(), &app)
+                },
+            )),
+            None,
+        );
     }
     drop(plain);
     let engine = match Calling::<AppSources>::compiled(&compiled, session) {
@@ -169,7 +177,12 @@ fn start_process(
     drop(compiled);
     let carried = carry((carriers.process)(&app), begun.tell.clone());
     let _ = ready.send(Ok(()));
-    let make = move || Calling::<AppSources>::compiled(&mode.compiled(&app)?, identity(&app));
+    let make = crate::OverlayMaker(move |overlays: &contract::CompileOverlays| {
+        Calling::<AppSources>::compiled(
+            &mode.compiled_in(&mut overlays.to_ctx(), &app)?,
+            identity(&app),
+        )
+    });
     begun.run(engine, Box::new(make), Some(carried))
 }
 

@@ -56,9 +56,9 @@ fn multicol(rows: &[&Attr]) -> bool {
             "columns" => {
                 // The shorthand resets both halves; its projected count uses 0 for auto.
                 // Values not known to be auto keep the multicol exemption.
-                width = !matches!(crate::shorthands::component(&row.value, "columns", 0),
+                width = !matches!(crate::shorthands::component(None, &row.value, "columns", 0),
                     Ok(Expr::Str(v, _)) if auto_width(&v));
-                count = !matches!(crate::shorthands::component(&row.value, "columns", 1),
+                count = !matches!(crate::shorthands::component(None, &row.value, "columns", 1),
                     Ok(Expr::Number(n, _)) if n == 0.0);
             }
             "column-width" => width = !matches!(&row.value, Expr::Str(v, _) if auto_width(v)),

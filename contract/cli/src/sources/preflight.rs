@@ -14,6 +14,7 @@ use std::path::Path;
 pub(crate) type Loaded = Result<(File, Sources), Vec<CompileError>>;
 
 pub(crate) fn load_admitted(
+    overlays: &crate::CompileOverlays,
     path: &Path,
     source: &EntrySource,
     source_root: &Path,
@@ -26,7 +27,7 @@ pub(crate) fn load_admitted(
     #[cfg(test)]
     super::LOADS.with(|loads| loads.set(loads.get() + 1));
     let EntrySource { key, text } = source;
-    let mut loader = Loader::new(source_root, path, path.to_path_buf(), text, key);
+    let mut loader = Loader::new(overlays, source_root, path, path.to_path_buf(), text, key);
     loader.sources.admission_root = crate::module_targets::relative_source_root(app, source_root)
         .ok_or_else(|| {
         vec![source_diagnostic(
@@ -104,7 +105,8 @@ pub(crate) fn preflight_saved(
     carried_watch: bool,
 ) -> Result<Manifest, Vec<PreflightDiagnostic>> {
     let entry = root.join("app.contract");
-    let mut loader = Loader::new(root, &entry, entry.clone(), "", &entry);
+    let overlays = crate::CompileOverlays::default();
+    let mut loader = Loader::new(&overlays, root, &entry, entry.clone(), "", &entry);
     let diagnostics = loader.admit_document(
         root,
         &entry,
@@ -189,7 +191,8 @@ fn with_admitted_entry<T>(
         _ => "app.contract",
     };
     let entry = app.join(selected);
-    let (source, read_error) = match read_entry_source(&root, &entry) {
+    let overlays = crate::CompileOverlays::default();
+    let (source, read_error) = match read_entry_source(&overlays, &root, &entry) {
         Ok(source) => (source, None),
         Err(error) => (
             EntrySource {
@@ -200,7 +203,7 @@ fn with_admitted_entry<T>(
         ),
     };
     let EntrySource { key, text } = source;
-    let mut loader = Loader::new(&root, &entry, entry.clone(), &text, &key);
+    let mut loader = Loader::new(&overlays, &root, &entry, entry.clone(), &text, &key);
     let src = read_error.is_none().then_some(text.as_str());
     loader.edge_errors.extend(read_error);
     let diagnostics = loader.admit_document(
@@ -304,13 +307,20 @@ impl Loader<'_> {
             if other_key == admitted {
                 continue;
             }
-            match read_entry_source(app_root, &entry) {
+            match read_entry_source(self.overlays, app_root, &entry) {
                 Ok(EntrySource {
                     key: other_key,
                     text: src,
                 }) => {
                     let (primary, names) = roots(&other_key);
-                    let mut loader = Loader::new(app_root, &entry, entry.clone(), &src, &other_key);
+                    let mut loader = Loader::new(
+                        self.overlays,
+                        app_root,
+                        &entry,
+                        entry.clone(),
+                        &src,
+                        &other_key,
+                    );
                     std::mem::swap(&mut loader.declaration_files, &mut self.declaration_files);
                     let boundary = loader
                         .declaration_files
@@ -825,7 +835,8 @@ mod tests {
             }
             source.push_str(&hello);
             let start = Instant::now();
-            let mut loader = Loader::new(&root, &path, path.clone(), &source, &path);
+            let overlays = crate::CompileOverlays::default();
+            let mut loader = Loader::new(&overlays, &root, &path, path.clone(), &source, &path);
             assert_eq!(
                 loader
                     .admit_document(

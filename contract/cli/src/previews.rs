@@ -184,20 +184,14 @@ fn load_multifile(
         Vec::new()
     };
 
-    let run = || {
-        let mut refused = crate::sources::Refused::default();
-        let (file, srcs) = crate::sources::load_partial(path, &src, &app_root, &mut refused)?;
-        if !refused.errors.is_empty() {
-            return Err(refused.errors);
-        }
-        Ok((file, srcs, app_root.clone()))
-    };
-
-    if overlays.is_empty() {
-        run()
-    } else {
-        crate::sources::with_contract_texts(overlays, run)
+    let ctx_overlays = crate::CompileOverlays::default().with_contract_texts(overlays);
+    let mut refused = crate::sources::Refused::default();
+    let (file, srcs) =
+        crate::sources::load_partial_in(&ctx_overlays, path, &src, &app_root, &mut refused)?;
+    if !refused.errors.is_empty() {
+        return Err(refused.errors);
     }
+    Ok((file, srcs, app_root.clone()))
 }
 
 fn file_for_span(srcs: &crate::sources::Sources, app_root: &Path, span: Span) -> String {

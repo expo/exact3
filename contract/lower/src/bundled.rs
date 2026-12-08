@@ -38,180 +38,184 @@ pub(crate) fn check(
 }
 
 /// Literal bundled SVG images the build may read, including files not yet
-/// present. Watchers use the same path and expression rules as lowering.
+/// present. Watchers use the same path and expression rules as lowering,
+/// resolved via a memoized unexpanded component-DAG walk propagating constant
+/// string/template bindings strictly to `image` arguments (`LLP 1229.004` D3.3)
+/// so split templates like `` `${dir}/icon.${"svg"}` `` are caught without
+/// triggering on unrelated `"SVG"` labels.
 pub fn image_svg_paths(file: &File) -> Vec<String> {
-    if !has_unexpanded_svg_image_candidate(file) {
-        return Vec::new();
-    }
     let mut paths = Vec::new();
-    let view = contract_syntax::inline(file).unwrap_or_default();
-    sources(&view, |what, source, _| {
-        if what == "image source" {
-            if let Some(path) = svg_path(&source) {
-                if !paths.iter().any(|p| p == path) {
-                    paths.push(path.to_string());
-                }
-            }
-        }
-    });
+    let mut comps = std::collections::HashMap::<&str, &contract_syntax::Component>::new();
+    for c in file.components.iter().chain(file.members.iter()) {
+        comps.entry(c.name.as_str()).or_insert(c);
+    }
+    let Some(root) = file.components.first() else {
+        return paths;
+    };
+    let mut visited = std::collections::BTreeSet::<(String, Vec<(String, String)>)>::new();
+    let mut active = std::collections::BTreeSet::<&str>::new();
+    let mut env = std::collections::BTreeMap::<String, String>::new();
+    collect_comp_svgs(
+        root,
+        &comps,
+        &mut env,
+        &mut active,
+        &mut visited,
+        &mut paths,
+    );
     paths
 }
 
-fn contains_svg_ascii(s: &str) -> bool {
-    s.as_bytes()
-        .windows(3)
-        .any(|w| w.eq_ignore_ascii_case(b"svg"))
-}
-
-fn expr_mentions_svg(e: &Expr) -> bool {
+fn eval_const_str(e: &Expr, env: &std::collections::BTreeMap<String, String>) -> Vec<String> {
     match e {
-        Expr::Str(s, _) => contains_svg_ascii(s),
-        Expr::Template(parts, _) => parts.iter().any(|p| match p {
-            TemplatePart::Text(t) => contains_svg_ascii(t),
-            TemplatePart::Expr(inner) => expr_mentions_svg(inner),
-        }),
-        _ => e.scoped_operands().any(|(x, _)| expr_mentions_svg(x)),
+        Expr::Str(s, _) => vec![s.clone()],
+        Expr::Ident(name, _) => env.get(name).cloned().into_iter().collect(),
+        Expr::Binary(contract_syntax::BinOp::Add, left, right, _) => {
+            let ls = eval_const_str(left, env);
+            let rs = eval_const_str(right, env);
+            let mut out = Vec::new();
+            for l in &ls {
+                for r in &rs {
+                    out.push(format!("{l}{r}"));
+                }
+            }
+            out
+        }
+        Expr::Template(parts, _) => {
+            let mut acc = vec![String::new()];
+            for p in parts {
+                match p {
+                    TemplatePart::Text(t) => {
+                        for s in &mut acc {
+                            s.push_str(t);
+                        }
+                    }
+                    TemplatePart::Expr(inner) => {
+                        let vals = eval_const_str(inner, env);
+                        if vals.is_empty() {
+                            return Vec::new();
+                        }
+                        let mut next = Vec::with_capacity(acc.len() * vals.len());
+                        for prefix in &acc {
+                            for v in &vals {
+                                next.push(format!("{prefix}{v}"));
+                            }
+                        }
+                        acc = next;
+                    }
+                }
+            }
+            acc
+        }
+        Expr::Ternary(_, then, otherwise, _) => {
+            let mut out = eval_const_str(then, env);
+            out.extend(eval_const_str(otherwise, env));
+            out
+        }
+        _ => Vec::new(),
     }
 }
 
-fn nodes_scan(view: &[Node], has_image: &mut bool, has_svg: &mut bool) {
-    let mut stack: Vec<&Node> = view.iter().collect();
-    while let Some(node) = stack.pop() {
+fn collect_comp_svgs<'a>(
+    comp: &'a contract_syntax::Component,
+    comps: &std::collections::HashMap<&'a str, &'a contract_syntax::Component>,
+    inherited: &mut std::collections::BTreeMap<String, String>,
+    active: &mut std::collections::BTreeSet<&'a str>,
+    visited: &mut std::collections::BTreeSet<(String, Vec<(String, String)>)>,
+    paths: &mut Vec<String>,
+) {
+    if !active.insert(comp.name.as_str()) {
+        return;
+    }
+    let mut env = inherited.clone();
+    for p in &comp.params.list {
+        if !p.default.is_empty() {
+            env.entry(p.name.clone())
+                .or_insert_with(|| p.default.clone());
+        }
+    }
+    for b in comp
+        .states
+        .iter()
+        .chain(comp.derives.iter())
+        .chain(comp.provides.iter())
+    {
+        let vals = eval_const_str(&b.expr, &env);
+        if vals.len() == 1 {
+            env.insert(b.name.clone(), vals.into_iter().next().unwrap());
+        }
+    }
+    let key_env: Vec<(String, String)> = env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    if visited.insert((comp.name.clone(), key_env)) {
+        collect_nodes_svgs(&comp.view, comps, &env, active, visited, paths);
+    }
+    active.remove(comp.name.as_str());
+}
+
+fn collect_nodes_svgs<'a>(
+    nodes: &'a [Node],
+    comps: &std::collections::HashMap<&'a str, &'a contract_syntax::Component>,
+    env: &std::collections::BTreeMap<String, String>,
+    active: &mut std::collections::BTreeSet<&'a str>,
+    visited: &mut std::collections::BTreeSet<(String, Vec<(String, String)>)>,
+    paths: &mut Vec<String>,
+) {
+    for node in nodes {
         match node {
             Node::Element {
                 tag,
                 positional,
-                attrs,
                 children,
                 ..
             } => {
                 if tag == "image" {
-                    *has_image = true;
+                    if let Some(arg) = positional.first() {
+                        for cand in eval_const_str(arg, env) {
+                            if let Some(p) = svg_path(&cand) {
+                                if !paths.iter().any(|x| x == p) {
+                                    paths.push(p.to_string());
+                                }
+                            }
+                        }
+                    }
                 }
-                if !*has_svg
-                    && positional
-                        .iter()
-                        .chain(attrs.iter().map(|a| &a.value))
-                        .any(expr_mentions_svg)
-                {
-                    *has_svg = true;
-                }
-                stack.extend(children.iter());
+                collect_nodes_svgs(children, comps, env, active, visited, paths);
             }
-            Node::Use { args, children, .. } => {
-                if !*has_svg && args.iter().any(|a| expr_mentions_svg(&a.value)) {
-                    *has_svg = true;
-                }
-                stack.extend(children.iter());
-            }
-            Node::When {
-                cond,
-                then,
-                otherwise,
+            Node::Use {
+                name,
+                args,
+                children,
                 ..
             } => {
-                if !*has_svg && expr_mentions_svg(cond) {
-                    *has_svg = true;
+                if let Some(&callee) = comps.get(name.as_str()) {
+                    let mut child_env = std::collections::BTreeMap::new();
+                    for a in args {
+                        let vals = eval_const_str(&a.value, env);
+                        if vals.len() == 1 {
+                            child_env.insert(a.name.clone(), vals.into_iter().next().unwrap());
+                        }
+                    }
+                    collect_comp_svgs(callee, comps, &mut child_env, active, visited, paths);
                 }
-                stack.extend(then.iter());
-                stack.extend(otherwise.iter());
+                collect_nodes_svgs(children, comps, env, active, visited, paths);
             }
-            Node::Each { list, body, .. } => {
-                if !*has_svg && expr_mentions_svg(list) {
-                    *has_svg = true;
-                }
-                stack.extend(body.iter());
-            }
-            Node::Match {
-                subject,
-                some,
-                none,
-                ..
+            Node::Let {
+                name, value, body, ..
             } => {
-                if !*has_svg && expr_mentions_svg(subject) {
-                    *has_svg = true;
+                let mut inner_env = env.clone();
+                let vals = eval_const_str(value, env);
+                if vals.len() == 1 {
+                    inner_env.insert(name.clone(), vals.into_iter().next().unwrap());
                 }
-                stack.extend(some.1.iter());
-                stack.extend(none.iter());
+                collect_nodes_svgs(body, comps, &inner_env, active, visited, paths);
             }
-            Node::MatchArms {
-                subject,
-                outcome,
-                arms,
-                ..
-            } => {
-                if !*has_svg
-                    && (expr_mentions_svg(subject)
-                        || outcome
-                            .as_ref()
-                            .and_then(|o| o.gate.as_deref())
-                            .is_some_and(expr_mentions_svg))
-                {
-                    *has_svg = true;
-                }
-                for arm in arms {
-                    stack.extend(arm.body.iter());
+            other => {
+                for list in other.child_lists() {
+                    collect_nodes_svgs(list, comps, env, active, visited, paths);
                 }
             }
-            Node::Let { value, body, .. } => {
-                if !*has_svg && expr_mentions_svg(value) {
-                    *has_svg = true;
-                }
-                stack.extend(body.iter());
-            }
-            Node::WithStyle { attrs, body, .. } => {
-                if !*has_svg && attrs.iter().any(|a| expr_mentions_svg(&a.value)) {
-                    *has_svg = true;
-                }
-                stack.extend(body.iter());
-            }
-            Node::Section {
-                attrs, when, body, ..
-            } => {
-                if !*has_svg
-                    && (attrs.iter().any(|a| expr_mentions_svg(&a.value))
-                        || when.as_ref().is_some_and(expr_mentions_svg))
-                {
-                    *has_svg = true;
-                }
-                stack.extend(body.iter());
-            }
-            Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
         }
     }
-}
-
-/// Fast un-inlined guard (LLP 1226.000 D1 / LLP 1228.003 S0): `image_svg_paths`
-/// can only find a bundled `.svg` if some un-inlined component contains an
-/// `image` element and some string/template/param default in the file mentions
-/// `svg`. Skipping `contract_syntax::inline` otherwise avoids exponential AST
-/// expansion during dev discovery on SVG-free apps.
-fn has_unexpanded_svg_image_candidate(file: &File) -> bool {
-    let mut has_image = false;
-    let mut has_svg = false;
-    for comp in file.components.iter().chain(file.members.iter()) {
-        nodes_scan(&comp.view, &mut has_image, &mut has_svg);
-        if !has_svg {
-            has_svg = comp
-                .provides
-                .iter()
-                .chain(comp.states.iter())
-                .chain(comp.derives.iter())
-                .any(|b| expr_mentions_svg(&b.expr))
-                || comp
-                    .params
-                    .list
-                    .iter()
-                    .any(|p| contains_svg_ascii(&p.default));
-        }
-    }
-    if !has_image {
-        return false;
-    }
-    if has_svg {
-        return true;
-    }
-    file.fns.iter().any(|f| expr_mentions_svg(&f.body))
 }
 
 fn sources(view: &[Node], mut visit: impl FnMut(&str, String, Span)) {
@@ -442,6 +446,35 @@ mod tests {
             component Icon {\n  props { src: string }\n  view { image(src) }\n}\n";
         let svg_file = contract_syntax::parse(with_svg).expect("parse prop-svg fixture");
         assert_eq!(image_svg_paths(&svg_file), vec!["assets/icons/star.svg"]);
+
+        // LLP 1229.004 S2e: split-template `.svg` across distinct prop values is discovered,
+        // while an unrelated `"SVG"` label inside a 16-level diamond does not expand or match.
+        let split_svg = "component App {\n  view {\n    column {\n      Badge(name=\"logo\")\n      Badge(name=\"hero\")\n    }\n  }\n}\n\
+            component Badge {\n  props { name: string }\n  view { image(\"assets/icons/\" + name + \".svg\") }\n}\n";
+        let split_file = contract_syntax::parse(split_svg).expect("parse split-template svg");
+        assert_eq!(
+            image_svg_paths(&split_file),
+            vec!["assets/icons/logo.svg", "assets/icons/hero.svg"]
+        );
+
+        let mut svg_label_diamond = String::from("component App {\n  view { L0() }\n}\n");
+        for k in 0..16 {
+            svg_label_diamond.push_str(&format!(
+                "component L{k} {{\n  view {{\n    column {{\n      L{}()\n      L{}()\n    }}\n  }}\n}}\n",
+                k + 1,
+                k + 1
+            ));
+        }
+        svg_label_diamond.push_str("component L16 {\n  view { text(\"SVG export\") }\n}\n");
+        let label_file =
+            contract_syntax::parse(&svg_label_diamond).expect("parse SVG-label diamond");
+        let t1 = Instant::now();
+        assert!(image_svg_paths(&label_file).is_empty());
+        assert!(
+            t1.elapsed().as_millis() <= 20,
+            "unrelated SVG label took {} ms on 16-level diamond",
+            t1.elapsed().as_millis()
+        );
     }
 
     #[test]

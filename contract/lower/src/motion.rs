@@ -74,7 +74,7 @@ pub fn tokens(
         },
         None => None,
     };
-    let design = crate::theme::packages::merge(design, packages).0;
+    let design = crate::theme::packages::merge(None, design, packages).0;
     let mut design = match design {
         Some(d) => d,
         None if params.is_empty() => return Vec::new(),

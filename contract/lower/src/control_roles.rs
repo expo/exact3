@@ -31,15 +31,9 @@ const PROMINENT: [&str; 4] = [
 /// WCAG 1.4.11's 3:1, as `check` judges it (scripts/agent-check.mjs).
 const LABEL_CONTRAST: f64 = 3.0;
 
-thread_local! {
-    /// White's lowest contrast over the design's `AccentColor`, and whether
-    /// it falls in dark, while the app's view is judged.
-    static ACCENT_INK: std::cell::Cell<Option<(f64, bool)>> = const { std::cell::Cell::new(None) };
-}
-
 /// Note what white reads at on the `AccentColor` of the design lowered.
-pub(crate) fn note_accent(ink: Option<(f64, bool)>) {
-    ACCENT_INK.with(|a| a.set(ink));
+pub(crate) fn note_accent(ctx: &mut crate::LowerCtx, ink: Option<(f64, bool)>) {
+    ctx.accent_ink = ink;
 }
 
 /// A control the app draws, its first use, and where its accent comes from.
@@ -52,19 +46,24 @@ struct Used {
 
 /// Unlowered, nothing read the app's targets or its design: forget an
 /// earlier compile's, so no `forma-unreachable` reads them.
-pub(crate) fn unlowered() {
-    note_accent(None);
-    crate::icons::clear(Vec::new());
-    crate::theme::forget_roles();
+pub(crate) fn unlowered(ctx: &mut crate::LowerCtx) {
+    note_accent(ctx, None);
+    crate::icons::clear(ctx, Vec::new());
+    crate::theme::forget_roles(ctx);
 }
 
 /// Every unreachable override, once a target, control and parameter, and
 /// one line for each declaration that sets it.
-pub(crate) fn unreachable(view: &[Node], styles: &[StyleDecl], out: &mut Vec<LowerError>) {
+pub(crate) fn unreachable(
+    ctx: &crate::LowerCtx,
+    view: &[Node],
+    styles: &[StyleDecl],
+    out: &mut Vec<LowerError>,
+) {
     // In the table's host order, so a line names the hosts as the table does.
-    let mut targets = crate::icons::shipped();
+    let mut targets = crate::icons::shipped(ctx);
     targets.sort_by_key(|t| CONTROL_HOSTS.iter().position(|h| *h == t.name));
-    let roles = crate::theme::overridden_roles();
+    let roles = crate::theme::overridden_roles(ctx);
     let role = |name: &str| roles.iter().find(|(r, _)| r == name).map(|(_, s)| *s);
     let mut used: Vec<Used> = Vec::new();
     let mut stack: Vec<(&Node, Option<Span>)> = view.iter().rev().map(|n| (n, None)).collect();
@@ -113,9 +112,7 @@ pub(crate) fn unreachable(view: &[Node], styles: &[StyleDecl], out: &mut Vec<Low
         stack.extend(children.into_iter().rev().map(|c| (c, around)));
     }
     // UIKit keeps a filled button's white label on any tint (LLP 1116.019 D3).
-    let low = ACCENT_INK
-        .with(|a| a.get())
-        .filter(|(r, _)| *r < LABEL_CONTRAST);
+    let low = ctx.accent_ink.filter(|(r, _)| *r < LABEL_CONTRAST);
     let filled = used
         .iter()
         .find(|u| u.control.starts_with("button-prominent") && u.accent.is_none());

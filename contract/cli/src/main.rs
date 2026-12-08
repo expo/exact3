@@ -416,7 +416,11 @@ fn symbols(args: &[String]) -> ExitCode {
             eprintln!("contract symbols: stdin: {cause}");
             return ExitCode::from(1);
         }
-        contract::with_contract_texts(vec![(path.into(), text)], || query(path, name))
+        let ctx = contract::CompileCtx::default().with_contract_texts(vec![(path.into(), text)]);
+        match editor {
+            0 => ctx.symbols_json(path, name),
+            _ => ctx.editor_symbols_json(path, name),
+        }
     } else {
         query(path, name)
     };

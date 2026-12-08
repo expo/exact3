@@ -110,18 +110,28 @@ fn development(
     r: &Request,
     sources: Option<&crate::authored::Sources>,
 ) -> Result<(usize, contract::DevelopmentTable), Diagnostic> {
+    development_in(&contract::CompileOverlays::default(), r, sources)
+}
+
+fn development_in(
+    overlays: &contract::CompileOverlays,
+    r: &Request,
+    sources: Option<&crate::authored::Sources>,
+) -> Result<(usize, contract::DevelopmentTable), Diagnostic> {
     let entry = sources
         .map_or(r.cwd.as_path(), |sources| sources.root())
         .join("app.contract");
+    let mut ctx = overlays.to_ctx();
     let (plan, map) = if r.host == Some("web") {
-        contract::compile_path_mapped_with_omissions(&entry, true).map_err(|errors| {
-            errors
-                .into_iter()
-                .next()
-                .expect("compiler refused with a diagnostic")
-        })
+        ctx.compile_path_mapped_with_omissions(&entry, true)
+            .map_err(|errors| {
+                errors
+                    .into_iter()
+                    .next()
+                    .expect("compiler refused with a diagnostic")
+            })
     } else {
-        contract::compile_path_mapped(&entry)
+        ctx.compile_path_mapped(&entry)
     }
     .map_err(|error| {
         failure(match sources {
@@ -172,13 +182,11 @@ fn web_lookup(
             .contracts()
             .filter_map(|(_, path, text)| Some((path.to_owned(), text?.to_owned())))
             .collect();
-        let (_, table) = contract::with_contract_texts(texts, || {
-            let compile = || development(r, Some(&sources));
-            match sources.app_design().map_err(failure)? {
-                Some((path, text)) => contract::with_design_text(path, text.to_owned(), compile),
-                None => compile(),
-            }
-        })?;
+        let mut overlays = contract::CompileOverlays::default().with_contract_texts(texts);
+        if let Some((path, text)) = sources.app_design().map_err(failure)? {
+            overlays.set_design_text(path, text.to_owned());
+        }
+        let (_, table) = development_in(&overlays, r, Some(&sources))?;
         if sources.revision() != revision()?.revision() {
             return Err(failure(
                 "the app's source changed during lookup; reopen the page and retry",

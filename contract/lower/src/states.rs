@@ -258,7 +258,7 @@ fn base_of(base: &[Attr], l: &str) -> Result<Option<(Expr, usize)>, LowerError> 
                     BorderColorLeft,
                 ][side];
                 if let Some(index) = shorthands::rows(&a.name).iter().position(|r| *r == colour) {
-                    out = Some((shorthands::component(&a.value, &a.name, index)?, i));
+                    out = Some((shorthands::component(None, &a.value, &a.name, index)?, i));
                 }
             }
             _ => {}

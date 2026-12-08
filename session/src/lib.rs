@@ -363,11 +363,56 @@ impl Handle {
     }
 }
 
+/// Factory constructing an engine from disk plus optional in-memory source/design overlays (`P12`).
+pub trait EngineMaker<E> {
+    fn make_with_overlays(&self, overlays: &contract::CompileOverlays) -> Result<E, String>;
+}
+
+impl<E, F: Fn() -> Result<E, String>> EngineMaker<E> for F {
+    fn make_with_overlays(&self, _overlays: &contract::CompileOverlays) -> Result<E, String> {
+        (self)()
+    }
+}
+
+/// Overlay-aware engine factory wrapping a closure that accepts [`contract::CompileOverlays`].
+pub struct OverlayMaker<F>(pub F);
+
+impl<E, F: Fn(&contract::CompileOverlays) -> Result<E, String>> EngineMaker<E> for OverlayMaker<F> {
+    fn make_with_overlays(&self, overlays: &contract::CompileOverlays) -> Result<E, String> {
+        (self.0)(overlays)
+    }
+}
+
+/// Overlay-aware [`Interim`] engine factory returned by [`interim_for`].
+pub struct InterimMaker {
+    app: PathBuf,
+    session: u64,
+    host: Option<&'static str>,
+}
+
+impl EngineMaker<Interim> for InterimMaker {
+    fn make_with_overlays(&self, overlays: &contract::CompileOverlays) -> Result<Interim, String> {
+        let mut ctx = overlays.to_ctx();
+        let compiled =
+            exact_engine_interim::Compiled::with_refusal_in(&mut ctx, &self.app, |error| {
+                if let Some(host) = self.host {
+                    let root = self.app.parent().expect("an app directory");
+                    edit::compile_refusal(error, root, Some(host))
+                        .message()
+                        .to_owned()
+                } else {
+                    error.to_string()
+                }
+            })?;
+        Interim::compiled(&compiled, self.session)
+    }
+}
+
 /// Start or attach to a session with its own restore authority.
 pub fn start<E, F>(dir: &Path, make: F) -> Result<Started, String>
 where
     E: Carries + Resolved + Provenance + 'static,
-    F: Fn() -> Result<E, String> + Send + 'static,
+    F: EngineMaker<E> + Send + 'static,
 {
     start_with(dir, make, Hosts::default())
 }
@@ -377,7 +422,7 @@ where
 pub fn embed<E, F>(dir: &Path, make: F) -> Result<Started, String>
 where
     E: Carries + Resolved + Provenance + 'static,
-    F: Fn() -> Result<E, String> + Send + 'static,
+    F: EngineMaker<E> + Send + 'static,
 {
     start_in(dir, make, Hosts::default())
 }
@@ -387,7 +432,7 @@ where
 pub fn start_with<E, F>(dir: &Path, make: F, hosts: Hosts) -> Result<Started, String>
 where
     E: Carries + Resolved + Provenance + 'static,
-    F: Fn() -> Result<E, String> + Send + 'static,
+    F: EngineMaker<E> + Send + 'static,
 {
     start_in(dir, make, hosts)
 }
@@ -395,7 +440,7 @@ where
 fn start_in<E, F>(dir: &Path, make: F, hosts: Hosts) -> Result<Started, String>
 where
     E: Carries + Resolved + Provenance + 'static,
-    F: Fn() -> Result<E, String> + Send + 'static,
+    F: EngineMaker<E> + Send + 'static,
 {
     let app = dir
         .parent()
@@ -413,7 +458,7 @@ pub fn start_for<E, F>(
 ) -> Result<Started, String>
 where
     E: Carries + Resolved + Provenance + 'static,
-    F: Fn() -> Result<E, String> + Send + 'static,
+    F: EngineMaker<E> + Send + 'static,
 {
     start_engine(app, dir, make, hosts)
 }
@@ -426,13 +471,13 @@ fn start_engine<E, F>(
 ) -> Result<Started, String>
 where
     E: Carries + Resolved + Provenance + 'static,
-    F: Fn() -> Result<E, String> + Send + 'static,
+    F: EngineMaker<E> + Send + 'static,
 {
     begin(app, dir, hosts, move |begun, ready| {
         if let Err(why) = begun.prepare_dir() {
             return drop(ready.send(Err(why)));
         }
-        let engine = match make() {
+        let engine = match make.make_with_overlays(&contract::CompileOverlays::default()) {
             Ok(engine) => engine,
             Err(e) => return ready.send(Err(e)).unwrap_or(()),
         };
@@ -473,7 +518,7 @@ impl Begun {
     fn run<E: Carries + Resolved + Provenance>(
         self,
         engine: E,
-        make: Box<dyn Fn() -> Result<E, String>>,
+        make: Box<dyn EngineMaker<E>>,
         carried: Option<carried::Hostless>,
     ) {
         let Begun {
@@ -1265,7 +1310,7 @@ pub fn after_close<T>(
 /// each reopen. Every capability it mints carries an identity drawn when the session starts
 /// and kept across its reopens, so no other session, of this app or another, accepts its
 /// completions (LLP 1172.025 A7).
-pub fn interim_for(app: &Path, dir: &Path) -> impl Fn() -> Result<Interim, String> + Send {
+pub fn interim_for(app: &Path, dir: &Path) -> InterimMaker {
     interim_for_with(app, dir, None)
 }
 
@@ -1278,50 +1323,25 @@ pub fn session_identity(dir: &Path) -> u64 {
 }
 
 /// An engine maker whose compile and checkpoint replay run on a private capture.
-pub fn interim_for_capture(
-    app: &Path,
-    dir: &Path,
-    host: &'static str,
-) -> impl Fn() -> Result<Interim, String> + Send {
+pub fn interim_for_capture(app: &Path, dir: &Path, host: &'static str) -> InterimMaker {
     interim_for_session(app, session_identity(dir), Some(host))
 }
 
 /// [`interim_for_capture`] reusing an existing capture's session identity across candidate
 /// launches.
-pub fn interim_for_capture_session(
-    app: &Path,
-    session: u64,
-    host: &'static str,
-) -> impl Fn() -> Result<Interim, String> + Send {
+pub fn interim_for_capture_session(app: &Path, session: u64, host: &'static str) -> InterimMaker {
     interim_for_session(app, session, Some(host))
 }
 
-fn interim_for_with(
-    app: &Path,
-    dir: &Path,
-    host: Option<&'static str>,
-) -> impl Fn() -> Result<Interim, String> + Send {
+fn interim_for_with(app: &Path, dir: &Path, host: Option<&'static str>) -> InterimMaker {
     interim_for_session(app, session_identity(dir), host)
 }
 
-fn interim_for_session(
-    app: &Path,
-    session: u64,
-    host: Option<&'static str>,
-) -> impl Fn() -> Result<Interim, String> + Send {
-    let app = app.join("app.contract");
-    move || {
-        let compiled = exact_engine_interim::Compiled::with_refusal(&app, |error| {
-            if let Some(host) = host {
-                let root = app.parent().expect("an app directory");
-                edit::compile_refusal(error, root, Some(host))
-                    .message()
-                    .to_owned()
-            } else {
-                error.to_string()
-            }
-        })?;
-        Interim::compiled(&compiled, session)
+fn interim_for_session(app: &Path, session: u64, host: Option<&'static str>) -> InterimMaker {
+    InterimMaker {
+        app: app.join("app.contract"),
+        session,
+        host,
     }
 }
 

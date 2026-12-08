@@ -482,7 +482,7 @@ impl<'a> Substituted<'a> {
 /// tokens are judged across the arms, as lowering judges them
 /// (`type_tokens`), with what a lint does not know left out: declared fonts
 /// and the node's children.
-fn shorthand(a: &Attr, names: &Substituted) -> Result<(), LowerError> {
+fn shorthand(ctx: &crate::LowerCtx, a: &Attr, names: &Substituted) -> Result<(), LowerError> {
     let mut budget = DERIVE_READS;
     let Some(value) = known_arms(&a.value, names, &mut budget) else {
         return Ok(());
@@ -490,6 +490,7 @@ fn shorthand(a: &Attr, names: &Substituted) -> Result<(), LowerError> {
     let a = Attr { value, ..a.clone() };
     if a.name == "font"
         && crate::type_tokens::tokens_named(
+            ctx,
             &a,
             exact_forma::Kind::Type,
             &[],
@@ -500,7 +501,7 @@ fn shorthand(a: &Attr, names: &Substituted) -> Result<(), LowerError> {
     {
         return Ok(());
     }
-    shorthands::component(&a.value, &a.name, 0).map(|_| ())
+    shorthands::component(Some(ctx), &a.value, &a.name, 0).map(|_| ())
 }
 
 /// At most this many derive bodies read into one value: a derive read twice
@@ -659,9 +660,11 @@ pub fn lint_unused(file: &File) -> Vec<LowerError> {
 fn lint_components(file: &File, checked: impl Fn(usize) -> bool) -> Vec<LowerError> {
     // A theme's names are colours (LLP 1095 D4); the lint asks only whether a
     // row's value is one, so each stands for any.
-    crate::theme::bind_axes(file);
-    let (_theme, inherited) = crate::theme::lint_scope(file);
+    let mut ctx = crate::LowerCtx::default();
+    crate::theme::bind_axes(&mut ctx, file);
+    let (_theme, inherited) = crate::theme::lint_scope(&mut ctx, file);
     fn walk(
+        ctx: &crate::LowerCtx,
         nodes: &[Node],
         names: &Substituted,
         inherited: &[(String, exact_forma::Kind)],
@@ -689,7 +692,7 @@ fn lint_components(file: &File, checked: impl Fn(usize) -> bool) -> Vec<LowerErr
                                 && a.name != "slot"
                                 && a.name != crate::row_look::ROW_LOOK
                                 && !native::leftover(tag, a)
-                                && !native::declared(tag, a)
+                                && !native::declared(ctx, tag, a)
                                 && !names.imported.contains(&a.name.as_str())
                         }) {
                             if a.name == "a11y-merge" {
@@ -702,7 +705,7 @@ fn lint_components(file: &File, checked: impl Fn(usize) -> bool) -> Vec<LowerErr
                                 }
                                 continue;
                             }
-                            if let Some(e) = native::refused(tag, a) {
+                            if let Some(e) = native::refused(ctx, tag, a) {
                                 errors.push(e);
                                 continue;
                             }
@@ -745,6 +748,7 @@ fn lint_components(file: &File, checked: impl Fn(usize) -> bool) -> Vec<LowerErr
                                     if rows != [StyleId::FontFamily] =>
                                 {
                                     values::check_style_value(
+                                        ctx,
                                         a,
                                         rows,
                                         &Ty::Unknown,
@@ -763,6 +767,7 @@ fn lint_components(file: &File, checked: impl Fn(usize) -> bool) -> Vec<LowerErr
                                             let value = values::flex_component(&a.value, index)?;
                                             let part = contract_syntax::Attr { value, ..a.clone() };
                                             values::check_style_value(
+                                                ctx,
                                                 &part,
                                                 &[row],
                                                 &Ty::Unknown,
@@ -772,7 +777,7 @@ fn lint_components(file: &File, checked: impl Fn(usize) -> bool) -> Vec<LowerErr
                                             )
                                         })
                                 }
-                                Some(tags::AttrTarget::Shorthand) => shorthand(a, names),
+                                Some(tags::AttrTarget::Shorthand) => shorthand(ctx, a, names),
                                 Some(_) => Ok(()),
                             };
                             // An expression over a token is folded by the
@@ -796,14 +801,14 @@ fn lint_components(file: &File, checked: impl Fn(usize) -> bool) -> Vec<LowerErr
                             }
                         }
                     }
-                    walk(children, names, inherited, errors);
+                    walk(ctx, children, names, inherited, errors);
                 }
                 node => {
                     for (list, binds) in node.scoped_child_lists() {
                         if binds.is_empty() {
-                            walk(list, names, inherited, errors);
+                            walk(ctx, list, names, inherited, errors);
                         } else {
-                            walk(list, &names.hiding(binds.iter()), inherited, errors);
+                            walk(ctx, list, &names.hiding(binds.iter()), inherited, errors);
                         }
                     }
                 }
@@ -842,7 +847,7 @@ fn lint_components(file: &File, checked: impl Fn(usize) -> bool) -> Vec<LowerErr
                 imported: imported.clone(),
             },
         };
-        walk(&c.view, &names, &inherited, &mut errors);
+        walk(&ctx, &c.view, &names, &inherited, &mut errors);
     }
     // A component's anatomy, which no type is needed to check (LLP 1139 D2).
     for (_, c) in

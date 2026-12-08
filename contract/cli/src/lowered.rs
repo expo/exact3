@@ -17,10 +17,12 @@ pub(crate) fn compile_path_warned(
     profile: contract_lower::Profile,
     warned: Option<&mut Vec<CompileError>>,
 ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
-    compile_path_lowered(path, src, capture, surfaces, profile, warned, false).map(ordinary)
+    let mut ctx = CompileCtx::default();
+    compile_path_warned_in(&mut ctx, path, src, capture, surfaces, profile, warned)
 }
 
-pub(crate) fn compile_path_warned_inline(
+pub(crate) fn compile_path_warned_in(
+    ctx: &mut CompileCtx,
     path: &Path,
     src: &str,
     capture: CaptureSites,
@@ -28,10 +30,24 @@ pub(crate) fn compile_path_warned_inline(
     profile: contract_lower::Profile,
     warned: Option<&mut Vec<CompileError>>,
 ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
-    compile_path_lowered(path, src, capture, surfaces, profile, warned, true).map(ordinary)
+    compile_path_lowered(ctx, path, src, capture, surfaces, profile, warned, false).map(ordinary)
 }
 
+pub(crate) fn compile_path_warned_inline_in(
+    ctx: &mut CompileCtx,
+    path: &Path,
+    src: &str,
+    capture: CaptureSites,
+    surfaces: bool,
+    profile: contract_lower::Profile,
+    warned: Option<&mut Vec<CompileError>>,
+) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
+    compile_path_lowered(ctx, path, src, capture, surfaces, profile, warned, true).map(ordinary)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn compile_path_lowered(
+    ctx: &mut CompileCtx,
     path: &Path,
     src: &str,
     capture: CaptureSites,
@@ -47,12 +63,12 @@ fn compile_path_lowered(
     // A file's syntax refusals do not stop the passes after it: they check
     // what parsed, and the refusals lead what they report (`Refused::join`).
     let mut refused = sources::Refused::default();
-    let loaded = sources::load_partial(path, src, &app_root, &mut refused);
+    let loaded = sources::load_partial_in(&ctx.overlays, path, src, &app_root, &mut refused);
     let mut own = Vec::new();
     let compiled = loaded.and_then(|(file, sources)| {
         let warned = warned.is_some().then_some(&mut own);
         let target = (capture, surfaces, profile, false, inline);
-        compile_loaded_lowered(path, &app_root, file, sources, target, warned)
+        compile_loaded_lowered(ctx, path, &app_root, file, sources, target, warned)
     });
     // A warning about a program some of which was refused may be about what
     // is missing: none is said until the syntax is whole.
@@ -64,6 +80,21 @@ fn compile_path_lowered(
 
 /// Compile an admitted publication using the same loader as the build CLI.
 pub(crate) fn compile_publication(
+    path: &Path,
+    app: Option<&Path>,
+    capture: CaptureSites,
+    port: bool,
+    target: Option<&str>,
+    warned: Option<&mut Vec<CompileError>>,
+    captured: Option<CapturedManifest<'_>>,
+) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
+    let mut ctx = CompileCtx::default();
+    compile_publication_in(&mut ctx, path, app, capture, port, target, warned, captured)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn compile_publication_in(
+    ctx: &mut CompileCtx,
     path: &Path,
     app: Option<&Path>,
     capture: CaptureSites,
@@ -99,12 +130,14 @@ pub(crate) fn compile_publication(
     } else {
         &source_dir
     };
-    let source = sources::read_entry_source(boundary, path).map_err(|error| vec![error])?;
+    let source =
+        sources::read_entry_source(&ctx.overlays, boundary, path).map_err(|error| vec![error])?;
     if crate::slate_bridge::is_slate_file(path, &source.text) {
         return crate::slate_bridge::compile_path(path, &source.text, capture);
     }
     let mut refused = sources::Refused::default();
     let loaded = sources::load_admitted(
+        &ctx.overlays,
         path,
         &source,
         boundary,
@@ -124,7 +157,7 @@ pub(crate) fn compile_publication(
     let collect = warned.is_some().then_some(&mut own);
     let compiled = loaded.and_then(|(file, sources)| {
         let options = (capture, true, contract_lower::Profile::Web, port, !port);
-        compile_loaded_lowered(path, &root, file, sources, options, collect)
+        compile_loaded_lowered(ctx, path, &root, file, sources, options, collect)
     });
     if let Some(warned) = warned.filter(|_| refused.errors.is_empty()) {
         warned.extend(own);
@@ -143,8 +176,9 @@ pub(crate) fn compile_loaded(
     profile: contract_lower::Profile,
     warned: Option<&mut Vec<CompileError>>,
 ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
+    let mut ctx = CompileCtx::default();
     let target = (capture, surfaces, profile, false, false);
-    compile_loaded_lowered(path, app_root, file, sources, target, warned).map(ordinary)
+    compile_loaded_lowered(&mut ctx, path, app_root, file, sources, target, warned).map(ordinary)
 }
 
 /// What a compile is for: its sites' capture, whether surface arguments are checked, its
@@ -152,6 +186,7 @@ pub(crate) fn compile_loaded(
 type Target = (CaptureSites, bool, contract_lower::Profile, bool, bool);
 
 pub(crate) fn compile_loaded_lowered(
+    ctx: &mut CompileCtx,
     path: &Path,
     app_root: &Path,
     file: File,
@@ -180,16 +215,15 @@ pub(crate) fn compile_loaded_lowered(
     // A target without the port refuses a collection: what it reports first is the
     // types' refusals, then the port's.
     if !port && !file.collections().is_empty() {
-        retained::keep_paths(sources.paths());
+        retained::keep_paths(ctx, sources.paths());
         let strings = strings::load_with_manifest(app_root, manifest)?;
         let (plan, sites) =
-            compile_file_once(&file, Some(app_root), strings, capture, profile, None).map_err(
-                |all| {
+            compile_file_once_in(ctx, &file, Some(app_root), strings, capture, profile, None)
+                .map_err(|all| {
                     all.into_iter()
                         .map(|e| sources.resolve(e))
                         .collect::<Vec<_>>()
-                },
-            )?;
+                })?;
         let map = sites.map(|sites| SourceMap::new(sites, sources, app_root, file));
         return Ok((LoweredPlan::Ordinary(plan), map));
     }
@@ -199,11 +233,10 @@ pub(crate) fn compile_loaded_lowered(
             .map(|e| sources.resolve(e))
             .collect::<Vec<_>>()
     })?;
-    let _declared = contract_lower::DeclaredViews::set(
-        (views.iter())
-            .map(|v| (v.tag.clone(), v.declared.clone()))
-            .collect(),
-    );
+    ctx.lower.declared_views = views
+        .iter()
+        .map(|v| (v.tag.clone(), v.declared.clone()))
+        .collect();
     picker::check_manifest(&file, manifest)
         .and(orientationlock::check_manifest(&file, manifest))
         .map_err(|all| {
@@ -228,7 +261,7 @@ pub(crate) fn compile_loaded_lowered(
         all.extend(surface.iter().cloned());
         cap_diagnostics(all)
     };
-    retained::keep_paths(sources.paths());
+    retained::keep_paths(ctx, sources.paths());
     let strings = strings::load_with_manifest(&app_root, manifest).map_err(joined)?;
     let finish = |plan: &mut Plan| -> Result<(), Vec<CompileError>> {
         let placed = package_views::placed(plan);
@@ -274,6 +307,7 @@ pub(crate) fn compile_loaded_lowered(
             let fallbacks = contract_lower::var_tokens::fallback_warning(&sources.var_fallbacks);
             own.extend(fallbacks.map(CompileError::warning));
             let compiled = compile_file_lowered(
+                ctx,
                 &file,
                 assets,
                 strings,
@@ -285,6 +319,7 @@ pub(crate) fn compile_loaded_lowered(
             compiled
         }
         None => compile_file_lowered(
+            ctx,
             &file,
             assets,
             strings,
@@ -386,7 +421,23 @@ pub(crate) fn compile_file_once(
     profile: contract_lower::Profile,
     warned: Option<&mut Vec<CompileError>>,
 ) -> Result<(Plan, Option<contract_lower::Sites>), Vec<CompileError>> {
+    let mut ctx = CompileCtx::default();
+    compile_file_once_in(
+        &mut ctx, file, asset_root, strings, capture, profile, warned,
+    )
+}
+
+pub(crate) fn compile_file_once_in(
+    ctx: &mut CompileCtx,
+    file: &File,
+    asset_root: Option<&Path>,
+    strings: Option<std::sync::Arc<contract_types::strings::Strings>>,
+    capture: CaptureSites,
+    profile: contract_lower::Profile,
+    warned: Option<&mut Vec<CompileError>>,
+) -> Result<(Plan, Option<contract_lower::Sites>), Vec<CompileError>> {
     compile_file_lowered(
+        ctx,
         file,
         (asset_root, None),
         strings,
@@ -404,7 +455,9 @@ pub(crate) fn compile_file_inline(
     capture: CaptureSites,
     profile: contract_lower::Profile,
 ) -> Result<(Plan, Option<contract_lower::Sites>), Vec<CompileError>> {
+    let mut ctx = CompileCtx::default();
     compile_file_lowered(
+        &mut ctx,
         file,
         (asset_root, None),
         strings,
@@ -418,6 +471,7 @@ pub(crate) fn compile_file_inline(
 /// [`compile_file_once`] for a target that carries the collection port when `port`: the
 /// lowering call is the port's, and nothing else differs.
 pub(crate) fn compile_file_lowered<'a>(
+    ctx: &mut CompileCtx,
     file: &File,
     (asset_root, manifest): (Option<&Path>, Option<&serde_json::Value>),
     strings: Option<std::sync::Arc<contract_types::strings::Strings>>,
@@ -455,7 +509,7 @@ pub(crate) fn compile_file_lowered<'a>(
     let reused = if verification {
         None
     } else {
-        retained::reuse(file, &held, mapped)
+        retained::reuse(ctx, file, &held, mapped)
     };
     let checked = match reused {
         Some((types, expanded)) if !retained::verifying() => contract_types::Checked {
@@ -476,12 +530,12 @@ pub(crate) fn compile_file_lowered<'a>(
             .map_err(|all| {
                 // Reused types where checking again refuses: stale.
                 if reused.is_some() {
-                    retained::refused_fresh();
+                    retained::refused_fresh(ctx);
                 }
                 with_lint(each(all, hint))
             })?;
             if let Some((types, expanded)) = &reused {
-                retained::verify((&fresh.types, &fresh.expanded), (types, expanded));
+                retained::verify(ctx, (&fresh.types, &fresh.expanded), (types, expanded));
             }
             fresh
         }
@@ -496,7 +550,8 @@ pub(crate) fn compile_file_lowered<'a>(
             vnext::eval_asserts(&checked)?;
             crate::assert_scenarios::eval_scenarios(&checked)?;
             match (asset_root.zip(manifest), port, inline, finalize_account) {
-                (Some(assets), _, _, finalize) => contract_lower::lower_admitted(
+                (Some(assets), _, _, finalize) => contract_lower::lower_admitted_with_ctx(
+                    &mut ctx.lower,
                     &checked,
                     assets,
                     capture,
@@ -507,14 +562,26 @@ pub(crate) fn compile_file_lowered<'a>(
                     finalize,
                 ),
                 (None, true, _, Some(finalize)) => {
-                    contract_lower::lower_with_collection_port_finalizing_account(
-                        &checked, &analysis, asset_root, capture, finalize,
+                    contract_lower::lower_with_collection_port_finalizing_account_with_ctx(
+                        &mut ctx.lower,
+                        &checked,
+                        &analysis,
+                        asset_root,
+                        capture,
+                        finalize,
                     )
                 }
-                (None, true, _, None) => contract_lower::lower_with_collection_port_captured(
-                    &checked, &analysis, asset_root, capture,
-                ),
-                (None, false, true, _) => contract_lower::lower_all_inline(
+                (None, true, _, None) => {
+                    contract_lower::lower_with_collection_port_captured_with_ctx(
+                        &mut ctx.lower,
+                        &checked,
+                        &analysis,
+                        asset_root,
+                        capture,
+                    )
+                }
+                (None, false, true, _) => contract_lower::lower_all_inline_with_ctx(
+                    &mut ctx.lower,
                     &checked,
                     &analysis,
                     asset_root,
@@ -523,7 +590,8 @@ pub(crate) fn compile_file_lowered<'a>(
                     warned.as_ref().map(|_| &mut lower_warnings),
                 )
                 .map(|(plan, sites)| (LoweredPlan::Ordinary(plan), sites)),
-                (None, false, false, _) => contract_lower::lower_all(
+                (None, false, false, _) => contract_lower::lower_all_with_ctx(
+                    &mut ctx.lower,
                     &checked,
                     &analysis,
                     asset_root,
@@ -546,7 +614,7 @@ pub(crate) fn compile_file_lowered<'a>(
         }
         Err(all) => {
             if warned.is_some() {
-                lower_warnings = contract_lower::warnings(&checked);
+                lower_warnings = contract_lower::warnings_with_ctx(&mut ctx.lower, &checked);
             }
             Err(with_lint(each(all, hint)))
         }
@@ -554,6 +622,6 @@ pub(crate) fn compile_file_lowered<'a>(
     if let Some(warned) = warned {
         warned.extend(lower_warnings.into_iter().map(CompileError::warning));
     }
-    retained::keep(file, &held, mapped, checked);
+    retained::keep(ctx, file, &held, mapped, checked);
     result
 }

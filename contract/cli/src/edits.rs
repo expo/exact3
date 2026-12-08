@@ -655,20 +655,19 @@ pub fn check_path_source(path: &Path, src: &str) -> CheckReport {
         ]
     };
 
-    let ((compiled, warnings), typed_holes) = crate::sources::with_contract_texts(overlays, || {
-        let res = crate::compile_path_all_warned(path, false);
-        let has_holes = res
-            .0
-            .as_ref()
-            .err()
-            .is_some_and(|errs| errs.iter().any(|e| e.id == "type-hole"));
-        let holes = if has_holes {
-            collect_typed_holes(path, src)
-        } else {
-            BTreeMap::new()
-        };
-        (res, holes)
-    });
+    let mut ctx = crate::CompileCtx::default().with_contract_texts(overlays);
+    let res = ctx.compile_path_all_warned_with(path, false, false);
+    let has_holes = res
+        .0
+        .as_ref()
+        .err()
+        .is_some_and(|errs| errs.iter().any(|e| e.id == "type-hole"));
+    let typed_holes = if has_holes {
+        collect_typed_holes(path, src)
+    } else {
+        BTreeMap::new()
+    };
+    let (compiled, warnings) = res;
 
     // Harvest multi-file missing-`use` fixes when any `contract-use-missing` fired.
     let mut use_fixes_by_file: BTreeMap<String, Vec<DiagnosticFix>> = BTreeMap::new();
@@ -856,8 +855,7 @@ pub(crate) fn fixes_for_compile_error(error: &CompileError) -> Vec<DiagnosticFix
     let Some(path) = error.file.as_deref() else {
         return Vec::new();
     };
-    let text = crate::sources::contract_text(path).or_else(|| std::fs::read_to_string(path).ok());
-    let Some(text) = text else {
+    let Some(text) = std::fs::read_to_string(path).ok() else {
         return Vec::new();
     };
     fixes_for_error(error, &path.to_string_lossy(), &text)

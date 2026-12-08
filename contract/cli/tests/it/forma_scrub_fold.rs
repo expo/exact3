@@ -104,18 +104,18 @@ impl Drop for Serve {
 fn rows(dir: &std::path::Path, text: &str) -> Vec<(String, String, Vec<String>)> {
     let root = dir.join("app.contract");
     let path = contract::design_path(&root).unwrap();
-    let (plan, _) = contract::with_design_text(&path, text.to_string(), || {
-        contract::compile_path_all(&root, false)
-    })
-    .unwrap_or_else(|e| {
-        panic!(
-            "{}",
-            e.iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join("\n")
-        )
-    });
+    let (plan, _) = contract::CompileCtx::default()
+        .with_design_text(&path, text.to_string())
+        .compile_path_all(&root, false)
+        .unwrap_or_else(|e| {
+            panic!(
+                "{}",
+                e.iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            )
+        });
     plan.theme
         .iter()
         .map(|r| {

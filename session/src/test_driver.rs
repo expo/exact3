@@ -18,26 +18,39 @@ pub enum CompileMode {
 }
 
 impl CompileMode {
-    pub(crate) fn compiled(self, app: &Path) -> Result<exact_engine_interim::Compiled, String> {
-        self.compiled_with_refusal(app, |error| error.to_string())
+    pub(crate) fn compiled_in(
+        self,
+        ctx: &mut contract::CompileCtx,
+        app: &Path,
+    ) -> Result<exact_engine_interim::Compiled, String> {
+        self.compiled_with_refusal_in(ctx, app, |error| error.to_string())
     }
 
-    pub(crate) fn compiled_with_refusal(
+    pub(crate) fn compiled_with_refusal_in(
         self,
+        ctx: &mut contract::CompileCtx,
         app: &Path,
         refuse: impl FnOnce(contract::CompileError) -> String,
     ) -> Result<exact_engine_interim::Compiled, String> {
         use exact_engine_interim::Compiled;
         let entry = app.join("app.contract");
         match self {
-            Self::Development => Compiled::with_refusal(&entry, refuse),
-            Self::Verification => Compiled::verification_with_refusal(&entry, refuse),
+            Self::Development => Compiled::with_refusal_in(ctx, &entry, refuse),
+            Self::Verification => Compiled::verification_with_refusal_in(ctx, &entry, refuse),
         }
     }
 
     /// Start a source-backed engine with this mode's development records.
     pub fn engine(self, app: &Path) -> Result<exact_engine_interim::Interim, String> {
-        exact_engine_interim::Interim::compiled(&self.compiled(app)?, crate::identity(app))
+        self.engine_in(&mut contract::CompileCtx::default(), app)
+    }
+
+    pub(crate) fn engine_in(
+        self,
+        ctx: &mut contract::CompileCtx,
+        app: &Path,
+    ) -> Result<exact_engine_interim::Interim, String> {
+        exact_engine_interim::Interim::compiled(&self.compiled_in(ctx, app)?, crate::identity(app))
     }
 }
 

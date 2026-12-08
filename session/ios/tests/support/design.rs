@@ -15,10 +15,9 @@ fn a_publication_folds_colours_and_the_inverse_without_lowering_logic() {
     fs::write(dir.join("hello.plan"), original.encode()).unwrap();
     for value in ["#b91c1c", "#1d4ed8"] {
         let (text, bytes, _) = prepare(&dir, &source, None, "ink", value).unwrap();
-        let rebuilt =
-            contract::with_design_text(&source.with_extension("forma"), text.clone(), || {
-                contract::compile_path(&source)
-            })
+        let rebuilt = contract::CompileCtx::default()
+            .with_design_text(&source.with_extension("forma"), text.clone())
+            .compile_path(&source)
             .unwrap();
         let folded = Plan::decode(&bytes.unwrap()).unwrap();
         assert_eq!(folded.structure(), original.structure());

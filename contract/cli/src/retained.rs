@@ -3,9 +3,9 @@
 //! on a build whose Contract the design cannot have moved, the types and expansion of the
 //! last one kept ([`Kept`]) in place of checking them again.
 
+use crate::CompileCtx;
 use contract_syntax::{Expanded, File};
 use contract_types::{strings::Strings, Types};
-use std::cell::RefCell;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -58,56 +58,45 @@ pub enum Stop {
 }
 
 #[derive(Default)]
-struct Program {
-    /// Offered for reuse to this thread's next check.
-    offered: Option<Kept>,
+pub(crate) struct Program {
+    /// Offered for reuse to this build's next check.
+    pub(crate) offered: Option<Kept>,
     /// Keep the next check's.
-    keep: bool,
-    kept: Option<Kept>,
-    reused: bool,
-    stale: bool,
-    paths: Vec<std::path::PathBuf>,
+    pub(crate) keep: bool,
+    pub(crate) kept: Option<Kept>,
+    pub(crate) reused: bool,
+    pub(crate) stale: bool,
+    pub(crate) paths: Vec<std::path::PathBuf>,
 }
 
-thread_local! {
-    static PROGRAM: RefCell<Program> = RefCell::new(Program::default());
-}
-
-/// Restore the compiler's thread state even when a caller catches a panic.
-struct Scope(Option<Program>, bool, bool, bool);
-
-impl Drop for Scope {
-    fn drop(&mut self) {
-        contract_lower::retention_only(self.1);
-        contract_lower::first_refusal(self.2);
-        contract_lower::before_view(self.3);
-        let outer = self.0.take().unwrap_or_default();
-        PROGRAM.with(|p| *p.borrow_mut() = outer);
-    }
-}
-
-/// Run `run` on this thread's compiler with `offered` to reuse: stopped at
-/// the design's retention (`None`) or as `stop` says.
-fn scoped<R>(offered: Option<Kept>, stop: Option<Stop>, run: impl FnOnce() -> R) -> (R, Program) {
-    let outer = PROGRAM.with(|p| {
-        std::mem::replace(
-            &mut *p.borrow_mut(),
-            Program {
-                offered,
-                keep: true,
-                ..Program::default()
-            },
-        )
-    });
-    let scope = Scope(
-        Some(outer),
-        contract_lower::retention_only(stop.is_none()),
-        contract_lower::first_refusal(stop.is_some()),
-        contract_lower::before_view(stop == Some(Stop::View)),
+/// Run `run` with `ctx` configured for `offered` reuse: stopped at the design's
+/// retention (`None`) or as `stop` says.
+fn scoped<R>(
+    ctx: &mut CompileCtx,
+    offered: Option<Kept>,
+    stop: Option<Stop>,
+    run: impl FnOnce(&mut CompileCtx) -> R,
+) -> (R, Program) {
+    let prev_program = std::mem::replace(
+        &mut ctx.retained,
+        Program {
+            offered,
+            keep: true,
+            ..Program::default()
+        },
     );
-    let result = contract_lower::with_design_scan(run);
-    let program = PROGRAM.with(|p| std::mem::take(&mut *p.borrow_mut()));
-    drop(scope);
+    let prev_retention = std::mem::replace(&mut ctx.lower.retention_only, stop.is_none());
+    let prev_refusal = std::mem::replace(&mut ctx.lower.first_refusal, stop.is_some());
+    let prev_before_view = std::mem::replace(&mut ctx.lower.before_view, stop == Some(Stop::View));
+    let prev_keep_scan = ctx.lower.set_design_scan_keep(true);
+    let prev_scan = ctx.lower.take_design_scan();
+    let result = run(ctx);
+    let program = std::mem::replace(&mut ctx.retained, prev_program);
+    ctx.lower.retention_only = prev_retention;
+    ctx.lower.first_refusal = prev_refusal;
+    ctx.lower.before_view = prev_before_view;
+    let _ = ctx.lower.set_design_scan_keep(prev_keep_scan);
+    ctx.lower.offer_design_scan(prev_scan);
     (result, program)
 }
 
@@ -128,20 +117,32 @@ fn cleared(file: &File) -> File {
 /// them as any build does. Pure but for the files read and this thread's
 /// lowering state.
 pub fn retention_build(path: &Path, offered: Option<Kept>) -> Retained {
-    let _ = contract_lower::synthetic_candidates();
-    let _ = contract_lower::retention();
-    let _ = contract_lower::rows::rows();
-    let _ = contract_lower::rows::left();
-    let (_, program) = scoped(offered, None, || crate::compile_path_all(path, false));
+    let mut ctx = CompileCtx::default();
+    retention_build_with_ctx(&mut ctx, path, offered)
+}
+
+/// [`retention_build`] using a caller-owned [`CompileCtx`] (`P12`).
+pub fn retention_build_with_ctx(
+    ctx: &mut CompileCtx,
+    path: &Path,
+    offered: Option<Kept>,
+) -> Retained {
+    let _ = ctx.lower.take_synthetic_candidates();
+    let _ = ctx.lower.take_retention();
+    let _ = ctx.lower.take_rows();
+    let _ = ctx.lower.take_left();
+    let (_, program) = scoped(ctx, offered, None, |ctx| {
+        crate::compile_path_all_with_ctx(ctx, path, false)
+    });
     Retained {
-        retention: contract_lower::retention(),
-        candidates: contract_lower::synthetic_candidates(),
+        retention: ctx.lower.take_retention(),
+        candidates: ctx.lower.take_synthetic_candidates(),
         kept: program.kept,
         reused: program.reused,
         stale: program.stale,
-        rows: contract_lower::rows::rows(),
+        rows: ctx.lower.take_rows(),
         paths: program.paths,
-        left: contract_lower::rows::left(),
+        left: ctx.lower.take_left(),
     }
 }
 
@@ -160,12 +161,30 @@ pub struct Check {
 /// writes other motion values into it is checked again). `kept` is left
 /// holding that program's work.
 pub fn check_path_reusing(path: &Path, kept: &mut Option<Kept>, stop: Stop) -> Check {
-    let build = || {
-        let src = crate::read_source(path).map_err(|e| vec![e])?;
+    let mut ctx = CompileCtx::default();
+    check_path_reusing_with_ctx(&mut ctx, path, kept, stop)
+}
+
+/// [`check_path_reusing`] using a caller-owned [`CompileCtx`] (`P12`).
+pub fn check_path_reusing_with_ctx(
+    ctx: &mut CompileCtx,
+    path: &Path,
+    kept: &mut Option<Kept>,
+    stop: Stop,
+) -> Check {
+    let build = |ctx: &mut CompileCtx| {
+        let src = crate::read_source_in(&ctx.overlays, path).map_err(|e| vec![e])?;
         let surfaces = stop == Stop::Refusal;
-        crate::compile_path_checked(path, &src, false, surfaces, contract_lower::Profile::Web)
+        crate::compile_path_checked_with_ctx(
+            ctx,
+            path,
+            &src,
+            false,
+            surfaces,
+            contract_lower::Profile::Web,
+        )
     };
-    let (result, program) = scoped(kept.take(), Some(stop), build);
+    let (result, program) = scoped(ctx, kept.take(), Some(stop), build);
     *kept = match program.reused {
         true => program.kept,
         false => program.offered,
@@ -180,11 +199,12 @@ pub fn check_path_reusing(path: &Path, kept: &mut Option<Kept>, stop: Stop) -> C
 /// are what they were computed from; none otherwise, or when nothing is
 /// offered (any build but the design server's).
 pub(crate) fn reuse(
+    ctx: &mut CompileCtx,
     file: &File,
     strings: &Option<Arc<Strings>>,
     mapped: bool,
 ) -> Option<(Types, Expanded)> {
-    let offered = PROGRAM.with(|p| p.borrow_mut().offered.take())?;
+    let offered = ctx.retained.offered.take()?;
     // A design that doesn't parse is a doubt, whatever the loader made of
     // it: checked again (condition (c)).
     let parses = file
@@ -198,34 +218,32 @@ pub(crate) fn reuse(
         && offered.file == cleared(file);
     if !same {
         // Declined, it stays offered: a write check keeps it.
-        PROGRAM.with(|p| p.borrow_mut().offered = Some(offered));
+        ctx.retained.offered = Some(offered);
         return None;
     }
-    PROGRAM.with(|p| p.borrow_mut().reused = true);
-    contract_lower::offer_design_scan(offered.scan);
+    ctx.retained.reused = true;
+    ctx.lower.offer_design_scan(offered.scan);
     Some((offered.types, offered.expanded))
 }
 
 /// Keep what `file` checked to, when the design server asked.
 pub(crate) fn keep(
+    ctx: &mut CompileCtx,
     file: &File,
     strings: &Option<Arc<Strings>>,
     mapped: bool,
     checked: contract_types::Checked<'_>,
 ) {
-    PROGRAM.with(|p| {
-        let mut p = p.borrow_mut();
-        if p.keep {
-            p.kept = Some(Kept {
-                file: cleared(file),
-                strings: strings.clone(),
-                mapped,
-                types: checked.types,
-                expanded: checked.expanded,
-                scan: contract_lower::take_design_scan(),
-            });
-        }
-    })
+    if ctx.retained.keep {
+        ctx.retained.kept = Some(Kept {
+            file: cleared(file),
+            strings: strings.clone(),
+            mapped,
+            types: checked.types,
+            expanded: checked.expanded,
+            scan: ctx.lower.take_design_scan(),
+        });
+    }
 }
 
 /// Whether reused types and expansion are to be checked against fresh ones
@@ -237,28 +255,29 @@ pub(crate) fn verifying() -> bool {
 
 /// Whether the `reused` types and expansion are the `fresh` ones; a
 /// mismatch is said ([`Retained::stale`]).
-pub(crate) fn verify(fresh: (&Types, &Expanded), reused: (&Types, &Expanded)) -> bool {
+pub(crate) fn verify(
+    ctx: &mut CompileCtx,
+    fresh: (&Types, &Expanded),
+    reused: (&Types, &Expanded),
+) -> bool {
     let same = format!("{:?}", fresh.0) == format!("{:?}", reused.0) && fresh.1 == reused.1;
     if !same {
-        PROGRAM.with(|p| p.borrow_mut().stale = true);
-        contract_lower::offer_design_scan(None);
+        ctx.retained.stale = true;
+        ctx.lower.offer_design_scan(None);
     }
     same
 }
 
 /// Checking again refused what reuse would have taken (condition (b)): said
 /// as [`Retained::stale`].
-pub(crate) fn refused_fresh() {
-    PROGRAM.with(|p| p.borrow_mut().stale = true);
+pub(crate) fn refused_fresh(ctx: &mut CompileCtx) {
+    ctx.retained.stale = true;
 }
 
 /// Keep each source's path, when the design server asked: where its rows
 /// are.
-pub(crate) fn keep_paths(paths: &[std::path::PathBuf]) {
-    PROGRAM.with(|p| {
-        let mut p = p.borrow_mut();
-        if p.keep {
-            p.paths = paths.to_vec();
-        }
-    })
+pub(crate) fn keep_paths(ctx: &mut CompileCtx, paths: &[std::path::PathBuf]) {
+    if ctx.retained.keep {
+        ctx.retained.paths = paths.to_vec();
+    }
 }

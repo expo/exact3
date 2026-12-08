@@ -703,13 +703,14 @@ fn seeded_short_preparation_skips_a_changed_node_table() {
     let (_app, mut fast) = published_fixture(source, None);
     let candidate = source.replace("opacity=1", "opacity=0.8");
     let entry = fast.app.join("app.contract").canonicalize().unwrap();
-    let mut checked =
-        contract::with_contract_texts(vec![(entry.clone(), candidate.clone())], || {
-            let mut census = Census::default();
-            census.development = true;
-            crate::compile_publication(&entry, &mut census)
-        })
-        .unwrap();
+    let mut ctx = contract::CompileCtx::default()
+        .with_contract_texts(vec![(entry.clone(), candidate.clone())]);
+    let mut checked = {
+        let mut census = Census::default();
+        census.development = true;
+        crate::compile_publication_in(&mut ctx, &entry, &mut census)
+    }
+    .unwrap();
     let view = exact_plan::PlanView::new(&checked.0);
     let mut node_sites: Vec<_> = (0..checked.0.nodes.len())
         .map(|i| {
@@ -985,10 +986,10 @@ component App
     let published = installed.publish(&app.join("live"));
     assert_eq!(published.exit_code, 0, "{:?}", published.findings);
     let candidate = source.replace("opacity=1", "opacity=0.5");
-    let compiled = contract::with_contract_texts(vec![(entry.clone(), candidate.clone())], || {
-        contract::compile_path_mapped_with_omissions(&app.join("app.contract"), true)
-    })
-    .unwrap();
+    let compiled = contract::CompileCtx::default()
+        .with_contract_texts(vec![(entry.clone(), candidate.clone())])
+        .compile_path_mapped_with_omissions(&app.join("app.contract"), true)
+        .unwrap();
     let compiled = exact_session_host::CompiledStyle {
         path: entry,
         plan: compiled,

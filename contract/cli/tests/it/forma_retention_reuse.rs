@@ -487,10 +487,11 @@ fn the_retention_build_says_what_the_whole_build_does() {
         std::fs::write(dir.join("app.forma"), &after).unwrap();
         let second = contract::retention_build(&root, first.kept);
         assert!(second.reused, "{tag}: the design alone moved");
-        let _ = contract::compile_path_all(&root, false);
+        let mut whole_ctx = contract::CompileCtx::default();
+        let _ = whole_ctx.compile_path_all(&root, false);
         let whole = (
-            contract_lower::retention(),
-            contract_lower::synthetic_candidates(),
+            whole_ctx.take_retention(),
+            whole_ctx.take_synthetic_candidates(),
         );
         assert!(!whole.1.is_empty(), "{tag}: a synthetic expression");
         assert_eq!((second.retention, second.candidates), whole, "{tag}");

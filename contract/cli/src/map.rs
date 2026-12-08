@@ -51,10 +51,19 @@ pub fn compile_path_mapped_with_omissions(
     path: &std::path::Path,
     development_provenance: bool,
 ) -> Result<(exact_plan::Plan, SourceMap), Vec<CompileError>> {
+    let mut ctx = crate::CompileCtx::default();
+    compile_path_mapped_with_omissions_in(&mut ctx, path, development_provenance)
+}
+
+pub(crate) fn compile_path_mapped_with_omissions_in(
+    ctx: &mut crate::CompileCtx,
+    path: &std::path::Path,
+    development_provenance: bool,
+) -> Result<(exact_plan::Plan, SourceMap), Vec<CompileError>> {
     let capture = CaptureSites::Publication {
         omissions: development_provenance,
     };
-    super::lowered::compile_publication(path, None, capture, false, Some("web"), None, None)
+    super::lowered::compile_publication_in(ctx, path, None, capture, false, Some("web"), None, None)
         .and_then(|(lowered, map)| {
             let contract_lower::LoweredPlan::Ordinary(plan) = lowered else {
                 unreachable!("web publication has no collection port")

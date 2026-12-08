@@ -21,7 +21,16 @@ impl Compiled {
         app: &Path,
         refuse: impl FnOnce(contract::CompileError) -> String,
     ) -> Result<Self, String> {
-        let (plan, map) = contract::compile_path_mapped(app).map_err(refuse)?;
+        Self::with_refusal_in(&mut contract::CompileCtx::default(), app, refuse)
+    }
+
+    /// Compile under explicit overlays with the calling host's source diagnostic renderer.
+    pub fn with_refusal_in(
+        ctx: &mut contract::CompileCtx,
+        app: &Path,
+        refuse: impl FnOnce(contract::CompileError) -> String,
+    ) -> Result<Self, String> {
+        let (plan, map) = ctx.compile_path_mapped(app).map_err(refuse)?;
         Self::from_map(app, plan, &map)
     }
 
@@ -35,7 +44,16 @@ impl Compiled {
         app: &Path,
         refuse: impl FnOnce(contract::CompileError) -> String,
     ) -> Result<Self, String> {
-        let (plan, map) = contract::compile_path_for_verification(app).map_err(refuse)?;
+        Self::verification_with_refusal_in(&mut contract::CompileCtx::default(), app, refuse)
+    }
+
+    /// Keep verification sites under explicit overlays and let the host classify compiler refusals.
+    pub fn verification_with_refusal_in(
+        ctx: &mut contract::CompileCtx,
+        app: &Path,
+        refuse: impl FnOnce(contract::CompileError) -> String,
+    ) -> Result<Self, String> {
+        let (plan, map) = ctx.compile_path_for_verification(app).map_err(refuse)?;
         Self::from_map(app, plan, &map)
     }
 
@@ -74,6 +92,18 @@ impl Compiled {
 impl Interim {
     pub fn new(app: &Path, session: u64) -> Result<Self, String> {
         Self::compiled(&Compiled::new(app)?, session)
+    }
+
+    /// Compile `app` under explicit overlays and build an [`Interim`] engine.
+    pub fn new_in(
+        ctx: &mut contract::CompileCtx,
+        app: &Path,
+        session: u64,
+    ) -> Result<Self, String> {
+        Self::compiled(
+            &Compiled::with_refusal_in(ctx, app, |e| e.to_string())?,
+            session,
+        )
     }
     /// Construct from an app compiled once, as [`Interim::new`] does from its source.
     pub fn compiled(app: &Compiled, session: u64) -> Result<Self, String> {

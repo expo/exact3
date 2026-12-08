@@ -30,7 +30,21 @@ pub(super) fn compile(
     target: Target<'_>,
     compiler_error: impl Fn(Vec<CompileError>) -> Failure,
 ) -> Result<(Plan, SourceMap)> {
-    compile_for_build(source, target, false, compiler_error).map(|(compiled, _)| compiled)
+    compile_in(
+        &mut contract::CompileCtx::default(),
+        source,
+        target,
+        compiler_error,
+    )
+}
+
+pub(super) fn compile_in(
+    ctx: &mut contract::CompileCtx,
+    source: &Path,
+    target: Target<'_>,
+    compiler_error: impl Fn(Vec<CompileError>) -> Failure,
+) -> Result<(Plan, SourceMap)> {
+    compile_for_build_in(ctx, source, target, false, compiler_error).map(|(compiled, _)| compiled)
 }
 
 pub(super) fn compile_for_build(
@@ -39,8 +53,25 @@ pub(super) fn compile_for_build(
     qualify: bool,
     compiler_error: impl Fn(Vec<CompileError>) -> Failure,
 ) -> Result<((Plan, SourceMap), Option<Origin>)> {
-    let compiled =
-        contract::compile_path_ported_for_target(source, "ios").map_err(&compiler_error)?;
+    compile_for_build_in(
+        &mut contract::CompileCtx::default(),
+        source,
+        target,
+        qualify,
+        compiler_error,
+    )
+}
+
+pub(super) fn compile_for_build_in(
+    ctx: &mut contract::CompileCtx,
+    source: &Path,
+    target: Target<'_>,
+    qualify: bool,
+    compiler_error: impl Fn(Vec<CompileError>) -> Failure,
+) -> Result<((Plan, SourceMap), Option<Origin>)> {
+    let compiled = ctx
+        .compile_path_ported_for_target(source, "ios")
+        .map_err(&compiler_error)?;
     let (plan, map) = match &compiled {
         PortCompiled::Ordinary(plan, map) => (plan, map),
         PortCompiled::Collection(app) => (app.plan.plan(), &app.map),
@@ -144,7 +175,9 @@ pub(super) fn declaration_range(source: &Path, map: &SourceMap) -> Option<Range>
         .compiled_sources()
         .map(|(path, text)| (path.to_owned(), text.to_owned()))
         .collect();
-    let diagnostic = contract::with_contract_texts(texts, || contract::compile_path_mapped(source))
+    let diagnostic = contract::CompileCtx::default()
+        .with_contract_texts(texts)
+        .compile_path_mapped(source)
         .err()
         .filter(|error| error.id == "lower-collection-port")?;
     let file = diagnostic.file?;

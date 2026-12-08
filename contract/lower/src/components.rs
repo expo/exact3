@@ -435,8 +435,9 @@ fn expanded_style_refusals<'a>(
             let intent = descriptor("rendering-intent").unwrap_or("relative-colorimetric");
             Some((p.name.as_str(), descriptor("src")?, intent))
         }));
-    crate::theme::bind_axes(file);
-    let (_theme, _) = crate::theme::lint_scope_folded(file, folding());
+    let mut ctx = crate::LowerCtx::default();
+    crate::theme::bind_axes(&mut ctx, file);
+    let (_theme, _) = crate::theme::lint_scope_folded(&mut ctx, file, folding());
     let root = &checked.expanded.root;
     let types = &checked.types;
     let scope = types.component_scope(root, &types.components[0]);
@@ -460,7 +461,8 @@ fn expanded_style_refusals<'a>(
             } else {
                 let ty = contract_types::infer(&a.value, &scope, &types.shapes)
                     .unwrap_or(contract_types::Ty::Unknown);
-                crate::values::check_style_value(a, rows, &ty, &[], &scope, &types.shapes).is_err()
+                crate::values::check_style_value(&ctx, a, rows, &ty, &[], &scope, &types.shapes)
+                    .is_err()
             };
             if fails {
                 refused.insert(name);
@@ -978,8 +980,9 @@ mod admission_tests {
             "component App\n  view\n    text \"x\"\n",
             Some(OTHER_DESIGN),
         );
-        crate::theme::bind_axes(&other);
-        let _scope = crate::theme::lint_scope(&other);
+        let mut other_ctx = crate::LowerCtx::default();
+        crate::theme::bind_axes(&mut other_ctx, &other);
+        let _scope = crate::theme::lint_scope(&mut other_ctx, &other);
         assert_eq!(kept(&file).0, ["Badge"]);
     }
 
@@ -992,11 +995,12 @@ mod admission_tests {
             "component App\n  view\n    text \"x\"\n",
             Some(OTHER_DESIGN),
         );
-        let _scope = crate::theme::lint_scope(&other);
-        assert!(crate::theme::measure_named("gap.big").is_some());
+        let mut ctx = crate::LowerCtx::default();
+        let _scope = crate::theme::lint_scope(&mut ctx, &other);
+        assert!(crate::theme::measure_named(&ctx, "gap.big").is_some());
         assert!(kept(&file).0.is_empty());
-        let _none = crate::theme::lint_scope(&file);
-        assert!(crate::theme::measure_named("gap.big").is_none());
+        let _none = crate::theme::lint_scope(&mut ctx, &file);
+        assert!(crate::theme::measure_named(&ctx, "gap.big").is_none());
     }
 
     #[test]

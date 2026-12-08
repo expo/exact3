@@ -128,7 +128,8 @@ fn typed_navigate_handlers_publish_the_selected_route() {
                     plan.code.to_mut().extend(bytes);
                 }
                 let out = app.join(format!("{shape}-{count}-{development}"));
-                let site = crate::prepare_for(
+                let site = crate::prepare_for_with_overlays(
+                    &contract::CompileOverlays::default(),
                     &crate::Build {
                         app: app.clone(),
                         out: out.clone(),

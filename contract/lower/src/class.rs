@@ -303,7 +303,7 @@ fn longhands(a: &Attr) -> Option<Vec<Attr>> {
             }
         }
         AttrTarget::Shorthand if name != "font" => (0..ids.len())
-            .map(|i| crate::shorthands::component(&a.value, name, i).ok())
+            .map(|i| crate::shorthands::component(None, &a.value, name, i).ok())
             .collect::<Option<_>>()?,
         AttrTarget::Flex => (0..ids.len())
             .map(|i| crate::values::flex_component(&a.value, i).ok())

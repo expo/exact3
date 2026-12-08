@@ -56,7 +56,7 @@ impl Tokens {
             None => (theme.map(crate::theme::inline_design), true),
         };
         let designed = design.is_some() || theme.is_some() || !packages.is_empty();
-        let Some(mut merged) = crate::theme::packages::merge(own, packages).0 else {
+        let Some(mut merged) = crate::theme::packages::merge(None, own, packages).0 else {
             return Tokens {
                 names: Vec::new(),
                 designed,
@@ -134,19 +134,12 @@ pub fn rewrite(file: &mut File, tokens: &Tokens) -> Rewritten {
 
 /// An app's design as [`Tokens::of`] reads it: `app.forma`'s text, its
 /// packages' designs and an inline `theme`.
-type Noted = (Option<String>, Vec<DesignSource>, Option<ThemeDecl>);
-
-thread_local! {
-    /// The design a `var()` may name while the app's styles are lowered,
-    /// read into [`Tokens`] only when a row needs them ([`carried`]).
-    static DESIGN: std::cell::RefCell<Option<Noted>> = const { std::cell::RefCell::new(None) };
-}
+pub(crate) type Noted = (Option<String>, Vec<DesignSource>, Option<ThemeDecl>);
 
 /// Note `file`'s design for the rows [`carried`] checks, as lowering starts.
-pub(crate) fn note(file: &File) {
+pub(crate) fn note(ctx: &mut crate::LowerCtx, file: &File) {
     let design = file.design.as_ref().map(|d| d.text.clone());
-    let noted = (design, file.package_designs.clone(), file.theme.clone());
-    DESIGN.with(|d| *d.borrow_mut() = Some(noted));
+    ctx.var_design = Some((design, file.package_designs.clone(), file.theme.clone()));
 }
 
 /// A style row's `var()` that reached it through a component's argument,
@@ -154,7 +147,7 @@ pub(crate) fn note(file: &File) {
 /// token: one naming no token is refused as the loader refuses it in a row,
 /// naming the tokens the row takes. A `var()` among other words of an
 /// argument, naming a token, is left for the row's own check.
-pub(crate) fn carried(a: &Attr) -> Result<(), LowerError> {
+pub(crate) fn carried(ctx: &crate::LowerCtx, a: &Attr) -> Result<(), LowerError> {
     fn mentions(e: &Expr) -> bool {
         let named = |s: &str| {
             s.as_bytes()
@@ -177,10 +170,10 @@ pub(crate) fn carried(a: &Attr) -> Result<(), LowerError> {
     if !tags::style(&a.name) || !mentions(&a.value) {
         return Ok(());
     }
-    let Some((design, packages, theme)) = DESIGN.with(|d| d.borrow().clone()) else {
+    let Some((design, packages, theme)) = ctx.var_design.as_ref() else {
         return Ok(());
     };
-    let tokens = Tokens::of(design.as_deref(), &packages, theme.as_ref());
+    let tokens = Tokens::of(design.as_deref(), packages, theme.as_ref());
     let (mut out, mut refused) = (Rewritten::default(), None);
     value(
         &mut a.value.clone(),

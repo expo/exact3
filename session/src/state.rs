@@ -201,7 +201,7 @@ pub(crate) struct State<E: Engine> {
     pub(super) board_config: Option<(PathBuf, exact_session_host::Hosts)>,
     pub(super) engine: E,
     state_schema: Option<String>,
-    make: Box<dyn Fn() -> Result<E, String>>,
+    make: Box<dyn crate::EngineMaker<E>>,
     journal: Vec<Entry>,
     /// Entries between turns restore the presentation, viewport and edits that a turn saw.
     pub(super) between: Vec<(usize, Between)>,
@@ -264,7 +264,7 @@ pub(crate) struct State<E: Engine> {
 impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
     pub fn new(
         engine: E,
-        make: Box<dyn Fn() -> Result<E, String>>,
+        make: Box<dyn crate::EngineMaker<E>>,
         app: Option<&Path>,
         name: String,
     ) -> Self {
@@ -970,7 +970,13 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         for (_, path, _, _, at) in &files {
             write(path, at)?;
         }
-        let rebuilt = self.rebuild(n, cursor, restore, None);
+        let rebuilt = self.rebuild(
+            n,
+            cursor,
+            restore,
+            None,
+            &contract::CompileOverlays::default(),
+        );
         for (typed, path, opened, written, _) in files {
             if rebuilt.is_err() {
                 write(&path, &written)?;
@@ -1030,14 +1036,16 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         cursor: usize,
         restore: Option<&str>,
         commit: Option<(crate::edit::Staged, bool)>,
+        overlays: &contract::CompileOverlays,
     ) -> Result<Answer, Refused> {
         let not = |message: String| Refused::new(Code::NotReproduced, message);
         let replay_design = commit
             .as_ref()
             .is_none_or(|(_, replay_design)| *replay_design);
         let was = self.engine.turns(0);
-        let (mut fresh, mut books, mut seen, mounts) =
-            self.replay(n, cursor, replay_design, &was).map_err(not)?;
+        let (mut fresh, mut books, mut seen, mounts) = self
+            .replay(n, cursor, replay_design, &was, overlays)
+            .map_err(not)?;
         let now = fresh.turns(0);
         let (prefix, suffix) = was.split_at(n.min(was.len()));
         let changed = "; the app or the engine changed since";
@@ -1151,6 +1159,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         cursor: usize,
         replay_design: bool,
         original_turns: &[Turn],
+        overlays: &contract::CompileOverlays,
     ) -> Result<(E, Books<E::Capability>, Revisions, Vec<Mounts>), String> {
         #[cfg(test)]
         let cursor = if self.ignore_cursor {
@@ -1158,8 +1167,11 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         } else {
             cursor
         };
-        let (mut engine, mut books, mut seen) =
-            ((self.make)()?, Books::new(), Revisions::default());
+        let (mut engine, mut books, mut seen) = (
+            self.make.make_with_overlays(overlays)?,
+            Books::new(),
+            Revisions::default(),
+        );
         let (mut taken, mut applied) = (None::<exact_engine_api::Acknowledgement>, None);
         let (mut mounts, mut shown) = (Vec::with_capacity(n), BTreeSet::new());
         for i in 0..=n {

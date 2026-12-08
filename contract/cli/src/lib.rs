@@ -34,7 +34,7 @@ pub use edits::{
 mod excerpt;
 #[doc(hidden)]
 pub mod testing;
-pub use excerpt::{cap_diagnostics, excerpt};
+pub use excerpt::{cap_diagnostics, excerpt, excerpt_in};
 
 mod declaration;
 /// A faced tool's signature and digest (LLP 1133.023 D8).
@@ -48,10 +48,7 @@ pub use grants::kept_names as kept_secret_names;
 pub mod lean;
 mod logic;
 mod lowered;
-use lowered::{
-    compile_file_inline, compile_file_once, compile_loaded, compile_path_warned,
-    compile_path_warned_inline,
-};
+use lowered::{compile_file_inline, compile_file_once, compile_loaded, compile_path_warned};
 mod manifest;
 mod preflight;
 pub use preflight::{preflight, PreflightDiagnostic};
@@ -112,6 +109,12 @@ pub use contract_types::strings::Strings;
 /// The data seam, re-exported for an app's build script: the bake asks the
 /// crate its grants for the compatibility id (`Caltrain.grants()`).
 pub use exact_runner::DataSource;
+pub mod ctx;
+pub(crate) use ctx::{
+    compile_path_all_inline_with_ctx, compile_path_all_with_ctx, compile_path_mapped_with_ctx,
+    compile_path_with_ctx, source_graph_base_with_overlays, source_graph_with_overlays,
+};
+pub use ctx::{CompileCtx, CompileOverlays};
 mod preload;
 use contract_lower::CaptureSites;
 pub use logic::{
@@ -131,8 +134,7 @@ pub use preload::preload_expression;
 pub use resolve::Origin;
 pub use rust::{compile_path_for_rust, rust};
 pub use sources::{
-    code_beside, design_path, with_contract_texts, with_design_text, GraphBase, Package, Source,
-    SourceGraph,
+    code_beside, design_path, design_path_in, GraphBase, Package, Source, SourceGraph,
 };
 pub use symbols::{editor_symbols_json, symbols_json, PartialSymbols};
 pub use typescript::{design_exports, typescript, typescript_exporting};
@@ -475,37 +477,15 @@ pub fn compile_terminal(src: &str) -> Result<Plan, CompileError> {
 /// brought from two files' declarations, however alike, is refused; a cycle
 /// is refused.
 pub fn compile_path(path: &Path) -> Result<Plan, CompileError> {
-    compile_path_source(path, &read_source(path)?)
+    CompileCtx::default().compile_path(path)
 }
 /// Compile a file with the development map of the nodes it produces.
 pub fn compile_path_mapped(path: &Path) -> Result<(Plan, SourceMap), CompileError> {
-    if sources::is_verification_edit(path) {
-        compile_path_for_verification(path)
-    } else {
-        compile_path_source_mapped(path, &read_source(path)?)
-    }
+    CompileCtx::default().compile_path_mapped(path)
 }
 /// Compile with declaration sites for verification, omitting component caller locations.
 pub fn compile_path_for_verification(path: &Path) -> Result<(Plan, SourceMap), CompileError> {
-    let source = read_source(path)?;
-    compile_path_warned(
-        path,
-        &source,
-        CaptureSites::Verification,
-        true,
-        contract_lower::Profile::Web,
-        None,
-    )
-    .map(|(plan, map)| {
-        let map = map.expect("verification requests a map");
-        debug_assert_eq!(
-            map.caller_record_count(),
-            0,
-            "verification omits caller records"
-        );
-        (plan, map)
-    })
-    .map_err(first)
+    CompileCtx::default().compile_path_for_verification(path)
 }
 
 /// Check and publish a token edit with verification's declaration-only capture.
@@ -515,25 +495,29 @@ pub fn edit_design_token_for_verification(
     value: &str,
     publish: impl FnOnce(Plan, SourceMap) -> Result<(), String>,
 ) -> Result<exact_forma::FileEdit, String> {
-    // Only the edit's own checked compile captures for verification: what `publish` compiles
-    // is its caller's, an independent development engine included.
-    let publish = |plan, map| sources::outside_verification_edit(|| publish(plan, map));
-    sources::with_verification_edit(app, || {
-        forma_params::edit_design_token(app, name, value, publish)
-    })
+    let mut overlays = CompileOverlays::default().with_verification_entry(app);
+    forma_params::edit_design_token_in(&mut overlays, app, name, value, publish)
 }
 
 fn read_source(path: &Path) -> Result<String, CompileError> {
-    let read = sources::contract_text(path).map_or_else(|| std::fs::read_to_string(path), Ok);
-    let src = read.map_err(|e| CompileError {
+    read_source_in(&CompileOverlays::default(), path)
+}
+
+pub(crate) fn read_source_in(
+    overlays: &CompileOverlays,
+    path: &Path,
+) -> Result<String, CompileError> {
+    let read = overlays
+        .contract_text(path)
+        .map_or_else(|| std::fs::read_to_string(path), Ok);
+    read.map_err(|e| CompileError {
         pass: "use",
         id: "contract-use-unreadable".into(),
         message: e.to_string(),
         span: Span::default(),
         file: Some(path.into()),
         related: Box::new([]),
-    })?;
-    Ok(src)
+    })
 }
 /// Compile source bytes with their file path for relative `use` and font
 /// resolution. Unlike [`compile_path`], this never re-reads the root file;
@@ -566,15 +550,7 @@ pub fn compile_path_all_inline(
     path: &Path,
     mapped: bool,
 ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
-    let src = read_source(path).map_err(|e| vec![e])?;
-    compile_path_warned_inline(
-        path,
-        &src,
-        mapped.into(),
-        true,
-        contract_lower::Profile::Web,
-        None,
-    )
+    CompileCtx::default().compile_path_all_inline(path, mapped)
 }
 
 /// [`compile_path_all`] over the exact observed root source snapshot, as
@@ -607,44 +583,13 @@ pub fn compile_path_source_mapped(
 /// from, and the loader's refusals if it stopped (LLP 1091 D10): what a
 /// capture copies, a watcher watches, and a deploy freezes.
 pub fn source_graph(path: &Path) -> SourceGraph {
-    source_graph_base(path).map_or_else(|refused| refused, |base| base.tail())
+    source_graph_with_overlays(&CompileOverlays::default(), path)
 }
 
 /// [`source_graph`]'s Contract half ([`sources::GraphBase`]), which reads no design file, or its refusal (the root
 /// unreadable) as the whole graph: the design server's walk keeps it across a design-only edit.
 pub fn source_graph_base(path: &Path) -> Result<GraphBase, SourceGraph> {
-    // The server's planned text of the root, where it has one (stage 8 D).
-    let refused = |message: String| SourceGraph {
-        sources: Vec::new(),
-        packages: Vec::new(),
-        consulted: Vec::new(),
-        owners: Vec::new(),
-        errors: vec![CompileError {
-            pass: "use",
-            id: "contract-use-unreadable".into(),
-            message,
-            span: Span::default(),
-            file: Some(path.into()),
-            related: Box::new([]),
-        }],
-    };
-    let src = match sources::contract_text(path).map_or_else(|| std::fs::read_to_string(path), Ok) {
-        Ok(src) => src,
-        Err(e) => return Err(refused(format!("{}: {e}", path.display()))),
-    };
-    let source_root = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    match source_root.canonicalize() {
-        Ok(app_root) => {
-            if slate_bridge::is_slate_file(path, &src) {
-                return Ok(GraphBase::for_slate(path, &src, &app_root));
-            }
-            Ok(sources::graph_base(path, &src, &app_root))
-        }
-        Err(e) => Err(refused(format!("{}: {e}", source_root.display()))),
-    }
+    source_graph_base_with_overlays(&CompileOverlays::default(), path)
 }
 
 /// The `.contract` files beside the root at `path` (not tests) that no
@@ -1046,7 +991,19 @@ fn compile_path_checked(
     surfaces: bool,
     profile: contract_lower::Profile,
 ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
-    compile_path_warned(path, src, mapped.into(), surfaces, profile, None)
+    let mut ctx = CompileCtx::default();
+    compile_path_checked_with_ctx(&mut ctx, path, src, mapped, surfaces, profile)
+}
+
+pub(crate) fn compile_path_checked_with_ctx(
+    ctx: &mut CompileCtx,
+    path: &Path,
+    src: &str,
+    mapped: bool,
+    surfaces: bool,
+    profile: contract_lower::Profile,
+) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
+    lowered::compile_path_warned_in(ctx, path, src, mapped.into(), surfaces, profile, None)
 }
 
 fn compile_file(file: File, asset_root: Option<&Path>) -> Result<Plan, CompileError> {

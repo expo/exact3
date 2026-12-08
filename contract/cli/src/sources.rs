@@ -181,8 +181,17 @@ pub(crate) fn load(
     src: &str,
     app_root: &Path,
 ) -> Result<(File, Sources), Vec<CompileError>> {
+    load_in(&crate::CompileOverlays::default(), path, src, app_root)
+}
+
+pub(crate) fn load_in(
+    overlays: &crate::CompileOverlays,
+    path: &Path,
+    src: &str,
+    app_root: &Path,
+) -> Result<(File, Sources), Vec<CompileError>> {
     let mut refused = Refused::default();
-    let loaded = load_partial(path, src, app_root, &mut refused);
+    let loaded = load_partial_in(overlays, path, src, app_root, &mut refused);
     refused.join(loaded)
 }
 
@@ -195,6 +204,22 @@ pub(crate) fn load_partial(
     app_root: &Path,
     refused: &mut Refused,
 ) -> Result<(File, Sources), Vec<CompileError>> {
+    load_partial_in(
+        &crate::CompileOverlays::default(),
+        path,
+        src,
+        app_root,
+        refused,
+    )
+}
+
+pub(crate) fn load_partial_in(
+    overlays: &crate::CompileOverlays,
+    path: &Path,
+    src: &str,
+    app_root: &Path,
+    refused: &mut Refused,
+) -> Result<(File, Sources), Vec<CompileError>> {
     #[cfg(test)]
     LOADS.with(|loads| loads.set(loads.get() + 1));
     let root_key = path.canonicalize().unwrap_or_else(|_| {
@@ -202,7 +227,7 @@ pub(crate) fn load_partial(
             .map(|name| app_root.join(name))
             .unwrap_or_else(|| app_root.to_path_buf())
     });
-    let mut loader = Loader::new(app_root, path, path.to_path_buf(), src, &root_key);
+    let mut loader = Loader::new(overlays, app_root, path, path.to_path_buf(), src, &root_key);
     let authored = loader.load_source(&root_key, src, 0);
     let loaded = loader.finish(path, authored);
     *refused = std::mem::take(&mut loader.refused);
@@ -212,9 +237,14 @@ pub(crate) fn load_partial(
 /// Every source [`load_partial`] would read, read on past a `use` or
 /// `members` line that refuses, and none of them scoped: what navigation
 /// reads file by file when the program does not load.
-pub(crate) fn read_all(path: &Path, src: &str, app_root: &Path) -> Sources {
+pub(crate) fn read_all_in(
+    overlays: &crate::CompileOverlays,
+    path: &Path,
+    src: &str,
+    app_root: &Path,
+) -> Sources {
     let root_key = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    let mut loader = Loader::new(app_root, path, path.to_path_buf(), src, &root_key);
+    let mut loader = Loader::new(overlays, app_root, path, path.to_path_buf(), src, &root_key);
     loader.keep_going = true;
     let _ = loader.load_source(&root_key, src, 0);
     loader.sources
@@ -294,7 +324,8 @@ impl Loader<'_> {
             || code_beside(path),
             |manifest| code_beside_manifest(path, &manifest.json),
         );
-        let design = design(path, &mut self.sources, bindable).map_err(|e| vec![e])?;
+        let design =
+            design(self.overlays, path, &mut self.sources, bindable).map_err(|e| vec![e])?;
         let package_designs =
             packages::designs(&mut self.sources, bindable).map_err(|e| vec![e])?;
         // The design's components that aren't Contract, and its packages'
@@ -367,9 +398,14 @@ fn unnamed(package: &str) -> String {
 /// Where the app's design is (LLP 1121 D2): the file `app.json`'s
 /// `"forma"` names, else `app.forma` beside the app's `app.contract`.
 pub fn design_path(root: &Path) -> Option<PathBuf> {
+    design_path_in(&crate::CompileOverlays::default(), root)
+}
+
+/// [`design_path`] checking staged [`crate::CompileOverlays`] (`P12`).
+pub fn design_path_in(overlays: &crate::CompileOverlays, root: &Path) -> Option<PathBuf> {
     let dir = root.parent()?;
     let manifest = read_design_manifest(dir);
-    design_path_from(root, manifest.as_ref())
+    design_path_from(overlays, root, manifest.as_ref())
 }
 
 fn read_design_manifest(dir: &Path) -> Option<serde_json::Value> {
@@ -378,169 +414,44 @@ fn read_design_manifest(dir: &Path) -> Option<serde_json::Value> {
         .and_then(|text| serde_json::from_str(&text).ok())
 }
 
-fn design_path_from(root: &Path, manifest: Option<&serde_json::Value>) -> Option<PathBuf> {
+fn design_path_from(
+    overlays: &crate::CompileOverlays,
+    root: &Path,
+    manifest: Option<&serde_json::Value>,
+) -> Option<PathBuf> {
     let dir = root.parent()?;
     let named = manifest.and_then(|app| app.get("forma")?.as_str().map(|p| dir.join(p)));
     named.or_else(|| {
         let beside = dir.join("app.forma");
         (root.file_name()? == "app.contract"
-            && (beside.is_file()
-                || DESIGN_TEXT.with(|texts| {
-                    texts
-                        .borrow()
-                        .text
-                        .as_ref()
-                        .is_some_and(|(path, _)| *path == design_key(&beside))
-                })))
+            && (beside.is_file() || overlays.has_design_text(&beside)))
         .then_some(beside)
     })
 }
 
-struct DesignOverlay {
-    text: Option<(PathBuf, String)>,
-    verification_entry: Option<PathBuf>,
-}
-
-std::thread_local! {
-    /// The staged design and compile context for the current edit.
-    static DESIGN_TEXT: std::cell::RefCell<DesignOverlay> = const {
-        std::cell::RefCell::new(DesignOverlay { text: None, verification_entry: None })
-    };
-}
-
-pub(super) fn with_verification_edit<R>(app: &Path, run: impl FnOnce() -> R) -> R {
-    struct Restore(Option<PathBuf>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            DESIGN_TEXT.with(|overlay| overlay.borrow_mut().verification_entry = self.0.take());
-        }
-    }
-    let previous = DESIGN_TEXT.with(|overlay| {
-        overlay
-            .borrow_mut()
-            .verification_entry
-            .replace(app.to_owned())
-    });
-    let _restore = Restore(previous);
-    run()
-}
-
-/// Run `run` as its caller's compile, outside any verification edit.
-pub(super) fn outside_verification_edit<R>(run: impl FnOnce() -> R) -> R {
-    struct Restore(Option<PathBuf>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            DESIGN_TEXT.with(|overlay| overlay.borrow_mut().verification_entry = self.0.take());
-        }
-    }
-    let _restore =
-        Restore(DESIGN_TEXT.with(|overlay| overlay.borrow_mut().verification_entry.take()));
-    run()
-}
-
-pub(super) fn is_verification_edit(app: &Path) -> bool {
-    DESIGN_TEXT.with(|overlay| overlay.borrow().verification_entry.as_deref() == Some(app))
-}
-
-std::thread_local! {
-    /// The design server's planned `.contract` texts (LLP 1121 stage 8 D),
-    /// compiled in place of the files' while [`with_contract_texts`] runs.
-    static CONTRACT_TEXT: std::cell::RefCell<Vec<(PathBuf, String)>> =
-        const { std::cell::RefCell::new(Vec::new()) };
-}
-
-/// Run `f` with each `(path, text)` read as that Contract source, written
-/// to no file: a write the server checks before it commits.
-pub fn with_contract_texts<R>(texts: Vec<(PathBuf, String)>, f: impl FnOnce() -> R) -> R {
-    /// Puts the texts before back however `f` ends, a panic included.
-    struct Restore(Vec<(PathBuf, String)>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            let before = std::mem::take(&mut self.0);
-            CONTRACT_TEXT.with(|t| *t.borrow_mut() = before);
-        }
-    }
-    let keyed = texts
-        .into_iter()
-        .map(|(p, t)| (p.canonicalize().unwrap_or(p), t))
-        .collect();
-    let _restore = Restore(CONTRACT_TEXT.with(|t| t.replace(keyed)));
-    f()
-}
-
-/// The text the server planned for Contract source `path`, if any.
-pub(crate) fn contract_text(path: &Path) -> Option<String> {
-    let key = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    entry_file::held_contract_text(&key)
-}
-
-/// Run `f` with `text` read as the design at `path`, written to no file: a scrub's preview,
-/// which the dev loop compiles and never publishes.
-pub fn with_design_text<R>(path: &Path, text: String, f: impl FnOnce() -> R) -> R {
-    /// Puts the text before back however `f` ends, a panic included.
-    struct Restore(Option<(PathBuf, String)>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            let before = self.0.take();
-            DESIGN_TEXT.with(|t| t.borrow_mut().text = before);
-        }
-    }
-    let key = design_key(path);
-    let _restore = Restore(DESIGN_TEXT.with(|t| t.borrow_mut().text.replace((key, text))));
-    f()
-}
-
-fn design_key(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| {
-        path.parent()
-            .zip(path.file_name())
-            .and_then(|(dir, name)| dir.canonicalize().ok().map(|dir| dir.join(name)))
-            .unwrap_or_else(|| path.to_owned())
-    })
-}
-
-pub(crate) fn design_text(path: &Path) -> Option<String> {
-    let key = design_key(path);
-    DESIGN_TEXT.with(|texts| {
-        let texts = texts.borrow();
-        let (held, text) = texts.text.as_ref()?;
-        (*held == key).then(|| text.clone())
-    })
-}
-
-pub(crate) fn advance_design_text(path: &Path, text: String) {
-    let key = design_key(path);
-    DESIGN_TEXT.with(|current| {
-        let mut current = current.borrow_mut();
-        let (_, previous) = current
-            .text
-            .as_mut()
-            .filter(|(path, _)| *path == key)
-            .expect("replay holds the current design text");
-        *previous = text;
-    });
-}
-
-fn read_design(path: &Path) -> std::io::Result<String> {
-    design_text(path).map_or_else(|| std::fs::read_to_string(path), Ok)
+fn read_design(overlays: &crate::CompileOverlays, path: &Path) -> std::io::Result<String> {
+    overlays
+        .design_text(path)
+        .map_or_else(|| std::fs::read_to_string(path), Ok)
 }
 
 /// The app's design, read (LLP 1121 D2), and a source of its own, so a
 /// refusal in it names it.
 fn design(
+    overlays: &crate::CompileOverlays,
     root: &Path,
     sources: &mut Sources,
     bindable: bool,
 ) -> Result<Option<contract_syntax::DesignSource>, CompileError> {
     let path = sources.manifest.as_ref().map_or_else(
-        || design_path(root),
-        |manifest| design_path_from(root, Some(&manifest.json)),
+        || design_path_in(overlays, root),
+        |manifest| design_path_from(overlays, root, Some(&manifest.json)),
     );
     let Some(path) = path else {
         return Ok(None);
     };
     let key = path.canonicalize().unwrap_or_else(|_| path.clone());
-    let text = read_design(&path).map_err(|e| CompileError {
+    let text = read_design(overlays, &path).map_err(|e| CompileError {
         pass: "use",
         id: "forma-unreadable".into(),
         message: format!("the app's design `{}`: {e}", path.display()),
@@ -652,9 +563,14 @@ pub struct SourceGraph {
 
 /// [`graph`]'s Contract half: every source loaded and scoped, which reads no design file (the design server's walk keeps
 /// it across a design-only edit and re-runs [`GraphBase::tail`] alone: the third hands-on pass's latency).
-pub(crate) fn graph_base(path: &Path, src: &str, app_root: &Path) -> GraphBase {
+pub(crate) fn graph_base_in(
+    overlays: &crate::CompileOverlays,
+    path: &Path,
+    src: &str,
+    app_root: &Path,
+) -> GraphBase {
     let root_key = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    let mut loader = Loader::new(app_root, path, root_key.clone(), src, &root_key);
+    let mut loader = Loader::new(overlays, app_root, path, root_key.clone(), src, &root_key);
     let loaded = loader.load_source(&root_key, src, 0);
     // The components' params (LLP 1121 D15), named as the build names them
     // (an icon param naming another): an icon param's SVG is read too.
@@ -727,6 +643,7 @@ struct Unit {
 }
 
 struct Loader<'a> {
+    overlays: &'a crate::CompileOverlays,
     app_root: &'a Path,
     /// The root file as it was named: one linked into the app's tree is
     /// named where the link sits ([`linked_home`]).
@@ -767,8 +684,16 @@ struct Loader<'a> {
 }
 impl<'a> Loader<'a> {
     /// A loader of the root `src`, the file `first` names, canonically `root_key`.
-    fn new(app_root: &'a Path, path: &Path, first: PathBuf, src: &str, root_key: &Path) -> Self {
+    fn new(
+        overlays: &'a crate::CompileOverlays,
+        app_root: &'a Path,
+        path: &Path,
+        first: PathBuf,
+        src: &str,
+        root_key: &Path,
+    ) -> Self {
         Loader {
+            overlays,
             app_root,
             root_given: path.to_path_buf(),
             sources: Sources {

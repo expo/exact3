@@ -26,6 +26,7 @@ pub enum DagNode {
     List(Vec<NodeId>),
     Record(u32, Vec<NodeId>),
     Field(NodeId, u16),
+    LoadEnv(u8),
     CollectionStatus(u16),
     CollectionWriteResult(u16, u32),
 }
@@ -44,8 +45,10 @@ pub struct BodyObs {
     pub writes: BTreeMap<u32, NodeId>,
     pub writes_mask: BTreeMap<u32, NodeId>,
     pub effects: Vec<(NodeId, EffectObs)>,
+    pub aborted_cond: NodeId,
     pub write_allowlist_ok: bool,
     pub post_store_load_ok: bool,
+    pub single_store_ok: bool,
     pub instructions: usize,
     pub dag_nodes: usize,
 }
@@ -223,6 +226,18 @@ impl DagArena {
         if !b.post_store_load_ok {
             return Err("VM body executed LoadSlot after StoreSlot on the same slot".into());
         }
+        if !b.single_store_ok {
+            return Err(
+                "VM body executed more than one StoreSlot on the same slot on one path".into(),
+            );
+        }
+        if a.aborted_cond != b.aborted_cond {
+            return Err(format!(
+                "abort outcome predicate mismatch: {:?} vs {:?}",
+                self.node(a.aborted_cond),
+                self.node(b.aborted_cond)
+            ));
+        }
         if a.return_val != b.return_val {
             return Err(format!(
                 "return mismatch: {:?} vs {:?}",
@@ -239,11 +254,7 @@ impl DagArena {
         if a.writes != b.writes {
             return Err(format!("write mismatch: {:?} vs {:?}", a.writes, b.writes));
         }
-        if let Some(s) = b
-            .writes
-            .keys()
-            .find(|s| !declared.is_empty() && !declared.contains(s))
-        {
+        if let Some(s) = b.writes.keys().find(|s| !declared.contains(s)) {
             return Err(format!("slot {s} missing from declared write table"));
         }
         if a.effects != b.effects {

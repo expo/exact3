@@ -367,26 +367,25 @@ impl Design {
             install_ranges: true,
             ..Default::default()
         });
-        let result = with_edit_inputs(
+        let overlays = edit_overlays(
             &self.app,
             self.design_path.as_deref(),
             &self.current,
             &self.source,
             &self.imported,
-            || {
-                crate::build_for(
-                    &crate::Build {
-                        app: self.app.clone(),
-                        out: out.into(),
-                        development: true,
-                        fragment: self.fragment.clone(),
-                    },
-                    None,
-                    crate::ColdEntries::Automatic,
-                    crate::drawing::Transport::Worker,
-                    &mut census,
-                )
+        );
+        let result = crate::build_for_with_overlays(
+            &overlays,
+            &crate::Build {
+                app: self.app.clone(),
+                out: out.into(),
+                development: true,
+                fragment: self.fragment.clone(),
             },
+            None,
+            crate::ColdEntries::Automatic,
+            crate::drawing::Transport::Worker,
+            &mut census,
         );
         if result.exit_code == 0 {
             self.assets = census.asset_cache.take();
@@ -463,12 +462,13 @@ impl Design {
     pub fn source_overlays(&self) -> Vec<(PathBuf, String)> {
         overlays(&self.app, &self.source, &self.imported)
     }
-    /// Compile a replay candidate against the design accepted by this page.
-    pub fn with_held_design<T>(&self, compile: impl FnOnce() -> T) -> T {
-        match self.selected_design() {
-            Some((path, text)) => contract::with_design_text(path, text.into(), compile),
-            None => compile(),
+    /// Overlays carrying the design accepted by this page, if any.
+    pub fn held_design_overlays(&self) -> contract::CompileOverlays {
+        let mut overlays = contract::CompileOverlays::default();
+        if let Some((path, text)) = self.selected_design() {
+            overlays.set_design_text(path, text.into());
         }
+        overlays
     }
     pub fn check_imports(&self) -> Result<(), String> {
         for (path, before) in self.imported.iter() {
@@ -654,14 +654,14 @@ fn prepare_design(
         development: true,
         fragment: host.fragment.clone(),
     };
-    with_edit_inputs(
+    let overlays = edit_overlays(
         &host.app,
         host.design_path.as_deref(),
         design,
         source,
         imported,
-        || crate::prepare_checked(&build, census, checked),
-    )
+    );
+    crate::prepare_checked_with_overlays(&overlays, &build, census, checked)
 }
 
 fn overlays(
@@ -678,18 +678,19 @@ fn overlays(
         .collect()
 }
 
-fn with_edit_inputs<T>(
+fn edit_overlays(
     app: &Path,
     design_path: Option<&Path>,
     design: &str,
     source: &str,
     imported: &BTreeMap<PathBuf, String>,
-    prepare: impl FnOnce() -> T,
-) -> T {
-    contract::with_contract_texts(overlays(app, source, imported), || match design_path {
-        Some(path) => contract::with_design_text(path, design.into(), prepare),
-        None => prepare(),
-    })
+) -> contract::CompileOverlays {
+    let mut ctx =
+        contract::CompileOverlays::default().with_contract_texts(overlays(app, source, imported));
+    if let Some(path) = design_path {
+        ctx.set_design_text(path, design.into());
+    }
+    ctx
 }
 
 fn range_shift(before: &str, after: &str, token: bool) -> Option<crate::paint_ranges::Shift> {
@@ -783,11 +784,10 @@ fn edit_tokens(
     }
     let source = design.source.as_str();
     let texts = || design.source_overlays();
-    let params = contract::with_contract_texts(texts(), || {
-        contract::with_design_text(path, before.into(), || {
-            contract::forma_params::params_of(&entry)
-        })
-    });
+    let params = contract::CompileCtx::default()
+        .with_contract_texts(texts())
+        .with_design_text(path, before.into())
+        .params_of(&entry);
     if params.failed {
         return Err("The launched app did not load; repair its source before editing".into());
     }

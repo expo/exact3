@@ -114,6 +114,7 @@ grow = [
   [178, "Port web/src/ and WebOverlay onto Format-7 pre-order view stream and PlanView accessors (LLP 1228.002 S1)."],
   [5, "Handle Opcode::LoadEnv across web expression/lowering/route tables (LLP 1228.002 S2)."],
   [1085, "Delete idref.rs plan.encode() round-trip, add Format-7 PIC memoized static HTML + byte-bounded top-level sibling ES factories (web/src/pic_factories.rs), and W10 scaling gate tests (LLP 1228.002 S3)."],
+  [207, "Split web/src/resource.rs and web/src/lib.rs below 1,200 lines and pass explicit CompileOverlays without TLS (P12, LLP 1229.004 D3.3)."],
 ]
 
 [[piece]]
@@ -238,6 +239,7 @@ grow = [
   [48, "Give an account app's Simulator link the Keychain's entitlements in the sections the Simulator reads, refusing an identifier that is not letters, digits, `.` and `-` before it enters them, and answer the build's account selection for an app directory (LLP 1172.026.006 §8)."],
   [7, "Guard no_std TurnRetention::Reading and macOS/test-only apple/tool helpers for zero -D warnings (LLP 1224.000 D1)."],
   [8, "Port apple/tool/src/selection.rs onto Format-7 PlanView accessors (LLP 1228.002 S1)."],
+  [71, "Thread explicit CompileOverlays into apple/tool Publication::replace_with_overlays and origin compilation (P12, LLP 1229.004 D3.3)."],
 ]
 
 [[piece]]
@@ -270,6 +272,7 @@ grow = [
     [43, "Start a paged app in the development session on the paged writer with the paging-aware reader, and check it in session/src/origin_tests/paged.rs (LLP 1198.001 D1)."],
     [28, "Handle vNext typed AST variants in session/verify/src/symmetry.rs (LLP 1223.001 D1)."],
     [2, "Port session/verify/src/failure_view.rs onto Format-7 PlanView accessors (LLP 1228.002 S1)."],
+    [140, "Thread explicit CompileOverlays and EngineMaker through session, session/web, and session/ios without TLS (P12, LLP 1229.004 D3.3)."],
 ]
 
 [[piece]]
@@ -376,6 +379,7 @@ grow = [
   [45, "Add StoreLocal and AbortTurn turn-only opcodes in core-eval and W1 end-to-end execution/rollback tests in core-engine (LLP 1228.001 S2)."],
   [137, "Port engine/core-regions, core-plan (with zero-BTreeMap StaticView on hello paths), core-engine, and interim onto Format-7 pre-order view stream (LLP 1228.002 S1)."],
   [2606, "Add W3 engine/core-frames-api (RootOnlyHost ZST), link-isolated core-eval::frame_ops, PIC-native FrameArena (def_imports, SlotFill code_owner_def, dual ReadDomain, reactive ContextEnv, S4b Slice 2 lifecycle, Mode-1 PIC admission; LLP 1228.002 S2 / LLP 1227.003 D2-D3), and terminal-surface host_facts isolation guard."],
+  [51, "Split engine/core-plan files below 1,200 lines and add Compiled::with_refusal_in / Interim::new_in for explicit CompileCtx (P12, LLP 1229.004 D3.3)."],
 ]
 
 [[piece]]
@@ -673,7 +677,7 @@ check = "cargo test -p exact-toolchain"
 seeded = "cargo test -p exact-toolchain seeded_"
 interface = "toolchain/api/src/lib.rs"
 ceiling = 10750
-grow = [[64, "Enroll a distributor root through the bootstrap, preserve trust floors on retry, and name refused archives."], [83, "Compare full cache metadata, confine root enrollment, and select the signed core for static builds."], [240, "Keep enrollment writes on the locked directory, preserve concurrent manifest saves, and admit the current signed core into a new cache."], [354, "Reconcile an interrupted app.json exchange from a durable record, recheck the trust checkpoint at commit, and settle a restored entry without its archive."], [64, "Compare both exchanged files by their bytes before recovery takes either back or removes it, keep the cache a visible stamp selects, and name the pin when only cleanup fails."], [-5, "Compare the trust checkpoint through the exchange record's byte comparison and drop the identity-only stage accessor."], [296, "Add four-host Beta matrix, E7 distribution profiles, PrivacyInfo.xcprivacy generator, and P15 1.0 stability inventory (LLP 1209.002/008)."], [176, "Add per-cohort OTA compilation planner and exact update codemod planner (LLP 1209.008 D1/D3)."], [75, "Read SSL_CERT_FILE PEM trust bundles on macOS under the fetch deadline and skip TLS bundle loading for plaintext loopback HTTP."], [23, "Open a CA bundle without blocking on the shared deadline reader, name the object in every bundle refusal with its fix, and check that a FIFO reader returns by its deadline."], [29, "Refuse fetch timeout overflow without panicking, reject embedded line breaks in otool output, and exercise macOS sandbox canaries without directory-wide .exact execution."], [821, "Add pure-Rust pack-time native binary ABI verifier for Android ELF64, iOS Mach-O/BSD archives, and host executables (LLP 1214.002)."], [62, "Refuse a TLS client that cannot be built as toolchain.origin-tls with its error kept, and give a Linux trust store that loads no certificate a remedy naming the variables that chose it."]]
+grow = [[64, "Enroll a distributor root through the bootstrap, preserve trust floors on retry, and name refused archives."], [83, "Compare full cache metadata, confine root enrollment, and select the signed core for static builds."], [240, "Keep enrollment writes on the locked directory, preserve concurrent manifest saves, and admit the current signed core into a new cache."], [354, "Reconcile an interrupted app.json exchange from a durable record, recheck the trust checkpoint at commit, and settle a restored entry without its archive."], [64, "Compare both exchanged files by their bytes before recovery takes either back or removes it, keep the cache a visible stamp selects, and name the pin when only cleanup fails."], [-5, "Compare the trust checkpoint through the exchange record's byte comparison and drop the identity-only stage accessor."], [296, "Add four-host Beta matrix, E7 distribution profiles, PrivacyInfo.xcprivacy generator, and P15 1.0 stability inventory (LLP 1209.002/008)."], [176, "Add per-cohort OTA compilation planner and exact update codemod planner (LLP 1209.008 D1/D3)."], [75, "Read SSL_CERT_FILE PEM trust bundles on macOS under the fetch deadline and skip TLS bundle loading for plaintext loopback HTTP."], [23, "Open a CA bundle without blocking on the shared deadline reader, name the object in every bundle refusal with its fix, and check that a FIFO reader returns by its deadline."], [29, "Refuse fetch timeout overflow without panicking, reject embedded line breaks in otool output, and exercise macOS sandbox canaries without directory-wide .exact execution."], [821, "Add pure-Rust pack-time native binary ABI verifier for Android ELF64, iOS Mach-O/BSD archives, and host executables (LLP 1214.002)."], [62, "Refuse a TLS client that cannot be built as toolchain.origin-tls with its error kept, and give a Linux trust store that loads no certificate a remedy naming the variables that chose it."], [7, "Thread explicit CompileCtx into toolchain/web-bake (P12, LLP 1229.004 D3.3)."]]
 
 [[piece]]
 path = "vector"
@@ -1090,6 +1094,7 @@ ceiling = 900
 grow = [
   [62, "Enforce snapshot LoadSlot, per-slot store-presence mask DAGs, and post-store-load checks in contract/validate (LLP 1228.001 D4)."],
   [274, "Add StoreLocal, AbortTurn rollback gating, CollectionWrite/CollectionStatus DAGs, and W1 tests in contract/validate (LLP 1228.001 S2)."],
+  [126, "Harden contract/validate DAG (remove declared.is_empty bypass, single_store_ok, aborted_cond, LoadEnv, AbortTurn propagation, W1 test; LLP 1229.004 D3.1)."],
 ]
 
 [[piece]]

@@ -427,8 +427,21 @@ pub(crate) fn apply(src: &str, lines: &[UseLine]) -> String {
 }
 
 /// A loader holding the root at `root_key` alone, `src` its text.
-fn root_loader<'a>(app_root: &'a Path, root: &Path, root_key: &Path, src: &str) -> Loader<'a> {
-    Loader::new(app_root, root, root_key.to_path_buf(), src, root_key)
+fn root_loader<'a>(
+    overlays: &'a crate::CompileOverlays,
+    app_root: &'a Path,
+    root: &Path,
+    root_key: &Path,
+    src: &str,
+) -> Loader<'a> {
+    Loader::new(
+        overlays,
+        app_root,
+        root,
+        root_key.to_path_buf(),
+        src,
+        root_key,
+    )
 }
 
 /// The `use` lines each file of the program rooted at `path` lacks (LLP
@@ -448,7 +461,8 @@ pub(crate) fn use_fixes(
     let root_key = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let mut left_out: HashSet<PathBuf> = HashSet::new();
     loop {
-        let mut loader = root_loader(app_root, path, &root_key, src);
+        let overlays = crate::CompileOverlays::default();
+        let mut loader = root_loader(&overlays, app_root, path, &root_key, src);
         let resolve = |sources: &Sources, all: Vec<CompileError>| {
             all.into_iter()
                 .map(|e| sources.resolve(e))

@@ -654,12 +654,11 @@ pub(crate) fn plan(
                 }
             }
         }
-        let built = contract::with_contract_texts(overlays, || match design_text {
-            Some(text) => contract::with_design_text(&dir.join(design), text, || {
-                contract::compile_path_all(&root, false)
-            }),
-            None => contract::compile_path_all(&root, false),
-        });
+        let mut ctx = contract::CompileCtx::default().with_contract_texts(overlays);
+        if let Some(text) = design_text {
+            ctx = ctx.with_design_text(&dir.join(design), text);
+        }
+        let built = ctx.compile_path_all(&root, false);
         if let Err(all) = built {
             // A param added or removed alone: D15 refuses an unread one, so
             // it goes with the row that reads it (LLP 1122 D6).

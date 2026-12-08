@@ -39,7 +39,7 @@ impl Lowerer<'_> {
                         .iter()
                         .enumerate()
                         .map(|(index, &id)| {
-                            shorthands::component(&attr.value, &attr.name, index)
+                            shorthands::component(Some(self.ctx), &attr.value, &attr.name, index)
                                 .map(|value| (id, value))
                         })
                         .collect::<Result<_, _>>()?,

@@ -1,5 +1,5 @@
 //! Share instance expressions after type and shape checks have seen substitution.
-use crate::{expr, theme, LowerError, Lowerer};
+use crate::{expr, LowerError, Lowerer};
 use contract_syntax::{
     inline::{Owner, Thunk},
     Expr, Node, Span,
@@ -114,7 +114,7 @@ impl Lowerer<'_> {
             nodes.iter().map(|node| (node, None)).collect()
         };
         for (n, svg_limit) in selected {
-            if theme::retained::stops_at_refusal() && !self.errors.is_empty() {
+            if self.ctx.first_refusal && !self.errors.is_empty() {
                 break;
             }
             if let Node::Let {
@@ -530,7 +530,9 @@ mod svg_cost {
                             clone_seed: seed,
                             ..Default::default()
                         };
+                        let mut ctx = crate::LowerCtx::default();
                         let (plan, _) = crate::lower_with_sites(
+                            &mut ctx,
                             &checked,
                             (None, Vec::new()),
                             crate::sites::CaptureSites::None,

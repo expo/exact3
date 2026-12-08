@@ -76,7 +76,11 @@ pub(super) fn prepare_style(
                 ));
         }
     }
-    let locate = || {
+    let mut design_overlays = contract::CompileOverlays::default();
+    if let Some((path, text)) = design {
+        design_overlays.set_design_text(path, text.to_owned());
+    }
+    let result = (|| {
         let edit = locate_in_capture(
             app,
             "iOS",
@@ -84,14 +88,11 @@ pub(super) fn prepare_style(
             property,
             value,
             &[(source.to_owned(), before)],
+            &design_overlays,
         )?;
         edit.entry_only()?;
         Ok(edit)
-    };
-    let result = match design {
-        Some((path, text)) => contract::with_design_text(path, text.to_owned(), locate),
-        None => locate(),
-    };
+    })();
     result.map_err(|r| {
         let id = if matches!(r, Refusal::Target(_)) {
             ids::SESSION_NO_TARGET
@@ -116,24 +117,18 @@ pub(super) fn replace_publication(
         .into_iter()
         .collect();
     let app = source.parent().expect("private app directory");
-    contract::with_contract_texts(overlay, || {
-        let stamp = || {
-            active
-                .replace(session, out, source, change)
-                .map_err(|error| match error {
-                    exact_apple_tool::Failure::Compile(error) => {
-                        compile_refusal(*error, app, Some("iOS"))
-                            .message()
-                            .to_owned()
-                    }
-                    other => other.to_string(),
-                })
-        };
-        match design {
-            Some((path, text)) => contract::with_design_text(path, text.to_owned(), stamp),
-            None => stamp(),
-        }
-    })
+    let mut overlays = contract::CompileOverlays::default().with_contract_texts(overlay);
+    if let Some((path, text)) = design {
+        overlays.set_design_text(path, text.to_owned());
+    }
+    active
+        .replace_with_overlays(&overlays, session, out, source, change)
+        .map_err(|error| match error {
+            exact_apple_tool::Failure::Compile(error) => compile_refusal(*error, app, Some("iOS"))
+                .message()
+                .to_owned(),
+            other => other.to_string(),
+        })
 }
 
 fn edit_refusal(id: exact_diag::Id, reason: impl Into<String>) -> Box<Diagnostic> {
@@ -236,17 +231,18 @@ impl Ios {
             .into_iter()
             .collect::<Vec<_>>();
         let active = self.publication();
-        let prepare = || {
-            contract::with_contract_texts(overlay, || {
-                design::prepare(&active.bundle, &source, self.design.as_deref(), name, value)
-            })
-        };
-        let prepared = match self.design.as_deref() {
-            Some(text) => {
-                contract::with_design_text(&self.design_file(&source), text.into(), prepare)
-            }
-            None => prepare(),
-        };
+        let mut overlays = contract::CompileOverlays::default().with_contract_texts(overlay);
+        if let Some(text) = self.design.as_deref() {
+            overlays.set_design_text(&self.design_file(&source), text.into());
+        }
+        let prepared = design::prepare_with_overlays(
+            &overlays,
+            &active.bundle,
+            &source,
+            self.design.as_deref(),
+            name,
+            value,
+        );
         let (text, publication, change) =
             prepared.map_err(|e| edit_refusal(ids::SESSION_REFUSED, e))?;
         if let (Some(publication), Some(input)) = (publication, &change) {

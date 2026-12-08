@@ -552,13 +552,38 @@ fn start_module(
                     let _ = ready.send(Ok(()));
                     begun.run(
                         engine,
-                        Box::new(move || crate::calling(&app)),
+                        Box::new(crate::OverlayMaker(
+                            move |overlays: &contract::CompileOverlays| {
+                                let mut ctx = overlays.to_ctx();
+                                let compiled = Compiled::with_refusal_in(
+                                    &mut ctx,
+                                    &app.join("app.contract"),
+                                    |e| e.to_string(),
+                                )?;
+                                Calling::<exact_engine_calls::AppSources>::compiled(
+                                    &compiled,
+                                    crate::identity(&app),
+                                )
+                            },
+                        )),
                         Some(carried),
                     );
                 } else {
                     let engine = Interim::compiled(&compiled, session)?;
                     let _ = ready.send(Ok(()));
-                    begun.run(engine, Box::new(move || crate::interim(&app)), None);
+                    begun.run(
+                        engine,
+                        Box::new(crate::OverlayMaker(
+                            move |overlays: &contract::CompileOverlays| {
+                                Interim::new_in(
+                                    &mut overlays.to_ctx(),
+                                    &app.join("app.contract"),
+                                    crate::identity(&app),
+                                )
+                            },
+                        )),
+                        None,
+                    );
                 }
             }
             AppPlan::Collection(prepared) => {

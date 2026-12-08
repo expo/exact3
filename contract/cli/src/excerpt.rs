@@ -6,6 +6,11 @@ use crate::CompileError;
 /// The line `error` names, then a caret under its columns, each line led by
 /// a newline; empty when it names no line or its file cannot be read.
 pub fn excerpt(error: &CompileError) -> String {
+    excerpt_in(&crate::CompileOverlays::default(), error)
+}
+
+/// [`excerpt`] reading unsaved buffer overlays from `overlays` (`P12`).
+pub fn excerpt_in(overlays: &crate::CompileOverlays, error: &CompileError) -> String {
     let (Some(file), line) = (&error.file, error.span.line) else {
         return String::new();
     };
@@ -13,8 +18,9 @@ pub fn excerpt(error: &CompileError) -> String {
         return String::new();
     };
     // An unsaved text held for the file (`build --stdin`) is the one quoted.
-    let read =
-        crate::sources::contract_text(file).map_or_else(|| std::fs::read_to_string(file), Ok);
+    let read = overlays
+        .contract_text(file)
+        .map_or_else(|| std::fs::read_to_string(file), Ok);
     let Ok(text) = read else {
         return String::new();
     };

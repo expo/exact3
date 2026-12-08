@@ -306,17 +306,40 @@ pub struct PartialSymbols {
 /// value called) has no edge, nor does one to a shape or function the check
 /// refused. When loading stops, each file that parsed is read on its own.
 pub fn symbols_json(path: &Path, name: Option<&str>) -> Result<String, PartialSymbols> {
-    symbols(path, name, false)
+    symbols(&crate::CompileOverlays::default(), path, name, false)
+}
+
+/// [`symbols_json`] using explicit unsaved buffer overlays (`P12`).
+pub fn symbols_json_with_overlays(
+    overlays: &crate::CompileOverlays,
+    path: &Path,
+    name: Option<&str>,
+) -> Result<String, PartialSymbols> {
+    symbols(overlays, path, name, false)
 }
 
 /// [`symbols_json`] with what an editor reads (`symbols --editor`): each
 /// definition's `type`, the `shapes` those name and, without `name`, each
 /// view element (`elements`).
 pub fn editor_symbols_json(path: &Path, name: Option<&str>) -> Result<String, PartialSymbols> {
-    symbols(path, name, true)
+    symbols(&crate::CompileOverlays::default(), path, name, true)
 }
 
-fn symbols(path: &Path, name: Option<&str>, editor: bool) -> Result<String, PartialSymbols> {
+/// [`editor_symbols_json`] using explicit unsaved buffer overlays (`P12`).
+pub fn editor_symbols_json_with_overlays(
+    overlays: &crate::CompileOverlays,
+    path: &Path,
+    name: Option<&str>,
+) -> Result<String, PartialSymbols> {
+    symbols(overlays, path, name, true)
+}
+
+fn symbols(
+    overlays: &crate::CompileOverlays,
+    path: &Path,
+    name: Option<&str>,
+    editor: bool,
+) -> Result<String, PartialSymbols> {
     let nothing = |errors: Vec<CompileError>| PartialSymbols {
         json: close(
             match (editor, name) {
@@ -340,9 +363,9 @@ fn symbols(path: &Path, name: Option<&str>, editor: bool) -> Result<String, Part
             related: Box::new([]),
         }])
     };
-    // The text `with_contract_texts` holds for the file (an editor's unsaved
-    // buffer, `symbols --stdin`), else the file's.
-    let src = sources::contract_text(path)
+    // The text held for the file (an editor's unsaved buffer, `symbols --stdin`), else the file's.
+    let src = overlays
+        .contract_text(path)
         .map_or_else(|| std::fs::read_to_string(path), Ok)
         .map_err(unreadable)?;
     let root = path
@@ -356,11 +379,12 @@ fn symbols(path: &Path, name: Option<&str>, editor: bool) -> Result<String, Part
     let strings = crate::strings::load(&root, path);
     let tables = strings.as_ref().ok().cloned().flatten();
     let mut refused = sources::Refused::default();
-    let (file, sources) = match sources::load_partial(path, &src, &root, &mut refused) {
+    let (file, sources) = match sources::load_partial_in(overlays, path, &src, &root, &mut refused)
+    {
         Ok(loaded) => loaded,
         Err(all) => {
             let errors = refused.join::<()>(Err(all)).unwrap_err();
-            let sources = sources::read_all(path, &src, &root);
+            let sources = sources::read_all_in(overlays, path, &src, &root);
             let json =
                 partial::file_by_file(&sources, &tables, editor).json(&sources, name, &errors);
             return Err(PartialSymbols { json, errors });

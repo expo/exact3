@@ -36,14 +36,6 @@ pub(crate) const BASE: [&str; 9] = [
     "radius.full",
 ];
 
-thread_local! {
-    /// The package designs merged into the last design lowered on this
-    /// thread, each its source id, by band. Every merge sets them, and each
-    /// pass that maps a banded line merges first (lowering, the lint, motion,
-    /// the warnings' fold), so a line maps by the bands its own merge made.
-    static SOURCES: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
 /// Package `band`'s `line` as the merged design numbers it.
 pub fn banded(band: usize, line: u32) -> u32 {
     LINE + band as u32 * BAND + line
@@ -59,12 +51,12 @@ pub(crate) fn band(line: u32) -> Option<(usize, u32)> {
 
 /// A merged design's line, where it was written: a package token's line
 /// in its file; none for the app's own lines.
-pub(crate) fn span(line: u32, col: u32) -> Option<Span> {
+pub(crate) fn span(sources: &[u32], line: u32, col: u32) -> Option<Span> {
     if !(LINE..crate::params::LINE).contains(&line) {
         return None;
     }
     let band = ((line - LINE) / BAND) as usize;
-    let source_id = SOURCES.with(|s| s.borrow().get(band).copied())?;
+    let source_id = sources.get(band).copied()?;
     let line = (line - LINE) % BAND;
     Some(Span::at(line, col, col, source_id))
 }
@@ -94,10 +86,13 @@ fn at(source: &DesignSource, line: u32, col: u32) -> Span {
 /// and [`references`] what its values name. Called once a design lowers;
 /// the bands it numbers are this thread's until the next.
 pub(crate) fn merge(
+    ctx: Option<&mut crate::LowerCtx>,
     design: Option<forma::Design>,
     packages: &[DesignSource],
 ) -> (Option<forma::Design>, Vec<LowerError>) {
-    SOURCES.with(|s| *s.borrow_mut() = packages.iter().map(|p| p.source_id).collect());
+    if let Some(ctx) = ctx {
+        ctx.package_sources = packages.iter().map(|p| p.source_id).collect();
+    }
     if packages.is_empty() {
         return (design, Vec::new());
     }
@@ -298,7 +293,7 @@ pub(crate) fn references(
             continue;
         };
         let package = source.package.as_deref().unwrap_or_default();
-        let span = span(line, token.name.col).unwrap_or_default();
+        let span = at(source, (line - LINE) % BAND, token.name.col);
         let mut wrong = |what: String| {
             refused.push(LowerError {
                 id: "forma-unknown-token",
@@ -492,7 +487,7 @@ impl crate::Lowerer<'_> {
                 }
             }
         }
-        let (merged, refused) = merge(app, &file.package_designs);
+        let (merged, refused) = merge(Some(self.ctx), app, &file.package_designs);
         for e in refused {
             self.push(e);
         }

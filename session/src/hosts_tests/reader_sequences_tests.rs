@@ -205,9 +205,11 @@ fn reader_a3_board_keeps_accepted_input_and_reports_refused_input() {
         std::fs::create_dir_all(&app).unwrap();
         let path = app.join("app.contract");
         std::fs::write(&path, if accepted { PASSWORD } else { &source }).unwrap();
-        let make = move || exact_engine_interim::Interim::new(&path, 7);
-        let mut state =
-            crate::state::State::new(make().unwrap(), Box::new(make), Some(&app), String::new());
+        let engine = exact_engine_interim::Interim::new(&path, 7).unwrap();
+        let make = crate::OverlayMaker(move |overlays: &contract::CompileOverlays| {
+            exact_engine_interim::Interim::new_in(&mut overlays.to_ctx(), &path, 7)
+        });
+        let mut state = crate::state::State::new(engine, Box::new(make), Some(&app), String::new());
         state.board_config = Some((
             app.join(".exact/board"),
             Hosts::default().carrier("engine", Arc::new(|app, dir| launch_engine(app, dir))),

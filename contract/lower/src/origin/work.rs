@@ -62,8 +62,9 @@ fn counted(controls: u32, passes: u32, rescan_seed: bool) -> Work {
         let mut origin = Origin::new(&file).unwrap().unwrap();
         origin.state.work = work;
         origin.state.rescan_seed = rescan_seed;
+        let mut ctx = crate::LowerCtx::default();
         let (LoweredPlan::Collection(plan, bytes), _) =
-            lower_origin(&checked, None, CaptureSites::None, &mut origin).unwrap()
+            lower_origin(&mut ctx, &checked, None, CaptureSites::None, &mut origin).unwrap()
         else {
             panic!("the generated controls must select a collection plan");
         };
@@ -149,8 +150,9 @@ fn compile_account_work(source: &str, _: usize) -> (CollectionPlan, Vec<u8>) {
     let checked = contract_types::check(&file, tags::style).unwrap();
     contract_analyze::check(&checked).unwrap();
     let mut origin = Origin::new(&file).unwrap().unwrap();
+    let mut ctx = crate::LowerCtx::default();
     let (LoweredPlan::Collection(plan, envelope), _) =
-        lower_origin(&checked, None, CaptureSites::None, &mut origin).unwrap()
+        lower_origin(&mut ctx, &checked, None, CaptureSites::None, &mut origin).unwrap()
     else {
         panic!("the generated collection must select a frame");
     };
@@ -162,8 +164,9 @@ fn admitted(controls: u32) -> CollectionPlan {
     let checked = contract_types::check(&file, tags::style).unwrap();
     contract_analyze::check(&checked).unwrap();
     let mut origin = Origin::new(&file).unwrap().unwrap();
+    let mut ctx = crate::LowerCtx::default();
     let (LoweredPlan::Collection(_, bytes), _) =
-        lower_origin(&checked, None, CaptureSites::None, &mut origin).unwrap()
+        lower_origin(&mut ctx, &checked, None, CaptureSites::None, &mut origin).unwrap()
     else {
         panic!("the generated controls must select a collection plan");
     };

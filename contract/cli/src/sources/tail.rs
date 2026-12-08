@@ -151,11 +151,28 @@ impl GraphBase {
     /// The graph from these sources and the design files as they are on disk now: the app's design, its packages'
     /// designs, and the icon SVGs those name (each source, consulted path and owner a design file decides).
     pub fn tail(&self) -> SourceGraph {
-        self.tail_with_design(design_path(&self.root_key).as_deref())
+        self.tail_with_overlays(&crate::CompileOverlays::default())
+    }
+
+    /// Build the graph from these sources and design overlays (`P12`).
+    pub fn tail_with_overlays(&self, overlays: &crate::CompileOverlays) -> SourceGraph {
+        self.tail_with_design_in(
+            overlays,
+            design_path_in(overlays, &self.root_key).as_deref(),
+        )
     }
 
     /// Build the graph using the design path already selected for publication.
     pub fn tail_with_design(&self, design: Option<&Path>) -> SourceGraph {
+        self.tail_with_design_in(&crate::CompileOverlays::default(), design)
+    }
+
+    /// Build the graph using the design path and overlays already selected for publication.
+    pub fn tail_with_design_in(
+        &self,
+        overlays: &crate::CompileOverlays,
+        design: Option<&Path>,
+    ) -> SourceGraph {
         let root_key = &self.root_key;
         let mut sources = self.base.clone();
         let (images, missing_images): (Vec<_>, Vec<_>) =
@@ -184,7 +201,7 @@ impl GraphBase {
         // The app's design is a source too: a capture copies it, a watcher
         // watches it (LLP 1121 D2).
         // An icon token's SVG too, which the build reads (LLP 1121 D10).
-        let text = match design.and_then(|d| read_design(d).ok()) {
+        let text = match design.and_then(|d| read_design(overlays, d).ok()) {
             Some(text) => Some(text),
             // Its packages' designs alone fold too: their icons' SVGs are read.
             None => (!params.is_empty() || !package_designs.is_empty())
