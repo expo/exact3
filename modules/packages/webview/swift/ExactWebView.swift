@@ -132,6 +132,14 @@ public final class ExactWebViewInstance: ExactWebviewEmbedSlice, ExactNativeView
     if isDead {
       throw ModuleCallError.cancelled(requestId: 0)
     }
+    // One instance hosts one view: a second mount would orphan the first, which `destroy`
+    // could then no longer reach.
+    guard webView == nil else {
+      throw ModuleCallError.custom(
+        code: "AlreadyMounted",
+        message: "this WebView instance is mounted; destroy it before mounting another"
+      )
+    }
     guard policy.allows(url: initialUrl) else {
       throw ModuleCallError.invalidArgument(
         field: "src",

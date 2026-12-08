@@ -27,15 +27,20 @@ pub fn planned_private_targets(
     platform: crate::units::Platform,
 ) -> Result<BTreeMap<String, Vec<String>>, String> {
     let units = crate::units::Units::load(root, None)?;
-    let commands = super::commands_for(&units, platform);
-    let layout = super::Dispatch::with_timings(root, &units, &commands, Default::default());
-    let mut targets = BTreeMap::<String, Vec<String>>::new();
-    for (name, row) in layout.targets.into_iter().zip(commands) {
-        if let Some(name) = name {
-            targets.entry(name).or_default().extend(row.units);
+    let mut targets = BTreeMap::<String, std::collections::BTreeSet<String>>::new();
+    // A prune keeps every tier's targets, so the plan is their union.
+    for tier in super::Tier::EVERY {
+        let commands = super::commands_in(&units, platform, tier);
+        let layout = super::Dispatch::with_timings(root, &units, &commands, Default::default());
+        let pool = layout.early_targets();
+        for ((name, job), row) in layout.targets.into_iter().zip(&layout.jobs).zip(commands) {
+            let pooled = job.exclusive.iter().any(|r| r == super::schedule::EARLY_TARGET);
+            for name in name.into_iter().chain(pool.iter().filter(|_| pooled).cloned()) {
+                targets.entry(name).or_default().extend(row.units.iter().cloned());
+            }
         }
     }
-    Ok(targets)
+    Ok(targets.into_iter().map(|(name, ids)| (name, ids.into_iter().collect())).collect())
 }
 
 fn capture_before(root: &Path, args: &[&str], deadline: Instant) -> Result<String, PhaseError> {

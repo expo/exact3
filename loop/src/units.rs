@@ -67,6 +67,9 @@ pub struct Unit {
     /// Hourly admission with no other command running.
     #[serde(default)]
     pub quiet: bool,
+    /// A nonblocking row the daily tier runs instead of the hourly one.
+    #[serde(default)]
+    pub daily: bool,
     /// An hourly Cargo build completed in the shared compiler phase.
     #[serde(default)]
     pub warm: bool,
@@ -118,6 +121,17 @@ impl Platform {
             }
         }
     }
+}
+
+/// A row holding the simulator or an Apple cache cannot run on Linux.
+fn apple_bound(unit: &Unit) -> bool {
+    unit.simulator_slots.is_some()
+        || unit
+            .exclusive
+            .iter()
+            .chain(&unit.prebuilt)
+            .chain(&unit.publishes)
+            .any(|r| r == "simulator" || r.starts_with("cache:apple-"))
 }
 
 impl Unit {
@@ -201,7 +215,7 @@ pub(crate) struct Units {
     pub(crate) work: crate::work::SelectionWork,
     pub(crate) units: Vec<Unit>,
     pub(crate) selection_margin_ms: u64,
-    pub(crate) simulator_limit: usize,
+    pub(crate) pools: crate::hourly::schedule::Pools,
     pub(crate) packages: BTreeMap<String, Package>,
     /// Each local target's kind, per workspace, which completion evidence reads Cargo's run
     /// headers by: the root's, and the game and GPU workspaces' when a blocking row names one.
@@ -228,6 +242,7 @@ struct Settings {
     hourly_resources: BTreeMap<String, Vec<String>>,
     hourly_tools: BTreeMap<String, String>,
     simulator_limit: Option<usize>,
+    browser_limit: Option<usize>,
 }
 
 #[derive(Default, Deserialize)]
@@ -318,15 +333,32 @@ impl Units {
         let (visible, in_git) = declaration_paths(root, deadline)?;
         let settings = settings(root, &visible)?;
         let selection_margin_ms = settings.selection_margin_ms.unwrap_or(30000);
-        let simulator_limit =
-            settings.simulator_limit.unwrap_or_else(crate::hourly::schedule::default_simulators);
-        if simulator_limit == 0 {
-            return Err("settings.simulator_limit must be positive".into());
+        use crate::hourly::schedule::{default_browsers, default_simulators, Pools};
+        let pools = Pools {
+            simulator: settings.simulator_limit.unwrap_or_else(default_simulators),
+            browser: settings.browser_limit.unwrap_or_else(default_browsers),
+            ..Pools::default()
+        };
+        for (limit, name) in
+            [(pools.simulator, "simulator_limit"), (pools.browser, "browser_limit")]
+        {
+            if limit == 0 {
+                return Err(format!("settings.{name} must be positive"));
+            }
         }
         if !(1..=30000).contains(&selection_margin_ms) {
             return Err("selection_margin_ms must be within 1..30000".into());
         }
         let (mut units, copy_rows) = read_declarations(root, &visible, &settings, measuring)?;
+        let reserved = crate::hourly::schedule::EARLY_TARGET;
+        if let Some(c) =
+            settings.hourly_resources.iter().find(|(_, rs)| rs.contains(&reserved.into()))
+        {
+            return Err(format!("settings.hourly_resources: {:?} names {reserved:?}, which the hourly loop reserves for its early target pool; choose another resource name", c.0));
+        }
+        if let Some(u) = units.iter().find(|u| u.exclusive.iter().any(|r| r == reserved)) {
+            return Err(format!("{}: exclusive names {reserved:?}, which the hourly loop reserves for its early target pool; choose another resource name", u.id));
+        }
         let commands: BTreeSet<_> = units.iter().map(|u| &u.check).collect();
         if !settings.hourly_tools.keys().all(|c| commands.contains(c)) {
             return Err("settings.hourly_tools: name an existing command".into());
@@ -356,11 +388,14 @@ impl Units {
                 u.quiet |= u.gate() && u.builds.is_some();
             }
             if u.linux_budget_ms == Some(0)
-                || u.platform == Some(Platform::Linux)
+                || u.hourly_host() == Platform::Linux
                     && u.linux_budget_ms.is_none()
                     && (u.quiet || u.budget_ms.is_some() || u.measured_ms.is_some())
             {
                 return Err(format!("{}: set a positive linux_budget_ms before assigning a timed or quiet row to Linux", u.id));
+            }
+            if u.hourly_host() == Platform::Linux && apple_bound(u) {
+                return Err(format!("{}: a row that holds the simulator or an Apple cache runs on macOS; remove platform = \"linux\"", u.id));
             }
         }
         if in_git {
@@ -373,7 +408,7 @@ impl Units {
                 u.exclusive.push("build-directory".into());
             }
         }
-        validate_product_resources(&units, simulator_limit)?;
+        validate_product_resources(&units, pools.simulator)?;
         let named: BTreeSet<_> = units.iter().filter_map(|u| u.package.clone()).collect();
         for (name, _) in packages.iter().filter(|(n, p)| p.member && !named.contains(*n)) {
             units.push(Unit {
@@ -471,7 +506,7 @@ impl Units {
             target,
             copy_rows,
             selection_margin_ms,
-            simulator_limit,
+            pools,
         })
     }
 
@@ -630,7 +665,7 @@ fn validate_product_resources(units: &[Unit], simulator_limit: usize) -> Result<
                 || !name.starts_with("cache:")
                 || !unit.exclusive.contains(name)
                 || !unit.prebuilt.is_empty()
-                || publishers.insert(name, unit.hourly_host()).is_some()
+                || publishers.insert(name, unit).is_some()
             {
                 return Err(format!(
                     "{}: publish {name} with one exclusive builder and no prebuilt inputs",
@@ -641,10 +676,21 @@ fn validate_product_resources(units: &[Unit], simulator_limit: usize) -> Result<
     }
     for unit in units {
         for name in &unit.prebuilt {
-            if publishers.get(name) != Some(&unit.hourly_host()) || unit.exclusive.contains(name) {
+            let publisher = publishers.get(name);
+            if publisher.is_none_or(|p| p.hourly_host() != unit.hourly_host())
+                || unit.exclusive.contains(name)
+            {
                 return Err(format!(
                     "{}: prebuilt cache {name} needs one publisher on the same platform and shared ownership",
                     unit.id
+                ));
+            }
+            // The daily run publishes an hourly cache its readers need; the hourly run never
+            // reaches a daily publisher.
+            if let Some(p) = publisher.filter(|p| p.daily && !unit.daily) {
+                return Err(format!(
+                    "{}: prebuilt cache {name} is published by {} in the daily tier but read in the hourly tier; declare the publisher hourly",
+                    unit.id, p.id
                 ));
             }
         }
@@ -845,6 +891,9 @@ fn unit(
         }
         (Some(true), _) if unit.awaited.is_some() => {
             Some("a blocking unit may not be awaited; fix it or declare it hourly")
+        }
+        (Some(true), _) if unit.daily => {
+            Some("a blocking unit may not be daily; drop daily or declare gate = false")
         }
         _ if unit.awaited.as_ref().is_some_and(|a| a.reason.trim().is_empty() || a.until.trim().is_empty()) => {
             Some("awaited needs a nonempty reason and until: the recorded cause and the event that ends it")

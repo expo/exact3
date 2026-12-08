@@ -478,15 +478,16 @@ const PACKS = "the rigid-body solver's whole-pack contact paths";
 const HEARD = "a sound heard through a filter or by a distance model";
 const CAPTURED = "captured pointer motion through the device rules";
 const SELECTED = "the record writer and pose notifier a renderer selects at registration (LLP 1183.013)";
+const TOUCH = "touch controls whose held contact a capability keeps, saving and hashing nothing while no contact is held (LLP 1183.014)";
 const ALLOWANCES = {
   'lantern-isle-stable': [44032, `${"Spatial rigid-body contacts, terrain queries, the baked crate and the falling lantern include stable sorting and panic code."}, and ${POSE}, and ${PACKS}`],
   'lantern-isle-nightly': [12288, `${"Spatial rigid-body contacts, terrain queries, the baked crate and the falling lantern exceed the whole-game tier."}, and ${POSE}, and ${PACKS}`],
-  'stable': [21504, `${STABLE}, and ${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${CROP}, and ${POSE}`],
+  'stable': [22528, `${STABLE}, and ${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${CROP}, and ${POSE}, and ${TOUCH}`],
   'lantern-field': [13312, `${LF}, and ${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${ADMITTED}, and ${CROP}, and ${POSE}, and ${DENSE_TURNS}`],
   'lantern-field-stable': [55296, `${STABLE}, over Lantern Field's own excess on nightly, and ${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${ADMITTED}, and ${CROP}, and ${POSE}`],
   'sounding-stable': [30720, `${STABLE}, and ${JOINED}, and ${ARRIVAL}, and ${ADMITTED}, and ${CROP}, and ${POSE}, and ${SELECTED}`],
   'belfry-stable': [24576, `${STABLE}, and ${JOINED}, and ${ARRIVAL}, and ${ADMITTED}, and ${CROP}, and ${POSE}, and ${HEARD}`],
-  'drift-kept-stable': [23552, `${STABLE}, and ${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${CROP}, and ${POSE}, and ${SELECTED}`],
+  'drift-kept-stable': [24576, `${STABLE}, and ${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${CROP}, and ${POSE}, and ${SELECTED}, and ${TOUCH}`],
   'sounding-kept-stable': [31744, `${STABLE}, and ${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${CROP}, and ${POSE}, and ${HEARD}`],
   'host-count-stable': [24576, `${STABLE}, and ${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${CROP}, and ${POSE}`],
   'plant-life-nightly': [7168, `${JOINED}, and ${ARRIVAL}, and ${ADMITTED}, and ${CROP}, and ${PICTURES}, and ${HEARD}, and ${SELECTED}`],
@@ -496,7 +497,9 @@ const ALLOWANCES = {
   'cairn-stable': [32768, `${STABLE}, the spatial physics' free tumble and its sweep, and ${JOINED}, and ${ARRIVAL}, and ${SWEEP}, and ${POSE}, and ${DENSE_TURNS}, and ${PACKS}, and ${SELECTED}`],
   'host-count-nightly': [2048, `${ARRIVAL}, and ${ADMITTED}, and ${CROP}, and ${POSE}, and ${SELECTED}`],
   'starter-2d-stable': [9216, STABLE],
-  'greybox-stable': [19456, `${STABLE}, and ${POSE}, and ${HEARD}, and ${CAPTURED}, and ${SELECTED}`],
+  'greybox-stable': [20480, `${STABLE}, and ${POSE}, and ${HEARD}, and ${CAPTURED}, and ${SELECTED}, and ${TOUCH}`],
+  'plant-life-contract-web-nightly': [62464, 'Plant Life lit 3D world with shadows, clustered lamps, bloom, and single-source Contract HUD JSON projector (LLP 1225.003)'],
+  'plant-life-contract-web-stable': [119808, `${STABLE}, and Plant Life lit 3D world with shadows, clustered lamps, bloom, and single-source Contract HUD JSON projector (LLP 1225.003)`],
 };
 const recordOf = row => row.total + row.grow.reduce((n, g) => n + g.bytes, 0);
 async function recordedPages() {

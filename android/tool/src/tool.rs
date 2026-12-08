@@ -8,6 +8,7 @@ mod hybrid_verify;
 mod ledger;
 mod sdk;
 mod verify;
+mod world_table;
 
 const MIN_SDK: u32 = 31;
 const TARGET_SDK: u32 = 36;
@@ -60,6 +61,9 @@ pub use game::{
     build_game, build_game_with_key, game_signer, verify_bundles, verify_game_apk, GameSizes,
 };
 pub use hybrid_verify::{verify_hybrid_apk, HybridSizes, HybridVerifyOptions};
+pub use world_table::{
+    generate_world_table, parse_app_worlds, world_stem, GeneratedWorldTable, WorldSpec,
+};
 
 fn workspace() -> Result<std::path::PathBuf> {
     Path::new(env!("CARGO_MANIFEST_DIR"))

@@ -6,10 +6,11 @@ builds = "The script bakes the look description, then builds and runs the played
 exclusive = ["build-directory"]
 
 gate = false
+daily = true
 requires = ["command -v bun", "arch -x86_64 /usr/bin/true", "rustup target list --installed | grep -Fxq x86_64-apple-darwin", "rustup target list --installed | grep -Fxq wasm32-unknown-unknown", "bun game/scripts/optimizer.mjs --check-platform"]
 
 platform = "macos"
 
 paths = ["game/fixtures/plant-life", "game/core", "game/store", "game/data", "game/derive", "game/math", "game/session", "game/input", "game/scene-text"]
 
-reason = "Plant Life's played session has one world hash on three architectures hourly."
+reason = "Plant Life's played session has one world hash on three architectures daily, as x86-64 runs under translation."

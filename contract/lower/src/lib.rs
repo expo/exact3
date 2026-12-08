@@ -408,7 +408,7 @@ fn lower_with_sites(
         b: PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, compiler_identity()),
         theme: Vec::new(),
         inherited_dials: Vec::new(),
-        sites: capture.is_mapped().then(|| Sites::declared(file, full_ex, capture)),
+        sites: capture.is_mapped().then(|| Sites::declared(file, ex, capture)),
         text_styles,
         origin: origin.map(|origin| &mut origin.state),
         types,
@@ -505,6 +505,7 @@ fn lower_with_sites(
             }
             .into(); #[cfg(exact_layout_trial)] layout_trial::finish(&mut plan, asset_root).map_err(|message| LowerError { id: "lower-layout-trial", message, span: root.span })?;
             l.selection_program(&plan, file)?;
+            if let Some(sites) = &l.sites { sites.check_regions(plan.regions.len(), root.span)?; }
             Ok((plan, l.sites))
         }
         Err(fatal) => Err(error::merge_refusals(
@@ -777,7 +778,7 @@ fn lower_body<'a>(
     }
     l.host_transforms = tags::host_transform_recipients(l, view);
     if let Some((called_comps, eligible)) = compiled {
-        l.declare_component_defs(called_comps, eligible, &full_ex.instances)?;
+        l.declare_component_defs(called_comps, eligible, &ex.instances)?;
     }
     l.nodes(view, None, None, &scope, 0, None)?;
     if !l.errors.is_empty() {

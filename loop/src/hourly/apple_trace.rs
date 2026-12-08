@@ -1,5 +1,6 @@
 use super::{
-    artifacts::Guard, commands_for, dispatch, jobs_with_timings, timings, Dispatch, ProcessorClass,
+    artifacts::Guard, commands_in, dispatch, jobs_with_timings, timings, Command, Dispatch,
+    ProcessorClass, Tier,
 };
 use crate::{
     tree::Inputs,
@@ -308,6 +309,27 @@ impl Capture {
     }
 }
 
+/// The command of each requested row, marked to capture its trace.
+pub(super) fn request(
+    units: &Units,
+    commands: &mut [Command],
+    ids: &[String],
+) -> Result<Vec<usize>, String> {
+    let mut requested = Vec::new();
+    for id in ids {
+        let i = macos_hourly_units(units)
+            .any(|u| &u.id == id)
+            .then(|| commands.iter().position(|c| c.units.contains(id)))
+            .flatten()
+            .ok_or_else(|| format!("{id}: name an existing macOS hourly unit"))?;
+        if commands[i].apple_trace_request.replace(id.clone()).is_some() {
+            return Err(format!("{id}: request each hourly command once"));
+        }
+        requested.push(i);
+    }
+    Ok(requested)
+}
+
 pub fn refresh_apple_trace(root: &Path, ids: &[String]) -> Result<Value, String> {
     if ids.is_empty() || !cfg!(target_os = "macos") {
         return Err(format!("run {REFRESH} ROW... on macOS"));
@@ -320,20 +342,11 @@ pub fn refresh_apple_trace(root: &Path, ids: &[String]) -> Result<Value, String>
     let mut observations =
         text.as_ref().map(|text| parse(text.as_bytes())).transpose()?.unwrap_or_default();
     let units = Units::load(&root, None)?;
-    let mut commands = commands_for(&units, Platform::Macos);
+    // A trace belongs to a row of either tier.
+    let mut commands = commands_in(&units, Platform::Macos, Tier::All);
     let recorded = timings::Timings::load(&root)?;
     let jobs = jobs_with_timings(&units, &commands, &recorded);
-    let mut requested = Vec::new();
-    for id in ids {
-        if !macos_hourly_units(&units).any(|u| &u.id == id) {
-            return Err(format!("{id}: name an existing macOS hourly unit"));
-        }
-        let i = commands.iter().position(|c| c.units.contains(id)).unwrap();
-        if commands[i].apple_trace_request.replace(id.clone()).is_some() {
-            return Err(format!("{id}: request each hourly command once"));
-        }
-        requested.push(i);
-    }
+    let mut requested = request(&units, &mut commands, ids)?;
     let mut needed = BTreeSet::new();
     while let Some(i) = requested.pop() {
         if needed.insert(i) {

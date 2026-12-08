@@ -4,6 +4,7 @@ check = "cargo test -p exact-apple-tool --test vectors -- --ignored --nocapture 
 builds = "The row builds the CLI and the standalone vectors trial in their respective Cargo workspaces."
 
 gate = false
+daily = true
 platform = "macos"
 
 package = "exact-apple-vectors"

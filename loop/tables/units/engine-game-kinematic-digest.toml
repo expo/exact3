@@ -6,6 +6,7 @@ builds = "The script builds and runs the kinematic digest natively, for x86-64 m
 exclusive = ["build-directory"]
 
 gate = false
+daily = true
 
 platform = "macos"
 
@@ -13,4 +14,4 @@ requires = ["arch -x86_64 /usr/bin/true", "command -v bun", "rustup target list 
 
 paths = ["game/kinematic", "game/collide", "game/spatial", "game/core", "game/math", "game/data"]
 
-reason = "The fixed kinematic script has one digest on three architectures hourly."
+reason = "The fixed kinematic script has one digest on three architectures daily, as x86-64 runs under translation."

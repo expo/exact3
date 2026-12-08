@@ -193,6 +193,35 @@ fn seeded_target_refusal_reports_each_unsupported_package() {
 }
 
 #[test]
+fn seeded_slice_target_refusal_reports_unsupported_android_slice_before_permissions() {
+    let app = App::new();
+    app.write(
+        "app.contract",
+        r#"use queryLibrary from "@exact/photos"
+
+component App
+  action load
+    queryLibrary()
+  view
+    button "Load" press=load
+"#,
+    );
+    app.manifest(&json!({
+        "name": "PhotosLibraryApp",
+        "app": {"id": "example.photos.library", "name": "PhotosLibraryApp"},
+        "packages": ["@exact/photos"]
+    }));
+    let actual = app.run(&["preflight", ".", "--json", "--target", "android"], 1);
+    assert_eq!(actual.len(), 1, "{actual:?}");
+    assert_eq!(actual[0]["code"], "contract-module-target-unsupported");
+    let remedy = actual[0]["remedy"].as_str().unwrap_or("");
+    assert!(
+        remedy.contains("library") && remedy.contains("android") && remedy.contains("photo picker"),
+        "{remedy}"
+    );
+}
+
+#[test]
 fn seeded_keys_name_the_nearest_key_in_their_object() {
     let app = App::new();
     let mut manifest = complete();

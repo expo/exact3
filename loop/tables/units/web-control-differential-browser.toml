@@ -6,6 +6,7 @@ builds = "The browser check builds generated publications and replays observed c
 exclusive = ["build-directory", "browser", "bun-install"]
 
 gate = false
+daily = true
 
 package = "exact-static-web"
 

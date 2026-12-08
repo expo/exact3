@@ -1,6 +1,7 @@
 check = "cargo test --release -p exact-store-file-host --features observe --test conformance --test native_conformance -- --nocapture && cargo test --release -p exact-store-file-host --test process process_death -- --ignored --nocapture"
 
 gate = false
+daily = true
 hourly_seconds = 271.51
 requires = ["test \"$(uname -s)\" = Darwin || test \"$(uname -s)\" = Linux"]
 

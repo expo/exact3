@@ -168,6 +168,10 @@ fn hourly_with_no_linux_rows_exits_successfully_without_a_record() {
         "check = 'touch unwanted'\ngate = false\npaths = ['.']\nplatform = 'macos'\n",
     )
     .unwrap();
+    let commit = |args: &[&str]| {
+        let output = support::command_in("git", root.path()).args(args).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
     for args in [
         &["init", "-q"][..],
         &["add", "."][..],
@@ -181,8 +185,7 @@ fn hourly_with_no_linux_rows_exits_successfully_without_a_record() {
             "fixture",
         ][..],
     ] {
-        let output = support::command_in("git", root.path()).args(args).output().unwrap();
-        assert!(output.status.success(), "{output:?}");
+        commit(args);
     }
     let output = support::command_in(env!("CARGO_BIN_EXE_exact-loop"), root.path())
         .args(["hourly", "--cache"])
@@ -194,4 +197,41 @@ fn hourly_with_no_linux_rows_exits_successfully_without_a_record() {
     assert_eq!(output.stderr, b"hourly prune: skipped because no private targets are live\n");
     assert!(!cache.exists());
     assert!(!root.path().join("unwanted").exists());
+    let tier = |value: &str| {
+        support::command_in(env!("CARGO_BIN_EXE_exact-loop"), root.path())
+            .args(["hourly", "--no-prune", "--tier", value, "--cache"])
+            .arg(&cache)
+            .output()
+            .unwrap()
+    };
+    let daily = tier("daily");
+    assert!(daily.status.success(), "{daily:?}");
+    assert_eq!(daily.stdout, b"hourly: no daily commands are due here\n");
+    // A runnable Linux row, so an unknown tier refused after dispatch would leave its marks.
+    std::fs::write(
+        units.join("linux-row.toml"),
+        "check = 'mkdir -p target && touch target/ran-linux'\ngate = false\npaths = ['.']\nplatform = 'linux'\n",
+    )
+    .unwrap();
+    std::fs::write(root.path().join(".gitignore"), "/target/\n/cache/\n").unwrap();
+    std::fs::write(root.path().join("loop/tables/recorded.jsonl"), "").unwrap();
+    commit(&["add", "."]);
+    commit(&[
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture.invalid",
+        "commit",
+        "-qm",
+        "linux row",
+    ]);
+    let weekly = tier("weekly");
+    assert!(!weekly.status.success());
+    let verdict: serde_json::Value = serde_json::from_slice(&weekly.stdout).unwrap();
+    let reason = verdict["failures"][0]["reason"].as_str().unwrap();
+    assert_eq!(reason, "check-failed: --tier takes hourly, daily or all, not \"weekly\"");
+    assert!(!cache.exists() && !root.path().join("target/ran-linux").exists());
+    let hourly = tier("hourly");
+    assert!(hourly.status.success(), "{hourly:?}");
+    assert!(cache.join("hourly").is_dir() && root.path().join("target/ran-linux").exists());
 }

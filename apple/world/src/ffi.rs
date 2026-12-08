@@ -1,4 +1,5 @@
-//! C ABI bridge for `WorldView.swift` (`apple/world/include/exact_world.h`, LLP 1187.000).
+//! C ABI bridge for `WorldView.swift` (`apple/world/include/exact_world.h`, LLP 1187.000,
+//! LLP 1225.004 D2-D3).
 //!
 //! Zero process-global state: every handle is heap-allocated and owned exclusively
 //! by the mounting `WorldView` until `exact_world_close` reclaims it. All frame
@@ -6,9 +7,10 @@
 //! No call here waits for the frame thread. `exact_world_mount` is defined by
 //! the app's world table ([`crate::world_table`]) over [`mount_c`].
 
+use crate::host::Status;
 use crate::{WorldAnchor, WorldHaptic, WorldRow, WorldSession, MAX_RECORD_BYTES};
 use exact_game_core::PointerPhase;
-use exact_game_host::ViewFacts;
+use exact_game_host::{Level, ViewFacts};
 use std::ffi::c_void;
 use std::path::Path;
 use std::slice;
@@ -38,20 +40,135 @@ impl Drop for WakeCallback {
     }
 }
 
-/// Opaque handle returned by `exact_world_mount` and freed by [`exact_world_close`].
-pub struct ExactWorldHandle {
-    session: WorldSession,
-    #[cfg(target_vendor = "apple")]
-    host_layer: Option<exact_gpu_metal::HostLayer>,
+enum HandleInner {
+    Live {
+        session: WorldSession,
+        #[cfg(target_vendor = "apple")]
+        host_layer: Option<exact_gpu_metal::HostLayer>,
+    },
+    Ended {
+        status: Status,
+        _wake: Arc<WakeCallback>,
+    },
 }
 
-fn decode_utf8<'a>(ptr: *const u8, len: usize) -> Option<&'a str> {
+/// Opaque handle returned by `exact_world_mount` and freed by [`exact_world_close`].
+pub struct ExactWorldHandle {
+    inner: HandleInner,
+}
+
+impl ExactWorldHandle {
+    fn ended(reason: impl Into<String>, wake: Arc<WakeCallback>) -> *mut Self {
+        Box::into_raw(Box::new(Self {
+            inner: HandleInner::Ended {
+                status: Status::ended_refused(reason.into()),
+                _wake: wake,
+            },
+        }))
+    }
+
+    fn live_session(&self) -> Option<&WorldSession> {
+        match &self.inner {
+            HandleInner::Live { session, .. } => Some(session),
+            HandleInner::Ended { .. } => None,
+        }
+    }
+}
+
+/// Borrows a caller-owned UTF-8 byte buffer strictly for the scope of `f`,
+/// preventing any caller from fabricating an escaping or `'static` reference
+/// (LLP 1225.004 D3).
+unsafe fn with_utf8<R>(ptr: *const u8, len: usize, f: impl FnOnce(&str) -> R) -> Option<R> {
     if ptr.is_null() {
         return None;
     }
-    // SAFETY: Caller passes a valid UTF-8 byte buffer of length `len` for the call duration.
+    // SAFETY: Caller guarantees `ptr` is valid for `len` bytes for this FFI call.
     let bytes = unsafe { slice::from_raw_parts(ptr, len) };
-    std::str::from_utf8(bytes).ok()
+    let text = std::str::from_utf8(bytes).ok()?;
+    Some(f(text))
+}
+
+/// Maps USB HID Keyboard/Keypad usage page `0x07` (`UIKeyboardHIDUsage.rawValue`)
+/// to canonical W3C `KeyboardEvent.code` names consumed by `game/input`
+/// (LLP 1225.004 D2).
+pub fn hid_usage_to_w3c_code(usage: u32) -> Option<&'static str> {
+    match usage {
+        0x04 => Some("KeyA"),
+        0x05 => Some("KeyB"),
+        0x06 => Some("KeyC"),
+        0x07 => Some("KeyD"),
+        0x08 => Some("KeyE"),
+        0x09 => Some("KeyF"),
+        0x0A => Some("KeyG"),
+        0x0B => Some("KeyH"),
+        0x0C => Some("KeyI"),
+        0x0D => Some("KeyJ"),
+        0x0E => Some("KeyK"),
+        0x0F => Some("KeyL"),
+        0x10 => Some("KeyM"),
+        0x11 => Some("KeyN"),
+        0x12 => Some("KeyO"),
+        0x13 => Some("KeyP"),
+        0x14 => Some("KeyQ"),
+        0x15 => Some("KeyR"),
+        0x16 => Some("KeyS"),
+        0x17 => Some("KeyT"),
+        0x18 => Some("KeyU"),
+        0x19 => Some("KeyV"),
+        0x1A => Some("KeyW"),
+        0x1B => Some("KeyX"),
+        0x1C => Some("KeyY"),
+        0x1D => Some("KeyZ"),
+        0x1E => Some("Digit1"),
+        0x1F => Some("Digit2"),
+        0x20 => Some("Digit3"),
+        0x21 => Some("Digit4"),
+        0x22 => Some("Digit5"),
+        0x23 => Some("Digit6"),
+        0x24 => Some("Digit7"),
+        0x25 => Some("Digit8"),
+        0x26 => Some("Digit9"),
+        0x27 => Some("Digit0"),
+        0x28 => Some("Enter"),
+        0x29 => Some("Escape"),
+        0x2A => Some("Backspace"),
+        0x2B => Some("Tab"),
+        0x2C => Some("Space"),
+        0x2D => Some("Minus"),
+        0x2E => Some("Equal"),
+        0x2F => Some("BracketLeft"),
+        0x30 => Some("BracketRight"),
+        0x31 => Some("Backslash"),
+        0x33 => Some("Semicolon"),
+        0x34 => Some("Quote"),
+        0x35 => Some("Backquote"),
+        0x36 => Some("Comma"),
+        0x37 => Some("Period"),
+        0x38 => Some("Slash"),
+        0x4F => Some("ArrowRight"),
+        0x50 => Some("ArrowLeft"),
+        0x51 => Some("ArrowDown"),
+        0x52 => Some("ArrowUp"),
+        0xE0 => Some("ControlLeft"),
+        0xE1 => Some("ShiftLeft"),
+        0xE2 => Some("AltLeft"),
+        0xE3 => Some("MetaLeft"),
+        0xE4 => Some("ControlRight"),
+        0xE5 => Some("ShiftRight"),
+        0xE6 => Some("AltRight"),
+        0xE7 => Some("MetaRight"),
+        _ => None,
+    }
+}
+
+fn pressure_level(code: u8) -> Option<Level> {
+    match code {
+        0 => Some(Level::Nominal),
+        1 => Some(Level::Fair),
+        2 => Some(Level::Serious),
+        3 => Some(Level::Critical),
+        _ => None,
+    }
 }
 
 /// The pixels the layer is given and the facts the world is sent, from one
@@ -62,12 +179,11 @@ fn layer_facts(width_px: u32, height_px: u32, scale: f32) -> Option<([u32; 2], V
 }
 
 /// `exact_world_mount` over `registry`, the app's world table: mounts the world
-/// `WorldView` names onto `metal_layer` and returns its owned handle, or null
-/// for a refusal: a surface the table does not name, a save directory that is
-/// not UTF-8, a layer that cannot be configured, or, in a build without a
-/// headless host, no layer. With a save directory the world's save is read
-/// from it and each new one written there whole (A14). A refusal after the
-/// mount returns reaches the view through [`exact_world_take_refusal`].
+/// `WorldView` names onto `metal_layer` and returns its owned handle. On any
+/// synchronous mount refusal, returns a non-null ended handle carrying the
+/// exact refusal diagnostic readable via [`exact_world_ended`] +
+/// [`exact_world_take_refusal`] and freed via [`exact_world_close`]
+/// (LLP 1225.004 D3).
 ///
 /// # Safety
 /// `surface_name` must point to `surface_name_len` valid UTF-8 bytes;
@@ -93,21 +209,37 @@ pub unsafe fn mount_c(
         signal: wake_signal,
         release: wake_release,
     });
-    let name = decode_utf8(surface_name, surface_name_len);
-    let dir = if save_dir.is_null() {
+    // Decode UTF-8 strictly scoped to this call; never escape borrowed slices.
+    let name_owned = unsafe { with_utf8(surface_name, surface_name_len, str::to_owned) };
+    let Some(name_owned) = name_owned else {
+        return ExactWorldHandle::ended("world surface name is null or not valid UTF-8", wake);
+    };
+    let dir_owned = if save_dir.is_null() {
         None
     } else {
-        match decode_utf8(save_dir, save_dir_len) {
-            Some(dir) => Some(Path::new(dir)),
-            None => return std::ptr::null_mut(),
+        match unsafe { with_utf8(save_dir, save_dir_len, |s| Path::new(s).to_path_buf()) } {
+            Some(dir) => Some(dir),
+            None => {
+                return ExactWorldHandle::ended("world save directory is not valid UTF-8", wake);
+            }
         }
     };
     // SAFETY: The caller's guarantees are passed on unchanged.
-    unsafe { mount_with(registry, name, dir, metal_layer, pixels, scale, wake) }
+    unsafe {
+        mount_with(
+            registry,
+            Some(name_owned.as_str()),
+            dir_owned.as_deref(),
+            metal_layer,
+            pixels,
+            scale,
+            wake,
+        )
+    }
 }
 
 /// [`mount_c`] with the name and the directory decoded. The wake's release
-/// runs once whether the mount is refused or later closed.
+/// runs once when the returned handle is closed via [`exact_world_close`].
 ///
 /// # Safety
 /// As [`mount_c`] for `metal_layer` and the callbacks.
@@ -141,25 +273,41 @@ unsafe fn mount_with(
     scale: f32,
     wake: Arc<WakeCallback>,
 ) -> *mut ExactWorldHandle {
-    let Some(row) = name.and_then(|name| registry.iter().find(|row| row.surface == name)) else {
-        return std::ptr::null_mut();
+    let Some(surface_name) = name else {
+        return ExactWorldHandle::ended("world surface name is missing", wake);
+    };
+    let Some(row) = registry.iter().find(|row| row.surface == surface_name) else {
+        return ExactWorldHandle::ended(
+            format!("the world table names no surface \"{surface_name}\""),
+            wake,
+        );
     };
     #[allow(unused_variables)]
     let Some((pixels, facts)) = layer_facts(pixels[0], pixels[1], scale) else {
-        return std::ptr::null_mut();
+        return ExactWorldHandle::ended("invalid world drawable size or scale", wake);
     };
-    let wake_fn: Arc<dyn Fn() + Send + Sync> = Arc::new(move || wake.fire());
+    let wake_for_cb = Arc::clone(&wake);
+    let wake_fn: Arc<dyn Fn() + Send + Sync> = Arc::new(move || wake_for_cb.fire());
     let store = save_dir.map(Path::to_path_buf);
 
     #[cfg(target_vendor = "apple")]
     if !metal_layer.is_null() {
         let Some(main) = objc2::MainThreadMarker::new() else {
-            return std::ptr::null_mut();
+            return ExactWorldHandle::ended(
+                "CAMetalLayer must be mounted on the main thread",
+                wake,
+            );
         };
         // SAFETY: `WorldView.swift` passes an unretained live `CAMetalLayer` pointer on main.
         let layer = unsafe { &*(metal_layer as *const objc2_quartz_core::CAMetalLayer) };
-        let Ok(host) = exact_gpu_metal::HostLayer::new(layer, main) else {
-            return std::ptr::null_mut();
+        let host = match exact_gpu_metal::HostLayer::new(layer, main) {
+            Ok(host) => host,
+            Err(why) => {
+                return ExactWorldHandle::ended(
+                    format!("Metal host layer setup failed: {why}"),
+                    wake,
+                );
+            }
         };
         let window = crate::AppleWindow::Host(host.clone());
         let started = host
@@ -167,31 +315,38 @@ unsafe fn mount_with(
             .and_then(|()| WorldSession::start_row(row, window, facts, wake_fn, store));
         return match started {
             Ok(session) => Box::into_raw(Box::new(ExactWorldHandle {
-                session,
-                host_layer: Some(host),
+                inner: HandleInner::Live {
+                    session,
+                    host_layer: Some(host),
+                },
             })),
-            Err(_) => {
+            Err(why) => {
                 let _ = host.release();
-                std::ptr::null_mut()
+                ExactWorldHandle::ended(why, wake)
             }
         };
     }
     #[cfg(not(target_vendor = "apple"))]
     if !metal_layer.is_null() {
-        return std::ptr::null_mut();
+        return ExactWorldHandle::ended(
+            "CAMetalLayer pointer is unsupported on non-Apple targets",
+            wake,
+        );
     }
     // With no layer only a headless host can mount; a build without one refuses.
     match WorldSession::start_row(row, crate::AppleWindow::Headless, facts, wake_fn, store) {
         Ok(session) => Box::into_raw(Box::new(ExactWorldHandle {
-            session,
-            #[cfg(target_vendor = "apple")]
-            host_layer: None,
+            inner: HandleInner::Live {
+                session,
+                #[cfg(target_vendor = "apple")]
+                host_layer: None,
+            },
         })),
-        Err(_) => std::ptr::null_mut(),
+        Err(why) => ExactWorldHandle::ended(why, wake),
     }
 }
 
-/// Updates the world's drawable size and backing scale.
+/// Updates the world's drawable size and backing scale while preserving safe-area insets.
 ///
 /// # Safety
 /// `handle` must be null or a live pointer returned by `exact_world_mount`.
@@ -205,11 +360,19 @@ pub unsafe extern "C" fn exact_world_resize(
     let Some(h) = (unsafe { handle.as_ref() }) else {
         return;
     };
-    let Some((pixels, facts)) = layer_facts(width_px, height_px, scale) else {
+    let HandleInner::Live {
+        session,
+        #[cfg(target_vendor = "apple")]
+        host_layer,
+    } = &h.inner
+    else {
+        return;
+    };
+    let Some((pixels, _)) = layer_facts(width_px, height_px, scale) else {
         return;
     };
     #[cfg(target_vendor = "apple")]
-    if let Some(ref layer) = h.host_layer {
+    if let Some(ref layer) = host_layer {
         let Some(main) = objc2::MainThreadMarker::new() else {
             return;
         };
@@ -217,9 +380,27 @@ pub unsafe extern "C" fn exact_world_resize(
             return;
         }
     }
-    #[cfg(not(target_vendor = "apple"))]
-    let _ = pixels;
-    h.session.resize_facts(facts);
+    session.resize(pixels, scale);
+}
+
+/// Updates safe-area insets `[top, right, bottom, left]` in points without
+/// requiring a bounds or scale change (LLP 1225.004 D2).
+///
+/// # Safety
+/// `handle` must be null or a live pointer returned by `exact_world_mount`.
+#[no_mangle]
+pub unsafe extern "C" fn exact_world_set_safe_area(
+    handle: *mut ExactWorldHandle,
+    top: f32,
+    right: f32,
+    bottom: f32,
+    left: f32,
+) {
+    let Some(session) = (unsafe { handle.as_ref() }).and_then(ExactWorldHandle::live_session)
+    else {
+        return;
+    };
+    session.set_safe_area([top, right, bottom, left]);
 }
 
 /// Forwards a monotonic-timestamp touch/pointer event to the world thread.
@@ -234,7 +415,8 @@ pub unsafe extern "C" fn exact_world_pointer(
     y: f64,
     timestamp_s: f64,
 ) {
-    let Some(h) = (unsafe { handle.as_ref() }) else {
+    let Some(session) = (unsafe { handle.as_ref() }).and_then(ExactWorldHandle::live_session)
+    else {
         return;
     };
     let phase = match phase {
@@ -243,10 +425,10 @@ pub unsafe extern "C" fn exact_world_pointer(
         2 => PointerPhase::Up,
         _ => PointerPhase::Cancel,
     };
-    h.session.pointer(phase, [x, y], timestamp_s);
+    session.pointer(phase, [x, y], timestamp_s);
 }
 
-/// Forwards a hardware key press/release to the world thread.
+/// Forwards a hardware key press/release by W3C code string to the world thread.
 ///
 /// # Safety
 /// `handle` must be null or live; `code` must point to `code_len` UTF-8 bytes.
@@ -258,13 +440,37 @@ pub unsafe extern "C" fn exact_world_key(
     down: bool,
     timestamp_s: f64,
 ) {
-    let Some(h) = (unsafe { handle.as_ref() }) else {
+    let Some(session) = (unsafe { handle.as_ref() }).and_then(ExactWorldHandle::live_session)
+    else {
         return;
     };
-    let Some(name) = decode_utf8(code, code_len) else {
-        return;
+    let _ = unsafe {
+        with_utf8(code, code_len, |name| {
+            session.action(name, down, timestamp_s);
+        })
     };
-    h.session.action(name, down, timestamp_s);
+}
+
+/// Forwards a hardware key press/release by USB HID usage code (`UIKeyboardHIDUsage`)
+/// mapped via [`hid_usage_to_w3c_code`] (LLP 1225.004 D2).
+///
+/// # Safety
+/// `handle` must be null or a live pointer returned by `exact_world_mount`.
+#[no_mangle]
+pub unsafe extern "C" fn exact_world_key_usage(
+    handle: *mut ExactWorldHandle,
+    usage: u32,
+    down: bool,
+    timestamp_s: f64,
+) -> bool {
+    let Some(session) = (unsafe { handle.as_ref() }).and_then(ExactWorldHandle::live_session)
+    else {
+        return false;
+    };
+    let Some(code) = hid_usage_to_w3c_code(usage) else {
+        return false;
+    };
+    session.action(code, down, timestamp_s)
 }
 
 /// Releases a Contract `postMessage(text, surface)` command to the world thread.
@@ -277,18 +483,16 @@ pub unsafe extern "C" fn exact_world_post_message(
     text: *const u8,
     text_len: usize,
 ) -> bool {
-    let Some(h) = (unsafe { handle.as_ref() }) else {
+    let Some(session) = (unsafe { handle.as_ref() }).and_then(ExactWorldHandle::live_session)
+    else {
         return false;
     };
-    let Some(msg) = decode_utf8(text, text_len) else {
-        return false;
-    };
-    h.session.post_message(msg).is_ok()
+    unsafe { with_utf8(text, text_len, |msg| session.post_message(msg).is_ok()) }.unwrap_or(false)
 }
 
 /// Copies the newest coalesced `exactSurface` JSON record into `out_buf` and
-/// returns the UTF-8 byte length written (0 if no fresher record is waiting or
-/// if `out_cap` is too small).
+/// returns the UTF-8 byte length written. Returns 0 when none waits or when
+/// `out_cap` is too small, preserving any unread record for retry (LLP 1225.004 D3).
 ///
 /// # Safety
 /// `handle` must be null or live; `out_buf` must be writable for `out_cap` bytes.
@@ -298,19 +502,18 @@ pub unsafe extern "C" fn exact_world_take_record(
     out_buf: *mut u8,
     out_cap: usize,
 ) -> usize {
-    let Some(h) = (unsafe { handle.as_ref() }) else {
+    let Some(session) = (unsafe { handle.as_ref() }).and_then(ExactWorldHandle::live_session)
+    else {
         return 0;
     };
     if out_buf.is_null() || out_cap == 0 {
         return 0;
     }
-    let Some(json) = h.session.take_record() else {
+    let Some(json) = session.take_record_fit(out_cap) else {
         return 0;
     };
     let bytes = json.as_bytes();
-    if bytes.len() > out_cap || bytes.len() > MAX_RECORD_BYTES {
-        return 0;
-    }
+    debug_assert!(bytes.len() <= out_cap && bytes.len() <= MAX_RECORD_BYTES);
     // SAFETY: Caller guarantees `out_buf` is valid for `out_cap >= bytes.len()` bytes.
     unsafe {
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf, bytes.len());
@@ -329,13 +532,14 @@ pub unsafe extern "C" fn exact_world_take_anchors(
     out_buf: *mut WorldAnchor,
     out_cap: usize,
 ) -> usize {
-    let Some(h) = (unsafe { handle.as_ref() }) else {
+    let Some(session) = (unsafe { handle.as_ref() }).and_then(ExactWorldHandle::live_session)
+    else {
         return 0;
     };
     if out_buf.is_null() || out_cap == 0 {
         return 0;
     }
-    let Some(anchors) = h.session.take_anchors() else {
+    let Some(anchors) = session.take_anchors() else {
         return 0;
     };
     let count = anchors.len().min(out_cap);
@@ -356,13 +560,14 @@ pub unsafe extern "C" fn exact_world_take_haptics(
     out_buf: *mut WorldHaptic,
     out_cap: usize,
 ) -> usize {
-    let Some(h) = (unsafe { handle.as_ref() }) else {
+    let Some(session) = (unsafe { handle.as_ref() }).and_then(ExactWorldHandle::live_session)
+    else {
         return 0;
     };
     if out_buf.is_null() || out_cap == 0 {
         return 0;
     }
-    let haptics = h.session.take_haptics();
+    let haptics = session.take_haptics();
     let count = haptics.len().min(out_cap);
     // SAFETY: Caller guarantees `out_buf` is writable for `out_cap >= count` elements.
     unsafe {
@@ -389,7 +594,11 @@ pub unsafe extern "C" fn exact_world_take_refusal(
     if out_buf.is_null() || out_cap == 0 {
         return 0;
     }
-    let Some(why) = h.session.take_refusal() else {
+    let why = match &h.inner {
+        HandleInner::Live { session, .. } => session.take_refusal(),
+        HandleInner::Ended { status, .. } => status.take_refusal(),
+    };
+    let Some(why) = why else {
         return 0;
     };
     let mut len = why.0.len().min(out_cap);
@@ -410,7 +619,10 @@ pub unsafe extern "C" fn exact_world_take_refusal(
 /// `handle` must be null or a live pointer returned by `exact_world_mount`.
 #[no_mangle]
 pub unsafe extern "C" fn exact_world_ended(handle: *mut ExactWorldHandle) -> bool {
-    unsafe { handle.as_ref() }.is_some_and(|h| h.session.ended())
+    unsafe { handle.as_ref() }.is_some_and(|h| match &h.inner {
+        HandleInner::Live { session, .. } => session.ended(),
+        HandleInner::Ended { .. } => true,
+    })
 }
 
 /// Returns the cumulative number of frames presented while visible.
@@ -420,7 +632,8 @@ pub unsafe extern "C" fn exact_world_ended(handle: *mut ExactWorldHandle) -> boo
 #[no_mangle]
 pub unsafe extern "C" fn exact_world_frame_count(handle: *mut ExactWorldHandle) -> u64 {
     unsafe { handle.as_ref() }
-        .map(|h| h.session.frame_count())
+        .and_then(ExactWorldHandle::live_session)
+        .map(WorldSession::frame_count)
         .unwrap_or(0)
 }
 
@@ -430,8 +643,8 @@ pub unsafe extern "C" fn exact_world_frame_count(handle: *mut ExactWorldHandle) 
 /// `handle` must be null or a live pointer returned by `exact_world_mount`.
 #[no_mangle]
 pub unsafe extern "C" fn exact_world_set_visible(handle: *mut ExactWorldHandle, visible: bool) {
-    if let Some(h) = unsafe { handle.as_ref() } {
-        h.session.set_visible(visible);
+    if let Some(session) = (unsafe { handle.as_ref() }).and_then(ExactWorldHandle::live_session) {
+        session.set_visible(visible);
     }
 }
 
@@ -441,9 +654,31 @@ pub unsafe extern "C" fn exact_world_set_visible(handle: *mut ExactWorldHandle, 
 /// `handle` must be null or a live pointer returned by `exact_world_mount`.
 #[no_mangle]
 pub unsafe extern "C" fn exact_world_set_suspended(handle: *mut ExactWorldHandle, suspended: bool) {
-    if let Some(h) = unsafe { handle.as_ref() } {
-        h.session.set_suspended(suspended);
+    if let Some(session) = (unsafe { handle.as_ref() }).and_then(ExactWorldHandle::live_session) {
+        session.set_suspended(suspended);
     }
+}
+
+/// Reports independent host memory and thermal pressure levels (`0..=3`) to
+/// the world's rate governor (LLP 1225.004 D2). Returns `false` if either level
+/// is out of range or the handle is null/ended.
+///
+/// # Safety
+/// `handle` must be null or a live pointer returned by `exact_world_mount`.
+#[no_mangle]
+pub unsafe extern "C" fn exact_world_set_pressure(
+    handle: *mut ExactWorldHandle,
+    memory: u8,
+    thermal: u8,
+) -> bool {
+    let Some(session) = (unsafe { handle.as_ref() }).and_then(ExactWorldHandle::live_session)
+    else {
+        return false;
+    };
+    let (Some(memory), Some(thermal)) = (pressure_level(memory), pressure_level(thermal)) else {
+        return false;
+    };
+    session.set_pressure(memory, thermal)
 }
 
 /// Unmounts the world with a final save and returns at once. A thread of the
@@ -460,16 +695,25 @@ pub unsafe extern "C" fn exact_world_close(handle: *mut ExactWorldHandle) {
     }
     // SAFETY: Ownership transfers back from the host to Rust exactly once.
     let handle = *unsafe { Box::from_raw(handle) };
-    #[cfg(target_vendor = "apple")]
-    let layer = handle.host_layer;
-    handle.session.close_detached(move || {
-        #[cfg(target_vendor = "apple")]
-        if let Some(layer) = layer {
-            dispatch2::DispatchQueue::main().exec_async(move || {
-                let _ = layer.release();
+    match handle.inner {
+        HandleInner::Live {
+            session,
+            #[cfg(target_vendor = "apple")]
+            host_layer,
+        } => {
+            session.close_detached(move || {
+                #[cfg(target_vendor = "apple")]
+                if let Some(layer) = host_layer {
+                    dispatch2::DispatchQueue::main().exec_async(move || {
+                        let _ = layer.release();
+                    });
+                }
             });
         }
-    });
+        HandleInner::Ended { _wake, .. } => {
+            drop(_wake);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -509,6 +753,22 @@ mod tests {
         assert!(clamps(unclamped).is_err());
     }
 
+    #[test]
+    fn hid_usage_maps_letters_digits_arrows_and_rejects_unknown() {
+        assert_eq!(hid_usage_to_w3c_code(0x04), Some("KeyA"));
+        assert_eq!(hid_usage_to_w3c_code(0x08), Some("KeyE"));
+        assert_eq!(hid_usage_to_w3c_code(0x1A), Some("KeyW"));
+        assert_eq!(hid_usage_to_w3c_code(0x1D), Some("KeyZ"));
+        assert_eq!(hid_usage_to_w3c_code(0x1E), Some("Digit1"));
+        assert_eq!(hid_usage_to_w3c_code(0x27), Some("Digit0"));
+        assert_eq!(hid_usage_to_w3c_code(0x28), Some("Enter"));
+        assert_eq!(hid_usage_to_w3c_code(0x29), Some("Escape"));
+        assert_eq!(hid_usage_to_w3c_code(0x2C), Some("Space"));
+        assert_eq!(hid_usage_to_w3c_code(0x52), Some("ArrowUp"));
+        assert_eq!(hid_usage_to_w3c_code(0xE1), Some("ShiftLeft"));
+        assert_eq!(hid_usage_to_w3c_code(0xFFFF), None);
+    }
+
     use crate::hosted::{Seed, FIXTURE};
     use crate::{AppleDeviceEvent, AppleWindow, Sides};
     use exact_game_host::{Made, Refusal, WallTime};
@@ -536,9 +796,11 @@ mod tests {
         let session =
             WorldSession::start_row_with(row, AppleWindow::Headless, facts, sides, store).unwrap();
         Box::into_raw(Box::new(ExactWorldHandle {
-            session,
-            #[cfg(target_vendor = "apple")]
-            host_layer: None,
+            inner: HandleInner::Live {
+                session,
+                #[cfg(target_vendor = "apple")]
+                host_layer: None,
+            },
         }))
     }
 
@@ -550,7 +812,10 @@ mod tests {
 
     /// Reclaims the handle and closes its session whole, joining its thread.
     fn close_joined(handle: *mut ExactWorldHandle) -> Option<Vec<u8>> {
-        unsafe { Box::from_raw(handle) }.session.close()
+        match unsafe { Box::from_raw(handle) }.inner {
+            HandleInner::Live { session, .. } => session.close(),
+            HandleInner::Ended { .. } => None,
+        }
     }
 
     /// A world posted to once is closed and joined; a second session on its

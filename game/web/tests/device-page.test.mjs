@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { describe, test } from 'bun:test';
-import { pageSeams } from '../pages.mjs';
+import { games, pageSeams } from '../pages.mjs';
 import { turns } from './lifecycle-cases.mjs';
 
 import { devicePage, element, pointer, sources } from './device-harness.mjs';
@@ -64,6 +64,65 @@ const cases = {
     page.canvas.dispatch('pointermove', pointer(2, 0, [300, 300]));
     assert.deepEqual(page.events(), [contact(0), button(0, true), contact(1, [120, 60]), contact(2, [120, 60]), button(0, false), contact(1, [300, 300])]);
   },
+  // A touch's tap on a captured page's canvas is sent as a contact and asks for no capture, nor does a click after it that names
+  // no pointer; a mouse's click asks for capture and sends no absolute contact while playing, so it cannot tap-act before lock.
+  async touchTap(mutate) {
+    const page = await devicePage({ mutate, pointerLock: true });
+    const touch = (id, buttons) => ({ ...pointer(id, buttons), pointerType: 'touch' });
+    page.canvas.dispatch('pointerdown', touch(1, 1));
+    page.canvas.dispatch('pointerup', touch(1, 0));
+    page.canvas.dispatch('click', { pointerType: 'touch' });
+    page.canvas.dispatch('click', { pointerType: '' });
+    assert.deepEqual([page.grants(), page.pauses()], [0, 0]);
+    assert.deepEqual(page.events(), [contact(0), { ...button(0, true), touch: true }, contact(2), { ...button(0, false), touch: true }]);
+    page.clear();
+    page.canvas.dispatch('pointerdown', { ...pointer(2, 1), pointerType: 'mouse' });
+    page.canvas.dispatch('pointerup', { ...pointer(2, 0), pointerType: 'mouse' });
+    page.canvas.dispatch('click', { pointerType: 'mouse' });
+    assert.deepEqual([page.grants(), page.pauses()], [1, 0]);
+    assert.deepEqual(page.events().filter(e => e.name === 'Pointer'), []);
+    assert.deepEqual(page.events().filter(e => e.name === 'Button'), [button(0, true), button(0, false)]);
+  },
+  // An unlocked mouse capture click on a playing pointer-lock page never emits an absolute contact (so it cannot tap-act
+  // beside an unlit beacon).
+  async mouseCapture(mutate) {
+    const page = await devicePage({ mutate, pointerLock: true });
+    page.canvas.dispatch('pointerdown', { ...pointer(2, 1), pointerType: 'mouse' });
+    page.canvas.dispatch('pointerup', { ...pointer(2, 0), pointerType: 'mouse' });
+    page.canvas.dispatch('click', { pointerType: 'mouse' });
+    assert.deepEqual(page.events().filter(e => e.name === 'Pointer'), []);
+    assert.equal(page.grants(), 1);
+  },
+  // An empty pointerType uses the same classification for both contact emission and capture: it emits an absolute contact
+  // and does not request pointer lock on its click.
+  async emptyPointerType(mutate) {
+    const page = await devicePage({ mutate, pointerLock: true });
+    page.canvas.dispatch('pointerdown', { ...pointer(1, 1), pointerType: '' });
+    page.canvas.dispatch('pointerup', { ...pointer(1, 0), pointerType: '' });
+    page.canvas.dispatch('click', { pointerType: '' });
+    assert.deepEqual(page.events().filter(e => e.name === 'Pointer'), [contact(0), contact(2)]);
+    assert.equal(page.grants(), 0);
+  },
+  // On a keys page, while one pointer holds the contact another's down, moves and up are not sent and it is not captured.
+  async oneContact(mutate) {
+    const page = await devicePage({ mutate, devices: false });
+    const captured = [];
+    page.canvas.setPointerCapture = id => captured.push(id);
+    const finger = (id, at) => ({ ...pointer(id, 1, at), pointerType: 'touch' });
+    page.canvas.dispatch('pointerdown', finger(1, [100, 50]));
+    page.canvas.dispatch('pointerdown', finger(2, [300, 50]));
+    page.canvas.dispatch('pointermove', finger(2, [310, 50]));
+    page.canvas.dispatch('pointermove', finger(1, [140, 50]));
+    page.canvas.dispatch('pointerup', finger(2, [310, 50]));
+    page.canvas.dispatch('pointercancel', finger(2, [310, 50]));
+    page.canvas.dispatch('lostpointercapture', finger(2, [310, 50]));
+    page.canvas.dispatch('pointerup', finger(1, [140, 50]));
+    page.canvas.dispatch('pointerdown', finger(2, [300, 50]));
+    await turns();
+    const sent = page.sent.filter(m => m.type === 'input').map(m => [m.kind[0].phase.name, m.kind[0].position.map(v => v / 64)]);
+    assert.deepEqual(sent, [['Down', [90, 30]], ['Move', [130, 30]], ['Up', [130, 30]], ['Down', [290, 30]]]);
+    assert.deepEqual(captured, [1, 2]);
+  },
   // The page's own control holds its action through the device rules; a loss of focus lets go of it, so a press after it is sent.
   async controls(mutate) {
     const page = await devicePage({ bridge: true, mutate });
@@ -100,6 +159,10 @@ const seeds = {
   touch: ['const now = phase > 1 ? 0 : touch && phase && !(event.buttons & 31) ? pressed : event.buttons & 31;', 'const now = phase > 1 ? 0 : event.buttons & 31;'],
   another: ["else if (owner !== event.pointerId) {", 'else if (owner !== event.pointerId && !phase) {'],
   controls: ["BRIDGE && buttons.clear(); device({ name: 'Focus', 0: false }, e)", "device({ name: 'Focus', 0: false })"],
+  touchTap: ["if ((e.pointerType || pressedBy) === 'mouse') grab();", 'grab();'],
+  mouseCapture: ["if (!phase) absolute = !owns() && (!playing() || event.pointerType !== 'mouse');", 'if (!phase) absolute = !owns();'],
+  emptyPointerType: ["listen(canvas, 'pointerdown', e => { pressedBy = e.pointerType || ''; });", "listen(canvas, 'pointerdown', e => { pressedBy = e.pointerType || 'mouse'; });"],
+  oneContact: ['    if (contacts.size && !contacts.has(e.pointerId)) return;\n', ''],
   keyTarget: ['const { onError: _, keyTarget: __, ...workerOptions } = options;', 'const { onError: _, ...workerOptions } = options;'],
   control: ["    if (ours(event)) event.preventDefault();\n    if (owed.delete(", "    if (!event.ctrlKey) event.preventDefault();\n    if (owed.delete("],
 };
@@ -177,7 +240,7 @@ async function unlockedScripts(change = s => s) {
   const {readPage} = await import('../pages.mjs');
   const {createHash} = await import('node:crypto');
   for (const [game, expected] of [
-    [await readPage('game/web/fixture'), ['9b49c4bef1ac16aba98b0a20aa78d103ba74247e7ee7b79388e5b20ebc86e551','b92d4315cb4dea7a168808e55c8671ed12820357e4477c6c3e7a671d2f109870']],
+    [await readPage('game/web/fixture'), ['33e4b3d3ea9df79db3587fa5996f0ecd2942e4161e02764105de0ea81845de4e','b92d4315cb4dea7a168808e55c8671ed12820357e4477c6c3e7a671d2f109870']],
     [{devices:true,startText:'{}'}, ['1b1be6444c7e8f1c751429986ebbe1819d878be23493642af792d4b64b0e26d0','67f6607868a8df85e1cc3d773f5b1461cb92871c97dbc3dbc2b17d31fc7a2290']]
   ]) {
     const emitted = {'./host.mjs':sources.host,'./worker.mjs':sources.worker};
@@ -336,4 +399,59 @@ test('the pointer guide and wheel comment describe platform input in its own uni
   };
   units(guide, comment);
   assert.throws(() => units(guide, 'Winit supplies wheel travel.'), {name:'AssertionError'});
+});
+
+test('greybox keyboard-only Resume before any pointerdown asks for no pointer lock', async () => {
+  const html = await readFile('game/fixtures/greybox/web/index.html', 'utf8');
+  const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1];
+  const run = async (src, steps) => {
+    const els = Object.fromEntries(['#title', '#world', '#beacons', '#pause', '#won', '#error', '#play', '#again', 'canvas'].map(k => [k, { hidden: false, textContent: '', focus() {} }]));
+    const docListeners = {};
+    let grabs = 0, suspended = [];
+    const fakeGame = { save: async () => new Uint8Array(), suspend: async v => { suspended.push(v); }, grabPointer() { grabs++; }, load: async () => {} };
+    const body = src.replace(/import \{ open \} from '\.\/host\.mjs';/, '');
+    const fn = new Function('open', 'document', 'window', 'location', 'URLSearchParams', body);
+    const doc = { querySelector: s => els[s], addEventListener(t, f) { (docListeners[t] ??= []).push(f); } };
+    fn(async () => fakeGame, doc, {}, { search: '' }, URLSearchParams);
+    await els['#play'].onclick();
+    await steps({ els, docListeners, grabs: () => grabs, suspended });
+    return grabs;
+  };
+  // Keyboard-only pause and Resume before any pointerdown never calls grabPointer.
+  const kbGrabs = await run(script, async ({ els }) => {
+    await els['#pause'].onclick({ pointerType: '' });
+    await els['#pause'].onclick({ pointerType: '' });
+  });
+  assert.equal(kbGrabs, 0);
+  // Seeded mutation initializing pressedBy = 'mouse' is refused.
+  const seeded = script.replace("let pressedBy = '';", "let pressedBy = 'mouse';");
+  assert.notEqual(seeded, script);
+  assert.equal(await run(seeded, async ({ els }) => {
+    await els['#pause'].onclick({ pointerType: '' });
+    await els['#pause'].onclick({ pointerType: '' });
+  }), 1);
+  // Mouse Resume asks for capture; touch Resume after touch pointerdown does not.
+  const mouseGrabs = await run(script, async ({ els, docListeners }) => {
+    for (const f of docListeners.pointerdown ?? []) f({ pointerType: 'mouse' });
+    await els['#pause'].onclick({ pointerType: 'mouse' });
+    await els['#pause'].onclick({ pointerType: 'mouse' });
+  });
+  assert.equal(mouseGrabs, 1);
+  const touchGrabs = await run(script, async ({ els, docListeners }) => {
+    for (const f of docListeners.pointerdown ?? []) f({ pointerType: 'touch' });
+    await els['#pause'].onclick({ pointerType: 'touch' });
+    await els['#pause'].onclick({ pointerType: '' });
+  });
+  assert.equal(touchGrabs, 0);
+});
+
+test('sounding fallback HTML stays unchanged while interactive Drift carries touch CSS and copy', async () => {
+  assert.equal(games.drift.html, 'index.html', 'interactive Drift must select its own HTML');
+  assert.equal(games.sounding.html, undefined, 'Sounding must keep the fallback HTML');
+  const shared = await readFile('game/web/index.html', 'utf8');
+  const drift = await readFile('game/web/fixture/index.html', 'utf8');
+  assert(!shared.includes('touch-action:none'), 'sounding fallback HTML must not disable touch gestures');
+  assert(!shared.includes('drag across'), 'sounding fallback HTML must not advertise drag steering');
+  assert(drift.includes('touch-action:none'), 'interactive Drift HTML must set touch-action:none');
+  assert(drift.includes('drag across'), 'interactive Drift HTML must document drag steering');
 });

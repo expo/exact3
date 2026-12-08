@@ -473,6 +473,20 @@ fn defects_census_seeded_awaited_or_unavailable_runner() {
 }
 
 #[test]
+fn defects_census_seeded_daily_runner() {
+    let fixture = active();
+    fixture.write("loop/tables/units/defects-web-chrome.toml", &format!("{RUNNER}daily = true\n"));
+    fixture.refuses(&[
+        "defects/defects.toml: defect-0: hourly unit defects-web-chrome runs active rows; remove its daily",
+    ]);
+    fixture.write("loop/tables/units/defects-web-chrome.toml", RUNNER);
+    // The hourly runner runs the whole candidate, so the candidate's own row may be daily.
+    let rust = "check = 'cargo test -p shipping --test check -- --ignored --exact scheduled'\npaths = ['shipping/tests']\ngate = false\n";
+    fixture.write("loop/tables/units/rust.toml", &format!("{rust}daily = true\n"));
+    fixture.refuses(&[]);
+}
+
+#[test]
 fn defects_census_seeded_seed_shared_across_platforms() {
     let fixture = active();
     let table = fs::read_to_string(fixture.0.path().join(DEFECTS)).unwrap();

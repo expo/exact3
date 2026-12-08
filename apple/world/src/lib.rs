@@ -233,13 +233,19 @@ pub struct WorldSession {
     handle: Mutex<Handle<AppleDeviceEvent, AppleWindow>>,
     window_id: WindowId,
     clocks: AppleClocks,
+    view_state: Mutex<([u32; 2], f32, [f32; 4])>,
+    stashed_record: Mutex<Option<String>>,
     anchors: AnchorSlot,
     haptics: HapticQueue,
     status: Arc<Status>,
     thread: Option<JoinHandle<()>>,
 }
 
-pub(crate) fn view_facts(pixels: [u32; 2], scale: f32) -> ViewFacts {
+pub(crate) fn sanitize_safe_area(safe: [f32; 4]) -> [f32; 4] {
+    safe.map(|v| if v.is_finite() && v > 0.0 { v } else { 0.0 })
+}
+
+pub(crate) fn view_facts_with_safe(pixels: [u32; 2], scale: f32, safe: [f32; 4]) -> ViewFacts {
     let s = if scale.is_finite() && scale > 0.0 {
         scale
     } else {
@@ -250,8 +256,12 @@ pub(crate) fn view_facts(pixels: [u32; 2], scale: f32) -> ViewFacts {
     ViewFacts {
         points: [w / s, h / s],
         scale: s,
-        safe: [0.0; 4],
+        safe: sanitize_safe_area(safe),
     }
+}
+
+pub(crate) fn view_facts(pixels: [u32; 2], scale: f32) -> ViewFacts {
+    view_facts_with_safe(pixels, scale, [0.0; 4])
 }
 
 /// Where a mount's save comes from and where its saves go (A14).
@@ -295,11 +305,15 @@ fn run<D, H, M>(
         Ok(Some(mut mount)) => {
             status.ready.store(true, Ordering::SeqCst);
             // A failed turn reaches the host as a refusal before the mount closes.
-            let _ = mount.run(REST_BOUND);
+            if let Err(failed) = mount.run(REST_BOUND) {
+                status.report_terminal_fault(&failed.why.0);
+            }
         }
         Ok(None) => {}
         Err(why) => {
+            let text = why.0.clone();
             status.refuse(why);
+            status.report_terminal_fault(&text);
             wake();
         }
     }
@@ -469,7 +483,8 @@ impl WorldSession {
         if surface_name.trim().is_empty() {
             return Err("world surface name must not be empty".into());
         }
-        facts.pixels().map_err(|why| why.0)?;
+        let initial_pixels = facts.pixels().map_err(|why| why.0)?;
+        let initial_view_state = (initial_pixels, facts.scale, sanitize_safe_area(facts.safe));
         let clocks = AppleClocks::new();
         let status = Arc::new(Status::default());
         status.set_fault_sink(sides.fault_sink.clone());
@@ -496,7 +511,12 @@ impl WorldSession {
                 Box::new(move || {
                     let (store, kept) = match opened() {
                         Ok(opened) => opened,
-                        Err(why) => return shared.refuse(why),
+                        Err(why) => {
+                            let text = why.0.clone();
+                            shared.refuse(why);
+                            shared.report_terminal_fault(&text);
+                            return;
+                        }
                     };
                     let host = HeadlessHost::new(clocks, shared.clone(), wake.clone(), store);
                     let launch = Launch {
@@ -531,11 +551,20 @@ impl WorldSession {
                     };
                     let device = match device {
                         Ok(d) => d,
-                        Err(why) => return shared.refuse(Refusal(why)),
+                        Err(why) => {
+                            shared.refuse(Refusal(why.clone()));
+                            shared.report_terminal_fault(&why);
+                            return;
+                        }
                     };
                     let (store, kept) = match opened() {
                         Ok(opened) => opened,
-                        Err(why) => return shared.refuse(why),
+                        Err(why) => {
+                            let text = why.0.clone();
+                            shared.refuse(why);
+                            shared.report_terminal_fault(&text);
+                            return;
+                        }
                     };
                     let host = AppleMetalHost::new(
                         clocks,
@@ -574,9 +603,10 @@ impl WorldSession {
                             .map(|f| format!("{f:?}"))
                     })
                     .unwrap_or_else(|| "non-string panic".into());
-                ending.0.refuse(Refusal(format!(
-                    "world frame thread panicked: {why}; fix: reopen or reset the world"
-                )));
+                let msg =
+                    format!("world frame thread panicked: {why}; fix: reopen or reset the world");
+                ending.0.refuse(Refusal(msg.clone()));
+                ending.0.report_terminal_fault(&msg);
             }
             ending.0.ended.store(marks, Ordering::SeqCst);
             (ending.1)();
@@ -590,6 +620,8 @@ impl WorldSession {
             handle: Mutex::new(handle),
             window_id: WindowId::INITIAL,
             clocks,
+            view_state: Mutex::new(initial_view_state),
+            stashed_record: Mutex::new(None),
             anchors: sides.anchors,
             haptics: sides.haptics,
             status,
@@ -664,14 +696,46 @@ impl WorldSession {
             .is_ok()
     }
 
-    /// Updates drawable pixel size and display scale from `layoutSubviews`.
+    /// Updates drawable pixel size and display scale from `layoutSubviews`,
+    /// preserving the latest safe-area insets reported via [`Self::set_safe_area`].
     pub fn resize(&self, pixels: [u32; 2], scale: f32) -> bool {
-        self.resize_facts(view_facts(pixels, scale))
+        let facts = {
+            let mut state = self.view_state.lock().unwrap_or_else(|e| e.into_inner());
+            let next = view_facts_with_safe(pixels, scale, state.2);
+            if let Ok(clamped) = next.pixels() {
+                state.0 = clamped;
+                state.1 = next.scale;
+            }
+            next
+        };
+        self.handle().size(self.window_id, facts).is_ok()
     }
 
     /// Sends view facts whose pixels the host layer was already given.
     pub fn resize_facts(&self, facts: ViewFacts) -> bool {
+        if let Ok(pixels) = facts.pixels() {
+            let mut state = self.view_state.lock().unwrap_or_else(|e| e.into_inner());
+            state.0 = pixels;
+            state.1 = facts.scale;
+            state.2 = sanitize_safe_area(facts.safe);
+        }
         self.handle().size(self.window_id, facts).is_ok()
+    }
+
+    /// Updates safe-area insets `[top, right, bottom, left]` in points without
+    /// requiring a bounds or scale change (LLP 1225.004 D2).
+    pub fn set_safe_area(&self, safe: [f32; 4]) -> bool {
+        let facts = {
+            let mut state = self.view_state.lock().unwrap_or_else(|e| e.into_inner());
+            state.2 = sanitize_safe_area(safe);
+            view_facts_with_safe(state.0, state.1, state.2)
+        };
+        self.handle().size(self.window_id, facts).is_ok()
+    }
+
+    /// Current safe-area insets stored on this session (`[top, right, bottom, left]`).
+    pub fn safe_area(&self) -> [f32; 4] {
+        self.view_state.lock().unwrap_or_else(|e| e.into_inner()).2
     }
 
     /// Updates visibility from `didMoveToWindow`.
@@ -733,7 +797,32 @@ impl WorldSession {
     /// Takes the newest coalesced `exactSurface` JSON record published by the
     /// frame thread, if one arrived since the previous take.
     pub fn take_record(&self) -> Option<String> {
-        self.handle().take_record().map(|snap| snap.text)
+        let mut stashed = self
+            .stashed_record
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(snap) = self.handle().take_record() {
+            *stashed = None;
+            return Some(snap.text);
+        }
+        stashed.take()
+    }
+
+    /// Takes the newest coalesced `exactSurface` JSON record only when it fits
+    /// within `out_cap` bytes; if too large, retains the unread record so a
+    /// subsequent retry with a larger buffer succeeds (LLP 1225.004 D3).
+    pub fn take_record_fit(&self, out_cap: usize) -> Option<String> {
+        let mut stashed = self
+            .stashed_record
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(snap) = self.handle().take_record() {
+            *stashed = Some(snap.text);
+        }
+        match stashed.as_ref() {
+            Some(json) if json.len() <= out_cap && json.len() <= MAX_RECORD_BYTES => stashed.take(),
+            _ => None,
+        }
     }
 
     /// Takes the newest coalesced projected 3D anchor list, if updated since

@@ -2,6 +2,7 @@ check = "CARGO_NET_OFFLINE=true bun web/tests/adoption/sequences/replay.mjs --ho
 builds = "The replay builds the reference publisher, copies it aside, builds the publisher again and serves its recorded pages in both publication modes."
 exclusive = ["build-directory", "browser"]
 gate = false
+daily = true
 hourly_seconds = 316.3
 platform = "linux"
 package = "exact-static-web"

@@ -2,6 +2,7 @@ check = "RUSTFLAGS='--cfg physics_profile' cargo test --manifest-path game/Cargo
 builds = "Compile a separate release executable with phase clocks and exact workload counts."
 exclusive = ["build-directory"]
 gate = false
+daily = true
 platform = "linux"
 paths = ["game/physics"]
 reason = "Measure a p95 tick by phase in the planar, four-layer spatial and diagonal spatial piles."

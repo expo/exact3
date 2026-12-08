@@ -271,6 +271,31 @@ fn shared_unit_runs_once_and_records_each_seed() {
 }
 
 #[test]
+fn each_platform_runs_a_shared_unit_with_its_name() {
+    let fixture = Fixture::new(
+        "echo x >> target/runs; echo \"seed refused: $EXACT_DEFECTS_PLATFORM :: caught on $EXACT_DEFECTS_PLATFORM\"",
+        "caught on web-chrome",
+    );
+    let row = |platform: &str| {
+        format!("[[defect]]\nid = 'shared-{platform}'\nclass = 'shared'\nplatform = '{platform}'\nunit = 'fixture'\nseed = '{platform}'\nexpect = 'caught on {platform}'\n")
+    };
+    fixture.write("defects/defects.toml", &(row("web-chrome") + "\n" + &row("web-firefox")));
+    fixture.commit();
+    let verdict = fixture.run(&[], true);
+    assert_eq!(verdict["records"], 2, "{verdict}");
+    assert_eq!(fs::read_to_string(fixture.root().join("target/runs")).unwrap().lines().count(), 2);
+    let lines = fixture.records("active.jsonl");
+    let witnesses: Vec<_> = lines.iter().map(|line| line["witness"].as_str().unwrap()).collect();
+    assert_eq!(
+        witnesses,
+        [
+            "seed refused: web-chrome :: caught on web-chrome",
+            "seed refused: web-firefox :: caught on web-firefox"
+        ]
+    );
+}
+
+#[test]
 fn seeded_estimate_beyond_a_duration_is_capped() {
     let unit = format!("check = '''echo '{WITNESS}' '''\ngate = false\nhourly_seconds = 1e20\npaths = ['defects']\n");
     let fixture = Fixture::with_unit(&unit, "retired owner");

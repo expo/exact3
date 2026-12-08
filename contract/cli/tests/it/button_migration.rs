@@ -140,8 +140,10 @@ fn every_app_and_corpus_compiles_and_the_button_migration_is_complete() {
             }
         }
         match contract::compile_path_mapped(path) {
-            Ok((_, map)) => {
+            Ok((plan, map)) => {
                 compiled += 1;
+                // `contract build`'s report reads a site for every region.
+                map.component_code_costs(&plan);
                 for (file, span) in map.button_migrations() {
                     failures.push(format!(
                         "{}:{}:{}: styled default button needs appearance=\"none\"",

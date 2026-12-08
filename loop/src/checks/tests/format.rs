@@ -210,25 +210,55 @@ fn the_formatter_writes_plain_hunks_under_a_colour_terminal() {
     assert!(text.lines().any(|line| line == "-fn added( ) {}"), "{text:?}");
 }
 
+/// A host's own swift-format, or none.
+fn swift_format_installed() -> bool {
+    let probe = "command -v swift-format || xcrun --find swift-format";
+    command("sh").args(["-c", probe]).output().is_ok_and(|o| o.status.success())
+}
+
+/// A swift-format that spaces each `=`, first on the path, for a host that has none.
+fn spacing_swift_format() -> (tempfile::TempDir, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let tools = tempfile::tempdir().unwrap();
+    let tool = tools.path().join("swift-format");
+    fs::write(&tool, "#!/bin/sh\nexec sed 's/=/ = /g' \"$2\"\n").unwrap();
+    fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", tools.path().display(), std::env::var("PATH").unwrap());
+    (tools, path.into())
+}
+
 #[test]
 fn the_gate_refuses_added_code_golfed_swift_beside_old_drift() {
     // Seed: skipping Swift files lets semicolon-packed, space-stripped lines pass the gate.
     let repo = pinned(&channel());
     repo.write("apple/a.swift", "let old=1;let older=2\n");
     repo.commit();
-    let refused: Vec<_> = revision_refusals(&repo, |repo| {
-        repo.write("apple/a.swift", "let old=1;let older=2\nif let x=Optional(1){let y=x+1;_=y}\n");
-    })
-    .into_iter()
-    .filter(|f| f.unit == "revision:swift-format")
-    .collect();
+    let golfed = "let old=1;let older=2\nif let x=Optional(1){let y=x+1;_=y}\n";
+    let fix = "xcrun swift-format format -i apple/a.swift";
+    if !swift_format_installed() {
+        // The same check through a stand-in formatter, so a host without Swift runs it too.
+        let base = git(&repo, &["rev-parse", "HEAD"]);
+        repo.write("apple/a.swift", golfed);
+        repo.commit();
+        let (_tools, path) = spacing_swift_format();
+        let wait = std::time::Duration::from_secs(60);
+        let refused: Vec<_> = checked(&repo, &base, None, &path, wait)
+            .unwrap()
+            .into_iter()
+            .filter(|(_, _, category, _)| *category == "swift-format")
+            .collect();
+        assert_eq!(refused.len(), 1, "{refused:?}");
+        assert_eq!((refused[0].0.as_str(), refused[0].1), ("apple/a.swift", 2), "{refused:?}");
+        assert!(refused[0].3.contains(fix), "{refused:?}");
+        return;
+    }
+    let refused: Vec<_> = revision_refusals(&repo, |repo| repo.write("apple/a.swift", golfed))
+        .into_iter()
+        .filter(|f| f.unit == "revision:swift-format")
+        .collect();
     assert_eq!(refused.len(), 1, "{refused:?}");
     assert!(refused[0].reason.contains("apple/a.swift:2:"), "{}", refused[0].reason);
-    assert!(
-        refused[0].reason.contains("xcrun swift-format format -i apple/a.swift"),
-        "{}",
-        refused[0].reason
-    );
+    assert!(refused[0].reason.contains(fix), "{}", refused[0].reason);
 }
 
 #[test]

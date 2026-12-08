@@ -17,10 +17,16 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 
 /**
- * Embedded Vulkan SurfaceView host for a Contract HUD Activity (LLP 1221.000 D4.3).
- * Meets libexact_surface.so strictly across the compiled .so / JNI boundary.
+ * Embedded Vulkan SurfaceView host for a Contract HUD Activity (LLP 1221.000 D4.3,
+ * LLP 1225.004 D1/D4). Meets libexact_surface.so strictly across JNI and serializes
+ * native handle access against teardown.
  */
 public final class ExactWorldSurface implements SurfaceHolder.Callback {
+    public static final int POST_ACCEPTED = 0;
+    public static final int POST_FULL = 1;
+    public static final int POST_OVERSIZED = 2;
+    public static final int POST_CLOSED = 3;
+
     public interface Listener {
         void onReady();
         void onFailure(String message);
@@ -42,7 +48,7 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback {
 
     private static native long nativeOpen(
             ExactWorldSurface host, String game, AssetManager assets, String filesDir);
-    private static native boolean nativePostMessage(long handle, String text);
+    private static native int nativePostMessage(long handle, String text);
     private static native void nativeSurfaceCreated(long handle, long holder, Surface surface);
     private static native void nativeSurfaceChanged(
             long handle, long holder, int format, int width, int height, float density);
@@ -61,10 +67,12 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback {
 
     private final Activity activity;
     private final Listener listener;
+    private final Object handleLock = new Object();
     private final Map<SurfaceHolder, Long> holders = new IdentityHashMap<>();
     private long nextHolder = 0;
     private long handle = 0;
     private volatile boolean ready = false;
+    private boolean terminalFailureReported = false;
     private volatile long lastSurfaceDestroyMs = -1;
     private SurfaceView view;
 
@@ -72,27 +80,35 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback {
         this.activity = activity;
         this.listener = listener;
         ensureLibrary();
-        this.handle = nativeOpen(
-                this, game, activity.getAssets(), activity.getFilesDir().getAbsolutePath());
+        synchronized (handleLock) {
+            this.handle = nativeOpen(
+                    this, game, activity.getAssets(), activity.getFilesDir().getAbsolutePath());
+        }
     }
 
     public SurfaceView attachTo(FrameLayout parent) {
         view = new SurfaceView(activity);
         view.getHolder().addCallback(this);
-        view.setOnTouchListener((surface, event) -> ready && handle != 0 && nativeTouch(handle, event));
+        view.setOnTouchListener((surface, event) -> {
+            synchronized (handleLock) {
+                return ready && handle != 0 && nativeTouch(handle, event);
+            }
+        });
         if (Build.VERSION.SDK_INT >= 30) {
             view.setOnApplyWindowInsetsListener((surface, insets) -> {
-                if (handle != 0) {
-                    try {
-                        nativeInsets(
-                                handle,
-                                insets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()),
-                                insets.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars()),
-                                insets.getInsetsIgnoringVisibility(WindowInsets.Type.captionBar()),
-                                insets.getInsetsIgnoringVisibility(WindowInsets.Type.displayCutout()),
-                                density());
-                    } catch (IllegalStateException refused) {
-                        Log.w("ExactWorldSurface", refused.getMessage());
+                synchronized (handleLock) {
+                    if (handle != 0) {
+                        try {
+                            nativeInsets(
+                                    handle,
+                                    insets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()),
+                                    insets.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars()),
+                                    insets.getInsetsIgnoringVisibility(WindowInsets.Type.captionBar()),
+                                    insets.getInsetsIgnoringVisibility(WindowInsets.Type.displayCutout()),
+                                    density());
+                        } catch (IllegalStateException refused) {
+                            Log.w("ExactWorldSurface", refused.getMessage());
+                        }
                     }
                 }
                 return insets;
@@ -107,8 +123,16 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback {
         return view;
     }
 
-    public boolean postMessage(String text) {
-        return handle != 0 && text != null && nativePostMessage(handle, text);
+    public int postMessage(String text) {
+        if (text == null) {
+            return POST_OVERSIZED;
+        }
+        synchronized (handleLock) {
+            if (handle == 0) {
+                return POST_CLOSED;
+            }
+            return nativePostMessage(handle, text);
+        }
     }
 
     public long getLastSurfaceDestroyMs() {
@@ -117,11 +141,14 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback {
 
     private void onNativeStatus(String failure) {
         activity.getMainExecutor().execute(() -> {
-            if (activity.isDestroyed() || activity.isFinishing()) return;
-            ready = failure == null;
-            if (ready) {
+            if (failure == null) {
+                if (activity.isDestroyed() || activity.isFinishing()) return;
+                ready = true;
                 listener.onReady();
             } else {
+                ready = false;
+                if (terminalFailureReported) return;
+                terminalFailureReported = true;
                 Log.e("ExactWorldSurface", "world refusal: " + failure);
                 listener.onFailure(failure);
             }
@@ -139,48 +166,62 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback {
     }
 
     @Override public void surfaceCreated(SurfaceHolder holder) {
-        if (handle == 0 || holders.containsKey(holder)) return;
-        long token = ++nextHolder;
-        holders.put(holder, token);
-        nativeSurfaceCreated(handle, token, holder.getSurface());
+        synchronized (handleLock) {
+            if (handle == 0 || holders.containsKey(holder)) return;
+            long token = ++nextHolder;
+            holders.put(holder, token);
+            nativeSurfaceCreated(handle, token, holder.getSurface());
+        }
     }
 
     @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
-        Long token = holders.get(holder);
-        try {
-            if (handle != 0 && token != null) {
-                nativeSurfaceChanged(handle, token, format, width, height, density());
+        synchronized (handleLock) {
+            Long token = holders.get(holder);
+            try {
+                if (handle != 0 && token != null) {
+                    nativeSurfaceChanged(handle, token, format, width, height, density());
+                }
+            } catch (IllegalStateException refused) {
+                Log.w("ExactWorldSurface", refused.getMessage());
             }
-        } catch (IllegalStateException refused) {
-            Log.w("ExactWorldSurface", refused.getMessage());
         }
     }
 
     @Override public void surfaceDestroyed(SurfaceHolder holder) {
-        Long token = holders.remove(holder);
-        if (handle != 0 && token != null) {
-            long startNs = SystemClock.elapsedRealtimeNanos();
-            handle = nativeSurfaceDestroyed(handle, token);
-            long elapsedMs = (SystemClock.elapsedRealtimeNanos() - startNs) / 1_000_000L;
-            lastSurfaceDestroyMs = elapsedMs;
-            Log.i("ExactWorldSurface", "surfaceDestroyed pause_ms=" + elapsedMs);
+        synchronized (handleLock) {
+            Long token = holders.remove(holder);
+            if (handle != 0 && token != null) {
+                long startNs = SystemClock.elapsedRealtimeNanos();
+                handle = nativeSurfaceDestroyed(handle, token);
+                long elapsedMs = (SystemClock.elapsedRealtimeNanos() - startNs) / 1_000_000L;
+                lastSurfaceDestroyMs = elapsedMs;
+                Log.i("ExactWorldSurface", "surfaceDestroyed pause_ms=" + elapsedMs);
+            }
         }
     }
 
     public void onStart() {
-        if (handle != 0) nativeStart(handle);
+        synchronized (handleLock) {
+            if (handle != 0) nativeStart(handle);
+        }
     }
 
     public void onStop() {
-        if (handle != 0) nativeStop(handle);
+        synchronized (handleLock) {
+            if (handle != 0) nativeStop(handle);
+        }
     }
 
     public void onPause() {
-        if (handle != 0) nativePause(handle);
+        synchronized (handleLock) {
+            if (handle != 0) nativePause(handle);
+        }
     }
 
     public void onResume() {
-        if (handle != 0) nativeResume(handle);
+        synchronized (handleLock) {
+            if (handle != 0) nativeResume(handle);
+        }
     }
 
     public void onDestroy() {
@@ -188,18 +229,26 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback {
             view.setOnApplyWindowInsetsListener(null);
             view.setOnTouchListener(null);
         }
-        if (handle != 0) handle = nativeDestroy(handle);
+        synchronized (handleLock) {
+            if (handle != 0) handle = nativeDestroy(handle);
+        }
     }
 
     public void onWindowFocusChanged(boolean focused) {
-        if (handle != 0) nativeWindowFocus(handle, focused);
+        synchronized (handleLock) {
+            if (handle != 0) nativeWindowFocus(handle, focused);
+        }
     }
 
     public void onTrimMemory(int level) {
-        if (handle != 0) nativeTrimMemory(handle, level);
+        synchronized (handleLock) {
+            if (handle != 0) nativeTrimMemory(handle, level);
+        }
     }
 
     public boolean dispatchKeyEvent(KeyEvent event) {
-        return ready && handle != 0 && nativeKey(handle, event);
+        synchronized (handleLock) {
+            return ready && handle != 0 && nativeKey(handle, event);
+        }
     }
 }

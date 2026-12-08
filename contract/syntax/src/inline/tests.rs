@@ -650,3 +650,49 @@ fn a_renamed_expression_let_preserves_call_heads_and_renames_value_references() 
         call("choose", vec![Expr::Number(3.0, span), id("pick")])
     );
 }
+
+/// The gate arms production inlining actually builds (`expand_all`) for a view
+/// `match` of `k` arms, `used` of which mount a `Card`: each built gate is a
+/// `match` of all `k` arms.
+fn gate_arms(k: usize, used: usize, force_all: bool) -> usize {
+    let variants: String = (0..k).map(|i| format!("  V{i}\n")).collect();
+    let case = |i: usize| match i < used {
+        true => format!("        case V{i} {{ Card(id=\"c{i}\") }}\n"),
+        false => format!("        case V{i} {{ text(\"v{i}\") }}\n"),
+    };
+    let cases: String = (0..k).map(case).collect();
+    let src = format!("enum Mode {{\n{variants}}}\ncomponent App {{\n  state m: Mode = Mode.V0\n  view {{\n    column {{\n      match m {{\n{cases}      }}\n    }}\n  }}\n}}\ncomponent Card(id: string) {{\n  view {{\n    text(id)\n  }}\n}}\n");
+    let file = crate::parse(&src).unwrap();
+    super::vnext::ARM_GATE_ARMS.with(|c| c.set(0));
+    super::vnext::FORCE_ALL_ARM_GATES.with(|f| f.set(force_all));
+    let _expanded = crate::expand_all(&file, false);
+    super::vnext::FORCE_ALL_ARM_GATES.with(|f| f.set(false));
+    super::vnext::ARM_GATE_ARMS.with(|c| c.get())
+}
+
+/// The cost law (W10) of a view `match`'s arm gates measured through production
+/// `expand_all`: `u` arms that can mount an instance build `u·k` gate arms, and
+/// a `match` with none builds none, at two and sixteen arms.
+fn arm_gate_law(force_all: bool) -> Vec<String> {
+    let mut found = Vec::new();
+    for k in [2, 16] {
+        for used in [0, 1] {
+            let (got, bound) = (gate_arms(k, used, force_all), used * k);
+            if got != bound {
+                found.push(format!(
+                    "k = {k}, {used} used: {got} gate arms, bound {bound}"
+                ));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn seeded_a_match_builds_gates_only_for_arms_that_can_mount_an_instance() {
+    assert_eq!(arm_gate_law(false), Vec::<String>::new());
+    // Seed: every arm's gate built inside inline_match_arms, used or not.
+    let every = arm_gate_law(true);
+    let want = "k = 16, 0 used: 256 gate arms, bound 0";
+    assert!(every.iter().any(|f| f == want), "{every:#?}");
+}

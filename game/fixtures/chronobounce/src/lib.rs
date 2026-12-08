@@ -266,6 +266,26 @@ impl Game for ChronoBounce {
                         sc.combo = 0;
                     }
                 }
+                "rewind" => {
+                    let max_shots = if args.shots == 0 {
+                        Args::DEFAULT_SHOTS
+                    } else {
+                        args.shots
+                    };
+                    for (_, mut orb) in w.query::<&mut Orb>().iter() {
+                        orb.pos = Vec2::new(0.0, -4.0);
+                        orb.vel = Vec2::ZERO;
+                        orb.active = false;
+                        orb.ticks_flying = 0;
+                    }
+                    let mut sc = w.resource_mut::<ScoreV2>();
+                    if sc.shots_left < max_shots {
+                        sc.shots_left = sc.shots_left.saturating_add(1);
+                    }
+                    sc.combo = 0;
+                    sc.shards_carried = sc.shards_carried.saturating_add(1);
+                    sc.points = sc.points.saturating_add(50);
+                }
                 "reset" => {
                     let shots = if args.shots == 0 {
                         Args::DEFAULT_SHOTS
@@ -394,8 +414,28 @@ pub fn sample_orb_pos(r: &exact_game_core::Read<'_>) -> Option<Vec3> {
         .map(|(_, o)| Vec3::new(o.pos.x, o.pos.y, 0.0))
 }
 
+fn write_json_str(out: &mut String, s: &str) {
+    use std::fmt::Write as _;
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
 /// Formats live `exactSurface("world")` JSON matching `apps/chronobounce/app.contract`.
 pub fn hud_json(sim: &Sim, note: &str) -> String {
+    use std::fmt::Write as _;
     let r = sim.world();
     let sc = *r.resource::<ScoreV2>();
     let aim = *r.resource::<AimState>();
@@ -403,8 +443,10 @@ pub fn hud_json(sim: &Sim, note: &str) -> String {
     let remaining = r.query::<&Chime>().iter().filter(|(_, c)| !c.hit).count();
     let aim_deg = (aim.angle_rad * 57.295_78).round() as i32;
     let won = remaining == 0;
-    format!(
-        "{{\"score\":{},\"combo\":{},\"bestStreak\":{},\"shotsLeft\":{},\"chimesRemaining\":{},\"aimDeg\":{},\"shardsCarried\":{},\"inFlight\":{},\"won\":{},\"note\":\"{}\"}}",
+    let mut out = String::with_capacity(256);
+    let _ = write!(
+        out,
+        "{{\"score\":{},\"combo\":{},\"bestStreak\":{},\"shotsLeft\":{},\"chimesRemaining\":{},\"aimDeg\":{},\"shardsCarried\":{},\"inFlight\":{},\"won\":{},\"note\":",
         sc.points,
         sc.combo,
         sc.best_streak,
@@ -414,7 +456,56 @@ pub fn hud_json(sim: &Sim, note: &str) -> String {
         sc.shards_carried,
         in_flight,
         won,
-        note.replace('"', "\\\"")
+    );
+    write_json_str(&mut out, note);
+    out.push('}');
+    out
+}
+
+/// Default simulation seed for hosted ChronoBounce sessions.
+pub const SEED: u64 = 0xC800_B00C;
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[derive(Default)]
+struct ChronoBounceSurface {
+    last_json: String,
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+impl exact_apple_world::WorldSurface for ChronoBounceSurface {
+    fn command_topic(&self) -> &str {
+        CMD_TOPIC
+    }
+
+    fn record(&mut self, sim: &Sim) -> Option<String> {
+        let json = hud_json(sim, "");
+        if json != self.last_json {
+            self.last_json = json.clone();
+            Some(json)
+        } else {
+            None
+        }
+    }
+}
+
+/// Entry point exported for `exact-apple-world`'s generated world table
+/// (LLP 1225.001 D3): mounts [`ChronoBounce`] with [`CMD_TOPIC`] and bounded
+/// RFC 8259 JSON records matching `apps/chronobounce/app.contract`.
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub fn apple_world(
+    _args: &str,
+    kept: Option<&[u8]>,
+    at: exact_game_host::WallTime,
+    sides: exact_apple_world::Sides,
+) -> Result<exact_game_host::Made<exact_apple_world::AppleDeviceEvent>, exact_game_host::Refusal> {
+    exact_apple_world::HostedWorld::make::<ChronoBounce>(
+        Args::default(),
+        SEED,
+        IDENTITY_V2,
+        ChronoBounceSurface::default(),
+        sides,
+        kept,
+        at,
     )
 }
 

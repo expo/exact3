@@ -288,3 +288,49 @@ impl<F: FnOnce()> Read for CallbackReader<F> {
         self.bytes.read(buf)
     }
 }
+
+/// Takes a nonblocking whole-file exclusive lock using the store's own locking primitive
+/// (`flock(2)` on Unix hosts that provide it, `std` elsewhere), distinguishing `WouldBlock`
+/// (`false`) from unexpected errors (which panic instead of masquerading as contention).
+#[cfg(all(unix, not(target_os = "solaris")))]
+pub fn try_lock_exclusive(file: &std::fs::File) -> bool {
+    match rustix::fs::flock(file, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => true,
+        Err(rustix::io::Errno::WOULDBLOCK) => false,
+        Err(error) => panic!("unexpected flock error: {error}"),
+    }
+}
+
+#[cfg(not(all(unix, not(target_os = "solaris"))))]
+pub fn try_lock_exclusive(file: &std::fs::File) -> bool {
+    match file.try_lock() {
+        Ok(()) => true,
+        Err(std::fs::TryLockError::WouldBlock) => false,
+        Err(std::fs::TryLockError::Error(error)) => panic!("unexpected lock error: {error}"),
+    }
+}
+
+/// Opens `path` and holds an exclusive lock on it until the returned file is dropped.
+pub fn hold_exclusive(path: &Path) -> std::fs::File {
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .unwrap();
+    assert!(
+        try_lock_exclusive(&file),
+        "expected uncontested exclusive lock on {}",
+        path.display()
+    );
+    file
+}
+
+/// Whether `path` can be exclusively locked right now (i.e. no store lease/pin holds it).
+pub fn exclusive_unlocked(path: &Path) -> bool {
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .unwrap();
+    try_lock_exclusive(&file)
+}

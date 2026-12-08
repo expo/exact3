@@ -330,4 +330,43 @@ describe("@exact/sign-in web adapters (P9 slices + combined)", () => {
       session.destroy();
     }
   });
+
+  test("seeded: an Apple destroy() after the nonce digest settles opens no sheet", async () => {
+    // destroy() runs a growing number of microtask hops after the digest settles, so one run
+    // lands between the digest's answer and the provider call, whatever the engine's await cost.
+    let attempts = 0;
+    let lateSheets = 0;
+    for (let hops = 0; hops < 12; hops += 1) {
+      let session;
+      const subtle = {
+        digest(algorithm, bytes) {
+          const digest = crypto.subtle.digest(algorithm, bytes);
+          digest.then(() => {
+            let hop = Promise.resolve();
+            for (let i = 0; i < hops; i += 1) hop = hop.then(() => {});
+            hop.then(() => session.destroy());
+          });
+          return digest;
+        },
+      };
+      const providerBridge = {
+        authenticate() {
+          if (session.isDestroyed()) lateSheets += 1;
+          return new Promise(() => {});
+        },
+      };
+      session = createAppleSignInSession({
+        appleClientId: "apple-client-123",
+        allowedOrigin: "https://app.exact.example",
+        subtle,
+        providerBridge,
+      });
+      await expect(session.signInWithApple({ nonce: "fresh-web-nonce-apple-0123456789" })).rejects.toMatchObject({
+        code: "SESSION_DESTROYED",
+      });
+      attempts += 1;
+    }
+    expect(attempts).toBe(12);
+    expect(lateSheets).toBe(0);
+  });
 });

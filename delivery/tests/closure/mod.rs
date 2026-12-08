@@ -208,13 +208,7 @@ fn restaging_the_active_head_repairs_blobs_without_a_new_boot() {
 #[test]
 fn suspension_releases_locks_and_revalidates_the_generation_on_resume() {
     fn exclusive(path: &std::path::Path) -> bool {
-        fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(path)
-            .unwrap()
-            .try_lock()
-            .is_ok()
+        exclusive_unlocked(path)
     }
 
     let fixture = Fixture::new();

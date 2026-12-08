@@ -1,6 +1,7 @@
 check = "DRAWN_SEEDS=0..200000 DRAWN_OUTSIDE=0..20000 DRAWN_THREADS=8 cargo test --release --manifest-path game/Cargo.toml -p exact-game-physics-2d -p exact-game-physics-3d --test drawn -- --ignored --exact drawn::wide --nocapture"
 
 gate = false
+daily = true
 
 paths = ["game/physics/core", "game/physics/2d", "game/physics/3d"]
 

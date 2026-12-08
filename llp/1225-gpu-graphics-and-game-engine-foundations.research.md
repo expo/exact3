@@ -116,3 +116,13 @@ The following real observations are **explicitly deferred past Beta** (no Beta R
 | **`LLP 1225.002`** | Apple release world admission parity and generalized baking | F4 |
 | **`LLP 1225.003`** | Web single-source Contract HUD, release-by-default delivery, and lifecycle-safe mount | F5 |
 | **`LLP 1225.004`** | Embedded world host backpressure, input, safe-area/anchor/FFI safety, and optional fault capture | F6, F7 |
+
+## Program resolution (2026-12-07)
+
+All five sub-RFCs (`LLP 1225.000`–`LLP 1225.004`, 18/18 properties) have been implemented and verified:
+
+- **`LLP 1225.000`** (`Implemented`): repaired `gpu/vulkan` census paths and `gpu/painter` handle-range checks, added full-bundle SHA-256 verification before `ShaderKeys::decode`, and unified host shader baking/verification in `game/bake` (`exact-game-bake`).
+- **`LLP 1225.001`** (`Implemented`): removed `exact-apple-world` from Android targets, added per-app Android world-table generation (`exact-android-tool gen-world-table`) cutting stripped `plant-life` `libexact_surface.so` by ~362 KB with zero `drift`/`greybox`/`exact_apple_world` symbols, and implemented `chronobounce::apple_world`.
+- **`LLP 1225.003`** (`Implemented`): added single-source Rust `HudJson` (`Shape::Str(Cap(65_000))`) + `HudProjector` + sibling `plant-life-contract-web` WASM crate (0 B cost to standalone `plant-life`), flipped `apps/plant-life/web/build.mjs` to atomic release-by-default staging, and isolated per-mount generation tokens and queues.
+- **`LLP 1225.004`** (`Implemented`): added typed `UnsentKind` in `game/mount`, transactional `MAX_POSTS = 128` `PostInbox` + `handleLock` JNI serialization + non-lossy Kotlin retry dispatch, pure-Rust Apple HID key mapping, independent `(memory, thermal)` pressure, persistent safe-area insets, call-scoped `with_utf8`, non-null ended handles on synchronous mount refusal, oversized HUD refusals, non-destructive short-buffer record reads, and exactly-once terminal fault surfacing.
+- **`LLP 1225.002`** (`Implemented`): removed `exact-game-plant-life` baking hardcoding via explicit world renderer policies, added two-phase host bake + `--verify`, unit-separator `RUSTFLAGS` merging, pre-`ld -r` demangled archive auditing, WGSL/dev byte scanning, and mechanical `exact_world.h` export verification in `apple/tool/src/build/world_audit.rs`.

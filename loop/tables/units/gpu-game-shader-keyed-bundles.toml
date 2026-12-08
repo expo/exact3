@@ -1,5 +1,6 @@
 check = "cargo test --manifest-path game/Cargo.toml -p exact-gpu-census --test census game_shader_keyed_bundles -- --ignored --exact --nocapture"
 gate = false
+daily = true
 platform = "macos"
 exclusive = ["build-directory"]
 paths = ["game/tools/gpu-census", "gpu/bake", "gpu/manifest", "game"]

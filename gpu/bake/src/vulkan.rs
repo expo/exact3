@@ -31,6 +31,11 @@ impl SpirvValidator {
         Ok(Self(path.into()))
     }
 
+    /// Validates one compiled SPIR-V module against Vulkan 1.1 with the pinned validator.
+    pub fn validate_module(&self, words: &[u32]) -> Result<(), String> {
+        self.validate(words)
+    }
+
     fn validate(&self, words: &[u32]) -> Result<(), String> {
         let mut child = Command::new(&self.0)
             .args(["--target-env", "vulkan1.1", "-"])

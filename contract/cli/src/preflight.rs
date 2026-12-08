@@ -104,6 +104,8 @@ struct Requirements {
     usage_descriptions: Vec<String>,
     #[serde(default)]
     android_permissions: Vec<String>,
+    #[serde(default)]
+    target_refusals: BTreeMap<String, String>,
 }
 
 pub(crate) enum PackageRequirements {
@@ -401,6 +403,15 @@ pub(crate) fn check_packages<'a>(
                 .operations()
                 .filter(|op| package.operations.contains(op.name.as_str()))
             {
+                let refused_everywhere = match metadata {
+                    PackageRequirements::Module(module) => {
+                        module.operation_refused_on_all(&op.name, &targets)
+                    }
+                    PackageRequirements::Interface(_) => false,
+                };
+                if refused_everywhere {
+                    continue;
+                }
                 for grant in &op.grants {
                     check_grant(issues, name, &op.name, json, grant);
                 }
@@ -523,6 +534,22 @@ fn check_legacy_config(
 }
 
 impl ModuleRequirements {
+    fn operation_refused_on_all(&self, op_name: &str, targets: &[&str]) -> bool {
+        if targets.is_empty() {
+            return false;
+        }
+        let Some(op) = self.operations.iter().find(|o| o.operation.name == op_name) else {
+            return false;
+        };
+        let Some(slice) = self.slices.get(&op.slice) else {
+            return false;
+        };
+        targets.iter().all(|target| {
+            self.target_refusals.contains_key(*target)
+                || slice.target_refusals.contains_key(*target)
+        })
+    }
+
     fn check(
         &self,
         issues: &mut Issues<'_>,
@@ -545,15 +572,38 @@ impl ModuleRequirements {
             }
         }
         let mut reached = BTreeSet::new();
+        let mut refused_slices = BTreeSet::new();
         for operation in self
             .operations
             .iter()
             .filter(|op| package.operations.contains(op.operation.name.as_str()))
         {
-            reached.insert(operation.slice.as_str());
+            let slice_name = operation.slice.as_str();
+            let first_visit = reached.insert(slice_name);
             if let Some(slice) = self.slices.get(&operation.slice) {
-                for grant in &slice.grants {
-                    check_grant(issues, name, &operation.operation.name, manifest, grant);
+                if first_visit {
+                    let mut refused_targets = 0usize;
+                    for target in targets {
+                        if let Some(reason) = slice.target_refusals.get(*target) {
+                            refused_targets += 1;
+                            issues.named(
+                                "contract-module-target-unsupported",
+                                pointer,
+                                name,
+                                format!(
+                                    "Remove `{name}` slice `{slice_name}` for `{target}` or choose a supported target. {reason}"
+                                ),
+                            );
+                        }
+                    }
+                    if !targets.is_empty() && refused_targets == targets.len() {
+                        refused_slices.insert(slice_name);
+                    }
+                }
+                if !refused_slices.contains(slice_name) {
+                    for grant in &slice.grants {
+                        check_grant(issues, name, &operation.operation.name, manifest, grant);
+                    }
                 }
             }
         }
@@ -573,12 +623,19 @@ impl ModuleRequirements {
         if reached.is_empty() && !self.operations.is_empty() {
             return;
         }
+        let active_reached: Vec<&str> = reached
+            .into_iter()
+            .filter(|slice| !refused_slices.contains(slice))
+            .collect();
+        if active_reached.is_empty() && !refused_slices.is_empty() {
+            return;
+        }
         let apple = targets.is_empty()
             || targets
                 .iter()
                 .any(|target| matches!(*target, "ios" | "macos" | "tvos"));
         let android = targets.is_empty() || targets.contains(&"android");
-        let rows = reached
+        let rows = active_reached
             .into_iter()
             .filter_map(|slice| self.slices.get(slice))
             .chain(

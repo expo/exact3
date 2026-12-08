@@ -91,7 +91,11 @@ pub fn schema() -> ModuleSchema {
                 grants: vec![GrantSpec::Capability {
                     name: "net.listen.loopback".into(),
                 }],
-                contributions: vec![],
+                // Android refuses `socket()` on an `AF_INET` listener without it, loopback
+                // included.
+                contributions: vec![BundleContribution::AndroidPermission {
+                    name: "android.permission.INTERNET".into(),
+                }],
                 required_config_keys: vec![],
                 doc: "Loopback HTTP/1.1 and WebSocket listener core.".into(),
             },
@@ -125,11 +129,22 @@ pub fn schema() -> ModuleSchema {
                         target: t,
                         supported,
                         min_os: None,
-                        refusal_reason: (!supported).then(|| {
-                            format!("local socket listening is unavailable on {}", t.as_str())
-                        }),
+                        refusal_reason: match t {
+                            Target::Android => Some(
+                                "Android serves the loopback listener only; local IPC sockets have no Android adapter.".into(),
+                            ),
+                            _ => (!supported).then(|| {
+                                format!("local socket listening is unavailable on {}", t.as_str())
+                            }),
+                        },
                         binding: supported.then(|| format!("local_server_{}", t.as_str())),
-                        predicates: vec![],
+                        predicates: match t {
+                            Target::Android => vec![SupportPredicate {
+                                field: SLICE_PREDICATE.into(),
+                                allowed_values: vec!["loopback".into()],
+                            }],
+                            _ => vec![],
+                        },
                         receipt_class: ReceiptClass::Unattended,
                     }
                 })

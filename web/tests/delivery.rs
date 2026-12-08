@@ -469,7 +469,7 @@ const SEEDS: &[(&str, &[(&str, &str)], &str)] = &[
     (
         "no expiry re-check at activation",
         &[
-            ("        checkClock(activateNow, current.timeFloor, root.issuedAt, root.expiresAt, 'root');\n        checkClock(activateNow, current.timeFloor, targets.issuedAt, targets.expiresAt, 'targets');\n        if (ts) checkClock(activateNow, current.timeFloor, ts.issuedAt, ts.expiresAt, 'timestamp');\n", ""),
+            ("          checkClock(activateNow, current.timeFloor, root.issuedAt, root.expiresAt, 'root');\n          checkClock(activateNow, current.timeFloor, targets.issuedAt, targets.expiresAt, 'targets');\n          if (ts) checkClock(activateNow, current.timeFloor, ts.issuedAt, ts.expiresAt, 'timestamp');\n", ""),
         ],
         "re-checks every signed expiry",
     ),
@@ -486,6 +486,20 @@ const SEEDS: &[(&str, &[(&str, &str)], &str)] = &[
             ("        if (p.stage !== 'post_first_pixel' || p.crashed) return false;\n        p.stage = 'closed';", "        p.stage = 'closed';"),
         ],
         "page hidden",
+    ),
+    (
+        "evicted cache trusted",
+        &[
+            ("        if (st.active && !(await cachedBlobsHeld(st, st.active)) && !(await demoteActive(st, null))) {", "        if (false) {"),
+        ],
+        "cached blobs are gone",
+    ),
+    (
+        "blobs inline beside CacheStorage",
+        &[
+            ("  const openedBlobs = cacheBlobs(bootstrap.domain, bootstrap.channel);", "  const openedBlobs = Promise.resolve(null);"),
+        ],
+        "kept in CacheStorage",
     ),
     (
         "collection ignores live-tab pins",
@@ -518,7 +532,7 @@ const SEEDS: &[(&str, &[(&str, &str)], &str)] = &[
     (
         "page boot arms staged attempt",
         &[
-            ("const launched = await client.launch({ renders: false });", "const launched = await client.launch();"),
+            ("    launched = await client.launch({ renders: false });\n  } catch (error) {", "    launched = await client.launch();\n  } catch (error) {"),
         ],
         "page boot runs its embedded build",
     ),
@@ -560,7 +574,7 @@ const SEEDS: &[(&str, &[(&str, &str)], &str)] = &[
     (
         "clock read before recovery verification",
         &[
-            ("        await collect(current);\n        const activateNow = nowSec();\n", "        await collect(current);\n"),
+            ("        const fresh = () => {\n          const activateNow = nowSec();\n", "        const fresh = () => {\n"),
             ("        const result = { sequence: seq, manifest_sha256: manifestSha };\n", "        const activateNow = nowSec();\n        const result = { sequence: seq, manifest_sha256: manifestSha };\n"),
         ],
         "expires while the recovery is verified",
@@ -585,6 +599,48 @@ const SEEDS: &[(&str, &[(&str, &str)], &str)] = &[
             ("      if (event?.persisted) return;\n", ""),
         ],
         "back-forward cache",
+    ),
+    (
+        "clock checked before the cache writes",
+        &[
+            ("      if (blobStore && cached.length) await blobStore.put(cached);\n      const serialized = JSON.stringify(st);\n      check();\n", "      check();\n      if (blobStore && cached.length) await blobStore.put(cached);\n      const serialized = JSON.stringify(st);\n"),
+        ],
+        "carries the clock past expiry",
+    ),
+    (
+        "clock checked before JSON serialization",
+        &[
+            ("      const serialized = JSON.stringify(st);\n      check();\n", "      check();\n      const serialized = JSON.stringify(st);\n"),
+        ],
+        "rechecked after JSON serialization",
+    ),
+    (
+        "a cache that refuses to open is used",
+        &[
+            ("  let cache;\n  try {\n    cache = await caches.open(name);\n  } catch {\n    return null;\n  }\n", "  const cache = await caches.open(name);\n"),
+        ],
+        "refuses to open",
+    ),
+    (
+        "uncommitted blobs left in the cache",
+        &[
+            ("          await blobStore.sweep(cachedIn(raw ? JSON.parse(raw).blobs : {}));\n", ""),
+        ],
+        "fails before the commit",
+    ),
+    (
+        "a failed sweep fails a committed activation",
+        &[
+            ("    await blobStore?.sweep(cachedIn(st.blobs)).catch(() => {});\n", "    await blobStore?.sweep(cachedIn(st.blobs));\n"),
+        ],
+        "fails after the commit",
+    ),
+    (
+        "evicted migrated release not fetched again",
+        &[
+            ("    if (!error?.evicted || !bootstrap.origin) throw error;\n", "    throw error;\n"),
+        ],
+        "fetches it from the origin again",
     ),
     (
         "collection drops pins of open sessions",
@@ -646,6 +702,286 @@ fn seeded_web_delivery_mutations_are_refused() {
             failures.push(format!(
                 "seed {name:?} was not refused by {filter:?}:\n{output}"
             ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// Builds plain Hello into `dir/plain` and Hello with a `delivery.json` naming a loopback origin
+/// on `port` into `dir/site`, and returns both directories.
+fn plain_and_delivered(
+    dir: &Path,
+    keys: &Keys,
+    base_now: u64,
+    port: u16,
+) -> (std::path::PathBuf, std::path::PathBuf) {
+    let app = dir.join("app");
+    fs::create_dir_all(&app).unwrap();
+    for name in ["app.json", "app.contract"] {
+        fs::copy(root_dir().join("apps/hello").join(name), app.join(name)).unwrap();
+    }
+    let built = |out: &Path| {
+        let env = build(&Build {
+            app: app.clone(),
+            out: out.to_path_buf(),
+            development: false,
+            fragment: None,
+        });
+        assert_eq!(env.exit_code, 0, "build failed: {}", env.text);
+    };
+    let plain = dir.join("plain");
+    built(&plain);
+    let bootstrap = serde_json::json!({
+        "domain": DOMAIN, "channel": CHANNEL, "root_version": 1,
+        "origin": format!("http://127.0.0.1:{port}/update/metadata.json"),
+        "root_text": build_root(keys, 1, base_now), "time_floor": base_now,
+        "target": TARGET, "runtime_abi": 1, "plan_format": 1, "schema_version": 1,
+    });
+    fs::write(app.join("delivery.json"), bootstrap.to_string()).unwrap();
+    let site = dir.join("site");
+    built(&site);
+    (plain, site)
+}
+
+/// Builds Hello opted into delivery for a loopback origin on a free port, beside plain Hello,
+/// and writes the browser suite's vectors: the site, the port, four signed releases and their
+/// blobs. Plain Hello's files equal the delivered site's with the delivery files and the one
+/// script tag removed (P9).
+fn browser_vectors(dir: &Path) -> std::path::PathBuf {
+    let keys = Keys::generate();
+    let base_now = current_unix_secs() - 120;
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let (plain, site) = plain_and_delivered(dir, &keys, base_now, port);
+    p9_plain_equals_delivered_without_delivery(&plain, &site);
+
+    let release = |bundle: serde_json::Value| {
+        let mut metadata = bundle.clone();
+        let blobs = metadata.as_object_mut().unwrap().remove("blobs").unwrap();
+        let (digest, bytes) = blobs.as_object().unwrap().iter().next().unwrap();
+        let bytes: Vec<u8> = serde_json::from_value(bytes.clone()).unwrap();
+        let manifest = hex_bytes(&sha256(bundle["manifest"].as_str().unwrap().as_bytes()));
+        let release =
+            serde_json::json!({"metadata": metadata, "blob": digest, "manifest": manifest});
+        (release, digest.clone(), bytes)
+    };
+    let v2 = build_signed_bundle(&keys, 2, base_now + 20, br#"{"text":"web sequence 2"}"#);
+    let v1 = build_signed_bundle(&keys, 1, base_now + 30, br#"{"text":"web sequence 1"}"#);
+    let v3 = build_signed_bundle(&keys, 3, base_now + 40, b"<h1>a plan that does not decode");
+    let mut forged = build_signed_bundle(&keys, 4, base_now + 50, br#"{"text":"forged"}"#);
+    let forged_targets = flip_signature_nibble(forged["targets"].as_str().unwrap());
+    forged["timestamp"] =
+        serde_json::json!(build_timestamp(&keys, 4, base_now + 50, &forged_targets));
+    forged["targets"] = serde_json::json!(forged_targets);
+    let mut releases = serde_json::Map::new();
+    let mut blobs = serde_json::Map::new();
+    for (name, bundle) in [("v1", v1), ("v2", v2), ("v3", v3), ("forged", forged)] {
+        let (release, digest, bytes) = release(bundle);
+        releases.insert(name.into(), release);
+        use base64::Engine;
+        let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+        blobs.insert(digest, serde_json::json!(encoded));
+    }
+    let vectors = serde_json::json!({
+        "site": fs::canonicalize(&site).unwrap(),
+        "port": port,
+        "releases": releases,
+        "blobs": blobs,
+    });
+    let path = dir.join("browser-vectors.json");
+    fs::write(&path, vectors.to_string()).unwrap();
+    path
+}
+
+/// Every file of the plain build equals the delivered build's, whose HTML differs only by the
+/// one delivery script tag, and the delivered build adds only `delivery.json` and `delivery.js`.
+fn p9_plain_equals_delivered_without_delivery(plain: &Path, delivered: &Path) {
+    let files = |root: &Path| {
+        let mut out = BTreeMap::new();
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            for entry in fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else {
+                    let name = path.strip_prefix(root).unwrap().display().to_string();
+                    out.insert(name, fs::read(&path).unwrap());
+                }
+            }
+        }
+        out
+    };
+    let (plain, mut delivered) = (files(plain), files(delivered));
+    for name in ["delivery.json", "delivery.js"] {
+        assert!(
+            delivered.remove(name).is_some(),
+            "the delivered site lacks {name}"
+        );
+    }
+    let tag = r#"<script type="module" src="./delivery.js" data-exact-delivery="./delivery.json"></script>"#;
+    for (name, bytes) in delivered.iter_mut() {
+        if name.ends_with(".html") {
+            let html = String::from_utf8(bytes.clone()).unwrap();
+            assert_eq!(
+                html.matches(tag).count(),
+                1,
+                "{name} carries one delivery tag"
+            );
+            *bytes = html.replacen(tag, "", 1).into_bytes();
+        }
+    }
+    assert_eq!(
+        plain.keys().collect::<Vec<_>>(),
+        delivered.keys().collect::<Vec<_>>()
+    );
+    for (name, bytes) in &plain {
+        assert!(
+            &delivered[name] == bytes,
+            "{name} differs from the plain build"
+        );
+    }
+}
+
+/// The P9 comparison refuses a delivered site with one byte of a shared file changed, and one
+/// with a file of its own beyond the delivery files.
+#[test]
+fn p9_comparison_refuses_a_changed_byte_and_an_extra_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let keys = Keys::generate();
+    let (plain, site) = plain_and_delivered(tmp.path(), &keys, current_unix_secs() - 120, 9);
+    p9_plain_equals_delivered_without_delivery(&plain, &site);
+    let refused = |what: &str, expected: &str| {
+        let failure =
+            std::panic::catch_unwind(|| p9_plain_equals_delivered_without_delivery(&plain, &site))
+                .expect_err(what);
+        let message = failure
+            .downcast_ref::<String>()
+            .cloned()
+            .unwrap_or_default();
+        assert!(message.contains(expected), "{what}: {message}");
+    };
+    let shared = fs::read_dir(&site)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|e| e == "html"))
+        .expect("the site has a page");
+    let mut bytes = fs::read(&shared).unwrap();
+    let last = bytes.len() - 1;
+    bytes[last] ^= 1;
+    fs::write(&shared, &bytes).unwrap();
+    refused("a changed byte", "differs from the plain build");
+    bytes[last] ^= 1;
+    fs::write(&shared, &bytes).unwrap();
+    p9_plain_equals_delivered_without_delivery(&plain, &site);
+    fs::write(site.join("extra.js"), "").unwrap();
+    refused("an extra file", "extra.js");
+}
+
+/// Runs the browser suite on `engines`, with `module` served in place of `delivery.js`.
+fn run_browser_suite(vectors: &Path, engines: &str, module: Option<&Path>) -> (bool, String) {
+    let mut cmd = Command::new("bun");
+    cmd.args(["test", "web/tests/delivery-browser.test.mjs"])
+        .current_dir(root_dir())
+        .env("EXACT_WEB_DELIVERY_BROWSER", vectors)
+        .env("EXACT_WEB_DELIVERY_ENGINES", engines);
+    if let Some(module) = module {
+        cmd.env("EXACT_WEB_DELIVERY_BROWSER_MODULE", module);
+    }
+    let out = cmd.output().expect("bun test runs");
+    let text =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    (out.status.success(), text)
+}
+
+#[test]
+#[ignore = "drives Chromium, Firefox and WebKit through a 30-second blessing each; the hourly row runs it"]
+fn real_browsers_stage_refuse_and_roll_back_signed_releases() {
+    let tmp = tempfile::tempdir().unwrap();
+    let vectors = browser_vectors(tmp.path());
+    let (passed, text) = run_browser_suite(&vectors, "chromium,firefox,webkit", None);
+    println!("{text}");
+    assert!(passed, "the browser delivery suite failed:\n{text}");
+    assert_eq!(text.matches("delivery-browser ").count(), 3, "{text}");
+    assert!(
+        text.contains(" 3 pass") && text.contains(" 0 fail"),
+        "every engine ran and passed:\n{text}"
+    );
+}
+
+/// Each seed mutates one behaviour of the published `delivery.js`, which the browser suite must
+/// refuse at the step that asserts it, in Chromium.
+const BROWSER_SEEDS: &[(&str, &[(&str, &str)], &str)] = &[
+    (
+        "WebCrypto verdict ignored",
+        &[(
+            "return await crypto.subtle.verify('Ed25519', key, sig, payloadBytes);",
+            "await crypto.subtle.verify('Ed25519', key, sig, payloadBytes);\n    return true;",
+        )],
+        "forged metadata is refused",
+    ),
+    (
+        "rollback accepted",
+        &[
+            ("  if (tsSeq < floor) throw new Error('timestamp: rollback refused');\n", ""),
+            ("  if (seq < st.targetsSeqFloor) throw new Error('targets: sequence rollback refused');\n", ""),
+        ],
+        "sequence 1 is refused",
+    ),
+    (
+        "never blessed",
+        &[("        setTimeout(guarded(() => client.markHealthy()), STABILITY_MS);\n", "")],
+        "sequence 2 is blessed",
+    ),
+    (
+        "a 29.75-second stability window",
+        &[("const STABILITY_MS = 30_000;", "const STABILITY_MS = 29_750;")],
+        "the stability window lasts at least 30 seconds",
+    ),
+    (
+        "demoted after three faults",
+        &[("if (ownsLease && st.active && st.abnormal >= 2 &&", "if (ownsLease && st.active && st.abnormal >= 3 &&")],
+        "the third load rolls back to sequence 2",
+    ),
+];
+
+#[test]
+#[ignore = "runs the browser suite once per seed; the hourly row runs it"]
+fn seeded_browser_delivery_mutations_are_refused() {
+    let source = fs::read_to_string(root_dir().join("web/src/delivery.js")).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let vectors = browser_vectors(tmp.path());
+    let mut failures = Vec::new();
+    for (index, (name, edits, step)) in BROWSER_SEEDS.iter().enumerate() {
+        let mut text = source.clone();
+        for (from, to) in edits.iter() {
+            assert_eq!(
+                text.matches(from).count(),
+                1,
+                "seed {name:?}: anchor once: {from:?}"
+            );
+            text = text.replacen(from, to, 1);
+        }
+        let path = tmp.path().join(format!("browser-seed-{index}.js"));
+        fs::write(&path, text).unwrap();
+        let (passed, output) = run_browser_suite(&vectors, "chromium", Some(&path));
+        // Bun prints the failing source beside the error; the error line itself must name the step.
+        let error = |line: &&str| {
+            ["AssertionError", "Error:", "error:"]
+                .iter()
+                .any(|head| line.trim_start().starts_with(head))
+        };
+        match output
+            .lines()
+            .find(|line| error(line) && line.contains(step))
+        {
+            Some(line) if !passed => println!("seed {name:?} refused: {}", line.trim()),
+            _ => failures.push(format!(
+                "seed {name:?} was not refused at {step:?}:\n{output}"
+            )),
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));

@@ -536,13 +536,13 @@ impl Painter {
             bytes: vec![],
             commands: vec![],
         };
+        if self.resources.is_none() && self.base > u32::MAX - PIPELINES {
+            return Err("painter handle range exhausted".into());
+        }
         let id = self.id();
         let r = if let Some(r) = self.resources {
             r
         } else {
-            if self.base > u32::MAX - PIPELINES {
-                return Err("painter handle range exhausted".into());
-            }
             let r = Resources {
                 base: self.base,
                 generation: device.generation(),

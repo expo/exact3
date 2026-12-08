@@ -5,6 +5,7 @@ builds = "The linking oracle invokes Cargo with its product build settings."
 exclusive = ["build-directory"]
 
 gate = false
+daily = true
 platform = "linux"
 hourly_seconds = 1420
 

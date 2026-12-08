@@ -3,6 +3,7 @@ hourly_seconds = 333.0
 builds = "Builds the selected Canvas fixture in the resident and release UIKit products."
 exclusive = ["build-directory", "simulator", "target/skelios/rust-canvas-product"]
 gate = false
+daily = true
 platform = "macos"
 package = "exact-session-ios"
 paths = ["apple", "scene", "session/ios", "engine/interim", "apps/caltrain", "toolchain/device"]

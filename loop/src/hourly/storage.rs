@@ -126,27 +126,38 @@ pub(super) fn open(root: &Path) -> std::result::Result<Option<OwnedFd>, String> 
 pub(super) fn prune_before_run(
     root: &Path,
     cache: &Path,
-    records: &Path,
     units: &crate::units::Units,
-    targets: &[Option<String>],
+    targets: &[String],
     pruning: super::Pruning,
 ) -> std::result::Result<(), String> {
     use super::Pruning;
-    let live: std::collections::HashSet<_> = targets.iter().flatten().map(String::as_str).collect();
+    let live: std::collections::HashSet<_> = targets.iter().map(String::as_str).collect();
     if live.is_empty() {
         eprintln!("hourly prune: skipped because no private targets are live");
     } else if let Some(directory) = open(root)? {
-        let protected = [
+        // Every tier's records, so one tier's prune never removes another's records or logs.
+        let mut owned: Vec<(String, PathBuf)> = Vec::new();
+        for name in super::Tier::EVERY.map(super::Tier::records) {
+            owned.push((format!("{name} record directory"), cache.join(name)));
+            let subset = format!("{name}-subset");
+            owned.push((format!("{name} subset record directory"), cache.join(subset)));
+        }
+        for (label, child) in [
+            ("receipt directory", "receipts"),
+            ("qualification record directory", "qualifications"),
+            ("qualification input directory", "qualification-inputs"),
+            ("failed qualification directory", "failed-qualifications"),
+        ] {
+            owned.push((label.into(), cache.join(child)));
+        }
+        owned.push(("shared preparation directory".into(), super::shared_products(root)));
+        let protected: Vec<_> = [
             ("Cargo target directory", units.target.as_path()),
             ("Cargo build directory", units.build.as_path()),
-            ("hourly record directory", records),
-            ("hourly subset record directory", &cache.join("hourly-subset")),
-            ("receipt directory", &cache.join("receipts")),
-            ("qualification record directory", &cache.join("qualifications")),
-            ("qualification input directory", &cache.join("qualification-inputs")),
-            ("failed qualification directory", &cache.join("failed-qualifications")),
-            ("shared preparation directory", &super::shared_products(root)),
-        ];
+        ]
+        .into_iter()
+        .chain(owned.iter().map(|(label, path)| (label.as_str(), path.as_path())))
+        .collect();
         let pruned = prune(directory, &live, &protected).map_err(|e| {
             format!("hourly-prune: cannot prune target/hourly ({e}). Check the reported path before retrying.")
         })?;

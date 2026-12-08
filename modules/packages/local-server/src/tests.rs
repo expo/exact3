@@ -320,3 +320,48 @@ fn native_local_server_host_matches_l1_trace_parity_and_enforces_web_refusal() {
         Err(DoorError::DeclaredRefusal { .. })
     ));
 }
+
+/// An Android app that links `loopback` asks for `INTERNET`, which an `AF_INET` listener
+/// needs even on loopback; `ipc`, which has no Android adapter, is refused there.
+#[test]
+fn loopback_on_android_contributes_the_internet_permission() {
+    use exact_module_schema::closure::{
+        solve_closure, AppModulePlan, ArtifactKind, ArtifactPlan, EmbedMode,
+    };
+    use std::collections::BTreeSet;
+    let s = schema();
+    let android_permissions = |slice: &str| -> Result<Vec<String>, String> {
+        let plan = AppModulePlan {
+            app_id: "app.example".into(),
+            target: Target::Android,
+            profile: DistributionProfile::AppStore,
+            embed_mode: EmbedMode::Standalone,
+            selected_providers: BTreeMap::new(),
+            config_values: BTreeMap::new(),
+            acknowledged_privileged: BTreeSet::new(),
+            artifacts: vec![ArtifactPlan {
+                kind: ArtifactKind::MainExecutable,
+                id: "main".into(),
+                reached_symbols: vec![],
+                link_ahead_slices: vec![(PACKAGE_ID.into(), slice.into())],
+                opted_in_activation_roots: vec![],
+            }],
+        };
+        let closure = solve_closure(&[&s], &plan).map_err(|e| format!("{e:?}"))?;
+        Ok((closure.contributions.iter())
+            .filter_map(|c| match c {
+                BundleContribution::AndroidPermission { name } => Some(name.clone()),
+                _ => None,
+            })
+            .collect())
+    };
+    assert_eq!(
+        android_permissions("loopback").unwrap(),
+        ["android.permission.INTERNET"]
+    );
+    let refused = android_permissions("ipc").unwrap_err();
+    assert!(
+        refused.contains("local IPC sockets have no Android adapter"),
+        "{refused}"
+    );
+}

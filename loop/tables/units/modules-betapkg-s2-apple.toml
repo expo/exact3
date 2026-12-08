@@ -1,0 +1,34 @@
+check = "cargo test -p exact-module-registry --test betapkg_s2_apple -- --include-ignored --test-threads=1"
+builds = "Compiles the Beta Apple Swift slices for the iOS Simulator, builds the clipboard and local-server Rust cores for the Simulator, and runs behavioural probes and W1 seeds on a Simulator device the test creates and deletes."
+hourly_seconds = 600.0
+
+exclusive = ["simulator"]
+simulator_slots = 1
+
+gate = false
+daily = true
+platform = "macos"
+
+package = "exact-module-registry"
+
+paths = [
+  "modules/apple-runtime",
+  "modules/packages/auth-session/swift",
+  "modules/packages/background/swift",
+  "modules/packages/clipboard/swift",
+  "modules/packages/device/swift",
+  "modules/packages/keyboard/swift",
+  "modules/packages/local-auth/swift",
+  "modules/packages/local-server/swift",
+  "modules/packages/media/swift",
+  "modules/packages/notifications/swift",
+  "modules/packages/oauth/swift",
+  "modules/packages/photos/swift",
+  "modules/packages/sign-in/swift",
+  "modules/packages/webview/swift",
+  "modules/registry/declarations/webview.json",
+  "modules/registry/tests/betapkg_s2_apple.rs",
+  "modules/registry/tests/betapkg_s2_apple",
+]
+
+reason = "Run the Swift 6 iphonesimulator compilation of every Beta slice, the Simulator probes and their W1 seeds in the daily tier."

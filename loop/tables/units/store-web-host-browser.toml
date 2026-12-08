@@ -1,12 +1,17 @@
 prepare = "bun install --frozen-lockfile && cargo build -p exact-store-web-host --profile web --target wasm32-unknown-unknown && cargo build -p exact-store-web-host --target wasm32-unknown-unknown && cargo build -p exact-store-web-host --example named"
-check = "EXACT_STORE_READINGS=1 EXACT_STORE_ENGINES=chromium,firefox,webkit bun test store/web-host/tests/browser.test.mjs"
+check = "EXACT_STORE_READINGS=1 EXACT_STORE_ENGINES=chromium,firefox bun test store/web-host/tests/browser.test.mjs"
 
 gate = false
-hourly_seconds = 1100.0
+# defects-web-chrome and defects-web-firefox run its Chromium and Firefox legs each hour.
+daily = true
+platform = "linux"
+# Apportioned from the three-engine estimate of 1,100 s: the 475 s owner explorer runs with
+# Chromium, and each engine takes a third of the rest.
+hourly_seconds = 892.0
 
 paths = ["store/web-host", "store/api", "store/files", "store/memory", "store/web", "tools/browser/launch.mjs", "tools/browser/agent-playwright.mjs", "tools/browser/paths.mjs"]
 
 builds = "Preparation builds the release and development Wasm publications and the reference example into the shared build directory, where the test reads the publications and asks Cargo for the example."
 exclusive = ["browser", "build-directory", "bun-install"]
 
-reason = "Real workers compare the release and development stores with the reference answers, refuse seeded file faults, count bridge work, read the 64,000-row shapes and read what an open costs over a 4 MiB log at each shape. Two pages of one profile hand the store over through the owner, and seeded owners are refused, each seed of one changed expression by its own case. A private window of each engine is given the store its directory call allows."
+reason = "Real workers compare the release and development stores with the reference answers, refuse seeded file faults, count bridge work, read the 64,000-row shapes and read what an open costs over a 4 MiB log at each shape. Two pages of one profile hand the store over through the owner, and seeded owners are refused, each seed of one changed expression by its own case. A private window of each engine is given the store its directory call allows, and the owner explorer runs its wider rows. Both engines and the owner explorer run here, on Linux, daily; each hour defects-web-chrome runs the Chromium leg and defects-web-firefox the Firefox leg, and WebKit runs in store-web-host-browser-webkit on macOS, daily."

@@ -6,6 +6,7 @@ builds = "The script can compile generated app or oracle products through Cargo.
 exclusive = ["build-directory", "browser", "bun-install"]
 
 gate = false
+platform = "linux"
 
 package = "exact-static-web"
 

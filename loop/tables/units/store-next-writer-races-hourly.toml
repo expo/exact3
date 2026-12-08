@@ -1,6 +1,7 @@
 check = "cargo test --release -p exact-store-conformance -p exact-store-file-host next_races -- --ignored --nocapture"
 
 gate = false
+daily = true
 # 137 s for SQLite and 58 s for native format 2 in one invocation on the shared Mac.
 hourly_seconds = 195.0
 requires = ["test \"$(uname -s)\" = Darwin || test \"$(uname -s)\" = Linux"]

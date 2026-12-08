@@ -796,12 +796,7 @@ fn game_shader_keyed_bundles() {
 #[ignore = "builds the native Drift window for release; a keyed product still holds its text"]
 fn game_text_in_products() {
     let built = std::process::Command::new("cargo")
-        .args([
-            "build",
-            "--release",
-            "--manifest-path",
-            "../../Cargo.toml",
-        ])
+        .args(["build", "--release", "--manifest-path", "../../Cargo.toml"])
         .args(["-p", "exact-game-native", "--example", "drift"])
         .args(["--message-format=json-render-diagnostics"])
         .output()

@@ -17,7 +17,8 @@ fn only_rows_that_declare_linux_leave_the_real_macos_command_list() {
     let declared: std::collections::BTreeSet<&str> = units
         .units
         .iter()
-        .filter(|u| u.platform == Some(Platform::Linux) && scheduled.contains(&u.id.as_str()))
+        .filter(|u| u.platform == Some(Platform::Linux) && !u.daily)
+        .filter(|u| scheduled.contains(&u.id.as_str()))
         .map(|u| u.id.as_str())
         .collect();
     let moved: std::collections::BTreeSet<&str> =
@@ -25,7 +26,9 @@ fn only_rows_that_declare_linux_leave_the_real_macos_command_list() {
     assert_eq!(moved, declared);
     let mut index = 0;
     expected.retain_mut(|command| {
-        command.units.retain(|id| !declared.contains(id.as_str()));
+        command.units.retain(|id| {
+            !declared.contains(id.as_str()) && units.units.iter().any(|u| u.id == *id && !u.daily)
+        });
         index += 1;
         index <= MAIN_WORKSPACE.len() || !command.units.is_empty()
     });
@@ -35,6 +38,44 @@ fn only_rows_that_declare_linux_leave_the_real_macos_command_list() {
     for (host, commands) in [("macOS", &macos), ("Linux", &linux)] {
         println!("{host}");
         super::Dispatch::new(root, &units, commands).announce(&units, commands);
+    }
+}
+
+#[test]
+fn a_hostless_row_runs_on_macos_and_linux_refuses_apple_rows_and_unbudgeted_timing() {
+    let repo = crate::tests::Repo::new();
+    let row = |platform: &str, holds: &str| {
+        format!("---\ncheck = \"true # row\"\ngate = false\n{platform}paths = [\"leaf\"]\n{holds}")
+    };
+    let linux = "platform = \"linux\"\n";
+    let apple = "row-000: a row that holds the simulator or an Apple cache runs on macOS; remove platform = \"linux\"";
+    for holds in [
+        "exclusive = [\"simulator\"]\n",
+        "exclusive = [\"simulator\"]\nsimulator_slots = 1\n",
+        "exclusive = [\"cache:apple-fixture\"]\n",
+    ] {
+        repo.write_units(&row(linux, holds));
+        let error = Units::load(repo.directory.path(), None).err();
+        assert_eq!(error.as_deref(), Some(apple), "{holds}");
+        for platform in ["", "platform = \"macos\"\n"] {
+            repo.write_units(&row(platform, holds));
+            let units = Units::load(repo.directory.path(), None).unwrap();
+            assert_eq!(units.units[0].hourly_host(), Platform::Macos, "{platform}{holds}");
+        }
+    }
+    // A timed row is judged by the budget of the host it runs on, whichever way it got there.
+    let budget =
+        "row-000: set a positive linux_budget_ms before assigning a timed or quiet row to Linux";
+    for timed in ["budget_ms = 500\n", "measured_ms = 200\n", "quiet = true\n"] {
+        repo.write_units(&row("", timed));
+        let units = Units::load(repo.directory.path(), None).unwrap();
+        assert_eq!(units.units[0].hourly_host(), Platform::Macos);
+        assert!(commands_for(&units, Platform::Linux).iter().all(|c| c.units.is_empty()));
+        repo.write_units(&row(linux, timed));
+        assert_eq!(Units::load(repo.directory.path(), None).err().as_deref(), Some(budget));
+        repo.write_units(&row(linux, &format!("{timed}linux_budget_ms = 100\n")));
+        let units = Units::load(repo.directory.path(), None).unwrap();
+        assert_eq!(units.units[0].hourly_host(), Platform::Linux);
     }
 }
 
@@ -229,4 +270,43 @@ linux_budget_ms = 100
     assert_eq!(command.status, "passed");
     assert_eq!(command.readings_ms.len(), 1);
     assert!(!command.budget_judged);
+}
+
+#[test]
+fn a_linux_row_is_ordered_by_its_recorded_reading_as_a_macos_row_is() {
+    let repo = crate::tests::Repo::new();
+    let row = |name: &str, platform: &str| {
+        format!("---\ncheck = \"true # {name}\"\ngate = false\nplatform = \"{platform}\"\npaths = [\"leaf\"]\n")
+    };
+    let rows = ["short", "long", "budgeted"];
+    for platform in [Platform::Linux, Platform::Macos] {
+        let name = if platform == Platform::Linux { "linux" } else { "macos" };
+        let budgeted = format!("{}linux_budget_ms = 7000\n", row("budgeted", name));
+        repo.write_units(&format!("{}{}{budgeted}", row("short", name), row("long", name)));
+        let units = Units::load(repo.directory.path(), None).unwrap();
+        let commands: Vec<_> = commands_for(&units, platform)
+            .into_iter()
+            .filter(|c| rows.iter().any(|r| c.command == format!("true # {r}")))
+            .collect();
+        let reading = |r: &str, s: f64| {
+            format!("{{\"command\":\"true # {r}\",\"seconds\":{s},\"build_seconds\":0.0}}\n")
+        };
+        let text =
+            [reading("short", 5.0), reading("long", 50.0), reading("budgeted", 1.0)].concat();
+        let recorded = super::timings::Timings::parse_at("fixture.jsonl", &text, || {}).unwrap();
+        let seconds = |commands: &[Command]| -> Vec<(String, f64)> {
+            super::layout::jobs_with_timings(&units, commands, &recorded)
+                .into_iter()
+                .zip(commands)
+                .map(|(job, c)| (c.command.clone(), job.seconds))
+                .collect()
+        };
+        // A Linux row's budget, where it has one, orders it; otherwise its reading does.
+        let budget = if platform == Platform::Linux { 7.0 } else { 1.0 };
+        let mut got = seconds(&commands);
+        got.sort_by(|a, b| a.0.cmp(&b.0));
+        let expected = [("true # budgeted", budget), ("true # long", 50.0), ("true # short", 5.0)];
+        let expected: Vec<_> = expected.iter().map(|(c, s)| (c.to_string(), *s)).collect();
+        assert_eq!(got, expected, "{platform:?}");
+    }
 }

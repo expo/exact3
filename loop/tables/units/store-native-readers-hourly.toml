@@ -1,6 +1,7 @@
 check = "cargo test --release -p exact-store-file-host --features observe --lib native::explore_tests::readers_tests -- --ignored --nocapture --skip readers_reading"
 
 gate = false
+daily = true
 # The histories cut a modelled medium and judge the format, which is the same on every host,
 # so one platform runs them. Linux selects every test this filter selects on macOS.
 platform = "linux"

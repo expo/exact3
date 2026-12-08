@@ -2,6 +2,8 @@ check = "bun layout/corpus/src/draw-flex.mjs --seed 1186 --replay layout/corpus/
 requires = ["bun layout/parity/browser-page.mjs --probe"]
 gate = false
 platform = "linux"
+# An exhaustive sweep, four drawn corpora replayed whole, daily.
+daily = true
 paths = ["layout/corpus", "layout/api", "layout/flex"]
 exclusive = ["browser", "build-directory"]
 builds = "The draw builds the corpus reader once in release before rendering the sample, and once with debug assertions for the stack set, whose path counter only that build has."

@@ -6,6 +6,7 @@ builds = "The standalone trial compiles in its own workspace and target director
 exclusive = ["bun-install","simulator","build:trial:vectors"]
 
 gate = false
+daily = true
 platform = "macos"
 
 paths = ["trials/vectors"]

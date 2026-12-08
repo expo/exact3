@@ -38,10 +38,11 @@
 //! pipeline than its row names is refused.
 use super::*;
 
-#[path = "../../../census/fixtures/vulkan-validation.rs"]
+#[path = "../../../../game/tools/gpu-census/fixtures/vulkan-validation.rs"]
 mod vulkan_validation;
 
-const DEPTH_PROBE: &str = include_str!("../../../census/tests/native/depth_probe.wgsl");
+const DEPTH_PROBE: &str =
+    include_str!("../../../../game/tools/gpu-census/tests/native/depth_probe.wgsl");
 
 struct Fixture {
     shaders: Vec<BakedVulkanShader>,

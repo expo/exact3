@@ -181,11 +181,14 @@ pub fn schema() -> ModuleSchema {
                         Target::Web => Some(
                             "Web does not provide OS-scheduled headless background sync wakes (LLP 1209.003 D1)".into(),
                         ),
+                        Target::Android => Some(
+                            "Android serves scheduled sync only; background transfers have no Android adapter.".into(),
+                        ),
                         _ => None,
                     },
                     binding: (!matches!(t, Target::Tvos | Target::Web))
                         .then(|| format!("background_{}", t.as_str())),
-                    predicates: vec![],
+                    predicates: android_only(t, "sync"),
                     receipt_class: ReceiptClass::Unattended,
                 })
                 .collect(),
@@ -471,4 +474,15 @@ pub fn registered_sync_ids(durable: &Json) -> BTreeMap<String, u64> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// On Android, a predicate serving only `slice`; elsewhere none.
+fn android_only(target: Target, slice: &str) -> Vec<SupportPredicate> {
+    if target != Target::Android {
+        return vec![];
+    }
+    vec![SupportPredicate {
+        field: SLICE_PREDICATE.into(),
+        allowed_values: vec![slice.into()],
+    }]
 }

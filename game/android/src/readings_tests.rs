@@ -34,6 +34,7 @@ fn read_through_the_product(seed: Seed) -> Result<(), String> {
     let game = Registered {
         name: "drift",
         hosted: exact_game_drift::hosted_from_args,
+        bundle_sha256: None,
     };
     let made = if seed == Seed::NoObserver {
         game.make(None, Some(readings.frames()), |_| {})("{}", None, WallTime(0))

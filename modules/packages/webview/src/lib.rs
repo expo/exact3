@@ -608,7 +608,11 @@ pub fn schema() -> ModuleSchema {
                     doc: "Persistent partition ID to remove.".into(),
                 }],
                 result: TypeRef::Unit,
-                errors: vec!["GrantDenied".into(), "EphemeralAdminRefused".into()],
+                errors: vec![
+                    "GrantDenied".into(),
+                    "EphemeralAdminRefused".into(),
+                    "PartitionDeleteRefused".into(),
+                ],
                 resources: vec![ResourceKey::new(PACKAGE_ID, "partition-store")],
                 coordinators: vec![],
                 contention: ContentionPolicy::Queue,

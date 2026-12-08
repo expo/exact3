@@ -5,6 +5,7 @@ builds = "The viewport browser check builds its release and development fixture 
 exclusive = ["build-directory", "browser"]
 
 gate = false
+platform = "linux"
 
 package = "exact-static-web"
 

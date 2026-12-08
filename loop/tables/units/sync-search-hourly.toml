@@ -1,5 +1,6 @@
 check = "cargo test --release -p exact-sync-search -- --ignored --test-threads=1"
 gate = false
+daily = true
 hourly_seconds = 436
 package = "exact-sync-search"
 block_on_dependency_change = true

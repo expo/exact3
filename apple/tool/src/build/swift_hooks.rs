@@ -277,6 +277,7 @@ pub(super) struct SwiftHooks {
     pub captured_clock: bool,
     pub canvas: bool,
     pub worlds: bool,
+    pub world_surface: Option<String>,
     pub sdui: bool,
     pub canvas_field_events: bool,
     pub resident: bool,
@@ -487,7 +488,7 @@ impl SwiftHooks {
             out,
             "  @inline(__always) func canvasViewType() -> UIView.Type? {{ {canvas_type} }}"
         );
-        super::world::emit_swift_hooks(out, self.worlds);
+        super::world::emit_swift_hooks(out, self.worlds, self.world_surface.as_deref());
         if !self.heading {
             out.push_str("  @inline(__always) func headingFont(_ id: UInt32) -> UIFont? { nil }\n");
         }

@@ -1,6 +1,7 @@
 check = "cargo test -p exact-engine-wire"
 
 gate = false
+platform = "linux"
 
 package = "exact-engine-wire"
 

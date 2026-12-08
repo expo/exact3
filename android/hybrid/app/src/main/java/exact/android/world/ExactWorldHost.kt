@@ -7,11 +7,19 @@ import android.widget.FrameLayout
 import dev.exact.shell.ExactWorldSurface
 
 /**
- * Opt-in world host compiled only when an app declares embedded worlds (LLP 1221.000 D4.3).
- * Mounts ExactWorldSurface (libexact_surface.so) behind ExactCanvasView (libexact_android.so).
+ * Opt-in world host compiled only when an app declares embedded worlds
+ * (LLP 1221.000 D4.3, LLP 1225.004 D1/D4). Mounts ExactWorldSurface
+ * (libexact_surface.so) behind ExactCanvasView (libexact_android.so).
  */
 internal class ExactWorldHost {
-    private var surface: ExactWorldSurface? = null
+    companion object {
+        const val POST_ACCEPTED: Int = ExactWorldSurface.POST_ACCEPTED
+        const val POST_FULL: Int = ExactWorldSurface.POST_FULL
+        const val POST_OVERSIZED: Int = ExactWorldSurface.POST_OVERSIZED
+        const val POST_CLOSED: Int = ExactWorldSurface.POST_CLOSED
+    }
+
+    @Volatile private var surface: ExactWorldSurface? = null
     @Volatile private var latestJson: String? = null
 
     fun attach(
@@ -19,6 +27,7 @@ internal class ExactWorldHost {
         rootLayout: FrameLayout,
         canvasView: ExactCanvasView,
         onRecord: (String, String) -> Unit,
+        onWake: () -> Unit = {},
     ) {
         val game = try {
             activity.assets.open("world.name").bufferedReader().use { it.readText().trim() }
@@ -33,10 +42,12 @@ internal class ExactWorldHost {
             object : ExactWorldSurface.Listener {
                 override fun onReady() {
                     Log.i("ExactWorldHost", "world ready: $game")
+                    onWake()
                 }
 
                 override fun onFailure(message: String) {
                     Log.e("ExactWorldHost", "world failure ($game): $message")
+                    onWake()
                 }
 
                 override fun onRecord(json: String) {
@@ -51,10 +62,9 @@ internal class ExactWorldHost {
 
     fun latestRecord(): String? = latestJson
 
-    fun postMessage(target: String, text: String) {
-        if (target == "world") {
-            surface?.postMessage(text)
-        }
+    fun postMessage(target: String, text: String): Int {
+        if (target != "world") return POST_ACCEPTED
+        return surface?.postMessage(text) ?: POST_CLOSED
     }
 
     fun onStart() {
@@ -74,8 +84,9 @@ internal class ExactWorldHost {
     }
 
     fun onDestroy() {
-        surface?.onDestroy()
+        val old = surface
         surface = null
+        old?.onDestroy()
     }
 
     fun onWindowFocusChanged(hasFocus: Boolean) {

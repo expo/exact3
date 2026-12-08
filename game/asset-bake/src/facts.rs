@@ -6,10 +6,10 @@
 //! models (`EXAR` version 2) keep vertices in local joint space with inverse-bind
 //! matrices, so vertex-only normalization refuses them cleanly (`A-fit`).
 
-use crate::Fault;
 use crate::gltf::{self, BakedModel};
 use crate::wav;
-use exact_game_asset::model::{self, HEADER, ModelRecord, PART, VERTEX};
+use crate::Fault;
+use exact_game_asset::model::{self, ModelRecord, HEADER, PART, VERTEX};
 
 /// Geometric and structural summary extracted from a baked model record.
 #[derive(Clone, Debug, PartialEq)]

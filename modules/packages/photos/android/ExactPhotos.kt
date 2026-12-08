@@ -2,6 +2,8 @@ package exact.modules.exact_photos
 
 import android.content.Context
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.provider.OpenableColumns
 import androidx.activity.result.ActivityResultCaller
 import androidx.activity.result.ActivityResultLauncher
@@ -421,13 +423,25 @@ class ExactPhotosSession(
                 Quad(f, p, s, m)
             }
             stagingExecutor.shutdown()
-            single?.unregister()
-            multi?.unregister()
+            unregisterOnMain(single, multi)
             pick?.callback?.invoke(Result.failure(IllegalStateException("Destroyed")))
             for (file in files) {
                 file.delete()
             }
             stagingDir.deleteRecursively()
+        }
+    }
+
+    /**
+     * A launcher unregisters through its Lifecycle, which only the main thread may touch, and
+     * `destroy()` may come from any thread: off it, the unregistration is posted there.
+     */
+    private fun unregisterOnMain(vararg launchers: ActivityResultLauncher<PickVisualMediaRequest>?) {
+        val unregister = Runnable { launchers.forEach { it?.unregister() } }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            unregister.run()
+        } else {
+            Handler(Looper.getMainLooper()).post(unregister)
         }
     }
 

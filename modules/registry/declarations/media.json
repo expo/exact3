@@ -25,6 +25,22 @@
       "slice": "audio"
     },
     {
+      "answers": "RecordingOutput",
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "media.microphone"
+        }
+      ],
+      "name": "stopAudioRecording",
+      "options": {},
+      "result": {
+        "kind": "named",
+        "name": "RecordingOutput"
+      },
+      "slice": "audio"
+    },
+    {
       "answers": "string",
       "grants": [
         {

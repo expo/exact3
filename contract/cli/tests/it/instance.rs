@@ -273,20 +273,37 @@ fn a_route_screen_owning_a_host_source_is_refused_outside_its_outlet() {
     );
 }
 
-/// A view `match` arm, like a `for` row, has instances no root row can own
-/// yet: a component that owns a request is refused there by name, and
-/// compiles outside it.
+/// A view `match` arm owns the requests of a component used in it: each
+/// use's resource is gated, and mounted, on its arm alone showing (runner's
+/// `component_match_arms` switches arms at run time). What an arm binds has
+/// no value at the root, so a request that reads it is refused by name,
+/// whatever root name it shadows; so is a mutation, which an arm unmounts.
 #[test]
-fn a_child_owning_a_request_in_a_view_match_arm_is_refused() {
+fn a_child_owning_a_request_in_a_view_match_arm_is_gated_on_its_arm() {
     let app = |body: &str| {
-        format!("shape S {{\n  id: string\n}}\nenum Mode {{\n  Idle\n  Busy\n}}\ncomponent App {{\n  state m: Mode = Mode.Idle\n  view {{\n    column {{\n{body}    }}\n  }}\n}}\ncomponent Row(k: string) {{\n  resource s = s(k) as shape S\n  view {{\n    text(s.id)\n  }}\n}}\n")
+        format!("shape S {{\n  id: string\n}}\nenum Mode {{\n  Idle\n  Busy(n: string)\n}}\ncomponent App {{\n  state m: Mode = Mode.Idle\n  state n = \"root\"\n  view {{\n    column {{\n{body}    }}\n  }}\n}}\ncomponent Row(k: string) {{\n  resource s = s(k) as shape S\n  view {{\n    text(s.id)\n  }}\n}}\n")
     };
-    let plan = contract::compile(&app("      Row(k=\"a\")\n")).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(plan.resources.len(), 1);
-    let arm = "      match m {\n        case Idle { Row(k=\"a\") }\n        case Busy { text(\"busy\") }\n      }\n";
-    let e = contract::compile(&app(arm)).unwrap_err();
+    let arms = "      match m {\n        case Idle { Row(k=\"a\") }\n        case Busy(n) { Row(k=\"b\") }\n      }\n";
+    let plan = contract::compile(&app(arms)).unwrap_or_else(|e| panic!("{e}"));
+    let gates: Vec<u32> = plan.resources.iter().map(|r| r.gate.len).collect();
+    assert_eq!(gates, [2, 2], "a gate and a mount entry for each arm's use");
+    // Seed: the request reads the arm's binding, which shadows a root state.
+    let anchor = "Row(k=\"b\")";
+    assert_eq!(arms.matches(anchor).count(), 1, "the seed's anchor");
+    let e = contract::compile(&app(&arms.replace(anchor, "Row(k=n)"))).unwrap_err();
+    assert_eq!(e.id, "syntax-child-request-state", "{e}");
+    assert!(
+        e.message
+            .contains("reads `n`, which this use's arm owns or binds"),
+        "{}",
+        e.message
+    );
+    // Seed: the component owns a mutation too.
+    let owner = "  resource s = s(k) as shape S\n";
+    let sends = format!("{owner}  mutation sent as shape S\n");
+    let e = contract::compile(&app(arms).replace(owner, &sends)).unwrap_err();
     assert_eq!(e.id, "syntax-child-request-place", "{e}");
-    assert!(e.message.contains("a `match` arm"), "{}", e.message);
+    assert!(e.message.contains("owns mutation `sent`"), "{}", e.message);
 }
 
 /// A route's screen that owns a mutation is told what unmounts it, a route

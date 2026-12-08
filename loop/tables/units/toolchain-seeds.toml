@@ -5,6 +5,7 @@ builds = "Each seed patch is applied to a scratch copy of the tree, which Cargo 
 exclusive = ["target/toolchain-seeds"]
 
 gate = false
+daily = true
 
 paths = ["toolchain", "cli/src/ops/update.rs"]
 

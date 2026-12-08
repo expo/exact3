@@ -24,6 +24,9 @@ pub type Hosted = fn(&str, Option<&[u8]>) -> Result<HostedWorld, Refusal>;
 pub struct Registered {
     pub name: &'static str,
     pub hosted: Hosted,
+    /// Optional 64-character hex SHA-256 digest pinning the complete `EXGSKEY1` + manifest
+    /// shader bundle before `ShaderKeys::decode` (LLP 1225.000 D3, LLP 1225.001 D2).
+    pub bundle_sha256: Option<&'static str>,
 }
 
 /// The game the launch names; a launch with no name takes the first registered
@@ -66,8 +69,12 @@ impl Registered {
         wrap: impl FnOnce(Box<dyn World<DeviceEvent>>) -> Box<dyn World<DeviceEvent>> + 'a,
     ) -> impl FnOnce(&str, Option<&[u8]>, WallTime) -> Result<Made<DeviceEvent>, Refusal> + 'a {
         let hosted = self.hosted;
+        let bundle_sha256 = self.bundle_sha256;
         move |args, kept, now| {
             let mut world = hosted(args, bundle)?;
+            if let Some(hex) = bundle_sha256 {
+                world = world.with_bundle_sha256_hex(hex)?;
+            }
             prepare(&mut world);
             Ok(match world.into_made(kept, now)? {
                 Made::Ready { world, occupancy } => Made::Ready {

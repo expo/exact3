@@ -1,0 +1,29 @@
+check = "bun test modules/registry/tests/betapkg_web_browser.test.mjs"
+hourly_seconds = 60.0
+
+gate = false
+daily = true
+platform = "macos"
+exclusive = ["browser"]
+requires = ["command -v bun"]
+
+paths = [
+  "modules/packages/auth-session/web",
+  "modules/packages/background/web",
+  "modules/packages/clipboard/web",
+  "modules/packages/device/web",
+  "modules/packages/keyboard/web",
+  "modules/packages/local-auth/web",
+  "modules/packages/local-server/web",
+  "modules/packages/media/web",
+  "modules/packages/notifications/web",
+  "modules/packages/oauth/web",
+  "modules/packages/photos/web",
+  "modules/packages/sign-in/web",
+  "modules/packages/webview/web",
+  "modules/registry/tests/betapkg_web_browser.test.mjs",
+  "modules/registry/tests/betapkg_web_browser",
+  "tools/browser/launch.mjs",
+]
+
+reason = "Run the thirteen Beta Web adapters in real Chromium and Firefox pages under a no-eval policy, with their W1 seeds, in the daily tier."

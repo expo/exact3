@@ -1,6 +1,6 @@
 //! Unified WGSL for sprites, signed-distance shapes, and built-in bitmap digits.
 
-use exact_game_core::data::{Replaced, text};
+use exact_game_core::data::{text, Replaced};
 
 /// `depth_2d` is the 2D depth rule: a look's clip depth times `1 + layer / 2^22`,
 /// its layer clamped to -127..=127, and a point on or inside the near plane kept there

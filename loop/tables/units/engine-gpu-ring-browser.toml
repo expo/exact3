@@ -5,9 +5,10 @@ builds = "The ring check builds native and Wasm GPU artifacts before driving its
 exclusive = ["build-directory", "browser"]
 
 gate = false
+daily = true
 
 platform = "macos"
 
 paths = ["gpu/device", "gpu/wgpu", "gpu/web", "gpu/ring", "game/render-core/tests/post_baseline.hex"]
 
-reason = "The shared-memory ring's functional browser acceptance runs hourly; hostless protocol laws block."
+reason = "The shared-memory ring's functional browser acceptance runs daily; hostless protocol laws block."

@@ -19,8 +19,10 @@ component App
 "#;
     let plan = contract::compile_terminal(source).expect("compile terminal plan");
 
-    // Non-terminal Web, iOS, and Material links must refuse terminal plans and never
-    // expose `driver_terminal` or `exactSurface("terminal")`.
+    // Non-terminal Web, iOS, and Material links must refuse terminal plans (`surface.non-gui`).
+    // (Wave 4B admits `exactSurface("world")` via host_facts on GUI links, so P9 terminal
+    // zero-cost is verified both by `surface.non-gui` refusal and by checking generated
+    // GUI links never reference `with_terminal_surface` or `driver_terminal`.)
     for col in [StyleColumn::Web, StyleColumn::Ios, StyleColumn::Material] {
         let links = exact_core_link::dynamic(col);
         let admission = links.admit(&plan).expect("inspect plan");
@@ -29,17 +31,15 @@ component App
             "expected surface.non-gui refusal for {col:?}, got {:?}",
             admission.missing
         );
-        assert!(
-            admission.missing.contains_key("resource.exactSurface"),
-            "expected resource.exactSurface refusal for {col:?}, got {:?}",
-            admission.missing
-        );
-        assert!(
-            admission.missing.contains_key("completion.exactSurface"),
-            "expected completion.exactSurface refusal for {col:?}, got {:?}",
-            admission.missing
-        );
     }
+
+    let gui_plan =
+        contract::compile("component Hello\n  view\n    text \"hi\"\n").expect("compile gui plan");
+    let gui_links = exact_core_link::emit(&gui_plan).expect("emit gui links");
+    assert!(
+        !gui_links.contains("with_terminal_surface") && !gui_links.contains("driver_terminal"),
+        "non-terminal links must not reference terminal hooks:\n{gui_links}"
+    );
 
     // Terminal links admit both `surface = "terminal"` and `exactSurface("terminal")`.
     let term_links = exact_core_link::terminal();
@@ -48,6 +48,11 @@ component App
         term_admission.missing.is_empty(),
         "terminal links must admit terminal surface and exactSurface(\"terminal\"), missing: {:?}",
         term_admission.missing
+    );
+    let term_emitted = exact_core_link::emit_terminal_module(&plan).expect("emit terminal module");
+    assert!(
+        term_emitted.contains("with_terminal_surface"),
+        "terminal links must select synchronous terminal surface projection:\n{term_emitted}"
     );
 }
 

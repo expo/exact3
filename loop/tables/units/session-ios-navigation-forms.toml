@@ -48,6 +48,7 @@ builds = "The shell captures a Cargo test's output, so Cargo builds inside a com
 exclusive = ["simulator", "browser"]
 prebuilt = ["cache:apple-resident", "cache:apple-simulator"]
 gate = false
+daily = true
 platform = "macos"
 package = "exact-session-ios"
 paths = ["apple", "session/ios", "session/host", "engine", "scene", "loader", "apps/navigation-forms"]

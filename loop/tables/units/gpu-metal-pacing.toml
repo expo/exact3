@@ -4,6 +4,7 @@ builds = "Cargo uses the standalone GPU workspace target, in the development and
 exclusive = ["build-directory"]
 
 gate = false
+daily = true
 
 platform = "macos"
 

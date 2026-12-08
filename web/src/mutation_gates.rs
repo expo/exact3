@@ -107,3 +107,59 @@ pub(crate) fn guard_gates(plan: &Plan, runtime: String, keyed: bool) -> Checked<
         ),
     )
 }
+
+/// A resource row's `gate` property, called as its method. A component-owned
+/// resource's second gate entry says whether its instance is mounted (LLP
+/// 1191 S4b): while it is false the row shows `stand_in` again, as the
+/// runner's does, so an instance mounted again shows none of the old one's
+/// answer. Closing the gate already lets the request go. A row with one
+/// entry, or none, keeps its arrow and its bytes.
+pub(crate) fn resource_gate(gates: &[String], stand_in: &str) -> String {
+    match gates {
+        [gate, mounted] => {
+            format!("function(){{if(!({mounted}))this.value={stand_in};return {gate}}}")
+        }
+        _ => format!("()=>{}", gates.first().map_or("true", String::as_str)),
+    }
+}
+
+/// [`resource_gate`] for a family row of the keyed runtime, called as the
+/// family's method with an entry's item. A mounted entry's family is never a
+/// list (a lifted resource is refused one), so its one member is the row
+/// that holds the answer, and the member shows `initial()` again while the
+/// instance is unmounted. A row with one entry, or none, keeps its arrow.
+pub(crate) fn keyed_gate(gates: &[String]) -> String {
+    match gates {
+        [gate, mounted] => format!(
+            "function(p0){{if(!({mounted}))for(const i of this.members)resources[i].value=this.initial();return {gate}}}"
+        ),
+        _ => format!("p0=>{}", gates.first().map_or("true", String::as_str)),
+    }
+}
+
+#[cfg(test)]
+mod resource_gate_tests {
+    use super::resource_gate;
+
+    #[test]
+    fn only_a_row_with_a_mount_entry_puts_its_stand_in_back() {
+        assert_eq!(resource_gate(&[], "0"), "()=>true");
+        assert_eq!(resource_gate(&["s0".into()], "0"), "()=>s0");
+        let mounted = resource_gate(&["s0&&s1".into(), "s0".into()], "\"\"");
+        assert_eq!(
+            mounted,
+            "function(){if(!(s0))this.value=\"\";return s0&&s1}"
+        );
+    }
+
+    #[test]
+    fn only_a_keyed_row_with_a_mount_entry_puts_its_members_back() {
+        use super::keyed_gate;
+        assert_eq!(keyed_gate(&[]), "p0=>true");
+        assert_eq!(keyed_gate(&["s0".into()]), "p0=>s0");
+        assert_eq!(
+            keyed_gate(&["s0&&s1".into(), "s0".into()]),
+            "function(p0){if(!(s0))for(const i of this.members)resources[i].value=this.initial();return s0&&s1}"
+        );
+    }
+}

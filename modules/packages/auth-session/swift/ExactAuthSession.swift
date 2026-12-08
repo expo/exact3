@@ -53,9 +53,11 @@ public final class ExactAuthSessionSlice: ExactAuthSessionCoreSlice, Sendable {
   /// Parses `rawUrl` via `URLComponents`, rejects userinfo (`user`/`password`), and allows only
   /// `https:` or strict loopback `http:` (`127.0.0.1`, `::1`, or `localhost`).
   public static func validateAuthUrl(_ rawUrl: String) throws -> URL {
+    // `URLComponents` keeps an IPv6 literal's brackets (`[::1]`).
     guard let components = URLComponents(string: rawUrl),
       let scheme = components.scheme?.lowercased(),
-      let host = components.host?.lowercased(),
+      let host = components.host?.lowercased().trimmingCharacters(
+        in: CharacterSet(charactersIn: "[]")),
       !host.isEmpty,
       components.user == nil,
       components.password == nil,

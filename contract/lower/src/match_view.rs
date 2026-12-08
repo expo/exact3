@@ -499,18 +499,11 @@ impl Lowerer<'_> {
             None
         };
 
-        if let Some(sites) = &mut self.sites {
-            sites.region(tag, span, self.components.active_instance);
-        }
-
         if arms.len() == 1 {
             // Single-arm match (e.g. 1-variant enum or single `_`): wrap in one `When(true)`
             // so `Owner::Arm { tag, arm: 0 }` still owns a real `ArmsId`.
             let cond = self.b.constant(&Value::Bool(true));
-            let unit = self.b.constant(&Value::Unit);
-            let (_r, plan_arms) =
-                self.b
-                    .region(RegionKind::When, parent, arm, order, cond, unit, 2);
+            let plan_arms = self.match_region(tag, span, parent, arm, order, cond);
             return self.lower_match_arm_body(
                 tag,
                 0,
@@ -527,6 +520,7 @@ impl Lowerer<'_> {
 
         self.lower_match_arm_chain(
             tag,
+            span,
             0,
             arms,
             &kind,
@@ -545,6 +539,7 @@ impl Lowerer<'_> {
     fn lower_match_arm_chain(
         &mut self,
         tag: u32,
+        span: Span,
         idx: usize,
         arms: &[ViewMatchArm],
         kind: &MatchSubject,
@@ -577,10 +572,7 @@ impl Lowerer<'_> {
             },
         )?;
         let cond_code = self.b.code(asm);
-        let unit = self.b.constant(&Value::Unit);
-        let (_r, plan_arms) =
-            self.b
-                .region(RegionKind::When, parent, arm, order, cond_code, unit, 2);
+        let plan_arms = self.match_region(tag, span, parent, arm, order, cond_code);
 
         self.lower_match_arm_body(
             tag,
@@ -614,6 +606,7 @@ impl Lowerer<'_> {
             else_scope.push_none();
             self.lower_match_arm_chain(
                 tag,
+                span,
                 idx + 1,
                 arms,
                 kind,
@@ -627,6 +620,27 @@ impl Lowerer<'_> {
                 parent_tag,
             )
         }
+    }
+
+    /// One `When` region of a view `match` and its site. A match of N arms
+    /// is N - 1 such regions, each declared by the `match` (`Sites::regions`).
+    fn match_region(
+        &mut self,
+        tag: u32,
+        span: Span,
+        parent: Option<NodesId>,
+        arm: Option<ArmsId>,
+        order: u32,
+        cond: Code,
+    ) -> Vec<ArmsId> {
+        let unit = self.b.constant(&Value::Unit);
+        let (_r, plan_arms) = self
+            .b
+            .region(RegionKind::When, parent, arm, order, cond, unit, 2);
+        if let Some(sites) = &mut self.sites {
+            sites.region(tag, span, self.components.active_instance);
+        }
+        plan_arms
     }
 
     #[allow(clippy::too_many_arguments)]

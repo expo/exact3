@@ -5,18 +5,18 @@
 //! calls it needs; this crate holds no unsafe code.
 
 use crate::host::{AndroidFrameHost, PlatformClocks};
-use crate::hosted::{Registered, chosen};
+use crate::hosted::{chosen, Registered};
 use crate::keys::android_keycode_to_physical;
 use crate::pump::{Lease, Pump};
 #[cfg(debug_assertions)]
 use crate::readings::DevelopmentReadings;
 use crate::save::AtomicSaveWriter;
-use crate::vulkan::{CAPABILITIES, Owner, VulkanSurface};
-use exact_android_shell::FrameHandle;
+use crate::vulkan::{Owner, VulkanSurface, CAPABILITIES};
 use exact_android_shell::android::{Boot, NativeWindow, Product};
+use exact_android_shell::FrameHandle;
 use exact_game_host::Refusal;
 use exact_game_hosted::DeviceEvent;
-use exact_game_mount::{FrameExecutor, Launch, Mount, channel};
+use exact_game_mount::{channel, FrameExecutor, Launch, Mount};
 use exact_gpu_vulkan::{AndroidWindow, VulkanFrameExecutor};
 use std::ffi::CString;
 use std::io::Read;

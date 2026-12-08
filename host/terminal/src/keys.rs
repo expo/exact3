@@ -193,6 +193,18 @@ impl Decoder {
                 }
                 self.state.out.push(TermInput::Key(Key::Named("Escape")));
                 start = i + 1;
+            } else if !self.state.pasting
+                && b == 0x1b
+                && matches!(work.get(i + 1), Some(b'\r' | b'\n'))
+            {
+                if start < i {
+                    self.parser.advance(&mut self.state, &work[start..i]);
+                }
+                self.state
+                    .out
+                    .push(TermInput::Key(Key::Chord("Alt+Enter".into())));
+                i += 1;
+                start = i + 1;
             }
             i += 1;
         }
@@ -277,7 +289,8 @@ impl vte::Perform for State {
             return;
         }
         let key = match byte {
-            b'\r' | b'\n' => Key::Named("Enter"),
+            b'\r' => Key::Named("Enter"),
+            b'\n' => Key::Ctrl('j'),
             b'\t' => Key::Named("Tab"),
             0x7f | 0x08 => Key::Named("Backspace"),
             0x1b => Key::Named("Escape"),
@@ -340,6 +353,23 @@ impl vte::Perform for State {
             self.pasting = false;
             let text = std::mem::take(&mut self.paste_buf);
             self.out.push(TermInput::Paste(text));
+            return;
+        }
+        // xterm modifyOtherKeys: ESC [ 27 ; mods ; code ~
+        if action == '~' && p.len() >= 3 && p[0] == 27 {
+            let mods = p[1];
+            let code = p[2];
+            let base = match code {
+                13 => Some("Enter".to_string()),
+                9 => Some("Tab".to_string()),
+                27 => Some("Escape".to_string()),
+                127 => Some("Backspace".to_string()),
+                32 => Some("Space".to_string()),
+                c => char::from_u32(u32::from(c)).map(|ch| ch.to_string()),
+            };
+            if let Some(base) = base {
+                self.out.push(TermInput::Key(format_modified(&base, mods)));
+            }
             return;
         }
         // Kitty keyboard protocol: ESC [ codepoint ; mods u

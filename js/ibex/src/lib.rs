@@ -106,30 +106,55 @@ pub fn verify_ibc_bytes(bytes: &[u8]) -> Result<(), RuntimeFault> {
     Ok(())
 }
 
-/// Where a verified artifact's last section ends: the function table, then the debug section
-/// (`IBC_FLAG_HAS_DEBUG`) and the capability manifest (`IBC_FLAG_CAP_MANIFEST`), each present
-/// only when its flag is set, in the order `ModuleBuilder::finish` writes them.
+/// IBC v2 layout sizes `ibex-bc` keeps private: a function's compact metadata entry, its
+/// overflow entry, and the debug header's bit for four-byte stream offsets.
+const SMALL_FUNC_META_SIZE: usize = 12;
+const OVERFLOW_FUNC_META_SIZE: usize = 28;
+const DEBUG_WIDE_OFFSETS: u32 = 1 << 31;
+
+/// Where a verified artifact's last section ends: the compact function table (its entries,
+/// the overflow entries and, under `IBC_FLAG_FUNC_PACKAGES`, a package id per function), then
+/// the debug section (`IBC_FLAG_HAS_DEBUG`) and the capability manifest
+/// (`IBC_FLAG_CAP_MANIFEST`), each present only when its flag is set, in the order
+/// `ModuleBuilder::finish` writes them. Where the debug section begins is read from
+/// `ModuleView::debug_section_off` as well; a disagreement means the sizes above no longer
+/// match the format, and the artifact is refused.
 fn ibc_end(view: &ibex_bc::ModuleView<'_>) -> Option<usize> {
-    use ibex_bc::format::FUNC_META_SIZE;
     let read = |at: usize| -> Option<usize> {
         let word = view.bytes.get(at..at.checked_add(4)?)?;
         Some(u32::from_le_bytes(word.try_into().ok()?) as usize)
     };
     let header = &view.header;
     let functions = header.num_functions as usize;
-    let mut end =
-        (header.funcs_off as usize).checked_add(functions.checked_mul(FUNC_META_SIZE)?)?;
+    let overflow_at =
+        (header.funcs_off as usize).checked_add(functions.checked_mul(SMALL_FUNC_META_SIZE)?)?;
+    let overflows = read(overflow_at)?;
+    let mut end = overflow_at
+        .checked_add(4)?
+        .checked_add(overflows.checked_mul(OVERFLOW_FUNC_META_SIZE)?)?;
+    if header.flags & ibex_bc::IBC_FLAG_FUNC_PACKAGES != 0 {
+        end = end.checked_add(functions.checked_mul(4)?)?;
+    }
     if header.flags & ibex_bc::IBC_FLAG_HAS_DEBUG != 0 {
-        let entries = read(end.checked_add(4)?)?;
-        let stride = if header.flags & ibex_bc::IBC_FLAG_DEBUG_FUNC_FILE != 0 {
-            ibex_bc::FUNC_DEBUG_ENTRY_SIZE
-        } else {
-            ibex_bc::LEGACY_FUNC_DEBUG_ENTRY_SIZE
-        };
-        end = end
-            .checked_add(8)?
-            .checked_add(functions.checked_mul(stride)?)?
-            .checked_add(entries.checked_mul(ibex_bc::LINE_ENTRY_SIZE)?)?;
+        if view.debug_section_off()? != end {
+            return None;
+        }
+        // A source string id, then the stream length with the wide-offsets bit.
+        let stream_word = read(end.checked_add(4)?)? as u32;
+        let stream = (stream_word & !DEBUG_WIDE_OFFSETS) as usize;
+        end = end.checked_add(8)?;
+        if stream > 0 {
+            let stride = if stream_word & DEBUG_WIDE_OFFSETS != 0 {
+                4
+            } else {
+                2
+            };
+            end = end.checked_add(functions.checked_add(1)?.checked_mul(stride)?)?;
+        }
+        if header.flags & ibex_bc::IBC_FLAG_DEBUG_FUNC_FILE != 0 {
+            end = end.checked_add(functions.checked_mul(4)?)?;
+        }
+        end = end.checked_add(stream)?;
     }
     if header.flags & ibex_bc::IBC_FLAG_CAP_MANIFEST != 0 {
         let caps = read(end.checked_add(4)?)?;

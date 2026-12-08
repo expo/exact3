@@ -1,0 +1,37 @@
+[package]
+name = "unbridled"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Minimal coding-agent TUI harness built on exact-terminal and OpenRouter"
+publish = false
+
+[[bin]]
+name = "unbridled"
+path = "src/main.rs"
+
+[[bin]]
+name = "ub"
+path = "src/bin/ub.rs"
+
+[dependencies]
+contract = { path = "../../contract/cli" }
+exact-js-api = { path = "../../js/api" }
+exact-js-ibex = { path = "../../js/ibex" }
+exact-js-ibex-compile = { path = "../../js/ibex-compile" }
+exact-js-value = { path = "../../js/value" }
+exact-markdown = { path = "../../markdown" }
+exact-plan = { path = "../../plan" }
+exact-terminal = { path = "../../host/terminal", features = ["dynamic-links", "ibex", "markdown", "png-images"] }
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "=3.4.0", default-features = false, features = ["rustls", "platform-verifier"] }
+
+[build-dependencies]
+contract = { path = "../../contract/cli" }
+exact-core-link = { path = "../../engine/core-link" }
+
+[dev-dependencies]
+contract = { path = "../../contract/cli" }
+exact-terminal = { path = "../../host/terminal", features = ["vt"] }

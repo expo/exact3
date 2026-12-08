@@ -1,0 +1,9 @@
+check = "cargo test -p unbridled"
+measured_ms = 500
+budget_ms = 1200
+readings_ms = [500, 500, 500, 500, 500]
+
+gate = true
+package = "unbridled"
+paths = ["apps/unbridled", "host/terminal"]
+reason = "Precompiled unbridled TUI harness plan build script and inline/OpenRouter/bash/btw VT100 integration suite."

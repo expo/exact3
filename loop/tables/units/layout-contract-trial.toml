@@ -9,6 +9,7 @@ builds = "The standalone trial compiles in its own workspace and target director
 exclusive = ["build:trial:layout-contract"]
 
 gate = false
+daily = true
 platform = "macos"
 
 paths = ["trials/layout-contract", "kernel", "vendor/taffy", "textflow", "runner", "plan", "contract/cli", "apps/hello", "apps/notes", "apps/web-fixture"]

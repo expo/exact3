@@ -1,6 +1,7 @@
 prepare = 'cargo test --release -p exact-collection-host --test seeds seeded_bad_descriptor_fails_to_build -- --ignored --exact --nocapture && bun install --frozen-lockfile && cargo build -p exact-store-web-host --profile web --target wasm32-unknown-unknown && cargo rustc -p exact-collection-host --example projected-collection --profile web --target wasm32-unknown-unknown -- -C link-arg=--strip-debug -C link-arg=--compress-relocations && cargo rustc -p exact-collection-host --lib --crate-type cdylib --profile web --target wasm32-unknown-unknown && cargo build -p exact-collection-host --lib --example projected-collection --target wasm32-unknown-unknown && cargo run --quiet -p exact-collection-host --example collection-browser-schedules > "${CARGO_TARGET_DIR:-target}/collection-schedules.json"'
 check = "bun test store/collection-host/tests/browser.test.mjs"
 gate = false
+daily = true
 package = "exact-collection-host"
 # Release and development together measured 61.809 s in Chromium, 184.375 s in
 # Firefox and 141.502 s in WebKit. Preparation and checks took 389.15 s overall.

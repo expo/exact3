@@ -1,0 +1,20 @@
+[package]
+name = "exact-game-plant-life-contract-web"
+description = "Embedded Contract HUD Web WASM entry for Plant Life (LLP 1225.003)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+exact-game-asset = { workspace = true }
+exact-game-core = { workspace = true }
+exact-game-plant-life = { path = "../plant-life", default-features = false }
+exact-game-render-core = { workspace = true }
+exact-game-session = { workspace = true }
+exact-game-web = { workspace = true }
+exact-game-web-sound = { path = "../../web/sound" }
+exact-game-web-store = { path = "../../web/store" }

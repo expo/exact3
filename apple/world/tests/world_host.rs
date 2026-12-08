@@ -564,12 +564,63 @@ fn c_abi_mount_pointer_post_take_anchors_haptics_and_close_lifecycle() {
     assert!(counters.released(), "the wake context is released once");
 }
 
+fn take_refusal_str(handle: *mut ExactWorldHandle) -> Option<String> {
+    let mut buf = vec![0u8; 1024];
+    let n = unsafe { exact_world_take_refusal(handle, buf.as_mut_ptr(), buf.len()) };
+    (n > 0).then(|| String::from_utf8(buf[..n].to_vec()).unwrap())
+}
+
 #[test]
 fn c_abi_refuses_a_surface_the_world_table_does_not_name() {
     let counters = Counters::new();
-    assert!(mount(b"garden", [100, 100], 1.0, &counters).is_null());
-    assert!(mount(&[0xff, 0xfe], [100, 100], 1.0, &counters).is_null());
-    assert_eq!(counters.releases.load(Ordering::SeqCst), 2);
+    let unknown = mount(b"garden", [100, 100], 1.0, &counters);
+    assert!(
+        !unknown.is_null(),
+        "unknown surface returns ended diagnostic handle"
+    );
+    assert!(unsafe { exact_world_ended(unknown) });
+    let msg = take_refusal_str(unknown).expect("exact surface refusal message");
+    assert!(msg.contains("garden"), "unexpected refusal: {msg}");
+    unsafe { exact_world_close(unknown) };
+
+    let bad_utf8 = mount(&[0xff, 0xfe], [100, 100], 1.0, &counters);
+    assert!(
+        !bad_utf8.is_null(),
+        "non-UTF-8 surface returns ended diagnostic handle"
+    );
+    assert!(unsafe { exact_world_ended(bad_utf8) });
+    let msg2 = take_refusal_str(bad_utf8).expect("UTF-8 refusal message");
+    assert!(msg2.contains("UTF-8"), "unexpected refusal: {msg2}");
+    unsafe { exact_world_close(bad_utf8) };
+
+    // Non-UTF-8 save_dir also returns an ended handle with diagnostic refusal.
+    let bad_dir: &[u8] = &[0xff, 0xfe];
+    let good_name = b"world";
+    let bad_dir_h = unsafe {
+        exact_world_mount(
+            good_name.as_ptr(),
+            good_name.len(),
+            bad_dir.as_ptr(),
+            bad_dir.len(),
+            std::ptr::null_mut(),
+            100,
+            100,
+            1.0,
+            counters.context(),
+            Some(on_signal),
+            Some(on_release),
+        )
+    };
+    assert!(!bad_dir_h.is_null());
+    assert!(unsafe { exact_world_ended(bad_dir_h) });
+    let msg3 = take_refusal_str(bad_dir_h).expect("save_dir UTF-8 refusal message");
+    assert!(
+        msg3.contains("save directory"),
+        "unexpected refusal: {msg3}"
+    );
+    unsafe { exact_world_close(bad_dir_h) };
+
+    assert_eq!(counters.releases.load(Ordering::SeqCst), 3);
     assert_eq!(counters.signals.load(Ordering::SeqCst), 0);
 }
 
@@ -899,7 +950,14 @@ fn c_abi_refuses_a_layer_it_cannot_configure() {
             Some(on_release),
         )
     };
-    assert!(handle.is_null());
+    assert!(
+        !handle.is_null(),
+        "off-main layer returns ended diagnostic handle"
+    );
+    assert!(unsafe { exact_world_ended(handle) });
+    let why = take_refusal_str(handle).expect("off-main refusal");
+    assert!(why.contains("main thread"), "unexpected refusal: {why}");
+    unsafe { exact_world_close(handle) };
     assert_eq!(counters.releases.load(Ordering::SeqCst), 1);
 }
 
@@ -1228,10 +1286,13 @@ fn panicking_tick_ends_world_reports_refusal_and_notifies_fault_sink() {
     );
     assert!(wake_count.load(Ordering::SeqCst) >= 1);
     let recorded = faults.lock().unwrap();
+    assert_eq!(
+        recorded.len(),
+        1,
+        "terminal fault sink must fire exactly once: {recorded:?}"
+    );
     assert!(
-        recorded
-            .iter()
-            .any(|msg| msg.contains("seeded tick overflow panic")),
+        recorded[0].contains("seeded tick overflow panic"),
         "fault sink must receive terminal panic refusal: {recorded:?}"
     );
     session.close();

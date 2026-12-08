@@ -496,18 +496,115 @@ fn pinned_sdk_matrix_on_ibex3() {
     ledger::run_matrix();
 }
 
-/// The pinned ibex3 refuses to compile a class field initializer whose arrow captures a
-/// binding from outside the function that holds the class: the defect that stops the effect
-/// and rpc fixtures at compile time. A pin that compiles it fails this test; then run the
-/// matrix and record its ledger again.
+/// The checked-in ledger holds fourteen passes. `protobuf` alone stops, by design: its
+/// encoder generates code with the `Function` constructor, which the hardened profile refuses.
 #[test]
-fn pinned_ibex_compile_refuses_a_class_field_capture() {
-    let source = "const g = 1;\nexport function m() { return class { x = () => g; }; }\n";
-    let refused = exact_js_ibex_compile::compile_module_graph("m.mjs", &[("m.mjs", source)])
-        .expect_err("the pinned compiler refuses the capture");
+fn the_ledger_holds_fourteen_passes_and_protobuf_refused_by_design() {
+    let recorded = ledger::recorded();
+    let names: Vec<&str> = recorded
+        .fixture
+        .iter()
+        .map(|row| row.name.as_str())
+        .collect();
+    let matrix = replay::matrix();
+    let pinned: Vec<&str> = matrix.bundle.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, pinned);
+    assert_eq!(
+        recorded.fixture.len(),
+        15,
+        "expected 15 pinned SDK fixtures"
+    );
+    let passed = recorded
+        .fixture
+        .iter()
+        .filter(|row| row.status == "pass")
+        .count();
+    assert_eq!(passed, 14, "expected 14 passing SDK fixtures");
+    let stopped: Vec<(&str, &str, &str)> = recorded
+        .fixture
+        .iter()
+        .filter(|row| row.status != "pass")
+        .map(|row| (row.name.as_str(), row.status.as_str(), row.stop.as_str()))
+        .collect();
+    assert_eq!(stopped.len(), 1, "{stopped:#?}");
+    assert_eq!((stopped[0].0, stopped[0].1), ("protobuf", "stop"));
     assert!(
-        refused.to_string().contains("missing captured binding"),
-        "{refused}"
+        stopped[0].2.starts_with(
+            "run: TypeError: Function constructor is disabled in capability-safe mode"
+        ),
+        "{stopped:#?}"
+    );
+    for name in ["effect", "rpc"] {
+        let row = recorded
+            .fixture
+            .iter()
+            .find(|row| row.name == name)
+            .unwrap();
+        assert_eq!(
+            (row.status.as_str(), row.burst_calls),
+            ("pass", 20),
+            "{name}"
+        );
+    }
+}
+
+/// Seed: a run that regresses `effect` to its previous compile stop, or changes `rpc`'s fuel
+/// by one, or loses the last fixture, is refused by the ledger comparison, naming each.
+#[test]
+fn a_regressed_run_is_refused_by_the_ledger() {
+    let recorded = ledger::recorded();
+    assert_eq!(
+        ledger::differences(&recorded, &recorded),
+        Vec::<String>::new()
+    );
+    let mut regressed = recorded.clone();
+    for row in &mut regressed.fixture {
+        match row.name.as_str() {
+            "effect" => {
+                row.status = "stop".into();
+                row.stop = "compile: invalid bytecode: ibex-compile failed for fixture.mjs: \
+                            missing captured binding"
+                    .into();
+                row.fuel = 0;
+                row.burst_calls = 0;
+            }
+            "rpc" => row.fuel += 1,
+            _ => {}
+        }
+    }
+    let lost = regressed.fixture.pop().unwrap();
+    let named: Vec<String> = ledger::differences(&recorded, &regressed)
+        .iter()
+        .map(|line| line.split(':').next().unwrap().to_owned())
+        .collect();
+    assert_eq!(named, ["effect", "rpc", lost.name.as_str()]);
+}
+
+/// The pinned ibex3 compiles and runs class field initializers that capture a binding from
+/// outside the function holding the class: an arrow, a nested function, and a static block
+/// of a class nested in a field. The previous pin refused each (`missing captured binding`),
+/// which stopped the effect and rpc fixtures at compile time.
+#[test]
+fn pinned_ibex_compile_runs_class_field_captures() {
+    let source = r#"const g = 1;
+export function m() {
+  const C = class {
+    a = () => g;
+    b = function () { return g + 10; };
+    c = class { static s; static { this.s = g + 100; } };
+  };
+  const o = new C();
+  return o.a() + o.b() + o.c.s;
+}
+"#;
+    let module = exact_js_ibex_compile::compile_module_graph("m.mjs", &[("m.mjs", source)])
+        .expect("the pinned compiler compiles the captures");
+    let mut engine = exact_js_ibex::IbexEngine::new(replay::hardened_config()).unwrap();
+    let outcome = exact_js_api::JsEngine::call_stateless(&mut engine, &module, "m", &[], None)
+        .expect("the captures run");
+    assert_eq!(
+        exact_plan::Value::from_bytes(&outcome.value_bytes).unwrap(),
+        exact_plan::Value::Number(113.0)
     );
 }
 

@@ -3,6 +3,7 @@ hourly_seconds = 250.0
 builds = "Builds the staged app query carrier, drawer roster and selected resident product."
 exclusive = ["build-directory", "simulator", "cache:carrier", "target/skelios/rust-canvas-product"]
 gate = false
+daily = true
 platform = "macos"
 package = "exact-session-ios"
 paths = ["session/ios", "session/host", "engine", "apple", "scene", "apps/caltrain"]

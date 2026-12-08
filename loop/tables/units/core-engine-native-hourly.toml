@@ -2,6 +2,7 @@ check = "env RUSTFLAGS='--cfg exact_native' cargo test -p exact-core-engine --li
 builds = "Compile the native carrier and applied scene reader together."
 exclusive = ["build-directory"]
 gate = false
+platform = "linux"
 package = "exact-core-engine"
 paths = [
     "apps",

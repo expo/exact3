@@ -41,7 +41,14 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
     var destroyed: Bool = false
     var inFlight: Bool = false
     var activeTask: Task<SignInCredential, Error>?
+    /// Ends the active call's wait, so `destroy` returns it although its presenter has not.
+    var endWait: (@Sendable () -> Void)?
   }
+
+  private static let destroyedError = ModuleCallError.custom(
+    code: "SESSION_DESTROYED",
+    message: "@exact/sign-in google session is destroyed"
+  )
 
   private let lock: OSAllocatedUnfairLock<State>
   private let googleClientId: String
@@ -206,10 +213,36 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
       lock.withLock { st in
         st.inFlight = false
         st.activeTask = nil
+        st.endWait = nil
       }
     }
 
-    let credential = try await task.value
+    // The presenter may never answer, even when cancelled: the wait ends at whichever comes
+    // first, its answer or `destroy`.
+    let credential: SignInCredential = try await withCheckedThrowingContinuation {
+      (continuation: CheckedContinuation<SignInCredential, Error>) in
+      let gate = OSAllocatedUnfairLock<CheckedContinuation<SignInCredential, Error>?>(
+        initialState: continuation
+      )
+      let resumeOnce: @Sendable (Result<SignInCredential, Error>) -> Void = { result in
+        let pending = gate.withLock { current -> CheckedContinuation<SignInCredential, Error>? in
+          let taken = current
+          current = nil
+          return taken
+        }
+        pending?.resume(with: result)
+      }
+      let waiting = lock.withLock { st -> Bool in
+        guard !st.destroyed else { return false }
+        st.endWait = { resumeOnce(.failure(Self.destroyedError)) }
+        return true
+      }
+      guard waiting else {
+        resumeOnce(.failure(Self.destroyedError))
+        return
+      }
+      Task { resumeOnce(await task.result) }
+    }
     try ensureAlive()
     try Self.verifyJwtNonce(
       identityToken: credential.identityToken,
@@ -227,14 +260,17 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
   }
 
   private func teardownInternal() {
-    let pending = lock.withLock { st -> Task<SignInCredential, Error>? in
+    let (pending, endWait) = lock.withLock {
+      st -> (Task<SignInCredential, Error>?, (@Sendable () -> Void)?) in
       st.destroyed = true
       st.inFlight = false
-      let current = st.activeTask
+      let current = (st.activeTask, st.endWait)
       st.activeTask = nil
+      st.endWait = nil
       return current
     }
     pending?.cancel()
+    endWait?()
   }
 
   private func ensureAlive() throws {

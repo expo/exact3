@@ -51,7 +51,7 @@ fn resolve_entry<'a>(root: &'a Path, path: &'a Path) -> Result<ValidatedEntry<'a
             if error.kind() != io::ErrorKind::NotFound {
                 return Err(error);
             }
-            let parent = crate::app_root(path).map_err(|_| error)?;
+            let parent = crate::entry_parent(path).map_err(|_| error)?;
             Ok(parent.join(path.file_name().unwrap_or_default()))
         })
         .map_err(unreadable)?;

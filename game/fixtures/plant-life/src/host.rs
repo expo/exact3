@@ -317,7 +317,7 @@ impl Told {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "standalone-web-export"))]
 mod page {
     use super::Told;
     use exact_game_web_sound::Sound;

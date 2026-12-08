@@ -1,4 +1,4 @@
-use super::{apple_trace, commands_for, jobs_for, schedule, unit_for};
+use super::{apple_trace, commands_in, jobs_for, schedule, unit_for, Tier};
 use crate::units::{Platform, Units};
 use std::{collections::BTreeMap, path::Path};
 
@@ -6,7 +6,8 @@ type Observed = (usize, apple_trace::Observation);
 
 fn schedule_and_trace(root: &Path) -> (Vec<schedule::Job>, Vec<Observed>, Vec<String>) {
     let units = Units::load(root, None).unwrap();
-    let commands = commands_for(&units, Platform::Macos);
+    // The all-tier run schedules every traced row, hourly and daily, together.
+    let commands = commands_in(&units, Platform::Macos, Tier::All);
     let mut jobs = jobs_for(&units, &commands);
     let mut indices = BTreeMap::new();
     for (job, command) in jobs.iter_mut().zip(&commands) {

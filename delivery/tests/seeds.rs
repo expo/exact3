@@ -68,6 +68,12 @@ const SEEDS: &[(&str, &str, &str)] = &[
         "activation_commits_the_reverified_clock_floor",
         "activation must persist the reverified clock floor",
     ),
+    #[cfg(all(unix, not(target_os = "solaris")))]
+    (
+        "seeded_locks_like_std_on_android",
+        "store::tests::store_locks_exclude_other_descriptors_and_release_on_drop",
+        "try_lock() not supported",
+    ),
     #[cfg(unix)]
     (
         "seeded_opens_fifo_with_blocking_reader",

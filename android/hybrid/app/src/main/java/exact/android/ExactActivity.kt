@@ -60,6 +60,8 @@ class ExactActivity : Activity() {
     private var isRootedWindow: Boolean = false
     private var foldBridge: ExactFoldBridge? = null
     private val worldHost = ExactWorldHost()
+    private val pendingWorldPosts = ArrayDeque<Pair<String, String>>(16)
+    private var worldRetryScheduled: Boolean = false
     private var backCallback: OnBackInvokedCallback? = null
     private var backCallbackRegistered: Boolean = false
     private var bootStartMs: Long = 0L
@@ -295,19 +297,33 @@ class ExactActivity : Activity() {
             onLocalScroll = { syncNativeFields() },
         )
         canvasView.isDarkMode = darkMode
-        worldHost.attach(this, rootLayout, canvasView) { target, json ->
-            owner.execute {
-                val h = sessionHandle
-                if (h != 0L) {
-                    try {
-                        if (Native.setSurfaceRecord(h, target, json)) {
+        worldHost.attach(
+            this,
+            rootLayout,
+            canvasView,
+            onRecord = { target, json ->
+                owner.execute {
+                    val h = sessionHandle
+                    if (h != 0L) {
+                        var changed = false
+                        try {
+                            changed = Native.setSurfaceRecord(h, target, json)
+                        } catch (_: UnsatisfiedLinkError) {
+                        }
+                        if (changed || pendingWorldPosts.isNotEmpty()) {
                             drainOwner()
                         }
-                    } catch (_: UnsatisfiedLinkError) {
                     }
                 }
-            }
-        }
+            },
+            onWake = {
+                owner.execute {
+                    if (sessionHandle != 0L && pendingWorldPosts.isNotEmpty()) {
+                        drainOwner()
+                    }
+                }
+            },
+        )
         rootLayout.addView(
             canvasView,
             FrameLayout.LayoutParams(
@@ -699,14 +715,65 @@ class ExactActivity : Activity() {
         if (intents != null) {
             handleWindowIntents(intents)
         }
-        while (true) {
+        var worldBackpressured = false
+        while (pendingWorldPosts.isNotEmpty()) {
+            val (target, body) = pendingWorldPosts.first()
+            when (worldHost.postMessage(target, body)) {
+                ExactWorldHost.POST_ACCEPTED -> pendingWorldPosts.removeFirst()
+                ExactWorldHost.POST_FULL -> {
+                    worldBackpressured = true
+                    break
+                }
+                ExactWorldHost.POST_OVERSIZED -> {
+                    android.util.Log.w("Exact", "world postMessage refused (oversized): target=$target bytes=${body.length}")
+                    pendingWorldPosts.removeFirst()
+                }
+                else -> {
+                    android.util.Log.e("Exact", "world postMessage refused (world closed): target=$target")
+                    pendingWorldPosts.clear()
+                    worldBackpressured = true
+                    break
+                }
+            }
+        }
+        while (!worldBackpressured) {
             val msg = try {
                 Native.takeSurfaceMessage(h)
             } catch (_: UnsatisfiedLinkError) {
                 null
             } ?: break
             if (msg.size >= 2) {
-                worldHost.postMessage(msg[0], msg[1])
+                when (worldHost.postMessage(msg[0], msg[1])) {
+                    ExactWorldHost.POST_ACCEPTED -> {}
+                    ExactWorldHost.POST_FULL -> {
+                        if (pendingWorldPosts.size < 16) {
+                            pendingWorldPosts.addLast(msg[0] to msg[1])
+                        } else {
+                            android.util.Log.w("Exact", "world postMessage retry slot full: target=${msg[0]}")
+                        }
+                        worldBackpressured = true
+                    }
+                    ExactWorldHost.POST_OVERSIZED -> {
+                        android.util.Log.w("Exact", "world postMessage refused (oversized): target=${msg[0]} bytes=${msg[1].length}")
+                    }
+                    else -> {
+                        android.util.Log.e("Exact", "world postMessage refused (world closed): target=${msg[0]}")
+                        worldBackpressured = true
+                    }
+                }
+            }
+        }
+        if (pendingWorldPosts.isNotEmpty() && !worldRetryScheduled) {
+            worldRetryScheduled = true
+            runOnUiThread {
+                canvasView.postOnAnimation {
+                    owner.execute {
+                        worldRetryScheduled = false
+                        if (sessionHandle != 0L && pendingWorldPosts.isNotEmpty()) {
+                            drainOwner()
+                        }
+                    }
+                }
             }
         }
         if (delta != null && syncViewportFit(h)) owner.execute { drainOwner() }

@@ -163,6 +163,20 @@ pub(crate) fn runtime(
     };
     let rows = indices("exactAccount");
     let mut script = include_str!("auth.js").to_owned();
+    if plan.resources.iter().any(|r| r.gate.len > 1) {
+        for (from, to) in [
+            (
+                "row.gate=()=>!accountHold&&gate();",
+                "row.gate=p0=>gate.call(row,p0)&&!accountHold;",
+            ),
+            (
+                "row.gate=()=>!accountLeaving()&&gate();",
+                "row.gate=p0=>gate.call(row,p0)&&!accountLeaving();",
+            ),
+        ] {
+            script = crate::active::events::replace_once(&script, from, to)?;
+        }
+    }
     for (from, to) in [
         ("/*account.app*/''", crate::resource::quote(&plan.app_id)),
         ("/*account.issuer*/''", crate::resource::quote(&web.issuer)),

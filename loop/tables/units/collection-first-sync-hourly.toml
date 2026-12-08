@@ -1,6 +1,7 @@
 check = "cargo test --release -p exact-store-file-host --features observe --test collection -- sync_reading::first_sync_hourly sync_reading::counted_native_first_sync sync_reading::native_first_sync_replay_edge --ignored --nocapture --test-threads=1"
 
 gate = false
+daily = true
 hourly_seconds = 490
 package = "exact-collection"
 paths = ["store/file-host/tests/comparison/vfs.rs"]

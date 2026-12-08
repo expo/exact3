@@ -1,0 +1,16 @@
+prepare = "bun install --frozen-lockfile && cargo build -p exact-store-web-host --profile web --target wasm32-unknown-unknown && cargo build -p exact-store-web-host --target wasm32-unknown-unknown && cargo build -p exact-store-web-host --example named"
+check = "EXACT_STORE_READINGS=1 EXACT_STORE_ENGINES=webkit bun test store/web-host/tests/browser.test.mjs"
+
+gate = false
+daily = true
+platform = "macos"
+# Apportioned from the three-engine estimate of 1,100 s: a third of what the engines take
+# beside the 475 s owner explorer, which runs with Chromium.
+hourly_seconds = 209.0
+
+paths = ["store/web-host", "store/api", "store/files", "store/memory", "store/web", "tools/browser/launch.mjs", "tools/browser/agent-playwright.mjs", "tools/browser/paths.mjs"]
+
+builds = "Preparation builds the release and development Wasm publications and the reference example into the shared build directory, where the test reads the publications and asks Cargo for the example."
+exclusive = ["browser", "build-directory", "bun-install"]
+
+reason = "The WebKit leg of the store browser unit, daily: real workers compare the release and development stores with the reference answers, refuse seeded file faults and read the 64,000-row shapes, and a private window is given the store its directory call allows. Chromium, Firefox and the owner explorer run in store-web-host-browser on Linux."

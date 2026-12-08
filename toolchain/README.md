@@ -246,6 +246,18 @@ EXACT_TOOLCHAIN_TEST_PACK="$test_pack" EXACT_TOOLCHAIN_TEST_SIGNING_KEY="$test_s
   python3 toolchain/tests/publish_test.py target/debug Prebuilt
 ```
 
+The clean-machine acceptance installs the same pack over HTTPS from a loopback origin,
+checks and builds Notes and Shop under `strace` with no Rust tool reachable, and delivers
+their builds as signed updates to the host controller and the published `delivery.js`. It
+fails on Linux without `strace`. It needs the checkout's development CLI and publisher, and
+runs the `exact-delivery` tests and the Bun test it names:
+
+```sh
+CARGO_INCREMENTAL=0 cargo build --locked -p exact-cli -p exact-toolchain --bins
+EXACT_TOOLCHAIN_TEST_PACK="$test_pack" EXACT_TOOLCHAIN_TEST_SIGNING_KEY="$test_signer/signing.der" \
+  python3 toolchain/tests/publish_test.py target/debug CleanMachine
+```
+
 ## macOS prebuilt acceptance
 
 On arm64 macOS, use arm64 Bun, OpenSSL and `xxd`. `/usr/bin/codesign`,

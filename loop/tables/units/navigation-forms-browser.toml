@@ -3,6 +3,7 @@ prepare = "bun install --frozen-lockfile"
 tool_build = "cargo build --locked -p exact-cli --bin exact"
 
 gate = false
+platform = "linux"
 hourly_seconds = 75
 exclusive = ["browser", "build-directory", "bun-install"]
 builds = "The browser journey uses the CLI artifact to publish its fixtures."

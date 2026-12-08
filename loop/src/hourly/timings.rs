@@ -114,13 +114,16 @@ pub(crate) struct Timings(BTreeMap<Identity, Readings>);
 
 #[derive(Default)]
 struct Readings {
-    measured: Option<(usize, Timing)>,
-    apportioned: Option<(usize, Timing)>,
+    measured: Option<Timing>,
+    apportioned: Option<Timing>,
 }
 
 impl Readings {
+    /// A measurement outranks an apportioned reading, unless it read no run seconds: that run
+    /// did not execute its check.
     fn effective(&self) -> Option<&Timing> {
-        self.measured.as_ref().or(self.apportioned.as_ref()).map(|(_, timing)| timing)
+        let measured = self.measured.as_ref();
+        measured.filter(|timing| timing.seconds > 0.0).or(self.apportioned.as_ref()).or(measured)
     }
 }
 
@@ -182,6 +185,8 @@ fn changes_replay_input(path: &str) -> bool {
             "loop/src/hourly.rs"
                 | "loop/src/hourly/artifacts.rs"
                 | "loop/src/hourly/artifacts/workspaces.rs"
+                | "loop/src/hourly/layout.rs"
+                | "loop/src/hourly/subset.rs"
                 | "loop/src/hourly/replay.rs"
                 | "loop/src/hourly/schedule.rs"
                 | AUDIT_SOURCE
@@ -245,8 +250,13 @@ pub(crate) fn refusals<'a>(
     });
     let file = record.map_or(FILE, |(path, _)| path);
     let refusal = |reason| Refusal { file, reason, append: None };
-    let commands = commands_for(units, crate::units::Platform::Macos);
-    refusals.extend(collisions(units, &commands).into_iter().map(refusal));
+    // Every tier's rows on both hosts share one timing record, so a daily row, or a
+    // command split across hosts, may not collide either.
+    let every: Vec<_> = HOSTS
+        .into_iter()
+        .flat_map(|host| super::commands_in(units, host, super::Tier::All))
+        .collect();
+    refusals.extend(collisions(units, &every).into_iter().map(refusal));
     let Some((_, input)) = record else {
         return Ok(refusals);
     };
@@ -259,16 +269,7 @@ pub(crate) fn refusals<'a>(
     };
     if edited(RECORD_PATHS) {
         let previous = previous()?;
-        let mut remaining = text.split_terminator('\n');
-        if let Some(i) = previous
-            .split_terminator('\n')
-            .position(|line| !remaining.any(|candidate| candidate == line))
-        {
-            refusals.push(refusal(format!(
-                "restore base timing line {}; retain every existing line in order",
-                i + 1,
-            )));
-        }
+        refusals.extend(appended(&previous, text, file).into_iter().map(refusal));
     }
     let timings = match Timings::parse_at(file, text, || {
         work.add(|counts| counts.replay_timing_lines += 1)
@@ -280,13 +281,15 @@ pub(crate) fn refusals<'a>(
         }
     };
     let mut missing = BTreeSet::new();
-    let mut rows = Vec::new();
-    for scheduled in &commands {
+    let hosts = HOSTS.map(|host| (host, commands_for(units, host)));
+    let mut rows = [Vec::new(), Vec::new()];
+    let scheduled = hosts.iter().enumerate().flat_map(|(i, (_, c))| c.iter().map(move |c| (i, c)));
+    for (host, scheduled) in scheduled {
         let unit = unit_for(units, scheduled);
         let id = identity(scheduled.command.as_str(), unit);
         if let Some(timing) = timings.get(id) {
             if bounds.is_some() {
-                rows.push(timing);
+                rows[host].push(timing);
             }
             continue;
         }
@@ -312,10 +315,14 @@ pub(crate) fn refusals<'a>(
             }),
         });
     }
-    if let Some((file, [full_limit, writer_limit, measured_limit])) =
+    let Some((file, [full_limit, writer_limit, measured_limit])) =
         bounds.filter(|_| refusals.is_empty())
-    {
-        let (early, [full, measured]) = Projection::from_record(units, &commands, &timings, &rows);
+    else {
+        return Ok(refusals);
+    };
+    // Each host's hourly replay is held to the same bounds.
+    for ((host, commands), rows) in hosts.iter().zip(&rows) {
+        let (early, [full, measured]) = Projection::from_record(units, commands, &timings, rows);
         let [full_section, writer_section, measured_section] = REPLAY_SECTIONS;
         let writers = full.shared_writers().count();
         let writer_overrun = (writers > writer_limit).then(|| {
@@ -327,11 +334,89 @@ pub(crate) fn refusals<'a>(
                 .into_iter()
                 .chain(writer_overrun)
                 .chain(measured.overrun(&early, measured_section, measured_limit, work))
-                .map(|reason| Refusal { file, reason, append: None }),
+                .map(|reason| Refusal { file, reason: format!("{host:?} {reason}"), append: None }),
         );
     }
     Ok(refusals)
 }
+
+/// What a change to the record may not do: drop, edit, or insert before any base line, or append
+/// two readings of one kind for one identity, which a merge of two changes that each read it
+/// would also do.
+pub(crate) fn appended(previous: &str, text: &str, file: &str) -> Vec<String> {
+    let prev_lines: Vec<&str> = previous.split_terminator('\n').collect();
+    let curr_lines: Vec<&str> = text.split_terminator('\n').collect();
+    let mut failures = Vec::new();
+    if let Some(i) = prev_lines
+        .iter()
+        .enumerate()
+        .find_map(|(i, line)| (curr_lines.get(i) != Some(line)).then_some(i))
+    {
+        failures.push(format!(
+            "restore base timing line {}; retain every existing line as a prefix",
+            i + 1
+        ));
+        return failures;
+    }
+    let mut first = BTreeMap::new();
+    for (offset, line) in curr_lines[prev_lines.len()..].iter().enumerate() {
+        let n = prev_lines.len() + offset + 1;
+        // A line that does not parse is named by the parse that follows.
+        let Ok(timing) = serde_json::from_str::<Timing>(line) else { continue };
+        let kind = timing.evidence == Evidence::Measured;
+        if let Some(prev) = first.insert((timing.command.clone(), timing.build_prepare, kind), n) {
+            let reason = "append one reading of each evidence kind for an identity";
+            failures.push(format!("{file}:{prev} and {file}:{n}: {reason} ({:?})", timing.command));
+        }
+    }
+    failures
+}
+
+/// Refuses concurrent branches that both append a reading of the same `(command, build_prepare,
+/// evidence kind)` identity atop their common ancestor `base`, without rejecting unrelated
+/// appends when `main` legitimately remeasured another identity across multiple sequential commits.
+pub(crate) fn concurrent_conflicts(
+    base: &str,
+    main: &str,
+    submitted: &str,
+    output: &str,
+    file: &str,
+) -> Vec<String> {
+    let base_len = base.split_terminator('\n').count();
+    let keys_after = |text: &str| -> BTreeSet<(String, Option<String>, bool)> {
+        text.split_terminator('\n')
+            .skip(base_len)
+            .filter_map(|line| serde_json::from_str::<Timing>(line).ok())
+            .map(|t| (t.command, t.build_prepare, t.evidence == Evidence::Measured))
+            .collect()
+    };
+    let main_keys = keys_after(main);
+    let sub_keys = keys_after(submitted);
+    let overlap: BTreeSet<_> = main_keys.intersection(&sub_keys).cloned().collect();
+    if overlap.is_empty() {
+        return Vec::new();
+    }
+    let mut first = BTreeMap::new();
+    let mut failures = Vec::new();
+    for (offset, line) in output.split_terminator('\n').skip(base_len).enumerate() {
+        let n = base_len + offset + 1;
+        let Ok(timing) = serde_json::from_str::<Timing>(line) else { continue };
+        let key =
+            (timing.command.clone(), timing.build_prepare, timing.evidence == Evidence::Measured);
+        if !overlap.contains(&key) {
+            continue;
+        }
+        if let Some(prev) = first.insert(key, n) {
+            let reason = "append one reading of each evidence kind for an identity";
+            failures.push(format!("{file}:{prev} and {file}:{n}: {reason} ({:?})", timing.command));
+        }
+    }
+    failures
+}
+
+/// The hosts whose hourly tiers the timing record and its replay cover.
+pub(crate) const HOSTS: [crate::units::Platform; 2] =
+    [crate::units::Platform::Macos, crate::units::Platform::Linux];
 
 impl Timings {
     pub(crate) fn load(root: &Path) -> Result<Self, String> {
@@ -375,15 +460,12 @@ impl Timings {
             }
             let id = (timing.command.clone(), timing.build_prepare.clone());
             let readings = rows.entry(id).or_default();
+            // A later reading of one kind reads the identity again.
             let slot = match timing.evidence {
                 Evidence::Measured => &mut readings.measured,
                 Evidence::Apportioned => &mut readings.apportioned,
             };
-            if let Some((first, _)) = slot {
-                let id = (&timing.command, &timing.build_prepare);
-                return Err(format!("{file}:{first} and {file}:{n}: duplicate timing {id:?}; keep one reading of each evidence kind"));
-            }
-            *slot = Some((n, timing));
+            *slot = Some(timing);
         }
         Ok(Self(rows))
     }

@@ -15,15 +15,21 @@ fn compare_real_rows() {
         ("parallel-1", 4, false),
         ("parallel-2", 4, false),
     ] {
-        let (record, _) =
-            hourly_run(root, &cache, workers, 1, |root, units, commands, start, class| {
+        let host = Platform::host().unwrap();
+        let (record, _) = hourly_run_on(
+            host,
+            root,
+            &cache,
+            (workers, 1),
+            |root, units, commands, start, class| {
                 if legacy {
                     previous(root, units, commands, start, workers)
                 } else {
                     parallel(root, units, commands, start, workers, 1, class)
                 }
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         crate::write_json(&directory.join(format!("{name}.json")), &record).unwrap();
         if record.status != "complete" || !record.not_started.is_empty() {
             incomplete.push(name);
@@ -213,11 +219,11 @@ fn selected_real_rows() {
     let directory = root.join("target/hourly-selected-dispatch");
     std::fs::create_dir_all(&directory).unwrap();
     let units = Units::load(root, None).unwrap();
-    let mut commands: Vec<_> = commands_for(&units, crate::units::Platform::Macos)
+    let mut commands: Vec<_> = commands_for(&units, Platform::host().unwrap())
         .into_iter()
         .filter(|c| selected.contains(&c.command))
         .collect();
-    assert_eq!(commands.len(), selected.len(), "every requested row is declared");
+    assert_eq!(commands.len(), selected.len(), "every requested row is declared on this host");
     for c in &mut commands {
         c.status = "not_started".into();
     }

@@ -1,23 +1,45 @@
 //! Main-thread to frame-thread text command inbox and surface record callback
-//! for embedded Contract HUD hosting on Android (LLP 1221.000 D4.3).
+//! for embedded Contract HUD hosting on Android (LLP 1221.000 D4.3, LLP 1225.004 D1).
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-const MAX_POSTS: usize = 128;
-const MAX_POST_BYTES: usize = 64 * 1024;
+/// Maximum queued + in-flight commands held by [`PostInbox`].
+pub const MAX_POSTS: usize = 128;
+/// Maximum UTF-8 byte length of a single text command.
+pub const MAX_POST_BYTES: usize = 64 * 1024;
 
 /// Callback invoked on the frame thread whenever a newer HUD JSON record is ready.
 pub type RecordSink = Arc<dyn Fn(&str) + Send + Sync>;
 
+/// Typed enqueue outcome returned across JNI to Kotlin (`ExactWorldSurface`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+pub enum PostStatus {
+    /// Command was enqueued (within `MAX_POSTS` and `MAX_POST_BYTES`).
+    Accepted = 0,
+    /// Queued + in-flight commands are at `MAX_POSTS`; retry on next wake.
+    Full = 1,
+    /// Command exceeds `MAX_POST_BYTES` (or null/invalid); reject without retrying.
+    Oversized = 2,
+    /// Inbox is permanently closed (world ended or destroyed); stop retrying.
+    Closed = 3,
+}
+
 #[derive(Default)]
 struct State {
     queue: VecDeque<(u64, Box<str>)>,
+    in_flight: usize,
+    closed: bool,
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
-/// Bounded FIFO inbox carrying Contract `postMessage` text commands from the
-/// Android UI/owner thread to the Vulkan frame thread.
+/// Bounded transactional FIFO inbox carrying Contract `postMessage` text
+/// commands from the Android UI/owner thread to the Vulkan frame thread.
+///
+/// Capacity invariant: `queue.len() + in_flight <= MAX_POSTS` at all times,
+/// even while the frame thread holds an in-flight batch and concurrently
+/// running producers attempt to enqueue additional commands.
 #[derive(Clone, Default)]
 pub struct PostInbox {
     state: Arc<Mutex<State>>,
@@ -29,15 +51,18 @@ impl PostInbox {
     }
 
     /// Enqueue a timestamped text message and wake the frame thread if bound.
-    /// Returns `false` if the message exceeds bounds or the queue is full.
-    pub fn push(&self, at_ns: u64, text: Box<str>) -> bool {
-        if text.len() > MAX_POST_BYTES {
-            return false;
-        }
+    /// Invokes `wake` strictly after releasing the inbox mutex.
+    pub fn try_push(&self, at_ns: u64, text: Box<str>) -> PostStatus {
         let wake = {
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            if guard.queue.len() >= MAX_POSTS {
-                return false;
+            if guard.closed {
+                return PostStatus::Closed;
+            }
+            if text.len() > MAX_POST_BYTES {
+                return PostStatus::Oversized;
+            }
+            if guard.queue.len() + guard.in_flight >= MAX_POSTS {
+                return PostStatus::Full;
             }
             guard.queue.push_back((at_ns, text));
             guard.wake.clone()
@@ -45,19 +70,29 @@ impl PostInbox {
         if let Some(wake) = wake {
             wake();
         }
-        true
+        PostStatus::Accepted
     }
 
-    /// Re-insert an unsent message at the front so ordering is preserved.
-    pub fn push_front(&self, at_ns: u64, text: Box<str>) {
+    /// Convenience boolean wrapper around [`Self::try_push`].
+    pub fn push(&self, at_ns: u64, text: Box<str>) -> bool {
+        self.try_push(at_ns, text) == PostStatus::Accepted
+    }
+
+    /// Permanently closes the inbox so future pushes return [`PostStatus::Closed`].
+    pub fn close(&self) {
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        guard.queue.push_front((at_ns, text));
+        guard.closed = true;
+        guard.queue.clear();
+        guard.wake = None;
     }
 
     /// Register the frame-thread wake callback; immediately wakes if messages are waiting.
     pub fn set_wake(&self, wake: Arc<dyn Fn() + Send + Sync>) {
         let has_pending = {
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.closed {
+                return;
+            }
             guard.wake = Some(wake.clone());
             !guard.queue.is_empty()
         };
@@ -66,10 +101,48 @@ impl PostInbox {
         }
     }
 
-    /// Drain all queued messages in FIFO order into `out`.
-    pub fn drain(&self, out: &mut Vec<(u64, Box<str>)>) {
+    /// Takes all queued messages in FIFO order while reserving their capacity
+    /// as `in_flight` until [`Self::finish_batch`] commits or returns them.
+    pub fn take_batch(&self, out: &mut Vec<(u64, Box<str>)>) {
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        debug_assert_eq!(
+            guard.in_flight, 0,
+            "finish_batch must complete before next take_batch"
+        );
+        let taken = guard.queue.len();
         out.extend(guard.queue.drain(..));
+        guard.in_flight += taken;
+    }
+
+    /// Finishes an in-flight batch taken by [`Self::take_batch`], prepending any
+    /// unsent tail in original FIFO order while keeping `queue.len() <= MAX_POSTS`.
+    /// When `rearm_wake` is true and pending items remain, invokes `wake` after
+    /// dropping the mutex.
+    pub fn finish_batch(&self, unsent: Vec<(u64, Box<str>)>, rearm_wake: bool) {
+        let wake = {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.in_flight = 0;
+            if !guard.closed && !unsent.is_empty() {
+                for item in unsent.into_iter().rev() {
+                    guard.queue.push_front(item);
+                }
+            }
+            debug_assert!(guard.queue.len() <= MAX_POSTS);
+            if rearm_wake && !guard.closed && !guard.queue.is_empty() {
+                guard.wake.clone()
+            } else {
+                None
+            }
+        };
+        if let Some(wake) = wake {
+            wake();
+        }
+    }
+
+    /// Total occupied slots (`queued + in_flight`).
+    pub fn occupied(&self) -> usize {
+        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.queue.len() + guard.in_flight
     }
 }
 
@@ -81,30 +154,92 @@ mod tests {
     #[test]
     fn post_inbox_queues_wakes_and_drains_fifo() {
         let inbox = PostInbox::new();
-        assert!(inbox.push(10, "act".into()));
+        assert_eq!(inbox.try_push(10, "act".into()), PostStatus::Accepted);
         let wakes = Arc::new(AtomicUsize::new(0));
         let counter = wakes.clone();
         inbox.set_wake(Arc::new(move || {
             counter.fetch_add(1, Ordering::SeqCst);
         }));
         assert_eq!(wakes.load(Ordering::SeqCst), 1);
-        assert!(inbox.push(20, "water".into()));
+        assert_eq!(inbox.try_push(20, "water".into()), PostStatus::Accepted);
         assert_eq!(wakes.load(Ordering::SeqCst), 2);
         let mut out = Vec::new();
-        inbox.drain(&mut out);
+        inbox.take_batch(&mut out);
         assert_eq!(out.len(), 2);
         assert_eq!((out[0].0, &*out[0].1), (10, "act"));
         assert_eq!((out[1].0, &*out[1].1), (20, "water"));
+        inbox.finish_batch(Vec::new(), false);
+        assert_eq!(inbox.occupied(), 0);
     }
 
     #[test]
-    fn seeded_oversized_or_full_inbox_is_refused() {
+    fn transactional_batch_holds_capacity_bound_fifo_timestamps_and_rearms_outside_lock() {
         let inbox = PostInbox::new();
-        let big = "x".repeat(MAX_POST_BYTES + 1).into_boxed_str();
-        assert!(!inbox.push(1, big));
+        let wake_inbox = inbox.clone();
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wakes_c = wakes.clone();
+        inbox.set_wake(Arc::new(move || {
+            let _ = wake_inbox.occupied();
+            wakes_c.fetch_add(1, Ordering::SeqCst);
+        }));
+
         for i in 0..MAX_POSTS {
-            assert!(inbox.push(i as u64, "ok".into()));
+            assert_eq!(
+                inbox.try_push(1000 + i as u64, format!("cmd-{i}").into_boxed_str()),
+                PostStatus::Accepted
+            );
         }
-        assert!(!inbox.push(999, "overflow".into()));
+        assert_eq!(inbox.try_push(9999, "overflow".into()), PostStatus::Full);
+        assert_eq!(inbox.occupied(), MAX_POSTS);
+
+        let mut batch = Vec::new();
+        inbox.take_batch(&mut batch);
+        assert_eq!(batch.len(), MAX_POSTS);
+        assert_eq!(inbox.occupied(), MAX_POSTS);
+        assert_eq!(
+            inbox.try_push(9999, "during-flight".into()),
+            PostStatus::Full
+        );
+
+        let unsent = batch.split_off(40);
+        let wakes_before = wakes.load(Ordering::SeqCst);
+        inbox.finish_batch(unsent, true);
+        assert_eq!(wakes.load(Ordering::SeqCst), wakes_before + 1);
+        assert_eq!(inbox.occupied(), MAX_POSTS - 40);
+
+        for i in 0..40 {
+            assert_eq!(
+                inbox.try_push(2000 + i as u64, format!("new-{i}").into_boxed_str()),
+                PostStatus::Accepted
+            );
+        }
+        assert_eq!(inbox.occupied(), MAX_POSTS);
+        assert_eq!(inbox.try_push(3000, "extra".into()), PostStatus::Full);
+
+        let mut next = Vec::new();
+        inbox.take_batch(&mut next);
+        assert_eq!(next.len(), MAX_POSTS);
+        for i in 0..(MAX_POSTS - 40) {
+            assert_eq!(next[i].0, 1000 + (40 + i) as u64);
+            assert_eq!(&*next[i].1, format!("cmd-{}", 40 + i));
+        }
+        for i in 0..40 {
+            assert_eq!(next[MAX_POSTS - 40 + i].0, 2000 + i as u64);
+            assert_eq!(&*next[MAX_POSTS - 40 + i].1, format!("new-{i}"));
+        }
+        inbox.finish_batch(Vec::new(), false);
+        assert_eq!(inbox.occupied(), 0);
+    }
+
+    #[test]
+    fn oversized_and_closed_statuses_are_distinct() {
+        let inbox = PostInbox::new();
+        let huge = "x".repeat(MAX_POST_BYTES + 1).into_boxed_str();
+        assert_eq!(inbox.try_push(1, huge), PostStatus::Oversized);
+        assert_eq!(inbox.try_push(2, "ok".into()), PostStatus::Accepted);
+
+        inbox.close();
+        assert_eq!(inbox.try_push(3, "after-close".into()), PostStatus::Closed);
+        assert_eq!(inbox.occupied(), 0);
     }
 }

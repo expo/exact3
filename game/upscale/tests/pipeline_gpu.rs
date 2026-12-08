@@ -1183,14 +1183,7 @@ fn persistent_bind_groups_reuse_across_frames_with_zero_handle_churn() {
         let mut cmds = Vec::new();
         let mut bytes = Vec::new();
         bil.emit_dispatch_bound(
-            rsize,
-            dsize,
-            bil_bg,
-            in_view,
-            hdr_view,
-            10,
-            &mut cmds,
-            &mut bytes,
+            rsize, dsize, bil_bg, in_view, hdr_view, 10, &mut cmds, &mut bytes,
         )
         .unwrap();
         tm.emit_dispatch_graded_bound(

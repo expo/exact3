@@ -128,6 +128,9 @@ fn row_targets(hourly: &Path) -> BTreeSet<PathBuf> {
         .collect()
 }
 
+/// An early Cargo row plans the whole early target pool.
+const EARLY_TARGETS: usize = 4;
+
 fn planned_targets(fixture: &Fixture) -> BTreeSet<PathBuf> {
     let platform = if cfg!(target_os = "macos") { Platform::Macos } else { Platform::Linux };
     planned_private_targets(fixture.root.path(), platform)
@@ -176,7 +179,7 @@ fn timing_paths_prune_without_parsing_dispatch_timings() {
     let fixture = Fixture::with_cargo();
     fixture.cargo_row("cargo test -p hourly-fixture -- first");
     let live = planned_targets(&fixture);
-    assert_eq!(live.len(), 1);
+    assert_eq!(live.len(), EARLY_TARGETS);
     let live_target = live.first().unwrap();
     let (stale, _) = protected_paths(&fixture);
     fs::create_dir(live_target).unwrap();
@@ -196,7 +199,7 @@ fn timing_paths_plan_private_targets_without_parsing_dispatch_timings() {
     let fixture = Fixture::with_cargo();
     fixture.cargo_row("cargo test -p hourly-fixture -- first");
     let live = planned_targets(&fixture);
-    assert_eq!(live.len(), 1);
+    assert_eq!(live.len(), EARLY_TARGETS);
     fs::write(fixture.root.path().join("loop/tables/recorded.jsonl"), "malformed\n").unwrap();
     fixture.commit();
     assert_eq!(planned_targets(&fixture), live);
@@ -208,20 +211,39 @@ fn hourly_command_identity_survives_reordering_and_changes_with_the_check() {
     fixture.cargo_row("cargo test -p hourly-fixture -- first");
     result(&fixture.run(&[]));
     let original = planned_targets(&fixture);
-    assert!(!original.is_empty());
-    assert_eq!(row_targets(&fixture.hourly()), original);
+    assert_eq!(original.len(), EARLY_TARGETS);
+    let built = row_targets(&fixture.hourly());
+    assert!(built.len() == 1 && built.is_subset(&original), "{built:?}");
 
     fixture.row("earlier", &format!("platform = '{}'\ncheck = 'true'", std::env::consts::OS));
     fixture.commit();
     result(&fixture.run(&[]));
     assert_eq!(planned_targets(&fixture), original, "inserting a row changed the key");
-    assert_eq!(row_targets(&fixture.hourly()), original);
+    assert_eq!(row_targets(&fixture.hourly()), built);
 
+    // An early row's changed check reuses its warm pool slot rather than a new directory.
     fixture.cargo_row("cargo test -p hourly-fixture -- second");
     result(&fixture.run(&[]));
-    let renamed = planned_targets(&fixture);
-    assert!(renamed.difference(&original).next().is_some(), "changed check reused the old key");
-    assert_eq!(row_targets(&fixture.hourly()), renamed);
+    assert_eq!(planned_targets(&fixture), original);
+    assert_eq!(row_targets(&fixture.hourly()), built);
+
+    // A row with its own target is keyed by its command.
+    let publisher = |filter: &str| {
+        fixture.row(
+            "fixture",
+            &format!(
+                "platform = '{}'\npackage = 'hourly-fixture'\ncheck = 'cargo test -p hourly-fixture -- {filter}'\npublishes = 'cache:fixture'\nexclusive = ['cache:fixture']",
+                std::env::consts::OS,
+            ),
+        );
+        fixture.commit();
+        planned_targets(&fixture)
+    };
+    let first = publisher("first");
+    assert_eq!(first.len(), 1);
+    assert!(first.is_disjoint(&original));
+    assert_eq!(planned_targets(&fixture), first);
+    assert!(publisher("second").is_disjoint(&first), "changed check reused the old key");
 }
 
 #[test]
@@ -229,9 +251,9 @@ fn hourly_pruning_keeps_live_targets_and_retires_a_changed_command() {
     let fixture = Fixture::with_cargo();
     fixture.cargo_row("cargo test -p hourly-fixture -- first");
     result(&fixture.run(&[]));
-    let old = planned_targets(&fixture);
-    assert!(!old.is_empty());
-    assert_eq!(row_targets(&fixture.hourly()), old);
+    let pool = planned_targets(&fixture);
+    let old = row_targets(&fixture.hourly());
+    assert!(old.len() == 1 && old.is_subset(&pool), "{old:?}");
     let stale = fixture.hourly().join("1".repeat(64));
     fs::create_dir(&stale).unwrap();
     for target in &old {
@@ -248,14 +270,61 @@ fn hourly_pruning_keeps_live_targets_and_retires_a_changed_command() {
     assert!(stderr(&pruned).contains("1 directories removed, free space "));
     assert!(stderr(&pruned).contains("bytes (change about "));
 
+    // A changed early command keeps building in the pool, which pruning keeps.
     fixture.cargo_row("cargo test -p hourly-fixture -- second");
     result(&fixture.run(&["--no-prune"]));
-    let current = planned_targets(&fixture);
-    assert_ne!(current, old);
-    assert_eq!(row_targets(&fixture.hourly()), old.union(&current).cloned().collect());
+    assert_eq!(planned_targets(&fixture), pool);
+    assert_eq!(row_targets(&fixture.hourly()), old);
     let pruned = fixture.run(&["--prune-only"]);
     assert!(pruned.status.success(), "{pruned:?}");
-    assert_eq!(row_targets(&fixture.hourly()), current);
+    assert_eq!(row_targets(&fixture.hourly()), old);
+}
+
+/// Whether a prune kept the daily row's private target and the daily records, and removed
+/// the stale target.
+fn kept_daily(daily: &Path, records: &Path, stale: &Path) -> Result<(), String> {
+    match (fs::read(daily.join("payload")), fs::read(records.join("record.json"))) {
+        (Ok(target), Ok(record)) if target == b"daily" && record == b"{}" && !stale.exists() => {
+            Ok(())
+        }
+        (target, record) => Err(format!(
+            "daily target {target:?}, daily record {record:?}, stale target left {}",
+            stale.exists()
+        )),
+    }
+}
+
+#[test]
+fn an_hourly_prune_keeps_the_daily_rows_target_and_records() {
+    let fixture = Fixture::with_cargo();
+    let root = fixture.root.path();
+    fixture.row(
+        "daily",
+        &format!(
+            "platform = '{}'\npackage = 'hourly-fixture'\ncheck = 'cargo test -p hourly-fixture -- second'\npublishes = 'cache:daily'\nexclusive = ['cache:daily']\ndaily = true",
+            std::env::consts::OS,
+        ),
+    );
+    fixture.cargo_row("cargo test -p hourly-fixture -- first");
+    let host = if cfg!(target_os = "macos") { Platform::Macos } else { Platform::Linux };
+    let plan = planned_private_targets(root, host).unwrap();
+    let (daily, _) = plan.iter().find(|(_, ids)| ids.as_slice() == ["daily"]).unwrap();
+    let daily = fixture.hourly().join(daily);
+    let records = fixture.cache.path().join("daily");
+    let prepare = || {
+        let (stale, _) = protected_paths(&fixture);
+        for (directory, file, bytes) in
+            [(&daily, "payload", "daily"), (&records, "record.json", "{}")]
+        {
+            fs::create_dir_all(directory).unwrap();
+            fs::write(directory.join(file), bytes).unwrap();
+        }
+        stale
+    };
+    let stale = prepare();
+    let pruned = fixture.run(&["--prune-only"]);
+    assert!(pruned.status.success(), "{pruned:?}");
+    kept_daily(&daily, &records, &stale).unwrap();
 }
 
 #[test]
@@ -610,7 +679,6 @@ fn hourly_summary_counts_untraced_apple_simulator_rows() {
     simulator("untraced-new");
     simulator("traced");
     fixture.row("non-simulator", "check = 'true # non-simulator'");
-    fixture.row("linux", "check = 'true # linux'\nplatform = 'linux'\nexclusive = ['simulator']");
     let trace = fixture.root.path().join("loop/src/hourly/apple-trace.json");
     fs::create_dir_all(trace.parent().unwrap()).unwrap();
     fs::write(
@@ -761,6 +829,10 @@ fn hourly_protects_joined_cache_destinations() {
     for child in [
         "hourly",
         "hourly-subset",
+        "daily",
+        "daily-subset",
+        "all-tiers",
+        "all-tiers-subset",
         "receipts",
         "qualifications",
         "qualification-inputs",

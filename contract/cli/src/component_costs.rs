@@ -9,6 +9,13 @@ impl SourceMap {
     /// child components are counted separately from their parents. Runtime
     /// rows of one `for` are one compiled instance, not repeated plan code.
     pub fn component_code_costs(&self, plan: &Plan) -> Vec<(String, usize, usize)> {
+        // Lowering refuses a map without one site per region; a mismatch here
+        // is a map paired with another compile's plan.
+        assert_eq!(
+            self.sites.regions.len(),
+            plan.regions.len(),
+            "region sites are from another plan"
+        );
         let mut costs = BTreeMap::<&str, (usize, usize)>::new();
         for instance in &self.sites.instances {
             costs.entry(&instance.component).or_default().0 += 1;

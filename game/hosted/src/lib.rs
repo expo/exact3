@@ -23,8 +23,8 @@ use exact_game_host::{
 };
 use exact_game_render_core::{ShaderKeys, TARGET_FORMAT};
 use exact_game_session::{
-    CAP, Clock, Session,
-    core::{Inbound, InputEvent, InputKind, Insets, Player, Sim, Tick, ViewId, data},
+    core::{data, Inbound, InputEvent, InputKind, Insets, Player, Sim, Tick, ViewId},
+    Clock, Session, CAP,
 };
 use exact_gpu_device::{Command, Lifecycle, PresentTarget, Presentation, ReplyBody, Scalar, Size};
 use std::{cell::Cell, num::NonZeroU32};
@@ -50,8 +50,8 @@ pub type Post = fn(Origin, &str) -> Result<Inbound, Refusal>;
 /// delivered on the first resumed tick.
 pub type Absence = fn(u64) -> Inbound;
 
-/// Optional host-supplied surface record producer reading the simulation.
-type RecordFn = Box<dyn FnMut(&Sim) -> Option<String> + Send>;
+/// Optional host-supplied surface record producer reading the simulation or session.
+type RecordFn = Box<dyn FnMut(&mut Session) -> Result<Option<String>, exact_game_session::Refusal>>;
 
 /// A made session, bridged to a mount. Only the frame thread calls it.
 pub struct HostedWorld {
@@ -61,6 +61,7 @@ pub struct HostedWorld {
     shaders: Option<u32>,
     target_format: Format,
     bundle: Option<Vec<u8>>,
+    expected_bundle_sha256: Option<[u8; 32]>,
     facts: Option<ViewFacts>,
     clock: Clock,
     hz: NonZeroU32,
@@ -103,6 +104,7 @@ impl HostedWorld {
             shaders: None,
             target_format: TARGET_FORMAT,
             bundle,
+            expected_bundle_sha256: None,
             facts: None,
             clock: Clock::live(hz.get(), CAP),
             hz,
@@ -125,6 +127,19 @@ impl HostedWorld {
         })
     }
 
+    /// Require the complete shader bundle (`EXGSKEY1` table + manifest) to match
+    /// `expected` before decoding `EXGSKEY1` or registering its manifest (LLP 1225.000 D3).
+    pub fn with_bundle_sha256(mut self, expected: [u8; 32]) -> Self {
+        self.expected_bundle_sha256 = Some(expected);
+        self
+    }
+
+    /// Require the complete shader bundle to match a 64-character hex SHA-256
+    /// digest before decoding `EXGSKEY1` or registering its manifest (LLP 1225.000 D3).
+    pub fn with_bundle_sha256_hex(self, hex: &str) -> Result<Self, Refusal> {
+        Ok(self.with_bundle_sha256(decode_sha256_hex(hex)?))
+    }
+
     /// Commands are enabled by the game's registration. Silent mounts leave this unset.
     pub fn with_posts(mut self, post: Post) -> Self {
         self.post = Some(post);
@@ -140,9 +155,20 @@ impl HostedWorld {
 
     /// Supply a custom bounded JSON surface record producer (e.g. a Contract HUD
     /// snapshot read directly from the simulation, LLP 1221.000 D4.3).
-    pub fn with_record(
+    pub fn with_record(mut self, mut record: impl FnMut(&Sim) -> Option<String> + 'static) -> Self {
+        self.record_fn = Some(Box::new(move |session: &mut Session| {
+            session.read(|sim| record(sim))
+        }));
+        self
+    }
+
+    /// Supply a session-aware surface record producer that can drain unread
+    /// outbound cues (e.g. derived toast/refusal notes) beside reading `&Sim`
+    /// without mutating saved simulation state (LLP 1225.003 D1).
+    pub fn with_session_record(
         mut self,
-        record: impl FnMut(&Sim) -> Option<String> + Send + 'static,
+        record: impl FnMut(&mut Session) -> Result<Option<String>, exact_game_session::Refusal>
+            + 'static,
     ) -> Self {
         self.record_fn = Some(Box::new(record));
         self
@@ -292,6 +318,30 @@ fn next_tick(session: &Session) -> Result<Tick, Refusal> {
         .ok_or_else(|| refusal("remount the failed session"))
 }
 
+fn decode_sha256_hex(hex: &str) -> Result<[u8; 32], Refusal> {
+    let bytes = hex.trim().as_bytes();
+    if bytes.len() != 64 {
+        return Err(refusal(
+            "expected a 64-character hex SHA-256 digest for shader bundle pin",
+        ));
+    }
+    let nibble = |b: u8| -> Result<u8, Refusal> {
+        match b {
+            b'0'..=b'9' => Ok(b - b'0'),
+            b'a'..=b'f' => Ok(b - b'a' + 10),
+            b'A'..=b'F' => Ok(b - b'A' + 10),
+            _ => Err(refusal(
+                "invalid hex character in shader bundle SHA-256 pin",
+            )),
+        }
+    };
+    let mut out = [0u8; 32];
+    for (i, slot) in out.iter_mut().enumerate() {
+        *slot = (nibble(bytes[i * 2])? << 4) | nibble(bytes[i * 2 + 1])?;
+    }
+    Ok(out)
+}
+
 fn refusal(message: &str) -> Refusal {
     Refusal(message.into())
 }
@@ -327,6 +377,20 @@ impl World<DeviceEvent> for HostedWorld {
         }
         if self.shaders == Some(generation) {
             return Ok(());
+        }
+        // Enforce complete-bundle digest pinning before decoding `EXGSKEY1` or
+        // handing the manifest to the device, including across recovery (LLP 1225.000 D3).
+        if let Some(expected) = self.expected_bundle_sha256 {
+            let Some(bundle) = &self.bundle else {
+                return Err(refusal(
+                    "shader bundle SHA-256 is pinned, but no shader bundle was supplied",
+                ));
+            };
+            if exact_gpu_manifest::sha256(bundle) != expected {
+                return Err(refusal(
+                    "shader bundle SHA-256 mismatch; rebake or load the matching bundle",
+                ));
+            }
         }
         // Check the table while the first renderer still holds no device objects.
         // On recovery rebuild keeps the same keys; only the new device needs the manifest.
@@ -585,10 +649,7 @@ impl World<DeviceEvent> for HostedWorld {
     fn record(&mut self, out: &mut String) -> Result<RecordAnswer, Refusal> {
         self.healthy()?;
         if let Some(record_fn) = self.record_fn.as_mut() {
-            let next = self
-                .session
-                .read(|sim| record_fn(sim))
-                .map_err(session_refusal)?;
+            let next = record_fn(&mut self.session).map_err(session_refusal)?;
             return if let Some(json) = next {
                 if json.len() > exact_game_host::MAX_RECORD_BYTES {
                     return Err(refusal("surface record exceeds MAX_RECORD_BYTES"));

@@ -348,13 +348,15 @@ fn hardened_ibc_verifier_refuses_unknown_flags_pool_overflow_and_odd_utf16() {
     let strings_off = u32::from_le_bytes(odd_utf16[16..20].try_into().unwrap()) as usize;
     let num_strings = u32::from_le_bytes(odd_utf16[20..24].try_into().unwrap()) as usize;
     let mut mutated = false;
+    // After the overflow count and data length, one directory word per string: a UTF-16
+    // bit, a 23-bit offset and an 8-bit byte length (255 names an overflow entry).
     for i in 0..num_strings {
-        let entry_off = strings_off + i * 16;
-        let is_two_byte = odd_utf16[entry_off + 8];
-        let byte_len =
-            u32::from_le_bytes(odd_utf16[entry_off + 4..entry_off + 8].try_into().unwrap());
-        if is_two_byte != 0 && byte_len >= 2 {
-            odd_utf16[entry_off + 4..entry_off + 8].copy_from_slice(&(byte_len - 1).to_le_bytes());
+        let entry_off = strings_off + 8 + i * 4;
+        let word = u32::from_le_bytes(odd_utf16[entry_off..entry_off + 4].try_into().unwrap());
+        let byte_len = word >> 24;
+        if word & 1 != 0 && (2..255).contains(&byte_len) {
+            let odd = (word & 0x00ff_ffff) | ((byte_len - 1) << 24);
+            odd_utf16[entry_off..entry_off + 4].copy_from_slice(&odd.to_le_bytes());
             mutated = true;
             break;
         }

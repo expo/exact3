@@ -88,7 +88,9 @@ export async function open(canvas, options = {}) {
   });
   if (BRIDGE) listen(options.keyTarget ?? canvas, 'focusout', event => { if (!(options.keyTarget ?? canvas).contains(event.relatedTarget)) release(event); }); else listen(canvas, 'blur', release); listen(window, 'blur', release);
   listen(canvas, 'lostpointercapture', e => cancel(e.pointerId, e));
+  // One contact at a time: while one is held, another pointer's events are not sent, so a second finger neither moves nor ends the first's.
   for (const [event, phase] of [['pointerdown', 'Down'], ['pointermove', 'Move'], ['pointerup', 'Up'], ['pointercancel', 'Cancel']]) listen(canvas, event, e => {
+    if (contacts.size && !contacts.has(e.pointerId)) return;
     if (event === 'pointerdown') { canvas.focus(); canvas.setPointerCapture(e.pointerId); }
     if (['Up', 'Cancel'].includes(phase) && !contacts.has(e.pointerId)) return;
     const box = canvas.getBoundingClientRect();

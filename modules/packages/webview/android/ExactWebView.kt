@@ -10,6 +10,9 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class ExactWebViewPolicy(
     val allowedOrigins: Set<String>,
@@ -36,23 +39,43 @@ internal fun requireMainThread() {
 }
 
 /**
+ * Host-owned factory holding the once-per-process orphan-sweep token shared by every
+ * [ExactWebViewSession] created for this host (P12: no process-wide static mutable state).
+ */
+class ExactWebViewHost {
+    internal val orphanSweepDone = AtomicBoolean(false)
+
+    fun newSession(
+        context: Context,
+        appId: String,
+        sessionId: Long,
+        generation: Long,
+    ): ExactWebViewSession = ExactWebViewSession(context, appId, sessionId, generation, orphanSweepDone)
+}
+
+/**
  * Session-scoped Android WebView host (`embed` slice) conforming directly to the
  * schema-generated `ExactWebviewEmbedSlice` interface.
  *
  * Every `WebView` and `ProfileStore` call runs on the main thread, which also serializes
  * mount, navigation and teardown. Each ephemeral view gets its own randomly named
- * profile, held in session state and deleted after the view is destroyed.
+ * profile, held in session state; teardown clears its profile-scoped cookies and browsing data
+ * before signaling completion, and the first mount of a later process deletes it.
  */
 class ExactWebViewSession(
     private val context: Context,
     private val appId: String,
     private val sessionId: Long,
     private val generation: Long,
+    private val orphanSweepDone: AtomicBoolean,
 ) : ExactWebviewEmbedSlice {
+
     private class LiveView(val view: WebView, val ephemeralProfile: String?)
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val liveViews = LinkedHashMap<Long, LiveView>()
+    private val teardownWaiters = mutableListOf<() -> Unit>()
+    private var teardownFinished = false
     private var nextViewId = 0L
 
     @Volatile
@@ -77,6 +100,11 @@ class ExactWebViewSession(
             require(hasAttachGrant) { "missing webview.partition.attach grant" }
         }
         requireMultiProfile()
+        val store = ProfileStore.getInstance()
+        runOrphanSweep({ store.allProfileNames }) { name -> store.deleteProfile(name) }
+        if (partitionId == null) {
+            requireDeleteBrowsingData()
+        }
 
         val viewId = nextViewId + 1
         val profile =
@@ -121,41 +149,94 @@ class ExactWebViewSession(
         live.view.loadUrl(url)
     }
 
+    internal fun runOrphanSweep(
+        names: () -> Collection<String>,
+        delete: (String) -> Unit,
+    ): List<String> = sweepOrphanEphemeralProfiles(orphanSweepDone, names, delete)
+
     override fun destroy(sessionId: Long) {
         if (sessionId != this.sessionId) return
-        destroy()
-    }
-
-    /** Tears down every view on the main thread; callable from any thread. */
-    fun destroy() {
         if (Looper.myLooper() == Looper.getMainLooper()) {
-            destroyOnMain()
-        } else {
-            mainHandler.post { destroyOnMain() }
+            destroyOnMain(null)
+            return
+        }
+        val done = CountDownLatch(1)
+        check(mainHandler.post { destroyOnMain { done.countDown() } }) {
+            "ExactWebViewSession($sessionId) failed to schedule teardown on main looper"
+        }
+        check(done.await(5, TimeUnit.SECONDS)) {
+            "ExactWebViewSession($sessionId) teardown did not complete within 5s"
         }
     }
 
-    private fun destroyOnMain() {
-        if (destroyed) return
-        destroyed = true
-        val views = liveViews.values.toList()
-        liveViews.clear()
-        for (live in views) {
-            val view = live.view
-            view.stopLoading()
-            view.webViewClient = WebViewClient()
-            (view.parent as? ViewGroup)?.removeView(view)
-            view.destroy()
+    /** Tears down every view on the main thread; [onDone] fires once profile erasure finishes. */
+    fun destroy(onDone: (() -> Unit)? = null) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            destroyOnMain(onDone)
+        } else {
+            mainHandler.post { destroyOnMain(onDone) }
         }
-        val ephemeral = views.mapNotNull { it.ephemeralProfile }
-        if (ephemeral.isNotEmpty()) {
-            // Deleted on a later turn of the main loop, once the destroyed views release them.
-            mainHandler.post {
-                val store = ProfileStore.getInstance()
-                for (name in ephemeral) {
-                    store.deleteProfile(name)
-                }
+    }
+
+    internal fun finishTeardownOnMain(
+        onDone: (() -> Unit)?,
+        teardownWork: (onComplete: () -> Unit) -> Unit,
+    ) {
+        if (teardownFinished) {
+            onDone?.invoke()
+            return
+        }
+        if (onDone != null) {
+            teardownWaiters += onDone
+        }
+        if (destroyed) {
+            return
+        }
+        destroyed = true
+        teardownWork {
+            teardownFinished = true
+            val waiters = teardownWaiters.toList()
+            teardownWaiters.clear()
+            for (waiter in waiters) {
+                waiter()
             }
+        }
+    }
+
+    private fun destroyOnMain(onDone: (() -> Unit)?) {
+        finishTeardownOnMain(onDone) { complete ->
+            val views = liveViews.values.toList()
+            liveViews.clear()
+            for (live in views) {
+                val view = live.view
+                view.stopLoading()
+                view.webViewClient = WebViewClient()
+                (view.parent as? ViewGroup)?.removeView(view)
+                view.destroy()
+            }
+            val ephemeral = views.mapNotNull { it.ephemeralProfile }
+            if (ephemeral.isEmpty()) {
+                complete()
+                return@finishTeardownOnMain
+            }
+            // WebView keeps a profile a view loaded until the process ends, so profile-scoped cookies
+            // and browsing data (including HTTP cache and storage) are cleared before signaling
+            // teardown completion, and the empty profile directory is deleted once by a later
+            // process's first mount.
+            val store = ProfileStore.getInstance()
+            finishEphemeralTeardown(
+                ephemeral = ephemeral,
+                clearOne = { name, done ->
+                    val profile = store.getProfile(name)
+                    if (profile != null) {
+                        clearProfileBrowsingData(profile, done)
+                    } else {
+                        done()
+                    }
+                },
+                deleteOne = { name -> store.deleteProfile(name) },
+                onDone = complete,
+            )
         }
     }
 }

@@ -1,0 +1,13 @@
+check = "cargo test --release -p exact-store-file-host --features observe --test files -- native::parts:: --ignored --skip bare_fills --skip _reading --skip fills_publish_at_most_4_mib"
+
+gate = false
+platform = "linux"
+# Apportioned, not measured: the files third (1,266 s) of the three-command reading on a
+# 96-core Linux machine, 3,797 s wall, divided by rows filled. This row fills 128,000 rows
+# (two 64,000-row fills) and store-native-parts-fills-daily 1,088,000, so this row takes
+# 128/1,216 of the third, 133 s, beside job-driven checks of several seconds each.
+hourly_seconds = 133
+
+paths = ["store/web/src/native", "store/file-host/src/native", "store/file-host/src/disk.rs", "store/file-host/tests/native", "store/reader/src/native.rs", "store/collection/tests/file_host/sync_parts.rs"]
+
+reason = "Format 2's runs as parts in the files test, in release with the counters on: the native parts tests other than the bare fills, the 4 MiB fills at 512,000 rows and the readings, with their seeds. The 4 MiB fills run in the daily parts row."

@@ -5,6 +5,7 @@
 // and always stops microphone tracks in `finally` and `destroy()`. Each pending start holds a
 // monotonic token; `stopAudioRecording()` and `destroy()` invalidate it, so a `getUserMedia`
 // stream that resolves late has its tracks stopped and never reaches a `MediaRecorder`.
+// `fragmentedMp4` is read from the recorded bytes: true only when they hold a `moof` box.
 
 export const PACKAGE_ID = "@exact/media";
 export const SLICE_NAME = "audio";
@@ -37,6 +38,35 @@ function safeStopRecorder(rec) {
 }
 
 /**
+ * Whether `blob`, read as an ISO base media file, has a top-level `moof` (movie fragment)
+ * box. Reads one box header at a time and stops at the first `moof` or at bytes that are not
+ * box framing (WebM, Ogg, a truncated box).
+ */
+export async function hasMovieFragment(blob) {
+  const size = blob.size;
+  let offset = 0;
+  while (offset + 8 <= size) {
+    const head = new DataView(await blob.slice(offset, offset + 16).arrayBuffer());
+    let boxSize = head.getUint32(0);
+    const type = String.fromCharCode(
+      head.getUint8(4),
+      head.getUint8(5),
+      head.getUint8(6),
+      head.getUint8(7)
+    );
+    if (boxSize === 1 && head.byteLength >= 16) {
+      boxSize = Number(head.getBigUint64(8));
+    } else if (boxSize === 0) {
+      boxSize = size - offset;
+    }
+    if (boxSize < 8 || boxSize > size - offset) return false;
+    if (type === "moof") return true;
+    offset += boxSize;
+  }
+  return false;
+}
+
+/**
  * Creates a session-scoped `@exact/media` audio-only web host adapter.
  */
 export function createAudioMediaSession(context = {}) {
@@ -46,6 +76,7 @@ export function createAudioMediaSession(context = {}) {
     globalThis.navigator?.mediaDevices ??
     null;
   const MediaRecorderCtor = context?.MediaRecorder ?? globalThis.MediaRecorder ?? null;
+  const BlobCtor = context?.Blob ?? globalThis.Blob;
   const nowFn = typeof context?.nowMs === "function" ? context.nowMs : () => Date.now();
   const maxDurationMs =
     typeof context?.maxRecordingDurationMs === "number"
@@ -67,8 +98,11 @@ export function createAudioMediaSession(context = {}) {
   let startToken = 0;
   let starting = false;
   let startedAtMs = 0;
-  let totalBytes = 0;
+  // The running recorder, its byte counter, the chunks it has delivered and its `stop` event.
   let activeRecorder = null;
+  let activeBytes = null;
+  let activeChunks = [];
+  let activeStopped = null;
   const activeStreams = new Set();
 
   function ensureAlive() {
@@ -118,14 +152,19 @@ export function createAudioMediaSession(context = {}) {
         starting = false;
         activeStreams.add(stream);
         startedAtMs = nowFn();
-        totalBytes = 0;
 
         if (typeof MediaRecorderCtor === "function") {
           const recorder = new MediaRecorderCtor(stream);
+          let recBytes = 0;
+          const chunks = [];
+          const stopped = new Promise((resolve) => {
+            recorder.onstop = () => resolve();
+          });
           recorder.ondataavailable = (ev) => {
             const size = Number(ev?.data?.size ?? 0);
-            totalBytes += size;
-            if (totalBytes > maxBytes) {
+            recBytes += size;
+            if (ev?.data && typeof ev.data.slice === "function") chunks.push(ev.data);
+            if (recBytes > maxBytes) {
               safeStopRecorder(recorder);
             }
           };
@@ -133,12 +172,18 @@ export function createAudioMediaSession(context = {}) {
             recorder.start();
           }
           activeRecorder = recorder;
+          activeBytes = () => recBytes;
+          activeChunks = chunks;
+          activeStopped = stopped;
         }
       } catch (err) {
         if (token === startToken) {
           recording = false;
           starting = false;
           activeRecorder = null;
+          activeBytes = null;
+          activeChunks = [];
+          activeStopped = null;
         }
         if (stream) {
           activeStreams.delete(stream);
@@ -162,7 +207,13 @@ export function createAudioMediaSession(context = {}) {
         return { durationMs: 0, fragmentedMp4: false, cancelled: true };
       }
       const rec = activeRecorder;
+      const getBytes = activeBytes;
+      const chunks = activeChunks;
+      const stopped = activeStopped;
       activeRecorder = null;
+      activeBytes = null;
+      activeChunks = [];
+      activeStopped = null;
       try {
         safeStopRecorder(rec);
       } finally {
@@ -176,16 +227,23 @@ export function createAudioMediaSession(context = {}) {
           `recording duration ${elapsed} ms exceeded ${maxDurationMs} ms cap`
         );
       }
-      if (totalBytes > maxBytes) {
+      // The recorder delivers its last chunk before its `stop` event; check the final byte
+      // total and read the framing from the bytes it wrote, whatever type it names.
+      let fragmentedMp4 = false;
+      if (rec && stopped) {
+        await stopped;
+      }
+      const recordedBytes = getBytes ? getBytes() : 0;
+      if (recordedBytes > maxBytes) {
         throw makeError(
           "PayloadTooLarge",
-          `recording size ${totalBytes} exceeded ${maxBytes} byte cap`
+          `recording size ${recordedBytes} exceeded ${maxBytes} byte cap`
         );
       }
-      return {
-        durationMs: elapsed,
-        fragmentedMp4: true,
-      };
+      if (rec && stopped) {
+        fragmentedMp4 = await hasMovieFragment(new BlobCtor(chunks));
+      }
+      return { durationMs: elapsed, fragmentedMp4 };
     },
 
     destroy() {
@@ -196,6 +254,9 @@ export function createAudioMediaSession(context = {}) {
       startToken += 1;
       const rec = activeRecorder;
       activeRecorder = null;
+      activeBytes = null;
+      activeChunks = [];
+      activeStopped = null;
       try {
         safeStopRecorder(rec);
       } finally {

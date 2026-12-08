@@ -6,6 +6,7 @@ exclusive = ["build-directory", "simulator", "cache:carrier"]
 unavailable_exit = 77
 
 gate = false
+daily = true
 platform = "macos"
 package = "exact-session-ios"
 paths = ["apple", "scene", "session/ios", "engine/interim", "engine/carrier", "toolchain/device"]

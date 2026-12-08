@@ -1,5 +1,5 @@
 use super::{schedule::publisher_dependencies, Command, STORAGE_NAME};
-use crate::units::{Platform, Units};
+use crate::units::{Platform, Unit, Units};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,31 +16,89 @@ impl Subset {
     }
 }
 
+/// The rows a run takes: the hourly loop's, the daily tier's, or both.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tier {
+    #[default]
+    Hourly,
+    Daily,
+    All,
+}
+
+impl Tier {
+    pub const EVERY: [Self; 3] = [Self::Hourly, Self::Daily, Self::All];
+
+    pub fn parse(text: &str) -> Result<Self, String> {
+        match text {
+            "hourly" => Ok(Self::Hourly),
+            "daily" => Ok(Self::Daily),
+            "all" => Ok(Self::All),
+            _ => Err(format!("--tier takes hourly, daily or all, not {text:?}")),
+        }
+    }
+
+    /// Whether this tier runs a unit; the workspace commands belong to the hourly tier.
+    pub(crate) fn runs(self, unit: Option<&Unit>) -> bool {
+        let daily = unit.is_some_and(|u| u.daily);
+        match self {
+            Self::Hourly => !daily,
+            Self::Daily => daily,
+            Self::All => true,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Hourly => "hourly",
+            Self::Daily => "daily",
+            Self::All => "all",
+        }
+    }
+
+    pub(super) fn records(self) -> &'static str {
+        match self {
+            Self::Hourly => STORAGE_NAME,
+            Self::Daily => "daily",
+            Self::All => "all-tiers",
+        }
+    }
+}
+
 pub(crate) struct Selection {
     pub commands: Vec<Command>,
     pub subset: Option<Subset>,
+    pub tier: Tier,
     full_count: usize,
 }
 
 impl Selection {
+    #[cfg(test)]
     pub(crate) fn full(commands: Vec<Command>) -> Self {
-        Self { full_count: commands.len(), commands, subset: None }
+        Self::tiered(commands, Tier::Hourly)
+    }
+
+    pub(crate) fn tiered(commands: Vec<Command>, tier: Tier) -> Self {
+        Self { full_count: commands.len(), commands, subset: None, tier }
     }
 
     pub(super) fn label(&self) -> String {
         match self.subset {
-            Some(_) => {
-                format!("hourly subset ({} of {} commands)", self.commands.len(), self.full_count)
-            }
-            None => STORAGE_NAME.into(),
+            Some(_) => format!(
+                "{} subset ({} of {} commands)",
+                self.tier.name(),
+                self.commands.len(),
+                self.full_count
+            ),
+            None => self.tier.name().into(),
         }
     }
 
-    pub(super) fn record_directory(&self) -> &'static str {
-        if self.subset.is_some() {
-            "hourly-subset"
-        } else {
-            STORAGE_NAME
+    /// A tier's full record never replaces another tier's record of the same revision.
+    pub(super) fn record_directory(&self) -> String {
+        match &self.subset {
+            Some(_) => format!("{}-subset", self.tier.records()),
+            None => self.tier.records().into(),
         }
     }
 
@@ -70,6 +128,10 @@ impl Selection {
                 Some(unit) if unit.gate() && unit.workspaces.shell_prepare.is_none() => {
                     "blocking unit (use scripts/gate)".into()
                 }
+                Some(unit) if !self.tier.runs(Some(unit)) => {
+                    let tier = if unit.daily { "daily" } else { "hourly" };
+                    format!("{tier} unit (use --tier {tier} or --tier all)")
+                }
                 Some(unit) if !positions.contains_key(id) => {
                     format!("assigned to {}", platform_name(unit.hourly_host()))
                 }
@@ -90,7 +152,12 @@ impl Selection {
             command.units.first().map(|id| rows[id.as_str()])
         }));
         let keep = closure(&after, selected.iter().map(|id| positions[id]), || {});
-        let flags = only.iter().flat_map(|ids| ["--only".into(), ids.clone()]).collect();
+        let tier = (self.tier != Tier::Hourly).then(|| ["--tier".into(), self.tier.name().into()]);
+        let flags = only
+            .iter()
+            .flat_map(|ids| ["--only".into(), ids.clone()])
+            .chain(tier.into_iter().flatten())
+            .collect();
         self.subset =
             Some(Subset { units: selected.into_iter().map(str::to_owned).collect(), flags });
         self.commands = self

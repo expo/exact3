@@ -106,4 +106,56 @@ class ExactNotificationsDeliveryFenceTest {
         ExactNotificationDeliveryReceiver().onReceive(app, live)
         assertEquals("a reminder posted after destroy()", 0, posted())
     }
+
+    /** Android drops a post silently while notifications are off; the session refuses instead. */
+    @Test
+    fun aReminderTheOsWouldDropIsRefusedAndLeavesNoRecord() {
+        val manager = app.getSystemService(NotificationManager::class.java)
+        val alarms = shadowOf(app.getSystemService(AlarmManager::class.java))
+        val fence = app.getSharedPreferences("exact.modules.exact_notifications.live", Context.MODE_PRIVATE)
+        val session = session(app)
+        shadowOf(manager).setNotificationsEnabled(false)
+        for (delayMs in listOf(null, 60_000L)) {
+            val refusal = runCatching {
+                session.scheduleLocal(ExactLocalReminder(id = "off", title = "Reminder", delayMs = delayMs))
+            }.exceptionOrNull()
+            assertTrue("a reminder was accepted while notifications are off", refusal?.message?.startsWith("PermissionDenied") == true)
+        }
+        assertEquals("a refused reminder posted", 0, posted())
+        assertEquals("a refused reminder set an alarm", 0, alarms.scheduledAlarms.size)
+        assertTrue("a refused reminder left a fence record", fence.all.isEmpty())
+
+        shadowOf(manager).setNotificationsEnabled(true)
+        val missing = runCatching {
+            session.scheduleLocal(ExactLocalReminder(id = "missing", channelId = "no-such-channel", title = "Reminder"))
+        }.exceptionOrNull()
+        assertTrue("a reminder on a missing channel was accepted", missing?.message?.startsWith("InvalidChannel") == true)
+        assertEquals("a reminder on a missing channel posted", 0, posted())
+        assertTrue("a reminder on a missing channel left a fence record", fence.all.isEmpty())
+
+        session.ensureChannel("muted", "Muted", NotificationManager.IMPORTANCE_NONE)
+        val blocked = runCatching {
+            session.scheduleLocal(ExactLocalReminder(id = "muted", channelId = "muted", title = "Reminder"))
+        }.exceptionOrNull()
+        assertTrue("a reminder on a blocked channel was accepted", blocked?.message?.startsWith("PermissionDenied") == true)
+        assertEquals("a reminder on a blocked channel posted", 0, posted())
+
+        val blockedGroup = android.app.NotificationChannelGroup("muted-group", "Muted Group")
+        manager.createNotificationChannelGroup(blockedGroup)
+        val setBlocked = android.app.NotificationChannelGroup::class.java.getMethod("setBlocked", Boolean::class.javaPrimitiveType)
+        setBlocked.invoke(blockedGroup, true)
+        val groupedChannel = android.app.NotificationChannel("grouped", "Grouped", NotificationManager.IMPORTANCE_DEFAULT).apply {
+            group = "muted-group"
+        }
+        manager.createNotificationChannel(groupedChannel)
+        val groupRefusal = runCatching {
+            session.scheduleLocal(ExactLocalReminder(id = "grouped", channelId = "grouped", title = "Reminder"))
+        }.exceptionOrNull()
+        assertTrue("a reminder in a blocked channel group was accepted", groupRefusal?.message?.startsWith("PermissionDenied") == true)
+        assertEquals("a reminder in a blocked channel group posted", 0, posted())
+
+        session.scheduleLocal(ExactLocalReminder(id = "on", title = "Reminder"))
+        assertEquals("a reminder was not posted once notifications are on", 1, posted())
+        session.destroy()
+    }
 }

@@ -162,10 +162,10 @@ fn typescript_driver_publishes_and_rolls_back_app_ibc_atomically() {
     let tools = app.0.join("tools");
     let driver = tools.join("bin/exact-ts-build");
     fs::create_dir_all(driver.parent().unwrap()).unwrap();
-    // Mock driver emits [bundle_mjs, manifest_json, hex("IBC0test")].
+    // Mock driver emits [bundle_mjs, manifest_json, hex("IBC0\x02\x00ok")].
     fs::write(
         &driver,
-        "#!/bin/sh\ncat >/dev/null\nprintf '{\"Ok\":[\"export { countLetters };\\\\n\",\"{}\",\"4942433074657374\"]}'\n",
+        "#!/bin/sh\ncat >/dev/null\nprintf '{\"Ok\":[\"export { countLetters };\\\\n\",\"{}\",\"4942433002006f6b\"]}'\n",
     )
     .unwrap();
     let mut perms = fs::metadata(&driver).unwrap().permissions();
@@ -183,7 +183,7 @@ fn typescript_driver_publishes_and_rolls_back_app_ibc_atomically() {
     };
 
     assert!(diagnostics(&run(), 0).is_empty());
-    assert_eq!(fs::read(app.0.join("app.ibc")).unwrap(), b"IBC0test");
+    assert_eq!(fs::read(app.0.join("app.ibc")).unwrap(), b"IBC0\x02\x00ok");
 
     // Block publication on the map destination and verify app.ibc rolls back cleanly.
     let map = app.0.join(MAP);
@@ -191,10 +191,29 @@ fn typescript_driver_publishes_and_rolls_back_app_ibc_atomically() {
     fs::create_dir(&map).unwrap();
     fs::write(
         &driver,
-        "#!/bin/sh\ncat >/dev/null\nprintf '{\"Ok\":[\"export { countLetters };\\\\n\",\"{}\",\"494243306e657721\"]}'\n",
+        "#!/bin/sh\ncat >/dev/null\nprintf '{\"Ok\":[\"export { countLetters };\\\\n\",\"{}\",\"4942433002006e6f\"]}'\n",
     )
     .unwrap();
     let refused = diagnostics(&run(), 1);
     assert_eq!(refused[0]["id"], "contract-output-write");
-    assert_eq!(fs::read(app.0.join("app.ibc")).unwrap(), b"IBC0test");
+    assert_eq!(fs::read(app.0.join("app.ibc")).unwrap(), b"IBC0\x02\x00ok");
+
+    // Seed: a stale cached ts-tools driver emitting IBC v1 is refused before publication.
+    fs::remove_dir(&map).unwrap();
+    fs::write(
+        &driver,
+        "#!/bin/sh\ncat >/dev/null\nprintf '{\"Ok\":[\"export { countLetters };\\\\n\",\"{}\",\"4942433001006f6b\"]}'\n",
+    )
+    .unwrap();
+    let stale = diagnostics(&run(), 1);
+    assert_eq!(stale[0]["id"], "contract-ts-driver");
+    let msg = stale[0]["message"].as_str().unwrap_or("");
+    assert!(
+        msg.contains("IBC v1")
+            && msg.contains("IBC v2")
+            && msg.contains("EXACT_TS_TOOLS_DIR")
+            && msg.contains("bin/exact-ts-build"),
+        "{msg}"
+    );
+    assert_eq!(fs::read(app.0.join("app.ibc")).unwrap(), b"IBC0\x02\x00ok");
 }

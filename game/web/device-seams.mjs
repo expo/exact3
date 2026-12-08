@@ -29,7 +29,7 @@ ${game.pointerLock ? pointerPage(game.wheel) : ''}  const owed = new Set();
       if (owner === null && !phase) { owner = event.pointerId; touch = event.pointerType === 'touch'; canvas.focus(); ${game.pointerLock ? 'if (!owns()) ' : ''}canvas.setPointerCapture(event.pointerId); }
       else if (owner !== event.pointerId) { if (${game.pointerLock ? '!owns() && ' : ''}owner === null && phase === 1) point([event.clientX, event.clientY], 1, event); return; }
       if (phase < 3) last = [event.clientX, event.clientY];
-      ${game.pointerLock ? `if (!phase) absolute = !owns();
+      ${game.pointerLock ? `if (!phase) absolute = !owns() && (!playing() || event.pointerType !== 'mouse');
       if (absolute) point(last, phase, event);
       if (phase > 1) absolute = false;` : 'point(last, phase, event);'}
       const now = phase > 1 ? 0 : touch && phase && !(event.buttons & 31) ? pressed : event.buttons & 31;
@@ -101,7 +101,11 @@ ${withWheel ? "      if (captured) canvas.addEventListener('wheel', wheel, {pass
     }, reject); }
     catch (error) { reject(error); }
   };
-  listen(canvas, 'click', grab);
+  // Only a mouse's click asks for capture: a touch or a pen plays the field without it. A click names its pointer where the
+  // browser's click is a pointer event; elsewhere the canvas's last pointer down does.
+  let pressedBy = 'mouse';
+  listen(canvas, 'pointerdown', e => { pressedBy = e.pointerType || ''; });
+  listen(canvas, 'click', e => { if ((e.pointerType || pressedBy) === 'mouse') grab(); });
   listen(canvas, 'mousemove', e => {
     if (captured && owns()) device({name:'Motion', 0:[e.movementX,e.movementY]}, e);
   });

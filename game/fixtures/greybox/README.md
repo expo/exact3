@@ -8,6 +8,13 @@ scenario (W held 90 ticks, then E) is this crate's `tests/faithful.rs`.
 
 - `src/lib.rs`: the field, its bindings (`move` on W, A, S, D or the arrows,
   `jump` on Space, `act` on E or Enter), the tick and the press that lights.
+- `src/touch.rs`: one contact as the controls: dragged past 12 points it is a
+  stick (96 points to its edge, up as ahead), a tap (within 12 points, at most 18
+  ticks) acts, and a flick (let go 48 points up within 12 ticks) jumps; keys
+  steer over it. The world holds the contact in a capability while it is held,
+  which saves and hashes nothing when no contact is held: a keys-only save is
+  the bytes the build before touch wrote (`tests/touch/walk.save.hex`), and a
+  replay that build recorded plays here (`tests/touch/walk.capsule.hex`).
 - `src/walk.rs`: flat-ground acceleration, a brake and a ballistic hop, given to
   the kinematic tier's walk as each tick's motion.
 - `src/look.rs`: the lit solids, the glow (a `Glow` track the lit shader draws,
@@ -41,3 +48,17 @@ Where it differs from the predecessor, and why:
   `1 − e^(−w)`: its corner falls at 624 Hz and 371 Hz, where the predecessor's
   falls at the cutoff.
 - The listener is at the player: the camera belongs to the view, not the world.
+
+On the page (`web/index.html`), a mouse's click on the field asks for pointer
+capture, and moving the mouse then looks; Escape releases it and pauses, and a
+Resume clicked with the mouse asks again. A touch or a pen plays the field
+without capture: a tap on the field acts on the contact and does not pause, and
+the canvas takes no browser scrolling or zooming gestures. A keyboard's Resume
+asks for capture only if the last pointer down on the page was a mouse. One
+contact plays at a time: a second finger is not sent until the first lifts.
+
+A session holds a contact's last move before each tick and drops the moves
+before it (LLP 1183.008.000 W2). A contact that strays past the dead zone and
+comes back between two ticks therefore reads as never having strayed: let go
+in that tick, it is a tap. A tick is a sixtieth of a second, so a deliberate
+drag spans ticks; a page that stalls coalesces more.

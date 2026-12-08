@@ -24,6 +24,9 @@ use std::{
 };
 
 pub const TABLE: &str = "defects/defects.toml";
+/// Names the platform whose witnesses a candidate's run is read for, so a unit that serves
+/// several platforms can run that platform's leg alone. Each platform's rows get their own run.
+pub const PLATFORM_VARIABLE: &str = "EXACT_DEFECTS_PLATFORM";
 pub const PLATFORMS: [&str; 6] =
     ["web-chrome", "web-safari", "web-firefox", "ios-simulator", "iphone", "android"];
 
@@ -206,25 +209,26 @@ pub fn run(root: &Path, args: &[String]) -> Result<Value, String> {
     let (revision, tree) = identity(root)?;
     let units = Units::load(root, Some(Instant::now() + Duration::from_secs(300)))?;
     let recorded = Timings::load(root)?;
-    let mut executed: BTreeMap<&str, UnitRun> = BTreeMap::new();
+    let mut executed: BTreeMap<(&str, &str), UnitRun> = BTreeMap::new();
     let mut records = Vec::new();
     let mut failures = Vec::new();
     let mut interrupted = false;
     for row in rows {
-        let (status, run, refusal) = if interrupted && !executed.contains_key(row.unit.as_str()) {
+        let key = (row.unit.as_str(), row.platform.as_str());
+        let (status, run, refusal) = if interrupted && !executed.contains_key(&key) {
             ("not-started", None, Some("not started: the run was interrupted".to_string()))
         } else {
             match candidate(&units, row) {
                 Err(reason) => ("refused", None, Some(reason)),
                 Ok(unit) => {
-                    let run = executed.entry(row.unit.as_str()).or_insert_with(|| {
+                    let run = executed.entry(key).or_insert_with(|| {
                         let command = super::Command {
                             units: vec![unit.id.clone()],
                             command: crate::gate::text(unit),
                             ..super::Command::default()
                         };
                         let limits = Limits::for_row(&command, Some(unit), &recorded);
-                        execute_unit(root, &units.targets, unit, limits, &interrupts)
+                        execute_unit(root, &units.targets, unit, &row.platform, limits, &interrupts)
                     });
                     interrupted |= run.interrupted;
                     let (status, refusal) = judge(row, run);
@@ -341,6 +345,7 @@ fn execute_unit(
     root: &Path,
     targets: &super::artifacts::Targets,
     unit: &Unit,
+    platform: &str,
     limits: Limits,
     interrupts: &Interrupts,
 ) -> UnitRun {
@@ -371,10 +376,11 @@ fn execute_unit(
         let until = Instant::now() + limits.run;
         reading(targets, unit, |step, _, last| {
             phase = if last { "check" } else { "preparation" };
-            let command = match &guard {
+            let mut command = match &guard {
                 Some(guard) => guard.shell_command(step),
                 None => shell_command(root, step),
             };
+            command.env(PLATFORM_VARIABLE, platform);
             observed(
                 command,
                 until,

@@ -2,15 +2,17 @@
   "nightly": {
     "total": 160809,
     "grow": [
-      {"bytes": 416, "for": "the record writer and pose notifier a renderer selects at registration, so that a page that opts in to culling on the processor links it and one that does not links none of it (LLP 1183.013)"}
+      {"bytes": 416, "for": "the record writer and pose notifier a renderer selects at registration, so that a page that opts in to culling on the processor links it and one that does not links none of it (LLP 1183.013)"},
+      {"bytes": 824, "for": "Drift's touch controls (a contact dragged across steers the first body), its held contact kept in a capability that saves and hashes nothing while no contact is held (LLP 1183.014), and the page's one contact at a time, measured against main built on the same machine"}
     ]
   },
   "stable": {
     "total": 184723,
     "grow": [
-      {"bytes": 378, "for": "the record writer and pose notifier a renderer selects at registration, so that a page that opts in to culling on the processor links it and one that does not links none of it (LLP 1183.013)"}
+      {"bytes": 378, "for": "the record writer and pose notifier a renderer selects at registration, so that a page that opts in to culling on the processor links it and one that does not links none of it (LLP 1183.013)"},
+      {"bytes": 913, "for": "Drift's touch controls (a contact dragged across steers the first body), its held contact kept in a capability that saves and hashes nothing while no contact is held (LLP 1183.014), and the page's one contact at a time, measured against main built on the same machine"}
     ],
-    "tierAllowance": {"bytes": 21504, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2)"}
+    "tierAllowance": {"bytes": 22528, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and touch controls whose held contact a capability keeps, saving and hashing nothing while no contact is held (LLP 1183.014)"}
   },
   "lantern-field": {
     "total": 237455,
@@ -75,15 +77,17 @@
   "drift-kept-nightly": {
     "total": 164034,
     "grow": [
-      {"bytes": 707, "for": "the record writer and pose notifier a renderer selects at registration, so that a page that opts in to culling on the processor links it and one that does not links none of it (LLP 1183.013)"}
+      {"bytes": 707, "for": "the record writer and pose notifier a renderer selects at registration, so that a page that opts in to culling on the processor links it and one that does not links none of it (LLP 1183.013)"},
+      {"bytes": 918, "for": "Drift's touch controls (a contact dragged across steers the first body), its held contact kept in a capability that saves and hashes nothing while no contact is held (LLP 1183.014), and the page's one contact at a time, measured against main built on the same machine"}
     ]
   },
   "drift-kept-stable": {
     "total": 188266,
     "grow": [
-      {"bytes": 397, "for": "the record writer and pose notifier a renderer selects at registration, so that a page that opts in to culling on the processor links it and one that does not links none of it (LLP 1183.013)"}
+      {"bytes": 397, "for": "the record writer and pose notifier a renderer selects at registration, so that a page that opts in to culling on the processor links it and one that does not links none of it (LLP 1183.013)"},
+      {"bytes": 868, "for": "Drift's touch controls (a contact dragged across steers the first body), its held contact kept in a capability that saves and hashes nothing while no contact is held (LLP 1183.014), and the page's one contact at a time, measured against main built on the same machine"}
     ],
-    "tierAllowance": {"bytes": 23552, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the record writer and pose notifier a renderer selects at registration (LLP 1183.013)"}
+    "tierAllowance": {"bytes": 24576, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and touch controls whose held contact a capability keeps, saving and hashing nothing while no contact is held (LLP 1183.014)"}
   },
   "sounding-kept-nightly": {
     "total": 209954,
@@ -229,7 +233,8 @@
     "grow": [
       {"bytes": 2534, "for": "a registered sound's filter and distance model: the mixer that filters, loaded by a page whose game can make such a sound, and what the plain mixer keeps of the heard stream"},
       {"bytes": 4308, "for": "captured pointer motion and wheel steps through the device rules, and held controls applied by the page before a replaced world first ticks"},
-      {"bytes": 572, "for": "the record writer and pose notifier a renderer selects at registration, so that a page that opts in to culling on the processor links it and one that does not links none of it (LLP 1183.013)"}
+      {"bytes": 572, "for": "the record writer and pose notifier a renderer selects at registration, so that a page that opts in to culling on the processor links it and one that does not links none of it (LLP 1183.013)"},
+      {"bytes": 1314, "for": "Grey box's touch controls (one contact is a stick, a tap acts and an upward flick jumps), its held contact kept in a capability that saves and hashes nothing while no contact is held (LLP 1183.014), and the page's capture asked only by a mouse, measured against main built on the same machine"}
     ]
   },
   "greybox-stable": {
@@ -238,8 +243,19 @@
       {"bytes": 213, "for": "packed pose runs and exact near-unit quaternion normalization"},
       {"bytes": 2726, "for": "a registered sound's filter and distance model: the mixer that filters, loaded by a page whose game can make such a sound, and what the plain mixer keeps of the heard stream"},
       {"bytes": 3886, "for": "captured pointer motion and wheel steps through the device rules, and held controls applied by the page before a replaced world first ticks"},
-      {"bytes": 387, "for": "the record writer and pose notifier a renderer selects at registration, so that a page that opts in to culling on the processor links it and one that does not links none of it (LLP 1183.013)"}
+      {"bytes": 387, "for": "the record writer and pose notifier a renderer selects at registration, so that a page that opts in to culling on the processor links it and one that does not links none of it (LLP 1183.013)"},
+      {"bytes": 1519, "for": "Grey box's touch controls (one contact is a stick, a tap acts and an upward flick jumps), its held contact kept in a capability that saves and hashes nothing while no contact is held (LLP 1183.014), and the page's capture asked only by a mouse, measured against main built on the same machine"}
     ],
-    "tierAllowance": {"bytes": 19456, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and a sound heard through a filter or by a distance model, and captured pointer motion through the device rules, and the record writer and pose notifier a renderer selects at registration (LLP 1183.013)"}
+    "tierAllowance": {"bytes": 20480, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and a sound heard through a filter or by a distance model, and captured pointer motion through the device rules, and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and touch controls whose held contact a capability keeps, saving and hashing nothing while no contact is held (LLP 1183.014)"}
+  },
+  "plant-life-contract-web-nightly": {
+    "total": 374773,
+    "grow": [],
+    "tierAllowance": {"bytes": 62464, "for": "Plant Life lit 3D world with shadows, clustered lamps, bloom, and single-source Contract HUD JSON projector (LLP 1225.003)"}
+  },
+  "plant-life-contract-web-stable": {
+    "total": 432039,
+    "grow": [],
+    "tierAllowance": {"bytes": 119808, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and Plant Life lit 3D world with shadows, clustered lamps, bloom, and single-source Contract HUD JSON projector (LLP 1225.003)"}
   }
 }

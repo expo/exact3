@@ -3,7 +3,7 @@ name = "exact-game-android-surface"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
-description = "The Android library a game package loads, libexact_surface.so: the in-tree games over exact-game-android (LLP 1183.014 N1, N5)"
+description = "The Android library a standalone game package loads, libexact_surface.so: Drift and Grey Box over exact-game-android (LLP 1183.014 N1, N5)"
 publish = false
 
 # `ExactSurfaceActivity` loads `exact_surface` (LLP 1183.014 N5, N13).
@@ -14,13 +14,10 @@ crate-type = ["cdylib"]
 # Development builds that also read each tick select `readings`.
 [features]
 readings = ["exact-game-android/readings"]
-plant-life = ["dep:exact-game-plant-life"]
 
 [target.'cfg(target_os = "android")'.dependencies]
-exact-android-shell = { path = "../../../android/shell" }
 exact-game-android = { path = ".." }
+exact-game-android-surface-ffi = { path = "../surface-ffi" }
 exact-game-drift.workspace = true
 exact-game-greybox = { path = "../../fixtures/greybox" }
-exact-game-plant-life = { path = "../../fixtures/plant-life", optional = true }
 exact-gpu-vulkan = { path = "../../../gpu/vulkan", features = ["frame-pacing"] }
-libc = "0.2"

@@ -106,10 +106,15 @@ const ITEM_IDS: &[&str] = &[
     "ids", "answers", "pending", "failed", "answer-0", "answer-1",
 ];
 fn item_journey(source: &str, steps: &Value) -> Value {
+    journey(source, steps, ITEM_IDS)
+}
+/// What CoreEngine shows of `ids` after each of `steps`, the requests it
+/// issued and how many it let go.
+fn journey(source: &str, steps: &Value, ids: &[&str]) -> Value {
     let mut engine = boot(source);
     let mut work = engine.take_work();
     let mut requests = work.iter().map(|w| w.url.clone()).collect::<Vec<_>>();
-    let mut frames = vec![texts(&mut engine, ITEM_IDS)];
+    let mut frames = vec![texts(&mut engine, ids)];
     let mut cancelled = vec![];
     for step in steps.as_array().unwrap() {
         if let Some(id) = step["press"].as_str() {
@@ -134,7 +139,7 @@ fn item_journey(source: &str, steps: &Value) -> Value {
         let next = engine.take_work();
         requests.extend(next.iter().map(|w| w.url.clone()));
         work.extend(next);
-        frames.push(texts(&mut engine, ITEM_IDS));
+        frames.push(texts(&mut engine, ids));
     }
     json!({"frames":frames,"requests":requests,"cancellations":cancelled.len()})
 }
@@ -600,4 +605,368 @@ fn dialog_commands_release_only_after_the_runner_accepts() {
     let seeded = run(&html.replace(&from, &replacement)).unwrap();
     assert_eq!(seeded["frames"], actual["frames"]);
     assert_eq!(seeded["effects"][1], 1, "the refusing handler opens early");
+}
+
+/// LLP 1191 S4b: a component-owned resource under an `if`. Hiding the arm
+/// unmounts the instance; showing it again mounts a new one, pending with
+/// the stand-in until its own reply, and a reply to the old one's request
+/// lands nowhere.
+const MOUNTED: &str = r#"source receive(id: string) as shape string
+  url "https://cards.example/{id}"
+
+component App
+  state shown = true
+  action toggle
+    shown = not shown
+  view
+    column
+      button press=toggle testId="toggle"
+        text "Toggle"
+      if shown
+        Card(id="a")
+component Card
+  props
+    id: string
+  resource got = receive(id) as shape string
+  view
+    column
+      text `${id}:${got}` testId="got"
+      text `${pending(got)}` testId="pending"
+"#;
+const MOUNTED_IDS: &[&str] = &["got", "pending"];
+/// The instance's first answer; hidden and shown again, pending with the
+/// stand-in; hidden with its second request out and shown again, when the
+/// late reply to that request comes while the third is pending and lands
+/// nowhere; then the third's own reply. The instance's first request is
+/// the page's `first`, and its next two follow the `booted` the page asks
+/// at boot.
+fn mounted_steps(first: u64, booted: u64) -> Value {
+    json!([{"reply":first,"body":"first"},{"press":"toggle"},{"press":"toggle"},
+      {"press":"toggle"},{"press":"toggle"},{"reply":booted,"body":"late","late":true},
+      {"reply":booted + 1,"body":"second"}])
+}
+/// What `mounted_steps` needs of a runtime's `requests` at boot.
+fn mounted_at(requests: &Value) -> Value {
+    let requests = requests.as_array().unwrap();
+    let mut asked = requests.iter();
+    let first = asked.position(|url| url == "https://cards.example/a");
+    let first = first.expect("the instance asks at boot") as u64;
+    mounted_steps(first, requests.len() as u64)
+}
+/// The frames `mounted_steps` must show, by index: the stand-in again on
+/// remount, and still after the retired instance's late reply. Each frame
+/// that differs.
+fn remounted(frames: &Value) -> Vec<String> {
+    let want = [
+        (1, json!({"got":"a:first","pending":"false"})),
+        (3, json!({"got":"a:","pending":"true"})),
+        (5, json!({"got":"a:","pending":"true"})),
+        (6, json!({"got":"a:","pending":"true"})),
+        (7, json!({"got":"a:second","pending":"false"})),
+    ];
+    let seen = |i: usize| {
+        let frame = frames[i].as_object().into_iter().flatten();
+        let ids = frame.filter(|(id, _)| MOUNTED_IDS.contains(&id.as_str()));
+        json!(ids
+            .map(|(id, v)| (id.clone(), v.clone()))
+            .collect::<serde_json::Map<_, _>>())
+    };
+    (want.into_iter())
+        .filter(|(i, want)| seen(*i) != *want)
+        .map(|(i, want)| format!("frame {i}: {}, want {want}", seen(i)))
+        .collect()
+}
+/// The same instance under a view `match` arm: the two other arms show no
+/// `Card`, and each switch away unmounts it.
+const MATCHED: &str = r#"source receive(id: string) as shape string
+  url "https://cards.example/{id}"
+
+enum Mode {
+  Shown
+  Hidden(n: number)
+  Gone
+}
+component App {
+  state mode: Mode = Mode.Shown
+  action toggle {
+    mode = match mode {
+      case Shown => Mode.Hidden(1)
+      case _ => Mode.Shown
+    }
+  }
+  view {
+    column {
+      button(press=toggle, testId="toggle") {
+        text("Toggle")
+      }
+      match mode {
+        case Hidden(n) { text("hidden") }
+        case Shown { Card(id="a") }
+        case Gone { text("gone") }
+      }
+    }
+  }
+}
+component Card(id: string) {
+  resource got = receive(id) as shape string
+  view {
+    column {
+      text(`${id}:${got}`, testId="got")
+      text(`${pending(got)}`, testId="pending")
+    }
+  }
+}
+"#;
+const MOUNTED_APP: &str =
+    r#"{"name":"Mounted","app":{"id":"dev.exact.web.mounted","name":"Mounted"}}"#;
+/// The published page of `source` with `manifest`, its requests at boot
+/// read first so that the steps name the instance's.
+fn mounted_page(source: &str, manifest: &str, development: bool) -> Value {
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::write(temp.path().join("app.contract"), source).unwrap();
+    std::fs::write(temp.path().join("app.json"), manifest).unwrap();
+    let result = exact_static_web::build(&exact_static_web::Build {
+        app: temp.path().into(),
+        out: temp.path().join("site"),
+        development,
+        fragment: None,
+    });
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = std::fs::read_to_string(temp.path().join("site/index.html")).unwrap();
+    let booted = hostless(&json!({"html":html,"steps":[],"ids":MOUNTED_IDS})).unwrap();
+    json!({"html":html,"steps":mounted_at(&booted["requests"]),"ids":MOUNTED_IDS})
+}
+/// The stand-in put back while the instance is unmounted, once in the page.
+const STAND_IN_BACK: &str = "this.value=";
+#[test]
+fn an_unmounted_instance_retires_on_the_web_as_on_the_engine() {
+    for (source, development) in [
+        (MOUNTED, false),
+        (MOUNTED, true),
+        (MATCHED, false),
+        (MATCHED, true),
+    ] {
+        let want = journey(source, &mounted_steps(0, 1), MOUNTED_IDS);
+        assert_eq!(want["requests"].as_array().unwrap().len(), 3, "{want}");
+        assert_eq!(want["cancellations"], 1, "{want}");
+        assert_eq!(remounted(&want["frames"]), Vec::<String>::new(), "{want}");
+        let page = mounted_page(source, MOUNTED_APP, development);
+        let html = page["html"].as_str().unwrap();
+        assert_eq!(html.matches(STAND_IN_BACK).count(), 1, "{development}");
+        assert_eq!(hostless(&page).unwrap(), want, "development: {development}");
+    }
+}
+/// The remount that showed the old instance's answer.
+fn kept_the_old_answer(found: &[String]) -> bool {
+    let kept = "frame 3: {\"got\":\"a:first\"";
+    found.iter().any(|f| f.starts_with(kept))
+}
+#[test]
+fn seeded_web_unmount_that_keeps_the_old_answer_is_refused() {
+    let want = journey(MOUNTED, &mounted_steps(0, 1), MOUNTED_IDS);
+    for development in [false, true] {
+        let mut page = mounted_page(MOUNTED, MOUNTED_APP, development);
+        let html = page["html"].as_str().unwrap();
+        assert_eq!(html.matches(STAND_IN_BACK).count(), 1, "the seed's anchor");
+        page["html"] = json!(html.replace(STAND_IN_BACK, "this.kept="));
+        let seen = hostless(&page).unwrap();
+        let found = remounted(&seen["frames"]);
+        assert!(kept_the_old_answer(&found), "{development}: {found:?}");
+        assert_ne!(seen, want, "development: {development}");
+    }
+}
+/// `MOUNTED` beside a root `for` resource, which selects the keyed runtime
+/// for every row of the page: the instance's row is a family of one there,
+/// and its member shows the stand-in again while the instance is unmounted.
+fn keyed_mounted() -> String {
+    let anchor = "  state shown = true\n";
+    assert_eq!(MOUNTED.matches(anchor).count(), 1, "the root's anchor");
+    let root = "  state keys = [\"k\"]\n  resource answers = receive(key) for key in keys as shape string\n";
+    MOUNTED.replace(anchor, &format!("{anchor}{root}"))
+}
+/// The keyed family's member put back while the instance is unmounted.
+const KEYED_BACK: &str = "resources[i].value=this.initial()";
+#[test]
+fn seeded_a_keyed_page_retires_an_unmounted_instance_as_the_engine_does() {
+    let source = keyed_mounted();
+    for development in [false, true] {
+        let page = mounted_page(&source, MOUNTED_APP, development);
+        let html = page["html"].as_str().unwrap();
+        assert_eq!(html.matches(KEYED_BACK).count(), 1, "{development}");
+        assert_eq!(html.matches(STAND_IN_BACK).count(), 0, "{development}");
+        // The keyed runtime asks family by family, the engine row by row:
+        // each is told its own index of the instance's first request, and
+        // what they ask is compared as a set.
+        let booted = journey(&source, &json!([]), MOUNTED_IDS);
+        let mut want = journey(&source, &mounted_at(&booted["requests"]), MOUNTED_IDS);
+        assert_eq!(remounted(&want["frames"]), Vec::<String>::new(), "{want}");
+        let mut seen = hostless(&page).unwrap();
+        for journey in [&mut want, &mut seen] {
+            let requests = journey["requests"].as_array_mut().unwrap();
+            requests.sort_by_key(|url| url.to_string());
+        }
+        assert_eq!(want["requests"].as_array().unwrap().len(), 4, "{want}");
+        assert_eq!(seen, want, "development: {development}");
+        // Seed: the keyed row that keeps the old answer, as every keyed
+        // page did when its rows read only their first gate entry.
+        let mut seeded = page.clone();
+        let kept = html.replace(KEYED_BACK, "resources[i].kept=this.initial()");
+        seeded["html"] = json!(kept);
+        let found = remounted(&hostless(&seeded).unwrap()["frames"]);
+        assert!(kept_the_old_answer(&found), "{development}: {found:?}");
+    }
+}
+/// `MOUNTED` on a page with web sign-in, whose account runtime wraps each
+/// row's gate: the wrapped gate is called with its row, so the instance's
+/// row shows the stand-in again on remount.
+fn account_mounted() -> String {
+    let anchor = "  state shown = true\n";
+    assert_eq!(MOUNTED.matches(anchor).count(), 1, "the reader's anchor");
+    let account = "  resource account = exactAccount() as shape Account\n";
+    let shape = "shape Account\n  state: string\n  subject: string\n  error: string\n\n";
+    let source = MOUNTED.replace(anchor, &format!("{anchor}{account}"));
+    format!("{shape}{source}")
+}
+/// The account runtime's two gate wrappers, each calling with the row.
+const ACCOUNT_GATE: &str = "gate.call(row,p0)";
+#[test]
+fn seeded_an_account_wrapped_gate_puts_the_stand_in_back_on_remount() {
+    let source = account_mounted();
+    let manifest = include_str!("auth-cookie/app.json");
+    for development in [false, true] {
+        let page = mounted_page(&source, manifest, development);
+        let html = page["html"].as_str().unwrap();
+        assert_eq!(html.matches(ACCOUNT_GATE).count(), 2, "{development}");
+        assert_eq!(html.matches(STAND_IN_BACK).count(), 1, "{development}");
+        let seen = hostless(&page).unwrap();
+        let found = remounted(&seen["frames"]);
+        assert_eq!(found, Vec::<String>::new(), "{development}: {seen}");
+        assert_eq!(seen["cancellations"], 1, "{development}: {seen}");
+        // Seed: wrappers that call the gate without its row.
+        let mut seeded = page.clone();
+        seeded["html"] = json!(html.replace(ACCOUNT_GATE, "gate(p0)"));
+        let found = remounted(&hostless(&seeded).unwrap()["frames"]);
+        assert!(kept_the_old_answer(&found), "{development}: {found:?}");
+    }
+}
+/// P9: a plan with no component-owned resource under a region arm has no
+/// mount entry, so its resource rows keep their arrow gates and its pages
+/// their bytes.
+#[test]
+fn apps_without_a_mount_entry_emit_no_stand_in_reset() {
+    for app in ["hello", "notes", "shop"] {
+        let plan = contract::compile_path(&root().join(format!("apps/{app}/app.contract")))
+            .unwrap_or_else(|e| panic!("{app}: {e}"));
+        let mounts = plan.resources.iter().filter(|r| r.gate.len == 2).count();
+        assert_eq!(mounts, 0, "{app}");
+    }
+}
+/// Resources with one gate entry or none: a root resource behind `when`,
+/// one without, and a component's own outside every arm.
+const ROOT_ONLY: &str = r#"source receive(id: string) as shape string
+  url "https://cards.example/{id}"
+
+component App
+  state shown = true
+  resource got = receive("a") when shown as shape string
+  resource always = receive("b") as shape string
+  action toggle
+    shown = not shown
+  view
+    column
+      button press=toggle testId="toggle"
+        text "Toggle"
+      text got testId="got"
+      text always testId="always"
+      Card(id="c")
+component Card
+  props
+    id: string
+  resource own = receive(id) as shape string
+  view
+    text own testId="own"
+"#;
+/// One digest of every file `source` publishes with `manifest`, by path and bytes.
+fn site_digest(source: &str, manifest: &str, development: bool) -> String {
+    use sha2::{Digest, Sha256};
+    // A development site's provenance names the app's directory: one name
+    // for every build.
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("mounted");
+    std::fs::create_dir(&app).unwrap();
+    std::fs::write(app.join("app.contract"), source).unwrap();
+    std::fs::write(app.join("app.json"), manifest).unwrap();
+    let site = temp.path().join("site");
+    let result = exact_static_web::build(&exact_static_web::Build {
+        app,
+        out: site.clone(),
+        development,
+        fragment: None,
+    });
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let mut files = vec![];
+    let mut dirs = vec![site.clone()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            match path.is_dir() {
+                true => dirs.push(path),
+                false => files.push(path),
+            }
+        }
+    }
+    files.sort();
+    let mut hash = Sha256::new();
+    for file in files {
+        let name = file
+            .strip_prefix(&site)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        hash.update(format!("{name}\0").as_bytes());
+        hash.update(std::fs::read(&file).unwrap());
+    }
+    format!("{:x}", hash.finalize())
+}
+/// P9, by bytes: pages whose rows have one gate entry or none — unauthenticated,
+/// keyed, and authenticated (`auth-cookie`) — publish identical bytes in release
+/// and development (`fixtures/mount-entry-main.sha256`).
+/// Seed: one byte added to a page is refused.
+#[test]
+fn seeded_pages_without_a_mount_entry_publish_mains_bytes() {
+    let pinned = include_str!("fixtures/mount-entry-main.sha256");
+    let pinned = |key: &str| {
+        let lines = pinned.lines().filter_map(|line| line.split_once("  "));
+        let found = lines
+            .into_iter()
+            .find_map(|(digest, k)| (k == key).then_some(digest));
+        found.unwrap_or_else(|| panic!("record digest for {key}"))
+    };
+    let anchor = "  state shown = true\n";
+    assert_eq!(ROOT_ONLY.matches(anchor).count(), 1, "the root's anchor");
+    let each = "  state keys = [\"k\"]\n  resource answers = receive(key) for key in keys as shape string\n";
+    let keyed = ROOT_ONLY.replace(anchor, &format!("{anchor}{each}"));
+    let auth_src = include_str!("auth-cookie/app.contract").to_owned();
+    let auth_manifest = include_str!("auth-cookie/app.json");
+    let mut found = vec![];
+    for (name, source, manifest) in [
+        ("root", ROOT_ONLY.to_owned(), MOUNTED_APP),
+        ("keyed", keyed, MOUNTED_APP),
+        ("auth", auth_src, auth_manifest),
+    ] {
+        for development in [false, true] {
+            let key = format!("{name}-{development}");
+            let digest = site_digest(&source, manifest, development);
+            if digest != pinned(&key) {
+                found.push(format!("{digest}  {key}"));
+            }
+        }
+    }
+    assert!(found.is_empty(), "{found:#?}");
+    let grown = ROOT_ONLY.replace("text \"Toggle\"", "text \"Toggle \"");
+    assert_ne!(
+        site_digest(&grown, MOUNTED_APP, false),
+        pinned("root-false"),
+        "the seed"
+    );
 }

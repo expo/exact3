@@ -1,6 +1,7 @@
 check = "cargo test --release --manifest-path game/physics/3d/Cargo.toml --test interior_edges --test mesh_sweeps -- --include-ignored && cargo test --manifest-path game/physics/3d/Cargo.toml --test mesh_saves"
 
 gate = false
+daily = true
 
 paths = ["game/physics"]
 

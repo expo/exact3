@@ -145,14 +145,21 @@ function reference() {
 }
 
 // The engines a run must have are named in `EXACT_STORE_ENGINES`, as the unit's row names
-// them: a required engine that is missing fails, with the command that installs it. An
-// engine the run does not require is skipped by name where it is missing. Safari opens a
+// them: a required engine that is missing fails, with the command that installs it, and a run
+// that names engines runs only those, so two rows that split the engines run none twice. A run
+// that names none runs each engine it finds and skips by name each one missing. Safari opens a
 // window on the screen, so it runs only where it is named.
-const engines = ['chromium', 'firefox', 'webkit', 'safari'];
+const known = ['chromium', 'firefox', 'webkit', 'safari'];
 const required = (process.env.EXACT_STORE_ENGINES ?? '').split(',').filter(Boolean);
 for (const engine of required) {
-  if (!engines.includes(engine)) throw Error(`EXACT_STORE_ENGINES names ${engine}, which is none of ${engines}`);
+  if (!known.includes(engine)) throw Error(`EXACT_STORE_ENGINES names ${engine}, which is none of ${known}`);
 }
+// A defects run names the platform whose witness it reads in `EXACT_DEFECTS_PLATFORM`; it runs
+// that platform's engine alone, and not the owner explorer, which prints no platform's witness.
+const defects = process.env.EXACT_DEFECTS_PLATFORM;
+const platforms = {'web-chrome': 'chromium', 'web-firefox': 'firefox', 'web-safari': 'safari'};
+if (defects && !platforms[defects]) throw Error(`EXACT_DEFECTS_PLATFORM names ${defects}, which is none of ${Object.keys(platforms)}`);
+const engines = known.filter(engine => (required.length === 0 || required.includes(engine)) && (!defects || platforms[defects] === engine));
 const passed = [];
 // The one line a reader of the run looks for: each engine whose cases passed, with its version.
 afterAll(() => console.log(`byte store browser unit: passed in ${passed.join(', ') || 'no engine'}; ` +
@@ -429,7 +436,7 @@ for (const engine of engines) {
 // many were held.
 const ownerModule = process.env.EXACT_STORE_OWNER ?? '/owner.mjs';
 const [stallMs, stallOne, stallSeed] = (process.env.EXACT_STORE_OWNER_STALL ?? '').split(',').map(Number);
-for (const engine of engines.slice(0, 3)) {
+for (const engine of engines.filter(engine => engine !== 'safari')) {
   test(`${engine} pages hand the byte store over, and seeded owners are refused`, async () => {
     const missing = await browserMissing(engine);
     if (missing && required.includes(engine)) {
@@ -503,7 +510,8 @@ for (const engine of engines.slice(0, 3)) {
 // a row cut at a cap it does not state is seen refused. The timeout ends a hang and is no
 // budget: an hour, seven times the 475 s the check takes beside a load of twice a machine's
 // cores, and the least the hourly tier gives a whole row before it ends one.
-test('the owner holds its laws in wider interleavings', async () => {
+// It needs no engine, so of two runs that split the engines only the one with Chromium runs it.
+test.if(!defects && (required.length === 0 || required.includes('chromium')))('the owner holds its laws in wider interleavings', async () => {
   const make = load(await Bun.file(new URL('../owner.mjs', import.meta.url)).text()), sum = {states: 0, interleavings: 0}, whole = {}, capped = {}, faults = [];
   for (const [title, scenario, cap] of wide) {
     const began = performance.now(), result = await explore(make, scenario, {states: cap ?? WHOLE, depth: 200}), fault = unwhole(title, cap, result);
@@ -528,7 +536,7 @@ test('the owner holds its laws in wider interleavings', async () => {
 // memory fallback as in the origin's files: a refused open of a new name leaves nothing
 // for an open that makes none to find. A file system that makes its directory before it
 // waits for the acceptance is caught.
-for (const [engine, {directory, storage, window}] of Object.entries(privateWindows)) {
+for (const [engine, {directory, storage, window}] of Object.entries(privateWindows).filter(([engine]) => engines.includes(engine))) {
   test(`${engine} private window is given the store its directory call allows`, async () => {
     const missing = await browserMissing(engine);
     if (missing && required.includes(engine)) throw Error(`${engine} is required (EXACT_STORE_ENGINES=${required}) and did not run: ${missing}`);

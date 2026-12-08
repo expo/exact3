@@ -5,6 +5,7 @@ builds = "The check builds and signs an isolated simulator resident catalogue."
 exclusive = ["cache:apple-resident", "build:apple-catalogue"]
 
 gate = false
+daily = true
 platform = "macos"
 
 paths = ["apple/tool/src/build", "apple/tool/tests/build_record.rs", "session/host/src/build.rs", "toolchain/device"]

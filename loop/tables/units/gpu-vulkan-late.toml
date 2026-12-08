@@ -4,6 +4,7 @@ builds = "Cargo builds the standalone GPU workspace in release and development a
 exclusive = ["build-directory"]
 
 gate = false
+daily = true
 platform = "linux"
 
 paths = ["gpu/vulkan", "gpu/device", "gpu/manifest", "gpu/bake", "gpu/wgpu", "gpu/painter", "gpu/measurements", "gpu/ring/fixture", "gpu/web/fixture"]

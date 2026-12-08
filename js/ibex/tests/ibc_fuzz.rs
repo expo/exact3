@@ -4,8 +4,9 @@
 //! refused at load with `RuntimeFault::InvalidBytecode`, before any VM exists; 256 seeded
 //! random mutations each end in an answer or a typed fault, without a panic and each within
 //! five seconds of wall time; and the valid artifact still answers on the same engine
-//! afterwards. A capability manifest and the legacy debug entry stride end where the loader
-//! says, so one byte more is refused after either.
+//! afterwards. Each optional part of the IBC v2 layout (an overflow function entry, function
+//! packages, per-function source files, four-byte line-stream offsets, a capability manifest)
+//! ends where the loader says, so one byte more is refused after each.
 //!
 //! The corpus is a law over a loader ([`malformed_accepted`]), so a loader that forgives a
 //! wrong version, or verifies only the header and sections, is refused by name.
@@ -13,12 +14,10 @@ use exact_js_api::{BytecodeFormat, CompiledModule, EngineConfig, JsEngine, Runti
 use exact_js_ibex::{verify_ibc_bytes, IbexEngine};
 use exact_js_ibex_compile::compile_module;
 use exact_plan::Value as PlanValue;
-use ibex_bc::format::{
-    FuncBuild, ModuleBuilder, FUNC_META_SIZE, HEADER_SIZE, IBC_MAGIC, IBC_VERSION,
-};
+use ibex_bc::format::{FuncBuild, ModuleBuilder, HEADER_SIZE, IBC_MAGIC, IBC_VERSION};
 use ibex_bc::{
-    verify_module_header, Opcode, FUNC_DEBUG_ENTRY_SIZE, IBC_FLAG_CAP_MANIFEST,
-    IBC_FLAG_DEBUG_FUNC_FILE, IBC_FLAG_HAS_DEBUG, LEGACY_FUNC_DEBUG_ENTRY_SIZE,
+    verify_module_header, LineEntry, Opcode, IBC_FLAG_CAP_MANIFEST, IBC_FLAG_DEBUG_FUNC_FILE,
+    IBC_FLAG_FUNC_PACKAGES, IBC_FLAG_HAS_DEBUG,
 };
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::time::{Duration, Instant};
@@ -115,7 +114,7 @@ fn corpus(valid: &[u8]) -> Vec<(String, Vec<u8>)> {
         let field = if bit < 32 { "magic" } else { "version" };
         cases.push((format!("{field} bit {bit} flipped"), flipped));
     }
-    for version in [0, IBC_VERSION + 1, 0x0100, u16::MAX] {
+    for version in [0, IBC_VERSION - 1, IBC_VERSION + 1, 0x0100, u16::MAX] {
         let mut wrong = valid.to_vec();
         wrong[4..6].copy_from_slice(&version.to_le_bytes());
         cases.push((format!("version {version}"), wrong));
@@ -130,19 +129,39 @@ fn corpus(valid: &[u8]) -> Vec<(String, Vec<u8>)> {
             cases.push((format!("{field} = {value}"), with_u32(valid, at, value)));
         }
     }
-    // Each string's byte length is a prefix the string table trusts.
+    // The string table opens with its overflow count and data length, then one directory
+    // word per string: a UTF-16 bit, a 23-bit offset into the data and an 8-bit length.
     let (strings_off, strings) = (u32_at(valid, 16) as usize, u32_at(valid, 20) as usize);
+    let string_data = u32_at(valid, strings_off + 4) as usize;
+    for (field, at) in [
+        ("string overflow count", strings_off),
+        ("string data length", strings_off + 4),
+    ] {
+        cases.push((format!("{field} u32::MAX"), with_u32(valid, at, u32::MAX)));
+    }
     for index in 0..strings {
-        let at = strings_off + index * 16 + 4;
+        let at = strings_off + 8 + index * 4;
+        let word = u32_at(valid, at);
+        let longest = (word & 0x00ff_ffff) | (254 << 24);
+        assert!(((longest >> 1) & 0x007f_ffff) as usize + 254 > string_data);
         cases.push((
-            format!("string {index} length u32::MAX"),
-            with_u32(valid, at, u32::MAX),
+            format!("string {index} past the string data"),
+            with_u32(valid, at, longest),
         ));
     }
-    // The debug section's entry count follows the function table.
-    let debug = u32_at(valid, 48) as usize + u32_at(valid, 8) as usize * 32;
+    // The function table's overflow count follows one 12-byte entry per function.
+    let overflow = u32_at(valid, 48) as usize + u32_at(valid, 8) as usize * 12;
     cases.push((
-        "debug entries u32::MAX".into(),
+        "function overflow count u32::MAX".into(),
+        with_u32(valid, overflow, u32::MAX),
+    ));
+    // The debug section's line-stream length follows its source string id.
+    let debug = verify_module_header(valid)
+        .unwrap()
+        .debug_section_off()
+        .expect("the corpus module has a debug section");
+    cases.push((
+        "debug stream length u32::MAX".into(),
         with_u32(valid, debug + 4, u32::MAX),
     ));
     for extra in [1usize, 7, 64] {
@@ -239,7 +258,8 @@ fn a_loader_that_forgives_a_wrong_version_is_refused() {
             "version bit 46 flipped",
             "version bit 47 flipped",
             "version 0",
-            "version 2",
+            "version 1",
+            "version 3",
             "version 256",
             "version 65535",
         ],
@@ -429,20 +449,24 @@ fn flags(bytes: &[u8]) -> u16 {
     u16::from_le_bytes([bytes[6], bytes[7]])
 }
 
-/// An artifact whose debug section is followed by a capability manifest of two packages.
-fn with_capabilities() -> Vec<u8> {
-    let mut builder = ModuleBuilder::new();
-    let name = builder.intern_string("main");
-    builder.add_function(FuncBuild {
-        name_str: name,
-        num_regs: 1,
+fn function(name_str: u32, num_regs: u16) -> FuncBuild {
+    FuncBuild {
+        name_str,
+        num_regs,
         num_params: 0,
         num_ics: 0,
         num_upvalues: 0,
         flags: 0,
         code: vec![Opcode::RetUndef as u8],
         handlers: vec![],
-    });
+    }
+}
+
+/// An artifact whose debug section is followed by a capability manifest of two packages.
+fn with_capabilities() -> Vec<u8> {
+    let mut builder = ModuleBuilder::new();
+    let name = builder.intern_string("main");
+    builder.add_function(function(name, 1));
     builder.set_source_file("app.ts");
     builder.add_capability("pkg-a@1.0.0", "exact:http");
     builder.add_capability("pkg-b@2.0.0", "exact:crypto");
@@ -450,8 +474,53 @@ fn with_capabilities() -> Vec<u8> {
     builder.finish()
 }
 
-/// A nonempty capability manifest is the last section: the artifact loads, and one byte
-/// after it, or one byte cut from it, is refused.
+/// An artifact with every optional part of the function table and debug section: a function
+/// whose 300 registers need an overflow entry, a package id per function, a function whose
+/// source file is not the module's, and a line stream longer than two-byte offsets reach.
+fn with_every_optional_section() -> Vec<u8> {
+    let mut builder = ModuleBuilder::new();
+    let name = builder.intern_string("main");
+    let package = builder.intern_string("pkg-a@1.0.0");
+    builder.add_function(function(name, 1));
+    builder.add_function(function(name, 300));
+    builder.set_source_file("app.ts");
+    builder.set_func_source_file(1, "lib.ts");
+    builder.set_func_package_str(1, package);
+    let lines = (0..30_000)
+        .map(|line| LineEntry {
+            pc: 0,
+            line: 1 + line * 1_000,
+            col: 1 + line,
+        })
+        .collect();
+    builder.set_func_line_table(0, lines);
+    builder.set_entry(0);
+    builder.finish()
+}
+
+/// Each artifact loads, and one byte after it, or one byte cut from it, is refused at load.
+/// The header and section verifier alone accepts the appended byte, so the refusal is the
+/// loader's own bound on the artifact's end.
+fn ends_where_the_loader_says(name: &str, bytes: &[u8]) {
+    assert_eq!(verify_ibc_bytes(bytes), Ok(()), "{name}");
+    let longer = with_trailing_byte(bytes);
+    assert!(verify_module_header(&longer).is_ok(), "{name}");
+    for (case, wrong) in [
+        ("one trailing byte", longer),
+        ("one byte cut", bytes[..bytes.len() - 1].to_vec()),
+    ] {
+        assert!(
+            matches!(
+                verify_ibc_bytes(&wrong),
+                Err(RuntimeFault::InvalidBytecode { .. })
+            ),
+            "{name}, {case}: {:?}",
+            verify_ibc_bytes(&wrong)
+        );
+    }
+}
+
+/// A nonempty capability manifest is the last section.
 #[test]
 fn a_capability_manifest_ends_the_artifact() {
     let bytes = with_capabilities();
@@ -462,61 +531,74 @@ fn a_capability_manifest_ends_the_artifact() {
         .cap_manifest()
         .expect("the manifest decodes");
     assert_eq!(manifest.capabilities.len(), 2);
-    assert_eq!(verify_ibc_bytes(&bytes), Ok(()));
-    for (name, wrong) in [
-        ("one trailing byte", with_trailing_byte(&bytes)),
-        ("one byte cut", bytes[..bytes.len() - 1].to_vec()),
-    ] {
-        assert!(
-            matches!(
-                verify_ibc_bytes(&wrong),
-                Err(RuntimeFault::InvalidBytecode { .. })
-            ),
-            "{name}: {:?}",
-            verify_ibc_bytes(&wrong)
-        );
-    }
+    ends_where_the_loader_says("capability manifest", &bytes);
 }
 
-/// The corpus module rewritten to the legacy debug section: each function's entry without
-/// its own-file word, and the flag that names that word cleared.
-fn with_legacy_debug_stride(valid: &[u8]) -> Vec<u8> {
-    assert_eq!(
-        flags(valid) & IBC_FLAG_DEBUG_FUNC_FILE,
-        IBC_FLAG_DEBUG_FUNC_FILE
-    );
-    let functions = u32_at(valid, 8) as usize;
-    let entries = u32_at(valid, 48) as usize + functions * FUNC_META_SIZE + 8;
-    let mut legacy = valid[..entries].to_vec();
-    for function in 0..functions {
-        let at = entries + function * FUNC_DEBUG_ENTRY_SIZE;
-        legacy.extend_from_slice(&valid[at..at + LEGACY_FUNC_DEBUG_ENTRY_SIZE]);
-    }
-    legacy.extend_from_slice(&valid[entries + functions * FUNC_DEBUG_ENTRY_SIZE..]);
-    let legacy_flags = flags(valid) & !IBC_FLAG_DEBUG_FUNC_FILE;
-    legacy[6..8].copy_from_slice(&legacy_flags.to_le_bytes());
-    legacy
-}
-
-/// A debug section in the legacy 8-byte stride ends where its entries do: the artifact loads
-/// and answers, and one byte after it is refused at load and by the engine.
+/// The optional parts of the function table and debug section each move the artifact's end,
+/// and the loader finds it with all of them present.
 #[test]
-fn a_legacy_debug_stride_ends_the_artifact() {
-    let valid = valid();
-    let legacy = with_legacy_debug_stride(&valid);
-    assert_eq!(LEGACY_FUNC_DEBUG_ENTRY_SIZE, 8);
+fn every_optional_section_ends_the_artifact() {
+    let bytes = with_every_optional_section();
+    let wanted = IBC_FLAG_HAS_DEBUG | IBC_FLAG_DEBUG_FUNC_FILE | IBC_FLAG_FUNC_PACKAGES;
+    assert_eq!(flags(&bytes) & wanted, wanted);
+    let view = verify_module_header(&bytes).unwrap();
+    assert_eq!(view.debug_func_source_file(1).as_deref(), Some("lib.ts"));
+    // One overflow entry follows the two 12-byte entries.
+    assert_eq!(u32_at(&bytes, view.header.funcs_off as usize + 2 * 12), 1);
+    // The line stream's length carries the four-byte offsets bit.
+    let debug = view.debug_section_off().unwrap();
+    let stream = u32_at(&bytes, debug + 4);
+    assert_ne!(stream & (1 << 31), 0, "{stream:#x}");
+    assert!((stream & !(1 << 31)) > u32::from(u16::MAX));
+    ends_where_the_loader_says("every optional section", &bytes);
+}
+
+/// Function package IDs without a debug section still move the artifact's end, so `ibc_end`
+/// accounts for `IBC_FLAG_FUNC_PACKAGES` independently of `IBC_FLAG_HAS_DEBUG`.
+#[test]
+fn func_packages_without_debug_ends_the_artifact() {
+    let mut builder = ModuleBuilder::new();
+    let name = builder.intern_string("main");
+    let package = builder.intern_string("pkg-a@1.0.0");
+    builder.add_function(function(name, 1));
+    builder.set_func_package_str(0, package);
+    builder.set_entry(0);
+    let bytes = builder.finish();
     assert_eq!(
-        valid.len() - legacy.len(),
-        u32_at(&valid, 8) as usize * (FUNC_DEBUG_ENTRY_SIZE - LEGACY_FUNC_DEBUG_ENTRY_SIZE)
+        flags(&bytes) & IBC_FLAG_FUNC_PACKAGES,
+        IBC_FLAG_FUNC_PACKAGES
     );
-    assert_eq!(verify_ibc_bytes(&legacy), Ok(()));
+    assert_eq!(flags(&bytes) & IBC_FLAG_HAS_DEBUG, 0);
+    ends_where_the_loader_says("func packages without debug", &bytes);
+}
+
+/// The corpus module, as the compiler writes it, ends where the loader says on a module that
+/// runs, and one byte after it is refused by the engine as at load.
+#[test]
+fn the_compiled_module_ends_the_artifact() {
+    let valid = valid();
+    ends_where_the_loader_says("corpus module", &valid);
     let mut engine = IbexEngine::new(config()).unwrap();
-    assert_eq!(call(&mut engine, legacy.clone()), Ok(ANSWER));
-    let longer = with_trailing_byte(&legacy);
-    let refusal = verify_ibc_bytes(&longer).expect_err("one trailing byte is refused");
-    assert!(
-        matches!(refusal, RuntimeFault::InvalidBytecode { .. }),
-        "{refusal:?}"
+    let longer = with_trailing_byte(&valid);
+    assert_eq!(
+        call(&mut engine, longer.clone()),
+        Err(verify_ibc_bytes(&longer).unwrap_err())
     );
-    assert_eq!(call(&mut engine, longer), Err(refusal));
+    assert_eq!(call(&mut engine, valid), Ok(ANSWER));
+}
+
+/// P11: `contract/cli/src/build/ts.rs` validates the IBC header without depending on
+/// `ibex-bc`; this check prevents its magic and format version from drifting.
+#[test]
+fn cli_ts_driver_ibc_constants_match_ibex_bc() {
+    let ts_src = include_str!("../../../contract/cli/src/build/ts.rs");
+    let magic = std::str::from_utf8(&IBC_MAGIC).expect("ASCII IBC magic");
+    assert!(
+        ts_src.contains(&format!("const IBC_MAGIC: [u8; 4] = *b\"{magic}\";")),
+        "contract/cli/src/build/ts.rs IBC_MAGIC drifted from ibex_bc::format::IBC_MAGIC"
+    );
+    assert!(
+        ts_src.contains(&format!("const IBC_VERSION: u16 = {IBC_VERSION};")),
+        "contract/cli/src/build/ts.rs IBC_VERSION drifted from ibex_bc::format::IBC_VERSION"
+    );
 }

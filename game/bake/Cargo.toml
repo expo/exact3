@@ -1,0 +1,19 @@
+[package]
+name = "exact-game-bake"
+description = "Host-only shader bundle baker and verifier for hosted game worlds (LLP 1225.000)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+exact-game-host = { path = "../host" }
+exact-game-hosted = { workspace = true }
+exact-game-render-core = { workspace = true }
+exact-gpu-bake = { path = "../../gpu/bake", features = ["vulkan"] }
+exact-gpu-device = { workspace = true }
+exact-gpu-manifest = { workspace = true }
+
+[dev-dependencies]
+exact-game-drift = { workspace = true }
+exact-game-greybox = { path = "../fixtures/greybox" }

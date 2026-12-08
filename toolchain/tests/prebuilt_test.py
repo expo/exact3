@@ -297,6 +297,15 @@ def warm_reads_denied(origin, cache, components):
     return (origin, *(cache / f"{c['hash']}.tar.gz" for c in components), *installed)
 
 
+def mac_sandbox_ignore(app):
+    """Gives the app `.exact/.gitignore`, so a sandboxed first launch makes no hard link (whose
+    exec check the profile kills). Call it before a snapshot that a sandboxed build is compared with."""
+    ignore = Path(app) / ".exact/.gitignore"
+    if not ignore.exists():
+        ignore.parent.mkdir(exist_ok=True)
+        ignore.write_bytes(b"*\n")
+
+
 def clean_build(root, bootstrap, env, app, origin, cache, out, *, airgapped=False, verify=False,
                 trace=False, allow_execs=(), deny_reads=(), deny_network=False):
     args = [bootstrap, app, origin, cache, *(["--airgapped-origin"] if airgapped else []),
@@ -307,12 +316,7 @@ def clean_build(root, bootstrap, env, app, origin, cache, out, *, airgapped=Fals
         args = ["/usr/bin/strace", "-f", "-qq", "-yy", "-s", "512", "-o", logfile, "-e",
                 "trace=execve,execveat,open,openat,openat2,rename,renameat,renameat2", *args]
     elif trace and IS_MACOS:
-        # Pre-create `.exact/.gitignore` so first launch needs no `.exact` hard-link exec allowance.
-        exact_dir = Path(app) / ".exact"
-        ignore = exact_dir / ".gitignore"
-        if not ignore.exists():
-            exact_dir.mkdir(exist_ok=True)
-            ignore.write_bytes(b"*\n")
+        mac_sandbox_ignore(app)
         prefix = mac_sandbox_profile(root, allow_execs or (bootstrap,), deny_reads=deny_reads,
                                      deny_network=deny_network)
         args = [*prefix, *args]
@@ -755,6 +759,50 @@ def enrollment_checks(test, root, release, root1, root_key, env, app_copy):
 enrollment_rename = names_rename
 
 
+class SignedOrigin:
+    """The pack, published at sequence 1 into a directory origin under a fresh trust root, and
+    copies of its release bootstrap and the checkout's development bootstrap under `root`."""
+
+    def __init__(self, root, pack):
+        self.s = s = Slice(root, None)
+        s.pack = pack
+        self.record = record = examine_pack(pack)
+        self.release = root / "exact-bootstrap"
+        shutil.copy2(pack / self.release.name, self.release)
+        self.dev = root / "development-bootstrap"
+        shutil.copy2(CHECKOUT / "target/debug" / self.release.name, self.dev)
+        assert passed(command(self.release, "target")).strip() == record["target"]
+        self.keys = [root / name for name in ("root.der", "targets.der", "timestamp.der", "next-root.der")]
+        for key in self.keys:
+            passed(command("bun", "-e", FIXTURE_CRYPTO, "generate", key))
+        roots = root / "roots"
+        passed(timed("publish --trust-init", [
+            BINS / "exact-toolchain-publish", "--trust-init", roots, "exact.toolchain", "stable", *self.keys[:3],
+        ], env=s.env))
+        self.root1 = roots / "root.1.txt"
+        s.qualify(record["commit"], True)
+        assert "at sequence 1" in self.publish("absent", self.root1)
+        trust = s.origin / "trust"
+        assert (trust / self.root1.name).read_bytes() == self.root1.read_bytes()
+        assert all((s.origin / f"{row['hash']}.tar.gz").is_file()
+                   for row in [record, *record["parts"].values()])
+
+    def publish(self, expected, trusted_root):
+        return passed(timed("publish --trust-bridge", [
+            *self.s.publisher(self.record["commit"], expected), "--trust-bridge", trusted_root, *self.keys[1:3],
+        ], env=self.s.env))
+
+
+def clean_env(root):
+    """A PATH and HOME under `root` from which no Rust tool can be found."""
+    env = dict(PATH=CLEAN_PATH, HOME=str(root), TMPDIR=str(root))
+    for binary in ("rustc", "cargo", "rustup"):
+        check = timed(f"which {binary}", ["/usr/bin/which", binary], cwd=root, env=env)
+        assert check.returncode == 1 and not check.stdout and not check.stderr
+    assert not any((root / name).exists() for name in (".cargo", ".rustup"))
+    return env
+
+
 class Prebuilt(unittest.TestCase):
     def test_signed_release_builds_without_rust(self):
         assert PACK, "set EXACT_TOOLCHAIN_TEST_PACK to a pack of the current committed revision"
@@ -763,46 +811,18 @@ class Prebuilt(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="exact-prebuilt-") as folder:
             root = Path(folder).resolve()
             folder = str(root)
-            s = Slice(root, None)
-            s.pack = pack
-            record = examine_pack(pack)
+            o = SignedOrigin(root, pack)
+            s, record, release, dev, keys, root1, publish = (
+                o.s, o.record, o.release, o.dev, o.keys, o.root1, o.publish)
             digest, revision = record["hash"], record["commit"]
             pin, blob = f"sha256:{digest}", f"{digest}.tar.gz"
-            release = root / "exact-bootstrap"
-            shutil.copy2(pack / release.name, release)
-            dev = root / "development-bootstrap"
-            shutil.copy2(CHECKOUT / "target/debug" / release.name, dev)
-            assert passed(command(release, "target")).strip() == record["target"]
-
-            keys = [root / name for name in ("root.der", "targets.der", "timestamp.der", "next-root.der")]
             public = passed(command("bun", "-e", FIXTURE_CRYPTO, "public", s.key))
-            for key in keys:
-                passed(command("bun", "-e", FIXTURE_CRYPTO, "generate", key))
-            roots = root / "roots"
             publisher = BINS / "exact-toolchain-publish"
-            passed(timed("publish --trust-init", [
-                publisher, "--trust-init", roots, "exact.toolchain", "stable", *keys[:3],
-            ], env=s.env))
-            root1 = roots / "root.1.txt"
-
-            def publish(expected, trusted_root):
-                return passed(timed("publish --trust-bridge", [
-                    *s.publisher(revision, expected), "--trust-bridge", trusted_root, *keys[1:3],
-                ], env=s.env))
-
-            s.qualify(revision, True)
-            assert "at sequence 1" in publish("absent", root1)
             trust = s.origin / "trust"
             roles = (s.head, trust / "targets.txt", trust / "timestamp.txt")
             first = [path.read_bytes() for path in roles]
-            assert (trust / root1.name).read_bytes() == root1.read_bytes()
-            assert all((s.origin / f"{row['hash']}.tar.gz").is_file()
-                       for row in [record, *record["parts"].values()])
 
-            env = dict(PATH=CLEAN_PATH, HOME=folder, TMPDIR=folder)
-            for binary in ("rustc", "cargo"):
-                check = timed(f"which {binary}", ["/usr/bin/which", binary], cwd=root, env=env)
-                assert check.returncode == 1 and not check.stdout and not check.stderr
+            env = clean_env(root)
             if IS_MACOS:
                 mac_sandbox_canaries(root, env)
 
@@ -829,15 +849,27 @@ class Prebuilt(unittest.TestCase):
 
             cache = root / "signed-cache"
             state = hello / ".exact/trust-state.json"
+            def assert_unchanged(path, before):
+                after = snapshot(path)
+                assert after == before, sorted(
+                    name for name in before.keys() | after.keys() if before.get(name) != after.get(name)
+                )
+
             before = snapshot(hello)
             refused_naming(update(release, hello, s.origin, cache, env), "toolchain.origin-invalid", "--airgapped-origin")
+            assert_unchanged(hello, before)
+            assert not cache.exists()
+            if IS_MACOS:
+                mac_sandbox_ignore(hello)
+            before = snapshot(hello)
             unopened = root / "unopened-site"
             result, trace = clean_build(root, release, env, hello, s.origin, cache, unopened,
                                         trace=True, allow_execs=(release,))
             assert result.returncode == 3 and not result.stdout
             assert result.stderr.startswith("toolchain.origin-invalid:") and "--airgapped-origin" in result.stderr
             assert_execs(trace, release)
-            assert snapshot(hello) == before and not cache.exists() and not unopened.exists()
+            assert_unchanged(hello, before)
+            assert not cache.exists() and not unopened.exists()
             passed(update(release, hello, s.origin, cache, env, airgapped=True))
             assert json.loads(state.read_bytes())["targets_seq_floor"] == 1
             assert json.loads((hello / "app.json").read_bytes())["toolchainRelease"]["sequence"] == 1

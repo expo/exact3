@@ -11,9 +11,9 @@
 //! would be; a glyph picture's cells are placed past the text kind's atlas,
 //! where the vertex stage finds them and samples the picture instead.
 
-use crate::{Region, refusal};
+use crate::{refusal, Region};
 use exact_game_asset::record::ReadSeed;
-use exact_game_asset::{Arrival, Missed, NAMED, Place, Sampling, Shelf, Target};
+use exact_game_asset::{Arrival, Missed, Place, Sampling, Shelf, Target, NAMED};
 use exact_game_core::data::Replaced;
 #[cfg(not(exact_baked_shaders))]
 use exact_game_core::data::{decimal, text};

@@ -1,10 +1,11 @@
 check = "cargo run --offline --quiet -p exact-loop --bin exact-loop -- defects --platform web-firefox"
-# The sum of its candidates' estimates and preparation: store-web-host-browser (1,100 s and 12 s of preparation).
+# The sum of its candidates' estimates and preparation: store-web-host-browser's Firefox leg, 208.5 s, half of its
+# 892 s two-engine row beside the 475 s owner explorer, with 12 s of preparation.
 # Hourly derives the run deadline from the sum of its distinct candidates' effective phase allowances plus wrapper overhead.
-hourly_seconds = 1112.0
+hourly_seconds = 221.0
 
 gate = false
-platform = "macos"
+platform = "linux"
 whole_tables = true
 cargo_inputs = true
 

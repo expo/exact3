@@ -80,7 +80,7 @@ fn optimized_keys_equal_existing_receipts_for_every_fixture_unit() {
 
 #[test]
 fn timing_files_select_and_key_only_exact_readers_and_run_the_audit() {
-    use crate::{hourly::timings::RECORD_PATHS, pieces::REPLAY_PATHS, units::Platform};
+    use crate::{hourly::timings::RECORD_PATHS, pieces::REPLAY_PATHS};
 
     const BOUNDS: &str =
         "[seconds]\nceiling = 100\n[shared_writers]\nceiling = 100\n[measured_seconds]\nceiling = 100\n";
@@ -136,8 +136,9 @@ paths = ["loop"]
                 .to_string()
                 + "\n"
         };
-        let original = crate::hourly::commands_for(&units, Platform::Macos)
-            .iter()
+        let original = crate::hourly::timings::HOSTS
+            .into_iter()
+            .flat_map(|host| crate::hourly::commands_for(&units, host))
             .map(|scheduled| line(&scheduled.command))
             .collect::<String>();
         assert!(!original.is_empty());

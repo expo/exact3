@@ -2,6 +2,7 @@ check = "cargo test --locked -p exact-layout-corpus --test flex_draw_removals --
 builds = "The test copies the corpus and its path dependencies into a temporary workspace and builds each solver removal there."
 requires = ["python3 -c 'import tomllib'", "command -v bun"]
 gate = false
+daily = true
 package = "exact-layout-corpus"
 paths = ["layout/api", "layout/flex", "layout/corpus"]
 reason = "Each rule of the share, of the stack path or of alignment seeded into the solver must lose the recorded containers of the drawn family, the probes, the edge family and the stack set, by count and digest; the stack set is read through a build with debug assertions, whose counter says each line took the stack path."

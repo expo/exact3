@@ -3,6 +3,7 @@ exclusive = ["simulator"]
 simulator_slots = 1
 prebuilt = ["cache:apple-simulator"]
 gate = false
+daily = true
 platform = "macos"
 package = "exact-apple-tool"
 paths = ["apple/swift", "apple/tool/src/build.rs", "apple/tool/tests/nested_paging.rs", "apple/tool/tests/nested_paging", "apple/tool/tests/dialog_access/Observe.xcodeproj", "session/ios/tests/nested_paging", "scene/src", "engine/interim/src/images.rs"]

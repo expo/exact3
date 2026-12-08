@@ -143,7 +143,10 @@
           "name": "background.transfer"
         }
       ],
-      "linkUnit": "exact_background_transfer"
+      "linkUnit": "exact_background_transfer",
+      "targetRefusals": {
+        "android": "Android serves scheduled sync only; background transfers have no Android adapter."
+      }
     }
   },
   "streams": {

@@ -2,6 +2,7 @@ check = "env RUSTFLAGS='--cfg exact_native --cfg exact_typography --cfg exact_ca
 builds = "Compile the applied scene reader, its side-table visit and the core role table with image roles and the admission catalogue selected."
 exclusive = ["build-directory"]
 gate = false
+platform = "linux"
 package = "exact-core-engine"
 paths = [
     "apps",
