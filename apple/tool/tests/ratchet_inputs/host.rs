@@ -1,8 +1,23 @@
+use exact_apple_session::DEFAULT_VIEWPORT;
+use exact_core_engine::{CoreEngine, HostInputs};
+use exact_core_plan::{Links, StyleColumn};
 use exact_engine_api::*;
-use exact_engine_interim::{Links, DEFAULT_VIEWPORT};
+use exact_scene::text::{AxisOffer, Measurement, StyledPlatform};
+
 struct Fixed;
-impl Platform for Fixed {
-    fn measure(&self, text: &str, size: f32, width: f32) -> Metrics {
+impl StyledPlatform for Fixed {
+    fn measure(&self, request: &Measurement<'_>) -> Metrics {
+        let text: String = request
+            .runs
+            .iter()
+            .map(|run| AsRef::<str>::as_ref(&run.text))
+            .collect();
+        let size = request.runs[0].style.font_size;
+        let width = match request.width {
+            AxisOffer::Definite(width) => width,
+            AxisOffer::MinContent => 0.,
+            AxisOffer::MaxContent => f32::INFINITY,
+        };
         Metrics {
             width: (text.len() as f32 * size).min(width),
             height: size,
@@ -10,19 +25,44 @@ impl Platform for Fixed {
         }
     }
 }
+
+const LINKS: Links = {
+    let base = exact_core_link::dynamic(StyleColumn::Web);
+    if INPUTS {
+        base
+    } else {
+        Links {
+            property_mask: base.property_mask
+                & !(exact_core_plan::LISTS | exact_core_plan::WINDOWS | exact_core_plan::TIMERS),
+            routes: None,
+            regions: None,
+            clips: None,
+            data: None,
+            fetches: None,
+            theme: None,
+            columns: None,
+            native: None,
+            ..base
+        }
+    }
+};
+
+type SelectedEngine = CoreEngine<
+    { LINKS.data.is_some() },
+    { exact_core_engine::edits(&LINKS) },
+    { exact_core_engine::routes(&LINKS) },
+    { LINKS.selection() },
+>;
+
 fn main() {
     let bytes = std::fs::read(std::env::args().nth(1).expect("supply the delivered plan")).unwrap();
-    let mut engine = Interim::from_plan_inputs::<INPUTS>(
-        &bytes,
-        7,
-        Box::new(Fixed),
-        DEFAULT_VIEWPORT,
-        exact_engine_interim::Linked(
-            if INPUTS { Links::ALL } else { Links::CORE },
-            exact_engine_interim::WALK,
-        ),
-    )
-    .unwrap();
+    let plan = exact_plan::Plan::decode_linked(&bytes, None).unwrap();
+    let host = HostInputs {
+        viewport: DEFAULT_VIEWPORT,
+        platform: Box::new(Fixed),
+        column: StyleColumn::Web,
+    };
+    let mut engine = SelectedEngine::product(plan, 7, host, LINKS).unwrap();
     engine.open("/").unwrap();
     let test_id = std::env::args().nth(3).unwrap_or_else(|| "list".into());
     let node = match engine.sync(Question::Find { test_id }).unwrap() {

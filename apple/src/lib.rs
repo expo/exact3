@@ -185,7 +185,11 @@ impl Session {
             Err("create this product with its selected canvas constructor".into())
         }
         #[cfg(not(exact_apple_canvas))]
-        Self::boot_core(bytes, id, viewport, measure, links.open_at_creation)
+        {
+            #[cfg(not(exact_core_no_std))]
+            links.check_session_bytes(bytes)?;
+            Self::boot_core(bytes, id, viewport, measure, links.open_at_creation)
+        }
     }
     #[doc(hidden)]
     pub fn prepared<const OPEN: bool>(engine: Interim) -> Result<Self, String> {
@@ -659,6 +663,8 @@ pub unsafe extern "C" fn exact_session_image_sizes(
     })
 }
 
+#[cfg(not(exact_core_no_std))]
+pub use exact_core_engine::{Lifecycle, LifecyclePublisher, DEFAULT_VIEWPORT};
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
 pub mod captured_session;

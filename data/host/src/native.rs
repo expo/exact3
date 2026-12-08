@@ -484,7 +484,12 @@ fn kept_request(spec: &str, op: &str, args: &Value, owner: u64) -> Option<Result
         _ => text(args, "path").and_then(|path| {
             kept::forget(owner, path)
                 .map(|()| Value::Null)
-                .map_err(|_| format!("document ENOENT: {path} is not a document this app keeps"))
+                .map_err(|error| match error {
+                    kept::ForgetError::NotKept => {
+                        format!("document ENOENT: {path} is not a document this app keeps")
+                    }
+                    kept::ForgetError::Save(_) => format!("document EIO: {path}: {error}"),
+                })
         }),
     })
 }

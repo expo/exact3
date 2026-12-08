@@ -235,7 +235,7 @@ mod schema;
 #[path = "../../images/export.rs"]
 mod export;
 
-#[path = "../../../engine/interim/tests/images.rs"]
+#[path = "images/natural.rs"]
 mod natural;
 
 #[path = "images/bytes.rs"]

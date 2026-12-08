@@ -130,7 +130,7 @@ pub(super) enum ResidentKind {
 
 impl ResidentKind {
     pub(super) fn for_plan(bytes: &[u8], draws: bool) -> Result<Self> {
-        let calls = !Interim::app_sources(bytes)?.is_empty();
+        let calls = !crate::selection::app_sources(bytes)?.is_empty();
         Ok(match (draws, calls) {
             (false, false) => Self::Core,
             (false, true) => Self::Calls,
@@ -1189,8 +1189,8 @@ pub(super) fn stamp_with<'a>(
         !kind.draws() && crate::selection::field_submit(&plan),
         (!kind.draws()).then(|| {
             (
-                exact_engine_interim::dialog_commands_required(&plan),
-                exact_engine_interim::back_guards_required(&plan),
+                exact_core_plan::dialog_commands_required(&plan),
+                exact_core_plan::back_guards_required(&plan),
                 crate::selection::alerts(&plan),
             )
         }),

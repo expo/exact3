@@ -1,10 +1,8 @@
 use super::suspension_reply_fixture as fixture;
-use exact_apple_images::captured::both::Source;
-use exact_apple_images::captured::both::E;
+use exact_apple_images::ImageScene;
+use exact_apple_session::{Lifecycle, DEFAULT_VIEWPORT};
 use exact_engine_api::*;
-use exact_engine_images::ImageScene;
-use exact_engine_interim::DEFAULT_VIEWPORT;
-use fixture::{foreign_reply, held_reply, links, measure, raw_links, request, Measure};
+use fixture::{foreign_reply, held_reply, measure, raw_links, request, Measure};
 use std::ffi::c_void;
 
 extern "C" {
@@ -35,7 +33,7 @@ fn image_companion_refuses_a_foreign_ticket_without_spending_the_owners_ticket()
             100.,
             17.,
             Some(measure),
-            raw_links::<Source>(&bytes),
+            raw_links(&bytes),
         );
         assert!(!raw.is_null());
         let revision = exact_images_take(raw);
@@ -70,18 +68,9 @@ fn image_companion_refuses_a_foreign_ticket_without_spending_the_owners_ticket()
 #[test]
 fn image_companion_keeps_a_suspended_reply_until_resume() {
     let bytes = request(true);
-    let core = E::from_plan_inputs::<false>(
-        &bytes,
-        7,
-        Box::new(Measure),
-        DEFAULT_VIEWPORT,
-        links(&bytes),
-    )
-    .unwrap();
-    let engine = ImageScene::new(7)
-        .unwrap()
-        .with_lifecycle(core, None)
-        .unwrap();
+    let core =
+        exact_apple_session::core_engine(&bytes, 7, Box::new(Measure), DEFAULT_VIEWPORT).unwrap();
+    let engine = Lifecycle::with_publisher(core, ImageScene::new(7).unwrap());
     held_reply(engine, |engine| {
         let h = engine.take_publication().unwrap().unwrap().header;
         let ack = Acknowledgement::new(h.session, h.revision, h.generation);

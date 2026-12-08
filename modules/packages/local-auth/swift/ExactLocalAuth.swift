@@ -2,7 +2,7 @@
 // (LLP 1209.003 D1 row 4, LLP 1172.008 E2/E3/E7/E12).
 // Conforms directly to generated `ExactLocalAuthCoreSlice`, wraps `LAContext` per session
 // with zero cached unlock across sessions (P12), and guarantees `context.invalidate()` in
-// `destroy(sessionId:)` and `deinit`.
+// `destroy(sessionId:)`, `deinit` and when the calling task is cancelled.
 
 import ExactModules
 import Foundation
@@ -21,6 +21,11 @@ public final class ExactLocalAuthSession: ExactLocalAuthCoreSlice, Sendable {
     private struct ContextBox: @unchecked Sendable {
       let context: LAContext
     }
+
+    /// Evaluates the owner-authentication policy on a context with a reason.
+    typealias Evaluation = @MainActor @Sendable (LAContext, String) async throws -> Bool
+
+    private let evaluation: Evaluation
   #endif
 
   private struct State: Sendable {
@@ -35,7 +40,20 @@ public final class ExactLocalAuthSession: ExactLocalAuthCoreSlice, Sendable {
 
   public init() {
     self.lock = OSAllocatedUnfairLock(initialState: State())
+    #if canImport(LocalAuthentication) && !os(tvOS)
+      self.evaluation = { context, reason in
+        try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
+      }
+    #endif
   }
+
+  #if canImport(LocalAuthentication) && !os(tvOS)
+    /// A session whose prompts run `evaluation` in place of LocalAuthentication's.
+    init(evaluation: @escaping Evaluation) {
+      self.lock = OSAllocatedUnfairLock(initialState: State())
+      self.evaluation = evaluation
+    }
+  #endif
 
   deinit {
     invalidateAllInternal()
@@ -135,11 +153,25 @@ public final class ExactLocalAuthSession: ExactLocalAuthCoreSlice, Sendable {
       }
 
       do {
-        return try await laContext.evaluatePolicy(
-          .deviceOwnerAuthentication,
-          localizedReason: args.reason
-        )
+        // A cancelled caller ends its prompt: the sheet goes and the evaluation ends.
+        let evaluate = evaluation
+        let passed = try await withTaskCancellationHandler {
+          try await evaluate(contextBox.context, args.reason)
+        } onCancel: {
+          contextBox.context.invalidate()
+        }
+        // An evaluation that succeeded as `destroy()` ran or its task was cancelled cannot be
+        // retracted by `invalidate()`; the caller is answered as destroyed or cancelled.
+        try ensureAlive()
+        if Task.isCancelled {
+          throw ModuleCallError.custom(code: "UserCancelled", message: "authentication cancelled")
+        }
+        return passed
       } catch let error as LAError {
+        // A context invalidated before its evaluation began ends as `invalidContext`.
+        if Task.isCancelled {
+          throw ModuleCallError.custom(code: "UserCancelled", message: "authentication cancelled")
+        }
         switch error.code {
         case .userCancel, .appCancel, .systemCancel:
           throw ModuleCallError.custom(code: "UserCancelled", message: "authentication cancelled")

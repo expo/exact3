@@ -241,6 +241,8 @@ grow = [
   [203, "LLP 1226.002 D3 Apple gamepad C ABI, RenderedWorld Pad/haptics drain, and opt-in GCController forwarding"],
   [155, "Cut all 15 Apple runtime crates and engine/style off engine/interim and engine/images onto CoreEngine via apple/images/src/scene_bridge.rs (Wave 5E-3b, LLP 1190 C10)."],
   [499, "LLP 1227 D2: Apple ref-counted exact_world_audio_* C ABI, WorldAudio.swift AVAudioEngine/AVAudioSession bridge, WorldView wiring, and AVFoundation conditional linking"],
+  [241, "Cut apple/tool, apple/ledger.toml, and apple/tool/tests off engine/interim and engine/images with plan-bytecode RequiredLinks, list-seek registry checks, and CoreImageScene LifecyclePublisher (Wave 5E-3c, LLP 1190 C10)."],
+  [116, "Present an Apple route modal only from a ready presenter, record a modal group only once UIKit takes it, reorder a presented chain from its first group out of order, and retry a waiting group when its presenter's transition ends or its view enters a window (ModalPresent.swift ModalChain)."],
 ]
 
 [[piece]]
@@ -378,6 +380,7 @@ grow = [
   [3054, "Cut session, session/verify, trials/app-census, and apple/origin over to CoreEngine with canonical state encoding, dialog presentation, component-use expansion, write-source tracking, and development/verify hooks (Wave 5E-2, LLP 1190 C10)."],
   [2324, "Add Apple runtime hooks (CoreDrawing under canvas-draw, image_sizes, image_and_vector_rows, native key/hover/field installers, post_observation, call turn/refusal/visit accessors) to engine/core-plan and engine/core-engine before retiring engine/interim (Wave 5E-3a, LLP 1190 C10)."],
   [36, "Add dynamic_images links helper in engine/core-link and mount_generation resolution in engine/core-engine/src/image_sizes.rs for Apple image archives (Wave 5E-3b, LLP 1190 C10)."],
+  [101, "Add command.scrollIntoView list seek admission/dispatch, static prop.imageSource lookup, and prop.inert publication/input gating in engine/core-plan and engine/core-engine (Wave 5E-3c, LLP 1190 C10)."],
 ]
 
 [[piece]]
@@ -743,6 +746,9 @@ grow = [
     [147, "Add capability-gated ASTC 4x4, ASTC 8x8, and BC7 block-compressed texture formats across gpu/device, gpu/ring, gpu/web, and native backends."],
     [111, "LLP 1226.001 D1: hardware ASTC capability grants and Vulkan compressed block-buffer zero-init"],
     [653, "LLP 1226.002 D1 Vulkan B3/V5 baked SPIR-V present draw and Metal MPS bilinear present upsample"],
+    [152, "Reconfigure only an outdated browser canvas through a tested canvas step, keep a restored Metal archive's payload for serialization, and remove only the file it was read from, by path and inode, when Metal refuses to serialize it."],
+    [60, "Hold one lock file over a Metal archive's publication and its discard, and discard the file a loaded archive was read from only when Metal refused it for a consumed payload and named no failed write."],
+    [57, "Restrict Metal archive discard to Cocoa 4 consumed-payload refusals after walking underlying errors (failing closed at the depth bound) and cover wrapped write failures."],
 ]
 
 [[piece]]
@@ -1094,6 +1100,8 @@ grow = [
   [390, "Add LLP 1020/1210.000 Tier 2b artifact jail module and seeded tests in modules/packages/webview."],
   [386, "Generate each slice's exact reachable enums and shapes, deduplicated multi-slice Kotlin/Swift package builds with normalized name-collision refusals and read-only Kotlin callback budgets, @exact/media stopAudioRecording through ModuleDoor, and five Android slice refusals (LLP 1172.008 E3, E7, P9)."],
   [271, "Fix the Beta adapters caught by iOS Simulator and real-browser qualification: media activation-to-destroy fence and process/injectable audio-session coordinator, fragmentedMp4 read from recorded moof boxes on iOS, Web, and the media reducer, iOS notifications destroy fence, Web notifications unavailable-API refusal and revoked repeating-reminder cleanup, iOS webview deletePartition declared refusal, non-in-use cause preservation, and second-mount refusal, iOS Google and Web Apple sign-in destroy races, and iOS IPv6 loopback auth URLs (LLP 1172.008 §6)."],
+  [128, "Answer a cancelled Apple local-auth prompt as cancelled, write Apple clipboard HTML with a scalar-scanned plain-text alternative as one checked item, and fence Android notification posts and cancels together with a recorded-post summary."],
+  [4, "Answer SESSION_DESTROYED to a local-auth evaluation that succeeds as destroy() runs, and break clipboard plain text where a block opens after inline text."],
 ]
 
 [[piece]]

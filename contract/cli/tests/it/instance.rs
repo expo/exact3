@@ -273,6 +273,36 @@ fn a_route_screen_owning_a_host_source_is_refused_outside_its_outlet() {
     );
 }
 
+/// A route's screen that reads a gated device fact owns a row of it at a
+/// use outside an outlet too: a device fact holds no app data and opens no
+/// request, so that use is not refused for placement. A host's source in the
+/// same place still is. (Shown in an outlet, the screen's gated device fact
+/// is refused by lowering on its own, `lower-resource-for-source`.)
+#[test]
+fn a_route_screen_owning_a_gated_device_fact_is_allowed_outside_its_outlet() {
+    let app = |resource: &str| {
+        format!("shape VP\n  width: number\nshape Account\n  state: string\nroutes nav\n  home \"/\" Home\n  notfound Gone\ncomponent App\n  state wide = true\n  provide\n    wide = wide\n  view\n    column\n      Home()\ncomponent Home\n  inject\n    wide: bool\n  {resource}\n  view\n    text \"home\"\ncomponent Gone\n  view\n    text \"gone\"\n")
+    };
+    let plan = contract::compile(&app("resource vp = exactViewport() when wide as shape VP"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let names: Vec<&str> = plan.resources.iter().map(|r| plan.str(r.name)).collect();
+    assert!(
+        names.iter().any(|n| n.starts_with("vp")),
+        "a row of the device fact: {names:?}"
+    );
+    let e = contract::compile(&app(
+        "resource account = exactAccount() when wide as shape Account",
+    ))
+    .unwrap_err();
+    assert_eq!(e.id, "type-child-resource", "{e}");
+    assert!(
+        e.message
+            .contains("`Home` is used here outside a route's `outlet`"),
+        "{}",
+        e.message
+    );
+}
+
 /// A view `match` arm owns the requests of a component used in it: each
 /// use's resource is gated, and mounted, on its arm alone showing (runner's
 /// `component_match_arms` switches arms at run time). What an arm binds has
@@ -964,4 +994,53 @@ fn a_rows_state_types_before_its_derives_and_an_untyped_list_waits() {
         let e = contract::compile(src).unwrap_err();
         assert_eq!(e.id, id, "{e}");
     }
+}
+
+/// A child's state may not start from a prop that reads a request of a
+/// component around it in the same region arm, or, like it, outside every
+/// region: their states start together, before the requests (LLP
+/// 1035.005.004 D2). One in an `if` of its own is another instance, and the
+/// root's requests are asked before any child's state.
+#[test]
+fn a_childs_state_may_not_start_from_a_request_it_starts_with() {
+    let app = |use_: &str, own: &str, grand: &str, value: &str| {
+        format!("component A\n  state on = true\n  view\n    column\n{use_}\ncomponent Row\n  {own}\n  view\n    column\n{grand}\ncomponent Between\n  props\n    value: {value}\n  view\n    column\n      Field(value=value)\ncomponent Field\n  props\n    value: {value}\n  state first = value\n  view\n    text (first == value ? \"same\" : \"changed\")\n")
+    };
+    let (resource, mutation) = (
+        "resource s = s() as shape string\n  derive shown = s",
+        "mutation s as shape string\n  derive shown = s\n  action send\n    send s = s()",
+    );
+    let held = [
+        "      Field(value=s)\n",
+        "      Field(value=shown)\n",
+        "      Between(value=s)\n",
+    ];
+    for use_ in ["      Row()\n", "      if on\n        Row()\n"] {
+        for (held, (own, value, kind, seen)) in held.into_iter().flat_map(|h| {
+            [
+                (h, (resource, "string", "resource", "its placeholder")),
+                (h, (mutation, "option<string>", "mutation", "`none`")),
+            ]
+        }) {
+            let e = contract::compile(&app(use_, own, held, value)).unwrap_err();
+            if kind == "mutation" && use_.contains("if on") {
+                // A use under an `if` may not own a mutation at all.
+                assert_eq!(e.id, "syntax-child-request-place", "{e}");
+                continue;
+            }
+            assert_eq!(e.id, "type-state-reads-request", "{e}");
+            assert!(
+                e.message.starts_with(&format!(
+                    "`state first` in `Field` starts from a prop that reads the {kind} `s` of `Row`:"
+                )) && e.message.contains(seen),
+                "{}",
+                e.message
+            );
+        }
+        // In a region of its own, it is another instance.
+        let waits = "      if not pending(s)\n        Field(value=shown)\n";
+        contract::compile(&app(use_, resource, waits, "string")).unwrap_or_else(|e| panic!("{e}"));
+    }
+    let root = "component A\n  resource s = s() as shape string\n  view\n    Field(value=s)\ncomponent Field\n  props\n    value: string\n  state first = value\n  view\n    text first\n";
+    contract::compile(root).unwrap_or_else(|e| panic!("{e}"));
 }

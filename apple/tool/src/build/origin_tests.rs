@@ -152,7 +152,7 @@ fn the_origin_registry_selects_geometry_used_only_by_a_write_argument() -> Resul
     let selected = selected.ok_or("the fixture must admit the origin collection")?;
     let inner = plan.encode();
     assert!(
-        Interim::required_links(&inner)?.runner.geometry.is_none(),
+        crate::selection::required_links(&inner)?.geometry.is_none(),
         "the ordinary plan must not need geometry"
     );
     let ((header, swift), _) = crate::selection::swift_origin_registry(&selected.envelope)?;

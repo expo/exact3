@@ -10,7 +10,7 @@ use exact_scene as scene;
 use scene::{Array, Header, Revision};
 use std::{ffi::c_void, ptr, slice};
 mod scene_bridge;
-use scene_bridge::CoreImageScene as ImageScene;
+pub use scene_bridge::CoreImageScene as ImageScene;
 pub mod snapshot {
     include!(concat!(env!("OUT_DIR"), "/snapshot.rs"));
 }

@@ -419,3 +419,149 @@ fn an_atomic_save_that_cannot_write_the_set_fails_and_its_retry_keeps_it() {
     relaunch(app);
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// Restores a folder's mode when dropped, so a scratch folder made
+/// unwritable can always be removed, whatever the test did.
+#[cfg(unix)]
+struct Unwritable(PathBuf);
+
+#[cfg(unix)]
+impl Unwritable {
+    fn new(folder: PathBuf) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+        Self(folder)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Unwritable {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+    }
+}
+
+/// Stops a kept set's save before the new set replaces the old, whoever
+/// runs it: a folder where the save stages its new file. Dropped, it goes.
+#[cfg(unix)]
+struct InTheWay(PathBuf);
+
+#[cfg(unix)]
+impl InTheWay {
+    fn new(set: &Path) -> Self {
+        let staged = set.join(format!(".kept-{}", std::process::id()));
+        std::fs::create_dir_all(&staged).unwrap();
+        Self(staged)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for InTheWay {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Forgetting what is not kept says so; a set that cannot be written says
+/// that instead, with the operating system's error, and keeps the document
+/// kept, here and on disk, until a forget that does write. A path in the
+/// way stops the write for any user; an unwritable folder, for one without
+/// the privilege to write it anyway.
+#[test]
+#[cfg(unix)]
+fn a_forget_that_cannot_write_the_set_is_a_save_error_and_keeps_the_document() {
+    let (root, _) = scratch("forget-unwritable");
+    let file = root.join("set/kept.json");
+    let app = "test.kept.forget-unwritable";
+    launch(7601, app, &file);
+    let a = keep(7601, &root.join("notes/a.md"), "", "readwrite").unwrap();
+    assert!(matches!(
+        forget(7601, "doc:/99/nothing.md"),
+        Err(ForgetError::NotKept)
+    ));
+    assert!(matches!(
+        forget(7601, "app:/a.md"),
+        Err(ForgetError::NotKept)
+    ));
+    assert!(matches!(forget(7609, &a), Err(ForgetError::NotKept)));
+    let in_the_way = {
+        let _in_the_way = InTheWay::new(&root.join("set"));
+        forget(7601, &a)
+    };
+    match in_the_way {
+        Err(ForgetError::Save(e)) => {
+            assert_eq!(e.kind(), std::io::ErrorKind::IsADirectory);
+            assert!(e.raw_os_error().is_some(), "the operating system's error");
+        }
+        other => panic!("a save error, not {other:?}"),
+    }
+    assert_eq!(paths(7601), std::slice::from_ref(&a), "still kept here");
+    let denied = {
+        let _unwritable = Unwritable::new(root.join("set"));
+        let probe = root.join("set/probe");
+        let privileged = std::fs::write(&probe, "").is_ok();
+        let _ = std::fs::remove_file(probe);
+        (!privileged).then(|| forget(7601, &a))
+    };
+    if let Some(denied) = denied {
+        match denied {
+            Err(ForgetError::Save(e)) => {
+                assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied);
+            }
+            other => panic!("a save error, not {other:?}"),
+        }
+        assert_eq!(paths(7601), std::slice::from_ref(&a), "still kept here");
+    }
+    relaunch(app);
+    launch(7602, app, &file);
+    assert_eq!(paths(7602), std::slice::from_ref(&a), "and on disk");
+    forget(7602, &a).unwrap();
+    assert!(matches!(forget(7602, &a), Err(ForgetError::NotKept)));
+    relaunch(app);
+    launch(7603, app, &file);
+    assert!(paths(7603).is_empty(), "a forget that writes is for good");
+    relaunch(app);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A forget whose new set replaced the old, but whose folder could not be
+/// flushed, is a save error with the operating system's error, and the
+/// document is forgotten here as on disk: a relaunch reads what this
+/// process holds, and the app's sessions hear the change.
+#[test]
+#[cfg(unix)]
+fn a_forget_whose_folder_cannot_be_flushed_is_a_save_error_and_forgets_the_document() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let (root, file) = scratch("forget-unflushed");
+    let app = "test.kept.forget-unflushed";
+    launch(7611, app, &file);
+    let a = keep(7611, &root.join("notes/a.md"), "", "readwrite").unwrap();
+    let b = keep(7611, &root.join("notes/b.md"), "", "readwrite").unwrap();
+    let heard = Arc::new(AtomicUsize::new(0));
+    let hears = heard.clone();
+    listen(
+        7611,
+        Some(Arc::new(move || {
+            hears.fetch_add(1, Ordering::SeqCst);
+        })),
+    );
+    let unflushed = forget_flushing(7611, &a, |folder| {
+        assert_eq!(folder, root.join(""), "the set's folder");
+        let on_disk = std::fs::read_to_string(&file).unwrap();
+        assert!(!on_disk.contains("a.md"), "the new set is in place");
+        Err(std::io::Error::from_raw_os_error(libc::EIO))
+    });
+    match unflushed {
+        Err(ForgetError::Save(e)) => assert_eq!(e.raw_os_error(), Some(libc::EIO)),
+        other => panic!("a save error, not {other:?}"),
+    }
+    assert_eq!(paths(7611), std::slice::from_ref(&b), "forgotten here");
+    assert_eq!(heard.load(Ordering::SeqCst), 1, "and its sessions hear it");
+    assert!(matches!(forget(7611, &a), Err(ForgetError::NotKept)));
+    relaunch(app);
+    launch(7612, app, &file);
+    assert_eq!(paths(7612), std::slice::from_ref(&b), "as on disk");
+    relaunch(app);
+    let _ = std::fs::remove_dir_all(root);
+}

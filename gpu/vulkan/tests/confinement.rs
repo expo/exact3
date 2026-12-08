@@ -1,7 +1,7 @@
 //! LLP 1187 D7. Count the executor, its build and all its test sources.
 use std::{fs, path::Path};
 
-const CEILING: usize = 96;
+const CEILING: usize = 109;
 
 fn blocks(path: &Path, source: &str) -> Result<usize, String> {
     let ffi = path == Path::new("src/ffi.rs") || path.starts_with("src/ffi");

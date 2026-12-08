@@ -11,7 +11,7 @@ mod system;
 
 /// Every probe and every seed, when no filter is set.
 pub const PROBE_COUNT: usize = 16;
-pub const SEED_COUNT: usize = 69;
+pub const SEED_COUNT: usize = 77;
 
 const FILTER: &str = "EXACT_BETAPKG_APPLE_PROBES";
 
@@ -45,7 +45,7 @@ pub fn all_probes() -> Vec<&'static Probe> {
         .collect()
 }
 
-/// Every seed, unconditionally (the daily qualification entry point runs all 69).
+/// Every seed, unconditionally (the daily qualification entry point runs all 77).
 pub fn all_seeds() -> Vec<&'static Seed> {
     [identity::SEEDS, surfaces::SEEDS, system::SEEDS]
         .into_iter()

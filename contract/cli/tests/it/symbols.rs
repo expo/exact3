@@ -86,6 +86,31 @@ fn bounded_lists_keep_the_element_shape_symbol() {
     assert_eq!(spelling(reads[0]), "Item");
 }
 
+/// A bounded list's item is its element shape wherever a binder reads it:
+/// a resource's `for`, a view's `for` and a `map` callback, as over an
+/// unbounded list.
+#[test]
+fn a_bounded_lists_binders_read_the_element_shapes_fields() {
+    let source = "shape Row\n  id: string\ncomponent App\n  state rows: Row[8] = []\n  resource details = detail(row.id) for row in rows key=row.id as shape string\n  view\n    column\n      for each in rows key=each.id\n        text each.id\n      text rows.map((mapped) => mapped.id).join(\",\")\n";
+    let f = Fixture::new("bounded-list-binders");
+    let graph = f.query(source);
+    let id = definition(&graph, "field", "id", Some("Row"));
+    for (at, reads) in [
+        ("resource details", 2),
+        ("for each", 1),
+        ("text each.id", 1),
+        ("rows.map", 1),
+    ] {
+        let found = at_line(&graph, "id", line(source, at));
+        assert_eq!(found.len(), reads, "{at}: {graph}");
+        for r in found {
+            assert_eq!(r["kind"], "field", "{at}: {r}");
+            assert_eq!(target(&graph, r), id, "{at}: {r}");
+            assert_eq!(spelling(r), "id");
+        }
+    }
+}
+
 #[test]
 fn resource_context_references_resolve_at_their_original_source_ranges() {
     let source = r#"component App
@@ -1384,4 +1409,46 @@ fn json_at(element: &Value, place: &Value) -> Value {
     let mut at = place.clone();
     at["file"] = element["file"].clone();
     at
+}
+
+#[test]
+fn resource_gate_each_mutation_refreshes_and_sequence_references_resolve() {
+    let source = r#"component App
+  state flag = true
+  state ids = ["a"]
+  resource gated = loadGated() when flag as shape string
+  resource perItem = loadOne(it) for it in ids key=it as shape string[]
+  mutation save as shape string refreshes gated
+  action finished
+    flag = false
+  sequence beat when flag
+    play([], bpm=120, ended=finished)
+  view
+    text gated
+"#;
+    let f = Fixture::new("resource-gate-symbols");
+    let graph = f.query(source);
+
+    let gate_refs = at_line(&graph, "flag", line(source, "resource gated"));
+    assert_eq!(gate_refs.len(), 1, "{graph}");
+    assert_eq!(target(&graph, gate_refs[0])["kind"], "state");
+
+    let each_line = line(source, "resource perItem");
+    let ids_refs = at_line(&graph, "ids", each_line);
+    assert_eq!(ids_refs.len(), 1, "{graph}");
+    assert_eq!(target(&graph, ids_refs[0])["kind"], "state");
+    let it_refs = at_line(&graph, "it", each_line);
+    assert_eq!(it_refs.len(), 2, "{graph}");
+    assert!(it_refs.iter().all(|r| target(&graph, r)["kind"] == "local"));
+
+    let refresh_refs = at_line(&graph, "gated", line(source, "mutation save"));
+    assert_eq!(refresh_refs.len(), 1, "{graph}");
+    assert_eq!(target(&graph, refresh_refs[0])["kind"], "resource");
+
+    let seq_flag = at_line(&graph, "flag", line(source, "sequence beat"));
+    assert_eq!(seq_flag.len(), 1, "{graph}");
+    assert_eq!(target(&graph, seq_flag[0])["kind"], "state");
+    let seq_ended = at_line(&graph, "finished", line(source, "play([]"));
+    assert_eq!(seq_ended.len(), 1, "{graph}");
+    assert_eq!(target(&graph, seq_ended[0])["kind"], "action");
 }

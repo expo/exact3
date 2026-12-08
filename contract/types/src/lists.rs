@@ -11,6 +11,33 @@ use contract_syntax::{Expr, Span, UnOp};
 use exact_plan::Stdlib;
 use std::collections::BTreeSet;
 
+/// A list literal's item type: its items inferred in source order and
+/// unified, as the arms of `?:` are.
+pub(super) fn literal(
+    items: &[Expr],
+    mut infer_item: impl FnMut(usize, &Expr) -> Result<Ty, TypeError>,
+) -> Result<Ty, TypeError> {
+    let mut item = Ty::Unknown;
+    for (i, x) in items.iter().enumerate() {
+        let t = infer_item(i, x)?;
+        crate::held::value(&t, x, "a list")?;
+        item = match item.unify(&t) {
+            Some(u) => u,
+            None => {
+                return err(
+                    "type-list-item",
+                    format!(
+                    "a list's items have one type: item {} is `{t}`, the items before it `{item}`",
+                    i + 1
+                ),
+                    x.span(),
+                )
+            }
+        };
+    }
+    Ok(item)
+}
+
 /// How each `x.length` resolved, by its span (@ref LLP 1116.015 D2):
 /// the parser writes `length(x)` for it, and the checker
 /// reads a record's `length` field instead when the receiver is a record whose
@@ -214,7 +241,47 @@ fn infer_built(
             span,
         );
     }
-    let first = infer(&args[0], scope, shapes)?;
+    // A literal list searched for a literal string: the string is judged
+    // as `==` judges an operand, against every member the items' enums
+    // declare together. It is refused only when no item could equal it:
+    // each item is an enum without it or another literal.
+    let first = match (args, f) {
+        (
+            [Expr::List(items, at), needle @ Expr::Str(value, _)],
+            Stdlib::Includes | Stdlib::IndexOf,
+        ) => {
+            let (mut members, mut found) = (Some(Vec::<String>::new()), false);
+            let item = literal(items, |_, item| {
+                let ty = infer(item, scope, shapes)?;
+                members = match (members.take(), &ty, item) {
+                    (Some(all), _, Expr::Str(literal, _)) => {
+                        found |= literal == value;
+                        Some(all)
+                    }
+                    (Some(mut all), Ty::Enum(these), _) => {
+                        for m in these {
+                            if !all.contains(m) {
+                                all.push(m.clone());
+                            }
+                        }
+                        Some(all)
+                    }
+                    _ => None,
+                };
+                Ok(ty)
+            })?;
+            if let Some(members) = members.filter(|m| !m.is_empty() && !found) {
+                crate::enums::compare_literal(&Ty::Enum(members), needle, shapes)?;
+            }
+            let ty = match shapes.track_list_maxima {
+                true => Ty::BoundedList(Box::new(item), items.len() as u32),
+                false => Ty::List(Box::new(item)),
+            };
+            shapes.bounded(&ty, *at)?;
+            ty
+        }
+        _ => infer(&args[0], scope, shapes)?,
+    };
     let argument = |i: usize, want: &str, given: &Ty| {
         err(
             "type-argument",
@@ -283,7 +350,17 @@ fn infer_built(
                 Ty::String | Ty::Enum(_) if second.is_string() => Ok(found),
                 Ty::String | Ty::Enum(_) => argument(1, "string", &second),
                 Ty::List(item) | Ty::BoundedList(item, _) => match item.unify(&second) {
-                    Some(Ty::String | Ty::Enum(_) | Ty::Number | Ty::Bool) => Ok(found),
+                    Some(Ty::String | Ty::Enum(_) | Ty::Number | Ty::Bool) => {
+                        // A literal searched for, or searched in, is a
+                        // member of the enum on the other side.
+                        crate::enums::compare_literal(item, &args[1], shapes)?;
+                        if let Expr::List(values, _) = &args[0] {
+                            for value in values {
+                                crate::enums::compare_literal(&second, value, shapes)?;
+                            }
+                        }
+                        Ok(found)
+                    }
                     Some(Ty::Id(..)) if **item == second => Ok(found),
                     Some(other) => err(
                         "type-argument",

@@ -135,6 +135,18 @@ pub(crate) fn compile(
     scope: &Scope,
     locals: &mut u16,
 ) -> Result<Ty, LowerError> {
+    if l.fn_budget.depth > 0 {
+        if l.fn_budget.steps >= MAX_FN_STEPS {
+            return err(
+                "lower-fn-size",
+                format!(
+                    "`fn` expansion exceeded {MAX_FN_STEPS} steps: each `fn` call expands inline; move shared work into a `derive`"
+                ),
+                e.span(),
+            );
+        }
+        l.fn_budget.steps += 1;
+    }
     if !scope.in_action() {
         if let Some((row, ty)) = l.shared_expression(e, scope)? {
             asm.load_derive(row);
@@ -143,6 +155,21 @@ pub(crate) fn compile(
     }
     emit(l, asm, e, scope, locals)
 }
+
+/// Bounds inline `fn` expansion: its depth, and the calls expanded and
+/// expressions emitted for one call outside every `fn` body. A body that
+/// calls another `fn` several times expands each call, so without a bound a
+/// chain of such `fn`s grows exponentially in its length.
+#[derive(Default)]
+pub(crate) struct FnBudget {
+    depth: u32,
+    expansions: u32,
+    steps: u32,
+}
+
+const MAX_FN_DEPTH: u32 = 32;
+const MAX_FN_EXPANSIONS: u32 = 4096;
+const MAX_FN_STEPS: u32 = 32_768;
 
 // A shared read can compile its own body. Reserve the emitter's frame only
 // once the expression will be emitted here.
@@ -548,7 +575,7 @@ fn compile_call(
         // as a local, the body compiled in a scope of the parameters
         // only, the locals dropped after — no new opcode, no table,
         // and (the type pass having refused a cycle) no recursion.
-        if l.fn_depth > 32 {
+        if l.fn_budget.depth > MAX_FN_DEPTH {
             return err(
                 "lower-fn-depth",
                 format!("`{name}` expands too deeply"),
@@ -563,6 +590,20 @@ fn compile_call(
             asm.bind_local();
             crate::next_local(locals, a.span())?;
         }
+        if l.fn_budget.depth == 0 {
+            l.fn_budget.expansions = 0;
+            l.fn_budget.steps = 0;
+        }
+        if l.fn_budget.expansions >= MAX_FN_EXPANSIONS {
+            return err(
+                "lower-fn-size",
+                format!(
+                    "`{name}` expands past {MAX_FN_EXPANSIONS} calls: each `fn` call expands inline; move shared work into a `derive`"
+                ),
+                span,
+            );
+        }
+        l.fn_budget.expansions += 1;
         let mut inner = Scope::default();
         inner.push(
             f.params
@@ -577,9 +618,9 @@ fn compile_call(
                 })
                 .collect(),
         );
-        l.fn_depth += 1;
+        l.fn_budget.depth += 1;
         let body = compile(l, asm, shared, &inner, locals);
-        l.fn_depth -= 1;
+        l.fn_budget.depth -= 1;
         body?;
         for _ in &f.params {
             *locals -= 1;

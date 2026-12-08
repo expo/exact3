@@ -1,8 +1,205 @@
 use crate::{tool_command, Result};
-use exact_engine_interim::{Interim, Links};
 use exact_engine_origin::{notebook_write_stamps, ClockEntries, CollectionLinks};
 use exact_plan::collection::{Admission, CollectionPlan};
 include!("../../link_table.rs");
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RequestFlag(pub(crate) bool);
+impl RequestFlag {
+    pub(crate) fn classifies_accounts(self) -> bool {
+        self.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ListFlag(pub(crate) bool);
+impl ListFlag {
+    pub(crate) fn has_seek(self) -> bool {
+        self.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RequiredLinks {
+    pub(crate) requests: Option<RequestFlag>,
+    pub(crate) transport: Option<()>,
+    pub(crate) router: Option<()>,
+    pub(crate) lists: Option<ListFlag>,
+    pub(crate) canvas: Option<()>,
+    pub(crate) format: Option<()>,
+    pub(crate) geometry: Option<()>,
+    pub(crate) surface_answer: Option<()>,
+    pub(crate) keyframes: Option<()>,
+    pub(crate) components: Option<()>,
+}
+
+pub(crate) fn app_sources(bytes: &[u8]) -> Result<Vec<String>> {
+    let plan = exact_plan::Plan::decode(bytes).map_err(|e| e.to_string())?;
+    Ok(exact_core_plan::app_sources(&plan))
+}
+
+pub fn required_inputs(plan: &exact_plan::Plan) -> bool {
+    !plan.timers.is_empty()
+        || plan.nodes.iter().any(|node| {
+            matches!(
+                exact_kernel::NodeType::from_wire(node.node_type),
+                Some(exact_kernel::NodeType::List | exact_kernel::NodeType::ScrollView)
+            )
+        })
+}
+
+pub(crate) fn required_links(bytes: &[u8]) -> Result<RequiredLinks> {
+    let plan = exact_plan::Plan::decode(bytes).map_err(|e| e.to_string())?;
+    Ok(required_plan_links(&plan))
+}
+
+pub(crate) fn required_plan_links(plan: &exact_plan::Plan) -> RequiredLinks {
+    scan_required_links(
+        plan,
+        false,
+        || plan.needs_account_classification(),
+        |f| plan.each_code(f),
+    )
+}
+
+pub(crate) fn required_collection_links(opened: &CollectionPlan) -> RequiredLinks {
+    let plan = opened.plan();
+    scan_required_links(
+        plan,
+        true,
+        || opened.needs_account_classification(),
+        |f| {
+            plan.each_code(f);
+            for site in &opened.declaration().sites {
+                f(site.argument);
+            }
+        },
+    )
+}
+
+fn scan_required_links(
+    plan: &exact_plan::Plan,
+    origin: bool,
+    needs_account: impl FnOnce() -> bool,
+    each_unit: impl FnOnce(&mut dyn FnMut(exact_plan::Code)),
+) -> RequiredLinks {
+    use exact_kernel::{NodeType, PropId};
+    use exact_plan::{bytes::Reader, BindingKind, Opcode, Operand, Stdlib, StrId};
+
+    let node = |kind: NodeType| plan.nodes.iter().any(|n| n.node_type == kind as u8);
+    let mut format = plan.format.is_some();
+    let mut geometry = false;
+    let mut seek = false;
+    let mut transport = !plan.sequences.is_empty();
+    let mut surface_answer = false;
+    for row in &plan.resources {
+        let name = plan.str(row.source);
+        transport |= name == "exactTransport";
+        surface_answer |= name == "exactSurface";
+    }
+    each_unit(&mut |code| {
+        let (bytes, _) = plan.read_code(plan.code(code));
+        let mut reader = Reader::new(bytes);
+        while !reader.is_empty() {
+            let Some(op) = reader.u8().ok().and_then(Opcode::from_wire) else {
+                break;
+            };
+            let mut args = [0u64; 3];
+            let mut ok = true;
+            for (arg, operand) in args.iter_mut().zip(op.operands()) {
+                let parsed = match operand {
+                    Operand::U8 | Operand::Enum(_) => reader.u8().map(u64::from),
+                    Operand::U16 => reader.u16().map(u64::from),
+                    Operand::U32 | Operand::Idx(_) | Operand::Str => reader.u32().map(u64::from),
+                    Operand::F64 => reader.f64().map(f64::to_bits),
+                };
+                match parsed {
+                    Ok(value) => *arg = value,
+                    Err(_) => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if !ok {
+                break;
+            }
+            match op {
+                Opcode::Command => {
+                    let name = plan.str(StrId(args[0] as u32));
+                    if name == "scrollIntoView" && args[1] == 7 {
+                        seek = true;
+                    }
+                }
+                Opcode::Call => {
+                    if let Some(f) = Stdlib::from_wire(args[0] as u8) {
+                        match f {
+                            Stdlib::FormatTime if plan.format.is_none() => {}
+                            Stdlib::FormatTime
+                            | Stdlib::FormatDate
+                            | Stdlib::FormatNumber
+                            | Stdlib::ToFixed
+                            | Stdlib::FormatDecimal
+                            | Stdlib::FormatDay => format = true,
+                            Stdlib::Frame
+                            | Stdlib::Measure
+                            | Stdlib::RangeFrame
+                            | Stdlib::ElementFromPoint
+                            | Stdlib::ElementsFromPoint
+                            | Stdlib::QuerySelectorAll => geometry = true,
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    });
+    let lists = node(NodeType::List);
+    if lists && !seek {
+        let (mut group, mut handle) = (false, false);
+        for binding in plan.bindings.iter() {
+            if binding.kind == BindingKind::Prop {
+                group |= binding.id == PropId::ReorderGroup as u16;
+                handle |= binding.id == PropId::ReorderFor as u16;
+            }
+        }
+        seek = group && handle;
+    }
+    let requests = if origin {
+        let answered = |name| plan.str(name) == "exactTime";
+        !plan.fetches.is_empty()
+            || !plan.mutations.is_empty()
+            || plan.sources.iter().any(|source| !answered(source.name))
+            || plan
+                .resources
+                .iter()
+                .any(|resource| !answered(resource.source))
+    } else {
+        !plan.sources.is_empty()
+            || !plan.fetches.is_empty()
+            || !plan.mutations.is_empty()
+            || !plan.resources.is_empty()
+    };
+    let components = !plan.component_defs.is_empty()
+        || !plan.route_params.is_empty()
+        || !plan.redirects.is_empty()
+        || !plan.route_guards.is_empty()
+        || !plan.route_splits.is_empty()
+        || !plan.route_windows.is_empty();
+    RequiredLinks {
+        requests: requests.then(|| RequestFlag(needs_account())),
+        transport: transport.then_some(()),
+        router: plan.router.is_some().then_some(()),
+        lists: lists.then_some(ListFlag(seek && lists)),
+        canvas: node(NodeType::Canvas).then_some(()),
+        format: format.then_some(()),
+        geometry: geometry.then_some(()),
+        surface_answer: surface_answer.then_some(()),
+        keyframes: (!plan.keyframes.is_empty()).then_some(()),
+        components: components.then_some(()),
+    }
+}
 macro_rules! presenter {
     (core) => {
         true
@@ -290,8 +487,8 @@ pub fn swift(bytes: &[u8]) -> Result<(String, String)> {
 }
 
 pub(crate) fn swift_registry(bytes: &[u8]) -> Result<((String, String), bool)> {
-    let required = Interim::required_links(bytes)?;
     let plan = exact_plan::Plan::decode(bytes).map_err(|e| e.to_string())?;
+    let required = required_plan_links(&plan);
     registry(&plan, &required, Registry::Ordinary)
 }
 
@@ -299,7 +496,7 @@ pub(crate) fn swift_origin_registry(envelope: &[u8]) -> Result<((String, String)
     let opened =
         CollectionPlan::decode_with_account(envelope, Admission::Open, CollectionPlan::decode)
             .map_err(|e| e.to_string())?;
-    let required = Links::required_units(&opened);
+    let required = required_collection_links(&opened);
     let collection = OriginCollection::for_plan(&opened);
     let clock = ClockEntries::for_plan(&opened).bits();
     let account = opened.account_partition().is_some();
@@ -411,7 +608,7 @@ enum Registry {
 
 fn registry(
     plan: &exact_plan::Plan,
-    required: &Links,
+    required: &RequiredLinks,
     registry: Registry,
 ) -> Result<((String, String), bool)> {
     let selected = required_rows(required);
@@ -420,7 +617,7 @@ fn registry(
         required.router.is_some(),
     ))
 }
-fn required_rows(required: &Links) -> Vec<&'static str> {
+fn required_rows(required: &RequiredLinks) -> Vec<&'static str> {
     macro_rules! select {
         ($($name:ident => $field:ident [$($selection:tt)*]),*) => {
             [$(apple_links!(@required required, $field [$($selection)*]).then_some(stringify!($name))),*]
@@ -851,7 +1048,7 @@ pub fn reports(plan: &exact_plan::Plan) -> bool {
 }
 /// Select a native wake handler when the engine can report a deadline.
 pub fn clock(plan: &exact_plan::Plan) -> bool {
-    !exact_engine_interim::never_wakes(plan)
+    !exact_core_plan::never_wakes(plan)
 }
 fn ancestor_nodes(
     plan: &exact_plan::Plan,

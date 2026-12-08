@@ -18,6 +18,7 @@ mod decls;
 mod decorations;
 mod enums;
 mod expr;
+mod json;
 mod keyframes;
 mod media_session;
 mod midi;
@@ -158,6 +159,10 @@ struct Parser<'src> {
     expression_ranges: Vec<(Span, Span)>,
     /// Expressions (and prefix operators) open around the current token.
     depth: u32,
+    /// Types open around the current token (`option<…>`, `action(…)`).
+    type_depth: usize,
+    /// Statements open around the current token.
+    stmt_depth: usize,
     view_depth: usize,
     /// The tree depth of the expression last parsed.
     last: usize,
@@ -936,90 +941,6 @@ impl Parser<'_> {
         Ok(ShapeDecl { name, fields, span })
     }
 
-    fn type_expr(&mut self) -> R<TypeExpr> {
-        // `action` is a keyword everywhere else; as a prop type it names an
-        // action reference (LLP 1004 D3: children are views over their props).
-        if self.at_ident("action") {
-            let span = self.next().span;
-            return self.parse_action_type(span);
-        }
-        let (name, span) = self.ident()?;
-        let mut ty = match name.as_str() {
-            "Id" if self.at_punct("<") => self.id_type(span)?,
-            "enum" => {
-                self.expect_punct("<")?;
-                let mut values = Vec::new();
-                loop {
-                    let token = self.next();
-                    let TokenKind::Str(value) = token.kind else {
-                        return self.err("syntax-enum", "enum members are quoted strings");
-                    };
-                    if values.contains(&value) {
-                        return self.err("syntax-enum", "enum members must be distinct");
-                    }
-                    values.push(value);
-                    if self.at_punct(">") {
-                        break;
-                    }
-                    self.expect_punct(",")?;
-                }
-                self.expect_punct(">")?;
-                TypeExpr::Enum(values, span)
-            }
-            "option" => {
-                self.expect_punct("<")?;
-                let inner = self.type_expr()?;
-                self.expect_punct(">")?;
-                TypeExpr::Option(Box::new(inner), span)
-            }
-            // @ref LLP 1116.015 D2 — a list type is `T[]`.
-            "list" if self.at_punct("<") => {
-                let open = self.next().span;
-                let inner = self.type_expr()?;
-                let close = self.expect_punct(">")?;
-                self.edits.push(crate::migrate::Edit::new(span, span, ""));
-                self.edits.push(crate::migrate::Edit::new(open, open, ""));
-                self.edits
-                    .push(crate::migrate::Edit::new(close, close, "[]"));
-                self.retired.push(SyntaxError {
-                    id: "syntax-list-type",
-                    message: format!("write `{inner}[]`: a list type is `T[]`, as in TypeScript"),
-                    span,
-                });
-                TypeExpr::List(Box::new(inner), span)
-            }
-            _ => TypeExpr::Named(name, span),
-        };
-        while self.eat_punct("[") {
-            ty = if self.eat_punct("]") {
-                TypeExpr::List(Box::new(ty), span)
-            } else {
-                let at = self.peek().span;
-                let maximum = if matches!(self.peek_kind(), TokenKind::Number(_)) {
-                    self.number_spelling(at)
-                        .parse::<std::num::NonZeroU32>()
-                        .ok()
-                } else {
-                    None
-                };
-                let refusal = || {
-                    SyntaxError {
-                    id: "syntax-list-maximum",
-                    message: "a list maximum is a positive integer literal up to 4294967295, as in `number[64]`".into(),
-                    span: at,
-                }
-                };
-                let maximum = maximum.ok_or_else(refusal)?;
-                self.next();
-                if !self.eat_punct("]") {
-                    return Err(refusal());
-                }
-                TypeExpr::BoundedList(Box::new(ty), maximum, span)
-            };
-        }
-        self.apply_optional_suffix(ty, span)
-    }
-
     fn action(&mut self, comp_name: &str) -> R<Action> {
         let span = self.expect_word("action")?;
         let name = self.named_ident(span)?;
@@ -1074,6 +995,20 @@ impl Parser<'_> {
     }
 
     pub(super) fn stmt(&mut self, action: Span) -> R<Stmt> {
+        const MAX_STMT_DEPTH: usize = 64;
+        if self.stmt_depth >= MAX_STMT_DEPTH {
+            return self.err(
+                "syntax-statement-depth",
+                format!("statements nest more than {MAX_STMT_DEPTH} levels deep"),
+            );
+        }
+        self.stmt_depth += 1;
+        let result = self.stmt_inner(action);
+        self.stmt_depth -= 1;
+        result
+    }
+
+    fn stmt_inner(&mut self, action: Span) -> R<Stmt> {
         if self.at_ident("if") {
             return self.stmt_if(action);
         }

@@ -47,20 +47,7 @@ impl WgpuDevice {
             );
         }
         let scope = self.raw.push_error_scope(wgpu::ErrorFilter::Validation);
-        surface.configure(
-            &self.raw,
-            &wgpu::SurfaceConfiguration {
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_DST,
-                format: wgpu::TextureFormat::Rgba8Unorm,
-                width: size.width,
-                height: size.height,
-                present_mode: wgpu::PresentMode::Fifo,
-                desired_maximum_frame_latency: 2,
-                alpha_mode: wgpu::CompositeAlphaMode::Opaque,
-                view_formats: vec![],
-                color_space: wgpu::SurfaceColorSpace::Auto,
-            },
-        );
+        surface.configure(&self.raw, &canvas_config(size));
         if let Some(error) = scope.pop().await {
             return Err(format!(
                 "canvas configuration refused: {error}; fix: use an RGBA8 WebGPU canvas"
@@ -73,16 +60,20 @@ impl WgpuDevice {
         id: SurfaceId,
         handle: Handle<Texture>,
     ) -> Presentation {
-        let (surface, _) = &self.surfaces[&id];
-        let current = match surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(t)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
-            error => {
-                self.reply(ReplyBody::Fault {
-                    command_index: None,
-                    reason: format!("canvas acquire: {error:?}; fix: recover or resize the canvas"),
-                });
-                return Presentation::PresentSkipped;
+        let (surface, size) = &self.surfaces[&id];
+        let got = surfaces::CanvasGot::of(surface.get_current_texture());
+        // The size was accepted when it was configured, so no error scope is needed.
+        let reconfigure = || surface.configure(&self.raw, &canvas_config(*size));
+        let current = match surfaces::canvas_step(got, reconfigure) {
+            surfaces::CanvasStep::Draw(t) => t,
+            surfaces::CanvasStep::Skip(presentation, fault) => {
+                if let Some(reason) = fault {
+                    self.reply(ReplyBody::Fault {
+                        command_index: None,
+                        reason,
+                    });
+                }
+                return presentation;
             }
         };
         let texture = &self.resources.textures[&handle.index].0;
@@ -97,5 +88,20 @@ impl WgpuDevice {
         self.queue.submit([encoder.finish()]);
         self.queue.present(current);
         Presentation::NotReported
+    }
+}
+
+/// A canvas's configuration at `size`.
+fn canvas_config(size: Size) -> wgpu::SurfaceConfiguration {
+    wgpu::SurfaceConfiguration {
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_DST,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        width: size.width,
+        height: size.height,
+        present_mode: wgpu::PresentMode::Fifo,
+        desired_maximum_frame_latency: 2,
+        alpha_mode: wgpu::CompositeAlphaMode::Opaque,
+        view_formats: vec![],
+        color_space: wgpu::SurfaceColorSpace::Auto,
     }
 }

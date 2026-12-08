@@ -1,5 +1,5 @@
 // The registry, not construction-time plan inspection, roots the receiver.
-use super::{clock, native, swift, Interim};
+use super::{app_sources, clock, native, required_links, swift};
 
 #[test]
 #[ignore = "awaits a generated link row for the selected session receiver"]
@@ -46,12 +46,12 @@ component App
     for (name, source, work) in cases {
         let plan = contract::compile(source).unwrap_or_else(|error| panic!("{name}: {error:?}"));
         let bytes = plan.encode();
-        let links = Interim::required_links(&bytes).unwrap();
+        let links = required_links(&bytes).unwrap();
         assert_eq!(
             [
                 clock(&plan),
                 links.requests.is_some() || links.transport.is_some(),
-                !Interim::app_sources(&bytes).unwrap().is_empty(),
+                !app_sources(&bytes).unwrap().is_empty(),
                 native(&plan, "Image"),
             ],
             work,

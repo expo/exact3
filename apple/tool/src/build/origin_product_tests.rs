@@ -73,8 +73,8 @@ fn a_request_entry_in_an_origin_map_that_asks_no_source_is_refused() -> Result<(
     );
     // Seed: a live request driver is refused in an origin map even with the selector absent.
     for driver in [
-        b"__RINvMs_NtCs0_20exact_engine_interim7repliesNtB4_7Interim15collect_replies".as_slice(),
-        b"__RINvMs_NtCs0_20exact_engine_interim7repliesNtB4_7Interim19land_observed_reply",
+        b"__RINvMs_NtCs0_17exact_core_engine7repliesNtB4_10CoreEngine15collect_replies".as_slice(),
+        b"__RINvMs_NtCs0_17exact_core_engine7repliesNtB4_10CoreEngine19land_observed_reply",
         b"__RINvMs_NtCs0_12exact_runner6runnerNtB4_6Runner14append_request",
     ] {
         let mut seeded = map.to_vec();

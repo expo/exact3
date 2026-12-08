@@ -22,6 +22,7 @@ pub(crate) fn attach_navigation_hosts(
 ) {
     if navigation {
         sources.push(root.join("apple/swift/Navigation.swift"));
+        sources.push(root.join("apple/swift/ModalPresent.swift"));
         sources.push(root.join("apple/swift/WindowHost.swift"));
     }
     if navigation && route_split {

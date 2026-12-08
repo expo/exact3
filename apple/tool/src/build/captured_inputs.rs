@@ -321,8 +321,8 @@ impl DialogEntries {
         }
         // The resident executable is shared by stamped plans. Its constructor selects
         // the carrier from the delivered plan before the first open.
-        let commands = resident || exact_engine_interim::dialog_commands_required(plan);
-        let guards = resident || exact_engine_interim::back_guards_required(plan);
+        let commands = resident || exact_core_plan::dialog_commands_required(plan);
+        let guards = resident || exact_core_plan::back_guards_required(plan);
         (commands || guards).then_some(Self {
             prefix: if companion {
                 "exact_images_clock_shown_"

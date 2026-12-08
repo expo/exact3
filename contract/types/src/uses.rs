@@ -227,7 +227,12 @@ fn walk_use(
                     ) {
                         return err(
                             "type-prop",
-                            format!("`{}` expects `{}`, given `{t}`", p.name, target_t.props[i]),
+                            format!(
+                                "`{}` expects `{}`, given `{t}`{}",
+                                p.name,
+                                target_t.props[i],
+                                super::enums::rejection(&target_t.props[i], &arg.value)
+                            ),
                             arg.span,
                         );
                     }

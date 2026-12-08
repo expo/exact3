@@ -1,15 +1,29 @@
-use exact_engine_api::{Acknowledgement, Answered, Engine, Question, Reply, Verdict, Viewport};
-use exact_engine_images::ImageScene;
-use exact_engine_interim::Interim;
-use exact_scene_images::{Chrome, Facts, PresentedStack, Side};
+use exact_apple_images::ImageScene;
+use exact_apple_session::{CoreEngine, DEFAULT_VIEWPORT};
+use exact_engine_api::{
+    Acknowledgement, Answered, Engine, Metrics, Platform, Question, Reply, Verdict, Viewport,
+};
+use exact_scene_images::{Chrome, Side};
+
+struct Measure;
+impl Platform for Measure {
+    fn measure(&self, text: &str, size: f32, width: f32) -> Metrics {
+        Metrics {
+            width: (text.len() as f32 * size * 0.5).min(width),
+            height: size,
+            baseline: size,
+        }
+    }
+}
 
 #[test]
 fn the_paging_companion_keeps_its_late_nested_scroll_target() {
-    let mut engine = Interim::new(
-        &super::root().join("apple/tool/tests/nested_paging/app.contract"),
-        7,
-    )
-    .unwrap();
+    let plan =
+        contract::compile_path(&super::root().join("apple/tool/tests/nested_paging/app.contract"))
+            .unwrap()
+            .encode();
+    let mut engine =
+        exact_apple_session::core_engine(&plan, 7, Box::new(Measure), DEFAULT_VIEWPORT).unwrap();
     engine.open("/records").unwrap();
     assert_eq!(
         engine.resize(Viewport {
@@ -20,11 +34,11 @@ fn the_paging_companion_keeps_its_late_nested_scroll_target() {
         Verdict::Accepted
     );
     let mut image = ImageScene::new(7).unwrap();
-    let present = |engine: &mut Interim, image: &mut ImageScene| {
+    let present = |engine: &mut CoreEngine, image: &mut ImageScene| {
         let revision = image.take(engine).unwrap().unwrap();
         let h = revision.header;
         assert_eq!(
-            image.acknowledge(Acknowledgement::new(7, h.revision, h.generation)),
+            image.acknowledge(engine, Acknowledgement::new(7, h.revision, h.generation)),
             Verdict::Accepted
         );
         revision
@@ -48,25 +62,7 @@ fn the_paging_companion_keeps_its_late_nested_scroll_target() {
     let entry = shown.entries().last().unwrap().0.node;
     let scroller = shown.item(node).unwrap().node;
     assert!(!shown.inert(node));
-    let facts = engine.scene_facts();
-    let live = engine
-        .image_read(|kernel, _, _| {
-            exact_scene_images::walk(
-                kernel,
-                &Facts {
-                    visits: facts.visits,
-                    routes: facts.routes,
-                    presented: facts.presented.map(|s| PresentedStack {
-                        route: s.route,
-                        visits: s.visits,
-                        roots: s.roots,
-                    }),
-                    ..Facts::default()
-                },
-            )
-        })
-        .unwrap()
-        .unwrap();
+    let live = image.project_live(&engine).unwrap().unwrap();
     let retained = shown.row::<Chrome>(entry).unwrap().0.scroll;
     let rebuilt = Chrome::of(&live.sides)[&u64::from(entry)].0.scroll;
     eprintln!("revision={} entry={entry} list={node} generation={} flags={} retained={retained} rebuilt={rebuilt}",

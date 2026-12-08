@@ -938,7 +938,10 @@ impl<const SELECT: u32> Sites<SELECT> {
         let (flags, mut state) = match (SELECT & exact_core_plan::CARRIED != 0, self.columns) {
             (true, Some(columns)) => {
                 let bits = [exact_scene::flag::FOCUSABLE, exact_scene::flag::DISABLED];
-                let flags = (columns.flags)(&row.properties, flags, bits);
+                let mut flags = (columns.flags)(&row.properties, flags, bits);
+                if row.properties.flag(PropId::Inert as u16) == Some(true) {
+                    flags |= exact_scene::flag::AUTHOREDINERT;
+                }
                 (flags, (columns.state)(&row.properties))
             }
             _ => (flags, (0, 0)),

@@ -16,17 +16,21 @@ impl Shapes {
         }
     }
 
-    fn action_in(&self, t: &TypeExpr) -> Option<Span> {
-        match t {
-            TypeExpr::Named(n, span) => {
-                (n == "action" && !self.map.contains_key(n)).then_some(*span)
+    fn action_in(&self, mut t: &TypeExpr) -> Option<Span> {
+        loop {
+            match t {
+                TypeExpr::Named(n, span) => {
+                    return (n == "action" && !self.map.contains_key(n)).then_some(*span)
+                }
+                TypeExpr::Action(None, span) => {
+                    return (!self.map.contains_key("action")).then_some(*span)
+                }
+                TypeExpr::Action(Some(_), span) => return Some(*span),
+                TypeExpr::Option(inner, _)
+                | TypeExpr::List(inner, _)
+                | TypeExpr::BoundedList(inner, _, _) => t = inner,
+                TypeExpr::Enum(..) | TypeExpr::Id(..) | TypeExpr::Infer(_) => return None,
             }
-            TypeExpr::Action(None, span) => (!self.map.contains_key("action")).then_some(*span),
-            TypeExpr::Action(Some(_), span) => Some(*span),
-            TypeExpr::Option(inner, _)
-            | TypeExpr::List(inner, _)
-            | TypeExpr::BoundedList(inner, _, _) => self.action_in(inner),
-            TypeExpr::Enum(..) | TypeExpr::Id(..) | TypeExpr::Infer(_) => None,
         }
     }
 }

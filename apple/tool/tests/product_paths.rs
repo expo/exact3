@@ -686,15 +686,11 @@ fn notes_on_the_core_links_without_the_interim_engine() -> Result<()> {
     };
     let (seed, refused) = linked(build::build_app_core_seed(options, "notes")?)?;
     let (core, held) = linked(build::build_app_core(options, "notes")?)?;
-    let is_copied = |row: &String| {
-        row.contains("exact_engine_interim")
-            || row.contains("exact_runner")
-            || row.contains("_exact_links_")
-    };
+    let is_copied = |row: &String| row.contains("exact_runner") || row.contains("_exact_links_");
     let seed_copied: Vec<_> = refused.findings().into_iter().filter(is_copied).collect();
     assert!(
         !seed_copied.is_empty(),
-        "the current engine's Notes link should reach exact_engine_interim/exact_runner"
+        "the current engine's Notes link should reach exact_runner/_exact_links_"
     );
     let core_copied: Vec<_> = held.findings().into_iter().filter(is_copied).collect();
     println!(

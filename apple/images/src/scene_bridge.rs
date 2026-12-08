@@ -32,6 +32,7 @@ pub struct CoreImageScene {
     inner_flight: Option<Acknowledgement>,
     inner_shown: Option<(u64, u64)>,
     applied_sizes: BTreeMap<u32, (f32, f32)>,
+    with_access: bool,
 }
 
 impl CoreImageScene {
@@ -41,6 +42,7 @@ impl CoreImageScene {
             inner_flight: None,
             inner_shown: None,
             applied_sizes: BTreeMap::new(),
+            with_access: false,
         })
     }
 
@@ -64,10 +66,22 @@ impl CoreImageScene {
             })
     }
 
+    pub fn take(&mut self, engine: &mut CoreEngine) -> Result<Option<scene::Revision>, String> {
+        self.take_with_access(engine, None)
+    }
+
+    pub fn project_live(&self, engine: &CoreEngine) -> Result<Option<scene::Tables>, String> {
+        let Some(core_tables) = engine.project_tables()? else {
+            return Ok(None);
+        };
+        let (images, vectors) = engine.image_and_vector_rows()?;
+        convert_tables(core_tables, &images, &vectors, true).map(Some)
+    }
+
     pub fn take_with_access(
         &mut self,
         engine: &mut CoreEngine,
-        _access: Option<scene::Access>,
+        access: Option<scene::Access>,
     ) -> Result<Option<scene::Revision>, String> {
         if self.producer.taken {
             return Ok(None);
@@ -90,7 +104,8 @@ impl CoreImageScene {
             return Ok(None);
         };
         let (images, vectors) = engine.image_and_vector_rows()?;
-        let tables = convert_tables(core_tables, &images, &vectors)?;
+        self.with_access = access.is_some();
+        let tables = convert_tables(core_tables, &images, &vectors, access.is_some())?;
         let Some(rev) = self.producer.inner.walked(tables)? else {
             if let Some(inner_rev) = inner {
                 let h = inner_rev.header;
@@ -328,8 +343,29 @@ impl CoreImageScene {
             return Ok(true);
         }
         let (images, vectors) = engine.image_and_vector_rows()?;
-        let live = convert_tables(core_tables, &images, &vectors)?;
+        let live = convert_tables(core_tables, &images, &vectors, self.with_access)?;
         Ok(live == shown.tables())
+    }
+}
+
+impl exact_apple_session::LifecyclePublisher<CoreEngine> for CoreImageScene {
+    type Publication = scene::Revision;
+    const SCOPED_INPUT: bool = false;
+
+    fn run(&mut self, engine: &mut CoreEngine) -> Verdict {
+        engine.run()
+    }
+
+    fn take(&mut self, engine: &mut CoreEngine) -> Result<Option<Self::Publication>, String> {
+        self.take_with_access(engine, None)
+    }
+
+    fn acknowledge(&mut self, engine: &mut CoreEngine, shown: Acknowledgement) -> Verdict {
+        CoreImageScene::acknowledge(self, engine, shown)
+    }
+
+    fn refuse(&mut self, engine: &mut CoreEngine, shown: Acknowledgement) -> Verdict {
+        CoreImageScene::refuse(self, engine, shown)
     }
 }
 
@@ -349,6 +385,7 @@ fn convert_tables(
     core: exact_core_scene::Tables,
     images: &[exact_apple_session::ImageNodeRow],
     vectors: &[exact_apple_session::VectorNodeRow],
+    accessible: bool,
 ) -> Result<scene::Tables, String> {
     let mut base = serde_json::to_value(scene::Sides::default()).map_err(|e| e.to_string())?;
     let src = serde_json::to_value(&core.sides).map_err(|e| e.to_string())?;
@@ -362,6 +399,10 @@ fn convert_tables(
     let mut sides: scene::Sides = serde_json::from_value(base).map_err(|e| e.to_string())?;
     for (authored, _) in sides.roles.values_mut() {
         authored.role = map_role(authored.role);
+        if !accessible {
+            authored.state = 0;
+            authored.value = 0;
+        }
     }
     let image_nodes: BTreeMap<u32, &exact_apple_session::ImageNodeRow> =
         images.iter().map(|row| (row.node, row)).collect();

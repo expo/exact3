@@ -3,7 +3,8 @@
 //! `for` key is.
 
 use super::{infer, Scope, Shapes, Sink, Ty, TypeError};
-use contract_syntax::{Component, Expr};
+use contract_syntax::{Component, Expanded, Expr};
+use std::collections::BTreeSet;
 
 pub(crate) mod sequences;
 
@@ -15,6 +16,77 @@ pub(crate) fn child_owns(root: &str, child: &Component) -> String {
     format!(
         "only the root, the root file's first component (`{root}`), may declare a `task`: a timer is the app's; `{name}` is a child, which may own state, derives, actions, resources and mutations. Move the task into `{root}` with the state that gates it, and pass `{name}` that state and the actions that set it as props. A press-and-hold: in `{root}`, `state holding = false`, `task charging when holding` with `every(16, step)` under it, and `action hold(on: bool)` that sets `holding = on`; then `{name}(charge=charge, down=hold(true), up=hold(false))`, whose `props` declare `down: action` and `up: action` and whose view binds `pointerdown=down pointerup=up` (docs/recipes/timer-in-a-component.md). To act when a sheet or route opens, gate the task on what shows `{name}` and key it on what opens it again: `task reveal when top(nav).name == \"icons\" key=top(nav).id` with `change(reveal)` under it. Or, if `{name}` is the app, move it above `{root}`"
     )
+}
+
+/// A child's state initializer that reads, through a prop, a resource or a
+/// mutation of a component around it whose instance starts with it: the two
+/// uses have no `if`, `match` or `for` between them, so their states start
+/// together, before that instance's requests are asked (LLP 1035.005.004
+/// D2). A use in a region of its own is another instance, which starts once
+/// the region shows it, and may read them.
+pub(crate) fn starts_from_request(ex: &Expanded) -> Vec<TypeError> {
+    let root = &ex.root;
+    let name = |n: u32| ex.instances[n as usize].component.as_str();
+    let read = |n: &str| {
+        (root.derives.iter().find(|d| d.name == n).map(|d| &d.expr))
+            .or_else(|| ex.thunks.iter().find(|t| t.name == n).map(|t| &t.expr))
+    };
+    let shown = |n: &str| n.split('#').next().unwrap_or_default().to_string();
+    (root.states.iter())
+        .zip(ex.owners.iter().zip(&ex.state_instances))
+        .filter_map(|(state, (owner, &at))| {
+            let (request, (_, of)) = ex.requests.iter().find(|(request, (o, of))| {
+                o == owner
+                    && *of != at
+                    && reads_through(&state.expr, request, &read, &mut BTreeSet::new())
+            })?;
+            let (kind, seen, told) = match root.mutations.iter().any(|m| &m.name == request) {
+                true => ("mutation", "`none`", ""),
+                false => (
+                    "resource",
+                    "its placeholder",
+                    ", set the state from an action that runs once the answer is there",
+                ),
+            };
+            let span = ex.instances[at as usize].span.unwrap_or(state.span);
+            Some(TypeError {
+                id: "type-state-reads-request",
+                message: format!(
+                    "`state {}` in `{}` starts from a prop that reads the {kind} `{}` of `{}`: with no `if`, `match` or `for` between the two, they start together, and a state's initializer runs once, before its instance's requests are asked, so it would see only {seen}. Read the prop in a `derive` or in the view{told}, or use `{}` inside an `if` that waits for the answer",
+                    shown(&state.name),
+                    name(at),
+                    shown(request),
+                    name(*of),
+                    name(at)
+                ),
+                span,
+            })
+        })
+        .collect()
+}
+
+/// Whether `e` reads `name`, itself or through the derives and instance
+/// expressions `read` gives, each looked into once (`seen`). A worklist, not
+/// recursion: an alias chain is as long as the app makes it.
+fn reads_through<'a>(
+    e: &'a Expr,
+    name: &str,
+    read: &impl Fn(&str) -> Option<&'a Expr>,
+    seen: &mut BTreeSet<&'a str>,
+) -> bool {
+    let mut work = vec![e];
+    while let Some(e) = work.pop() {
+        match e {
+            Expr::Ident(n, _) if n == name => return true,
+            Expr::Ident(n, _) => {
+                if seen.insert(n) {
+                    work.extend(read(n));
+                }
+            }
+            _ => work.extend(e.operands()),
+        }
+    }
+    false
 }
 
 /// Check every task of `c` in the component's scope.

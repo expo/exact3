@@ -220,6 +220,104 @@ pub(super) fn error_text(error: Option<&NSError>) -> String {
     )
 }
 
+/// Darwin/POSIX `ENOENT`, which Foundation attaches under `NSUnderlyingErrorKey` on
+/// `NSCocoaErrorDomain` code 4 (`NSFileNoSuchFileError`).
+const POSIX_ENOENT: isize = 2;
+
+/// Whether Foundation names `error`, or any underlying error in its chain, a failed write:
+/// a POSIX error (other than `ENOENT` under a missing-payload refusal) or a Cocoa file-write
+/// error (`512..=767`).
+fn write_failed_depth(error: &NSError, depth: usize, allow_enoent: bool) -> bool {
+    // SAFETY: domains and userInfo keys are process-lifetime Foundation constants.
+    let (posix, cocoa, underlying_key, multiple_key) = unsafe {
+        (
+            objc2_foundation::NSPOSIXErrorDomain,
+            objc2_foundation::NSCocoaErrorDomain,
+            objc2_foundation::NSUnderlyingErrorKey,
+            objc2_foundation::NSMultipleUnderlyingErrorsKey,
+        )
+    };
+    let domain = error.domain();
+    let is_posix_write =
+        domain.isEqualToString(posix) && !(allow_enoent && error.code() == POSIX_ENOENT);
+    if is_posix_write || (domain.isEqualToString(cocoa) && (512..=767).contains(&error.code())) {
+        return true;
+    }
+    let info = error.userInfo();
+    if depth >= 8 {
+        return info.objectForKey(underlying_key).is_some()
+            || info.objectForKey(multiple_key).is_some();
+    }
+    if let Some(obj) = info.objectForKey(underlying_key)
+        && let Ok(inner) = obj.downcast::<NSError>()
+        && write_failed_depth(&inner, depth + 1, allow_enoent)
+    {
+        return true;
+    }
+    if let Some(obj) = info.objectForKey(multiple_key)
+        && let Ok(list) = obj.downcast::<objc2_foundation::NSArray>()
+    {
+        for item in list.iter() {
+            if let Ok(inner) = item.downcast::<NSError>()
+                && write_failed_depth(&inner, depth + 1, allow_enoent)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Whether `error` is Metal's recognized consumed-payload refusal (`NSCocoaErrorDomain`
+/// code 4, `NSFileNoSuchFileError`, whose native underlying cause is POSIX `ENOENT`) with no
+/// underlying file-write failure.
+pub(super) fn consumed_payload_refusal(error: &NSError) -> bool {
+    // SAFETY: `NSCocoaErrorDomain` is a process-lifetime Foundation constant.
+    let cocoa = unsafe { objc2_foundation::NSCocoaErrorDomain };
+    error.domain().isEqualToString(cocoa)
+        && error.code() == 4
+        && !write_failed_depth(error, 0, true)
+}
+
+/// An error with `code` in Foundation's POSIX domain, or else its Cocoa domain.
+#[cfg(test)]
+pub(super) fn foundation_error(posix: bool, code: isize) -> Retained<NSError> {
+    // SAFETY: both domains are process-lifetime Foundation constants.
+    let domain = unsafe {
+        if posix {
+            objc2_foundation::NSPOSIXErrorDomain
+        } else {
+            objc2_foundation::NSCocoaErrorDomain
+        }
+    };
+    NSError::new(code, domain)
+}
+
+/// A Foundation error carrying `underlying` under `NSUnderlyingErrorKey`.
+#[cfg(test)]
+pub(super) fn foundation_error_with_underlying(
+    posix: bool,
+    code: isize,
+    underlying: &NSError,
+) -> Retained<NSError> {
+    // SAFETY: domain and key are process-lifetime Foundation constants.
+    let (domain, key) = unsafe {
+        (
+            if posix {
+                objc2_foundation::NSPOSIXErrorDomain
+            } else {
+                objc2_foundation::NSCocoaErrorDomain
+            },
+            objc2_foundation::NSUnderlyingErrorKey,
+        )
+    };
+    let info = objc2_foundation::NSDictionary::from_slices(
+        &[key],
+        &[underlying as &objc2::runtime::AnyObject],
+    );
+    unsafe { NSError::errorWithDomain_code_userInfo(domain, code, Some(&*info)) }
+}
+
 /// Classification of a failed `MTLCommandBuffer` completion error (LLP 1187.000 A9 / M4).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum CommandBufferFailure {

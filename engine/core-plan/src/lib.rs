@@ -41,7 +41,7 @@ mod queries;
 #[cfg(not(exact_core_no_std))]
 pub use queries::{
     app_source_names, app_sources, back_guards_required, dialog_commands_required, has_app_sources,
-    never_wakes, surface_resource_reads,
+    list_seek_required, never_wakes, surface_resource_reads,
 };
 mod regions;
 mod sites;
