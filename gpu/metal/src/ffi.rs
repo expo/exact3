@@ -1015,6 +1015,37 @@ pub(super) fn convert_image(
     unsafe { conversion.encodeToCommandBuffer_sourceTexture_destinationTexture(cmd, src, dst) }
 }
 
+/// Apple's precompiled bilinear upsampler for scaled presentation into a full
+/// main-owned drawable (`LLP 1226.002 D1`); none where MPS is unavailable.
+pub(super) fn bilinear_scale(
+    device: &ProtocolObject<dyn MTLDevice>,
+) -> Option<Retained<objc2_metal_performance_shaders::MPSImageBilinearScale>> {
+    use objc2_metal_performance_shaders::{MPSImageBilinearScale, MPSImageEdgeMode};
+    // SAFETY: the device is live; the call only reads it.
+    if !unsafe { objc2_metal_performance_shaders::MPSSupportsMTLDevice(Some(device)) } {
+        return None;
+    }
+    // SAFETY: `device` is a live `MTLDevice` supporting MPS.
+    let scaler =
+        unsafe { MPSImageBilinearScale::initWithDevice(MPSImageBilinearScale::alloc(), device) };
+    // Clamp-to-edge prevents dark border vignettes when upsampling at corner texels.
+    unsafe { scaler.setEdgeMode(MPSImageEdgeMode::Clamp) };
+    Some(scaler)
+}
+
+/// Bilinearly upsamples `src` (`0 < src.size <= dst.size`) into `dst` on its own
+/// MPS encoder of `cmd` without touching `CAMetalLayer.drawableSize`.
+pub(super) fn scale_image(
+    scaler: &objc2_metal_performance_shaders::MPSImageBilinearScale,
+    cmd: &ProtocolObject<dyn MTLCommandBuffer>,
+    src: &ProtocolObject<dyn MTLTexture>,
+    dst: &ProtocolObject<dyn MTLTexture>,
+) {
+    // SAFETY: no other encoder of `cmd` is open; both textures are live and distinct,
+    // `src` is readable and `dst` is writable (the layer is not framebuffer-only).
+    unsafe { scaler.encodeToCommandBuffer_sourceTexture_destinationTexture(cmd, src, dst) }
+}
+
 /// Runs `work` on the main thread: now when this is it, else on the main queue,
 /// which the window's event loop drains.
 pub(super) fn on_main(work: impl FnOnce(objc2::MainThreadMarker) + Send + 'static) {

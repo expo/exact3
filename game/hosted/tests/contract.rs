@@ -294,11 +294,14 @@ fn queue_bounds_refuse_unsupported_inputs_without_charging() {
     assert!(world
         .admit(Input::Device {
             at,
-            event: DeviceEvent::Pad(3, exact_game_session::Pad::Left)
+            event: DeviceEvent::Pad(
+                3,
+                exact_game_session::Pad::Axis(exact_game_session::GamepadAxis::LeftX, f32::NAN)
+            )
         })
         .unwrap_err()
         .0
-        .contains("controller"));
+        .contains("gamepad"));
     for _ in 0..MAX_INPUTS {
         world
             .admit(Input::Device {

@@ -473,6 +473,44 @@ pub unsafe extern "C" fn exact_world_key_usage(
     session.action(code, down, timestamp_s)
 }
 
+/// Forwards a gamepad button press/release (`button` in `0..=16`, `LLP 1226.002 D3`).
+///
+/// # Safety
+/// `handle` must be null or a live handle returned by [`exact_world_mount`].
+#[no_mangle]
+pub unsafe extern "C" fn exact_world_gamepad_button(
+    handle: *mut ExactWorldHandle,
+    pad: u32,
+    button: u8,
+    down: bool,
+    timestamp_s: f64,
+) -> bool {
+    let Some(session) = (unsafe { handle.as_ref() }).and_then(ExactWorldHandle::live_session)
+    else {
+        return false;
+    };
+    session.gamepad_button(pad, button, down, timestamp_s)
+}
+
+/// Forwards a gamepad axis sample (`axis` in `0..=5`, finite value, `LLP 1226.002 D3`).
+///
+/// # Safety
+/// `handle` must be null or a live handle returned by [`exact_world_mount`].
+#[no_mangle]
+pub unsafe extern "C" fn exact_world_gamepad_axis(
+    handle: *mut ExactWorldHandle,
+    pad: u32,
+    axis: u8,
+    value: f32,
+    timestamp_s: f64,
+) -> bool {
+    let Some(session) = (unsafe { handle.as_ref() }).and_then(ExactWorldHandle::live_session)
+    else {
+        return false;
+    };
+    session.gamepad_axis(pad, axis, value, timestamp_s)
+}
+
 /// Releases a Contract `postMessage(text, surface)` command to the world thread.
 ///
 /// # Safety

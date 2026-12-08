@@ -922,10 +922,8 @@ impl AutosaveTracker {
         };
 
         let mut w_input = Writer::new();
-        sim.pending().encode(&mut w_input);
-        if !sim.input.moves.is_empty() {
-            sim.input.moves.encode(&mut w_input);
-        }
+        sim.pending()
+            .write(&sim.input.moves, &sim.input.anchors, &mut w_input);
         let outbox = world.outbox.borrow();
         let mut w_msg = Writer::new();
         outbox.messages.encode(&mut w_msg);

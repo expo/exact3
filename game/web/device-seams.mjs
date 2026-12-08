@@ -135,7 +135,7 @@ const DEVICE_CASES = game => `case 'device': {
         if (name === 'PointerLock') { if (event[0]) { wasm.stamp?.(pointer, at); invoke('devices_focus', 1); } wasm.stamp?.(pointer, at); invoke('devices_lock', +event[0]); }
         else if (name === 'Motion') { wasm.stamp?.(pointer, at); invoke('devices_motion', ...event[0]); }
         ${game.wheel ? "else if (name === 'Wheel') { wasm.stamp?.(pointer, at); invoke('devices_wheel', ...event[0]); }" : ''}
-        else ` : ''}if (name === 'Pointer') { wasm.stamp?.(pointer, at); invoke('devices_pointer', ...event[0]); }
+        else ` : ''}${game.gamepad ? "if (name === 'PadJoin') { wasm.stamp?.(pointer, at); invoke('devices_pad_join', event[0]); } else if (name === 'PadLeave') { wasm.stamp?.(pointer, at); invoke('devices_pad_leave', event[0]); } else if (name === 'PadButton') { wasm.stamp?.(pointer, at); invoke('devices_pad_button', event[0], event[1], +event[2]); } else if (name === 'PadAxis') { wasm.stamp?.(pointer, at); invoke('devices_pad_axis', event[0], event[1], event[2]); } else " : ''}if (name === 'Pointer') { wasm.stamp?.(pointer, at); invoke('devices_pointer', ...event[0]); }
         else throw Error('unknown device event; fix: send a key, a button, a pointer, focus or an action');
       }
       schedule(); return;

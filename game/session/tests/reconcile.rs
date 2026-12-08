@@ -563,10 +563,17 @@ fn live_resume(seed: Option<Seed>, devices: bool) -> Check {
 
     let mut native = session(None, script::bindings())?;
     native.load(&save)?;
+    let _native_rec = native.read(|sim| sim.record_inputs())?;
     key(&mut native, "KeyD", false)?;
     native.device(script::page([10.0, 20.0], PointerPhase::Cancel))?;
     key(&mut native, "Space", true)?;
     native.device(script::page([30.0, 40.0], PointerPhase::Down))?;
+    let native_presses: Vec<_> = native
+        .read(|sim| sim.inputs_queued(0))??
+        .into_iter()
+        .skip(2)
+        .map(|(_, e)| (e.player, e.kind))
+        .collect();
     native.advance(1)?;
     let (released_hash, released_held) = (native.hash()?, world(&mut native)?);
 
@@ -585,7 +592,7 @@ fn live_resume(seed: Option<Seed>, devices: bool) -> Check {
         key(&mut restored, "Space", true)?;
         restored.device(script::page([30.0, 40.0], PointerPhase::Down))?;
     } else {
-        for (player, kind) in &released_held {
+        for (player, kind) in &native_presses {
             restored.input(InputEvent {
                 at: restored.next_tick().unwrap(),
                 player: *player,

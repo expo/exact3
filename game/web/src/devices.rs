@@ -254,3 +254,76 @@ pub fn wheel_scaled(s: &mut Session, delta: [f64; 2], factors: [f64; 2]) -> u32 
     let done = admit(s, (delta, factors), |sh, (d, f)| sh.wheel_scaled(d, f));
     s.done(done)
 }
+
+/// Opt-in gamepad WASM entry points (`LLP 1226.002 D3`, 0 B linked when unused).
+pub fn pad_join(s: &mut Session, index: u32) -> u32 {
+    let done = admit(s, index, |sh, i| {
+        sh.device(DeviceEvent::Pad(
+            i,
+            exact_game_session::Pad::Joined(Player(0)),
+        ))
+    });
+    s.done(done)
+}
+
+pub fn pad_leave(s: &mut Session, index: u32) -> u32 {
+    let done = admit(s, index, |sh, i| {
+        sh.device(DeviceEvent::Pad(i, exact_game_session::Pad::Left))
+    });
+    s.done(done)
+}
+
+pub fn pad_button(s: &mut Session, index: u32, button: u32, down: bool) -> u32 {
+    let btn = match button {
+        0 => exact_game_session::GamepadButton::South,
+        1 => exact_game_session::GamepadButton::East,
+        2 => exact_game_session::GamepadButton::West,
+        3 => exact_game_session::GamepadButton::North,
+        4 => exact_game_session::GamepadButton::L1,
+        5 => exact_game_session::GamepadButton::R1,
+        6 => exact_game_session::GamepadButton::L2,
+        7 => exact_game_session::GamepadButton::R2,
+        8 => exact_game_session::GamepadButton::Select,
+        9 => exact_game_session::GamepadButton::Start,
+        10 => exact_game_session::GamepadButton::L3,
+        11 => exact_game_session::GamepadButton::R3,
+        12 => exact_game_session::GamepadButton::Up,
+        13 => exact_game_session::GamepadButton::Down,
+        14 => exact_game_session::GamepadButton::Left,
+        15 => exact_game_session::GamepadButton::Right,
+        _ => exact_game_session::GamepadButton::Home,
+    };
+    let done = admit(s, (index, btn, down), |sh, (i, b, d)| {
+        sh.device(DeviceEvent::Pad(i, exact_game_session::Pad::Button(b, d)))
+    });
+    s.done(done)
+}
+
+pub fn pad_axis(s: &mut Session, index: u32, axis: u32, value: f32) -> u32 {
+    let ax = match axis {
+        0 => exact_game_session::GamepadAxis::LeftX,
+        1 => exact_game_session::GamepadAxis::LeftY,
+        2 => exact_game_session::GamepadAxis::RightX,
+        3 => exact_game_session::GamepadAxis::RightY,
+        4 => exact_game_session::GamepadAxis::LeftTrigger,
+        _ => exact_game_session::GamepadAxis::RightTrigger,
+    };
+    let done = admit(s, (index, ax, value), |sh, (i, a, v)| {
+        sh.device(DeviceEvent::Pad(i, exact_game_session::Pad::Axis(a, v)))
+    });
+    s.done(done)
+}
+
+/// Opt-in WASM gamepad exports (`LLP 1226.002 D3`). Pages that do not invoke
+/// this macro link zero bytes of gamepad handling (`P9`).
+#[macro_export]
+macro_rules! export_gamepad {
+    () => {
+        $crate::calls! {
+            devices_pad_join(s, index: u32) -> u32 = $crate::devices::pad_join(s, index);
+            devices_pad_leave(s, index: u32) -> u32 = $crate::devices::pad_leave(s, index);
+            devices_pad_button(s, index: u32, button: u32, down: u32) -> u32 = $crate::devices::pad_button(s, index, button, down != 0);
+            devices_pad_axis(s, index: u32, axis: u32, value: f32) -> u32 = $crate::devices::pad_axis(s, index, axis, value);
+        }
+    };
+}

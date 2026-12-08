@@ -572,6 +572,18 @@ pub(crate) fn shader_bundle(name: &str, bytes: &[u8]) -> Result<()> {
     ))
 }
 
+/// Minimal wire-framing check for a world's optional baked multi-family asset
+/// bundle (`EXASBND1`, LLP 1226.001 D3).
+pub(crate) fn asset_bundle(name: &str, bytes: &[u8]) -> Result<()> {
+    if bytes.len() >= 13 && bytes.starts_with(b"EXASBND1") && bytes[8] > 0 {
+        Ok(())
+    } else {
+        Err(format!(
+            "{name} is not a valid EXASBND1 multi-family asset bundle; rebake it"
+        ))
+    }
+}
+
 /// `classes.dex` is a DEX file whose class definitions include `class`.
 pub(crate) fn defines(dex: &[u8], class: &str) -> Result<()> {
     let descriptor = format!("L{};", class.replace('.', "/"));

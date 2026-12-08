@@ -364,6 +364,8 @@ impl<W: Send + Clone + 'static> Pump<W> {
                 Input::Focus { focused, at_ns, .. } => (at_ns, !focused),
                 Input::Key(KeySample { at_ns, .. })
                 | Input::Pointer(PointerSample { at_ns, .. })
+                | Input::PadButton(exact_android_shell::PadButtonSample { at_ns, .. })
+                | Input::PadAxis(exact_android_shell::PadAxisSample { at_ns, .. })
                 | Input::Cancel { at_ns } => (at_ns, false),
             };
             while let Some(edge) = edges.next_if(|edge| {

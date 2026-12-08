@@ -84,6 +84,56 @@ pub(super) fn shader_bundle_filename(index: usize) -> String {
     format!("world-{index}.shaders")
 }
 
+/// Build-owned asset bundle filename decoupled from raw surface strings (LLP 1226.001 D3).
+pub(super) fn asset_bundle_filename(index: usize) -> String {
+    format!("world-{index}.assets")
+}
+
+/// Resolves whether a world package opts into build-owned multi-family asset
+/// packaging (`[package.metadata.exact.world] assets = true`, LLP 1226.001 D3).
+/// Worlds without it add zero asset bytes.
+pub(super) fn world_requires_assets(crate_dir: &Path, package: &str) -> Result<bool> {
+    let manifest_path = crate_dir.join("Cargo.toml");
+    let text = fs::read_to_string(&manifest_path).map_err(|e| {
+        format!(
+            "cannot read world manifest {} for {package}: {e}",
+            manifest_path.display()
+        )
+    })?;
+    let doc: toml::Value = text.parse().map_err(|e| {
+        format!(
+            "cannot parse world manifest {} for {package}: {e}",
+            manifest_path.display()
+        )
+    })?;
+    let flag = doc
+        .get("package")
+        .and_then(|p| p.get("metadata"))
+        .and_then(|m| m.get("exact"))
+        .and_then(|e| e.get("world"))
+        .and_then(|w| w.get("assets"));
+    match flag {
+        None => Ok(false),
+        Some(toml::Value::Boolean(b)) => Ok(*b),
+        Some(other) => Err(format!(
+            "world {package} has invalid [package.metadata.exact.world].assets = {other}; expected boolean"
+        )
+        .into()),
+    }
+}
+
+/// Validates minimal `EXASBND1` asset bundle framing before `include_bytes!`.
+pub(super) fn verify_asset_bundle_magic(bytes: &[u8], package: &str, path: &Path) -> Result<()> {
+    if bytes.len() < 13 || !bytes.starts_with(b"EXASBND1") || bytes[8] == 0 {
+        return Err(format!(
+            "pre-embed asset bundle verification failed for {package} at {} (expected EXASBND1)",
+            path.display()
+        )
+        .into());
+    }
+    Ok(())
+}
+
 /// Merges parent `CARGO_ENCODED_RUSTFLAGS` or plain `RUSTFLAGS` with `extra` flags
 /// using Cargo's required `'\u{1f}'` unit separator (LLP 1225.002 D1).
 pub(super) fn merged_encoded_rustflags(

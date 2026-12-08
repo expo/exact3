@@ -390,12 +390,12 @@ impl Sim {
 
     fn inspect_input(bytes: &[u8], capsule: bool) -> Result<SaveHeader, LoadError> {
         let p = Parsed::read(bytes)?;
-        let (pending, moves) = Pending::read(p.input, p.version)?;
+        let (pending, moves, anchors) = Pending::read(p.input, p.version)?;
         pending.delivery_checked()?;
         if capsule && pending.development_pending() {
             return Err(LoadError::Content(crate::development::recording()));
         }
-        pending.validate(crate::Tick(p.tick), &moves)?;
+        pending.validate(crate::Tick(p.tick), &moves, &anchors)?;
         Ok(SaveHeader {
             identity: p.identity,
             content: p
@@ -614,10 +614,8 @@ impl Sim {
         }
         let outbox = world.outbox.borrow();
         w.section(|w| {
-            self.pending().encode(w);
-            if !self.input.moves.is_empty() {
-                self.input.moves.encode(w);
-            }
+            self.pending()
+                .write(&self.input.moves, &self.input.anchors, w);
         });
         w.section(|w| outbox.messages.encode(w));
         w.section(|w| outbox.cues.encode(w));
@@ -833,9 +831,9 @@ impl Sim {
             } else {
                 content_args
             };
-        let (mut pending, moves) = Pending::read(p.input, p.version)?;
+        let (mut pending, moves, anchors) = Pending::read(p.input, p.version)?;
         pending.delivery_checked()?;
-        pending.validate(crate::Tick(p.tick), &moves)?;
+        pending.validate(crate::Tick(p.tick), &moves, &anchors)?;
         let resources = match schema.registration.content_ops {
             Some(ops) => Some(
                 (ops.load)(&schema, &*content_args, source, &p.resources, &pending)
@@ -909,6 +907,7 @@ impl Sim {
         }
         sim.input.pending = pending;
         sim.input.moves = moves;
+        sim.input.anchors = anchors;
         sim.args_paused = sim.pause_value(&*sim.args);
         sim.refresh_pause();
         sim.rebuild();

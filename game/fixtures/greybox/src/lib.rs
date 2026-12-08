@@ -137,7 +137,21 @@ pub fn bindings() -> Bindings {
             AxisConfig::new(0.0, 0.0025).unwrap(),
         )
         .expect("one motion binding");
-    for (action, key) in [("act", "KeyE"), ("act", "Enter"), ("jump", "Space")] {
+    bindings
+        .bind_axis(
+            Player(0),
+            "move",
+            "GamepadLeftStick",
+            AxisConfig::new(0.15, 1.0).expect("left stick axis is valid"),
+        )
+        .expect("left stick binding is valid");
+    for (action, key) in [
+        ("act", "KeyE"),
+        ("act", "Enter"),
+        ("act", "GamepadEast"),
+        ("jump", "Space"),
+        ("jump", "GamepadSouth"),
+    ] {
         bindings
             .bind_action(Player(0), action, key)
             .expect("each action's key is distinct");

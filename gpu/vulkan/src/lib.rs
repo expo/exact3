@@ -122,6 +122,7 @@ struct Flight<M: Mode> {
     id: SubmissionId,
     _encoder: ffi::OwnedEncoder<M>,
     _unaccepted_passes: Option<legacy::Cache>,
+    _present_held: Vec<ffi::PresentTransient>,
     transfers: Transfers,
 }
 
@@ -142,6 +143,7 @@ pub struct GraphicsQueue<M: Mode> {
     offscreen: BTreeMap<u32, Size>,
     shaders: BTreeMap<ShaderKey, Rc<Shader>>,
     flight: VecDeque<Flight<M>>,
+    present_drawer: Option<ffi::PresentDrawer>,
     passes: legacy::Cache,
     objects: Objects,
     hazards: hazards::Hazards,
@@ -233,6 +235,7 @@ impl<M: Mode> GraphicsQueue<M> {
             hazards: Default::default(),
             replies: vec![],
             flight: VecDeque::new(),
+            present_drawer: None,
             retired: VecDeque::new(),
             faults: VecDeque::new(),
             belt: Default::default(),
@@ -606,10 +609,14 @@ impl<M: Mode> GraphicsQueue<M> {
             &resources,
             &mut self.belt,
             &mut passes,
+            &mut self.present_drawer,
             &mut self.counters,
         );
         let encode::Recording {
-            access, transfers, ..
+            access,
+            transfers,
+            present_held,
+            ..
         } = recording;
         let hazards = access.changes;
         let ended =
@@ -639,6 +646,7 @@ impl<M: Mode> GraphicsQueue<M> {
                     id,
                     _encoder: encoder,
                     _unaccepted_passes: Some(std::mem::take(pass_delta)),
+                    _present_held: present_held,
                     transfers,
                 });
                 return Err((refusal, true));
@@ -664,6 +672,7 @@ impl<M: Mode> GraphicsQueue<M> {
             id,
             _encoder: encoder,
             _unaccepted_passes: None,
+            _present_held: present_held,
             transfers,
         });
         #[cfg(test)]

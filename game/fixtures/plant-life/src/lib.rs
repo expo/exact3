@@ -40,7 +40,7 @@ use exact_game_input::{AxisConfig, Bindings, Composite};
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub use contract_hud::apple_world;
 #[cfg(not(target_arch = "wasm32"))]
-pub use contract_hud::hosted_world;
+pub use contract_hud::{hosted_world, hosted_world_with_assets};
 pub use drawn::{Drawn, Shown, PAGE};
 pub use farm::{Farm, Plots, Shop, MAX_AWAY};
 pub use garden::{Bagged, Census, Fruit, Plant, Sky, Weather};

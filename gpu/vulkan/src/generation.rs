@@ -86,6 +86,7 @@ impl<M: Mode> GraphicsQueue<M> {
         }
         self.flight.clear();
         self.retired.clear();
+        self.present_drawer = None;
     }
 
     fn closure_evidence(

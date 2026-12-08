@@ -37,6 +37,25 @@ export function buildRequest(rest) {
   }
   if (op === 'checkpoint' || op === 'restore') return { op, name: a ?? '' };
   if (op === 'export-drive' || op === 'export_drive') return { op: 'export_drive' };
+  if (op === 'export-save' || op === 'export_save') return { op: 'export_save' };
+  if (op === 'export-capsule' || op === 'export_capsule') return { op: 'export_capsule' };
+  if (op === 'replay-capsule' || op === 'replay_capsule') {
+    if (!a) throw new Error('replay-capsule requires base64 capsule bytes');
+    return { op: 'replay_capsule', capsule_b64: a };
+  }
+  if (op === 'verify-held-save' || op === 'verify_held_save') {
+    if (!a) throw new Error('verify-held-save requires base64 save bytes');
+    return {
+      op: 'verify_held_save',
+      save_b64: a,
+      ...(b !== undefined ? { ticks: Number(b) } : {}),
+      ...(c ? JSON.parse(c) : {}),
+    };
+  }
+  if (op === 'pick-pixel' || op === 'pick_pixel') {
+    if (a === undefined || b === undefined) throw new Error('pick-pixel requires x and y coordinates');
+    return { op: 'pick_pixel', x: Number(a), y: Number(b), ...(c !== undefined ? { view: Number(c) } : {}) };
+  }
   if (op === 'batch') return { op: 'batch', ...JSON.parse(a ?? '{"steps":[]}') };
   if (op === 'raw') return JSON.parse(a ?? '{}');
   throw new Error(`unknown playtest op '${op}'`);
@@ -104,19 +123,32 @@ function splitCmd(cmd) {
 }
 
 /** Runs one or more JSONL requests against a single warm headless `--bin` child process. */
-export async function runBinRequests({ bin, requests }) {
+export async function runBinRequests({ bin, requests, timeoutMs = 0 }) {
   const parts = splitCmd(bin);
   const proc = Bun.spawn(parts, { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' });
   const payload = `${requests.map(r => JSON.stringify(r)).join('\n')}\n`;
   proc.stdin.write(payload);
   proc.stdin.end();
-  const [stdout, stderr, code] = await Promise.all([
+  let timedOut = false;
+  let timer = null;
+  const finish = Promise.all([
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),
     proc.exited,
   ]);
-  const lines = stdout.split('\n').map(l => l.trim()).filter(Boolean).map(l => JSON.parse(l));
-  return { code, lines, stderr };
+  if (timeoutMs > 0) {
+    timer = setTimeout(() => {
+      timedOut = true;
+      try { proc.kill('SIGKILL'); } catch {}
+    }, timeoutMs);
+  }
+  const [stdout, stderr, code] = await finish;
+  if (timer) clearTimeout(timer);
+  const lines = [];
+  for (const raw of stdout.split('\n').map(l => l.trim()).filter(Boolean)) {
+    try { lines.push(JSON.parse(raw)); } catch { lines.push({ ok: false, raw }); }
+  }
+  return { code, lines, stderr, timedOut };
 }
 
 if (import.meta.main) {

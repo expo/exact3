@@ -152,6 +152,7 @@ pub struct MetalDevice {
     /// What converts a presented RGBA8 picture into a BGRA8 window layer, made
     /// when a window is attached.
     conversion: Option<Retained<objc2_metal_performance_shaders::MPSImageConversion>>,
+    scaler: Option<Retained<objc2_metal_performance_shaders::MPSImageBilinearScale>>,
     /// The submission being encoded, which a presented handler records.
     submitting: SubmissionId,
     feedback: feedback::Feedback,
@@ -240,6 +241,10 @@ impl MetalDevice {
                     Capabilities::SHADER_F16,
                     apple || raw.supportsFamily(MTLGPUFamily::Mac2),
                 ),
+                (
+                    Capabilities::TEXTURE_COMPRESSION_ASTC,
+                    raw.supportsFamily(MTLGPUFamily::Apple2),
+                ),
             ] {
                 if available {
                     supported = supported | caps;
@@ -281,6 +286,7 @@ impl MetalDevice {
                 archive: None,
                 layers: BTreeMap::new(),
                 conversion: None,
+                scaler: None,
                 submitting: SubmissionId(0),
                 feedback: Default::default(),
                 serial: 0,

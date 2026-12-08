@@ -143,6 +143,12 @@ pub(crate) struct Press(Player, #[data(owned)] String, Tick);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Data)]
 struct ContactState(Player, u32, bool);
 
+/// Press anchor of a held contact in sixty-fourths of a point, kept beside
+/// held moves so excursion ranking survives saves, loads, and checkpoints with
+/// zero bytes stored while idle.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Data)]
+pub(crate) struct ContactAnchor(Player, u32, [i32; 2]);
+
 /// The part of input that is saved, hashed and in a checkpoint: what each player
 /// holds, buffered presses, and the events not yet admitted.
 #[derive(Clone, Debug, Default, PartialEq, Data)]
@@ -169,10 +175,13 @@ impl Pending {
         }
         Ok(())
     }
-    /// The pending input a save holds, and the moves its host held, which follow it only
-    /// when there are any.
+    /// The pending input a save holds, followed by held moves and press anchors
+    /// only when any exist.
     #[inline(never)]
-    pub(crate) fn read(bytes: &[u8], version: u32) -> Result<(Self, Vec<InputEvent>), DecodeError> {
+    pub(crate) fn read(
+        bytes: &[u8],
+        version: u32,
+    ) -> Result<(Self, Vec<InputEvent>, Vec<ContactAnchor>), DecodeError> {
         let r = &mut Reader::new(bytes);
         let pending = if version == 3 {
             Self {
@@ -187,11 +196,35 @@ impl Pending {
             true => vec![],
             false => Vec::decode(r)?,
         };
+        let anchors = match r.is_empty() {
+            true => vec![],
+            false => Vec::decode(r)?,
+        };
         r.finish()?;
-        Ok((pending, moves))
+        Ok((pending, moves, anchors))
     }
-    /// Checks the live door's temporal and press limits before installing saved input.
-    pub(crate) fn validate(&self, now: Tick, moves: &[InputEvent]) -> Result<(), DecodeError> {
+
+    pub(crate) fn write(
+        &self,
+        moves: &Vec<InputEvent>,
+        anchors: &Vec<ContactAnchor>,
+        w: &mut Writer,
+    ) {
+        self.encode(w);
+        if !moves.is_empty() || !anchors.is_empty() {
+            moves.encode(w);
+            if !anchors.is_empty() {
+                anchors.encode(w);
+            }
+        }
+    }
+    /// Checks the live door's temporal, press and anchor limits before installing saved input.
+    pub(crate) fn validate(
+        &self,
+        now: Tick,
+        moves: &[InputEvent],
+        anchors: &[ContactAnchor],
+    ) -> Result<(), DecodeError> {
         let invalid = |what| DecodeError::Invalid { at: 0, what };
         let mut names = Vec::new();
         for press in &self.presses {
@@ -229,6 +262,26 @@ impl Pending {
             return Err(invalid(
                 "held pointer moves for an unrun tick; queue other input through Sim::input",
             ));
+        }
+        if !anchors.is_empty() {
+            let mut held: Vec<_> = self.contacts.iter().map(|c| (c.0, c.1)).collect();
+            crate::data::shared_sort_by(&mut held, Ord::cmp);
+            let mut seen = Vec::with_capacity(anchors.len());
+            for anchor in anchors {
+                let key = (anchor.0, anchor.1);
+                if held.binary_search(&key).is_err() {
+                    return Err(invalid(
+                        "press anchor for a contact that is not held; queue pointer input through Sim::input",
+                    ));
+                }
+                seen.push(key);
+            }
+            crate::data::shared_sort_by(&mut seen, Ord::cmp);
+            if seen.windows(2).any(|w| w[0] == w[1]) {
+                return Err(invalid(
+                    "duplicate press anchor for one contact; queue pointer input through Sim::input",
+                ));
+            }
         }
         Ok(())
     }
@@ -288,13 +341,41 @@ impl crate::Sim {
         !self.input.pending.queue.is_empty() || !self.input.moves.is_empty()
     }
 
-    /// Each contact's last pointer move for the next tick, which a host holds here until
+    /// Each contact's held pointer moves for the next tick, which a host holds here until
     /// a tick runs and then queues (LLP 1183.008.000 W2). It is pending state of the world:
     /// a save, a checkpoint and a fork hold it, and a load or a restore gives it back,
     /// still held. No tick admits what is here. The hash covers these moves in player
     /// and view order; an admitted pointer consumes its held slot for the same tick.
     pub fn held_moves(&mut self) -> &mut Vec<InputEvent> {
         &mut self.input.moves
+    }
+
+    /// Press anchor of `(player, view)` at the simulation's next tick: starts from
+    /// contacts already admitted on earlier ticks and applies any `Down`, `Up` or
+    /// `Cancel` queued for `self.tick()`, ignoring events queued for later ticks.
+    pub fn contact_anchor(&self, player: Player, view: u32) -> Option<[i32; 2]> {
+        let mut anchor = self
+            .input
+            .anchors
+            .iter()
+            .find(|a| a.0 == player && a.1 == view)
+            .map(|a| a.2);
+        let now = self.tick();
+        for event in &self.input.pending.queue {
+            if event.at != now || event.player != player {
+                continue;
+            }
+            if let InputKind::Pointer(p) = &event.kind {
+                if p.view == view {
+                    match p.phase {
+                        PointerPhase::Down => anchor = Some(p.position),
+                        PointerPhase::Up | PointerPhase::Cancel => anchor = None,
+                        PointerPhase::Move => {}
+                    }
+                }
+            }
+        }
+        anchor
     }
 
     /// What input holds between ticks, as the events that make it, stamped with the
@@ -336,8 +417,10 @@ impl crate::Sim {
 #[derive(Clone, Default)]
 pub struct Input {
     pub(crate) pending: Pending,
-    /// Each contact's last move for the next tick, which its host holds ([`Sim::held_moves`]).
+    /// Each contact's held moves for the next tick, which its host holds ([`Sim::held_moves`]).
     pub(crate) moves: Vec<InputEvent>,
+    /// Press anchors of admitted contacts still held, empty while idle.
+    pub(crate) anchors: Vec<ContactAnchor>,
     tick: Tick,
     pressed: Vec<Edge>,
     /// How this tick read each action that was pressed and released before it:
@@ -408,29 +491,41 @@ impl Input {
 
     pub(crate) fn hash_moves(&self, hash: &mut crate::data::Hasher, scratch: &mut Writer) {
         #[cfg(debug_assertions)]
-        if self.fault == Some(InputFault::HashOmitsHeldMoves) {
-            return;
-        }
-        if self.moves.is_empty() {
-            return;
-        }
-        let key = |e: &InputEvent| {
-            let view = match &e.kind {
-                InputKind::Pointer(p) => p.view,
-                _ => {
-                    unreachable!("a held move must be a pointer; queue other input with Sim::input")
-                }
+        let omit_moves = self.fault == Some(InputFault::HashOmitsHeldMoves);
+        #[cfg(not(debug_assertions))]
+        let omit_moves = false;
+        if !omit_moves && !self.moves.is_empty() {
+            let key = |e: &InputEvent| {
+                let view = match &e.kind {
+                    InputKind::Pointer(p) => p.view,
+                    _ => {
+                        unreachable!(
+                            "a held move must be a pointer; queue other input with Sim::input"
+                        )
+                    }
+                };
+                (e.player, view)
             };
-            (e.player, view)
-        };
-        let mut moves: Vec<_> = self.moves.iter().collect();
-        crate::data::shared_sort_by(&mut moves, |a, b| key(a).cmp(&key(b)));
-        scratch.clear();
-        scratch.len(moves.len());
-        for event in moves {
-            event.encode(scratch);
+            let mut moves: Vec<_> = self.moves.iter().collect();
+            crate::data::shared_sort_by(&mut moves, |a, b| key(a).cmp(&key(b)));
+            scratch.clear();
+            scratch.len(moves.len());
+            for event in moves {
+                event.encode(scratch);
+            }
+            hash.bytes(scratch.as_bytes());
         }
-        hash.bytes(scratch.as_bytes());
+        if !self.anchors.is_empty() {
+            let mut anchors: Vec<_> = self.anchors.iter().collect();
+            crate::data::shared_sort_by(&mut anchors, |a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+            scratch.clear();
+            scratch.u8(1);
+            scratch.len(anchors.len());
+            for anchor in anchors {
+                anchor.encode(scratch);
+            }
+            hash.bytes(scratch.as_bytes());
+        }
     }
 
     /// Queues an event behind the ones for its tick and before any for a later
@@ -682,9 +777,29 @@ impl Input {
                     if contacts[at].2 {
                         self.pointers.push(Contact { player, pointer });
                     }
+                    if pointer.phase == PointerPhase::Down {
+                        if let Some(a) = self
+                            .anchors
+                            .iter_mut()
+                            .find(|a| a.0 == player && a.1 == pointer.view)
+                        {
+                            a.2 = pointer.position;
+                        } else {
+                            self.anchors.push(ContactAnchor(
+                                player,
+                                pointer.view,
+                                pointer.position,
+                            ));
+                        }
+                    }
                     if matches!(pointer.phase, PointerPhase::Up | PointerPhase::Cancel) {
                         visits!(self, contacts.len() - at - 1);
                         contacts.remove(at);
+                        self.anchors
+                            .retain(|a| a.0 != player || a.1 != pointer.view);
+                        if self.anchors.is_empty() {
+                            self.anchors = Vec::new();
+                        }
                     }
                 }
                 InputKind::Arguments(_) => {
@@ -939,5 +1054,30 @@ mod tools_tests {
             .push(ContactState(Player(0), 4, true));
         assert_eq!(format!("{input:?}"), before);
         assert!(!before.contains("future"));
+    }
+    #[test]
+    fn pending_validate_rejects_orphan_and_duplicate_anchors_and_accepts_omitted() {
+        let mut pending = Pending::default();
+        pending.contacts.push(ContactState(Player(0), 2, true));
+        // Older saves omit anchors even when contacts are held.
+        assert!(pending.validate(Tick(1), &[], &[]).is_ok());
+        assert!(pending
+            .validate(Tick(1), &[], &[ContactAnchor(Player(0), 2, [10, 0])])
+            .is_ok());
+        // Orphan anchor (no matching held contact) is refused.
+        assert!(pending
+            .validate(Tick(1), &[], &[ContactAnchor(Player(0), 9, [10, 0])])
+            .is_err());
+        // Duplicate anchors for the same (player, view) are refused.
+        assert!(pending
+            .validate(
+                Tick(1),
+                &[],
+                &[
+                    ContactAnchor(Player(0), 2, [10, 0]),
+                    ContactAnchor(Player(0), 2, [20, 0]),
+                ],
+            )
+            .is_err());
     }
 }

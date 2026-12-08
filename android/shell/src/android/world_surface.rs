@@ -5,19 +5,38 @@
 //! `nativePostMessage`.
 
 use super::{Activity, Boot, Product};
-use crate::post::{PostInbox, PostStatus, RecordSink};
+use crate::post::{HapticCue, HapticInbox, PostInbox, PostStatus, RecordSink, MAX_PENDING_HAPTICS};
 use crate::status::report_to;
 use crate::thermal::{start_frame, Thermal};
 use crate::{LaunchClock, ShellCrossing};
 use jni::errors::{Result, ThrowRuntimeExAndDefault};
-use jni::objects::{JClass, JObject, JString, JValue};
-use jni::sys::{jint, jlong};
+use jni::objects::{JByteArray, JClass, JFloatArray, JObject, JString, JValue};
+use jni::sys::{jboolean, jbyte, jint, jlong};
 use jni::{jni_sig, jni_str, Env, EnvUnowned, JavaVM, NativeMethod};
 use ndk::asset::AssetManager;
 use ndk_sys::AAssetManager_fromJava;
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::Arc;
+
+fn haptics_available_to(env: &Env<'_>, host: &JObject<'_>) -> Result<Arc<dyn Fn() + Send + Sync>> {
+    let vm = env.get_java_vm()?;
+    let host = env.new_weak_ref(host)?;
+    Ok(Arc::new(move || {
+        let _ = vm.attach_current_thread_for_scope(|env| -> Result<()> {
+            let Some(host) = host.upgrade_local(env)? else {
+                return Ok(());
+            };
+            env.call_method(
+                &host,
+                jni_str!("onNativeHapticsAvailable"),
+                jni_sig!("()V"),
+                &[],
+            )?;
+            Ok(())
+        });
+    }))
+}
 
 fn record_to(env: &Env<'_>, host: &JObject<'_>) -> Result<RecordSink> {
     let vm = env.get_java_vm()?;
@@ -50,10 +69,13 @@ unsafe extern "system" fn world_open<'local, P: Product>(
 ) -> jlong {
     env.with_env(|env| -> Result<jlong> {
         let record = record_to(env, &host)?;
+        let haptics_notify = haptics_available_to(env, &host)?;
         let report = report_to(env, host)?;
         let clock = LaunchClock::for_activity();
         let posts = PostInbox::new();
         let boot_posts = posts.clone();
+        let haptics = HapticInbox::with_notify(haptics_notify);
+        let boot_haptics = haptics.clone();
         let (main, frame) = ShellCrossing::new().split();
         let game = (!game.is_null())
             .then(|| game.try_to_string(env))
@@ -72,6 +94,7 @@ unsafe extern "system" fn world_open<'local, P: Product>(
                 report: report.clone(),
                 posts: boot_posts,
                 record: Some(record),
+                haptics: Some(boot_haptics),
             };
             let (start, _) = start_frame(frame, move |frame| P::run(boot, frame), report)?;
             Ok(start)
@@ -82,6 +105,7 @@ unsafe extern "system" fn world_open<'local, P: Product>(
                 clock,
                 thermal: Some(thermal),
                 posts,
+                haptics,
             })) as jlong
         }))
     })
@@ -110,6 +134,80 @@ unsafe extern "system" fn world_post_message<'local>(
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+#[allow(non_snake_case)]
+unsafe extern "system" fn world_take_haptics<'local>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    handle: jlong,
+    kinds: JByteArray<'local>,
+    intensities: JFloatArray<'local>,
+    sharpnesses: JFloatArray<'local>,
+) -> jint {
+    env.with_env(|env| -> Result<jint> {
+        if handle == 0 || kinds.is_null() || intensities.is_null() || sharpnesses.is_null() {
+            return Ok(0);
+        }
+        let cap = kinds
+            .len(env)?
+            .min(intensities.len(env)?)
+            .min(sharpnesses.len(env)?)
+            .min(MAX_PENDING_HAPTICS);
+        if cap == 0 {
+            return Ok(0);
+        }
+        let activity = unsafe { &*(handle as *const Activity) };
+        let mut drained: Vec<HapticCue> = Vec::with_capacity(cap);
+        let n = activity.haptics.drain_into(&mut drained, cap);
+        if n == 0 {
+            return Ok(0);
+        }
+        let kind_buf: Vec<jbyte> = drained.iter().map(|c| c.kind as jbyte).collect();
+        let intensity_buf: Vec<f32> = drained.iter().map(|c| c.intensity).collect();
+        let sharpness_buf: Vec<f32> = drained.iter().map(|c| c.sharpness).collect();
+        kinds.set_region(env, 0, &kind_buf)?;
+        intensities.set_region(env, 0, &intensity_buf)?;
+        sharpnesses.set_region(env, 0, &sharpness_buf)?;
+        Ok(n as jint)
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[allow(non_snake_case)]
+unsafe extern "system" fn world_key<'local, P: Product>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    handle: jlong,
+    event: JObject<'local>,
+) -> jboolean {
+    env.with_env(|env| -> Result<jboolean> {
+        if handle == 0 || event.is_null() {
+            return Ok(0);
+        }
+        let activity = unsafe { &mut *(handle as *mut Activity) };
+        crate::events::world_key(env, &event, P::claims_key, |input| {
+            activity.surface.main.input(input)
+        })
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[allow(non_snake_case)]
+unsafe extern "system" fn world_generic_motion<'local>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    handle: jlong,
+    event: JObject<'local>,
+) -> jboolean {
+    env.with_env(|env| -> Result<jboolean> {
+        if handle == 0 || event.is_null() {
+            return Ok(0);
+        }
+        let activity = unsafe { &mut *(handle as *mut Activity) };
+        crate::events::world_generic_motion(env, &event, |input| activity.surface.main.input(input))
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
 pub(super) unsafe fn register_world_surface<P: Product>(
     vm: &JavaVM,
     shared: &[NativeMethod<'_>],
@@ -127,6 +225,21 @@ pub(super) unsafe fn register_world_surface<P: Product>(
                 jni_str!("nativePostMessage"),
                 jni_str!("(JLjava/lang/String;)I"),
                 world_post_message as *mut c_void,
+            ),
+            NativeMethod::from_raw_parts(
+                jni_str!("nativeTakeHaptics"),
+                jni_str!("(J[B[F[F)I"),
+                world_take_haptics as *mut c_void,
+            ),
+            NativeMethod::from_raw_parts(
+                jni_str!("nativeKey"),
+                jni_str!("(JLandroid/view/KeyEvent;)Z"),
+                world_key::<P> as *mut c_void,
+            ),
+            NativeMethod::from_raw_parts(
+                jni_str!("nativeGenericMotion"),
+                jni_str!("(JLandroid/view/MotionEvent;)Z"),
+                world_generic_motion as *mut c_void,
             ),
         ]
     };

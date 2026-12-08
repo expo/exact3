@@ -1,6 +1,7 @@
 //! Checkpoints, restores and forks of one simulation.
 
 use super::*;
+use crate::input::ContactAnchor;
 use crate::outbox::Outbox;
 use crate::registry::Cost;
 use crate::resources::ResourceCapture;
@@ -14,6 +15,7 @@ pub(super) struct State {
     outbox: Outbox,
     input: Pending,
     moves: Vec<InputEvent>,
+    anchors: Vec<ContactAnchor>,
     queued: Vec<QueuedArgs>,
     content: Option<Rc<dyn Any>>,
     args: Rc<dyn Any>,
@@ -109,6 +111,7 @@ impl Sim {
             outbox: self.world.outbox.get_mut().clone(),
             input: self.input.pending.clone(),
             moves: self.input.moves.clone(),
+            anchors: self.input.anchors.clone(),
             queued: self.queued.clone(),
             content: self.content.clone(),
             args_paused: self.args_paused,
@@ -150,6 +153,7 @@ impl Sim {
         self.epochs.start_over(revision, &self.world.hier);
         self.input = Input::resume(state.input.clone());
         self.input.moves = state.moves.clone();
+        self.input.anchors = state.anchors.clone();
         self.queued = state.queued.clone();
         let content = std::mem::replace(&mut self.content, state.content.clone());
         #[cfg(debug_assertions)]

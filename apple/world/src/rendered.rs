@@ -17,7 +17,7 @@ use exact_game_host::{
     Refusal, RegisterBundle, Reply, ViewFacts, WallTime, World,
 };
 use exact_game_hosted::{DeviceEvent, HostedWorld as GameHostedWorld, VIEW};
-use exact_game_session::At;
+use exact_game_session::{At, GamepadAxis, GamepadButton, Pad};
 
 /// An [`exact_game_hosted::HostedWorld`] adapted to [`AppleDeviceEvent`] and
 /// Apple [`Sides`] side channels (anchors, haptics, and optional custom JSON
@@ -87,14 +87,29 @@ impl RenderedWorld {
     }
 
     fn refresh_surface(&mut self) {
+        let mut woke = false;
+        let hosted_haptics = self.inner.take_haptics();
+        if !hosted_haptics.is_empty() {
+            let mut q = self.sides.haptics.lock().unwrap_or_else(|e| e.into_inner());
+            for cue in hosted_haptics {
+                if q.len() < MAX_PENDING_HAPTICS {
+                    q.push(cue);
+                }
+            }
+            woke = true;
+        }
         let Some(surface) = self.surface.as_mut() else {
+            if woke {
+                (self.sides.wake)();
+            }
             return;
         };
         let Some(sim) = self.inner.session().sim() else {
+            if woke {
+                (self.sides.wake)();
+            }
             return;
         };
-
-        let mut woke = false;
 
         if let Some(json) = surface.record(sim) {
             if json.len() <= MAX_RECORD_BYTES {
@@ -164,6 +179,12 @@ impl World<AppleDeviceEvent> for RenderedWorld {
                         phase,
                     }),
                     AppleDeviceEvent::Action { name, down } => DeviceEvent::Key(name, down),
+                    AppleDeviceEvent::PadButton { pad, button, down } => {
+                        DeviceEvent::Pad(pad, Pad::Button(gamepad_button_from_index(button), down))
+                    }
+                    AppleDeviceEvent::PadAxis { pad, axis, value } => {
+                        DeviceEvent::Pad(pad, Pad::Axis(gamepad_axis_from_index(axis), value))
+                    }
                     AppleDeviceEvent::Step(_) => return Ok(()),
                 };
                 self.inner.admit(Input::Device { at, event: mapped })
@@ -212,5 +233,38 @@ impl World<AppleDeviceEvent> for RenderedWorld {
 
     fn save(&mut self, at: WallTime) -> Result<Vec<u8>, Refusal> {
         self.inner.save(at)
+    }
+}
+
+fn gamepad_button_from_index(index: u8) -> GamepadButton {
+    match index {
+        0 => GamepadButton::South,
+        1 => GamepadButton::East,
+        2 => GamepadButton::West,
+        3 => GamepadButton::North,
+        4 => GamepadButton::L1,
+        5 => GamepadButton::R1,
+        6 => GamepadButton::L2,
+        7 => GamepadButton::R2,
+        8 => GamepadButton::Select,
+        9 => GamepadButton::Start,
+        10 => GamepadButton::L3,
+        11 => GamepadButton::R3,
+        12 => GamepadButton::Up,
+        13 => GamepadButton::Down,
+        14 => GamepadButton::Left,
+        15 => GamepadButton::Right,
+        _ => GamepadButton::Home,
+    }
+}
+
+fn gamepad_axis_from_index(index: u8) -> GamepadAxis {
+    match index {
+        0 => GamepadAxis::LeftX,
+        1 => GamepadAxis::LeftY,
+        2 => GamepadAxis::RightX,
+        3 => GamepadAxis::RightY,
+        4 => GamepadAxis::LeftTrigger,
+        _ => GamepadAxis::RightTrigger,
     }
 }

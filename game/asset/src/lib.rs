@@ -20,6 +20,7 @@
 
 pub mod animation;
 mod arrival;
+pub mod bundle;
 pub mod catalogue;
 mod facts;
 pub mod model;
@@ -28,6 +29,7 @@ pub mod record;
 pub mod skeleton;
 
 pub use arrival::{Arrival, Found, Missed, Owned, Placed, Shelf, Target, KEPT, START};
+pub use bundle::{AssetBundle, AssetFamily, FamilyMetrics, ASSET_BUNDLE_MAGIC};
 pub use catalogue::{Catalogue, Cells, Entry, Place};
 pub use facts::{resolve, Fact, Facts, FACT_NAMES};
 pub use record::{Rect, Refused, Sampling};

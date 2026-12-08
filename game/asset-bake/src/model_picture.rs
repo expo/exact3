@@ -86,3 +86,170 @@ fn resample(pixels: &[u8], source: [u32; 2], size: u32, linear: &[f32; 256]) -> 
     }
     out
 }
+
+/// Decodes a PNG once, generates a linear-light mip chain, and encodes every mip
+/// level as deterministic pure-integer ASTC 4x4 LDR (`Encoding::Astc4x4`, LLP 1226.001 D2).
+pub fn bake_astc4x4(bytes: &[u8], srgb: bool, seeds: Seeds) -> Result<Vec<u8>, Fault> {
+    let fault = |why| {
+        Fault::new(
+            "A-model-picture",
+            why,
+            "export a PNG of at most 1024 pixels on either side",
+        )
+    };
+    let [width, height] = png::size(bytes, seeds).map_err(fault)?;
+    let size = CLASSES
+        .into_iter()
+        .find(|n| width.max(height) <= *n)
+        .ok_or_else(|| fault("picture exceeds the largest size class".into()))?;
+    let img = png::decode(bytes, seeds).map_err(fault)?;
+    let linear: [f32; 256] = std::array::from_fn(|i| {
+        let s = i as f32 / 255.0;
+        if !srgb {
+            s
+        } else if s <= 0.04045 {
+            s / 12.92
+        } else {
+            math::powf((s + 0.055) / 1.055, 2.4)
+        }
+    });
+    let mut level = resample(&img.rgba, [width, height], size, &linear);
+    let mut all_blocks = Vec::with_capacity(model_picture::Encoding::Astc4x4.chain_bytes(size));
+    let mut side = size;
+    loop {
+        all_blocks.extend(crate::astc::encode_image_4x4(&level, side, side));
+        if side == 1 {
+            break;
+        }
+        level = resample(&level, [side, side], side / 2, &linear);
+        side /= 2;
+    }
+    model_picture::write_encoded(size, srgb, model_picture::Encoding::Astc4x4, &all_blocks)
+        .map_err(|_| fault("invalid ASTC 4x4 mip chain".into()))
+}
+
+/// Transcodes a baked uncompressed RGBA8 `ModelPicture` record directly into a
+/// deterministic pure-integer ASTC 4x4 LDR record (`Encoding::Astc4x4`, LLP 1226.001 D2).
+pub fn transcode_record_to_astc4x4(rgba_record: &[u8]) -> Result<Vec<u8>, Fault> {
+    let fault = |why: &str| {
+        Fault::new(
+            "A-model-picture",
+            why.into(),
+            "supply a valid uncompressed RGBA8 model picture record",
+        )
+    };
+    let parsed = model_picture::Mips::read(rgba_record)
+        .map_err(|_| fault("invalid model picture record"))?;
+    if parsed.encoding != model_picture::Encoding::Rgba8 {
+        return Err(fault("expected an uncompressed RGBA8 model picture record"));
+    }
+    let mut all_blocks =
+        Vec::with_capacity(model_picture::Encoding::Astc4x4.chain_bytes(parsed.size));
+    for mip in 0..parsed.levels() {
+        let (side, level) = parsed
+            .level(mip)
+            .ok_or_else(|| fault("missing mip level in model picture record"))?;
+        all_blocks.extend(crate::astc::encode_image_4x4(level, side, side));
+    }
+    model_picture::write_encoded(
+        parsed.size,
+        parsed.srgb,
+        model_picture::Encoding::Astc4x4,
+        &all_blocks,
+    )
+    .map_err(|_| fault("invalid ASTC 4x4 mip chain"))
+}
+
+/// Builds a deduplicated dual-family [`exact_game_asset::AssetBundle`] (`Rgba8`
+/// fallback plus pure-integer `Astc4x4` LDR) from a [`crate::Baked`] output
+/// (LLP 1226.001 D2/D3). Shared non-picture records (such as `Kind::Model`) are
+/// stored once in the bundle's record store.
+pub fn build_dual_family_bundle(
+    baked: &crate::Baked,
+) -> Result<exact_game_asset::AssetBundle, Fault> {
+    use exact_game_asset::catalogue::{self, Catalogue, Cells};
+    use exact_game_asset::{AssetBundle, AssetFamily, Kind};
+    use exact_game_core::data::Hasher;
+    use std::collections::BTreeMap;
+
+    let fault = |why: String| {
+        Fault::new(
+            "A-bundle",
+            why,
+            "supply a valid baked catalogue and its records",
+        )
+    };
+    let cat = Catalogue::read(&baked.catalogue)
+        .map_err(|e| fault(format!("invalid baked catalogue: {}", e.code())))?;
+
+    let mut by_digest = BTreeMap::<u64, Vec<u8>>::new();
+    for (digest, bytes) in &baked.records {
+        by_digest.insert(*digest, bytes.to_vec());
+    }
+
+    let mut astc_entries = Vec::with_capacity(cat.len());
+    let mut astc_rects = Vec::new();
+    let mut transcoded = BTreeMap::<u64, (u64, Vec<u8>)>::new();
+
+    for i in 0..cat.len() {
+        let mut entry = cat
+            .entry(i)
+            .ok_or_else(|| fault("missing catalogue entry".into()))?;
+        if let Cells::Rects { count, .. } = entry.cells {
+            let first = astc_rects.len() as u32;
+            for r in 0..count {
+                let rect = cat
+                    .rect(&entry, r)
+                    .ok_or_else(|| fault("missing named rectangle".into()))?;
+                astc_rects.push(rect);
+            }
+            entry.cells = Cells::Rects { first, count };
+        }
+        if entry.kind == Kind::ModelPicture {
+            let (new_digest, new_len) = if let Some((d, b)) = transcoded.get(&entry.digest) {
+                (*d, b.len())
+            } else {
+                let rgba_rec = by_digest
+                    .get(&entry.digest)
+                    .ok_or_else(|| fault(format!("missing record {:016x}", entry.digest)))?;
+                let astc_rec = transcode_record_to_astc4x4(rgba_rec)?;
+                let mut h = Hasher::new();
+                h.bytes(&astc_rec);
+                let new_digest = h.finish();
+                let len = astc_rec.len();
+                transcoded.insert(entry.digest, (new_digest, astc_rec));
+                (new_digest, len)
+            };
+            entry.digest = new_digest;
+            entry.bytes =
+                u32::try_from(new_len).map_err(|_| fault("ASTC record length overflow".into()))?;
+            entry.keepers = model_picture::Encoding::Astc4x4 as u32;
+        }
+        astc_entries.push(entry);
+    }
+
+    for (_, (new_digest, astc_rec)) in transcoded {
+        by_digest.insert(new_digest, astc_rec);
+    }
+
+    let astc_catalogue = catalogue::write(cat.layer, cat.pools, &astc_entries, &astc_rects);
+    let bundle = AssetBundle {
+        families: vec![
+            AssetFamily {
+                encoding: model_picture::Encoding::Rgba8,
+                catalogue: baked.catalogue.clone(),
+            },
+            AssetFamily {
+                encoding: model_picture::Encoding::Astc4x4,
+                catalogue: astc_catalogue,
+            },
+        ],
+        records: by_digest.into_iter().collect(),
+    };
+    let wire = bundle
+        .encode()
+        .map_err(|e| fault(format!("asset bundle encode refused: {}", e.code())))?;
+    AssetBundle::decode(&wire)
+        .map_err(|e| fault(format!("asset bundle decode refused: {}", e.code())))?;
+    Ok(bundle)
+}

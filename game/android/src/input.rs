@@ -3,7 +3,7 @@
 //! multi-hold capacity reservation, and derived focus tracking (LLP 1183.014 N6).
 
 use crate::keys::android_keycode_to_physical;
-use exact_android_shell::{Input as ShellInput, Phase};
+use exact_android_shell::{strays_farther, Input as ShellInput, Phase};
 use exact_game_core::PointerPhase;
 use exact_game_host::{HostTime, WallTime, MAX_INPUTS};
 use exact_game_mount::Posted;
@@ -59,6 +59,18 @@ pub enum AndroidEvent {
         code: &'static str,
         down: bool,
     },
+    PadButton {
+        at: HostTime,
+        device: i32,
+        button: u8,
+        down: bool,
+    },
+    PadAxis {
+        at: HostTime,
+        device: i32,
+        axis: u8,
+        value: f32,
+    },
     Focus {
         at: HostTime,
         wall: WallTime,
@@ -70,9 +82,10 @@ impl From<AndroidEvent> for Posted<AndroidEvent> {
     fn from(event: AndroidEvent) -> Self {
         match event {
             AndroidEvent::Focus { at, wall, focused } => Self::Focus { at, wall, focused },
-            AndroidEvent::Pointer { at, .. } | AndroidEvent::Key { at, .. } => {
-                Self::Device { at, event }
-            }
+            AndroidEvent::Pointer { at, .. }
+            | AndroidEvent::Key { at, .. }
+            | AndroidEvent::PadButton { at, .. }
+            | AndroidEvent::PadAxis { at, .. } => Self::Device { at, event },
         }
     }
 }
@@ -81,29 +94,50 @@ impl From<AndroidEvent> for Posted<AndroidEvent> {
 struct ActivePointer {
     id: i32,
     points: [f32; 2],
+    /// Where it went down.
+    anchor: [f32; 2],
 }
 
 /// A key's holder: the shell's device and scan code. A raw key event has one.
 type KeyContact = (i32, i32);
 const RAW_KEY: KeyContact = (i32::MIN, 0);
-type TailMove = fn(&[AndroidEvent], &mut usize) -> bool;
+type TailMove = fn(&[AndroidEvent], [f32; 2], [f32; 2], bool, &mut usize) -> Option<usize>;
 type KeyLookup = for<'a> fn(
     &'a mut HashMap<i32, Vec<KeyContact>>,
     i32,
     &mut usize,
 ) -> Option<&'a mut Vec<KeyContact>>;
 
-fn tail_is_move(pending: &[AndroidEvent], visits: &mut usize) -> bool {
-    pending.last().is_some_and(|last| {
+/// How many pending moves at the tail a move to `points` replaces, or `None`
+/// when it needs a slot and none is left (`full`). A run of moves keeps its
+/// latest and, before it, its farthest from `anchor` while that is farther (as
+/// the world ranks them, [`strays_farther`]), so it is never longer than two;
+/// this reads at most those two. Without a slot to keep the latest as the
+/// farthest, the move takes the latest's place, so the latest is never lost.
+fn replaced_moves(
+    pending: &[AndroidEvent],
+    anchor: [f32; 2],
+    points: [f32; 2],
+    full: bool,
+    visits: &mut usize,
+) -> Option<usize> {
+    let run = pending.iter().rev().take(2).map_while(|event| {
         *visits += 1;
-        matches!(
-            last,
+        match event {
             AndroidEvent::Pointer {
                 phase: PointerPhase::Move,
+                points,
                 ..
-            }
-        )
-    })
+            } => Some(*points),
+            _ => None,
+        }
+    });
+    match run.fold((0, None), |(count, _), kept| (count + 1, Some(kept))) {
+        (1, Some(_)) if full => Some(1),
+        (count, Some(farthest)) if strays_farther(anchor, farthest, points) => Some(count - 1),
+        (0, _) if full => None,
+        (count, _) => Some(count),
+    }
 }
 
 fn lookup_key<'a>(
@@ -118,7 +152,9 @@ fn lookup_key<'a>(
 /// Pre-admission Android input adapter enforcing:
 /// - primary pointer isolation via stable `active_pointer_id` (handling `ACTION_POINTER_UP` cleanly)
 /// - oldest-first historical move emission
-/// - pre-admission move coalescing (never crossing Down/Up/Cancel/Key/Focus boundaries)
+/// - pre-admission move coalescing (never crossing Down/Up/Cancel/Key/Focus
+///   boundaries) that keeps a run's latest move and, before it, the run's move
+///   farthest from where the contact went down when that one is farther
 /// - multi-hold capacity reservation (`pending.len() + active_holds + 2 <= MAX_INPUTS`)
 /// - derived focus `resumed && window_focused`: both start unobserved, and a
 ///   focus record is sent only when the derived focus changes and differs from
@@ -237,7 +273,7 @@ impl AndroidInputAdapter {
     /// A down that did not begin its gesture is a further finger, ignored like
     /// `ACTION_POINTER_DOWN`, so the world keeps one pointer (LLP 1183.014 N6).
     pub fn on_shell_input(&mut self, input: ShellInput) {
-        self.on_shell_input_with(input, tail_is_move, lookup_key);
+        self.on_shell_input_with(input, replaced_moves, lookup_key);
     }
 
     fn on_shell_input_with(&mut self, input: ShellInput, tail_move: TailMove, lookup: KeyLookup) {
@@ -275,6 +311,33 @@ impl AndroidInputAdapter {
                     lookup,
                 );
             }
+            ShellInput::PadButton(sample) => {
+                if (self.resumed && self.window_focused)
+                    && self.pending.len() + self.active_holds() < MAX_INPUTS
+                {
+                    self.pending.push(AndroidEvent::PadButton {
+                        at: HostTime(sample.at_ns),
+                        device: sample.device,
+                        button: sample.button,
+                        down: sample.down,
+                    });
+                }
+                return;
+            }
+            ShellInput::PadAxis(sample) => {
+                if (self.resumed && self.window_focused)
+                    && sample.value.is_finite()
+                    && self.pending.len() + self.active_holds() < MAX_INPUTS
+                {
+                    self.pending.push(AndroidEvent::PadAxis {
+                        at: HostTime(sample.at_ns),
+                        device: sample.device,
+                        axis: sample.axis,
+                        value: sample.value,
+                    });
+                }
+                return;
+            }
             ShellInput::Focus {
                 focused,
                 at_ns,
@@ -296,23 +359,25 @@ impl AndroidInputAdapter {
     fn push_pointer(&mut self, phase: PointerPhase, sample: AndroidMotionSample, tail: TailMove) {
         let points = [sample.x_px / self.density, sample.y_px / self.density];
         let at = HostTime(sample.timestamp_ns);
+        let anchor = match (phase, self.active_pointer) {
+            (PointerPhase::Move, Some(active)) => active.anchor,
+            _ => points,
+        };
         if phase == PointerPhase::Move {
             let mut visits = 0;
-            let replaces_tail = tail(&self.pending, &mut visits);
+            let full = self.pending.len() + self.active_holds() >= MAX_INPUTS;
+            let replaced = tail(&self.pending, anchor, points, full, &mut visits);
             self.visited(visits);
-            if !points.into_iter().all(f32::is_finite)
-                || (!replaces_tail && self.pending.len() + self.active_holds() >= MAX_INPUTS)
-            {
+            let Some(replaced) = replaced.filter(|_| points.into_iter().all(f32::is_finite)) else {
                 return;
-            }
-            if replaces_tail {
-                self.pending.pop();
-            }
+            };
+            self.pending.truncate(self.pending.len() - replaced);
         }
         if matches!(phase, PointerPhase::Down | PointerPhase::Move) {
             self.active_pointer = Some(ActivePointer {
                 id: sample.pointer_id,
                 points,
+                anchor,
             });
         }
         self.pending
@@ -321,7 +386,7 @@ impl AndroidInputAdapter {
 
     /// Processes one `AMotionEvent` batch strictly following `LLP 1183.014` N6.
     pub fn on_touch_batch(&mut self, batch: &AndroidTouchBatch) {
-        self.on_touch_batch_with(batch, tail_is_move);
+        self.on_touch_batch_with(batch, replaced_moves);
     }
 
     fn on_touch_batch_with(&mut self, batch: &AndroidTouchBatch, tail: TailMove) {

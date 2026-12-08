@@ -81,6 +81,25 @@ bool exact_world_key_usage(
     bool down,
     double timestamp_s);
 
+/* Forwards a gamepad button press/release (`button` in 0..=16 matching
+   canonical GamepadButton order); returns false if out of range or closed. */
+bool exact_world_gamepad_button(
+    ExactWorldHandle *handle,
+    uint32_t pad,
+    uint8_t button,
+    bool down,
+    double timestamp_s);
+
+/* Forwards a gamepad axis sample (`axis` in 0..=5 matching canonical
+   GamepadAxis order, finite value); returns false if out of range, non-finite,
+   or closed. */
+bool exact_world_gamepad_axis(
+    ExactWorldHandle *handle,
+    uint32_t pad,
+    uint8_t axis,
+    float value,
+    double timestamp_s);
+
 bool exact_world_post_message(
     ExactWorldHandle *handle,
     const uint8_t *text,

@@ -5,6 +5,7 @@
 // released deterministically in `deinit`. All rendering and simulation run on
 // the dedicated Rust world frame thread through `exact_world_*` C ABI.
 
+import GameController
 import QuartzCore
 import UIKit
 
@@ -86,6 +87,7 @@ final class WorldView: UIView {
 
   private var handle: OpaquePointer?
   private var lifecycleObservers: LifecycleObservers?
+  private var gamepadObservers: LifecycleObservers?
   private var suspended: Bool = false
   private var lastRefusal: String?
   private var terminalFailureReported: Bool = false
@@ -273,6 +275,7 @@ final class WorldView: UIView {
       collectRefusals()
       self.handle = nil
       lifecycleObservers = nil
+      gamepadObservers = nil
       activeTouch = nil
       exact_world_close(handle)
       let terminalReason = lastRefusal ?? "the world ended"
@@ -526,5 +529,74 @@ final class WorldView: UIView {
       }
     }
     return handled
+  }
+
+  /// Enables opt-in `GCController` forwarding into `exact_world_gamepad_*`
+  /// (`LLP 1226.002 D3`). Zero listeners are registered unless opted in.
+  func enableGamepad() {
+    guard gamepadObservers == nil else { return }
+    let center = NotificationCenter.default
+    let onConnect = center.addObserver(
+      forName: .GCControllerDidConnect,
+      object: nil,
+      queue: .main
+    ) { [weak self] note in
+      guard let controller = note.object as? GCController else { return }
+      MainActor.assumeIsolated {
+        self?.bindGamepad(controller)
+      }
+    }
+    gamepadObservers = LifecycleObservers([onConnect])
+    for controller in GCController.controllers() {
+      bindGamepad(controller)
+    }
+  }
+
+  private func bindGamepad(_ controller: GCController) {
+    guard let pad = controller.extendedGamepad else { return }
+    let padIndex = UInt32(max(0, controller.playerIndex.rawValue))
+    pad.valueChangedHandler = { [weak self] gamepad, element in
+      MainActor.assumeIsolated {
+        guard let handle = self?.handle else { return }
+        let ts = ProcessInfo.processInfo.systemUptime
+        switch element {
+        case gamepad.buttonA:
+          _ = exact_world_gamepad_button(handle, padIndex, 0, gamepad.buttonA.isPressed, ts)
+        case gamepad.buttonB:
+          _ = exact_world_gamepad_button(handle, padIndex, 1, gamepad.buttonB.isPressed, ts)
+        case gamepad.buttonX:
+          _ = exact_world_gamepad_button(handle, padIndex, 2, gamepad.buttonX.isPressed, ts)
+        case gamepad.buttonY:
+          _ = exact_world_gamepad_button(handle, padIndex, 3, gamepad.buttonY.isPressed, ts)
+        case gamepad.leftShoulder:
+          _ = exact_world_gamepad_button(handle, padIndex, 4, gamepad.leftShoulder.isPressed, ts)
+        case gamepad.rightShoulder:
+          _ = exact_world_gamepad_button(handle, padIndex, 5, gamepad.rightShoulder.isPressed, ts)
+        case gamepad.leftTrigger:
+          _ = exact_world_gamepad_axis(handle, padIndex, 4, gamepad.leftTrigger.value, ts)
+        case gamepad.rightTrigger:
+          _ = exact_world_gamepad_axis(handle, padIndex, 5, gamepad.rightTrigger.value, ts)
+        case gamepad.leftThumbstick:
+          _ = exact_world_gamepad_axis(handle, padIndex, 0, gamepad.leftThumbstick.xAxis.value, ts)
+          _ = exact_world_gamepad_axis(handle, padIndex, 1, -gamepad.leftThumbstick.yAxis.value, ts)
+        case gamepad.rightThumbstick:
+          _ = exact_world_gamepad_axis(handle, padIndex, 2, gamepad.rightThumbstick.xAxis.value, ts)
+          _ = exact_world_gamepad_axis(
+            handle,
+            padIndex,
+            3,
+            -gamepad.rightThumbstick.yAxis.value,
+            ts
+          )
+        case gamepad.dpad:
+          _ = exact_world_gamepad_button(handle, padIndex, 12, gamepad.dpad.up.isPressed, ts)
+          _ = exact_world_gamepad_button(handle, padIndex, 13, gamepad.dpad.down.isPressed, ts)
+          _ = exact_world_gamepad_button(handle, padIndex, 14, gamepad.dpad.left.isPressed, ts)
+          _ = exact_world_gamepad_button(handle, padIndex, 15, gamepad.dpad.right.isPressed, ts)
+        default:
+          break
+        }
+      }
+    }
   }
 }

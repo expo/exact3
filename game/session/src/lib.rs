@@ -269,7 +269,7 @@ type Step<V> = fn(&mut Session<V>) -> Result<(), Refusal>;
 type Taped<V> = (
     fn(&mut Session<V>, u64) -> Result<(), Refusal>,
     fn(&mut Session<V>, InputEvent) -> Result<(), Refusal>,
-    fn(&mut Session<V>, usize) -> Result<(), Refusal>,
+    fn(&mut Session<V>, usize, InputEvent) -> Result<(), Refusal>,
 );
 /// Reconciles controls after a durable restore.
 type Resume<V> = fn(&mut Session<V>, Vec<InputEvent>) -> Result<(), Refusal>;
@@ -299,6 +299,7 @@ macro_rules! call {
 
 mod arrive;
 mod devices;
+mod held;
 mod hosted;
 #[cfg(not(target_arch = "wasm32"))]
 mod keys;
@@ -750,31 +751,35 @@ impl<V: ViewStorage> Session<V> {
     }
 
     /// Queues an event by the one rule for a pointer, taped or not (LLP 1183.008.000
-    /// W2): a contact's move for the next tick is held, the last replacing the one
-    /// before, until a tick runs ([`Session::settle`]); a contact's down, up or cancel
-    /// is queued after its own held move and no other's. A tape is given what is queued.
-    /// The device rules make no move outside a contact; one a host queues itself is
-    /// queued, and no tick admits it.
+    /// W2): a contact's moves for the next tick are held, its latest and the farthest
+    /// from where it went down ([`held::hold`]), until a tick runs
+    /// ([`Session::settle`]); a contact's down, up or cancel is queued after its own
+    /// held moves and no other's. A tape is given what is queued. The device rules
+    /// make no move outside a contact; one a host queues itself is queued, and no
+    /// tick admits it.
     fn queue(&mut self, event: InputEvent) -> Result<(), Refusal> {
-        if let InputKind::Pointer(p) = &event.kind {
-            let key = (event.player, p.view);
-            let next = event.at == self.sim_mut().tick();
-            let holds = self.taped.is_some() || !self.seeded(Seed::CoalesceOnlyTaped);
-            let holds = p.phase == PointerPhase::Move && next && holds && !self.supplied;
-            let moves = self.sim_mut().held_moves();
-            let at = moves.iter().position(|e| contact(e) == key);
-            if holds {
-                match at {
-                    Some(at) => moves[at] = event,
-                    None => moves.push(event),
-                }
-                return Ok(());
-            }
-            if self.seeded(Seed::FlushEveryContact) {
-                self.commit()?;
-            } else if let Some(at) = at {
-                self.release(at)?;
-            }
+        let p = match &event.kind {
+            InputKind::Pointer(p) => *p,
+            _ => return self.enqueue(event),
+        };
+        let key = (event.player, p.view);
+        let next = event.at == self.sim_mut().tick();
+        let holds = self.taped.is_some() || !self.seeded(Seed::CoalesceOnlyTaped);
+        if p.phase == PointerPhase::Move && next && holds && !self.supplied {
+            let anchor = self.sim_mut().contact_anchor(event.player, p.view);
+            let latest_only = self.seeded(Seed::HoldLatestOnly);
+            held::hold(self.sim_mut().held_moves(), event, anchor, latest_only);
+            return Ok(());
+        }
+        let at = self
+            .sim_mut()
+            .held_moves()
+            .iter()
+            .position(|e| e.at == event.at && contact(e) == key);
+        if next && self.seeded(Seed::FlushEveryContact) {
+            self.commit()?;
+        } else if let Some(at) = at {
+            self.release(at)?;
         }
         self.enqueue(event)
     }
@@ -787,19 +792,32 @@ impl<V: ViewStorage> Session<V> {
         Ok(())
     }
 
-    /// Queues the held move at `at`: through the tape where one is installed.
+    /// Queues the held moves of the contact at `at`, its farthest and then its latest,
+    /// through the tape where one is installed. Both leave the held list first, as the
+    /// world drops a contact's held moves when it admits one of its moves; a latest
+    /// behind a refused farthest is held again.
     fn release(&mut self, at: usize) -> Result<(), Refusal> {
-        if let Some((_, _, release)) = self.taped {
-            return release(self, at);
+        let (first, latest) = held::take(self.sim_mut().held_moves(), at);
+        let release = match self.taped {
+            Some((.., release)) => release,
+            None => Self::release_untaped,
+        };
+        let key = contact(&first);
+        if let Err(refused) = release(self, at, first) {
+            let moves = self.sim_mut().held_moves();
+            let after = at + usize::from(moves.get(at).is_some_and(|e| contact(e) == key));
+            moves.splice(after..after, latest);
+            return Err(refused);
         }
-        let held = self.sim_mut().held_moves().remove(at);
+        latest.map_or(Ok(()), |latest| release(self, at, latest))
+    }
+
+    fn release_untaped(&mut self, _: usize, held: InputEvent) -> Result<(), Refusal> {
         self.enqueue(held)
     }
 
-    /// Queues the held move at `at` through the tape; one it refuses is held again where
-    /// it was.
-    fn release_taped(&mut self, at: usize) -> Result<(), Refusal> {
-        let held = self.sim_mut().held_moves().remove(at);
+    /// Queues a held move through the tape; one it refuses is held again at `at`.
+    fn release_taped(&mut self, at: usize, held: InputEvent) -> Result<(), Refusal> {
         let (when, player) = (held.at, held.player);
         let kept = match held.kind {
             InputKind::Pointer(p) if !self.seeded(Seed::RefusedMoveDropped) => Some(p),

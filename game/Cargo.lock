@@ -621,6 +621,7 @@ dependencies = [
  "exact-game-audio",
  "exact-game-core",
  "exact-game-derive",
+ "exact-gpu-device",
 ]
 
 [[package]]
@@ -649,6 +650,12 @@ version = "0.1.0"
 dependencies = [
  "exact-game-audio",
  "exact-game-core",
+ "exact-game-host",
+ "exact-game-hosted",
+ "exact-game-music",
+ "exact-game-render-core",
+ "exact-game-session",
+ "exact-game-sound",
 ]
 
 [[package]]
@@ -853,6 +860,7 @@ dependencies = [
  "exact-game-hosted",
  "exact-game-input",
  "exact-game-mesh",
+ "exact-game-playtest",
  "exact-game-render-core",
  "exact-game-session",
  "exact-gpu-device",
@@ -981,6 +989,7 @@ dependencies = [
  "exact-game-host",
  "exact-game-mount",
  "exact-game-render-core",
+ "exact-game-replay",
  "exact-game-session",
  "exact-game-web-fixture",
  "exact-gpu-device",
@@ -1288,6 +1297,7 @@ dependencies = [
  "exact-game-input",
  "exact-game-native",
  "exact-game-native-sound",
+ "exact-game-playtest",
  "exact-game-post",
  "exact-game-render-core",
  "exact-game-replay",
@@ -1330,6 +1340,7 @@ dependencies = [
  "exact-game-data",
  "exact-game-id-pass",
  "exact-game-render-core",
+ "exact-game-replay",
  "exact-game-scenario",
  "exact-gpu-device",
 ]

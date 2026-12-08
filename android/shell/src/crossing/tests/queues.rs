@@ -1,4 +1,5 @@
 use super::*;
+use crate::input::{MotionInput, MoveSeed};
 use crate::{Phase, PointerSample, INPUT_CAPACITY};
 use std::collections::BTreeSet;
 
@@ -120,13 +121,23 @@ impl TestQueue for FaultyQueue {
                 if matches!(self.fault, Fault::DrainMoves) {
                     read.visits += 1;
                 }
-                if is_move(&event) && read.inputs.back().is_some_and(is_move) {
-                    read.inputs.pop_back();
+                // The open run of moves keeps one per contact, its last.
+                let mut run = read.inputs.iter().rev().take_while(|input| is_move(input));
+                let same = run.position(|input| contact(input) == contact(&event));
+                if let Some(back) = same.filter(|_| is_move(&event)) {
+                    read.inputs.remove(read.inputs.len() - 1 - back);
                 }
                 read.inputs.push_back(event);
             }
         }
         read
+    }
+}
+
+fn contact(input: &Input) -> Option<i32> {
+    match input {
+        Input::Pointer(sample) => Some(sample.id),
+        _ => None,
     }
 }
 
@@ -1070,4 +1081,353 @@ fn seeded_copying_the_applied_lifecycle_prefix_exceeds_the_append_bound() {
             Err(pairs * (pairs - 1) / 2)
         );
     }
+}
+
+fn at_x(at_ns: u64, id: i32, phase: Phase, x_px: f32) -> Input {
+    Input::Pointer(PointerSample {
+        id,
+        phase,
+        at_ns,
+        x_px,
+        y_px: 5.0,
+        density: 1.0,
+        primary: false,
+    })
+}
+
+/// One contact strays 20 points and returns to where it went down while a
+/// second moves, all before one drain: the drain keeps the first contact's
+/// farthest move where it was admitted and its latest after the second's, so a
+/// reader sees it strayed. A later contact that goes farther keeps only that.
+fn excursion_contract(mut queue: impl TestQueue) -> Result<(), (String, VecDeque<Input>)> {
+    focus(&mut queue);
+    assert!(queue.input(at_x(3, 2, Phase::Down, 0.0)));
+    queue.drain();
+    let posted = [
+        at_x(10, 1, Phase::Down, 100.0),
+        at_x(11, 1, Phase::Move, 105.0),
+        at_x(12, 1, Phase::Move, 120.0),
+        at_x(13, 2, Phase::Move, 10.0),
+        at_x(14, 1, Phase::Move, 110.0),
+        at_x(15, 1, Phase::Move, 100.0),
+        at_x(16, 1, Phase::Up, 100.0),
+    ];
+    for input in posted {
+        assert!(queue.input(input), "{input:?}");
+    }
+    let read = queue.drain();
+    if !read.inputs.contains(&posted[2]) {
+        let why = "the drain lost how far the contact strayed".to_string();
+        return Err((why, read.inputs));
+    }
+    let kept = [posted[0], posted[2], posted[3], posted[5], posted[6]];
+    if read.inputs != kept {
+        return Err(("the drain kept other moves".into(), read.inputs));
+    }
+    let farther = [
+        at_x(20, 1, Phase::Down, 100.0),
+        at_x(21, 1, Phase::Move, 110.0),
+        at_x(22, 1, Phase::Move, 105.0),
+        at_x(23, 1, Phase::Move, 130.0),
+        at_x(24, 1, Phase::Up, 130.0),
+    ];
+    for input in farther {
+        assert!(queue.input(input), "{input:?}");
+    }
+    let read = queue.drain();
+    let kept = [farther[0], farther[3], farther[4]];
+    (read.inputs == kept)
+        .then_some(())
+        .ok_or(("the drain kept other moves".into(), read.inputs))
+}
+
+#[test]
+fn a_contact_that_strays_and_returns_before_a_drain_keeps_its_farthest_move() {
+    excursion_contract(Crossing::new()).unwrap();
+}
+
+#[test]
+fn seeded_replacing_the_last_move_loses_how_far_the_contact_strayed() {
+    let (why, read) = excursion_contract(FaultyQueue::new(Fault::DrainMoves)).unwrap_err();
+    assert_eq!(why, "the drain lost how far the contact strayed");
+    // The seed replaces within a contact: the second's interleaved move stays.
+    assert!(read.contains(&at_x(13, 2, Phase::Move, 10.0)), "{read:?}");
+}
+
+/// Cost law of coalescing: `n` moves swinging 20 points out and back before a
+/// drain leave the contact's farthest and latest, and the drain visits those
+/// and the down only, at `n` eightfold apart.
+fn swinging_contract(mut queue: impl TestQueue, n: u64) -> Result<(), String> {
+    focus(&mut queue);
+    queue.drain();
+    let down = at_x(3, 1, Phase::Down, 100.0);
+    assert!(queue.input(down));
+    for i in 1..=n {
+        let x = 100.0 + 20.0 * (i % 2) as f32;
+        assert!(queue.input(at_x(3 + i, 1, Phase::Move, x)));
+    }
+    let read = queue.drain();
+    println!("{n} swinging moves: {} drain visits", read.visits);
+    if read.visits > 3 {
+        return Err(format!("drain visits {} records", read.visits));
+    }
+    let kept = [
+        down,
+        at_x(2 + n, 1, Phase::Move, 120.0),
+        at_x(3 + n, 1, Phase::Move, 100.0),
+    ];
+    (read.inputs == kept && read.visits == 3)
+        .then_some(())
+        .ok_or(format!("the drain kept {:?}", read.inputs))
+}
+
+#[test]
+fn swinging_moves_leave_two_at_eight_and_sixty_four() {
+    for n in [8, 64] {
+        swinging_contract(Crossing::new(), n).unwrap();
+    }
+}
+
+#[test]
+fn seeded_visiting_each_swinging_move_exceeds_the_drain_bound() {
+    for n in [8, 64] {
+        let why = swinging_contract(FaultyQueue::new(Fault::DrainMoves), n).unwrap_err();
+        assert_eq!(why, format!("drain visits {} records", n + 1));
+    }
+}
+
+fn sample_at(at_ns: u64, id: i32, phase: Phase, x_px: f32, y_px: f32) -> PointerSample {
+    PointerSample {
+        id,
+        phase,
+        at_ns,
+        x_px,
+        y_px,
+        density: 1.0,
+        primary: false,
+    }
+}
+
+/// A queue with no slot free: 62 records queued and two releases reserved.
+/// Contact 1 went down at 100 and holds its farthest move (120) and its
+/// latest (110); contact 2 went down at 200 and holds its latest (210).
+fn full_queue(seed: Option<MoveSeed>) -> Crossing {
+    let mut queue = Crossing::new();
+    focus(&mut queue);
+    queue.drain();
+    queue.0 .0.shared.edit(|state| {
+        Arc::make_mut(&mut state.inputs).move_seed = seed;
+    });
+    let opening = [
+        at_x(10, 1, Phase::Down, 100.0),
+        at_x(11, 1, Phase::Move, 105.0),
+        at_x(12, 2, Phase::Down, 200.0),
+    ];
+    let pairs = (0..28).flat_map(|i| {
+        let at = 13 + 2 * i;
+        [
+            at_x(at, 3, Phase::Down, 0.0),
+            at_x(at + 1, 3, Phase::Up, 0.0),
+        ]
+    });
+    let moves = [
+        at_x(70, 1, Phase::Move, 120.0),
+        at_x(71, 1, Phase::Move, 110.0),
+        at_x(72, 2, Phase::Move, 210.0),
+    ];
+    for input in opening.into_iter().chain(pairs).chain(moves) {
+        assert!(queue.input(input), "{input:?}");
+    }
+    let queued = queue.0 .0.shared.edit(|state| state.inputs.queued().len());
+    assert_eq!(queued, 62);
+    assert!(
+        !queue.input(at_x(73, 4, Phase::Down, 0.0)),
+        "no slot is free"
+    );
+    queue
+}
+
+/// With no slot free, contact 2's move back toward where it went down takes
+/// the place of its latest, by one sample or in a batch: the queue keeps the
+/// latest position and loses nothing else.
+fn full_return_contract(seed: Option<MoveSeed>, batch: bool) -> Result<(), String> {
+    let mut queue = full_queue(seed);
+    let back = sample_at(80, 2, Phase::Move, 205.0, 5.0);
+    let posted = match batch {
+        true => queue.0.post_motion(MotionInput::Moves(vec![back])),
+        false => queue.input(Input::Pointer(back)),
+    };
+    if !posted {
+        return Err("a full queue refused the return move".into());
+    }
+    let read = queue.drain();
+    let tail = [
+        at_x(70, 1, Phase::Move, 120.0),
+        at_x(71, 1, Phase::Move, 110.0),
+        Input::Pointer(back),
+    ];
+    (read.inputs.len() == 62 && read.inputs.range(59..).eq(tail.iter()))
+        .then_some(())
+        .ok_or(format!("the drain ended {:?}", read.inputs.range(58..)))
+}
+
+#[test]
+fn a_full_queue_takes_a_return_move_in_place_of_the_latest() {
+    for batch in [false, true] {
+        full_return_contract(None, batch).unwrap();
+    }
+}
+
+#[test]
+fn seeded_refusing_a_return_move_at_capacity_loses_the_latest_position() {
+    for batch in [false, true] {
+        let why = full_return_contract(Some(MoveSeed::RefuseFullReturn), batch).unwrap_err();
+        assert_eq!(why, "a full queue refused the return move");
+    }
+}
+
+/// With no slot free, one batch moves contact 1 past its farthest (freeing a
+/// slot) and contact 2 back toward where it went down (needing one): the batch
+/// fits, contact 1 keeps its new farthest and contact 2 its farthest and latest.
+fn net_batch_contract(seed: Option<MoveSeed>) -> Result<(), String> {
+    let mut queue = full_queue(seed);
+    let batch = vec![
+        sample_at(80, 1, Phase::Move, 130.0, 5.0),
+        sample_at(80, 2, Phase::Move, 205.0, 5.0),
+    ];
+    if !queue.0.post_motion(MotionInput::Moves(batch.clone())) {
+        return Err("the batch was refused".into());
+    }
+    let read = queue.drain();
+    let tail = [
+        at_x(72, 2, Phase::Move, 210.0),
+        Input::Pointer(batch[0]),
+        Input::Pointer(batch[1]),
+    ];
+    (read.inputs.len() == 62 && read.inputs.range(59..).eq(tail.iter()))
+        .then_some(())
+        .ok_or(format!("the drain ended {:?}", read.inputs.range(58..)))
+}
+
+#[test]
+fn a_batch_credits_the_slots_its_contacts_free_before_others_take_them() {
+    net_batch_contract(None).unwrap();
+}
+
+#[test]
+fn seeded_a_batch_without_merge_credit_loses_the_returning_contacts_farthest() {
+    let why = net_batch_contract(Some(MoveSeed::NoMergeCredit)).unwrap_err();
+    assert!(why.starts_with("the drain ended"), "{why}");
+    assert!(!why.contains("x_px: 210.0"), "{why}");
+}
+
+/// Two samples the world rounds to one sixty-fourth of a point apart rank as
+/// it does, and finite coordinates whose squares overflow `f32` still rank.
+#[test]
+fn excursions_rank_in_world_units_and_never_overflow() {
+    let o = [0.0, 0.0];
+    let (a, b) = ([12.0, 1.0 / 64.0], [12.005, 0.0]);
+    assert!(
+        b[0] * b[0] > a[0] * a[0] + a[1] * a[1],
+        "raw f32 ranks b farther"
+    );
+    assert!(crate::strays_farther(o, a, b) && !crate::strays_farther(o, b, a));
+    let (far, near) = ([2e20, 0.0], [1e20, 0.0]);
+    assert_eq!(far[0] * far[0], f32::INFINITY);
+    assert!(crate::strays_farther(o, far, near) && !crate::strays_farther(o, near, far));
+    // Through the queue: each pair goes out, out again and back before a drain.
+    for (out, again) in [(a, b), (far, near)] {
+        let mut queue = Crossing::new();
+        focus(&mut queue);
+        queue.drain();
+        let posted = [
+            sample_at(10, 1, Phase::Down, 0.0, 0.0),
+            sample_at(11, 1, Phase::Move, out[0], out[1]),
+            sample_at(12, 1, Phase::Move, again[0], again[1]),
+            sample_at(13, 1, Phase::Move, 0.0, 0.0),
+        ];
+        for sample in posted {
+            assert!(queue.input(Input::Pointer(sample)), "{sample:?}");
+        }
+        let kept = [posted[0], posted[1], posted[3]].map(Input::Pointer);
+        assert_eq!(queue.drain().inputs, kept);
+    }
+    // Density projection matches the adapter's f32 division (2.65f32: 31.820703 -> 769 vs 31.8 -> 768).
+    let mut queue = Crossing::new();
+    focus(&mut queue);
+    queue.drain();
+    let d = 2.65f32;
+    let at_d = |at_ns, phase, x_px| PointerSample {
+        id: 1,
+        phase,
+        at_ns,
+        x_px,
+        y_px: 0.0,
+        density: d,
+        primary: phase == Phase::Down,
+    };
+    let posted = [
+        at_d(10, Phase::Down, 0.0),
+        at_d(11, Phase::Move, 31.820703),
+        at_d(12, Phase::Move, 31.8),
+        at_d(13, Phase::Move, 0.0),
+    ];
+    for sample in posted {
+        assert!(queue.input(Input::Pointer(sample)), "{sample:?}");
+    }
+    let kept = [posted[0], posted[1], posted[3]].map(Input::Pointer);
+    assert_eq!(queue.drain().inputs, kept);
+}
+
+/// One slot is free: contact 2 went down at 200 and holds its latest (210),
+/// contact 1 went down at 100 and holds no move. One batch moves contact 2
+/// back toward where it went down and contact 1 for the first time: contact
+/// 1's move takes the slot, and contact 2's takes its latest's place.
+fn first_moves_first_contract(seed: Option<MoveSeed>) -> Result<(), String> {
+    let mut queue = Crossing::new();
+    focus(&mut queue);
+    queue.drain();
+    queue.0 .0.shared.edit(|state| {
+        Arc::make_mut(&mut state.inputs).move_seed = seed;
+    });
+    let opening = [
+        at_x(10, 1, Phase::Down, 100.0),
+        at_x(11, 2, Phase::Down, 200.0),
+    ];
+    let pairs = (0..29).flat_map(|i| {
+        let at = 12 + 2 * i;
+        [
+            at_x(at, 3, Phase::Down, 0.0),
+            at_x(at + 1, 3, Phase::Up, 0.0),
+        ]
+    });
+    let held = at_x(70, 2, Phase::Move, 210.0);
+    for input in opening.into_iter().chain(pairs).chain([held]) {
+        assert!(queue.input(input), "{input:?}");
+    }
+    let queued = queue.0 .0.shared.edit(|state| state.inputs.queued().len());
+    assert_eq!(queued, 61);
+    let batch = vec![
+        sample_at(80, 2, Phase::Move, 205.0, 5.0),
+        sample_at(80, 1, Phase::Move, 130.0, 5.0),
+    ];
+    if !queue.0.post_motion(MotionInput::Moves(batch.clone())) {
+        return Err("the batch was refused".into());
+    }
+    let read = queue.drain();
+    let tail = [Input::Pointer(batch[0]), Input::Pointer(batch[1])];
+    (read.inputs.len() == 62 && read.inputs.range(60..).eq(tail.iter()))
+        .then_some(())
+        .ok_or(format!("the drain ended {:?}", read.inputs.range(59..)))
+}
+
+#[test]
+fn a_batch_gives_first_moves_their_slots_before_return_moves() {
+    first_moves_first_contract(None).unwrap();
+}
+
+#[test]
+fn seeded_slots_given_in_batch_order_refuse_the_batch() {
+    let why = first_moves_first_contract(Some(MoveSeed::BatchOrder)).unwrap_err();
+    assert_eq!(why, "the batch was refused");
 }

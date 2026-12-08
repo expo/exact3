@@ -1,5 +1,6 @@
 //! One admission rule for a pointer, taped or not (LLP 1183.008.000 W2): a session admits
-//! each contact's down, up, cancel and last move in a tick, holds a move while it is
+//! each contact's down, up, cancel and last move in a tick, and before that move the
+//! farthest from where it went down when that is farther, holds a move while it is
 //! paused, and hands its tape what it admitted. A tape is replaced and removed without
 //! losing input or breaking the session; one installed after input was queued records it;
 //! a capsule that supplies the inputs suspends the devices. Each check with its seeds.
@@ -264,6 +265,37 @@ fn scripts() -> Vec<Script> {
             ],
             vec![(0, 0, Down, 1), (0, 0, Move, 4), (1, 0, Up, 5)],
         ),
+        (
+            "a contact out and back in one tick",
+            vec![
+                (
+                    vec![(0, Down, 0), (0, Move, 900), (0, Move, 100), (0, Up, 100)],
+                    None,
+                    1,
+                ),
+                (
+                    vec![
+                        (0, Down, 0),
+                        (0, Move, 100),
+                        (0, Move, 900),
+                        (0, Move, 300),
+                        (0, Move, 950),
+                        (0, Up, 950),
+                    ],
+                    None,
+                    1,
+                ),
+            ],
+            vec![
+                (0, 0, Down, 0),
+                (0, 0, Move, 900),
+                (0, 0, Move, 100),
+                (0, 0, Up, 100),
+                (1, 0, Down, 0),
+                (1, 0, Move, 950),
+                (1, 0, Up, 950),
+            ],
+        ),
     ]
 }
 
@@ -288,8 +320,18 @@ fn admitted(seed: Option<Seed>) -> Result<(), String> {
 }
 
 #[test]
-fn a_session_admits_one_move_a_contact_a_tick_taped_or_not() {
+fn a_session_admits_a_contacts_latest_and_farthest_move_a_tick_taped_or_not() {
     assert_eq!(admitted(None), Ok(()));
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn seeded_a_contact_holding_its_latest_alone_is_refused() {
+    let refused = admitted(Some(Seed::HoldLatestOnly)).unwrap_err();
+    assert!(
+        refused.starts_with("a contact out and back in one tick: stored"),
+        "{refused}"
+    );
 }
 
 #[cfg(debug_assertions)]
@@ -698,8 +740,9 @@ impl Tape for Balks {
     }
 }
 
-/// A move given to a tape that refuses it, at the tick's commit, is held again: the next
-/// advance admits it, and the world is the one a tape that took it at once reaches.
+/// A move given to a tape that refuses it, at the tick's commit, is held again, and the
+/// latest held behind it with it (the contact went out to 900 and back to 9): the next
+/// advance admits both, and the world is the one a tape that took them at once reaches.
 fn put_back(seed: Option<Seed>) -> Result<(), String> {
     let run = |balks: bool| -> Result<u64, String> {
         let mut session = session(seed);
@@ -710,7 +753,9 @@ fn put_back(seed: Option<Seed>) -> Result<(), String> {
         session.tape(tape)?;
         session.input(pointer(0, 0, Down, 1))?;
         session.advance(1)?;
-        session.input(pointer(1, 0, Move, 9))?;
+        for x in [900, 9] {
+            session.input(pointer(1, 0, Move, x))?;
+        }
         if balks && session.advance(1).is_ok() {
             return Err("a refused move was admitted".into());
         }
@@ -771,4 +816,170 @@ fn detaching_playback_requires_a_fresh_grant() {
 #[test]
 fn reviving_the_grant_after_playback_turns_the_world() {
     assert!(playback_turn(true));
+}
+
+/// Down at 0, a tick, then out to 900 and back to 100 for the next: a save holds both
+/// moves and its load gives both back, so the tick after is the one a session that went
+/// straight on reaches. Once the contact is up and its tick has run, the save is as long
+/// as one whose world never saw a pointer.
+fn strayed_through_a_save(seed: Option<Seed>) -> Result<(), String> {
+    let run = |through: bool| -> Result<(u64, usize), String> {
+        let mut session = session(seed);
+        session.input(pointer(0, 0, Down, 0))?;
+        session.advance(1)?;
+        for x in [900, 100] {
+            session.input(pointer(1, 0, Move, x))?;
+        }
+        if through {
+            let save = session.save()?;
+            let mut sim = Sim::load::<Trails>(&save).map_err(|e| e.to_string())?;
+            let held = sim.held_moves().clone();
+            if held != [pointer(1, 0, Move, 900), pointer(1, 0, Move, 100)] {
+                return Err(format!("the save held {held:?}"));
+            }
+            session = self::session(seed);
+            session.load(&save)?;
+        }
+        session.input(pointer(1, 0, Move, 50))?;
+        session.input(pointer(1, 0, Up, 50))?;
+        session.advance(1)?;
+        Ok((session.hash()?, session.save()?.len()))
+    };
+    let (straight, idle) = run(false)?;
+    if run(true)? != (straight, idle) {
+        return Err("a save and its load changed the world".into());
+    }
+    let mut never = session(seed);
+    never.advance(2)?;
+    let unmoved = never.save()?.len();
+    if unmoved != idle {
+        return Err(format!("an idle save is {idle} bytes, not {unmoved}"));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_contact_out_and_back_holds_both_moves_through_a_save() {
+    assert_eq!(strayed_through_a_save(None), Ok(()));
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn seeded_a_save_holding_the_latest_alone_is_refused() {
+    let refused = strayed_through_a_save(Some(Seed::HoldLatestOnly)).unwrap_err();
+    assert!(refused.starts_with("the save held ["), "{refused}");
+}
+
+#[test]
+fn a_future_release_keeps_the_current_ticks_anchor() {
+    let mut session = session(None);
+    session.input(pointer(0, 0, Down, 0)).unwrap();
+    session.advance(1).unwrap();
+    session.input(pointer(2, 0, Up, 0)).unwrap();
+    for x in [900, 0] {
+        session.input(pointer(1, 0, Move, x)).unwrap();
+    }
+    let save = session.save().unwrap();
+    let mut sim = Sim::load::<Trails>(&save).unwrap();
+    assert_eq!(
+        sim.held_moves().as_slice(),
+        &[pointer(1, 0, Move, 900), pointer(1, 0, Move, 0)]
+    );
+}
+
+#[test]
+fn an_interleaved_future_release_does_not_flush_current_ticks_held_move() {
+    let mut session = session(None);
+    session.input(pointer(0, 0, Down, 0)).unwrap();
+    session.advance(1).unwrap();
+    session.input(pointer(1, 0, Move, 100)).unwrap();
+    session.input(pointer(2, 0, Up, 0)).unwrap();
+    session.input(pointer(1, 0, Move, 200)).unwrap();
+    let save = session.save().unwrap();
+    let mut sim = Sim::load::<Trails>(&save).unwrap();
+    assert_eq!(sim.held_moves().as_slice(), &[pointer(1, 0, Move, 200)]);
+    session.advance(1).unwrap();
+
+    let mut straight = session_of::<Trails>(None);
+    straight.input(pointer(0, 0, Down, 0)).unwrap();
+    straight.advance(1).unwrap();
+    straight.input(pointer(1, 0, Move, 200)).unwrap();
+    straight.input(pointer(2, 0, Up, 0)).unwrap();
+    straight.advance(1).unwrap();
+    assert_eq!(session.hash().unwrap(), straight.hash().unwrap());
+}
+
+struct MovesOnly;
+impl Game for MovesOnly {
+    type Args = Args;
+    fn registration() -> Registration {
+        Registration::new().list(list()).pause("paused")
+    }
+    fn setup(w: &mut World, _: &Args) {
+        w.insert_resource(Trail(0));
+    }
+    fn tick(w: &mut World, input: &Input, _: &Args) {
+        let mut seen = w.resource::<Trail>().0;
+        let mix = |s: u64, v: u64| s.rotate_left(7) ^ v.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        for p in input.player(Player(0)).pointers() {
+            if p.phase == PointerPhase::Move {
+                let v = (p.position[0] as u64) ^ u64::from(p.view) << 32;
+                seen = mix(seen, v.wrapping_add(1));
+            }
+        }
+        w.resource_mut::<Trail>().0 = seen;
+    }
+    fn present(_: &Read, _: &mut exact_game_core::Present, _: &exact_game_core::Settings) {}
+}
+
+fn session_of<G: Game<Args = Args>>(seed: Option<Seed>) -> Session {
+    let mut session = Session::new(1, 0);
+    session.seed = seed;
+    let args = data::encode(&Args::default());
+    let origin = || Ok(Origin::of::<G>(Identity::default(), args, 5, |_| {}));
+    session.make(origin).unwrap();
+    session
+}
+
+#[test]
+fn different_press_anchors_hash_differently_even_when_the_game_ignores_down_position() {
+    let mut a = session_of::<MovesOnly>(None);
+    let mut b = session_of::<MovesOnly>(None);
+    a.input(pointer(0, 0, Down, 0)).unwrap();
+    b.input(pointer(0, 0, Down, 1000)).unwrap();
+    a.advance(1).unwrap();
+    b.advance(1).unwrap();
+    assert_ne!(a.hash().unwrap(), b.hash().unwrap());
+    for s in [&mut a, &mut b] {
+        s.input(pointer(1, 0, Move, 900)).unwrap();
+        s.input(pointer(1, 0, Move, 100)).unwrap();
+    }
+    let sim_a = Sim::load::<MovesOnly>(&a.save().unwrap()).unwrap();
+    let sim_b = Sim::load::<MovesOnly>(&b.save().unwrap()).unwrap();
+    let (mut sim_a, mut sim_b) = (sim_a, sim_b);
+    assert_eq!(
+        sim_a.held_moves().as_slice(),
+        &[pointer(1, 0, Move, 900), pointer(1, 0, Move, 100)]
+    );
+    assert_eq!(sim_b.held_moves().as_slice(), &[pointer(1, 0, Move, 100)]);
+}
+
+#[test]
+fn a_checkpoint_rewind_restores_the_press_anchor_for_subsequent_moves() {
+    let mut session = session(None);
+    session.input(pointer(0, 0, Down, 1000)).unwrap();
+    session.advance(1).unwrap();
+    session.hold().unwrap();
+    session.input(pointer(1, 0, Up, 1000)).unwrap();
+    session.advance(1).unwrap();
+    session.rewind().unwrap();
+    // With anchor 1000 restored, 100 is farther (900) than 900 (100), so both are kept;
+    // losing the anchor (or defaulting to 0) would keep only 900.
+    session.input(pointer(1, 0, Move, 100)).unwrap();
+    session.input(pointer(1, 0, Move, 900)).unwrap();
+    let mut sim = Sim::load::<Trails>(&session.save().unwrap()).unwrap();
+    assert_eq!(
+        sim.held_moves().as_slice(),
+        &[pointer(1, 0, Move, 100), pointer(1, 0, Move, 900)]
+    );
 }
