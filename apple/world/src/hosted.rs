@@ -237,6 +237,7 @@ impl<S: WorldSurface> HostedWorld<S> {
         let sides = Sides {
             anchors: anchors_slot,
             haptics: haptics_queue,
+            audio: Arc::default(),
             wake,
             fault_sink: None,
             shaders: None,

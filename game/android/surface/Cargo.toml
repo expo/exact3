@@ -17,6 +17,7 @@ readings = ["exact-game-android/readings"]
 
 [target.'cfg(target_os = "android")'.dependencies]
 exact-game-android = { path = ".." }
+exact-game-host = { path = "../../host" }
 exact-game-android-surface-ffi = { path = "../surface-ffi" }
 exact-game-drift.workspace = true
 exact-game-greybox = { path = "../../fixtures/greybox" }

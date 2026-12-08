@@ -6,9 +6,13 @@
 #![cfg(target_os = "android")]
 
 use exact_game_android::{Library, Owner, Registered};
-use exact_game_android_surface_ffi::{android_window, api_level, jni_on_load, RawJavaVm};
+use exact_game_android_surface_ffi::{
+    android_window, api_level, jni_on_load, open_aaudio_stream, RawJavaVm,
+};
+use exact_game_host::{AudioPull, MobileAudioStream, Refusal};
 use exact_gpu_vulkan::AndroidWindow;
 use std::ffi::c_void;
+use std::sync::Arc;
 
 /// The in-tree standalone games, the first when the intent names none.
 pub struct InTree;
@@ -35,6 +39,13 @@ impl Library for InTree {
 
     fn api_level() -> u32 {
         api_level()
+    }
+
+    fn open_audio(
+        pull: Arc<dyn AudioPull>,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<Option<Box<dyn MobileAudioStream>>, Refusal> {
+        open_aaudio_stream(pull, wake).map(Some)
     }
 }
 

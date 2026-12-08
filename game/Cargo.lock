@@ -598,6 +598,7 @@ dependencies = [
  "exact-game-android-surface-ffi",
  "exact-game-drift",
  "exact-game-greybox",
+ "exact-game-host",
  "exact-gpu-vulkan",
 ]
 
@@ -607,6 +608,7 @@ version = "0.1.0"
 dependencies = [
  "exact-android-shell",
  "exact-game-android",
+ "exact-game-host",
  "exact-gpu-vulkan",
  "libc",
 ]
@@ -1298,6 +1300,7 @@ dependencies = [
  "exact-game-asset",
  "exact-game-asset-bake",
  "exact-game-audio",
+ "exact-game-audio-player",
  "exact-game-bake",
  "exact-game-core",
  "exact-game-host",
@@ -1312,6 +1315,7 @@ dependencies = [
  "exact-game-scenario",
  "exact-game-scene-text",
  "exact-game-session",
+ "exact-game-sound",
  "exact-game-web",
  "exact-game-web-sound",
  "exact-game-web-store",

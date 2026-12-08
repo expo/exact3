@@ -279,6 +279,7 @@ crate-type = ["cdylib"]
 [dependencies]
 exact-game-android = {{ path = {game_android:?} }}
 exact-game-android-surface-ffi = {{ path = {surface_ffi:?} }}
+exact-game-host = {{ path = {game_host:?} }}
 exact-gpu-vulkan = {{ path = {gpu_vulkan:?}, features = ["frame-pacing"] }}
 {pkg} = {{ path = {pkg_dir:?} }}
 
@@ -295,6 +296,7 @@ panic = "unwind"
             .join("game/android/surface-ffi")
             .display()
             .to_string(),
+        game_host = ws_canon.join("game/host").display().to_string(),
         gpu_vulkan = ws_canon.join("gpu/vulkan").display().to_string(),
         pkg = spec.package,
         pkg_dir = package_dir.display().to_string(),
@@ -313,9 +315,13 @@ panic = "unwind"
 #![cfg(target_os = "android")]
 
 use exact_game_android::{{Library, Owner, Registered}};
-use exact_game_android_surface_ffi::{{android_window, api_level, jni_on_load, RawJavaVm}};
+use exact_game_android_surface_ffi::{{
+    android_window, api_level, jni_on_load, open_aaudio_stream, RawJavaVm,
+}};
+use exact_game_host::{{AudioPull, MobileAudioStream, Refusal}};
 use exact_gpu_vulkan::AndroidWindow;
 use std::ffi::c_void;
+use std::sync::Arc;
 
 #[cfg(exact_baked_shaders)]
 const BUNDLE_SHA256: Option<&'static str> = Some(env!("EXACT_VULKAN_BUNDLE_SHA256"));
@@ -338,6 +344,13 @@ impl Library for AppWorld {{
 
     fn api_level() -> u32 {{
         api_level()
+    }}
+
+    fn open_audio(
+        pull: Arc<dyn AudioPull>,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<Option<Box<dyn MobileAudioStream>>, Refusal> {{
+        open_aaudio_stream(pull, wake).map(Some)
     }}
 }}
 
@@ -474,6 +487,8 @@ mod tests {
             "{lib_rs}"
         );
         assert!(lib_rs.contains("EXACT_VULKAN_BUNDLE_SHA256"), "{lib_rs}");
+        assert!(lib_rs.contains("open_aaudio_stream"), "{lib_rs}");
+        assert!(lib_rs.contains("fn open_audio("), "{lib_rs}");
         assert!(!lib_rs.contains("exact_game_drift"), "{lib_rs}");
         assert!(!lib_rs.contains("exact_game_greybox"), "{lib_rs}");
 

@@ -4,6 +4,7 @@
 //! library that registers it (`libexact_surface.so`) supplies the two native
 //! calls it needs; this crate holds no unsafe code.
 
+use crate::audio::MobileAudioController;
 use crate::host::{AndroidFrameHost, PlatformClocks};
 use crate::hosted::{chosen, Registered};
 use crate::keys::android_keycode_to_physical;
@@ -14,13 +15,14 @@ use crate::save::AtomicSaveWriter;
 use crate::vulkan::{Owner, VulkanSurface, CAPABILITIES, OPTIONAL_CAPABILITIES};
 use exact_android_shell::android::{Boot, NativeWindow, Product};
 use exact_android_shell::FrameHandle;
-use exact_game_host::Refusal;
+use exact_game_host::{AudioPull, MobileAudioStream, Refusal};
 use exact_game_hosted::DeviceEvent;
 use exact_game_mount::{channel, FrameExecutor, Launch, Mount};
 use exact_gpu_vulkan::{AndroidWindow, VulkanFrameExecutor};
 use std::ffi::CString;
 use std::io::Read;
 use std::marker::PhantomData;
+use std::sync::{Arc, Mutex};
 
 /// What a library registers: its games, the first when the intent names none,
 /// and its native calls.
@@ -30,6 +32,14 @@ pub trait Library {
     fn window(owner: &Owner) -> AndroidWindow;
     /// The platform's API level, which chooses the memory trim mapping (N8).
     fn api_level() -> u32;
+    /// Opens the platform low-latency audio output stream (`AAudio`, LLP 1227 D3).
+    /// Returns `Ok(None)` when the host supplies no OS audio driver.
+    fn open_audio(
+        _pull: Arc<dyn AudioPull>,
+        _wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<Option<Box<dyn MobileAudioStream>>, Refusal> {
+        Ok(None)
+    }
 }
 
 /// The shell's product over a library's games.
@@ -98,7 +108,8 @@ fn run<L: Library>(boot: Boot, frame: &mut FrameHandle<NativeWindow>) -> Result<
     }
     let wake = pump.shell_wake(notices.wake());
     frame.register_wake(wake.clone());
-    boot.posts.set_wake(wake);
+    boot.posts.set_wake(wake.clone());
+    let audio_wake = wake;
     // Edges and inputs before the first window wait in the pump for the mount.
     let (window, facts, at) = loop {
         pump.clear_wake();
@@ -142,11 +153,13 @@ fn run<L: Library>(boot: Boot, frame: &mut FrameHandle<NativeWindow>) -> Result<
             }
         };
     let haptics_inbox = boot.haptics.clone();
+    let audio_slot: Arc<Mutex<Option<Arc<dyn AudioPull>>>> = Arc::default();
+    let capture_audio = Arc::clone(&audio_slot);
     #[cfg(debug_assertions)]
     let readings = DevelopmentReadings::requested(&boot.files_dir, game.name)?;
     #[cfg(debug_assertions)]
     let make = {
-        let mut dev_prepare = readings.prepare();
+        let dev_prepare = readings.prepare();
         game.make_with_assets(
             Some(&bundle),
             assets.as_deref(),
@@ -155,6 +168,9 @@ fn run<L: Library>(boot: Boot, frame: &mut FrameHandle<NativeWindow>) -> Result<
             move |world| {
                 dev_prepare(world);
                 install_haptics(world, haptics_inbox);
+                if let Some(pull) = world.audio_output() {
+                    *capture_audio.lock().unwrap_or_else(|e| e.into_inner()) = Some(pull);
+                }
             },
         )
     };
@@ -164,7 +180,12 @@ fn run<L: Library>(boot: Boot, frame: &mut FrameHandle<NativeWindow>) -> Result<
         assets.as_deref(),
         granted_caps,
         None,
-        move |world| install_haptics(world, haptics_inbox),
+        move |world| {
+            install_haptics(world, haptics_inbox);
+            if let Some(pull) = world.audio_output() {
+                *capture_audio.lock().unwrap_or_else(|e| e.into_inner()) = Some(pull);
+            }
+        },
     );
     let launch = Launch {
         make,
@@ -177,14 +198,24 @@ fn run<L: Library>(boot: Boot, frame: &mut FrameHandle<NativeWindow>) -> Result<
     let Some(mut mount) = Mount::open(host, device, notices, launch)? else {
         return Ok(());
     };
+    // P9: silent worlds leave `audio_slot` as `None` and never open AAudio.
+    let mut audio = audio_slot
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+        .map(|pull| {
+            let wake = Arc::clone(&audio_wake);
+            MobileAudioController::new(pull, move |p| L::open_audio(p, Arc::clone(&wake)))
+        });
     let report = boot.report.clone();
-    let ran = pump.drive_with_surface(
+    let ran = pump.drive_with_surface_and_audio(
         &mut mount,
         frame,
         &mut handle,
         |_| report(Ok(())),
         &boot.posts,
         boot.record.as_deref(),
+        audio.as_mut(),
     );
     #[cfg(debug_assertions)]
     let ran = ran.and(readings.write(&boot.files_dir, game.name));

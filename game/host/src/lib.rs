@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod anchors;
+mod audio;
 mod placement;
 mod queue;
 mod record;
@@ -10,6 +11,10 @@ mod scale;
 mod view;
 const ROUNDING_BIAS: f32 = 0.5;
 pub use anchors::{project_world_anchor, AnchorTable, WorldAnchor};
+pub use audio::{
+    AudioPull, MobileAudioStream, MAX_AUDIO_SAMPLE_RATE, MIN_AUDIO_SAMPLE_RATE, PAUSE_HIDDEN,
+    PAUSE_INTERRUPTED, PAUSE_OS_AUDIO, PAUSE_WORLD,
+};
 pub use exact_gpu_device::{Event, Format, Frame, Handle, Reply, Texture};
 pub use placement::place;
 pub use queue::*;

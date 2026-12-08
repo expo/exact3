@@ -719,6 +719,124 @@ pub unsafe extern "C" fn exact_world_set_pressure(
     session.set_pressure(memory, thermal)
 }
 
+/// Opaque ref-counted handle to a mounted world's real-time audio pull node
+/// (`LLP 1227 D2`). Holds its own `Arc<dyn exact_game_host::AudioPull>` so
+/// CoreAudio callbacks stay memory-safe even if `exact_world_close` races teardown.
+pub struct ExactWorldAudioHandle {
+    audio: Arc<dyn exact_game_host::AudioPull>,
+}
+
+/// Retains an independent ref-counted handle to the world's real-time audio
+/// render node (`LLP 1227 D2`). Returns null for silent worlds, ended worlds,
+/// or before the world constructor finishes attaching audio.
+///
+/// # Safety
+/// `handle` must be null or a live pointer returned by `exact_world_mount`.
+#[no_mangle]
+pub unsafe extern "C" fn exact_world_audio_retain(
+    handle: *mut ExactWorldHandle,
+) -> *mut ExactWorldAudioHandle {
+    let Some(session) = (unsafe { handle.as_ref() }).and_then(ExactWorldHandle::live_session)
+    else {
+        return std::ptr::null_mut();
+    };
+    if session.ended() {
+        return std::ptr::null_mut();
+    }
+    let Some(audio) = session.audio_output() else {
+        return std::ptr::null_mut();
+    };
+    Box::into_raw(Box::new(ExactWorldAudioHandle { audio }))
+}
+
+/// Configures or reconfigures the audio mixer off the real-time thread for
+/// `sample_rate_hz`. Returns `false` on null handle or unsupported sample rate.
+///
+/// # Safety
+/// `audio` must be null or a live pointer returned by `exact_world_audio_retain`.
+#[no_mangle]
+pub unsafe extern "C" fn exact_world_audio_configure(
+    audio: *mut ExactWorldAudioHandle,
+    sample_rate_hz: u32,
+) -> bool {
+    let Some(h) = (unsafe { audio.as_ref() }) else {
+        return false;
+    };
+    h.audio.configure(sample_rate_hz).is_ok()
+}
+
+/// Real-time-safe planar stereo `f32` render callback (zero allocations, zero
+/// blocking locks). Writes `frames` samples into `left` and `right` and returns
+/// `0` on success, or the mismatched `sample_rate_hz` when the host must
+/// reconfigure off the real-time thread.
+///
+/// # Safety
+/// `audio` must be null or a live pointer returned by `exact_world_audio_retain`.
+/// `left` and `right` must be non-overlapping writable buffers of `frames` `f32`s.
+#[no_mangle]
+pub unsafe extern "C" fn exact_world_audio_render_planar(
+    audio: *mut ExactWorldAudioHandle,
+    left: *mut f32,
+    right: *mut f32,
+    frames: u32,
+    sample_rate_hz: u32,
+) -> u32 {
+    let Some(h) = (unsafe { audio.as_ref() }) else {
+        return 0;
+    };
+    if left.is_null() || right.is_null() || frames == 0 || std::ptr::eq(left, right) {
+        return 0;
+    }
+    let n = frames as usize;
+    // Check buffer non-overlap to refuse aliased pointers before creating &mut slices.
+    let l_addr = left as usize;
+    let r_addr = right as usize;
+    let byte_len = n.saturating_mul(std::mem::size_of::<f32>());
+    if l_addr.abs_diff(r_addr) < byte_len {
+        return 0;
+    }
+    // SAFETY: Caller guarantees `left` and `right` are valid, aligned, writable
+    // buffers for `n` `f32`s, and we verified above that they do not overlap.
+    let (l_slice, r_slice) = unsafe {
+        (
+            std::slice::from_raw_parts_mut(left, n),
+            std::slice::from_raw_parts_mut(right, n),
+        )
+    };
+    h.audio
+        .render_planar_realtime(l_slice, r_slice, sample_rate_hz)
+}
+
+/// Toggles the OS audio interruption pause bit (`PAUSE_OS_AUDIO`, 1 ms anti-click
+/// fade). Safe to call from any thread; ignores null.
+///
+/// # Safety
+/// `audio` must be null or a live pointer returned by `exact_world_audio_retain`.
+#[no_mangle]
+pub unsafe extern "C" fn exact_world_audio_set_interrupted(
+    audio: *mut ExactWorldAudioHandle,
+    interrupted: bool,
+) {
+    if let Some(h) = unsafe { audio.as_ref() } {
+        h.audio
+            .set_pause_bit(exact_game_host::PAUSE_OS_AUDIO, interrupted);
+    }
+}
+
+/// Releases a handle previously returned by `exact_world_audio_retain`.
+///
+/// # Safety
+/// `audio` must be null or a live pointer returned by `exact_world_audio_retain`
+/// that has not already been released.
+#[no_mangle]
+pub unsafe extern "C" fn exact_world_audio_release(audio: *mut ExactWorldAudioHandle) {
+    if audio.is_null() {
+        return;
+    }
+    // SAFETY: Ownership transfers back from the host to Rust exactly once.
+    let _ = unsafe { Box::from_raw(audio) };
+}
+
 /// Unmounts the world with a final save and returns at once. A thread of the
 /// handle's own joins the frame thread, then hands the retained layer back to
 /// the main queue for release and drops the wake context.

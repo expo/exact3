@@ -11,6 +11,7 @@ extern "C" {
 #endif
 
 typedef struct ExactWorldHandle ExactWorldHandle;
+typedef struct ExactWorldAudioHandle ExactWorldAudioHandle;
 typedef void (*ExactWorldWakeFn)(uintptr_t context);
 
 typedef struct ExactWorldAnchor {
@@ -145,6 +146,40 @@ bool exact_world_set_pressure(
     ExactWorldHandle *handle,
     uint8_t memory,
     uint8_t thermal);
+
+/* Retains an independent ref-counted handle to the world's real-time audio
+   render node (LLP 1227 D2). Returns NULL for silent worlds, ended worlds, or
+   before the world constructor finishes attaching audio. Caller must release
+   with exact_world_audio_release. */
+ExactWorldAudioHandle *exact_world_audio_retain(ExactWorldHandle *handle);
+
+/* Configures or reconfigures the audio mixer off the real-time thread for
+   sample_rate_hz (8000..=192000 Hz). Returns false on null handle or
+   unsupported sample rate. */
+bool exact_world_audio_configure(
+    ExactWorldAudioHandle *audio,
+    uint32_t sample_rate_hz);
+
+/* Real-time-safe planar stereo f32 render callback (zero allocations, zero
+   blocking locks). Writes frames samples into left and right and returns 0 on
+   success, or the mismatched sample_rate_hz when the host must reconfigure off
+   the real-time thread. */
+uint32_t exact_world_audio_render_planar(
+    ExactWorldAudioHandle *audio,
+    float *left,
+    float *right,
+    uint32_t frames,
+    uint32_t sample_rate_hz);
+
+/* Toggles the OS audio interruption pause bit (1 ms anti-click fade). Safe on
+   any thread; ignores null. */
+void exact_world_audio_set_interrupted(
+    ExactWorldAudioHandle *audio,
+    bool interrupted);
+
+/* Releases a handle previously returned by exact_world_audio_retain. Safe on
+   null. */
+void exact_world_audio_release(ExactWorldAudioHandle *audio);
 
 void exact_world_close(ExactWorldHandle *handle);
 
