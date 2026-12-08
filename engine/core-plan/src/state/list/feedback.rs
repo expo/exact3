@@ -70,6 +70,67 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.list(id).map(List::len)
     }
 
+    /// Seek a virtualized list window named by `id="list_id"` to the logical row matching `key`.
+    pub fn seek_window_by_id(&mut self, list_id: &str, key: &Value) -> Result<bool, ActionError> {
+        if const { SELECT & crate::WINDOWS == 0 } {
+            return Ok(false);
+        }
+        let target_slot = {
+            let Some(region) = self.state.as_ref().and_then(|s| s.region.as_ref()) else {
+                return Ok(false);
+            };
+            let reader = self.core.reader();
+            let matches_id = |slot: SlotId| {
+                reader.get(slot).is_some_and(|row| {
+                    row.properties
+                        .owned(exact_core::scene_delta::StringProperty::Id)
+                        .ok()
+                        .flatten()
+                        .as_deref()
+                        == Some(list_id)
+                })
+            };
+            if let Some(windows) = region.windows() {
+                windows.slots().find(|&slot| matches_id(slot))
+            } else {
+                let slot = region.position.parent;
+                matches_id(slot).then_some(slot)
+            }
+        };
+        let Some(slot) = target_slot else {
+            return Ok(false);
+        };
+        let ident = match key {
+            Value::Number(n) if n.is_finite() => {
+                let n = if *n == 0. { 0. } else { *n };
+                format!("n:{}", exact_num::Shortest(n))
+            }
+            Value::Bool(b) => format!("b:{b}"),
+            v if v.is_str() => format!("s:{}", v.text()),
+            _ => return Ok(false),
+        };
+        let target_offset = {
+            let Some((list, _)) = window(self.state.as_ref(), slot) else {
+                return Ok(false);
+            };
+            let index = list.index.borrow();
+            let Some(pos) = index.position(&ident) else {
+                return Ok(false);
+            };
+            let Some(top) = index.prefix(pos) else {
+                return Ok(false);
+            };
+            let height = self
+                .core
+                .scroll_port(slot)
+                .map_or(0.0, |p| f64::from(p.height));
+            let max_offset = (index.total_height() - height).max(0.0);
+            top.clamp(0.0, max_offset)
+        };
+        let _ = self.report_window(slot, target_offset)?;
+        Ok(true)
+    }
+
     fn window_mut(&mut self, id: SlotId) -> Option<(&mut List, &mut Instances<Value>)> {
         let region = self.state.as_mut()?.region.as_mut()?;
         if let Some(payload) = region.program.downcast_mut::<forest::Payload>() {

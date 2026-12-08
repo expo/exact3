@@ -27,6 +27,11 @@ pub fn dialog_commands_required(plan: &Plan) -> bool {
     })
 }
 
+/// Whether `plan` declares a virtualized list seek (`scrollIntoView` with 7 arguments).
+pub fn list_seek_required(plan: &Plan) -> bool {
+    any_command(plan, |name, argc| name == "scrollIntoView" && argc == 7)
+}
+
 /// Select the Back reader from the route plan's authored bindings.
 pub fn back_guards_required(plan: &Plan) -> bool {
     plan.router.is_some()

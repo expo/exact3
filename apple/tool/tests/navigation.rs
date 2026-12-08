@@ -17,7 +17,7 @@ fn navigation_fixture_selects_native_links_chrome_and_viewport() {
 fn held_dialog_press_fixture_selects_dialog_commands() {
     let held = contract::compile_path(&root().join("apple/tool/tests/alerts/held_press.contract"))
         .unwrap();
-    assert!(exact_engine_interim::dialog_commands_required(&held));
+    assert!(exact_core_plan::dialog_commands_required(&held));
 }
 
 #[test]

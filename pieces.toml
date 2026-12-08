@@ -240,6 +240,7 @@ grow = [
   [148, "LLP 1226.001 D1/D3: Apple Metal Z3 ASTC negotiation and opt-in build-owned asset packaging"],
   [203, "LLP 1226.002 D3 Apple gamepad C ABI, RenderedWorld Pad/haptics drain, and opt-in GCController forwarding"],
   [155, "Cut all 15 Apple runtime crates and engine/style off engine/interim and engine/images onto CoreEngine via apple/images/src/scene_bridge.rs (Wave 5E-3b, LLP 1190 C10)."],
+  [241, "Cut apple/tool, apple/ledger.toml, and apple/tool/tests off engine/interim and engine/images with plan-bytecode RequiredLinks, list-seek registry checks, and CoreImageScene LifecyclePublisher (Wave 5E-3c, LLP 1190 C10)."],
 ]
 
 [[piece]]
@@ -377,6 +378,7 @@ grow = [
   [3054, "Cut session, session/verify, trials/app-census, and apple/origin over to CoreEngine with canonical state encoding, dialog presentation, component-use expansion, write-source tracking, and development/verify hooks (Wave 5E-2, LLP 1190 C10)."],
   [2324, "Add Apple runtime hooks (CoreDrawing under canvas-draw, image_sizes, image_and_vector_rows, native key/hover/field installers, post_observation, call turn/refusal/visit accessors) to engine/core-plan and engine/core-engine before retiring engine/interim (Wave 5E-3a, LLP 1190 C10)."],
   [36, "Add dynamic_images links helper in engine/core-link and mount_generation resolution in engine/core-engine/src/image_sizes.rs for Apple image archives (Wave 5E-3b, LLP 1190 C10)."],
+  [101, "Add command.scrollIntoView list seek admission/dispatch, static prop.imageSource lookup, and prop.inert publication/input gating in engine/core-plan and engine/core-engine (Wave 5E-3c, LLP 1190 C10)."],
 ]
 
 [[piece]]

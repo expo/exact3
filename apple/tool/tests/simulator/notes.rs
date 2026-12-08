@@ -1,6 +1,6 @@
 use super::*;
+use exact_apple_session::CoreEngine;
 use exact_engine_api::*;
-use exact_engine_interim::Interim;
 use exact_loader::{faults::Faults, Loaded};
 use exact_scene::{Host, Snapshot, Target, Tier};
 use std::collections::BTreeMap;
@@ -20,9 +20,9 @@ impl Platform for Measured {
         }
     }
 }
-fn engine(plan: &[u8]) -> Loaded<Interim> {
+fn engine(plan: &[u8]) -> Loaded<CoreEngine> {
     Loaded::new(
-        Interim::from_plan(
+        exact_apple_session::core_engine(
             plan,
             1,
             Box::new(Measured),
@@ -31,7 +31,6 @@ fn engine(plan: &[u8]) -> Loaded<Interim> {
                 height: 844.,
                 font: 17.,
             },
-            exact_engine_interim::Links::ALL,
         )
         .unwrap(),
         Faults::default(),

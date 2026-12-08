@@ -2,7 +2,7 @@ use super::tools;
 use exact_apple_tool::root;
 const INPUT_ROOTS: &[&str] = &[
     "scroll_turn",
-    "Interim>::clock",
+    "CoreEngine>::clock",
     "collection_feedback",
     "::advance_steps",
 ];
@@ -43,15 +43,15 @@ fn routine_path(symbol: &str) -> &str {
 
 #[test]
 fn scroll_root_uses_the_routines_own_path() {
-    let direct = "<exact_engine_interim::Interim>::scroll_turn";
+    let direct = "<exact_core_engine::CoreEngine>::scroll_turn";
     assert_eq!(input_roots(direct), ["scroll_turn"]);
     let iterator = concat!(
         "<core::iter::adapters::map::Map<",
         "core::iter::adapters::filter::Filter<IntoIter, ",
-        "<exact_engine_interim::Interim>::turn<",
-        "<exact_engine_interim::Interim>::scroll_turn::{closure#0}>::{closure#1}>, ",
-        "<exact_engine_interim::Interim>::turn<",
-        "<exact_engine_interim::Interim>::scroll_turn::{closure#0}>::{closure#2}> ",
+        "<exact_core_engine::CoreEngine>::turn<",
+        "<exact_core_engine::CoreEngine>::scroll_turn::{closure#0}>::{closure#1}>, ",
+        "<exact_core_engine::CoreEngine>::turn<",
+        "<exact_core_engine::CoreEngine>::scroll_turn::{closure#0}>::{closure#2}> ",
         "as core::iter::traits::iterator::Iterator>::next",
     );
     assert!(input_roots(iterator).is_empty(), "{iterator}");
@@ -265,7 +265,7 @@ pub fn check() {
     ] {
         let plan = contract::compile_path(&root().join(app)).unwrap();
         assert_eq!(
-            exact_engine_interim::Interim::required_inputs(&plan.encode()).unwrap(),
+            exact_apple_tool::selection::required_inputs(&plan),
             app == "apps/web-fixture/clock/app.contract" || app.ends_with("scroll.contract")
         );
         let delivered = out.join(format!("{name}-{event}.plan"));

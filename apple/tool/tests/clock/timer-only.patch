@@ -4,7 +4,7 @@
  }
  /// Select a native wake handler when the engine can report a deadline.
  pub fn clock(plan: &exact_plan::Plan) -> bool {
--    !exact_engine_interim::never_wakes(plan)
+-    !exact_core_plan::never_wakes(plan)
 +    !plan.timers.is_empty()
  }
  /// An image below a pressable control must pass the hit to that control.

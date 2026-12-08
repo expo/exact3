@@ -5,7 +5,7 @@ pub use publication::Publication;
 pub struct Resident;
 impl Resident {
     pub fn app_sources(bytes: &[u8]) -> Result<Vec<String>> {
-        Ok(exact_engine_interim::Interim::app_sources(bytes)?)
+        crate::selection::app_sources(bytes)
     }
     pub fn check(session: &str, app: &Path) -> Result<()> {
         let valid = session

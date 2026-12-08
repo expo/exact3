@@ -16,7 +16,6 @@ use exact_apple_tool::{
     Result,
 };
 use exact_engine_api::*;
-use exact_engine_interim::Interim;
 use paint_capture::{read_presented_pixels, rgb, Screenshot};
 use serde_json::{json, Value};
 use std::{
@@ -85,7 +84,7 @@ fn oracle(source: &Path, cold: &str, steps: &[Value]) -> Vec<Value> {
     let plan = contract::compile_path_source(source, &probe)
         .unwrap()
         .encode();
-    let mut engine = Interim::from_plan(
+    let mut engine = exact_apple_session::core_engine(
         &plan,
         1,
         Box::new(Measure),
@@ -94,7 +93,6 @@ fn oracle(source: &Path, cold: &str, steps: &[Value]) -> Vec<Value> {
             height: 844.,
             font: 17.,
         },
-        exact_engine_interim::Links::ALL,
     )
     .unwrap();
     engine.open(cold).unwrap();

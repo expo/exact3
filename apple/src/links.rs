@@ -53,11 +53,25 @@ impl Registry {
 
     pub fn select_lists(&mut self) {
         self.lists = true;
+        self.list_seek = false;
     }
 
     pub fn select_seek(&mut self) {
         self.lists = true;
         self.list_seek = true;
+    }
+
+    /// Check that the selected session links satisfy an ordinary plan's list-seek requirement.
+    #[cfg(not(exact_core_no_std))]
+    pub fn check_session_bytes(&self, bytes: &[u8]) -> Result<(), String> {
+        if self.list_seek {
+            return Ok(());
+        }
+        let plan = exact_plan::Plan::decode_linked(bytes, None).map_err(|e| e.to_string())?;
+        if exact_core_plan::list_seek_required(&plan) {
+            return Err("missing links: seek; supply these capability links".into());
+        }
+        Ok(())
     }
 
     /// Check that the selected product links satisfy an admitted origin plan.

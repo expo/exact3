@@ -286,6 +286,20 @@ where
                 let Some(id) = self.numbers.resolve(&session.reader(), *node) else {
                     return Verdict::CommitRefused;
                 };
+                if SELECT & exact_core_plan::CARRIED != 0 {
+                    let reader = session.reader();
+                    let inert = exact_core_plan::vocab::PropId::Inert as u16;
+                    if reader
+                        .ancestor(id, |a| {
+                            reader
+                                .get(a)
+                                .is_some_and(|r| r.properties.flag(inert) == Some(true))
+                        })
+                        .is_some()
+                    {
+                        return Verdict::Dropped;
+                    }
+                }
                 let (kind, payload) = if let Event::Text { text, .. } = event {
                     let kind = Input;
                     #[cfg(exact_native)]
@@ -614,6 +628,15 @@ where
         let (did_reset, opened_windows) =
             Self::collect_window_commit(session, self.webpage_origin.as_deref());
         let surface_messages = Self::collect_surface_messages(session);
+        if const { SELECT & exact_core_plan::WINDOWS != 0 } {
+            for args in session.drain_named_commands("scrollIntoView") {
+                if args.len() == 7 {
+                    if let Some(list_id) = args[0].as_str() {
+                        let _ = session.seek_window_by_id(list_id, &args[1]);
+                    }
+                }
+            }
+        }
         self.publication.changed(false);
         #[cfg(all(
             feature = "development",
@@ -779,6 +802,15 @@ where
         let (did_reset, opened_windows) =
             Self::collect_window_commit(session, self.webpage_origin.as_deref());
         let surface_messages = Self::collect_surface_messages(session);
+        if const { SELECT & exact_core_plan::WINDOWS != 0 } {
+            for args in session.drain_named_commands("scrollIntoView") {
+                if args.len() == 7 {
+                    if let Some(list_id) = args[0].as_str() {
+                        let _ = session.seek_window_by_id(list_id, &args[1]);
+                    }
+                }
+            }
+        }
         self.publication.changed(false);
         #[cfg(all(
             feature = "development",

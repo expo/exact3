@@ -185,10 +185,7 @@ pub const FORBIDDEN: &[(&str, &[&str])] = &[
     ),
     ("motion", &["exact_motion"]),
     ("std", &["std"]),
-    (
-        "copied-engine",
-        &["exact_kernel", "exact_runner", "exact_engine_interim"],
-    ),
+    ("copied-engine", &["exact_kernel", "exact_runner"]),
 ];
 
 /// Entry points whose presence among a link's live symbols shows a forbidden group is

@@ -70,8 +70,8 @@ pub(super) fn unsupported(plan: &exact_plan::Plan) -> Vec<&'static str> {
         || swift_hooks::plan_uses_reorder(plan)
         || swift_hooks::plan_uses_gesture_commits(plan);
     let dialogs = selection::alerts(plan)
-        || exact_engine_interim::dialog_commands_required(plan)
-        || exact_engine_interim::back_guards_required(plan);
+        || exact_core_plan::dialog_commands_required(plan)
+        || exact_core_plan::back_guards_required(plan);
     let hover = plan.handlers.iter().any(|h| h.event == EventKind::Hover);
     [
         (gestures, "gestures or drag to reorder"),

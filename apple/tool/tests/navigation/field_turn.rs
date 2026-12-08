@@ -384,7 +384,7 @@ fn field_turns_touch_only_changed_values() -> Result<()> {
             assert_eq!(exact_apple_tool::selection::native_hints(&plan), tabs);
             assert_eq!(exact_apple_tool::selection::native(&plan, "Image"), tabs);
             assert_eq!(exact_apple_tool::selection::reports(&plan), tabs);
-            assert_eq!(Interim::required_inputs(&plan.encode())?, tabs);
+            assert_eq!(exact_apple_tool::selection::required_inputs(&plan), tabs);
             let product = build::build_app_from(
                 Options {
                     simulator: true,

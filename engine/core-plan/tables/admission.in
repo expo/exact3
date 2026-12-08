@@ -25,7 +25,6 @@ admission! {
     refused {
         // Each has a row in tests/awaited.tsv that says what the current engine does
         // with it beyond holding its value.
-        Inert,
         Virtualized,
         InitialItemCount,
         ReachMargin,
@@ -333,6 +332,7 @@ admission! {
         ("handlers.event.reachstart", Metadata),
         ("handlers.event.reachend", Metadata),
         ("handlers.event.reorderdrop", Metadata),
+        ("command.scrollIntoView", Metadata),
     }
     mutation_work {
         "mutations.then",

@@ -490,6 +490,7 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
                         .then(|| crate::terminal::lookup(&crate::binding_name(&b)))
                         .flatten()
                 })
+                .or_else(|| crate::theme::lookup_extra::<SELECT>(links, &crate::binding_name(&b)))
                 .and_then(|r| {
                     if matches!(r, crate::support::Lower::ControlType)
                         && crate::theme::contextual(links)

@@ -55,7 +55,7 @@ fn the_row_check_refuses_an_unfiltered_account_requests_row() {
     let notes = contract::compile_path_mapped(&crate::root().join("apps/notes/app.contract"))
         .unwrap()
         .0;
-    let required = Interim::required_links(&notes.encode()).unwrap();
+    let required = required_links(&notes.encode()).unwrap();
     let mut seeded = required_rows(&required);
     assert!(!seeded.contains(&"requests_account"));
     let at = seeded.iter().position(|row| *row == "requests").unwrap() + 1;

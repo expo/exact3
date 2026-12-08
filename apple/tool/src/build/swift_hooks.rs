@@ -32,6 +32,15 @@ pub(super) fn account_delivery_hooks() -> String {
     super::account_origin::DELIVERY_HOOKS.to_owned()
 }
 
+/// Emit image-loader Swift hooks into `source` for test fixtures compiled without a session.
+pub fn emit_image_loader_hooks(source: &mut String) {
+    SwiftHooks {
+        images: true,
+        ..Default::default()
+    }
+    .emit(source);
+}
+
 /// C header declarations for the opt-in hybrid gesture bridge (`exact-apple-session --features gestures`).
 pub const GESTURE_BRIDGE_C_HEADER: &str = "\
 typedef void (*ExactGestureCommitEmit)(void *, uint64_t, uint32_t, const uint8_t *, size_t);\n\

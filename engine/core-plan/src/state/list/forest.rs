@@ -1088,6 +1088,10 @@ impl Windows {
         self.registry.mounted.get(slot_key(id)).map(Rc::as_ref)
     }
 
+    pub(super) fn slots(&self) -> impl Iterator<Item = SlotId> + '_ {
+        self.registry.mounted.iter().map(|(key, _)| slot(key))
+    }
+
     pub(super) fn get_mut(&mut self, id: SlotId) -> Option<&mut Window> {
         Rc::get_mut(self.registry.mounted.get_mut(slot_key(id))?)
     }
