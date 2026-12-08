@@ -1,0 +1,18 @@
+[package]
+name = "exact-game-terrain"
+description = "Opt-in procedural PBR prairie and rutted dirt-road terrain producer with shared elevation."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+exact-game-core.workspace = true
+exact-game-3d.workspace = true
+exact-game-render-core.workspace = true
+exact-gpu-device.workspace = true
+
+[dev-dependencies]
+exact-game-post.workspace = true
+exact-gpu-wgpu.workspace = true
+naga.workspace = true
+pollster.workspace = true
