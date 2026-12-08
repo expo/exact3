@@ -608,6 +608,7 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
         child_subst.insert(derive.name.clone(), expr);
     }
     if !owned.is_empty() {
+        (ctx.requests).extend(owned.values().map(|r| (r.clone(), (owner, instance))));
         let thens =
             super::owned::lift(c, n, &owned, &child_subst, &value_names, *span, routed, ctx);
         ctx.extra_actions
@@ -724,7 +725,11 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
     });
     // Rename only the view: declarations were lifted above.
     let mut renamed = rename_nodes(&c.view, &BTreeMap::new(), n, ctx.discarded_slots);
-    share_instance_props(c, &mut renamed, &child_subst, &derives, &value_names, ctx);
+    if let Err(e) = share_instance_props(c, &mut renamed, &child_subst, &derives, &value_names, ctx)
+    {
+        ctx.refuse(e.id, e.message, e.span);
+        return None;
+    }
     let provides = c
         .provides
         .iter()
@@ -739,6 +744,27 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
         instance,
         provides,
     })
+}
+
+fn expr_mentions_free(expr: &Expr, names: &BTreeSet<&str>) -> bool {
+    if names.is_empty() {
+        return false;
+    }
+    match expr {
+        Expr::Ident(n, _) => names.contains(n.as_str()),
+        _ => expr.scoped_operands().any(|(child, binds)| {
+            if binds.iter().any(|b| names.contains(b)) {
+                let remaining: BTreeSet<&str> = names
+                    .iter()
+                    .copied()
+                    .filter(|n| !binds.contains(n))
+                    .collect();
+                expr_mentions_free(child, &remaining)
+            } else {
+                expr_mentions_free(child, names)
+            }
+        }),
+    }
 }
 
 fn expr_mentions_any(expr: &Expr, names: &BTreeSet<&str>) -> bool {
@@ -759,7 +785,7 @@ fn share_instance_props(
     derives: &[(&Binding, Expr)],
     value_names: &BTreeSet<String>,
     ctx: &Ctx<'_>,
-) {
+) -> Result<(), SyntaxError> {
     let shared: BTreeSet<_> = c
         .props
         .iter()
@@ -770,7 +796,7 @@ fn share_instance_props(
         .map(|p| p.name.clone())
         .collect();
     if shared.is_empty() {
-        return;
+        return Ok(());
     }
     let derive_map = derives
         .iter()
@@ -789,7 +815,7 @@ fn share_instance_props(
                 .map(|p| p.name.clone()),
         )
         .collect();
-    share_view_props(renamed, &mut derive_subst, &shared, &actions, ctx.file);
+    share_view_props(renamed, &mut derive_subst, &shared, &actions, c, ctx.file)
 }
 
 fn computed(mut e: &Expr) -> bool {
@@ -802,28 +828,28 @@ fn computed(mut e: &Expr) -> bool {
     )
 }
 
-fn reads_clock(e: &Expr, file: &File, seen: &mut BTreeSet<String>) -> bool {
-    match e {
-        Expr::Call(name, _, _) if name == "performanceNow" => return true,
-        Expr::Call(name, _, _) => {
-            if seen.insert(format!("fn:{name}")) {
-                if let Some(f) = file.fns.iter().find(|f| &f.name == name) {
-                    if reads_clock(&f.body, file, seen) {
-                        return true;
+fn reads_clock(root: &Expr, file: &File, seen: &mut BTreeSet<String>) -> bool {
+    let mut stack = vec![root];
+    while let Some(e) = stack.pop() {
+        match e {
+            Expr::Call(name, _, _) if name == "performanceNow" => return true,
+            Expr::Call(name, _, _) => {
+                if seen.insert(format!("fn:{name}")) {
+                    if let Some(f) = file.fns.iter().find(|f| &f.name == name) {
+                        stack.push(&f.body);
                     }
                 }
             }
-        }
-        Expr::Ident(name, _) if seen.insert(format!("derive:{name}")) => {
-            if let Some(d) = file.components[0].derives.iter().find(|d| &d.name == name) {
-                if reads_clock(&d.expr, file, seen) {
-                    return true;
+            Expr::Ident(name, _) if seen.insert(format!("derive:{name}")) => {
+                if let Some(d) = file.components[0].derives.iter().find(|d| &d.name == name) {
+                    stack.push(&d.expr);
                 }
             }
+            _ => {}
         }
-        _ => {}
+        stack.extend(e.operands());
     }
-    e.operands().any(|e| reads_clock(e, file, seen))
+    false
 }
 
 /// Sharing stays within one binding, and so within one evaluation: the plan
@@ -837,12 +863,25 @@ fn share_view_props(
     derives: &mut Subst<'_, Expr>,
     shared: &BTreeSet<String>,
     actions: &BTreeSet<String>,
+    c: &Component,
     file: &File,
-) {
+) -> Result<(), SyntaxError> {
     let names_action =
         |e: &Expr| matches!(e, Expr::Ident(n, _) | Expr::Call(n, _, _) if actions.contains(n));
+    let shared_refs: BTreeSet<&str> = shared.iter().map(String::as_str).collect();
     for node in nodes {
-        let mut share = |e: &Expr| derives::share_props(&subst_expr(e, derives), shared);
+        // The first refusal is kept; the expression it refused stays as it was.
+        let mut refused = None;
+        let mut share = |e: &Expr| {
+            let e = subst_expr(e, derives);
+            if !expr_mentions_free(&e, &shared_refs) {
+                return e;
+            }
+            derives::share_props(&e, shared, &c.name).unwrap_or_else(|error| {
+                refused.get_or_insert(error);
+                e
+            })
+        };
         match node {
             Node::Element {
                 tag,
@@ -905,10 +944,14 @@ fn share_view_props(
             }
             Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
         }
+        if let Some(error) = refused {
+            return Err(error);
+        }
         for children in node.child_lists_mut() {
-            share_view_props(children, derives, shared, actions, file);
+            share_view_props(children, derives, shared, actions, c, file)?;
         }
     }
+    Ok(())
 }
 
 // The least fixed point matters for cycles: a slot reached again through a

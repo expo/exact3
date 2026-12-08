@@ -191,6 +191,46 @@ fn cache_file(dir: &Path, library: &str, c: &LeanCase) -> PathBuf {
     dir.join("cache").join(format!("{}.txt", h.hex()))
 }
 
+/// Where `file` is staged before its rename: unique to this process and
+/// thread, so two writers of one cache entry never share a temporary file.
+fn staging(file: &Path) -> PathBuf {
+    let thread: String = format!("{:?}", std::thread::current().id())
+        .chars()
+        .filter(char::is_ascii_digit)
+        .collect();
+    file.with_extension(format!("{}-{thread}.tmp", std::process::id()))
+}
+
+/// Stage `lines` beside `file` and rename them into it, whole or not at all;
+/// a failed stage or rename leaves no temporary file.
+fn write_cache(file: &Path, lines: &[String]) {
+    if let Some(dir) = file.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let tmp = staging(file);
+    if std::fs::write(&tmp, lines.join("\n")).is_err() || std::fs::rename(&tmp, file).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
+
+fn memo_with_library(
+    dir: &Path,
+    library: &str,
+    module: &str,
+    f: impl FnOnce() -> Result<Vec<String>, String>,
+) -> Result<Vec<String>, String> {
+    let mut h = Digest::default();
+    h.add(library.as_bytes());
+    h.add(module.as_bytes());
+    let file = dir.join("cache").join(format!("{}.txt", h.hex()));
+    if let Ok(t) = std::fs::read_to_string(&file) {
+        return Ok(t.lines().map(str::to_string).collect());
+    }
+    let lines = f()?;
+    write_cache(&file, &lines);
+    Ok(lines)
+}
+
 /// What `f` answers for a generated module's text, kept under `dir` with
 /// [`CACHE`] on and answered from there while the module and the library
 /// are unchanged.
@@ -202,20 +242,7 @@ pub fn memo(
     let Some(library) = caching() else {
         return f();
     };
-    let mut h = Digest::default();
-    h.add(library.as_bytes());
-    h.add(module.as_bytes());
-    let file = dir.join("cache").join(format!("{}.txt", h.hex()));
-    if let Ok(t) = std::fs::read_to_string(&file) {
-        return Ok(t.lines().map(str::to_string).collect());
-    }
-    let lines = f()?;
-    let _ = std::fs::create_dir_all(dir.join("cache"));
-    let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
-    if std::fs::write(&tmp, lines.join("\n")).is_ok() {
-        let _ = std::fs::rename(&tmp, &file);
-    }
-    Ok(lines)
+    memo_with_library(dir, library, module, f)
 }
 
 /// Run `cases` in one Lean process; each case's observation lines, in
@@ -243,13 +270,9 @@ pub fn run(cases: &[LeanCase], dir: &Path, tag: &str) -> Result<Vec<Vec<String>>
             .map(|&i| crate::clone_case(&cases[i]))
             .collect();
         let fresh = run_uncached(&todo, dir, tag)?;
-        let _ = std::fs::create_dir_all(dir.join("cache"));
         for (&i, lines) in missing.iter().zip(fresh) {
             // Whole or not at all: a reader never sees half an observation.
-            let tmp = files[i].with_extension(format!("{}.tmp", std::process::id()));
-            if std::fs::write(&tmp, lines.join("\n")).is_ok() {
-                let _ = std::fs::rename(&tmp, &files[i]);
-            }
+            write_cache(&files[i], &lines);
             results[i] = Some(lines);
         }
     }
@@ -331,6 +354,71 @@ pub fn numbers(bits: &[u64], dir: &Path) -> Result<Vec<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn concurrent_writers_stage_to_distinct_paths() {
+        let file = Path::new("cache/entry.txt");
+        let barrier = std::sync::Barrier::new(4);
+        let paths: Vec<PathBuf> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..4)
+                .map(|_| {
+                    scope.spawn(|| {
+                        barrier.wait();
+                        let path = staging(file);
+                        // Every writer still runs when each names its path.
+                        barrier.wait();
+                        path
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        let distinct: std::collections::BTreeSet<_> = paths.iter().collect();
+        assert_eq!(distinct.len(), paths.len(), "{paths:?}");
+        for path in &paths {
+            assert_eq!(path.parent(), file.parent());
+            assert_eq!(path.extension().unwrap(), "tmp");
+        }
+    }
+
+    #[test]
+    fn concurrent_memo_writes_do_not_truncate_cache_or_leave_tmp_files() {
+        let dir = std::env::temp_dir().join(format!("difftest-leanrun-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let payload: Vec<String> = (0..120)
+            .map(|i| format!("line-{i:03} observation"))
+            .collect();
+        for round in 0..30 {
+            let module = format!("def round_{round} := ()");
+            let barrier = std::sync::Barrier::new(8);
+            std::thread::scope(|scope| {
+                for _ in 0..8 {
+                    scope.spawn(|| {
+                        barrier.wait();
+                        let got =
+                            memo_with_library(&dir, "test-lib", &module, || Ok(payload.clone()))
+                                .unwrap();
+                        assert_eq!(got, payload);
+                    });
+                }
+            });
+            let cached = memo_with_library(&dir, "test-lib", &module, || {
+                panic!("cache entry for round {round} should exist")
+            })
+            .unwrap();
+            assert_eq!(cached, payload);
+        }
+        let leftover_tmp: Vec<_> = std::fs::read_dir(dir.join("cache"))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().is_some_and(|ext| ext == "tmp"))
+            .collect();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            leftover_tmp.is_empty(),
+            "leftover tmp files: {leftover_tmp:?}"
+        );
+    }
 
     #[test]
     #[ignore = "async lane: needs the Lean toolchain"]

@@ -1,7 +1,7 @@
 # LLP 1226: GPU, graphics, and game engine last-mile convergence
 
 **Type:** Research
-**Status:** Accepted in direction, 2026-12-07
+**Status:** Implemented, 2026-12-08
 **Governs:** `gpu/`, `game/`, `apple/world/`, `apple/tool/src/build/world.rs`, `android/shell/`, `apps/plant-life/`
 **Systems:** `gpu/device/`, `gpu/metal/`, `gpu/vulkan/`, `gpu/wgpu/`, `gpu/measurements/`, `game/render-core/`, `game/3d/`, `game/asset/`, `game/asset-bake/`, `game/bake/`, `game/id-pass/`, `game/audio/`, `game/player/`, `game/music/`, `game/sound/`, `game/input/`, `game/host/`, `game/hosted/`, `game/session/`, `game/replay/`, `game/playtest/`, `game/dev/`, `game/android/`, `game/web/`, `game/fixtures/plant-life/`, `game/fixtures/greybox/`, `game/fixtures/drift/`, `game/fixtures/chronobounce/`, `game/tools/gpu-census/`, `apple/world/`, `apple/tool/`, `android/shell/`, `android/tool/`, `loop/tables/units/`
 **Related:** LLP 0000, LLP 1172, LLP 1177.010, LLP 1183, LLP 1183.008.000, LLP 1183.008.011, LLP 1183.009, LLP 1183.023, LLP 1183.024, LLP 1183.027, LLP 1183.028, LLP 1183.029, LLP 1187, LLP 1187.001, LLP 1187.002, LLP 1207, LLP 1221.000, LLP 1224.000, LLP 1225
@@ -40,3 +40,13 @@ The five real gaps affecting shipping games and real mobile/web execution today 
 | **`LLP 1226.002`** | `LLP 1187.001 B3/V5` Vulkan present draw (rotation + upsample) + Metal present upsample, P9-safe pressure hooks, and Game IO (`DeviceEvent::Pad`, Android haptics, `Player` + `EXM1` music) | `apps/plant-life`, `apps/chronobounce`, `game/fixtures/greybox` | F3 |
 | **`LLP 1226.003`** | Connected developer loop: headless playtest binaries, `Session::tape` + `FrameTimingLog`, and `LLP 1183.009 O8/O10/O11/O16` verified staged reload | `game/fixtures/drift`, `game/fixtures/plant-life`, `game/dev/` | F4 |
 | **`LLP 1226.004`** | `LLP 1187 D6` packaged shipping-scene GPU qualification, V5 rotation pixel checks, browser command-ring checks, and deterministic Apple/Android lifecycle soak | `apps/plant-life`, `apple/world`, `game/android`, `game/web` | F5 |
+
+## 3. Resolution
+
+All five Sub-RFCs (`LLP 1226.000` through `LLP 1226.004`, 17/17 properties `holds`) are implemented and verified across native Metal, Vulkan, Web, Apple, and Android surfaces:
+
+- **`LLP 1226.000` (`holds`, 2/2):** Quantized internal `RenderScale` in `exact-game-host` / `exact-game-hosted` preserving user-visible `ViewFacts` and `WorldAnchor` points, plus geometry-backed `Rgba8Unorm` GPU ID-pass rasterization (`exact-game-id-pass`) with alpha-cutout masks and exact rasterized-coverage visibility.
+- **`LLP 1226.001` (`holds`, 4/4):** Hardware `TEXTURE_COMPRESSION_ASTC` capability negotiation, Vulkan compressed block-buffer zero-initialization (`vkCmdCopyBufferToImage`), deterministic pure-integer `Z1` ASTC 4x4 baking + dual-family `EXASBND1` `AssetBundle` (`Rgba8` + `Astc4x4`), and build-to-device textured art and model-shader parity for `apps/plant-life`.
+- **`LLP 1226.002` (`holds`, 4/4):** `LLP 1187.001 B3/V5` Vulkan pre-baked SPIR-V fullscreen-triangle present draw (`0°/90°/180°/270°` + scaled upsample) and Metal `MPSImageBilinearScale` (`MPSImageEdgeMode::Clamp`) present upsampling; shared `pressure_max_hz` and P9-safe pressure hooks; cross-host `DeviceEvent::Pad` (Android, Apple, compile-time gated Web) and Android `WorldHaptic` parity; and opt-in `Sound` batch handoff to `exact-game-audio-player::Player` plus `EXM1` pre-clamp music mixing.
+- **`LLP 1226.003` (`holds`, 3/3):** Reusable `exact-game-playtest` `run_stdio_jsonl` driver with capsule export/replay, `verify_held_save`, and geometry-backed `pick_pixel`, wired as dev-only `--example playtest` binaries for `drift` and `plant-life`; opt-in `dev-observer` `Session::tape` + bounded `FrameTimingLog`; and `LLP 1183.009 O8/O10/O11/O16` verified staged reload in `game/dev/reload.mjs`.
+- **`LLP 1226.004` (`holds`, 4/4):** `LLP 1187 D6` packaged shipping-scene GPU qualification (`id-pass-geometry`, `v5-rotation-pixels`, `astc-solid-decode`, `scaled-render-view`, and packaged `Plant Life` textured/scaled/ASTC frames with release-baked shader bundles), real Web command-ring and host-script verification, shared 300-frame deterministic hostless mobile lifecycle soak with bit-identical pinned world hash across `apple/world` and `game/android`, and blocking + hardware-gated hourly qualification units registered in `loop/tables/units/`.

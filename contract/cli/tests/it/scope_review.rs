@@ -1148,3 +1148,45 @@ fn a_bare_timeline_name_joins_the_missing_names() {
     let e = contract::compile_path(&root).unwrap_err();
     assert_eq!(e.id, "contract-use-missing", "{e}");
 }
+
+#[test]
+fn resource_gate_respects_file_scope_aliases_and_isolation() {
+    let dir = Dir::new("resource-gate-scope");
+    // Colliding `fn ready` in `res.gate` binds to `panel.contract`'s `ready`,
+    // not `app.contract`'s.
+    dir.write(
+        "panel.contract",
+        "fn ready(x: string): bool = x == \"panel-only\"\ncomponent Panel\n  resource item = fetchItem() when ready(\"panel-only\") as shape string\n  view\n    text item\n",
+    );
+    let root = dir.write(
+        "app.contract",
+        "use Panel from \"./panel.contract\"\nfn ready(x: string): bool = x == \"app-only\"\ncomponent App\n  view\n    Panel()\n",
+    );
+    let text = plan(&root);
+    assert!(text.contains("\"panel-only\""), "{text}");
+    assert!(!text.contains("\"app-only\""), "{text}");
+
+    // `use ... as alias` is expanded inside `res.gate`.
+    dir.write(
+        "util.contract",
+        "fn check(x: string): bool = x == \"alias-ok\"\n",
+    );
+    dir.write(
+        "panel.contract",
+        "use check as ok from \"./util.contract\"\ncomponent Panel\n  resource item = fetchItem() when ok(\"alias-ok\") as shape string\n  view\n    text item\n",
+    );
+    let text = plan(&root);
+    assert!(text.contains("\"alias-ok\""), "{text}");
+
+    // Calling an unimported `fn` from `app.contract` inside `res.gate` is refused.
+    dir.write(
+        "panel.contract",
+        "component Panel\n  resource item = fetchItem() when appOnly(\"a\") as shape string\n  view\n    text item\n",
+    );
+    let root = dir.write(
+        "app.contract",
+        "use Panel from \"./panel.contract\"\nfn appOnly(x: string): bool = x != \"\"\ncomponent App\n  view\n    Panel()\n",
+    );
+    let e = contract::compile_path(&root).unwrap_err();
+    assert_eq!(e.id, "contract-use-missing", "{e}");
+}

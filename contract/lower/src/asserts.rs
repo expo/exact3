@@ -83,7 +83,7 @@ pub fn compile_assert_plan(
             .zip(&shared)
             .map(|(f, body)| (f.name.as_str(), (f, body)))
             .collect(),
-        fn_depth: 0,
+        fn_budget: crate::expr::FnBudget::default(),
         svg_depth: 0,
         in_dl_group: false,
         element_children: false,

@@ -28,7 +28,9 @@ exact-game-web-sound = { path = "../../web/sound" }
 exact-game-web-store = { path = "../../web/store" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+exact-game-audio-player = { workspace = true }
 exact-game-hosted = { workspace = true }
+exact-game-sound = { workspace = true }
 exact-gpu-device = { workspace = true }
 
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]

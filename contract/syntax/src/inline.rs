@@ -58,12 +58,18 @@ pub fn lifted(name: &str, n: u32) -> String {
 /// app data and open no request, the same for every instance.
 pub const DEVICE_FACTS: &[&str] = &["exactViewport", "exactPage"];
 
-/// Whether `r` reads a device fact, as a child may declare.
-pub fn reads_device(r: &ResourceDecl) -> bool {
+/// Whether `r` reads a device fact, gated or not, as a child may declare.
+pub fn device_fact(r: &ResourceDecl) -> bool {
     DEVICE_FACTS.contains(&r.source.as_str())
         && r.args.is_empty()
         && r.placeholder.is_none()
         && r.each.is_none()
+}
+
+/// Whether `r` reads an ungated device fact, which every instance shares.
+/// A gated one is its instance's own: its gate reads the instance's props.
+pub fn reads_device(r: &ResourceDecl) -> bool {
+    device_fact(r) && r.gate.is_none()
 }
 
 /// The root's name for child `component`'s device-fact resource `name`:
@@ -105,6 +111,9 @@ pub struct Expanded {
     /// Each component-owned resource lifted into `root.resources` (LLP
     /// 1191 S4b), with the use that owns it.
     pub owned: Vec<OwnedRow>,
+    /// Each component-owned resource and mutation, by its root name: the
+    /// region arm its use sits in (or none) and the instance that declares it.
+    pub requests: BTreeMap<String, (Owner, u32)>,
     /// The `root.states` owned by an instance outside every region that
     /// start with the root's own, before boot settlement: those a
     /// component-owned resource's arguments or gate read, which that
@@ -468,6 +477,7 @@ fn expand_prepared(
         extra_resources: Vec::new(),
         extra_mutations: Vec::new(),
         owned: Vec::new(),
+        requests: BTreeMap::new(),
         route_entry: None,
         instance: 0,
         capture_callers,
@@ -534,6 +544,7 @@ fn expand_prepared(
         state_instances,
         action_instances,
         owned: ctx.owned,
+        requests: ctx.requests,
         early,
     };
     (expanded, errors)
@@ -588,6 +599,8 @@ struct Ctx<'a> {
     extra_mutations: Vec<MutationDecl>,
     /// The component-owned resources among `extra_resources`.
     owned: Vec<OwnedRow>,
+    /// `Expanded::requests`.
+    requests: BTreeMap<String, (Owner, u32)>,
     /// Active declarative route arm `(route_name, entry_var)` when inlining
     /// inside an expanded `outlet` branch.
     route_entry: Option<(String, String)>,

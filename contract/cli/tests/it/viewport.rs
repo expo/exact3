@@ -451,3 +451,128 @@ component App
     assert!(r.set_display_scale(1.5).unwrap().is_some());
     assert_eq!(r.viewport().device_pixel_ratio, Some(1.5));
 }
+
+#[test]
+fn child_gated_device_fact_and_device_fact_mutation_refresh_bind_to_child() {
+    // Gated child device fact compiles with and without a same-named root state,
+    // and its gate reads the child's prop rather than the root's `active`.
+    let gated_without_root = r#"shape VP
+  width: number
+component App
+  state ready = true
+  view
+    Child(active=ready)
+component Child
+  props
+    active: bool
+  resource vp = exactViewport() when active as shape VP
+  view
+    text `${vp.width}` testId="w"
+"#;
+    contract::compile(gated_without_root).unwrap();
+
+    let gated_with_root = r#"shape VP
+  width: number
+component App
+  state active = false
+  state ready = true
+  action toggleReady
+    ready = not ready
+  view
+    column
+      button "Toggle" testId="toggle" press=toggleReady
+      Child(active=ready)
+component Child
+  props
+    active: bool
+  resource vp = exactViewport() when active as shape VP
+  view
+    text `${vp.width}` testId="w"
+"#;
+    let plan = contract::compile(gated_with_root).unwrap();
+    let gate_arg = plan.resources[0].gate.iter().next().unwrap();
+    let gate = plan.code(plan.arg(gate_arg).expr);
+    let loaded_slots: Vec<u64> = exact_runner::vm::instructions(gate)
+        .map(Result::unwrap)
+        .filter(|ins| ins.op == exact_plan::Opcode::LoadSlot)
+        .map(|ins| ins.args[0])
+        .collect();
+    let ready_slot = plan
+        .slots
+        .iter()
+        .position(|s| plan.str(s.name) == "ready")
+        .unwrap() as u64;
+    assert_eq!(loaded_slots, vec![ready_slot]);
+
+    // Child mutation refreshing a hoisted device fact compiles without a root
+    // `vp`, and with a root `vp` still refreshes `vp@Child` rather than root `vp`.
+    let refresh_without_root = r#"shape VP
+  width: number
+component App
+  view
+    Child()
+component Child
+  resource vp = exactViewport() as shape VP
+  mutation save as shape number refreshes vp
+  view
+    text `${vp.width}`
+"#;
+    let plan = contract::compile(refresh_without_root).unwrap();
+    let range = plan.mutations[0].refreshes;
+    let refreshed: Vec<&str> = plan.mutation_refreshes
+        [range.start as usize..(range.start + range.len) as usize]
+        .iter()
+        .map(|row| plan.str(plan.resources[row.resource.0 as usize].name))
+        .collect();
+    assert_eq!(refreshed, vec!["vp@Child"]);
+
+    let refresh_with_root = r#"shape VP
+  width: number
+component App
+  resource vp = loadRoot() as shape number
+  view
+    column
+      text `${vp}`
+      Child()
+component Child
+  resource vp = exactViewport() as shape VP
+  mutation save as shape number refreshes vp
+  view
+    text `${vp.width}`
+"#;
+    let plan = contract::compile(refresh_with_root).unwrap();
+    let range = plan.mutations[0].refreshes;
+    let refreshed: Vec<(&str, &str)> = plan.mutation_refreshes
+        [range.start as usize..(range.start + range.len) as usize]
+        .iter()
+        .map(|row| {
+            let r = &plan.resources[row.resource.0 as usize];
+            (plan.str(r.name), plan.str(r.source))
+        })
+        .collect();
+    assert_eq!(refreshed, vec![("vp@Child", "exactViewport")]);
+
+    // A package component may still declare a gated device fact.
+    let dir = std::env::temp_dir().join(format!("exact-pkg-gated-vp-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("node_modules/pkg/src")).unwrap();
+    std::fs::write(
+        dir.join("node_modules/pkg/package.json"),
+        r#"{"name":"pkg","exports":{"./card":"./src/card.contract"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("node_modules/pkg/src/card.contract"),
+        "shape VP\n  width: number\ncomponent Card\n  props\n    active: bool\n  resource vp = exactViewport() when active as shape VP\n  view\n    text `${vp.width}`\n",
+    )
+    .unwrap();
+    let root = dir.join("app.contract");
+    std::fs::write(
+        &root,
+        "use Card from \"pkg/card\"\ncomponent App\n  state on = true\n  view\n    Card(active=on)\n",
+    )
+    .unwrap();
+    let compiled = contract::compile_path(&root);
+    let _ = std::fs::remove_dir_all(&dir);
+    compiled.unwrap();
+}

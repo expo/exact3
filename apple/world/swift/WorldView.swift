@@ -86,6 +86,7 @@ final class WorldView: UIView {
   }
 
   private var handle: OpaquePointer?
+  private let audio = WorldAudioController()
   private var lifecycleObservers: LifecycleObservers?
   private var gamepadObservers: LifecycleObservers?
   private var suspended: Bool = false
@@ -127,6 +128,7 @@ final class WorldView: UIView {
   }
 
   deinit {
+    audio.stopSync()
     if let h = handle {
       exact_world_close(h)
     }
@@ -245,6 +247,9 @@ final class WorldView: UIView {
   }
 
   func drainWorldOutputs() {
+    if let handle {
+      audio.attachIfReady(worldHandle: handle, active: window != nil && !suspended)
+    }
     drainSurfaceRecord()
     drainAnchors()
     drainHaptics()
@@ -273,6 +278,7 @@ final class WorldView: UIView {
     let ended = endedBefore || exact_world_ended(handle)
     if ended {
       collectRefusals()
+      audio.stop()
       self.handle = nil
       lifecycleObservers = nil
       gamepadObservers = nil
@@ -384,6 +390,7 @@ final class WorldView: UIView {
     if let handle {
       exact_world_set_suspended(handle, next)
     }
+    audio.setActive(window != nil && !next)
   }
 
   private func installLifecycleObservers(for window: UIWindow) {
@@ -449,10 +456,14 @@ final class WorldView: UIView {
         }
       }
       installLifecycleObservers(for: window)
+      audio.setActive(!suspended)
       setNeedsLayout()
     } else if let handle {
       activeTouch = nil
+      audio.setActive(false)
       exact_world_set_visible(handle, false)
+    } else {
+      audio.setActive(false)
     }
   }
 

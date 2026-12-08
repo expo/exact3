@@ -29,6 +29,12 @@ exact-gpu-vulkan = { path = "../../gpu/vulkan", features = ["frame-pacing"] }
 exact-game-hosted = { workspace = true, features = ["dev-observer"] }
 
 # Either build machine: the JVM checks, and the games' Vulkan bundles (`examples/bake_shaders.rs`).
+[dev-dependencies]
+exact-game-2d = { path = "../2d" }
+exact-game-audio = { path = "../audio" }
+exact-game-audio-player = { path = "../player" }
+exact-game-sound = { path = "../sound" }
+
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dev-dependencies]
 exact-game-drift.workspace = true
 exact-game-greybox = { path = "../fixtures/greybox" }

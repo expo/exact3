@@ -17,6 +17,8 @@ impl<'src> Parser<'src> {
             names: NameSpans::default(),
             expression_ranges: Vec::new(),
             depth: 0,
+            type_depth: 0,
+            stmt_depth: 0,
             view_depth: 0,
             last: 0,
             free: Vec::new(),

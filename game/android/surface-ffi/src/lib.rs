@@ -4,6 +4,9 @@
 #![deny(unsafe_code)]
 #![cfg(target_os = "android")]
 
+mod aaudio;
+
+pub use aaudio::{open_aaudio_stream, AAudioOutputStream};
 pub use exact_android_shell::android::RawJavaVm;
 use exact_game_android::{HostedProduct, Library, Owner};
 use exact_gpu_vulkan::AndroidWindow;

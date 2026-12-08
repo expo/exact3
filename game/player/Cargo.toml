@@ -13,8 +13,10 @@ exact-game-audio.workspace = true
 exact-game-core.workspace = true
 exact-game-music = { path = "../music", optional = true }
 
-[dev-dependencies]
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 exact-game-host = { path = "../host" }
+
+[dev-dependencies]
 exact-game-hosted = { path = "../hosted" }
 exact-game-music = { path = "../music" }
 exact-game-render-core.workspace = true

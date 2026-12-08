@@ -264,6 +264,80 @@ fn authored_inert_in_the_scene() -> Result<()> {
     Ok(())
 }
 
+fn with_status_device<T>(
+    session: &str,
+    body: impl FnOnce(&mut simulator::Simulator) -> Result<T>,
+) -> Result<T> {
+    // Dropping the owned device deletes it, so a panic below leaves no device behind.
+    let mut device = simulator::Simulator::fresh_named(session)?;
+    let result = body(&mut device);
+    let cleanup = device.delete();
+    result.and_then(|value| cleanup.map(|()| value))
+}
+
+#[test]
+fn status_device_is_deleted_when_body_panics() {
+    use std::os::unix::fs::PermissionsExt as _;
+    const CHILD_ENV: &str = "EXACT_STATUS_PANIC_DELETE_CHILD";
+    if std::env::var_os(CHILD_ENV).is_some() {
+        let unwound = std::panic::catch_unwind(|| {
+            let _: Result<()> =
+                with_status_device("status-panic-test", |_| panic!("forced status unwind"));
+        });
+        assert!(unwound.is_err(), "expected forced panic");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("exact-status-panic-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let trace = dir.join("simctl.trace");
+    let pin = simulator::pin();
+    let inventory = format!(
+        r#"{{"devicetypes":[{{"identifier":"{dt}"}}],"runtimes":[{{"identifier":"{rt}","isAvailable":true,"version":"26.0","buildversion":"26A1","supportedDeviceTypes":[{{"identifier":"{dt}"}}]}}]}}"#,
+        dt = pin.device_type,
+        rt = pin.runtime,
+    );
+    let xcrun = dir.join("xcrun");
+    std::fs::write(
+        &xcrun,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nif [ \"$1\" = simctl ] && [ \"$2\" = list ]; then\n  printf '%s\\n' '{}'\nelif [ \"$1\" = simctl ] && [ \"$2\" = create ]; then\n  echo FAKE-STATUS-UDID\nfi\nexit 0\n",
+            trace.display(),
+            inventory,
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&xcrun, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut path = std::ffi::OsString::from(&dir);
+    if let Some(existing) = std::env::var_os("PATH") {
+        path.push(":");
+        path.push(existing);
+    }
+    let exe = std::env::current_exe().unwrap();
+    let status = std::process::Command::new(exe)
+        .args([
+            "--exact",
+            "status::status_device_is_deleted_when_body_panics",
+            "--nocapture",
+        ])
+        .env(CHILD_ENV, "1")
+        .env("PATH", path)
+        .status()
+        .unwrap();
+    let log = std::fs::read_to_string(&trace).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(status.success(), "child failed: {status}\n{log}");
+    assert!(
+        log.lines()
+            .any(|l| l.starts_with("simctl create exact3-status-panic-test")),
+        "missing create in trace:\n{log}"
+    );
+    assert!(
+        log.lines().any(|l| l == "simctl delete FAKE-STATUS-UDID"),
+        "missing delete of created device ID on panic unwind:\n{log}"
+    );
+}
+
 #[test]
 #[ignore = "builds status fixtures and reads their transitions on an owned simulator"]
 fn status_announcements_follow_accessibility_exposure() -> Result<()> {
@@ -272,17 +346,8 @@ fn status_announcements_follow_accessibility_exposure() -> Result<()> {
         .join("target/status-observer")
         .join(std::process::id().to_string());
     let fixtures = status_products(&out)?;
-    let pin = simulator::pin();
-    eprintln!("{}", pin.validate(&simctl(simulator::INVENTORY_ARGS)?)?);
-    let id = simctl(&[
-        "create",
-        &format!("exact3-status-{}", std::process::id()),
-        pin.device_type,
-        pin.runtime,
-    ])?;
-    let result = (|| {
-        simctl(&["boot", &id])?;
-        simctl(&["bootstatus", &id, "-b"])?;
+    with_status_device(&format!("status-{}", std::process::id()), |device| {
+        let id = device.id.clone();
         for (_, product) in &fixtures {
             observer::install(&id, &product.bundle)?;
         }
@@ -376,9 +441,7 @@ fn status_announcements_follow_accessibility_exposure() -> Result<()> {
         } else {
             Err(failures.join("\n").into())
         }
-    })();
-    let cleanup = simulator::dispose(&id);
-    result.and(cleanup)
+    })
 }
 
 fn status_products(out: &Path) -> Result<Vec<(&'static str, Product)>> {

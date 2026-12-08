@@ -9,6 +9,7 @@
 //! native calls, so this crate holds no unsafe code.
 #![forbid(unsafe_code)]
 
+mod audio;
 mod facts;
 mod host;
 mod hosted;
@@ -24,6 +25,7 @@ mod save;
 #[cfg(any(target_os = "android", target_os = "linux"))]
 mod vulkan;
 
+pub use audio::{MobileAudioController, INITIAL_AUDIO_BACKOFF, MAX_AUDIO_BACKOFF};
 #[cfg(target_os = "android")]
 pub use exact_android_shell::android;
 pub use exact_android_shell::boundary::Surface as SurfaceStage;

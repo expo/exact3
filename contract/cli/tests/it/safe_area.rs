@@ -91,6 +91,85 @@ fn a_route_opted_out_of_its_top_starts_under_the_bar() {
     assert_eq!(y(&runner, "hero-text").0, 106.0);
 }
 
+/// `auto`, the row's initial value as `contract vocab` lists it, is a
+/// keyword of the row's bits like `none`: written alone or as a ternary's
+/// arm, every edge is cleared, as with nothing written.
+#[test]
+fn auto_clears_every_edge_alone_or_as_a_ternary_arm() {
+    for safe in [
+        r#"-exact-safe-area="auto""#,
+        r#"-exact-safe-area=(e.id == 99 ? "top" : "auto")"#,
+    ] {
+        let mut runner = boot(safe);
+        covered(&mut runner);
+        assert_eq!(
+            y(&runner, "hero").0,
+            0.0,
+            "{safe}: the background under the bar"
+        );
+        assert_eq!(
+            y(&runner, "hero-text").0,
+            106.0,
+            "{safe}: its text below it"
+        );
+        assert_eq!(edges(safe), COVER, "{safe}: every edge cleared");
+    }
+    // The probe tells each edge apart: one keyword leaves that edge alone.
+    for (i, edge) in ["top", "right", "bottom", "left"].into_iter().enumerate() {
+        let mut want = COVER;
+        want[i] = 0.0;
+        let safe = format!("-exact-safe-area=\"{edge}\"");
+        assert_eq!(edges(&safe), want, "{safe}");
+    }
+}
+
+/// A host cover's four edges, top right bottom left, each its own figure.
+const COVER: [f32; 4] = [11.0, 13.0, 17.0, 19.0];
+
+/// The clearance a route given `safe` lays out on each edge, top right
+/// bottom left, under [`COVER`]: where a child that fills the route sits
+/// inside it.
+fn edges(safe: &str) -> [f32; 4] {
+    let source = format!("routes nav\n  home \"/\"\n\ncomponent App\n  view\n    main navigationKey=`${{top(nav).id}}` width=\"100%\" height=\"100%\"\n      for e in stack(nav) key=e.id\n        column navigationKey=`${{e.id}}` {safe} testId=\"route\" position=\"absolute\" inset=0\n          column flex-grow=1 testId=\"fill\"\n");
+    let plan = contract::compile(&source).unwrap_or_else(|e| panic!("{e}"));
+    let plan = Plan::decode(&plan.encode()).unwrap();
+    let mut runner =
+        Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
+    let kernel = runner.kernel_mut();
+    let route = kernel.find_by_test_id("route")[0];
+    let id = kernel.node_by_key(route).unwrap().id;
+    kernel.set_local_insets(id, Some(COVER)).unwrap();
+    kernel
+        .set_host_cover(id, Some(HostCover::Edges(COVER)))
+        .unwrap();
+    kernel
+        .compute_layout(1, Offer::definite(390.0, 844.0))
+        .unwrap();
+    let outer = kernel.node_by_key(route).unwrap().frame;
+    let fill = (kernel.node_by_key(kernel.find_by_test_id("fill")[0]))
+        .unwrap()
+        .frame;
+    [
+        fill.y,
+        outer.width - fill.x - fill.width,
+        outer.height - fill.y - fill.height,
+        fill.x,
+    ]
+}
+
+/// A row of keyword bits whose keywords do not list `auto` still refuses it,
+/// naming its own keywords.
+#[test]
+fn a_keyword_row_without_auto_refuses_it_with_its_keywords() {
+    for value in [r#""auto""#, r#"(1 == 2 ? "normal" : "auto")"#] {
+        let source =
+            format!("component App\n  view\n    text \"1\" font-variant-numeric={value}\n");
+        let e = contract::compile(&source).unwrap_err();
+        assert_eq!(e.id, "lower-attr-value", "{value}: {e}");
+        assert!(e.message.contains("tabular-nums"), "{value}: {}", e.message);
+    }
+}
+
 #[test]
 fn the_opt_out_belongs_to_a_content_owner() {
     let source = r#"component App

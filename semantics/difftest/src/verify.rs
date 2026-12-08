@@ -77,8 +77,14 @@ pub fn run(file: &Path, options: &Options) -> Result<bool, String> {
     let mut authored = Vec::new();
     let files = test_files(&file);
     for path in &files {
-        let Ok(text) = std::fs::read_to_string(path) else {
-            continue;
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => {
+                println!("SCRIPT {}: {e}", show(path));
+                ok = false;
+                continue;
+            }
         };
         match contract::tests(&text)
             .and_then(|tests| contract::properties(&text).map(|p| (tests, p)))
@@ -470,7 +476,7 @@ fn verify_js(
             .collect();
         let cases: Vec<_> = selected.iter().map(|l| l.scripted.case.clone()).collect();
         let verdicts = js::check(&compiler, &cases, 16, "verify")?;
-        let mut passed = js::report(&compiler, &cases, &verdicts, None, false, true)?;
+        let mut passed = js::report(&compiler, &cases, &verdicts, None, false, true, true)?;
         let always: Vec<_> = properties
             .iter()
             .filter(|p| p.kind == PropertyKind::Always)
@@ -1142,5 +1148,18 @@ mod tests {
             ["other.contract", "other.test.contract"]
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn verify_refuses_an_existing_test_sidecar_with_invalid_utf8() {
+        let dir = std::env::temp_dir().join(format!("difftest-verify-utf8-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let app = dir.join("app.contract");
+        std::fs::write(&app, "component App\n  view\n    text \"hello\"\n").unwrap();
+        std::fs::write(dir.join("app.test.contract"), [0xff, 0xfe, 0x00]).unwrap();
+        let ok = super::run(&app, &super::Options::default()).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!ok, "invalid UTF-8 test sidecar must fail verify");
     }
 }

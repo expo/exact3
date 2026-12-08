@@ -71,6 +71,10 @@ impl RenderedWorld {
         at: WallTime,
     ) -> Result<Made<AppleDeviceEvent>, Refusal> {
         hosted.into_made_with(kept, at, move |inner| {
+            if let Some(audio) = inner.audio_output() {
+                *sides.audio.lock().unwrap_or_else(|e| e.into_inner()) = Some(audio);
+                (sides.wake)();
+            }
             let mut rendered = Self {
                 inner,
                 sides,

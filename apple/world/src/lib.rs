@@ -88,11 +88,15 @@ pub type AnchorSlot = Arc<Mutex<Option<Vec<WorldAnchor>>>>;
 /// Bounded FIFO haptic queue drained by the main thread on wakeup.
 pub type HapticQueue = Arc<Mutex<Vec<WorldHaptic>>>;
 
+/// Optional session-owned real-time audio pull node (`LLP 1227 D2`, `P9`, `P12`).
+pub type AudioSlot = Arc<Mutex<Option<Arc<dyn exact_game_host::AudioPull>>>>;
+
 /// A session's side channels, handed to a registered world's constructor.
 #[derive(Clone)]
 pub struct Sides {
     pub anchors: AnchorSlot,
     pub haptics: HapticQueue,
+    pub audio: AudioSlot,
     pub wake: Arc<dyn Fn() + Send + Sync>,
     /// Optional per-session non-fatal fault sink (LLP 1209.004 D1, LLP 1221.000 D3.3).
     pub fault_sink: Option<Arc<dyn Fn(&str) + Send + Sync>>,
@@ -113,6 +117,7 @@ impl Sides {
         Self {
             anchors: Arc::default(),
             haptics: Arc::default(),
+            audio: Arc::default(),
             wake,
             fault_sink: None,
             shaders: None,
@@ -235,6 +240,7 @@ pub struct WorldSession {
     stashed_record: Mutex<Option<String>>,
     anchors: AnchorSlot,
     haptics: HapticQueue,
+    audio: AudioSlot,
     status: Arc<Status>,
     thread: Option<JoinHandle<()>>,
 }
@@ -656,6 +662,7 @@ impl WorldSession {
             stashed_record: Mutex::new(None),
             anchors: sides.anchors,
             haptics: sides.haptics,
+            audio: sides.audio,
             status,
             thread: Some(thread),
         })
@@ -770,8 +777,21 @@ impl WorldSession {
         self.view_state.lock().unwrap_or_else(|e| e.into_inner()).2
     }
 
+    /// Returns the world's opt-in real-time audio render node, or `None` for
+    /// silent worlds (`LLP 1227 D2`, `P9`).
+    pub fn audio_output(&self) -> Option<Arc<dyn exact_game_host::AudioPull>> {
+        self.audio
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(Arc::clone)
+    }
+
     /// Updates visibility from `didMoveToWindow`.
     pub fn set_visible(&self, visible: bool) -> bool {
+        if let Some(audio) = self.audio_output() {
+            audio.set_pause_bit(exact_game_host::PAUSE_HIDDEN, !visible);
+        }
         let at = self.clocks.wall();
         self.handle().visible(visible, at).is_ok()
     }
@@ -779,6 +799,9 @@ impl WorldSession {
     /// Suspends or resumes simulation stepping on app lifecycle edges. A
     /// suspension saves (A14).
     pub fn set_suspended(&self, suspended: bool) -> bool {
+        if let Some(audio) = self.audio_output() {
+            audio.set_pause_bit(exact_game_host::PAUSE_INTERRUPTED, suspended);
+        }
         let at = self.clocks.wall();
         let mut h = self.handle();
         if suspended {

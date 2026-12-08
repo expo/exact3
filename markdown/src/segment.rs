@@ -6,7 +6,7 @@
 use std::borrow::Cow;
 
 use crate::block::BlockKind;
-use crate::inline::{angle_destination, decode_destination};
+use crate::inline::{angle_destination, decode_destination, titled_destination};
 use crate::style::{analyze, Replacement};
 
 /// Who serves an embed.
@@ -133,19 +133,26 @@ pub(crate) fn figure(text: &str) -> Option<(&str, Cow<'_, str>, bool)> {
         return None;
     }
     let target = target.trim_start_matches([' ', '\t', '\n', '\r']);
+    if !target.ends_with(')') {
+        return None;
+    }
+    let cs: Vec<_> = target.char_indices().collect();
     let target = if target.starts_with('<') {
-        let cs: Vec<_> = target.char_indices().collect();
         let (close, range) = angle_destination(&cs, 0, cs.len())?;
         if close + 1 != cs.len() {
             return None;
         }
         decode_destination(&target[range])
     } else {
-        let target = target.strip_suffix(')')?;
+        let target = match titled_destination(&cs, 0, cs.len()) {
+            Some((close, _)) if close + 1 != cs.len() => return None,
+            Some((_, range)) => &target[range],
+            None => target.strip_suffix(')')?,
+        };
         if target.contains([')', '(']) {
             return None;
         }
-        Cow::Borrowed(target.split_whitespace().next().unwrap_or(""))
+        decode_destination(target.split_whitespace().next().unwrap_or(""))
     };
     if !image
         && (target.is_empty()
@@ -508,4 +515,25 @@ fn plain_in(source: &str, within: std::ops::Range<usize>, atoms: &crate::Atoms) 
     }
     out.push_str(&source[clamp(at)..within.end]);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn standalone_figure_and_inline_image_decode_escaped_destination_identically() {
+        let src = "![a](img\\_1.png \"smile :)\")";
+        let segs = segments(src, 1024);
+        let fig_src = segs.iter().find_map(|s| match s {
+            Segment::Image { src, .. } => Some(src.as_ref()),
+            _ => None,
+        });
+        assert_eq!(fig_src, Some("img_1.png"));
+        let inline_target = crate::style(src, None)
+            .spans
+            .into_iter()
+            .find_map(|s| (!s.href.is_empty()).then_some(s.href));
+        assert_eq!(inline_target.as_deref(), Some("img_1.png"));
+    }
 }

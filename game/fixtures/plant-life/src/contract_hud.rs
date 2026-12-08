@@ -1145,6 +1145,18 @@ pub fn hosted_with_assets_for(
     session
         .devices(crate::drawn::bindings())
         .map_err(|why| exact_game_host::Refusal(why.to_string()))?;
+    let audio_bank = crate::host::sounds();
+    let audio_node = exact_game_audio_player::AudioRenderNode::new(
+        audio_bank.encode(),
+        crate::balance::HZ,
+        1,
+        false,
+    )?;
+    let audio_sender = audio_node.sender();
+    let sound_reader = session.reader();
+    let mut sound = exact_game_sound::Sound::new(&audio_bank, sound_reader);
+    let mut open_rate = 0u32;
+
     let cue_reader = session.reader();
     let shared = std::rc::Rc::new(std::cell::RefCell::new((HudProjector::default(), 0u64)));
     let for_haptics = std::rc::Rc::clone(&shared);
@@ -1154,6 +1166,28 @@ pub fn hosted_with_assets_for(
         exact_game_hosted::HostedWorld::new(session, bundle.map(<[u8]>::to_vec))?
             .with_posts(plant_life_post)
             .with_absence(plant_life_absence)
+            .with_audio_output(audio_node)
+            .with_sound_sink(move |session| {
+                let hw_rate = audio_sender.active_sample_rate();
+                if hw_rate == 0 {
+                    if open_rate != 0 {
+                        sound.close();
+                        open_rate = 0;
+                    }
+                    return;
+                }
+                if open_rate != hw_rate {
+                    sound.open(hw_rate);
+                    open_rate = hw_rate;
+                }
+                let reader = sound.reader().clone();
+                let _ = session.take(&reader, &mut |sim, unread| {
+                    crate::host::with_heard(unread, |heard| sound.take(sim, heard));
+                    if !sound.output.is_empty() {
+                        let _ = audio_sender.try_push(sim.tick().0, &sound.output);
+                    }
+                });
+            })
             .with_haptics(move |session| {
                 let mut state = for_haptics.borrow_mut();
                 let (projector, last_history) = &mut *state;

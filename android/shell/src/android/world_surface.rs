@@ -181,7 +181,7 @@ unsafe extern "system" fn world_key<'local, P: Product>(
 ) -> jboolean {
     env.with_env(|env| -> Result<jboolean> {
         if handle == 0 || event.is_null() {
-            return Ok(0);
+            return Ok(false);
         }
         let activity = unsafe { &mut *(handle as *mut Activity) };
         crate::events::world_key(env, &event, P::claims_key, |input| {
@@ -200,7 +200,7 @@ unsafe extern "system" fn world_generic_motion<'local>(
 ) -> jboolean {
     env.with_env(|env| -> Result<jboolean> {
         if handle == 0 || event.is_null() {
-            return Ok(0);
+            return Ok(false);
         }
         let activity = unsafe { &mut *(handle as *mut Activity) };
         crate::events::world_generic_motion(env, &event, |input| activity.surface.main.input(input))

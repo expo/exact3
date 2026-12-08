@@ -79,6 +79,19 @@ pub(crate) fn check_component(
     owners: Option<&[Owner]>,
     sink: &mut Sink,
 ) -> ComponentTypes {
+    check_component_with(c, types, owners, &[], sink)
+}
+
+/// [`check_component`], an untyped action parameter taking the type
+/// `inferred` gives it (by action, then parameter) where it has one: what the
+/// expanded root's uses inferred, when the root is checked again as written.
+pub(crate) fn check_component_with(
+    c: &Component,
+    types: &Types,
+    owners: Option<&[Owner]>,
+    inferred: &[Vec<Ty>],
+    sink: &mut Sink,
+) -> ComponentTypes {
     let shapes = &types.shapes;
     let mut ct = ComponentTypes {
         name: c.name.clone(),
@@ -189,7 +202,7 @@ pub(crate) fn check_component(
         }
     }
     // Actions: parameters (declared or `?`), then refine slots from writes.
-    for a in &c.actions {
+    for (ai, a) in c.actions.iter().enumerate() {
         let mut params = Vec::new();
         for p in &a.params {
             params.push(match &p.ty {
@@ -199,7 +212,10 @@ pub(crate) fn check_component(
                         &format!("parameter `{}` of action `{}`", p.name, a.name),
                     ))
                 }
-                None => Ty::Unknown,
+                None => (inferred.get(ai))
+                    .and_then(|action| action.get(params.len()))
+                    .cloned()
+                    .unwrap_or(Ty::Unknown),
             });
         }
         ct.actions.push(params);
@@ -725,7 +741,11 @@ fn refine_element_handlers(
                         {
                             return err(
                                 "type-argument",
-                                format!("`{name}` expects `{}`, given `{t}`", ct.actions[ai][i]),
+                                format!(
+                                    "`{name}` expects `{}`, given `{t}`{}",
+                                    ct.actions[ai][i],
+                                    super::enums::rejection(&ct.actions[ai][i], arg)
+                                ),
                                 arg.span(),
                             );
                         }
@@ -1170,7 +1190,8 @@ pub(crate) fn action_call(
             return err(
                 "type-argument",
                 format!(
-                    "`{name}` expects `{pt}`, given `{t}`{}",
+                    "`{name}` expects `{pt}`, given `{t}`{}{}",
+                    super::enums::rejection(pt, arg),
                     crate::shadows::note(name, Some(scope.component()), shapes)
                 ),
                 arg.span(),

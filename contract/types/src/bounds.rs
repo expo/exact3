@@ -8,24 +8,98 @@
 //! runner's `MAX_VALUE_DEPTH` becomes a rule every target checks once.
 
 use crate::{err, Shapes, Ty, TypeError};
-use contract_syntax::Span;
+use contract_syntax::{Span, TypeExpr};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The deepest a value may nest: the runner's `MAX_VALUE_DEPTH`.
 pub const MAX_TYPE_DEPTH: u32 = 64;
 
+/// An option or list around a type, as [`Shapes::resolve_unbounded`] peels it.
+enum Wrapper {
+    Option,
+    List,
+    Bounded(u32),
+}
+
 impl Shapes {
+    /// Resolve `t` before [`Shapes::bounded`] measures it. The options and
+    /// lists around a type are peeled in a loop, so a deep chain of them
+    /// takes no native frame for each.
+    pub(crate) fn resolve_unbounded(&self, mut t: &TypeExpr) -> Result<Ty, TypeError> {
+        let mut wrappers = Vec::new();
+        let mut ty = loop {
+            match t {
+                TypeExpr::Option(inner, _) => {
+                    wrappers.push(Wrapper::Option);
+                    t = inner;
+                }
+                TypeExpr::List(inner, _) => {
+                    wrappers.push(Wrapper::List);
+                    t = inner;
+                }
+                TypeExpr::BoundedList(inner, maximum, _) => {
+                    wrappers.push(Wrapper::Bounded(maximum.get()));
+                    t = inner;
+                }
+                TypeExpr::Enum(values, _) => break Ty::Enum(values.clone()),
+                TypeExpr::Id(entity, carrier, _) => break Ty::Id(entity.clone(), *carrier),
+                TypeExpr::Named(n, span) => {
+                    break match n.as_str() {
+                        "number" => Ty::Number,
+                        "string" => Ty::String,
+                        "bool" => Ty::Bool,
+                        "unit" => Ty::Unit,
+                        other if self.map.contains_key(other) => Ty::Record(other.to_string()),
+                        other if self.tagged_enums.contains_key(other) => {
+                            Ty::TaggedEnum(other.to_string())
+                        }
+                        // Bare `action` is an action prop of inferred arity
+                        // (LLP 1006 §2). Near-prefix names are ordinary
+                        // unknown types, never action typos accepted silently.
+                        "action" => Ty::Action(None),
+                        other => return Err(self.unknown_type(other, *span)),
+                    };
+                }
+                TypeExpr::Action(None, _) if self.map.contains_key("action") => {
+                    break Ty::Record("action".into())
+                }
+                TypeExpr::Action(None, _) => break Ty::Action(None),
+                TypeExpr::Action(Some(ps), _) => break self.resolve_action_ty(ps)?,
+                TypeExpr::Infer(span) => {
+                    return err(
+                        "type-inferred-shape",
+                        "cannot infer shape here: declare `source` shape or write `as shape T`",
+                        *span,
+                    );
+                }
+            }
+        };
+        for wrapper in wrappers.into_iter().rev() {
+            ty = match wrapper {
+                Wrapper::Option => Ty::Option(Box::new(ty)),
+                Wrapper::List => Ty::List(Box::new(ty)),
+                Wrapper::Bounded(maximum) => Ty::BoundedList(Box::new(ty), maximum),
+            };
+        }
+        Ok(ty)
+    }
+
     /// How deep a value of `t` can nest: 0 for a scalar, one more than what
     /// it holds for an option, list or record. `?` and an action are 0. A
     /// shape not yet measured counts 1, the least it can be.
-    pub fn depth(&self, t: &Ty) -> u32 {
-        match t {
-            Ty::Option(inner) | Ty::List(inner) | Ty::BoundedList(inner, _) => {
-                1 + self.depth(inner)
-            }
-            Ty::Record(name) | Ty::TaggedEnum(name) => self.depths.get(name).copied().unwrap_or(1),
-            _ => 0,
+    pub fn depth(&self, mut t: &Ty) -> u32 {
+        let mut wrappers = 0;
+        while let Ty::Option(inner) | Ty::List(inner) | Ty::BoundedList(inner, _) = t {
+            wrappers += 1;
+            t = inner;
         }
+        wrappers
+            + match t {
+                Ty::Record(name) | Ty::TaggedEnum(name) => {
+                    self.depths.get(name).copied().unwrap_or(1)
+                }
+                _ => 0,
+            }
     }
 
     /// Measure every shape once its fields are known; shapes are acyclic
@@ -109,13 +183,15 @@ impl Shapes {
 }
 
 /// What the first option directly inside an option in `t` holds.
-fn option_in_option(t: &Ty) -> Option<&Ty> {
-    match t {
-        Ty::Option(inner) => match &**inner {
-            Ty::Option(held) => Some(held),
-            inner => option_in_option(inner),
-        },
-        Ty::List(inner) | Ty::BoundedList(inner, _) => option_in_option(inner),
-        _ => None,
+fn option_in_option(mut t: &Ty) -> Option<&Ty> {
+    loop {
+        match t {
+            Ty::Option(inner) => match &**inner {
+                Ty::Option(held) => return Some(held),
+                next => t = next,
+            },
+            Ty::List(inner) | Ty::BoundedList(inner, _) => t = inner,
+            _ => return None,
+        }
     }
 }

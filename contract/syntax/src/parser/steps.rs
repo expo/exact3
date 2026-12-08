@@ -547,7 +547,7 @@ impl Parser<'_> {
         self.expect_punct("==")?;
         let token = self.next();
         let value = match token.kind {
-            TokenKind::Str(s) => json_string(&s),
+            TokenKind::Str(s) => super::json::json_string(&s),
             // A number too large for a double is no JSON the driver reads back.
             TokenKind::Number(n) if n.is_finite() => format!("{n}"),
             TokenKind::Punct("-") if matches!(self.peek_kind(), TokenKind::Number(n) if n.is_finite()) => {
@@ -581,49 +581,6 @@ impl Parser<'_> {
             );
         }
         Ok(format!("until state {path} == {value} within {ms}"))
-    }
-
-    /// A JSON value from its tokens, as JSON text: a request's body. Its
-    /// brackets may span lines.
-    fn json_value(&mut self, expected: bool) -> R<String> {
-        let token = self.next();
-        Ok(match token.kind {
-            TokenKind::Punct(open @ ("{" | "[")) => {
-                let close = if open == "{" { "}" } else { "]" };
-                let mut out = String::from(open);
-                while !self.eat_punct(close) {
-                    if out.len() > 1 {
-                        self.expect_punct(",")?;
-                        out.push(',');
-                    }
-                    if open == "{" {
-                        out.push_str(&json_string(&self.str_lit("a key")?));
-                        self.expect_punct(":")?;
-                        out.push(':');
-                    }
-                    out.push_str(&self.json_value(expected)?);
-                }
-                out.push_str(close);
-                out
-            }
-            TokenKind::Str(s) => json_string(&s),
-            TokenKind::Number(_) if expected => self.number_spelling(token.span).to_owned(),
-            TokenKind::Number(n) => format!("{n}"),
-            TokenKind::Punct("-") if matches!(self.peek_kind(), TokenKind::Number(_)) => {
-                format!("-{}", self.json_value(expected)?)
-            }
-            TokenKind::Ident(w) if w == "true" || w == "false" || w == "null" => w,
-            other => {
-                return Err(SyntaxError {
-                    id: "syntax-expected-step",
-                    message: format!(
-                        "a request's body is JSON (an object, a list, a string, a number, true, false or null), not {}",
-                        describe(&other)
-                    ),
-                    span: token.span,
-                })
-            }
-        })
     }
 
     pub(super) fn step(&mut self) -> R<Step> {
@@ -1339,21 +1296,6 @@ impl Parser<'_> {
         self.newline()?;
         Ok(step)
     }
-}
-
-/// A string as JSON writes it.
-fn json_string(s: &str) -> String {
-    let mut out = String::from('"');
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
 }
 
 /// A drag's `during` op is a read or the clock, not a second finger.

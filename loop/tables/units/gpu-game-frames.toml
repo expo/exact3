@@ -1,7 +1,8 @@
 check = "cargo test --manifest-path game/Cargo.toml -p exact-gpu-census --test frames -- --ignored --nocapture"
+builds = "Cargo builds exact-gpu-census frames qualification against the Metal executor and wgpu reference."
 gate = false
 platform = "macos"
 exclusive = ["build-directory"]
-paths = ["game/tools/gpu-census", "gpu/bake", "gpu/manifest", "gpu/metal", "gpu/wgpu", "gpu/device", "game/render-core", "game/2d", "game/3d", "game/post", "game/tiles", "game/core"]
-requires = ["xcrun -f metal", "xcrun -f metallib", '''xcrun swift -module-cache-path gpu/target/metal-probe -e 'import Metal; import Darwin; guard #available(macOS 14.0, *), let d = MTLCreateSystemDefaultDevice(), d.makeCommandQueue() != nil else { fputs("Metal device unavailable\n", stderr); exit(1) }'''']
-reason = "Draw a planar and a spatial scene, stepped 30 ticks with no window, on the reference from the WGSL the engine assembles and on the Metal executor from the keys of the scene's own baked bundle, byte for byte; and refuse by name a sprite selection removed from the bundle."
+paths = ["game/tools/gpu-census", "gpu/bake", "gpu/manifest", "gpu/metal", "gpu/wgpu", "gpu/device", "game/render-core", "game/2d", "game/3d", "game/post", "game/tiles", "game/core", "game/id-pass", "game/asset-bake", "game/bake", "game/host", "game/hosted", "game/fixtures/plant-life"]
+requires = ["xcrun -f metal", "xcrun -f metallib", '''xcrun swift -module-cache-path gpu/target/metal-probe -e 'import Metal; import Darwin; guard #available(macOS 14.0, *), let d = MTLCreateSystemDefaultDevice(), d.makeCommandQueue() != nil else { fputs("Metal device unavailable\n", stderr); exit(1) }' ''']
+reason = "Draw planar, spatial, geometry-backed Rgba8Unorm ID-pass, V5 four-quadrant rotation, ASTC 4x4 decode, RenderScale::Medium, and packaged Plant Life textured/scaled/ASTC scenes on the reference and on the Metal executor from release-baked bundles under LLP 1187 D6, refusing seeded mutations and missing shader keys."

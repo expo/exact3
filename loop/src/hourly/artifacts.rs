@@ -1223,8 +1223,13 @@ exec xcrun "$@"
             unit.is_some_and(|unit| unit.exclusive.iter().any(|r| r == "build:android-tool-apk"));
         self.carrier_cache = resources.iter().any(|r| r == "cache:carrier");
     }
+    /// Whether `text` is a root-workspace `cargo build` that `Guard::prepare` runs through
+    /// `Plan::build` inside the wrapper's private target directory rather than a shared shell step.
+    pub(crate) fn is_private_workspace_build(text: &str) -> bool {
+        parse(text).is_some_and(|c| c.words[1] == "build" && c.manifest.is_none())
+    }
     pub fn prepare(&mut self, text: &str, deadline: Instant) -> Result<Output, PhaseError> {
-        if parse(text).is_some_and(|c| c.words[1] == "build" && c.manifest.is_none()) {
+        if Self::is_private_workspace_build(text) {
             let start = Instant::now();
             let target = self.target.as_deref();
             let plan =
@@ -1248,6 +1253,9 @@ exec xcrun "$@"
         }
         command.env("EXACT_HOURLY_GUARD_ROOT", &self.root);
         command.env_remove("EXACT_HOURLY_SHARED_TARGET");
+        // A row creates and deletes its own device; a borrowed one would be shared by every
+        // row the simulator pool admits beside it.
+        command.env_remove("EXACT_TEST_BOOTED_SIMULATOR");
         if std::env::var_os(crate::process::HOURLY_CHILD_GROUPS).is_none() {
             command.env(crate::process::HOURLY_CHILD_GROUPS, self.directory.path().join("groups"));
         }

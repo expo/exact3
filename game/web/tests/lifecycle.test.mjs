@@ -9,7 +9,7 @@ import { session } from './away-harness.mjs';
 import { compile, deferred, turns } from './lifecycle-cases.mjs';
 
 const sources = { host: await readFile('game/web/host.mjs', 'utf8'), sound: await readFile('game/web/sound.mjs', 'utf8') };
-const flags = { LOOKS: false, SOUND: false, ASSETS: false, MARKS: false, BRIDGE: false, EMBED: false };
+const flags = { LOOKS: false, SOUND: false, ASSETS: false, MARKS: false, BRIDGE: false, EMBED: false, GAMEPAD: false };
 
 function target(extra = {}) {
   const map = new Map();

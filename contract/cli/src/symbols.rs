@@ -777,8 +777,28 @@ impl<'a> Resolver<'a> {
             for r in &c.resources {
                 self.graph
                     .source(&r.source, self.file.names.sources[&r.span]);
-                for arg in &r.args {
-                    self.expr(arg);
+                // Over a list, the arguments and the key read the element.
+                if let Some(each) = &r.each {
+                    self.expr(&each.list);
+                    let ty = match self.infer(&each.list) {
+                        Ty::List(item) | Ty::BoundedList(item, _) => *item,
+                        _ => Ty::Unknown,
+                    };
+                    self.local("local", &each.item, self.file.names.name(each.span), ty);
+                    if let Some(key) = &each.key {
+                        self.expr(key);
+                    }
+                    for arg in &r.args {
+                        self.expr(arg);
+                    }
+                    self.pop_local();
+                } else {
+                    for arg in &r.args {
+                        self.expr(arg);
+                    }
+                }
+                if let Some(gate) = &r.gate {
+                    self.expr(gate);
                 }
                 // `empty(…)` is the compiler's constant, not a source
                 // (LLP 1054.000.002 D2).
@@ -797,6 +817,9 @@ impl<'a> Resolver<'a> {
             }
             for m in &c.mutations {
                 self.ty(&m.shape);
+                for (name, span) in &m.refreshes {
+                    self.target(&["resource"], name, *span);
+                }
                 if let Some((name, span)) = &m.then {
                     self.name(name, self.file.names.name(*span));
                 }
@@ -828,6 +851,16 @@ impl<'a> Resolver<'a> {
                     self.expr(e);
                 }
                 self.name(&t.timer.1, self.file.names.name(t.timer.2));
+            }
+            for q in &c.sequences {
+                for e in (q.gate.iter().chain(&q.key).chain([&q.tracks]))
+                    .chain(q.options.iter().map(|(_, e, _)| e))
+                {
+                    self.expr(e);
+                }
+                if let Some((ended, span)) = &q.ended {
+                    self.name(ended, *span);
+                }
             }
             // A provided name is a declaration; its value reads the
             // component's scope (a bare name reads the name it spells).
@@ -1010,7 +1043,7 @@ impl<'a> Resolver<'a> {
                 } => {
                     self.expr(list);
                     let ty = match self.infer(list) {
-                        Ty::List(t) => *t,
+                        Ty::List(t) | Ty::BoundedList(t, _) => *t,
                         _ => Ty::Unknown,
                     };
                     self.local("local", var, self.file.names.name(*span), ty);
@@ -1145,7 +1178,7 @@ impl<'a> Resolver<'a> {
                         // A `map`/`filter` callback's item and index (LLP 1017.003).
                         Expr::Arrow { params, body, span } if i == 1 => {
                             let item = match self.infer(&args[0]) {
-                                Ty::List(t) => *t,
+                                Ty::List(t) | Ty::BoundedList(t, _) => *t,
                                 _ => Ty::Unknown,
                             };
                             for (p, t) in params.iter().zip([item, Ty::Number]) {

@@ -25,8 +25,15 @@ struct Ready {
     plan: String,
 }
 
+/// Why a case was not prepared for Lean.
+enum PrepFailure {
+    Refused(String),
+    Emit(String),
+    Unsupported(String),
+}
+
 /// A case, ready for Lean or why not.
-type Entry = (Case, Option<Ready>, Option<String>);
+type Entry = (Case, Option<Ready>, Option<PrepFailure>);
 
 /// What one case's check reported.
 #[derive(Default)]
@@ -296,7 +303,12 @@ fn category(line: &str) -> String {
 }
 
 /// Run the cases; print divergences and categories; whether all agreed.
-pub fn run(cases: Vec<Case>, batch: usize, tag: &str) -> Result<bool, String> {
+pub fn run(
+    cases: Vec<Case>,
+    batch: usize,
+    tag: &str,
+    strict_refusals: bool,
+) -> Result<bool, String> {
     leanrun::build()?;
     let mut prepared: Vec<Entry> = Vec::new();
     for (i, case) in cases.into_iter().enumerate() {
@@ -312,9 +324,16 @@ pub fn run(cases: Vec<Case>, batch: usize, tag: &str) -> Result<bool, String> {
                 };
                 prepared.push((case, Some(ready), None));
             }
-            Err(Verdict::Refused(e)) => prepared.push((case, None, Some(format!("refused: {e}")))),
-            Err(Verdict::Emit(e)) => prepared.push((case, None, Some(format!("emit: {e}")))),
-            Err(_) => prepared.push((case, None, Some("not prepared".into()))),
+            Err(Verdict::Refused(e)) => prepared.push((case, None, Some(PrepFailure::Refused(e)))),
+            Err(Verdict::Emit(e)) => prepared.push((case, None, Some(PrepFailure::Emit(e)))),
+            Err(Verdict::Unsupported(why)) => {
+                prepared.push((case, None, Some(PrepFailure::Unsupported(why))))
+            }
+            Err(_) => prepared.push((
+                case,
+                None,
+                Some(PrepFailure::Unsupported("not prepared".into())),
+            )),
         }
     }
     let chunks: Vec<&[Entry]> = prepared.chunks(batch.max(1)).collect();
@@ -347,6 +366,22 @@ pub fn run(cases: Vec<Case>, batch: usize, tag: &str) -> Result<bool, String> {
             });
         }
     });
+    let batches: Vec<(Vec<String>, Vec<Report>)> = results
+        .into_iter()
+        .map(|r| {
+            r.into_inner()
+                .expect("result slot")
+                .expect("every batch ran")
+        })
+        .collect::<Result<_, _>>()?;
+    summarize_chunks(&chunks, batches, strict_refusals)
+}
+
+fn summarize_chunks(
+    chunks: &[&[Entry]],
+    batches: Vec<(Vec<String>, Vec<Report>)>,
+    strict_refusals: bool,
+) -> Result<bool, String> {
     let dir = work_dir().join("failures");
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut failed = false;
@@ -355,11 +390,7 @@ pub fn run(cases: Vec<Case>, batch: usize, tag: &str) -> Result<bool, String> {
     let mut total = [0u64; 7];
     let (mut checked, mut skipped, mut boot_refused) = (0, 0, 0);
     let mut categories: BTreeMap<String, (usize, Vec<String>)> = BTreeMap::new();
-    for (chunk, result) in chunks.iter().zip(results) {
-        let (head, reports) = result
-            .into_inner()
-            .expect("result slot")
-            .expect("every batch ran")?;
+    for (chunk, (head, reports)) in chunks.iter().zip(batches) {
         if !opcodes_reported {
             for l in &head {
                 println!("{l}");
@@ -371,10 +402,21 @@ pub fn run(cases: Vec<Case>, batch: usize, tag: &str) -> Result<bool, String> {
         for (case, ready, why) in chunk.iter() {
             if ready.is_none() {
                 skipped += 1;
-                if let Some(why) = why {
-                    if !why.starts_with("refused") {
+                match why {
+                    Some(PrepFailure::Emit(e)) => {
+                        println!("EMIT {}: {e}", case.name);
+                        failed = true;
+                    }
+                    Some(PrepFailure::Refused(e)) => {
+                        if strict_refusals {
+                            println!("REFUSED {}: {e}", case.name);
+                            failed = true;
+                        }
+                    }
+                    Some(PrepFailure::Unsupported(why)) => {
                         println!("SKIPPED {}: {why}", case.name);
                     }
+                    None => {}
                 }
                 continue;
             }
@@ -432,6 +474,49 @@ mod tests {
     use super::*;
     use crate::script::{self, Event};
     use exact_plan::{builder::PlanBuilder, DerivesId, Value};
+
+    #[test]
+    fn emit_failures_always_fail_lowering_and_refusals_fail_in_corpus_mode() {
+        let entry = |name: &str, why: PrepFailure| -> Vec<Entry> {
+            let case = Case {
+                name: name.into(),
+                seed: None,
+                path: None,
+                source: String::new(),
+                events: Vec::new(),
+                stored: false,
+                launch: Default::default(),
+                prerendered: false,
+            };
+            vec![(case, None, Some(why))]
+        };
+        let passes = |entries: &Vec<Entry>, strict: bool| {
+            summarize_chunks(&[entries], vec![(Vec::new(), Vec::new())], strict).unwrap()
+        };
+        let emit = entry(
+            "corpus/emit.contract:1",
+            PrepFailure::Emit("unsupported syntax".into()),
+        );
+        assert!(
+            !passes(&emit, false),
+            "an emit failure fails random lowering"
+        );
+        assert!(
+            !passes(&emit, true),
+            "an emit failure fails corpus lowering"
+        );
+        let refused = entry(
+            "corpus/refused.contract:1",
+            PrepFailure::Refused("compile error".into()),
+        );
+        assert!(passes(&refused, false), "a random program may be refused");
+        assert!(!passes(&refused, true), "a corpus refusal fails");
+        let skipped = entry(
+            "corpus/skipped.contract:1",
+            PrepFailure::Unsupported("not prepared".into()),
+        );
+        assert!(passes(&skipped, true), "outside the model is skipped");
+    }
 
     #[test]
     #[ignore = "async lane: needs the Lean toolchain"]

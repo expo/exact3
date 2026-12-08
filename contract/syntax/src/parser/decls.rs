@@ -367,4 +367,147 @@ impl Parser<'_> {
             span,
         })
     }
+
+    /// A written type. Its nesting is bounded so a deep one is refused
+    /// before it builds a tree every later pass would walk.
+    pub(super) fn type_expr(&mut self) -> R<TypeExpr> {
+        if self.type_depth > MAX_TYPE_NESTING {
+            return Err(too_deep(self.peek().span));
+        }
+        self.type_depth += 1;
+        let result = self.type_expr_inner();
+        self.type_depth -= 1;
+        result
+    }
+
+    fn type_expr_inner(&mut self) -> R<TypeExpr> {
+        // `action` is a keyword everywhere else; as a prop type it names an
+        // action reference (LLP 1004 D3: children are views over their props).
+        if self.at_ident("action") {
+            let span = self.next().span;
+            let ty = self.parse_action_type(span)?;
+            if type_nesting(&ty) > MAX_TYPE_NESTING {
+                return Err(too_deep(span));
+            }
+            return Ok(ty);
+        }
+        let (name, span) = self.ident()?;
+        let mut ty = match name.as_str() {
+            "Id" if self.at_punct("<") => self.id_type(span)?,
+            "enum" => {
+                self.expect_punct("<")?;
+                let mut values = Vec::new();
+                loop {
+                    let token = self.next();
+                    let TokenKind::Str(value) = token.kind else {
+                        return self.err("syntax-enum", "enum members are quoted strings");
+                    };
+                    if values.contains(&value) {
+                        return self.err("syntax-enum", "enum members must be distinct");
+                    }
+                    values.push(value);
+                    if self.at_punct(">") {
+                        break;
+                    }
+                    self.expect_punct(",")?;
+                }
+                self.expect_punct(">")?;
+                TypeExpr::Enum(values, span)
+            }
+            "option" => {
+                self.expect_punct("<")?;
+                let inner = self.type_expr()?;
+                self.expect_punct(">")?;
+                TypeExpr::Option(Box::new(inner), span)
+            }
+            // @ref LLP 1116.015 D2 — a list type is `T[]`.
+            "list" if self.at_punct("<") => {
+                let open = self.next().span;
+                let inner = self.type_expr()?;
+                let close = self.expect_punct(">")?;
+                self.edits.push(crate::migrate::Edit::new(span, span, ""));
+                self.edits.push(crate::migrate::Edit::new(open, open, ""));
+                self.edits
+                    .push(crate::migrate::Edit::new(close, close, "[]"));
+                self.retired.push(SyntaxError {
+                    id: "syntax-list-type",
+                    message: format!("write `{inner}[]`: a list type is `T[]`, as in TypeScript"),
+                    span,
+                });
+                TypeExpr::List(Box::new(inner), span)
+            }
+            _ => TypeExpr::Named(name, span),
+        };
+        let mut depth = type_nesting(&ty);
+        while self.at_punct("[") {
+            let open = self.next().span;
+            depth += 1;
+            if depth > MAX_TYPE_NESTING {
+                return Err(too_deep(open));
+            }
+            ty = if self.eat_punct("]") {
+                TypeExpr::List(Box::new(ty), span)
+            } else {
+                let at = self.peek().span;
+                let maximum = if matches!(self.peek_kind(), TokenKind::Number(_)) {
+                    self.number_spelling(at)
+                        .parse::<std::num::NonZeroU32>()
+                        .ok()
+                } else {
+                    None
+                };
+                let refusal = || {
+                    SyntaxError {
+                    id: "syntax-list-maximum",
+                    message: "a list maximum is a positive integer literal up to 4294967295, as in `number[64]`".into(),
+                    span: at,
+                }
+                };
+                let maximum = maximum.ok_or_else(refusal)?;
+                self.next();
+                if !self.eat_punct("]") {
+                    return Err(refusal());
+                }
+                TypeExpr::BoundedList(Box::new(ty), maximum, span)
+            };
+        }
+        let ty = self.apply_optional_suffix(ty, span)?;
+        if type_nesting(&ty) > MAX_TYPE_NESTING {
+            return Err(too_deep(span));
+        }
+        Ok(ty)
+    }
+}
+
+/// The deepest a written type may nest. Above the type pass's
+/// `MAX_TYPE_DEPTH` (64), so a moderately deep type still reaches that
+/// pass's `type-too-deep`, while every walk of a parsed type stays shallow.
+const MAX_TYPE_NESTING: usize = 128;
+
+fn too_deep(span: Span) -> SyntaxError {
+    SyntaxError {
+        id: "syntax-type-depth",
+        message: format!("types nest more than {MAX_TYPE_NESTING} levels deep"),
+        span,
+    }
+}
+
+/// How deeply `ty` nests: one for each option, list or action around a
+/// type. Iterative, so it takes no frame for each level.
+fn type_nesting(ty: &TypeExpr) -> usize {
+    let mut deepest = 0;
+    let mut open = vec![(ty, 0)];
+    while let Some((ty, depth)) = open.pop() {
+        deepest = deepest.max(depth);
+        match ty {
+            TypeExpr::Option(inner, _)
+            | TypeExpr::List(inner, _)
+            | TypeExpr::BoundedList(inner, _, _) => open.push((inner, depth + 1)),
+            TypeExpr::Action(Some(params), _) => {
+                open.extend(params.iter().map(|p| (p, depth + 1)));
+            }
+            _ => {}
+        }
+    }
+    deepest
 }

@@ -14,6 +14,10 @@ pub(super) fn swift_source(root: &Path) -> PathBuf {
     root.join("apple/world/swift/WorldView.swift")
 }
 
+pub(super) fn audio_swift_source(root: &Path) -> PathBuf {
+    root.join("apple/world/swift/WorldAudio.swift")
+}
+
 pub(super) fn session_bridge_header() -> &'static str {
     "bool exact_session_set_surface_record(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n     bool exact_session_take_surface_message(void *, const uint8_t **, size_t *, const uint8_t **, size_t *);\n"
 }
@@ -31,6 +35,7 @@ pub(super) fn attach(
             *bridge += session_bridge_header();
         }
         sources.push(swift_source(root));
+        sources.push(audio_swift_source(root));
     }
 }
 
@@ -59,6 +64,8 @@ pub(super) fn link_if_selected(
         "MetalPerformanceShaders",
         "-framework",
         "GameController",
+        "-framework",
+        "AVFoundation",
     ]));
     Ok(())
 }

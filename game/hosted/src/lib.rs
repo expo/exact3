@@ -17,9 +17,9 @@ pub use observer::{FrameTimingLog, FrameTimingSample, TickSample, MAX_TIMING_SAM
 pub use publications::Field;
 
 use exact_game_host::{
-    Event, Failed, Format, Frame, FrameAnswer, FrameClock, HostTime, Input, InputQueue, Level,
-    Made, Message, Next, Origin, RecordAnswer, Refusal, RegisterBundle, RenderScale, Reply,
-    ViewFacts, WallTime, World, WorldHaptic, MAX_PENDING_HAPTICS,
+    AudioPull, Event, Failed, Format, Frame, FrameAnswer, FrameClock, HostTime, Input, InputQueue,
+    Level, Made, Message, Next, Origin, RecordAnswer, Refusal, RegisterBundle, RenderScale, Reply,
+    ViewFacts, WallTime, World, WorldHaptic, MAX_PENDING_HAPTICS, PAUSE_HIDDEN, PAUSE_INTERRUPTED,
 };
 use exact_game_render_core::{ShaderKeys, TARGET_FORMAT};
 use exact_game_session::{
@@ -101,6 +101,7 @@ pub struct HostedWorld {
     haptics_fn: Option<HapticsFn>,
     haptic_sink: Option<HapticSink>,
     sound_sink: Option<SoundSink>,
+    audio_output: Option<std::sync::Arc<dyn AudioPull>>,
     pending_haptics: VecDeque<WorldHaptic>,
     joined_pads: BTreeSet<u32>,
     record_seq: u64,
@@ -153,6 +154,7 @@ impl HostedWorld {
             haptics_fn: None,
             haptic_sink: None,
             sound_sink: None,
+            audio_output: None,
             pending_haptics: VecDeque::new(),
             joined_pads: BTreeSet::new(),
             record_seq: 0,
@@ -282,6 +284,18 @@ impl HostedWorld {
     /// Replaces or installs the opt-in frame-thread sound batch sink on a live world.
     pub fn set_sound_sink(&mut self, sink: impl FnMut(&mut Session) + 'static) {
         self.sound_sink = Some(Box::new(sink));
+    }
+
+    /// Attaches an opt-in OS audio output pull handle (`LLP 1227 D1`, `P9`: zero
+    /// audio crate dependencies linked by `exact-game-hosted`).
+    pub fn with_audio_output(mut self, audio: std::sync::Arc<dyn AudioPull>) -> Self {
+        self.audio_output = Some(audio);
+        self
+    }
+
+    /// Returns the attached OS audio output handle, if this world produces audio.
+    pub fn audio_output(&self) -> Option<std::sync::Arc<dyn AudioPull>> {
+        self.audio_output.clone()
     }
 
     /// Pushes one haptic cue into the bounded FIFO queue (capped at [`MAX_PENDING_HAPTICS`]).
@@ -888,6 +902,13 @@ impl World<DeviceEvent> for HostedWorld {
             self.away.get_or_insert(at);
         }
         let state = lifecycle.state();
+        if let Some(audio) = &self.audio_output {
+            audio.set_pause_bit(
+                PAUSE_HIDDEN,
+                state.hidden || state.lost || event == Event::Detach,
+            );
+            audio.set_pause_bit(PAUSE_INTERRUPTED, state.interrupted);
+        }
         if matches!(event, Event::Show | Event::Restore) && !state.hidden && !state.interrupted {
             if let Some(since) = self.away.take() {
                 let elapsed = at.0.saturating_sub(since.0);
