@@ -288,7 +288,7 @@ pub(super) fn tree(
                 frame(b, "undefined", "undefined"),
                 frame(a, &v, "undefined")
             ),
-            RegionKind::Each => {
+            RegionKind::Each | RegionKind::CollectionEach => {
                 let key = crate::resource::key_expr(
                     plan,
                     region.key,

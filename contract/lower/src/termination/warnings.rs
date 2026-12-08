@@ -336,7 +336,7 @@ fn name(
         ),
         Site::RenderRegion(id) => (
             match plan.region(id).kind {
-                RegionKind::Each => "render loop".into(),
+                RegionKind::Each | RegionKind::CollectionEach => "render loop".into(),
                 RegionKind::When => "render condition".into(),
                 RegionKind::Match => "render match".into(),
             },

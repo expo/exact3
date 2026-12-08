@@ -326,7 +326,9 @@ impl Template {
         if p.regions.iter().any(|r| {
             !matches!(
                 (r.kind, r.arms.len),
-                (RegionKind::When, 1 | 2) | (RegionKind::Match, 2) | (RegionKind::Each, 1)
+                (RegionKind::When, 1 | 2)
+                    | (RegionKind::Match, 2)
+                    | (RegionKind::Each | RegionKind::CollectionEach, 1)
             )
         }) {
             return Err("regions.arm-shape");
@@ -369,7 +371,7 @@ impl Template {
                 Ok(Region {
                     computed: !held,
                     subject: lower(p.code(r.subject))?,
-                    key: (r.kind == RegionKind::Each)
+                    key: matches!(r.kind, RegionKind::Each | RegionKind::CollectionEach)
                         .then(|| lower(p.code(r.key)))
                         .transpose()?,
                 })

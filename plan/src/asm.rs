@@ -215,6 +215,16 @@ impl Asm {
         self.op(Opcode::CurrentResource, &[Arg::Idx(r.0)])
     }
 
+    /// Stage a typed origin collection write for `collection_writes[site]` (`LLP 1228.001` D2).
+    pub fn collection_write(&mut self, site: u16) -> &mut Self {
+        self.op(Opcode::CollectionWrite, &[Arg::U16(site)])
+    }
+
+    /// Push a packed collection or named write-site status facet (`LLP 1228.001` D2).
+    pub fn collection_status(&mut self, packed: u16) -> &mut Self {
+        self.op(Opcode::CollectionStatus, &[Arg::U16(packed)])
+    }
+
     /// Pop into the locals stack.
     pub fn bind_local(&mut self) -> &mut Self {
         self.simple(Opcode::BindLocal)

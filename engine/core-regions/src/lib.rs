@@ -236,6 +236,11 @@ impl Region {
             );
         };
         let Value::List(items) = subject else {
+            if p.regions[region as usize].kind == exact_plan::RegionKind::CollectionEach
+                && matches!(subject, Value::Unit)
+            {
+                return Ok(());
+            }
             return Err(mismatch);
         };
         // Every key is validated before any row is initialized, as the kept rows and the
@@ -315,6 +320,15 @@ impl Region {
             op: Opcode::Return,
         };
         let (Value::List(items), Some(key)) = (subject, &self.key) else {
+            if p.regions[region as usize].kind == exact_plan::RegionKind::CollectionEach
+                && self.key.is_some()
+            {
+                return Ok(template::Occurrences {
+                    len: 0,
+                    keyed: Vec::new(),
+                    runs: None,
+                });
+            }
             return Err(mismatch);
         };
         if let Some(old_len) = kept.unique_len() {

@@ -103,7 +103,11 @@ struct State {
     split_saved_styles: BTreeMap<SlotId, [Option<exact_core::style_ir::StyleOperand>; 6]>,
     live_times: Option<Box<crate::live_time::LiveTimes>>,
     #[cfg(not(exact_core_no_std))]
-    action_hook: Option<alloc::rc::Rc<core::cell::RefCell<dyn hooks::ActionHook>>>,
+    collection_port: Option<alloc::rc::Rc<core::cell::RefCell<dyn hooks::CollectionPort>>>,
+    #[cfg(not(exact_core_no_std))]
+    pending_reconcile: Option<Box<hooks::PendingReconcile>>,
+    #[cfg(not(exact_core_no_std))]
+    next_collection_turn: u64,
     #[cfg(not(exact_core_no_std))]
     pending_direct_slots: Vec<(SlotsId, Value)>,
 }
@@ -928,6 +932,12 @@ struct Image<'a, const DATA: bool> {
     sends: Vec<exact_core_data::Send>,
     commands: Vec<(String, Vec<Value>)>,
     did_reset: bool,
+    #[cfg(not(exact_core_no_std))]
+    collection_writes: Vec<exact_core_eval::CollectionWriteIntent>,
+    #[cfg(not(exact_core_no_std))]
+    collection_turn_id: u64,
+    #[cfg(not(exact_core_no_std))]
+    collection_draw_order: u16,
 }
 impl<'a, const DATA: bool> Image<'a, DATA> {
     fn new(state: &'a State, changes: &'a BTreeMap<usize, Value>) -> Self {
@@ -946,6 +956,12 @@ impl<'a, const DATA: bool> Image<'a, DATA> {
             sends: Vec::new(),
             commands: Vec::new(),
             did_reset: false,
+            #[cfg(not(exact_core_no_std))]
+            collection_writes: Vec::new(),
+            #[cfg(not(exact_core_no_std))]
+            collection_turn_id: 0,
+            #[cfg(not(exact_core_no_std))]
+            collection_draw_order: 0,
         }
     }
 }
@@ -1038,6 +1054,23 @@ impl<const DATA: bool> Scope for Image<'_, DATA> {
         };
         self.commands.push((plan.str(name).to_owned(), args));
         Ok(())
+    }
+    #[cfg(not(exact_core_no_std))]
+    fn collection_write(&mut self, site: u16, payload: Value, pc: usize) -> Result<Value, Trap> {
+        hooks::eval_collection_write(
+            self.allowed.map(|(p, _)| p),
+            &self.state.collection_port,
+            self.collection_turn_id,
+            &mut self.collection_draw_order,
+            &mut self.collection_writes,
+            site,
+            payload,
+            pc,
+        )
+    }
+    #[cfg(not(exact_core_no_std))]
+    fn collection_status(&mut self, packed: u16, pc: usize) -> Result<Value, Trap> {
+        hooks::eval_collection_status(&self.state.collection_port, packed, pc)
     }
     fn refresh(&mut self, index: usize, pc: usize) -> Result<(), Trap> {
         if !DATA || self.allowed.is_none() {

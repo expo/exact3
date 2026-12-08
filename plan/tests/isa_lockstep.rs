@@ -16,11 +16,15 @@ fn vm_lean() -> &'static str {
     include_str!("../../semantics/Contract/Vm.lean")
 }
 
-/// Extract `(name, [operand_tag])` in exact wire order from `Vm.lean`'s `def opcodes`.
-fn parse_lean_opcodes(lean: &str) -> Result<Vec<(String, Vec<String>)>, String> {
+fn vm_v7_pending_lean() -> &'static str {
+    include_str!("../../semantics/v7-pending/Vm.v7.lean")
+}
+
+/// Extract `(name, [operand_tag])` in exact wire order from a Lean `def <ident> : List (String × List Operand) := [...]` block.
+fn parse_lean_opcode_list(lean: &str, decl: &str) -> Result<Vec<(String, Vec<String>)>, String> {
     let start = lean
-        .find("def opcodes : List (String × List Operand) :=")
-        .ok_or("missing `def opcodes` in Vm.lean")?;
+        .find(decl)
+        .ok_or_else(|| format!("missing `{decl}` in Lean source"))?;
     let rest = &lean[start..];
     let open = rest.find('[').ok_or("missing `[` in Vm.lean opcodes")?;
     let rest = &rest[open + 1..];
@@ -97,6 +101,17 @@ fn operand_width_from_rust(op: Operand) -> usize {
         Operand::U32 | Operand::Str | Operand::Idx(_) => 4,
         Operand::F64 => 8,
     }
+}
+
+fn parse_lean_opcodes(lean: &str) -> Result<Vec<(String, Vec<String>)>, String> {
+    let mut ops = parse_lean_opcode_list(lean, "def opcodes : List (String × List Operand) :=")?;
+    if let Ok(v7) = parse_lean_opcode_list(
+        vm_v7_pending_lean(),
+        "def v7Opcodes : List (String × List Operand) :=",
+    ) {
+        ops.extend(v7);
+    }
+    Ok(ops)
 }
 
 fn check_isa_lockstep(format: &Value, lean: &str) -> Result<(), String> {

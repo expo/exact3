@@ -46,7 +46,7 @@ pub use development::{
 #[cfg(not(exact_core_no_std))]
 pub use exact_core_plan::{
     app_sources, back_guards_required, dialog_commands_required, has_app_sources, never_wakes,
-    ActionHook,
+    CollectionEditDelivery, CollectionPort,
 };
 pub use exact_engine_api::DEFAULT_VIEWPORT;
 #[cfg(feature = "ibex-carrier")]

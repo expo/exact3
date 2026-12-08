@@ -37,6 +37,7 @@ pub mod asm;
 #[cfg(not(exact_core_no_std))]
 pub mod builder;
 pub mod bytes;
+pub mod collection_v7;
 mod entry;
 pub mod i18n;
 pub mod pool;
@@ -668,7 +669,7 @@ impl Plan {
             for (i, r) in self.regions.iter().enumerate() {
                 let want = match r.kind {
                     RegionKind::When | RegionKind::Match => 2,
-                    RegionKind::Each => 1,
+                    RegionKind::Each | RegionKind::CollectionEach => 1,
                 };
                 if r.arms.len != want {
                     return Err(PlanError::RegionArms {

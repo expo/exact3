@@ -268,6 +268,39 @@ pub enum VerifyError {
         /// Underlying SCNF error.
         error: ScnfError,
     },
+    /// First-class Format-7 `collections` or `collection_writes` row failed structural checks.
+    BadCollection {
+        /// Row index in `collections` or `collection_writes`.
+        index: u32,
+        /// Human-readable reason.
+        reason: &'static str,
+    },
+    /// `CollectionWrite(site)` referenced an out-of-range site or a `Served` collection.
+    BadCollectionWrite {
+        /// Owning table name.
+        table: &'static str,
+        /// Owning row index.
+        row: u32,
+        /// Owning field name.
+        field: &'static str,
+        /// Byte offset.
+        pc: usize,
+        /// Write site operand.
+        site: u16,
+    },
+    /// `CollectionStatus(packed)` referenced an invalid facet or out-of-range target.
+    BadCollectionStatus {
+        /// Owning table name.
+        table: &'static str,
+        /// Owning row index.
+        row: u32,
+        /// Owning field name.
+        field: &'static str,
+        /// Byte offset.
+        pc: usize,
+        /// Packed status operand.
+        packed: u16,
+    },
 }
 
 impl VerifiedPlan {
@@ -283,6 +316,7 @@ impl VerifiedPlan {
 
     /// Run full generated-contract verification over every `CodeSite` in `plan`.
     pub fn verify(plan: Plan, mode: VerifyMode) -> Result<Self, VerifyError> {
+        crate::collection_v7::validate_collections(&plan)?;
         let mut sites = Vec::new();
         let mut cache: BTreeMap<SiteKey, BodySummary> = BTreeMap::new();
         let mut first_err: Option<VerifyError> = None;
@@ -624,6 +658,36 @@ pub fn verify_site(
                         pc: ins.pc,
                         index: ins.args[0],
                         depth: locals,
+                    });
+                }
+            }
+            Opcode::CollectionWrite => {
+                may_trap = true;
+                let site_idx = ins.args[0] as usize;
+                let ok = plan.collection_writes.get(site_idx).is_some_and(|w| {
+                    plan.collections
+                        .get(w.collection.0 as usize)
+                        .is_some_and(|c| c.authority == crate::CollectionAuthority::Origin)
+                });
+                if !ok {
+                    return Err(VerifyError::BadCollectionWrite {
+                        table: site.table,
+                        row: site.row,
+                        field: site.field,
+                        pc: ins.pc,
+                        site: ins.args[0] as u16,
+                    });
+                }
+            }
+            Opcode::CollectionStatus => {
+                let packed = ins.args[0] as u16;
+                if !crate::collection_v7::check_status_operand(plan, packed) {
+                    return Err(VerifyError::BadCollectionStatus {
+                        table: site.table,
+                        row: site.row,
+                        field: site.field,
+                        pc: ins.pc,
+                        packed,
                     });
                 }
             }

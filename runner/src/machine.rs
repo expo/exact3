@@ -817,6 +817,9 @@ pub fn exec<V: Val, H: Host<V>>(
                 None => V::unit(),
             }));
         }
+        Opcode::CollectionWrite | Opcode::CollectionStatus => {
+            return Err(Trap::Malformed { pc });
+        }
     }
     Ok(None)
 }

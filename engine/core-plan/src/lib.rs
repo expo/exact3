@@ -50,7 +50,7 @@ pub use exact_core::layout_seam::read_border;
 pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use sites::{button_box, needs_clips, Site};
 #[cfg(not(exact_core_no_std))]
-pub use state::hooks::ActionHook;
+pub use state::hooks::{CollectionEditDelivery, CollectionPort};
 pub use state::{
     boot_linked, boot_product, boot_selected, direct, needs_session, ActionError, Admitted,
     Session, TabGuardVerdict, WindowFeedback, MAX_CLOCK,
@@ -983,9 +983,12 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
     }
     if !p.regions.is_empty() {
         if links.regions.is_some_and(|r| r.kept.is_none())
-            && p.regions
-                .iter()
-                .any(|r| r.kind == exact_plan::RegionKind::Each)
+            && p.regions.iter().any(|r| {
+                matches!(
+                    r.kind,
+                    exact_plan::RegionKind::Each | exact_plan::RegionKind::CollectionEach
+                )
+            })
         {
             mapped("regions.kept-unlinked".into(), 1);
         }

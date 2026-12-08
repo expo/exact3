@@ -289,10 +289,12 @@ pub(super) fn write_decode_and_validate(
                 Codec::U16 => "s.u16()".to_string(),
                 Codec::U32 => "s.u32()".to_string(),
                 Codec::I32 => "s.i32()".to_string(),
+                Codec::U64 => "s.u64()".to_string(),
                 Codec::F64 => "s.f64()".to_string(),
                 Codec::Bool => format!("{{ let v = s.u8(); match v {{ 0 => false, 1 => true, _ => s.fail(PlanError::UnknownEnum {{ table: \"{}\", field: \"{}\", value: v }}, false) }} }}", t.name, f.name),
                 Codec::Str if icon_path(&t.name, &f.name) => "IconPathId(s.u32())".to_string(),
                 Codec::Str => "StrId(s.u32())".to_string(),
+                Codec::OptStr => "{ let v = s.u32(); if v == u32::MAX { None } else { Some(StrId(v)) } }".to_string(),
                 Codec::Enum(e) => format!("{{ let v = s.u8(); match {e}::from_wire(v) {{ Some(e) => e, None => s.fail(PlanError::UnknownEnum {{ table: \"{}\", field: \"{}\", value: v }}, {e}::ALL[0]) }} }}", t.name, f.name),
                 Codec::Idx(tt) => format!("{}Id(s.u32())", pascal(&tt)),
                 Codec::Opt(tt) => format!("{{ let v = s.u32(); if v == u32::MAX {{ None }} else {{ Some({}Id(v)) }} }}", pascal(&tt)),
@@ -368,6 +370,7 @@ pub(super) fn write_decode_and_validate(
         for f in &t.fields {
             let check = match parse_codec(&f.codec) {
                 Codec::Str => format!("if r.{f}.0 as u64 >= strings {{ return Err(at(\"{f}\")); }}", f = f.name),
+                Codec::OptStr => format!("if let Some(v) = r.{f} {{ if v.0 as u64 >= strings {{ return Err(at(\"{f}\")); }} }}", f = f.name),
                 Codec::Idx(tt) => format!("if r.{f}.0 as usize >= self.{tt}.len() {{ return Err(at(\"{f}\")); }}", f = f.name),
                 Codec::Opt(tt) => format!("if let Some(v) = r.{f} {{ if v.0 as usize >= self.{tt}.len() {{ return Err(at(\"{f}\")); }} }}", f = f.name),
                 Codec::Range(tt) => format!("if r.{f}.start as u64 + r.{f}.len as u64 > self.{tt}.len() as u64 {{ return Err(at(\"{f}\")); }}", f = f.name),

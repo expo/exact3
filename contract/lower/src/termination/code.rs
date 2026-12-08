@@ -504,7 +504,12 @@ impl Pass<'_> {
                 | Opcode::PendingMutation
                 | Opcode::FailedResource
                 | Opcode::FailedMutation
-                | Opcode::CurrentResource => self.other(),
+                | Opcode::CurrentResource
+                | Opcode::CollectionStatus => self.other(),
+                Opcode::CollectionWrite => {
+                    work.stack.pop()?;
+                    self.other()
+                }
                 Opcode::FailureResource => self.opaque(Input::Reply(ResourcesId(a))),
                 Opcode::FailureMutation => self.opaque(Input::Mutation(exact_plan::MutationsId(a))),
             };

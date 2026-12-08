@@ -224,7 +224,7 @@ impl<S: Answering> Interim<S> {
                 let reads = reads(plan, &node, r.subject, &node.arms()[..depth], &frame_reads);
                 if live.contains(&(region, index, scope.use_id)) {
                     frame_reads.push(match r.kind {
-                        RegionKind::Each | RegionKind::Match => reads,
+                        RegionKind::Each | RegionKind::CollectionEach | RegionKind::Match => reads,
                         RegionKind::When => Vec::new(),
                     });
                     continue;
@@ -232,7 +232,7 @@ impl<S: Answering> Interim<S> {
                 let (kind, now) = match (r.kind, index) {
                     (RegionKind::When, 0) => ("condition", "false"),
                     (RegionKind::When, _) => ("condition", "true"),
-                    (RegionKind::Each, _) => ("list", "empty"),
+                    (RegionKind::Each | RegionKind::CollectionEach, _) => ("list", "empty"),
                     (RegionKind::Match, 0) => ("match", "none"),
                     (RegionKind::Match, _) => ("match", "some"),
                 };

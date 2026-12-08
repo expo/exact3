@@ -523,7 +523,7 @@ impl Graph {
             let id = op.args[0] as usize;
             let mut carries = true;
             let arity = match op.op {
-                Number | Bool | Str | None | Unit => {
+                Number | Bool | Str | None | Unit | CollectionStatus => {
                     stack.push(self.clean);
                     continue;
                 }
@@ -706,6 +706,7 @@ impl Graph {
                     locals.extend([list, if self.carried { self.clean } else { list }]);
                     continue;
                 }
+                CollectionWrite => 1,
             };
             let start = stack.len().checked_sub(arity).ok_or_else(shape)?;
             let value = if carries {

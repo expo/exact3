@@ -218,8 +218,14 @@ fn straight_effect(plan: &Plan, inst: &Inst) -> Result<(usize, usize), ScnfError
         | Opcode::FailureResource
         | Opcode::FailedMutation
         | Opcode::FailureMutation
-        | Opcode::CurrentResource => (0, 1),
-        Opcode::Some | Opcode::Field | Opcode::Neg | Opcode::Not | Opcode::Unwrap => (1, 1),
+        | Opcode::CurrentResource
+        | Opcode::CollectionStatus => (0, 1),
+        Opcode::Some
+        | Opcode::Field
+        | Opcode::Neg
+        | Opcode::Not
+        | Opcode::Unwrap
+        | Opcode::CollectionWrite => (1, 1),
         Opcode::Add
         | Opcode::Sub
         | Opcode::Mul

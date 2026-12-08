@@ -1392,6 +1392,144 @@
           "codec": "u32"
         }
       ]
+    },
+    {
+      "name": "collection_entities",
+      "_comment": "Entity-brand annotations on collection row fields (LLP 1228.001 D2; omitted when empty).",
+      "fields": [
+        {
+          "name": "field_ordinal",
+          "codec": "u16"
+        },
+        {
+          "name": "brand",
+          "codec": "str"
+        }
+      ]
+    },
+    {
+      "name": "collection_field_pointers",
+      "_comment": "Per-field RFC 6901 JSON Pointers for served collections (LLP 1228.001 D2; omitted when empty).",
+      "fields": [
+        {
+          "name": "pointer",
+          "codec": "str"
+        }
+      ]
+    },
+    {
+      "name": "collection_set_fields",
+      "_comment": "Nonadjacent row field ordinals updated by a CollectionWrite Set site (LLP 1228.001 D2; omitted when empty).",
+      "fields": [
+        {
+          "name": "field_ordinal",
+          "codec": "u16"
+        }
+      ]
+    },
+    {
+      "name": "collections",
+      "_comment": "First-class Format-7 origin, served, paged, and account-partitioned collection declarations (LLP 1228.001 D2; omitted when empty).",
+      "fields": [
+        {
+          "name": "name",
+          "codec": "str"
+        },
+        {
+          "name": "authority",
+          "codec": "enum:CollectionAuthority"
+        },
+        {
+          "name": "row_type",
+          "codec": "idx:types"
+        },
+        {
+          "name": "key_field",
+          "codec": "idx:fields"
+        },
+        {
+          "name": "order_kind",
+          "codec": "enum:CollectionOrderKind"
+        },
+        {
+          "name": "order_field",
+          "codec": "opt:fields"
+        },
+        {
+          "name": "region",
+          "codec": "idx:regions"
+        },
+        {
+          "name": "pitch",
+          "codec": "f64"
+        },
+        {
+          "name": "entities",
+          "codec": "range:collection_entities"
+        },
+        {
+          "name": "schema_digest",
+          "codec": "u64"
+        },
+        {
+          "name": "served_fetch",
+          "codec": "opt:fetches"
+        },
+        {
+          "name": "second_key",
+          "codec": "opt:fields"
+        },
+        {
+          "name": "field_pointers",
+          "codec": "range:collection_field_pointers"
+        },
+        {
+          "name": "account_policy",
+          "codec": "enum:CollectionAccountPolicy"
+        },
+        {
+          "name": "paging_kind",
+          "codec": "enum:CollectionPagingKind"
+        },
+        {
+          "name": "paging_cursor_pointer",
+          "codec": "opt:str"
+        },
+        {
+          "name": "paging_query_param",
+          "codec": "opt:str"
+        },
+        {
+          "name": "paging_max_pages",
+          "codec": "u16"
+        }
+      ]
+    },
+    {
+      "name": "collection_writes",
+      "_comment": "Typed origin collection write descriptors referenced by CollectionWrite(site) (LLP 1228.001 D2; omitted when empty).",
+      "fields": [
+        {
+          "name": "collection",
+          "codec": "idx:collections"
+        },
+        {
+          "name": "site_group",
+          "codec": "u16"
+        },
+        {
+          "name": "verb",
+          "codec": "enum:CollectionWriteVerb"
+        },
+        {
+          "name": "arg_type",
+          "codec": "idx:types"
+        },
+        {
+          "name": "set_fields",
+          "codec": "range:collection_set_fields"
+        }
+      ]
     }
   ],
   "_enums": "Wire ordinal is the 0-based index. An unknown ordinal is a typed decode rejection.",
@@ -1430,7 +1568,34 @@
     "RegionKind": [
       "when",
       "match",
-      "each"
+      "each",
+      "collection-each"
+    ],
+    "CollectionAuthority": [
+      "origin",
+      "served"
+    ],
+    "CollectionOrderKind": [
+      "key-asc",
+      "field-asc",
+      "field-desc",
+      "served-order"
+    ],
+    "CollectionAccountPolicy": [
+      "none",
+      "signed-in",
+      "account-partition"
+    ],
+    "CollectionPagingKind": [
+      "none",
+      "link",
+      "body-cursor"
+    ],
+    "CollectionWriteVerb": [
+      "add",
+      "put",
+      "set",
+      "remove"
     ],
     "BindingKind": [
       "prop",
@@ -2494,6 +2659,44 @@
       "_comment": "@ref LLP 1161.001 D1: `current(x)`: once the resource settled, whether the value it shows answers its current call arguments: not its placeholder, and not an answer kept from other call arguments (`with` values aside).",
       "operand_scopes": [
         "DefLocal"
+      ],
+      "stack_effect": {
+        "pop": 0,
+        "push": 1
+      },
+      "locals_effect": "None",
+      "allowed_kinds": [
+        "Expr",
+        "Turn",
+        "Optimistic"
+      ]
+    },
+    {
+      "name": "CollectionWrite",
+      "operands": [
+        "u16"
+      ],
+      "_comment": "@ref LLP 1228.001 D2: pops one typed write payload for collection_writes[site], stages an L1 origin CollectionWriteIntent, and pushes the 32-hex generated key on Add or Unit on Put/Set/Remove. Turn-only; forbidden in callbacks and on Served collections.",
+      "operand_scopes": [
+        "CollectionWriteSite"
+      ],
+      "stack_effect": {
+        "pop": 1,
+        "push": 1
+      },
+      "locals_effect": "None",
+      "allowed_kinds": [
+        "Turn"
+      ]
+    },
+    {
+      "name": "CollectionStatus",
+      "operands": [
+        "u16"
+      ],
+      "_comment": "@ref LLP 1228.001 D2: pushes a collection or named write-site status facet packed as (is_write_site:1, facet:3, target_id:12).",
+      "operand_scopes": [
+        "CollectionStatus"
       ],
       "stack_effect": {
         "pop": 0,

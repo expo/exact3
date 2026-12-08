@@ -81,6 +81,7 @@ pub(super) fn validate_metadata(schema: &Schema) {
                         | "ScopeDepth"
                         | "FieldIndex"
                         | "CollectionStatus"
+                        | "CollectionWriteSite"
                 ),
                 "format: opcode `{}` unknown operand_scope `{scope}`",
                 op.name
@@ -184,6 +185,7 @@ pub enum OperandScope {
     ScopeDepth,
     FieldIndex,
     CollectionStatus,
+    CollectionWriteSite,
 }
 
 /// Per-edge operand stack transfer rule declared in `format.json` (LLP 1228.000 D2.2).

@@ -796,8 +796,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
         }
         #[cfg(not(exact_core_no_std))]
-        if let Some(hook) = &state.action_hook {
-            hook.borrow_mut().commit_concluded(result.is_err());
+        if let Some(port) = &state.collection_port {
+            port.borrow_mut().commit_concluded(result.is_err());
         }
         let (prepared, written) = result.map_err(|v| refusal.unwrap_or(ActionError::Core(v)))?;
         #[cfg(not(exact_core_no_std))]

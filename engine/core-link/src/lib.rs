@@ -15,6 +15,12 @@ use exact_core_plan::{grid_literal, grid_literals, paint, style_operand, THEME};
 mod grid;
 mod style;
 
+/// Whether a Format-7 plan requires collection port linking (`LLP 1228.001` D2.4).
+/// True for ALL collections, including read-only served and paged collections.
+pub fn needs_collection_port(plan: &Plan) -> bool {
+    !plan.collections.is_empty()
+}
+
 /// Emit the native collection entries named by the admitted plan's census, the page loop
 /// among them when the plan was read from a paged envelope.
 pub fn emit_collection(plan: &exact_plan::collection::CollectionPlan) -> String {
@@ -460,11 +466,12 @@ fn emit_for(p: &Plan, terminal_surface: bool, with_images: bool) -> Result<(Stri
         } else {
             "tab_regions_without_windows"
         })
-    } else if p
-        .regions
-        .iter()
-        .any(|r| r.kind == exact_plan::RegionKind::Each)
-    {
+    } else if p.regions.iter().any(|r| {
+        matches!(
+            r.kind,
+            exact_plan::RegionKind::Each | exact_plan::RegionKind::CollectionEach
+        )
+    }) {
         Some("keyed_regions_with")
     } else {
         Some("regions_with")

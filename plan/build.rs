@@ -90,9 +90,11 @@ enum Codec {
     U16,
     U32,
     I32,
+    U64,
     F64,
     Bool,
     Str,
+    OptStr,
     Enum(String),
     Idx(String),
     Opt(String),
@@ -107,9 +109,11 @@ fn parse_codec(s: &str) -> Codec {
         "u16" => Codec::U16,
         "u32" => Codec::U32,
         "i32" => Codec::I32,
+        "u64" => Codec::U64,
         "f64" => Codec::F64,
         "bool" => Codec::Bool,
         "str" => Codec::Str,
+        "opt:str" => Codec::OptStr,
         "code" => Codec::Code,
         "bytes" => Codec::Bytes,
         other => {
@@ -150,9 +154,11 @@ fn rust_type(c: &Codec) -> String {
         Codec::U16 => "u16".into(),
         Codec::U32 => "u32".into(),
         Codec::I32 => "i32".into(),
+        Codec::U64 => "u64".into(),
         Codec::F64 => "f64".into(),
         Codec::Bool => "bool".into(),
         Codec::Str => "StrId".into(),
+        Codec::OptStr => "Option<StrId>".into(),
         Codec::Enum(n) => n.clone(),
         Codec::Idx(t) => format!("{}Id", pascal(t)),
         Codec::Opt(t) => format!("Option<{}Id>", pascal(t)),
@@ -183,8 +189,8 @@ fn codec_width(codec: &Codec) -> usize {
     match codec {
         Codec::U8 | Codec::Bool | Codec::Enum(_) => 1,
         Codec::U16 => 2,
-        Codec::U32 | Codec::I32 | Codec::Str | Codec::Idx(_) | Codec::Opt(_) => 4,
-        Codec::F64 | Codec::Range(_) | Codec::Code | Codec::Bytes => 8,
+        Codec::U32 | Codec::I32 | Codec::Str | Codec::OptStr | Codec::Idx(_) | Codec::Opt(_) => 4,
+        Codec::U64 | Codec::F64 | Codec::Range(_) | Codec::Code | Codec::Bytes => 8,
     }
 }
 
@@ -210,9 +216,14 @@ fn read_at(codec: &Codec, offset: usize) -> String {
         Codec::U16 => number("u16", 2, offset),
         Codec::U32 => u32_at(offset),
         Codec::I32 => number("i32", 4, offset),
+        Codec::U64 => number("u64", 8, offset),
         Codec::F64 => number("f64", 8, offset),
         Codec::Bool => format!("bytes[{offset}] == 1"),
         Codec::Str => format!("StrId({})", u32_at(offset)),
+        Codec::OptStr => format!(
+            "{{ let v = {}; (v != u32::MAX).then_some(StrId(v)) }}",
+            u32_at(offset)
+        ),
         Codec::Enum(e) => format!("{e}::from_wire(bytes[{offset}]).unwrap_or({e}::ALL[0])"),
         Codec::Idx(t) => format!("{}Id({})", pascal(t), u32_at(offset)),
         Codec::Opt(t) => format!(
@@ -931,9 +942,11 @@ fn main() {
                 Codec::U16 => format!("w.u16(r.{});", f.name),
                 Codec::U32 => format!("w.u32(r.{});", f.name),
                 Codec::I32 => format!("w.i32(r.{});", f.name),
+                Codec::U64 => format!("w.u64(r.{});", f.name),
                 Codec::F64 => format!("w.f64(r.{});", f.name),
                 Codec::Bool => format!("w.u8(r.{} as u8);", f.name),
                 Codec::Str => format!("w.u32(r.{}.0);", f.name),
+                Codec::OptStr => format!("w.u32(r.{}.map_or(u32::MAX, |v| v.0));", f.name),
                 Codec::Enum(_) => format!("w.u8(r.{} as u8);", f.name),
                 Codec::Idx(_) => format!("w.u32(r.{}.0);", f.name),
                 Codec::Opt(_) => format!("w.u32(r.{}.map_or(u32::MAX, |v| v.0));", f.name),
@@ -987,16 +1000,25 @@ fn main() {
     let _ = writeln!(w, "        for r in &self.theme_slices {{ if !self.str(r.value).contains(\"(--\") {{ values[r.value.0 as usize] = true; }} }}");
     for t in &schema.tables {
         for f in &t.fields {
-            if !matches!(parse_codec(&f.codec), Codec::Str)
-                || (f.name == "value" && (t.name == "theme" || t.name == "theme_slices"))
-            {
-                continue;
+            match parse_codec(&f.codec) {
+                Codec::Str
+                    if !(f.name == "value" && (t.name == "theme" || t.name == "theme_slices")) =>
+                {
+                    let _ = writeln!(
+                        w,
+                        "        for r in self.{}.iter() {{ values[r.{}.0 as usize] = false; }}",
+                        t.name, f.name
+                    );
+                }
+                Codec::OptStr => {
+                    let _ = writeln!(
+                        w,
+                        "        for r in self.{}.iter() {{ if let Some(s) = r.{} {{ values[s.0 as usize] = false; }} }}",
+                        t.name, f.name
+                    );
+                }
+                _ => {}
             }
-            let _ = writeln!(
-                w,
-                "        for r in self.{}.iter() {{ values[r.{}.0 as usize] = false; }}",
-                t.name, f.name
-            );
         }
     }
     let _ = writeln!(w, "        for r in &self.theme {{ if !design(r) {{ values[r.value.0 as usize] = false; }} }}");
@@ -1152,9 +1174,14 @@ fn main() {
                 Codec::U16 => format!("w.u16(r.{});", f.name),
                 Codec::U32 => format!("w.u32(r.{});", f.name),
                 Codec::I32 => format!("w.i32(r.{});", f.name),
+                Codec::U64 => format!("w.u64(r.{});", f.name),
                 Codec::F64 => format!("w.f64(r.{});", f.name),
                 Codec::Bool => format!("w.u8(r.{} as u8);", f.name),
                 Codec::Str => format!("w.u32(ids[r.{}.0 as usize]);", f.name),
+                Codec::OptStr => format!(
+                    "w.u32(r.{}.map_or(u32::MAX, |v| ids[v.0 as usize]));",
+                    f.name
+                ),
                 Codec::Enum(_) => format!("w.u8(r.{} as u8);", f.name),
                 Codec::Idx(_) => format!("w.u32(r.{}.0);", f.name),
                 Codec::Opt(_) => format!("w.u32(r.{}.map_or(u32::MAX, |v| v.0));", f.name),

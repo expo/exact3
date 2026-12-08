@@ -3,7 +3,7 @@
 #![cfg(not(exact_core_no_std))]
 
 use super::*;
-use exact_core_plan::{ActionHook, MAX_CLOCK};
+use exact_core_plan::{CollectionPort, MAX_CLOCK};
 use exact_plan::Value;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -68,10 +68,70 @@ where
             .map_or((0., 0.), |f| (f.epoch_at_zero, f.utc_offset))
     }
 
-    /// Install or clear a marked-action hook on the open session (used by `exact-engine-origin`).
-    pub fn set_action_hook(&mut self, hook: Option<Rc<RefCell<dyn ActionHook>>>) {
+    /// Install or clear a first-class origin collection port on the open session (`LLP 1228.001` D2).
+    pub fn set_collection_port(&mut self, port: Option<Rc<RefCell<dyn CollectionPort>>>) {
         if let Some(session) = self.session.as_mut() {
-            session.set_action_hook(hook);
+            session.set_collection_port(port);
+        }
+    }
+
+    /// Whether an uncertain origin collection edit `op` is holding L1 slot and `Send` publication.
+    pub fn has_pending_reconcile(&self, op: u64) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|s| s.has_pending_reconcile(op))
+    }
+
+    /// Resolve a held `Reconcile { op }` origin collection edit (`LLP 1228.001` D2.3).
+    pub fn reconcile_collection_edit(
+        &mut self,
+        ticket: Ticket,
+        op: u64,
+        outcome: Result<(), String>,
+    ) -> Verdict {
+        let Some(session) = self.session.as_mut() else {
+            return Verdict::Ended;
+        };
+        let index = self.forgotten + self.turns.len() as u64;
+        let webpage_origin = self.webpage_origin.clone();
+        match session.reconcile_collection_edit(op, outcome) {
+            Ok(changed) => {
+                let routed = ROUTES && self.plan.router.is_some_and(|s| changed.contains(&s));
+                if routed {
+                    routing::reproject::<DATA, ROUTES, SELECT>(
+                        &self.plan,
+                        session,
+                        self.viewport,
+                        self.dual_screen,
+                        self.hinge,
+                        &mut self.url,
+                        &mut self.entries,
+                        &self.covered,
+                    );
+                }
+                let (did_reset, opened) =
+                    Self::collect_window_commit(session, webpage_origin.as_deref());
+                self.publication.changed(routed);
+                let recorded: Vec<Write> = changed
+                    .into_iter()
+                    .map(|id| {
+                        journal::write(
+                            &self.plan,
+                            id,
+                            session.slot(id).expect("reconciled origin slot"),
+                        )
+                    })
+                    .collect();
+                self.record(Cause::Deliver(ticket), Verdict::Accepted, recorded);
+                self.apply_window_commit(routed, did_reset, opened);
+                Verdict::Accepted
+            }
+            Err(error) => {
+                let (reason, verdict) = refusal::Reason::delivery(None, error);
+                self.refused.push((index, reason));
+                self.record(Cause::Deliver(ticket), verdict, Vec::new());
+                verdict
+            }
         }
     }
 

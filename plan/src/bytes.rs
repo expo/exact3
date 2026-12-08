@@ -200,6 +200,12 @@ impl<'a> Sticky<'a> {
         self.read(Reader::i32)
     }
 
+    /// [`Reader::u64`].
+    #[inline(never)]
+    pub fn u64(&mut self) -> u64 {
+        self.read(Reader::u64)
+    }
+
     /// [`Reader::f64`].
     #[inline(never)]
     pub fn f64(&mut self) -> f64 {

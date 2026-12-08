@@ -543,7 +543,7 @@ export function planRouteTable(bytes) {
     if (['u8', 'bool', 'enum'].includes(kind)) return 1;
     if (kind === 'u16') return 2;
     if (['u32', 'i32', 'str', 'idx', 'opt'].includes(kind)) return 4;
-    if (['f64', 'range', 'code', 'bytes'].includes(kind)) return 8;
+    if (['u64', 'f64', 'range', 'code', 'bytes'].includes(kind)) return 8;
     throw new Error('unknown plan codec');
   };
   const tableCount = u8();

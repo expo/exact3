@@ -219,6 +219,8 @@ fn fragment_sources(
                 (0, None)
             }
             O::Jump | O::JumpIfNone | O::Refresh => (0, None),
+            O::CollectionStatus => (0, Some(FragmentSources::default())),
+            O::CollectionWrite => (1, Some(FragmentSources::default())),
         };
         let first = values.len().checked_sub(arity)?;
         if let Some(result) = result {

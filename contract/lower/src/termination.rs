@@ -709,7 +709,7 @@ impl<'a> Pass<'a> {
                         bound: fallback,
                     };
                     match row.kind {
-                        RegionKind::Each => {
+                        RegionKind::Each | RegionKind::CollectionEach => {
                             let mut len = subject.value.size;
                             self.graph.count(7);
                             if let Some(limit) = code::guarded_length(plan, row.arm, row.subject) {

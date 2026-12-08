@@ -342,6 +342,17 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         ("route_splits", "route width min_width min_pane max_pane"),
         ("route_windows", "route policy"),
         ("query_params", "name"),
+        ("collection_entities", "field_ordinal brand"),
+        ("collection_field_pointers", "pointer"),
+        ("collection_set_fields", "field_ordinal"),
+        (
+            "collections",
+            "name authority row_type key_field order_kind order_field region pitch entities schema_digest served_fetch second_key field_pointers account_policy paging_kind paging_cursor_pointer paging_query_param paging_max_pages",
+        ),
+        (
+            "collection_writes",
+            "collection site_group verb arg_type set_fields",
+        ),
         // Hosts or authored state.
         ("header", "app_id router locale format snapshot_entry surface snapshot_refresh"),
         ("slots", "name ty init owner late persist"),

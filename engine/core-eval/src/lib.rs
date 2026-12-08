@@ -147,6 +147,27 @@ pub enum Trap {
         pc: usize,
         capability: &'static str,
     },
+    /// Durable origin collection edit refused (`LLP 1228.001` D2).
+    CollectionRefused {
+        reason: String,
+    },
+}
+
+/// Staged origin collection write emitted by [`Opcode::CollectionWrite`] (`LLP 1228.001` D2).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CollectionWriteIntent {
+    /// Row index in `Plan::collection_writes`.
+    pub write_site: u16,
+    /// Row index in `Plan::collections`.
+    pub collection: u32,
+    /// Authored write-site group identity (`site_group`).
+    pub site_group: u16,
+    /// Write operation verb (`Add | Put | Set | Remove`).
+    pub verb: exact_plan::CollectionWriteVerb,
+    /// Evaluated write payload record or string key.
+    pub payload: Value,
+    /// Deterministic 32-hex generated key for `Add` (`None` for `Put`/`Set`/`Remove`).
+    pub drawn_key: Option<String>,
 }
 
 impl Trap {
@@ -282,6 +303,7 @@ impl Trap {
             Self::MissingCapability { pc, capability } => {
                 format!("{capability} at byte {pc}")
             }
+            Self::CollectionRefused { reason } => reason.clone(),
             e => format!("{e:?}"),
         }
     }
@@ -391,6 +413,20 @@ pub trait Scope {
     ) -> Result<(), Trap> {
         Err(Trap::Malformed { pc })
     }
+    /// Stage a typed origin collection write (`LLP 1228.001` D2).
+    fn collection_write(&mut self, _site: u16, _payload: Value, pc: usize) -> Result<Value, Trap> {
+        Err(Trap::MissingCapability {
+            pc,
+            capability: "collection.write",
+        })
+    }
+    /// Read a packed collection or named write-site status facet (`LLP 1228.001` D2).
+    fn collection_status(&mut self, _packed: u16, pc: usize) -> Result<Value, Trap> {
+        Err(Trap::MissingCapability {
+            pc,
+            capability: "collection.status",
+        })
+    }
     /// Journal a refused intent; the caller keeps it only when its turn commits.
     fn refuse(&mut self, _intent: &str, _message: &str) {}
     /// The cells this scope's reads are recorded in, for a scope that records them; a
@@ -452,105 +488,6 @@ impl Frame<'_> {
 pub fn run(steps: &[Step], plan: &Plan, scope: &mut dyn Scope) -> Result<Value, Trap> {
     evaluate(steps, plan, scope, &mut Fuel::default(), 0, 0)
 }
-
-/// Evaluate an expression unit with pre-populated outer locals (used for marked write arguments).
-pub fn run_with_locals(
-    steps: &[Step],
-    plan: &Plan,
-    scope: &mut dyn Scope,
-    locals: &[Value],
-) -> Result<Value, Trap> {
-    let mut fuel = Fuel::default();
-    let mut f = Frame {
-        steps,
-        callbacks: Vec::new(),
-        locals: locals.to_vec(),
-        plan,
-        scope,
-        stack: Vec::new(),
-        next: 0,
-        fuel: &mut fuel,
-        depth: 0,
-        cut: 0,
-        result: None,
-    };
-    loop {
-        if let Some(c) = f.callbacks.last() {
-            if f.next == c.end {
-                let pc = f.wire(c.end) as usize;
-                (c.resume)(&mut f, pc)?;
-                continue;
-            }
-        }
-        let Some(step) = steps.get(f.next) else {
-            return Err(Trap::NoResult);
-        };
-        f.next += 1;
-        (step.run)(&mut f, step)?;
-        if let Some(result) = f.result.take() {
-            return Ok(result);
-        }
-    }
-}
-
-/// Run `steps` while observing marked bytecode offsets (`markers`, ascending) in the outer frame.
-/// When a marker binds a local (`code[pc + 1] == BindLocal`), `at` returns the bound key which
-/// is pushed in place of the marker's `None` step.
-pub fn run_marked<F>(
-    steps: &[Step],
-    code: &[u8],
-    plan: &Plan,
-    scope: &mut dyn Scope,
-    markers: &[u32],
-    mut at: F,
-) -> Result<Value, Trap>
-where
-    F: FnMut(usize, &mut dyn Scope, &[Value], bool) -> Result<Option<Value>, Trap>,
-{
-    let mut fuel = Fuel::default();
-    let mut f = Frame {
-        steps,
-        callbacks: Vec::new(),
-        locals: Vec::new(),
-        plan,
-        scope,
-        stack: Vec::new(),
-        next: 0,
-        fuel: &mut fuel,
-        depth: 0,
-        cut: 0,
-        result: None,
-    };
-    loop {
-        if let Some(c) = f.callbacks.last() {
-            if f.next == c.end {
-                let pc = f.wire(c.end) as usize;
-                (c.resume)(&mut f, pc)?;
-                continue;
-            }
-        }
-        let Some(step) = steps.get(f.next) else {
-            return Err(Trap::NoResult);
-        };
-        if f.callbacks.is_empty() {
-            if let Ok(index) = markers.binary_search(&(step.pc as u32)) {
-                let binds_id = code.get(step.pc + 1) == Some(&(Opcode::BindLocal as u8));
-                let made = at(index, f.scope, &f.locals, binds_id)?;
-                if binds_id {
-                    let key = made.ok_or(Trap::Malformed { pc: step.pc })?;
-                    f.stack.push(key);
-                    f.next += 1;
-                    continue;
-                }
-            }
-        }
-        f.next += 1;
-        (step.run)(&mut f, step)?;
-        if let Some(result) = f.result.take() {
-            return Ok(result);
-        }
-    }
-}
 #[derive(Default)]
 struct Fuel {
     lists: usize,
@@ -603,6 +540,22 @@ pub mod op {
     pub use crate::expressions::*;
     pub fn number(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         f.stack.push(Value::Number(f64::from_bits(s.operand)));
+        Ok(())
+    }
+    /// Stage a typed origin collection write (`LLP 1228.001` D2); stripped when unused.
+    pub fn collection_write(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        if !f.callbacks.is_empty() {
+            return Err(Trap::Malformed { pc: s.pc });
+        }
+        let payload = f.pop(s.pc)?;
+        let out = f.scope.collection_write(s.operand as u16, payload, s.pc)?;
+        f.stack.push(out);
+        Ok(())
+    }
+    /// Read a packed collection or named write-site status facet (`LLP 1228.001` D2); stripped when unused.
+    pub fn collection_status(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        let out = f.scope.collection_status(s.operand as u16, s.pc)?;
+        f.stack.push(out);
         Ok(())
     }
     pub fn string(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
@@ -794,6 +747,7 @@ handlers! {
     Jump => jump, JumpIfFalse => conditional, LoadItem => item, LoadBound => bound, LoadIndex => index, LoadParam => param,
     BindLocal => bind, LoadLocal => local, DropLocal => drop_local, Map => map, Filter => filter,
     Record => record, List => list, NativeProps => native_props, Some => some, None => none,
+    CollectionWrite => collection_write, CollectionStatus => collection_status,
 }
 
 /// Decode one validated wire instruction using the format's operand table.
