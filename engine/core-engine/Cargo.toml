@@ -18,11 +18,9 @@ exact-js-api = { path = "../../js/api", optional = true }
 exact-js-ibex = { path = "../../js/ibex", optional = true }
 exact-core-plan = { path = "../core-plan" }
 exact-engine-host = { path = "../host" }
-exact-engine-api = { path = "../api" }
 exact-route = { path = "../../route" }
 exact-location = { path = "../../location" }
 exact-plan = { path = "../../plan" }
-exact-scene = { path = "../../scene" }
 exact-num = { path = "../../num" }
 contract = { path = "../../contract/cli", default-features = false, optional = true }
 exact-runner = { path = "../../runner", optional = true }
@@ -30,6 +28,8 @@ serde_json = { version = "1", optional = true }
 exact-canvas = { path = "../../canvas", optional = true }
 
 [target.'cfg(not(exact_core_no_std))'.dependencies]
+exact-engine-api = { path = "../api", features = ["kernel"] }
+exact-scene = { path = "../../scene", features = ["kernel"] }
 exact-image-api = { path = "../api/images" }
 exact-textflow = { path = "../../textflow" }
 exact-kernel = { path = "../../kernel" }
@@ -38,6 +38,8 @@ exact-kernel = { path = "../../kernel" }
 exact-core-link = { path = "../core-link" }
 
 [target.'cfg(exact_core_no_std)'.dependencies]
+exact-engine-api = { path = "../api" }
+exact-scene = { path = "../../scene" }
 libm = "=0.2.16"
 
 [dev-dependencies]

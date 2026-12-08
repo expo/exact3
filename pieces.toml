@@ -148,6 +148,7 @@ grow = [
   [11, "Omit opt-in SDUI scene tables on Android builds unless exact_sdui is selected (P9, LLP 1210.000)."],
   [267, "Add Table::Reorder side table, strict RFC 8259 reorder-drop payload parser, and native reorder projection (LLP 1215.004)."],
   [2, "Fail closed on unreachable exact_canvas_images without exact_typography in scene/src/lib.rs (LLP 1224.000 D1)."],
+  [10, "Feature-gate exact-kernel out of exact-scene behind optional kernel feature (P9)."],
 ]
 
 [[piece]]

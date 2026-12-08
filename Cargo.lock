@@ -2673,6 +2673,7 @@ dependencies = [
  "exact-runner",
  "exact-scene-focus",
  "exact-scene-images",
+ "exact-schema",
  "serde",
  "serde_json",
 ]
@@ -2695,6 +2696,7 @@ name = "exact-scene-images"
 version = "0.1.0"
 dependencies = [
  "exact-kernel",
+ "exact-schema",
  "serde",
  "serde_json",
 ]

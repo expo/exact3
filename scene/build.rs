@@ -185,7 +185,7 @@ fn kinds(table: &Value, rust: &mut String, swift: &mut String) {
          pub fn presented(self, host: Host) -> bool {{ match (self, host) {{\n{presented}}} }}\n}}\n\
          /// The kind a kernel node presents as, given the control kind the kernel reads from its\n\
          /// props (`ControlKind::of`), or none when the table has no row for it.\n\
-         #[cfg(not(exact_core_no_std))]\n\
+         #[cfg(all(feature = \"kernel\", not(exact_core_no_std)))]\n\
          pub fn kind_of(node_type: exact_kernel::NodeType, control: Option<exact_kernel::ControlKind>) -> Option<Kind> {{\n\
          use exact_kernel::{{ControlKind, NodeType}};\nmatch (node_type, control) {{\n{from}_ => None,\n}}\n}}\n\
          /// The kind a node presents as by node type and control kind names.\n\
@@ -409,7 +409,7 @@ fn access(table: &Value, rust: &mut String) -> String {
     w!(
         rust,
         "/// Accessibility state an `Authored` row carries, one bit each.\npub mod state {{\n{bits}}}\n\
-         /// The state bits a node's props author.\n#[cfg(not(exact_core_no_std))]\npub fn authored_state(props: &exact_kernel::PropList) -> u32 {{\nlet mut s = 0;\n{read}s\n}}\n"
+         /// The state bits a node's props author.\n#[cfg(all(feature = \"kernel\", not(exact_core_no_std)))]\npub fn authored_state(props: &exact_kernel::PropList) -> u32 {{\nlet mut s = 0;\n{read}s\n}}\n"
     );
     let mut swift = String::from("// Generated from scene/tables/scene.json.\nimport UIKit\n");
     let bits = lines(states.iter().enumerate(), |(i, st)| {
@@ -981,7 +981,7 @@ fn generate_catalogue(table: &Value, suffix: &str, colours: bool) {
         .iter()
         .map(|style| format!("($mask).has(exact_kernel::generated::StyleId::{})", s(style)));
     let styles = styles.collect::<Vec<_>>().join(" | ");
-    w!(rust, "#[cfg(not(exact_core_no_std))]\nmacro_rules! needs_paint_tables {{ ($mask:expr) => {{ {styles} }}; }}\n#[cfg(not(exact_core_no_std))]\npub(crate) use needs_paint_tables;\n");
+    w!(rust, "#[cfg(all(feature = \"kernel\", not(exact_core_no_std)))]\nmacro_rules! needs_paint_tables {{ ($mask:expr) => {{ {styles} }}; }}\n#[cfg(all(feature = \"kernel\", not(exact_core_no_std)))]\npub(crate) use needs_paint_tables;\n");
     swift.push_str(
         r#"func sceneString(_ arena: UnsafeBufferPointer<UInt8>, _ offset: UInt32, _ count: UInt32) -> String {
     String(decoding: UnsafeBufferPointer(rebasing: arena[Int(offset)..<Int(offset + count)]), as: UTF8.self)

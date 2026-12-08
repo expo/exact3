@@ -24,5 +24,5 @@ pub mod metrics;
 mod node;
 mod symbols;
 
-pub use enums::{OverEdge, SnapAlign, UnderEdge};
+pub use enums::{DialogAction, IdHasher, OverEdge, SnapAlign, UnderEdge};
 pub use symbols::{apple_symbol_name, symbol_path, symbol_path_in, Icon, SymbolPath, SymbolSet};

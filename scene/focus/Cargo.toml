@@ -8,7 +8,7 @@ build = "../build.rs"
 
 [dependencies]
 exact-kernel = { path = "../../kernel" }
-exact-scene = { path = ".." }
+exact-scene = { path = "..", features = ["kernel"] }
 serde = { version = "1", features = ["derive"] }
 
 [build-dependencies]

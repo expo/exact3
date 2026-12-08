@@ -19,12 +19,10 @@ gestures = ["dep:exact-motion"]
 exact-textflow = { path = "../textflow", optional = true }
 exact-canvas = { path = "../canvas", optional = true }
 exact-engine-carrier = { path = "../engine/carrier", optional = true }
-exact-engine-api = { path = "../engine/api" }
 exact-js-api = { path = "../js/api", optional = true }
 exact-js-ibex = { path = "../js/ibex", optional = true }
 exact-motion = { path = "../motion", optional = true }
 exact-loader = { path = "../loader" }
-exact-scene = { path = "../scene" }
 exact-core = { path = "../engine/core" }
 exact-core-engine = { path = "../engine/core-engine" }
 exact-core-plan = { path = "../engine/core-plan" }
@@ -33,10 +31,16 @@ exact-core-eval = { path = "../engine/core-eval" }
 exact-plan = { path = "../plan" }
 
 [target.'cfg(not(exact_core_no_std))'.dependencies]
+exact-engine-api = { path = "../engine/api", features = ["kernel"] }
+exact-scene = { path = "../scene", features = ["kernel"] }
 serde_json = "1"
 exact-core-fetch = { path = "../engine/core-fetch" }
 exact-kernel = { path = "../kernel" }
 exact-image-api = { path = "../engine/api/images" }
+
+[target.'cfg(exact_core_no_std)'.dependencies]
+exact-engine-api = { path = "../engine/api" }
+exact-scene = { path = "../scene" }
 
 [target.'cfg(any(not(exact_core_product), exact_apple_world))'.dependencies]
 exact-core-link = { path = "../engine/core-link" }

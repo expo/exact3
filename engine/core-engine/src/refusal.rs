@@ -68,7 +68,7 @@ impl ActionRefusal {
 
 pub(super) enum Reason {
     Named(&'static str),
-    Message(String),
+    Message(#[cfg_attr(not(feature = "development"), allow(dead_code))] String),
     Action(ActionRefusal),
 }
 

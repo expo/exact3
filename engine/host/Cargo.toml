@@ -11,11 +11,15 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_core_no_std)', 'cfg(
 [dependencies]
 exact-plan = { path = "../../plan" }
 exact-location = { path = "../../location" }
-exact-engine-api = { path = "../api" }
-exact-scene = { path = "../../scene" }
 
 [target.'cfg(not(exact_core_no_std))'.dependencies]
+exact-engine-api = { path = "../api", features = ["kernel"] }
+exact-scene = { path = "../../scene", features = ["kernel"] }
 exact-kernel = { path = "../../kernel" }
+
+[target.'cfg(exact_core_no_std)'.dependencies]
+exact-engine-api = { path = "../api" }
+exact-scene = { path = "../../scene" }
 
 [dev-dependencies]
 contract = { path = "../../contract/cli" }

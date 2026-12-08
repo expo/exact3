@@ -214,6 +214,7 @@ where
         if by_ms.is_none() && self.clock.is_some() {
             return None;
         }
+        #[cfg_attr(exact_core_no_std, allow(unused_mut))]
         let mut end = by_ms.map_or(first.at_ms.max(first.now_ms), |delta| first.now_ms + delta);
         if !end.is_finite() || end < first.now_ms || end > exact_core_plan::MAX_CLOCK {
             return None;
@@ -256,6 +257,7 @@ where
         let Some(first) = self.session_deadline() else {
             return;
         };
+        #[cfg(not(exact_core_no_std))]
         if self.clock_arm.uncaptured_live && !self.clock_arm.selected {
             let is_timer = self
                 .session

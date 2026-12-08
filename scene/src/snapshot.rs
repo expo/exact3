@@ -8,7 +8,8 @@ use crate::*;
 #[cfg(exact_core_no_std)]
 type IdMap<K, V> = alloc::collections::BTreeMap<K, V>;
 #[cfg(not(exact_core_no_std))]
-use exact_kernel::id::IdMap;
+type IdMap<K, V> =
+    std::collections::HashMap<K, V, std::hash::BuildHasherDefault<exact_schema::IdHasher>>;
 
 /// Test-only mutation seeds for W1 (refusal isolation) and W10 (excess work).
 #[cfg(test)]

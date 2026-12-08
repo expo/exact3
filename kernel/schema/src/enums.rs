@@ -6,6 +6,46 @@ use alloc::borrow::Cow;
 use alloc::format;
 use alloc::vec::Vec;
 
+/// Small integer-key hasher shared by `exact-kernel` and `exact-scene`.
+/// Not a cryptographic hash; only for internal integer node/layout identities.
+#[derive(Debug, Default)]
+pub struct IdHasher(u64);
+
+impl core::hash::Hasher for IdHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.write_u64(u64::from(byte));
+        }
+    }
+    fn write_u32(&mut self, value: u32) {
+        self.write_u64(u64::from(value));
+    }
+    fn write_usize(&mut self, value: usize) {
+        self.write_u64(value as u64);
+    }
+    fn write_u64(&mut self, value: u64) {
+        self.0 = (self.0.rotate_left(5) ^ value).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+/// What a button does to a dialog or popover target (`LLP 1172.023.000` §9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DialogAction {
+    /// `show-popover`, or `popovertargetaction="show"`.
+    Show,
+    /// `hide-popover`, or `popovertargetaction="hide"`.
+    Hide,
+    /// `toggle-popover`, or a `popovertarget` with any other action.
+    Toggle,
+    /// `show-modal` on a `dialog`.
+    ShowModal,
+    /// `close` on a `dialog`.
+    Close,
+}
+
 impl Overflow {
     /// CSS Overflow 3 §3.1: visible/clip compute to auto/hidden beside
     /// a scrolling axis; together they remain non-scrolling.

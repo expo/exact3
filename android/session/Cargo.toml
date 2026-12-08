@@ -22,9 +22,9 @@ exact-plan = { path = "../../plan" }
 exact-location = { path = "../../location" }
 exact-core-engine = { path = "../../engine/core-engine" }
 exact-core-plan = { path = "../../engine/core-plan" }
-exact-engine-api = { path = "../../engine/api" }
+exact-engine-api = { path = "../../engine/api", features = ["kernel"] }
 exact-engine-worker = { path = "../../engine/worker" }
-exact-scene = { path = "../../scene" }
+exact-scene = { path = "../../scene", features = ["kernel"] }
 exact-vector = { path = "../../vector", optional = true }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]

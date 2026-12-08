@@ -6,7 +6,6 @@ use exact_core::scene_delta::{StringProperty, TextNode};
 use exact_core::scene_names::{HostRow, NodeNumbers};
 use exact_core::SlotId;
 use exact_core_plan::vocab::NodeType;
-#[cfg(not(exact_core_no_std))]
 use exact_core_plan::vocab::PropId;
 use exact_core_plan::Site;
 #[cfg(not(exact_core_no_std))]
@@ -258,7 +257,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             } else {
                 Some("Checkbox")
             };
-            exact_scene::kind_of_name(ty.variant_name(), control).ok_or(missing)?
+            exact_scene::kind_of_name(ty.name(), control).ok_or(missing)?
         };
         Ok((kind, s))
     }

@@ -22,13 +22,13 @@ exact-style-api = { path = "../../engine/style/api" }
 exact-core-engine = { path = "../../engine/core-engine", features = ["development", "state-schema"] }
 exact-core-plan = { path = "../../engine/core-plan" }
 exact-diag = { path = "../../diag" }
-exact-engine-api = { path = "../../engine/api" }
+exact-engine-api = { path = "../../engine/api", features = ["kernel"] }
 exact-engine-carrier = { path = "../../engine/carrier" }
 exact-schema = { path = "../../kernel/schema" }
 exact-plan = { path = "../../plan" }
 exact-route = { path = "../../route" }
 exact-runner = { path = "../../runner", features = ["observe"] }
-exact-scene = { path = "../../scene" }
+exact-scene = { path = "../../scene", features = ["kernel"] }
 exact-session = { path = ".." }
 exact-session-host = { path = "../host" }
 exact-session-verify-api = { path = "api" }

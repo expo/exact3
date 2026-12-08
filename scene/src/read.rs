@@ -504,6 +504,15 @@ pub(crate) fn takes(flags: u32) -> bool {
     flags & (flag::PRESSABLE | flag::EDITABLE) != 0 && flags & flag::DISABLED == 0
 }
 
+#[cfg(exact_scene_colours)]
+impl Snapshot {
+    /// A drawing reader without a platform palette stops before projecting the snapshot.
+    pub fn require_literal_colours(&self, reader: &str) -> Refusal {
+        let mut rows = self.sides.colour_roles.values();
+        rows.find_map(|(row, _)| row.refusal(reader)).map_or(Ok(()), Err)
+    }
+}
+
 #[cfg(exact_scene_admission)]
 impl Snapshot {
     /// The deepest active title, with later document order winning a tie.
@@ -533,7 +542,7 @@ impl Snapshot {
     }
 }
 
-#[cfg(exact_native)]
+#[cfg(all(exact_native, feature = "kernel", not(exact_core_no_std)))]
 impl Snapshot {
     /// A posted input can arrive before the scene has published an earlier navigation turn.
     pub fn reader_visits_match(
