@@ -250,7 +250,8 @@ fn straight_effect(plan: &Plan, inst: &Inst) -> Result<(usize, usize), ScnfError
         | Opcode::FailedMutation
         | Opcode::FailureMutation
         | Opcode::CurrentResource
-        | Opcode::CollectionStatus => (0, 1),
+        | Opcode::CollectionStatus
+        | Opcode::LoadEnv => (0, 1),
         Opcode::Some
         | Opcode::Field
         | Opcode::Neg

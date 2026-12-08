@@ -16,7 +16,8 @@ namespace Contract.Vm.V7Pending
 structured ISA lockstep by `plan/tests/isa_lockstep.rs`. -/
 def v7Opcodes : List (String × List Operand) :=
   [("CollectionWrite", [.u16]), ("CollectionStatus", [.u16]),
-   ("StoreLocal", [.u16]), ("AbortTurn", [])]
+   ("StoreLocal", [.u16]), ("AbortTurn", []),
+   ("LoadEnv", [.enum])]
 
 /-
 `Instr` constructors:
@@ -24,6 +25,7 @@ def v7Opcodes : List (String × List Operand) :=
   | collectionStatus (packed : Nat)
   | storeLocal (i : Nat)
   | abortTurn
+  | loadEnv (key : Nat)
 
 `Trap` constructor:
   | turnAborted
@@ -31,6 +33,7 @@ def v7Opcodes : List (String × List Operand) :=
 `Env` fields:
   collectionKeys : List String := []
   collectionStatuses : List (Nat × Value) := []
+  hostEnv : Nat → Value := fun _ => Value.unit
 
 `Effects` field:
   collectionWrites : List (Nat × Value) := []
@@ -66,18 +69,23 @@ def v7Opcodes : List (String × List Operand) :=
   | .abortTurn =>
     if !m.cbs.isEmpty then .error .malformed
     else .error .turnAborted
+  | .loadEnv key =>
+    if key >= 4 then .error .malformed
+    else next (env.hostEnv key :: m.stack)
 
 `decode` clauses:
   | "CollectionWrite" => pure (.collectionWrite a0)
   | "CollectionStatus" => pure (.collectionStatus a0)
   | "StoreLocal" => pure (.storeLocal a0)
   | "AbortTurn" => pure .abortTurn
+  | "LoadEnv" => pure (.loadEnv a0)
 
 `Instr.text` clauses:
   | .collectionWrite s => s!"CollectionWrite {s}"
   | .collectionStatus p => s!"CollectionStatus {p}"
   | .storeLocal i => s!"StoreLocal {i}"
   | .abortTurn => "AbortTurn"
+  | .loadEnv k => s!"LoadEnv {k}"
 -/
 
 end Contract.Vm.V7Pending

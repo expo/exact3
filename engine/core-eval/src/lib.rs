@@ -21,6 +21,7 @@ mod bounds;
 mod callback;
 pub mod calls;
 mod expressions;
+pub mod frame_ops;
 mod native_props;
 mod record;
 pub use record::untyped;
@@ -432,6 +433,13 @@ pub trait Scope {
             capability: "collection.status",
         })
     }
+    /// Read a fixed-enum host environment value (`Opcode::LoadEnv`, `LLP 1228.002` D1.1).
+    fn load_env(&self, _key: exact_plan::EnvKey, pc: usize) -> Result<Value, Trap> {
+        Err(Trap::MissingCapability {
+            pc,
+            capability: "env.load",
+        })
+    }
     /// Journal a refused intent; the caller keeps it only when its turn commits.
     fn refuse(&mut self, _intent: &str, _message: &str) {}
     /// The cells this scope's reads are recorded in, for a scope that records them; a
@@ -601,6 +609,14 @@ pub mod op {
     /// Read a packed collection or named write-site status facet (`LLP 1228.001` D2); stripped when unused.
     pub fn collection_status(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         let out = f.scope.collection_status(s.operand as u16, s.pc)?;
+        f.stack.push(out);
+        Ok(())
+    }
+    /// Read a fixed-enum host environment value (`Opcode::LoadEnv`, `LLP 1228.002` D1.1); stripped when unused.
+    pub fn load_env(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        let key =
+            exact_plan::EnvKey::from_wire(s.operand as u8).ok_or(Trap::Malformed { pc: s.pc })?;
+        let out = f.scope.load_env(key, s.pc)?;
         f.stack.push(out);
         Ok(())
     }
@@ -794,7 +810,7 @@ handlers! {
     BindLocal => bind, LoadLocal => local, DropLocal => drop_local, Map => map, Filter => filter,
     Record => record, List => list, NativeProps => native_props, Some => some, None => none,
     CollectionWrite => collection_write, CollectionStatus => collection_status,
-    StoreLocal => store_local, AbortTurn => abort_turn,
+    StoreLocal => store_local, AbortTurn => abort_turn, LoadEnv => load_env,
 }
 
 /// Decode one validated wire instruction using the format's operand table.

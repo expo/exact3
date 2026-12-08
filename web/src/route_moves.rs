@@ -72,7 +72,8 @@ pub(super) fn stores_live(
             | O::LoadParam | O::LoadItem | O::LoadIndex | O::LoadBound | O::LoadLocal
             | O::PendingResource | O::FailedResource | O::CurrentResource | O::FailureResource
             | O::PendingMutation | O::FailedMutation | O::FailureMutation
-            | O::CollectionStatus => (0, Some(Other)),
+            | O::CollectionStatus
+            | O::LoadEnv => (0, Some(Other)),
             O::Field | O::Neg | O::Not | O::Some | O::Unwrap | O::Map | O::Filter
             | O::CollectionWrite => (1, Some(Other)),
             O::Add | O::Sub | O::Mul | O::Div | O::Rem | O::Eq | O::Ne | O::Lt | O::Le | O::Gt

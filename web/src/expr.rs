@@ -97,6 +97,7 @@ pub(crate) const fn opcode(op: Opcode) -> Disposition {
         | O::FailureMutation => Elsewhere(ACTION),
         O::CurrentResource => Refused("the page's resource keeps no record of the call arguments its value answers"),
         O::CollectionWrite | O::CollectionStatus => Refused("the static page has no native collection port"),
+        O::LoadEnv => Refused("the static page does not lower PIC LoadEnv yet"),
         O::StoreLocal | O::AbortTurn => Elsewhere(ACTION),
         O::Command => Elsewhere("the declared browser command table, released after commit"),
         O::NativeProps => Refused(NATIVE),

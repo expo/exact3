@@ -4,12 +4,158 @@
 //! (LLP 1228.000 D2).
 
 use super::{parse_codec, Codec, Schema};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
+const IMPORT_KINDS: &[&str] = &[
+    "Str",
+    "Data",
+    "Type",
+    "Def",
+    "Collection",
+    "Source",
+    "Fetch",
+    "Route",
+    "Context",
+    "Stack",
+    "ThemeToken",
+    "Icon",
+    "Keyframes",
+];
+
+fn validate_ref_scope(
+    owner: &str,
+    field: &str,
+    scope: &str,
+    codec: &Codec,
+    table_scopes: &BTreeMap<&str, &str>,
+) {
+    if scope == "vocab" || scope == "literal" {
+        assert!(
+            !matches!(
+                codec,
+                Codec::Str
+                    | Codec::OptStr
+                    | Codec::Bytes
+                    | Codec::Code
+                    | Codec::Idx(_)
+                    | Codec::Opt(_)
+                    | Codec::Range(_)
+            ),
+            "format: `{owner}.{field}` has reference codec and cannot use ref_scope `{scope}`"
+        );
+        return;
+    }
+    if scope == "root_only" {
+        assert!(
+            matches!(codec, Codec::Opt(t) if table_scopes.get(t.as_str()) == Some(&"root_global")),
+            "format: `{owner}.{field}` ref_scope `root_only` requires `opt:<root_global>`"
+        );
+        return;
+    }
+    if let Some(target) = scope
+        .strip_prefix("def_local(")
+        .and_then(|s| s.strip_suffix(')'))
+    {
+        if target == "code" {
+            assert!(
+                matches!(codec, Codec::Code),
+                "format: `{owner}.{field}` ref_scope `def_local(code)` requires `code` codec"
+            );
+            return;
+        }
+        if target == "view" {
+            assert!(
+                owner == "view" && matches!(codec, Codec::U32),
+                "format: `{owner}.{field}` ref_scope `def_local(view)` is valid only on `view` u32 fields"
+            );
+            return;
+        }
+        assert_eq!(
+            table_scopes.get(target).copied(),
+            Some("def_sliced"),
+            "format: `{owner}.{field}` ref_scope `def_local({target})` MUST target a `def_sliced` table (P15)"
+        );
+        match codec {
+            Codec::Idx(t) | Codec::Opt(t) | Codec::Range(t) => assert_eq!(
+                t, target,
+                "format: `{owner}.{field}` codec table `{t}` disagrees with `def_local({target})`"
+            ),
+            Codec::U16 if owner == "CollectionWrite" && target == "collection_writes" => {}
+            _ => panic!(
+                "format: `{owner}.{field}` ref_scope `def_local({target})` requires idx/opt/range codec"
+            ),
+        }
+        return;
+    }
+    if let Some(kind) = scope
+        .strip_prefix("import(")
+        .and_then(|s| s.strip_suffix(')'))
+    {
+        assert!(
+            IMPORT_KINDS.contains(&kind),
+            "format: `{owner}.{field}` unknown ImportKind `{kind}` in `{scope}`"
+        );
+        match codec {
+            Codec::Str | Codec::OptStr => assert_eq!(kind, "Str"),
+            Codec::Bytes => assert_eq!(kind, "Data"),
+            Codec::Idx(t) | Codec::Opt(t) | Codec::Range(t) => assert_eq!(
+                table_scopes.get(t.as_str()).copied(),
+                Some("root_global"),
+                "format: `{owner}.{field}` `import({kind})` must target a `root_global` table, not `{t}`"
+            ),
+            _ => panic!(
+                "format: `{owner}.{field}` `import({kind})` requires str/bytes/idx/opt/range codec"
+            ),
+        }
+        return;
+    }
+    panic!("format: `{owner}.{field}` unknown ref_scope `{scope}`");
+}
+
 pub(super) fn validate_metadata(schema: &Schema) {
+    let mut table_scopes: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut def_sliced_tables: BTreeSet<&str> = BTreeSet::new();
+    for t in &schema.tables {
+        assert!(
+            matches!(t.scope.as_str(), "root_global" | "def_sliced"),
+            "format: table `{}` invalid scope `{}`",
+            t.name,
+            t.scope
+        );
+        table_scopes.insert(t.name.as_str(), t.scope.as_str());
+        if t.scope == "def_sliced" {
+            def_sliced_tables.insert(t.name.as_str());
+        }
+    }
+    // Enforce 1:1 lockstep between `def_sliced` tables and `pic_defs.<table_name>_end` columns (P15).
+    let pic_defs = schema
+        .tables
+        .iter()
+        .find(|t| t.name == "pic_defs")
+        .expect("format: missing `pic_defs` table");
+    let pic_fields: BTreeSet<&str> = pic_defs.fields.iter().map(|f| f.name.as_str()).collect();
+    for tn in &def_sliced_tables {
+        let end_col = format!("{tn}_end");
+        assert!(
+            pic_fields.contains(end_col.as_str()),
+            "format: def_sliced table `{tn}` missing `pic_defs.{end_col}` slice end column (P15)"
+        );
+    }
+
     for t in &schema.tables {
         for f in &t.fields {
-            let is_code = matches!(parse_codec(&f.codec), Codec::Code);
+            let codec = parse_codec(&f.codec);
+            if t.scope == "def_sliced" {
+                let ref_scope = f.ref_scope.as_deref().unwrap_or_else(|| {
+                    panic!(
+                        "format: def_sliced column `{}.{}` missing `ref_scope` (LLP 1228.002 D1.2)",
+                        t.name, f.name
+                    )
+                });
+                validate_ref_scope(&t.name, &f.name, ref_scope, &codec, &table_scopes);
+            }
+            let is_code = matches!(codec, Codec::Code);
             if is_code {
                 let kind = f.body_kind.as_deref().unwrap_or_else(|| {
                     panic!(
@@ -66,6 +212,16 @@ pub(super) fn validate_metadata(schema: &Schema) {
             "format: opcode `{}` operand_scopes length must match operands",
             op.name
         );
+        assert_eq!(
+            op.ref_scopes.len(),
+            op.operands.len(),
+            "format: opcode `{}` ref_scopes length must match operands (LLP 1228.002 D1.2)",
+            op.name
+        );
+        for (idx, rs) in op.ref_scopes.iter().enumerate() {
+            let codec = parse_codec(&op.operands[idx]);
+            validate_ref_scope(&op.name, &format!("op[{idx}]"), rs, &codec, &table_scopes);
+        }
         for scope in &op.operand_scopes {
             assert!(
                 matches!(
@@ -76,6 +232,7 @@ pub(super) fn validate_metadata(schema: &Schema) {
                         | "PoolStr"
                         | "DefLocal"
                         | "StdlibEnum"
+                        | "EnvKeyEnum"
                         | "LocalSlot"
                         | "ParamSlot"
                         | "ScopeDepth"
@@ -181,6 +338,7 @@ pub enum OperandScope {
     PoolStr,
     DefLocal,
     StdlibEnum,
+    EnvKeyEnum,
     LocalSlot,
     ParamSlot,
     ScopeDepth,
@@ -369,9 +527,14 @@ pub(super) fn write_each_code_site(w: &mut String, schema: &Schema) {
             } else {
                 "None"
             };
+            let guard = if t.name == "component_event_bindings" && fl.name == "guard_expr" {
+                "if !r.has_guard { continue; } "
+            } else {
+                ""
+            };
             let _ = writeln!(
                 w,
-                "        for (row, r) in self.{}.iter().enumerate() {{ f(CodeSite {{ code: r.{}, kind: {kind_expr}, param_arity: {params_expr}, result_arity: ResultArity::{result}, table: \"{}\", row: row as u32, field: \"{}\", owner_slot: {owner_slot}, writes: {writes} }}); }}",
+                "        for (row, r) in self.{}.iter().enumerate() {{ {guard}f(CodeSite {{ code: r.{}, kind: {kind_expr}, param_arity: {params_expr}, result_arity: ResultArity::{result}, table: \"{}\", row: row as u32, field: \"{}\", owner_slot: {owner_slot}, writes: {writes} }}); }}",
                 t.name, fl.name, t.name, fl.name
             );
         }

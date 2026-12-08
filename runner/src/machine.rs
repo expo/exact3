@@ -817,7 +817,7 @@ pub fn exec<V: Val, H: Host<V>>(
                 None => V::unit(),
             }));
         }
-        Opcode::CollectionWrite | Opcode::CollectionStatus => {
+        Opcode::CollectionWrite | Opcode::CollectionStatus | Opcode::LoadEnv => {
             return Err(Trap::Malformed { pc });
         }
         Opcode::StoreLocal => {

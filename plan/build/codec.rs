@@ -14,6 +14,16 @@ const COMPONENT_TABLES: &[&str] = &[
     "route_guards",
     "route_splits",
     "route_windows",
+    "def_imports",
+    "slot_outlets",
+    "slot_fills",
+    "chrome_fills",
+    "event_param_maps",
+    "component_event_bindings",
+    "context_providers",
+    "sdui_export_names",
+    "sdui_exports",
+    "pic_defs",
 ];
 
 pub(super) fn write_table_ids(w: &mut String, schema: &Schema) {
@@ -349,6 +359,12 @@ pub(super) fn write_decode_and_validate(
     let _ = writeln!(w, "    /// Validate every admitted table on an already-decoded plan without pre-empting capability admission diagnostics on unadmitted tables.");
     let _ = writeln!(w, "    pub fn validate_admitted_tables<const ADMITTED: u128>(&self) -> Result<(), PlanError> {{ self.validate_admitted_mode::<ADMITTED, false>() }}");
     let _ = writeln!(w, "    fn validate_admitted_mode<const ADMITTED: u128, const STRICT: bool>(&self) -> Result<(), PlanError> {{");
+    let _ = writeln!(w, "        if (ADMITTED & (1u128 << table_id::PIC_DEFS)) != 0 && !self.pic_defs.is_empty() {{");
+    let _ = writeln!(
+        w,
+        "            return crate::pic::validate_pic_admitted::<ADMITTED, STRICT>(self);"
+    );
+    let _ = writeln!(w, "        }}");
     let _ = writeln!(w, "        let strings = self.strings.len() as u64; let code_len = self.code.len() as u64; let data_len = self.data.len() as u64;");
     let _ = writeln!(w, "        let _ = (strings, code_len, data_len);");
     for f in &schema.header {
@@ -374,6 +390,9 @@ pub(super) fn write_decode_and_validate(
                 Codec::Idx(tt) => format!("if r.{f}.0 as usize >= self.{tt}.len() {{ return Err(at(\"{f}\")); }}", f = f.name),
                 Codec::Opt(tt) => format!("if let Some(v) = r.{f} {{ if v.0 as usize >= self.{tt}.len() {{ return Err(at(\"{f}\")); }} }}", f = f.name),
                 Codec::Range(tt) => format!("if r.{f}.start as u64 + r.{f}.len as u64 > self.{tt}.len() as u64 {{ return Err(at(\"{f}\")); }}", f = f.name),
+                Codec::Code if t.name == "component_event_bindings" && f.name == "guard_expr" => {
+                    "if r.has_guard { if r.guard_expr.offset as u64 + r.guard_expr.len as u64 > code_len { return Err(at(\"guard_expr\")); } self.check_code(r.guard_expr).map_err(|e| e.at(\"component_event_bindings\", i as u32, \"guard_expr\"))?; } else if r.guard_expr.offset != 0 || r.guard_expr.len != 0 { return Err(at(\"guard_expr\")); }".to_string()
+                }
                 Codec::Code => format!("if r.{f}.offset as u64 + r.{f}.len as u64 > code_len {{ return Err(at(\"{f}\")); }} self.check_code(r.{f}).map_err(|e| e.at(\"{}\", i as u32, \"{f}\"))?;", t.name, f = f.name),
                 Codec::Bytes => format!("if r.{f}.offset as u64 + r.{f}.len as u64 > data_len {{ return Err(at(\"{f}\")); }}", f = f.name),
                 Codec::F64 => format!("if !r.{f}.is_finite() {{ return Err(at(\"{f}\")); }}", f = f.name),
@@ -399,6 +418,61 @@ pub(super) fn write_decode_and_validate(
         w,
         "        if (ADMITTED & table_id::COMPONENT_MASK) != 0 {{ self.validate_components()?; }}"
     );
+    let _ = writeln!(w, "        Ok(()) }}");
+    let _ = writeln!(w, "    pub(crate) fn validate_root_global_admitted<const ADMITTED: u128, const STRICT: bool>(&self) -> Result<(), PlanError> {{");
+    let _ = writeln!(w, "        let strings = self.strings.len() as u64; let code_len = self.code.len() as u64; let data_len = self.data.len() as u64;");
+    let _ = writeln!(w, "        let _ = (strings, code_len, data_len);");
+    for f in &schema.header {
+        if f.codec != "string" {
+            let Codec::Opt(t) = parse_codec(&f.codec) else {
+                unreachable!()
+            };
+            let _ = writeln!(w, "        if let Some(v) = self.{f} {{ if v.0 as usize >= self.{t}.len() {{ return Err(PlanError::BadReference {{ table: \"header\", row: 0, field: \"{f}\" }}); }} }}", f = f.name);
+        }
+    }
+    for (i, t) in schema.tables.iter().enumerate() {
+        if t.scope != "root_global" {
+            let _ = writeln!(
+                w,
+                "        if (ADMITTED & (1u128 << {i})) == 0 && STRICT && !self.{}.is_empty() {{ return Err(PlanError::UnsupportedTable {{ id: {i}, table: \"{}\" }}); }}",
+                t.name, t.name
+            );
+            continue;
+        }
+        let _ = writeln!(w, "        if (ADMITTED & (1u128 << {i})) != 0 {{");
+        let _ = writeln!(
+            w,
+            "            for (i, r) in self.{}.iter().enumerate() {{",
+            t.name
+        );
+        let _ = writeln!(w, "                let at = |field: &'static str| PlanError::BadReference {{ table: \"{}\", row: i as u32, field }};", t.name);
+        for f in &t.fields {
+            if t.name == "pic_defs" && f.name == "a11y_text_derive" {
+                continue;
+            }
+            let check = match parse_codec(&f.codec) {
+                Codec::Str => format!("if r.{f}.0 as u64 >= strings {{ return Err(at(\"{f}\")); }}", f = f.name),
+                Codec::OptStr => format!("if let Some(v) = r.{f} {{ if v.0 as u64 >= strings {{ return Err(at(\"{f}\")); }} }}", f = f.name),
+                Codec::Idx(tt) => format!("if r.{f}.0 as usize >= self.{tt}.len() {{ return Err(at(\"{f}\")); }}", f = f.name),
+                Codec::Opt(tt) => format!("if let Some(v) = r.{f} {{ if v.0 as usize >= self.{tt}.len() {{ return Err(at(\"{f}\")); }} }}", f = f.name),
+                Codec::Range(tt) => format!("if r.{f}.start as u64 + r.{f}.len as u64 > self.{tt}.len() as u64 {{ return Err(at(\"{f}\")); }}", f = f.name),
+                Codec::Code => format!("if r.{f}.offset as u64 + r.{f}.len as u64 > code_len {{ return Err(at(\"{f}\")); }} self.check_code(r.{f}).map_err(|e| e.at(\"{}\", i as u32, \"{f}\"))?;", t.name, f = f.name),
+                Codec::Bytes => format!("if r.{f}.offset as u64 + r.{f}.len as u64 > data_len {{ return Err(at(\"{f}\")); }}", f = f.name),
+                Codec::F64 => format!("if !r.{f}.is_finite() {{ return Err(at(\"{f}\")); }}", f = f.name),
+                _ => String::new(),
+            };
+            if !check.is_empty() {
+                let _ = writeln!(w, "                {check}");
+            }
+        }
+        let _ = writeln!(w, "                let _ = (&at, r);");
+        let _ = writeln!(w, "            }}");
+        let _ = writeln!(
+            w,
+            "        }} else if STRICT && !self.{}.is_empty() {{ return Err(PlanError::UnsupportedTable {{ id: {i}, table: \"{}\" }}); }}",
+            t.name, t.name
+        );
+    }
     let _ = writeln!(w, "        Ok(()) }}");
 
     // check_code: framing + index operands

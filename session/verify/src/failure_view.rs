@@ -2,7 +2,7 @@
 use contract::resolved_use::{ResolvedNode, UseViews};
 use exact_engine_interim::{Answering, Interim};
 use exact_kernel::PropId;
-use exact_plan::{BindingKind, Code, Opcode, Plan, RegionKind};
+use exact_plan::{BindingKind, Code, Opcode, Plan, PlanView, RegionKind};
 use exact_runner::vm::{self, Demand, Env, Outcome, Read, Trap};
 use std::cell::Cell;
 
@@ -91,7 +91,7 @@ pub fn failure_read<S: Answering>(
 ) -> Result<bool, String> {
     let shown = schema.read(engine)?;
     engine.read_development(|runner, plan, _| {
-        let views = UseViews::new(plan);
+        let (views, pv) = (UseViews::new(plan), PlanView::new(plan));
         for node in shown.visible() {
             let observed = runner
                 .read_at_site(node, |site, use_id, env| -> Result<bool, String> {
@@ -125,8 +125,10 @@ pub fn failure_read<S: Answering>(
                         }
                     }
                     for arm in view.arms().iter().rev() {
-                        let region = plan.region(plan.arm(arm.id).region);
-                        let Some(frames) = plan.owner_frames(env.frames, region.arm, |f| f.region)
+                        let rid = plan.arm(arm.id).region;
+                        let region = plan.region(rid);
+                        let Some(frames) =
+                            plan.owner_frames(env.frames, pv.region_arm(rid), |f| f.region)
                         else {
                             break;
                         };
@@ -157,18 +159,20 @@ pub fn witness(plan: &Plan, target: Target) -> Option<String> {
             && reader.is_empty();
         exact.then_some(())
     };
+    let pv = PlanView::new(plan);
     UseViews::new(plan).nodes().find_map(|node| {
         let id = node.test_id()?;
         node.arms()
             .iter()
             .any(|arm| {
-                let region = plan.region(plan.arm(arm.id).region);
+                let rid = plan.arm(arm.id).region;
+                let region = plan.region(rid);
                 region.kind == RegionKind::When
-                    && region.arms.iter().next() == Some(arm.id)
+                    && pv.region_arms(rid).first() == Some(&arm.id)
                     && (positive(region.subject).is_some()
                         || (arm.use_id.is_some()
                             && node
-                                .argument_alias_in(region.subject, region.arm)
+                                .argument_alias_in(region.subject, pv.region_arm(rid))
                                 .is_some_and(|(_, code)| positive(code).is_some())))
             })
             .then_some(id)

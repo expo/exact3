@@ -112,6 +112,7 @@ grow = [
   [13, "Handle StoreLocal and AbortTurn opcodes in web bytecode readers (LLP 1228.001 S2)."],
   [1403, "Port web/src/expr.rs (expr_cfg.rs) and web/src/lowering.rs onto plan::cfg_fold with O(1) local_uses and StoreLocal/AbortTurn JS lowering, isolating transitional non-SCNF fallbacks for 1228.003 S4 deletion (LLP 1228.001 S3)."],
   [178, "Port web/src/ and WebOverlay onto Format-7 pre-order view stream and PlanView accessors (LLP 1228.002 S1)."],
+  [5, "Handle Opcode::LoadEnv across web expression/lowering/route tables (LLP 1228.002 S2)."],
 ]
 
 [[piece]]
@@ -267,6 +268,7 @@ grow = [
     [37, "Admit selected package declarations and verify manifest provider entries in session/src/edit.rs, session/src/lookup.rs, and session/src/origin_tests/manifest.rs (LLP 1172.008)."],
     [43, "Start a paged app in the development session on the paged writer with the paging-aware reader, and check it in session/src/origin_tests/paged.rs (LLP 1198.001 D1)."],
     [28, "Handle vNext typed AST variants in session/verify/src/symmetry.rs (LLP 1223.001 D1)."],
+    [2, "Port session/verify/src/failure_view.rs onto Format-7 PlanView accessors (LLP 1228.002 S1)."],
 ]
 
 [[piece]]
@@ -372,6 +374,7 @@ grow = [
   [299, "Delete core-eval run_marked/run_with_locals and add first-class CollectionWrite/CollectionStatus, CollectionPort, Reconcile-safe L1 barrier, RegionKind::CollectionEach admission, and W1 tests (LLP 1228.001 D2)."],
   [45, "Add StoreLocal and AbortTurn turn-only opcodes in core-eval and W1 end-to-end execution/rollback tests in core-engine (LLP 1228.001 S2)."],
   [137, "Port engine/core-regions, core-plan (with zero-BTreeMap StaticView on hello paths), core-engine, and interim onto Format-7 pre-order view stream (LLP 1228.002 S1)."],
+  [2606, "Add W3 engine/core-frames-api (RootOnlyHost ZST), link-isolated core-eval::frame_ops, PIC-native FrameArena (def_imports, SlotFill code_owner_def, dual ReadDomain, reactive ContextEnv, S4b Slice 2 lifecycle, Mode-1 PIC admission; LLP 1228.002 S2 / LLP 1227.003 D2-D3), and terminal-surface host_facts isolation guard."],
 ]
 
 [[piece]]

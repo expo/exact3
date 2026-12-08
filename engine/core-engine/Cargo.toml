@@ -13,6 +13,7 @@ state-schema = ["development", "exact-runner/state-schema"]
 
 [dependencies]
 exact-core = { path = "../core" }
+exact-core-frames-api = { path = "../core-frames-api" }
 exact-js-api = { path = "../../js/api", optional = true }
 exact-js-ibex = { path = "../../js/ibex", optional = true }
 exact-core-plan = { path = "../core-plan" }

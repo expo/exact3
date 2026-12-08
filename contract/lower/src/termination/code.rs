@@ -521,7 +521,8 @@ impl Pass<'_> {
                 | Opcode::FailedResource
                 | Opcode::FailedMutation
                 | Opcode::CurrentResource
-                | Opcode::CollectionStatus => self.other(),
+                | Opcode::CollectionStatus
+                | Opcode::LoadEnv => self.other(),
                 Opcode::CollectionWrite => {
                     work.stack.pop()?;
                     self.other()

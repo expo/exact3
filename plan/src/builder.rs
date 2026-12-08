@@ -814,6 +814,7 @@ impl PlanBuilder {
             body,
             owner: None,
             unsettled: false,
+            kind: crate::DeriveKind::Ordinary,
         });
         DerivesId(self.plan.derives.len() as u32 - 1)
     }
@@ -1426,9 +1427,14 @@ impl PlanBuilder {
         args: &[Code],
     ) -> ComponentUsesId {
         let args = self.args(args);
-        self.plan
-            .component_uses
-            .push(ComponentUsesRow { def, args });
+        self.plan.component_uses.push(ComponentUsesRow {
+            def,
+            args,
+            anchor_id: 0,
+            capture_layout: crate::ArgsRange::default(),
+            event_bindings: crate::ComponentEventBindingsRange::default(),
+            slot_fills: crate::SlotFillsRange::default(),
+        });
         self.use_sites.push(SitePlacement { parent, arm, order });
         ComponentUsesId(self.plan.component_uses.len() as u32 - 1)
     }

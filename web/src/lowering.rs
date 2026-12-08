@@ -701,6 +701,7 @@ fn lower_expr(
             return Err(format!("{op:?} lowering"));
         }
         CfgExprKind::CollectionStatus(_) => return Err("CollectionStatus lowering".into()),
+        CfgExprKind::LoadEnv(_) => return Err("LoadEnv lowering".into()),
         CfgExprKind::CollectionWrite(..) => return Err("CollectionWrite lowering".into()),
         CfgExprKind::Unwrap(_) | CfgExprKind::UnwrappedValue => {
             return Err("Unwrap lowering".into());

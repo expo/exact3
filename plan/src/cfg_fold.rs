@@ -149,6 +149,8 @@ pub enum CfgExprKind {
     MutationStatus(Opcode, MutationsId),
     /// Packed collection/write-site status.
     CollectionStatus(u16),
+    /// Read-only host environment value (`Opcode::LoadEnv`, `LLP 1228.002` D1.1).
+    LoadEnv(crate::EnvKey),
     /// Origin collection write: `(site, payload)`.
     CollectionWrite(u16, Box<CfgExpr>),
     /// `some(arg)`.
@@ -636,6 +638,9 @@ impl Folder<'_> {
                 K::MutationStatus(op, MutationsId(a0))
             }
             Opcode::CollectionStatus => K::CollectionStatus(a0 as u16),
+            Opcode::LoadEnv => K::LoadEnv(
+                crate::EnvKey::from_wire(a0 as u8).ok_or(ScnfError::MalformedBytecode { pc })?,
+            ),
             Opcode::CollectionWrite => K::CollectionWrite(a0 as u16, Box::new(st.pop(pc)?)),
             Opcode::Some => K::Some(Box::new(st.pop(pc)?)),
             Opcode::Unwrap => K::Unwrap(Box::new(st.pop(pc)?)),
@@ -1015,6 +1020,7 @@ fn emit_expr(asm: &mut Asm, expr: &CfgExpr) {
         CfgExprKind::MutationStatus(Opcode::FailureMutation, m) => asm.failure_mutation(*m),
         CfgExprKind::MutationStatus(op, _) => unreachable!("non-mutation-status {op:?}"),
         CfgExprKind::CollectionStatus(p) => asm.collection_status(*p),
+        CfgExprKind::LoadEnv(k) => asm.load_env(*k),
         CfgExprKind::CollectionWrite(site, payload) => {
             emit_expr(asm, payload);
             asm.collection_write(*site)

@@ -41,6 +41,7 @@ body_kinds! {
     Sequence => "sequence expressions": sequences [gate, key, tracks, bpm, from, count_in, clock, clock_out],
     SurfaceArgument => "surface arguments": surface_args [expr],
     RouteGuard => "route guards": route_guards [predicate],
+    EventGuard => "event guards": component_event_bindings [guard_expr],
     State => "state initializers": slots [init],
     Resource => "resources": resources [],
 }

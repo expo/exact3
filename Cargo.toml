@@ -65,6 +65,7 @@ members = [
     "engine/core-engine",
     "engine/core-difftest",
     "engine/core-eval",
+    "engine/core-frames-api",
     "engine/core-link",
     "engine/core-layout",
     "engine/core-regions",

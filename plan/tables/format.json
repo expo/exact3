@@ -60,7 +60,8 @@
           "name": "name",
           "codec": "str"
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "fields",
@@ -73,7 +74,8 @@
           "name": "ty",
           "codec": "idx:types"
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "faces",
@@ -102,7 +104,8 @@
           "name": "italic",
           "codec": "bool"
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "families",
@@ -115,7 +118,8 @@
           "name": "faces",
           "codec": "range:faces"
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "stacks",
@@ -124,7 +128,8 @@
           "name": "members",
           "codec": "range:stack_members"
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "stack_members",
@@ -137,179 +142,223 @@
           "name": "family",
           "codec": "opt:families"
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "slots",
       "fields": [
         {
           "name": "name",
-          "codec": "str"
+          "codec": "str",
+          "ref_scope": "import(Str)"
         },
         {
           "name": "ty",
-          "codec": "idx:types"
+          "codec": "idx:types",
+          "ref_scope": "import(Type)"
         },
         {
           "name": "init",
           "codec": "code",
           "body_kind": "Init",
           "param_arity_source": "Zero",
-          "result_arity": "One"
+          "result_arity": "One",
+          "ref_scope": "def_local(code)"
         },
         {
           "name": "owner",
           "codec": "opt:arms",
-          "_comment": "@ref LLP 1017.000 (child state): the arm whose instance owns this slot \u2014 a `for` row, an `if` or `match` arm. The slot is created, its init evaluated in that arm's frames, when the arm instance is created, and dropped with it. None: a root slot."
+          "_comment": "@ref LLP 1017.000 (child state): the arm whose instance owns this slot \u2014 a `for` row, an `if` or `match` arm. The slot is created, its init evaluated in that arm's frames, when the arm instance is created, and dropped with it. None: a root slot.",
+          "ref_scope": "def_local(arms)"
         },
         {
           "name": "late",
           "codec": "bool",
-          "_comment": "@ref LLP 1017.000 (child state): a root slot holding the state of a child used outside every region; its init runs once at the boot render, after boot settlement (so it may read derives and resources), not with the other root slots before it. Always false when owner is set."
+          "_comment": "@ref LLP 1017.000 (child state): a root slot holding the state of a child used outside every region; its init runs once at the boot render, after boot settlement (so it may read derives and resources), not with the other root slots before it. Always false when owner is set.",
+          "ref_scope": "literal"
         },
         {
           "name": "persist",
           "codec": "bool",
-          "_comment": "@ref LLP 1116 D5 (`state... persist`): a root slot the host keeps across launches. Boot takes the store's value under `exact.state.<name>` where it decodes to the slot's type (else the initializer's value stands, and the mismatch is journaled); after every commit that stands the store holds the slot's value. Only a root slot (no owner, not late) of a number, string or bool, or an option or list of those."
+          "_comment": "@ref LLP 1116 D5 (`state... persist`): a root slot the host keeps across launches. Boot takes the store's value under `exact.state.<name>` where it decodes to the slot's type (else the initializer's value stands, and the mismatch is journaled); after every commit that stands the store holds the slot's value. Only a root slot (no owner, not late) of a number, string or bool, or an option or list of those.",
+          "ref_scope": "literal"
         }
-      ]
+      ],
+      "scope": "def_sliced"
     },
     {
       "name": "derives",
       "fields": [
         {
           "name": "name",
-          "codec": "str"
+          "codec": "str",
+          "ref_scope": "import(Str)"
         },
         {
           "name": "ty",
-          "codec": "idx:types"
+          "codec": "idx:types",
+          "ref_scope": "import(Type)"
         },
         {
           "name": "body",
           "codec": "code",
           "body_kind": "Expr",
           "param_arity_source": "Zero",
-          "result_arity": "One"
+          "result_arity": "One",
+          "ref_scope": "def_local(code)"
         },
         {
           "name": "owner",
-          "codec": "opt:arms"
+          "codec": "opt:arms",
+          "ref_scope": "def_local(arms)"
         },
         {
           "name": "unsettled",
-          "codec": "bool"
+          "codec": "bool",
+          "ref_scope": "literal"
+        },
+        {
+          "name": "kind",
+          "codec": "enum:DeriveKind",
+          "_comment": "Structural derive classification replacing '@argument:' string prefix matching (LLP 1228.002 D1.2).",
+          "ref_scope": "vocab"
         }
-      ]
+      ],
+      "scope": "def_sliced"
     },
     {
       "name": "resources",
       "fields": [
         {
           "name": "name",
-          "codec": "str"
+          "codec": "str",
+          "ref_scope": "import(Str)"
         },
         {
           "name": "source",
-          "codec": "str"
+          "codec": "str",
+          "ref_scope": "import(Str)"
         },
         {
           "name": "args",
-          "codec": "range:args"
+          "codec": "range:args",
+          "ref_scope": "def_local(args)"
         },
         {
           "name": "context",
           "codec": "u16",
-          "_comment": "@ref LLP 1027.005 D6: trailing request-context argument count; 0 without `with`. Only persisted kept-answer admission compares the identifying prefix. All live requests, compiled values, carry and document checkpoints compare every argument. Must not exceed args.len."
+          "_comment": "@ref LLP 1027.005 D6: trailing request-context argument count; 0 without `with`. Only persisted kept-answer admission compares the identifying prefix. All live requests, compiled values, carry and document checkpoints compare every argument. Must not exceed args.len.",
+          "ref_scope": "literal"
         },
         {
           "name": "ty",
-          "codec": "idx:types"
+          "codec": "idx:types",
+          "ref_scope": "import(Type)"
         },
         {
           "name": "initial",
-          "codec": "bytes"
+          "codec": "bytes",
+          "ref_scope": "import(Data)"
         },
         {
           "name": "initial_args",
-          "codec": "bytes"
+          "codec": "bytes",
+          "ref_scope": "import(Data)"
         },
         {
           "name": "reader",
-          "codec": "bool"
+          "codec": "bool",
+          "ref_scope": "literal"
         },
         {
           "name": "placeholder",
           "codec": "opt:resources",
-          "_comment": "@ref LLP 1048.003 D6: the row whose value shows while this one's source hasn't answered and nothing is kept for its arguments \u2014 a declared `else source(args)`, compiled as a row of its own (named `<name>#else`, arguments that read no state, the same type, no placeholder of its own). None: a list or an option shows its empty value, and anything else has none."
+          "_comment": "@ref LLP 1048.003 D6: the row whose value shows while this one's source hasn't answered and nothing is kept for its arguments \u2014 a declared `else source(args)`, compiled as a row of its own (named `<name>#else`, arguments that read no state, the same type, no placeholder of its own). None: a list or an option shows its empty value, and anything else has none.",
+          "ref_scope": "def_local(resources)"
         },
         {
           "name": "placeholder_value",
           "codec": "bytes",
-          "_comment": "@ref LLP 1054.000.002 D3: a declared `else empty(field=value, \u2026)`, the compiler's constant (a value), shown while nothing is kept and the source has not answered. Empty bytes: none \u2014 an undeclared placeholder is the type's zero, which the runner computes (D1)."
+          "_comment": "@ref LLP 1054.000.002 D3: a declared `else empty(field=value, \u2026)`, the compiler's constant (a value), shown while nothing is kept and the source has not answered. Empty bytes: none \u2014 an undeclared placeholder is the type's zero, which the runner computes (D1).",
+          "ref_scope": "import(Data)"
         },
         {
           "name": "each",
           "codec": "range:args",
-          "_comment": "@ref LLP 1017.000 P4c: empty for one request; for `resource r = source(args) for x in list [key=k] as shape S`, two entries: the list, read as a derive is, then the key, which reads the element as its one parameter (the element itself when no `key=` is written). `args` then read the element as their one parameter too; the source is asked once for each element, keyed as a `for` row is; `ty` is `S[]`, and each request answers `S`."
+          "_comment": "@ref LLP 1017.000 P4c: empty for one request; for `resource r = source(args) for x in list [key=k] as shape S`, two entries: the list, read as a derive is, then the key, which reads the element as its one parameter (the element itself when no `key=` is written). `args` then read the element as their one parameter too; the source is asked once for each element, keyed as a `for` row is; `ty` is `S[]`, and each request answers `S`.",
+          "ref_scope": "def_local(args)"
         },
         {
           "name": "transient",
           "codec": "bool",
-          "_comment": "@ref LLP 1156.005 D4: `resource... transient`. The runner neither keeps this resource's answer in the device's store nor seeds a launch from one, and a boot forgets an entry an earlier build kept. It is still asked again at `data_ready` as any store reader is."
+          "_comment": "@ref LLP 1156.005 D4: `resource... transient`. The runner neither keeps this resource's answer in the device's store nor seeds a launch from one, and a boot forgets an entry an earlier build kept. It is still asked again at `data_ready` as any store reader is.",
+          "ref_scope": "literal"
         },
         {
           "name": "keep",
           "codec": "bool",
-          "_comment": "Opt-in kept launch answer for an exactSurface reader. Only successful live publications are stored; other runner-owned facts cannot opt in."
+          "_comment": "Opt-in kept launch answer for an exactSurface reader. Only successful live publications are stored; other runner-owned facts cannot opt in.",
+          "ref_scope": "literal"
         },
         {
           "name": "gate",
           "codec": "range:args",
-          "_comment": "@ref LLP 1161.002 D1: empty for a resource asked whenever its arguments are ready; for `resource r = source(args) when cond as shape S`, one entry, `cond`, read as a derive is. While it is false the resource is idle: nothing is asked, a request in flight is let go (an upload's goes on), `pending` and `failed` are false, the value it showed stays and is not current. When it turns true the resource is asked, forced. LLP 1191 S4b: a component-owned resource whose use sits under `if` arms has two entries, the gate and then what shows its use (those arms' conditions): while the second is false the owning instance is unmounted, and the resource is idle as above and also lets an upload's request go, drops the value it showed and the uploads it asked, so an instance mounted again asks afresh."
+          "_comment": "@ref LLP 1161.002 D1: empty for a resource asked whenever its arguments are ready; for `resource r = source(args) when cond as shape S`, one entry, `cond`, read as a derive is. While it is false the resource is idle: nothing is asked, a request in flight is let go (an upload's goes on), `pending` and `failed` are false, the value it showed stays and is not current. When it turns true the resource is asked, forced. LLP 1191 S4b: a component-owned resource whose use sits under `if` arms has two entries, the gate and then what shows its use (those arms' conditions): while the second is false the owning instance is unmounted, and the resource is idle as above and also lets an upload's request go, drops the value it showed and the uploads it asked, so an instance mounted again asks afresh.",
+          "ref_scope": "def_local(args)"
         }
-      ]
+      ],
+      "scope": "def_sliced"
     },
     {
       "name": "mutations",
       "fields": [
         {
           "name": "name",
-          "codec": "str"
+          "codec": "str",
+          "ref_scope": "import(Str)"
         },
         {
           "name": "slot",
-          "codec": "idx:slots"
+          "codec": "idx:slots",
+          "ref_scope": "def_local(slots)"
         },
         {
           "name": "ty",
-          "codec": "idx:types"
+          "codec": "idx:types",
+          "ref_scope": "import(Type)"
         },
         {
           "name": "refreshes",
           "codec": "range:mutation_refreshes",
-          "_comment": "@ref LLP 1054.000.000 D1: the resources a send to this mutation refreshes, forced, when it runs and when its reply lands (`mutation m as shape T refreshes a, b`)."
+          "_comment": "@ref LLP 1054.000.000 D1: the resources a send to this mutation refreshes, forced, when it runs and when its reply lands (`mutation m as shape T refreshes a, b`).",
+          "ref_scope": "def_local(mutation_refreshes)"
         },
         {
           "name": "then",
           "codec": "opt:actions",
-          "_comment": "The action a `mutation \u2026 then action` runs after each answer lands, as its own commit (LLP 1016.001). None: nothing runs."
+          "_comment": "The action a `mutation \u2026 then action` runs after each answer lands, as its own commit (LLP 1016.001). None: nothing runs.",
+          "ref_scope": "def_local(actions)"
         },
         {
           "name": "mode",
           "codec": "enum:MutationMode",
-          "_comment": "How its sends overlap. `newest`: a send forgets the one in flight (LLP 1016 \u00a74). `queue` (@ref LLP 1092 D1, D2): one send in flight; a later send waits, with its send-time arguments, until the one before it is answered or let go and its `then` has run. `parallel` (@ref LLP 1161.000 D2-D4): every send is asked when it is made, each its own target at the data seam, and its reply lands whatever else is out."
+          "_comment": "How its sends overlap. `newest`: a send forgets the one in flight (LLP 1016 \u00a74). `queue` (@ref LLP 1092 D1, D2): one send in flight; a later send waits, with its send-time arguments, until the one before it is answered or let go and its `then` has run. `parallel` (@ref LLP 1161.000 D2-D4): every send is asked when it is made, each its own target at the data seam, and its reply lands whatever else is out.",
+          "ref_scope": "vocab"
         }
-      ]
+      ],
+      "scope": "def_sliced"
     },
     {
       "name": "mutation_refreshes",
       "fields": [
         {
           "name": "resource",
-          "codec": "idx:resources"
+          "codec": "idx:resources",
+          "ref_scope": "def_local(resources)"
         }
-      ]
+      ],
+      "scope": "def_sliced"
     },
     {
       "name": "args",
@@ -319,9 +368,11 @@
           "codec": "code",
           "body_kind": "Expr",
           "param_arity_source": "ResourceEach",
-          "result_arity": "One"
+          "result_arity": "One",
+          "ref_scope": "def_local(code)"
         }
-      ]
+      ],
+      "scope": "def_sliced"
     },
     {
       "name": "sources",
@@ -338,7 +389,8 @@
           "name": "ty",
           "codec": "idx:types"
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "modules",
@@ -380,7 +432,8 @@
           "name": "substitute",
           "codec": "str"
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "fetch_parts",
@@ -394,7 +447,8 @@
           "name": "value",
           "codec": "str"
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "fetches",
@@ -436,7 +490,8 @@
           "name": "pointer",
           "codec": "str"
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "module_events",
@@ -470,7 +525,8 @@
           "name": "budget",
           "codec": "u32"
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "tools",
@@ -520,7 +576,8 @@
           "name": "face",
           "codec": "str"
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "source_params",
@@ -529,98 +586,119 @@
           "name": "ty",
           "codec": "idx:types"
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "actions",
       "fields": [
         {
           "name": "name",
-          "codec": "str"
+          "codec": "str",
+          "ref_scope": "import(Str)"
         },
         {
           "name": "params",
-          "codec": "range:params"
+          "codec": "range:params",
+          "ref_scope": "def_local(params)"
         },
         {
           "name": "writes",
-          "codec": "range:writes"
+          "codec": "range:writes",
+          "ref_scope": "def_local(writes)"
         },
         {
           "name": "body",
           "codec": "code",
           "body_kind": "Turn",
           "param_arity_source": "ActionParams",
-          "result_arity": "Zero"
+          "result_arity": "Zero",
+          "ref_scope": "def_local(code)"
         }
-      ]
+      ],
+      "scope": "def_sliced"
     },
     {
       "name": "params",
       "fields": [
         {
           "name": "name",
-          "codec": "str"
+          "codec": "str",
+          "ref_scope": "import(Str)"
         },
         {
           "name": "ty",
-          "codec": "idx:types"
+          "codec": "idx:types",
+          "ref_scope": "import(Type)"
         }
-      ]
+      ],
+      "scope": "def_sliced"
     },
     {
       "name": "writes",
       "fields": [
         {
           "name": "slot",
-          "codec": "idx:slots"
+          "codec": "idx:slots",
+          "ref_scope": "def_local(slots)"
         }
-      ]
+      ],
+      "scope": "def_sliced"
     },
     {
       "name": "timers",
       "fields": [
         {
           "name": "change",
-          "codec": "bool"
+          "codec": "bool",
+          "ref_scope": "literal"
         },
         {
           "name": "wait",
-          "codec": "u8"
+          "codec": "u8",
+          "ref_scope": "literal"
         },
         {
           "name": "max_ms",
-          "codec": "u32"
+          "codec": "u32",
+          "ref_scope": "literal"
         },
         {
           "name": "tolerance_ms",
-          "codec": "u32"
+          "codec": "u32",
+          "ref_scope": "literal"
         },
         {
           "name": "interval_ms",
-          "codec": "u32"
+          "codec": "u32",
+          "ref_scope": "literal"
         },
         {
           "name": "action",
-          "codec": "idx:actions"
+          "codec": "idx:actions",
+          "ref_scope": "def_local(actions)"
         },
         {
           "name": "once",
-          "codec": "bool"
+          "codec": "bool",
+          "ref_scope": "literal"
         },
         {
           "name": "frame",
-          "codec": "bool"
+          "codec": "bool",
+          "ref_scope": "literal"
         },
         {
           "name": "name",
           "codec": "str",
-          "_comment": "The task's name, for the agent's `state.tasks` (LLP 1092 D10)."
+          "_comment": "The task's name, for the agent's `state.tasks` (LLP 1092 D10).",
+          "ref_scope": "import(Str)"
         },
         {
           "name": "gated",
           "codec": "bool",
-          "_comment": "@ref LLP 1092 D7, D8: `task t when cond`: the timer is armed while `gate` is true and idle (an infinite deadline) while it is false. False: `mount`, armed from boot."
+          "_comment": "@ref LLP 1092 D7, D8: `task t when cond`: the timer is armed while `gate` is true and idle (an infinite deadline) while it is false. False: `mount`, armed from boot.",
+          "ref_scope": "literal"
         },
         {
           "name": "gate",
@@ -628,12 +706,14 @@
           "_comment": "@ref LLP 1092 D9: the gate, a bool, evaluated at each commit after its settlement; the constant `true` for an ungated task.",
           "body_kind": "Expr",
           "param_arity_source": "Zero",
-          "result_arity": "One"
+          "result_arity": "One",
+          "ref_scope": "def_local(code)"
         },
         {
           "name": "keyed",
           "codec": "bool",
-          "_comment": "@ref LLP 1092 D7, D8: `key=expr`: a changed key (compared as a `for` key is) re-arms the timer from the commit's time."
+          "_comment": "@ref LLP 1092 D7, D8: `key=expr`: a changed key (compared as a `for` key is) re-arms the timer from the commit's time.",
+          "ref_scope": "literal"
         },
         {
           "name": "key",
@@ -641,9 +721,11 @@
           "_comment": "@ref LLP 1092 D9: the key, a string, number or bool; the constant `true` when not keyed.",
           "body_kind": "Expr",
           "param_arity_source": "Zero",
-          "result_arity": "One"
+          "result_arity": "One",
+          "ref_scope": "def_local(code)"
         }
-      ]
+      ],
+      "scope": "def_sliced"
     },
     {
       "name": "sequences",
@@ -721,39 +803,46 @@
           "name": "ended",
           "codec": "opt:actions"
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "regions",
       "fields": [
         {
           "name": "kind",
-          "codec": "enum:RegionKind"
+          "codec": "enum:RegionKind",
+          "ref_scope": "vocab"
         },
         {
           "name": "subject",
           "codec": "code",
           "body_kind": "Expr",
           "param_arity_source": "Zero",
-          "result_arity": "One"
+          "result_arity": "One",
+          "ref_scope": "def_local(code)"
         },
         {
           "name": "key",
           "codec": "code",
           "body_kind": "Expr",
           "param_arity_source": "Zero",
-          "result_arity": "One"
+          "result_arity": "One",
+          "ref_scope": "def_local(code)"
         }
-      ]
+      ],
+      "scope": "def_sliced"
     },
     {
       "name": "arms",
       "fields": [
         {
           "name": "region",
-          "codec": "idx:regions"
+          "codec": "idx:regions",
+          "ref_scope": "def_local(regions)"
         }
-      ]
+      ],
+      "scope": "def_sliced"
     },
     {
       "name": "surface_args",
@@ -769,7 +858,8 @@
           "param_arity_source": "Zero",
           "result_arity": "One"
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "surfaces",
@@ -786,28 +876,34 @@
           "name": "args",
           "codec": "range:surface_args"
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "nodes",
       "fields": [
         {
           "name": "node_type",
-          "codec": "u8"
+          "codec": "u8",
+          "ref_scope": "vocab"
         },
         {
           "name": "bindings",
-          "codec": "range:bindings"
+          "codec": "range:bindings",
+          "ref_scope": "def_local(bindings)"
         },
         {
           "name": "handlers",
-          "codec": "range:handlers"
+          "codec": "range:handlers",
+          "ref_scope": "def_local(handlers)"
         },
         {
           "name": "surface",
-          "codec": "opt:surfaces"
+          "codec": "opt:surfaces",
+          "ref_scope": "root_only"
         }
-      ]
+      ],
+      "scope": "def_sliced"
     },
     {
       "name": "view",
@@ -815,17 +911,21 @@
       "fields": [
         {
           "name": "kind",
-          "codec": "enum:ViewKind"
+          "codec": "enum:ViewKind",
+          "ref_scope": "vocab"
         },
         {
           "name": "payload",
-          "codec": "u32"
+          "codec": "u32",
+          "ref_scope": "def_local(view)"
         },
         {
           "name": "subtree_end",
-          "codec": "u32"
+          "codec": "u32",
+          "ref_scope": "def_local(view)"
         }
-      ]
+      ],
+      "scope": "def_sliced"
     },
     {
       "name": "activity_slots",
@@ -839,32 +939,38 @@
           "name": "root",
           "codec": "idx:nodes"
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "bindings",
       "fields": [
         {
           "name": "kind",
-          "codec": "enum:BindingKind"
+          "codec": "enum:BindingKind",
+          "ref_scope": "vocab"
         },
         {
           "name": "id",
-          "codec": "u16"
+          "codec": "u16",
+          "ref_scope": "vocab"
         },
         {
           "name": "expr",
           "codec": "code",
           "body_kind": "Expr",
           "param_arity_source": "Zero",
-          "result_arity": "One"
+          "result_arity": "One",
+          "ref_scope": "def_local(code)"
         },
         {
           "name": "written",
           "codec": "bool",
-          "_comment": "@ref LLP 1115.000 D2: whether the author wrote this row on this node: an attribute of the node, or a row of a `style` its `class` names. False for a row the compiler implies (a tag's fixed row, a heading's size and weight, a link run's colour, a sheet's rows, a row derived from another). Set where lowering emits the row; where two rows set one property, the winner's. The runner hands a style row's to the kernel, which keeps it beside the row (`StyleProps::written`); a prop row's is carried and read by nothing yet."
+          "_comment": "@ref LLP 1115.000 D2: whether the author wrote this row on this node: an attribute of the node, or a row of a `style` its `class` names. False for a row the compiler implies (a tag's fixed row, a heading's size and weight, a link run's colour, a sheet's rows, a row derived from another). Set where lowering emits the row; where two rows set one property, the winner's. The runner hands a style row's to the kernel, which keeps it beside the row (`StyleProps::written`); a prop row's is carried and read by nothing yet.",
+          "ref_scope": "literal"
         }
-      ]
+      ],
+      "scope": "def_sliced"
     },
     {
       "name": "looks",
@@ -872,34 +978,42 @@
       "fields": [
         {
           "name": "node",
-          "codec": "idx:nodes"
+          "codec": "idx:nodes",
+          "ref_scope": "def_local(nodes)"
         },
         {
           "name": "state",
-          "codec": "u8"
+          "codec": "u8",
+          "ref_scope": "vocab"
         },
         {
           "name": "bindings",
-          "codec": "range:bindings"
+          "codec": "range:bindings",
+          "ref_scope": "def_local(bindings)"
         }
-      ]
+      ],
+      "scope": "def_sliced"
     },
     {
       "name": "handlers",
       "fields": [
         {
           "name": "event",
-          "codec": "enum:EventKind"
+          "codec": "enum:EventKind",
+          "ref_scope": "vocab"
         },
         {
           "name": "action",
-          "codec": "idx:actions"
+          "codec": "idx:actions",
+          "ref_scope": "def_local(actions)"
         },
         {
           "name": "args",
-          "codec": "range:args"
+          "codec": "range:args",
+          "ref_scope": "def_local(args)"
         }
-      ]
+      ],
+      "scope": "def_sliced"
     },
     {
       "name": "routes",
@@ -959,7 +1073,8 @@
           "codec": "str",
           "_comment": "@ref LLP 1209 D2/D3: comma-separated static sheet detents (e.g. medium,large); empty when none."
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "keyframes",
@@ -973,7 +1088,8 @@
           "name": "css",
           "codec": "str"
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "sounds",
@@ -999,7 +1115,8 @@
           "name": "digest",
           "codec": "str"
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "profiles",
@@ -1017,7 +1134,8 @@
           "name": "intent",
           "codec": "str"
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "theme",
@@ -1045,7 +1163,8 @@
           "codec": "range:theme_slices",
           "_comment": "@ref LLP 1121 D5, D7: a token that varies by an app axis has one slice per full app tuple, in tuple order (mixed radix over `axes`, the first axis most significant); `value` is the default tuple's. Empty for a token that does not vary."
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "theme_slices",
@@ -1055,7 +1174,8 @@
           "name": "value",
           "codec": "str"
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "axes",
@@ -1069,7 +1189,8 @@
           "name": "values",
           "codec": "str"
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "icons",
@@ -1095,7 +1216,8 @@
           "name": "svg",
           "codec": "str"
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "hatches",
@@ -1109,7 +1231,8 @@
           "name": "platforms",
           "codec": "u16"
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "views",
@@ -1140,7 +1263,8 @@
           "codec": "str",
           "_comment": "LLP 1133.012 \u00a79: the interface's agent vocabulary as a JSON object, including a view-only interface with no module names."
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "texts",
@@ -1154,7 +1278,8 @@
           "name": "text",
           "codec": "str"
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "locales",
@@ -1176,7 +1301,8 @@
           "name": "texts",
           "codec": "range:texts"
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "query_params",
@@ -1186,7 +1312,8 @@
           "name": "name",
           "codec": "str"
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "list_maxima",
@@ -1200,7 +1327,8 @@
           "name": "maximum",
           "codec": "u32"
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "component_defs",
@@ -1218,7 +1346,8 @@
           "name": "props",
           "codec": "range:derives"
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "component_uses",
@@ -1226,13 +1355,36 @@
       "fields": [
         {
           "name": "def",
-          "codec": "idx:component_defs"
+          "codec": "idx:component_defs",
+          "ref_scope": "import(Def)"
         },
         {
           "name": "args",
-          "codec": "range:args"
+          "codec": "range:args",
+          "ref_scope": "def_local(args)"
+        },
+        {
+          "name": "anchor_id",
+          "codec": "u32",
+          "ref_scope": "literal"
+        },
+        {
+          "name": "capture_layout",
+          "codec": "range:args",
+          "ref_scope": "def_local(args)"
+        },
+        {
+          "name": "event_bindings",
+          "codec": "range:component_event_bindings",
+          "ref_scope": "def_local(component_event_bindings)"
+        },
+        {
+          "name": "slot_fills",
+          "codec": "range:slot_fills",
+          "ref_scope": "def_local(slot_fills)"
         }
-      ]
+      ],
+      "scope": "def_sliced"
     },
     {
       "name": "route_params",
@@ -1270,7 +1422,8 @@
           "name": "enum_values",
           "codec": "str"
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "redirects",
@@ -1292,7 +1445,8 @@
           "name": "status",
           "codec": "u32"
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "route_guards",
@@ -1329,7 +1483,8 @@
           "name": "hold_slot",
           "codec": "opt:slots"
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "route_splits",
@@ -1355,7 +1510,8 @@
           "name": "max_pane",
           "codec": "u32"
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "route_windows",
@@ -1369,7 +1525,8 @@
           "name": "policy",
           "codec": "u32"
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "collection_entities",
@@ -1383,7 +1540,8 @@
           "name": "brand",
           "codec": "str"
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "collection_field_pointers",
@@ -1393,7 +1551,8 @@
           "name": "pointer",
           "codec": "str"
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "collection_set_fields",
@@ -1401,9 +1560,11 @@
       "fields": [
         {
           "name": "field_ordinal",
-          "codec": "u16"
+          "codec": "u16",
+          "ref_scope": "vocab"
         }
-      ]
+      ],
+      "scope": "def_sliced"
     },
     {
       "name": "collections",
@@ -1481,7 +1642,8 @@
           "name": "paging_max_pages",
           "codec": "u16"
         }
-      ]
+      ],
+      "scope": "root_global"
     },
     {
       "name": "collection_writes",
@@ -1489,23 +1651,345 @@
       "fields": [
         {
           "name": "collection",
-          "codec": "idx:collections"
+          "codec": "idx:collections",
+          "ref_scope": "import(Collection)"
         },
         {
           "name": "site_group",
-          "codec": "u16"
+          "codec": "u16",
+          "ref_scope": "literal"
         },
         {
           "name": "verb",
-          "codec": "enum:CollectionWriteVerb"
+          "codec": "enum:CollectionWriteVerb",
+          "ref_scope": "vocab"
         },
         {
           "name": "arg_type",
-          "codec": "idx:types"
+          "codec": "idx:types",
+          "ref_scope": "import(Type)"
         },
         {
           "name": "set_fields",
-          "codec": "range:collection_set_fields"
+          "codec": "range:collection_set_fields",
+          "ref_scope": "def_local(collection_set_fields)"
+        }
+      ],
+      "scope": "def_sliced"
+    },
+    {
+      "name": "def_imports",
+      "scope": "root_global",
+      "_comment": "Kind-partitioned, canonically sorted per-def external import references for PIC ComponentDefs (LLP 1228.002 D1; omitted when empty).",
+      "fields": [
+        {
+          "name": "kind",
+          "codec": "enum:ImportKind"
+        },
+        {
+          "name": "target",
+          "codec": "u32"
+        }
+      ]
+    },
+    {
+      "name": "slot_outlets",
+      "scope": "def_sliced",
+      "_comment": "Callee typed slot outlet declarations (LLP 1228.002 D2.1; omitted when empty).",
+      "fields": [
+        {
+          "name": "outlet_ordinal",
+          "codec": "u16",
+          "ref_scope": "vocab"
+        },
+        {
+          "name": "param_args",
+          "codec": "range:args",
+          "ref_scope": "def_local(args)"
+        }
+      ]
+    },
+    {
+      "name": "slot_fills",
+      "scope": "def_sliced",
+      "_comment": "Caller-owned slot fill subtrees evaluated in caller code_owner_def (LLP 1228.002 D2.1; omitted when empty).",
+      "fields": [
+        {
+          "name": "callee_outlet_ordinal",
+          "codec": "u16",
+          "ref_scope": "vocab"
+        },
+        {
+          "name": "param_binders",
+          "codec": "range:derives",
+          "ref_scope": "def_local(derives)"
+        }
+      ]
+    },
+    {
+      "name": "chrome_fills",
+      "scope": "def_sliced",
+      "_comment": "Route-root upward chrome outlet fills evaluated in route code_owner_def (LLP 1228.002 D2.1; omitted when empty).",
+      "fields": [
+        {
+          "name": "chrome_outlet_id",
+          "codec": "u16",
+          "ref_scope": "vocab"
+        }
+      ]
+    },
+    {
+      "name": "event_param_maps",
+      "scope": "def_sliced",
+      "_comment": "Curried/forwarded event parameter merge map (bit 15 clear = bound_args[idx], bit 15 set = emitted[idx & 0x7fff]; LLP 1227.003 D3.3).",
+      "fields": [
+        {
+          "name": "source_idx",
+          "codec": "u16",
+          "ref_scope": "literal"
+        }
+      ]
+    },
+    {
+      "name": "component_event_bindings",
+      "scope": "def_sliced",
+      "_comment": "Tagged Action/ForwardEvent/None component event bindings (LLP 1227.003 D3.3, LLP 1228.002 D1; omitted when empty).",
+      "fields": [
+        {
+          "name": "kind",
+          "codec": "enum:EventBindingKind",
+          "ref_scope": "vocab"
+        },
+        {
+          "name": "target_id",
+          "codec": "u32",
+          "ref_scope": "literal"
+        },
+        {
+          "name": "bound_args",
+          "codec": "range:args",
+          "ref_scope": "def_local(args)"
+        },
+        {
+          "name": "param_map",
+          "codec": "range:event_param_maps",
+          "ref_scope": "def_local(event_param_maps)"
+        },
+        {
+          "name": "has_guard",
+          "codec": "bool",
+          "ref_scope": "literal"
+        },
+        {
+          "name": "guard_expr",
+          "codec": "code",
+          "ref_scope": "def_local(code)",
+          "body_kind": "Expr",
+          "param_arity_source": "Zero",
+          "result_arity": "One"
+        }
+      ]
+    },
+    {
+      "name": "context_providers",
+      "scope": "def_sliced",
+      "_comment": "Region-keyed `with` context provider cells resolved along mount_parent (LLP 1227.003 D3.5; omitted when empty).",
+      "fields": [
+        {
+          "name": "region",
+          "codec": "idx:regions",
+          "ref_scope": "def_local(regions)"
+        },
+        {
+          "name": "context_id",
+          "codec": "u16",
+          "ref_scope": "vocab"
+        },
+        {
+          "name": "value_derive",
+          "codec": "idx:derives",
+          "ref_scope": "def_local(derives)"
+        }
+      ]
+    },
+    {
+      "name": "sdui_export_names",
+      "scope": "root_global",
+      "_comment": "Exported SDUI component prop and public action names (LLP 1228.002 D1.2; omitted when empty).",
+      "fields": [
+        {
+          "name": "name",
+          "codec": "str"
+        }
+      ]
+    },
+    {
+      "name": "sdui_exports",
+      "scope": "root_global",
+      "_comment": "Explicit exported SDUI component metadata replacing string-prefix stripping (LLP 1228.002 D1.2; omitted when empty).",
+      "fields": [
+        {
+          "name": "def",
+          "codec": "idx:pic_defs"
+        },
+        {
+          "name": "name",
+          "codec": "str"
+        },
+        {
+          "name": "prop_names",
+          "codec": "range:sdui_export_names"
+        },
+        {
+          "name": "action_names",
+          "codec": "range:sdui_export_names"
+        }
+      ]
+    },
+    {
+      "name": "pic_defs",
+      "scope": "root_global",
+      "_comment": "Format-7 strict PIC ComponentDef slice headers: def_id 0 is Root (absent when Root-only; len == 1 refused), def_id >= 1 uses 0-based def-local slices and def_imports (LLP 1228.002 D1).",
+      "fields": [
+        {
+          "name": "exported",
+          "codec": "bool"
+        },
+        {
+          "name": "imports",
+          "codec": "range:def_imports"
+        },
+        {
+          "name": "props_end",
+          "codec": "u32"
+        },
+        {
+          "name": "contexts_end",
+          "codec": "u32"
+        },
+        {
+          "name": "slot_params_end",
+          "codec": "u32"
+        },
+        {
+          "name": "ordinary_derives_end",
+          "codec": "u32"
+        },
+        {
+          "name": "events_end",
+          "codec": "u32"
+        },
+        {
+          "name": "a11y_text_derive",
+          "codec": "opt:derives"
+        },
+        {
+          "name": "code_end",
+          "codec": "u32"
+        },
+        {
+          "name": "slots_end",
+          "codec": "u32"
+        },
+        {
+          "name": "derives_end",
+          "codec": "u32"
+        },
+        {
+          "name": "resources_end",
+          "codec": "u32"
+        },
+        {
+          "name": "mutations_end",
+          "codec": "u32"
+        },
+        {
+          "name": "mutation_refreshes_end",
+          "codec": "u32"
+        },
+        {
+          "name": "args_end",
+          "codec": "u32"
+        },
+        {
+          "name": "actions_end",
+          "codec": "u32"
+        },
+        {
+          "name": "params_end",
+          "codec": "u32"
+        },
+        {
+          "name": "writes_end",
+          "codec": "u32"
+        },
+        {
+          "name": "timers_end",
+          "codec": "u32"
+        },
+        {
+          "name": "regions_end",
+          "codec": "u32"
+        },
+        {
+          "name": "arms_end",
+          "codec": "u32"
+        },
+        {
+          "name": "nodes_end",
+          "codec": "u32"
+        },
+        {
+          "name": "view_end",
+          "codec": "u32"
+        },
+        {
+          "name": "bindings_end",
+          "codec": "u32"
+        },
+        {
+          "name": "looks_end",
+          "codec": "u32"
+        },
+        {
+          "name": "handlers_end",
+          "codec": "u32"
+        },
+        {
+          "name": "component_uses_end",
+          "codec": "u32"
+        },
+        {
+          "name": "collection_set_fields_end",
+          "codec": "u32"
+        },
+        {
+          "name": "collection_writes_end",
+          "codec": "u32"
+        },
+        {
+          "name": "slot_outlets_end",
+          "codec": "u32"
+        },
+        {
+          "name": "slot_fills_end",
+          "codec": "u32"
+        },
+        {
+          "name": "chrome_fills_end",
+          "codec": "u32"
+        },
+        {
+          "name": "event_param_maps_end",
+          "codec": "u32"
+        },
+        {
+          "name": "component_event_bindings_end",
+          "codec": "u32"
+        },
+        {
+          "name": "context_providers_end",
+          "codec": "u32"
         }
       ]
     }
@@ -1704,6 +2188,40 @@
       "scrolldragend",
       "detentrelease",
       "longpress"
+    ],
+    "EnvKey": [
+      "device",
+      "viewport",
+      "locale",
+      "theme-axis"
+    ],
+    "ImportKind": [
+      "str",
+      "data",
+      "type",
+      "def",
+      "collection",
+      "source",
+      "fetch",
+      "route",
+      "context",
+      "stack",
+      "theme-token",
+      "icon",
+      "keyframes"
+    ],
+    "DeriveKind": [
+      "ordinary",
+      "prop",
+      "context",
+      "slot-param",
+      "event-guard",
+      "sharing-thunk"
+    ],
+    "EventBindingKind": [
+      "none",
+      "action",
+      "forward-event"
     ]
   },
   "_opcodes": "The expression VM: a stack machine over values with a small locals stack (`BindLocal` pops into it, `LoadLocal` copies from it, `DropLocal` pops it) for names an inline `match` binds and the item and index a `Map`/`Filter` callback binds. Each opcode names its operand layout; the decoder validates framing and every index operand. `depth` operands count enclosing instance scopes (0 = innermost). Type inference guarantees stack discipline; the VM still traps, never UB.",
@@ -1726,6 +2244,9 @@
         "Turn",
         "Optimistic",
         "Init"
+      ],
+      "ref_scopes": [
+        "literal"
       ]
     },
     {
@@ -1746,6 +2267,9 @@
         "Turn",
         "Optimistic",
         "Init"
+      ],
+      "ref_scopes": [
+        "literal"
       ]
     },
     {
@@ -1766,6 +2290,9 @@
         "Turn",
         "Optimistic",
         "Init"
+      ],
+      "ref_scopes": [
+        "import(Str)"
       ]
     },
     {
@@ -1782,7 +2309,8 @@
         "Turn",
         "Optimistic",
         "Init"
-      ]
+      ],
+      "ref_scopes": []
     },
     {
       "name": "Unit",
@@ -1798,7 +2326,8 @@
         "Turn",
         "Optimistic",
         "Init"
-      ]
+      ],
+      "ref_scopes": []
     },
     {
       "name": "Some",
@@ -1814,7 +2343,8 @@
         "Turn",
         "Optimistic",
         "Init"
-      ]
+      ],
+      "ref_scopes": []
     },
     {
       "name": "LoadSlot",
@@ -1834,6 +2364,9 @@
         "Turn",
         "Optimistic",
         "Init"
+      ],
+      "ref_scopes": [
+        "def_local(slots)"
       ]
     },
     {
@@ -1853,6 +2386,9 @@
         "Expr",
         "Turn",
         "Optimistic"
+      ],
+      "ref_scopes": [
+        "def_local(derives)"
       ]
     },
     {
@@ -1872,6 +2408,9 @@
         "Expr",
         "Turn",
         "Optimistic"
+      ],
+      "ref_scopes": [
+        "def_local(resources)"
       ]
     },
     {
@@ -1891,6 +2430,9 @@
         "Expr",
         "Turn",
         "Optimistic"
+      ],
+      "ref_scopes": [
+        "literal"
       ]
     },
     {
@@ -1911,6 +2453,9 @@
         "Turn",
         "Optimistic",
         "Init"
+      ],
+      "ref_scopes": [
+        "literal"
       ]
     },
     {
@@ -1931,6 +2476,9 @@
         "Turn",
         "Optimistic",
         "Init"
+      ],
+      "ref_scopes": [
+        "literal"
       ]
     },
     {
@@ -1951,6 +2499,9 @@
         "Turn",
         "Optimistic",
         "Init"
+      ],
+      "ref_scopes": [
+        "vocab"
       ]
     },
     {
@@ -1968,6 +2519,9 @@
         "Turn",
         "Optimistic",
         "Init"
+      ],
+      "ref_scopes": [
+        "import(Type)"
       ]
     },
     {
@@ -1985,6 +2539,9 @@
         "Turn",
         "Optimistic",
         "Init"
+      ],
+      "ref_scopes": [
+        "literal"
       ]
     },
     {
@@ -2001,7 +2558,8 @@
         "Turn",
         "Optimistic",
         "Init"
-      ]
+      ],
+      "ref_scopes": []
     },
     {
       "name": "Sub",
@@ -2017,7 +2575,8 @@
         "Turn",
         "Optimistic",
         "Init"
-      ]
+      ],
+      "ref_scopes": []
     },
     {
       "name": "Mul",
@@ -2033,7 +2592,8 @@
         "Turn",
         "Optimistic",
         "Init"
-      ]
+      ],
+      "ref_scopes": []
     },
     {
       "name": "Div",
@@ -2049,7 +2609,8 @@
         "Turn",
         "Optimistic",
         "Init"
-      ]
+      ],
+      "ref_scopes": []
     },
     {
       "name": "Rem",
@@ -2065,7 +2626,8 @@
         "Turn",
         "Optimistic",
         "Init"
-      ]
+      ],
+      "ref_scopes": []
     },
     {
       "name": "Neg",
@@ -2081,7 +2643,8 @@
         "Turn",
         "Optimistic",
         "Init"
-      ]
+      ],
+      "ref_scopes": []
     },
     {
       "name": "Eq",
@@ -2097,7 +2660,8 @@
         "Turn",
         "Optimistic",
         "Init"
-      ]
+      ],
+      "ref_scopes": []
     },
     {
       "name": "Ne",
@@ -2113,7 +2677,8 @@
         "Turn",
         "Optimistic",
         "Init"
-      ]
+      ],
+      "ref_scopes": []
     },
     {
       "name": "Lt",
@@ -2129,7 +2694,8 @@
         "Turn",
         "Optimistic",
         "Init"
-      ]
+      ],
+      "ref_scopes": []
     },
     {
       "name": "Le",
@@ -2145,7 +2711,8 @@
         "Turn",
         "Optimistic",
         "Init"
-      ]
+      ],
+      "ref_scopes": []
     },
     {
       "name": "Gt",
@@ -2161,7 +2728,8 @@
         "Turn",
         "Optimistic",
         "Init"
-      ]
+      ],
+      "ref_scopes": []
     },
     {
       "name": "Ge",
@@ -2177,7 +2745,8 @@
         "Turn",
         "Optimistic",
         "Init"
-      ]
+      ],
+      "ref_scopes": []
     },
     {
       "name": "Not",
@@ -2193,7 +2762,8 @@
         "Turn",
         "Optimistic",
         "Init"
-      ]
+      ],
+      "ref_scopes": []
     },
     {
       "name": "Concat",
@@ -2209,7 +2779,8 @@
         "Turn",
         "Optimistic",
         "Init"
-      ]
+      ],
+      "ref_scopes": []
     },
     {
       "name": "Jump",
@@ -2229,6 +2800,9 @@
         "Turn",
         "Optimistic",
         "Init"
+      ],
+      "ref_scopes": [
+        "literal"
       ]
     },
     {
@@ -2249,6 +2823,9 @@
         "Turn",
         "Optimistic",
         "Init"
+      ],
+      "ref_scopes": [
+        "literal"
       ]
     },
     {
@@ -2266,6 +2843,9 @@
         "Turn",
         "Optimistic",
         "Init"
+      ],
+      "ref_scopes": [
+        "literal"
       ]
     },
     {
@@ -2282,7 +2862,8 @@
         "Turn",
         "Optimistic",
         "Init"
-      ]
+      ],
+      "ref_scopes": []
     },
     {
       "name": "Call",
@@ -2299,6 +2880,9 @@
         "Turn",
         "Optimistic",
         "Init"
+      ],
+      "ref_scopes": [
+        "vocab"
       ]
     },
     {
@@ -2316,6 +2900,9 @@
       "locals_effect": "None",
       "allowed_kinds": [
         "Turn"
+      ],
+      "ref_scopes": [
+        "def_local(slots)"
       ]
     },
     {
@@ -2332,6 +2919,10 @@
       "locals_effect": "None",
       "allowed_kinds": [
         "Turn"
+      ],
+      "ref_scopes": [
+        "import(Str)",
+        "literal"
       ]
     },
     {
@@ -2348,7 +2939,8 @@
         "Turn",
         "Optimistic",
         "Init"
-      ]
+      ],
+      "ref_scopes": []
     },
     {
       "name": "BindLocal",
@@ -2364,7 +2956,8 @@
         "Turn",
         "Optimistic",
         "Init"
-      ]
+      ],
+      "ref_scopes": []
     },
     {
       "name": "LoadLocal",
@@ -2384,6 +2977,9 @@
         "Turn",
         "Optimistic",
         "Init"
+      ],
+      "ref_scopes": [
+        "literal"
       ]
     },
     {
@@ -2400,7 +2996,8 @@
         "Turn",
         "Optimistic",
         "Init"
-      ]
+      ],
+      "ref_scopes": []
     },
     {
       "name": "Return",
@@ -2413,7 +3010,8 @@
         "Turn",
         "Optimistic",
         "Init"
-      ]
+      ],
+      "ref_scopes": []
     },
     {
       "name": "Send",
@@ -2431,6 +3029,11 @@
       "locals_effect": "None",
       "allowed_kinds": [
         "Turn"
+      ],
+      "ref_scopes": [
+        "def_local(mutations)",
+        "import(Str)",
+        "literal"
       ]
     },
     {
@@ -2448,6 +3051,9 @@
       "locals_effect": "None",
       "allowed_kinds": [
         "Turn"
+      ],
+      "ref_scopes": [
+        "def_local(resources)"
       ]
     },
     {
@@ -2467,6 +3073,9 @@
         "Expr",
         "Turn",
         "Optimistic"
+      ],
+      "ref_scopes": [
+        "def_local(resources)"
       ]
     },
     {
@@ -2486,6 +3095,9 @@
         "Expr",
         "Turn",
         "Optimistic"
+      ],
+      "ref_scopes": [
+        "def_local(mutations)"
       ]
     },
     {
@@ -2505,6 +3117,9 @@
         "Expr",
         "Turn",
         "Optimistic"
+      ],
+      "ref_scopes": [
+        "def_local(resources)"
       ]
     },
     {
@@ -2522,6 +3137,9 @@
         "Turn",
         "Optimistic",
         "Init"
+      ],
+      "ref_scopes": [
+        "literal"
       ]
     },
     {
@@ -2543,6 +3161,9 @@
         "Turn",
         "Optimistic",
         "Init"
+      ],
+      "ref_scopes": [
+        "literal"
       ]
     },
     {
@@ -2561,6 +3182,9 @@
         "Turn",
         "Optimistic",
         "Init"
+      ],
+      "ref_scopes": [
+        "literal"
       ]
     },
     {
@@ -2579,6 +3203,9 @@
         "Turn",
         "Optimistic",
         "Init"
+      ],
+      "ref_scopes": [
+        "literal"
       ]
     },
     {
@@ -2599,6 +3226,9 @@
         "Expr",
         "Turn",
         "Optimistic"
+      ],
+      "ref_scopes": [
+        "def_local(resources)"
       ]
     },
     {
@@ -2618,6 +3248,9 @@
         "Expr",
         "Turn",
         "Optimistic"
+      ],
+      "ref_scopes": [
+        "def_local(mutations)"
       ]
     },
     {
@@ -2637,6 +3270,9 @@
         "Expr",
         "Turn",
         "Optimistic"
+      ],
+      "ref_scopes": [
+        "def_local(mutations)"
       ]
     },
     {
@@ -2657,6 +3293,9 @@
         "Expr",
         "Turn",
         "Optimistic"
+      ],
+      "ref_scopes": [
+        "def_local(resources)"
       ]
     },
     {
@@ -2675,6 +3314,9 @@
       "locals_effect": "None",
       "allowed_kinds": [
         "Turn"
+      ],
+      "ref_scopes": [
+        "def_local(collection_writes)"
       ]
     },
     {
@@ -2695,6 +3337,9 @@
         "Expr",
         "Turn",
         "Optimistic"
+      ],
+      "ref_scopes": [
+        "vocab"
       ]
     },
     {
@@ -2713,6 +3358,9 @@
       "locals_effect": "Store",
       "allowed_kinds": [
         "Turn"
+      ],
+      "ref_scopes": [
+        "literal"
       ]
     },
     {
@@ -2724,6 +3372,30 @@
       "locals_effect": "None",
       "allowed_kinds": [
         "Turn"
+      ],
+      "ref_scopes": []
+    },
+    {
+      "name": "LoadEnv",
+      "operands": [
+        "enum:EnvKey"
+      ],
+      "_comment": "@ref LLP 1228.002 D1.1: pushes a read-only host environment value (Device, Viewport, Locale, ThemeAxis) with zero global table index, preserving strict PIC def isolation.",
+      "operand_scopes": [
+        "EnvKeyEnum"
+      ],
+      "stack_effect": {
+        "pop": 0,
+        "push": 1
+      },
+      "locals_effect": "None",
+      "allowed_kinds": [
+        "Expr",
+        "Turn",
+        "Optimistic"
+      ],
+      "ref_scopes": [
+        "vocab"
       ]
     }
   ],

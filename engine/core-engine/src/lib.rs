@@ -153,6 +153,9 @@ pub struct CoreEngine<
 > {
     /// Shared with the session and the sites: the engine borrows nothing from its caller.
     plan: exact_core_plan::PlanRef,
+    /// Zero-sized root-only component host seam (`size_of == 0`, `LLP 1227.003` D2.1).
+    #[allow(dead_code)]
+    component_host: exact_core_frames_api::RootOnlyHost,
     viewport: Constraints,
     dual_screen: bool,
     hinge: Option<exact_route::HingeRect>,
@@ -337,6 +340,7 @@ where
             .ok_or("use a representable viewport and body font")?;
         Ok(Self {
             plan: shared.clone(),
+            component_host: exact_core_frames_api::RootOnlyHost,
             #[cfg(not(exact_core_no_std))]
             receiver: submit::Receiver::new(epoch.clone()),
             #[cfg(not(exact_core_no_std))]

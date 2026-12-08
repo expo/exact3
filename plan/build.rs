@@ -41,6 +41,7 @@ struct Schema {
 #[derive(Deserialize)]
 struct Table {
     name: String,
+    scope: String,
     fields: Vec<Field>,
 }
 
@@ -48,6 +49,8 @@ struct Table {
 struct Field {
     name: String,
     codec: String,
+    #[serde(default)]
+    ref_scope: Option<String>,
     #[serde(default)]
     body_kind: Option<String>,
     #[serde(default)]
@@ -61,6 +64,7 @@ struct Opcode {
     name: String,
     operands: Vec<String>,
     operand_scopes: Vec<String>,
+    ref_scopes: Vec<String>,
     stack_effect: serde_json::Value,
     locals_effect: String,
     allowed_kinds: Vec<String>,
@@ -838,11 +842,19 @@ fn main() {
             .iter()
             .filter(|fl| matches!(parse_codec(&fl.codec), Codec::Code))
         {
-            let _ = write!(
-                w,
-                " for r in self.{}.iter() {{ f(r.{}); }}",
-                t.name, fl.name
-            );
+            if t.name == "component_event_bindings" && fl.name == "guard_expr" {
+                let _ = write!(
+                    w,
+                    " for r in self.{}.iter() {{ if r.has_guard {{ f(r.{}); }} }}",
+                    t.name, fl.name
+                );
+            } else {
+                let _ = write!(
+                    w,
+                    " for r in self.{}.iter() {{ f(r.{}); }}",
+                    t.name, fl.name
+                );
+            }
         }
     }
     let _ = writeln!(w, " }}");
@@ -987,6 +999,10 @@ fn main() {
         "    /// A dev loop compares structures to send value-only edits as batches."
     );
     let _ = writeln!(w, "    pub fn structure(&self) -> Vec<u8> {{");
+    let _ = writeln!(
+        w,
+        "        if !self.pic_defs.is_empty() {{ return self.encode(); }}"
+    );
     let _ = writeln!(
         w,
         "        let design = |r: &ThemeRow| !self.str(r.value).contains(\"(--\");"

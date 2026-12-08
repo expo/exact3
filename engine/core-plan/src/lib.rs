@@ -33,6 +33,7 @@ pub use exact_core_data::{
 };
 pub use exact_core_eval::{untyped, ReadSite, Trap};
 mod field;
+pub mod frames;
 pub mod live_time;
 mod panels;
 pub use panels::{native_bar, tabs};
@@ -725,6 +726,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
     let viewport = links.data.and_then(|data| data.viewport);
     let terminal_surface = links.data.and_then(|data| data.terminal_surface);
     let host_facts = links.data.and_then(|data| data.host_facts);
+    let is_terminal = p.surface == "terminal";
     let mut rows = Rows {
         admission: &mut a,
         lookup: &lookup,
@@ -733,6 +735,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         viewport: DATA && viewport.is_some(),
         terminal_surface: DATA && terminal_surface.is_some(),
         host_facts: DATA && host_facts.is_some(),
+        host_surface: DATA && host_facts.is_some() && !is_terminal,
         accounts: DATA && links.data.is_some_and(|d| d.accounts),
         routed: p.router.is_some(),
     };
@@ -767,6 +770,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             let sampled_surface = terminal_surface.is_some() && p.str(r.source) == "exactSurface";
             let sampled_host = !sampled_surface
                 && host_facts.is_some()
+                && !(is_terminal && p.str(r.source) == "exactSurface")
                 && exact_core_data::host_facts::is_host_resource(p.str(r.source));
             let sampled = sampled_viewport || sampled_surface || sampled_host;
             if sampled_viewport

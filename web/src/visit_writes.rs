@@ -526,7 +526,7 @@ impl Graph {
             let id = op.args[0] as usize;
             let mut carries = true;
             let arity = match op.op {
-                Number | Bool | Str | None | Unit | CollectionStatus => {
+                Number | Bool | Str | None | Unit | CollectionStatus | LoadEnv => {
                     stack.push(self.clean);
                     continue;
                 }

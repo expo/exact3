@@ -10,8 +10,8 @@ use crate::bytes::Reader;
 use crate::scnf::{check_scnf_bytes, ScnfError};
 use crate::view::{classify_simple_expr, SimpleExpr};
 use crate::{
-    BodyKind, CodeError, CodeSite, LocalsEffect, Opcode, Operand, Plan, ResultArity, SlotsId,
-    StackEffect, Stdlib, TypeKind,
+    BodyKind, CodeError, CodeSite, EnvKey, ImportKind, LocalsEffect, Opcode, Operand, Plan,
+    PlanError, ResultArity, SlotsId, StackEffect, Stdlib, TypeKind,
 };
 use alloc::{collections::BTreeMap, vec, vec::Vec};
 
@@ -301,6 +301,8 @@ pub enum VerifyError {
         /// Packed status operand.
         packed: u16,
     },
+    /// PIC def-local structural, DAG, isolation, or import verification failure (`LLP 1228.002` D1).
+    Pic(PlanError),
 }
 
 impl VerifiedPlan {
@@ -316,6 +318,11 @@ impl VerifiedPlan {
 
     /// Run full generated-contract verification over every `CodeSite` in `plan`.
     pub fn verify(plan: Plan, mode: VerifyMode) -> Result<Self, VerifyError> {
+        if !plan.pic_defs.is_empty() {
+            crate::pic::validate_pic_admitted::<{ crate::table_id::ALL_MASK }, true>(&plan)
+                .map_err(VerifyError::Pic)?;
+            return verify_pic_plan(plan, mode);
+        }
         crate::collection_v7::validate_collections(&plan)?;
         let mut sites = Vec::new();
         let mut cache: BTreeMap<SiteKey, BodySummary> = BTreeMap::new();
@@ -473,7 +480,12 @@ pub fn verify_site(
                 }
                 Operand::Enum(name) => {
                     let v = r.u8().map_err(|_| code_err(CodeError::Truncated { pc }))?;
-                    if *name != "Stdlib" || Stdlib::from_wire(v).is_none() {
+                    let ok = match *name {
+                        "Stdlib" => Stdlib::from_wire(v).is_some(),
+                        "EnvKey" => EnvKey::from_wire(v).is_some(),
+                        _ => false,
+                    };
+                    if !ok {
                         return Err(code_err(CodeError::BadEnum { pc, name, value: v }));
                     }
                     args[slot] = u32::from(v);
@@ -1024,4 +1036,333 @@ fn table_len(plan: &Plan, table: &str) -> usize {
         "mutations" => plan.mutations.len(),
         _ => 0,
     }
+}
+
+/// Mode-2 / strict verifier for Format-7 PIC plans (`!plan.pic_defs.is_empty()`),
+/// enforcing strict def-local operand isolation, import bounds, stack/locals
+/// balance, callback purity, and body-kind opcode restrictions per `code_owner_def`.
+fn verify_pic_plan(plan: Plan, mode: VerifyMode) -> Result<VerifiedPlan, VerifyError> {
+    let imports = crate::pic::build_imports_index(&plan).map_err(VerifyError::Pic)?;
+    let mut sites = Vec::new();
+    for di in 0..plan.pic_defs.len() {
+        let def_id = di as u32;
+        let s = crate::pic::DefSlices::of(&plan, def_id).expect("valid def");
+        let imp = &imports[di];
+        let mut def_sites: Vec<CodeSite> = Vec::new();
+        for (li, r) in plan.slots[crate::pic::DefSlices::range(s.slots)]
+            .iter()
+            .enumerate()
+        {
+            def_sites.push(CodeSite {
+                code: r.init,
+                kind: if r.owner.is_some() || r.late {
+                    BodyKind::Expr
+                } else {
+                    BodyKind::Init
+                },
+                param_arity: 0,
+                result_arity: ResultArity::One,
+                table: "slots",
+                row: (s.slots.0 + li) as u32,
+                field: "init",
+                owner_slot: if r.owner.is_some() || r.late {
+                    None
+                } else {
+                    Some(li as u32)
+                },
+                writes: None,
+            });
+        }
+        for (li, r) in plan.derives[crate::pic::DefSlices::range(s.derives)]
+            .iter()
+            .enumerate()
+        {
+            def_sites.push(CodeSite {
+                code: r.body,
+                kind: BodyKind::Expr,
+                param_arity: 0,
+                result_arity: ResultArity::One,
+                table: "derives",
+                row: (s.derives.0 + li) as u32,
+                field: "body",
+                owner_slot: None,
+                writes: None,
+            });
+        }
+        for (li, r) in plan.actions[crate::pic::DefSlices::range(s.actions)]
+            .iter()
+            .enumerate()
+        {
+            def_sites.push(CodeSite {
+                code: r.body,
+                kind: BodyKind::Turn,
+                param_arity: r.params.len,
+                result_arity: ResultArity::Zero,
+                table: "actions",
+                row: (s.actions.0 + li) as u32,
+                field: "body",
+                owner_slot: None,
+                writes: Some(r.writes),
+            });
+        }
+        for (li, r) in plan.args[crate::pic::DefSlices::range(s.args)]
+            .iter()
+            .enumerate()
+        {
+            def_sites.push(CodeSite {
+                code: r.expr,
+                kind: BodyKind::Expr,
+                param_arity: 0,
+                result_arity: ResultArity::One,
+                table: "args",
+                row: (s.args.0 + li) as u32,
+                field: "expr",
+                owner_slot: None,
+                writes: None,
+            });
+        }
+        for li in 0..crate::pic::DefSlices::len(s.bindings) {
+            let abs = s.bindings.0 + li;
+            let r = plan.bindings.get(abs).expect("in bounds");
+            def_sites.push(CodeSite {
+                code: r.expr,
+                kind: BodyKind::Expr,
+                param_arity: 0,
+                result_arity: ResultArity::One,
+                table: "bindings",
+                row: abs as u32,
+                field: "expr",
+                owner_slot: None,
+                writes: None,
+            });
+        }
+        for (li, r) in plan.component_event_bindings
+            [crate::pic::DefSlices::range(s.component_event_bindings)]
+        .iter()
+        .enumerate()
+        {
+            if r.has_guard {
+                def_sites.push(CodeSite {
+                    code: r.guard_expr,
+                    kind: BodyKind::Expr,
+                    param_arity: 0,
+                    result_arity: ResultArity::One,
+                    table: "component_event_bindings",
+                    row: (s.component_event_bindings.0 + li) as u32,
+                    field: "guard_expr",
+                    owner_slot: None,
+                    writes: None,
+                });
+            }
+        }
+        for site in def_sites {
+            let summary = verify_site_in_def(&plan, def_id, &s, imp, site, mode)?;
+            sites.push(VerifiedSite { site, summary });
+        }
+    }
+    Ok(VerifiedPlan { plan, sites })
+}
+
+fn verify_site_in_def(
+    plan: &Plan,
+    def_id: u32,
+    s: &crate::pic::DefSlices,
+    imp: &crate::pic::DefImportsTable,
+    site: CodeSite,
+    mode: VerifyMode,
+) -> Result<BodySummary, VerifyError> {
+    let code_err = |error: CodeError| VerifyError::Code {
+        table: site.table,
+        row: site.row,
+        field: site.field,
+        error,
+    };
+    crate::pic::check_code_in_def(plan, def_id, s, imp, site.code).map_err(code_err)?;
+    let bytes = plan.code_in_def(def_id, site.code);
+    // Validate allowed BodyKind, StoreSlot write footprint (def-local), Init forward reads,
+    // Record type import, and SCNF discipline within this def slice.
+    let mut r = Reader::new(bytes);
+    let mut reads_slots = false;
+    let mut may_trap = false;
+    let mut has_send = false;
+    while !r.is_empty() {
+        let pc = r.position();
+        let op = Opcode::from_wire(r.u8().map_err(|_| code_err(CodeError::Truncated { pc }))?)
+            .ok_or_else(|| code_err(CodeError::Truncated { pc }))?;
+        if (op.allowed_kinds() & site.kind.bit()) == 0 {
+            return Err(VerifyError::DisallowedOpcode {
+                table: site.table,
+                row: site.row,
+                field: site.field,
+                pc,
+                op,
+                kind: site.kind,
+            });
+        }
+        let mut args = [0u32; 3];
+        for (slot, operand) in op.operands().iter().enumerate() {
+            args[slot] = match operand {
+                Operand::U8 | Operand::Enum(_) => {
+                    u32::from(r.u8().map_err(|_| code_err(CodeError::Truncated { pc }))?)
+                }
+                Operand::U16 => {
+                    u32::from(r.u16().map_err(|_| code_err(CodeError::Truncated { pc }))?)
+                }
+                Operand::U32 | Operand::Str | Operand::Idx(_) => {
+                    r.u32().map_err(|_| code_err(CodeError::Truncated { pc }))?
+                }
+                Operand::F64 => {
+                    let _ = r.f64().map_err(|_| code_err(CodeError::Truncated { pc }))?;
+                    0
+                }
+            };
+        }
+        match op {
+            Opcode::LoadSlot => {
+                reads_slots = true;
+                if site.kind == BodyKind::Init {
+                    if let Some(self_slot) = site.owner_slot {
+                        if args[0] >= self_slot {
+                            return Err(VerifyError::InitForwardSlot {
+                                slot: self_slot,
+                                read: args[0],
+                                pc,
+                            });
+                        }
+                    }
+                }
+            }
+            Opcode::LoadParam => {
+                if args[0] >= site.param_arity {
+                    return Err(VerifyError::BadParamIndex {
+                        table: site.table,
+                        row: site.row,
+                        field: site.field,
+                        pc,
+                        index: args[0],
+                        arity: site.param_arity,
+                    });
+                }
+            }
+            Opcode::StoreSlot => {
+                may_trap = true;
+                let ok = site.writes.is_some_and(|range| {
+                    let st = s.writes.0 + range.start as usize;
+                    let en = st + range.len as usize;
+                    plan.writes
+                        .get(st..en)
+                        .is_some_and(|rows| rows.iter().any(|w| w.slot.0 == args[0]))
+                });
+                if !ok {
+                    return Err(VerifyError::UndeclaredWrite {
+                        table: site.table,
+                        row: site.row,
+                        field: site.field,
+                        pc,
+                        slot: args[0],
+                    });
+                }
+            }
+            Opcode::Send => {
+                has_send = true;
+                may_trap = true;
+                let local_slot = plan.mutations[s.mutations.0 + args[0] as usize].slot.0;
+                let ok = site.writes.is_some_and(|range| {
+                    let st = s.writes.0 + range.start as usize;
+                    let en = st + range.len as usize;
+                    plan.writes
+                        .get(st..en)
+                        .is_some_and(|rows| rows.iter().any(|w| w.slot.0 == local_slot))
+                });
+                if !ok {
+                    return Err(VerifyError::UndeclaredWrite {
+                        table: site.table,
+                        row: site.row,
+                        field: site.field,
+                        pc,
+                        slot: local_slot,
+                    });
+                }
+            }
+            Opcode::Record => {
+                let global_ty = if def_id == 0 {
+                    args[0]
+                } else {
+                    imp.resolve(plan, ImportKind::Type, args[0])
+                        .ok_or_else(|| {
+                            code_err(CodeError::BadIndex {
+                                pc,
+                                table: "types",
+                                index: args[0],
+                            })
+                        })?
+                };
+                if plan.types[global_ty as usize].kind != TypeKind::Record {
+                    return Err(VerifyError::NonRecordType {
+                        table: site.table,
+                        row: site.row,
+                        field: site.field,
+                        pc,
+                        ty: args[0],
+                    });
+                }
+            }
+            Opcode::CollectionWrite => {
+                may_trap = true;
+                let cw = &plan.collection_writes[s.collection_writes.0 + args[0] as usize];
+                let col_global = if def_id == 0 {
+                    cw.collection.0
+                } else {
+                    imp.resolve(plan, ImportKind::Collection, cw.collection.0)
+                        .ok_or(VerifyError::BadCollectionWrite {
+                            table: site.table,
+                            row: site.row,
+                            field: site.field,
+                            pc,
+                            site: args[0] as u16,
+                        })?
+                };
+                if plan
+                    .collections
+                    .get(col_global as usize)
+                    .is_none_or(|c| c.authority != crate::CollectionAuthority::Origin)
+                {
+                    return Err(VerifyError::BadCollectionWrite {
+                        table: site.table,
+                        row: site.row,
+                        field: site.field,
+                        pc,
+                        site: args[0] as u16,
+                    });
+                }
+            }
+            Opcode::AbortTurn | Opcode::StoreLocal | Opcode::Div | Opcode::Rem | Opcode::Unwrap => {
+                may_trap = true;
+            }
+            _ => {}
+        }
+    }
+    let is_scnf = match check_scnf_bytes(plan, bytes) {
+        Ok(_) => true,
+        Err(error) => {
+            if mode == VerifyMode::Strict {
+                return Err(VerifyError::NonScnf {
+                    table: site.table,
+                    row: site.row,
+                    field: site.field,
+                    error,
+                });
+            }
+            false
+        }
+    };
+    Ok(BodySummary {
+        reads_slots,
+        may_trap,
+        has_send,
+        is_trivial_literal_or_load: false,
+        is_scnf,
+        max_stack: 0,
+        max_locals: 0,
+    })
 }

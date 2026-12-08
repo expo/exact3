@@ -250,6 +250,11 @@ impl Asm {
         self.simple(Opcode::AbortTurn)
     }
 
+    /// Push a read-only host environment value (`LLP 1228.002` D1.1).
+    pub fn load_env(&mut self, key: crate::EnvKey) -> &mut Self {
+        self.op(Opcode::LoadEnv, &[Arg::Enum(key as u8)])
+    }
+
     /// A new unplaced label.
     pub fn label(&mut self) -> Label {
         self.labels.push(None);

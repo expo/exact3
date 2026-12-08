@@ -37,13 +37,20 @@ pub mod asm;
 #[cfg(not(exact_core_no_std))]
 pub mod builder;
 pub mod bytes;
+pub mod canonical_key;
 pub mod cfg_fold;
 pub mod collection_v7;
+#[cfg(not(exact_core_no_std))]
+pub mod digests;
 mod entry;
 pub mod i18n;
+pub mod pic;
+#[cfg(not(exact_core_no_std))]
+pub mod pic_builder;
 pub mod pool;
 pub mod scnf;
 mod unsettled;
+pub use canonical_key::{CanonicalKey, CanonicalKeyError};
 pub use entry::entry_identifier;
 /// ActivityKit's ordered placement identities (LLP 1126.001 WP8).
 pub const ACTIVITY_PLACEMENTS: [&str; 8] = [
@@ -342,6 +349,15 @@ pub enum PlanError {
     UnsupportedTable {
         id: u8,
         table: &'static str,
+    },
+    /// A `ComponentDef` DAG cycle was detected (`LLP 1227.003` D1.5 / `LLP 1228.002` D1).
+    ComponentCycle {
+        def: u32,
+    },
+    /// Static `ComponentDef` longest-path call depth exceeded `MAX_DEF_DEPTH` (`16`).
+    ComponentDepthExceeded {
+        def: u32,
+        depth: u32,
     },
 }
 
@@ -817,6 +833,19 @@ impl Plan {
             self.validate_texts()?;
         }
         if has::<ADMITTED>(table_id::TYPES) {
+            self.validate_acyclic_types()?;
+        }
+        Ok(())
+    }
+
+    /// Global-only semantic checks reused by PIC plans (`!self.pic_defs.is_empty()`).
+    pub(crate) fn validate_base_globals_for_pic<const ADMITTED: u128>(
+        &self,
+    ) -> Result<(), PlanError> {
+        if (ADMITTED & (1u128 << table_id::LIST_MAXIMA)) != 0 {
+            self.validate_list_maxima()?;
+        }
+        if (ADMITTED & (1u128 << table_id::TYPES)) != 0 {
             self.validate_acyclic_types()?;
         }
         Ok(())

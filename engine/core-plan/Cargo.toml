@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 exact-core-regions = { path = "../core-regions" }
 exact-core-eval = { path = "../core-eval" }
+exact-core-frames-api = { path = "../core-frames-api" }
 exact-core = { path = "../core" }
 exact-core-data = { path = "../core-data" }
 exact-plan = { path = "../../plan" }

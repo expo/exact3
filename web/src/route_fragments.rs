@@ -223,7 +223,7 @@ fn fragment_sources(
                 values.truncate(values.len().checked_sub(1)?);
                 (0, None)
             }
-            O::CollectionStatus => (0, Some(FragmentSources::default())),
+            O::CollectionStatus | O::LoadEnv => (0, Some(FragmentSources::default())),
             O::CollectionWrite => (1, Some(FragmentSources::default())),
         };
         let first = values.len().checked_sub(arity)?;

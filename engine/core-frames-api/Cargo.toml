@@ -1,0 +1,14 @@
+# W3 interface crate for compiled-once PIC ComponentDef runtime frames and the
+# zero-cost `RootOnlyHost` ZST (`LLP 1227.003` D2.1, `LLP 1228.002` D2).
+[package]
+name = "exact-core-frames-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+exact-plan = { path = "../../plan" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_core_no_std)'] }

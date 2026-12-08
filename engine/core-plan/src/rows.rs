@@ -21,6 +21,9 @@ pub(crate) struct Rows<'a, L> {
     pub(crate) terminal_surface: bool,
     /// Host-owned fact resources and activity mutations have rows.
     pub(crate) host_facts: bool,
+    /// Non-terminal `exactSurface(name)` host facts have rows (`LLP 1211` D2 keeps terminal
+    /// plans isolated from GUI host-fact surface admission).
+    pub(crate) host_surface: bool,
     /// Account sources (`exactAccount`, `exactSignIn`, `exactSignOut`) have rows.
     pub(crate) accounts: bool,
     /// Plan declares `routes`, admitting routed commands like `openWindow` (`LLP 1212.000` D3).
@@ -48,12 +51,15 @@ impl<L: Fn(&str) -> Option<Lower>> Rows<'_, L> {
                             key.as_str(),
                             "resource.exactSurface" | "completion.exactSurface"
                         ))
+                    || (self.host_surface
+                        && matches!(
+                            key.as_str(),
+                            "resource.exactSurface" | "completion.exactSurface"
+                        ))
                     || (self.host_facts
                         && matches!(
                             key.as_str(),
-                            "resource.exactSurface"
-                                | "completion.exactSurface"
-                                | "resource.exactTime"
+                            "resource.exactTime"
                                 | "completion.exactTime"
                                 | "resource.exactDelivery"
                                 | "completion.exactDelivery"

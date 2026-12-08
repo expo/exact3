@@ -35,22 +35,7 @@ pub fn literal(plan: &Plan, code: Code) -> Option<Value> {
 }
 
 fn parent(plan: &Plan, id: usize) -> Option<NodesId> {
-    let node = plan.nodes.get(id).unwrap();
-    if node.parent.is_some() {
-        return node.parent;
-    }
-    let mut arm = node.arm;
-    while let Some(a) = arm {
-        let region = plan
-            .regions
-            .get(plan.arms.get(a.0 as usize).unwrap().region.0 as usize)
-            .unwrap();
-        if region.parent.is_some() {
-            return region.parent;
-        }
-        arm = region.arm;
-    }
-    None
+    exact_plan::PlanView::new(plan).layout_parent(plan, NodesId(id as u32))
 }
 
 /// Add reset rows to a lowered plan. C returns its input unchanged. A dynamic

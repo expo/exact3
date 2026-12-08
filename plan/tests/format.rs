@@ -1099,10 +1099,14 @@ fn a_plan_without_compiled_values_keeps_every_other_data_range() {
 /// LLP 1228.002 D4 drops upward `(parent, arm, order)` and `RegionsRow.arms` and
 /// adds the canonical pre-order `view` stream (`ViewKind`, `payload`, `subtree_end`)
 /// plus `RegionKind::WithContext`.
+/// LLP 1228.002 D1–D2 adds Format-7 strict PIC `ComponentDef` tables (`pic_defs`,
+/// `def_imports`, `slot_outlets`, `slot_fills`, `chrome_fills`, `event_param_maps`,
+/// `component_event_bindings`, `context_providers`, `sdui_export_names`, `sdui_exports`),
+/// `DeriveKind`, `LoadEnv(EnvKey)`, and table/column/opcode `scope`/`ref_scope`.
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0x64cb6631e8ed6725,
+        FORMAT_DIGEST, 0x36cb85c660a4fb5f,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
 }

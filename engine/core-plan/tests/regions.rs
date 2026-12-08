@@ -182,6 +182,7 @@ fn an_at_read_derive_uses_its_own_row_frame_after_reorder() {
         body: expr,
         owner: row_arm,
         unsettled: true,
+        kind: exact_plan::DeriveKind::Ordinary,
     });
     let read = Code {
         offset: p.code.len() as u32,
@@ -302,6 +303,7 @@ fn a_nested_row_reads_a_derive_at_its_declared_depth() {
         body: p.binding(original).expr,
         owner: Some(outer),
         unsettled: true,
+        kind: exact_plan::DeriveKind::Ordinary,
     });
     p.bindings.to_mut()[target.0 as usize].expr = Code {
         offset: p.code.len() as u32,

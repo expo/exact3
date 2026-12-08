@@ -1388,6 +1388,7 @@ dependencies = [
  "exact-core",
  "exact-core-eval",
  "exact-core-fetch",
+ "exact-core-frames-api",
  "exact-core-layout",
  "exact-core-link",
  "exact-core-plan",
@@ -1446,6 +1447,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-core-frames-api"
+version = "0.1.0"
+dependencies = [
+ "exact-plan",
+]
+
+[[package]]
 name = "exact-core-http"
 version = "0.1.0"
 dependencies = [
@@ -1496,6 +1504,7 @@ dependencies = [
  "exact-core-data",
  "exact-core-eval",
  "exact-core-fetch",
+ "exact-core-frames-api",
  "exact-core-layout",
  "exact-core-link",
  "exact-core-regions",

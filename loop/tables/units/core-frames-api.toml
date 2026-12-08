@@ -1,0 +1,8 @@
+check = "cargo test -p exact-core-frames-api"
+measured_ms = 167
+budget_ms = 400
+readings_ms = [167, 145, 152, 143, 145]
+gate = true
+package = "exact-core-frames-api"
+paths = ["engine/core-frames-api"]
+reason = "Check the W3 ComponentHost seam, RootOnlyHost ZST invariant, and CanonicalFramePath ordering (LLP 1227.003 D2.1, LLP 1228.002 S2)."

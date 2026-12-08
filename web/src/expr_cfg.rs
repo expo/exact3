@@ -108,6 +108,7 @@ fn scan_expr(plan: &Plan, expr: &CfgExpr, f: &mut CfgFlags) {
         | CfgExprKind::ResourceStatus(..)
         | CfgExprKind::MutationStatus(..)
         | CfgExprKind::CollectionStatus(_)
+        | CfgExprKind::LoadEnv(_)
         | CfgExprKind::UnwrappedValue => f.pure_noop_action = false,
         CfgExprKind::LoadDerive(id) => {
             f.pure_noop_action = false;
@@ -1021,6 +1022,7 @@ impl Emitter<'_, '_, '_> {
                 Ok(v)
             }
             CfgExprKind::CollectionStatus(_) => Err("resource CollectionStatus lowering".into()),
+            CfgExprKind::LoadEnv(_) => Err("LoadEnv lowering".into()),
             CfgExprKind::CollectionWrite(..) => Err("resource CollectionWrite lowering".into()),
             CfgExprKind::NativeProps(_) => Err("resource NativeProps lowering".into()),
         }

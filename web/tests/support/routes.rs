@@ -66,13 +66,13 @@ fn sensitive(plan: &Plan, node: &NodesRow) -> bool {
 
 fn visit_frame(plan: &Plan, slot: usize) -> Option<RegionsId> {
     let router = u64::from(plan.router?.0);
+    let pv = exact_plan::PlanView::new(plan);
     let mut owner = plan.slots[slot].owner;
     let mut frames = vec![];
     while let Some(arm) = owner {
         let id = plan.arm(arm).region;
-        let region = plan.region(id);
         frames.push(id);
-        owner = region.arm;
+        owner = pv.region_arm(id);
     }
     let rows: Vec<_> = frames
         .iter()

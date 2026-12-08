@@ -25,6 +25,9 @@ impl TempRepo {
         std::fs::create_dir_all(&path).expect("create temp repo dir");
         let repo = Self { path };
         repo.git(&["init", "-b", "main"]);
+        repo.git(&["config", "user.name", "tui-git-test"]);
+        repo.git(&["config", "user.email", "tui-git-test@example.com"]);
+        repo.git(&["config", "commit.gpgsign", "false"]);
         repo
     }
 

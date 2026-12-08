@@ -789,6 +789,9 @@ impl<'a> Pass<'a> {
         for (i, row) in plan.route_guards.iter().enumerate() {
             let _ = self.clock_steps(Kind::RouteGuard, i, [row.predicate]);
         }
+        for (i, row) in plan.component_event_bindings.iter().enumerate() {
+            let _ = self.clock_steps(Kind::EventGuard, i, [row.guard_expr]);
+        }
     }
 
     fn clock_steps<const N: usize>(
