@@ -48,6 +48,7 @@ members = [
     "contract/validate",
     "data",
     "data/actor-api",
+    "data/crypto",
     "delivery",
     "diag",
     "engine/api",

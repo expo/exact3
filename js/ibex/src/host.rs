@@ -1,7 +1,7 @@
 //! Session-owned host capabilities wired into each `ibex3` call realm via static
 //! `RealmTemplate` prelude `CapSlot`s (`console` and session-owned `crypto`; LLP 1208 D3).
 
-use exact_data::crypto::{self, AgentStream, Sha};
+use exact_data_crypto::{self as crypto, AgentStream, Sha};
 use ibex_heap::{ArrayBufferCell, CellHeader, CellKind, TypedArrayCell, FLAG_TA_AUTO_LEN};
 use ibex_value::Value as JsValue;
 use ibex_vm::cap_table::{CapCallback, CapSlot};
