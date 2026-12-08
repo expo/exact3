@@ -56,7 +56,7 @@ fn compile_path_lowered(
     warned: Option<&mut Vec<CompileError>>,
     inline: bool,
 ) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
-    if crate::slate_bridge::is_slate_file(path, src) {
+    if crate::slate_bridge::should_compile_direct_pic(Some(path), src) {
         return crate::slate_bridge::compile_path(path, src, capture);
     }
     let app_root = app_root(path)?;
@@ -132,7 +132,7 @@ pub(crate) fn compile_publication_in(
     };
     let source =
         sources::read_entry_source(&ctx.overlays, boundary, path).map_err(|error| vec![error])?;
-    if crate::slate_bridge::is_slate_file(path, &source.text) {
+    if crate::slate_bridge::should_compile_direct_pic(Some(path), &source.text) {
         return crate::slate_bridge::compile_path(path, &source.text, capture);
     }
     let mut refused = sources::Refused::default();

@@ -736,10 +736,13 @@ impl Parser {
     pub(crate) fn parse_task_decl(&mut self) -> Option<TaskDecl> {
         let span = self.bump().span; // `task`
         let name = self.expect_ident("task name");
+        let mut mount = false;
         let mut when_gate = None;
         let mut key = None;
         loop {
-            if self.eat_kw("when") {
+            if self.eat_kw("mount") {
+                mount = true;
+            } else if self.eat_kw("when") {
                 when_gate = Some(self.parse_expr());
             } else if self.eat_kw("key") {
                 if !self.eat(TokenKind::Eq) {
@@ -768,6 +771,7 @@ impl Parser {
             ));
             return Some(TaskDecl {
                 name,
+                mount,
                 when_gate,
                 key,
                 stmts,
@@ -792,6 +796,7 @@ impl Parser {
         self.eat(TokenKind::Dedent);
         Some(TaskDecl {
             name,
+            mount,
             when_gate,
             key,
             stmts,

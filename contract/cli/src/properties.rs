@@ -6,7 +6,13 @@ use std::path::Path;
 
 /// Parse properties without compiling an application.
 pub fn properties(src: &str) -> Result<Vec<PropertyDecl>, CompileError> {
-    Ok(contract_syntax::parse(src)?.properties)
+    let file = if contract_slate::is_slate_source(src) {
+        crate::slate_desugar::parse_slate_to_syntax_file(src, 0, None)
+            .map_err(|mut e| e.remove(0))?
+    } else {
+        contract_syntax::parse(src)?
+    };
+    Ok(file.properties)
 }
 
 /// Check property reads against the app's expanded root before running scripts.
@@ -77,7 +83,12 @@ fn property_program(
 /// The file's top-level launch lines lead each test's steps, unless the test
 /// names the same fact itself.
 pub fn tests(src: &str) -> Result<Vec<TestDecl>, CompileError> {
-    let file = contract_syntax::parse(src)?;
+    let file = if contract_slate::is_slate_source(src) {
+        crate::slate_desugar::parse_slate_to_syntax_file(src, 0, None)
+            .map_err(|mut e| e.remove(0))?
+    } else {
+        contract_syntax::parse(src)?
+    };
     contract_lower::check_collection_port(&file)?;
     Ok(file
         .tests

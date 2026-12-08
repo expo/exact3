@@ -112,11 +112,13 @@ pub struct SlateModule {
     pub collections: Vec<CollectionDecl>,
     pub styles: Vec<StyleDecl>,
     pub tokens: Vec<(String, Expr, Span)>,
+    pub theme: Vec<(String, Expr, Span)>,
     pub pure_fns: Vec<DefDecl>,
     pub components: Vec<ComponentDecl>,
     pub asserts: Vec<AssertDecl>,
     pub previews: Vec<PreviewDecl>,
     pub tests: Vec<TestDecl>,
+    pub properties: Vec<PropertyDecl>,
 }
 
 #[derive(Clone, Debug)]
@@ -195,6 +197,7 @@ pub struct ApiDecl {
 #[derive(Clone, Debug)]
 pub struct TaskDecl {
     pub name: String,
+    pub mount: bool,
     pub when_gate: Option<Expr>,
     pub key: Option<Expr>,
     pub stmts: Vec<(String, Vec<Expr>, Span)>,
@@ -204,12 +207,21 @@ pub struct TaskDecl {
 #[derive(Clone, Debug)]
 pub struct TestDecl {
     pub name: String,
+    pub raw_span: Span,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct PropertyDecl {
+    pub kind: String,
+    pub raw_span: Span,
     pub span: Span,
 }
 
 #[derive(Clone, Debug)]
 pub struct UseDecl {
     pub names: Vec<String>,
+    pub aliases: Vec<Option<String>>,
     pub path: String,
     pub span: Span,
 }
@@ -285,6 +297,8 @@ pub struct ComponentDecl {
     pub sends: Vec<SendDecl>,
     pub provides: Vec<(String, Expr, Span)>,
     pub injects: Vec<(String, TypeExpr, Span)>,
+    pub slots: Vec<(Option<String>, Span)>,
+    pub chrome_entries: Vec<(String, Expr, Span)>,
     pub tasks: Vec<TaskDecl>,
     pub defs: Vec<DefDecl>,
     pub ons: Vec<OnDecl>,
@@ -334,9 +348,12 @@ pub struct DeriveDecl {
 #[derive(Clone, Debug)]
 pub struct LoadDecl {
     pub name: String,
+    pub ty: Option<TypeExpr>,
     pub source: String,
     pub args: Vec<Expr>,
     pub when_gate: Option<Expr>,
+    pub remote_profile: Option<String>,
+    pub fallback: Option<Expr>,
     pub keep: bool,
     pub span: Span,
 }
@@ -352,11 +369,13 @@ pub enum SendPolicyKind {
 pub struct SendDecl {
     pub name: String,
     pub params: Vec<(String, TypeExpr)>,
+    pub ty: Option<TypeExpr>,
     pub source: String,
     pub args: Vec<Expr>,
     pub policy: SendPolicyKind,
     pub queue_key: Option<Expr>,
     pub refreshes: Vec<String>,
+    pub then_action: Option<String>,
     pub optimistic: Vec<(String, Expr, Span)>,
     pub span: Span,
 }
@@ -399,6 +418,7 @@ pub struct AssertDecl {
 #[derive(Clone, Debug)]
 pub struct PreviewDecl {
     pub name: String,
+    pub raw_span: Span,
     pub span: Span,
 }
 
@@ -406,6 +426,7 @@ pub struct PreviewDecl {
 pub enum MatchPattern {
     Wildcard(Span),
     Str(String, Span),
+    StrOr(Vec<String>, Span),
     Int(i64, Span),
     Bool(bool, Span),
     Null(Span),
@@ -415,6 +436,7 @@ pub enum MatchPattern {
         span: Span,
     },
     Variant {
+        qualifier: Option<String>,
         name: String,
         args: Vec<MatchPattern>,
         span: Span,
@@ -460,6 +482,7 @@ pub enum Stmt {
     },
     Send {
         slot: String,
+        source: Option<String>,
         args: Vec<Expr>,
         span: Span,
     },
@@ -545,7 +568,7 @@ pub enum ViewNode {
         item: String,
         index: Option<String>,
         list: Expr,
-        key: Expr,
+        key: Option<Expr>,
         body: Vec<ViewNode>,
         empty: Vec<ViewNode>,
         span: Span,
@@ -645,6 +668,11 @@ pub enum Expr {
         optional: bool,
         span: Span,
     },
+    Index {
+        base: Box<Expr>,
+        index: Box<Expr>,
+        span: Span,
+    },
     Call {
         callee: Box<Expr>,
         args: Vec<Expr>,
@@ -699,6 +727,7 @@ impl Expr {
             | Self::Coalesce { span: s, .. }
             | Self::Ternary { span: s, .. }
             | Self::Field { span: s, .. }
+            | Self::Index { span: s, .. }
             | Self::Call { span: s, .. }
             | Self::NamedArg { span: s, .. }
             | Self::With { span: s, .. }

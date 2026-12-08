@@ -1094,6 +1094,7 @@ interface = "contract/hir-api/src/lib.rs"
 ceiling = 7500
 grow = [
   [2505, "Add canonical Slate v1 grammar, table-driven props, formatter, strict semantic checks, and W1 tests (LLP 1229.001 S0-S3)."],
+  [350, "Extend Slate v1 parser, AST, and presentation props table for full-stack apps conversion (LLP 1229.001, LLP 1229.004 Wave 4)."],
 ]
 
 [[piece]]

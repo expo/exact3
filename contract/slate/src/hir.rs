@@ -584,6 +584,16 @@ impl<'a> CheckCtx<'a> {
                 self.record_expr(out.clone(), Resolution::Unresolved);
                 out
             }
+            Expr::Index { base, index, .. } => {
+                let bt = self.infer_expr(base, None);
+                let _ = self.infer_expr(index, Some(&Ty::Int));
+                let out = match bt {
+                    Ty::List(inner) => *inner,
+                    _ => Ty::Unit,
+                };
+                self.record_expr(out.clone(), Resolution::Unresolved);
+                out
+            }
             Expr::Call { callee, args, span } => {
                 let _ = self.infer_expr(callee, None);
                 let mut arg_tys = Vec::with_capacity(args.len());

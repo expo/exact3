@@ -165,14 +165,21 @@ pub(super) fn file_by_file(
         if !read.insert(path) || path.extension().is_some_and(|e| e == "json") {
             continue;
         }
-        let (mut file, hidden) = match parse_source_partial(text, id as u32) {
-            Ok(file) => (file, Vec::new()),
-            Err(Partial {
-                file: Some(file),
-                hidden,
-                ..
-            }) => (*file, hidden),
-            Err(_) => continue,
+        let (mut file, hidden) = if crate::slate_bridge::is_slate_file(path, text) {
+            match crate::slate_desugar::parse_slate_to_syntax_file(text, id as u32, Some(path)) {
+                Ok(file) => (file, Vec::new()),
+                Err(_) => continue,
+            }
+        } else {
+            match parse_source_partial(text, id as u32) {
+                Ok(file) => (file, Vec::new()),
+                Err(Partial {
+                    file: Some(file),
+                    hidden,
+                    ..
+                }) => (*file, hidden),
+                Err(_) => continue,
+            }
         };
         // A members file's block holds members of a component declared in
         // another file.

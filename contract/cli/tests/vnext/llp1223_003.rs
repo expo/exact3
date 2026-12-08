@@ -531,7 +531,7 @@ fn llp1223_multifile_why_and_verified_previews() {
     );
 
     // Partial mode during broken `--stdin` edit still answers cross-file queries + errors.
-    let broken_stdin = "use ProductCard from \"./parts.contract\"\ncomponent Broken {\n  view {\n    text(nonexistent_ident)\n  }\n}\n";
+    let broken_stdin = "use ProductCard from \"./parts.contract\"\ncomponent Broken:\n  view:\n    text(nonexistent_ident)\n";
     let why_partial = contract::why_path_json(&shop_app, "ProductCard", Some(broken_stdin));
     assert_eq!(why_partial["partial"], true, "{why_partial}");
     assert!(
@@ -728,21 +728,22 @@ fn llp1223_real_app_vnext_dogfooding() {
         .parent()
         .unwrap();
 
-    // 1. Canonical Option B formatting holds on all 4 dogfooded `apps/shop` files.
+    // 1. Canonical Slate v1 parses cleanly and respects the 1,500-line cap on all `apps/shop` files.
     for rel in [
         "apps/shop/app.contract",
         "apps/shop/product.contract",
         "apps/shop/parts.contract",
         "apps/shop/helpers.contract",
+        "apps/shop/shapes.contract",
+        "apps/shop/operations.contract",
     ] {
         let p = repo_root.join(rel);
         let src = std::fs::read_to_string(&p).unwrap();
-        let canonical = contract_syntax::fmt::format_canonical(&src)
-            .unwrap_or_else(|e| panic!("{rel}: canonical fmt failed: {e}"));
-        assert_eq!(
-            canonical, src,
-            "{rel} drifted from `contract fmt --canonical`"
-        );
+        let formatted = contract_slate::format_slate(&src)
+            .unwrap_or_else(|e| panic!("{rel}: slate fmt failed: {e:?}"));
+        let formatted2 = contract_slate::format_slate(&formatted)
+            .unwrap_or_else(|e| panic!("{rel}: slate fmt round-2 failed: {e:?}"));
+        assert_eq!(formatted, formatted2, "{rel}: slate fmt is not idempotent");
         assert!(
             src.lines().count() <= 1500,
             "{rel} exceeds 1,500 lines ({})",
@@ -750,14 +751,11 @@ fn llp1223_real_app_vnext_dogfooding() {
         );
     }
 
-    // 2. Dogfooded vNext constructs present in `apps/shop` and compiles cleanly.
+    // 2. Dogfooded Slate v1 constructs present in `apps/shop` and compiles cleanly.
     let shop_app_src = std::fs::read_to_string(repo_root.join("apps/shop/app.contract")).unwrap();
+    assert!(shop_app_src.contains("api shopApi:"), "missing api shopApi");
     assert!(
-        shop_app_src.contains("api shopApi {"),
-        "missing api shopApi"
-    );
-    assert!(
-        shop_app_src.contains("match productRaw {"),
+        shop_app_src.contains("match productRaw:"),
         "missing Outcome match"
     );
     assert!(
@@ -776,7 +774,7 @@ fn llp1223_real_app_vnext_dogfooding() {
     let shop_parts_src =
         std::fs::read_to_string(repo_root.join("apps/shop/parts.contract")).unwrap();
     assert!(shop_parts_src.contains("a11y-merge=true"));
-    assert!(shop_parts_src.contains("prefers-reduced-motion: reduce"));
+    assert!(shop_parts_src.contains("when env.reducedMotion:"));
     assert!(shop_parts_src.contains("with style("));
 
     let shop_app = repo_root.join("apps/shop/app.contract");

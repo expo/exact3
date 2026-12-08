@@ -1,7 +1,7 @@
 //! Contract Slate top-level and component declaration parser (`LLP 1225.000` D1).
 
 use crate::cst::*;
-use contract_hir_api::ModuleId;
+use contract_hir_api::{ModuleId, Span};
 
 /// Grammatical expression mode enforcing purely lexical `#hex` vs `#id` disambiguation
 /// (`LLP 1229.001` D1.3).
@@ -141,11 +141,13 @@ impl Parser {
             collections: Vec::new(),
             styles: Vec::new(),
             tokens: Vec::new(),
+            theme: Vec::new(),
             pure_fns: Vec::new(),
             components: Vec::new(),
             asserts: Vec::new(),
             previews: Vec::new(),
             tests: Vec::new(),
+            properties: Vec::new(),
         };
         loop {
             self.skip_newlines();
@@ -239,7 +241,12 @@ impl Parser {
                         String::new()
                     };
                     self.skip_slashdash();
-                    m.previews.push(PreviewDecl { name, span });
+                    let end = self.peek().span.start;
+                    m.previews.push(PreviewDecl {
+                        name,
+                        raw_span: Span::new(self.module, span.start, end),
+                        span,
+                    });
                 }
                 "test" => {
                     let span = self.bump().span;
@@ -249,10 +256,28 @@ impl Parser {
                         String::new()
                     };
                     self.skip_slashdash();
-                    m.tests.push(TestDecl { name, span });
+                    let end = self.peek().span.start;
+                    m.tests.push(TestDecl {
+                        name,
+                        raw_span: Span::new(self.module, span.start, end),
+                        span,
+                    });
                 }
-                "font" | "sound" | "keyframes" | "color-profile" | "theme" | "atom"
-                | "decoration" | "always" | "never" | "after" => {
+                "theme" => {
+                    m.theme.extend(self.parse_tokens_decl());
+                }
+                "always" | "never" | "after" => {
+                    let span = self.peek().span;
+                    let kind = self.bump().text;
+                    self.skip_slashdash();
+                    let end = self.peek().span.start;
+                    m.properties.push(PropertyDecl {
+                        kind,
+                        raw_span: Span::new(self.module, span.start, end),
+                        span,
+                    });
+                }
+                "font" | "sound" | "keyframes" | "color-profile" | "atom" | "decoration" => {
                     self.skip_slashdash();
                 }
                 _ => {
@@ -275,16 +300,36 @@ impl Parser {
     fn parse_use(&mut self) -> Option<UseDecl> {
         let start = self.bump().span;
         let mut names = Vec::new();
+        let mut aliases = Vec::new();
         if self.eat(TokenKind::LBrace) {
             while self.peek().kind != TokenKind::RBrace && self.peek().kind != TokenKind::Eof {
+                let before = self.pos;
                 names.push(self.expect_ident("imported symbol"));
-                if !self.eat(TokenKind::Comma) {
-                    break;
+                let alias = if self.eat_kw("as") {
+                    Some(self.expect_ident("import alias"))
+                } else {
+                    None
+                };
+                aliases.push(alias);
+                self.eat(TokenKind::Comma);
+                if self.pos == before {
+                    self.bump();
                 }
             }
             self.expect(TokenKind::RBrace, "`}`");
         } else {
-            names.push(self.expect_ident("imported symbol"));
+            loop {
+                names.push(self.expect_ident("imported symbol"));
+                let alias = if self.eat_kw("as") {
+                    Some(self.expect_ident("import alias"))
+                } else {
+                    None
+                };
+                aliases.push(alias);
+                if !self.eat(TokenKind::Comma) {
+                    break;
+                }
+            }
         }
         if !self.eat_kw("from") {
             let tok = self.peek().clone();
@@ -298,6 +343,7 @@ impl Parser {
         self.skip_newlines();
         Some(UseDecl {
             names,
+            aliases,
             path,
             span: start,
         })
@@ -631,6 +677,8 @@ impl Parser {
             sends: Vec::new(),
             provides: Vec::new(),
             injects: Vec::new(),
+            slots: Vec::new(),
+            chrome_entries: Vec::new(),
             tasks: Vec::new(),
             defs: Vec::new(),
             ons: Vec::new(),
@@ -730,6 +778,11 @@ impl Parser {
                 "load" => {
                     let lspan = self.bump().span;
                     let lname = self.expect_ident("load name");
+                    let ty = if self.eat(TokenKind::Colon) {
+                        Some(self.parse_type_expr())
+                    } else {
+                        None
+                    };
                     self.expect(TokenKind::Eq, "`=`");
                     let mut source = self.expect_ident("source name");
                     if self.eat(TokenKind::Dot) {
@@ -738,10 +791,17 @@ impl Parser {
                     }
                     let args = self.parse_call_args();
                     let mut when_gate = None;
+                    let mut remote_profile = None;
+                    let mut fallback = None;
                     let mut keep = false;
                     loop {
                         if self.eat_kw("when") {
                             when_gate = Some(self.parse_expr());
+                        } else if self.eat_kw("as") {
+                            let _ = self.eat_kw("remote");
+                            remote_profile = Some(self.expect_ident("remote profile"));
+                        } else if self.eat_kw("else") {
+                            fallback = Some(self.parse_expr());
                         } else if self.eat_kw("keep") {
                             keep = true;
                         } else {
@@ -751,9 +811,12 @@ impl Parser {
                     self.skip_newlines();
                     decl.loads.push(LoadDecl {
                         name: lname,
+                        ty,
                         source,
                         args,
                         when_gate,
+                        remote_profile,
+                        fallback,
                         keep,
                         span: lspan,
                     });
@@ -768,6 +831,19 @@ impl Parser {
                 }
                 "inject" => {
                     decl.injects.extend(self.parse_inject_block());
+                }
+                "slot" => {
+                    let sspan = self.bump().span;
+                    let sname = if self.peek().kind == TokenKind::Ident {
+                        Some(self.bump().text)
+                    } else {
+                        None
+                    };
+                    self.skip_newlines();
+                    decl.slots.push((sname, sspan));
+                }
+                "chrome" => {
+                    decl.chrome_entries.extend(self.parse_provide_block());
                 }
                 "task" => {
                     if let Some(t) = self.parse_task_decl() {
@@ -829,16 +905,26 @@ impl Parser {
         let span = self.bump().span;
         let name = self.expect_ident("send name");
         let params = self.parse_typed_params();
-        self.expect(TokenKind::Eq, "`=`");
-        let mut source = self.expect_ident("source name");
-        if self.eat(TokenKind::Dot) {
-            let method = self.expect_ident("source method");
-            source = format!("{source}.{method}");
-        }
-        let args = self.parse_call_args();
+        let ty = if self.eat(TokenKind::Colon) {
+            Some(self.parse_type_expr())
+        } else {
+            None
+        };
+        let (source, args) = if self.eat(TokenKind::Eq) {
+            let mut src = self.expect_ident("source name");
+            if self.eat(TokenKind::Dot) {
+                let method = self.expect_ident("source method");
+                src = format!("{src}.{method}");
+            }
+            let call_args = self.parse_call_args();
+            (src, call_args)
+        } else {
+            (String::new(), Vec::new())
+        };
         let mut policy = SendPolicyKind::Exclusive;
         let mut queue_key = None;
         let mut refreshes = Vec::new();
+        let mut then_action = None;
         loop {
             if self.eat_kw("exclusive") {
                 policy = SendPolicyKind::Exclusive;
@@ -886,6 +972,8 @@ impl Parser {
                         break;
                     }
                 }
+            } else if self.eat_kw("then") {
+                then_action = Some(self.expect_ident("settlement handler name"));
             } else {
                 break;
             }
@@ -946,11 +1034,13 @@ impl Parser {
         Some(SendDecl {
             name,
             params,
+            ty,
             source,
             args,
             policy,
             queue_key,
             refreshes,
+            then_action,
             optimistic,
             span,
         })

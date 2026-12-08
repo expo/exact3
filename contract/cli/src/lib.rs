@@ -70,6 +70,7 @@ mod retained;
 pub mod root;
 mod shape_schema;
 mod slate_bridge;
+mod slate_desugar;
 pub use retained::{check_path_reusing, retention_build, Check, Kept, Retained, Stop};
 pub use slate_bridge::format_if_slate;
 mod properties;
@@ -389,10 +390,14 @@ fn vars(file: &mut contract_syntax::File) -> Result<Vec<CompileError>, CompileEr
 /// `use … from "./file.contract"` in it cannot be resolved: compile a file
 /// that uses others with [`compile_path`].
 pub fn compile(src: &str) -> Result<Plan, CompileError> {
-    if contract_slate::is_slate_source(src) {
+    if slate_bridge::should_compile_direct_pic(None, src) {
         return slate_bridge::compile_source(src);
     }
-    let mut file = contract_syntax::parse(src)?;
+    let mut file = if contract_slate::is_slate_source(src) {
+        slate_desugar::parse_slate_to_syntax_file(src, 0, None).map_err(first)?
+    } else {
+        contract_syntax::parse(src)?
+    };
     contract_syntax::resolve_clock_timelines(&mut file)?;
     params(&mut file)?;
     vars(&mut file)?;
@@ -414,7 +419,11 @@ pub fn compile(src: &str) -> Result<Plan, CompileError> {
 }
 /// [`compile`] with full inline component expansion for targets not yet reading `component_defs`.
 pub fn compile_inline(src: &str) -> Result<Plan, CompileError> {
-    let mut file = contract_syntax::parse(src)?;
+    let mut file = if contract_slate::is_slate_source(src) {
+        slate_desugar::parse_slate_to_syntax_file(src, 0, None).map_err(first)?
+    } else {
+        contract_syntax::parse(src)?
+    };
     contract_syntax::resolve_clock_timelines(&mut file)?;
     params(&mut file)?;
     vars(&mut file)?;
@@ -433,31 +442,38 @@ pub fn compile_inline(src: &str) -> Result<Plan, CompileError> {
 /// one the text earns once it type-checks, whether it then compiled or not.
 pub fn compile_warned(src: &str) -> (Result<Plan, CompileError>, Vec<CompileError>) {
     let mut warned = Vec::new();
-    let result = contract_syntax::parse(src)
-        .map_err(CompileError::from)
-        .and_then(|mut file| {
-            contract_syntax::resolve_clock_timelines(&mut file)?;
-            params(&mut file)?;
-            warned.extend(vars(&mut file)?);
-            check_text_profile(&file)?;
-            compile_file_warned(
-                &file,
-                None,
-                None,
-                CaptureSites::None,
-                contract_lower::Profile::Web,
-                &mut warned,
-            )
-            .map(|(plan, _)| plan)
-            .map_err(first)
-        });
+    let parsed = if contract_slate::is_slate_source(src) {
+        slate_desugar::parse_slate_to_syntax_file(src, 0, None).map_err(first)
+    } else {
+        contract_syntax::parse(src).map_err(CompileError::from)
+    };
+    let result = parsed.and_then(|mut file| {
+        contract_syntax::resolve_clock_timelines(&mut file)?;
+        params(&mut file)?;
+        warned.extend(vars(&mut file)?);
+        check_text_profile(&file)?;
+        compile_file_warned(
+            &file,
+            None,
+            None,
+            CaptureSites::None,
+            contract_lower::Profile::Web,
+            &mut warned,
+        )
+        .map(|(plan, _)| plan)
+        .map_err(first)
+    });
     (result, warned)
 }
 /// [`compile`] for a terminal entry (LLP 1101): the terminal admission
 /// profile first, then the plan with the terminal's field sheet — what
 /// [`compile_path_terminal`] does for a file, for a test's source text.
 pub fn compile_terminal(src: &str) -> Result<Plan, CompileError> {
-    let mut file = contract_syntax::parse(src)?;
+    let mut file = if contract_slate::is_slate_source(src) {
+        slate_desugar::parse_slate_to_syntax_file(src, 0, None).map_err(first)?
+    } else {
+        contract_syntax::parse(src)?
+    };
     contract_syntax::resolve_clock_timelines(&mut file)?;
     params(&mut file)?;
     vars(&mut file)?;
@@ -743,7 +759,7 @@ pub fn compile_path_terminal_with_options(
 ) -> Result<Plan, Vec<CompileError>> {
     let src = read_source(path).map_err(|e| vec![e])?;
     if options.edition == ContractEdition::Slate1 {
-        return slate_bridge::compile_terminal_path(path, &src);
+        let _ = slate_desugar::parse_slate_to_syntax_file(&src, 0, Some(path))?;
     }
     compile_path_terminal(path)
 }

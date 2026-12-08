@@ -323,8 +323,10 @@ pub fn why_path_json(path: &Path, query: &str, stdin_src: Option<&str>) -> serde
             out
         }
         Err(load_errs) => {
-            let errors: Vec<serde_json::Value> = load_errs
+            let errors: Vec<serde_json::Value> = refused
+                .errors
                 .iter()
+                .chain(load_errs.iter())
                 .map(|e| {
                     serde_json::from_str(&e.to_json())
                         .unwrap_or_else(|_| serde_json::json!({ "message": e.to_string() }))
@@ -337,10 +339,21 @@ pub fn why_path_json(path: &Path, query: &str, stdin_src: Option<&str>) -> serde
             };
             let mut matches = Vec::new();
             for (unit_idx, text) in srcs.texts.iter().enumerate() {
-                let parsed = match contract_syntax::parse_source_partial(text, unit_idx as u32) {
-                    Ok(f) => Some(f),
-                    Err(p) => p.file.map(|b| *b),
-                };
+                let unit_path = srcs.paths().get(unit_idx).map(|p| p.as_path());
+                let parsed =
+                    if unit_path.is_some_and(|p| crate::slate_bridge::is_slate_file(p, text)) {
+                        crate::slate_desugar::parse_slate_to_syntax_file(
+                            text,
+                            unit_idx as u32,
+                            unit_path,
+                        )
+                        .ok()
+                    } else {
+                        match contract_syntax::parse_source_partial(text, unit_idx as u32) {
+                            Ok(f) => Some(f),
+                            Err(p) => p.file.map(|b| *b),
+                        }
+                    };
                 if let Some(mut f) = parsed {
                     let _ = contract_syntax::normalize_merged(&mut f);
                     matches.extend(collect_why_matches(&f, None, Some(&prov), query));

@@ -239,13 +239,15 @@ pub(super) fn check_view_nodes(
                     scope.insert(idx.clone(), (1, Ty::Int));
                 }
                 ctx.locals.push(scope);
-                let key_ty = ctx.infer_expr(key, None);
-                if key_ty == Ty::Float {
-                    ctx.diags.push(SlateDiag::new(
-                        "H015",
-                        "`float` is forbidden as a `for ... key=...` key (`LLP 1225.000` D7)",
-                        *span,
-                    ));
+                if let Some(k) = key {
+                    let key_ty = ctx.infer_expr(k, None);
+                    if key_ty == Ty::Float {
+                        ctx.diags.push(SlateDiag::new(
+                            "H015",
+                            "`float` is forbidden as a `for ... key=...` key (`LLP 1225.000` D7)",
+                            *span,
+                        ));
+                    }
                 }
                 check_view_nodes(
                     body,

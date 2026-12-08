@@ -198,17 +198,32 @@ impl Parser {
             self.skip_newlines();
             return Stmt::Return { expr, span };
         }
-        // Canonical Slate v1 send launch: `start s(args)` (`LLP 1229.001` D1.3).
+        // Canonical Slate v1 send launch: `start s(args)` or polymorphic `start s = src(args)`.
         if self.peek().kind == TokenKind::Ident
             && self.peek().text == "start"
             && self.peek_at(1).kind == TokenKind::Ident
-            && self.peek_at(2).kind == TokenKind::LParen
+            && matches!(self.peek_at(2).kind, TokenKind::LParen | TokenKind::Eq)
         {
             self.bump(); // `start`
             let slot = self.expect_ident("send slot");
-            let args = self.parse_call_args();
+            let (source, args) = if self.eat(TokenKind::Eq) {
+                let mut src = self.expect_ident("source name");
+                if self.eat(TokenKind::Dot) {
+                    let method = self.expect_ident("source method");
+                    src = format!("{src}.{method}");
+                }
+                let call_args = self.parse_call_args();
+                (Some(src), call_args)
+            } else {
+                (None, self.parse_call_args())
+            };
             self.skip_newlines();
-            return Stmt::Send { slot, args, span };
+            return Stmt::Send {
+                slot,
+                source,
+                args,
+                span,
+            };
         }
         if self.peek().kind == TokenKind::Ident
             && self.peek().text == "send"
@@ -226,7 +241,12 @@ impl Parser {
                 .with_fix(format!("replace `send` with `start`")),
             );
             self.skip_newlines();
-            return Stmt::Send { slot, args, span };
+            return Stmt::Send {
+                slot,
+                source: None,
+                args,
+                span,
+            };
         }
         if self.peek().kind == TokenKind::Ident
             && self.peek().text == "emit"
@@ -436,14 +456,17 @@ impl Parser {
             };
             self.eat_kw("in");
             let list = self.parse_expr();
-            self.eat_kw("key");
-            if !self.eat(TokenKind::Eq) {
-                self.diags.push(
-                    SlateDiag::new("S016", "`for ... key=...` requires `=`", self.peek().span)
-                        .with_fix("write `key=...`"),
-                );
-            }
-            let key = self.parse_expr();
+            let key = if self.eat_kw("key") {
+                if !self.eat(TokenKind::Eq) {
+                    self.diags.push(
+                        SlateDiag::new("S016", "`for ... key=...` requires `=`", self.peek().span)
+                            .with_fix("write `key=...`"),
+                    );
+                }
+                Some(self.parse_expr())
+            } else {
+                None
+            };
             self.expect(TokenKind::Colon, "`:`");
             let body = self.parse_view_block();
             self.skip_newlines();
@@ -641,12 +664,24 @@ impl Parser {
         while self.peek().kind != TokenKind::RParen && self.peek().kind != TokenKind::Eof {
             let before = self.pos;
             // Positional content expression on elements, e.g. `text(n.title, color=...)`,
-            // `image(card.image, width=100%)`, `h1("Title", testId=...)`.
+            // `text(price, ...)`, `text(alertText)`, `image(img, ...)`.
             let is_named = self.peek().kind == TokenKind::Ident
-                && matches!(
-                    self.peek_at(1).kind,
-                    TokenKind::Eq | TokenKind::Comma | TokenKind::RParen
-                );
+                && (self.peek_at(1).kind == TokenKind::Eq
+                    || (matches!(self.peek_at(1).kind, TokenKind::Comma | TokenKind::RParen)
+                        && matches!(
+                            self.peek().text.as_str(),
+                            "disabled"
+                                | "checked"
+                                | "hidden"
+                                | "readonly"
+                                | "readOnly"
+                                | "required"
+                                | "autofocus"
+                                | "multiple"
+                                | "open"
+                                | "virtualized"
+                                | "selected"
+                        )));
             if first && allow_style_props && !is_named {
                 positional = Some(self.parse_expr());
                 first = false;
@@ -658,10 +693,6 @@ impl Parser {
                 }
                 continue;
             }
-            // Bare single ident as positional content on `text(price, ...)` when followed by `,`
-            // is also handled: if `allow_style_props` and `first` and next is `,` (not `=`),
-            // and the ident is not a boolean HTML attribute (`disabled`, `checked`, `virtualized`),
-            // keep it as shorthand or positional content!
             first = false;
             let aspan = self.peek().span;
             let aname = self.expect_ident("attribute name");
@@ -851,7 +882,19 @@ impl Parser {
         match tok.kind {
             TokenKind::Str => {
                 self.bump();
-                MatchPattern::Str(tok.text, tok.span)
+                if self.peek().kind == TokenKind::Pipe {
+                    let mut lits = vec![tok.text];
+                    while self.eat(TokenKind::Pipe) {
+                        let s = self
+                            .expect(TokenKind::Str, "string literal pattern")
+                            .map(|t| t.text)
+                            .unwrap_or_default();
+                        lits.push(s);
+                    }
+                    MatchPattern::StrOr(lits, tok.span)
+                } else {
+                    MatchPattern::Str(tok.text, tok.span)
+                }
             }
             TokenKind::Int => {
                 self.bump();
@@ -879,6 +922,11 @@ impl Parser {
                         }
                     }
                     other if other.chars().next().is_some_and(|c| c.is_ascii_uppercase()) => {
+                        let (qualifier, vname) = if self.eat(TokenKind::Dot) {
+                            (Some(tok.text), self.expect_ident("variant name"))
+                        } else {
+                            (None, tok.text)
+                        };
                         let mut args = Vec::new();
                         if self.eat(TokenKind::LParen) {
                             while self.peek().kind != TokenKind::RParen
@@ -892,7 +940,8 @@ impl Parser {
                             self.expect(TokenKind::RParen, "`)`");
                         }
                         MatchPattern::Variant {
-                            name: tok.text,
+                            qualifier,
+                            name: vname,
                             args,
                             span: tok.span,
                         }
@@ -1091,6 +1140,18 @@ impl Parser {
                         expr.span(),
                     )),
                     args,
+                    span,
+                };
+            } else if self.eat(TokenKind::LBracket) {
+                let index = self.parse_expr();
+                let end = self
+                    .expect(TokenKind::RBracket, "`]`")
+                    .map(|t| t.span.end)
+                    .unwrap_or(index.span().end);
+                let span = Span::new(self.module, expr.span().start, end);
+                expr = Expr::Index {
+                    base: Box::new(expr),
+                    index: Box::new(index),
                     span,
                 };
             } else if self.peek().kind == TokenKind::LParen && !self.peek().spaced {
@@ -1309,7 +1370,7 @@ impl Parser {
         if !lit.is_empty() {
             parts.push(Expr::Str(lit, span));
         }
-        if parts.len() == 1 {
+        if parts.len() == 1 && matches!(parts[0], Expr::Str(..)) {
             parts.into_iter().next().unwrap()
         } else {
             Expr::Interpolated(parts, span)

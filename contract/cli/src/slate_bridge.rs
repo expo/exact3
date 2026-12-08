@@ -70,6 +70,23 @@ fn manifest_is_slate(dir: &Path) -> bool {
     false
 }
 
+/// Returns `true` when `src` selects Slate v1 AND can compile directly through `contract-slate`'s
+/// Format-7 PIC middle end (no full-stack platform features requiring `sources::Loader` lowering).
+/// If a Slate file fails parsing, returns `true` so Slate syntax diagnostics surface directly.
+pub(crate) fn should_compile_direct_pic(path: Option<&Path>, src: &str) -> bool {
+    let is_slate = match path {
+        Some(p) => is_slate_file(p, src),
+        None => contract_slate::is_slate_source(src),
+    };
+    if !is_slate {
+        return false;
+    }
+    match contract_slate::parse_module(ModuleId(0), src, None) {
+        Ok(m) => crate::slate_desugar::can_compile_direct_pic(path, &m),
+        Err(_) => true,
+    }
+}
+
 /// Format `src` with Contract Slate's canonical formatter when `path`/`src` selects
 /// `slate-1` edition (or `// slate` header); returns `None` for legacy files.
 pub fn format_if_slate(path: &Path, src: &str) -> Option<Result<String, CompileError>> {
@@ -80,15 +97,6 @@ pub fn format_if_slate(path: &Path, src: &str) -> Option<Result<String, CompileE
         contract_slate::format_slate(src)
             .map_err(|diags| diag_to_compile_error(&diags[0], src, Some(path))),
     )
-}
-
-/// Compile a terminal Slate entry explicitly configured via `CompileOptions::edition(Slate1)`.
-pub(crate) fn compile_terminal_path(path: &Path, src: &str) -> Result<Plan, Vec<CompileError>> {
-    let (lowered, _) = compile_path(path, src, CaptureSites::None)?;
-    match lowered {
-        LoweredPlan::Ordinary(plan) => Ok(plan),
-        LoweredPlan::Collection(cp, _) => Ok(cp.plan().clone()),
-    }
 }
 
 /// Compile standalone Contract Slate source directly into a validated Format-7 [`Plan`].

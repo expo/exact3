@@ -419,6 +419,13 @@ fn lower_expr(
                 args.iter().map(|a| lower_expr(a, subst, diags)).collect(),
             )
         }
+        Expr::Index { base, index, .. } => DefExpr::Call(
+            "at".into(),
+            vec![
+                lower_expr(base, subst, diags),
+                lower_expr(index, subst, diags),
+            ],
+        ),
         Expr::NamedArg { value, .. } => lower_expr(value, subst, diags),
         Expr::With { base, fields, .. } => {
             let mut out = vec![("__base".to_string(), lower_expr(base, subst, diags))];
@@ -758,7 +765,10 @@ fn lower_view_nodes(
                 let list_e = lower_expr(list, &local_subst, ctx.diags);
                 let mut body_subst = local_subst.clone();
                 body_subst.insert(item.clone(), DefExpr::Ident(item.clone()));
-                let key_e = lower_expr(key, &body_subst, ctx.diags);
+                let key_e = key
+                    .as_ref()
+                    .map(|k| lower_expr(k, &body_subst, ctx.diags))
+                    .unwrap_or_else(|| DefExpr::Ident(item.clone()));
                 let body_nodes = lower_view_nodes(body, &body_subst, active_frags, ctx);
                 let empty_nodes = lower_view_nodes(empty, &local_subst, active_frags, ctx);
                 out.push(DefViewNode::Each {

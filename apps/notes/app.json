@@ -2,6 +2,7 @@
   "name": "Notes",
   "short_name": "Notes",
   "id": "com.exact.notes",
+  "contractEdition": "slate-1",
   "start_url": "/",
   "display": "standalone",
   "theme_color": "#ffffff",

@@ -776,19 +776,30 @@ impl Loader<'_> {
         // Every syntax refusal in this file, not only its first; what parsed
         // is still loaded and checked, unless the file's declarations
         // cannot be told apart.
-        let mut file = match contract_syntax::parse_source_partial_raw(src, source_id) {
-            Ok(file) => file,
-            Err(partial) => {
-                let sources = &self.sources;
-                let errors = partial.errors.into_iter();
-                (self.refused.errors).extend(errors.map(|e| sources.resolve(e.into())));
-                let hidden = partial.hidden.into_iter();
-                self.refused.hidden.extend(hidden.map(|h| (source_id, h)));
-                match partial.file {
-                    Some(file) => *file,
-                    None => {
-                        self.refused.whole = true;
-                        return Err(Vec::new());
+        let mut file = if crate::slate_bridge::is_slate_file(path, src) {
+            match crate::slate_desugar::parse_slate_to_syntax_file(src, source_id, Some(path)) {
+                Ok(file) => file,
+                Err(errs) => {
+                    self.refused.errors.extend(errs);
+                    self.refused.whole = true;
+                    return Err(Vec::new());
+                }
+            }
+        } else {
+            match contract_syntax::parse_source_partial_raw(src, source_id) {
+                Ok(file) => file,
+                Err(partial) => {
+                    let sources = &self.sources;
+                    let errors = partial.errors.into_iter();
+                    (self.refused.errors).extend(errors.map(|e| sources.resolve(e.into())));
+                    let hidden = partial.hidden.into_iter();
+                    self.refused.hidden.extend(hidden.map(|h| (source_id, h)));
+                    match partial.file {
+                        Some(file) => *file,
+                        None => {
+                            self.refused.whole = true;
+                            return Err(Vec::new());
+                        }
                     }
                 }
             }

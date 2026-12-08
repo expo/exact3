@@ -212,6 +212,10 @@ pub fn collect_expr_idents(expr: &Expr, out: &mut BTreeSet<String>) {
             collect_expr_idents(no, out);
         }
         Expr::Field { base, .. } => collect_expr_idents(base, out),
+        Expr::Index { base, index, .. } => {
+            collect_expr_idents(base, out);
+            collect_expr_idents(index, out);
+        }
         Expr::Call { callee, args, .. } => {
             collect_expr_idents(callee, out);
             for a in args {

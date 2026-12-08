@@ -183,7 +183,7 @@ impl Emitter<'_, '_, '_, '_> {
             self.emit_stmt(stmt, unwrapped)?;
         }
         let result = match &block.result {
-            Some(expr) => Some(self.emit_expr_inner(expr, unwrapped, top_level)?),
+            Some(expr) => Some(self.emit_expr_dispatch(expr, unwrapped, top_level)?),
             None => None,
         };
         if block.aborted {
@@ -609,7 +609,33 @@ impl Emitter<'_, '_, '_, '_> {
     }
 
     fn emit_expr(&mut self, expr: &CfgExpr, unwrapped: Option<&Entry>) -> Checked<Entry> {
-        self.emit_expr_inner(expr, unwrapped, false)
+        self.emit_expr_dispatch(expr, unwrapped, false)
+    }
+
+    fn emit_expr_dispatch(
+        &mut self,
+        expr: &CfgExpr,
+        unwrapped: Option<&Entry>,
+        top_level: bool,
+    ) -> Checked<Entry> {
+        let pc = expr.pc;
+        match &expr.kind {
+            CfgExprKind::LoadDerive(id) => self.emit_load_derive(pc, id.0),
+            CfgExprKind::Record(_, fs) if !(fs.len() > 1 && self.scope.authored_data.live()) => {
+                self.emit_seq_literal(pc, false, fs, unwrapped)
+            }
+            CfgExprKind::List(items) => self.emit_seq_literal(pc, true, items, unwrapped),
+            CfgExprKind::Call(f, args)
+                if !(self.scope.timer_clock && *f == Stdlib::PerformanceNow) =>
+            {
+                self.emit_call(pc, *f, args, unwrapped)
+            }
+            CfgExprKind::Let(..) => self.emit_let_chain(expr, unwrapped),
+            CfgExprKind::IfElse(c, t, e) => self.emit_if_else(pc, c, t, e, unwrapped),
+            CfgExprKind::IfSome(s, k, a, b) => self.emit_if_some(pc, s, *k, a, b, unwrapped),
+            CfgExprKind::Callback(op, l, _, _, b) => self.emit_callback(pc, *op, l, b, unwrapped),
+            _ => self.emit_expr_inner(expr, unwrapped, top_level),
+        }
     }
 
     #[inline(never)]
@@ -735,6 +761,7 @@ impl Emitter<'_, '_, '_, '_> {
         Ok(entry(js, false))
     }
 
+    #[inline(never)]
     fn emit_expr_inner(
         &mut self,
         expr: &CfgExpr,
@@ -866,7 +893,6 @@ impl Emitter<'_, '_, '_, '_> {
                     ..entry(value, false)
                 })
             }
-            CfgExprKind::LoadDerive(id) => self.emit_load_derive(pc, id.0),
             CfgExprKind::LoadResource(id) => Ok(entry(format!("resources[{}].value", id.0), false)),
             CfgExprKind::ResourceStatus(op, id) => match op {
                 Opcode::PendingResource => Ok(entry(format!("resources[{}].pending", id.0), true)),
@@ -1000,16 +1026,10 @@ impl Emitter<'_, '_, '_, '_> {
                     printed
                 })
             }
-            CfgExprKind::Record(_, fields) => {
-                if fields.len() > 1 && self.scope.authored_data.live() {
-                    return self.record_expr_error(
-                        "data attributes need a direct field read from a constructed record".into(),
-                        false,
-                    );
-                }
-                self.emit_seq_literal(pc, false, fields, unwrapped)
-            }
-            CfgExprKind::List(items) => self.emit_seq_literal(pc, true, items, unwrapped),
+            CfgExprKind::Record(_, _) => self.record_expr_error(
+                "data attributes need a direct field read from a constructed record".into(),
+                false,
+            ),
             CfgExprKind::Unary(op, arg) => {
                 let a = self.emit_expr(arg, unwrapped)?;
                 match op {
@@ -1058,15 +1078,16 @@ impl Emitter<'_, '_, '_, '_> {
                     ..entry(primitive(*op, &args, scalar), true)
                 })
             }
-            CfgExprKind::Binary(
-                op @ (Opcode::I53Add
-                | Opcode::I53Sub
-                | Opcode::I53Mul
-                | Opcode::I53Div
-                | Opcode::I53Rem),
-                lhs,
-                rhs,
-            ) => {
+            CfgExprKind::Binary(op, lhs, rhs)
+                if matches!(
+                    op,
+                    Opcode::I53Add
+                        | Opcode::I53Sub
+                        | Opcode::I53Mul
+                        | Opcode::I53Div
+                        | Opcode::I53Rem
+                ) =>
+            {
                 let a = self.emit_expr(lhs, unwrapped)?;
                 let b = self.emit_expr(rhs, unwrapped)?;
                 Helper::I53.require(self.plan);
@@ -1076,8 +1097,7 @@ impl Emitter<'_, '_, '_, '_> {
                     Opcode::I53Sub => "$i53Sub",
                     Opcode::I53Mul => "$i53Mul",
                     Opcode::I53Div => "$i53Div",
-                    Opcode::I53Rem => "$i53Rem",
-                    _ => unreachable!(),
+                    _ => "$i53Rem",
                 };
                 let mut val = entry(format!("{helper_fn}({},{})", a.js, b.js), true);
                 if self.ordered {
@@ -1113,22 +1133,7 @@ impl Emitter<'_, '_, '_, '_> {
                 }
                 Ok(value)
             }
-            CfgExprKind::Call(func, _)
-                if self.scope.timer_clock && *func == Stdlib::PerformanceNow =>
-            {
-                Ok(entry("$clockAt".into(), true))
-            }
-            CfgExprKind::Call(func, args) => self.emit_call(pc, *func, args, unwrapped),
-            CfgExprKind::Let(..) => self.emit_let_chain(expr, unwrapped),
-            CfgExprKind::IfElse(cond, then_b, else_b) => {
-                self.emit_if_else(pc, cond, then_b, else_b, unwrapped)
-            }
-            CfgExprKind::IfSome(scrutinee, kind, some_b, none_b) => {
-                self.emit_if_some(pc, scrutinee, *kind, some_b, none_b, unwrapped)
-            }
-            CfgExprKind::Callback(op, list_expr, _, _, body) => {
-                self.emit_callback(pc, *op, list_expr, body, unwrapped)
-            }
+            CfgExprKind::Call(..) => Ok(entry("$clockAt".into(), true)),
             CfgExprKind::WithTail(inner, tail) => {
                 // Bug 2 fix: materialize `inner` BEFORE emitting effectful `tail` so `tail`
                 // mutations (such as `StoreLocal` / `StoreSlot`) never invert read order!
@@ -1165,30 +1170,21 @@ impl Emitter<'_, '_, '_, '_> {
                 Ok(res)
             }
             CfgExprKind::NativeProps(pairs) => {
+                let mut flat = Vec::with_capacity(pairs.len() * 2);
+                for (k, v) in pairs {
+                    flat.push(self.emit_expr(k, unwrapped)?);
+                    flat.push(self.emit_expr(v, unwrapped)?);
+                }
                 if top_level && self.scope.authored_data.enabled() {
-                    let mut flat = Vec::with_capacity(pairs.len() * 2);
-                    for (k, v) in pairs {
-                        flat.push(self.emit_expr(k, unwrapped)?);
-                        flat.push(self.emit_expr(v, unwrapped)?);
-                    }
-                    match self
-                        .scope
+                    self.scope
                         .authored_data
                         .lower_group_entries(self.plan, flat, pc)
-                    {
-                        Ok(e) => Ok(e),
-                        Err(err) => self.record_expr_error(err, false),
-                    }
+                        .or_else(|err| self.record_expr_error(err, false))
                 } else {
-                    // Evaluate subexpressions so error collection catches nested issues too,
-                    // then report NativeProps refusal.
-                    for (k, v) in pairs {
-                        let _ = self.emit_expr(k, unwrapped)?;
-                        let _ = self.emit_expr(v, unwrapped)?;
-                    }
                     self.record_expr_error("resource NativeProps lowering".into(), false)
                 }
             }
+            _ => unreachable!("handled in emit_expr_dispatch"),
         }
     }
 
