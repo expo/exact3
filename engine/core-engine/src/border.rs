@@ -185,17 +185,23 @@ pub(super) fn paint<const BORDERS: bool>(
     )))
 }
 
-#[cfg(exact_vectors)]
-pub(super) fn project_vector_paint(
-    sides: &mut exact_scene::Sides,
-    node: u32,
+#[cfg(not(exact_core_no_std))]
+pub(super) struct VectorPaintData {
+    pub site: u32,
+    pub current: (u32, u32, u32),
+    pub fill: (u32, u32, u32),
+    pub stroke: (u32, u32, u32),
+}
+
+#[cfg(not(exact_core_no_std))]
+pub(super) fn resolve_vector_paint(
     kind: exact_scene::Kind,
     site: exact_core_plan::Site,
     row: &exact_core::scene_delta::TextNode,
     paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
     core: &exact_core_plan::paint::Reader<'_>,
     parent_site: impl Fn(exact_core::SlotId) -> Option<exact_core_plan::Site>,
-) -> Result<(), String> {
+) -> Result<VectorPaintData, String> {
     use exact_core_plan::paint::VectorColor;
     let is_label = |id: u8| {
         exact_kernel::style::roles::role_of(id)
@@ -248,22 +254,42 @@ pub(super) fn project_vector_paint(
             ),
         }
     };
-    let (f, fl, fd) = resolve(fill.unwrap_or(VectorColor::Current))?;
-    let (s, sl, sd) = resolve(stroke.unwrap_or(VectorColor::None))?;
+    let fill = resolve(fill.unwrap_or(VectorColor::Current))?;
+    let stroke = resolve(stroke.unwrap_or(VectorColor::None))?;
+    Ok(VectorPaintData {
+        site: site.declaration,
+        current,
+        fill,
+        stroke,
+    })
+}
+
+#[cfg(exact_vectors)]
+pub(super) fn project_vector_paint(
+    sides: &mut exact_scene::Sides,
+    node: u32,
+    kind: exact_scene::Kind,
+    site: exact_core_plan::Site,
+    row: &exact_core::scene_delta::TextNode,
+    paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
+    core: &exact_core_plan::paint::Reader<'_>,
+    parent_site: impl Fn(exact_core::SlotId) -> Option<exact_core_plan::Site>,
+) -> Result<(), String> {
+    let data = resolve_vector_paint(kind, site, row, paint, core, parent_site)?;
     super::publication::side(
         sides,
         exact_scene::VectorPaint::new(
             node,
-            site.declaration,
-            current.0,
-            current.1,
-            current.2,
-            f,
-            fl,
-            fd,
-            s,
-            sl,
-            sd,
+            data.site,
+            data.current.0,
+            data.current.1,
+            data.current.2,
+            data.fill.0,
+            data.fill.1,
+            data.fill.2,
+            data.stroke.0,
+            data.stroke.1,
+            data.stroke.2,
         ),
     );
     Ok(())

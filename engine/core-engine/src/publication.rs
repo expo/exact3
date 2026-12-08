@@ -41,6 +41,8 @@ pub(super) struct Sites<const SELECT: u32> {
     #[cfg(exact_native)]
     pub field_policy: bool,
     #[cfg(exact_native)]
+    pub hover: bool,
+    #[cfg(exact_native)]
     pub snap: bool,
     #[cfg(exact_native)]
     pub reorder: bool,
@@ -173,6 +175,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             ]
             .iter()
             .any(|key| _uses.contains_key(*key)),
+            #[cfg(exact_native)]
+            hover: false,
             #[cfg(exact_native)]
             snap: links.native.is_some_and(|n| n.snap.is_some())
                 && (_uses.contains_key("style.scroll_snap_type")
@@ -892,11 +896,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             });
         let flags = kind.flags() | if rtl { exact_scene::flag::LAYOUTRTL } else { 0 };
         #[cfg(exact_native)]
-        let flags = if self.field_policy && flags & exact_scene::flag::EDITABLE != 0 {
-            flags | crate::submit::field_flags(&self.plan, site)
-        } else {
-            flags
-        };
+        let flags =
+            crate::submit::native_flags(&self.plan, site, flags, self.field_policy, self.hover);
         #[cfg(exact_native)]
         let (flags, link_role) = match row
             .properties

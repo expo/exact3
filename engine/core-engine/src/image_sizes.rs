@@ -1,0 +1,420 @@
+//! Host-reported image natural sizes and read-only image/vector row snapshots on [`CoreEngine`].
+#![cfg(not(exact_core_no_std))]
+
+use super::*;
+use alloc::collections::BTreeSet;
+use exact_core::scene_delta::TextNode;
+use exact_core_plan::vocab::NodeType;
+use exact_image_api::ImageSize;
+
+/// Snapshot row for a mounted `Image` node (`ImageSource` + optional `ImageStyle` + colour role).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImageNodeRow {
+    pub node: u32,
+    pub kind: u32,
+    pub source: String,
+    pub fit: u32,
+    pub tint: Option<[u32; 2]>,
+    pub tint_role: Option<u8>,
+}
+
+/// Snapshot row for a mounted `Svg` / `SvgPart` node (`VectorPaint`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VectorNodeRow {
+    pub node: u32,
+    pub site: u32,
+    pub current: (u32, u32, u32),
+    pub fill: (u32, u32, u32),
+    pub stroke: (u32, u32, u32),
+}
+
+fn resolved_image_source(
+    row: &TextNode,
+    portable_symbols: bool,
+) -> Result<Option<(u32, String, Option<[u32; 2]>)>, String> {
+    let resolve: fn(&str) -> &str = if portable_symbols {
+        |s| s
+    } else {
+        exact_kernel::apple_symbol_name
+    };
+    row.image(resolve)
+        .map(|opt| opt.map(|f| (f.kind, f.source, f.tint)))
+        .map_err(|e| format!("{e:?}"))
+}
+
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
+    CoreEngine<DATA, EDITS, ROUTES, SELECT>
+where
+    Self: DataPath,
+{
+    /// Whether any currently mounted node is an `Image`.
+    pub fn has_image_nodes(&self) -> bool {
+        let Some(session) = self.session.as_ref() else {
+            return false;
+        };
+        let core = session.core();
+        let reader = session.reader();
+        let mut stack: Vec<_> = self.sites.roots.iter().copied().rev().collect();
+        while let Some(slot) = stack.pop() {
+            if self
+                .sites
+                .site(core, slot)
+                .is_some_and(|(_, site)| site.node_type == NodeType::Image as u8)
+            {
+                return true;
+            }
+            let order = reader.child_order(slot);
+            for i in (0..order.len()).rev() {
+                if let Some(child) = order.get(i) {
+                    stack.push(child);
+                }
+            }
+        }
+        false
+    }
+
+    /// Non-mutating scene tables projection of the live session.
+    pub fn project_tables(&self) -> Result<Option<exact_scene::Tables>, String> {
+        let Some(session) = &self.session else {
+            return Ok(None);
+        };
+        let mut numbers = self.numbers.clone();
+        let projection =
+            self.sites
+                .project::<EDITS>(&session.style_reader(), &self.entries, &mut numbers)?;
+        Ok(Some(projection.tables))
+    }
+
+    /// Snapshot all currently mounted `Image` and `Svg`/`SvgPart` side rows for hosts that
+    /// project companion image/vector tables.
+    pub fn image_and_vector_rows(&self) -> Result<(Vec<ImageNodeRow>, Vec<VectorNodeRow>), String> {
+        let Some(session) = self.session.as_ref() else {
+            return Ok((Vec::new(), Vec::new()));
+        };
+        let core = session.core();
+        let style_reader = session.style_reader();
+        let reader = style_reader.reader();
+        let mut numbers = self.numbers.clone();
+        let _ = self
+            .sites
+            .project::<EDITS>(&style_reader, &self.entries, &mut numbers)?;
+        #[cfg(exact_canvas_images)]
+        let portable = self.sites.portable_symbols;
+        #[cfg(not(exact_canvas_images))]
+        let portable = false;
+        let mut images = Vec::new();
+        let mut vectors = Vec::new();
+        let mut stack: Vec<_> = self.sites.roots.iter().copied().rev().collect();
+        while let Some(slot) = stack.pop() {
+            if let Some((kind, site)) = self.sites.site(core, slot) {
+                if let (Some(node), Some(row)) = (numbers.held(slot), reader.get(slot)) {
+                    let size = row.layout.map_or([0.; 2], |l| {
+                        [l.rect.width as f32 / 64., l.rect.height as f32 / 64.]
+                    });
+                    let paint = style_reader.paint(site.declaration, &row, size);
+                    if site.node_type == NodeType::Image as u8 {
+                        if let Some((img_kind, source, sym_tint)) =
+                            resolved_image_source(&row, portable)?
+                        {
+                            let fit = paint.as_ref().map_or(0, |p| p.object_fit);
+                            let mut tint_role = None;
+                            let tint = if img_kind == 2 {
+                                sym_tint
+                            } else {
+                                paint.as_ref().and_then(|p| p.tint).and_then(|t| match t {
+                                    exact_core_plan::paint::Tint::Pair(pair) => Some(pair),
+                                    exact_core_plan::paint::Tint::Role(role) => {
+                                        tint_role = Some(role);
+                                        Some([0, 0])
+                                    }
+                                    exact_core_plan::paint::Tint::Current => row.layout.map(|l| {
+                                        if l.text.paired_ink() {
+                                            [l.color, l.dark]
+                                        } else if l.text.colour() {
+                                            [l.color, l.color]
+                                        } else {
+                                            [0, 0]
+                                        }
+                                    }),
+                                })
+                            };
+                            images.push(ImageNodeRow {
+                                node,
+                                kind: img_kind,
+                                source,
+                                fit,
+                                tint,
+                                tint_role,
+                            });
+                        }
+                    } else if matches!(kind, exact_scene::Kind::Svg | exact_scene::Kind::SvgPart) {
+                        let data = crate::border::resolve_vector_paint(
+                            kind,
+                            site,
+                            &row,
+                            paint.as_ref(),
+                            &style_reader,
+                            |pid| self.sites.site(core, pid).map(|(_, s)| s),
+                        )?;
+                        vectors.push(VectorNodeRow {
+                            node,
+                            site: data.site,
+                            current: data.current,
+                            fill: data.fill,
+                            stroke: data.stroke,
+                        });
+                    }
+                }
+            }
+            let order = reader.child_order(slot);
+            for i in (0..order.len()).rev() {
+                if let Some(child) = order.get(i) {
+                    stack.push(child);
+                }
+            }
+        }
+        Ok((images, vectors))
+    }
+
+    /// Validate and apply a batch of host-reported natural image sizes against the shown scene.
+    pub fn image_sizes(&mut self, sizes: &[ImageSize]) -> Verdict {
+        let header = self.scene.snapshot().header;
+        self.apply_image_sizes(
+            header.session,
+            header.revision,
+            header.generation,
+            sizes,
+            true,
+        )
+    }
+
+    /// Validate and apply host-reported natural image sizes against a companion scene header
+    /// (`session`, `revision`, `generation`), skipping primary-scene revision comparison.
+    pub fn image_sizes_for_scene(
+        &mut self,
+        session_id: u64,
+        revision: u64,
+        generation: u32,
+        sizes: &[ImageSize],
+    ) -> Verdict {
+        self.apply_image_sizes(session_id, revision, generation, sizes, false)
+    }
+
+    /// Validate and apply raw `exact_scene::NaturalImageSize` rows against `snapshot`.
+    #[cfg(exact_canvas_images)]
+    pub fn image_sizes_raw(
+        &mut self,
+        snapshot: &exact_scene::Snapshot,
+        sizes: &[exact_scene::NaturalImageSize],
+        arena: &[u8],
+    ) -> Verdict {
+        let header = snapshot.header;
+        if header.session != self.scene.session() {
+            return Verdict::WrongSession;
+        }
+        let mut decoded = Vec::with_capacity(sizes.len());
+        for size in sizes {
+            if size.session != header.session {
+                return Verdict::WrongSession;
+            }
+            if size.revision != header.revision {
+                return Verdict::Dropped;
+            }
+            let Some(source) = arena
+                .get(size.source_offset as usize..)
+                .and_then(|bytes| bytes.get(..size.source_count as usize))
+                .and_then(|bytes| core::str::from_utf8(bytes).ok())
+            else {
+                return Verdict::AppRefused;
+            };
+            let shown = snapshot
+                .row::<exact_scene::ImageSource>(size.node)
+                .map(|(_, s)| s.as_str())
+                .unwrap_or("");
+            if snapshot
+                .item(size.node)
+                .is_none_or(|item| item.node.generation != size.generation)
+                || shown != source
+            {
+                return Verdict::Dropped;
+            }
+            decoded.push(ImageSize {
+                session: size.session,
+                revision: size.revision,
+                node: size.node,
+                generation: size.generation,
+                source: source.to_owned(),
+                width: size.width,
+                height: size.height,
+            });
+        }
+        self.apply_image_sizes(
+            header.session,
+            header.revision,
+            header.generation,
+            &decoded,
+            false,
+        )
+    }
+
+    fn apply_image_sizes(
+        &mut self,
+        scene_session: u64,
+        scene_revision: u64,
+        scene_generation: u32,
+        sizes: &[ImageSize],
+        check_primary_snapshot: bool,
+    ) -> Verdict {
+        if sizes.is_empty() {
+            return Verdict::Idle;
+        }
+        if scene_session != self.scene.session() {
+            return Verdict::WrongSession;
+        }
+        let mut updates: Vec<(exact_core::SlotId, u32, u32, Option<(f32, f32)>)> = Vec::new();
+        {
+            let Some(session) = self.session.as_ref() else {
+                return Verdict::Ended;
+            };
+            #[cfg(exact_canvas_images)]
+            let portable = self.sites.portable_symbols;
+            #[cfg(not(exact_canvas_images))]
+            let portable = false;
+            let core = session.core();
+            let reader = session.reader();
+            let snapshot = self.scene.snapshot();
+            let mut seen = BTreeSet::new();
+            for size in sizes {
+                if size.session != scene_session {
+                    return Verdict::WrongSession;
+                }
+                if scene_revision == 0 || size.revision != scene_revision {
+                    return Verdict::Dropped;
+                }
+                if !seen.insert(size.node) {
+                    return Verdict::AppRefused;
+                }
+                let dimensions = (!size.source.is_empty()).then_some((size.width, size.height));
+                if dimensions.map_or((size.width, size.height) != (0., 0.), |(w, h)| {
+                    !(w.is_finite() && h.is_finite() && w > 0. && h > 0.)
+                }) {
+                    return Verdict::AppRefused;
+                }
+                if check_primary_snapshot
+                    && snapshot
+                        .item(size.node)
+                        .is_none_or(|item| item.node.generation != size.generation)
+                {
+                    return Verdict::Dropped;
+                }
+                let Some(slot) = self.numbers.resolve(&reader, size.node) else {
+                    return Verdict::Dropped;
+                };
+                if slot.generation != size.generation {
+                    return Verdict::Dropped;
+                }
+                let is_image = self
+                    .sites
+                    .site(core, slot)
+                    .is_some_and(|(_, site)| site.node_type == NodeType::Image as u8);
+                if !is_image {
+                    return Verdict::Dropped;
+                }
+                let current_source = reader
+                    .get(slot)
+                    .and_then(|row| resolved_image_source(&row, portable).ok().flatten())
+                    .map(|(_, s, _)| s)
+                    .unwrap_or_default();
+                if current_source != size.source {
+                    return Verdict::Dropped;
+                }
+                let existing = self
+                    .image_intrinsics
+                    .get(&(size.node, size.generation))
+                    .copied()
+                    .flatten();
+                if existing != dimensions {
+                    updates.push((slot, size.node, size.generation, dimensions));
+                }
+            }
+        }
+        let Some(&(_, first_node, first_gen, _)) = updates.first() else {
+            return Verdict::Idle;
+        };
+        let Some(session) = self.session.as_mut() else {
+            return Verdict::Ended;
+        };
+        for &(slot, node, generation, dimensions) in &updates {
+            if session.set_intrinsic_size(slot, dimensions).is_err() {
+                return Verdict::AppRefused;
+            }
+            match dimensions {
+                Some(dim) => {
+                    self.image_intrinsics.insert((node, generation), Some(dim));
+                }
+                None => {
+                    self.image_intrinsics.remove(&(node, generation));
+                }
+            }
+        }
+        self.publication.changed(false);
+        let natural_size_kind = exact_scene::Observed::Value as u32 + 1;
+        let record = exact_scene::Observation {
+            session: scene_session,
+            revision: scene_revision,
+            generation: scene_generation,
+            node: first_node,
+            node_generation: first_gen,
+            kind: natural_size_kind,
+            phase: exact_scene::Phase::Completed as u32,
+            value_count: 0,
+            ..Default::default()
+        };
+        self.record(
+            Cause::Event(Event::Observed {
+                record,
+                value: Vec::new(),
+            }),
+            Verdict::Accepted,
+            Vec::new(),
+        );
+        Verdict::Accepted
+    }
+
+    /// Live generation of host node `node` in the current mounted session, if mounted.
+    pub fn node_generation(&self, node: u32) -> Option<u32> {
+        let session = self.session.as_ref()?;
+        self.numbers
+            .resolve(&session.reader(), node)
+            .map(|id| id.generation)
+    }
+
+    /// Record one scroll resolved by a companion scene publisher that presented its target.
+    pub fn image_scroll(
+        &mut self,
+        record: Observation,
+        value: Vec<u8>,
+        offset: f64,
+        resolved: bool,
+    ) -> Verdict {
+        let mut writes = Vec::new();
+        let verdict = if !resolved {
+            Verdict::Dropped
+        } else {
+            self.dispatch(
+                &mut Event::Scroll {
+                    node: record.node,
+                    motion: ScrollMotion::Offset(offset),
+                    position: None,
+                },
+                &mut writes,
+            )
+        };
+        self.record(
+            Cause::Event(Event::Observed { record, value }),
+            verdict,
+            writes,
+        );
+        verdict
+    }
+}

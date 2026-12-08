@@ -7,31 +7,66 @@ use exact_plan::Value;
 /// What a secure field's typed value is recorded as.
 const MASKED: &str = "•••";
 
-/// An event the core takes no input for is refused when it is posted, before its payload
-/// is queued or read, and a wrapped event is refused as the event it wraps. A key or hover,
-/// which no admitted plan receives, gets the verdict the current engine gives such input
-/// with no receiver selected, at any length (`native.untaken-input` in the awaited record).
-pub(super) fn refused_at_posting(event: &Event) -> Option<Verdict> {
-    match event {
-        Event::Shown { input, .. } => refused_at_posting(input),
-        #[cfg(exact_native)]
-        Event::Native {
-            kind:
-                exact_scene::NativeEvent::Key
-                | exact_scene::NativeEvent::HoverEnter
-                | exact_scene::NativeEvent::HoverLeave,
-            ..
-        } => Some(Verdict::WrongSession),
-        #[cfg(exact_native)]
-        Event::Native {
-            kind: exact_scene::NativeEvent::ReorderDrop,
-            value,
-            ..
-        } if exact_scene::parse_reorder_drop_payload(value).is_none() => Some(Verdict::AppRefused),
-        #[cfg(exact_native)]
-        Event::Submit { .. } => Some(Verdict::AppRefused),
-        _ => None,
+/// Check key payload length when the native key receiver is installed.
+#[cfg(exact_native)]
+fn check_key_bytes(kind: exact_scene::NativeEvent, len: usize) -> Result<(), &'static str> {
+    if kind == exact_scene::NativeEvent::Key && len > MAX_NATIVE_KEY_BYTES {
+        return Err("key input exceeds 256 UTF-8 bytes; send one keyboard record");
     }
+    Ok(())
+}
+
+/// Parse the wire keyboard record (`chord[\ncode\nrepeat[\nisComposing]]`).
+#[cfg(exact_native)]
+fn parse_keyboard_event(payload: &str) -> Option<(String, Value)> {
+    let mut lines = payload.split('\n');
+    let chord = lines.next()?;
+    let (mut shift, mut ctrl, mut alt, mut meta) = (false, false, false, false);
+    let mut rest = chord;
+    while let Some((name, key)) = rest.split_once('+').filter(|(_, key)| !key.is_empty()) {
+        match name {
+            "Shift" => shift = true,
+            "Control" => ctrl = true,
+            "Alt" => alt = true,
+            "Meta" => meta = true,
+            _ => break,
+        }
+        rest = key;
+    }
+    if rest.is_empty() {
+        return None;
+    }
+    let key = rest.to_owned();
+    let (mut code, mut repeat, mut is_composing) = (String::new(), false, false);
+    if let Some(c) = lines.next() {
+        if !c.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            return None;
+        }
+        code = c.to_owned();
+        let flag = |line: Option<&str>| match line? {
+            "true" => Some(true),
+            "false" => Some(false),
+            _ => None,
+        };
+        repeat = flag(lines.next())?;
+        if let Some(comp) = lines.next() {
+            is_composing = flag(Some(comp))?;
+        }
+        if lines.next().is_some() {
+            return None;
+        }
+    }
+    let record = Value::record(vec![
+        Value::str(&key),
+        Value::Bool(shift),
+        Value::Bool(ctrl),
+        Value::Bool(alt),
+        Value::Bool(meta),
+        Value::str(&code),
+        Value::Bool(repeat),
+        Value::Bool(is_composing),
+    ]);
+    Some((key, record))
 }
 
 /// Clear a secure field's captured value from the recorded cause and its turn's writes.
@@ -58,6 +93,42 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     Self: DataPath,
 {
+    pub(super) fn refused_at_posting(&self, event: &Event) -> Option<Verdict> {
+        match event {
+            Event::Shown { input, .. } => self.refused_at_posting(input),
+            #[cfg(exact_native)]
+            Event::Native {
+                kind: exact_scene::NativeEvent::Key,
+                value,
+                ..
+            } => {
+                if !self.key_receiver_installed {
+                    Some(Verdict::WrongSession)
+                } else if value.len() > MAX_NATIVE_KEY_BYTES {
+                    Some(Verdict::AppRefused)
+                } else {
+                    None
+                }
+            }
+            #[cfg(exact_native)]
+            Event::Native {
+                kind: exact_scene::NativeEvent::HoverEnter | exact_scene::NativeEvent::HoverLeave,
+                ..
+            } if !self.sites.hover => Some(Verdict::WrongSession),
+            #[cfg(exact_native)]
+            Event::Native {
+                kind: exact_scene::NativeEvent::ReorderDrop,
+                value,
+                ..
+            } if exact_scene::parse_reorder_drop_payload(value).is_none() => {
+                Some(Verdict::AppRefused)
+            }
+            #[cfg(exact_native)]
+            Event::Submit { .. } => Some(Verdict::AppRefused),
+            _ => None,
+        }
+    }
+
     pub(super) fn is_secure_slot(
         &self,
         session: &Session<DATA, SELECT>,
@@ -380,11 +451,88 @@ where
             #[cfg(exact_native)]
             Event::Native {
                 target,
+                kind: exact_scene::NativeEvent::Key,
+                value,
+                ..
+            } => {
+                if !self.key_receiver_installed {
+                    return Verdict::AppRefused;
+                }
+                let Some(id) = self.displayed(*target, exact_scene::Snapshot::accepts_target)
+                else {
+                    return Verdict::Dropped;
+                };
+                let is_field = self.session.as_ref().is_some_and(|s| {
+                    self.sites.site(s.core(), id).is_some_and(|(_, site)| {
+                        site.node_type == exact_core_plan::vocab::NodeType::TextInput as u8
+                    })
+                });
+                let handler = self
+                    .session
+                    .as_ref()
+                    .and_then(|s| s.handler(id, exact_plan::EventKind::Key));
+                let Some(handler_id) = handler.filter(|_| is_field) else {
+                    return Verdict::Dropped;
+                };
+                let Some((key, record)) = parse_keyboard_event(value) else {
+                    return Verdict::AppRefused;
+                };
+                value.clear();
+                let wants_record = self
+                    .plan
+                    .action(handler_id)
+                    .params
+                    .iter()
+                    .next()
+                    .is_some_and(|p| {
+                        self.plan.type_(self.plan.param(p).ty).kind == exact_plan::TypeKind::Record
+                    });
+                let payload = if wants_record {
+                    record
+                } else {
+                    Value::str(&key)
+                };
+                self.deliver_action(id, exact_plan::EventKind::Key, Some(payload), writes)
+            }
+            #[cfg(exact_native)]
+            Event::Native {
+                target,
+                kind:
+                    kind @ (exact_scene::NativeEvent::HoverEnter | exact_scene::NativeEvent::HoverLeave),
+                ..
+            } => {
+                if !self.sites.hover {
+                    return Verdict::AppRefused;
+                }
+                let Some(id) = self.displayed(*target, exact_scene::Snapshot::accepts_target)
+                else {
+                    return Verdict::Dropped;
+                };
+                if self
+                    .session
+                    .as_ref()
+                    .and_then(|s| s.handler(id, exact_plan::EventKind::Hover))
+                    .is_none()
+                {
+                    return Verdict::Dropped;
+                }
+                let entered = *kind == exact_scene::NativeEvent::HoverEnter;
+                self.deliver_action(
+                    id,
+                    exact_plan::EventKind::Hover,
+                    Some(Value::Bool(entered)),
+                    writes,
+                )
+            }
+            #[cfg(exact_native)]
+            Event::Native {
+                target,
                 kind: exact_scene::NativeEvent::ReorderDrop,
                 value,
                 ..
             } => self.dispatch_native_reorder_drop(*target, value, writes),
             #[cfg(exact_native)]
+            #[allow(unreachable_patterns)]
             Event::Native { .. } => Verdict::Dropped,
             #[cfg(exact_native)]
             Event::Submit { .. } => Verdict::AppRefused,
@@ -424,6 +572,11 @@ where
             }
         };
         let mut did_route_change = false;
+        #[cfg(all(
+            feature = "development",
+            not(exact_core_no_std),
+            not(exact_core_product)
+        ))]
         let start_write = writes.len();
         #[cfg(all(
             feature = "development",
@@ -584,6 +737,11 @@ where
             }
         };
         let mut did_route_change = false;
+        #[cfg(all(
+            feature = "development",
+            not(exact_core_no_std),
+            not(exact_core_product)
+        ))]
         let start_write = writes.len();
         #[cfg(all(
             feature = "development",
@@ -785,10 +943,33 @@ where
     }
 
     #[cfg(exact_native)]
+    pub fn install_field_policy(&mut self) {
+        self.sites.field_policy = true;
+    }
+
+    #[cfg(exact_native)]
+    pub fn install_field_submit(&mut self) {
+        self.sites.submit = true;
+    }
+
+    #[cfg(exact_native)]
+    pub fn install_key_receiver(&mut self) {
+        self.key_receiver_installed = true;
+    }
+
+    #[cfg(exact_native)]
+    pub fn install_hover_receiver(&mut self) {
+        self.sites.hover = true;
+    }
+
+    #[cfg(exact_native)]
+    pub fn install_gesture_receiver(&mut self) {}
+
+    #[cfg(exact_native)]
     pub fn key_payload_bound(
         &self,
     ) -> Option<fn(exact_scene::NativeEvent, usize) -> Result<(), &'static str>> {
-        None
+        self.key_receiver_installed.then_some(check_key_bytes)
     }
 
     #[cfg(exact_native)]
@@ -828,6 +1009,18 @@ where
         }
         if session.set_intrinsic_size(id, size).is_err() {
             return Verdict::AppRefused;
+        }
+        #[cfg(not(exact_core_no_std))]
+        {
+            match size {
+                Some(dim) => {
+                    self.image_intrinsics
+                        .insert((node, id.generation), Some(dim));
+                }
+                None => {
+                    self.image_intrinsics.remove(&(node, id.generation));
+                }
+            }
         }
         self.publication.changed(false);
         Verdict::Accepted

@@ -196,5 +196,7 @@ pub(crate) fn skips_table(links: crate::Links, key: &str) -> bool {
                 | "table.axes"
                 | "table.theme_slices"
                 | "table.sequences"
+                | "table.surfaces"
+                | "table.surface_args"
         )
 }

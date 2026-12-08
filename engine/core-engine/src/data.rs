@@ -868,6 +868,16 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return empty(verdict);
         }
         let http = session.is_http(cap.record);
+        #[cfg(not(exact_core_no_std))]
+        if !http {
+            let extra = if self.keep_finished.get() {
+                self.settled_calls.get()
+            } else {
+                0
+            };
+            self.ticket_visits.set(self.ticket_visits.get() + 1 + extra);
+            self.settled_calls.set(self.settled_calls.get() + 1);
+        }
         use exact_core_plan::{WorkFailure, WorkTarget};
         let target = session.work_target(cap.record).expect("admitted ticket");
         let (source, resource) = match target {
@@ -958,6 +968,12 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 });
             }
             Err(error) => {
+                #[cfg(not(exact_core_no_std))]
+                if invalid {
+                    if let Some(why) = invalid_cause {
+                        self.call_refusals.insert(cap.info.ticket, why);
+                    }
+                }
                 let (reason, _) = refusal::Reason::delivery(None, error);
                 self.refused.push((self.recorded(), reason));
                 return empty(if invalid {
@@ -1026,6 +1042,8 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             });
         let verdict = if invalid {
             if let Some(why) = invalid_cause {
+                #[cfg(not(exact_core_no_std))]
+                self.call_refusals.insert(cap.info.ticket, why.clone());
                 let turn = self.recorded();
                 if !self.refused.iter().any(|(at, _)| *at == turn) {
                     self.refused.push((turn, refusal::Reason::Message(why)));

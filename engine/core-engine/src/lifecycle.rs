@@ -176,6 +176,16 @@ impl<E: CoreLifecycle, P: LifecyclePublisher<E>> Lifecycle<E, P> {
         verdict
     }
 
+    #[allow(dead_code)]
+    pub(crate) fn is_suspended(&self) -> bool {
+        self.suspended()
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn mark_presented(&mut self) {
+        self.presented = true;
+    }
+
     fn refuse_while_suspended(&mut self, session: u64, input: SessionInput) -> Verdict {
         if self.engine.lifecycle_session() != session {
             return Verdict::WrongSession;

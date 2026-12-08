@@ -409,7 +409,7 @@ where
         if self.refuses_raw_clock(event) {
             return Some(Verdict::AppRefused);
         }
-        input::refused_at_posting(event)
+        self.refused_at_posting(event)
     }
 
     /// Settle live due work prior to a queued timed input, caching its sampled live time and

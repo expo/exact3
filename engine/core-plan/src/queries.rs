@@ -1,7 +1,7 @@
 use crate::code::Scan;
-use alloc::{string::String, vec::Vec};
+use alloc::{collections::BTreeSet, string::String, vec::Vec};
 use exact_kernel::{PropId, StyleId};
-use exact_plan::{BindingKind, EventKind, MutationMode, Opcode, Plan, StrId};
+use exact_plan::{BindingKind, Code, EventKind, MutationMode, Opcode, Plan, StrId};
 
 fn any_command(plan: &Plan, mut pred: impl FnMut(&str, u64) -> bool) -> bool {
     let (mut hit, mut scan) = (false, Scan::default());
@@ -128,4 +128,39 @@ pub fn never_wakes(plan: &Plan) -> bool {
         })
         && plan.sequences.is_empty()
         && !uses_midi(plan)
+}
+
+/// App resources read by Canvas surface expressions that do not observe pending state.
+pub fn surface_resource_reads(plan: &Plan, codes: impl Iterator<Item = Code>) -> BTreeSet<String> {
+    let mut reads = BTreeSet::new();
+    let mut observes_pending = BTreeSet::new();
+    let mut derives = BTreeSet::new();
+    let mut bodies: Vec<_> = codes.collect();
+    let mut scan = Scan::default();
+    while let Some(code) = bodies.pop() {
+        let (bytes, _) = plan.read_code(plan.code(code));
+        scan.walk(bytes, |ins| {
+            let at = ins.operand as usize;
+            match ins.op {
+                Opcode::LoadDerive if derives.insert(at) => {
+                    if let Some(row) = plan.derives.get(at) {
+                        bodies.push(row.body);
+                    }
+                }
+                Opcode::LoadResource => {
+                    reads.insert(at);
+                }
+                Opcode::PendingResource | Opcode::CurrentResource => {
+                    observes_pending.insert(at);
+                }
+                _ => {}
+            }
+        });
+    }
+    reads
+        .difference(&observes_pending)
+        .filter_map(|at| plan.resources.get(*at))
+        .filter(|row| plan.resource_each(row).is_none())
+        .map(|row| plan.str(row.name).into())
+        .collect()
 }

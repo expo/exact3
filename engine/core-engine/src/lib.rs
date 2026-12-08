@@ -63,8 +63,20 @@ pub use exact_core_plan::{
     ActionHook,
 };
 pub use exact_engine_api::DEFAULT_VIEWPORT;
+#[cfg(all(exact_canvas_draw, feature = "canvas-draw", not(exact_core_no_std)))]
+mod draw_records;
+#[cfg(all(exact_canvas_draw, feature = "canvas-draw", not(exact_core_no_std)))]
+mod draw_resources;
+#[cfg(all(exact_canvas_draw, feature = "canvas-draw", not(exact_core_no_std)))]
+mod drawing;
+#[cfg(all(exact_canvas_draw, feature = "canvas-draw", not(exact_core_no_std)))]
+pub use drawing::{requires_draws, CoreDrawing, DrawingCapability};
 #[cfg(feature = "ibex-carrier")]
 pub mod ibex_carrier;
+#[cfg(not(exact_core_no_std))]
+mod image_sizes;
+#[cfg(not(exact_core_no_std))]
+pub use image_sizes::{ImageNodeRow, VectorNodeRow};
 mod input;
 mod journal;
 #[cfg(not(exact_core_no_std))]
@@ -238,8 +250,22 @@ pub struct CoreEngine<
     held: (u64, u64),
     #[cfg(exact_native)]
     native_decision: exact_scene::NativeDecision,
+    #[cfg(exact_native)]
+    key_receiver_installed: bool,
     #[cfg(all(exact_native, not(exact_core_no_std)))]
     dialogs: dialogs::DialogState,
+    #[cfg(not(exact_core_no_std))]
+    image_intrinsics: alloc::collections::BTreeMap<(u32, u32), Option<(f32, f32)>>,
+    #[cfg(not(exact_core_no_std))]
+    platform_dark: bool,
+    #[cfg(not(exact_core_no_std))]
+    call_refusals: alloc::collections::BTreeMap<Ticket, String>,
+    #[cfg(not(exact_core_no_std))]
+    keep_finished: core::cell::Cell<bool>,
+    #[cfg(not(exact_core_no_std))]
+    settled_calls: core::cell::Cell<usize>,
+    #[cfg(not(exact_core_no_std))]
+    ticket_visits: core::cell::Cell<usize>,
     #[cfg(test)]
     seed: Seed,
     /// Where set, each revision built from a delta's rows is compared with the revision the
@@ -419,8 +445,22 @@ where
             held: (0, 0),
             #[cfg(exact_native)]
             native_decision: exact_scene::NativeDecision::default(),
+            #[cfg(exact_native)]
+            key_receiver_installed: false,
             #[cfg(all(exact_native, not(exact_core_no_std)))]
             dialogs: dialogs::DialogState::default(),
+            #[cfg(not(exact_core_no_std))]
+            image_intrinsics: Default::default(),
+            #[cfg(not(exact_core_no_std))]
+            platform_dark: false,
+            #[cfg(not(exact_core_no_std))]
+            call_refusals: Default::default(),
+            #[cfg(not(exact_core_no_std))]
+            keep_finished: Default::default(),
+            #[cfg(not(exact_core_no_std))]
+            settled_calls: Default::default(),
+            #[cfg(not(exact_core_no_std))]
+            ticket_visits: Default::default(),
             #[cfg(test)]
             seed: Seed::None,
             #[cfg(test)]
@@ -635,7 +675,7 @@ where
         if self.refuses_raw_clock(&event) {
             return Verdict::AppRefused;
         }
-        if let Some(refused) = input::refused_at_posting(&event) {
+        if let Some(refused) = self.refused_at_posting(&event) {
             return refused;
         }
         self.enqueue(event, false, false)
@@ -885,7 +925,7 @@ where
             return Ok(None);
         }
         #[cfg(exact_native)]
-        return self.walk(true);
+        return self.walk_native(true);
         #[cfg(not(exact_native))]
         {
             let next = self.delta(true)?;
@@ -998,6 +1038,12 @@ where
             self.covered_headers.clear();
         }
         self.session = Some(session);
+        #[cfg(not(exact_core_no_std))]
+        {
+            self.image_intrinsics.clear();
+            self.call_refusals.clear();
+            self.settled_calls.set(0);
+        }
         #[cfg(all(exact_native, not(exact_core_no_std)))]
         self.dialogs.clear_open();
         #[cfg(not(exact_core_no_std))]
@@ -1128,7 +1174,7 @@ where
     /// the kept native chrome and dialogs beside the projection), or from a whole projection
     /// where only a walk can publish it, then compared against the producer's tables.
     #[cfg(exact_native)]
-    fn walk(&mut self, allowed: bool) -> Result<Option<Revision>, String> {
+    fn walk_native(&mut self, allowed: bool) -> Result<Option<Revision>, String> {
         let allowed = self.delta_allowed(allowed);
         let session = self.session.as_ref().expect("a booted session");
         // Number a staged copy: a refused publication leaves the host numbers.
@@ -1237,7 +1283,7 @@ where
                 if let Some(session) = &mut self.session {
                     let _ = session.set_covered_headers(&leaving, &entering);
                 }
-                return self.walk(allowed);
+                return self.walk_native(allowed);
             }
         }
         let tables = projection.tables.clone();

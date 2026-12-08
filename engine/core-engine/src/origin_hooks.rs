@@ -560,6 +560,81 @@ where
             _ => false,
         })
     }
+
+    /// Post a field value or composition observation with capture-time privacy policy.
+    #[cfg(exact_native)]
+    pub fn post_observation(&mut self, input: ShownInput) -> Verdict {
+        let (event, secure) = input.into_parts();
+        let is_field = matches!(
+            &event,
+            Event::Observed { record, .. }
+                if matches!(
+                    exact_scene::Observed::of(record.kind),
+                    Some(exact_scene::Observed::Composition | exact_scene::Observed::Value)
+                )
+        );
+        if !is_field {
+            return Verdict::AppRefused;
+        }
+        self.push_input(event, secure, false, None, clock_arm::PostedOrder::Arrival)
+    }
+
+    /// Kept turn records starting at `from` or the oldest record still kept.
+    pub fn call_turn_heads(&self, from: u64) -> impl Iterator<Item = &Turn> + '_ {
+        self.call_turns(from)
+    }
+
+    /// Kept turn records starting at `from` or the oldest record still kept.
+    pub fn call_turns(&self, from: u64) -> impl Iterator<Item = &Turn> + '_ {
+        let offset = usize::try_from(from.saturating_sub(self.forgotten)).unwrap_or(usize::MAX);
+        self.turns.get(offset..).unwrap_or_default().iter()
+    }
+
+    /// The newest kept turn record, if any.
+    pub fn latest_turn(&self) -> Option<&Turn> {
+        self.turns.last()
+    }
+
+    /// Why an app-call reply to `ticket` was refused when its payload failed type checks.
+    pub fn call_refusal(&self, ticket: Ticket) -> Option<&str> {
+        self.call_refusals.get(&ticket).map(String::as_str)
+    }
+
+    /// Take the app-call ticket lookup counter (and arm the history-scan seed if requested).
+    pub fn take_ticket_visits(&self, seed_scan: bool) -> usize {
+        self.keep_finished.set(seed_scan);
+        self.ticket_visits.take()
+    }
+
+    /// Record the host window's dark appearance preference for Canvas 2D draws.
+    pub fn set_platform_dark(&mut self, dark: bool) -> bool {
+        let changed = self.platform_dark != dark;
+        self.platform_dark = dark;
+        changed
+    }
+
+    /// Current host window dark appearance preference.
+    pub fn platform_dark(&self) -> bool {
+        self.platform_dark
+    }
+
+    /// Record an external delivery verdict (such as a Canvas 2D draw reply) in the turn log.
+    pub fn record_external_delivery(&mut self, ticket: Ticket, verdict: Verdict) -> Verdict {
+        self.record(Cause::Deliver(ticket), verdict, Vec::new());
+        verdict
+    }
+
+    /// Drain all currently queued events (used by wrapper engines that drain before sync).
+    pub fn take_posted_events(&mut self) -> Vec<Event> {
+        self.queue.drain(..).map(|item| item.event).collect()
+    }
+
+    /// Restore drained events back onto the input queue.
+    pub fn restore_posted_events(&mut self, events: Vec<Event>) {
+        for event in events {
+            let _ = self.enqueue(event, false, false);
+        }
+    }
 }
 
 #[cfg(test)]

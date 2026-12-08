@@ -371,6 +371,7 @@ grow = [
   [571, "Move engine/origin onto CoreEngine via ActionHook and add CurrentResource, reachstart, measure/frame geometry, and direct port-fact overlay to core (Wave 5E-1c, LLP 1190 C10)."],
   [1, "Admit style.overflow_wrap as terminal metadata in engine/core-plan (LLP 1211)."],
   [3054, "Cut session, session/verify, trials/app-census, and apple/origin over to CoreEngine with canonical state encoding, dialog presentation, component-use expansion, write-source tracking, and development/verify hooks (Wave 5E-2, LLP 1190 C10)."],
+  [2324, "Add Apple runtime hooks (CoreDrawing under canvas-draw, image_sizes, image_and_vector_rows, native key/hover/field installers, post_observation, call turn/refusal/visit accessors) to engine/core-plan and engine/core-engine before retiring engine/interim (Wave 5E-3a, LLP 1190 C10)."],
 ]
 
 [[piece]]

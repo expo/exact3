@@ -41,7 +41,7 @@ mod queries;
 #[cfg(not(exact_core_no_std))]
 pub use queries::{
     app_source_names, app_sources, back_guards_required, dialog_commands_required, has_app_sources,
-    never_wakes,
+    never_wakes, surface_resource_reads,
 };
 mod regions;
 mod sites;
@@ -1331,7 +1331,9 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         }
         mapped(key, 1);
         mapped("nodes.arm".into(), usize::from(n.arm.is_some()));
-        mapped("nodes.surface".into(), usize::from(n.surface.is_some()));
+        if !theme::contextual(links) {
+            mapped("nodes.surface".into(), usize::from(n.surface.is_some()));
+        }
         if clips.is_none() && sites::needs_clips(p, &n) {
             mapped("layout.clips-unlinked".into(), 1);
         }

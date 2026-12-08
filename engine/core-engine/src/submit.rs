@@ -117,6 +117,29 @@ fn is_literal(plan: &Plan, code: &[u8]) -> bool {
 }
 
 #[cfg(exact_native)]
+pub(super) fn native_flags(
+    plan: &Plan,
+    site: exact_core_plan::Site,
+    mut flags: u32,
+    field_policy: bool,
+    hover: bool,
+) -> u32 {
+    if field_policy && flags & flag::EDITABLE != 0 {
+        flags |= field_flags(plan, site);
+    }
+    if hover
+        && plan
+            .node(NodesId(site.declaration))
+            .handlers
+            .iter()
+            .any(|id| plan.handler(id).event == EventKind::Hover)
+    {
+        flags |= flag::NATIVEHOVER;
+    }
+    flags
+}
+
+#[cfg(exact_native)]
 pub(super) fn field_flags(plan: &Plan, site: exact_core_plan::Site) -> u32 {
     let node = plan.node(NodesId(site.declaration));
     let mut flags = flag::FIELDPOLICY;
@@ -194,6 +217,14 @@ where
         let event = match input {
             #[cfg(exact_native)]
             Event::Submit { .. } if !self.sites.submit => return Verdict::AppRefused,
+            #[cfg(exact_native)]
+            Event::Native {
+                kind: exact_scene::NativeEvent::Key,
+                ref value,
+                ..
+            } if self.key_receiver_installed && value.len() > MAX_NATIVE_KEY_BYTES => {
+                return Verdict::AppRefused;
+            }
             Event::Observed { record, .. } => {
                 if record.kind != exact_scene::Observed::Composition as u32 {
                     return Verdict::AppRefused;
@@ -244,12 +275,25 @@ where
             }
             #[cfg(exact_native)]
             Event::Native { target, kind, .. } if captured => {
+                if kind == exact_scene::NativeEvent::Key && !self.key_receiver_installed {
+                    return Err(Verdict::AppRefused);
+                }
+                if matches!(
+                    kind,
+                    exact_scene::NativeEvent::HoverEnter | exact_scene::NativeEvent::HoverLeave
+                ) && !self.sites.hover
+                {
+                    return Err(Verdict::AppRefused);
+                }
                 let allowed = matches!(
                     kind,
                     exact_scene::NativeEvent::Navigate
                         | exact_scene::NativeEvent::Activate
                         | exact_scene::NativeEvent::Close
                         | exact_scene::NativeEvent::RequestClose
+                        | exact_scene::NativeEvent::Key
+                        | exact_scene::NativeEvent::HoverEnter
+                        | exact_scene::NativeEvent::HoverLeave
                         | exact_scene::NativeEvent::SwipeRight
                         | exact_scene::NativeEvent::SwipeLeft
                         | exact_scene::NativeEvent::DetentRelease

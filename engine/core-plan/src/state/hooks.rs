@@ -255,6 +255,90 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .or_else(|| self.core.declaration(slot).map(exact_plan::NodesId))
     }
 
+    /// Evaluate all currently mounted `Canvas` nodes whose declared surface is in `drawers`,
+    /// returning `(slot_id, surface_name, arg_names, arg_values)` in document preorder.
+    pub fn evaluate_canvas_surfaces(
+        &self,
+        roots: &[SlotId],
+        drawers: &alloc::collections::BTreeSet<String>,
+    ) -> Vec<(SlotId, String, Vec<String>, Vec<Value>)> {
+        let p = &*self.plan;
+        if p.surfaces.is_empty() || drawers.is_empty() {
+            return Vec::new();
+        }
+        let reader = self.core.reader();
+        let changes = BTreeMap::new();
+        let mut out = Vec::new();
+        let mut stack: Vec<SlotId> = roots.iter().copied().rev().collect();
+        while let Some(slot) = stack.pop() {
+            let (node_id, ctx) = if let Some((id, ctx)) = self.occurrence(slot) {
+                (Some(exact_plan::NodesId(*id)), Some(ctx))
+            } else {
+                (
+                    self.mounted
+                        .node(slot)
+                        .or_else(|| self.core.declaration(slot).map(exact_plan::NodesId)),
+                    None,
+                )
+            };
+            if let Some(id) = node_id {
+                let row = p.node(id);
+                if row.node_type == crate::vocab::NodeType::Canvas as u8 {
+                    if let Some(sid) = row.surface {
+                        let surface = p.surface(sid);
+                        let name = p.str(surface.name);
+                        if drawers.contains(name) {
+                            let mut names = Vec::with_capacity(surface.args.len as usize);
+                            let mut values = Vec::with_capacity(surface.args.len as usize);
+                            let mut ok = true;
+                            for arg_id in surface.args.iter() {
+                                let arg = p.surface_arg(arg_id);
+                                names.push(p.str(arg.name).to_owned());
+                                let evaluated = if let Some(state) = self.state.as_ref() {
+                                    exact_core_eval::lower(p.code(arg.expr)).ok().and_then(
+                                        |steps| {
+                                            let mut image = Image::<DATA>::new(state, &changes);
+                                            if let Some(ctx) = ctx {
+                                                image.context = ctx.clone();
+                                            }
+                                            exact_core_eval::run(&steps, p, &mut image).ok()
+                                        },
+                                    )
+                                } else {
+                                    crate::code::Scan::default()
+                                        .literal(p.code(arg.expr))
+                                        .ok()
+                                        .map(|lit| match lit {
+                                            crate::code::Value::Bool(b) => Value::Bool(b),
+                                            crate::code::Value::Number(n) => Value::Number(n),
+                                            crate::code::Value::Str(s) => Value::str(p.str(s)),
+                                        })
+                                };
+                                match evaluated {
+                                    Some(val) => values.push(val),
+                                    None => {
+                                        ok = false;
+                                        break;
+                                    }
+                                }
+                            }
+                            if ok {
+                                out.push((slot, name.to_owned(), names, values));
+                            }
+                        }
+                    }
+                }
+            }
+            let order = reader.child_order(slot);
+            for i in (0..order.len()).rev() {
+                if let Some(child) = order.get(i) {
+                    stack.push(child);
+                }
+            }
+        }
+        out
+    }
+
     /// Replace only the design/theme publication of the running plan while preserving all
     /// live state, pending work, and mounted node identities. Refuses any structural change.
     pub fn replace_design_plan(
