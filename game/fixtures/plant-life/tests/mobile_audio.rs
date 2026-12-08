@@ -39,11 +39,7 @@ fn plant_life_hosted_world_emits_audible_stereo_pcm_on_gameplay_and_switches_sam
     audio.configure(48_000).expect("configure 48 kHz");
     assert_eq!(audio.active_sample_rate(), 48_000);
 
-    let mut frame = Frame {
-        commands: Vec::new(),
-        bytes: Vec::new(),
-    };
-    let mut step = |tick_idx: u64| {
+    fn step(world: &mut exact_game_hosted::HostedWorld, frame: &mut Frame, tick_idx: u64) {
         world
             .frame(
                 FrameClock {
@@ -51,20 +47,25 @@ fn plant_life_hosted_world_emits_audible_stereo_pcm_on_gameplay_and_switches_sam
                     target: HostTime((tick_idx + 1) * PERIOD_NS),
                     period: PERIOD_NS,
                 },
-                &mut frame,
+                frame,
             )
             .expect("frame");
+    }
+
+    let mut frame = Frame {
+        commands: Vec::new(),
+        bytes: Vec::new(),
     };
 
     // Boot frame + plant ("act") + water ("water") on the starting garden plot.
-    step(0);
+    step(&mut world, &mut frame, 0);
     world
         .admit(Input::Post {
             at: HostTime(PERIOD_NS),
             text: "act",
         })
         .expect("post act");
-    step(1);
+    step(&mut world, &mut frame, 1);
     world
         .admit(Input::Post {
             at: HostTime(2 * PERIOD_NS),
@@ -72,7 +73,7 @@ fn plant_life_hosted_world_emits_audible_stereo_pcm_on_gameplay_and_switches_sam
         })
         .expect("post water");
     for i in 2..8u64 {
-        step(i);
+        step(&mut world, &mut frame, i);
     }
 
     // Pull interleaved stereo PCM (Android AAudio layout).
@@ -124,7 +125,7 @@ fn plant_life_hosted_world_emits_audible_stereo_pcm_on_gameplay_and_switches_sam
         })
         .expect("post refill");
     for i in 8..14u64 {
-        step(i);
+        step(&mut world, &mut frame, i);
     }
     let mut peak_44k = 0.0f32;
     for _ in 0..6 {
@@ -145,95 +146,103 @@ fn plant_life_hosted_world_emits_audible_stereo_pcm_on_gameplay_and_switches_sam
 
 #[cfg(not(target_os = "android"))]
 #[test]
-fn plant_life_apple_world_exposes_live_audio_through_c_abi() {
-    use exact_apple_world::ffi::{
-        exact_world_audio_configure, exact_world_audio_release, exact_world_audio_render_planar,
-        exact_world_audio_retain, exact_world_close, exact_world_post_message,
-        exact_world_take_record, mount_c,
+fn plant_life_apple_world_publishes_audio_side_channel_and_renders_planar_pcm() {
+    use exact_apple_world::Sides;
+    use exact_game_host::{Made, WallTime};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let wake_count = Arc::clone(&wakes);
+    let sides = Sides::new(Arc::new(move || {
+        wake_count.fetch_add(1, Ordering::SeqCst);
+    }));
+    let audio_slot = Arc::clone(&sides.audio);
+
+    let made = exact_game_plant_life::apple_world("{}", None, WallTime(0), sides)
+        .expect("plant-life apple_world constructs");
+    let Made::Ready { mut world, .. } = made else {
+        panic!("expected Made::Ready for fresh Plant Life apple_world");
     };
-    use exact_apple_world::WorldRow;
-    use std::time::{Duration, Instant};
 
-    const TABLE: &[WorldRow] = &[WorldRow {
-        surface: "world",
-        make: exact_game_plant_life::apple_world,
-    }];
-
-    let name = b"world";
-    let handle = unsafe {
-        mount_c(
-            TABLE,
-            name.as_ptr(),
-            name.len(),
-            std::ptr::null(),
-            0,
-            std::ptr::null_mut(),
-            [390, 844],
-            2.0,
-            0,
-            None,
-            None,
-        )
-    };
-    assert!(!handle.is_null());
-
-    // Wait for initial Plant Life record and retained audio handle.
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let mut buf = vec![0u8; 65_536];
-    let mut got_record = false;
-    let mut audio = std::ptr::null_mut();
-    while Instant::now() < deadline && (!got_record || audio.is_null()) {
-        if !got_record {
-            let n = unsafe { exact_world_take_record(handle, buf.as_mut_ptr(), buf.len()) };
-            if n > 0 {
-                got_record = true;
-            }
-        }
-        if audio.is_null() {
-            audio = unsafe { exact_world_audio_retain(handle) };
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(got_record, "expected initial Plant Life HUD record");
+    // RenderedWorld::build must publish the AudioPull node into Sides::audio and wake main.
     assert!(
-        !audio.is_null(),
-        "expected Plant Life apple_world to expose ExactWorldAudioHandle"
+        wakes.load(Ordering::SeqCst) >= 1,
+        "apple_world must wake host when audio attaches"
     );
-    assert!(unsafe { exact_world_audio_configure(audio, 48_000) });
+    let audio = audio_slot
+        .lock()
+        .unwrap()
+        .as_ref()
+        .cloned()
+        .expect("apple_world must publish Plant Life AudioPull into Sides::audio");
 
-    // Send plant ("act") + water ("water") via C ABI postMessage.
-    for cmd in [b"act".as_slice(), b"water".as_slice()] {
-        assert!(unsafe { exact_world_post_message(handle, cmd.as_ptr(), cmd.len()) });
+    audio.configure(48_000).expect("configure 48 kHz");
+    world
+        .shaders(Format::Rgba8Unorm, 0, &mut |_| Ok(()))
+        .expect("shaders");
+    world
+        .view(ViewFacts {
+            points: [390.0, 844.0],
+            scale: 2.0,
+            safe: [0.0; 4],
+        })
+        .expect("view");
+
+    let mut frame = Frame {
+        commands: Vec::new(),
+        bytes: Vec::new(),
+    };
+    world
+        .frame(
+            FrameClock {
+                began: HostTime(0),
+                target: HostTime(PERIOD_NS),
+                period: PERIOD_NS,
+            },
+            &mut frame,
+        )
+        .expect("boot frame");
+    world
+        .admit(Input::Post {
+            at: HostTime(PERIOD_NS),
+            text: "act",
+        })
+        .expect("post act");
+    world
+        .admit(Input::Post {
+            at: HostTime(2 * PERIOD_NS),
+            text: "water",
+        })
+        .expect("post water");
+    for i in 1..8u64 {
+        world
+            .frame(
+                FrameClock {
+                    began: HostTime(i * PERIOD_NS),
+                    target: HostTime((i + 1) * PERIOD_NS),
+                    period: PERIOD_NS,
+                },
+                &mut frame,
+            )
+            .expect("frame");
     }
 
-    let mut left = vec![0.0f32; 512];
-    let mut right = vec![0.0f32; 512];
+    let mut left = vec![0.0f32; 1024];
+    let mut right = vec![0.0f32; 1024];
     let mut peak = 0.0f32;
-    let audio_deadline = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < audio_deadline && peak < 1e-3 {
-        let mismatch = unsafe {
-            exact_world_audio_render_planar(
-                audio,
-                left.as_mut_ptr(),
-                right.as_mut_ptr(),
-                512,
-                48_000,
-            )
-        };
-        assert_eq!(mismatch, 0);
+    for _ in 0..6 {
+        assert_eq!(
+            audio.render_planar_realtime(&mut left, &mut right, 48_000),
+            0
+        );
         for (&l, &r) in left.iter().zip(right.iter()) {
             assert!(l.is_finite() && r.is_finite());
             peak = peak.max(l.abs()).max(r.abs());
         }
-        if peak < 1e-3 {
-            std::thread::sleep(Duration::from_millis(10));
-        }
     }
     assert!(
         peak > 1e-3,
-        "expected audible Plant Life stereo PCM over Apple C ABI, peak={peak}"
+        "expected audible Plant Life stereo planar PCM via apple_world, peak={peak}"
     );
-
-    unsafe { exact_world_audio_release(audio) };
-    unsafe { exact_world_close(handle) };
 }
