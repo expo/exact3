@@ -787,13 +787,6 @@ ceiling = 27500
 grow = [[100, "3D CCD sweep cache, direct 3-vector arithmetic, and geometry fast paths"]]
 
 [[piece]]
-path = "game/net"
-check = "cargo test --manifest-path game/Cargo.toml -p exact-game-net"
-seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-net seeded_"
-interface = "game/net/src/lib.rs"
-ceiling = 1000
-
-[[piece]]
 path = "game/id-pass"
 check = "cargo test --manifest-path game/Cargo.toml -p exact-game-id-pass"
 seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-id-pass seeded_"
@@ -809,13 +802,6 @@ check = "cargo test --manifest-path game/Cargo.toml -p exact-game-music"
 seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-music seeded_"
 interface = "game/music/src/lib.rs"
 ceiling = 1000
-
-[[piece]]
-path = "game/nav"
-check = "cargo test --manifest-path game/Cargo.toml -p exact-game-nav"
-seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-nav seeded_"
-interface = "game/nav/src/lib.rs"
-ceiling = 900
 
 [[piece]]
 path = "game/android"
@@ -856,34 +842,9 @@ grow = [
 ]
 
 [[piece]]
-path = "game/upscale"
-check = "cargo test --manifest-path game/Cargo.toml -p exact-game-upscale"
-seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-upscale seeded_"
-interface = "game/upscale/src/lib.rs"
-ceiling = 1200
-grow = [
-    [1689, "Add multi-pass FSR 3-style compute upscaler (Fsr3Pass) and end-to-end camera motion, bilinear, Filmic SDR, and EDR tonemap passes in exact-game-upscale (LLP 1183.028)."],
-    [202, "Parameterize default-neutral ToneMapGrading uniforms in FilmicToneMapPass and EdrToneMapPass and add unified UpscalerBackend::encode_frame across TaauPass and Fsr3Pass."],
-    [229, "Document GPU handle retirement and add persistent bind-group dispatch to exact-game-upscale (515e4ace84)."],
-    [4, "Canonical rustfmt line wrapping in game/upscale (LLP 1225.000 D1)."],
-]
-
-[[piece]]
-path = "game/clusters"
-check = "cargo test --manifest-path game/Cargo.toml -p exact-game-clusters"
-seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-clusters seeded_"
-interface = "game/clusters/src/lib.rs"
-ceiling = 2400
-
-[[piece]]
 path = "game/trials/compare"
 exception = "trial"
 reason = "The experiment compares fixed simulations and cost laws before production depends on its result."
-
-[[piece]]
-path = "game/trials/cells"
-exception = "trial"
-reason = "The trial reads whether a sleeping world of cells equals a step of every chunk and what a step costs, before a crate depends on its result."
 
 [[piece]]
 path = "explore-engine"

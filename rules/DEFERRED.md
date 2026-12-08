@@ -30,7 +30,8 @@ Without one of the two, a reviewer refuses the change.
 - **macOS, Windows, Linux, watchOS and tvOS app hosts.** They follow the beta. A change to shared
   code keeps them compiling where they compile today; nothing is built for them, and no check is
   added that only they read.
-- **Direct3D 12.** Games reach Metal, Vulkan and the web's command ring first (D9).
+- **Direct3D 12.** Games reach Metal, Vulkan and the web's command ring first (D9). Last commit
+  holding the retired `gpu/d3d12` code: `9b7ab6c51`.
 - **Android controls drawn or native beyond the settled set.** Text input, system dialogs, sheets,
   pickers, `WebView`, haptics, predictive back, dynamic colour and scroll physics are native; boxes,
   text, lists and painted visuals are drawn. Each remaining control is decided by measurement on a

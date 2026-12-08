@@ -51,6 +51,7 @@ pub fn revision_transition_retiring(
         if new
             .get(path)
             .is_some_and(|row| row.total.is_some() || previous.total.is_none())
+            || retired.contains(path.as_str())
         {
             continue;
         }
@@ -59,8 +60,6 @@ pub fn revision_transition_retiring(
             .filter(|&path| previous.total.is_none() || new[path].total.is_some());
         if let Some(covering) = covering {
             *absorbed.entry(covering).or_default() += previous.total.unwrap_or(0) as u128;
-        } else if retired.contains(path.as_str()) {
-            continue;
         } else {
             let ceiling = if previous.total.is_some() {
                 " with a ceiling"

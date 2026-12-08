@@ -754,13 +754,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "exact-game-cells-trial"
-version = "0.1.0"
-dependencies = [
- "exact-game-core",
-]
-
-[[package]]
 name = "exact-game-clips"
 version = "0.1.0"
 dependencies = [
@@ -778,17 +771,6 @@ dependencies = [
  "exact-game-asset",
  "exact-game-clips",
  "exact-game-math",
-]
-
-[[package]]
-name = "exact-game-clusters"
-version = "0.1.0"
-dependencies = [
- "exact-game-core",
- "exact-game-data",
- "exact-gpu-device",
- "exact-gpu-wgpu",
- "pollster",
 ]
 
 [[package]]
@@ -1212,25 +1194,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "exact-game-nav"
-version = "0.1.0"
-dependencies = [
- "exact-game-core",
- "exact-game-data",
- "exact-game-tiles",
-]
-
-[[package]]
-name = "exact-game-net"
-version = "0.1.0"
-dependencies = [
- "exact-game-core",
- "exact-game-data",
- "exact-game-drift",
- "exact-game-replay",
-]
-
-[[package]]
 name = "exact-game-physics-2d"
 version = "0.1.0"
 dependencies = [
@@ -1426,16 +1389,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "exact-game-replay-page"
-version = "0.1.0"
-dependencies = [
- "exact-game-core",
- "exact-game-lantern-field",
- "exact-game-replay",
- "exact-game-web",
-]
-
-[[package]]
 name = "exact-game-rigid-source"
 version = "0.1.0"
 dependencies = [
@@ -1620,17 +1573,6 @@ dependencies = [
  "exact-game-render-core",
  "exact-game-scenario",
  "exact-game-spatial",
- "exact-gpu-device",
- "exact-gpu-wgpu",
- "pollster",
-]
-
-[[package]]
-name = "exact-game-upscale"
-version = "0.1.0"
-dependencies = [
- "exact-game-core",
- "exact-game-data",
  "exact-gpu-device",
  "exact-gpu-wgpu",
  "pollster",

@@ -162,7 +162,6 @@
   {"id": "engine-game-bench-tests", "check": "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-bench"},
   {"id": "engine-game-cairn-tests", "check": "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-cairn"},
   {"id": "engine-game-camera-tests", "check": "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-camera"},
-  {"id": "engine-game-cells-trial-tests", "check": "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-cells-trial"},
   {"id": "engine-game-clips-tests", "check": "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-clips"},
   {"id": "engine-game-collide-tests", "check": "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-collide"},
   {"id": "engine-game-compare-browser-instructions", "check": "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-compare-browser --test instructions"},
