@@ -781,11 +781,14 @@ final class Tier2StressLabView: UIView, UIScrollViewDelegate {
   }
 
   private func updateHud(reflowMs: Double, totalLines: Int) {
-    let shownFps = sweeping ? Int(emaFps.rounded()) : Int(min(60, 1000.0 / max(16.67, reflowMs)).rounded())
+    let shownFps =
+      sweeping ? Int(emaFps.rounded()) : Int(min(60, 1000.0 / max(16.67, reflowMs)).rounded())
     fpsLabel.text = "\(shownFps) FPS"
     let color: UIColor =
       reflowMs <= 14.0 ? .systemGreen : (reflowMs <= 25.0 ? .systemOrange : .systemRed)
-    fpsLabel.textColor = sweeping ? (shownFps >= 55 ? .systemGreen : (shownFps >= 35 ? .systemOrange : .systemRed)) : color
+    fpsLabel.textColor =
+      sweeping
+      ? (shownFps >= 55 ? .systemGreen : (shownFps >= 35 ? .systemOrange : .systemRed)) : color
 
     let usPerPara = (reflowMs * 1000.0) / Double(max(1, paraCount))
     statsLabel.text = String(
@@ -871,7 +874,8 @@ final class Tier2StressLabView: UIView, UIScrollViewDelegate {
           exactText: String(format: "%.1f µs/p", r.exactResizeUs),
           appleText: String(format: "%.1f µs/p", r.appleResizeUs),
           ratio: r.appleResizeUs / max(0.001, r.exactResizeUs),
-          unitNote: "\(r.paras) paras × \(r.widths) widths (\(r.linesExact) vs \(r.linesApple) lines)"
+          unitNote:
+            "\(r.paras) paras × \(r.widths) widths (\(r.linesExact) vs \(r.linesApple) lines)"
         ))
       benchStack.addArrangedSubview(
         makeBenchCard(
