@@ -314,6 +314,7 @@ impl MeshBuilder {
     }
 
     /// Appends a tapered cylinder / frustum between `base` and `top`.
+    #[allow(clippy::too_many_arguments)]
     pub fn add_tapered_cylinder(
         &mut self,
         base: Vec3,
@@ -398,6 +399,7 @@ impl MeshBuilder {
 
     /// Appends a parabolic sagging wire/cable between `p0` and `p1` using
     /// rotation-minimizing parallel-transport frames so tubes never twist or pinch.
+    #[allow(clippy::too_many_arguments)]
     pub fn add_sagging_wire(
         &mut self,
         p0: Vec3,
@@ -447,7 +449,7 @@ impl MeshBuilder {
 
         let stride = sides + 1;
         let base = self.vertices.len() as u32;
-        for i in 0..pts.len() {
+        for (i, &center) in pts.iter().enumerate() {
             let t = tangent_at(i);
             if i > 0 {
                 let axis = t_prev.cross(t);
@@ -465,7 +467,7 @@ impl MeshBuilder {
                 let ang = TAU * (s as f32 / sides as f32);
                 let n = (u * ang.cos() + v * ang.sin()).normalize_or_zero();
                 self.vertices
-                    .push(Vertex::new(pts[i] + n * radius, n).colour(colour));
+                    .push(Vertex::new(center + n * radius, n).colour(colour));
             }
         }
         for i in 0..segments {
@@ -479,8 +481,8 @@ impl MeshBuilder {
         self
     }
 
-    /// Appends a wind-sculpted multi-lobe organic foliage crown with upward/sunward
-    /// vertex colour gradient and outward-biased normals for lush tree silhouettes.
+    /// Appends a wind-sculpted airy multi-tuft organic foliage crown made of
+    /// crisp crossed ruffled leaf sprigs so sky and sunlight filter between twigs.
     #[allow(clippy::too_many_arguments)]
     pub fn add_foliage_cluster(
         &mut self,
@@ -515,60 +517,62 @@ impl MeshBuilder {
                 (a + (b - a) * t).round().clamp(0.0, 255.0) as u8
             })
         };
+        // Delicate, fine-scale crossed leaf sprigs so foreground trees read as realistic
+        // feathery backlit branches & leaves instead of chunky diamonds.
+        let tufts_per_lobe = 28u32;
         for l in 0..lobes {
             let frac = l as f32 / lobes as f32;
-            let phi = frac * TAU * 1.618_034 + rand01() * 0.5;
-            let elev = (rand01() * 1.5 - 0.55).clamp(-0.6, 0.95);
+            let phi = frac * TAU * 1.618_034 + rand01() * 0.75;
+            let elev = (rand01() * 1.45 - 0.48).clamp(-0.52, 0.94);
             let dist = if l == 0 {
-                0.0
+                radius * 0.12
             } else {
-                radius * (0.28 + 0.52 * rand01())
+                radius * (0.24 + 0.50 * rand01())
             };
-            let lobe_r = radius * (0.48 + 0.34 * rand01());
-            let h_norm = ((elev + 0.6) / 1.55).clamp(0.0, 1.0);
+            let h_norm = ((elev + 0.52) / 1.46).clamp(0.0, 1.0);
             let lobe_c = center
                 + Vec3::new(
-                    phi.cos() * dist + lean_xz[0] * (0.35 + h_norm * 0.9),
-                    elev * radius * 0.68,
-                    phi.sin() * dist + lean_xz[1] * (0.35 + h_norm * 0.9),
+                    phi.cos() * dist + lean_xz[0] * (0.26 + h_norm * 0.88),
+                    elev * radius * 0.66,
+                    phi.sin() * dist + lean_xz[1] * (0.26 + h_norm * 0.88),
                 );
-            let stacks = 4u32;
-            let slices = 7u32;
-            let start = self.vertices.len() as u32;
-            for st in 0..=stacks {
-                let v = st as f32 / stacks as f32;
-                let theta = std::f32::consts::PI * v;
-                let sin_t = theta.sin();
-                let cos_t = theta.cos();
-                for sl in 0..=slices {
-                    let u = sl as f32 / slices as f32;
-                    let az = TAU * u;
-                    let dir = Vec3::new(sin_t * az.cos(), cos_t, sin_t * az.sin());
-                    let bump = 0.84 + 0.32 * (az * 3.0 + theta * 2.0 + l as f32).sin().abs();
-                    let stretch = Vec3::new(1.12, 0.86, 1.12);
-                    let pos = lobe_c
-                        + Vec3::new(dir.x * stretch.x, dir.y * stretch.y, dir.z * stretch.z)
-                            * (lobe_r * bump);
-                    let grad = ((pos.y - (center.y - radius)) / (2.0 * radius)).clamp(0.0, 1.0);
-                    let out_n =
-                        (pos - (center - Vec3::new(0.0, radius * 0.25, 0.0))).normalize_or_zero();
-                    self.vertices
-                        .push(Vertex::new(pos, out_n).colour(blend_rgba(grad)));
-                }
-            }
-            let row = slices + 1;
-            for st in 0..stacks {
-                for sl in 0..slices {
-                    let a = start + st * row + sl;
-                    let b = a + 1;
-                    let c = a + row;
-                    let d = c + 1;
-                    if st > 0 {
-                        self.indices.extend([a, c, b]);
-                    }
-                    if st + 1 < stacks {
-                        self.indices.extend([b, c, d]);
-                    }
+            for _ in 0..tufts_per_lobe {
+                let ta = rand01() * TAU;
+                let te = rand01() * 2.0 - 1.0;
+                let tr = radius * (0.05 + 0.25 * rand01());
+                let tc = lobe_c
+                    + Vec3::new(
+                        ta.cos() * (1.0 - te * te).sqrt() * tr,
+                        te * tr * 0.68,
+                        ta.sin() * (1.0 - te * te).sqrt() * tr,
+                    );
+                let sz = radius * (0.042 + 0.048 * rand01());
+                let yaw = rand01() * TAU;
+                let pitch = (rand01() - 0.5) * 1.3;
+                let roll = (rand01() - 0.5) * 1.3;
+                let rot = Quat::from_axis_angle(Vec3::Y, yaw)
+                    * Quat::from_axis_angle(Vec3::X, pitch)
+                    * Quat::from_axis_angle(Vec3::Z, roll);
+                let out_dir =
+                    (tc - (center - Vec3::new(0.0, radius * 0.3, 0.0))).normalize_or_zero();
+                let grad = (((tc.y - (center.y - radius * 0.9)) / (1.85 * radius)) * 0.62
+                    + ((-out_dir.x * 0.55 + out_dir.y * 0.45) * 0.5 + 0.25) * 0.38)
+                    .clamp(0.0, 1.0);
+                let col = blend_rgba(grad);
+                for plane in 0..2 {
+                    let p_rot = if plane == 0 {
+                        rot
+                    } else {
+                        rot * Quat::from_axis_angle(Vec3::Y, std::f32::consts::FRAC_PI_2)
+                    };
+                    let p0 = tc + p_rot.rotate(Vec3::new(0.0, -sz * 0.88, 0.0));
+                    let p1 = tc + p_rot.rotate(Vec3::new(sz * 0.68, -sz * 0.05, sz * 0.14));
+                    let p2 = tc + p_rot.rotate(Vec3::new(0.0, sz * 0.95, -sz * 0.12));
+                    let p3 = tc + p_rot.rotate(Vec3::new(-sz * 0.68, sz * 0.05, sz * 0.14));
+                    let n_f = (out_dir * 0.65 + p_rot.rotate(Vec3::Z) * 0.35).normalize_or_zero();
+                    let n_b = (out_dir * 0.65 - p_rot.rotate(Vec3::Z) * 0.35).normalize_or_zero();
+                    self.push_quad(p0, p1, p2, p3, n_f, col);
+                    self.push_quad(p0, p3, p2, p1, n_b, col);
                 }
             }
         }

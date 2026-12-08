@@ -233,7 +233,7 @@ fn sky_and_vortex_validate_coexist_with_bloom_and_occlude_foreground() {
 }
 
 #[test]
-fn w1_vortex_refuses_non_positive_radius_height_and_density() {
+fn seeded_invalid_vortex_parameters_are_refused() {
     assert!(VolumetricVortex::default().validate().is_ok());
 
     let bad_r = VolumetricVortex {

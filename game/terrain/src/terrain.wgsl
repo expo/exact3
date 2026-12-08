@@ -127,14 +127,15 @@ fn terr_shade(in: TerrainOut, shadow_sunlit: f32) -> vec4f {
     let rut_mask = exp(-(rut_dist * rut_dist) / (rut_w * rut_w * 1.15)) * road_mask;
     let center_strip = (1.0 - smoothstep(0.0, rut_off * 0.72, dx)) * road_mask;
     let streak = terr_noise(vec2f(xz.x * 2.8, xz.y * 0.22));
-    let gravel = terr_fbm(xz * 3.8) * micro_fade + 0.5 * (1.0 - micro_fade);
-    let pebbles = terr_noise(xz * 14.0) * micro_fade + 0.5 * (1.0 - micro_fade);
+    let gravel = terr_fbm(xz * 7.2) * micro_fade + 0.5 * (1.0 - micro_fade);
+    let pebbles = terr_noise(xz * 26.0) * micro_fade + 0.5 * (1.0 - micro_fade);
+    let rut_grooves = terr_noise(vec2f(xz.x * 11.0, xz.y * 0.35)) * micro_fade + 0.5 * (1.0 - micro_fade);
 
-    // Roadbed albedo: compacted earth, darker wheel tracks, warm dusty gravel center & pebbles.
-    var road_albedo = mix(road_col * (0.86 + 0.28 * macro_n), rut_col * (0.82 + 0.26 * streak), rut_mask * 0.82);
-    road_albedo = mix(road_albedo, verge_col * 0.82, center_strip * smoothstep(0.42, 0.78, macro_n) * 0.52);
-    road_albedo *= 0.84 + 0.32 * gravel;
-    road_albedo = mix(road_albedo, road_col * 1.38, smoothstep(0.76, 0.94, pebbles) * micro_fade * 0.42);
+    // Roadbed albedo: warm dusty sienna clay, rich compacted wheel tracks, crisp pebbles & center grass strip.
+    var road_albedo = mix(road_col * (0.76 + 0.44 * macro_n), rut_col * (0.74 + 0.42 * streak * rut_grooves), rut_mask * 0.86);
+    road_albedo = mix(road_albedo, verge_col * 0.75, center_strip * smoothstep(0.40, 0.74, macro_n) * 0.68);
+    road_albedo *= 0.74 + 0.52 * gravel;
+    road_albedo = mix(road_albedo, road_col * 1.56, smoothstep(0.72, 0.91, pebbles) * micro_fade * 0.58);
 
     // Prairie soil / stubble & roadside grass verge.
     let field_mottle = terr_fbm(xz * 0.09 + vec2f(7.1, -3.4)) * mid_fade + 0.5 * (1.0 - mid_fade);

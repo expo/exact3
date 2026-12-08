@@ -31,6 +31,10 @@ fn vortex_params(payload: u32) -> array<vec4f, 8> {
     return values;
 }
 
+fn vortex_px_jitter(px: vec2f) -> f32 {
+    return fract(0.5 + 0.754877666 * px.x + 0.569840291 * px.y);
+}
+
 fn vortex_det(a: vec3f, b: vec3f, c: vec3f) -> f32 {
     return dot(a, cross(b, c));
 }
@@ -76,16 +80,29 @@ fn vortex_noise3(p: vec3f) -> f32 {
 
 fn vortex_fbm3(p: vec3f) -> f32 {
     var v = 0.0;
+    var a = 0.52;
+    var q = p;
+    for (var i = 0; i < 5; i++) {
+        v += a * vortex_noise3(q);
+        q = vec3f(
+            q.x * 1.66 - q.z * 1.22,
+            q.y * 2.05 + 5.7,
+            q.x * 1.22 + q.z * 1.66,
+        ) + vec3f(11.3, 7.9, 17.4);
+        a *= 0.49;
+    }
+    return v;
+}
+
+fn vortex_billow3(p: vec3f) -> f32 {
+    var v = 0.0;
     var a = 0.54;
     var q = p;
     for (var i = 0; i < 4; i++) {
-        v += a * vortex_noise3(q);
-        q = vec3f(
-            q.x * 1.68 - q.z * 1.18,
-            q.y * 2.04 + 5.7,
-            q.x * 1.18 + q.z * 1.68,
-        ) + vec3f(11.3, 7.9, 17.4);
-        a *= 0.48;
+        let n = 1.0 - abs(vortex_noise3(q) * 2.0 - 1.0);
+        v += a * (n * n);
+        q = vec3f(q.x * 1.72 - q.z * 1.15, q.y * 2.08 + 3.1, q.x * 1.15 + q.z * 1.72) + vec3f(6.7, 2.3, 12.1);
+        a *= 0.46;
     }
     return v;
 }
@@ -93,6 +110,14 @@ fn vortex_fbm3(p: vec3f) -> f32 {
 fn vortex_hg(cos_theta: f32, g: f32) -> f32 {
     let g2 = g * g;
     return (1.0 - g2) / (12.5663706 * pow(max(1.0 + g2 - 2.0 * g * cos_theta, 1e-4), 1.5));
+}
+
+fn vortex_bound_radius(p: array<vec4f, 8>) -> f32 {
+    let top_r = p[1].x;
+    let sway_amp = p[1].w;
+    let dust_r = p[4].w;
+    let wall_r = p[6].y;
+    return max(max(top_r + sway_amp + 26.0, dust_r * 1.16), wall_r * 1.05);
 }
 
 fn vortex_bound_hit(ro: vec3f, rd: vec3f, origin: vec3f, radius: f32, y_min: f32, y_max: f32) -> vec2f {
@@ -125,13 +150,14 @@ fn vortex_bound_hit(ro: vec3f, rd: vec3f, origin: vec3f, radius: f32, y_min: f32
 }
 
 fn vortex_spine_xz(y_norm: f32, sway_amp: f32, time_s: f32) -> vec2f {
-    let bend = sin(y_norm * 3.14159265 * 1.15 + 0.35) * sway_amp * (0.35 + 0.65 * y_norm);
-    let wobble_x = sin(y_norm * 4.5 - time_s * 0.42) * sway_amp * 0.28 * y_norm;
-    let wobble_z = cos(y_norm * 3.8 - time_s * 0.36) * sway_amp * 0.24 * y_norm;
-    return vec2f(-bend * 0.55 + wobble_x, wobble_z);
+    // Powerful sinuous supercell funnel leaning slightly left toward upper mesocyclone!
+    let bend_x = -sin(y_norm * 3.14159265 * 0.88) * sway_amp * (0.22 + 0.78 * y_norm)
+        + sin(y_norm * 5.0 - time_s * 0.42) * sway_amp * 0.14 * y_norm;
+    let bend_z = cos(y_norm * 3.6 - time_s * 0.35) * sway_amp * 0.14 * y_norm;
+    return vec2f(bend_x, bend_z);
 }
 
-// Evaluates `(total_density, dust_fraction, cloud_fraction)` at world point `pos`.
+// Evaluates `(total_density, dust_fraction, wall_fraction)` at world point `pos`.
 fn vortex_sample(pos: vec3f, p: array<vec4f, 8>, time_s: f32) -> vec3f {
     let origin = p[0].xyz;
     let base_r = max(p[0].w, 1.0);
@@ -146,52 +172,66 @@ fn vortex_sample(pos: vec3f, p: array<vec4f, 8>, time_s: f32) -> vec3f {
     let wall_r = max(p[6].y, top_r);
 
     let y = pos.y - origin.y;
-    if (y < -2.0 || y > height * 1.48) {
+    if (y < -4.0 || y > height * 1.48) {
         return vec3f(0.0);
     }
-    let y_norm = clamp(y / height, 0.0, 1.35);
+    let y_norm = clamp(y / height, 0.0, 1.38);
     let spine = vortex_spine_xz(min(y_norm, 1.0), sway_amp, time_s);
     let rel = pos.xz - (origin.xz + spine);
     let dist = length(rel);
     let ang = atan2(rel.y, rel.x);
 
-    // Helical spinning coordinates for striated tornado condensation ribs.
-    let spin = time_s * 0.85;
+    // Helical spinning coordinates for dramatic sculpted cauliflower cloud rolls & diagonal vortex ribs!
+    let spin = time_s * 0.75;
     let helix_ang = ang + y_norm * twist - spin;
     let swirl_p = vec3f(
-        cos(helix_ang) * (dist * 0.055),
-        y * 0.042 - time_s * 0.22,
-        sin(helix_ang) * (dist * 0.055),
+        cos(helix_ang) * (dist * 0.082),
+        y * 0.064 - time_s * 0.24,
+        sin(helix_ang) * (dist * 0.082),
     );
-    let billow_n = vortex_fbm3(swirl_p + vec3f(0.0, y_norm * 2.4, 0.0));
-    let rib_n = 0.5 + 0.5 * sin(helix_ang * 3.0 + billow_n * 5.2 + y_norm * 9.0);
+    let billow = vortex_billow3(swirl_p * 1.15 + vec3f(0.0, y_norm * 2.2, 0.0));
+    let fbm = vortex_fbm3(swirl_p * 1.85 + vec3f(4.2, -time_s * 0.18, 9.1));
+    let fine_wisps = vortex_noise3(swirl_p * 4.5 + vec3f(time_s * 0.3, -y * 0.12, 2.7));
+    let ribs = 0.5 + 0.5 * sin(helix_ang * 2.5 + billow * 4.8 + y_norm * 11.5);
 
-    // Trumpet-flared supercell funnel radius profile.
-    let flare = pow(clamp(y_norm, 0.0, 1.0), 1.55);
-    let upper_flare = pow(max(y_norm - 0.58, 0.0) / 0.42, 2.2) * (wall_r * 0.45);
-    let funnel_r = mix(base_r, top_r, flare) + upper_flare + (billow_n - 0.48) * mix(10.0, 26.0, flare);
-    let funnel_edge = 1.0 - smoothstep(funnel_r * 0.52, funnel_r * 1.18, dist);
-    let funnel_v_env = smoothstep(-2.0, 5.0, y) * smoothstep(height * 1.36, height * 0.92, y);
-    let funnel_d = funnel_edge * funnel_v_env * (0.62 + 0.58 * billow_n) * (0.78 + 0.34 * rib_n);
+    // Iconic supercell profile: dark wide grounding base, muscular tapering mid-column,
+    // billowing dramatic flare upward into the parent mesocyclone wall cloud!
+    let flare = pow(clamp(y_norm, 0.0, 1.0), 1.65);
+    let base_flare = exp(-y_norm * 8.5) * (base_r * 0.42);
+    let upper_flare = pow(max(y_norm - 0.54, 0.0) / 0.46, 2.1) * (wall_r * 0.44);
+    let puff_disp = (billow - 0.42) * mix(8.5, 22.0, flare) + (fbm - 0.5) * mix(5.5, 14.0, flare);
+    let funnel_r = mix(base_r, top_r, flare) + base_flare + upper_flare + puff_disp;
 
-    // Overhead supercell mesocyclone wall-cloud collar joining sky cloud deck.
-    let wall_rel = pos.xz - (origin.xz + vortex_spine_xz(1.0, sway_amp, time_s));
+    // Dense solid turbulent storm core + ragged backlit swirling cauliflower outer clouds!
+    let core_solid = 1.0 - smoothstep(funnel_r * 0.46, funnel_r * 0.94, dist);
+    let outer_billows = (1.0 - smoothstep(funnel_r * 0.72, funnel_r * 1.28, dist))
+        * smoothstep(0.32, 0.84, billow * 0.7 + fine_wisps * 0.3);
+    // Keep dense ALL THE WAY down into the road horizon (`y >= -4`) so the base is dark & massive!
+    let funnel_v_env = smoothstep(-4.0, 0.5, y) * smoothstep(height * 1.42, height * 0.90, y);
+    let funnel_d = (core_solid * (1.05 + 0.60 * billow) + outer_billows * 0.75)
+        * (0.76 + 0.44 * ribs)
+        * funnel_v_env;
+
+    // Sculpted overhead mesocyclone wall cloud seamlessly tying the funnel into the sky deck.
+    let wall_rel = pos.xz - (origin.xz + vortex_spine_xz(0.95, sway_amp, time_s));
     let wall_dist = length(wall_rel);
-    let wall_n = vortex_fbm3(vec3f(wall_rel.x * 0.014 - time_s * 0.04, y * 0.025, wall_rel.y * 0.014 + time_s * 0.03));
-    let wall_r_eff = wall_r * (0.72 + 0.48 * wall_n);
-    let wall_rad_env = 1.0 - smoothstep(wall_r_eff * 0.35, wall_r_eff, wall_dist);
-    let wall_v_env = smoothstep(wall_h - 32.0, wall_h + 26.0, y) * smoothstep(height * 1.46, wall_h + 52.0, y);
-    let wall_d = wall_rad_env * wall_v_env * (0.45 + 0.85 * wall_n) * 0.68;
+    let wall_p = vec3f(wall_rel.x * 0.026 - time_s * 0.05, y * 0.042, wall_rel.y * 0.026 + time_s * 0.03);
+    let wall_b = vortex_billow3(wall_p);
+    let wall_r_eff = wall_r * (0.68 + 0.48 * wall_b);
+    let wall_rad_env = 1.0 - smoothstep(wall_r_eff * 0.28, wall_r_eff, wall_dist);
+    let wall_v_env = smoothstep(wall_h - 22.0, wall_h + 18.0, y) * smoothstep(height * 1.46, wall_h + 44.0, y);
+    let wall_d = wall_rad_env * wall_v_env * (0.58 + 0.95 * wall_b) * 0.82;
 
-    // Billowing ground debris & dust skirt around the touchdown base.
+    // Wide churning dark-brown & warm-ochre ground debris/dust collar hugging the horizon!
     let dust_rel = pos.xz - origin.xz;
     let dust_dist = length(dust_rel);
     let dust_ang = atan2(dust_rel.y, dust_rel.x) - time_s * 0.65;
-    let dust_n = vortex_fbm3(vec3f(cos(dust_ang) * dust_dist * 0.048, y * 0.075 - time_s * 0.25, sin(dust_ang) * dust_dist * 0.048));
-    let dust_r_eff = dust_r * (0.75 + 0.45 * dust_n) * (1.0 - clamp(y / dust_h, 0.0, 1.0) * 0.45);
-    let dust_rad_env = 1.0 - smoothstep(dust_r_eff * 0.32, dust_r_eff, dust_dist);
-    let dust_v_env = smoothstep(-1.5, 3.5, y) * smoothstep(dust_h * 1.25, dust_h * 0.18, y);
-    let dust_d = dust_rad_env * dust_v_env * (0.42 + 0.88 * dust_n) * 0.72;
+    let dust_p = vec3f(cos(dust_ang) * dust_dist * 0.062, y * 0.095 - time_s * 0.28, sin(dust_ang) * dust_dist * 0.062);
+    let dust_b = vortex_billow3(dust_p);
+    let dust_r_eff = dust_r * (0.72 + 0.48 * dust_b) * (1.0 - clamp(y / dust_h, 0.0, 1.0) * 0.48);
+    let dust_rad_env = 1.0 - smoothstep(dust_r_eff * 0.25, dust_r_eff, dust_dist);
+    let dust_v_env = smoothstep(-3.0, 1.0, y) * smoothstep(dust_h * 1.18, dust_h * 0.14, y);
+    let dust_d = dust_rad_env * dust_v_env * (0.55 + 0.95 * dust_b) * 0.95;
 
     let total = (funnel_d + wall_d + dust_d) * base_density;
     if (total <= 1e-6) {
@@ -206,14 +246,10 @@ fn vortex_march(ro: vec3f, rd: vec3f, scene_dist: f32, px_f: vec2f, p: array<vec
         return vec4f(0.0, 0.0, 0.0, 1.0);
     }
     let origin = p[0].xyz;
-    let top_r = p[1].x;
     let height = p[1].y;
-    let sway_amp = p[1].w;
-    let dust_r = p[4].w;
-    let wall_r = p[6].y;
-    let bound_r = max(max(top_r + sway_amp + 55.0, dust_r * 1.35), wall_r * 1.15);
+    let bound_r = vortex_bound_radius(p);
 
-    let hit = vortex_bound_hit(ro, rd, origin, bound_r, origin.y - 2.0, origin.y + height * 1.48);
+    let hit = vortex_bound_hit(ro, rd, origin, bound_r, origin.y - 4.0, origin.y + height * 1.48);
     if (hit.y <= hit.x || hit.x >= scene_dist) {
         return vec4f(0.0, 0.0, 0.0, 1.0);
     }
@@ -234,18 +270,18 @@ fn vortex_march(ro: vec3f, rd: vec3f, scene_dist: f32, px_f: vec2f, p: array<vec
     let haze_rgb = max(p[7].xyz, vec3f(0.0));
     let time_s = (f32(exact_globals.time.x) + f32(exact_globals.time.z) / 256.0) / tick_hz;
 
-    let steps = 36;
+    let steps = 72;
     let dt = (t_end - t_start) / f32(steps);
-    let jitter = fract(52.9829189 * fract(dot(px_f, vec2f(0.06711056, 0.00583715))));
+    let jitter = vortex_px_jitter(px_f);
     let cos_theta = dot(rd, sun_dir);
-    let hg = mix(0.28 + vortex_hg(cos_theta, -0.25) * 0.7, vortex_hg(cos_theta, 0.68) * silver * 1.9, 0.55);
+    let hg = mix(0.22 + vortex_hg(cos_theta, -0.25) * 0.50, vortex_hg(cos_theta, 0.68) * silver * 2.2, 0.58);
 
     var trans = 1.0;
     var scatter = vec3f(0.0);
-    let sun_step = max(p[0].w * 0.75, 10.0);
+    let sun_step = max(p[0].w * 0.55, 7.0);
 
     for (var i = 0; i < steps; i++) {
-        if (trans < 0.015) {
+        if (trans < 0.008) {
             break;
         }
         let t = t_start + (f32(i) + jitter) * dt;
@@ -256,31 +292,33 @@ fn vortex_march(ro: vec3f, rd: vec3f, scene_dist: f32, px_f: vec2f, p: array<vec
             let dust_w = smp.y;
             let wall_w = smp.z;
 
-            // 3-step self-shadow optical depth march toward the low golden sun.
+            // 4-step sun optical-depth self-shadowing + crisp finite-diff billowing relief!
             var tau_sun = 0.0;
+            let d_sun1 = vortex_sample(pos + sun_dir * (sun_step * 0.28), p, time_s).x;
+            tau_sun += d_sun1 * (sun_step * 0.32);
             for (var j = 1; j <= 3; j++) {
                 let sp = pos + sun_dir * (sun_step * f32(j) * 0.72);
                 tau_sun += vortex_sample(sp, p, time_s).x * (sun_step * 0.72);
             }
-            let sun_trans = exp(-tau_sun * 1.55);
-            let multi = 0.24 * exp(-tau_sun * 0.30);
-            let powder = mix(0.38, 1.0, 1.0 - exp(-dens * dt * 2.2));
+            let sun_trans = exp(-tau_sun * 2.95);
+            let multi = 0.12 * exp(-tau_sun * 0.52);
+            let slope_lit = clamp((dens - d_sun1) / max(dens, 1e-4) * 1.65 + 0.30, 0.0, 1.45);
+            let powder = mix(0.24, 1.0, 1.0 - exp(-dens * dt * 3.0));
 
-            // Base albedo tint: dark charcoal funnel core vs warmer sunlit dust skirt.
             let y_frac = clamp((pos.y - origin.y) / max(height, 1.0), 0.0, 1.0);
+            // Deep ominous dark charcoal-umber funnel core vs turbulent dusty base!
+            let core_shade = mix(core_rgb * 0.65, core_rgb * 1.08, y_frac);
             let ambient_col = mix(
-                mix(core_rgb * (0.78 + 0.35 * y_frac), dust_rgb * 0.78, dust_w),
+                mix(core_shade, dust_rgb * 0.45, dust_w),
                 core_rgb * 1.15,
-                wall_w * 0.5,
+                wall_w * 0.40,
             );
-            let lit_direct = sun_rgb * ((sun_trans * powder + multi) * hg * mix(1.0, 1.35, dust_w));
-            // Subtle warm ground bounce into the lower funnel & dust skirt.
-            let ground_bounce = dust_rgb * ((1.0 - y_frac) * 0.24);
-            var col = ambient_col + lit_direct + ground_bounce;
+            let lit_direct = sun_rgb * ((sun_trans * powder * slope_lit + multi) * hg * mix(1.0, 1.22, dust_w));
+            let right_fill = vec3f(core_rgb.x * 0.5, core_rgb.y * 0.65, core_rgb.z * 0.95) * (0.24 * (1.0 - sun_trans));
+            var col = ambient_col + lit_direct + right_fill;
 
-            // In-volume aerial perspective so distant tornado blacks sit inside the prairie haze.
             if (haze_density > 1e-6) {
-                let fog_t = clamp(1.0 - exp(-haze_density * t * exp(-max(pos.y, 0.0) * 0.008)), 0.0, 0.62);
+                let fog_t = clamp(1.0 - exp(-haze_density * t * exp(-max(pos.y, 0.0) * 0.012)), 0.0, 0.22);
                 col = mix(col, haze_rgb, fog_t);
             }
 
@@ -299,14 +337,11 @@ fn vortex_raymarch(in: VortexVertex) -> @location(0) vec4f {
     if (p[7].w <= 0.5 || p[2].w <= 0.0) {
         return vec4f(0.0, 0.0, 0.0, 1.0);
     }
-    // Use interpolated vertex UV (never exact_globals.viewport, which holds full-res pixels!).
     let uv = clamp(in.uv, vec2f(0.0), vec2f(1.0));
     let full_dim = vec2i(textureDimensions(post_depth));
     let limit = max(full_dim - vec2i(1), vec2i(0));
     let base_px = clamp(vec2i(uv * vec2f(full_dim)), vec2i(0), limit);
 
-    // Take MIN of 2x2 reversed-Z depth taps (farthest background) so sky pixels adjacent
-    // to thin poles, power lines, and branches keep full vortex radiance with zero halos.
     let d00 = textureLoad(post_depth, base_px, 0);
     let d10 = textureLoad(post_depth, min(base_px + vec2i(1, 0), limit), 0);
     let d01 = textureLoad(post_depth, min(base_px + vec2i(0, 1), limit), 0);
@@ -354,11 +389,9 @@ fn vortex_composite(in: VortexVertex) -> @location(0) vec4f {
     let rd = normalize(far.xyz * near.w - near.xyz * far.w);
 
     let origin = p[0].xyz;
-    let bound_r = max(max(p[1].x + p[1].w + 55.0, p[4].w * 1.35), p[6].y * 1.15);
-    let bhit = vortex_bound_hit(ro, rd, origin, bound_r, origin.y - 2.0, origin.y + p[1].y * 1.48);
+    let bound_r = vortex_bound_radius(p);
+    let bhit = vortex_bound_hit(ro, rd, origin, bound_r, origin.y - 4.0, origin.y + p[1].y * 1.48);
 
-    // Exact full-res foreground occluder mask: any opaque pixel in front of the vortex
-    // bounding cylinder receives zero vortex radiance and T = 1.0 (zero edge bleed!).
     var occluded = false;
     if (depth > 1e-5) {
         let hit = vortex_point(m, ndc, depth);
@@ -371,24 +404,25 @@ fn vortex_composite(in: VortexVertex) -> @location(0) vec4f {
 
     var vol = vec4f(0.0, 0.0, 0.0, 1.0);
     if (!occluded && bhit.y > bhit.x) {
-        // Depth-aware 2x2 bilinear textureLoad upsample (filtered: false, Vulkan-safe).
         let half_dim = vec2i(textureDimensions(vortex_half));
         let half_max = max(half_dim - vec2i(1), vec2i(0));
         let fcoord = uv * vec2f(half_dim) - vec2f(0.5);
-        let i0 = clamp(vec2i(floor(fcoord)), vec2i(0), half_max);
-        let i1 = min(i0 + vec2i(1), half_max);
-        let frac = clamp(fcoord - floor(fcoord), vec2f(0.0), vec2f(1.0));
-
-        let c00 = textureLoad(vortex_half, i0, 0);
-        let c10 = textureLoad(vortex_half, vec2i(i1.x, i0.y), 0);
-        let c01 = textureLoad(vortex_half, vec2i(i0.x, i1.y), 0);
-        let c11 = textureLoad(vortex_half, i1, 0);
-
-        let w00 = (1.0 - frac.x) * (1.0 - frac.y);
-        let w10 = frac.x * (1.0 - frac.y);
-        let w01 = (1.0 - frac.x) * frac.y;
-        let w11 = frac.x * frac.y;
-        vol = c00 * w00 + c10 * w10 + c01 * w01 + c11 * w11;
+        let ic = clamp(vec2i(round(fcoord)), vec2i(0), half_max);
+        // Smooth 3x3 Gaussian reconstruction filter on half-res volumetric scatter/transmittance
+        // removes all sub-pixel raymarch noise while full-res `occluded` keeps foreground edges crisp!
+        var acc = vec4f(0.0);
+        var wsum = 0.0;
+        let sub = fcoord - vec2f(ic);
+        for (var oy = -1; oy <= 1; oy++) {
+            for (var ox = -1; ox <= 1; ox++) {
+                let sp = clamp(ic + vec2i(ox, oy), vec2i(0), half_max);
+                let delta = vec2f(f32(ox), f32(oy)) - sub;
+                let w = exp(-dot(delta, delta) * 0.68);
+                acc += textureLoad(vortex_half, sp, 0) * w;
+                wsum += w;
+            }
+        }
+        vol = acc / max(wsum, 1e-5);
     }
 
     let out_rgb = lin * clamp(vol.a, 0.0, 1.0) + vol.rgb;

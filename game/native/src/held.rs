@@ -410,7 +410,96 @@ pub fn json(drawn: &Drawn) -> String {
     let head = format!("\"tick\":{tick},\"hash\":\"{hash:016x}\",\"pixels\":{pixels:?}");
     let (frames, colours) = (join(frames.collect()), join(colours.collect()));
     let records = join(records.collect());
-    format!("{{{head},\"frames\":[{frames}],\"colours\":[{colours}],\"records\":[{records}]}}")
+    let metrics = drawn.picture.as_deref().map_or_else(String::new, |pic| {
+        let m = frame_metrics(pic, pixels[0], pixels[1]);
+        format!(
+            ",\"metrics\":{{\"mean_luma\":{:.3},\"p5\":{:.1},\"p50\":{:.1},\"p95\":{:.1},\"p99\":{:.1},\"clipped_pct\":{:.3},\"left_mean_luma\":{:.3},\"right_mean_luma\":{:.3}}}",
+            m.mean_luma, m.p5, m.p50, m.p95, m.p99, m.clipped_pct, m.left_mean_luma, m.right_mean_luma
+        )
+    });
+    format!(
+        "{{{head},\"frames\":[{frames}],\"colours\":[{colours}],\"records\":[{records}]{metrics}}}"
+    )
+}
+/// Display-referred RGBA frame luminance and clipping diagnostics computed from
+/// a held offscreen screenshot (LLP 1228.004 D1).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FrameMetrics {
+    pub mean_luma: f32,
+    pub p5: f32,
+    pub p50: f32,
+    pub p95: f32,
+    pub p99: f32,
+    pub clipped_pct: f32,
+    pub left_mean_luma: f32,
+    pub right_mean_luma: f32,
+}
+
+/// Computes Rec.709 display-referred luminance percentiles (`0..=255`), hard-clip
+/// percentage (`rgb == [255, 255, 255]`), and left-vs-right mean luminance.
+pub fn frame_metrics(rgba: &[u8], width: u32, height: u32) -> FrameMetrics {
+    let total = (width as usize).saturating_mul(height as usize);
+    assert!(
+        total > 0 && rgba.len() >= total * 4,
+        "frame_metrics requires at least width * height * 4 RGBA bytes"
+    );
+    let mut hist = [0u64; 256];
+    let mut sum = 0.0f64;
+    let mut left_sum = 0.0f64;
+    let mut right_sum = 0.0f64;
+    let mut left_n = 0u64;
+    let mut right_n = 0u64;
+    let mut clipped = 0u64;
+    let half_w = (width as usize) / 2;
+    for y in 0..height as usize {
+        for x in 0..width as usize {
+            let i = (y * width as usize + x) * 4;
+            let (r, g, b) = (rgba[i], rgba[i + 1], rgba[i + 2]);
+            if r == 255 && g == 255 && b == 255 {
+                clipped += 1;
+            }
+            let luma = 0.2126 * r as f64 + 0.7152 * g as f64 + 0.0722 * b as f64;
+            let bin = (luma.round() as usize).min(255);
+            hist[bin] += 1;
+            sum += luma;
+            if x < half_w {
+                left_sum += luma;
+                left_n += 1;
+            } else {
+                right_sum += luma;
+                right_n += 1;
+            }
+        }
+    }
+    let percentile = |pct: f64| -> f32 {
+        let target = ((total as f64 * pct).ceil() as u64).max(1);
+        let mut acc = 0u64;
+        for (bin, &count) in hist.iter().enumerate() {
+            acc += count;
+            if acc >= target {
+                return bin as f32;
+            }
+        }
+        255.0
+    };
+    FrameMetrics {
+        mean_luma: (sum / total as f64) as f32,
+        p5: percentile(0.05),
+        p50: percentile(0.50),
+        p95: percentile(0.95),
+        p99: percentile(0.99),
+        clipped_pct: (clipped as f64 * 100.0 / total as f64) as f32,
+        left_mean_luma: if left_n > 0 {
+            (left_sum / left_n as f64) as f32
+        } else {
+            0.0
+        },
+        right_mean_luma: if right_n > 0 {
+            (right_sum / right_n as f64) as f32
+        } else {
+            0.0
+        },
+    }
 }
 
 /// An RGBA picture as a PNG of stored (uncompressed) blocks, rows top first.
@@ -513,6 +602,39 @@ pub fn write_seeded(
         drawn,
         &mut crate::durable::Writer::seeded(seed, stop),
     )
+}
+
+#[cfg(test)]
+mod metrics_tests {
+    use super::frame_metrics;
+
+    #[test]
+    fn frame_metrics_reports_luma_percentiles_clipping_and_halves() {
+        // 4x2 image: left half bright warm (240, 200, 120), right half dark (40, 40, 50),
+        // with one clipped white pixel at (0, 0).
+        let mut rgba = Vec::with_capacity(4 * 2 * 4);
+        for y in 0..2 {
+            for x in 0..4 {
+                if x == 0 && y == 0 {
+                    rgba.extend_from_slice(&[255, 255, 255, 255]);
+                } else if x < 2 {
+                    rgba.extend_from_slice(&[240, 200, 120, 255]);
+                } else {
+                    rgba.extend_from_slice(&[40, 40, 50, 255]);
+                }
+            }
+        }
+        let m = frame_metrics(&rgba, 4, 2);
+        assert!((m.clipped_pct - 12.5).abs() < 0.01);
+        assert!(m.left_mean_luma > m.right_mean_luma + 150.0);
+        assert!(m.p99 >= 254.0 && m.p5 <= 42.0);
+        // W1 check: swapping green/blue channel weights would change luma substantially.
+        let green_only = [0u8, 255, 0, 255];
+        let blue_only = [0u8, 0, 255, 255];
+        let mg = frame_metrics(&green_only, 1, 1);
+        let mb = frame_metrics(&blue_only, 1, 1);
+        assert!(mg.mean_luma > 180.0 && mb.mean_luma < 25.0);
+    }
 }
 
 #[cfg(test)]

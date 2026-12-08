@@ -115,7 +115,7 @@ fn fol_eval_blade(vid: u32, payload_idx: u32) -> BladeGeom {
     let road_cx = exact_road_center_x(rz, r1);
     let road_dx = abs(rx - road_cx);
     let edge_jit = (fol_rand(seed, blade_id, 2u) - 0.5) * 0.55;
-    if (road_dx < r0.x + 0.32 + edge_jit) {
+    if (road_dx < r0.x + 0.14 + edge_jit * 0.85) {
         g.culled = true;
         return g;
     }
@@ -165,7 +165,7 @@ fn fol_eval_blade(vid: u32, payload_idx: u32) -> BladeGeom {
 
     let levels = array<f32, 5>(0.0, 0.30, 0.62, 0.84, 1.0);
     // Wheat stalks taper cleanly, then swell slightly at the golden seed head (t = 0.84)!
-    let widths = array<f32, 5>(1.0, 0.82, 0.64, 1.18, 0.0);
+    let widths = array<f32, 5>(0.85, 0.62, 0.45, 1.35, 0.0);
     let lv = seg + select(0u, 1u, is_top);
     let t = levels[lv];
     let half_w = w_base * widths[lv] * 0.5;
@@ -267,13 +267,14 @@ fn fol_shade(in: FoliageOut, front: bool, shadow_sunlit: f32) -> vec4f {
     let is_head = in.uv_rand.w;
 
     // Warm golden wheat stem-to-ear colour gradient with organic per-blade variation.
-    let var_tint = mix(vec3f(0.84, 0.78, 0.70), vec3f(1.18, 1.12, 0.96), r_tint);
+    let patch_wave = 0.84 + 0.30 * sin(in.world.x * 0.14 + in.world.z * 0.09) * cos(in.world.z * 0.11 - in.world.x * 0.06);
+    let var_tint = mix(vec3f(0.76, 0.68, 0.56), vec3f(1.22, 1.14, 0.94), r_tint) * patch_wave;
     var albedo = mix(base_col, tip_col, pow(t, 0.85)) * var_tint;
     // Plump seed ear gets slightly brighter warm cream-gold sheen.
     albedo = mix(albedo, tip_col * vec3f(1.24, 1.16, 0.92), is_head * 0.45);
 
     // Rich root-to-tip analytical AO grounds blades into the prairie floor.
-    let ao = mix(0.22, 1.0, smoothstep(0.0, 0.78, t));
+    let ao = mix(0.075, 1.0, pow(smoothstep(0.0, 0.76, t), 1.12));
 
     let raw_n = normalize(in.normal);
     let n = select(-raw_n, raw_n, front);

@@ -148,16 +148,18 @@ fn exact_cloud_transmittance(
     let axis = normalize(axis_raw + vec2f(select(0.0, 1.0, dot(axis_raw, axis_raw) < 1e-6), 0.0));
     let cloud_base = max(p2.y, 10.0);
     let dy = max(cloud_base - world_pos.y, 0.0);
-    let proj = min(dy / max(toward_sun.y, 0.14), 450.0);
+    let proj = min(dy / max(toward_sun.y, 0.28), 140.0);
     let cloud_xz = world_pos.xz + toward_sun.xz * proj;
     let scale = max(p1.y, 1e-5);
     let drift = axis * (p1.z * time_s * scale);
     let n = exact_cloud_fbm(cloud_xz * scale + drift);
-    let front_d = dot(cloud_xz - p0.xy, axis);
-    let front_mask = smoothstep(-28.0, 58.0, front_d + (n - 0.5) * 42.0) * split;
+    // Anchor the storm-front split directly around origin_xz in world space so low sun angles
+    // never push the shadow front off-screen, modulated organically by cloud drift noise.
+    let front_d = dot(world_pos.xz - p0.xy, axis);
+    let front_mask = smoothstep(-14.0, 28.0, front_d + (n - 0.5) * 26.0) * split;
     let lo = 1.0 - coverage;
-    let cumulus = smoothstep(lo, lo + 0.36, n) * coverage;
-    let occ = clamp(max(front_mask, cumulus * 0.78), 0.0, 1.0);
+    let cumulus = smoothstep(lo, lo + 0.34, n) * coverage;
+    let occ = clamp(max(front_mask, cumulus * 0.72), 0.0, 1.0);
     return mix(1.0, clamp(p1.w, 0.0, 1.0), occ);
 }
 "#;

@@ -64,7 +64,7 @@ fn every_primitive_produces_valid_unit_normal_shape() {
 }
 
 #[test]
-fn w1_refuses_empty_nan_zero_radius_zero_length_and_bad_segments() {
+fn seeded_invalid_mesh_inputs_are_refused() {
     assert!(MeshBuilder::new().finish().is_err());
 
     let mut nan_box = MeshBuilder::new();

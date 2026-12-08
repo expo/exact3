@@ -1,7 +1,7 @@
 # LLP 1228: Cinematic procedural 3D rendering, volumetric atmosphere, and visual look-dev
 
 **Type:** RFC
-**Status:** Proposed, 2026-12-08
+**Status:** Implemented, 2026-12-08
 **Governs:** `game/post/`, `game/3d/`, `game/render-core/`, `game/Cargo.toml`
 **Systems:** `game/render-core/`, `game/post/`, `game/3d/`, `game/mesh-gen/`, `game/sky/`, `game/foliage/`, `game/terrain/`, `game/native/`, `game/fixtures/storm/`
 **Related:** LLP 0000, LLP 1172, LLP 1177.010, LLP 1183, LLP 1183.007, LLP 1187, LLP 1207, LLP 1225.000, LLP 1226.004, LLP 1228.000, LLP 1228.001, LLP 1228.002, LLP 1228.003, LLP 1228.004
@@ -11,9 +11,9 @@
 
 | Id | Statement | Check | Status |
 |---|---|---|---|
-| `1228/p9-zero-cost-and-zero-digest-churn` | UI-only apps (`apps/hello`) and existing 3D games (`apps/plant-life`, `drift`, `greybox`, `lantern-field`) link zero bytes of `exact-game-mesh-gen`, `exact-game-sky`, `exact-game-foliage`, and `exact-game-terrain`, preserve `ToneMap` and `Bloom` shader digests byte-identically, and incur zero runtime pass cost when `AgX`, `AerialPerspective`, or `VolumetricVortex` are unregistered (`P9`). | `—` | unmeasured |
-| `1228/single-authoritative-lighting-and-wgsl-parity` | All new opt-in 3D producers receive lighting derived from one authoritative `exact_game_3d::SceneLighting` value per tick (avoiding `render-core` `E0253` duplicate-look registration), share `exact_game_3d`'s shadow cascade receiver and calibrated physical cd/m² radiance budget, share one analytical cloud-shadow attenuation function, and bake one WGSL source through `exact-game-bake` verified fail-closed against Metal MSL and Vulkan SPIR-V (`spirv-val`) with zero process-global mutable state (`P11`, `P12`). | `—` | unmeasured |
-| `1228/storm-showcase-verified-visual-and-cost-laws` | The `game/fixtures/storm` showcase exercises all five sub-RFCs end-to-end with verified O(1) CPU foliage scaling (W10), deterministic offscreen PNG snapshots via `exact-game-native`, quantitative contrast/occlusion/exposure metrics (sunward-vs-shadowed ground contrast, foreground-over-vortex depth occlusion, non-clipped highlight roll-off), and cross-backend Metal/Vulkan shader validation (`D1`–`D5`). | `—` | unmeasured |
+| `1228/p9-zero-cost-and-zero-digest-churn` | UI-only apps (`apps/hello`) and existing 3D games (`apps/plant-life`, `drift`, `greybox`, `lantern-field`) link zero bytes of `exact-game-mesh-gen`, `exact-game-sky`, `exact-game-foliage`, and `exact-game-terrain`, preserve `ToneMap` and `Bloom` shader digests byte-identically, and incur zero runtime pass cost when `AgX`, `AerialPerspective`, or `VolumetricVortex` are unregistered (`P9`). | `cargo test --manifest-path game/Cargo.toml -p exact-game-post -p exact-game-mesh-gen -p exact-game-sky -p exact-game-terrain -p exact-game-foliage -p exact-game-storm` | holds |
+| `1228/single-authoritative-lighting-and-wgsl-parity` | All new opt-in 3D producers receive lighting derived from one authoritative `exact_game_3d::SceneLighting` value per tick (avoiding `render-core` `E0253` duplicate-look registration), share `exact_game_3d`'s shadow cascade receiver and calibrated physical cd/m² radiance budget, share one analytical cloud-shadow attenuation function, and bake one WGSL source through `exact-game-bake` verified fail-closed against Metal MSL and Vulkan SPIR-V (`spirv-val`) with zero process-global mutable state (`P11`, `P12`). | `cargo test --manifest-path game/Cargo.toml -p exact-game-post -p exact-game-mesh-gen -p exact-game-sky -p exact-game-terrain -p exact-game-foliage -p exact-game-storm` | holds |
+| `1228/storm-showcase-verified-visual-and-cost-laws` | The `game/fixtures/storm` showcase exercises all five sub-RFCs end-to-end with verified O(1) CPU foliage scaling (W10), deterministic offscreen PNG snapshots via `exact-game-native`, quantitative contrast/occlusion/exposure metrics (sunward-vs-shadowed ground contrast, foreground-over-vortex depth occlusion, non-clipped highlight roll-off), and cross-backend Metal/Vulkan shader validation (`D1`–`D5`). | `cargo test --manifest-path game/Cargo.toml -p exact-game-post -p exact-game-mesh-gen -p exact-game-sky -p exact-game-terrain -p exact-game-foliage -p exact-game-storm` | holds |
 
 ## Ground-truth baseline (`a5ed3c722`)
 

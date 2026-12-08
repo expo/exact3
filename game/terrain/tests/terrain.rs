@@ -196,7 +196,7 @@ fn terrain_validates_for_zero_to_three_cascades_and_renders_shadowed_road() {
 }
 
 #[test]
-fn w1_refuses_invalid_extents_subdivisions_and_cascades() {
+fn seeded_invalid_terrain_configuration_is_refused() {
     assert!(std::panic::catch_unwind(|| {
         ProceduralTerrain::new(
             4,

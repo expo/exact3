@@ -170,7 +170,7 @@ fn foliage_validates_zero_to_three_cascades_and_draws_golden_wheat() {
 }
 
 #[test]
-fn w10_cpu_work_is_o1_between_10k_and_100k_blades_and_refuses_seeded_excess() {
+fn seeded_excess_foliage_cpu_work_is_refused() {
     fn measure<const BLADES: u32>(seeded: bool) -> u64 {
         let mut sim = Sim::new::<FoliageScene<BLADES>>((), 1, Identity::default()).unwrap();
         let mut view = View::new(
@@ -218,7 +218,7 @@ fn w10_cpu_work_is_o1_between_10k_and_100k_blades_and_refuses_seeded_excess() {
 }
 
 #[test]
-fn w1_refuses_invalid_blade_count_bounds_and_multiple_fields() {
+fn seeded_invalid_foliage_bounds_and_counts_are_refused() {
     let lighting = SceneLighting {
         sun: Sun::new(Vec3::new(0.0, -1.0, 0.0), 80_000.0).shadows(false),
         fill: Fill::new(Vec3::new(0.0, -1.0, 0.0), 0.0),
