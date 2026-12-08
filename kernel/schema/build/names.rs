@@ -29,6 +29,14 @@ fn packed_table(ty: &str, rows: &[(u64, &str)]) -> (String, Vec<usize>) {
     );
     (packed, ends)
 }
+
+fn packed_name(ty: &str, rows: &[(u64, &str)]) -> String {
+    let (names, ends) = packed_table(ty, rows);
+    format!(
+        "const NAMES: &str = {names:?}; const ENDS: &[u16] = &{ends:?}; packed_name(NAMES, ENDS, self as usize)"
+    )
+}
+
 /// `Debug` as `#[derive(Debug)]` writes a unit variant, its identifier,
 /// spelled from `name()` so no enum carries a second table of names.
 fn debug_from_name(w: &mut String, ty: &str, rows: &[(&str, &str)]) {
@@ -49,6 +57,7 @@ fn debug_from_name(w: &mut String, ty: &str, rows: &[(&str, &str)]) {
     .unwrap();
     writeln!(w, "}}").unwrap();
 }
+
 /// @ref LLP 1116.007 D3.1 — every spelling a `symbol:` source answers to, with its role: a role,
 /// Apple's name for it (dots read as dashes, as underscores do) and the table's aliases. A role and
 /// its Apple name may coincide (`heart`); every other spelling names one role and is new, except
@@ -67,7 +76,10 @@ fn symbol_spellings(schema: &Schema) -> std::collections::BTreeMap<String, &str>
             }
             Some(prior) if prior == role => {}
             Some(prior) => assert!(
-                schema.symbols.iter().any(|row| row[0] == *prior && row[1] == *apple),
+                schema
+                    .symbols
+                    .iter()
+                    .any(|row| row[0] == *prior && row[1] == *apple),
                 "schema: symbol spelling `{key}` names both `{role}` and `{prior}`"
             ),
         }
@@ -75,7 +87,9 @@ fn symbol_spellings(schema: &Schema) -> std::collections::BTreeMap<String, &str>
     for [alias, role] in &schema.symbol_aliases {
         assert!(
             alias.starts_with(|c: char| c.is_ascii_lowercase())
-                && alias.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-'),
+                && alias
+                    .bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-'),
             "schema: invalid symbol alias `{alias}`"
         );
         assert!(
@@ -89,6 +103,7 @@ fn symbol_spellings(schema: &Schema) -> std::collections::BTreeMap<String, &str>
     }
     spellings
 }
+
 /// @ref LLP 1116.007 D3.1 — `symbol_role`: a role by any of its spellings, as the lowering reads
 /// a `symbol:` source.
 fn write_symbol_role(w: &mut String, schema: &Schema) {
@@ -102,12 +117,13 @@ fn write_symbol_role(w: &mut String, schema: &Schema) {
     }
     writeln!(w, "_ => None, }} }}").unwrap();
 }
+
 /// @ref LLP 1115.001 D14 — `symbol_glyph`: a role's shape on a platform whose symbols draw it
 /// in a shape of their own.
 fn write_symbol_glyphs(w: &mut String, schema: &Schema) {
     writeln!(
         w,
-        "/// A role's path on `platform` (`fluent`, `material`) and whether it is filled, where that\n/// platform draws the role in a shape of its own. Takes the role's own name only.\npub fn symbol_glyph(role: &str, platform: &str) -> Option<(&'static str, bool)> {{ match (role, platform) {{"
+        "/// A role's path on `platform` (`fluent`, `material`) and whether it is filled, where that\n/// platform draws the role in a shape of their own. Takes the role's own name only.\npub fn symbol_glyph(role: &str, platform: &str) -> Option<(&'static str, bool)> {{ match (role, platform) {{"
     )
     .unwrap();
     for (role, platform, path, filled) in &schema.symbol_glyphs {
@@ -115,6 +131,7 @@ fn write_symbol_glyphs(w: &mut String, schema: &Schema) {
     }
     writeln!(w, "_ => None, }} }}").unwrap();
 }
+
 /// @ref LLP 1043.000 §3 D1 — `refused_enum_names`: the keywords of an enum row that the wire
 /// carries and the compiler refuses an author, which `contract vocab` leaves out of what a row
 /// takes.
@@ -128,7 +145,12 @@ fn write_refused_enum_names(w: &mut String, schema: &Schema) {
         if let Codec::Enum(name) = parse_codec(&row.codec) {
             let refused = &schema.enums[&name].refused;
             if !refused.is_empty() {
-                writeln!(w, "            StyleId::{} => &{refused:?},", pascal(&row.field)).unwrap();
+                writeln!(
+                    w,
+                    "            StyleId::{} => &{refused:?},",
+                    pascal(&row.field)
+                )
+                .unwrap();
             }
         }
     }

@@ -1,18 +1,3 @@
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct RoleRow {
-    role: String,
-    member_roles: Vec<String>,
-    member_tags: Vec<String>,
-    scope: String,
-    axis: String,
-    orientation: bool,
-    wraps: bool,
-    press: bool,
-    ends: bool,
-    tab_entry: Option<String>,
-}
-
 fn validate_roles(schema: &Schema) {
     let mut seen = BTreeSet::new();
     for row in &schema.roles {
@@ -89,11 +74,20 @@ fn write_roles(w: &mut String, rows: &[RoleRow]) {
             None => "None",
             _ => unreachable!(),
         };
-        writeln!(w,
+        writeln!(
+            w,
             "RoleKeys {{ role: {:?}, member_roles: &{:?}, member_tags: &{:?}, descendants: {}, axis: RoleAxis::{}, orientation: {}, wraps: {}, press: {}, ends: {}, tab_entry: {entry} }},",
-            row.role, row.member_roles, row.member_tags, row.scope == "descendants",
-            pascal(&row.axis), row.orientation, row.wraps, row.press, row.ends
-        ).unwrap();
+            row.role,
+            row.member_roles,
+            row.member_tags,
+            row.scope == "descendants",
+            pascal(&row.axis),
+            row.orientation,
+            row.wraps,
+            row.press,
+            row.ends
+        )
+        .unwrap();
     }
     w.push_str("];\n");
 }

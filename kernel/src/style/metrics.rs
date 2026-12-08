@@ -33,35 +33,10 @@
 //! @ref LLP 1115.000 D17
 
 pub use crate::generated::MetricValue;
-use crate::generated::{Metric, MetricKind, StyleCodec, StyleId, METRICS};
+use crate::generated::{StyleCodec, StyleId};
 use crate::style::{roles, StyleValue};
+pub use exact_schema::metrics::{length_in, named, number_in, value, Column};
 use std::sync::atomic::{AtomicU8, Ordering};
-
-/// The metric table's columns: a platform or a look whose shapes Exact draws.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Column {
-    /// The `web` column (LLP 1116 D1's first look): read only by a process
-    /// that says no column (headless and test runs), and as Material's
-    /// fallback for a row it lacks. The browser reads [`Column::Neutral`]
-    /// (every web build throws the neutral switch); the base scale has no
-    /// web column and reads the neutral cell here (`style::scale`).
-    Web,
-    /// iOS's (and tvOS's, visionOS's and watchOS's, which draw as it does).
-    Ios,
-    /// The Mac's.
-    Mac,
-    /// The neutral look's (LLP 1115.000 D4 part B, D17): the browser's (every
-    /// web build), and a host's that paints its own controls.
-    Neutral,
-    /// Android's Material look (LLP 1115.001.001 D2.4), which Android's
-    /// reader reads: Compose Material 3's values at the pinned version, and
-    /// the `web` column's where a row has none of its own.
-    Material,
-    /// The terminal's (LLP 1121 stage 11 B), which its host says: the `web`
-    /// column's in every metric (as it read before it had a column), and
-    /// its own in the base scale (cells; no corners).
-    Terminal,
-}
 
 /// The column this process said. One platform a process, so one switch.
 static COLUMN: AtomicU8 = AtomicU8::new(0);
@@ -96,28 +71,6 @@ pub fn column() -> Column {
     }
 }
 
-/// The metric `text` names, written `-exact-<name>` exactly: a compiler
-/// wrote it, so it has no other spelling. Only a `style` row has a name a
-/// sheet can write.
-pub fn named(text: &str) -> Option<&'static Metric> {
-    let name = text.strip_prefix("-exact-")?;
-    METRICS
-        .iter()
-        .find(|m| m.kind == MetricKind::Style && m.name == name)
-}
-
-/// A metric's value in a column.
-pub fn value(metric: &Metric, column: Column) -> MetricValue {
-    match column {
-        Column::Web => metric.web,
-        Column::Ios => metric.ios,
-        Column::Mac => metric.macos,
-        Column::Neutral => metric.neutral,
-        Column::Material => metric.material,
-        Column::Terminal => metric.terminal,
-    }
-}
-
 /// A `length` metric in this process's column, in pixels: `index` is its
 /// place in the table (`generated::metric`), `em` the font size of the
 /// control it is read for and `rem` the root's. `None` where the column has
@@ -126,32 +79,10 @@ pub fn length(index: usize, em: f32, rem: f32) -> Option<f32> {
     length_in(index, column(), em, rem)
 }
 
-/// [`length`] in a column.
-pub fn length_in(index: usize, column: Column, em: f32, rem: f32) -> Option<f32> {
-    let metric = &METRICS[index];
-    debug_assert_eq!(metric.kind, MetricKind::Length, "{}", metric.name);
-    match value(metric, column) {
-        MetricValue::Number(px) => Some(px as f32),
-        MetricValue::Em(n) => Some(n as f32 * em),
-        MetricValue::Rem(n) => Some(n as f32 * rem),
-        MetricValue::Text(_) => None,
-    }
-}
-
 /// A `number` metric in this process's column: a ratio, a weight or an
 /// opacity. `None` where the column has no value.
 pub fn number(index: usize) -> Option<f32> {
     number_in(index, column())
-}
-
-/// [`number`] in a column.
-pub fn number_in(index: usize, column: Column) -> Option<f32> {
-    let metric = &METRICS[index];
-    debug_assert_eq!(metric.kind, MetricKind::Number, "{}", metric.name);
-    match value(metric, column) {
-        MetricValue::Number(n) => Some(n as f32),
-        _ => None,
-    }
 }
 
 /// The CSS text `text` stands for when it names a metric whose value in
@@ -210,7 +141,7 @@ pub fn as_written(id: StyleId, value: MetricValue) -> Option<StyleValue<'static>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::generated::StyleProps;
+    use crate::generated::{Metric, MetricKind, StyleProps, METRICS};
 
     fn metric(name: &str) -> &'static Metric {
         named(&format!("-exact-{name}")).unwrap_or_else(|| panic!("{name}"))

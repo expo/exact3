@@ -1,7 +1,7 @@
 // The base scale (LLP 1121 stage 11 B; `scale` in tables/schema.json): nine
 // names an app's views read with no design defining them, a length in each
 // column. Each cell names its source, and the build resolves it here, so a
-// cell can never drift from the metric it reads. Read by `style/scale.rs`.
+// cell can never drift from the metric it reads.
 
 /// The base names, in the table's order.
 const SCALE_NAMES: [&str; 9] = [
@@ -20,11 +20,6 @@ const SCALE_NAMES: [&str; 9] = [
 /// the neutral cell for `Column::Web`, 2026-10-19.)
 const SCALE_COLUMNS: [&str; 5] = ["ios", "macos", "neutral", "material", "terminal"];
 
-/// Metric `name`'s value in `column` (`SCALE_COLUMNS`' index), in px: a
-/// `length` row's number there, or a `style length` row's (length
-/// marker: a `style` row written on a length property; a plain `style` row's
-/// bare number may be a weight or a flex factor). The build refuses any
-/// other: a reference reads a length, never text, `em`, `rem` or `unset`.
 fn scale_metric(metrics: &[MetricRow], cell: &str, column: usize, name: &str) -> f64 {
     let row = metrics
         .iter()
@@ -38,11 +33,6 @@ fn scale_metric(metrics: &[MetricRow], cell: &str, column: usize, name: &str) ->
         "schema: scale {cell}: `={name}` is a {kind} metric, which holds no length: name a \
          `length` or `style length` one"
     );
-    // The metrics row's own column for this scale column (its columns are
-    // iOS, the Mac, the web's first look, neutral, Material), as
-    // `write_metrics` reads them: a neutral-only row has the neutral cell
-    // alone, a four-cell row's Material is the web's, the terminal reads the
-    // web's.
     let metric_column = [0, 1, 3, 4, 2][column];
     let at = |i: usize| -> Option<&MetricCell> {
         match (row.len() - 2, i) {
@@ -62,8 +52,6 @@ fn scale_metric(metrics: &[MetricRow], cell: &str, column: usize, name: &str) ->
     }
 }
 
-/// One cell as the generated `ScaleCell`, and its value (`None` for `full`)
-/// for the build's own checks.
 fn scale_cell(
     metrics: &[MetricRow],
     name: &str,
@@ -134,9 +122,6 @@ fn scale_cell(
                 Some(n),
             )
         }
-        // A metric borrowed for a role it doesn't name, where the table permits
-        // it (stage 13 D5): read as `=metric` is, with its reason in a line
-        // and its entry under kernel/tables/scale-measured.md's Role stretches.
         V::Object(o) if o.contains_key("stretch") => {
             let (Some(V::String(text)), Some(V::String(why))) = (o.get("stretch"), o.get("why"))
             else {
@@ -157,7 +142,6 @@ fn scale_cell(
                 !why.trim().is_empty() && !why.contains('\n'),
                 "schema: scale {at}: a stretch's `why` says why in one line"
             );
-            // (by lines, whatever the page's line ends)
             let doc = doc.replace("\r\n", "\n");
             let stretches = doc
                 .split("\n## ")
@@ -198,7 +182,6 @@ fn scale_cell(
                         .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
                 "schema: scale {at}: a source id is kebab-case: {id}"
             );
-            // Its entry in kernel/tables/scale-measured.md, binding this step to this value exactly.
             let entry = doc
                 .split("\n### ")
                 .find(|e| e.starts_with(&format!("`{id}`")))
@@ -226,8 +209,6 @@ fn scale_cell(
     }
 }
 
-/// `scale` (LLP 1121 stage 11 B): the base names' lengths, each cell
-/// resolved to its source here. Read by `style/scale.rs`.
 fn write_scale(w: &mut String, scale: &[Vec<serde_json::Value>], metrics: &[MetricRow]) {
     w.push_str(concat!(
         "/// A base-scale value in one column (LLP 1121 stage 11 B).\n",
@@ -240,7 +221,7 @@ fn write_scale(w: &mut String, scale: &[Vec<serde_json::Value>], metrics: &[Metr
         "/// Where a base-scale cell's value comes from.\n",
         "#[derive(Debug, Clone, Copy, PartialEq, Eq)]\n",
         "pub enum ScaleSource {\n",
-        "    /// A metrics row in the same column, read when the kernel was built.\n    Metric(&'static str),\n",
+        "    /// A metrics row in the same column, read when the schema was built.\n    Metric(&'static str),\n",
         "    /// A metrics row read for a role it doesn't name, where the table permits the\n    /// stretch (stage 13 D5), and why.\n    Stretch {\n        /// The metrics row.\n        metric: &'static str,\n        /// Why, in a line.\n        why: &'static str,\n    },\n",
         "    /// A measurement, by its entry in kernel/tables/scale-measured.md.\n    Measured(&'static str),\n",
         "    /// A published guideline or the neutral look's own steps, by its entry there.\n    Guideline(&'static str),\n",
@@ -253,8 +234,7 @@ fn write_scale(w: &mut String, scale: &[Vec<serde_json::Value>], metrics: &[Metr
         "/// One base name and its cell in each column.\n",
         "#[derive(Debug, Clone, Copy, PartialEq)]\n",
         "pub struct ScaleRow {\n    /// The name an app writes.\n    pub name: &'static str,\n",
-        "    /// iOS's.\n    pub ios: ScaleCell,\n    /// The Mac's.\n    pub macos: ScaleCell,\n",
-        "    /// The neutral look's.\n    pub neutral: ScaleCell,\n    /// Android's Material look's.\n    pub material: ScaleCell,\n    /// The terminal's.\n    pub terminal: ScaleCell,\n}\n",
+        "    /// iOS's.\n    pub ios: ScaleCell,\n    /// The Mac's.\n    pub macos: ScaleCell,\n    /// The neutral look's.\n    pub neutral: ScaleCell,\n    /// Android's Material look's.\n    pub material: ScaleCell,\n    /// The terminal's.\n    pub terminal: ScaleCell,\n}\n",
     ));
     let names: Vec<&str> = scale
         .iter()
@@ -268,11 +248,9 @@ fn write_scale(w: &mut String, scale: &[Vec<serde_json::Value>], metrics: &[Metr
         names, SCALE_NAMES,
         "schema: the scale's rows are the nine base names, in order"
     );
-    // Every measured or guideline cell's entry, read here; the build reruns
-    // when the page changes (said here, not in build.rs, which the schema
-    // digest hashes).
-    println!("cargo:rerun-if-changed=tables/scale-measured.md");
-    let doc = fs::read_to_string("tables/scale-measured.md").expect("read kernel/tables/scale-measured.md");
+    println!("cargo:rerun-if-changed=../tables/scale-measured.md");
+    let doc = fs::read_to_string("../tables/scale-measured.md")
+        .expect("read kernel/tables/scale-measured.md");
     w.push_str("/// The base scale, in the schema's order.\npub const SCALE: &[ScaleRow] = &[\n");
     for (row, name) in scale.iter().zip(names) {
         assert_eq!(

@@ -282,7 +282,7 @@ pub(super) fn field_white_space(
     field: bool,
     authored: exact_kernel::WhiteSpace,
 ) -> exact_kernel::WhiteSpace {
-    if field && !authored.model().preserves() {
+    if field && !authored.preserves() {
         exact_kernel::WhiteSpace::PreWrap
     } else {
         authored

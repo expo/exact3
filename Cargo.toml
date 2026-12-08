@@ -100,6 +100,7 @@ members = [
     "js/ts-build",
     "js/value",
     "kernel",
+    "kernel/schema",
     "location",
     "loader",
     "logic/abi",

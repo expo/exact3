@@ -18,13 +18,23 @@ fn at(row: &StyleRow) -> String {
 fn emit_rare(w: &mut String, schema: &Schema) {
     let rare: Vec<&StyleRow> = schema.styles.iter().filter(|r| r.rare).collect();
     for row in &rare {
-        assert!(!row.inherited, "schema.json: rare row {} is inherited", row.field);
+        assert!(
+            !row.inherited,
+            "schema.json: rare row {} is inherited",
+            row.field
+        );
     }
     writeln!(w, "/// The rows few nodes set ([`OrdinaryRows::rare`]).").unwrap();
     writeln!(w, "#[derive(Debug, Clone, PartialEq)]").unwrap();
     writeln!(w, "pub struct RareRows {{").unwrap();
     for row in &rare {
-        writeln!(w, "    pub {}: {},", row.field, parse_codec(&row.codec).rust_type()).unwrap();
+        writeln!(
+            w,
+            "    pub {}: {},",
+            row.field,
+            parse_codec(&row.codec).rust_type()
+        )
+        .unwrap();
     }
     writeln!(w, "}}").unwrap();
     writeln!(w, "impl Default for RareRows {{").unwrap();
@@ -36,10 +46,6 @@ fn emit_rare(w: &mut String, schema: &Schema) {
         writeln!(w, "            {}: {},", row.field, default).unwrap();
     }
     writeln!(w, "        }}\n    }}\n}}").unwrap();
-    let mut mask = String::new();
-    for row in &rare {
-        write!(mask, "m.set(StyleId::{}); ", pascal(&row.field)).unwrap();
-    }
     w.push_str(concat!(
         "static INITIAL_RARE: std::sync::LazyLock<RareRows> = std::sync::LazyLock::new(RareRows::default);\n",
         "/// The rare rows of a style: shared, and absent while every one holds its\n",
@@ -74,10 +80,6 @@ fn emit_rare(w: &mut String, schema: &Schema) {
         "    }\n",
         "}\n",
     ));
-    writeln!(w, "impl StyleMask {{").unwrap();
-    writeln!(w, "    /// The rows [`RareRows`] holds.").unwrap();
-    writeln!(w, "    pub fn rare() -> StyleMask {{ let mut m = StyleMask::EMPTY; {mask}m }}").unwrap();
-    writeln!(w, "}}").unwrap();
 }
 
 /// `copy_rows`' rare rows: nothing to do, and no allocation, when neither
@@ -88,9 +90,17 @@ fn emit_rare_copy(w: &mut String, schema: &Schema) {
         "        if mask.intersects(StyleMask::rare()) && !(self.rare.is_initial() && from.rare.is_initial()) {{"
     )
     .unwrap();
-    writeln!(w, "            let (to, from) = (&mut *self.rare, &*from.rare);").unwrap();
+    writeln!(
+        w,
+        "            let (to, from) = (&mut *self.rare, &*from.rare);"
+    )
+    .unwrap();
     for row in schema.styles.iter().filter(|r| r.rare) {
-        let clone = if parse_codec(&row.codec).is_copy() { "" } else { ".clone()" };
+        let clone = if parse_codec(&row.codec).is_copy() {
+            ""
+        } else {
+            ".clone()"
+        };
         writeln!(
             w,
             "            if mask.has(StyleId::{id}) {{ to.{f} = from.{f}{clone}; }}",

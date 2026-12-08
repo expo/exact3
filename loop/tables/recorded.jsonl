@@ -1400,3 +1400,4 @@
 {"command":"cargo test -p exact-secrets --features desktop,broker","seconds":2.8,"build_seconds":0.0,"evidence":"measured"}
 {"command":"cargo test -p exact-secrets --features desktop --lib desktop::","seconds":0.204,"build_seconds":0.0,"evidence":"measured"}
 {"command":"cargo test -p exact-data-crypto","seconds":0.189,"build_seconds":0.0,"evidence":"measured"}
+{"command":"cargo test -p exact-schema","seconds":0.178,"build_seconds":0.0,"evidence":"measured"}

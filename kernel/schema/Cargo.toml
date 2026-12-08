@@ -1,0 +1,19 @@
+[package]
+name = "exact-schema"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure no_std Exact schema vocabulary, symbol paths, and metric tables generated from kernel/tables/schema.json (zero layout or kernel runtime dependencies)"
+publish = false
+build = "build.rs"
+
+[lib]
+name = "exact_schema"
+crate-type = ["rlib"]
+
+[dependencies]
+
+[build-dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"

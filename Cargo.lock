@@ -2072,6 +2072,7 @@ dependencies = [
  "exact-color",
  "exact-motion",
  "exact-num",
+ "exact-schema",
  "exact-stdlib",
  "exact-svg-filter",
  "exact-svg-parse",
@@ -2079,7 +2080,6 @@ dependencies = [
  "icu_properties",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "smol_str",
  "taffy",
 ]
@@ -2695,6 +2695,15 @@ dependencies = [
  "exact-kernel",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "exact-schema"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]
