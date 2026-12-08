@@ -75,7 +75,9 @@ pub mod shared;
 pub mod strings;
 pub mod surface_arguments;
 pub mod value;
+pub mod verify;
 pub mod view;
+pub use verify::{BodySummary, VerifiedPlan, VerifiedSite, VerifyError, VerifyMode};
 pub use view::{classify_simple_expr, PlanView, SimpleExpr, ViewChild};
 
 /// Generated from `tables/format.json`.

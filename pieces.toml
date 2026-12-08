@@ -362,6 +362,7 @@ grow = [
   [43, "Add opt-in CoreEngine portable_symbols publication seam, CoreEngine<false> surface no-ops, and exact-core-link plan_uses_images CLI (LLP 1224.000 D2)."],
   [34, "Add PlanCodec and product-specialized admitted-table decoder wiring in core-plan and core-link (LLP 1228.000 D3.1)."],
   [3, "Update engine/core-plan/tests/census/audit.rs to Format-7 packed directory framing (LLP 1228.000 S1)."],
+  [26, "Add Mode-1 vs Mode-2 PlanCodec verify hooks (from_aot_linked vs VerifiedPlan::verify) in engine/core-plan/src/codec.rs (LLP 1228.000 S2)."],
 ]
 
 [[piece]]

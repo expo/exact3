@@ -18,6 +18,8 @@ mod collection;
 mod format_digest;
 #[path = "build/rows.rs"]
 mod rows_code;
+#[path = "build/verify_meta.rs"]
+mod verify_meta;
 
 const SCHEMA_PATH: &str = "tables/format.json";
 const LENT_TABLES: &[&str] = &["bindings", "nodes"];
@@ -46,12 +48,22 @@ struct Table {
 struct Field {
     name: String,
     codec: String,
+    #[serde(default)]
+    body_kind: Option<String>,
+    #[serde(default)]
+    param_arity_source: Option<String>,
+    #[serde(default)]
+    result_arity: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct Opcode {
     name: String,
     operands: Vec<String>,
+    operand_scopes: Vec<String>,
+    stack_effect: serde_json::Value,
+    locals_effect: String,
+    allowed_kinds: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -398,6 +410,7 @@ fn validate(schema: &Schema) {
         );
     }
     assert!(schema.stdlib.len() <= 255, "format: stdlib exceeds u8");
+    verify_meta::validate_metadata(schema);
 }
 
 fn main() {
@@ -406,6 +419,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build/codec.rs");
     println!("cargo:rerun-if-changed=build/digest.rs");
     println!("cargo:rerun-if-changed=build/rows.rs");
+    println!("cargo:rerun-if-changed=build/verify_meta.rs");
     let text = std::fs::read_to_string(SCHEMA_PATH).expect("read tables/format.json");
     let value: serde_json::Value = serde_json::from_str(&text).expect("format.json parses");
     let schema: Schema = serde_json::from_value(value.clone()).expect("format.json shape");
@@ -656,6 +670,7 @@ fn main() {
     let _ = writeln!(w, "    }} }}");
     let _ = writeln!(w, "}}");
     let _ = writeln!(w);
+    verify_meta::write_metadata(&mut w, &schema);
 
     rows(&mut w);
 
@@ -818,6 +833,7 @@ fn main() {
         }
     }
     let _ = writeln!(w, " }}");
+    verify_meta::write_each_code_site(&mut w, &schema);
     // Every data range a row names: the data pool's only references (no
     // opcode operand addresses it), so a rewrite of the pool remaps these.
     let _ = writeln!(w, "    /// Call `f` with every data range a table row names, table by table: the data pool's only references.");

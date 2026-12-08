@@ -10,7 +10,7 @@
 use exact_kernel::{Kernel, PropId};
 use exact_plan::{
     scnf::{check_scnf, ScnfError},
-    Code, Plan, Value,
+    Code, Plan, Value, VerifiedPlan, VerifyMode,
 };
 use exact_runner::Runner;
 use std::{
@@ -342,6 +342,9 @@ fn dry_run_scnf_census_over_corpus_and_apps() {
             continue;
         };
         plans_checked += 1;
+        let name = path.strip_prefix(&root).unwrap_or(path).display();
+        VerifiedPlan::verify(plan.clone(), VerifyMode::LegacyScnfExempt)
+            .unwrap_or_else(|err| panic!("{name}: plan::verify failed: {err:?}"));
         let mut seen = std::collections::BTreeSet::<(u32, u32)>::new();
         plan.each_code(&mut |code: Code| {
             if code.len == 0 || !seen.insert((code.offset, code.len)) {

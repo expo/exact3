@@ -179,7 +179,7 @@ pub(super) fn write_codec(out: &mut String, row: &str, fields: &[Field], tail: &
         "<const EXTENDED: bool>"
     };
     writeln!(out, "impl {row} {{\n    fn read_fields{read_mode}(r: &mut Reader<'_>{name_arg}) -> Result<Self, PlanError> {{\n        Ok(Self {{").unwrap();
-    for (index, Field { name, codec }) in fields.iter().chain(tail).enumerate() {
+    for (index, Field { name, codec, .. }) in fields.iter().chain(tail).enumerate() {
         let expr = match codec.as_str() {
             "u8" | "u16" | "u32" | "f64" | "string" => format!("r.{codec}()?"),
             "bool" => format!("match r.u8()? {{ 0 => false, 1 => true, value => return Err(PlanError::UnknownEnum {{ table: \"{row}\", field: \"{name}\", value }}) }}"),
@@ -220,7 +220,7 @@ pub(super) fn write_codec(out: &mut String, row: &str, fields: &[Field], tail: &
         "        }})\n    }}\n    fn write_fields(&self, w: &mut Writer{tail_arg}) {{"
     )
     .unwrap();
-    for (index, Field { name, codec }) in fields.iter().chain(tail).enumerate() {
+    for (index, Field { name, codec, .. }) in fields.iter().chain(tail).enumerate() {
         let f = format!("self.{name}");
         let statement = match codec.as_str() {
             "u8" | "u16" | "u32" | "f64" => format!("w.{codec}({f});"),
