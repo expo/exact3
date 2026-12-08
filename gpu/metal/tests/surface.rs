@@ -379,3 +379,76 @@ fn unrelated_writes_and_known_missing_drawables_take_no_snapshot() {
         }
     }
 }
+
+#[test]
+fn scaled_present_preserves_layer_drawable_size_and_refuses_oversized() {
+    let (mut d, layer) = setup_at(64);
+    let scaled = Handle::new(10, 1);
+    d.supply_next_drawable(SURFACE, layer.nextDrawable().expect("headless drawable"))
+        .unwrap();
+    let replies = replay(
+        &mut d,
+        &[frame(vec![
+            Command::CreateTexture(
+                scaled,
+                TextureDesc {
+                    size: Size {
+                        width: 48,
+                        height: 48,
+                    },
+                    samples: SampleCount::One,
+                    usage: TextureUsage::RENDER_ATTACHMENT | TextureUsage::COPY_SRC,
+                    format: Format::Bgra8UnormSrgb,
+                    layers: 0,
+                },
+            ),
+            Command::Present {
+                target: PresentTarget::Surface {
+                    surface: SURFACE,
+                    texture: scaled,
+                },
+            },
+        ])],
+    );
+    assert!(
+        replies
+            .iter()
+            .any(|r| matches!(r.body, ReplyBody::Committed))
+            && !replies.iter().any(|r| matches!(
+                r.body,
+                ReplyBody::PresentSkipped { .. } | ReplyBody::Refused(_)
+            )),
+        "scaled present must commit without skipping: {replies:?}"
+    );
+    assert_eq!(
+        (layer.drawableSize().width, layer.drawableSize().height),
+        (64.0, 64.0),
+        "scaled present must never mutate main-owned CAMetalLayer.drawableSize"
+    );
+    let too_big = Handle::new(11, 1);
+    assert_refused(
+        &mut d,
+        frame(vec![
+            Command::CreateTexture(
+                too_big,
+                TextureDesc {
+                    size: Size {
+                        width: 80,
+                        height: 64,
+                    },
+                    samples: SampleCount::One,
+                    usage: TextureUsage::RENDER_ATTACHMENT | TextureUsage::COPY_SRC,
+                    format: Format::Bgra8UnormSrgb,
+                    layers: 0,
+                },
+            ),
+            Command::Present {
+                target: PresentTarget::Surface {
+                    surface: SURFACE,
+                    texture: too_big,
+                },
+            },
+        ]),
+        "extent and format",
+    );
+}

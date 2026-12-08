@@ -249,6 +249,8 @@ pub(crate) struct Boundary {
     pub hides_turn: bool,
     /// The turned window supports its current transform and no other, the identity included.
     pub no_identity: bool,
+    /// The turned window omits its current transform from `supported_transforms`.
+    pub unadvertised_turn: bool,
     /// The window system answers a present mode's own capability query before the core
     /// one, as where the executor selects the mode a chain is made for.
     pub mode_query: bool,
@@ -352,7 +354,9 @@ impl Boundary {
             // A current transform is one the surface supports, beside the driver's own
             // unless the test takes those away.
             caps.current_transform = turn;
-            if self.no_identity {
+            if self.unadvertised_turn {
+                caps.supported_transforms &= !turn;
+            } else if self.no_identity {
                 caps.supported_transforms = turn;
             } else {
                 caps.supported_transforms |= turn;

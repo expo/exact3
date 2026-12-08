@@ -43,32 +43,13 @@ pub const MAX_PENDING_POSTS: usize = exact_game_host::MAX_INPUTS;
 /// Maximum projected 3D-to-2D world anchors carried across one frame hand-off.
 pub const MAX_ANCHORS: usize = 128;
 
-/// Maximum queued haptic cues buffered before the UIKit main thread drains them.
-pub const MAX_PENDING_HAPTICS: usize = 32;
-
-/// Haptic cue kind constants matching `ExactWorldHaptic::kind` in `exact_world.h`.
-pub const HAPTIC_IMPACT_LIGHT: u8 = 0;
-pub const HAPTIC_IMPACT_MEDIUM: u8 = 1;
-pub const HAPTIC_IMPACT_HEAVY: u8 = 2;
-pub const HAPTIC_SELECTION: u8 = 3;
-pub const HAPTIC_NOTIFY_SUCCESS: u8 = 4;
-pub const HAPTIC_NOTIFY_WARNING: u8 = 5;
-pub const HAPTIC_NOTIFY_ERROR: u8 = 6;
-
 const REST_BOUND: Duration = Duration::from_millis(250);
 
-pub use exact_game_host::{project_world_anchor, AnchorTable, WorldAnchor};
-
-/// Synchronized haptic cue emitted by a game world for public UIKit feedback
-/// generators (`UIImpactFeedbackGenerator`, `UISelectionFeedbackGenerator`,
-/// `UINotificationFeedbackGenerator`).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct WorldHaptic {
-    pub kind: u8,
-    pub intensity: f32,
-    pub sharpness: f32,
-}
+pub use exact_game_host::{
+    project_world_anchor, AnchorTable, WorldAnchor, WorldHaptic, HAPTIC_IMPACT_HEAVY,
+    HAPTIC_IMPACT_LIGHT, HAPTIC_IMPACT_MEDIUM, HAPTIC_NOTIFY_ERROR, HAPTIC_NOTIFY_SUCCESS,
+    HAPTIC_NOTIFY_WARNING, HAPTIC_SELECTION, MAX_PENDING_HAPTICS,
+};
 
 /// Producer implemented by a mounted game world to supply plain JSON surface
 /// records for `exactSurface(<name>)`, optional projected 3D world anchors,
@@ -810,6 +791,34 @@ impl WorldSession {
     /// Reports host memory and thermal pressure to the world's rate governor (A9).
     pub fn set_pressure(&self, memory: Level, thermal: Level) -> bool {
         self.handle().pressure(memory, thermal).is_ok()
+    }
+
+    /// Forwards a canonical gamepad button (`0..=16`) to the world thread (`LLP 1226.002 D3`).
+    pub fn gamepad_button(&self, pad: u32, button: u8, down: bool, timestamp_s: f64) -> bool {
+        if button > 16 {
+            return false;
+        }
+        let at = self.clocks.event_time(timestamp_s);
+        self.handle()
+            .input(Posted::Device {
+                at,
+                event: AppleDeviceEvent::PadButton { pad, button, down },
+            })
+            .is_ok()
+    }
+
+    /// Forwards a canonical gamepad axis (`0..=5`, finite) to the world thread (`LLP 1226.002 D3`).
+    pub fn gamepad_axis(&self, pad: u32, axis: u8, value: f32, timestamp_s: f64) -> bool {
+        if axis > 5 || !value.is_finite() {
+            return false;
+        }
+        let at = self.clocks.event_time(timestamp_s);
+        self.handle()
+            .input(Posted::Device {
+                at,
+                event: AppleDeviceEvent::PadAxis { pad, axis, value },
+            })
+            .is_ok()
     }
 
     /// Requests `ticks` simulation steps immediately.

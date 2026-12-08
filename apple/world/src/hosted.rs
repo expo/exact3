@@ -25,9 +25,6 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 
 const DEFAULT_RATE_HZ: u32 = 60;
-const FAIR_PRESSURE_HZ: u32 = 60;
-const SERIOUS_PRESSURE_HZ: u32 = 30;
-const CRITICAL_PRESSURE_HZ: u32 = 20;
 /// Ticks one frame runs at most; time beyond them is not replayed.
 const MAX_TICKS_PER_FRAME: u64 = 4;
 
@@ -40,6 +37,8 @@ const ENVELOPE_VERSION: u8 = 1;
 pub enum AppleDeviceEvent {
     Pointer { phase: PointerPhase, at: [f64; 2] },
     Action { name: String, down: bool },
+    PadButton { pad: u32, button: u8, down: bool },
+    PadAxis { pad: u32, axis: u8, value: f32 },
     Step(u64),
 }
 
@@ -509,6 +508,26 @@ impl<S: WorldSurface> HostedWorld<S> {
                         };
                         self.give(kind);
                     }
+                    AppleDeviceEvent::PadButton { button, down, .. } => {
+                        if *released && *down {
+                            continue;
+                        }
+                        if let Some(name) = match button {
+                            0 => Some("jump"),
+                            1 => Some("act"),
+                            _ => None,
+                        } {
+                            self.held.retain(|held| held != name);
+                            let kind = if *down {
+                                self.held.push(name.to_string());
+                                InputKind::Pressed(name.to_string())
+                            } else {
+                                InputKind::Released(name.to_string())
+                            };
+                            self.give(kind);
+                        }
+                    }
+                    AppleDeviceEvent::PadAxis { .. } => {}
                     AppleDeviceEvent::Step(n) => {
                         extra_steps = extra_steps.saturating_add(n.saturating_sub(1));
                     }
@@ -830,14 +849,11 @@ impl<S: WorldSurface> World<AppleDeviceEvent> for HostedWorld<S> {
     }
 
     fn pressure(&mut self, memory: Level, thermal: Level) {
-        let worst = memory.max(thermal);
-        let cap = match worst {
-            Level::Nominal => DEFAULT_RATE_HZ,
-            Level::Fair => FAIR_PRESSURE_HZ,
-            Level::Serious => SERIOUS_PRESSURE_HZ,
-            Level::Critical => CRITICAL_PRESSURE_HZ,
-        };
-        self.max_hz = NonZeroU32::new(cap).unwrap();
+        self.max_hz = exact_game_host::pressure_max_hz(
+            memory,
+            thermal,
+            NonZeroU32::new(DEFAULT_RATE_HZ).unwrap(),
+        );
     }
 
     /// A skipped present owes its picture: the next frame draws it again

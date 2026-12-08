@@ -650,6 +650,12 @@ version = "0.1.0"
 dependencies = [
  "exact-game-audio",
  "exact-game-core",
+ "exact-game-host",
+ "exact-game-hosted",
+ "exact-game-music",
+ "exact-game-render-core",
+ "exact-game-session",
+ "exact-game-sound",
 ]
 
 [[package]]

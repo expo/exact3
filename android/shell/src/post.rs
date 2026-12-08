@@ -12,6 +12,87 @@ pub const MAX_POST_BYTES: usize = 64 * 1024;
 /// Callback invoked on the frame thread whenever a newer HUD JSON record is ready.
 pub type RecordSink = Arc<dyn Fn(&str) + Send + Sync>;
 
+/// Maximum pending haptic cues buffered before Android drains them over JNI (`LLP 1226.002 D3`).
+pub const MAX_PENDING_HAPTICS: usize = 32;
+
+/// One cross-host haptic cue matching `exact_game_host::WorldHaptic`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HapticCue {
+    pub kind: u8,
+    pub intensity: f32,
+    pub sharpness: f32,
+}
+
+#[derive(Default)]
+struct HapticState {
+    queue: VecDeque<HapticCue>,
+    on_available: Option<Arc<dyn Fn() + Send + Sync>>,
+}
+
+/// Bounded FIFO haptic queue between the frame thread and `ExactWorldSurface` (`LLP 1226.002 D3`).
+#[derive(Clone, Default)]
+pub struct HapticInbox(Arc<Mutex<HapticState>>);
+
+impl HapticInbox {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_notify(notify: Arc<dyn Fn() + Send + Sync>) -> Self {
+        Self(Arc::new(Mutex::new(HapticState {
+            queue: VecDeque::new(),
+            on_available: Some(notify),
+        })))
+    }
+
+    /// Enqueues cues in FIFO order up to [`MAX_PENDING_HAPTICS`], waking Android once if nonempty.
+    pub fn push_batch(&self, cues: &[HapticCue]) -> usize {
+        if cues.is_empty() {
+            return 0;
+        }
+        let notify = {
+            let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            let mut pushed = 0usize;
+            for &cue in cues {
+                if state.queue.len() >= MAX_PENDING_HAPTICS {
+                    break;
+                }
+                state.queue.push_back(cue);
+                pushed += 1;
+            }
+            if pushed == 0 {
+                return 0;
+            }
+            (pushed, state.on_available.clone())
+        };
+        if let Some(cb) = notify.1 {
+            cb();
+        }
+        notify.0
+    }
+
+    /// Drains up to `limit` queued cues in FIFO order into `out`, returning the count written.
+    pub fn drain_into(&self, out: &mut Vec<HapticCue>, limit: usize) -> usize {
+        out.clear();
+        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let n = state.queue.len().min(limit);
+        for _ in 0..n {
+            if let Some(cue) = state.queue.pop_front() {
+                out.push(cue);
+            }
+        }
+        out.len()
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).queue.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
 /// Typed enqueue outcome returned across JNI to Kotlin (`ExactWorldSurface`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i32)]

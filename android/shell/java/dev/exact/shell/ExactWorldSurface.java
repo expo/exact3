@@ -6,6 +6,10 @@ import android.graphics.Insets;
 import android.os.Build;
 import android.os.SystemClock;
 import android.util.Log;
+import android.content.Context;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.Surface;
@@ -64,6 +68,18 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback {
     private static native void nativeTrimMemory(long handle, int level);
     private static native boolean nativeTouch(long handle, MotionEvent event);
     private static native boolean nativeKey(long handle, KeyEvent event);
+    private static native boolean nativeGenericMotion(long handle, MotionEvent event);
+    private static native int nativeTakeHaptics(
+            long handle, byte[] kinds, float[] intensities, float[] sharpnesses);
+
+    private static final int MAX_PENDING_HAPTICS = 32;
+    private static final byte HAPTIC_IMPACT_LIGHT = 0;
+    private static final byte HAPTIC_IMPACT_MEDIUM = 1;
+    private static final byte HAPTIC_IMPACT_HEAVY = 2;
+    private static final byte HAPTIC_SELECTION = 3;
+    private static final byte HAPTIC_NOTIFY_SUCCESS = 4;
+    private static final byte HAPTIC_NOTIFY_WARNING = 5;
+    private static final byte HAPTIC_NOTIFY_ERROR = 6;
 
     private final Activity activity;
     private final Listener listener;
@@ -75,6 +91,9 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback {
     private boolean terminalFailureReported = false;
     private volatile long lastSurfaceDestroyMs = -1;
     private SurfaceView view;
+    private final byte[] hapticKinds = new byte[MAX_PENDING_HAPTICS];
+    private final float[] hapticIntensities = new float[MAX_PENDING_HAPTICS];
+    private final float[] hapticSharpnesses = new float[MAX_PENDING_HAPTICS];
 
     public ExactWorldSurface(Activity activity, String game, Listener listener) {
         this.activity = activity;
@@ -158,6 +177,64 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback {
     private void onNativeRecord(String json) {
         if (json != null) {
             listener.onRecord(json);
+        }
+    }
+
+    private void onNativeHapticsAvailable() {
+        activity.getMainExecutor().execute(this::drainHaptics);
+    }
+
+    private void drainHaptics() {
+        int count;
+        synchronized (handleLock) {
+            if (handle == 0 || !ready) return;
+            count = nativeTakeHaptics(handle, hapticKinds, hapticIntensities, hapticSharpnesses);
+        }
+        if (count <= 0) return;
+        SurfaceView target = view;
+        for (int i = 0; i < count; i++) {
+            dispatchHaptic(target, hapticKinds[i], hapticIntensities[i]);
+        }
+    }
+
+    private void dispatchHaptic(SurfaceView target, byte kind, float intensity) {
+        if (target != null) {
+            int constant;
+            switch (kind) {
+                case HAPTIC_SELECTION:
+                    constant = HapticFeedbackConstants.CLOCK_TICK;
+                    break;
+                case HAPTIC_IMPACT_HEAVY:
+                    constant = HapticFeedbackConstants.LONG_PRESS;
+                    break;
+                case HAPTIC_NOTIFY_SUCCESS:
+                    constant = Build.VERSION.SDK_INT >= 30
+                            ? HapticFeedbackConstants.CONFIRM
+                            : HapticFeedbackConstants.VIRTUAL_KEY;
+                    break;
+                case HAPTIC_NOTIFY_WARNING:
+                case HAPTIC_NOTIFY_ERROR:
+                    constant = Build.VERSION.SDK_INT >= 30
+                            ? HapticFeedbackConstants.REJECT
+                            : HapticFeedbackConstants.LONG_PRESS;
+                    break;
+                case HAPTIC_IMPACT_MEDIUM:
+                case HAPTIC_IMPACT_LIGHT:
+                default:
+                    constant = HapticFeedbackConstants.KEYBOARD_TAP;
+                    break;
+            }
+            if (target.performHapticFeedback(constant)) {
+                return;
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 26) {
+            Vibrator vibrator = (Vibrator) activity.getSystemService(Context.VIBRATOR_SERVICE);
+            if (vibrator != null && vibrator.hasVibrator()) {
+                long ms = kind == HAPTIC_IMPACT_HEAVY ? 28L : (kind == HAPTIC_SELECTION ? 10L : 18L);
+                int amp = Math.max(1, Math.min(255, Math.round(Math.max(0.15f, Math.min(1.0f, intensity)) * 255.0f)));
+                vibrator.vibrate(VibrationEffect.createOneShot(ms, amp));
+            }
         }
     }
 
@@ -249,6 +326,12 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback {
     public boolean dispatchKeyEvent(KeyEvent event) {
         synchronized (handleLock) {
             return ready && handle != 0 && nativeKey(handle, event);
+        }
+    }
+
+    public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        synchronized (handleLock) {
+            return ready && handle != 0 && nativeGenericMotion(handle, event);
         }
     }
 }

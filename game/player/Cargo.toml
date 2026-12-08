@@ -5,9 +5,21 @@ edition.workspace = true
 version.workspace = true
 license.workspace = true
 
+[features]
+music = ["dep:exact-game-music"]
+
 [dependencies]
 exact-game-audio.workspace = true
 exact-game-core.workspace = true
+exact-game-music = { path = "../music", optional = true }
+
+[dev-dependencies]
+exact-game-host = { path = "../host" }
+exact-game-hosted = { path = "../hosted" }
+exact-game-music = { path = "../music" }
+exact-game-render-core.workspace = true
+exact-game-session.workspace = true
+exact-game-sound = { path = "../sound" }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_sound_seed, values("drop-batch", "wait", "fast"))'] }

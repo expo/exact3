@@ -24,6 +24,13 @@
 //! outputs silence, rendering nothing, when none has.
 #![forbid(unsafe_code)]
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod handoff;
+#[cfg(all(not(target_arch = "wasm32"), feature = "music"))]
+pub use handoff::MusicBridge;
+#[cfg(not(target_arch = "wasm32"))]
+pub use handoff::{BatchPacket, BatchQueue, HandoffError, MAX_BATCH_BYTES, MAX_HANDOFF_BATCHES};
+
 use exact_game_audio::SoundKey;
 use exact_game_audio::{batch_refused, decode_into, Audio, AudioKind, Batch, Fault, Ledger};
 use exact_game_audio::{Mixer, Receipt, Refused, Rendered};
@@ -290,6 +297,17 @@ impl Player {
             self.digest.u64(l.to_bits() as u64);
             self.digest.u64(r.to_bits() as u64);
             self.add(Count::Frames, 1);
+        }
+    }
+
+    /// Renders `frames` stereo frames into interleaved `[L0, R0, L1, R1, ...]` order.
+    pub fn render_interleaved(&mut self, frames: usize, out_interleaved: &mut Vec<f32>) {
+        self.render(frames);
+        out_interleaved.clear();
+        out_interleaved.reserve(frames * 2);
+        for f in 0..frames {
+            out_interleaved.push(self.output[f]);
+            out_interleaved.push(self.output[frames + f]);
         }
     }
 

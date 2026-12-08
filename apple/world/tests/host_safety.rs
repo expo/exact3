@@ -1,7 +1,8 @@
 //! Hostless W1 safety, input, safe-area, and non-lossy FFI tests (LLP 1225.004 D2-D4).
 
 use exact_apple_world::ffi::{
-    exact_world_close, exact_world_frame_count, exact_world_key_usage, exact_world_set_pressure,
+    exact_world_close, exact_world_frame_count, exact_world_gamepad_axis,
+    exact_world_gamepad_button, exact_world_key_usage, exact_world_set_pressure,
     exact_world_set_safe_area, exact_world_take_record, hid_usage_to_w3c_code, ExactWorldHandle,
 };
 use exact_apple_world::{
@@ -149,6 +150,12 @@ fn c_abi_hid_usage_pressure_validation_and_safe_area_updates() {
         assert!(exact_world_key_usage(handle, 0x08, true, 1.0));
         assert!(exact_world_key_usage(handle, 0x08, false, 1.1));
         assert!(!exact_world_key_usage(handle, 0xFFFF, true, 1.2));
+        assert!(exact_world_gamepad_button(handle, 0, 0, true, 1.3));
+        assert!(exact_world_gamepad_button(handle, 0, 0, false, 1.4));
+        assert!(!exact_world_gamepad_button(handle, 0, 17, true, 1.5));
+        assert!(exact_world_gamepad_axis(handle, 0, 0, 0.75, 1.6));
+        assert!(!exact_world_gamepad_axis(handle, 0, 6, 0.5, 1.7));
+        assert!(!exact_world_gamepad_axis(handle, 0, 0, f32::NAN, 1.8));
     }
 
     unsafe { exact_world_close(handle) };

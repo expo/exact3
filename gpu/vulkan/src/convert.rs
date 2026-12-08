@@ -62,12 +62,13 @@ convert!(store, Store, AttachmentStoreOp, Store => STORE, Discard => DONT_CARE);
 
 pub(super) fn texture_usage(d: &TextureDesc, presentation: bool) -> vk::ImageUsageFlags {
     let mut flags = vk::ImageUsageFlags::TRANSFER_DST;
-    if presentation
-        && d.usage.contains(TextureUsage::RENDER_ATTACHMENT)
-        && matches!(d.format, Format::Bgra8Unorm | Format::Rgba8Unorm)
-        && d.samples == SampleCount::One
+    if matches!(d.format, Format::Bgra8Unorm | Format::Rgba8Unorm) && d.samples == SampleCount::One
     {
-        flags |= vk::ImageUsageFlags::TRANSFER_SRC;
+        if presentation && d.usage.contains(TextureUsage::RENDER_ATTACHMENT) {
+            flags |= vk::ImageUsageFlags::TRANSFER_SRC | vk::ImageUsageFlags::SAMPLED;
+        } else if d.usage.contains(TextureUsage::COPY_SRC) {
+            flags |= vk::ImageUsageFlags::SAMPLED;
+        }
     }
     for (ex, vk) in [
         (TextureUsage::COPY_SRC, vk::ImageUsageFlags::TRANSFER_SRC),

@@ -4,7 +4,7 @@ use crate::boundary::{
     handlers::{extent_entry, fingerprint, Surface},
 };
 mod world_surface;
-use crate::post::{PostInbox, RecordSink};
+use crate::post::{HapticInbox, PostInbox, RecordSink};
 use crate::status::report_to;
 use crate::thermal::{start_frame, Thermal};
 use crate::view_reports::insets_entry;
@@ -40,6 +40,8 @@ pub struct Boot {
     pub posts: PostInbox,
     /// Optional callback for newer HUD JSON records (embedded Contract HUD hosting).
     pub record: Option<RecordSink>,
+    /// Optional bounded haptic queue drained by `ExactWorldSurface` (`LLP 1226.002 D3`).
+    pub haptics: Option<HapticInbox>,
 }
 
 impl Boot {
@@ -61,6 +63,7 @@ struct Activity {
     clock: LaunchClock,
     thermal: Option<Thermal>,
     posts: PostInbox,
+    haptics: HapticInbox,
 }
 
 // Only this Activity's private, main-thread callbacks hold the issued handle.
@@ -126,6 +129,7 @@ macro_rules! adapt {
                     report: report.clone(),
                     posts: PostInbox::new(),
                     record: None,
+                    haptics: None,
                 };
                 let (start, _) = start_frame(frame, move |frame| P::run(boot, frame), report)?;
                 Ok(start)
@@ -136,6 +140,7 @@ macro_rules! adapt {
                     clock,
                     thermal: Some(thermal),
                     posts: PostInbox::new(),
+                    haptics: HapticInbox::new(),
                 })) as jlong
             }))
         });

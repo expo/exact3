@@ -120,6 +120,7 @@ export async function open(canvas, options = {}) {
   // Sound's module is fetched at once; its context is made after the page's next animation frame (`sound.mjs`). A game
   // closed before it arrives starts none of it; a module that does not load is said once while the game is open (`\x3b`
   // is its sentence's semicolon, which `withoutSound` would read as the statement's end).
+  const gamepad = GAMEPAD && import('./gamepad.mjs').then(m => m.poll(event => request('device', { event, at: performance.now() }).catch(failure), abort.signal));
   const sound = SOUND && started.sound ? import('./sound.mjs').then(m => gate.closed ? null : gate.heard = m.page(request, listen, !!options.held, gate), error => void (gate.closed || report(`the game's sound did not load (${error.message})\x3b fix: serve sound.mjs beside host.mjs, then reload the game`))) : null;
   const resized = () => {
     const next = size(); if (JSON.stringify(next) === JSON.stringify(facts) || !next.width || !next.height) return;

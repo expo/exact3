@@ -57,6 +57,8 @@ pub(super) fn link_if_selected(
         "Metal",
         "-framework",
         "MetalPerformanceShaders",
+        "-framework",
+        "GameController",
     ]));
     Ok(())
 }

@@ -85,6 +85,7 @@ struct GraphicsQueue<M: Mode> {
     shaders: (),
     passes: (),
     belt: (),
+    present_drawer: Option<()>,
     launch: Launch,
 }
 /// The model keeps no compile thread and warms none.
@@ -119,6 +120,7 @@ impl<M: Mode> GraphicsQueue<M> {
             shaders: (),
             passes: (),
             belt: (),
+            present_drawer: None,
             launch: Launch,
         }
     }

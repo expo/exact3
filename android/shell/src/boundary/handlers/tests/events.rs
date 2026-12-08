@@ -1,5 +1,7 @@
 use super::*;
-use crate::events::{decode_key, decode_motion};
+use crate::events::{
+    decode_key, decode_motion, decode_pad_axes, decode_world_key, JOYSTICK_SOURCE_BITS,
+};
 
 struct Pointer(i32, f32, f32);
 
@@ -1137,4 +1139,97 @@ fn seeded_action_cancel_releasing_only_carried_contacts_keeps_one_held() {
     .unwrap_err();
     assert_eq!(kept.len(), 2, "{kept:?}");
     assert!(!kept.contains(&Input::Cancel { at_ns: 20 }));
+}
+
+#[test]
+fn world_surface_decodes_gamepad_buttons_and_joystick_axes_while_ui_filter_stays_intact() {
+    const AKEYCODE_BUTTON_A: i32 = 96;
+    const AINPUT_SOURCE_GAMEPAD: i32 = 0x0401;
+    let (surface, mut frame) = focused();
+    let post = |input| surface.main.input(input);
+    let pad_a = Key {
+        source: AINPUT_SOURCE_GAMEPAD,
+        key_code: AKEYCODE_BUTTON_A,
+        action: 0,
+        ..key_event()
+    };
+
+    // Non-world UI key decoder continues to filter controller sources.
+    assert!(!decode_key!(pad_a, claims_test_key, post));
+    assert!(frame.drain().inputs.is_empty());
+
+    // Mounted world surface decodes controller key into Input::PadButton(South, down=true).
+    assert!(decode_world_key!(pad_a, claims_test_key, post));
+    assert_eq!(
+        frame.drain().inputs,
+        [Input::PadButton(crate::PadButtonSample {
+            device: 19,
+            button: 0,
+            down: true,
+            at_ns: 8,
+        })]
+    );
+
+    // Joystick motion axes decode to canonical PadAxis samples; non-joystick sources are ignored.
+    assert!(!decode_pad_axes(0x1002, 19, 10, |_| 1.0, post));
+    assert!(frame.drain().inputs.is_empty());
+
+    assert!(decode_pad_axes(
+        JOYSTICK_SOURCE_BITS | 0x10,
+        19,
+        12,
+        |axis| match axis {
+            0 => 0.75,
+            1 => -0.5,
+            _ => 0.0,
+        },
+        post,
+    ));
+    let drained = frame.drain().inputs;
+    assert_eq!(drained.len(), 6);
+    assert_eq!(
+        drained[0],
+        Input::PadAxis(crate::PadAxisSample {
+            device: 19,
+            axis: 0,
+            value: 0.75,
+            at_ns: 12,
+        })
+    );
+    assert_eq!(
+        drained[1],
+        Input::PadAxis(crate::PadAxisSample {
+            device: 19,
+            axis: 1,
+            value: -0.5,
+            at_ns: 12,
+        })
+    );
+}
+
+#[test]
+fn android_haptic_inbox_is_fifo_bounded_and_notifies_once_per_batch() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let w = Arc::clone(&wakes);
+    let inbox = crate::HapticInbox::with_notify(Arc::new(move || {
+        w.fetch_add(1, Ordering::Relaxed);
+    }));
+    let burst: Vec<crate::HapticCue> = (0..(crate::MAX_PENDING_HAPTICS + 10))
+        .map(|i| crate::HapticCue {
+            kind: (i % 7) as u8,
+            intensity: 0.8,
+            sharpness: 0.5,
+        })
+        .collect();
+    assert_eq!(inbox.push_batch(&burst), crate::MAX_PENDING_HAPTICS);
+    assert_eq!(wakes.load(Ordering::Relaxed), 1);
+
+    let mut out = Vec::new();
+    assert_eq!(inbox.drain_into(&mut out, 64), crate::MAX_PENDING_HAPTICS);
+    assert_eq!(out[0].kind, 0);
+    assert_eq!(out[1].kind, 1);
+    assert!(inbox.is_empty());
 }

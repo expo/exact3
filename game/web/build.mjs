@@ -105,7 +105,7 @@ export function assertNoNames(wasm, names, held) {
 export const AUDIO_LIST = 'exact-game-audio::exact_game_audio', POST_LISTS = 'exact-game-post::', HEARD_SET = /^<exact_game_audio::sound::heard::Heard>::set\b/;
 export const frameMipCommands = names => names.some(name => /(?:Registrar>?::mip_array|Renderer>?::write_layer_mip)/.test(name));
 export const wireMode = (source, reading) => source.replace(/const strict = .+; let offset = 0;/, `const strict = ${reading}, sizing = false, reading = ${reading}; let offset = 0;`).replace('function encode(value, shape, bytes)', reading ? 'function encode(value, shape, bytes)' : 'function encode(value, shape)');
-export const soundGate = (source, sounds, assets = false, embed = false, bridge = false) => `const SOUND = ${sounds}, ASSETS = ${assets}, EMBED = ${embed}, BRIDGE = ${bridge};\n${source}`;
+export const soundGate = (source, sounds, assets = false, embed = false, bridge = false, gamepad = false) => `const SOUND = ${sounds}, ASSETS = ${assets}, EMBED = ${embed}, BRIDGE = ${bridge}, GAMEPAD = ${gamepad};\n${source}`;
 export function startEarly(html, say = reason => console.error(`the page's head is not read with confidence (${reason}), so its worker starts at open; fix: end what the head leaves open`), place = placeStart) {
   assert(html.includes('<meta charset="utf-8">'), 'a page\'s HTML has no <meta charset="utf-8">; fix: begin it with one, which the start\'s head follows');
   const { at, unsure } = place(html);
@@ -193,12 +193,13 @@ export function withoutEmbed(source) {
 }
 /** Declares gates before authored seams, retaining each deletion-equivalent variant. */
 export function gateSeams(sources, game, sound, assets, bridge = false) {
-  const bare = { sound: {}, assets: {}, embed: {} }, names = ['./host.mjs', './worker.mjs'];
+  const bare = { sound: {}, assets: {}, embed: {}, gamepad: {} }, names = ['./host.mjs', './worker.mjs'];
   for (const name of names) {
-    bare.sound[name] = soundGate(withoutGate(sources[name], 'SOUND'), false, assets, !!game.embed, bridge);
-    bare.assets[name] = soundGate(withoutAssets(sources[name]), sound, false, !!game.embed, bridge);
-    bare.embed[name] = soundGate(withoutEmbed(sources[name]), sound, assets, false, bridge);
-    sources[name] = soundGate(sources[name], sound, assets, !!game.embed, bridge);
+    bare.sound[name] = soundGate(withoutGate(sources[name], 'SOUND'), false, assets, !!game.embed, bridge, !!game.gamepad);
+    bare.assets[name] = soundGate(withoutAssets(sources[name]), sound, false, !!game.embed, bridge, !!game.gamepad);
+    bare.embed[name] = soundGate(withoutEmbed(sources[name]), sound, assets, false, bridge, !!game.gamepad);
+    bare.gamepad[name] = soundGate(withoutGate(sources[name], 'GAMEPAD'), sound, assets, !!game.embed, bridge, false);
+    sources[name] = soundGate(sources[name], sound, assets, !!game.embed, bridge, !!game.gamepad);
   }
   for (const variant of [sources, ...Object.values(bare)]) pageSeams(variant, game);
   for (const kind of Object.keys(bare)) for (const name of names) bare[kind][name] = [sources[name], bare[kind][name]];

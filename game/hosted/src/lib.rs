@@ -19,15 +19,19 @@ pub use publications::Field;
 use exact_game_host::{
     Event, Failed, Format, Frame, FrameAnswer, FrameClock, HostTime, Input, InputQueue, Level,
     Made, Message, Next, Origin, RecordAnswer, Refusal, RegisterBundle, RenderScale, Reply,
-    ViewFacts, WallTime, World,
+    ViewFacts, WallTime, World, WorldHaptic, MAX_PENDING_HAPTICS,
 };
 use exact_game_render_core::{ShaderKeys, TARGET_FORMAT};
 use exact_game_session::{
     core::{data, Inbound, InputEvent, InputKind, Insets, Player, Sim, Tick, ViewId},
-    Clock, Session, CAP,
+    Clock, Pad, Session, CAP,
 };
 use exact_gpu_device::{Command, Lifecycle, PresentTarget, Presentation, ReplyBody, Scalar, Size};
-use std::{cell::Cell, num::NonZeroU32};
+use std::{
+    cell::Cell,
+    collections::{BTreeSet, VecDeque},
+    num::NonZeroU32,
+};
 
 /// The one view a mount serves.
 pub const VIEW: ViewId = ViewId(0);
@@ -52,6 +56,20 @@ pub type Absence = fn(u64) -> Inbound;
 
 /// Optional host-supplied surface record producer reading the simulation or session.
 type RecordFn = Box<dyn FnMut(&mut Session) -> Result<Option<String>, exact_game_session::Refusal>>;
+
+/// Opt-in game-registered pressure observer receiving `(memory, thermal, render_scale)`
+/// without linking `exact-game-post` or `exact-game-3d` into `exact-game-hosted` (`P9`).
+type PressureHook = Box<dyn FnMut(Level, Level, RenderScale)>;
+
+const HOSTED_RATE_CEILING_HZ: u32 = 120;
+
+/// Opt-in game-registered haptic cue producer drained after ticks advance (`LLP 1226.002 D3`).
+type HapticsFn = Box<dyn FnMut(&mut Session) -> Vec<WorldHaptic>>;
+/// Opt-in host-installed sink receiving drained haptic cues (`LLP 1226.002 D3`, 0 B when unused).
+type HapticSink = Box<dyn FnMut(&[WorldHaptic])>;
+/// Opt-in frame-thread sound batch sink (`LLP 1226.002 D4`, `LLP 1183 D10`): encodes
+/// `exact_game_audio::Batch` packets for `Player` without mixing PCM on the frame thread.
+type SoundSink = Box<dyn FnMut(&mut Session)>;
 
 /// A made session, bridged to a mount. Only the frame thread calls it.
 pub struct HostedWorld {
@@ -79,6 +97,12 @@ pub struct HostedWorld {
     post: Option<Post>,
     absence: Option<Absence>,
     record_fn: Option<RecordFn>,
+    pressure_hook: Option<PressureHook>,
+    haptics_fn: Option<HapticsFn>,
+    haptic_sink: Option<HapticSink>,
+    sound_sink: Option<SoundSink>,
+    pending_haptics: VecDeque<WorldHaptic>,
+    joined_pads: BTreeSet<u32>,
     record_seq: u64,
     least_origin: Origin,
     publications: publications::Publications,
@@ -114,7 +138,7 @@ impl HostedWorld {
             internal_pixels: None,
             clock: Clock::live(hz.get(), CAP),
             hz,
-            max_hz: NonZeroU32::new(120).unwrap(),
+            max_hz: NonZeroU32::new(HOSTED_RATE_CEILING_HZ).unwrap(),
             owed: true,
             detached: false,
             focused: true,
@@ -125,6 +149,12 @@ impl HostedWorld {
             post: None,
             absence: None,
             record_fn: None,
+            pressure_hook: None,
+            haptics_fn: None,
+            haptic_sink: None,
+            sound_sink: None,
+            pending_haptics: VecDeque::new(),
+            joined_pads: BTreeSet::new(),
             record_seq: 0,
             least_origin: Origin::App,
             publications: publications::Publications::default(),
@@ -212,6 +242,74 @@ impl HostedWorld {
         if self.render_scale != scale {
             self.render_scale = scale;
             self.owed = true;
+        }
+    }
+
+    /// Installs an opt-in pressure observer called on [`World::pressure`] after
+    /// updating `max_hz` and internal [`RenderScale`] (`LLP 1226.002 D2`, `P9`).
+    pub fn with_pressure_hook(
+        mut self,
+        hook: impl FnMut(Level, Level, RenderScale) + 'static,
+    ) -> Self {
+        self.pressure_hook = Some(Box::new(hook));
+        self
+    }
+
+    /// Installs an opt-in haptic cue producer polled after ticks advance (`LLP 1226.002 D3`).
+    pub fn with_haptics(
+        mut self,
+        produce: impl FnMut(&mut Session) -> Vec<WorldHaptic> + 'static,
+    ) -> Self {
+        self.haptics_fn = Some(Box::new(produce));
+        self
+    }
+
+    /// Installs an opt-in host haptic sink receiving drained cues (`LLP 1226.002 D3`).
+    /// When installed, drained cues flush directly to the sink (bounded at
+    /// [`MAX_PENDING_HAPTICS`]); otherwise they remain queued for [`Self::take_haptics`].
+    pub fn set_haptic_sink(&mut self, sink: impl FnMut(&[WorldHaptic]) + 'static) {
+        self.haptic_sink = Some(Box::new(sink));
+        self.flush_haptics();
+    }
+
+    /// Installs an opt-in frame-thread sound batch sink invoked after ticks advance
+    /// (`LLP 1226.002 D4`, `P9`: 0 bytes of audio crates linked when unused).
+    pub fn with_sound_sink(mut self, sink: impl FnMut(&mut Session) + 'static) -> Self {
+        self.sound_sink = Some(Box::new(sink));
+        self
+    }
+
+    /// Replaces or installs the opt-in frame-thread sound batch sink on a live world.
+    pub fn set_sound_sink(&mut self, sink: impl FnMut(&mut Session) + 'static) {
+        self.sound_sink = Some(Box::new(sink));
+    }
+
+    /// Pushes one haptic cue into the bounded FIFO queue (capped at [`MAX_PENDING_HAPTICS`]).
+    pub fn push_haptic(&mut self, cue: WorldHaptic) {
+        if self.pending_haptics.len() < MAX_PENDING_HAPTICS {
+            self.pending_haptics.push_back(cue);
+        }
+    }
+
+    /// Drains all pending haptic cues in FIFO order.
+    pub fn take_haptics(&mut self) -> Vec<WorldHaptic> {
+        self.pending_haptics.drain(..).collect()
+    }
+
+    fn flush_haptics(&mut self) {
+        if let Some(produce) = self.haptics_fn.as_mut() {
+            let cues = produce(&mut self.session);
+            for cue in cues {
+                if self.pending_haptics.len() < MAX_PENDING_HAPTICS {
+                    self.pending_haptics.push_back(cue);
+                }
+            }
+        }
+        if !self.pending_haptics.is_empty() {
+            if let Some(sink) = self.haptic_sink.as_mut() {
+                let batch: Vec<WorldHaptic> = self.pending_haptics.drain(..).collect();
+                sink(&batch);
+            }
         }
     }
 
@@ -305,6 +403,7 @@ impl HostedWorld {
 
     fn deliver_inputs(
         session: &mut Session,
+        joined_pads: &mut BTreeSet<u32>,
         mut focused: bool,
         mut least_origin: Origin,
         post: Option<Post>,
@@ -312,6 +411,39 @@ impl HostedWorld {
     ) -> Result<(bool, Origin), Refusal> {
         for (_, message) in batch {
             match message {
+                Message::Device {
+                    event: DeviceEvent::Pad(index, Pad::Joined(player)),
+                    ..
+                } => {
+                    if joined_pads.insert(*index) {
+                        session
+                            .device(DeviceEvent::Pad(*index, Pad::Joined(*player)))
+                            .map_err(session_refusal)?;
+                    }
+                }
+                Message::Device {
+                    event: DeviceEvent::Pad(index, Pad::Left),
+                    ..
+                } => {
+                    if joined_pads.remove(index) {
+                        session
+                            .device(DeviceEvent::Pad(*index, Pad::Left))
+                            .map_err(session_refusal)?;
+                    }
+                }
+                Message::Device {
+                    event: DeviceEvent::Pad(index, pad_event),
+                    released: false,
+                } if focused => {
+                    if joined_pads.insert(*index) {
+                        session
+                            .device(DeviceEvent::Pad(*index, Pad::Joined(Player(0))))
+                            .map_err(session_refusal)?;
+                    }
+                    session
+                        .device(DeviceEvent::Pad(*index, *pad_event))
+                        .map_err(session_refusal)?;
+                }
                 Message::Device {
                     event,
                     released: false,
@@ -518,12 +650,10 @@ impl World<DeviceEvent> for HostedWorld {
         let state = self.lifecycle.state();
         match &input {
             Input::Device {
-                event: DeviceEvent::Pad(index, _),
+                event: DeviceEvent::Pad(_, Pad::Axis(_, value)),
                 ..
-            } => {
-                return Err(Refusal(format!(
-                    "unsupported controller {index}; use touch, pointer or keys"
-                )));
+            } if !value.is_finite() => {
+                return Err(refusal("supply finite gamepad axis values"));
             }
             Input::Device {
                 event: DeviceEvent::Focus(_),
@@ -601,6 +731,7 @@ impl World<DeviceEvent> for HostedWorld {
             self.clock.due(c.target.0)
         };
         let session = &mut self.session;
+        let joined_pads = &mut self.joined_pads;
         let post = self.post;
         let absence = self.absence;
         let focus = &mut self.focused;
@@ -613,7 +744,7 @@ impl World<DeviceEvent> for HostedWorld {
         let pausing = Cell::new(false);
         let tick = |_, batch: &[_]| {
             let (focus_after, origin_after) =
-                Self::deliver_inputs(session, *focus, *origin, post, batch)?;
+                Self::deliver_inputs(session, joined_pads, *focus, *origin, post, batch)?;
             if let Some(duration) = *returning {
                 let message = match absence {
                     Some(translate) => translate(duration),
@@ -654,6 +785,10 @@ impl World<DeviceEvent> for HostedWorld {
             .queue
             .run_until(c.began, self.hz, ticks as u8, tick, || pausing.get())?;
         answer.occupancy = self.queue.occupancy();
+        self.flush_haptics();
+        if let Some(sink) = self.sound_sink.as_mut() {
+            sink(&mut self.session);
+        }
         #[cfg(all(debug_assertions, feature = "dev-observer"))]
         self.dev.report(ticks, &mut answer.occupancy);
 
@@ -760,12 +895,16 @@ impl World<DeviceEvent> for HostedWorld {
     }
 
     fn pressure(&mut self, memory: Level, thermal: Level) {
-        self.max_hz = NonZeroU32::new(match memory.max(thermal) {
-            Level::Nominal | Level::Fair => 120,
-            Level::Serious => 30,
-            Level::Critical => 15,
-        })
-        .unwrap();
+        self.max_hz = exact_game_host::pressure_max_hz(
+            memory,
+            thermal,
+            NonZeroU32::new(HOSTED_RATE_CEILING_HZ).unwrap(),
+        );
+        let scale = RenderScale::from_thermal(thermal);
+        self.set_render_scale(scale);
+        if let Some(hook) = self.pressure_hook.as_mut() {
+            hook(memory, thermal, scale);
+        }
     }
 
     fn replies(&mut self, replies: &[Reply]) {

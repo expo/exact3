@@ -116,15 +116,17 @@ type Turned = (vk::SurfaceTransformFlagsKHR, vk::Extent2D);
 /// identity is refused too.
 fn pre_transform(
     caps: &vk::SurfaceCapabilitiesKHR,
-    android: bool,
-    suboptimal: bool,
+    color_attachable: bool,
 ) -> std::result::Result<vk::SurfaceTransformFlagsKHR, Error> {
     use vk::SurfaceTransformFlagsKHR as T;
     let current = caps.current_transform;
-    if current == T::IDENTITY || current == T::INHERIT {
+    if current == T::IDENTITY
+        || current == T::INHERIT
+        || (matches!(current, T::ROTATE_90 | T::ROTATE_180 | T::ROTATE_270)
+            && caps.supported_transforms.contains(current)
+            && color_attachable)
+    {
         Ok(current)
-    } else if !android && !suboptimal && caps.supported_transforms.contains(T::IDENTITY) {
-        Ok(T::IDENTITY)
     } else {
         Err(Error::Transform(current))
     }
@@ -599,12 +601,18 @@ impl NativeSurface {
             width: size.width,
             height: size.height,
         };
-        let android = cx.platform() == Some(SurfacePlatform::Android);
-        #[cfg(all(test, feature = "surface-tests"))]
-        let android = android || cx.boundary(|b| b.android()) == Some(true);
+        let color_attachable = caps
+            .supported_usage_flags
+            .contains(vk::ImageUsageFlags::COLOR_ATTACHMENT);
         // The transform is judged before the extent, so a refused one is named at any size.
         let turned = (caps.current_transform, extent);
-        let pre_transform = pre_transform(&caps, android, self.suboptimal.get() == Some(turned))?;
+        let pre_transform = pre_transform(&caps, color_attachable)?;
+        let rotation = PresentRotation::from_transform(pre_transform).unwrap_or_default();
+        let chain_size = rotation.chain_extent(size);
+        let chain_extent = vk::Extent2D {
+            width: chain_size.width,
+            height: chain_size.height,
+        };
         let current = caps.current_extent;
         #[cfg(all(test, feature = "surface-tests"))]
         let current = cx
@@ -616,12 +624,12 @@ impl NativeSurface {
         let size_ok = |x, lo, hi| (lo..=hi).contains(&x);
         if (current.width != u32::MAX && current != extent)
             || !size_ok(
-                size.width,
+                chain_extent.width,
                 caps.min_image_extent.width,
                 caps.max_image_extent.width,
             )
             || !size_ok(
-                size.height,
+                chain_extent.height,
                 caps.min_image_extent.height,
                 caps.max_image_extent.height,
             )
@@ -665,7 +673,9 @@ impl NativeSurface {
                     .into(),
             );
         }
-        let usage = usage | (caps.supported_usage_flags & vk::ImageUsageFlags::TRANSFER_SRC);
+        let usage = usage
+            | (caps.supported_usage_flags
+                & (vk::ImageUsageFlags::TRANSFER_SRC | vk::ImageUsageFlags::COLOR_ATTACHMENT));
         let alpha = [
             vk::CompositeAlphaFlagsKHR::OPAQUE,
             vk::CompositeAlphaFlagsKHR::INHERIT,
@@ -689,7 +699,7 @@ impl NativeSurface {
                 f.format
             })
             .image_color_space(f.color_space)
-            .image_extent(extent)
+            .image_extent(chain_extent)
             .image_array_layers(1)
             .image_usage(usage)
             .image_sharing_mode(vk::SharingMode::EXCLUSIVE)
@@ -840,10 +850,31 @@ impl Configuration {
         }
     }
 
+    pub fn vk_format(&self) -> vk::Format {
+        self.info.image_format
+    }
+
     pub fn readable(&self) -> bool {
         self.info
             .image_usage
             .contains(vk::ImageUsageFlags::TRANSFER_SRC)
+    }
+
+    pub fn color_attachable(&self) -> bool {
+        self.info
+            .image_usage
+            .contains(vk::ImageUsageFlags::COLOR_ATTACHMENT)
+    }
+
+    pub fn rotation(&self) -> PresentRotation {
+        PresentRotation::from_transform(self.info.pre_transform).unwrap_or_default()
+    }
+
+    pub fn extent(&self) -> Size {
+        Size {
+            width: self.info.image_extent.width,
+            height: self.info.image_extent.height,
+        }
     }
 }
 
@@ -1291,5 +1322,41 @@ impl<M: crate::Mode> crate::GraphicsQueue<M> {
             .map(|raw| self.owned_window(raw, window))
             .map_err(Error::from);
         self.attach_created(id, size, format, native, attachment)
+    }
+}
+
+#[cfg(test)]
+mod pre_transform_tests {
+    use super::*;
+
+    #[test]
+    fn pre_transform_admits_rotations_and_refuses_mirrors_and_unadvertised() {
+        use vk::SurfaceTransformFlagsKHR as T;
+        let caps = |current: T, supported: T| vk::SurfaceCapabilitiesKHR {
+            current_transform: current,
+            supported_transforms: supported,
+            ..Default::default()
+        };
+        for t in [
+            T::IDENTITY,
+            T::INHERIT,
+            T::ROTATE_90,
+            T::ROTATE_180,
+            T::ROTATE_270,
+        ] {
+            assert_eq!(pre_transform(&caps(t, t), true).unwrap(), t);
+        }
+        // Unadvertised rotation or non-color-attachable surface must be refused.
+        assert!(pre_transform(&caps(T::ROTATE_90, T::IDENTITY), true).is_err());
+        assert!(pre_transform(&caps(T::ROTATE_90, T::ROTATE_90), false).is_err());
+        // Mirror transforms are always refused.
+        for mirror in [
+            T::HORIZONTAL_MIRROR,
+            T::HORIZONTAL_MIRROR_ROTATE_90,
+            T::HORIZONTAL_MIRROR_ROTATE_180,
+            T::HORIZONTAL_MIRROR_ROTATE_270,
+        ] {
+            assert!(pre_transform(&caps(mirror, mirror), true).is_err());
+        }
     }
 }

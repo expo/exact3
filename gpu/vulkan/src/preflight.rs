@@ -406,10 +406,18 @@ impl<'a> Preflight<'a> {
                 target: PresentTarget::Surface { surface, texture },
             } => {
                 let d = view.texture(texture)?;
+                let fits = |src: Size, dst: Size| {
+                    src.width > 0
+                        && src.height > 0
+                        && src.width <= dst.width
+                        && src.height <= dst.height
+                };
                 let matches = match self.surfaces.get(&surface.0) {
-                    Some(s) => d.size == s.size && d.format == s.format,
+                    Some(s) => fits(d.size, s.size) && d.format == s.format,
                     None => {
-                        self.offscreen.get(&surface.0) == Some(&d.size)
+                        self.offscreen
+                            .get(&surface.0)
+                            .is_some_and(|&dst| fits(d.size, dst))
                             && d.format == Format::Rgba8Unorm
                     }
                 };

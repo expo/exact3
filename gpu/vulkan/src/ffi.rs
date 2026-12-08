@@ -18,9 +18,11 @@ mod legacy_barriers;
 #[cfg(target_os = "android")]
 pub(super) mod pacing;
 mod pipelines;
+pub(crate) mod present_draw;
 #[cfg(all(test, feature = "corpus"))]
 pub(crate) use pipelines::{Call, Turn, cpu};
 pub(crate) use pipelines::{Compiler, Dealt, Made};
+pub(crate) use present_draw::{PresentDrawer, PresentRotation, PresentTransient};
 #[cfg(test)]
 pub(crate) mod model;
 mod render_pass;

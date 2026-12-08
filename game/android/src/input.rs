@@ -59,6 +59,18 @@ pub enum AndroidEvent {
         code: &'static str,
         down: bool,
     },
+    PadButton {
+        at: HostTime,
+        device: i32,
+        button: u8,
+        down: bool,
+    },
+    PadAxis {
+        at: HostTime,
+        device: i32,
+        axis: u8,
+        value: f32,
+    },
     Focus {
         at: HostTime,
         wall: WallTime,
@@ -70,9 +82,10 @@ impl From<AndroidEvent> for Posted<AndroidEvent> {
     fn from(event: AndroidEvent) -> Self {
         match event {
             AndroidEvent::Focus { at, wall, focused } => Self::Focus { at, wall, focused },
-            AndroidEvent::Pointer { at, .. } | AndroidEvent::Key { at, .. } => {
-                Self::Device { at, event }
-            }
+            AndroidEvent::Pointer { at, .. }
+            | AndroidEvent::Key { at, .. }
+            | AndroidEvent::PadButton { at, .. }
+            | AndroidEvent::PadAxis { at, .. } => Self::Device { at, event },
         }
     }
 }
@@ -274,6 +287,33 @@ impl AndroidInputAdapter {
                     key.at_ns,
                     lookup,
                 );
+            }
+            ShellInput::PadButton(sample) => {
+                if (self.resumed && self.window_focused)
+                    && self.pending.len() + self.active_holds() < MAX_INPUTS
+                {
+                    self.pending.push(AndroidEvent::PadButton {
+                        at: HostTime(sample.at_ns),
+                        device: sample.device,
+                        button: sample.button,
+                        down: sample.down,
+                    });
+                }
+                return;
+            }
+            ShellInput::PadAxis(sample) => {
+                if (self.resumed && self.window_focused)
+                    && sample.value.is_finite()
+                    && self.pending.len() + self.active_holds() < MAX_INPUTS
+                {
+                    self.pending.push(AndroidEvent::PadAxis {
+                        at: HostTime(sample.at_ns),
+                        device: sample.device,
+                        axis: sample.axis,
+                        value: sample.value,
+                    });
+                }
+                return;
             }
             ShellInput::Focus {
                 focused,

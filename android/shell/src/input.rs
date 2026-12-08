@@ -44,10 +44,32 @@ pub struct KeySample {
     pub repeat_count: i32,
 }
 
+/// Gamepad button press/release decoded from an Android controller `AKeyEvent`
+/// (`LLP 1226.002 D3`). `button` indexes canonical `GamepadButton` (`0..=16`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PadButtonSample {
+    pub device: i32,
+    pub button: u8,
+    pub down: bool,
+    pub at_ns: u64,
+}
+
+/// Gamepad axis sample decoded from an Android `AINPUT_SOURCE_JOYSTICK` `AMotionEvent`
+/// (`LLP 1226.002 D3`). `axis` indexes canonical `GamepadAxis` (`0..=5`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PadAxisSample {
+    pub device: i32,
+    pub axis: u8,
+    pub value: f32,
+    pub at_ns: u64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Input {
     Pointer(PointerSample),
     Key(KeySample),
+    PadButton(PadButtonSample),
+    PadAxis(PadAxisSample),
     Cancel {
         at_ns: u64,
     },
@@ -319,6 +341,22 @@ impl Inputs {
         match input {
             Input::Pointer(sample) => self.post_pointer(sample, Self::held_pointer),
             Input::Key(sample) => self.post_key(sample),
+            Input::PadButton(sample) => {
+                if self.room(1) {
+                    self.push(Input::PadButton(sample));
+                    Queued
+                } else {
+                    Refused
+                }
+            }
+            Input::PadAxis(sample) => {
+                if sample.value.is_finite() && self.room(1) {
+                    self.push(Input::PadAxis(sample));
+                    Queued
+                } else {
+                    Refused
+                }
+            }
             Input::Cancel { at_ns } if self.held_pointers != 0 => {
                 self.cancel_pointers(at_ns);
                 if fresh {

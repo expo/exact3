@@ -14,7 +14,11 @@ pub use exact_gpu_device::{Event, Format, Frame, Handle, Reply, Texture};
 pub use placement::place;
 pub use queue::*;
 pub use record::{BoundedText, Record};
-pub use scale::{negotiate_capabilities, RenderScale};
+pub use scale::{
+    negotiate_capabilities, pressure_max_hz, RenderScale, WorldHaptic, HAPTIC_IMPACT_HEAVY,
+    HAPTIC_IMPACT_LIGHT, HAPTIC_IMPACT_MEDIUM, HAPTIC_NOTIFY_ERROR, HAPTIC_NOTIFY_SUCCESS,
+    HAPTIC_NOTIFY_WARNING, HAPTIC_SELECTION, MAX_PENDING_HAPTICS,
+};
 pub use view::ViewFacts;
 
 /// Monotonic nanoseconds for inputs and frames. Absence uses the host's wall clock.

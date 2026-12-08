@@ -124,18 +124,48 @@ fn run<L: Library>(boot: Boot, frame: &mut FrameHandle<NativeWindow>) -> Result<
     );
     // A development build reads each frame and the ticks the launch asked
     // for, and writes what it read when the loop returns (N14).
+    let install_haptics =
+        |world: &mut exact_game_hosted::HostedWorld,
+         inbox: Option<exact_android_shell::HapticInbox>| {
+            if let Some(inbox) = inbox {
+                world.set_haptic_sink(move |cues| {
+                    let mapped: Vec<exact_android_shell::HapticCue> = cues
+                        .iter()
+                        .map(|c| exact_android_shell::HapticCue {
+                            kind: c.kind,
+                            intensity: c.intensity,
+                            sharpness: c.sharpness,
+                        })
+                        .collect();
+                    inbox.push_batch(&mapped);
+                });
+            }
+        };
+    let haptics_inbox = boot.haptics.clone();
     #[cfg(debug_assertions)]
     let readings = DevelopmentReadings::requested(&boot.files_dir, game.name)?;
     #[cfg(debug_assertions)]
+    let make = {
+        let mut dev_prepare = readings.prepare();
+        game.make_with_assets(
+            Some(&bundle),
+            assets.as_deref(),
+            granted_caps,
+            Some(readings.frames()),
+            move |world| {
+                dev_prepare(world);
+                install_haptics(world, haptics_inbox);
+            },
+        )
+    };
+    #[cfg(not(debug_assertions))]
     let make = game.make_with_assets(
         Some(&bundle),
         assets.as_deref(),
         granted_caps,
-        Some(readings.frames()),
-        readings.prepare(),
+        None,
+        move |world| install_haptics(world, haptics_inbox),
     );
-    #[cfg(not(debug_assertions))]
-    let make = game.make_with_assets(Some(&bundle), assets.as_deref(), granted_caps, None, |_| {});
     let launch = Launch {
         make,
         args: "{}",

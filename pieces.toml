@@ -238,6 +238,7 @@ grow = [
   [537, "Add generalized two-phase Apple world shader baking, pre-ld-r demangled archive audit, WGSL/dev byte scan, and header-derived export verification in world_audit.rs (LLP 1225.002)."],
   [1, "Take the gestures session archive from the file Cargo reports for its build instead of a fixed release layout."],
     [148, "LLP 1226.001 D1/D3: Apple Metal Z3 ASTC negotiation and opt-in build-owned asset packaging"],
+    [203, "LLP 1226.002 D3 Apple gamepad C ABI, RenderedWorld Pad/haptics drain, and opt-in GCController forwarding"],
 ]
 
 [[piece]]
@@ -736,6 +737,7 @@ grow = [
     [4, "Materialize lazy pipelines in gpu/census fixture capture so all registered shader pipeline variants stay covered."],
     [147, "Add capability-gated ASTC 4x4, ASTC 8x8, and BC7 block-compressed texture formats across gpu/device, gpu/ring, gpu/web, and native backends."],
     [111, "LLP 1226.001 D1: hardware ASTC capability grants and Vulkan compressed block-buffer zero-init"],
+    [653, "LLP 1226.002 D1 Vulkan B3/V5 baked SPIR-V present draw and Metal MPS bilinear present upsample"],
 ]
 
 [[piece]]
@@ -787,6 +789,7 @@ grow = [
     [339, "Touch steering in Drift (a drag across) and Grey box (a stick, a tap that acts, an upward flick that jumps), the held contact kept in a capability that saves, checkpoints, and hashes nothing while no contact is held, with tests of keys-only save bytes, a replay recorded before touch, pointer-range overflow, and the unit disk (LLP 1183.014)."],
   [84, "Add quantized RenderScale internal view-scale helper in game/host/src/scale.rs (LLP 1226.000 D1)."],
     [952, "LLP 1226.001 D1/D2/D3: Z1 pure-integer ASTC 4x4 baker, EXASBND1 AssetBundle, AssetBakeSpec, and Plant Life textured parity"],
+    [221, "LLP 1226.002 D2-D4 shared pressure_max_hz, canonical WorldHaptic, Player BatchQueue, opt-in EXM1 bridge, and Web GAMEPAD"],
 ]
 
 [[piece]]
@@ -853,6 +856,7 @@ grow = [
   [7, "Extract audited exact-game-android-surface-ffi helper crate and optional Registered::bundle_sha256 pin (LLP 1225.001 D2)."],
   [12, "Switch game/android pump to transactional PostInbox batches and typed UnsentKind handling (LLP 1225.004 D1)."],
     [82, "LLP 1226.001 D1/D3: Android Vulkan Z3 ASTC negotiation and optional asset bundle handoff"],
+    [123, "LLP 1226.002 D3 Android gamepad Pad routing and bounded haptics sink wiring"],
 ]
 
 [[piece]]
@@ -1232,6 +1236,7 @@ grow = [
   [11, "Catch frame-thread panics at start_frame and report terminal refusal (LLP 1221.000 D3.3)."],
   [456, "Add PostInbox, RecordSink, and ExactWorldSurface JNI bridge for embedded Android Contract HUDs (LLP 1221.000 D4.3)."],
   [159, "Make PostInbox transactional with typed PostStatus, W1 tests, and handleLock synchronization in ExactWorldSurface (LLP 1225.004 D1/D4)."],
+    [421, "LLP 1226.002 D3 Android world-surface controller decoding and bounded JNI HapticInbox"],
 ]
 
 [[piece]]

@@ -13,7 +13,7 @@ use exact_game_host::{
 };
 use exact_game_hosted::{DeviceEvent, HostedWorld, VIEW};
 use exact_game_mount::Posted;
-use exact_game_session::At;
+use exact_game_session::{At, GamepadAxis, GamepadButton, Pad};
 use std::{cell::RefCell, rc::Rc, time::Instant};
 
 /// Makes a game's world from its launch's argument object and baked shader bundle.
@@ -171,6 +171,63 @@ pub fn posted(event: AndroidEvent) -> Posted<DeviceEvent> {
             at,
             event: DeviceEvent::Key(code.into(), down),
         },
+        AndroidEvent::PadButton {
+            at,
+            device,
+            button,
+            down,
+        } => {
+            let btn = gamepad_button_from_index(button);
+            Posted::Device {
+                at,
+                event: DeviceEvent::Pad(device.max(0) as u32, Pad::Button(btn, down)),
+            }
+        }
+        AndroidEvent::PadAxis {
+            at,
+            device,
+            axis,
+            value,
+        } => {
+            let ax = gamepad_axis_from_index(axis);
+            Posted::Device {
+                at,
+                event: DeviceEvent::Pad(device.max(0) as u32, Pad::Axis(ax, value)),
+            }
+        }
+    }
+}
+
+fn gamepad_button_from_index(index: u8) -> GamepadButton {
+    match index {
+        0 => GamepadButton::South,
+        1 => GamepadButton::East,
+        2 => GamepadButton::West,
+        3 => GamepadButton::North,
+        4 => GamepadButton::L1,
+        5 => GamepadButton::R1,
+        6 => GamepadButton::L2,
+        7 => GamepadButton::R2,
+        8 => GamepadButton::Select,
+        9 => GamepadButton::Start,
+        10 => GamepadButton::L3,
+        11 => GamepadButton::R3,
+        12 => GamepadButton::Up,
+        13 => GamepadButton::Down,
+        14 => GamepadButton::Left,
+        15 => GamepadButton::Right,
+        _ => GamepadButton::Home,
+    }
+}
+
+fn gamepad_axis_from_index(index: u8) -> GamepadAxis {
+    match index {
+        0 => GamepadAxis::LeftX,
+        1 => GamepadAxis::LeftY,
+        2 => GamepadAxis::RightX,
+        3 => GamepadAxis::RightY,
+        4 => GamepadAxis::LeftTrigger,
+        _ => GamepadAxis::RightTrigger,
     }
 }
 

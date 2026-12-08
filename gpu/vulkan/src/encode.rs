@@ -15,6 +15,7 @@ pub(super) struct Recording<'a> {
     pub access: Accesses<'a>,
     pictures: &'a BTreeMap<u32, present::Picture>,
     pub transfers: Transfers,
+    pub present_held: Vec<ffi::PresentTransient>,
 }
 
 impl<'a> Recording<'a> {
@@ -23,9 +24,11 @@ impl<'a> Recording<'a> {
             access: Accesses::new(hazards),
             transfers: Transfers::default(),
             pictures,
+            present_held: Vec::new(),
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn run(
         &mut self,
         encoder: &ffi::Encoder,
@@ -33,6 +36,7 @@ impl<'a> Recording<'a> {
         r: &Resources<'_>,
         belt: &mut Belt,
         passes: &mut legacy::Passes<'_>,
+        present_drawer: &mut Option<ffi::PresentDrawer>,
         count: &mut Counters,
     ) -> Result<(), (u32, ffi::Error)> {
         use Command::*;
@@ -221,41 +225,87 @@ impl<'a> Recording<'a> {
                         let range = src.range(0, 1, 0, 1);
                         self.access
                             .define(encoder, count, texture.index, src, range);
-                        self.access.image(
-                            texture.index,
-                            src,
-                            range,
-                            Layout::TRANSFER_SRC_OPTIMAL,
-                            TRANSFER_READ,
-                            false,
-                        );
-                        self.access.swap_image(
-                            surface.0,
-                            picture,
-                            Layout::TRANSFER_DST_OPTIMAL,
-                            TRANSFER_WRITE,
-                            true,
-                        );
-                        self.access.flush(encoder, count);
-                        let layers = vk::ImageSubresourceLayers::default()
-                            .aspect_mask(vk::ImageAspectFlags::COLOR)
-                            .layer_count(1);
-                        if src.desc.format != picture.format {
-                            encoder.blit_window(
-                                src.raw.raw(),
-                                picture.image,
-                                layers,
-                                src.desc.size,
+                        let needs_draw = picture.rotation != ffi::PresentRotation::Deg0
+                            || src.desc.size != picture.extent;
+                        if needs_draw {
+                            let dst_view = picture.view.ok_or_else(|| {
+                                fail(ffi::Error::from(String::from("Vulkan present draw requires COLOR_ATTACHMENT swapchain view; fix: attach a color-attachable surface")))
+                            })?;
+                            self.access.image(
+                                texture.index,
+                                src,
+                                range,
+                                Layout::SHADER_READ_ONLY_OPTIMAL,
+                                SAMPLED,
+                                false,
                             );
+                            self.access.swap_image(
+                                surface.0,
+                                picture,
+                                Layout::COLOR_ATTACHMENT_OPTIMAL,
+                                COLOR,
+                                true,
+                            );
+                            self.access.flush(encoder, count);
+                            let drawer = match present_drawer {
+                                Some(d) => d,
+                                None => {
+                                    *present_drawer = Some(
+                                        ffi::PresentDrawer::new(&encoder.cx)
+                                            .map_err(|e| fail(e.into()))?,
+                                    );
+                                    present_drawer.as_mut().unwrap()
+                                }
+                            };
+                            drawer
+                                .draw(
+                                    encoder,
+                                    src.raw.raw(),
+                                    crate::convert::format(src.desc.format),
+                                    dst_view,
+                                    crate::convert::format(picture.format),
+                                    picture.extent,
+                                    picture.rotation,
+                                    &mut self.present_held,
+                                )
+                                .map_err(|e| fail(e.into()))?;
                         } else {
-                            encoder.copy_image(
-                                src.raw.raw(),
-                                picture.image,
-                                vk::ImageCopy::default()
-                                    .src_subresource(layers)
-                                    .dst_subresource(layers)
-                                    .extent(extent(src.desc.size)),
+                            self.access.image(
+                                texture.index,
+                                src,
+                                range,
+                                Layout::TRANSFER_SRC_OPTIMAL,
+                                TRANSFER_READ,
+                                false,
                             );
+                            self.access.swap_image(
+                                surface.0,
+                                picture,
+                                Layout::TRANSFER_DST_OPTIMAL,
+                                TRANSFER_WRITE,
+                                true,
+                            );
+                            self.access.flush(encoder, count);
+                            let layers = vk::ImageSubresourceLayers::default()
+                                .aspect_mask(vk::ImageAspectFlags::COLOR)
+                                .layer_count(1);
+                            if src.desc.format != picture.format {
+                                encoder.blit_window(
+                                    src.raw.raw(),
+                                    picture.image,
+                                    layers,
+                                    src.desc.size,
+                                );
+                            } else {
+                                encoder.copy_image(
+                                    src.raw.raw(),
+                                    picture.image,
+                                    vk::ImageCopy::default()
+                                        .src_subresource(layers)
+                                        .dst_subresource(layers)
+                                        .extent(extent(src.desc.size)),
+                                );
+                            }
                         }
                     }
                 }

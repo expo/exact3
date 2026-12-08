@@ -102,6 +102,59 @@ impl RenderScale {
     }
 }
 
+/// Maximum queued haptic cues buffered before the host main thread drains them (LLP 1226.002 D3).
+pub const MAX_PENDING_HAPTICS: usize = 32;
+
+/// Haptic cue kind constants shared by Apple (`ExactWorldHaptic::kind`) and Android (`ExactWorldSurface`).
+pub const HAPTIC_IMPACT_LIGHT: u8 = 0;
+pub const HAPTIC_IMPACT_MEDIUM: u8 = 1;
+pub const HAPTIC_IMPACT_HEAVY: u8 = 2;
+pub const HAPTIC_SELECTION: u8 = 3;
+pub const HAPTIC_NOTIFY_SUCCESS: u8 = 4;
+pub const HAPTIC_NOTIFY_WARNING: u8 = 5;
+pub const HAPTIC_NOTIFY_ERROR: u8 = 6;
+
+/// Canonical cross-host haptic cue emitted by a hosted game world (LLP 1226.002 D3, P11).
+///
+/// Layout matches `ExactWorldHaptic` in `apple/world/include/exact_world.h` and is drained
+/// over JNI by Android's `ExactWorldSurface` into `HapticFeedbackConstants` / `VibrationEffect`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WorldHaptic {
+    pub kind: u8,
+    pub intensity: f32,
+    pub sharpness: f32,
+}
+
+impl WorldHaptic {
+    pub const fn new(kind: u8, intensity: f32, sharpness: f32) -> Self {
+        Self {
+            kind,
+            intensity,
+            sharpness,
+        }
+    }
+}
+
+/// Shared host pressure-to-frame-rate cap (LLP 1226.002 D2, P11).
+///
+/// Maps the worst of memory and thermal pressure onto the host's rate ceiling:
+/// - `Nominal | Fair` -> `ceiling_hz`
+/// - `Serious` -> `min(ceiling_hz, 30)`
+/// - `Critical` -> `min(ceiling_hz, 15)`
+pub fn pressure_max_hz(
+    memory: Level,
+    thermal: Level,
+    ceiling_hz: std::num::NonZeroU32,
+) -> std::num::NonZeroU32 {
+    let cap = match memory.max(thermal) {
+        Level::Nominal | Level::Fair => ceiling_hz.get(),
+        Level::Serious => ceiling_hz.get().min(30),
+        Level::Critical => ceiling_hz.get().min(15),
+    };
+    std::num::NonZeroU32::new(cap).unwrap_or(ceiling_hz)
+}
+
 /// Opens a GPU device by requesting `required | optional` first and falling back
 /// cleanly to `required` when optional capabilities (such as `TEXTURE_COMPRESSION_ASTC`)
 /// are unavailable on the live adapter (LLP 1226.001 D1, LLP 1183.008.011 Z3).
@@ -118,4 +171,49 @@ pub fn negotiate_capabilities<D, E>(
     }
     let device = open(required)?;
     Ok((device, required))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pressure_max_hz_shares_one_table_across_ceilings() {
+        let hz = |n| std::num::NonZeroU32::new(n).unwrap();
+        assert_eq!(
+            pressure_max_hz(Level::Nominal, Level::Nominal, hz(120)).get(),
+            120
+        );
+        assert_eq!(
+            pressure_max_hz(Level::Fair, Level::Nominal, hz(120)).get(),
+            120
+        );
+        assert_eq!(
+            pressure_max_hz(Level::Nominal, Level::Serious, hz(120)).get(),
+            30
+        );
+        assert_eq!(
+            pressure_max_hz(Level::Critical, Level::Fair, hz(120)).get(),
+            15
+        );
+
+        assert_eq!(
+            pressure_max_hz(Level::Nominal, Level::Fair, hz(60)).get(),
+            60
+        );
+        assert_eq!(
+            pressure_max_hz(Level::Serious, Level::Nominal, hz(60)).get(),
+            30
+        );
+        assert_eq!(
+            pressure_max_hz(Level::Nominal, Level::Critical, hz(60)).get(),
+            15
+        );
+
+        // Ceiling below 15 Hz is never raised.
+        assert_eq!(
+            pressure_max_hz(Level::Critical, Level::Critical, hz(10)).get(),
+            10
+        );
+    }
 }
