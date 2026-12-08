@@ -12,11 +12,18 @@
 //! - Session-scoped `SessionSecretBroker` replacing `data/src/secrets.rs:432–585` `BROKER`.
 
 pub mod broker;
+#[cfg(feature = "desktop")]
+pub mod desktop;
 mod file;
 #[cfg(windows)]
 pub mod windows;
 
 pub use broker::{SessionSecretBroker, MAX_LEASES_PER_SESSION};
+#[cfg(feature = "desktop")]
+pub use desktop::{
+    DesktopPlatform, DesktopSecretStore, OsCredentialBackend, OsStoreProbe, SecretScope,
+    SecretStoreError,
+};
 pub use file::{LoggedFileBackend, OAuthFileStore};
 
 use exact_data::secrets::Backend;

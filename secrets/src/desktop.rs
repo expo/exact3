@@ -11,9 +11,9 @@
 //!    `fsync`, directory sync) and records the fallback event in the journal.
 //! 3. Keys are scoped by `(app_id, drive_scope, app_group)` so fresh agent drives clear
 //!    module secrets cleanly while preserving opt-in App Group sharing (E13).
-#![forbid(unsafe_code)]
 
 #[cfg(test)]
+#[path = "desktop_tests.rs"]
 mod tests;
 
 use exact_data::secrets::Backend;

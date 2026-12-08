@@ -215,7 +215,7 @@
   {"id": "markdown-editor", "check": "cargo test -p exact-markdown-editor", "package": "exact-markdown-editor"},
   {"id": "model", "check": "cargo test -p exact-model", "package": "exact-model"},
   {"id": "modules-builtins-parity", "check": "cargo test -p exact-documents-parity -p exact-builtins-parity", "package": "exact-documents-parity"},
-  {"id": "modules-desktop-secrets", "check": "cargo test -p exact-desktop-secrets", "package": "exact-desktop-secrets"},
+  {"id": "secrets-desktop", "check": "cargo test -p exact-secrets --features desktop --lib desktop::", "package": "exact-secrets"},
   {"id": "modules-door", "check": "cargo test -p exact-module-door", "package": "exact-module-door"},
   {"id": "modules-doubles", "check": "cargo test -p exact-module-doubles", "package": "exact-module-doubles"},
   {"id": "modules-receipts", "check": "cargo test -p exact-module-receipts", "package": "exact-module-receipts"},

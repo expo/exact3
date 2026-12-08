@@ -1,8 +1,4 @@
 use crate::*;
-use exact_desktop_secrets::{
-    DesktopPlatform, DesktopSecretStore, OsCredentialBackend, OsStoreProbe, SecretScope,
-    SecretStoreError,
-};
 use exact_module_door::Binding;
 use exact_module_doubles::{verify_reducer_purity, L1Reducer, ReducerInput, StepEnv};
 use exact_module_receipts::{
@@ -19,6 +15,10 @@ use exact_module_schema::codegen::{
 };
 use exact_module_schema::digest::target_schema_digest;
 use exact_module_schema::*;
+use exact_secrets::desktop::{
+    DesktopPlatform, DesktopSecretStore, OsCredentialBackend, OsStoreProbe, SecretScope,
+    SecretStoreError,
+};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;

@@ -163,7 +163,6 @@ paths = [
     "markdown/Cargo.toml",
     "markdown/editor/Cargo.toml",
     "modules/builtins-parity/Cargo.toml",
-    "modules/desktop-secrets/Cargo.toml",
     "modules/documents-parity/Cargo.toml",
     "modules/door/Cargo.toml",
     "modules/doubles/Cargo.toml",

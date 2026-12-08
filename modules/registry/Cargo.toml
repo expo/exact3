@@ -10,7 +10,7 @@ path = "src/bin/export_declarations.rs"
 
 [dependencies]
 exact-builtins-parity = { path = "../builtins-parity" }
-exact-desktop-secrets = { path = "../desktop-secrets" }
+exact-secrets = { path = "../../secrets", features = ["desktop"] }
 exact-documents-parity = { path = "../documents-parity" }
 exact-module-door = { path = "../door" }
 exact-module-doubles = { path = "../doubles" }
