@@ -121,7 +121,10 @@ pub(crate) fn snapshot_data(
     Ok(())
 }
 
-pub(crate) fn omit_native_hatch_props(plan: &mut exact_plan::Plan) {
+pub(crate) fn omit_native_hatch_props(
+    plan: &exact_plan::Plan,
+    overlay: &mut crate::plan::WebOverlay,
+) {
     use crate::projection::props;
     use exact_kernel::PropId;
     use exact_plan::BindingKind;
@@ -129,28 +132,24 @@ pub(crate) fn omit_native_hatch_props(plan: &mut exact_plan::Plan) {
     if plan.hatches.is_empty() {
         return;
     }
-    let mut omitted = Vec::new();
     for node in plan.nodes.iter() {
         let hatch = node
             .bindings
             .iter()
-            .map(|id| plan.binding(id))
+            .map(|id| overlay.binding(plan, id))
             .find(props::hatch);
         if let Some(hatch) = hatch.filter(|h| {
             props::hatch_word(plan, h.expr).is_some_and(|word| !plan.handles_hatch(word, "web"))
         }) {
             for id in node.bindings.iter() {
-                let binding = plan.binding(id);
+                let binding = overlay.binding(plan, id);
                 if binding.kind == BindingKind::Prop && binding.id == PropId::NativeViewProps as u16
                 {
-                    omitted.push((id, hatch));
+                    // Keep binding indices stable for the source map and the other rows on the node.
+                    overlay.binding_overrides.insert(id.0, hatch);
                 }
             }
         }
-    }
-    for (id, hatch) in omitted {
-        // Keep binding indices stable for the source map and the other rows on the node.
-        plan.bindings.to_mut()[id.0 as usize] = hatch;
     }
 }
 

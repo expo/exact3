@@ -6,8 +6,8 @@
 //! runtime (`auth.js`) is emitted only into a page that declares web sign-in, so every other
 //! page keeps every byte (P9).
 
-use crate::plan::Plan;
-use exact_plan::{FetchPartsRange, FetchPartsRow, FetchesRow, StrId};
+use crate::plan::{Plan, WebOverlay};
+use exact_plan::{FetchPartsRange, FetchPartsRow, FetchesRow};
 
 /// The account sources, each with its method and the `auth.web` endpoint it asks.
 const SOURCES: [(&str, &str); 3] = [
@@ -16,10 +16,13 @@ const SOURCES: [(&str, &str); 3] = [
     ("exactSignOut", "POST"),
 ];
 
-/// Answer `plan`'s account sources from `manifest`'s `auth.web`, after lowering: each becomes
-/// a declared request to the page's own origin. A plan that names no account source, or a
-/// manifest without `auth.web`, is left as it was.
-pub(crate) fn lower(plan: &mut exact_plan::Plan, manifest: &serde_json::Value) {
+/// Answer `plan`'s account sources from `manifest`'s `auth.web`, recording
+/// synthetic fetches into `overlay` without mutating `plan`.
+pub(crate) fn lower(
+    plan: &exact_plan::Plan,
+    overlay: &mut WebOverlay,
+    manifest: &serde_json::Value,
+) {
     let Ok(Some(web)) = contract::web_auth(manifest) else {
         return;
     };
@@ -32,7 +35,7 @@ pub(crate) fn lower(plan: &mut exact_plan::Plan, manifest: &serde_json::Value) {
         let Some(source) = plan.sources.iter().position(|s| plan.str(s.name) == name) else {
             continue;
         };
-        if plan.fetch_named(name).is_some() {
+        if overlay.fetch_named(plan, name) {
             continue;
         }
         let headers = if method == "POST" {
@@ -41,39 +44,31 @@ pub(crate) fn lower(plan: &mut exact_plan::Plan, manifest: &serde_json::Value) {
         } else {
             vec![]
         };
-        let start = plan.fetch_parts.len() as u32;
+        let start = (plan.fetch_parts.len() + overlay.fetch_parts.len()) as u32;
         for (header, value) in headers {
             let row = FetchPartsRow {
-                name: intern(plan, header),
-                value: intern(plan, value),
+                name: overlay.intern(plan, header),
+                value: overlay.intern(plan, value),
             };
-            plan.fetch_parts.push(row);
+            overlay.fetch_parts.push(row);
         }
         let headers = FetchPartsRange {
             start,
-            len: plan.fetch_parts.len() as u32 - start,
+            len: (plan.fetch_parts.len() + overlay.fetch_parts.len()) as u32 - start,
         };
         let row = FetchesRow {
             source: exact_plan::SourcesId(source as u32),
-            method: intern(plan, method),
-            url: intern(plan, url),
-            origin: intern(plan, "this page's origin"),
+            method: overlay.intern(plan, method),
+            url: overlay.intern(plan, url),
+            origin: overlay.intern(plan, "this page's origin"),
             params: FetchPartsRange { start, len: 0 },
             headers,
-            body: intern(plan, ""),
-            document: intern(plan, ""),
-            pointer: intern(plan, ""),
+            body: overlay.intern(plan, ""),
+            document: overlay.intern(plan, ""),
+            pointer: overlay.intern(plan, ""),
         };
-        plan.fetches.push(row);
+        overlay.fetches.push(row);
     }
-}
-
-fn intern(plan: &mut exact_plan::Plan, text: &str) -> StrId {
-    let found = plan.strings.iter().position(|s| s == text);
-    StrId(found.unwrap_or_else(|| {
-        plan.strings.push(text);
-        plan.strings.len() - 1
-    }) as u32)
 }
 
 /// Whether `plan` answers account sources as `lower` writes them: a page with web sign-in.

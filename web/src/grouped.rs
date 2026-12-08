@@ -1,7 +1,7 @@
 //! The compiler supplies the grouped sheet. Its web publication reads the
 //! neutral column and leaves adjacency and paint to the browser.
 
-use crate::plan::Plan;
+use crate::plan::{Plan, WebOverlay};
 use exact_kernel::{
     generated::MetricValue,
     style::{
@@ -29,50 +29,32 @@ fn metric(text: &str) -> Option<MetricValue> {
     Some(metrics::value(metric, Column::Neutral))
 }
 
-/// Specialize only the compiler's style operands. Shared bytecode and
-/// authored strings keep their original entries.
-pub(crate) fn neutral(plan: &mut exact_plan::Plan) {
+/// Specialize only the compiler's style operands into `overlay`, keeping
+/// `plan` immutable and leaving authored strings untouched.
+pub(crate) fn neutral(plan: &exact_plan::Plan, overlay: &mut WebOverlay) {
     if !selected(plan) {
         return;
     }
     let mut resolved = BTreeMap::new();
     let mut bodies = HashMap::new();
-    let mut removed = Vec::new();
     for index in 0..plan.bindings.len() {
-        let b = plan.binding(BindingsId(index as u32));
+        let id = BindingsId(index as u32);
+        let b = overlay.binding(plan, id);
         if b.kind != BindingKind::Style || b.written {
             continue;
         }
         let code = *bodies
             .entry(b.expr)
-            .or_insert_with(|| specialize(plan, b.expr, &mut resolved));
+            .or_insert_with(|| specialize(plan, overlay, b.expr, &mut resolved));
         if let Some(code) = code {
             if code != b.expr {
-                plan.bindings.to_mut()[index].expr = code;
+                let mut updated = b;
+                updated.expr = code;
+                overlay.binding_overrides.insert(id.0, updated);
             }
         } else {
-            removed.push(index as u32);
+            overlay.removed_bindings.insert(id.0);
         }
-    }
-    if !removed.is_empty() {
-        let remap = |at| at - removed.partition_point(|&index| index < at) as u32;
-        let ranges = plan
-            .nodes
-            .to_mut()
-            .iter_mut()
-            .map(|n| &mut n.bindings)
-            .chain(plan.looks.iter_mut().map(|look| &mut look.bindings));
-        for range in ranges {
-            let start = remap(range.start);
-            range.len = remap(range.start + range.len) - start;
-            range.start = start;
-        }
-        let mut index = 0;
-        plan.bindings.to_mut().retain(|_| {
-            let kept = removed.binary_search(&index).is_err();
-            index += 1;
-            kept
-        });
     }
 }
 
@@ -104,11 +86,13 @@ fn result_operands(ops: &[exact_runner::vm::Instruction]) -> Vec<&exact_runner::
 }
 
 fn specialize(
-    plan: &mut exact_plan::Plan,
+    plan: &exact_plan::Plan,
+    overlay: &mut WebOverlay,
     code: Code,
     strings: &mut BTreeMap<StrId, StrId>,
 ) -> Option<Code> {
-    let ops = exact_runner::vm::instructions(plan.code(code))
+    let original = overlay.code(plan, code).to_vec();
+    let ops = exact_runner::vm::instructions(&original)
         .collect::<Result<Vec<_>, _>>()
         .expect("compiled style bytecode");
     let changes = result_operands(&ops)
@@ -116,7 +100,7 @@ fn specialize(
         .filter(|op| op.op == Opcode::Str)
         .filter_map(|op| {
             let id = StrId(op.args[0] as u32);
-            Some((op.pc, (id, metric(plan.str(id))?)))
+            Some((op.pc, (id, metric(overlay.str(plan, id))?)))
         })
         .collect::<BTreeMap<_, _>>();
     if changes.is_empty() {
@@ -128,8 +112,6 @@ fn specialize(
     {
         return None;
     }
-    let offset = plan.code.len() as u32;
-    let original = plan.code(code).to_vec();
     // Replacing a string operand with a number grows that instruction by
     // four bytes. Move the targets in the copied body by the same amount.
     let numbers = changes
@@ -148,8 +130,8 @@ fn specialize(
                 }
                 MetricValue::Text(text) => {
                     let id = *strings.entry(id).or_insert_with(|| {
-                        let new = StrId(plan.strings.len() as u32);
-                        plan.strings.push(css_length(text));
+                        let new = StrId((plan.strings.len() + overlay.strings.len()) as u32);
+                        overlay.strings.push(css_length(text));
                         new
                     });
                     asm.str(id);
@@ -174,9 +156,7 @@ fn specialize(
             body.extend(&original[op.pc..next]);
         }
     }
-    let len = body.len() as u32;
-    plan.code.to_mut().extend(body);
-    Some(Code { offset, len })
+    Some(overlay.push_code(plan, &body))
 }
 
 fn is_prop(binding: &exact_plan::BindingsRow, id: PropId) -> bool {

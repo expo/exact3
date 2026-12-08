@@ -167,6 +167,7 @@ fn added_bindings(
     let mut added = BTreeMap::new();
     let mut accounted = HashMap::<Code, usize>::new();
     let same_strings = before.strings == after.strings;
+    let mut masked_nodes = Vec::with_capacity(after.nodes.len());
     for (site, (old_node, new_node)) in before.nodes.iter().zip(after.nodes.iter()).enumerate() {
         let mut old_rows = old_node
             .bindings
@@ -207,8 +208,11 @@ fn added_bindings(
         if old_rows.next().is_some() {
             return None;
         }
-        masked.nodes.to_mut()[site].bindings = old_node.bindings;
+        let mut node = new_node;
+        node.bindings = old_node.bindings;
+        masked_nodes.push(node);
     }
+    masked.nodes = exact_plan::Rows::from(masked_nodes);
     if added.len() != readers.len() || accounted.values().sum::<usize>() != before.bindings.len() {
         return None;
     }

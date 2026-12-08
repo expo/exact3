@@ -366,9 +366,7 @@ fn literal(plan: &Plan, row: BindingsRow) -> Option<Value> {
 fn paint_tokens<'a>(
     old: &'a Plan,
     new: &Plan,
-    current: &mut Plan,
-    candidate: &mut Plan,
-) -> Option<BTreeMap<&'a str, Kind>> {
+) -> Option<(BTreeMap<&'a str, Kind>, Vec<usize>, Vec<(usize, usize)>)> {
     if old.theme.len() != new.theme.len()
         || old.theme_slices.len() != new.theme_slices.len()
         || !old.axes.is_empty()
@@ -377,6 +375,8 @@ fn paint_tokens<'a>(
         return None;
     }
     let mut tokens = BTreeMap::new();
+    let mut theme_rows = Vec::new();
+    let mut slice_rows = Vec::new();
     for (i, (a, b)) in old.theme.iter().zip(&new.theme).enumerate() {
         let before = old.str(a.value);
         let after = new.str(b.value);
@@ -398,8 +398,7 @@ fn paint_tokens<'a>(
         }
         let name = old.str(a.name);
         tokens.insert(name, kind);
-        current.theme[i].value = a.name;
-        candidate.theme[i].value = b.name;
+        theme_rows.push(i);
         for slice in a.slices.iter() {
             let at = slice.0 as usize;
             if old.str(old.theme_slices[at].value) != before
@@ -407,11 +406,10 @@ fn paint_tokens<'a>(
             {
                 return None;
             }
-            current.theme_slices[at].value = a.name;
-            candidate.theme_slices[at].value = b.name;
+            slice_rows.push((at, i));
         }
     }
-    (!tokens.is_empty()).then_some(tokens)
+    (!tokens.is_empty()).then_some((tokens, theme_rows, slice_rows))
 }
 
 fn token_reader(
@@ -519,16 +517,24 @@ fn changed_paint(
     let mut candidate = new.clone();
     let mut current = old.clone();
     let tokens = if token {
-        Some(
-            paint_tokens(old, new, &mut current, &mut candidate)
-                .ok_or("token or theme is outside the fixed paint proof")?,
-        )
+        let (tokens, theme_rows, slice_rows) =
+            paint_tokens(old, new).ok_or("token or theme is outside the fixed paint proof")?;
+        for i in theme_rows {
+            current.theme[i].value = old.theme[i].name;
+            candidate.theme[i].value = new.theme[i].name;
+        }
+        for (at, i) in slice_rows {
+            current.theme_slices[at].value = old.theme[i].name;
+            candidate.theme_slices[at].value = new.theme[i].name;
+        }
+        Some(tokens)
     } else {
         None
     };
     let old_web = tokens.as_ref().map(|_| WebPlan::new(old));
     let mut changed = BTreeMap::new();
     let mut accounted = HashMap::<Code, usize>::new();
+    let mut candidate_bindings = Vec::with_capacity(new.bindings.len());
     for (i, (before, after)) in old.bindings.iter().zip(new.bindings.iter()).enumerate() {
         let mut expected = after;
         expected.expr = before.expr;
@@ -557,9 +563,10 @@ fn changed_paint(
                 changed.insert(i, (value.clone(), value));
             }
         }
-        candidate.bindings.to_mut()[i].expr = before.expr;
+        candidate_bindings.push(expected);
         *accounted.entry(before.expr).or_default() += 1;
     }
+    candidate.bindings = exact_plan::Rows::from(candidate_bindings);
     if changed.is_empty() {
         return Err("no editable paint binding changed");
     }

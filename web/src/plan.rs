@@ -1,6 +1,7 @@
 //! A plan with the facts projection reads from all of it. Each expression
 //! lowered reads them, so each is computed once per plan, not once per read.
 
+pub(crate) use crate::plan_overlay::WebOverlay;
 use exact_plan::{HandlersId, HandlersRow, TimersRow};
 use exact_runner::{runner::router::RouterContext, Runner};
 use std::{

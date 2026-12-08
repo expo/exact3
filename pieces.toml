@@ -107,6 +107,7 @@ grow = [
   [370, "Add Rust-parity Web SDUI decoder validation, KPI/control labels, flex visibility, in-place chart updates, atomic cell-graph rollback, fail-closed verifyServerAction, BigInt epoch-fenced push stall/backoff, streaming 128 KiB widget reads, and UTF-8 emit_module_js fix within Brotli ceilings (LLP 1222.001-1222.002)."],
   [9, "Fix Web SDUI control sink preservation, remount kind-swap rebuild, hidden island fallback subtree skipping, scalar numeric formatting parity, zero-seq header emission, header-stall watchdog arming, and atomic cold-sync delta pre-validation (LLP 1222.001-1222.002)."],
   [58, "Stage and pre-validate finite X3RS streams atomically at Frame::Done in mountRemoteSurface before mutating DOM or pushEpoch (LLP 1222.001)."],
+  [207, "Replace in-place &mut Plan web mutations with sparse read-only WebOverlay deltas and W1 immutability tests (LLP 1228.001 D4.1)."],
 ]
 
 [[piece]]

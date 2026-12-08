@@ -202,7 +202,7 @@ impl<'a> Inputs<'a> {
     }
 }
 
-fn literal(plan: &mut exact_plan::Plan, value: &Value) -> Code {
+fn literal(plan: &exact_plan::Plan, overlay: &mut crate::plan::WebOverlay, value: &Value) -> Code {
     let mut asm = Asm::new();
     match value {
         Value::Number(n) => asm.number(*n),
@@ -211,29 +211,19 @@ fn literal(plan: &mut exact_plan::Plan, value: &Value) -> Code {
             let name = value
                 .as_str()
                 .expect("a pointer presentation uses a scalar");
-            let id = plan.strings.iter().position(|s| s == name);
-            let id = id.unwrap_or_else(|| {
-                let id = plan.strings.len();
-                plan.strings.push(name);
-                id
-            });
-            asm.str(exact_plan::StrId(id as u32))
+            let id = overlay.intern(plan, name);
+            asm.str(id)
         }
     };
     asm.op(Op::Return, &[]);
-    let code = plan.code.to_mut();
-    let offset = code.len() as u32;
-    code.extend(asm.finish());
-    Code {
-        offset,
-        len: code.len() as u32 - offset,
-    }
+    overlay.push_code(plan, &asm.finish())
 }
 
-pub(crate) fn lower(plan: &mut exact_plan::Plan) -> Sheet {
+pub(crate) fn lower(plan: &exact_plan::Plan) -> (Sheet, crate::plan::WebOverlay) {
     let mut sheet = Sheet::default();
+    let mut overlay = crate::plan::WebOverlay::default();
     if !declared(plan) {
-        return sheet;
+        return (sheet, overlay);
     }
     let view = Plan::new(plan);
     let mut inputs = Inputs::new(plan);
@@ -328,17 +318,19 @@ pub(crate) fn lower(plan: &mut exact_plan::Plan) -> Sheet {
 
     let [baked, ..] = inputs.derives;
     if replacements.is_empty() && visibility.is_empty() {
-        return sheet;
+        return (sheet, overlay);
     }
     for (binding, value) in replacements {
-        let code = literal(plan, &value);
-        plan.bindings.to_mut()[binding.0 as usize].expr = code;
+        let code = literal(plan, &mut overlay, &value);
+        let mut row = plan.binding(binding);
+        row.expr = code;
+        overlay.binding_overrides.insert(binding.0, row);
     }
     if !visibility.is_empty() {
-        mount_visible_arms(plan, visibility);
+        mount_visible_arms(plan, &mut overlay, visibility);
     }
-    bake_unused_derives(plan, baked);
-    sheet
+    bake_unused_derives(plan, &mut overlay, baked);
+    (sheet, overlay)
 }
 
 // Holding an invisible branch in the DOM is safe only for presentation
@@ -393,46 +385,43 @@ fn passive(
 
 // Keep the arm scopes and node indices. Each former else arm moves to a
 // second always-present region immediately after its sibling.
-fn mount_visible_arms(plan: &mut exact_plan::Plan, visibility: Vec<(usize, Option<ArmsId>)>) {
-    let yes = literal(plan, &Value::Bool(true));
-    for region in &mut plan.regions {
-        region.order *= 2;
-    }
-    let mut moved = BTreeMap::new();
+fn mount_visible_arms(
+    plan: &exact_plan::Plan,
+    overlay: &mut crate::plan::WebOverlay,
+    visibility: Vec<(usize, Option<ArmsId>)>,
+) {
+    let yes = literal(plan, overlay, &Value::Bool(true));
+    overlay.scale_orders = true;
     for (id, otherwise) in visibility {
-        plan.regions[id].subject = yes;
+        overlay.region_subject_overrides.insert(id as u32, yes);
         let Some(otherwise) = otherwise else { continue };
         let mut region = plan.regions[id].clone();
-        region.order += 1;
+        region.subject = yes;
+        region.order = region.order * 2 + 1;
         region.arms = exact_plan::ArmsRange {
-            start: plan.arms.len() as u32,
+            start: (plan.arms.len() + overlay.extra_arms.len()) as u32,
             len: 2,
         };
-        moved.insert(otherwise, ArmsId(region.arms.start));
-        let owner = exact_plan::RegionsId(plan.regions.len() as u32);
-        plan.regions.push(region);
-        plan.arms.extend([
+        overlay
+            .moved_arms
+            .insert(otherwise, ArmsId(region.arms.start));
+        let owner =
+            exact_plan::RegionsId((plan.regions.len() + overlay.extra_regions.len()) as u32);
+        overlay.extra_regions.push(region);
+        overlay.extra_arms.extend([
             exact_plan::ArmsRow { region: owner },
             exact_plan::ArmsRow { region: owner },
         ]);
-    }
-    let move_arm = |arm: &mut Option<ArmsId>| {
-        if let Some(next) = arm.and_then(|id| moved.get(&id)) {
-            *arm = Some(*next);
-        }
-    };
-    for region in &mut plan.regions {
-        move_arm(&mut region.arm);
-    }
-    for node in plan.nodes.to_mut() {
-        node.order *= 2;
-        move_arm(&mut node.arm);
     }
 }
 
 // Keep private comparisons at their original indices and release their
 // platform dependency once their last executable reader was lowered to CSS.
-fn bake_unused_derives(plan: &mut exact_plan::Plan, baked: Vec<Option<Value>>) {
+fn bake_unused_derives(
+    plan: &exact_plan::Plan,
+    overlay: &mut crate::plan::WebOverlay,
+    baked: Vec<Option<Value>>,
+) {
     if baked.iter().all(Option::is_none) {
         return;
     }
@@ -443,8 +432,15 @@ fn bake_unused_derives(plan: &mut exact_plan::Plan, baked: Vec<Option<Value>>) {
             .map(|i| i.args[0] as usize)
     }
     let mut uses = vec![0; baked.len()];
-    plan.each_code(&mut |code| {
-        for id in references(plan, code) {
+    plan.each_code_site(&mut |site| {
+        if (site.table == "bindings" && overlay.binding_overrides.contains_key(&site.row))
+            || (site.table == "regions"
+                && site.field == "subject"
+                && overlay.region_subject_overrides.contains_key(&site.row))
+        {
+            return;
+        }
+        for id in references(plan, site.code) {
             uses[id] += 1;
         }
     });
@@ -453,7 +449,8 @@ fn bake_unused_derives(plan: &mut exact_plan::Plan, baked: Vec<Option<Value>>) {
             for called in references(plan, plan.derives[id].body) {
                 uses[called] -= 1;
             }
-            plan.derives[id].body = literal(plan, &value);
+            let code = literal(plan, overlay, &value);
+            overlay.derive_body_overrides.insert(id as u32, code);
         }
     }
 }

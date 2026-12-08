@@ -17,9 +17,13 @@ fn compiled(manifest: &str) -> (tempfile::TempDir, exact_plan::Plan) {
 #[test]
 fn lower_answers_each_account_source_from_auth_web() {
     let manifest: serde_json::Value = serde_json::from_str(MANIFEST).unwrap();
-    let (_temp, mut plan) = compiled(MANIFEST);
+    let (_temp, plan) = compiled(MANIFEST);
     let before = plan.fetches.len();
-    super::lower(&mut plan, &manifest);
+    let before_bytes = plan.encode();
+    let mut overlay = crate::plan::WebOverlay::default();
+    super::lower(&plan, &mut overlay, &manifest);
+    assert_eq!(plan.encode(), before_bytes);
+    let plan = overlay.effective(&plan).into_owned();
     assert_eq!(plan.fetches.len(), before + 3);
     let row = |name| {
         let f = plan.fetch_named(name).unwrap();
@@ -45,8 +49,10 @@ fn lower_answers_each_account_source_from_auth_web() {
     );
     // Lowered twice, the plan keeps one row per source.
     let once = plan.clone();
-    super::lower(&mut plan, &manifest);
-    assert_eq!(plan, once);
+    let mut second = crate::plan::WebOverlay::default();
+    super::lower(&plan, &mut second, &manifest);
+    assert!(second.is_empty());
+    assert_eq!(second.effective(&plan).as_ref(), &once);
 }
 
 /// A manifest without `auth.web`, or a plan that names no account source, is left as it was.
@@ -54,12 +60,16 @@ fn lower_answers_each_account_source_from_auth_web() {
 fn lower_leaves_other_plans_and_manifests_unchanged() {
     let mut native: serde_json::Value = serde_json::from_str(MANIFEST).unwrap();
     native["auth"].as_object_mut().unwrap().remove("web");
-    let (_temp, mut plan) = compiled(MANIFEST);
-    let before = plan.clone();
-    super::lower(&mut plan, &native);
-    assert_eq!(plan, before);
-    let mut plain = contract::compile("component App\n  view\n    text \"Hello\"\n").unwrap();
-    let before = plain.clone();
-    super::lower(&mut plain, &serde_json::from_str(MANIFEST).unwrap());
-    assert_eq!(plain, before);
+    let (_temp, plan) = compiled(MANIFEST);
+    let mut overlay = crate::plan::WebOverlay::default();
+    super::lower(&plan, &mut overlay, &native);
+    assert!(overlay.is_empty());
+    let plain = contract::compile("component App\n  view\n    text \"Hello\"\n").unwrap();
+    let mut plain_overlay = crate::plan::WebOverlay::default();
+    super::lower(
+        &plain,
+        &mut plain_overlay,
+        &serde_json::from_str(MANIFEST).unwrap(),
+    );
+    assert!(plain_overlay.is_empty());
 }

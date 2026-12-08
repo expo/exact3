@@ -86,8 +86,9 @@ fn seeded_native_only_rows_are_neither_evaluated_nor_published() {
                 .any(|line| line.contains("TypeMismatch")),
             "the unfiltered binding must actually trap"
         );
-        let mut host_plan = plan.clone();
-        super::omit_native_hatch_props(&mut host_plan);
+        let mut overlay = crate::plan::WebOverlay::default();
+        super::omit_native_hatch_props(&plan, &mut overlay);
+        let host_plan = overlay.effective(&plan).into_owned();
         let settled = crate::projection::boot(host_plan, "/").unwrap();
         assert!(!settled.journal().any(|line| line.contains("TypeMismatch")));
         let options = Build {

@@ -82,11 +82,11 @@ impl DataSource for Count {
 }
 
 pub(crate) fn specialize(
-    compiled: &mut exact_plan::Plan,
+    compiled: &exact_plan::Plan,
     map: &contract::SourceMap,
     app: &Path,
     manifest: &serde_json::Value,
-) -> Result<Option<Input>, Box<Diagnostic>> {
+) -> Result<Option<(Input, exact_plan::Plan)>, Box<Diagnostic>> {
     let mut names = compiled
         .sources
         .iter()
@@ -97,8 +97,7 @@ pub(crate) fn specialize(
     };
     if let Some(package) = manifest["rust"]["module"]["package"].as_str() {
         let (plan, digest) = rust::specialize(compiled, map, app, name, package)?;
-        *compiled = plan;
-        return Ok(Some(Input::Wasm(digest)));
+        return Ok(Some((Input::Wasm(digest), plan)));
     }
     let entry = compiled
         .resources
@@ -183,8 +182,8 @@ pub(crate) fn specialize(
     let selected = vec![true; compiled.resources.len()];
     let baked = seed_literals(compiled.clone(), &mut data, literals)
         .map_err(|error| ineligible(&format!("bake failed ({error})")))?;
-    *compiled = fold(baked, &reads, &selected).map_err(|reason| ineligible(&reason))?;
-    Ok(Some(Input::TypeScript(bytes)))
+    let folded = fold(baked, &reads, &selected).map_err(|reason| ineligible(&reason))?;
+    Ok(Some((Input::TypeScript(bytes), folded)))
 }
 /// Check the first frame over its keyed answers, then finish folding in the same builder.
 fn seed_literals(
@@ -286,9 +285,9 @@ fn fold(
     for (region, subject) in guards {
         folded.regions[region].subject = subject;
     }
+    let mut code = folded.code.into_owned();
     for step in reads {
         let index = step.args[0] as usize;
-        let code = folded.code.to_mut();
         let id = if let Some(position) = positions[index] {
             position.0
         } else {
@@ -304,6 +303,7 @@ fn fold(
         };
         code[step.pc + 1..step.pc + 5].copy_from_slice(&id.to_le_bytes());
     }
+    folded.code = std::borrow::Cow::Owned(code);
     let position = |id: exact_plan::ResourcesId| {
         positions[id.0 as usize].ok_or("a retained call depends on the lifetime of a baked call")
     };

@@ -972,8 +972,9 @@ pub(crate) fn platforms(plan: &Plan) -> bool {
 
 /// Native and browser names share the runner's field inventory. An unavailable
 /// browser fact is refused before publication rather than guessed.
-pub(crate) fn omit_unread_viewport(plan: &mut exact_plan::Plan) {
+pub(crate) fn omit_unread_viewport(plan: &exact_plan::Plan) -> crate::plan::WebOverlay {
     use exact_plan::Operand;
+    let mut overlay = crate::plan::WebOverlay::default();
     let mut bodies = std::collections::BTreeSet::new();
     if crate::viewport_pointer::declared(plan) {
         plan.each_code(&mut |body| {
@@ -987,7 +988,7 @@ pub(crate) fn omit_unread_viewport(plan: &mut exact_plan::Plan) {
             .map(move |instruction| instruction.map(|i| (start as usize, i)))
     });
     let Ok(code) = code.collect::<Result<Vec<_>, _>>() else {
-        return;
+        return overlay;
     };
     let mut read = std::collections::BTreeSet::new();
     let mut references = Vec::new();
@@ -1031,23 +1032,14 @@ pub(crate) fn omit_unread_viewport(plan: &mut exact_plan::Plan) {
             }
         })
         .collect::<Vec<_>>();
+    if map.iter().all(Option::is_some) {
+        return overlay;
+    }
     for (offset, old) in references {
-        plan.code.to_mut()[offset..offset + 4].copy_from_slice(&map[old].unwrap().to_le_bytes());
+        overlay.code_u32_patches.insert(offset, map[old].unwrap());
     }
-    for row in &mut plan.resources {
-        if let Some(id) = &mut row.placeholder {
-            id.0 = map[id.0 as usize].unwrap();
-        }
-    }
-    for row in &mut plan.mutation_refreshes {
-        row.resource.0 = map[row.resource.0 as usize].unwrap();
-    }
-    let mut id = 0;
-    plan.resources.retain(|_| {
-        let keep = map[id].is_some();
-        id += 1;
-        keep
-    });
+    overlay.resource_remap = Some(map);
+    overlay
 }
 
 pub(crate) fn viewport_admit(
@@ -1099,10 +1091,14 @@ mod viewport_tests {
     fn seeded_unread_filter_and_resource_remapping_are_required() {
         let source = "shape Window\n  width: number\nsource load() as shape string\n  url \"https://viewport.example/value\"\ncomponent App\n  resource viewport = exactViewport() as shape Window\n  resource answer = load() as shape string\n  mutation save as shape string refreshes answer\n  view\n    text answer\n";
         for seed in ["", "keep", "index"] {
-            let mut plan = contract::compile(source).unwrap();
-            if seed != "keep" {
-                omit_unread_viewport(&mut plan);
-            }
+            let original = contract::compile(source).unwrap();
+            let mut plan = if seed != "keep" {
+                omit_unread_viewport(&original)
+                    .effective(&original)
+                    .into_owned()
+            } else {
+                original
+            };
             if seed == "index" {
                 plan.mutation_refreshes[0].resource.0 += 1;
             }

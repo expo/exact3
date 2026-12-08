@@ -619,8 +619,9 @@ fn viewport_empty_arms(
     // Give each such arm a site in a detached copy, using the runner's own scopes.
     let mut probe = plan.copy_program();
     let first = probe.nodes.len();
+    let mut nodes: Vec<_> = probe.nodes.iter().collect();
     for &arm in &missing {
-        probe.nodes.to_mut().push(NodesRow {
+        nodes.push(NodesRow {
             node_type: NodeType::Text as u8,
             parent: None,
             arm: Some(arm),
@@ -630,6 +631,7 @@ fn viewport_empty_arms(
             surface: None,
         });
     }
+    probe.nodes = exact_plan::Rows::from(nodes);
     let carried = runner.carry();
     let location = carried
         .router

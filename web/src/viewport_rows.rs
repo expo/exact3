@@ -11,25 +11,26 @@ use exact_runner::viewport_reads::Reads;
 // Publish the viewport declarations the compiler supplied, then settle them
 // on the document's own runner before painting and on its carrier at activation.
 pub(crate) fn preserve_viewport_rows<T, E>(
-    plan: &mut exact_plan::Plan,
-    specialize: impl FnOnce(&mut exact_plan::Plan) -> Result<T, E>,
-) -> Result<T, E> {
-    let declarations: std::collections::BTreeMap<_, _> = plan
+    base: &exact_plan::Plan,
+    specialize: impl FnOnce(&exact_plan::Plan) -> Result<Option<(T, exact_plan::Plan)>, E>,
+) -> Result<Option<(T, exact_plan::Plan)>, E> {
+    let declarations: std::collections::BTreeMap<_, _> = base
         .resources
         .iter()
-        .filter(|row| plan.str(row.source) == exact_runner::viewport::SOURCE)
+        .filter(|row| base.str(row.source) == exact_runner::viewport::SOURCE)
         .map(|row| (row.name, (row.initial, row.initial_args, row.reader)))
         .collect();
-    let result = specialize(plan)?;
-    if declarations.is_empty() {
-        return Ok(result);
-    }
-    for row in &mut plan.resources {
-        if let Some(&(initial, args, reader)) = declarations.get(&row.name) {
-            (row.initial, row.initial_args, row.reader) = (initial, args, reader);
+    let Some((result, mut specialized)) = specialize(base)? else {
+        return Ok(None);
+    };
+    if !declarations.is_empty() {
+        for row in &mut specialized.resources {
+            if let Some(&(initial, args, reader)) = declarations.get(&row.name) {
+                (row.initial, row.initial_args, row.reader) = (initial, args, reader);
+            }
         }
     }
-    Ok(result)
+    Ok(Some((result, specialized)))
 }
 
 fn shared_viewport(plan: &Plan) -> bool {
@@ -660,18 +661,16 @@ mod tests {
 
     #[test]
     fn data_bake_cannot_turn_a_viewport_declaration_into_a_store_reader() {
-        let mut plan = compiled();
+        let plan = compiled();
         let before = plan.resources[0].clone();
         let mut baked = contract::bake(plan.clone(), ()).unwrap();
         assert_ne!(baked.resources[0].initial, before.initial);
         baked.resources[0].reader = true;
         assert!(platform_row(&Plan::new(&baked), &baked.resources[0]).is_err());
-        preserve_viewport_rows(&mut plan, |plan| {
-            *plan = baked;
-            Ok::<_, ()>(())
-        })
-        .unwrap();
-        assert_eq!(plan.resources[0], before);
-        platform_row(&Plan::new(&plan), &plan.resources[0]).unwrap();
+        let ((), preserved) = preserve_viewport_rows(&plan, |_| Ok::<_, ()>(Some(((), baked))))
+            .unwrap()
+            .unwrap();
+        assert_eq!(preserved.resources[0], before);
+        platform_row(&Plan::new(&preserved), &preserved.resources[0]).unwrap();
     }
 }

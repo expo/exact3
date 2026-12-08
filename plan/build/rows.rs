@@ -25,6 +25,12 @@ mod rows {
         }
     }
 
+    impl<R> From<alloc::vec::Vec<R>> for Rows<R> {
+        fn from(rows: alloc::vec::Vec<R>) -> Self {
+            Self { storage: Storage::Owned(rows) }
+        }
+    }
+
     impl<R: Row> Rows<R> {
         // Only the validating decoder may lend bytes to a table.
         pub(super) fn lent(bytes: &'static [u8]) -> Self {

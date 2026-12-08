@@ -51,6 +51,9 @@ pub(crate) mod output;
 mod paint_edit;
 mod paint_ranges;
 pub(crate) mod plan;
+mod plan_overlay;
+#[cfg(test)]
+mod plan_overlay_tests;
 pub(crate) mod projection;
 pub(crate) mod provenance;
 #[cfg(test)]
@@ -523,11 +526,7 @@ fn prepare_inner(
         census.additional_refusals = addresses;
         return Err(last.into());
     }
-    let mut compiled = compiled.clone();
-    admission::auth::lower(&mut compiled, manifest);
-    admission::authored_data(manifest)?;
-    admission::omit_native_hatch_props(&mut compiled);
-    grouped::neutral(&mut compiled);
+    let stage_a = plan_overlay::lower_stage_a(compiled, manifest)?;
     let reading = timed();
     let compiled_text = map.compiled_sources().collect::<BTreeMap<_, _>>();
     // The graph also finds package manifests, strings and icons. Resolve it over
@@ -602,32 +601,27 @@ fn prepare_inner(
         );
     }
     let comparing = timed();
-    let grouped_pointer = if options.fragment.is_none() {
-        let grouped = grouped::pointer_checks(&compiled);
-        census.pointer = viewport_pointer::lower(&mut compiled);
-        grouped
-    } else {
-        grouped::PointerChecks::default()
-    };
+    let (grouped_pointer, stage_c) =
+        plan_overlay::lower_stage_bc(&stage_a, options.fragment.is_some(), census);
     let pointer_local_insets = projection::styles::reads_local_inset(&census.pointer.css);
-    resource::sources::omit_unread_viewport(&mut compiled);
     census.row_markup = None;
-    let mut readers = markup::row::Readers::inspect(&plan::Plan::new(&compiled), map, &app)?;
-    let app_data_wasm_sha256 =
-        match resource::sources::preserve_viewport_rows(&mut compiled, |plan| {
+    let mut readers = markup::row::Readers::inspect(&plan::Plan::new(&stage_c), map, &app)?;
+    let (app_data_wasm_sha256, specialized) =
+        match resource::sources::preserve_viewport_rows(&stage_c, |plan| {
             app_data::specialize(plan, map, &app, manifest)
         })? {
-            Some(app_data::Input::TypeScript(bytes)) => {
+            Some((app_data::Input::TypeScript(bytes), plan)) => {
                 inputs.insert(app_data::MODULE.into(), bytes);
-                None
+                (None, Some(plan))
             }
-            Some(app_data::Input::Wasm(digest)) => Some(digest),
-            None => None,
+            Some((app_data::Input::Wasm(digest), plan)) => (Some(digest), Some(plan)),
+            None => (None, None),
         };
-    let location_params = routes::location_params(&compiled);
-    let location_rows = routes::location_rows(&compiled, &location_params);
+    let compiled: &exact_plan::Plan = specialized.as_ref().unwrap_or(&stage_c);
+    let location_params = routes::location_params(compiled);
+    let location_rows = routes::location_rows(compiled, &location_params);
     let locations = routes::CheckedLocations::new(&location_rows);
-    let mut plan = plan::Plan::new(&compiled);
+    let mut plan = plan::Plan::new(compiled);
     plan.locations = Some(&locations);
     #[cfg(test)]
     census.observe_routes(&mut plan);
