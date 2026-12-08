@@ -23,7 +23,7 @@ exact-route = { path = "../../route" }
 exact-scene = { path = "../../scene" }
 
 [target.'cfg(exact_canvas_images)'.dependencies]
-exact-kernel = { path = "../../kernel" }
+exact-schema = { path = "../../kernel/schema" }
 exact-svg-parse = { path = "../../svg-parse" }
 
 [dev-dependencies]

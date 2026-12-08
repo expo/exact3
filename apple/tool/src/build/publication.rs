@@ -139,7 +139,7 @@ pub(super) fn supports_multiple_scenes(plan: &exact_plan::Plan) -> bool {
     {
         return true;
     }
-    let target_prop = exact_kernel::PropId::Target as u16;
+    let target_prop = exact_schema::PropId::Target as u16;
     plan.bindings
         .iter()
         .any(|b| b.kind == exact_plan::BindingKind::Prop && b.id == target_prop)

@@ -24,7 +24,7 @@ exact-core-plan = { path = "../../engine/core-plan" }
 exact-diag = { path = "../../diag" }
 exact-engine-api = { path = "../../engine/api" }
 exact-engine-carrier = { path = "../../engine/carrier" }
-exact-kernel = { path = "../../kernel" }
+exact-schema = { path = "../../kernel/schema" }
 exact-plan = { path = "../../plan" }
 exact-route = { path = "../../route" }
 exact-runner = { path = "../../runner", features = ["observe"] }
