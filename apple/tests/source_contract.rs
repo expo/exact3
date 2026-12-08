@@ -375,8 +375,8 @@ fn apple_multi_window_and_split_host_w1_invariants_hold_1212_003() {
 
     // 3. Retired ModalOnCompact groups are dismissed & cleared before column sync.
     let dismiss_pos = nav
-        .find("dismissRetiredModals(desiredGroups:")
-        .expect("dismissRetiredModals call in presentEntries");
+        .find("modals.retire(keeping:")
+        .expect("modals.retire call in presentEntries");
     let sync_pos = nav
         .find("syncSplitColumns(")
         .expect("syncSplitColumns call in presentEntries");

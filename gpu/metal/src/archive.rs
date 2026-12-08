@@ -3,13 +3,120 @@ use objc2_foundation::{NSArray, NSError, NSURL};
 use std::{
     cell::RefCell,
     fs::{self, Metadata},
+    io::Read,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
 
 pub(super) enum Archive {
     Collect(Collection),
-    Loaded(Obj<dyn MTLBinaryArchive>, RefCell<Option<Saved>>),
+    Loaded(Obj<dyn MTLBinaryArchive>, RefCell<Restored>),
+}
+
+/// What a loaded archive keeps beside the native object.
+pub(super) struct Restored {
+    /// The staged payload Metal opened. Metal reads it again to serialize the archive, and
+    /// consumes it when it does, so it is kept until then.
+    backing: Scratch,
+    /// The file the archive was read from, until it is discarded.
+    origin: Option<Origin>,
+    saved: Option<Saved>,
+}
+
+/// The file a loaded archive was read from: its path, and the device and inode read.
+struct Origin {
+    path: PathBuf,
+    dev: u64,
+    ino: u64,
+}
+
+impl Restored {
+    /// Whether the staged payload Metal opened is gone, so Metal cannot serialize the archive.
+    fn payload_gone(&self) -> bool {
+        fs::symlink_metadata(self.backing.0.join("payload"))
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    }
+}
+
+/// Holds `<path>.lock` exclusively until the file returned is dropped. Publishing at `path` and
+/// discarding the file read from it both hold it, so in no process does a publication land
+/// between a discard's check and its removal.
+fn hold(path: &Path) -> std::io::Result<fs::File> {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".lock");
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(name)?;
+    file.lock()?;
+    Ok(file)
+}
+
+/// Moves `staged` to `path` while holding `path`'s lock, answering the published file's
+/// metadata, read before any other publication can replace it.
+fn publish(staged: &Path, path: &Path) -> std::io::Result<Option<Metadata>> {
+    let _held = hold(path)?;
+    fs::rename(staged, path)?;
+    // Rename can update ctime.
+    Ok(fs::metadata(path).ok())
+}
+
+impl Origin {
+    /// Removes the file read while its path still names it; a file that replaced it stays.
+    fn discard(&self) -> Result<(), String> {
+        self.discard_after(|| ())
+    }
+
+    /// As `discard`, running `checked` between the check and the removal.
+    fn discard_after(&self, checked: impl FnOnce()) -> Result<(), String> {
+        let fix = || format!("fix: delete {}", self.path.display());
+        let _held = match hold(&self.path) {
+            Ok(held) => held,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => {
+                return Err(format!("lock unserializable Metal archive: {e}; {}", fix()));
+            }
+        };
+        let current = match fs::metadata(&self.path) {
+            Ok(current) => current,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => {
+                return Err(format!(
+                    "inspect unserializable Metal archive: {e}; {}",
+                    fix()
+                ));
+            }
+        };
+        if (current.dev(), current.ino()) != (self.dev, self.ino) {
+            return Ok(());
+        }
+        checked();
+        match fs::remove_file(&self.path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!(
+                "remove unserializable Metal archive: {e}; {}",
+                fix()
+            )),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Why an archive was not saved.
+enum Unsaved {
+    /// Metal would not serialize the archive into a stage that takes files, with an error
+    /// Foundation does not name a failed write.
+    Refused(String),
+    /// Staging, serializing, sealing or publishing failed.
+    Failed(String),
+}
+
+impl Unsaved {
+    fn text(self) -> String {
+        match self {
+            Self::Refused(text) | Self::Failed(text) => text,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -132,7 +239,7 @@ impl Collection {
             export.descriptors == count && export.saved.matches(&export.saved.path, key)
         }) {
             if export.saved.path != path {
-                export.saved = save(&export.raw, key, path)?;
+                export.saved = save(&export.raw, key, path, &serialize).map_err(Unsaved::text)?;
             }
             return Ok(());
         }
@@ -143,7 +250,7 @@ impl Collection {
             raw.addRenderPipelineFunctionsWithDescriptor_error(desc)
                 .map_err(|e| ffi::error_text(Some(&e)))?;
         }
-        let saved = save(&raw, key, path)?;
+        let saved = save(&raw, key, path, &serialize).map_err(Unsaved::text)?;
         *cached = Some(Export {
             raw,
             descriptors: count,
@@ -207,53 +314,103 @@ fn payload(bytes: &[u8], key: [u8; 32]) -> Option<&[u8]> {
     (seal == sha256(record)).then_some(data)
 }
 
+/// A loaded archive and what it keeps beside it.
+type Loaded = (Obj<dyn MTLBinaryArchive>, Restored);
+
 fn load(
     path: &Path,
     key: [u8; 32],
     open_cached: impl FnOnce(&Path) -> Result<Obj<dyn MTLBinaryArchive>, String>,
-) -> Result<Option<Obj<dyn MTLBinaryArchive>>, String> {
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
+) -> Result<Option<Loaded>, String> {
+    let mut file = match fs::File::open(path) {
+        Ok(file) => file,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("read Metal archive: {e}")),
     };
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)
+        .map_err(|e| format!("read Metal archive: {e}"))?;
+    let read = file
+        .metadata()
+        .map_err(|e| format!("read Metal archive: {e}"))?;
     let Some(data) = payload(&bytes, key) else {
         return Ok(None);
     };
-    let scratch =
+    let backing =
         Scratch::create(&std::env::temp_dir()).map_err(|e| format!("stage Metal archive: {e}"))?;
-    let file = scratch.0.join("payload");
-    fs::write(&file, data).map_err(|e| format!("write staged Metal archive: {e}"))?;
-    Ok(ffi::native("open cached archive", || open_cached(&file))
+    let staged = backing.0.join("payload");
+    fs::write(&staged, data).map_err(|e| format!("write staged Metal archive: {e}"))?;
+    let Some(raw) = ffi::native("open cached archive", || open_cached(&staged))
         .ok()
-        .and_then(Result::ok))
+        .and_then(Result::ok)
+    else {
+        return Ok(None);
+    };
+    let origin = Origin {
+        path: path.into(),
+        dev: read.dev(),
+        ino: read.ino(),
+    };
+    Ok(Some((
+        raw,
+        Restored {
+            backing,
+            origin: Some(origin),
+            saved: None,
+        },
+    )))
+}
+
+type Serialize<'a> =
+    &'a dyn Fn(&ProtocolObject<dyn MTLBinaryArchive>, &NSURL) -> Result<(), Retained<NSError>>;
+
+fn serialize(
+    raw: &ProtocolObject<dyn MTLBinaryArchive>,
+    url: &NSURL,
+) -> Result<(), Retained<NSError>> {
+    raw.serializeToURL_error(url)
 }
 
 fn save(
     raw: &ProtocolObject<dyn MTLBinaryArchive>,
     key: [u8; 32],
     path: &Path,
-) -> Result<Saved, String> {
+    serialize: Serialize,
+) -> Result<Saved, Unsaved> {
+    let failed = |text: String| Unsaved::Failed(text);
     if path.is_dir() {
-        return Err("publish Metal archive: destination is a directory; fix: name a file".into());
+        return Err(failed(
+            "publish Metal archive: destination is a directory; fix: name a file".into(),
+        ));
     }
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let scratch = Scratch::create(parent).map_err(|e| format!("stage Metal archive: {e}"))?;
+    let scratch =
+        Scratch::create(parent).map_err(|e| failed(format!("stage Metal archive: {e}")))?;
     let payload = scratch.0.join("payload");
-    let url = NSURL::from_file_path(&payload).ok_or("invalid Metal archive path")?;
-    raw.serializeToURL_error(&url)
-        .map_err(|e| ffi::error_text(Some(&e)))?;
-    let data = fs::read(payload).map_err(|e| format!("read native Metal archive: {e}"))?;
+    let url = NSURL::from_file_path(&payload).ok_or(failed("invalid Metal archive path".into()))?;
+    if let Err(error) = serialize(raw, &url) {
+        let text = format!("serialize Metal archive: {}", ffi::error_text(Some(&error)));
+        // Metal answers a stage it cannot write with errors that overlap its serializer refusals.
+        // Only the recognized consumed-payload refusal (with no underlying write error), from a
+        // stage that takes a file of ours, can be a refusal.
+        return Err(match fs::write(scratch.0.join("probe"), MAGIC) {
+            Ok(()) if ffi::consumed_payload_refusal(&error) => Unsaved::Refused(text),
+            Ok(()) => failed(text),
+            Err(e) => failed(format!("{text}; stage Metal archive: {e}")),
+        });
+    }
+    let data = fs::read(payload).map_err(|e| failed(format!("read native Metal archive: {e}")))?;
     let bytes = envelope(key, data);
     let envelope = scratch.0.join("archive");
-    fs::write(&envelope, bytes).map_err(|e| format!("seal Metal archive: {e}"))?;
-    let file = fs::metadata(&envelope).map_err(|e| format!("read sealed Metal archive: {e}"))?;
-    fs::rename(envelope, path).map_err(|e| format!("publish Metal archive: {e}"))?;
-    // Rename can update ctime; remember the published file's metadata.
-    let file = fs::metadata(path).unwrap_or(file);
+    fs::write(&envelope, bytes).map_err(|e| failed(format!("seal Metal archive: {e}")))?;
+    let file =
+        fs::metadata(&envelope).map_err(|e| failed(format!("read sealed Metal archive: {e}")))?;
+    let file = publish(&envelope, path)
+        .map_err(|e| failed(format!("publish Metal archive: {e}")))?
+        .unwrap_or(file);
     Ok(Saved {
         path: path.into(),
         file,
@@ -309,10 +466,10 @@ impl MetalDevice {
                             .into(),
                     );
                 }
-                if let Some(raw) = load(path, self.archive_key()?, |file| {
+                if let Some((raw, restored)) = load(path, self.archive_key()?, |file| {
                     open_cached(&self.raw, file)
                 })? {
-                    return Ok(Archive::Loaded(raw, RefCell::default()));
+                    return Ok(Archive::Loaded(raw, RefCell::new(restored)));
                 }
             }
             Ok(Archive::Collect(Collection::default()))
@@ -323,13 +480,38 @@ impl MetalDevice {
     }
 
     pub fn save_binary_archive(&self, path: &Path) -> Result<(), String> {
+        self.save_archive(path, &serialize)
+    }
+
+    fn save_archive(&self, path: &Path, serialize: Serialize) -> Result<(), String> {
         ffi::native("save binary archive", || {
             let key = self.archive_key()?;
             match self.archive.as_ref().ok_or("no binary archive installed")? {
-                Archive::Loaded(raw, saved) => {
-                    let mut saved = saved.borrow_mut();
-                    if saved.as_ref().is_none_or(|saved| !saved.matches(path, key)) {
-                        *saved = Some(save(raw, key, path)?);
+                Archive::Loaded(raw, restored) => {
+                    let mut restored = restored.borrow_mut();
+                    if restored
+                        .saved
+                        .as_ref()
+                        .is_some_and(|saved| saved.matches(path, key))
+                    {
+                        return Ok(());
+                    }
+                    match save(raw, key, path, serialize) {
+                        Ok(published) => restored.saved = Some(published),
+                        // Metal refuses to serialize an archive restored from a file once
+                        // the staged payload it opened is gone, and then refuses every
+                        // time. The file it was read from goes while its path still names
+                        // it, so the next launch collects an archive afresh; another
+                        // destination, and a file that replaced the one read, stay. Any
+                        // other error fails the save and keeps that file.
+                        Err(Unsaved::Refused(_)) if restored.payload_gone() => {
+                            restored.saved = None;
+                            if let Some(origin) = &restored.origin {
+                                origin.discard()?;
+                            }
+                            restored.origin = None;
+                        }
+                        Err(unsaved) => return Err(unsaved.text()),
                     }
                     Ok(())
                 }
@@ -358,7 +540,7 @@ pub(super) fn pipeline(
     device: &ProtocolObject<dyn MTLDevice>,
     desc: &MTLRenderPipelineDescriptor,
 ) -> Result<Obj<dyn MTLRenderPipelineState>, Retained<NSError>> {
-    if let Some(Archive::Loaded(raw, _)) = archive {
+    if let Some(Archive::Loaded(raw, ..)) = archive {
         desc.setBinaryArchives(Some(&NSArray::from_slice(&[&**raw])));
         device.newRenderPipelineStateWithDescriptor_options_reflection_error(
             desc,

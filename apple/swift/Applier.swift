@@ -46,9 +46,7 @@ final class SessionView: UIView {
   #if NAVIGATION
     var navigation: [UInt32: UINavigationController] = [:],
       controllers: [UInt64: UIViewController] = [:]
-    var modalNavigation: [UInt32: UINavigationController] = [:]
-    var modalGroupOutlet: [UInt32: UInt32] = [:]
-    var modalOrder: [UInt32] = []
+    let modals = ModalChain()
     var routeDetents: [UInt32: [UISheetPresentationController.Detent]] = [:]
     var windowHost: AnyObject?
     var splitHost: AnyObject?
@@ -325,6 +323,7 @@ final class SessionView: UIView {
           }
         }
         publishWindowActivity()
+        if window != nil { presentWaitingModals() }
       #endif
     }
   #endif

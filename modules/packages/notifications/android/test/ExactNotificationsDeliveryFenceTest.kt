@@ -2,6 +2,7 @@ package exact.modules.exact_notifications
 
 import android.app.Activity
 import android.app.AlarmManager
+import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
 import android.content.ContextWrapper
@@ -56,7 +57,9 @@ class ExactNotificationsDeliveryFenceTest {
         return shadowOf(alarms.single().operation).savedIntent
     }
 
-    private fun posted() = shadowOf(app.getSystemService(NotificationManager::class.java)).allNotifications.size
+    /** The reminders showing, not counting their group's summary. */
+    private fun posted() = shadowOf(app.getSystemService(NotificationManager::class.java)).allNotifications
+        .count { it.flags and Notification.FLAG_GROUP_SUMMARY == 0 }
 
     @Test
     fun destroyReturnsOnlyAfterAPostThatPassedItsCheckIsSwept() {

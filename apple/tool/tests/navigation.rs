@@ -409,6 +409,208 @@ fn routed_tabs_fixture_has_independent_stacks_and_a_resource() {
     assert_eq!(p.resources.len(), 1);
 }
 
+/// Edits to `ModalPresent.swift` that bring back a fault, with the failure the probe gives.
+const MODAL_PRESENT_SEEDS: &[(&str, &str, &str, &str)] = &[
+    (
+        // A modal is recorded as presented whether or not UIKit took it.
+        "commits-declined",
+        "  if canPresentModal(from: host), modal.presentingViewController == nil {\n    host.present(modal, animated: false)\n    if modal.presentingViewController != nil { return true }\n  }\n",
+        "  host.present(modal, animated: false)\n  if !modal.isBeingDismissed { return true }\n",
+        "windowless: the answer true disagreed with what UIKit presented",
+    ),
+    (
+        // A modal UIKit could not present waits for the next snapshot, however long.
+        "never-retries",
+        "completion: { _ in DispatchQueue.main.async { retry() } })",
+        "completion: { _ in _ = retry })",
+        "a modal waiting on a dismissal was never retried",
+    ),
+];
+
+/// Edits to `ModalPresent.swift` that bring back a fault in the chain a session drives, with
+/// the failure `ModalChainProbe.swift` gives.
+const MODAL_CHAIN_SEEDS: &[(&str, &str, &str, &str)] = &[
+    (
+        // A group is recorded whether or not UIKit took it.
+        "chain-records-declined",
+        "        guard let host, presentModal(nav, from: host, retry: retry) else {\n",
+        "        if let host { _ = presentModal(nav, from: host, retry: retry) }\n        guard host != nil else {\n",
+        "a group UIKit did not present was recorded",
+    ),
+    (
+        // A group presented out of order stays, so the group before it never presents.
+        "chain-no-reconcile",
+        "      navigation[shown[kept]]?.presentingViewController?.dismiss(animated: false)\n",
+        "      _ = shown\n",
+        "the chain [B] did not become [A, B]",
+    ),
+    (
+        // A retired group is asked to dismiss itself while it presents a kept one: UIKit
+        // dismisses the kept one, and the retired group stays on screen.
+        "chain-retire-dismisses-presented",
+        "        nav.presentingViewController?.dismiss(animated: false)\n",
+        "        if nav.presentingViewController != nil {\n          nav.dismiss(animated: false)\n        }\n",
+        "the chain [A, B] did not become [B]",
+    ),
+    (
+        // A group that was never recorded is not seen as waiting, so a window entry or a
+        // retry presents nothing.
+        "chain-unrecorded-not-waiting",
+        "    shown(above: presenter) != desired\n",
+        "    desired.contains { navigation[$0] != nil } && shown(above: presenter) != desired\n",
+        "a group waiting for a window was not presented once its presenter entered one",
+    ),
+];
+
+/// The failures `probe` (a Swift file beside this one, writing `<record>.json`) gives, built
+/// with `ModalPresent.swift` after `edit` and run on `device`.
+fn modal_present_failures(
+    device: &mut Simulator,
+    dir: &std::path::Path,
+    (probe, record): (&str, &str),
+    tag: &str,
+    edit: Option<(&str, &str)>,
+) -> Result<Vec<String>> {
+    let mut helper = fs::read_to_string(root().join("apple/swift/ModalPresent.swift"))
+        .map_err(|e| e.to_string())?;
+    if let Some((anchor, replacement)) = edit {
+        assert_eq!(
+            helper.matches(anchor).count(),
+            1,
+            "{tag}: anchor {anchor:?}"
+        );
+        helper = helper.replace(anchor, replacement);
+    }
+    let helper_path = dir.join(format!("ModalPresent-{tag}.swift"));
+    fs::write(&helper_path, helper).map_err(|e| e.to_string())?;
+    let bundle = dir.join(format!("ModalProbe-{tag}.app"));
+    fs::create_dir_all(&bundle).map_err(|e| e.to_string())?;
+    let id = format!("org.exact.modal-probe.{tag}");
+    let plist = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>ModalProbe</string>
+<key>CFBundleIdentifier</key><string>{id}</string>
+<key>CFBundleName</key><string>ModalProbe</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>1.0</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>MinimumOSVersion</key><string>17.0</string><key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
+<key>UILaunchScreen</key><dict/>
+<key>UIApplicationSceneManifest</key><dict>
+  <key>UIApplicationSupportsMultipleScenes</key><false/>
+  <key>UISceneConfigurations</key><dict>
+    <key>UIWindowSceneSessionRoleApplication</key><array><dict>
+      <key>UISceneConfigurationName</key><string>Exact</string>
+      <key>UISceneClassName</key><string>UIWindowScene</string>
+      <key>UISceneDelegateClassName</key><string>Probe.SceneDelegate</string>
+    </dict></array>
+  </dict>
+</dict>
+</dict></plist>"#
+    );
+    fs::write(bundle.join("Info.plist"), plist).map_err(|e| e.to_string())?;
+    let executable = bundle.join("ModalProbe");
+    let sdk = exact_apple_tool::sdk_tool(
+        "xcrun",
+        &exact_apple_tool::strings(&["--sdk", "iphonesimulator", "--show-sdk-path"]),
+    )?;
+    let mut args = exact_apple_tool::strings(&[
+        "swiftc",
+        "-sdk",
+        &sdk,
+        "-target",
+        "arm64-apple-ios17.0-simulator",
+        "-swift-version",
+        "6",
+        "-warnings-as-errors",
+        "-module-name",
+        "Probe",
+    ]);
+    args.extend([
+        helper_path.display().to_string(),
+        root()
+            .join(format!("apple/tool/tests/navigation/{probe}.swift"))
+            .display()
+            .to_string(),
+        "-o".into(),
+        executable.display().to_string(),
+    ]);
+    exact_apple_tool::run_swift(&args, dir)?;
+    exact_apple_tool::run(
+        "/usr/bin/codesign",
+        &exact_apple_tool::strings(&["--force", "--sign", "-", &bundle.display().to_string()]),
+    )?;
+    let product = build::Product {
+        bundle,
+        executable,
+        identifier: id,
+        executable_bytes: 0,
+        bundle_bytes: 0,
+        ledger: Default::default(),
+    };
+    device.install(&product)?;
+    let record = format!("{record}.json");
+    let _ = fs::remove_file(device.documents(&product)?.join(&record));
+    let pid = device.start(&product, &[])?;
+    let record = device.tree(&product, &record, pid);
+    device.stop(pid)?;
+    let failures = record?["failures"]
+        .as_array()
+        .ok_or("missing failures")?
+        .iter()
+        .map(|f| f.as_str().unwrap_or_default().to_string())
+        .collect();
+    Ok(failures)
+}
+
+/// Runs `probe` unedited, which must pass, then once with each seed, which must fail with
+/// its message, on a Simulator of its own.
+fn modal_probe_refuses_seeds(
+    (probe, record): (&str, &str),
+    seeds: &[(&str, &str, &str, &str)],
+) -> Result<()> {
+    let dir = root()
+        .join("target")
+        .join(record)
+        .join(format!("{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let mut device = Simulator::named(&format!("{record}-probe-{}", std::process::id()))?;
+    let outcome = (|| -> Result<()> {
+        let failures = modal_present_failures(&mut device, &dir, (probe, record), "control", None)?;
+        assert!(failures.is_empty(), "{probe}: {failures:?}");
+        for (tag, anchor, replacement, message) in seeds {
+            let edit = Some((*anchor, *replacement));
+            let failures = modal_present_failures(&mut device, &dir, (probe, record), tag, edit)?;
+            assert!(
+                failures.iter().any(|f| f.starts_with(message)),
+                "seed {tag} was not refused by {message:?}: {failures:?}"
+            );
+            eprintln!("seed {tag}: refused: {message}");
+        }
+        Ok(())
+    })();
+    let deleted = device.delete();
+    let _ = fs::remove_dir_all(&dir);
+    outcome?;
+    deleted
+}
+
+#[test]
+#[ignore = "presents and dismisses UIKit modals in a probe app on its own simulator"]
+fn a_modal_waits_for_a_ready_presenter_and_is_presented_when_it_clears() -> Result<()> {
+    modal_probe_refuses_seeds(("ModalPresentProbe", "modal-present"), MODAL_PRESENT_SEEDS)
+}
+
+#[test]
+#[ignore = "presents, reorders and dismisses UIKit modal groups in a probe app on its own simulator"]
+fn a_modal_chain_records_only_presented_groups_reorders_and_presents_on_window_entry() -> Result<()>
+{
+    modal_probe_refuses_seeds(("ModalChainProbe", "modal-chain"), MODAL_CHAIN_SEEDS)
+}
+
 #[path = "../../../session/ios/tests/support/shard_list.rs"]
 mod shard_list;
 

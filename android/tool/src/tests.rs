@@ -248,7 +248,7 @@ fn android_piece_ceilings_are_independent() {
         // embedded HUD JNI bridge, transactional PostInbox/handleLock, controller decoding/HapticInbox and each contact's farthest pending move grow
         // android/shell (LLP 1221.000 D4.3, LLP 1225.004 D1/D4, LLP 1226.002 D3, LLP 1183.014 N6).
         ("android", 2805, false),
-        ("android/tool", 3268, false),
+        ("android/tool", 3282, false),
         ("android/hello", 85, true),
         ("android/shell", 4661, false),
     ] {

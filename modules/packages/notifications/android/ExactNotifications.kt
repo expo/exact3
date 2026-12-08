@@ -2,25 +2,33 @@ package exact.modules.exact_notifications
 
 import android.app.Activity
 import android.app.AlarmManager
+import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.OnNewIntentProvider
+import androidx.core.util.Consumer
 import exact.runtime.CallContext
 import java.util.UUID
+import java.util.WeakHashMap
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.concurrent.read
 import kotlin.concurrent.write
 
 private const val DELIVER_ACTION = "exact.modules.exact_notifications.DELIVER"
+private const val DISMISSED_ACTION = "exact.modules.exact_notifications.DISMISSED"
 private const val DEFAULT_CHANNEL_ID = "default"
 private const val LIVE_ALARMS_PREFS = "exact.modules.exact_notifications.live"
+private const val POSTED_PREFS = "exact.modules.exact_notifications.posted"
 
 /**
  * The delivery fence: scoped tag -> token of the alarm that may still post it. It lives in
@@ -28,11 +36,28 @@ private const val LIVE_ALARMS_PREFS = "exact.modules.exact_notifications.live"
  * and a reminder cancelled or torn down in an earlier one must not post. Keys are scoped tags
  * (`exact.<session>.<generation>.<id>`), so each session reads and clears only its own.
  *
- * The receiver's final token check and its post, and a session's token removal and sweep, run
- * under the monitor of this preferences instance, which `getSharedPreferences` returns once per
- * name per process. So once `cancelLocal` or `destroy()` returns, none of its alarms posts.
+ * Every post (the receiver's, after its final token check, and an immediate one) and every
+ * cancel and sweep run under the monitor of this preferences instance, which
+ * `getSharedPreferences` returns once per name per process. So once `cancelLocal` or `destroy()`
+ * returns, none of its alarms posts, and no post is half made while a cancel runs.
  */
 private fun liveAlarms(context: Context) = context.getSharedPreferences(LIVE_ALARMS_PREFS, Context.MODE_PRIVATE)
+
+/**
+ * The posts made and not yet cancelled or dismissed: scoped tag -> the post's number, read and
+ * written only under the fence's monitor. A session's summary goes when its last one does. It
+ * lives in app-private storage because an alarm posts in whichever process it fires in. The
+ * system's list of active notifications cannot stand in for it: the system applies a post and a
+ * cancel later, on its own thread, so that list can lack a post just made and still show one
+ * just cancelled.
+ */
+private fun postedTags(context: Context) = context.getSharedPreferences(POSTED_PREFS, Context.MODE_PRIVATE)
+
+/** Session-generation-scoped post counter key in [postedTags]; cleared on teardown (P12). */
+private fun postCounterKey(sessionId: Long, generation: Long) = "${groupKey(sessionId, generation)}#posts"
+
+/** The extra on a summary naming the number of the post it was posted after. */
+private const val SUMMARY_AFTER = "exact.after"
 
 /** Creates the `"default"` channel every reminder falls back to (API 26+ requires one). */
 private fun ensureDefaultChannel(context: Context) {
@@ -46,12 +71,29 @@ private fun ensureDefaultChannel(context: Context) {
     }
 }
 
+/**
+ * [intent], made distinct for slot [slot] of the post tagged [tag]. `PendingIntent` matches
+ * intents by `Intent.filterEquals`, which ignores extras, and request codes are hashes that
+ * collide (`"Aa"` and `"BB"`): two posts would share one `PendingIntent`, and
+ * `FLAG_UPDATE_CURRENT` would give the first the second's extras. The identifier (API 29+) is
+ * part of the match.
+ */
+private fun distinct(intent: Intent, tag: String, slot: String): Intent = intent.setIdentifier("$tag/$slot")
+
+/**
+ * The group a session's posts join, which is also its summary's tag: the session's scoped
+ * prefix without its last separator, so no reminder's tag equals it.
+ */
+private fun groupKey(sessionId: Long, generation: Long) = "exact.$sessionId.$generation"
+
 /** Immutable tap intent: a validated URL opens in this app, otherwise the tap Activity. */
 private fun tapPendingIntent(
     context: Context,
-    requestCode: Int,
+    tag: String,
     tapUrl: String?,
     tapActivityClassName: String,
+    slot: String = "tap",
+    requestCode: Int = tag.hashCode(),
     fill: Intent.() -> Unit,
 ): PendingIntent {
     val intent = if (tapUrl != null) {
@@ -64,9 +106,111 @@ private fun tapPendingIntent(
     return PendingIntent.getActivity(
         context,
         requestCode,
-        intent,
+        distinct(intent, tag, slot),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
+}
+
+/**
+ * Posts [child] under [tag] in the session's group, then the group's summary, which the app
+ * owns. Android bundles four or more of an app's ungrouped posts under a summary of its own; in
+ * a group the app summarizes, each post keeps its own tap. The summary never alerts
+ * (`GROUP_ALERT_CHILDREN`), so each child alerts and re-posting the summary for a later child
+ * adds no second alert. The child's delete intent reaches [receiver] when the user dismisses it.
+ * The caller holds the fence's monitor.
+ */
+private fun postGrouped(
+    context: Context,
+    tag: String,
+    child: NotificationCompat.Builder,
+    sessionId: Long,
+    generation: Long,
+    channelId: String,
+    tapActivityClassName: String,
+    receiver: Class<out BroadcastReceiver>,
+    tapUrl: String? = null,
+    notificationId: String? = null,
+) {
+    val group = groupKey(sessionId, generation)
+    val notifications = NotificationManagerCompat.from(context)
+    val posted = postedTags(context)
+    settleSummary(context, sessionId, generation, retire = false)
+    val counterKey = postCounterKey(sessionId, generation)
+    val post = posted.getLong(counterKey, 0L) + 1
+    if (notificationId != null) {
+        val tap = tapPendingIntent(
+            context,
+            tag,
+            tapUrl,
+            tapActivityClassName,
+            slot = "tap.$post",
+            requestCode = (tag.hashCode() * 31) xor post.toInt(),
+        ) {
+            putExtra("exact.notificationId", notificationId)
+            putExtra("exact.scopedId", tag)
+            putExtra("exact.post", post)
+            putExtra("exact.sessionId", sessionId)
+            putExtra("exact.generation", generation)
+        }
+        child.setContentIntent(tap)
+    }
+    val dismissed = Intent(context, receiver).apply {
+        action = DISMISSED_ACTION
+        putExtra("exact.scopedId", tag)
+        putExtra("exact.post", post)
+        putExtra("exact.sessionId", sessionId)
+        putExtra("exact.generation", generation)
+    }
+    val onDismiss = PendingIntent.getBroadcast(
+        context,
+        (tag.hashCode() * 31) xor post.toInt(),
+        distinct(dismissed, tag, "dismissed.$post"),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+    notifications.notify(tag, tag.hashCode(), child.setGroup(group).setDeleteIntent(onDismiss).build())
+    posted.edit().putLong(counterKey, post).putLong(tag, post).commit()
+    val open = tapPendingIntent(context, group, null, tapActivityClassName) {
+        putExtra("exact.sessionId", sessionId)
+        putExtra("exact.generation", generation)
+    }
+    val summary = NotificationCompat.Builder(context, channelId)
+        .setSmallIcon(android.R.drawable.ic_dialog_info)
+        .setGroup(group)
+        .setGroupSummary(true)
+        .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+        .setAutoCancel(true)
+        .setContentIntent(open)
+        .addExtras(android.os.Bundle().apply { putLong(SUMMARY_AFTER, post) })
+        .build()
+    notifications.notify(group, group.hashCode(), summary)
+}
+
+/**
+ * Forgets the session's recorded posts the system shows are gone, then cancels the session's
+ * summary once none is left (when [retire] is true). The system applies an app's posts in order,
+ * so while the summary posted after a post is active, that post is gone if it is not active: the
+ * user dismissed it or a tap auto-cancelled it. A post the system has not yet applied is kept.
+ * The caller holds the fence's monitor.
+ */
+private fun settleSummary(
+    context: Context,
+    sessionId: Long,
+    generation: Long,
+    retire: Boolean = true,
+) {
+    val group = groupKey(sessionId, generation)
+    val posted = postedTags(context)
+    val recorded = posted.all.filterKeys { it.startsWith("$group.") }
+    val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    val active = manager.activeNotifications
+    val applied = active.firstOrNull { it.tag == group }?.notification?.extras?.getLong(SUMMARY_AFTER, 0L) ?: 0L
+    val shown = active.mapTo(HashSet()) { it.tag }
+    val gone = recorded.filter { (tag, post) -> tag !in shown && post is Long && post <= applied }.keys
+    if (gone.isNotEmpty()) posted.edit().apply { gone.forEach { remove(it) } }.commit()
+    if (recorded.keys == gone) {
+        if (!retire) return
+        NotificationManagerCompat.from(context).cancel(group, group.hashCode())
+    }
 }
 
 /**
@@ -77,6 +221,7 @@ private fun tapPendingIntent(
  */
 open class ExactNotificationDeliveryReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == DISMISSED_ACTION) return onDismissed(context, intent)
         if (intent.action != DELIVER_ACTION) return
         val tag = intent.getStringExtra("exact.scopedId") ?: return
         val token = intent.getStringExtra("exact.token") ?: return
@@ -84,25 +229,38 @@ open class ExactNotificationDeliveryReceiver : BroadcastReceiver() {
         val fence = liveAlarms(context)
         if (fence.getString(tag, null) != token) return
         ensureDefaultChannel(context)
-        val requestCode = tag.hashCode()
-        val tap = tapPendingIntent(context, requestCode, intent.getStringExtra("exact.tapUrl"), tapActivity) {
-            putExtra("exact.notificationId", intent.getStringExtra("exact.id"))
-            putExtra("exact.sessionId", intent.getLongExtra("exact.sessionId", -1L))
-            putExtra("exact.generation", intent.getLongExtra("exact.generation", -1L))
-        }
-        val notification = NotificationCompat.Builder(
-            context,
-            intent.getStringExtra("exact.channelId") ?: DEFAULT_CHANNEL_ID,
-        )
+        val sessionId = intent.getLongExtra("exact.sessionId", -1L)
+        val generation = intent.getLongExtra("exact.generation", -1L)
+        val channelId = intent.getStringExtra("exact.channelId") ?: DEFAULT_CHANNEL_ID
+        val notificationId = intent.getStringExtra("exact.id")
+        val tapUrl = intent.getStringExtra("exact.tapUrl")
+        val notification = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle(intent.getStringExtra("exact.title"))
             .setContentText(intent.getStringExtra("exact.body"))
             .setAutoCancel(true)
-            .setContentIntent(tap)
-            .build()
         synchronized(fence) {
             if (fence.getString(tag, null) != token) return
-            NotificationManagerCompat.from(context).notify(tag, requestCode, notification)
+            postGrouped(
+                context, tag, notification, sessionId, generation, channelId, tapActivity, javaClass,
+                tapUrl = tapUrl,
+                notificationId = notificationId,
+            )
+        }
+    }
+
+    /**
+     * Forgets a post the user dismissed, unless it was posted again since, and settles its
+     * session's summary.
+     */
+    private fun onDismissed(context: Context, intent: Intent) {
+        val tag = intent.getStringExtra("exact.scopedId") ?: return
+        val post = intent.getLongExtra("exact.post", -1L)
+        val fence = liveAlarms(context)
+        synchronized(fence) {
+            val posted = postedTags(context)
+            if (posted.all[tag] == post) posted.edit().remove(tag).commit()
+            settleSummary(context, intent.getLongExtra("exact.sessionId", -1L), intent.getLongExtra("exact.generation", -1L))
         }
     }
 }
@@ -142,11 +300,78 @@ class ExactNotificationsSession(
     private val schemes = allowedSchemes.map { it.lowercase() }.toSet()
     private val hosts = allowedHosts.map { it.lowercase() }.toSet()
     private val scheduledAlarms = LinkedHashMap<String, PendingIntent>()
-    private val deliveredTags = LinkedHashSet<String>()
+    private val newIntentListeners = WeakHashMap<OnNewIntentProvider, Consumer<Intent>>()
     private var destroyed = false
+    private val lifecycleCallbacks: Application.ActivityLifecycleCallbacks?
+
+    private fun attachNewIntentListener(activity: Activity) {
+        if (activity.javaClass.name != tapActivityClass.name) return
+        val provider = activity as? OnNewIntentProvider ?: return
+        synchronized(stateMonitor) {
+            if (destroyed || newIntentListeners.containsKey(provider)) return
+            val listener = Consumer<Intent> { incoming ->
+                rwLock.read {
+                    if (destroyed) return@read
+                    onNotificationTapped(context, incoming)
+                }
+            }
+            provider.addOnNewIntentListener(listener)
+            newIntentListeners[provider] = listener
+        }
+    }
+
+    private fun unwrapActivity(ctx: Context): Activity? {
+        var current: Context? = ctx
+        while (current is ContextWrapper) {
+            if (current is Activity) return current
+            current = current.baseContext
+        }
+        return current as? Activity
+    }
 
     init {
         ensureDefaultChannel(context)
+        unwrapActivity(context)?.let { attachNewIntentListener(it) }
+        val app = context.applicationContext as? Application
+        if (app != null) {
+            val cb = object : Application.ActivityLifecycleCallbacks {
+                override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
+                    if (activity.javaClass.name != tapActivityClass.name) return
+                    attachNewIntentListener(activity)
+                    activity.intent?.let { onNotificationTapped(context, it) }
+                }
+                override fun onActivityStarted(activity: Activity) {
+                    attachNewIntentListener(activity)
+                }
+                override fun onActivityResumed(activity: Activity) {
+                    if (activity.javaClass.name != tapActivityClass.name) return
+                    attachNewIntentListener(activity)
+                    rwLock.read {
+                        if (destroyed) return
+                        activity.intent?.let { onNotificationTapped(context, it) }
+                        synchronized(liveAlarms(context)) {
+                            settleSummary(context, sessionId, generation)
+                        }
+                    }
+                }
+                override fun onActivityPaused(activity: Activity) {
+                    attachNewIntentListener(activity)
+                }
+                override fun onActivityStopped(activity: Activity) {
+                    attachNewIntentListener(activity)
+                }
+                override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
+                override fun onActivityDestroyed(activity: Activity) {
+                    val provider = activity as? OnNewIntentProvider ?: return
+                    val listener = synchronized(stateMonitor) { newIntentListeners.remove(provider) }
+                    if (listener != null) provider.removeOnNewIntentListener(listener)
+                }
+            }
+            app.registerActivityLifecycleCallbacks(cb)
+            lifecycleCallbacks = cb
+        } else {
+            lifecycleCallbacks = null
+        }
     }
 
     fun scopedId(id: String): String = "exact.$sessionId.$generation.$id"
@@ -218,13 +443,12 @@ class ExactNotificationsSession(
         }
         val tapUri = reminder.tapUrl?.let { validateTapUrl(it) }
         val tag = scopedId(reminder.id)
-        val requestCode = tag.hashCode()
 
         rwLock.read {
             check(!destroyed) { "ExactNotificationsSession($sessionId) is destroyed" }
             requireDeliverable(reminder.channelId)
 
-            val tapPending = tapPendingIntent(context, requestCode, tapUri?.toString(), tapActivityClass.name) {
+            val tapPending = tapPendingIntent(context, tag, tapUri?.toString(), tapActivityClass.name) {
                 putExtra("exact.notificationId", reminder.id)
                 putExtra("exact.sessionId", sessionId)
                 putExtra("exact.generation", generation)
@@ -251,8 +475,8 @@ class ExactNotificationsSession(
                 }
                 val alarmPending = PendingIntent.getBroadcast(
                     context,
-                    requestCode,
-                    alarmIntent,
+                    tag.hashCode(),
+                    distinct(alarmIntent, tag, "alarm"),
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 )
                 val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
@@ -277,10 +501,12 @@ class ExactNotificationsSession(
                     .setContentText(reminder.body)
                     .setAutoCancel(true)
                     .setContentIntent(tapPending)
-                    .build()
-                NotificationManagerCompat.from(context).notify(tag, requestCode, notification)
-                synchronized(stateMonitor) {
-                    deliveredTags.add(tag)
+                synchronized(liveAlarms(context)) {
+                    postGrouped(
+                        context, tag, notification, sessionId, generation, reminder.channelId, tapActivityClass.name, alarmReceiverClass,
+                        tapUrl = tapUri?.toString(),
+                        notificationId = reminder.id,
+                    )
                 }
             }
         }
@@ -315,14 +541,14 @@ class ExactNotificationsSession(
         val tag = scopedId(id)
         rwLock.read {
             check(!destroyed) { "ExactNotificationsSession($sessionId) is destroyed" }
-            val pending = synchronized(stateMonitor) {
-                deliveredTags.remove(tag)
-                scheduledAlarms.remove(tag)
-            }
+            val pending = synchronized(stateMonitor) { scheduledAlarms.remove(tag) }
             val fence = liveAlarms(context)
             synchronized(fence) {
                 fence.edit().remove(tag).commit()
-                NotificationManagerCompat.from(context).cancel(tag, tag.hashCode())
+                val notifications = NotificationManagerCompat.from(context)
+                notifications.cancel(tag, tag.hashCode())
+                postedTags(context).edit().remove(tag).commit()
+                settleSummary(context, sessionId, generation)
             }
             if (pending != null) {
                 val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
@@ -341,23 +567,39 @@ class ExactNotificationsSession(
         rwLock.write {
             if (destroyed) return
             destroyed = true
-            val (alarmsToCancel, tagsToCancel) = synchronized(stateMonitor) {
+            lifecycleCallbacks?.let { cb ->
+                (context.applicationContext as? Application)?.unregisterActivityLifecycleCallbacks(cb)
+            }
+            val listenersToRemove = synchronized(stateMonitor) {
+                val entries = newIntentListeners.entries.map { it.key to it.value }
+                newIntentListeners.clear()
+                entries
+            }
+            for ((activity, listener) in listenersToRemove) {
+                activity.removeOnNewIntentListener(listener)
+            }
+            val alarmsToCancel = synchronized(stateMonitor) {
                 val alarms = scheduledAlarms.values.toList()
-                val tags = scheduledAlarms.keys + deliveredTags
                 scheduledAlarms.clear()
-                deliveredTags.clear()
-                alarms to tags
+                alarms
             }
             // Fence and sweep under the fence's monitor: an alarm already in flight, or set by an
-            // earlier process for this session, either posted before the sweep or finds its
-            // token gone and posts nothing.
+            // earlier process for this session, either posted (and recorded its post) before the
+            // sweep or finds its token gone and posts nothing.
             val prefs = liveAlarms(context)
             val sessionPrefix = scopedId("")
             synchronized(prefs) {
                 val fenced = prefs.all.keys.filter { it.startsWith(sessionPrefix) }
                 prefs.edit().apply { fenced.forEach { remove(it) } }.commit()
+                val posted = postedTags(context)
+                val shown = posted.all.keys.filter { it.startsWith(sessionPrefix) }
+                val counterKey = postCounterKey(sessionId, generation)
+                posted.edit().apply {
+                    shown.forEach { remove(it) }
+                    remove(counterKey)
+                }.commit()
                 val notifications = NotificationManagerCompat.from(context)
-                for (tag in tagsToCancel + fenced) {
+                for (tag in fenced + shown + groupKey(sessionId, generation)) {
                     notifications.cancel(tag, tag.hashCode())
                 }
             }
@@ -365,6 +607,26 @@ class ExactNotificationsSession(
             for (pending in alarmsToCancel) {
                 alarmManager.cancel(pending)
                 pending.cancel()
+            }
+        }
+    }
+
+    companion object {
+        /**
+         * Retires the tapped child's recorded post and settles its session summary when the host
+         * activity handles a notification tap intent. Safe if the child was re-posted since.
+         */
+        fun onNotificationTapped(context: Context, intent: Intent) {
+            val tag = intent.getStringExtra("exact.scopedId") ?: return
+            val post = intent.getLongExtra("exact.post", -1L)
+            val sessionId = intent.getLongExtra("exact.sessionId", -1L)
+            val generation = intent.getLongExtra("exact.generation", -1L)
+            if (post <= 0L || sessionId < 0L || generation < 0L) return
+            val fence = liveAlarms(context)
+            synchronized(fence) {
+                val posted = postedTags(context)
+                if (posted.all[tag] == post) posted.edit().remove(tag).commit()
+                settleSummary(context, sessionId, generation)
             }
         }
     }

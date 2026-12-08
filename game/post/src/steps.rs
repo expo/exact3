@@ -4,8 +4,9 @@ use exact_game_render_core::{Blend, StepPipeline, StepPipelines};
 
 /// One shader entry drawing a full-screen triangle. The three read lists are for
 /// an effect placed after the scene, after post.a and after post.b respectively.
-/// The first colour uses binding 0. Additional colours start at binding 2,
-/// after the ordinary depth input. A filtered step binds its sampler at 6.
+/// The first colour uses binding 0; `post.depth` uses binding 1 (`Sampled::Depth`).
+/// Additional colours use bindings 2, 3 and 4. A filtered step binds its sampler at 6
+/// and may not read `post.depth`.
 pub struct EffectStep {
     pub fragment: &'static str,
     pub reads: [&'static [&'static str]; 3],
@@ -30,6 +31,51 @@ pub(super) struct RegisteredSteps {
     declaration: &'static EffectSteps,
     minimum_output_level: u8,
     pipelines: Vec<[PipelineId; 6]>,
+}
+
+pub(super) fn validate_declaration<E: Effect>(declaration: &'static EffectSteps) {
+    let mut any_depth_read = false;
+    for step in declaration.steps {
+        for reads in step.reads {
+            assert!(
+                reads.len() <= exact_game_render_core::MAX_READS,
+                "effect `{}` step `{}` reads {} textures; an effect step reads at most {} textures",
+                E::NAME,
+                step.fragment,
+                reads.len(),
+                exact_game_render_core::MAX_READS
+            );
+            let depth_reads = reads.iter().filter(|&&t| t == "post.depth").count();
+            assert!(
+                depth_reads <= 1,
+                "effect `{}` step `{}` reads `post.depth` more than once",
+                E::NAME,
+                step.fragment
+            );
+            if depth_reads == 1 {
+                any_depth_read = true;
+                assert!(
+                    E::DEPTH,
+                    "effect `{}` step `{}` reads `post.depth` without setting `DEPTH = true`",
+                    E::NAME,
+                    step.fragment
+                );
+                assert!(
+                    !step.filtered,
+                    "effect `{}` step `{}` sets `filtered: true` while reading `post.depth`; use `filtered: false` and `textureLoad`",
+                    E::NAME,
+                    step.fragment
+                );
+            }
+        }
+    }
+    if E::DEPTH {
+        assert!(
+            any_depth_read,
+            "effect `{}` declares `DEPTH = true` with steps, so at least one step must read `post.depth`",
+            E::NAME
+        );
+    }
 }
 
 impl EffectSteps {
@@ -59,20 +105,34 @@ impl RegisteredSteps {
         }
     }
 
-    fn register(&mut self, r: &mut Registrar<'_>, table: &mut StepPipelines) -> [PipelineId; 6] {
+    fn register(
+        &mut self,
+        r: &mut Registrar<'_>,
+        table: &mut StepPipelines,
+        depth: bool,
+    ) -> [PipelineId; 6] {
         let d = self.declaration;
         self.pipelines.clear();
         self.pipelines.reserve_exact(d.steps.len());
         for step in d.steps {
             self.pipelines.push(variants(r, table, d.vertex, step));
         }
+        let single_reads = if depth {
+            [
+                &["post.scene", "post.depth"][..],
+                &["post.a", "post.depth"],
+                &["post.b", "post.depth"],
+            ]
+        } else {
+            [&["post.scene"][..], &["post.a"], &["post.b"]]
+        };
         variants(
             r,
             table,
             d.vertex,
             &EffectStep {
                 fragment: d.single,
-                reads: [&["post.scene"], &["post.a"], &["post.b"]],
+                reads: single_reads,
                 target: None,
                 level: 0,
                 filtered: false,
@@ -88,6 +148,7 @@ fn variants(
     vertex: &'static str,
     step: &EffectStep,
 ) -> [PipelineId; 6] {
+    const COLOR_BINDINGS: [u32; 4] = [0, 2, 3, 4];
     let mut variants = [None; 6];
     for n in 0..6 {
         let reads = step.reads[n / 2];
@@ -97,17 +158,23 @@ fn variants(
             variants[n] = variants[k];
             continue;
         }
+        assert!(
+            reads.len() <= exact_game_render_core::MAX_READS,
+            "an effect step reads at most four textures"
+        );
         let mut p = Pipeline::new(Role::Color, vertex, &[VertexFormat::Float32])
             .fragment(step.fragment)
             .depth_write(false)
             .blend(step.blend);
-        for (binding, &texture) in [0, 2, 3, 4].iter().zip(reads) {
-            p = p.samples(*binding, texture, Sampled::Color);
+        let mut color_slot = 0usize;
+        for &texture in reads {
+            if texture == "post.depth" {
+                p = p.samples(1, texture, Sampled::Depth);
+            } else {
+                p = p.samples(COLOR_BINDINGS[color_slot], texture, Sampled::Color);
+                color_slot += 1;
+            }
         }
-        assert!(
-            reads.len() <= 4,
-            "an effect step reads at most four textures"
-        );
         if scratch || n % 2 == 1 {
             p = p.linear();
         }
@@ -136,10 +203,11 @@ pub(super) fn register(
         if let Some(steps) = &mut entry.steps {
             #[cfg(not(exact_baked_shaders))]
             source.push_str(entry.snippet.source());
-            entry.pipelines = Some(steps.register(r, table));
+            entry.pipelines = Some(steps.register(r, table, entry.depth));
         }
     }
 }
+
 pub(super) fn expand(state: &ViewState, entries: &[Entry], passes: &mut Vec<ScheduledPass>) {
     let (_, size, _, _) = state.scheduled.unwrap();
     let old = std::mem::take(passes);

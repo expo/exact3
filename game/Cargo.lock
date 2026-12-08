@@ -902,6 +902,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-game-foliage"
+version = "0.1.0"
+dependencies = [
+ "exact-game-3d",
+ "exact-game-core",
+ "exact-game-post",
+ "exact-game-render-core",
+ "exact-game-terrain",
+ "exact-gpu-device",
+ "exact-gpu-wgpu",
+ "naga",
+ "pollster",
+]
+
+[[package]]
 name = "exact-game-foresight"
 version = "0.1.0"
 dependencies = [
@@ -1104,6 +1119,14 @@ dependencies = [
  "exact-game-math",
  "exact-game-render-core",
  "exact-gpu-device",
+]
+
+[[package]]
+name = "exact-game-mesh-gen"
+version = "0.1.0"
+dependencies = [
+ "exact-game-3d",
+ "exact-game-core",
 ]
 
 [[package]]
@@ -1487,6 +1510,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-game-sky"
+version = "0.1.0"
+dependencies = [
+ "exact-game-3d",
+ "exact-game-core",
+ "exact-game-derive",
+ "exact-game-post",
+ "exact-game-render-core",
+ "exact-gpu-device",
+ "exact-gpu-wgpu",
+ "naga",
+ "pollster",
+]
+
+[[package]]
 name = "exact-game-sound"
 version = "0.1.0"
 dependencies = [
@@ -1531,6 +1569,43 @@ version = "0.1.0"
 dependencies = [
  "exact-game-core",
  "exact-game-data",
+]
+
+[[package]]
+name = "exact-game-storm"
+version = "0.1.0"
+dependencies = [
+ "exact-game-3d",
+ "exact-game-bake",
+ "exact-game-core",
+ "exact-game-derive",
+ "exact-game-foliage",
+ "exact-game-mesh-gen",
+ "exact-game-native",
+ "exact-game-post",
+ "exact-game-render-core",
+ "exact-game-sky",
+ "exact-game-terrain",
+ "exact-gpu-bake",
+ "exact-gpu-device",
+ "exact-gpu-manifest",
+ "exact-gpu-wgpu",
+ "naga",
+ "pollster",
+]
+
+[[package]]
+name = "exact-game-terrain"
+version = "0.1.0"
+dependencies = [
+ "exact-game-3d",
+ "exact-game-core",
+ "exact-game-post",
+ "exact-game-render-core",
+ "exact-gpu-device",
+ "exact-gpu-wgpu",
+ "naga",
+ "pollster",
 ]
 
 [[package]]

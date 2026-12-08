@@ -110,6 +110,11 @@ const KOTLIN_TESTS: &[(&str, &str, &str)] = &[
         "exact.modules.exact_notifications.ExactNotificationsDeliveryFenceTest",
     ),
     (
+        "notifications",
+        "android/test/ExactNotificationsGroupTest.kt",
+        "exact.modules.exact_notifications.ExactNotificationsGroupTest",
+    ),
+    (
         "photos",
         "android/test/ExactPhotosDestroyDuringDeliveryTest.kt",
         "exact.modules.exact_photos.ExactPhotosDestroyDuringDeliveryTest",
@@ -482,7 +487,7 @@ fn mutated(mut source: String, edits: &[(&str, &str)]) -> String {
     source
 }
 
-const KOTLIN_TEST_COUNT: usize = 30;
+const KOTLIN_TEST_COUNT: usize = 38;
 
 #[test]
 #[ignore = "needs a JDK, a Kotlin compiler, Robolectric and Android 15's instrumented platform"]
@@ -651,6 +656,117 @@ const SEEDS: &[Seed] = &[
         )],
         test: "destroyReturnsOnlyAfterAPostThatPassedItsCheckIsSwept",
         message: "destroy() returned while a checked post was still to come",
+        failures: 1,
+    },
+    // Two posts whose tags hash alike share one PendingIntent, and the second's extras.
+    Seed {
+        tag: "notifications-distinct-intents",
+        dir: "notifications",
+        edits: &[(
+            "private fun distinct(intent: Intent, tag: String, slot: String): Intent = intent.setIdentifier(\"$tag/$slot\")\n",
+            "private fun distinct(intent: Intent, tag: String, slot: String): Intent = intent\n",
+        )],
+        test: "postsWhoseTagsHashAlikeKeepTheirOwnTapsAndAlarms",
+        message: "a colliding tag's post opened another post",
+        failures: 1,
+    },
+    // A post outside its session's group is bundled by the system, not under the app's summary.
+    Seed {
+        tag: "notifications-group",
+        dir: "notifications",
+        edits: &[(
+            "child.setGroup(group).setDeleteIntent(onDismiss).build()",
+            "child.setDeleteIntent(onDismiss).build()",
+        )],
+        test: "fourPostsKeepTheirTapsUnderOneSummaryThatNeverAlerts",
+        message: "a post outside its session's group",
+        failures: 1,
+    },
+    // The summary alerts beside its child, and again on every update.
+    Seed {
+        tag: "notifications-summary-silent",
+        dir: "notifications",
+        edits: &[("        .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)\n", "")],
+        test: "fourPostsKeepTheirTapsUnderOneSummaryThatNeverAlerts",
+        message: "the summary alerts (four posts)",
+        failures: 1,
+    },
+    // The summary stays after its last post is cancelled.
+    Seed {
+        tag: "notifications-summary-retired",
+        dir: "notifications",
+        edits: &[("        NotificationManagerCompat.from(context).cancel(group, group.hashCode())\n", "")],
+        test: "fourPostsKeepTheirTapsUnderOneSummaryThatNeverAlerts",
+        message: "the summary outlived its last post",
+        // The dismissal, tap, lagging and mid-post tests need the same cancel.
+        failures: 6,
+    },
+    // An immediate post runs outside the fence's monitor, so a cancel between its child and its
+    // summary leaves the summary behind.
+    Seed {
+        tag: "notifications-post-under-fence",
+        dir: "notifications",
+        edits: &[(
+            "                synchronized(liveAlarms(context)) {\n                    postGrouped(",
+            "                run {\n                    postGrouped(",
+        )],
+        test: "aCancelDuringAnImmediatePostWaitsForItAndLeavesNoSummary",
+        message: "cancelLocal returned while a post was half made",
+        failures: 1,
+    },
+    // The summary is kept while the system's active notifications, which apply a cancel later,
+    // still show a post just cancelled.
+    Seed {
+        tag: "notifications-summary-recorded-posts",
+        dir: "notifications",
+        edits: &[(
+            "    if (recorded.keys == gone) {\n",
+            "    if (active.none { it.notification.group == group && it.notification.flags and android.app.Notification.FLAG_GROUP_SUMMARY == 0 }) {\n",
+        )],
+        test: "theSummaryGoesWithTheLastPostWhileTheSystemStillShowsCancelledOnes",
+        message: "the summary outlived its session's last post",
+        failures: 1,
+    },
+    // A post the user dismissed stays recorded, so the summary outlives the last one.
+    Seed {
+        tag: "notifications-dismissal-ignored",
+        dir: "notifications",
+        edits: &[("        if (intent.action == DISMISSED_ACTION) return onDismissed(context, intent)\n", "")],
+        test: "aPostTheUserDismissesIsForgottenAndTheSummaryGoesWithTheLast",
+        message: "the summary outlived its session's last dismissed post",
+        failures: 1,
+    },
+    // A dismissal that arrives after its post was made again forgets the new post.
+    Seed {
+        tag: "notifications-dismissal-stale",
+        dir: "notifications",
+        edits: &[(
+            "            val posted = postedTags(context)\n            if (posted.all[tag] == post) posted.edit().remove(tag).commit()\n            settleSummary(context, intent.getLongExtra(",
+            "            val posted = postedTags(context)\n            posted.edit().remove(tag).commit()\n            settleSummary(context, intent.getLongExtra(",
+        )],
+        test: "aPostTheUserDismissesIsForgottenAndTheSummaryGoesWithTheLast",
+        message: "the summary went while a post made again remained",
+        failures: 1,
+    },
+    // A post a tap auto-cancelled, which sends no delete intent, stays recorded.
+    Seed {
+        tag: "notifications-gone-kept",
+        dir: "notifications",
+        edits: &[(
+            "    val gone = recorded.filter { (tag, post) -> tag !in shown && post is Long && post <= applied }.keys\n",
+            "    val gone = emptySet<String>()\n",
+        )],
+        test: "aPostATapRemovedIsForgottenWhenAnotherIsCancelled",
+        message: "the summary outlived its session's last post after a tap removed another",
+        failures: 2,
+    },
+    // A post the system has not yet applied counts as gone.
+    Seed {
+        tag: "notifications-gone-unapplied",
+        dir: "notifications",
+        edits: &[("tag !in shown && post is Long && post <= applied", "tag !in shown && post is Long")],
+        test: "theSummaryStaysWithAPostTheSystemHasNotYetShown",
+        message: "the summary went while a post the system had not yet shown remained",
         failures: 1,
     },
     Seed {

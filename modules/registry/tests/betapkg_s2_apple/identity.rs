@@ -44,7 +44,7 @@ pub const PROBES: &[Probe] = &[
         swift: "local-auth.swift",
         support: &["IdentitySupport.swift"],
         rust_core: None,
-        checks: 7,
+        checks: 10,
     },
 ];
 
@@ -105,6 +105,37 @@ pub const SEEDS: &[Seed] = &[
         file: "ExactLocalAuth.swift",
         edits: &[("      ctx?.context.invalidate()\n    #else", "      _ = ctx\n    #else")],
         message: "a prompt in flight outlived destroy()",
+    },
+    Seed {
+        tag: "local-auth-cancel-invalidates",
+        probe: "local-auth",
+        dir: "local-auth",
+        file: "ExactLocalAuth.swift",
+        edits: &[(
+            "        } onCancel: {\n          contextBox.context.invalidate()\n        }\n",
+            "        } onCancel: {\n        }\n",
+        )],
+        message: "a cancelled prompt task outlived its cancellation",
+    },
+    Seed {
+        tag: "local-auth-cancelled-after-success",
+        probe: "local-auth",
+        dir: "local-auth",
+        file: "ExactLocalAuth.swift",
+        edits: &[(
+            "        if Task.isCancelled {\n          throw ModuleCallError.custom(code: \"UserCancelled\", message: \"authentication cancelled\")\n        }\n        return passed\n",
+            "        return passed\n",
+        )],
+        message: "a cancelled prompt whose evaluation then succeeded gave true",
+    },
+    // An evaluation that succeeded as destroy() ran answers true to a destroyed session.
+    Seed {
+        tag: "local-auth-destroyed-after-success",
+        probe: "local-auth",
+        dir: "local-auth",
+        file: "ExactLocalAuth.swift",
+        edits: &[("        try ensureAlive()\n        if Task.isCancelled {\n", "        if Task.isCancelled {\n")],
+        message: "a prompt whose evaluation succeeded after destroy() gave true",
     },
     // A refresh commits although a sign-out advanced the epoch while it was in flight.
     Seed {

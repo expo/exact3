@@ -154,7 +154,9 @@ pub struct Solids<M: models::Mode = ()> {
     /// The glows, once told it draws them.
     glows: Option<Box<dyn crate::glow::Glowing>>,
     effects: Option<crate::effects::Effects>,
+    cloud_shadow: Option<crate::cloud_shadow::CloudShadows>,
     ibl: Option<crate::ibl::Ibl>,
+    draw_sky: bool,
     models: Option<(models::Attached<M>, &'static models::Hooks<M>)>,
     shapes: Vec<(Shape, Held)>,
     materials: Vec<(Material, Option<PayloadId>)>,
@@ -193,7 +195,9 @@ impl Solids {
             lamps: None,
             glows: None,
             effects: None,
+            cloud_shadow: None,
             ibl: None,
+            draw_sky: true,
             models: None,
             shapes: Vec::new(),
             materials: Vec::new(),
@@ -278,6 +282,21 @@ impl $($generic)* Solids<$mode> {
         self.unregistered("effects", 0);
         self.effects
             .get_or_insert_with(crate::effects::Effects::default);
+    }
+
+    /// Suppresses the far-plane procedural sky draw while keeping [`Environment`]
+    /// ambient lighting synced for solids (LLP 1228.001 D2).
+    pub fn no_sky(&mut self) {
+        self.unregistered("no_sky", 0);
+        self.draw_sky = false;
+    }
+
+    /// Enables opt-in analytical cloud-shadow attenuation of direct sunlight
+    /// via [`crate::CloudShadow`] (`0 B` and identical shader when unused).
+    pub fn cloud_shadow(&mut self) {
+        self.unregistered("cloud_shadow", 0);
+        self.cloud_shadow
+            .get_or_insert_with(crate::cloud_shadow::CloudShadows::default);
     }
 
     /// Enables backlit foliage subsurface translucency ([`crate::ModelLook::translucency`]),
@@ -541,6 +560,9 @@ impl $($generic)* Solids<$mode> {
         }
         if let Some(effects) = &self.effects {
             effects.text(self.models.is_some(), &mut text);
+        }
+        if let Some(cloud_shadow) = &self.cloud_shadow {
+            cloud_shadow.text(&mut text);
         }
         if let Some(ibl) = &self.ibl {
             ibl.text(&mut text);
@@ -1021,20 +1043,30 @@ fn class(m: &Material) -> u64 {
     (blended as u64 * BLENDED) | cast | cut << 1 | m.double_sided as u64
 }
 
+fn max_tick(
+    a: Option<exact_game_core::Tick>,
+    b: Option<exact_game_core::Tick>,
+) -> Option<exact_game_core::Tick> {
+    match (a, b) {
+        (Some(x), Some(y)) => Some(if x.0 >= y.0 { x } else { y }),
+        (x, y) => x.or(y),
+    }
+}
+
 macro_rules! motion_until {
     (rigid) => {
         fn until(&self, _view: ViewId) -> Option<exact_game_core::Tick> {
-            self.effects.as_ref().and_then(|fx| fx.until())
+            let a = self.effects.as_ref().and_then(|fx| fx.until());
+            let b = self.cloud_shadow.as_ref().and_then(|cs| cs.until());
+            max_tick(a, b)
         }
     };
     (moving) => {
         fn until(&self, view: ViewId) -> Option<exact_game_core::Tick> {
             let a = self.models.as_ref().and_then(|(m, _)| m.until(view));
             let b = self.effects.as_ref().and_then(|fx| fx.until());
-            match (a, b) {
-                (Some(x), Some(y)) => Some(if x.0 >= y.0 { x } else { y }),
-                (x, y) => x.or(y),
-            }
+            let c = self.cloud_shadow.as_ref().and_then(|cs| cs.until());
+            max_tick(max_tick(a, b), c)
         }
     };
 }
@@ -1155,6 +1187,10 @@ impl $($generic)* Producer for Solids<$mode> {
         if let Some(mut effects) = self.effects.take() {
             effects.register(r, &mut self.light, &initial);
             self.effects = Some(effects);
+        }
+        if let Some(mut cloud_shadow) = self.cloud_shadow.take() {
+            cloud_shadow.register(r, &mut self.light, &initial);
+            self.cloud_shadow = Some(cloud_shadow);
         }
         if let Some(mut ibl) = self.ibl.take() {
             ibl.register(r, &mut self.light, &initial);
@@ -1288,6 +1324,9 @@ impl $($generic)* Producer for Solids<$mode> {
         if let Some(effects) = &mut self.effects {
             effects.sync(changes, out);
         }
+        if let Some(cloud_shadow) = &mut self.cloud_shadow {
+            cloud_shadow.sync(changes, out);
+        }
         let initial = self.lights();
         let light = *self.light.get_or_insert_with(|| out.payload(&initial));
         assert_eq!(
@@ -1365,7 +1404,7 @@ impl $($generic)* Producer for Solids<$mode> {
         let classes = (0..SKY).filter(|class| drawn.classes >> (class & !MIRRORED) & 1 != 0);
         let all = classes.flat_map(|class| (0..self.shapes.len()).map(move |shape| (class, shape)));
         self.batches((role, pass), [sun, lit], 0, all);
-        if colour {
+        if colour && self.draw_sky {
             let sky = Batch::new(drawn.sky, drawn.triangle);
             pass.draw(sky.keys(SKY << 56..(SKY + 1) << 56));
         }

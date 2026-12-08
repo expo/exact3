@@ -120,7 +120,7 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
     installing = true
     defer { installing = false }
     let desiredModals = modalEntryGroups()
-    dismissRetiredModals(desiredGroups: Set(desiredModals.map(\.group)))
+    modals.retire(keeping: Set(desiredModals.map(\.group)))
     let groups = entryGroups()
     var stacks: [UInt32: [UIViewController]] = [:]
     for (outlet, group) in groups {
@@ -253,34 +253,27 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
       return modalController
     #endif
   }
-  private func dismissRetiredModals(desiredGroups: Set<UInt32>) {
-    for group in modalOrder.reversed() where !desiredGroups.contains(group) {
-      if let nav = modalNavigation.removeValue(forKey: group) {
-        nav.setViewControllers([], animated: false)
-        if nav.presentingViewController != nil {
-          nav.dismiss(animated: false)
-        }
-      }
-      modalGroupOutlet.removeValue(forKey: group)
+  /// The controller the first modal group is presented from: the host, or the topmost
+  /// controller above it that is no modal group and is not being dismissed.
+  private func modalPresenter() -> UIViewController? {
+    var presenter = hostViewController()
+    while let next = presenter?.presentedViewController, !next.isBeingDismissed,
+      modals.group(of: next) == nil
+    {
+      presenter = next
     }
-    modalOrder.removeAll { !desiredGroups.contains($0) }
+    return presenter
   }
   private func presentModals(
     _ desired: [(
       group: UInt32, outlet: UInt32, presentation: ScenePresentation, entries: [ExactSceneEntry]
     )]
   ) {
-    dismissRetiredModals(desiredGroups: Set(desired.map(\.group)))
-    var nextOrder: [UInt32] = []
-    var presenter: UIViewController? = hostViewController()
-    while let next = presenter?.presentedViewController, !next.isBeingDismissed,
-      !modalNavigation.values.contains(where: { $0 === next })
-    {
-      presenter = next
-    }
-    for item in desired {
-      let stack = item.entries.map { modalEntryController($0) }
-      let nav = modalNavigation[item.group] ?? makeNavigationController(outlet: item.outlet)
+    modals.retire(keeping: Set(desired.map(\.group)))
+    let make = { (index: Int, registered: UINavigationController?) -> UINavigationController in
+      let item = desired[index]
+      let stack = item.entries.map { self.modalEntryController($0) }
+      let nav = registered ?? self.makeNavigationController(outlet: item.outlet)
       nav.delegate = self
       if nav.viewControllers != stack {
         nav.setViewControllers(stack, animated: false)
@@ -293,36 +286,30 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
       default:
         nav.modalPresentationStyle = .pageSheet
         if let sheet = nav.sheetPresentationController {
-          sheet.detents = routeDetents[item.entries.first?.route ?? 0] ?? [.medium(), .large()]
+          sheet.detents =
+            self.routeDetents[item.entries.first?.route ?? 0] ?? [.medium(), .large()]
           sheet.prefersGrabberVisible = true
         }
       }
       nav.presentationController?.delegate = self
-      if modalNavigation[item.group] == nil {
-        modalNavigation[item.group] = nav
-      }
-      modalGroupOutlet[item.group] = item.outlet
-      if nav.presentingViewController == nil, let host = presenter,
-        host.viewIfLoaded?.window != nil
-      {
-        if host.presentedViewController == nil {
-          host.present(nav, animated: false)
-        } else if host.presentedViewController?.isBeingDismissed == true {
-          DispatchQueue.main.async { [weak host, weak nav] in
-            guard let host, let nav, nav.presentingViewController == nil,
-              host.presentedViewController == nil, host.viewIfLoaded?.window != nil
-            else { return }
-            host.present(nav, animated: false)
-          }
-        }
-      }
-      presenter = nav
-      nextOrder.append(item.group)
+      return nav
     }
-    modalOrder = nextOrder
+    modals.present(
+      desired.map { (group: $0.group, outlet: $0.outlet) }, above: modalPresenter(), make: make,
+      retry: { [weak self] in self?.presentWaitingModals() })
+  }
+  /// Presents the snapshot's modal groups UIKit has not presented in their place: after a
+  /// presenter's transition ends or its view enters a window.
+  func presentWaitingModals() {
+    guard snapshot != nil, !installing else { return }
+    let desired = modalEntryGroups()
+    guard modals.waiting(desired.map(\.group), above: modalPresenter()) else { return }
+    installing = true
+    defer { installing = false }
+    presentModals(desired)
   }
   private func modalGroup(for controller: UIPresentationController) -> UInt32? {
-    modalNavigation.first { $0.value === controller.presentedViewController }?.key
+    modals.group(of: controller.presentedViewController)
   }
   func presentationControllerShouldDismiss(_ presentationController: UIPresentationController)
     -> Bool
@@ -330,16 +317,16 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
     guard let group = modalGroup(for: presentationController) else { return true }
     let rows = (snapshot?.entries ?? []).filter { $0.modal_group == group }
     guard rows.contains(where: { $0.backGuarded }) else { return true }
-    if let outlet = modalGroupOutlet[group] { postBack(outlet) }
+    if let outlet = modals.outlets[group] { postBack(outlet) }
     return false
   }
   func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
     guard let group = modalGroup(for: presentationController) else { return }
     let rows = (snapshot?.entries ?? []).filter { $0.modal_group == group }
     let rootVisit = rows.first?.visit ?? (group > 0 ? UInt64(group - 1) : 0)
-    modalNavigation.removeValue(forKey: group)
-    modalOrder.removeAll { $0 == group }
-    let outlet = modalGroupOutlet.removeValue(forKey: group) ?? 0
+    modals.navigation.removeValue(forKey: group)
+    modals.order.removeAll { $0 == group }
+    let outlet = modals.outlets.removeValue(forKey: group) ?? 0
     if !installing { postBack(outlet, dismissModal: (rootVisit, UInt32(max(1, rows.count)))) }
   }
   #if BACK_GUARDS
@@ -467,7 +454,7 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
       guard entry.visit < Self.placeholderVisitBit else { return }
       let ownerNav: UINavigationController? =
         entry.modal_group != 0
-        ? modalNavigation[entry.modal_group]
+        ? modals.navigation[entry.modal_group]
         : (entry.column > 0
           ? splitColumnNav(entry.outlet, entry.column) : navigation[entry.outlet])
       guard let controller = controllers[entry.visit],
@@ -759,8 +746,8 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
       defer { guardedNavigation?.expectCompletion(nil) }
     #endif
     if !installing,
-      let group = modalNavigation.first(where: { $0.value === navigationController })?.key,
-      let modalOutlet = modalGroupOutlet[group]
+      let group = modals.group(of: navigationController),
+      let modalOutlet = modals.outlets[group]
     {
       let modalEntries = (snapshot?.entries ?? []).filter { $0.modal_group == group }
       guard let top = modalEntries.last, controllers[top.visit] !== viewController else { return }
