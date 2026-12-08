@@ -18,8 +18,8 @@ pub use publications::Field;
 
 use exact_game_host::{
     Event, Failed, Format, Frame, FrameAnswer, FrameClock, HostTime, Input, InputQueue, Level,
-    Made, Message, Next, Origin, RecordAnswer, Refusal, RegisterBundle, Reply, ViewFacts, WallTime,
-    World,
+    Made, Message, Next, Origin, RecordAnswer, Refusal, RegisterBundle, RenderScale, Reply,
+    ViewFacts, WallTime, World,
 };
 use exact_game_render_core::{ShaderKeys, TARGET_FORMAT};
 use exact_game_session::{
@@ -63,6 +63,9 @@ pub struct HostedWorld {
     bundle: Option<Vec<u8>>,
     expected_bundle_sha256: Option<[u8; 32]>,
     facts: Option<ViewFacts>,
+    render_scale: RenderScale,
+    applied_render_scale: RenderScale,
+    internal_pixels: Option<[u32; 2]>,
     clock: Clock,
     hz: NonZeroU32,
     max_hz: NonZeroU32,
@@ -106,6 +109,9 @@ impl HostedWorld {
             bundle,
             expected_bundle_sha256: None,
             facts: None,
+            render_scale: RenderScale::Full,
+            applied_render_scale: RenderScale::Full,
+            internal_pixels: None,
             clock: Clock::live(hz.get(), CAP),
             hz,
             max_hz: NonZeroU32::new(120).unwrap(),
@@ -193,6 +199,44 @@ impl HostedWorld {
     /// The last accepted host facts, in upright coordinates.
     pub fn view_facts(&self) -> Option<ViewFacts> {
         self.facts
+    }
+
+    /// Current quantized internal render scale (LLP 1226.000 D1).
+    pub fn render_scale(&self) -> RenderScale {
+        self.render_scale
+    }
+
+    /// Sets the quantized internal session render scale without altering the
+    /// physical surface extent returned by [`World::view`]. No-op when unchanged (P1).
+    pub fn set_render_scale(&mut self, scale: RenderScale) {
+        if self.render_scale != scale {
+            self.render_scale = scale;
+            self.owed = true;
+        }
+    }
+
+    /// Last applied internal session render target extent in pixels (`<= surface_pixels`).
+    pub fn internal_pixels(&self) -> Option<[u32; 2]> {
+        self.internal_pixels
+    }
+
+    fn apply_internal_scale(&mut self, facts: ViewFacts) -> Result<(), Refusal> {
+        let (scaled, internal_px) = self.render_scale.scale_view_facts(facts)?;
+        let safe = Insets {
+            top: scaled.safe[0],
+            right: scaled.safe[1],
+            bottom: scaled.safe[2],
+            left: scaled.safe[3],
+        };
+        let session_px = self
+            .session
+            .resize_with_safe_area(VIEW, scaled.points, scaled.scale, safe)
+            .map_err(session_refusal)?;
+        self.applied_render_scale = self.render_scale;
+        self.internal_pixels = Some(session_px);
+        debug_assert_eq!(session_px, internal_px);
+        self.owed = true;
+        Ok(())
     }
 
     /// Wall nanoseconds credited to the most recent return, after its first tick.
@@ -427,7 +471,7 @@ impl World<DeviceEvent> for HostedWorld {
             return Err(refusal("bind the device before attaching a view"));
         }
         let pixels = facts.pixels()?;
-        if self.facts == Some(facts) {
+        if self.facts == Some(facts) && self.applied_render_scale == self.render_scale {
             return Ok(pixels);
         }
         let attach = self.facts.is_none();
@@ -444,23 +488,27 @@ impl World<DeviceEvent> for HostedWorld {
                 Event::Resize(size, scale)
             })
             .map_err(Refusal)?;
+        let (scaled, internal_px) = self.render_scale.scale_view_facts(facts)?;
         let safe = Insets {
-            top: facts.safe[0],
-            right: facts.safe[1],
-            bottom: facts.safe[2],
-            left: facts.safe[3],
+            top: scaled.safe[0],
+            right: scaled.safe[1],
+            bottom: scaled.safe[2],
+            left: scaled.safe[3],
         };
-        if attach {
+        let session_px = if attach {
             self.session
-                .attach_with_safe_area(VIEW, facts.points, facts.scale, safe)
-                .map_err(session_refusal)?;
+                .attach_with_safe_area(VIEW, scaled.points, scaled.scale, safe)
+                .map_err(session_refusal)?
         } else {
             self.session
-                .resize_with_safe_area(VIEW, facts.points, facts.scale, safe)
-                .map_err(session_refusal)?;
-        }
+                .resize_with_safe_area(VIEW, scaled.points, scaled.scale, safe)
+                .map_err(session_refusal)?
+        };
+        debug_assert_eq!(session_px, internal_px);
         self.lifecycle = lifecycle;
         self.facts = Some(facts);
+        self.applied_render_scale = self.render_scale;
+        self.internal_pixels = Some(session_px);
         self.owed = true;
         Ok(pixels)
     }
@@ -613,6 +661,15 @@ impl World<DeviceEvent> for HostedWorld {
             inputs: answer.inputs,
             why: session_refusal(why),
         };
+        if self.render_scale != self.applied_render_scale {
+            if let Some(facts) = self.facts {
+                self.apply_internal_scale(facts).map_err(|why| Failed {
+                    inputs: answer.inputs,
+                    why,
+                })?;
+            }
+        }
+        let session = &mut self.session;
         let wants = session.wants_frame(VIEW).map_err(frame_refusal)?;
         if self.owed || wants {
             let (mut frame, _) = session.frame(VIEW, phase).map_err(frame_refusal)?;

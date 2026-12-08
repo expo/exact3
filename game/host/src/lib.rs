@@ -6,6 +6,7 @@ mod anchors;
 mod placement;
 mod queue;
 mod record;
+mod scale;
 mod view;
 const ROUNDING_BIAS: f32 = 0.5;
 pub use anchors::{project_world_anchor, AnchorTable, WorldAnchor};
@@ -13,6 +14,7 @@ pub use exact_gpu_device::{Event, Format, Frame, Handle, Reply, Texture};
 pub use placement::place;
 pub use queue::*;
 pub use record::{BoundedText, Record};
+pub use scale::RenderScale;
 pub use view::ViewFacts;
 
 /// Monotonic nanoseconds for inputs and frames. Absence uses the host's wall clock.
