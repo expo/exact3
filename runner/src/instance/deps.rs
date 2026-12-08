@@ -331,26 +331,29 @@ impl Deps {
                 .unwrap_or_else(|| scan(plan, layout, d.body, d.owner, &derive_reads));
             derive_reads.push(reads);
         }
+        let view = children.view();
         let scan = |code: Code, arm| scan(plan, layout, code, arm, &derive_reads);
         let mut binding_arms = vec![None; plan.bindings.len()];
         let mut surface_arms = vec![None; plan.surface_args.len()];
-        for node in plan.nodes.iter() {
+        for (ni, node) in plan.nodes.iter().enumerate() {
+            let arm = view.node_arm(exact_plan::NodesId(ni as u32));
             for b in node.bindings.iter() {
-                binding_arms[b.0 as usize] = node.arm;
+                binding_arms[b.0 as usize] = arm;
             }
             if let Some(surface) = node.surface {
                 for a in plan.surface(surface).args.iter() {
-                    surface_arms[a.0 as usize] = node.arm;
+                    surface_arms[a.0 as usize] = arm;
                 }
             }
         }
         for look in &plan.looks {
+            let arm = view.node_arm(look.node);
             for b in look.bindings.iter() {
-                binding_arms[b.0 as usize] = plan.node(look.node).arm;
+                binding_arms[b.0 as usize] = arm;
             }
         }
         let (use_args, mut extra_reads) = EXT
-            .then(|| component::use_reads(plan, &scan))
+            .then(|| component::use_reads(plan, view, &scan))
             .unwrap_or_default();
         let mut deps = Deps {
             layout: Some(layout),
@@ -370,17 +373,35 @@ impl Deps {
             subjects: plan
                 .regions
                 .iter()
-                .map(|r| scan(r.subject, r.arm))
+                .enumerate()
+                .map(|(ri, r)| scan(r.subject, view.region_arm(exact_plan::RegionsId(ri as u32))))
                 .collect(),
             keys: plan
                 .regions
                 .iter()
-                .map(|r| scan(r.key, r.arms.iter().next()))
+                .enumerate()
+                .map(|(ri, r)| {
+                    scan(
+                        r.key,
+                        view.region_arms(exact_plan::RegionsId(ri as u32))
+                            .first()
+                            .copied(),
+                    )
+                })
                 .collect(),
             index_keys: plan
                 .regions
                 .iter()
-                .map(|r| is_index_key(plan, r.key, r.arms.iter().next()))
+                .enumerate()
+                .map(|(ri, r)| {
+                    is_index_key(
+                        plan,
+                        r.key,
+                        view.region_arms(exact_plan::RegionsId(ri as u32))
+                            .first()
+                            .copied(),
+                    )
+                })
                 .collect(),
             bodies: ReadsTable::default(),
             regions: ReadsTable::default(),
@@ -415,12 +436,11 @@ impl Deps {
                 continue;
             }
             let kids = |site| match site {
-                Site::Node(n) => children.children(Some(n), plan.node(n).arm).to_vec(),
-                Site::Region(r) => plan
-                    .region(r)
-                    .arms
+                Site::Node(n) => children.children(Some(n), view.node_arm(n)).to_vec(),
+                Site::Region(r) => view
+                    .region_arms(r)
                     .iter()
-                    .flat_map(|arm| children.children(None, Some(arm)).iter().copied())
+                    .flat_map(|&arm| children.children(None, Some(arm)).iter().copied())
                     .collect(),
                 Site::Component(u) if EXT => {
                     vec![(0, component::dependency_site(plan, u))]

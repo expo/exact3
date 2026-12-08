@@ -394,11 +394,16 @@ fn shared_text_uses_one_wire_constant() {
     let node = plan.nodes.get(0).unwrap();
     for n in [8, 128] {
         let mut candidate = plan.clone();
-        let nodes = candidate.nodes.to_mut();
-        nodes.resize(n, node);
-        for (order, node) in nodes.iter_mut().enumerate() {
-            node.order = order as u32;
-        }
+        candidate.nodes.to_mut().resize(n, node);
+        let sites: Vec<_> = (0..n)
+            .map(|order| exact_plan::SitePlacement {
+                parent: None,
+                arm: None,
+                order: order as u32,
+            })
+            .collect();
+        candidate.view =
+            exact_plan::Rows::from(exact_plan::build_view_from_upward(&sites, &[], &[]));
         let candidate = Plan::decode(&candidate.encode()).unwrap();
         let start = std::time::Instant::now();
         let bytes = translate(&candidate, Constraints::new(640, 640), DYNAMIC).unwrap();

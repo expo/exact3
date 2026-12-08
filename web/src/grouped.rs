@@ -209,9 +209,10 @@ fn length_metric(name: &str) -> String {
 }
 
 fn symbol(plan: &Plan, site: usize, source: &str) -> Option<(NodesId, &'static str)> {
-    let row = plan.node(NodesId(site as u32));
+    let nid = NodesId(site as u32);
+    let row = plan.node(nid);
     let name = source.strip_prefix("symbol:")?.trim_start_matches("sf/");
-    let owner = parent(plan, row.parent, row.arm)?;
+    let owner = parent(plan, plan.node_parent(nid), plan.node_arm(nid))?;
     if !marked(plan, &plan.node(owner)) {
         return None;
     }
@@ -241,8 +242,10 @@ fn leading_rows(plan: &Plan) -> BTreeSet<NodesId> {
     plan.nodes
         .iter()
         .enumerate()
-        .filter(|(_, n)| {
-            n.node_type == NodeType::Image as u8 && crate::regions::included(plan, n.parent, n.arm)
+        .filter(|(site, n)| {
+            let nid = NodesId(*site as u32);
+            n.node_type == NodeType::Image as u8
+                && crate::regions::included(plan, plan.node_parent(nid), plan.node_arm(nid))
         })
         .filter_map(|(site, _)| {
             let source = crate::projection::props::literal(plan, site, PropId::ImageSource)?;
@@ -252,11 +255,17 @@ fn leading_rows(plan: &Plan) -> BTreeSet<NodesId> {
         .collect()
 }
 
-fn fixed_length(plan: &Plan, node: &exact_plan::NodesRow, id: StyleId) -> Option<String> {
+fn fixed_length(
+    plan: &Plan,
+    site: NodesId,
+    node: &exact_plan::NodesRow,
+    id: StyleId,
+) -> Option<String> {
     let Some(binding) = crate::mode::style(plan, node, id) else {
         return Some(String::new());
     };
-    let scope = crate::projection::props::site_scope(plan, node.parent, node.arm);
+    let scope =
+        crate::projection::props::site_scope(plan, plan.node_parent(site), plan.node_arm(site));
     let value = crate::expr::constant(plan, binding.expr, &scope)?;
     if value.as_str() == Some("unset") {
         return Some("0px".into());
@@ -281,8 +290,8 @@ fn fixed_length(plan: &Plan, node: &exact_plan::NodesRow, id: StyleId) -> Option
     (!value.contains('%')).then(|| value.into())
 }
 
-fn padding_bottom(plan: &Plan, node: &exact_plan::NodesRow) -> Option<String> {
-    fixed_length(plan, node, StyleId::PaddingBottom).map(|value| {
+fn padding_bottom(plan: &Plan, site: NodesId, node: &exact_plan::NodesRow) -> Option<String> {
+    fixed_length(plan, site, node, StyleId::PaddingBottom).map(|value| {
         if value == "0px" {
             String::new()
         } else {
@@ -294,7 +303,7 @@ fn padding_bottom(plan: &Plan, node: &exact_plan::NodesRow) -> Option<String> {
 pub(crate) fn row(plan: &Plan, site: usize) -> String {
     let site = NodesId(site as u32);
     let node = plan.node(site);
-    let padding = padding_bottom(plan, &node)
+    let padding = padding_bottom(plan, site, &node)
         .filter(|value| !value.is_empty())
         .map(|_| format!("p{}", site.0));
     let gap = says(plan, &node, &[StyleId::ColumnGap]).then(|| format!("g{}", site.0));
@@ -348,7 +357,12 @@ pub(crate) fn document_sheet(
         {
             continue;
         }
-        let scope = crate::projection::props::site_scope(&document, region.parent, region.arm);
+        let rid = exact_plan::RegionsId(id as u32);
+        let scope = crate::projection::props::site_scope(
+            &document,
+            plan.region_parent(rid),
+            plan.region_arm(rid),
+        );
         let selected = match (
             region.kind,
             crate::expr::constant(&document, region.subject, &scope),
@@ -367,8 +381,12 @@ fn stylesheet(plan: &Plan) -> String {
     let styles = plan
         .nodes
         .iter()
-        .filter(|n| crate::regions::included(plan, n.parent, n.arm))
-        .flat_map(|n| n.bindings.iter())
+        .enumerate()
+        .filter(|(i, _)| {
+            let nid = NodesId(*i as u32);
+            crate::regions::included(plan, plan.node_parent(nid), plan.node_arm(nid))
+        })
+        .flat_map(|(_, n)| n.bindings.iter())
         .map(|id| plan.binding(id))
         .filter(|b| is_prop(b, PropId::ListStyle))
         .map(|b| {
@@ -408,10 +426,13 @@ fn stylesheet(plan: &Plan) -> String {
     let row = format!("{card}>[{ROW}]");
     let mut eligible =
         format!("{row}{shown}:not([{ROW}~=bottom],[aria-hidden=true]):has(~{shown})");
-    let included = |n: &exact_plan::NodesRow| crate::regions::included(plan, n.parent, n.arm);
-    if plan.nodes.iter().any(|n| {
-        included(&n)
-            && parent(plan, n.parent, n.arm).is_some_and(|p| cards.contains(&p))
+    let included =
+        |nid: NodesId| crate::regions::included(plan, plan.node_parent(nid), plan.node_arm(nid));
+    if plan.nodes.iter().enumerate().any(|(i, n)| {
+        let nid = NodesId(i as u32);
+        included(nid)
+            && parent(plan, plan.node_parent(nid), plan.node_arm(nid))
+                .is_some_and(|p| cards.contains(&p))
             && top(plan, &n)
     }) {
         let skip = (0..=LOOK_PAST).map(|n| {
@@ -423,11 +444,9 @@ fn stylesheet(plan: &Plan) -> String {
     for (dir, x, sign) in [("ltr", 0, 1), ("rtl", 100, -1)] {
         write!(css, ":where([dir={dir}],[dir=auto]:dir({dir})){{--exact-separator-origin:{x}%;--exact-separator-sign:{sign}}}").unwrap();
     }
-    if plan
-        .nodes
-        .iter()
-        .any(|n| included(&n) && crate::mode::style(plan, &n, StyleId::Direction).is_some())
-    {
+    if plan.nodes.iter().enumerate().any(|(i, n)| {
+        included(NodesId(i as u32)) && crate::mode::style(plan, &n, StyleId::Direction).is_some()
+    }) {
         for (dir, x, sign) in [("ltr", 0, 1), ("rtl", 100, -1)] {
             write!(css, ":where([style^='direction:{dir};'],[style*=';direction:{dir};']){{--exact-separator-origin:{x}%;--exact-separator-sign:{sign}}}").unwrap();
         }
@@ -445,11 +464,13 @@ fn stylesheet(plan: &Plan) -> String {
 
     let mut offsets = false;
     for (site, node) in plan.nodes.iter().enumerate() {
-        if !included(&node) {
+        let nid = NodesId(site as u32);
+        if !included(nid) {
             continue;
         }
         if marked(plan, &node) {
-            if let Some(value) = padding_bottom(plan, &node).filter(|value| !value.is_empty()) {
+            if let Some(value) = padding_bottom(plan, nid, &node).filter(|value| !value.is_empty())
+            {
                 if !offsets {
                     write!(css, "{row}{{--exact-separator-bottom:0px}}").unwrap();
                     offsets = true;
@@ -472,7 +493,7 @@ fn stylesheet(plan: &Plan) -> String {
         for site in symbols {
             let node = plan.node(site);
             if says(plan, &node, &[StyleId::ColumnGap]) {
-                if let Some(gap) = fixed_length(plan, &node, StyleId::ColumnGap) {
+                if let Some(gap) = fixed_length(plan, site, &node, StyleId::ColumnGap) {
                     write!(css, "{leading}[{ROW}~=g{}]{{--exact-separator-lead:calc({width} + {gap} + {margin})}}", site.0).unwrap();
                 }
             }
@@ -490,9 +511,9 @@ fn marked(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
 
 fn parent(plan: &Plan, mut node: Option<NodesId>, mut arm: Option<ArmsId>) -> Option<NodesId> {
     while node.is_none() {
-        let region = plan.region(plan.arm(arm?).region);
-        node = region.parent;
-        arm = region.arm;
+        let region = plan.arm(arm?).region;
+        node = plan.region_parent(region);
+        arm = plan.region_arm(region);
     }
     node
 }
@@ -500,8 +521,16 @@ fn parent(plan: &Plan, mut node: Option<NodesId>, mut arm: Option<ArmsId>) -> Op
 fn cards(plan: &Plan) -> BTreeSet<NodesId> {
     plan.nodes
         .iter()
-        .filter(|n| crate::regions::included(plan, n.parent, n.arm) && marked(plan, n))
-        .filter_map(|n| parent(plan, n.parent, n.arm))
+        .enumerate()
+        .filter(|(i, n)| {
+            let nid = NodesId(*i as u32);
+            crate::regions::included(plan, plan.node_parent(nid), plan.node_arm(nid))
+                && marked(plan, n)
+        })
+        .filter_map(|(i, _)| {
+            let nid = NodesId(i as u32);
+            parent(plan, plan.node_parent(nid), plan.node_arm(nid))
+        })
         .collect()
 }
 
@@ -522,14 +551,16 @@ pub(crate) fn pointer_checks(plan: &exact_plan::Plan) -> PointerChecks {
     let mut guards = BTreeMap::<u32, Vec<_>>::new();
     let mut always_shown = BTreeSet::new();
     for (site, node) in plan.nodes.iter().enumerate() {
-        if !parent(&plan, node.parent, node.arm).is_some_and(|p| cards.contains(&p)) {
+        let nid = NodesId(site as u32);
+        let (node_parent, node_arm) = (plan.node_parent(nid), plan.node_arm(nid));
+        if !parent(&plan, node_parent, node_arm).is_some_and(|p| cards.contains(&p)) {
             continue;
         }
         let site = site as u32;
-        if !visibility(&plan, &node).1 {
+        if !visibility(&plan, nid, &node).1 {
             always_shown.insert(site);
         }
-        let mut arm = node.arm.filter(|_| node.parent.is_none());
+        let mut arm = node_arm.filter(|_| node_parent.is_none());
         while let Some(id) = arm {
             let guard = plan.arm(id).region;
             let region = plan.region(guard);
@@ -539,7 +570,9 @@ pub(crate) fn pointer_checks(plan: &exact_plan::Plan) -> PointerChecks {
                     .or_default()
                     .push((guard.0 as usize, region.subject));
             }
-            arm = region.arm.filter(|_| region.parent.is_none());
+            arm = plan
+                .region_arm(guard)
+                .filter(|_| plan.region_parent(guard).is_none());
         }
     }
     PointerChecks {
@@ -548,12 +581,13 @@ pub(crate) fn pointer_checks(plan: &exact_plan::Plan) -> PointerChecks {
     }
 }
 
-fn visibility(plan: &Plan, node: &exact_plan::NodesRow) -> (bool, bool) {
+fn visibility(plan: &Plan, site: NodesId, node: &exact_plan::NodesRow) -> (bool, bool) {
     let Some(display) = crate::mode::style(plan, node, StyleId::Display) else {
         return (true, false);
     };
     let hidden = |text: &str| text.trim().eq_ignore_ascii_case("none");
-    let scope = crate::projection::props::site_scope(plan, node.parent, node.arm);
+    let scope =
+        crate::projection::props::site_scope(plan, plan.node_parent(site), plan.node_arm(site));
     if let Some(value) = crate::expr::constant(plan, display.expr, &scope) {
         let hides = value.as_str().is_some_and(hidden);
         return (!hides, hides);
@@ -615,8 +649,11 @@ pub(crate) fn admit(
     }
     let cards = cards(plan);
     let mut media = BTreeMap::new();
-    for (site, node) in plan.nodes.iter().enumerate() {
-        let Some(card) = parent(plan, node.parent, node.arm).filter(|p| cards.contains(p)) else {
+    for (site, _) in plan.nodes.iter().enumerate() {
+        let nid = NodesId(site as u32);
+        let Some(card) =
+            parent(plan, plan.node_parent(nid), plan.node_arm(nid)).filter(|p| cards.contains(p))
+        else {
             continue;
         };
         let marker = site as u32;
@@ -656,7 +693,7 @@ pub(crate) fn admit(
                 "groupedListReplacedRow: the separator under a raster image needs a row box",
                 "Wrap the image in a row, or give it an authored bottom edge",
             );
-        } else if padding_bottom(plan, &node).is_none() {
+        } else if padding_bottom(plan, NodesId(site as u32), &node).is_none() {
             refuse(
                 census,
                 map,
@@ -672,7 +709,7 @@ pub(crate) fn admit(
         if !bottom(plan, &node)
             && says(plan, &node, &[StyleId::ColumnGap])
             && (census.pointer.style(site.0, StyleId::ColumnGap)
-                || fixed_length(plan, &node, StyleId::ColumnGap).is_none())
+                || fixed_length(plan, site, &node, StyleId::ColumnGap).is_none())
         {
             refuse(
                 census,
@@ -714,16 +751,21 @@ fn runs(
     const LONG: u8 = 1 << (LOOK_PAST + 1);
     let nodes = plan
         .nodes_at(card, arm)
-        .map(|(site, node)| (node.order, site, true));
-    let regions = plan
-        .regions_at(card, arm)
-        .map(|(site, region)| (region.order, site, false));
+        .map(|(site, _)| (plan.node_order(NodesId(site as u32)), site, true));
+    let regions = plan.regions_at(card, arm).map(|(site, _)| {
+        (
+            plan.region_order(exact_plan::RegionsId(site as u32)),
+            site,
+            false,
+        )
+    });
     let mut children = nodes.chain(regions).collect::<Vec<_>>();
     children.sort_unstable();
     for (_, site, node) in children {
         if node {
-            let row = plan.node(NodesId(site as u32));
-            let (can_show, can_hide) = visibility(plan, &row);
+            let nid = NodesId(site as u32);
+            let row = plan.node(nid);
+            let (can_show, can_hide) = visibility(plan, nid, &row);
             if can_show && state & LONG != 0 && top(plan, &row) {
                 return Err(site);
             }
@@ -740,6 +782,7 @@ fn runs(
                 state |= 1;
             }
         } else {
+            let rid = exact_plan::RegionsId(site as u32);
             let region = &plan.regions[site];
             let constant = crate::expr::constant(plan, region.subject, &Default::default());
             let selected = match (&constant, region.kind) {
@@ -750,9 +793,9 @@ fn runs(
                 _ => None,
             };
             let apply = |state| {
-                region
-                    .arms
+                plan.region_arms(rid)
                     .iter()
+                    .copied()
                     .enumerate()
                     .filter(|(index, _)| selected.is_none_or(|n| *index == n))
                     .try_fold(0, |after, (_, arm)| {

@@ -65,10 +65,9 @@ impl Collection {
                     .map_err(|e| {
                         e.at_view(
                             self.view,
-                            u.env
-                                .plan
-                                .region(self.region)
-                                .parent
+                            u.sites
+                                .view()
+                                .region_parent(self.region)
                                 .expect("collection parent"),
                         )
                     })?
@@ -193,10 +192,9 @@ impl Collection {
                         .map_err(|e| {
                             e.at_view(
                                 self.view,
-                                u.env
-                                    .plan
-                                    .region(self.region)
-                                    .parent
+                                u.sites
+                                    .view()
+                                    .region_parent(self.region)
                                     .expect("collection parent"),
                             )
                         })?;

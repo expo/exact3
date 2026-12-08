@@ -291,7 +291,7 @@ pub(crate) fn lower(plan: &exact_plan::Plan) -> (Sheet, crate::plan::WebOverlay)
         else {
             continue;
         };
-        let [a, b] = region.arms.iter().collect::<Vec<_>>()[..] else {
+        let &[a, b] = view.region_arms(exact_plan::RegionsId(id as u32)) else {
             continue;
         };
         let branches = [a, b].map(|arm| {
@@ -369,12 +369,12 @@ fn passive(
             roots.push(site.0);
         }
     }
-    for (_, region) in plan.regions_at(parent, Some(arm)) {
+    for (rid, region) in plan.regions_at(parent, Some(arm)) {
         let constant = vm::is_literal(plan, plan.code(region.subject));
         if region.kind != RegionKind::When || !(constant || inputs.read(region.subject).is_some()) {
             return false;
         }
-        for child in region.arms.iter() {
+        for &child in plan.region_arms(exact_plan::RegionsId(rid as u32)) {
             if !passive(plan, inputs, sheet, child, None, roots.as_deref_mut()) {
                 return false;
             }
@@ -390,24 +390,26 @@ fn mount_visible_arms(
     overlay: &mut crate::plan::WebOverlay,
     visibility: Vec<(usize, Option<ArmsId>)>,
 ) {
+    let view = exact_plan::PlanView::new(plan);
     let yes = literal(plan, overlay, &Value::Bool(true));
     overlay.scale_orders = true;
     for (id, otherwise) in visibility {
         overlay.region_subject_overrides.insert(id as u32, yes);
         let Some(otherwise) = otherwise else { continue };
+        let rid = exact_plan::RegionsId(id as u32);
         let mut region = plan.regions[id].clone();
         region.subject = yes;
-        region.order = region.order * 2 + 1;
-        region.arms = exact_plan::ArmsRange {
-            start: (plan.arms.len() + overlay.extra_arms.len()) as u32,
-            len: 2,
+        let place = exact_plan::SitePlacement {
+            parent: view.region_parent(rid),
+            arm: view.region_arm(rid),
+            order: view.region_order(rid) * 2 + 1,
         };
-        overlay
-            .moved_arms
-            .insert(otherwise, ArmsId(region.arms.start));
+        let arm_start = (plan.arms.len() + overlay.extra_arms.len()) as u32;
+        let new_arms = vec![ArmsId(arm_start), ArmsId(arm_start + 1)];
+        overlay.moved_arms.insert(otherwise, ArmsId(arm_start));
         let owner =
             exact_plan::RegionsId((plan.regions.len() + overlay.extra_regions.len()) as u32);
-        overlay.extra_regions.push(region);
+        overlay.extra_regions.push((region, place, new_arms));
         overlay.extra_arms.extend([
             exact_plan::ArmsRow { region: owner },
             exact_plan::ArmsRow { region: owner },

@@ -111,6 +111,7 @@ grow = [
   [6, "Handle RegionKind::CollectionEach, CollectionWrite, and CollectionStatus in web opcode/region tables (LLP 1228.001 D2)."],
   [13, "Handle StoreLocal and AbortTurn opcodes in web bytecode readers (LLP 1228.001 S2)."],
   [1403, "Port web/src/expr.rs (expr_cfg.rs) and web/src/lowering.rs onto plan::cfg_fold with O(1) local_uses and StoreLocal/AbortTurn JS lowering, isolating transitional non-SCNF fallbacks for 1228.003 S4 deletion (LLP 1228.001 S3)."],
+  [178, "Port web/src/ and WebOverlay onto Format-7 pre-order view stream and PlanView accessors (LLP 1228.002 S1)."],
 ]
 
 [[piece]]
@@ -234,6 +235,7 @@ grow = [
   [432, "Wire iOS embedded Contract HUD WorldView bridge, baked Metal shader bundling, and plant-life P9 check (LLP 1221.000 D4.3)."],
   [48, "Give an account app's Simulator link the Keychain's entitlements in the sections the Simulator reads, refusing an identifier that is not letters, digits, `.` and `-` before it enters them, and answer the build's account selection for an app directory (LLP 1172.026.006 §8)."],
   [7, "Guard no_std TurnRetention::Reading and macOS/test-only apple/tool helpers for zero -D warnings (LLP 1224.000 D1)."],
+  [8, "Port apple/tool/src/selection.rs onto Format-7 PlanView accessors (LLP 1228.002 S1)."],
 ]
 
 [[piece]]
@@ -369,6 +371,7 @@ grow = [
   [26, "Add Mode-1 vs Mode-2 PlanCodec verify hooks (from_aot_linked vs VerifiedPlan::verify) in engine/core-plan/src/codec.rs (LLP 1228.000 S2)."],
   [299, "Delete core-eval run_marked/run_with_locals and add first-class CollectionWrite/CollectionStatus, CollectionPort, Reconcile-safe L1 barrier, RegionKind::CollectionEach admission, and W1 tests (LLP 1228.001 D2)."],
   [45, "Add StoreLocal and AbortTurn turn-only opcodes in core-eval and W1 end-to-end execution/rollback tests in core-engine (LLP 1228.001 S2)."],
+  [137, "Port engine/core-regions, core-plan (with zero-BTreeMap StaticView on hello paths), core-engine, and interim onto Format-7 pre-order view stream (LLP 1228.002 S1)."],
 ]
 
 [[piece]]

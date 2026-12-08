@@ -217,6 +217,7 @@ impl Region {
                     Value::Option(some) => (usize::from(some.is_none()), some.as_deref()),
                     _ => return Err(mismatch),
                 },
+                exact_plan::RegionKind::WithContext => (0, Some(&subject)),
                 _ => (usize::from(!subject.as_bool().ok_or(mismatch)?), None),
             };
             return emit(

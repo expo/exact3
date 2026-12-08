@@ -65,18 +65,19 @@ pub(super) fn visit_codes<'a>(
     plan.routes.iter().map(move |route| {
         let name = plan.str(route.name);
         let selected = |arm| {
-            let region = plan.region(plan.arm(arm).region);
+            let rid = plan.arm(arm).region;
+            let region = plan.region(rid);
             let answer = (|| {
                 if region.kind != RegionKind::When {
                     return None;
                 }
-                let outer = Scope::at_arm(plan, region.arm?);
+                let outer = Scope::at_arm(plan, plan.region_arm(rid)?);
                 let depth = name_guard(plan, region.subject, &outer, visit)?;
                 visit_answer(plan, &strings, region.subject, depth, name)
             })();
-            answer.is_none_or(|yes| yes == (region.arms.iter().next() == Some(arm)))
+            answer.is_none_or(|yes| yes == (plan.region_arms(rid).first() == Some(&arm)))
         };
-        let (mut codes, _) = super::codes_where(plan, Some(node), plan.node(node).arm, &selected);
+        let (mut codes, _) = super::codes_where(plan, Some(node), plan.node_arm(node), &selected);
         codes.extend(super::node_inputs(plan, node));
         (name, codes)
     })
@@ -178,10 +179,10 @@ pub(super) fn tree(
         }
     }
     let mut observes = !rows.is_empty();
-    for (id, _) in plan
-        .nodes_at(parent, arm)
-        .filter(|(_, n)| crate::regions::included(plan, n.parent, n.arm))
-    {
+    for (id, _) in plan.nodes_at(parent, arm).filter(|(id, _)| {
+        let nid = NodesId(*id as u32);
+        crate::regions::included(plan, plan.node_parent(nid), plan.node_arm(nid))
+    }) {
         if plan
             .facts
             .shapes
@@ -211,10 +212,10 @@ pub(super) fn tree(
             body.to_owned()
         }
     };
-    for (id, region) in plan
-        .regions_at(parent, arm)
-        .filter(|(_, r)| crate::regions::included(plan, r.parent, r.arm))
-    {
+    for (id, region) in plan.regions_at(parent, arm).filter(|(id, _)| {
+        let rid = RegionsId(*id as u32);
+        crate::regions::included(plan, plan.region_parent(rid), plan.region_arm(rid))
+    }) {
         let subject = match plan.baked_arms().get(&RegionsId(id as u32)) {
             Some(&branch) => (branch == 0).to_string(),
             None => lower(plan, region.subject, scope)?,
@@ -231,7 +232,7 @@ pub(super) fn tree(
                 membership.deeper |= depth != shell_depth;
                 (depth == shell_depth).then_some(name)
             });
-        for (n, arm) in region.arms.iter().enumerate() {
+        for (n, &arm) in plan.region_arms(RegionsId(id as u32)).iter().enumerate() {
             if !plan.baked_arm(arm)
                 || plan
                     .route_arm(id as u32)
@@ -312,6 +313,7 @@ pub(super) fn tree(
                     )
                 }
             }
+            RegionKind::WithContext => frame(a, "undefined", "undefined"),
         };
         rows.push(format!("...{value}"));
     }

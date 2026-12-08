@@ -91,9 +91,10 @@ pub(crate) fn mount_operands(
         None
     };
     let dynamic = if stateful && links.product.is_none() {
+        let view = exact_plan::PlanView::new(p);
         let mut map = BTreeMap::new();
-        for node in p.nodes.iter() {
-            if node.arm.is_none() {
+        for (ni, node) in p.nodes.iter().enumerate() {
+            if view.node_arm(exact_plan::NodesId(ni as u32)).is_none() {
                 continue;
             }
             for b in node
@@ -262,8 +263,10 @@ fn prepare_with<const SELECT: u32>(
     p: &Plan,
     links: Links,
 ) -> Option<Box<dyn exact_core::style_ir::literal::Baked>> {
+    let view = exact_plan::PlanView::new(p);
     let mut table = Values::default();
-    for node in p.nodes.iter() {
+    for (ni, node) in p.nodes.iter().enumerate() {
+        let in_arm = view.node_arm(exact_plan::NodesId(ni as u32)).is_some();
         for b in node
             .bindings
             .iter()
@@ -285,7 +288,7 @@ fn prepare_with<const SELECT: u32>(
                 {
                     table.clears.entry((prop, b.written)).or_default().insert(s);
                 }
-            } else if node.arm.is_some() && crate::literal_value(p, &b).is_none() {
+            } else if in_arm && crate::literal_value(p, &b).is_none() {
                 let unit = links.styles?;
                 if let Some(forms) = crate::guarded_forms::<SELECT>(p, &b, unit.parse) {
                     for (v, d) in forms {

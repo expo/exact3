@@ -32,20 +32,27 @@ pub static COMPONENTS: ComponentLinks = ComponentLinks {
 };
 
 fn root_regions(plan: &Plan) -> usize {
-    plan.regions
-        .iter()
-        .enumerate()
-        .filter(|(i, r)| {
-            r.parent.is_none() && r.arm.is_none() && !plan.is_component_region(RegionsId(*i as u32))
+    let view = exact_plan::PlanView::new(plan);
+    (0..plan.regions.len())
+        .filter(|&i| {
+            let id = RegionsId(i as u32);
+            view.region_parent(id).is_none()
+                && view.region_arm(id).is_none()
+                && !plan.is_component_region(id)
         })
         .count()
 }
 
-pub(super) fn index(plan: &Plan, entries: &mut Vec<SiteEntry>) {
+pub(super) fn index(plan: &Plan, view: &exact_plan::PlanView, entries: &mut Vec<SiteEntry>) {
     entries.retain(|(_, _, site)| !matches!(site, Site::Region(r) if plan.is_component_region(*r)));
-    entries.extend(plan.component_uses.iter().enumerate().map(|(i, u)| {
-        let site = Site::Component(ComponentUsesId(i as u32));
-        ((u.parent, u.arm), u.order, site)
+    entries.extend((0..plan.component_uses.len()).map(|i| {
+        let id = ComponentUsesId(i as u32);
+        let site = Site::Component(id);
+        (
+            (view.component_use_parent(id), view.component_use_arm(id)),
+            view.component_use_order(id),
+            site,
+        )
     }));
 }
 
@@ -59,15 +66,18 @@ pub(super) fn prop_reads(plan: &Plan, derive: u32) -> Option<deps::Reads> {
 
 pub(super) fn use_reads(
     plan: &Plan,
+    view: &exact_plan::PlanView,
     scan: &dyn Fn(Code, Option<ArmsId>) -> deps::Reads,
 ) -> (ReadsTable, Vec<deps::Reads>) {
     let uses = &plan.component_uses;
     let args = uses
         .iter()
-        .map(|u| {
+        .enumerate()
+        .map(|(i, u)| {
+            let arm = view.component_use_arm(ComponentUsesId(i as u32));
             let mut reads = deps::Reads::default();
             for a in u.args.iter() {
-                reads.union(&scan(plan.arg(a).expr, u.arm), 0);
+                reads.union(&scan(plan.arg(a).expr, arm), 0);
             }
             reads
         })

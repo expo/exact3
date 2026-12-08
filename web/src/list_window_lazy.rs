@@ -36,12 +36,15 @@ pub(super) fn classify(
         &dyn Fn(&NodesRow, u32) -> bool,
     ) -> bool,
 ) -> (bool, bool, bool) {
-    let parent = Some(NodesId(root as u32));
-    let composite = descendants(plan, parent, row.arm, 0, &|_, _| true)
-        || plan
-            .regions
-            .iter()
-            .any(|r| r.parent == parent && r.arm == row.arm);
+    let root_id = NodesId(root as u32);
+    let parent = Some(root_id);
+    let row_arm = plan.node_arm(root_id);
+    let composite = descendants(plan, parent, row_arm, 0, &|_, _| true)
+        || !plan
+            .plan_view()
+            .node_and_region_indices(parent, row_arm)
+            .1
+            .is_empty();
     let lazy = !fragments && composite && !arm_has_owned(plan, arm);
     let has_special = |node: &NodesRow, _: u32| {
         !matches!(
@@ -63,7 +66,7 @@ pub(super) fn classify(
     let recycle = lazy
         && patch_items
         && !has_special(row, 0)
-        && !descendants(plan, parent, row.arm, 0, &has_special);
+        && !descendants(plan, parent, row_arm, 0, &has_special);
     let item_only_key = [
         Opcode::LoadSlot,
         Opcode::LoadResource,
@@ -81,7 +84,7 @@ fn arm_has_owned(plan: &Plan, root: exact_plan::ArmsId) -> bool {
             if id == root {
                 return true;
             }
-            owner = plan.region(plan.arm(id).region).arm;
+            owner = plan.region_arm(plan.arm(id).region);
         }
         false
     };

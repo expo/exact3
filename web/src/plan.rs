@@ -399,15 +399,49 @@ impl<'p> Plan<'p> {
             .or_else(|| crate::regions::unmatched_name_guard(self, region).then_some(1))
     }
 
+    pub(crate) fn plan_view(&self) -> &exact_plan::PlanView {
+        self.facts
+            .view
+            .get_or_init(|| exact_plan::PlanView::new(self.plan))
+    }
+
+    pub(crate) fn node_parent(&self, id: exact_plan::NodesId) -> Option<exact_plan::NodesId> {
+        self.plan_view().node_parent(id)
+    }
+
+    pub(crate) fn node_arm(&self, id: exact_plan::NodesId) -> Option<exact_plan::ArmsId> {
+        self.plan_view().node_arm(id)
+    }
+
+    pub(crate) fn node_order(&self, id: exact_plan::NodesId) -> u32 {
+        self.plan_view().node_order(id)
+    }
+
+    pub(crate) fn region_parent(&self, id: exact_plan::RegionsId) -> Option<exact_plan::NodesId> {
+        self.plan_view().region_parent(id)
+    }
+
+    pub(crate) fn region_arm(&self, id: exact_plan::RegionsId) -> Option<exact_plan::ArmsId> {
+        self.plan_view().region_arm(id)
+    }
+
+    pub(crate) fn region_order(&self, id: exact_plan::RegionsId) -> u32 {
+        self.plan_view().region_order(id)
+    }
+
+    pub(crate) fn region_arms(&self, id: exact_plan::RegionsId) -> &[exact_plan::ArmsId] {
+        self.plan_view().region_arms(id)
+    }
+
     pub(crate) fn baked_arm(&self, arm: exact_plan::ArmsId) -> bool {
         let region = self.arm(arm).region;
         self.baked_arms()
             .get(&region)
-            .is_none_or(|&index| self.region(region).arms.iter().nth(index) == Some(arm))
+            .is_none_or(|&index| self.region_arms(region).get(index) == Some(&arm))
     }
 
-    pub(crate) fn baked_site(&self, node: &exact_plan::NodesRow) -> bool {
-        self.baked_path(node.parent, node.arm)
+    pub(crate) fn baked_site_id(&self, id: exact_plan::NodesId) -> bool {
+        self.baked_path(self.node_parent(id), self.node_arm(id))
     }
 
     pub(crate) fn baked_path(
@@ -420,14 +454,13 @@ impl<'p> Plan<'p> {
         }
         loop {
             if let Some(id) = parent {
-                let node = self.node(id);
-                (parent, arm) = (node.parent, node.arm);
+                (parent, arm) = (self.node_parent(id), self.node_arm(id));
             } else if let Some(id) = arm {
                 if !self.baked_arm(id) {
                     return false;
                 }
-                let region = self.region(self.arm(id).region);
-                (parent, arm) = (region.parent, region.arm);
+                let rid = self.arm(id).region;
+                (parent, arm) = (self.region_parent(rid), self.region_arm(rid));
             } else {
                 return true;
             }
@@ -438,7 +471,7 @@ impl<'p> Plan<'p> {
         self.nodes
             .iter()
             .enumerate()
-            .filter(move |(_, node)| self.baked_site(node))
+            .filter(move |(i, _)| self.baked_site_id(exact_plan::NodesId(*i as u32)))
     }
 
     pub(crate) fn view_bindings(&self) -> impl Iterator<Item = exact_plan::BindingsRow> + '_ {
@@ -460,10 +493,7 @@ impl<'p> Plan<'p> {
         if arm.is_some_and(|id| !self.baked_arm(id)) {
             return (&[], &[]);
         }
-        self.facts
-            .view
-            .get_or_init(|| exact_plan::PlanView::new(self.plan))
-            .node_and_region_indices(parent, arm)
+        self.plan_view().node_and_region_indices(parent, arm)
     }
     pub(crate) fn nodes_at(
         &self,

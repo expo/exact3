@@ -28,8 +28,8 @@ pub(crate) fn admit(
     for (index, region) in plan.regions.iter().enumerate() {
         for code in [region.subject, region.key] {
             if let Some(input) = reads(plan, code, query_snapshot) {
-                let dependent = plan.nodes.iter().position(|node| {
-                    node.arm
+                let dependent = (0..plan.nodes.len()).position(|ni| {
+                    plan.node_arm(exact_plan::NodesId(ni as u32))
                         .is_some_and(|arm| plan.arms[arm.0 as usize].region.0 as usize == index)
                 });
                 return Err(reject(input, dependent, map, app).into());
@@ -189,17 +189,16 @@ fn shared_href(plan: &Plan, expression: Code, arm: Option<ArmsId>) -> bool {
                 Opcode::LoadItem | Opcode::LoadIndex => {
                     let mut row = arm;
                     for _ in 0..id {
-                        row = row.and_then(|arm| {
-                            enclosing_region_arm(plan, plan.region(plan.arm(arm).region))
-                        });
+                        row = row.and_then(|arm| enclosing_region_arm(plan, plan.arm(arm).region));
                     }
-                    let Some(region) = row
-                        .map(|arm| plan.region(plan.arm(arm).region))
-                        .filter(|region| region.kind == RegionKind::Each)
+                    let Some(rid) = row
+                        .map(|arm| plan.arm(arm).region)
+                        .filter(|&rid| plan.region(rid).kind == RegionKind::Each)
                     else {
                         return true;
                     };
-                    pending.push((region.subject, enclosing_region_arm(plan, region)));
+                    let region = plan.region(rid);
+                    pending.push((region.subject, enclosing_region_arm(plan, rid)));
                 }
                 Opcode::LoadDerive => {
                     let derive = &plan.derives[id as usize];

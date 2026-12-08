@@ -82,7 +82,8 @@ pub(crate) fn route_test<'p>(plan: &'p Plan, region: usize) -> Option<&'p str> {
             if plan.facts.publication_work.item_frame_zero && *depth != 0 {
                 return None;
             }
-            frame(plan, row.parent, row.arm, *depth).is_some_and(|arm| {
+            let rid = exact_plan::RegionsId(region as u32);
+            frame(plan, plan.region_parent(rid), plan.region_arm(rid), *depth).is_some_and(|arm| {
                 let each = &plan.regions[plan.arm(arm).region.0 as usize];
                 each.kind == RegionKind::Each && ops(each.subject) == read(Stdlib::Stack)
             })
@@ -106,12 +107,12 @@ fn frame(
             Some(id) if depth == 0 => return Some(id),
             Some(id) => {
                 depth -= 1;
-                let region = &plan.regions[plan.arm(id).region.0 as usize];
-                (parent, arm) = (region.parent, region.arm);
+                let rid = plan.arm(id).region;
+                (parent, arm) = (plan.region_parent(rid), plan.region_arm(rid));
             }
             None => {
-                let node = plan.node(parent?);
-                (parent, arm) = (node.parent, node.arm);
+                let nid = parent?;
+                (parent, arm) = (plan.node_parent(nid), plan.node_arm(nid));
             }
         }
     }

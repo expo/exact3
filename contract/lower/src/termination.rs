@@ -233,6 +233,7 @@ struct RenderScope {
 
 struct Pass<'a> {
     plan: &'a Plan,
+    view: exact_plan::PlanView,
     graph: Graph,
     text_sizes: HashMap<StrId, Quantity>,
     values: Vec<Value>,
@@ -256,6 +257,7 @@ impl<'a> Pass<'a> {
     fn new(plan: &'a Plan) -> Self {
         let mut pass = Self {
             plan,
+            view: exact_plan::PlanView::new(plan),
             graph: Graph::new(),
             text_sizes: HashMap::new(),
             values: Vec::new(),
@@ -504,13 +506,21 @@ impl<'a> Pass<'a> {
         let scope = self.owner(row.owner);
         let evaluation = if let Some((def, prop)) = self.plan.component_prop(id.0) {
             let mut joined: Option<Evaluation> = None;
-            for u in self.plan.component_uses.iter().filter(|u| u.def == def) {
+            for (ui, u) in self
+                .plan
+                .component_uses
+                .iter()
+                .enumerate()
+                .filter(|(_, u)| u.def == def)
+            {
+                let uid = exact_plan::ComponentUsesId(ui as u32);
                 let arg = exact_plan::ArgsId(u.args.start + prop);
                 self.visit_body(Kind::Argument, arg.0);
-                let s = u
-                    .parent
+                let u_parent = self.view.component_use_parent(uid);
+                let u_arm = self.view.component_use_arm(uid);
+                let s = u_parent
                     .map(|n| self.scopes[n.0 as usize].as_ref().unwrap().clone())
-                    .unwrap_or_else(|| self.owner(u.arm));
+                    .unwrap_or_else(|| self.owner(u_arm));
                 let eval = self.evaluate(
                     self.plan.arg(arg).expr,
                     Scope {
@@ -579,11 +589,15 @@ impl<'a> Pass<'a> {
         scope.instances = ZERO;
         let def =
             (self.plan.component_defs.iter()).position(|d| self.plan.arm(d.arm).region == region);
-        for u in self.plan.component_uses.iter() {
+        for (ui, u) in self.plan.component_uses.iter().enumerate() {
             if Some(u.def.0 as usize) != def {
                 continue;
             }
-            let site = match (u.parent, u.arm) {
+            let uid = exact_plan::ComponentUsesId(ui as u32);
+            let site = match (
+                self.view.component_use_parent(uid),
+                self.view.component_use_arm(uid),
+            ) {
                 (Some(node), _) => Some(node.0 as usize),
                 (None, Some(arm)) => {
                     Some(self.plan.nodes.len() + self.plan.arm(arm).region.0 as usize)
@@ -607,13 +621,13 @@ impl<'a> Pass<'a> {
             self.graph.count(1);
             looks[look.node.0 as usize].push(look.bindings);
         }
-        let parent = |site: usize| {
+        let parent_of = |view: &exact_plan::PlanView, site: usize| {
             let (node, arm) = if site < first_region {
-                let row = plan.node(NodesId(site as u32));
-                (row.parent, row.arm)
+                let nid = NodesId(site as u32);
+                (view.node_parent(nid), view.node_arm(nid))
             } else {
-                let row = plan.region(RegionsId((site - first_region) as u32));
-                (row.parent, row.arm)
+                let rid = RegionsId((site - first_region) as u32);
+                (view.region_parent(rid), view.region_arm(rid))
             };
             node.map(|id| id.0 as usize)
                 .or_else(|| arm.map(|id| first_region + plan.arm(id).region.0 as usize))
@@ -634,7 +648,7 @@ impl<'a> Pass<'a> {
             while let Some(id) = at.filter(|&id| self.scopes[id].is_none()) {
                 self.graph.count(1);
                 pending.push(id);
-                at = parent(id);
+                at = parent_of(&self.view, id);
             }
             if !deferred && at.is_none() && pending.last().is_some_and(|&top| body(top)) {
                 pending.clear();
@@ -642,7 +656,7 @@ impl<'a> Pass<'a> {
             }
             while let Some(id) = pending.pop() {
                 self.graph.count(1);
-                let mut scope = match parent(id) {
+                let mut scope = match parent_of(&self.view, id) {
                     Some(parent) => {
                         let parent = self.scopes[parent]
                             .as_ref()
@@ -712,7 +726,12 @@ impl<'a> Pass<'a> {
                         RegionKind::Each | RegionKind::CollectionEach => {
                             let mut len = subject.value.size;
                             self.graph.count(7);
-                            if let Some(limit) = code::guarded_length(plan, row.arm, row.subject) {
+                            if let Some(limit) = code::guarded_length(
+                                plan,
+                                &self.view,
+                                self.view.region_arm(region),
+                                row.subject,
+                            ) {
                                 let cap = self.graph.number(limit);
                                 len = self.graph.pair(Op::Minimum, len, cap);
                             }
@@ -722,7 +741,7 @@ impl<'a> Pass<'a> {
                             scope.instances = self.graph.pair(Op::Product, scope.instances, rows);
                         }
                         RegionKind::Match => frame.bound = self.element(subject.value),
-                        RegionKind::When => {}
+                        RegionKind::When | RegionKind::WithContext => {}
                     }
                     scope.frames.push(frame);
                     self.prepare_owned_slots(region, &scope.frames);

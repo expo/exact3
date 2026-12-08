@@ -79,9 +79,14 @@ pub(super) fn split_drafts(
         };
         selected_plan.facts.route_arms = Some(template_arms);
         // Continuation templates need a target for every declared route-frame marker.
-        if selected_plan.nodes.iter().any(|node| {
+        if selected_plan.nodes.iter().enumerate().any(|(i, node)| {
+            let nid = exact_plan::NodesId(i as u32);
             crate::routes::entry_frame(&selected_plan, &node)
-                && !included(&selected_plan, node.parent, node.arm)
+                && !included(
+                    &selected_plan,
+                    selected_plan.node_parent(nid),
+                    selected_plan.node_arm(nid),
+                )
         }) {
             if let Some((file, _)) = scripts.iter().find(|(_, doc)| doc.own_selection) {
                 return Err(format!(

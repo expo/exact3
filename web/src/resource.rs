@@ -5,7 +5,7 @@ use crate::mode;
 use crate::projection::props;
 use crate::{active, census::Census, plan::Plan, projection::Page};
 use exact_kernel::{NodeType, PropId, StyleId};
-use exact_plan::{ArmsId, BindingKind, Code, NodesId, RegionKind};
+use exact_plan::{ArmsId, BindingKind, Code, NodesId, RegionKind, RegionsId};
 type Checked<T> = Result<T, String>;
 #[path = "view-arms.rs"]
 mod view_arms;
@@ -163,12 +163,9 @@ pub(crate) fn view(
 pub(crate) fn navigation_shell(plan: &Plan, id: NodesId) -> bool {
     fn visits(plan: &Plan, parent: Option<NodesId>, arm: Option<ArmsId>) -> Option<bool> {
         let mut found = false;
-        for node in plan
-            .nodes
-            .iter()
-            .filter(|n| n.parent == parent && n.arm == arm)
-        {
-            if !node.bindings.iter().any(|b| {
+        let (nodes, regions) = plan.plan_view().node_and_region_indices(parent, arm);
+        for &nid in nodes {
+            if !plan.node(NodesId(nid as u32)).bindings.iter().any(|b| {
                 plan.binding(b).kind == BindingKind::Prop
                     && plan.binding(b).id == PropId::NavigationKey as u16
             }) {
@@ -176,14 +173,9 @@ pub(crate) fn navigation_shell(plan: &Plan, id: NodesId) -> bool {
             }
             found = true;
         }
-        for (id, region) in plan
-            .regions
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| r.parent == parent && r.arm == arm)
-        {
-            let selected = plan.route_arm(id as u32);
-            for (n, arm) in region.arms.iter().enumerate() {
+        for &rid in regions {
+            let selected = plan.route_arm(rid as u32);
+            for (n, &arm) in plan.region_arms(RegionsId(rid as u32)).iter().enumerate() {
                 if plan.baked_arm(arm) && selected.is_none_or(|selected| selected == n) {
                     found |= visits(plan, None, Some(arm))?;
                 }
@@ -196,7 +188,7 @@ pub(crate) fn navigation_shell(plan: &Plan, id: NodesId) -> bool {
             plan.binding(b).kind == BindingKind::Prop
                 && plan.binding(b).id == PropId::NavigationKey as u16
         })
-        && visits(plan, Some(id), plan.node(id).arm) == Some(true)
+        && visits(plan, Some(id), plan.node_arm(id)) == Some(true)
 }
 pub(crate) fn outlet_key(plan: &Plan) -> Option<Code> {
     // A covered entry is inert, as the scene reads it: its navigation key is not its outlet's.
@@ -280,7 +272,7 @@ fn nested(
         let heading = census.take(format!("node:{id}"), heading_tag(plan, &node, scope), None);
         let tag = heading.as_deref().unwrap_or(&element);
         let text = |n: &exact_plan::NodesRow| n.node_type == NodeType::Text as u8;
-        let run = text(&node) && mode::parent(plan, &node).is_some_and(|p| text(&plan.node(p)));
+        let run = text(&node) && mode::parent(plan, node_id).is_some_and(|p| text(&plan.node(p)));
         let tag = match run {
             true => crate::projection::nodes::inline_run(
                 tag,
@@ -689,7 +681,7 @@ fn nested(
             use exact_plan::EventKind::{Intersect, Reachstart};
             let in_window = match h.event {
                 Reachstart => crate::list_window::pitch(plan, node_site).is_some(),
-                Intersect => crate::list_window::owns_intersection(plan, &node),
+                Intersect => crate::list_window::owns_intersection(plan, node_site),
                 _ => false,
             };
             let event = match crate::active::events::admit_for(h.event, in_window) {
@@ -826,8 +818,8 @@ fn nested(
             let children = {
                 let children = nested(
                     plan,
-                    Some(NodesId(id as u32)),
-                    node.arm,
+                    Some(node_id),
+                    plan.node_arm(node_id),
                     census,
                     scope,
                     split,
@@ -992,14 +984,15 @@ fn nested(
         } else {
             row
         };
+        let order = plan.node_order(node_id);
         if let Some((shapes, site)) = shape {
             if let Some(row) = shapes.row(site, row) {
-                rows.push((node.order, row));
+                rows.push((order, row));
             }
             continue;
         }
         let row = crate::bindings::row(plan, id, scope, row, census)?;
-        rows.push((node.order, row));
+        rows.push((order, row));
     }
     // A sparse selection visits only the route guards its own route can emit here.
     let candidates = census
@@ -1020,16 +1013,16 @@ fn nested(
             let count = &plan.facts.publication_work.route_candidates;
             count.set(count.get() + 1);
         }
+        let rid = RegionsId(id as u32);
+        let region_arms = plan.region_arms(rid);
         let selected = plan.route_arm(id as u32);
         // A selected route's empty arms add no rows. Their guards are pure
         // route-name reads, so other routes add no code to this view.
         if census.shared_region_url
             && selected.is_some_and(|index| {
-                region
-                    .arms
-                    .iter()
-                    .nth(index)
-                    .is_none_or(|arm| plan.children(None, Some(arm)) == (&[][..], &[][..]))
+                region_arms
+                    .get(index)
+                    .is_none_or(|&arm| plan.children(None, Some(arm)) == (&[][..], &[][..]))
             })
         {
             continue;
@@ -1040,9 +1033,9 @@ fn nested(
         let subject = if let Some(subject) = baked_row {
             subject
         } else {
-            match plan.baked_arms().get(&exact_plan::RegionsId(id as u32)) {
+            match plan.baked_arms().get(&rid) {
                 Some(&branch) => {
-                    let Some(arm) = region.arms.iter().nth(branch) else {
+                    let Some(&arm) = region_arms.get(branch) else {
                         continue;
                     };
                     if plan.children(None, Some(arm)) == (&[][..], &[][..]) {
@@ -1072,9 +1065,9 @@ fn nested(
             }
             _ => (subject, v.clone()),
         };
-        let arms = region
-            .arms
+        let arms = region_arms
             .iter()
+            .copied()
             .enumerate()
             .map(|(n, a)| {
                 if !plan.baked_arm(a)
@@ -1189,7 +1182,7 @@ fn nested(
             plan.facts.view_each.set(true);
         }
         rows.push((
-            region.order,
+            plan.region_order(rid),
             crate::viewport_list::region(plan, id, scope, value, census)?,
         ));
     }
@@ -1412,11 +1405,11 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
     let runtime = crate::number_rows::wire(plan, runtime, false)?;
     let runtime = crate::active::events::wire(plan, &runtime, "node.onclick=row.press||null;")?;
     let runtime = runtime.as_str();
-    if plan
-        .nodes
-        .iter()
-        .any(|n| !n.handlers.is_empty() && crate::admission::repeated(plan, n.parent, n.arm))
-    {
+    if plan.nodes.iter().enumerate().any(|(i, n)| {
+        let nid = NodesId(i as u32);
+        !n.handlers.is_empty()
+            && crate::admission::repeated(plan, plan.node_parent(nid), plan.node_arm(nid))
+    }) {
         js.push_str(&runtime.replace(
             "node.onclick=row.press||null;",
             "node._press=row.press;node._door=e=>r.contains(node)?(node._press(e),'Accepted'):'Dropped';node.onclick=row.press?node._door:null;",

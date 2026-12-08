@@ -49,29 +49,37 @@ pub(super) fn carried_panels(plan: &Plan, graph: &mut Graph) -> Vec<bool> {
             ..Node::default()
         });
     }
-    for (parent, arm) in plan
-        .nodes
-        .iter()
-        .map(|row| (row.parent, row.arm))
-        .chain(plan.regions.iter().map(|row| (row.parent, row.arm)))
+    let view = exact_plan::PlanView::new(plan);
+    for (parent, arm) in (0..plan.nodes.len())
+        .map(|i| {
+            let id = NodesId(i as u32);
+            (view.node_parent(id), view.node_arm(id))
+        })
+        .chain((0..plan.regions.len()).map(|i| {
+            let id = exact_plan::RegionsId(i as u32);
+            (view.region_parent(id), view.region_arm(id))
+        }))
     {
         graph.count(1);
-        if let Some(parent) = parent.filter(|p| plan.node(*p).arm == arm) {
+        if let Some(parent) = parent.filter(|p| view.node_arm(*p) == arm) {
             nodes[parent.0 as usize].children += 1;
         }
     }
     let mut carried = vec![false; plan.arms.len()];
-    for row in plan.regions.iter() {
+    for (ri, row) in plan.regions.iter().enumerate() {
+        let rid = exact_plan::RegionsId(ri as u32);
         graph.count(1);
-        let Some(parent) = row.parent else { continue };
+        let Some(parent) = view.region_parent(rid) else {
+            continue;
+        };
         let node = &nodes[parent.0 as usize];
         if row.kind == RegionKind::When
             && node.panel
             && node.children == 1
-            && row.arm == plan.node(parent).arm
-            && has_navigation_root(plan, &nodes, parent, graph)
+            && view.region_arm(rid) == view.node_arm(parent)
+            && has_navigation_root(plan, &view, &nodes, parent, graph)
         {
-            if let Some(arm) = row.arms.iter().next() {
+            if let Some(&arm) = view.region_arms(rid).first() {
                 carried[arm.0 as usize] = true;
             }
         }
@@ -79,18 +87,23 @@ pub(super) fn carried_panels(plan: &Plan, graph: &mut Graph) -> Vec<bool> {
     carried
 }
 
-fn has_navigation_root(plan: &Plan, nodes: &[Node], mut at: NodesId, graph: &mut Graph) -> bool {
+fn has_navigation_root(
+    plan: &Plan,
+    view: &exact_plan::PlanView,
+    nodes: &[Node],
+    mut at: NodesId,
+    graph: &mut Graph,
+) -> bool {
     loop {
         graph.count(1);
-        let node = plan.node(at);
-        let mut parent = node.parent;
-        let mut arm = node.arm;
+        let mut parent = view.node_parent(at);
+        let mut arm = view.node_arm(at);
         while parent.is_none() {
             graph.count(1);
             let Some(owner) = arm else { return false };
-            let region = plan.region(plan.arm(owner).region);
-            parent = region.parent;
-            arm = region.arm;
+            let rid = plan.arm(owner).region;
+            parent = view.region_parent(rid);
+            arm = view.region_arm(rid);
         }
         at = parent.unwrap();
         if let Some(root) = nodes[at.0 as usize].navigation {

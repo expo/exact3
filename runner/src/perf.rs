@@ -172,18 +172,7 @@ pub struct Handler {
 /// The node `site` sits under in the plan, through its region's arm when it
 /// has no node parent (the walk `Plan::validate` bounds).
 fn static_parent(plan: &exact_plan::Plan, site: NodesId) -> Option<NodesId> {
-    let node = plan.node(site);
-    let (mut parent, mut arm) = (node.parent, node.arm);
-    loop {
-        match (parent, arm) {
-            (Some(p), _) => return Some(p),
-            (None, Some(a)) => {
-                let region = &plan.regions[plan.arm(a).region.0 as usize];
-                (parent, arm) = (region.parent, region.arm);
-            }
-            (None, None) => return None,
-        }
-    }
+    exact_plan::PlanView::new(plan).layout_parent(plan, site)
 }
 
 /// `{"op":"perf"[,"target":V]}`: the sites under the target (every root's

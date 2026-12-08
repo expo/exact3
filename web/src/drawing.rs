@@ -157,8 +157,10 @@ impl Drawings {
         }
         let mut route = Plan::new(plan);
         route.facts.route_arms = Some(crate::regions::selection(plan, runner));
-        route.nodes.iter().any(|node| {
-            self.admits(plan, &node) && crate::regions::included(&route, node.parent, node.arm)
+        route.nodes.iter().enumerate().any(|(i, node)| {
+            let nid = exact_plan::NodesId(i as u32);
+            self.admits(plan, &node)
+                && crate::regions::included(&route, route.node_parent(nid), route.node_arm(nid))
         })
     }
 

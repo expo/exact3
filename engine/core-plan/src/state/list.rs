@@ -521,8 +521,8 @@ impl List {
     ) -> Result<(Vec<Node<Value>>, Self), Trap> {
         let options = Options::read(
             p,
-            p.regions[site.region as usize]
-                .parent
+            exact_plan::PlanView::new(p)
+                .region_parent(exact_plan::RegionsId(site.region))
                 .ok_or(Trap::Malformed { pc: 0 })?,
         )
         .map_err(|_| Trap::Malformed { pc: 0 })?;

@@ -455,10 +455,9 @@ impl Collection {
                 .map_err(|e| {
                     e.at_view(
                         self.view,
-                        u.env
-                            .plan
-                            .region(self.region)
-                            .parent
+                        u.sites
+                            .view()
+                            .region_parent(self.region)
                             .expect("collection parent"),
                     )
                 })?
@@ -739,12 +738,16 @@ impl Collection {
             let first = self.bootstrap_first()?;
             let mut rows = self.bootstrap_rows;
             if let Some(viewport) = u.bootstrap_extent {
-                let authored = u.env.plan.region(self.region).parent.is_some_and(|node| {
-                    u.env.plan.node(node).bindings.iter().any(|b| {
-                        let b = u.env.plan.binding(b);
-                        b.kind == BindingKind::Prop && b.id == PropId::InitialItemCount as u16
-                    })
-                });
+                let authored = u
+                    .sites
+                    .view()
+                    .region_parent(self.region)
+                    .is_some_and(|node| {
+                        u.env.plan.node(node).bindings.iter().any(|b| {
+                            let b = u.env.plan.binding(b);
+                            b.kind == BindingKind::Prop && b.id == PropId::InitialItemCount as u16
+                        })
+                    });
                 if self.declared_port.is_none() && !authored {
                     let extent = match self.axis {
                         ListAxis::Vertical => viewport[0],
@@ -1050,7 +1053,7 @@ impl Collection {
         };
         let mut inner = frames.to_vec();
         inner.push(frame.clone());
-        let arm = plan.region(self.region).arms.iter().next();
+        let arm = u.sites.view().region_arms(self.region).first().copied();
         for (i, s) in plan.slots.iter().enumerate() {
             if s.owner.is_some() && s.owner == arm {
                 let value = u
@@ -1060,10 +1063,9 @@ impl Collection {
                     .map_err(|e| {
                         e.at_view(
                             self.view,
-                            u.env
-                                .plan
-                                .region(self.region)
-                                .parent
+                            u.sites
+                                .view()
+                                .region_parent(self.region)
                                 .expect("collection parent"),
                         )
                     })?;
@@ -1080,7 +1082,7 @@ impl Collection {
             }
         }
         let around = std::mem::replace(&mut u.theme, self.around.clone());
-        let roots = realize(u, None, plan.region(self.region).arms.iter().next(), &inner);
+        let roots = realize(u, None, arm, &inner);
         u.theme = around;
         let roots = roots?;
         let dup = self.dups.get(&position).copied().unwrap_or(0);

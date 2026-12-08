@@ -31,7 +31,7 @@ pub(crate) fn region(
     let r = &plan.regions[id];
     let mut codes = vec![r.subject, r.key];
     let mut navigation = false;
-    for arm in r.arms.iter() {
+    for &arm in plan.region_arms(exact_plan::RegionsId(id as u32)) {
         let (child, pane) = crate::bindings::codes(plan, None, Some(arm));
         codes.extend(child);
         navigation |= pane;

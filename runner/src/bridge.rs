@@ -694,8 +694,8 @@ pub fn inherited_varying(
     // Its children: its own nodes, and a choice's or a list's under it. A
     // scan of the plan, so only for a row that varies.
     let children = || {
-        plan.nodes.iter().any(|n| n.parent == Some(node))
-            || plan.regions.iter().any(|r| r.parent == Some(node))
+        let view = exact_plan::PlanView::new(plan);
+        !view.children_at(Some(node), view.node_arm(node)).is_empty()
     };
     if b.kind == exact_plan::BindingKind::Style && varying && children() {
         return Err(BridgeError::StyleKind {

@@ -37,9 +37,10 @@ pub fn delivered_regions(p: &Plan) -> Vec<(u32, u32)> {
     };
     let mut retained: BTreeSet<_> = kept(p).into_iter().collect();
     if crate::lists::uses_window(p) {
+        let view = exact_plan::PlanView::new(p);
         retained.extend(p.regions.iter().enumerate().filter_map(|(id, row)| {
-            (row.kind == RegionKind::Each && crate::lists::enabled(p, row.parent?))
-                .then_some(id as u32)
+            let parent = view.region_parent(exact_plan::RegionsId(id as u32))?;
+            (row.kind == RegionKind::Each && crate::lists::enabled(p, parent)).then_some(id as u32)
         }));
     }
     retained.into_iter().filter_map(fed).collect()
@@ -57,22 +58,22 @@ pub fn delivers(p: &Plan) -> bool {
 /// occurrence that holds the panel, or not at all while the panel waits.
 #[inline]
 fn kept(p: &Plan) -> Vec<u32> {
+    let view = exact_plan::PlanView::new(p);
     let keyed = |r: u32| p.regions[r as usize].kind == RegionKind::Each;
     let outer: Vec<u32> = (0..p.regions.len() as u32)
-        .filter(|&r| p.regions[r as usize].arm.is_none())
+        .filter(|&r| view.region_arm(exact_plan::RegionsId(r)).is_none())
         .collect();
     let &[root] = &outer[..] else {
         return Vec::new();
     };
-    let around = |r: u32| Some(p.arm(p.regions[r as usize].arm?).region.0);
+    let around = |r: u32| Some(p.arm(view.region_arm(exact_plan::RegionsId(r))?).region.0);
     let panels = match crate::needs_columns(p) {
         true => crate::tabs::panel_sites(p),
         false => Vec::new(),
     };
     // A panel's contents are one arm or a list's rows, so a region of either has it for parent.
     let panel = |r: u32| {
-        p.regions[r as usize]
-            .parent
+        view.region_parent(exact_plan::RegionsId(r))
             .is_some_and(|at| panels.contains(&at.0))
     };
     let reached = |r: u32| core::iter::successors(Some(r), |&r| around(r)).any(panel);
@@ -80,11 +81,14 @@ fn kept(p: &Plan) -> Vec<u32> {
         return Vec::new();
     }
     let sole = |r: u32| {
-        let at = p.regions[r as usize].parent;
+        let at = view.region_parent(exact_plan::RegionsId(r));
         at.is_some()
             && keyed(r)
-            && p.nodes.iter().all(|n| n.parent != at)
-            && p.regions.iter().filter(|other| other.parent == at).count() == 1
+            && (0..p.nodes.len()).all(|ni| view.node_parent(NodesId(ni as u32)) != at)
+            && (0..p.regions.len())
+                .filter(|&ri| view.region_parent(exact_plan::RegionsId(ri as u32)) == at)
+                .count()
+                == 1
     };
     let nested = |r: &u32| {
         sole(*r)

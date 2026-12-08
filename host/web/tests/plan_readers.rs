@@ -197,7 +197,36 @@ fn both_readers_check_extended_plan_framing() {
     missing_use_tail.pop();
     invalid.push(("component use row is truncated".into(), missing_use_tail));
     let mut defs_only = components.clone();
+    let view = exact_plan::PlanView::new(&defs_only);
+    let node_sites: Vec<_> = (0..defs_only.nodes.len())
+        .map(|i| {
+            let id = exact_plan::NodesId(i as u32);
+            exact_plan::SitePlacement {
+                parent: view.node_parent(id),
+                arm: view.node_arm(id),
+                order: view.node_order(id),
+            }
+        })
+        .collect();
+    let region_sites: Vec<_> = (0..defs_only.regions.len())
+        .map(|i| {
+            let id = exact_plan::RegionsId(i as u32);
+            (
+                exact_plan::SitePlacement {
+                    parent: view.region_parent(id),
+                    arm: view.region_arm(id),
+                    order: view.region_order(id),
+                },
+                view.region_arms(id).to_vec(),
+            )
+        })
+        .collect();
     defs_only.component_uses.clear();
+    defs_only.view = exact_plan::Rows::from(exact_plan::build_view_from_upward(
+        &node_sites,
+        &region_sites,
+        &[],
+    ));
     let defs_bytes = defs_only.encode();
     let mut with_maxima = PlanBuilder::from_plan(components);
     let number = with_maxima.primitive(TypeKind::Number);

@@ -206,12 +206,10 @@ pub(super) fn compile_file(
 }
 
 pub(super) fn placements(plan: &mut Plan) -> Result<(), Vec<CompileError>> {
-    let roots: Vec<_> = plan
-        .nodes
-        .iter()
-        .enumerate()
-        .filter(|(_, n)| n.parent == Some(NodesId(0)) && n.arm.is_none())
-        .map(|(i, _)| NodesId(i as u32))
+    let view = exact_plan::PlanView::new(plan);
+    let roots: Vec<_> = (0..plan.nodes.len())
+        .map(|i| NodesId(i as u32))
+        .filter(|&id| view.node_parent(id) == Some(NodesId(0)) && view.node_arm(id).is_none())
         .collect();
     if roots.len() != ACTIVITY_PLACEMENTS.len() {
         return Err(vec![refusal(

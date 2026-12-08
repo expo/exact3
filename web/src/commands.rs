@@ -134,7 +134,8 @@ pub(crate) fn prove_row_ids(plan: &Plan) {
         if node.handlers.len == 0 || !idref::repeated_site(plan, site) {
             continue;
         }
-        let mut scope = idref::site_scope(plan, node.parent, node.arm);
+        let nid = exact_plan::NodesId(site as u32);
+        let mut scope = idref::site_scope(plan, plan.node_parent(nid), plan.node_arm(nid));
         scope.turns = true;
         for id in node.handlers.iter() {
             let handler = plan.handler(id);

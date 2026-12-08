@@ -41,18 +41,13 @@ pub(crate) fn retained(plan: &Plan) -> bool {
     changing(plan) || crate::window_mode::enabled(plan)
 }
 
-pub(crate) fn parent(plan: &Plan, node: &exact_plan::NodesRow) -> Option<NodesId> {
-    let (mut at, mut arm) = (node.parent, node.arm);
-    while let (None, Some(id)) = (at, arm) {
-        let region = plan.region(plan.arm(id).region);
-        (at, arm) = (region.parent, region.arm);
-    }
-    at
+pub(crate) fn parent(plan: &Plan, site: NodesId) -> Option<NodesId> {
+    plan.plan_view().layout_parent(plan, site)
 }
 
 /// Walk plan parents, crossing an arm through its region's parent.
 fn ancestry<'a>(plan: &'a Plan, site: Option<NodesId>) -> impl Iterator<Item = NodesId> + 'a {
-    std::iter::successors(site, |id| parent(plan, &plan.node(*id)))
+    std::iter::successors(site, |id| parent(plan, *id))
 }
 
 fn chain(plan: &Plan, site: NodesId) -> Vec<Pin> {
@@ -60,7 +55,8 @@ fn chain(plan: &Plan, site: NodesId) -> Vec<Pin> {
     for site in ancestry(plan, Some(site)) {
         let node = plan.node(site);
         let bindings = node.bindings.iter().map(|id| plan.binding(id));
-        pins.extend(bindings.filter(pin).map(|b| (node.arm, b.expr)));
+        let arm = plan.node_arm(site);
+        pins.extend(bindings.filter(pin).map(|b| (arm, b.expr)));
     }
     pins.reverse();
     pins
@@ -98,15 +94,15 @@ pub(crate) fn inputs(plan: &Plan, site: NodesId) -> Vec<Code> {
 /// A pin with fixed DOM membership can publish its tuple alongside its parent.
 /// A covered parent can gain its first children when the route is revealed.
 fn can_attach_children(plan: &Plan, parent: NodesId) -> bool {
-    let (_, regions) = plan.children(Some(parent), plan.node(parent).arm);
+    let (_, regions) = plan.children(Some(parent), plan.node_arm(parent));
     has_pin(plan, parent) && regions.is_empty() && folded(plan, parent).is_none()
 }
 
 pub(crate) fn attached(plan: &Plan, site: NodesId) -> bool {
     let node = plan.node(site);
     has_pin(plan, site)
-        && node
-            .parent
+        && plan
+            .node_parent(site)
             .is_some_and(|parent| can_attach_children(plan, parent))
         && !crate::active::events::form(plan, &node)
 }
@@ -115,7 +111,7 @@ pub(crate) fn attached_children(plan: &Plan, site: NodesId) -> Vec<NodesId> {
     if !has_pin(plan, site) {
         return Vec::new();
     }
-    plan.nodes_at(Some(site), plan.node(site).arm)
+    plan.nodes_at(Some(site), plan.node_arm(site))
         .map(|(id, _)| NodesId(id as u32))
         .filter(|&id| attached(plan, id))
         .collect()
@@ -264,18 +260,20 @@ pub(crate) fn ink_reach(plan: &Plan) -> Lowered<Vec<Ink>> {
     let mut colors = vec![None; plan.nodes.len()];
     let scope = |arm: Option<ArmsId>| arm.map_or_else(Scope::default, |id| Scope::at_arm(plan, id));
     for (site, node) in plan.nodes.iter().enumerate() {
+        let nid = NodesId(site as u32);
         let pin = style(plan, &node, StyleId::Mode).is_some();
         let scheme = style(plan, &node, StyleId::ColorScheme).is_some();
-        if !pin && !scheme || !crate::regions::included(plan, node.parent, node.arm) {
+        let (node_parent, node_arm) = (plan.node_parent(nid), plan.node_arm(nid));
+        if !pin && !scheme || !crate::regions::included(plan, node_parent, node_arm) {
             continue;
         }
-        let path: Vec<_> = ancestry(plan, parent(plan, &node))
+        let path: Vec<_> = ancestry(plan, parent(plan, nid))
             .filter_map(|id| {
                 let ancestor = plan.node(id);
                 let binding = style(plan, &ancestor, StyleId::TextColor)?;
                 let index = id.0 as usize;
                 let token = colors[index]
-                    .get_or_insert_with(|| ink_token(plan, &binding, &scope(ancestor.arm)));
+                    .get_or_insert_with(|| ink_token(plan, &binding, &scope(plan.node_arm(id))));
                 Some((index, *token))
             })
             .collect();
@@ -285,7 +283,7 @@ pub(crate) fn ink_reach(plan: &Plan) -> Lowered<Vec<Ink>> {
         }
         let mut themed = false;
         let tuples = varies
-            .then(|| compose(plan, NodesId(site as u32), &scope(node.arm)))
+            .then(|| compose(plan, nid, &scope(node_arm)))
             .transpose()?
             .map_or_else(Tuples::new, |(_, set)| set);
         for (ancestor, token) in path.into_iter().rev() {

@@ -290,8 +290,44 @@ mod checks {
         assert!(plan.redecode().is_ok());
         // Hand-built cycle: the first use moves into the definition it names.
         let def_arm = plan.component_defs[0].arm;
-        plan.component_uses[0].parent = None;
-        plan.component_uses[0].arm = Some(def_arm);
+        let view = exact_plan::PlanView::new(&plan);
+        let nodes: Vec<_> = (0..plan.nodes.len())
+            .map(|i| {
+                let id = exact_plan::NodesId(i as u32);
+                exact_plan::SitePlacement {
+                    parent: view.node_parent(id),
+                    arm: view.node_arm(id),
+                    order: view.node_order(id),
+                }
+            })
+            .collect();
+        let regions: Vec<_> = (0..plan.regions.len())
+            .map(|i| {
+                let id = exact_plan::RegionsId(i as u32);
+                (
+                    exact_plan::SitePlacement {
+                        parent: view.region_parent(id),
+                        arm: view.region_arm(id),
+                        order: view.region_order(id),
+                    },
+                    view.region_arms(id).to_vec(),
+                )
+            })
+            .collect();
+        let mut uses: Vec<_> = (0..plan.component_uses.len())
+            .map(|i| {
+                let id = exact_plan::ComponentUsesId(i as u32);
+                exact_plan::SitePlacement {
+                    parent: view.component_use_parent(id),
+                    arm: view.component_use_arm(id),
+                    order: view.component_use_order(id),
+                }
+            })
+            .collect();
+        uses[0].parent = None;
+        uses[0].arm = Some(def_arm);
+        plan.view =
+            exact_plan::Rows::from(exact_plan::build_view_from_upward(&nodes, &regions, &uses));
         let err = plan.redecode().expect_err("a cyclic use must be refused");
         let said = format!("{err:?}");
         assert!(

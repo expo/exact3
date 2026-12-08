@@ -318,6 +318,7 @@ pub(super) fn scene<const SELECT: u32>(
     defer_properties: bool,
     nodes: &[NodesId],
 ) -> Result<Vec<u8>, String> {
+    let placements = node_placements(p);
     let mut indices = vec![0; p.nodes.len()];
     let mut program = LayoutProgram::new(space);
     for (index, &id) in nodes.iter().enumerate() {
@@ -327,11 +328,11 @@ pub(super) fn scene<const SELECT: u32>(
             return Err(key);
         };
         indices[id.0 as usize] = index as u32;
-        let parent = n.parent.map(|p| indices[p.0 as usize]);
+        let parent = placements[id.0 as usize].0.map(|p| indices[p.0 as usize]);
         let mut text = None;
         let mut rules = vec![StyleRule::initial_content_box()];
         if SELECT & crate::PROPERTY_WORDS != 0 {
-            crate::tags::defaults(p, &n, &mut rules);
+            crate::tags::defaults(p, id, &n, &mut rules);
         }
         for binding_id in n.bindings.iter() {
             let b = p.binding(binding_id);
@@ -392,6 +393,108 @@ pub(super) fn scene<const SELECT: u32>(
         .map_err(|e| format!("core descriptor: {e:?}"))
 }
 
+/// Lightweight zero-`BTreeMap` view index derived in one linear pass over `p.view`.
+pub(crate) struct StaticView {
+    pub(crate) node_parent: Vec<Option<NodesId>>,
+    pub(crate) node_arm: Vec<Option<exact_plan::ArmsId>>,
+    pub(crate) node_order: Vec<u32>,
+    pub(crate) region_parent: Vec<Option<NodesId>>,
+    pub(crate) region_arm: Vec<Option<exact_plan::ArmsId>>,
+}
+
+impl StaticView {
+    pub(crate) fn new(p: &Plan) -> Self {
+        let mut node_parent = vec![None; p.nodes.len()];
+        let mut node_arm = vec![None; p.nodes.len()];
+        let mut node_order = vec![0u32; p.nodes.len()];
+        let mut region_parent = vec![None; p.regions.len()];
+        let mut region_arm = vec![None; p.regions.len()];
+        let mut stack: Vec<(
+            exact_plan::ViewKind,
+            u32,
+            u32,
+            Option<exact_plan::ArmsId>,
+            u32,
+        )> = Vec::new();
+        let mut root_order: u32 = 0;
+        for (idx, row) in p.view.iter().enumerate() {
+            let i = idx as u32;
+            while stack.last().is_some_and(|&(_, _, end, _, _)| end <= i) {
+                stack.pop();
+            }
+            let (parent, arm, order) = match stack.last_mut() {
+                None => {
+                    let ord = root_order;
+                    root_order += 1;
+                    (None, None, ord)
+                }
+                Some(top) => {
+                    let ord = top.4;
+                    top.4 += 1;
+                    match top.0 {
+                        exact_plan::ViewKind::Node => (Some(NodesId(top.1)), top.3, ord),
+                        exact_plan::ViewKind::Arm => (None, Some(exact_plan::ArmsId(top.1)), ord),
+                        _ => (None, top.3, ord),
+                    }
+                }
+            };
+            match row.kind {
+                exact_plan::ViewKind::Node if (row.payload as usize) < node_parent.len() => {
+                    let id = row.payload as usize;
+                    node_parent[id] = parent;
+                    node_arm[id] = arm;
+                    node_order[id] = order;
+                }
+                exact_plan::ViewKind::Region if (row.payload as usize) < region_parent.len() => {
+                    let id = row.payload as usize;
+                    region_parent[id] = parent;
+                    region_arm[id] = arm;
+                }
+                _ => {}
+            }
+            let next_arm = if row.kind == exact_plan::ViewKind::Arm {
+                Some(exact_plan::ArmsId(row.payload))
+            } else {
+                arm
+            };
+            stack.push((row.kind, row.payload, row.subtree_end, next_arm, 0));
+        }
+        Self {
+            node_parent,
+            node_arm,
+            node_order,
+            region_parent,
+            region_arm,
+        }
+    }
+
+    pub(crate) fn layout_parent(&self, p: &Plan, node: NodesId) -> Option<NodesId> {
+        let mut parent = self.node_parent.get(node.0 as usize).copied().flatten();
+        let mut arm = self.node_arm.get(node.0 as usize).copied().flatten();
+        while parent.is_none() {
+            let rid = p.arm(arm?).region.0 as usize;
+            parent = self.region_parent.get(rid).copied().flatten();
+            arm = self.region_arm.get(rid).copied().flatten();
+        }
+        parent
+    }
+}
+
+/// Extract `(direct_parent_node, in_arm, sibling_order)` for every node directly
+/// from `p.view` in one linear stack scan (zero `BTreeMap` in `hello_core`).
+pub(crate) fn node_placements(p: &Plan) -> Vec<(Option<NodesId>, bool, u32)> {
+    let view = StaticView::new(p);
+    (0..p.nodes.len())
+        .map(|i| {
+            (
+                view.node_parent[i],
+                view.node_arm[i].is_some(),
+                view.node_order[i],
+            )
+        })
+        .collect()
+}
+
 /// Parents precede children, with siblings in declared order on the validated plan.
 pub fn mount_order(p: &Plan, regions: Option<crate::RegionLinks>) -> Vec<NodesId> {
     schedule(p, regions).0
@@ -404,11 +507,11 @@ pub(super) fn schedule(
     regions: Option<crate::RegionLinks>,
 ) -> (Vec<NodesId>, Option<(NodesId, usize)>) {
     let span = regions.and_then(|r| (r.interval)(p));
-    let nodes = p
-        .nodes
-        .iter()
+    let placements = node_placements(p);
+    let nodes = placements
+        .into_iter()
         .enumerate()
-        .filter(|(_, n)| n.arm.is_none())
-        .map(|(i, n)| (NodesId(i as u32), n.parent, n.order));
+        .filter(|(_, (_, in_arm, _))| !*in_arm)
+        .map(|(i, (parent, _, order))| (NodesId(i as u32), parent, order));
     exact_core::keyed::schedule::schedule(nodes, span)
 }

@@ -843,6 +843,7 @@ where
             .snapshot_runner()
             .ok()
             .map_or_else(BTreeSet::new, |runner| runner.active_regions());
+        let view = exact_plan::PlanView::new(plan);
         let mut out = Vec::new();
         let mut files = Vec::new();
         for node in declared {
@@ -851,13 +852,17 @@ where
                 let arm = scope.id;
                 let region = plan.arm(arm).region;
                 let r = plan.region(region);
-                let index = r.arms.iter().position(|a| a == arm).unwrap_or(0);
+                let index = view
+                    .region_arms(region)
+                    .iter()
+                    .position(|&a| a == arm)
+                    .unwrap_or(0);
                 let reads =
                     subject_reads(plan, &node, r.subject, &node.arms()[..depth], &frame_reads);
                 if live.contains(&(region, index, scope.use_id)) {
                     frame_reads.push(match r.kind {
                         RegionKind::Each | RegionKind::CollectionEach | RegionKind::Match => reads,
-                        RegionKind::When => Vec::new(),
+                        RegionKind::When | RegionKind::WithContext => Vec::new(),
                     });
                     continue;
                 }
@@ -867,6 +872,7 @@ where
                     (RegionKind::Each | RegionKind::CollectionEach, _) => ("list", "empty"),
                     (RegionKind::Match, 0) => ("match", "none"),
                     (RegionKind::Match, _) => ("match", "some"),
+                    (RegionKind::WithContext, _) => ("context", "inactive"),
                 };
                 let caller = node.use_id.and_then(|id| {
                     let source = if let Some(uses) = &dev.locations.uses {

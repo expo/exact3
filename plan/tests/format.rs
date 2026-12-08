@@ -145,7 +145,6 @@ fn a_static_plan_lends_pools_and_rows_until_mutated() {
     binding.written = false;
     plan.bindings.to_mut().push(binding);
     plan.nodes.to_mut()[1].bindings.len = 2;
-    plan.nodes.to_mut()[1].order = 0x1234_5678;
     plan.nodes.to_mut()[1].node_type = 0xab;
     plan.validate().unwrap();
     let bytes: &'static [u8] = plan.encode().leak();
@@ -157,10 +156,13 @@ fn a_static_plan_lends_pools_and_rows_until_mutated() {
     assert_eq!(decoded.structure(), owned.structure());
     assert!(decoded.bindings.is_lent());
     assert!(decoded.nodes.is_lent());
+    assert!(decoded.view.is_lent());
     assert!(!owned.bindings.is_lent());
     assert!(!owned.nodes.is_lent());
+    assert!(!owned.view.is_lent());
     assert!(!plan.bindings.is_lent());
     assert!(!plan.nodes.is_lent());
+    assert!(!plan.view.is_lent());
     assert!(!decoded.data.is_empty());
     assert!(matches!(decoded.data, std::borrow::Cow::Borrowed(_)));
     assert!(bytes.as_ptr_range().contains(&decoded.data.as_ptr()));
@@ -189,10 +191,10 @@ fn a_static_plan_lends_pools_and_rows_until_mutated() {
     edited.bindings.to_mut()[0].written = false;
     assert!(!edited.bindings.is_lent());
     assert!(edited.nodes.is_lent());
-    edited.nodes.to_mut()[0].order = 7;
+    edited.nodes.to_mut()[0].node_type = 7;
     assert!(!edited.nodes.is_lent());
     assert!(decoded.binding(exact_plan::BindingsId(0)).written);
-    assert_eq!(decoded.node(exact_plan::NodesId(0)).order, 0);
+    assert_eq!(decoded.node(exact_plan::NodesId(0)).node_type, 0);
     assert_ne!(edited, decoded);
     edited.validate().unwrap();
     assert_eq!(Plan::decode(&edited.encode()).unwrap(), edited);
@@ -237,7 +239,6 @@ fn static_decode_refuses_truncation_corrupt_rows_and_bad_references() {
     let mut other = plan.clone();
     other.bindings.to_mut()[0].kind = BindingKind::Style;
     other.bindings.to_mut()[0].written = false;
-    other.nodes.to_mut()[0].parent = Some(exact_plan::NodesId(1));
     other.nodes.to_mut()[0].bindings.len = 1;
     let other = other.encode();
     for at in (0..bytes.len()).filter(|&i| bytes[i] != other[i]) {
@@ -250,11 +251,15 @@ fn static_decode_refuses_truncation_corrupt_rows_and_bad_references() {
             "byte {at}"
         );
     }
-    let mut cycle = plan;
-    cycle.nodes.to_mut()[0].parent = Some(exact_plan::NodesId(1));
+    let mut bad_view = plan;
+    bad_view.view.to_mut()[0].subtree_end = 0;
     assert!(matches!(
-        Plan::decode_static(cycle.encode().leak()),
-        Err(PlanError::SiteTooDeep { .. })
+        Plan::decode_static(bad_view.encode().leak()),
+        Err(PlanError::BadReference {
+            table: "view",
+            field: "subtree_end",
+            ..
+        })
     ));
 }
 
@@ -709,11 +714,22 @@ fn control_flow_is_forward_only_and_instruction_aligned() {
 fn region_topology_and_timer_progress_are_validated() {
     let plan = sample();
     let mut no_arms = plan.clone();
-    no_arms.regions[0].arms.len = 0;
+    no_arms.regions.push(exact_plan::RegionsRow {
+        kind: RegionKind::When,
+        subject: plan.regions[0].subject,
+        key: plan.regions[0].key,
+    });
+    let new_reg = no_arms.regions.len() as u32 - 1;
+    let end = no_arms.view.len() as u32 + 1;
+    no_arms.view.to_mut().push(exact_plan::ViewRow {
+        kind: exact_plan::ViewKind::Region,
+        payload: new_reg,
+        subtree_end: end,
+    });
     assert!(matches!(
         no_arms.validate(),
         Err(PlanError::RegionArms {
-            region: 0,
+            region: 1,
             kind: RegionKind::When,
             arms: 0
         })
@@ -722,13 +738,19 @@ fn region_topology_and_timer_progress_are_validated() {
     stolen.arms[0].region = exact_plan::RegionsId(0);
     stolen.regions.push(exact_plan::RegionsRow {
         kind: RegionKind::Each,
-        parent: None,
-        arm: None,
-        order: 9,
         subject: plan.regions[0].subject,
         key: plan.regions[0].key,
-        arms: exact_plan::ArmsRange { start: 0, len: 1 },
     });
+    let stolen_reg = stolen.regions.len() as u32 - 1;
+    // Move arm 0 under `stolen_reg` in `view` while `arms[0].region` still points to region 0.
+    let mut rows: Vec<exact_plan::ViewRow> = stolen.view.iter().collect();
+    if let Some(pos) = rows
+        .iter()
+        .position(|r| r.kind == exact_plan::ViewKind::Region && r.payload == 0)
+    {
+        rows[pos].payload = stolen_reg;
+    }
+    stolen.view = exact_plan::Rows::from(rows);
     assert!(matches!(
         stolen.validate(),
         Err(PlanError::ArmOwner { arm: 0 })
@@ -929,11 +951,16 @@ fn sites_nest_at_most_max_site_depth_and_types_never_contain_themselves() {
         deep(MAX_SITE_DEPTH + 1),
         Err(PlanError::SiteTooDeep { table: "nodes", .. })
     ));
-    let mut cycle = deep(2).unwrap();
-    cycle.nodes.to_mut()[0].parent = Some(exact_plan::NodesId(1));
+    let mut crossing = deep(3).unwrap();
+    crossing.view.to_mut()[0].subtree_end = 2;
+    crossing.view.to_mut()[1].subtree_end = 3;
     assert!(matches!(
-        cycle.validate(),
-        Err(PlanError::SiteTooDeep { .. })
+        crossing.validate(),
+        Err(PlanError::BadReference {
+            table: "view",
+            field: "subtree_end",
+            ..
+        })
     ));
 
     let mut b = PlanBuilder::new(0, 1);
@@ -1069,10 +1096,13 @@ fn a_plan_without_compiled_values_keeps_every_other_data_range() {
 /// LLP 1228.001 D1/D2 appends `CollectionWrite(u16)`, `CollectionStatus(u16)`,
 /// `StoreLocal(u16)`, `AbortTurn`, and sparse Format-7 collection tables (`0 B` on
 /// non-collection plans).
+/// LLP 1228.002 D4 drops upward `(parent, arm, order)` and `RegionsRow.arms` and
+/// adds the canonical pre-order `view` stream (`ViewKind`, `payload`, `subtree_end`)
+/// plus `RegionKind::WithContext`.
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0x4e8452a9ebfbcb58,
+        FORMAT_DIGEST, 0x64cb6631e8ed6725,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
 }

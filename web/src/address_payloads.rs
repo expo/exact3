@@ -21,8 +21,7 @@ fn parameter(plan: &exact_plan::Plan, handler: &HandlersRow, offset: usize) -> O
 
 fn path<'p>(plan: &'p Plan, target: NodesId) -> impl Iterator<Item = NodesId> + 'p {
     std::iter::successors(Some(target), |&site| {
-        let node = plan.node(site);
-        containing_node(plan, node.parent, node.arm)
+        containing_node(plan, plan.node_parent(site), plan.node_arm(site))
     })
 }
 
@@ -150,8 +149,7 @@ fn connect(
     code: Code,
     parameter: Parameter,
 ) -> Result<(), String> {
-    let node = plan.node(site);
-    let scope = graph.site_scope(plan, node.parent, node.arm);
+    let scope = graph.site_scope(plan, plan.node_parent(site), plan.node_arm(site));
     let value = graph.code(plan, code, 0, scope, None)?;
     graph.edge(value, graph.actions[parameter.0].params + parameter.1);
     Ok(())
@@ -178,7 +176,7 @@ pub(super) fn attach(graph: &mut Graph, plan: &Plan) -> Result<(), String> {
                 continue;
             };
             match row.carried {
-                Carried::Scroll => scroll_key(graph, plan, site, &node, &handler)?,
+                Carried::Scroll => scroll_key(graph, plan, site, &handler)?,
                 Carried::None
                 | Carried::Text
                 | Carried::Control
@@ -225,7 +223,6 @@ fn scroll_key(
     graph: &mut Graph,
     plan: &Plan,
     site: NodesId,
-    node: &NodesRow,
     handler: &HandlersRow,
 ) -> Result<(), String> {
     let Some((action, parameter)) = parameter(plan, handler, 2) else {
@@ -233,11 +230,15 @@ fn scroll_key(
     };
     if crate::list_window::pitch(plan, site).is_some_and(|window| window.scroll) {
         // Window admission selects a single keyed repetition owned by this list.
-        let (_, region) = plan
-            .regions_at(Some(site), node.arm)
+        let (rid, region) = plan
+            .regions_at(Some(site), plan.node_arm(site))
             .next()
             .ok_or("a windowed scroll record needs its keyed list")?;
-        let scope = graph.scope(region.arms.iter().next());
+        let scope = graph.scope(
+            plan.region_arms(exact_plan::RegionsId(rid as u32))
+                .first()
+                .copied(),
+        );
         let key = graph.code(plan, region.key, 0, scope, None)?;
         graph.edge(key, graph.actions[action].params + parameter);
     }

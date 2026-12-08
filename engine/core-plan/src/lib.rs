@@ -1223,13 +1223,15 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             }
         }
     }
+    let view = translate::StaticView::new(p);
     let mut boxes = Vec::with_capacity(p.nodes.len());
     let mut children = vec![0usize; p.nodes.len()];
-    for (index, n) in p.nodes.iter().enumerate() {
+    for index in 0..p.nodes.len() {
+        let nid = exact_plan::NodesId(index as u32);
         if SELECT & LISTS != 0 && links.property_mask & LISTS != 0 {
-            lists::inspect::<SELECT>(p, exact_plan::NodesId(index as u32), links, &mut mapped);
+            lists::inspect::<SELECT>(p, nid, links, &mut mapped);
         }
-        if let Some(parent) = n.parent {
+        if let Some(parent) = view.node_parent[index] {
             children[parent.0 as usize] += 1;
         }
     }
@@ -1268,7 +1270,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         }
         #[cfg(exact_native)]
         if p.router.is_some()
-            && n.parent.is_some_and(|id| {
+            && view.node_parent[i].is_some_and(|id| {
                 p.node(id).bindings.iter().any(|id| {
                     let b = p.binding(id);
                     b.kind == BindingKind::Prop
@@ -1287,7 +1289,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             mapped("layout.covered-header".into(), 1);
         }
         if SELECT & PROPERTY_WORDS != 0 {
-            tags::inspect(p, &n, &mut mapped);
+            tags::inspect(p, exact_plan::NodesId(i as u32), &n, &mut mapped);
         }
         let key = ordinal("node", catalog::NODES, n.node_type.into());
         let text = matches!(lookup(&key), Some(Lower::Node(k)) if k.is_text());
@@ -1313,7 +1315,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
             }
         }
         mapped(key, 1);
-        mapped("nodes.arm".into(), usize::from(n.arm.is_some()));
+        mapped("nodes.arm".into(), usize::from(view.node_arm[i].is_some()));
         mapped("nodes.surface".into(), usize::from(n.surface.is_some()));
         if clips.is_none() && sites::needs_clips(p, &n) {
             mapped("layout.clips-unlinked".into(), 1);
@@ -1387,8 +1389,10 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
                 written: binding.written,
             }
         });
-        let parent = exact_core_regions::template::layout_parent;
-        let direct_child = parent(p, &n).is_none_or(|id| parent(p, &p.node(id)).is_none());
+        let nid = exact_plan::NodesId(i as u32);
+        let direct_child = view
+            .layout_parent(p, nid)
+            .is_none_or(|id| view.layout_parent(p, id).is_none());
         let mut box_style =
             BoxStyle::inspect(kind, direct_child, declarations, |key| mapped(key, 1));
         for id in n.bindings.iter() {
@@ -1401,8 +1405,8 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         boxes.push(box_style);
     }
     let layout_parent = |i: usize| {
-        let n = p.node(exact_plan::NodesId(i as u32));
-        exact_core_regions::template::layout_parent(p, &n).map(|id| id.0 as usize)
+        view.layout_parent(p, exact_plan::NodesId(i as u32))
+            .map(|id| id.0 as usize)
     };
     style_selection::positioned_gaps::<SELECT>(p, links, &boxes, &children, layout_parent, |key| {
         mapped(key.into(), 1)
@@ -1418,14 +1422,10 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
     });
     tree_gaps(
         &boxes,
-        |i| {
-            p.node(exact_plan::NodesId(i as u32))
-                .parent
-                .map(|n| n.0 as usize)
-        },
-        p.regions
+        |i| view.node_parent[i].map(|n| n.0 as usize),
+        view.region_parent
             .iter()
-            .filter_map(|r| r.parent.map(|n| n.0 as usize)),
+            .filter_map(|p| p.map(|n| n.0 as usize)),
         cfg!(not(target_os = "ios")),
         |key| mapped(key.into(), 1),
     );

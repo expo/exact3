@@ -7,7 +7,7 @@
 use crate::{err, LowerError, Lowerer};
 use contract_syntax::{Attr, Component, Expr, Node, Span};
 use contract_types::Checked;
-use exact_plan::{ArgsRange, ArmsId, ComponentDefsId, ComponentUsesRow, DerivesId, DerivesRange};
+use exact_plan::{ArmsId, ComponentDefsId, DerivesId, DerivesRange};
 use exact_plan::{NodesId, RegionKind, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -876,16 +876,7 @@ impl<'a> Lowerer<'a> {
             };
             codes.push(self.expr_code(&arg.value, scope, locals)?);
         }
-        self.b.component_use(
-            ComponentUsesRow {
-                def: id,
-                parent,
-                arm,
-                order,
-                args: ArgsRange::default(),
-            },
-            &codes,
-        );
+        self.b.component_use(id, parent, arm, order, &codes);
         if let Some(sites) = self.sites.as_mut().filter(|sites| sites.capture_uses) {
             let end = sites.extents.get(&span).copied().unwrap_or(span);
             sites.component_uses.push((span, end));

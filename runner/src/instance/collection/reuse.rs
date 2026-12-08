@@ -95,7 +95,7 @@ impl Reuse {
         let mut this = Self::default();
         let mut regions = Vec::new();
         let mut stack: Vec<Site> = sites
-            .children(None, plan.region(region).arms.iter().next())
+            .children(None, sites.view().region_arms(region).first().copied())
             .iter()
             .map(|(_, s)| *s)
             .collect();
@@ -105,12 +105,12 @@ impl Reuse {
                     if site_refused(plan, node) {
                         this.refused.insert(node);
                     }
-                    let arm = plan.node(node).arm;
+                    let arm = sites.view().node_arm(node);
                     stack.extend(sites.children(Some(node), arm).iter().map(|(_, s)| *s));
                 }
                 Site::Region(inner) => {
                     regions.push(inner);
-                    for arm in plan.region(inner).arms.iter() {
+                    for &arm in sites.view().region_arms(inner) {
                         stack.extend(sites.children(None, Some(arm)).iter().map(|(_, s)| *s));
                     }
                 }
@@ -321,7 +321,7 @@ impl Collection {
             row: Some(slots.clone()),
         };
         let inner = with_frame(frames, row.frame.clone());
-        let arm = plan.region(self.region).arms.iter().next();
+        let arm = u.sites.view().region_arms(self.region).first().copied();
         for (i, s) in plan.slots.iter().enumerate() {
             if s.owner.is_some() && s.owner == arm {
                 let value = u
@@ -331,10 +331,9 @@ impl Collection {
                     .map_err(|e| {
                         e.at_view(
                             self.view,
-                            u.env
-                                .plan
-                                .region(self.region)
-                                .parent
+                            u.sites
+                                .view()
+                                .region_parent(self.region)
                                 .expect("collection parent"),
                         )
                     })?;

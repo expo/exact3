@@ -86,7 +86,7 @@ pub(crate) fn dead_length_arms<'a>(plan: &'a Plan<'_>) -> &'a BTreeSet<ArmsId> {
         {
             let constants = Plan::new(plan);
             let scope = Scope::default();
-            for region in &plan.regions {
+            for (id, region) in plan.regions.iter().enumerate() {
                 let selected = match (
                     region.kind,
                     crate::expr::constant(&constants, region.subject, &scope),
@@ -99,9 +99,9 @@ pub(crate) fn dead_length_arms<'a>(plan: &'a Plan<'_>) -> &'a BTreeSet<ArmsId> {
                     _ => continue,
                 };
                 dead.extend(
-                    region
-                        .arms
+                    plan.region_arms(exact_plan::RegionsId(id as u32))
                         .iter()
+                        .copied()
                         .enumerate()
                         .filter_map(|(index, arm)| (selected != Some(index)).then_some(arm)),
                 );
@@ -111,22 +111,21 @@ pub(crate) fn dead_length_arms<'a>(plan: &'a Plan<'_>) -> &'a BTreeSet<ArmsId> {
     })
 }
 
-pub(crate) fn dead_length_site(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+pub(crate) fn dead_length_site(plan: &Plan, site: NodesId) -> bool {
     let dead = dead_length_arms(plan);
     if dead.is_empty() {
         return false;
     }
-    let (mut parent, mut arm) = (node.parent, node.arm);
+    let (mut parent, mut arm) = (plan.node_parent(site), plan.node_arm(site));
     loop {
         if let Some(id) = parent {
-            let parent_node = plan.node(id);
-            (parent, arm) = (parent_node.parent, parent_node.arm);
+            (parent, arm) = (plan.node_parent(id), plan.node_arm(id));
         } else if let Some(id) = arm {
             if dead.contains(&id) {
                 return true;
             }
-            let region = plan.region(plan.arm(id).region);
-            (parent, arm) = (region.parent, region.arm);
+            let rid = plan.arm(id).region;
+            (parent, arm) = (plan.region_parent(rid), plan.region_arm(rid));
         } else {
             return false;
         }
@@ -139,23 +138,24 @@ pub(crate) fn containing_node(
     mut arm: Option<ArmsId>,
 ) -> Option<NodesId> {
     while parent.is_none() {
-        let region = plan.region(plan.arm(arm?).region);
-        (parent, arm) = (region.parent, region.arm);
+        let rid = plan.arm(arm?).region;
+        (parent, arm) = (plan.region_parent(rid), plan.region_arm(rid));
     }
     parent
 }
 
 pub(crate) fn reachable_length(plan: &Plan) -> bool {
     use exact_kernel::NodeType;
-    plan.nodes.iter().any(|node| {
+    plan.nodes.iter().enumerate().any(|(i, node)| {
+        let nid = NodesId(i as u32);
         node.bindings
             .iter()
             .any(|id| live_length(plan, &plan.binding(id)))
-            && !dead_length_site(plan, &node)
-            && std::iter::successors(Some(node), |node| {
-                containing_node(plan, node.parent, node.arm).map(|id| plan.node(id))
+            && !dead_length_site(plan, nid)
+            && std::iter::successors(Some(nid), |&id| {
+                containing_node(plan, plan.node_parent(id), plan.node_arm(id))
             })
-            .all(|node| node.node_type != NodeType::Head as u8)
+            .all(|id| plan.node(id).node_type != NodeType::Head as u8)
     })
 }
 
@@ -195,8 +195,10 @@ pub(crate) fn selection_by(plan: &Plan, controls: fn(&Plan) -> bool) -> (bool, b
                         || crate::derive::string_checks(plan, d.body))
             })
         || crate::derive::needs_transaction(plan);
-    let retained = plan.regions.iter().any(|r| {
-        r.kind == exact_plan::RegionKind::Each && crate::regions::included(plan, r.parent, r.arm)
+    let retained = plan.regions.iter().enumerate().any(|(i, r)| {
+        let rid = exact_plan::RegionsId(i as u32);
+        r.kind == exact_plan::RegionKind::Each
+            && crate::regions::included(plan, plan.region_parent(rid), plan.region_arm(rid))
     });
     (derive, derive || retained || controls(plan))
 }
@@ -204,9 +206,10 @@ pub(crate) fn scoped(plan: &Plan) -> bool {
     plan.facts.cold_region.is_none()
         && plan.facts.binding_graph.get()
         && (plan.slots.iter().any(|s| s.owner.is_some())
-            || plan.regions.iter().any(|r| {
+            || plan.regions.iter().enumerate().any(|(i, r)| {
+                let rid = exact_plan::RegionsId(i as u32);
                 r.kind == exact_plan::RegionKind::Each
-                    && crate::regions::included(plan, r.parent, r.arm)
+                    && crate::regions::included(plan, plan.region_parent(rid), plan.region_arm(rid))
             })
             || crate::leaf_updates::flat_controls(plan)
                 && !crate::leaf_updates::slots(plan).is_empty())
@@ -587,26 +590,28 @@ fn codes_where(
 ) -> (Vec<Code>, bool) {
     let mut all = vec![];
     let mut navigation = false;
-    for (id, node) in plan
-        .nodes_at(parent, arm)
-        .filter(|(_, n)| crate::regions::included(plan, n.parent, n.arm))
-    {
-        all.extend(node_inputs(plan, NodesId(id as u32)));
+    for (id, node) in plan.nodes_at(parent, arm).filter(|(id, _)| {
+        let nid = NodesId(*id as u32);
+        crate::regions::included(plan, plan.node_parent(nid), plan.node_arm(nid))
+    }) {
+        let nid = NodesId(id as u32);
+        all.extend(node_inputs(plan, nid));
         navigation |= node.bindings.iter().any(|b| {
             let b = plan.binding(b);
             b.kind == exact_plan::BindingKind::Prop
                 && b.id == exact_kernel::PropId::NavigationKey as u16
         });
-        let (child, nav) = codes_where(plan, Some(NodesId(id as u32)), arm, selected);
+        let (child, nav) = codes_where(plan, Some(nid), arm, selected);
         all.extend(child);
         navigation |= nav;
     }
-    for (_, r) in plan
-        .regions_at(parent, arm)
-        .filter(|(_, r)| crate::regions::included(plan, r.parent, r.arm))
-    {
+    for (id, r) in plan.regions_at(parent, arm).filter(|(id, _)| {
+        let rid = exact_plan::RegionsId(*id as u32);
+        crate::regions::included(plan, plan.region_parent(rid), plan.region_arm(rid))
+    }) {
+        let rid = exact_plan::RegionsId(id as u32);
         all.extend([r.subject, r.key]);
-        for arm in r.arms.iter().filter(|arm| selected(*arm)) {
+        for &arm in plan.region_arms(rid).iter().filter(|&&arm| selected(arm)) {
             let (child, nav) = codes_where(plan, None, Some(arm), selected);
             all.extend(child);
             navigation |= nav;
@@ -641,9 +646,10 @@ pub(crate) fn row(
     if !plan.facts.binding_graph.get() {
         return Ok(row);
     }
-    let node = plan.node(NodesId(id as u32));
-    let (mut all, navigation) = codes(plan, Some(NodesId(id as u32)), node.arm);
-    all.extend(node_inputs(plan, NodesId(id as u32)));
+    let nid = NodesId(id as u32);
+    let node = plan.node(nid);
+    let (mut all, navigation) = codes(plan, Some(nid), plan.node_arm(nid));
+    all.extend(node_inputs(plan, nid));
     // Selection reads option values and implicit labels as well as its own model.
     let own = node
         .bindings
@@ -744,8 +750,8 @@ pub(crate) fn options(
     if !plan.facts.binding_graph.get() {
         return Ok(children);
     }
-    let node = plan.node(NodesId(id as u32));
-    let (all, navigation) = codes(plan, Some(NodesId(id as u32)), node.arm);
+    let nid = NodesId(id as u32);
+    let (all, navigation) = codes(plan, Some(nid), plan.node_arm(nid));
     let fast = crate::leaf_updates::indices(plan, &all);
     let mut deps = subtree_inputs(plan, all, scope, navigation)?;
     for slot in fast {
@@ -771,8 +777,10 @@ pub(crate) fn hidden(
         return Ok(body);
     }
     plan.facts.covered_regions.set(true);
-    let node = plan.node(NodesId(id as u32));
-    let (codes, navigation) = codes(plan, Some(NodesId(id as u32)), node.arm);
+    let nid = NodesId(id as u32);
+    let node = plan.node(nid);
+    let node_arm = plan.node_arm(nid);
+    let (codes, navigation) = codes(plan, Some(nid), node_arm);
     let mut deps = inputs(plan, codes, scope)?;
     if plan.router.is_some() && navigation {
         deps.push("nav".into());
@@ -790,7 +798,7 @@ pub(crate) fn hidden(
         ..Default::default()
     };
     let collect = |membership: &mut members::Membership| {
-        members::tree(plan, Some(NodesId(id as u32)), node.arm, scope, membership)
+        members::tree(plan, Some(nid), node_arm, scope, membership)
             .map(|(rows, _)| format!("[{}]", rows.join(",")))
     };
     let mut members = (scoped(plan) && plan.router.is_some())

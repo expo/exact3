@@ -212,6 +212,7 @@ impl<S: Answering> Interim<S> {
             .runner
             .as_ref()
             .map_or_else(Default::default, Runner::active_regions);
+        let view = exact_plan::PlanView::new(plan);
         let mut out = vec![];
         let mut files = Vec::new();
         for node in declared {
@@ -220,12 +221,16 @@ impl<S: Answering> Interim<S> {
                 let arm = scope.id;
                 let region = plan.arm(arm).region;
                 let r = plan.region(region);
-                let index = r.arms.iter().position(|a| a == arm).unwrap_or(0);
+                let index = view
+                    .region_arms(region)
+                    .iter()
+                    .position(|&a| a == arm)
+                    .unwrap_or(0);
                 let reads = reads(plan, &node, r.subject, &node.arms()[..depth], &frame_reads);
                 if live.contains(&(region, index, scope.use_id)) {
                     frame_reads.push(match r.kind {
                         RegionKind::Each | RegionKind::CollectionEach | RegionKind::Match => reads,
-                        RegionKind::When => Vec::new(),
+                        RegionKind::When | RegionKind::WithContext => Vec::new(),
                     });
                     continue;
                 }
@@ -235,6 +240,7 @@ impl<S: Answering> Interim<S> {
                     (RegionKind::Each | RegionKind::CollectionEach, _) => ("list", "empty"),
                     (RegionKind::Match, 0) => ("match", "none"),
                     (RegionKind::Match, _) => ("match", "some"),
+                    (RegionKind::WithContext, _) => ("context", "inactive"),
                 };
                 let (site, region) = (u64::from(node.node.0), u64::from(region.0));
                 let caller = node.use_id.and_then(|id| {

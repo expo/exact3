@@ -152,7 +152,8 @@ fn indefinite_flex_row(p: &Plan, id: NodesId) -> bool {
 }
 
 fn box_shape(p: &Plan, id: NodesId, window: bool, count: &mut impl FnMut(String, usize)) {
-    let parent = exact_core_regions::template::layout_parent(p, &p.node(id));
+    let view = exact_plan::PlanView::new(p);
+    let parent = view.layout_parent(p, id);
     let display = parent.and_then(|id| style(p, id, StyleId::Display));
     let flex = display.is_some_and(|b| !every_value(p, &b, |v| v.as_str() != Some("flex")));
     let horizontal = flex && parent.is_some_and(|id| horizontal_direction(p, id));
@@ -175,11 +176,12 @@ fn box_shape(p: &Plan, id: NodesId, window: bool, count: &mut impl FnMut(String,
     if !window && (horizontal || possibly_zero) && !positive_width(id) {
         // A zero-area child cannot supply a scrollable overflow rectangle. Its
         // height still contributes to the current engine's eager content size.
-        if p.regions.iter().any(|r| r.parent == Some(id))
-            || p.nodes
-                .iter()
-                .enumerate()
-                .any(|(i, n)| n.parent == Some(id) && !positive_width(NodesId(i as u32)))
+        if (0..p.regions.len())
+            .any(|ri| view.region_parent(exact_plan::RegionsId(ri as u32)) == Some(id))
+            || (0..p.nodes.len()).any(|i| {
+                let nid = NodesId(i as u32);
+                view.node_parent(nid) == Some(id) && !positive_width(nid)
+            })
         {
             count("list.eager-cross-size".into(), 1);
         }
@@ -356,26 +358,22 @@ pub(super) fn inspect<const SELECT: u32>(
     if let Err(reason) = Options::read(p, id) {
         count(reason.into(), 1);
     }
-    let mut content = p.regions.iter().filter(|r| r.parent == Some(id));
+    let view = exact_plan::PlanView::new(p);
+    let mut content = (0..p.regions.len())
+        .map(|ri| exact_plan::RegionsId(ri as u32))
+        .filter(|&rid| view.region_parent(rid) == Some(id));
     let row = content
         .next()
-        .filter(|r| r.kind == RegionKind::Each && r.arms.len == 1);
+        .filter(|&rid| p.region(rid).kind == RegionKind::Each && view.region_arms(rid).len() == 1);
     if links.regions.is_none_or(|r| r.kept.is_none())
         || row.is_none()
         || content.next().is_some()
-        || p.nodes.iter().any(|c| c.parent == Some(id))
+        || (0..p.nodes.len()).any(|ni| view.node_parent(NodesId(ni as u32)) == Some(id))
     {
         count("list.window-content".into(), 1);
-    } else if let Some(arm) = row.and_then(|r| r.arms.iter().next()) {
-        if p.nodes
-            .iter()
-            .filter(|n| n.arm == Some(arm) && n.parent.is_none())
-            .count()
-            != 1
-            || p.regions
-                .iter()
-                .any(|r| r.arm == Some(arm) && r.parent.is_none())
-        {
+    } else if let Some(&arm) = row.and_then(|rid| view.region_arms(rid).first()) {
+        let (arm_nodes, arm_regions) = view.node_and_region_indices(None, Some(arm));
+        if arm_nodes.len() != 1 || !arm_regions.is_empty() {
             count("list.row-root".into(), 1);
         }
     }

@@ -11,6 +11,7 @@ mod evaluator;
 /// Read-only development projection of a plan's mounted component declarations.
 pub struct UseViews<'p> {
     plan: &'p Plan,
+    view: PlanView,
     uses: OnceCell<BTreeMap<ArmsId, Vec<ComponentUsesId>>>,
     strings: OnceCell<vm::Strings>,
 }
@@ -39,6 +40,7 @@ impl<'p> UseViews<'p> {
     pub fn new(plan: &'p Plan) -> Self {
         Self {
             plan,
+            view: PlanView::new(plan),
             uses: OnceCell::new(),
             strings: OnceCell::new(),
         }
@@ -50,8 +52,8 @@ impl<'p> UseViews<'p> {
         node: NodesId,
         use_id: Option<ComponentUsesId>,
     ) -> Option<ResolvedNode<'_, 'p>> {
-        let row = self.plan.nodes.get(node.0 as usize)?;
-        let mut arms = self.arms(row.parent, row.arm);
+        let _row = self.plan.nodes.get(node.0 as usize)?;
+        let mut arms = self.arms(self.view.node_parent(node), self.view.node_arm(node));
         let outer = arms.last().copied();
         if let Some(id) = use_id {
             let call = self.plan.component_uses.get(id.0 as usize)?;
@@ -59,7 +61,10 @@ impl<'p> UseViews<'p> {
                 return None;
             }
             arms.pop();
-            let mut caller = self.arms(call.parent, call.arm);
+            let mut caller = self.arms(
+                self.view.component_use_parent(id),
+                self.view.component_use_arm(id),
+            );
             let joined = arms.drain(..).map(|id| EnclosingArm { id, use_id });
             let arms = caller
                 .drain(..)
@@ -100,21 +105,19 @@ impl<'p> UseViews<'p> {
             }
             uses
         });
-        self.plan
-            .nodes
-            .iter()
-            .enumerate()
-            .flat_map(move |(i, row)| {
-                let site = NodesId(i as u32);
-                let outer = self.arms(row.parent, row.arm).pop();
-                let uses = outer.and_then(|arm| uses_by_arm.get(&arm));
-                uses.into_iter()
-                    .flatten()
-                    .copied()
-                    .map(Some)
-                    .chain(uses.is_none().then_some(None))
-                    .filter_map(move |id| self.resolve(site, id))
-            })
+        (0..self.plan.nodes.len()).flat_map(move |i| {
+            let site = NodesId(i as u32);
+            let outer = self
+                .arms(self.view.node_parent(site), self.view.node_arm(site))
+                .pop();
+            let uses = outer.and_then(|arm| uses_by_arm.get(&arm));
+            uses.into_iter()
+                .flatten()
+                .copied()
+                .map(Some)
+                .chain(uses.is_none().then_some(None))
+                .filter_map(move |id| self.resolve(site, id))
+        })
     }
 
     fn arms(&self, mut parent: Option<NodesId>, mut arm: Option<ArmsId>) -> Vec<ArmsId> {
@@ -122,11 +125,10 @@ impl<'p> UseViews<'p> {
         loop {
             if let Some(id) = arm {
                 out.push(id);
-                let region = self.plan.region(self.plan.arm(id).region);
-                (parent, arm) = (region.parent, region.arm);
+                let rid = self.plan.arm(id).region;
+                (parent, arm) = (self.view.region_parent(rid), self.view.region_arm(rid));
             } else if let Some(id) = parent {
-                let node = self.plan.node(id);
-                (parent, arm) = (node.parent, node.arm);
+                (parent, arm) = (self.view.node_parent(id), self.view.node_arm(id));
             } else {
                 return out;
             }
@@ -228,8 +230,16 @@ impl<'p> ResolvedNode<'_, 'p> {
                 }
                 Opcode::LoadItem | Opcode::LoadBound => {
                     for depth in 0..=op.args[0] {
-                        let region = plan.region(plan.arm(arm?).region);
-                        arm = self.views.arms(region.parent, region.arm).first().copied();
+                        let rid = plan.arm(arm?).region;
+                        let region = plan.region(rid);
+                        arm = self
+                            .views
+                            .arms(
+                                self.views.view.region_parent(rid),
+                                self.views.view.region_arm(rid),
+                            )
+                            .first()
+                            .copied();
                         if depth == op.args[0] {
                             constructors.push(match (op.op, region.kind) {
                                 (Opcode::LoadItem, RegionKind::Each) => Opcode::List,

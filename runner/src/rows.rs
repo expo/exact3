@@ -20,18 +20,19 @@ pub fn repeated(plan: &Plan, node: exact_plan::NodesId) -> bool {
                 || i.op == Opcode::Call && Stdlib::from_wire(i.args[0] as u8) == Some(Stdlib::Stack)
         })
     };
+    let view = exact_plan::PlanView::new(plan);
     let (mut parent, mut arm) = (Some(node), None);
     loop {
         if let Some(n) = parent.take() {
-            let row = plan.node(n);
-            (parent, arm) = (row.parent, row.arm);
+            (parent, arm) = (view.node_parent(n), view.node_arm(n));
             continue;
         }
         let Some(a) = arm.take() else { return false };
-        let region = &plan.regions[plan.arms[a.0 as usize].region.0 as usize];
+        let rid = plan.arms[a.0 as usize].region;
+        let region = &plan.regions[rid.0 as usize];
         if region.kind == RegionKind::Each && rows(region.subject) {
             return true;
         }
-        (parent, arm) = (region.parent, region.arm);
+        (parent, arm) = (view.region_parent(rid), view.region_arm(rid));
     }
 }

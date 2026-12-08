@@ -50,10 +50,13 @@ fn node(p: &Plan, name: &str) -> NodesId {
 
 /// The keyed regions in plan order, windows first marked.
 fn keyed(p: &Plan) -> Vec<(u32, bool)> {
+    let view = exact_plan::PlanView::new(p);
     (p.regions.iter().enumerate())
         .filter(|(_, r)| r.kind == exact_plan::RegionKind::Each)
-        .map(|(i, r)| {
-            let window = r.parent.is_some_and(|id| crate::lists::enabled(p, id));
+        .map(|(i, _)| {
+            let window = view
+                .region_parent(exact_plan::RegionsId(i as u32))
+                .is_some_and(|id| crate::lists::enabled(p, id));
             (i as u32, window)
         })
         .collect()

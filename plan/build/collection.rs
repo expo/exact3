@@ -273,18 +273,6 @@ fn write_body_layout(out: &mut String, schema: &Schema) {
         "const HEADER_SLOT_BITS: &[usize] = &{header_slot_bits:?};"
     )
     .unwrap();
-    let nodes = schema
-        .tables
-        .iter()
-        .position(|table| table.name == "nodes")
-        .unwrap();
-    let widths: Vec<_> = schema.tables[..=nodes].iter().map(row_width).collect();
-    writeln!(
-        out,
-        "const ROW_WIDTHS: [usize; {}] = {widths:?};",
-        widths.len()
-    )
-    .unwrap();
     let all_widths: Vec<_> = schema.tables.iter().map(row_width).collect();
     writeln!(
         out,
@@ -302,13 +290,19 @@ fn write_body_layout(out: &mut String, schema: &Schema) {
         ("mutations", &[("slot", "idx:slots")][..]),
         ("writes", &[("slot", "idx:slots")][..]),
         ("actions", &[("body", "code")][..]),
-        (
-            "regions",
-            &[("kind", "enum:RegionKind"), ("parent", "opt:nodes")][..],
-        ),
+        ("regions", &[("kind", "enum:RegionKind")][..]),
         ("nodes", &[("node_type", "u8")][..]),
+        (
+            "view",
+            &[
+                ("kind", "enum:ViewKind"),
+                ("payload", "u32"),
+                ("subtree_end", "u32"),
+            ][..],
+        ),
     ] {
-        let (index, table) = schema.tables[..=nodes]
+        let (index, table) = schema
+            .tables
             .iter()
             .enumerate()
             .find(|(_, table)| table.name == name)
@@ -324,7 +318,7 @@ fn write_body_layout(out: &mut String, schema: &Schema) {
                 }
                 offset += codec_width(&parse_codec(&f.codec));
             }
-            assert!(offset < widths[index], "missing {name}.{field}");
+            assert!(offset < all_widths[index], "missing {name}.{field}");
             writeln!(
                 out,
                 "const {name}_{}: usize = {offset};",

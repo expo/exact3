@@ -339,7 +339,7 @@ impl Lowerer<'_> {
                     (Some(*id), scope.clone())
                 }
             };
-            self.b.plan().frame_cut(self.sharing.arm, owner)?;
+            self.b.frame_cut(self.sharing.arm, owner)?;
             // A callback or expression-local binder can shadow a prop's
             // argument name. Share only where every free name resolves as
             // it does in the instance frame.

@@ -75,15 +75,13 @@ impl Plan {
     /// `None` means that owner is outside the reader's lexical scope.
     pub fn frame_cut(
         &self,
-        mut reader: Option<crate::ArmsId>,
+        reader: Option<crate::ArmsId>,
         owner: Option<crate::ArmsId>,
     ) -> Option<u32> {
-        let mut cut = 0;
-        while reader != owner {
-            reader = self.region(self.arm(reader?).region).arm;
-            cut += 1;
+        if reader == owner {
+            return Some(0);
         }
-        Some(cut)
+        crate::PlanView::new(self).frame_cut(self, reader, owner)
     }
 
     pub(crate) fn validate_unsettled(&self) -> Result<(), PlanError> {

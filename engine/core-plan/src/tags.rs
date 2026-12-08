@@ -5,7 +5,7 @@
 use crate::vocab::no_std_prelude::*;
 use crate::vocab::{NodeType, PropId, StyleId};
 use exact_core::style_ir::{StyleOperand, StylePropId as P, StyleRule, StyleValue as V};
-use exact_plan::{BindingKind, BindingsRow, NodesRow, Opcode, Plan, StrId};
+use exact_plan::{BindingKind, BindingsRow, NodesId, NodesRow, Opcode, Plan, StrId};
 
 fn literal<'p>(p: &'p Plan, b: &BindingsRow) -> Option<&'p str> {
     crate::direct(p.code(b.expr), Opcode::Str).map(|id| p.str(StrId(id)))
@@ -16,9 +16,11 @@ fn tag(b: &BindingsRow) -> bool {
 }
 
 /// The inline start side of a description whose inherited direction is fixed.
-fn inline_start(p: &Plan, n: &NodesRow) -> Option<P> {
-    let mut node = *n;
+fn inline_start(p: &Plan, id: NodesId) -> Option<P> {
+    let placements = crate::translate::node_placements(p);
+    let mut cur = id;
     loop {
+        let node = p.node(cur);
         if let Some(b) = node
             .bindings
             .iter()
@@ -32,14 +34,19 @@ fn inline_start(p: &Plan, n: &NodesRow) -> Option<P> {
                 _ => None,
             };
         }
-        let Some(parent) = node.parent else {
+        let Some(parent) = placements[cur.0 as usize].0 else {
             return Some(P::MARGIN_LEFT);
         };
-        node = p.node(parent);
+        cur = parent;
     }
 }
 
-pub(super) fn inspect(p: &Plan, n: &NodesRow, missing: &mut impl FnMut(String, usize)) {
+pub(super) fn inspect(
+    p: &Plan,
+    id: NodesId,
+    n: &NodesRow,
+    missing: &mut impl FnMut(String, usize),
+) {
     for b in n.bindings.iter().map(|id| p.binding(id)).filter(tag) {
         let fixed = literal(p, &b);
         let mut check = |word: &str| {
@@ -69,9 +76,10 @@ pub(super) fn inspect(p: &Plan, n: &NodesRow, missing: &mut impl FnMut(String, u
                     fixed.is_none()
                 }
                 "dl" | "dd" => {
+                    let placements = crate::translate::node_placements(p);
                     fixed.is_none()
-                        || n.arm.is_some()
-                        || word == "dd" && inline_start(p, n).is_none()
+                        || placements[id.0 as usize].1
+                        || word == "dd" && inline_start(p, id).is_none()
                 }
                 _ => false,
             };
@@ -87,7 +95,7 @@ pub(super) fn inspect(p: &Plan, n: &NodesRow, missing: &mut impl FnMut(String, u
     }
 }
 
-pub(super) fn defaults(p: &Plan, n: &NodesRow, rules: &mut Vec<StyleRule>) {
+pub(super) fn defaults(p: &Plan, id: NodesId, n: &NodesRow, rules: &mut Vec<StyleRule>) {
     if n.node_type != NodeType::View as u8 {
         return;
     }
@@ -110,7 +118,7 @@ pub(super) fn defaults(p: &Plan, n: &NodesRow, rules: &mut Vec<StyleRule>) {
             }
         }
         Some("dd") => {
-            if let Some(side) = inline_start(p, n) {
+            if let Some(side) = inline_start(p, id) {
                 implied(side, V::Length(40 * 64));
             }
         }

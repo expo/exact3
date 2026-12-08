@@ -84,8 +84,11 @@ fn typed_navigate_handlers_publish_the_selected_route() {
                     .iter()
                     .position(|n| n.handlers.iter().any(|h| h.0 as usize == second))
                     .unwrap();
+                let parent = exact_plan::PlanView::new(&plan)
+                    .node_parent(exact_plan::NodesId(owner as u32))
+                    .unwrap()
+                    .0 as usize;
                 let nodes = plan.nodes.to_mut();
-                let parent = nodes[owner].parent.unwrap().0 as usize;
                 assert_eq!(nodes[parent].handlers.len, 0);
                 nodes[parent].handlers = std::mem::take(&mut nodes[owner].handlers);
                 plan.handlers[second].event = EventKind::Navigate;

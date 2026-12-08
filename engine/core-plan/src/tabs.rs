@@ -137,21 +137,8 @@ pub(crate) fn panel_sites(p: &Plan) -> Vec<u32> {
             .map(|id| p.binding(id))
             .filter(move |b| b.kind == BindingKind::Prop && b.id == prop as u16)
     };
-    let enclosing = |n: NodesId| {
-        let node = p.node(n);
-        if node.parent.is_some() {
-            return node.parent;
-        }
-        let mut arm = node.arm;
-        while let Some(a) = arm {
-            let region = p.region(p.arm(a).region);
-            if region.parent.is_some() {
-                return region.parent;
-            }
-            arm = region.arm;
-        }
-        None
-    };
+    let view = exact_plan::PlanView::new(p);
+    let enclosing = |n: NodesId| view.layout_parent(p, n);
     let panel = |n: NodesId| {
         let role = bound(n, PropId::AccessibilityRole).last();
         let role = role.and_then(|b| {
@@ -195,14 +182,19 @@ pub fn tab_panels(p: &Plan) -> usize {
 /// ([`crate::TAB_COLUMNS`]).
 #[inline]
 pub(crate) fn unwrapped_panels(p: &Plan) -> usize {
+    let view = exact_plan::PlanView::new(p);
     let unwrapped = |n: u32| {
         let at = Some(NodesId(n));
         let listed = (p.node(NodesId(n)).bindings.iter())
             .map(|id| p.binding(id))
             .filter(|b| b.kind == BindingKind::Prop && b.id == PropId::Virtualized as u16)
             .any(|b| crate::literal_value(p, &b) != Some(Value::Bool(false)));
-        let nodes = p.nodes.iter().filter(|c| c.parent == at).count();
-        let mut regions = p.regions.iter().filter(|r| r.parent == at);
+        let nodes = (0..p.nodes.len())
+            .filter(|&i| view.node_parent(NodesId(i as u32)) == at)
+            .count();
+        let mut regions = (0..p.regions.len())
+            .filter(|&ri| view.region_parent(exact_plan::RegionsId(ri as u32)) == at)
+            .map(|ri| &p.regions[ri]);
         let arm = match (nodes, regions.next(), regions.next()) {
             (0, None, _) => true,
             (0, Some(r), None) => {
@@ -448,17 +440,18 @@ fn lower<const ROWS: u32, const WINDOWS: bool>(
     let Some(span) = exact_core_regions::template::interval(p) else {
         return Ok(program);
     };
+    let view = exact_plan::PlanView::new(p);
     let root = panels.binary_search(&span.parent.0).is_ok();
     // The forest renders a declaration in an arm and one at or under the regions' interval:
     // a statically declared panel among them waits as a listed one does.
     let inside = |&n: &u32| {
         let mut at = Some(NodesId(n));
         while let Some(id) = at {
-            let node = p.node(id);
-            if node.arm.is_some() || span.contains(node.parent, node.order) {
+            let parent = view.node_parent(id);
+            if view.node_arm(id).is_some() || span.contains(parent, view.node_order(id)) {
                 return true;
             }
-            at = node.parent;
+            at = parent;
         }
         false
     };
@@ -467,7 +460,8 @@ fn lower<const ROWS: u32, const WINDOWS: bool>(
     }
     let mut mounted = Vec::new();
     for (i, n) in p.nodes.iter().enumerate() {
-        if n.arm.is_some() {
+        let nid = NodesId(i as u32);
+        if view.node_arm(nid).is_some() {
             continue;
         }
         let mut reads = Vec::new();
@@ -478,9 +472,9 @@ fn lower<const ROWS: u32, const WINDOWS: bool>(
             }
         }
         mounted.push(Mounted {
-            node: NodesId(i as u32),
-            parent: n.parent,
-            order: n.order,
+            node: nid,
+            parent: view.node_parent(nid),
+            order: view.node_order(nid),
             reads,
             kids: Vec::new(),
         });

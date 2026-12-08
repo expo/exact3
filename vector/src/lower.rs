@@ -166,10 +166,12 @@ struct Lowering<'a> {
 
 /// Lower every `svg` in the plan. A refused `svg` yields no record.
 pub fn lower_plan<'a>(plan: &'a Plan, seed: Option<&'a dyn Fn(&str) -> String>) -> (Vec<Lowered>, Vec<Refusal>) {
+    let view = exact_plan::PlanView::new(plan);
     let mut children: BTreeMap<u32, Vec<(u32, u32)>> = BTreeMap::new();
     for i in 0..plan.nodes.len() as u32 {
-        if let Some(p) = plan.node(NodesId(i)).parent {
-            children.entry(p.0).or_default().push((plan.node(NodesId(i)).order, i));
+        let id = NodesId(i);
+        if let Some(p) = view.node_parent(id) {
+            children.entry(p.0).or_default().push((view.node_order(id), i));
         }
     }
     let children: BTreeMap<u32, Vec<u32>> = children
@@ -180,8 +182,8 @@ pub fn lower_plan<'a>(plan: &'a Plan, seed: Option<&'a dyn Fn(&str) -> String>) 
         })
         .collect();
     let mut regions = BTreeMap::new();
-    for r in plan.regions.iter() {
-        if let Some(p) = r.parent {
+    for (ri, r) in plan.regions.iter().enumerate() {
+        if let Some(p) = view.region_parent(exact_plan::RegionsId(ri as u32)) {
             let reason = match (r.kind, value(plan, r.key)) {
                 (RegionKind::When, Value::Str(diagnostic)) => diagnostic.to_owned(),
                 _ => format!("{:?} condition: {}", r.kind, operand(plan, r.subject)),

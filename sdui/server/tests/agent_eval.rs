@@ -618,16 +618,7 @@ component Badge
         &[],
         None,
     );
-    let _use_id = b.component_use(
-        ComponentUsesRow {
-            def: def_id,
-            parent: Some(root_col),
-            arm: None,
-            order: 1,
-            args: ArgsRange::default(),
-        },
-        &[],
-    );
+    let _use_id = b.component_use(def_id, Some(root_col), None, 1, &[]);
     let island_plan = b.finish().expect("valid island plan with nested When");
     let bundle = compile_plan_to_screen(&island_plan, "island-nested", "Island", 1)
         .expect("nested conditional inside ComponentDef must lower cleanly as a client island");

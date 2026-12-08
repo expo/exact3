@@ -821,20 +821,24 @@ pub(crate) fn check_roots(
     plan: &Plan,
     components: Option<&'static crate::instance::ComponentLinks>,
 ) -> Result<(), super::RunnerError> {
+    let view = exact_plan::PlanView::new(plan);
     let is_root = |p: Option<_>, a: Option<_>| p.is_none() && a.is_none();
     let rr = components.map_or_else(
         || {
-            plan.regions
-                .iter()
-                .filter(|r| is_root(r.parent, r.arm))
+            (0..plan.regions.len())
+                .filter(|&i| {
+                    let id = exact_plan::RegionsId(i as u32);
+                    is_root(view.region_parent(id), view.region_arm(id))
+                })
                 .count()
         },
         |link| (link.root_regions)(plan),
     );
-    let roots = plan
-        .nodes
-        .iter()
-        .filter(|n| is_root(n.parent, n.arm))
+    let roots = (0..plan.nodes.len())
+        .filter(|&i| {
+            let id = exact_plan::NodesId(i as u32);
+            is_root(view.node_parent(id), view.node_arm(id))
+        })
         .count()
         + rr;
     if roots != 1 {

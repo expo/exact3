@@ -751,19 +751,18 @@ fn structural_facts_read_each_page_shape() {
 
 /// Whether this test's own walk finds a node held by a conditional construct: a router, a region
 /// arm among its ancestors, or a list window.
-fn held(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
-    let mut at = (node.parent, node.arm);
+fn held(plan: &Plan, site: exact_plan::NodesId) -> bool {
+    let mut at = (plan.node_parent(site), plan.node_arm(site));
     loop {
         match at {
             (_, Some(_)) => return true,
             (Some(id), None) => {
-                let parent = plan.node(id);
-                at = (parent.parent, parent.arm);
+                at = (plan.node_parent(id), plan.node_arm(id));
             }
             (None, None) => break,
         }
     }
-    plan.router.is_some() || crate::list_window::contains_node(plan, node)
+    plan.router.is_some() || crate::list_window::contains_node(plan, site)
 }
 
 /// A page's judgement: none when it links no control writer; whether it links retirement; an
@@ -777,9 +776,10 @@ fn retired(plan: &Plan, html: &str) -> Option<Result<bool, ()>> {
         return Some(Ok(true));
     }
     let conditional = plan.view_nodes().any(|(site, node)| {
-        crate::regions::included(plan, node.parent, node.arm)
+        let nid = exact_plan::NodesId(site as u32);
+        crate::regions::included(plan, plan.node_parent(nid), plan.node_arm(nid))
             && row_kind(plan, site, &node) != 0
-            && held(plan, &node)
+            && held(plan, nid)
     });
     Some(if conditional { Err(()) } else { Ok(false) })
 }

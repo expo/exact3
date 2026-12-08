@@ -960,7 +960,8 @@ impl NodeInst {
                 inst.set_collection((lists.create)(u, node, view, frames)?);
             }
             if !wait && inst.collection().is_none() {
-                inst.children = realize(u, Some(node), row.arm, frames)?;
+                let arm = u.sites.view().node_arm(node);
+                inst.children = realize(u, Some(node), arm, frames)?;
                 inst.emit_children(u);
             }
             Ok(())

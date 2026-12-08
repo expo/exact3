@@ -74,14 +74,16 @@ pub(super) fn name_guards<'a>(plan: &'a Plan<'_>) -> &'a NameGuards {
                 }
             }
         }
-        for (id, region) in plan.regions.iter().enumerate() {
-            let site = (region.parent.map(|p| p.0), region.arm.map(|a| a.0));
+        for id in 0..plan.regions.len() {
+            let rid = exact_plan::RegionsId(id as u32);
+            let site = (
+                plan.region_parent(rid).map(|p| p.0),
+                plan.region_arm(rid).map(|a| a.0),
+            );
             let quiet = guards.names.get(&(id as u32)).filter(|_| {
-                region
-                    .arms
-                    .iter()
-                    .nth(1)
-                    .is_none_or(|arm| plan.children(None, Some(arm)) == (&[][..], &[][..]))
+                plan.region_arms(rid)
+                    .get(1)
+                    .is_none_or(|&arm| plan.children(None, Some(arm)) == (&[][..], &[][..]))
             });
             match quiet {
                 Some(name) => guards

@@ -287,6 +287,7 @@ impl Plan {
         // A code unit owned by an arm reads the frames of the regions around
         // it: an item, a binding or a position `depth` frames out is a read of
         // that region's node. Each unit is scanned once.
+        let view = crate::PlanView::new(self);
         let mut edges = |dependent, code, owner: Option<crate::ArmsId>| {
             let bytes = self.code(code);
             let mut reader = Reader::new(bytes);
@@ -306,7 +307,7 @@ impl Plan {
                     (Opcode::LoadItem | Opcode::LoadBound | Opcode::LoadIndex, _) => {
                         let mut arm = owner;
                         for _ in 0..u16::from_le_bytes([bytes[pc + 1], bytes[pc + 2]]) {
-                            arm = arm.and_then(|arm| self.region(self.arm(arm).region).arm);
+                            arm = arm.and_then(|arm| view.region_arm(self.arm(arm).region));
                         }
                         match arm {
                             Some(arm) => regions + self.arm(arm).region.0 as usize,
@@ -319,7 +320,11 @@ impl Plan {
             }
         };
         for (i, row) in self.regions.iter().enumerate() {
-            edges(regions + i, row.subject, row.arm);
+            edges(
+                regions + i,
+                row.subject,
+                view.region_arm(crate::RegionsId(i as u32)),
+            );
         }
         for (i, row) in self.resources.iter().enumerate() {
             for arg in row
@@ -341,14 +346,15 @@ impl Plan {
             edges(actions + i, row.body, None);
         }
         // A handler's arguments are its action's parameters.
-        for node in self.nodes.iter() {
+        for (ni, node) in self.nodes.iter().enumerate() {
+            let node_arm = view.node_arm(crate::NodesId(ni as u32));
             for handler in node.handlers.iter() {
                 let handler = self.handler(handler);
                 for arg in handler.args.iter() {
                     edges(
                         actions + handler.action.0 as usize,
                         self.arg(arg).expr,
-                        node.arm,
+                        node_arm,
                     );
                 }
             }

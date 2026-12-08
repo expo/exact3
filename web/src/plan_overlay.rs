@@ -9,8 +9,9 @@
 //! plan directly with zero cloning.
 
 use exact_plan::{
-    ArmsId, ArmsRow, BindingsId, BindingsRow, Code, FetchPartsRow, FetchesRow, NodesRow, Plan,
-    RegionsRow, Rows, StrId,
+    build_view_from_upward, ArmsId, ArmsRow, BindingsId, BindingsRow, Code, ComponentUsesId,
+    FetchPartsRow, FetchesRow, NodesId, NodesRow, Plan, PlanView, RegionsId, RegionsRow, Rows,
+    SitePlacement, StrId,
 };
 use std::{
     borrow::Cow,
@@ -27,7 +28,7 @@ pub(crate) struct WebOverlay {
     pub(crate) binding_overrides: BTreeMap<u32, BindingsRow>,
     pub(crate) removed_bindings: BTreeSet<u32>,
     pub(crate) region_subject_overrides: BTreeMap<u32, Code>,
-    pub(crate) extra_regions: Vec<RegionsRow>,
+    pub(crate) extra_regions: Vec<(RegionsRow, SitePlacement, Vec<ArmsId>)>,
     pub(crate) extra_arms: Vec<ArmsRow>,
     pub(crate) moved_arms: BTreeMap<ArmsId, ArmsId>,
     pub(crate) scale_orders: bool,
@@ -157,7 +158,7 @@ impl WebOverlay {
 
             if !removed.is_empty() {
                 let remap = |at: u32| at - removed.partition_point(|&index| index < at) as u32;
-                let mut nodes: Vec<NodesRow> = plan
+                let nodes: Vec<NodesRow> = plan
                     .nodes
                     .iter()
                     .map(|mut n| {
@@ -172,41 +173,91 @@ impl WebOverlay {
                     look.bindings.len = remap(look.bindings.start + look.bindings.len) - start;
                     look.bindings.start = start;
                 }
-                if self.scale_orders || !self.moved_arms.is_empty() {
-                    apply_node_arms(&mut nodes, self.scale_orders, &self.moved_arms);
-                }
-                plan.nodes = Rows::from(nodes);
-            } else if self.scale_orders || !self.moved_arms.is_empty() {
-                let mut nodes: Vec<NodesRow> = plan.nodes.iter().collect();
-                apply_node_arms(&mut nodes, self.scale_orders, &self.moved_arms);
                 plan.nodes = Rows::from(nodes);
             }
-        } else if self.scale_orders || !self.moved_arms.is_empty() {
-            let mut nodes: Vec<NodesRow> = plan.nodes.iter().collect();
-            apply_node_arms(&mut nodes, self.scale_orders, &self.moved_arms);
-            plan.nodes = Rows::from(nodes);
         }
 
-        if self.scale_orders {
-            for region in &mut plan.regions {
-                region.order *= 2;
-            }
-        }
         for (&id, &subject) in &self.region_subject_overrides {
             plan.regions[id as usize].subject = subject;
         }
         if !self.extra_regions.is_empty() {
-            plan.regions.extend(self.extra_regions.iter().cloned());
+            plan.regions
+                .extend(self.extra_regions.iter().map(|(r, _, _)| r.clone()));
         }
         if !self.extra_arms.is_empty() {
             plan.arms.extend(self.extra_arms.iter().cloned());
         }
-        if !self.moved_arms.is_empty() {
-            for region in &mut plan.regions {
-                if let Some(next) = region.arm.and_then(|id| self.moved_arms.get(&id)) {
-                    region.arm = Some(*next);
+        if self.scale_orders || !self.extra_regions.is_empty() || !self.moved_arms.is_empty() {
+            let view = PlanView::new(base);
+            let mut node_sites: Vec<SitePlacement> = (0..base.nodes.len())
+                .map(|i| {
+                    let id = NodesId(i as u32);
+                    SitePlacement {
+                        parent: view.node_parent(id),
+                        arm: view.node_arm(id),
+                        order: view.node_order(id),
+                    }
+                })
+                .collect();
+            let mut region_sites: Vec<(SitePlacement, Vec<ArmsId>)> = (0..base.regions.len())
+                .map(|i| {
+                    let id = RegionsId(i as u32);
+                    (
+                        SitePlacement {
+                            parent: view.region_parent(id),
+                            arm: view.region_arm(id),
+                            order: view.region_order(id),
+                        },
+                        view.region_arms(id).to_vec(),
+                    )
+                })
+                .collect();
+            let mut use_sites: Vec<SitePlacement> = (0..base.component_uses.len())
+                .map(|i| {
+                    let id = ComponentUsesId(i as u32);
+                    SitePlacement {
+                        parent: view.component_use_parent(id),
+                        arm: view.component_use_arm(id),
+                        order: view.component_use_order(id),
+                    }
+                })
+                .collect();
+            if self.scale_orders {
+                for p in &mut node_sites {
+                    p.order *= 2;
+                }
+                for (p, _) in &mut region_sites {
+                    p.order *= 2;
+                }
+                for p in &mut use_sites {
+                    p.order *= 2;
                 }
             }
+            for (_, place, arms) in &self.extra_regions {
+                region_sites.push((*place, arms.clone()));
+            }
+            if !self.moved_arms.is_empty() {
+                for p in &mut node_sites {
+                    if let Some(&next) = p.arm.and_then(|id| self.moved_arms.get(&id)) {
+                        p.arm = Some(next);
+                    }
+                }
+                for (p, _) in &mut region_sites {
+                    if let Some(&next) = p.arm.and_then(|id| self.moved_arms.get(&id)) {
+                        p.arm = Some(next);
+                    }
+                }
+                for p in &mut use_sites {
+                    if let Some(&next) = p.arm.and_then(|id| self.moved_arms.get(&id)) {
+                        p.arm = Some(next);
+                    }
+                }
+            }
+            plan.view = Rows::from(build_view_from_upward(
+                &node_sites,
+                &region_sites,
+                &use_sites,
+            ));
         }
 
         for (&id, &body) in &self.derive_body_overrides {
@@ -270,19 +321,4 @@ pub(crate) fn lower_stage_bc<'a>(
         (stage_b, false) => Cow::Owned(overlay_c.materialize(&stage_b)),
     };
     (grouped_pointer, stage_c)
-}
-
-fn apply_node_arms(
-    nodes: &mut [NodesRow],
-    scale_orders: bool,
-    moved_arms: &BTreeMap<ArmsId, ArmsId>,
-) {
-    for node in nodes {
-        if scale_orders {
-            node.order *= 2;
-        }
-        if let Some(next) = node.arm.and_then(|id| moved_arms.get(&id)) {
-            node.arm = Some(*next);
-        }
-    }
 }

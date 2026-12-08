@@ -8,7 +8,8 @@
 use crate::asm::Asm;
 use crate::generated::*;
 use crate::value::Value;
-use crate::{Bytes, Code, Plan, PlanError, StrId};
+use crate::view::{build_view_from_upward, PlanView, SitePlacement};
+use crate::{Bytes, Code, Plan, PlanError, Rows, StrId};
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
@@ -44,6 +45,10 @@ pub struct PlanBuilder {
     /// Equal type rows in insertion order, including a resumed plan's duplicates.
     types_by: HashMap<TypeKey, Vec<TypesId>, BuildHasherDefault<BodyHasher>>,
     types_indexed: usize,
+    /// In-memory upward placements synthesized into Format-7 `plan.view` on `finish`.
+    node_sites: Vec<SitePlacement>,
+    region_sites: Vec<(SitePlacement, Vec<ArmsId>)>,
+    use_sites: Vec<SitePlacement>,
 }
 
 /// A `types` row's structure: what makes two rows equal.
@@ -108,6 +113,9 @@ impl PlanBuilder {
             values: Vec::new(),
             types_by: HashMap::default(),
             types_indexed: 0,
+            node_sites: Vec::new(),
+            region_sites: Vec::new(),
+            use_sites: Vec::new(),
         };
         // These eight distinct stack ids are part of the plan vocabulary.
         // A host may resolve several of them to one installed face; their
@@ -135,6 +143,40 @@ impl PlanBuilder {
             .enumerate()
             .map(|(i, s)| (s.to_owned(), StrId(i as u32)))
             .collect();
+        let view = PlanView::new(&plan);
+        let node_sites = (0..plan.nodes.len())
+            .map(|i| {
+                let id = NodesId(i as u32);
+                SitePlacement {
+                    parent: view.node_parent(id),
+                    arm: view.node_arm(id),
+                    order: view.node_order(id),
+                }
+            })
+            .collect();
+        let region_sites = (0..plan.regions.len())
+            .map(|i| {
+                let id = RegionsId(i as u32);
+                (
+                    SitePlacement {
+                        parent: view.region_parent(id),
+                        arm: view.region_arm(id),
+                        order: view.region_order(id),
+                    },
+                    view.region_arms(id).to_vec(),
+                )
+            })
+            .collect();
+        let use_sites = (0..plan.component_uses.len())
+            .map(|i| {
+                let id = ComponentUsesId(i as u32);
+                SitePlacement {
+                    parent: view.component_use_parent(id),
+                    arm: view.component_use_arm(id),
+                    order: view.component_use_order(id),
+                }
+            })
+            .collect();
         PlanBuilder {
             plan,
             interned,
@@ -142,6 +184,9 @@ impl PlanBuilder {
             values: Vec::new(),
             types_by: HashMap::default(),
             types_indexed: 0,
+            node_sites,
+            region_sites,
+            use_sites,
         }
     }
 
@@ -1151,24 +1196,14 @@ impl PlanBuilder {
         arm_count: u32,
     ) -> (RegionsId, Vec<ArmsId>) {
         let region = RegionsId(self.plan.regions.len() as u32);
-        let start = self.plan.arms.len() as u32;
         let mut arms = Vec::with_capacity(arm_count as usize);
         for _ in 0..arm_count {
             self.plan.arms.push(ArmsRow { region });
             arms.push(ArmsId(self.plan.arms.len() as u32 - 1));
         }
-        self.plan.regions.push(RegionsRow {
-            kind,
-            parent,
-            arm,
-            order,
-            subject,
-            key,
-            arms: ArmsRange {
-                start,
-                len: arm_count,
-            },
-        });
+        self.plan.regions.push(RegionsRow { kind, subject, key });
+        self.region_sites
+            .push((SitePlacement { parent, arm, order }, arms.clone()));
         (region, arms)
     }
 
@@ -1226,9 +1261,6 @@ impl PlanBuilder {
         }
         self.plan.nodes.to_mut().push(NodesRow {
             node_type,
-            parent,
-            arm,
-            order,
             bindings: BindingsRange {
                 start: bstart,
                 len: bindings.len() as u32,
@@ -1239,6 +1271,7 @@ impl PlanBuilder {
             },
             surface,
         });
+        self.node_sites.push(SitePlacement { parent, arm, order });
         NodesId(self.plan.nodes.len() as u32 - 1)
     }
 
@@ -1384,10 +1417,44 @@ impl PlanBuilder {
     }
 
     /// One use site of a compiled component declaration.
-    pub fn component_use(&mut self, mut row: ComponentUsesRow, args: &[Code]) -> ComponentUsesId {
-        row.args = self.args(args);
-        self.plan.component_uses.push(row);
+    pub fn component_use(
+        &mut self,
+        def: ComponentDefsId,
+        parent: Option<NodesId>,
+        arm: Option<ArmsId>,
+        order: u32,
+        args: &[Code],
+    ) -> ComponentUsesId {
+        let args = self.args(args);
+        self.plan
+            .component_uses
+            .push(ComponentUsesRow { def, args });
+        self.use_sites.push(SitePlacement { parent, arm, order });
         ComponentUsesId(self.plan.component_uses.len() as u32 - 1)
+    }
+
+    /// Enclosing arm recorded for `node` so far while building.
+    pub fn node_arm(&self, node: NodesId) -> Option<ArmsId> {
+        self.node_sites.get(node.0 as usize).and_then(|s| s.arm)
+    }
+
+    /// Arms recorded for `region` so far while building.
+    pub fn region_arms(&self, region: RegionsId) -> &[ArmsId] {
+        self.region_sites
+            .get(region.0 as usize)
+            .map_or(&[], |(_, arms)| arms.as_slice())
+    }
+
+    /// Frames removed when a reader inside `reader` calls a row owned by enclosing `owner`,
+    /// resolved against in-memory placements prior to [`finish`](Self::finish).
+    pub fn frame_cut(&self, mut reader: Option<ArmsId>, owner: Option<ArmsId>) -> Option<u32> {
+        let mut cut = 0;
+        while reader != owner {
+            let r = self.plan.arm(reader?).region;
+            reader = self.region_sites.get(r.0 as usize)?.0.arm;
+            cut += 1;
+        }
+        Some(cut)
     }
 
     /// The plan, validated.
@@ -1399,6 +1466,11 @@ impl PlanBuilder {
                 ValueAt::Slice(i) => self.plan.theme_slices[i].value = id,
             }
         }
+        self.plan.view = Rows::from(build_view_from_upward(
+            &self.node_sites,
+            &self.region_sites,
+            &self.use_sites,
+        ));
         self.plan.validate()?;
         Ok(self.plan)
     }

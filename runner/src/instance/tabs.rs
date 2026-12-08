@@ -131,18 +131,18 @@ fn binds(plan: &Plan, n: NodesId, prop: PropId) -> bool {
 /// A site's enclosing node, its parent, else its arm's region's, and
 /// whether a `for` lies between them.
 fn enclosing(plan: &Plan, n: NodesId) -> Option<(NodesId, bool)> {
-    let node = plan.node(n);
-    if let Some(parent) = node.parent {
+    let view = exact_plan::PlanView::new(plan);
+    if let Some(parent) = view.node_parent(n) {
         return Some((parent, false));
     }
-    let (mut arm, mut each) = (node.arm, false);
+    let (mut arm, mut each) = (view.node_arm(n), false);
     while let Some(a) = arm {
-        let region = plan.region(plan.arm(a).region);
-        each |= region.kind == RegionKind::Each;
-        if let Some(parent) = region.parent {
+        let rid = plan.arm(a).region;
+        each |= plan.region(rid).kind == RegionKind::Each;
+        if let Some(parent) = view.region_parent(rid) {
             return Some((parent, each));
         }
-        arm = region.arm;
+        arm = view.region_arm(rid);
     }
     None
 }
@@ -445,10 +445,10 @@ fn open_panel(
     frames: &[Frame],
 ) -> Result<Vec<Child>, InstanceError> {
     let plan = u.env.plan;
-    let arm = plan.node(n.node).arm;
+    let arm = u.sites.view().node_arm(n.node);
     let (region, contents) = match u.sites.children(Some(n.node), arm) {
         &[(_, Site::Region(r))] if plan.region(r).kind == RegionKind::When => {
-            match plan.region(r).arms.iter().next() {
+            match u.sites.view().region_arms(r).first().copied() {
                 Some(contents) => (r, contents),
                 None => return realize(u, Some(n.node), arm, frames),
             }

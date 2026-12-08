@@ -4,9 +4,12 @@ use crate::{
 };
 use exact_diag::{Diagnostic, Range};
 use exact_kernel::{Kernel, NodeRef, NodeType, PropId, StyleId};
-use exact_plan::{ArmsId, NodesId};
+use exact_plan::{ArmsId, NodesId, RegionsId};
 use exact_runner::Runner;
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 #[cfg(test)]
 #[path = "length_writer_tests.rs"]
 mod length_writer_tests;
@@ -149,21 +152,18 @@ impl ColdOutlet<'_> {
 
 pub(crate) fn enclosing_arm(plan: &crate::plan::Plan, mut node: NodesId) -> Option<ArmsId> {
     loop {
-        let row = plan.node(node);
-        if row.arm.is_some() {
-            return row.arm;
+        if let Some(arm) = plan.node_arm(node) {
+            return Some(arm);
         }
-        node = row.parent?;
+        node = plan.node_parent(node)?;
     }
 }
 
-pub(crate) fn enclosing_region_arm(
-    plan: &crate::plan::Plan,
-    region: &exact_plan::RegionsRow,
-) -> Option<ArmsId> {
-    region
-        .arm
-        .or_else(|| region.parent.and_then(|node| enclosing_arm(plan, node)))
+pub(crate) fn enclosing_region_arm(plan: &crate::plan::Plan, region: RegionsId) -> Option<ArmsId> {
+    plan.region_arm(region).or_else(|| {
+        plan.region_parent(region)
+            .and_then(|node| enclosing_arm(plan, node))
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -181,9 +181,10 @@ fn cold_route_row(
     use exact_plan::{Opcode, RegionKind, Stdlib};
     let enclosing = |region| enclosing_region_arm(plan, region);
     for _ in 0..depth {
-        arm = enclosing(plan.region(plan.arm(arm?).region));
+        arm = enclosing(plan.arm(arm?).region);
     }
-    let region = plan.region(plan.arm(arm?).region);
+    let rid = plan.arm(arm?).region;
+    let region = plan.region(rid);
     if region.kind != RegionKind::Each {
         return None;
     }
@@ -205,7 +206,7 @@ fn cold_route_row(
         (true, _, Opcode::Field, 1) => Some(RouteRow::Tab),
         (_, Opcode::LoadItem, Opcode::Field, 1)
             if matches!(
-                cold_route_row(plan, enclosing(region), load.args[0]),
+                cold_route_row(plan, enclosing(rid), load.args[0]),
                 Some(RouteRow::Tab)
             ) =>
         {
@@ -509,16 +510,15 @@ fn painted_viewport_reads(
     runner: &Runner<()>,
 ) -> Result<exact_runner::viewport_reads::Reads, String> {
     use exact_runner::instance::InstanceStep;
-    use std::collections::BTreeSet;
 
     let mut sites = BTreeSet::new();
     let mut arms = BTreeSet::new();
     for (_, site, path) in runner.sites_all() {
         sites.insert(site);
         arms.extend(path.into_iter().filter_map(|step| match step {
-            InstanceStep::Row { region, .. } => plan.region(region).arms.iter().next(),
+            InstanceStep::Row { region, .. } => plan.region_arms(region).first().copied(),
             InstanceStep::Arm { region, arm } => {
-                arm.and_then(|index| plan.region(region).arms.iter().nth(index))
+                arm.and_then(|index| plan.region_arms(region).get(index).copied())
             }
         }));
     }
@@ -536,12 +536,14 @@ fn painted_viewport_reads(
         }
     }
     // The subject still decides membership for an empty list at a mounted site.
-    for region in &plan.regions {
-        if region.parent.is_none_or(|site| sites.contains(&site))
-            && region.arm.is_none_or(|arm| arms.contains(&arm))
+    let pv = plan.plan_view();
+    for (id, region) in plan.regions.iter().enumerate() {
+        let rid = RegionsId(id as u32);
+        if pv.region_parent(rid).is_none_or(|s| sites.contains(&s))
+            && pv.region_arm(rid).is_none_or(|a| arms.contains(&a))
         {
             codes.push(region.subject);
-            if region.arms.iter().any(|arm| arms.contains(&arm)) {
+            if pv.region_arms(rid).iter().any(|a| arms.contains(a)) {
                 codes.push(region.key);
             }
         }
@@ -554,7 +556,6 @@ fn painted_viewport_reads(
 
 fn viewport_inputs(plan: &crate::plan::Plan, codes: &mut Vec<exact_plan::Code>) {
     use exact_plan::{Opcode, Operand};
-    use std::collections::BTreeSet;
 
     let mut slots = BTreeSet::new();
     let mut resources = BTreeSet::new();
@@ -583,13 +584,11 @@ fn viewport_inputs(plan: &crate::plan::Plan, codes: &mut Vec<exact_plan::Code>) 
 fn viewport_empty_arms(
     plan: &crate::plan::Plan,
     runner: &Runner<()>,
-    sites: &std::collections::BTreeSet<NodesId>,
-    active: &mut std::collections::BTreeSet<ArmsId>,
+    sites: &BTreeSet<NodesId>,
+    active: &mut BTreeSet<ArmsId>,
 ) -> Result<(), String> {
-    use exact_plan::NodesRow;
-    use exact_runner::viewport::FIELDS;
-    use exact_runner::viewport_reads::Reads;
-    use std::collections::BTreeSet;
+    use exact_plan::{NodesRow, ViewKind, ViewRow};
+    use exact_runner::{viewport::FIELDS, viewport_reads::Reads};
 
     let reads_viewport = |code| {
         let mut codes = vec![code];
@@ -597,18 +596,25 @@ fn viewport_empty_arms(
         let reads = Reads::of_codes(plan, &codes, &[]);
         FIELDS.iter().any(|name| reads.reads(name))
     };
+    let pv = plan.plan_view();
     let mut missing = BTreeSet::new();
-    for region in &plan.regions {
-        if region.parent.is_some_and(|site| !sites.contains(&site)) {
+    for (id, region) in plan.regions.iter().enumerate() {
+        let rid = RegionsId(id as u32);
+        if pv.region_parent(rid).is_some_and(|s| !sites.contains(&s)) {
             continue;
         }
-        if let Some(arm) = region.arm.filter(|arm| !active.contains(arm)) {
+        if let Some(arm) = pv.region_arm(rid).filter(|a| !active.contains(a)) {
             if reads_viewport(region.subject) || reads_viewport(region.key) {
                 missing.insert(arm);
             }
         }
         if region.kind == exact_plan::RegionKind::Each && reads_viewport(region.key) {
-            missing.extend(region.arms.iter().filter(|arm| !active.contains(arm)));
+            missing.extend(
+                pv.region_arms(rid)
+                    .iter()
+                    .copied()
+                    .filter(|a| !active.contains(a)),
+            );
         }
     }
     if missing.is_empty() {
@@ -619,19 +625,37 @@ fn viewport_empty_arms(
     // Give each such arm a site in a detached copy, using the runner's own scopes.
     let mut probe = plan.copy_program();
     let first = probe.nodes.len();
+    let missing: Vec<_> = missing.into_iter().collect();
     let mut nodes: Vec<_> = probe.nodes.iter().collect();
-    for &arm in &missing {
+    let mut view: Vec<_> = probe.view.iter().collect();
+    for (offset, &arm) in missing.iter().enumerate() {
         nodes.push(NodesRow {
             node_type: NodeType::Text as u8,
-            parent: None,
-            arm: Some(arm),
-            order: u32::MAX,
             bindings: Default::default(),
             handlers: Default::default(),
             surface: None,
         });
+        if let Some(at) = view
+            .iter()
+            .position(|r| r.kind == ViewKind::Arm && r.payload == arm.0)
+        {
+            let end = view[at].subtree_end;
+            let (head, tail) = view.split_at_mut(end as usize);
+            for row in head[..=at].iter_mut().chain(tail) {
+                row.subtree_end += u32::from(row.subtree_end >= end);
+            }
+            view.insert(
+                end as usize,
+                ViewRow {
+                    kind: ViewKind::Node,
+                    payload: (first + offset) as u32,
+                    subtree_end: end + 1,
+                },
+            );
+        }
     }
     probe.nodes = exact_plan::Rows::from(nodes);
+    probe.view = exact_plan::Rows::from(view);
     let carried = runner.carry();
     let location = carried
         .router
@@ -648,9 +672,9 @@ fn viewport_empty_arms(
     )
     .map_err(|error| format!("Cannot settle viewport membership for first paint: {error:?}"))?;
     active.extend(probe.sites_all().into_iter().filter_map(|(_, site, _)| {
-        (site.0 as usize >= first)
-            .then(|| probe.plan().node(site).arm)
-            .flatten()
+        (site.0 as usize)
+            .checked_sub(first)
+            .and_then(|i| missing.get(i).copied())
     }));
     Ok(())
 }
@@ -989,6 +1013,11 @@ fn emit_checked(
             continue;
         }
         let result = (|| -> Result<(), Box<Diagnostic>> {
+            let attr_at = || {
+                props::attribute_at(plan, runner, node, id, value, (tag, namespace), ids).map_err(
+                    |e| unsupported(format!("Node {} needs {e}", site.0)).range(range.clone()),
+                )
+            };
             match id {
                 PropId::Min if stepped_range => {}
                 PropId::ListRows if cold_mount => {}
@@ -1116,19 +1145,7 @@ fn emit_checked(
                     if let Some(mode) = win_mode {
                         attrs.push_str(&format!(" target=\"_blank\" data-route-window=\"{mode}\""));
                     } else {
-                        let attr = props::attribute_at(
-                            plan,
-                            runner,
-                            node,
-                            id,
-                            value,
-                            (tag, namespace),
-                            ids,
-                        )
-                        .map_err(|e| {
-                            unsupported(format!("Node {} needs {e}", site.0)).range(range.clone())
-                        })?;
-                        attrs.push_str(&attr);
+                        attrs.push_str(&attr_at()?);
                     }
                     if needs_noopener && node.props.str(PropId::Rel).is_none() {
                         attrs.push_str(" rel=\"noopener\"");
@@ -1142,19 +1159,7 @@ fn emit_checked(
                         let merged = props::merge_noopener(value.as_str());
                         attrs.push_str(&format!(" rel=\"{}\"", escape(&merged)));
                     } else {
-                        let attr = props::attribute_at(
-                            plan,
-                            runner,
-                            node,
-                            id,
-                            value,
-                            (tag, namespace),
-                            ids,
-                        )
-                        .map_err(|e| {
-                            unsupported(format!("Node {} needs {e}", site.0)).range(range.clone())
-                        })?;
-                        attrs.push_str(&attr);
+                        attrs.push_str(&attr_at()?);
                     }
                 }
                 PropId::AccessibilityRole
@@ -1178,11 +1183,7 @@ fn emit_checked(
                     if heading.is_some() => {}
                 PropId::FontShorthand if heading.is_some() => {}
                 _ => {
-                    let attr =
-                        props::attribute_at(plan, runner, node, id, value, (tag, namespace), ids)
-                            .map_err(|e| {
-                            unsupported(format!("Node {} needs {e}", site.0)).range(range.clone())
-                        })?;
+                    let attr = attr_at()?;
                     if id == PropId::Inert && !attr.is_empty() {
                         collect_links = false;
                     }

@@ -1058,10 +1058,12 @@ fn the_earlier_group_window_refuses_before_the_later_group_region() {
               view height=24
 "#,
     );
-    let first = plan
-        .regions
-        .iter()
-        .position(|r| r.parent.is_some_and(|id| crate::lists::enabled(&plan, id)))
+    let view = exact_plan::PlanView::new(&plan);
+    let first = (0..plan.regions.len())
+        .position(|i| {
+            view.region_parent(exact_plan::RegionsId(i as u32))
+                .is_some_and(|id| crate::lists::enabled(&plan, id))
+        })
         .unwrap() as u32;
     shown(&mut s);
     let epoch = s.reader().epoch();
@@ -1099,14 +1101,14 @@ fn the_second_window_crosses_the_shared_limit_before_the_third_checks_keys() {
           view height=24
 "#,
     );
-    let second = plan
-        .regions
-        .iter()
-        .enumerate()
-        .filter(|(_, r)| r.parent.is_some_and(|id| crate::lists::enabled(&plan, id)))
+    let view = exact_plan::PlanView::new(&plan);
+    let second = (0..plan.regions.len())
+        .filter(|&i| {
+            view.region_parent(exact_plan::RegionsId(i as u32))
+                .is_some_and(|id| crate::lists::enabled(&plan, id))
+        })
         .nth(1)
-        .unwrap()
-        .0 as u32;
+        .unwrap() as u32;
     shown(&mut s);
     let epoch = s.reader().epoch();
     let before = ["first", "second", "third"].map(|name| s.target(name).unwrap());
@@ -1191,10 +1193,12 @@ fn mount_and_realization_stop_charging_rows_at_the_byte_limit() {
                   view height=12
 "#,
         ));
-        let window = plan
-            .regions
-            .iter()
-            .position(|r| r.parent.is_some_and(|id| crate::lists::enabled(&plan, id)))
+        let view = exact_plan::PlanView::new(&plan);
+        let window = (0..plan.regions.len())
+            .position(|i| {
+                view.region_parent(exact_plan::RegionsId(i as u32))
+                    .is_some_and(|id| crate::lists::enabled(&plan, id))
+            })
             .unwrap() as u32;
         shown(&mut s);
         let epoch = s.reader().epoch();

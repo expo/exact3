@@ -233,14 +233,13 @@ fn enclosing(
     while let Some((parent, arm)) = pending.pop() {
         if let Some(id) = parent {
             if nodes.insert(id.0 as usize) {
-                let node = plan.node(id);
-                pending.push((node.parent, node.arm));
+                pending.push((plan.node_parent(id), plan.node_arm(id)));
             }
         }
         if let Some(id) = arm {
-            let region = plan.arms[id.0 as usize].region.0 as usize;
-            if regions.insert(region) {
-                pending.push((plan.regions[region].parent, plan.regions[region].arm));
+            let rid = plan.arms[id.0 as usize].region;
+            if regions.insert(rid.0 as usize) {
+                pending.push((plan.region_parent(rid), plan.region_arm(rid)));
             }
         }
     }
@@ -313,7 +312,8 @@ fn classify(plan: &Plan) -> Admission {
             controls.insert(site, None);
             continue;
         };
-        if crate::admission::repeated(plan, node.parent, node.arm) {
+        let nid = NodesId(site as u32);
+        if crate::admission::repeated(plan, plan.node_parent(nid), plan.node_arm(nid)) {
             facts.insert("repeated");
         }
         if owners.insert(slot, site).is_some() {
@@ -436,7 +436,8 @@ fn classify(plan: &Plan) -> Admission {
     }
     let judged: BTreeSet<usize> = controls.keys().copied().chain(targets).collect();
     for &site in &judged {
-        let node = plan.node(NodesId(site as u32));
+        let nid = NodesId(site as u32);
+        let node = plan.node(nid);
         let slot = controls.get(&site).copied().flatten();
         for (binding, code) in codes(plan, &node) {
             // The model binding, and a row the compiler implies from it, load the control's
@@ -451,7 +452,7 @@ fn classify(plan: &Plan) -> Admission {
                 facts.insert("dependent-attribute");
             }
         }
-        let (elements, regions) = enclosing(plan, node.parent, node.arm);
+        let (elements, regions) = enclosing(plan, plan.node_parent(nid), plan.node_arm(nid));
         if regions.iter().any(|region| {
             let region = &plan.regions[*region];
             changes(region.subject) || changes(region.key)
@@ -468,7 +469,8 @@ fn classify(plan: &Plan) -> Admission {
     }
     // Its options and children, and the regions among them.
     for (site, node) in plan.nodes.iter().enumerate() {
-        let (elements, _) = enclosing(plan, node.parent, node.arm);
+        let nid = NodesId(site as u32);
+        let (elements, _) = enclosing(plan, plan.node_parent(nid), plan.node_arm(nid));
         if judged.contains(&site) || !elements.iter().any(|element| judged.contains(element)) {
             continue;
         }
@@ -479,8 +481,9 @@ fn classify(plan: &Plan) -> Admission {
             facts.insert("dependent-children");
         }
     }
-    for region in plan.regions.iter() {
-        let (elements, _) = enclosing(plan, region.parent, region.arm);
+    for (id, region) in plan.regions.iter().enumerate() {
+        let rid = exact_plan::RegionsId(id as u32);
+        let (elements, _) = enclosing(plan, plan.region_parent(rid), plan.region_arm(rid));
         if elements.iter().any(|element| judged.contains(element))
             && (changes(region.subject) || changes(region.key))
         {

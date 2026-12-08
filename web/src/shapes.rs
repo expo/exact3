@@ -146,8 +146,8 @@ fn literal(plan: &Plan, code: exact_plan::Code) -> Option<Value> {
 }
 
 fn column(plan: &Plan, census: &Census, id: usize) -> Option<Column> {
-    let root = plan.node(NodesId(id as u32));
-    let children = |id: usize| plan.children(Some(NodesId(id as u32)), root.arm);
+    let root_arm = plan.node_arm(NodesId(id as u32));
+    let children = |id: usize| plan.children(Some(NodesId(id as u32)), root_arm);
     let ([button], []) = children(id) else {
         return None;
     };
@@ -290,17 +290,20 @@ impl Shapes {
             return out;
         }
         let mut siblings: BTreeMap<_, Vec<_>> = BTreeMap::new();
-        for (id, n) in plan.nodes.iter().enumerate().filter(|(_, n)| {
-            n.node_type == NodeType::View as u8 && crate::regions::included(plan, n.parent, n.arm)
-        }) {
+        for (id, n) in plan.nodes.iter().enumerate() {
+            let nid = NodesId(id as u32);
+            let (parent, arm) = (plan.node_parent(nid), plan.node_arm(nid));
+            if n.node_type != NodeType::View as u8 || !crate::regions::included(plan, parent, arm) {
+                continue;
+            }
             if let Some(row) = column(plan, census, id) {
-                if in_list(plan, n.parent, n.arm) {
+                if in_list(plan, parent, arm) {
                     continue;
                 }
                 siblings
-                    .entry((n.parent.map(|p| p.0), n.arm.map(|a| a.0)))
+                    .entry((parent.map(|p| p.0), arm.map(|a| a.0)))
                     .or_default()
-                    .push((n.order, row));
+                    .push((plan.node_order(nid), row));
             }
         }
         for rows in siblings.values_mut() {
@@ -446,11 +449,12 @@ fn in_list(plan: &Plan, mut parent: Option<NodesId>, mut arm: Option<ArmsId>) ->
             if node.node_type == NodeType::List as u8 {
                 return true;
             }
-            (parent, arm) = (node.parent, node.arm);
+            (parent, arm) = (plan.node_parent(id), plan.node_arm(id));
         } else if let Some(id) = arm {
-            let region = plan.region(plan.arm(id).region);
+            let rid = plan.arm(id).region;
+            let region = plan.region(rid);
             ancestry.push(region);
-            (parent, arm) = (region.parent, region.arm);
+            (parent, arm) = (plan.region_parent(rid), plan.region_arm(rid));
         } else {
             break;
         }

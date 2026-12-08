@@ -38,7 +38,7 @@ pub(crate) fn textarea_markup(html: &mut String, value: Option<&str>) {
 }
 
 pub(crate) fn retain_focus(plan: &Plan) -> bool {
-    plan.nodes.iter().enumerate().any(|(site, node)| {
+    plan.nodes.iter().enumerate().any(|(site, _)| {
         let Some(binding) = props::binding(plan, site, PropId::RetainFocus) else {
             return false;
         };
@@ -47,7 +47,8 @@ pub(crate) fn retain_focus(plan: &Plan) -> bool {
             .facts
             .route_arms
             .clone_from(&plan.facts.route_arms);
-        let scope = props::site_scope(&selection, node.parent, node.arm);
+        let nid = exact_plan::NodesId(site as u32);
+        let scope = props::site_scope(&selection, plan.node_parent(nid), plan.node_arm(nid));
         crate::focus::reachable(&selection, site)
             && crate::expr::constant(&selection, binding.expr, &scope)
                 != Some(exact_plan::Value::Bool(false))
@@ -404,7 +405,8 @@ pub(crate) fn needs(plan: &Plan) -> Needs {
         ..Needs::default()
     };
     for (site, node) in plan.nodes.iter().enumerate() {
-        if !crate::regions::included(plan, node.parent, node.arm) {
+        let nid = exact_plan::NodesId(site as u32);
+        if !crate::regions::included(plan, plan.node_parent(nid), plan.node_arm(nid)) {
             continue;
         }
         let text = node.node_type == NodeType::TextInput as u8;
@@ -455,7 +457,7 @@ pub(crate) fn readonly(plan: &Plan, site: usize, node: &exact_plan::NodesRow) ->
         && !reads_control(plan, node)
         && !props::has_prop(plan, site, PropId::Editable)
         && (crate::projection::nodes::controlled(plan)
-            || crate::list_window::contains_node(plan, node))
+            || crate::list_window::contains_node(plan, exact_plan::NodesId(site as u32)))
 }
 
 #[derive(Default)]
@@ -584,7 +586,8 @@ impl Hooks {
         }
         let mut managed = 0;
         for (site, node) in plan.view_nodes() {
-            if !crate::regions::included(plan, node.parent, node.arm) {
+            let nid = exact_plan::NodesId(site as u32);
+            if !crate::regions::included(plan, plan.node_parent(nid), plan.node_arm(nid)) {
                 continue;
             }
             let textarea = textarea(plan, &node);
@@ -596,7 +599,7 @@ impl Hooks {
                 continue;
             }
             managed += 1;
-            hooks.removable |= !facts::unconditional(plan, &node);
+            hooks.removable |= !facts::unconditional(plan, nid);
             hooks.many |= managed > 1;
             hooks.unread_row |= !facts::listened(lowered, &node);
             let events = || node.handlers.iter().map(|id| plan.handler(id).event);

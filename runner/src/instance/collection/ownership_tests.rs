@@ -288,7 +288,7 @@ fn nested_plan(
     let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
     let outer = b.constant(&Value::Bool(outer_enabled));
     let row = list(&mut b, None, None, 0, outer, outer_count);
-    let arm = b.plan().node(row).arm;
+    let arm = b.node_arm(row);
     let (parent, arm) = if conditional {
         let off = b.constant(&Value::Bool(false));
         let (_, arms) = b.region(RegionKind::When, Some(row), arm, 0, off, off, 2);

@@ -84,8 +84,12 @@ pub(super) fn script(
     }) || plan
         .regions
         .iter()
-        .filter(|r| included(plan, r.parent, r.arm))
-        .any(|r| {
+        .enumerate()
+        .filter(|(i, _)| {
+            let rid = exact_plan::RegionsId(*i as u32);
+            included(plan, plan.region_parent(rid), plan.region_arm(rid))
+        })
+        .any(|(_, r)| {
             [r.subject, r.key]
                 .into_iter()
                 .any(|code| crate::url_inputs::reads(plan, code, false).is_some())
@@ -109,11 +113,11 @@ pub(super) fn script(
         return Ok(None);
     }
     // Only a structural dependency on a local write needs the DOM transaction.
-    for r in plan
-        .regions
-        .iter()
-        .filter(|r| included(plan, r.parent, r.arm))
-    {
+    for (i, r) in plan.regions.iter().enumerate() {
+        let rid = exact_plan::RegionsId(i as u32);
+        if !included(plan, plan.region_parent(rid), plan.region_arm(rid)) {
+            continue;
+        }
         if [r.subject, r.key].into_iter().any(|code| {
             !active::access(plan, code, Opcode::LoadSlot).is_disjoint(&written)
                 || crate::url_inputs::reads(plan, code, false).is_some()

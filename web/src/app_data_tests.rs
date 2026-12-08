@@ -110,18 +110,46 @@ fn baked_guard_browser_publications() {
         // site zero at the plan boundary while keeping the view's structure.
         let root = exact_plan::NodesId(0);
         let omitted = exact_plan::NodesId(1);
-        assert!(!crate::plan::Plan::new(&plan).baked_site(&plan.node(omitted)));
+        assert!(!crate::plan::Plan::new(&plan).baked_site_id(omitted));
+        let view = exact_plan::PlanView::new(&plan);
+        let mut node_sites: Vec<_> = (0..plan.nodes.len())
+            .map(|i| {
+                let id = exact_plan::NodesId(i as u32);
+                exact_plan::SitePlacement {
+                    parent: view.node_parent(id),
+                    arm: view.node_arm(id),
+                    order: view.node_order(id),
+                }
+            })
+            .collect();
+        let mut region_sites: Vec<_> = (0..plan.regions.len())
+            .map(|i| {
+                let id = exact_plan::RegionsId(i as u32);
+                (
+                    exact_plan::SitePlacement {
+                        parent: view.region_parent(id),
+                        arm: view.region_arm(id),
+                        order: view.region_order(id),
+                    },
+                    view.region_arms(id).to_vec(),
+                )
+            })
+            .collect();
         plan.nodes.to_mut().swap(0, 1);
-        for node in plan.nodes.to_mut() {
-            if node.parent == Some(root) {
-                node.parent = Some(omitted);
+        node_sites.swap(0, 1);
+        for p in node_sites
+            .iter_mut()
+            .chain(region_sites.iter_mut().map(|(p, _)| p))
+        {
+            if p.parent == Some(root) {
+                p.parent = Some(omitted);
             }
         }
-        for region in &mut plan.regions {
-            if region.parent == Some(root) {
-                region.parent = Some(omitted);
-            }
-        }
+        plan.view = exact_plan::Rows::from(exact_plan::build_view_from_upward(
+            &node_sites,
+            &region_sites,
+            &[],
+        ));
         let request = crate::Build {
             app,
             out: out.join(mode),

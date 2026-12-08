@@ -59,12 +59,12 @@ fn shape(plan: &Plan) -> Result<Option<Shape>, Refusal> {
     }
     let mut selected: Option<Shape> = None;
     for (site, node) in plan.view_nodes() {
-        if !crate::regions::included(plan, node.parent, node.arm)
-            || crate::bindings::dead_length_site(plan, &node)
+        let handle = NodesId(site as u32);
+        if !crate::regions::included(plan, plan.node_parent(handle), plan.node_arm(handle))
+            || crate::bindings::dead_length_site(plan, handle)
         {
             continue;
         }
-        let handle = NodesId(site as u32);
         let release = node
             .handlers
             .iter()
@@ -159,8 +159,7 @@ fn ancestors<'a>(plan: &'a Plan, handle: NodesId) -> impl Iterator<Item = NodesI
 }
 
 fn parent(plan: &Plan, id: NodesId) -> Option<NodesId> {
-    let node = plan.node(id);
-    crate::bindings::containing_node(plan, node.parent, node.arm)
+    crate::bindings::containing_node(plan, plan.node_parent(id), plan.node_arm(id))
 }
 
 fn repeats(plan: &Plan, site: NodesId) -> bool {
@@ -169,11 +168,14 @@ fn repeats(plan: &Plan, site: NodesId) -> bool {
     let mut tabs = None;
     loop {
         if let Some(id) = parent {
-            let node = plan.node(id);
             if let Some(key) =
                 crate::projection::props::binding(plan, id.0 as usize, PropId::NavigationKey)
             {
-                let scope = crate::projection::props::site_scope(plan, node.parent, node.arm);
+                let scope = crate::projection::props::site_scope(
+                    plan,
+                    plan.node_parent(id),
+                    plan.node_arm(id),
+                );
                 visit_panes.extend(
                     exact_runner::vm::instructions(plan.code(key.expr))
                         .flatten()
@@ -181,7 +183,7 @@ fn repeats(plan: &Plan, site: NodesId) -> bool {
                         .filter_map(|op| scope.frame_region(op.args[0])),
                 );
             }
-            (parent, arm) = (node.parent, node.arm);
+            (parent, arm) = (plan.node_parent(id), plan.node_arm(id));
             continue;
         }
         let Some(id) = arm else {
@@ -201,7 +203,7 @@ fn repeats(plan: &Plan, site: NodesId) -> bool {
                 return true;
             }
         }
-        (parent, arm) = (region.parent, region.arm);
+        (parent, arm) = (plan.region_parent(region_id), plan.region_arm(region_id));
     }
 }
 

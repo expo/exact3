@@ -1412,7 +1412,14 @@ fn accessibility_hidden_follows_each_region_parent() {
         );
 
         // Drop the region's parent edge without changing either authored node.
-        assert!(plan.regions[0].parent.take().is_some(), "{form}");
+        let view = exact_plan::PlanView::new(&plan);
+        assert!(
+            view.region_parent(exact_plan::RegionsId(0)).is_some(),
+            "{form}"
+        );
+        let mut rows: Vec<_> = plan.view.iter().collect();
+        rows[0].subtree_end = 1;
+        plan.view = exact_plan::Rows::from(rows);
         assert!(
             !accessibility_hidden(&plan),
             "{form} accepted the missing parent seed"

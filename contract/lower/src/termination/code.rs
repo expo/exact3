@@ -111,10 +111,16 @@ impl Instruction {
 }
 
 /// One direct true arm can bound a loop over the very slot the guard read.
-pub(super) fn guarded_length(plan: &Plan, arm: Option<ArmsId>, list: Code) -> Option<u64> {
+pub(super) fn guarded_length(
+    plan: &Plan,
+    view: &exact_plan::PlanView,
+    arm: Option<ArmsId>,
+    list: Code,
+) -> Option<u64> {
     let arm = arm?;
-    let guard = plan.region(plan.arm(arm).region);
-    if guard.kind != RegionKind::When || guard.arms.iter().next()? != arm {
+    let rid = plan.arm(arm).region;
+    let guard = plan.region(rid);
+    if guard.kind != RegionKind::When || view.region_arms(rid).first().copied()? != arm {
         return None;
     }
 

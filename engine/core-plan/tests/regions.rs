@@ -156,7 +156,14 @@ fn nested_keyed_arms_share_the_parent_in_document_order() {
 fn an_at_read_derive_uses_its_own_row_frame_after_reorder() {
     use exact_plan::{Code, DerivesRow, Opcode, TypeKind, TypesId};
     let mut p = compile(EACH);
-    let row = p.nodes.iter().find(|n| n.arm.is_some()).unwrap();
+    let view = exact_plan::PlanView::new(&p);
+    let (row_idx, row) = p
+        .nodes
+        .iter()
+        .enumerate()
+        .find(|(i, _)| view.node_arm(exact_plan::NodesId(*i as u32)).is_some())
+        .unwrap();
+    let row_arm = view.node_arm(exact_plan::NodesId(row_idx as u32));
     let binding = row
         .bindings
         .iter()
@@ -173,7 +180,7 @@ fn an_at_read_derive_uses_its_own_row_frame_after_reorder() {
         name: p.slots[0].name,
         ty,
         body: expr,
-        owner: row.arm,
+        owner: row_arm,
         unsettled: true,
     });
     let read = Code {
@@ -264,17 +271,19 @@ fn a_nested_row_reads_a_derive_at_its_declared_depth() {
 "#,
     );
     let mut p = p.clone();
+    let view = exact_plan::PlanView::new(&p);
     let mut rows = p
         .nodes
         .iter()
-        .filter(|n| n.arm.is_some())
-        .map(|n| {
+        .enumerate()
+        .filter_map(|(i, n)| {
+            let arm = view.node_arm(exact_plan::NodesId(i as u32))?;
             let binding = n
                 .bindings
                 .iter()
                 .find(|id| p.code(p.binding(*id).expr)[0] == Opcode::LoadItem as u8)
                 .unwrap();
-            (n.arm.unwrap(), binding)
+            Some((arm, binding))
         })
         .collect::<Vec<_>>();
     rows.sort_by_key(|(arm, _)| arm.0);

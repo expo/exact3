@@ -8,7 +8,8 @@ use exact_plan::{
 const HELLO_MASK: u128 = (1u128 << table_id::STACKS)
     | (1u128 << table_id::STACK_MEMBERS)
     | (1u128 << table_id::NODES)
-    | (1u128 << table_id::BINDINGS);
+    | (1u128 << table_id::BINDINGS)
+    | (1u128 << table_id::VIEW);
 
 fn hello_like_plan() -> Plan {
     let mut b = PlanBuilder::new(0, 0);
@@ -99,26 +100,24 @@ fn admitted_decoder_enforces_field_validation_inside_admitted_tables() {
         "expected BadReference on bindings.expr, got {err:?}"
     );
 
-    // Seed a parent node cycle inside HELLO_MASK: `validate_site_depth` must still catch it!
-    let mut cyclic = hello_like_plan();
-    cyclic.nodes.to_mut().push(NodesRow {
+    // Seed an unreferenced node (absent from `view`) inside HELLO_MASK: `validate_view` must catch it!
+    let mut orphan = hello_like_plan();
+    orphan.nodes.to_mut().push(NodesRow {
         node_type: 1,
-        parent: Some(exact_plan::NodesId(1)),
-        arm: None,
-        order: 1,
         bindings: Default::default(),
         handlers: Default::default(),
         surface: None,
     });
-    let err = Plan::decode_admitted::<HELLO_MASK>(&cyclic.encode()).unwrap_err();
+    let err = Plan::decode_admitted::<HELLO_MASK>(&orphan.encode()).unwrap_err();
     assert!(
         matches!(
             err,
-            PlanError::SiteTooDeep {
+            PlanError::BadReference {
                 table: "nodes",
-                row: 1
+                row: 1,
+                field: "view"
             }
         ),
-        "expected SiteTooDeep on self-parented node, got {err:?}"
+        "expected BadReference on orphan node, got {err:?}"
     );
 }

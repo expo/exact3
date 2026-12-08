@@ -657,29 +657,32 @@ pub(crate) fn included(
 ) -> bool {
     loop {
         while let Some(id) = arm {
-            let region = plan.region(plan.arm(id).region);
+            let rid = plan.arm(id).region;
             if !plan.baked_arm(id)
                 || plan
-                    .route_arm(plan.arm(id).region.0)
-                    .is_some_and(|n| region.arms.iter().nth(n) != Some(id))
+                    .route_arm(rid.0)
+                    .is_some_and(|n| plan.region_arms(rid).get(n) != Some(&id))
             {
                 return false;
             }
-            arm = region.arm;
+            arm = plan.region_arm(rid);
         }
         let Some(id) = parent else {
             return true;
         };
-        let node = plan.node(id);
-        parent = node.parent;
-        arm = node.arm;
+        parent = plan.node_parent(id);
+        arm = plan.node_arm(id);
     }
 }
 pub(crate) fn handlers(plan: &Plan) -> Vec<exact_plan::EventKind> {
     plan.nodes
         .iter()
-        .filter(|n| included(plan, n.parent, n.arm))
-        .flat_map(|n| n.handlers.iter())
+        .enumerate()
+        .filter(|(i, _)| {
+            let id = exact_plan::NodesId(*i as u32);
+            included(plan, plan.node_parent(id), plan.node_arm(id))
+        })
+        .flat_map(|(_, n)| n.handlers.iter())
         .map(|h| plan.handler(h).event)
         .filter(|e| plan.facts.cold_region.is_none() || *e != exact_plan::EventKind::Navigate)
         .collect()
@@ -710,11 +713,11 @@ fn timer_codes(plan: &Plan, timer: &exact_plan::TimersRow) -> [Code; 3] {
 
 fn node_codes(plan: &Plan, cold: bool, stack_views: &BTreeSet<usize>) -> Vec<Code> {
     let mut codes = Vec::new();
-    for n in plan
-        .nodes
-        .iter()
-        .filter(|n| included(plan, n.parent, n.arm))
-    {
+    for (i, n) in plan.nodes.iter().enumerate() {
+        let nid = exact_plan::NodesId(i as u32);
+        if !included(plan, plan.node_parent(nid), plan.node_arm(nid)) {
+            continue;
+        }
         codes.extend(n.bindings.iter().map(|b| plan.binding(b).expr));
         for h in n
             .handlers
@@ -727,12 +730,9 @@ fn node_codes(plan: &Plan, cold: bool, stack_views: &BTreeSet<usize>) -> Vec<Cod
         }
     }
     for (id, region) in plan.regions.iter().enumerate() {
-        if included(plan, region.parent, region.arm) {
-            if !stack_views.contains(&id)
-                && !plan
-                    .baked_arms()
-                    .contains_key(&exact_plan::RegionsId(id as u32))
-            {
+        let rid = exact_plan::RegionsId(id as u32);
+        if included(plan, plan.region_parent(rid), plan.region_arm(rid)) {
+            if !stack_views.contains(&id) && !plan.baked_arms().contains_key(&rid) {
                 codes.push(region.subject);
             }
             codes.push(region.key);

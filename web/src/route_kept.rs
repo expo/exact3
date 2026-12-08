@@ -16,23 +16,24 @@ fn frame(plan: &Plan, slot: SlotsId) -> Option<RegionsId> {
         if region.kind == RegionKind::Each {
             let tabs = entry_tabs(plan, id)?;
             let mut allowed = tabs;
-            let mut parent = region.arm;
+            let mut parent = plan.region_arm(id);
             while let Some(arm) = parent {
                 let id = plan.arm(arm).region;
                 let ancestor = plan.region(id);
                 if ancestor.kind == RegionKind::Each && allowed.take() != Some(id) {
                     return None;
                 }
-                parent = ancestor.arm;
+                parent = plan.region_arm(id);
             }
             return Some(id);
         }
-        arm = region.arm?;
+        arm = plan.region_arm(id)?;
     }
 }
 
 fn route_guard<'p>(plan: &'p Plan, arm: ArmsId, stack: RegionsId) -> Option<(&'p str, bool)> {
-    let region = plan.region(plan.arm(arm).region);
+    let rid = plan.arm(arm).region;
+    let region = plan.region(rid);
     if region.kind != RegionKind::When {
         return None;
     }
@@ -47,7 +48,7 @@ fn route_guard<'p>(plan: &'p Plan, arm: ArmsId, stack: RegionsId) -> Option<(&'p
     } else {
         (first, second, third)
     };
-    let scope = Scope::at_arm(plan, region.arm?);
+    let scope = Scope::at_arm(plan, plan.region_arm(rid)?);
     (item.op == Opcode::LoadItem
         && scope.frame_region(item.args[0]) == Some(stack)
         && field.op == Opcode::Field
@@ -56,7 +57,7 @@ fn route_guard<'p>(plan: &'p Plan, arm: ArmsId, stack: RegionsId) -> Option<(&'p
         && matches!(compare.op, Opcode::Eq | Opcode::Ne)
         && end.op == Opcode::Return)
         .then(|| {
-            let yes = region.arms.iter().next() == Some(arm);
+            let yes = plan.region_arms(rid).first() == Some(&arm);
             (
                 plan.str(StrId(name.args[0] as u32)),
                 yes == (compare.op == Opcode::Eq),
@@ -74,7 +75,7 @@ fn owning_routes<'p>(plan: &'p Plan, mut arm: Option<ArmsId>, stack: RegionsId) 
         if let Some((name, equal)) = route_guard(plan, owner, stack) {
             routes.retain(|&route| (route == name) == equal);
         }
-        arm = plan.region(region).arm;
+        arm = plan.region_arm(region);
     }
     routes.sort_unstable();
     routes

@@ -22,7 +22,7 @@ mod rows_code;
 mod verify_meta;
 
 const SCHEMA_PATH: &str = "tables/format.json";
-const LENT_TABLES: &[&str] = &["bindings", "nodes"];
+const LENT_TABLES: &[&str] = &["bindings", "nodes", "view"];
 
 #[derive(Deserialize)]
 struct Schema {
@@ -800,7 +800,9 @@ fn main() {
         let p = pascal(&t.name);
         let _ = writeln!(w, "    /// One `{}` row by validated id.", t.name);
         let singular = t.name.trim_end_matches('s');
-        let accessor = if matches!(singular, "type" | "match" | "ref" | "fn" | "mod") {
+        let accessor = if t.name == "view" {
+            "view_entry".to_string()
+        } else if matches!(singular, "type" | "match" | "ref" | "fn" | "mod") {
             format!("{singular}_")
         } else {
             singular.to_string()

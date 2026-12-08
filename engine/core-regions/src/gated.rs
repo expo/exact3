@@ -195,7 +195,7 @@ impl<G: Gate> Walk<'_, '_, G> {
         rows: &mut Vec<Node<Value>>,
     ) -> Result<(), Trap> {
         let i = region as usize;
-        let Some(arm) = self.p.regions[i].arms.iter().nth(branch) else {
+        let Some(&arm) = self.forest.region_arms[i].get(branch) else {
             return Ok(());
         };
         let prefix = format!("{path}:{}:{key}", key.len());
@@ -384,6 +384,7 @@ impl<G: Gate> Walk<'_, '_, G> {
                 Value::Option(some) => (usize::from(some.is_none()), some.as_deref().cloned()),
                 _ => return Err(mismatch),
             },
+            RegionKind::WithContext => (0, Some(subject)),
             _ => (usize::from(!subject.as_bool().ok_or(mismatch)?), None),
         };
         let frame = Enclosing {

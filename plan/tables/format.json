@@ -731,18 +731,6 @@
           "codec": "enum:RegionKind"
         },
         {
-          "name": "parent",
-          "codec": "opt:nodes"
-        },
-        {
-          "name": "arm",
-          "codec": "opt:arms"
-        },
-        {
-          "name": "order",
-          "codec": "u32"
-        },
-        {
           "name": "subject",
           "codec": "code",
           "body_kind": "Expr",
@@ -755,10 +743,6 @@
           "body_kind": "Expr",
           "param_arity_source": "Zero",
           "result_arity": "One"
-        },
-        {
-          "name": "arms",
-          "codec": "range:arms"
         }
       ]
     },
@@ -812,18 +796,6 @@
           "codec": "u8"
         },
         {
-          "name": "parent",
-          "codec": "opt:nodes"
-        },
-        {
-          "name": "arm",
-          "codec": "opt:arms"
-        },
-        {
-          "name": "order",
-          "codec": "u32"
-        },
-        {
           "name": "bindings",
           "codec": "range:bindings"
         },
@@ -834,6 +806,24 @@
         {
           "name": "surface",
           "codec": "opt:surfaces"
+        }
+      ]
+    },
+    {
+      "name": "view",
+      "_comment": "Canonical def-relative pre-order view stream replacing upward parent/arm/order links and RegionsRow.arms (LLP 1228.002 D4.1).",
+      "fields": [
+        {
+          "name": "kind",
+          "codec": "enum:ViewKind"
+        },
+        {
+          "name": "payload",
+          "codec": "u32"
+        },
+        {
+          "name": "subtree_end",
+          "codec": "u32"
         }
       ]
     },
@@ -1239,18 +1229,6 @@
           "codec": "idx:component_defs"
         },
         {
-          "name": "parent",
-          "codec": "opt:nodes"
-        },
-        {
-          "name": "arm",
-          "codec": "opt:arms"
-        },
-        {
-          "name": "order",
-          "codec": "u32"
-        },
-        {
           "name": "args",
           "codec": "range:args"
         }
@@ -1569,7 +1547,17 @@
       "when",
       "match",
       "each",
-      "collection-each"
+      "collection-each",
+      "with-context"
+    ],
+    "ViewKind": [
+      "node",
+      "region",
+      "arm",
+      "component-use",
+      "slot-outlet",
+      "slot-fill",
+      "chrome-fill"
     ],
     "CollectionAuthority": [
       "origin",

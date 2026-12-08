@@ -227,17 +227,19 @@ pub(super) fn positioned_gaps<const SELECT: u32>(
         }
         // Along a chain of only children a positioned box has no box outside its
         // parent to lie under.
+        let view = crate::translate::StaticView::new(p);
         let window_children = SELECT & links.property_mask & crate::LISTS != 0
             && crate::lists::enabled(p, declaration)
-            && p.regions
+            && view
+                .region_parent
                 .iter()
-                .all(|region| region.parent == Some(declaration));
+                .all(|&parent| parent == Some(declaration));
         // A region inside the window cannot create a sibling of its ancestors.
         if p.regions.is_empty() || window_children {
-            let mut at = p.node(exact_plan::NodesId(node as u32)).parent;
+            let mut at = view.node_parent[node];
             let mut depth = 0;
             while let Some(parent) = at {
-                at = p.node(parent).parent;
+                at = view.node_parent[parent.0 as usize];
                 if at.is_some_and(|id| children[id.0 as usize] != 1) {
                     break;
                 }

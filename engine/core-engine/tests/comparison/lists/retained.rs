@@ -34,11 +34,10 @@ fn a_window_subject_refuses_before_the_later_eager_region() {
 "#;
     compare(source, &[Input::Edit("zero")]).unwrap();
     let p = contract::compile(source).unwrap();
-    let window = p
-        .regions
-        .iter()
-        .position(|r| {
-            r.parent
+    let view = exact_plan::PlanView::new(&p);
+    let window = (0..p.regions.len())
+        .position(|i| {
+            view.region_parent(exact_plan::RegionsId(i as u32))
                 .is_some_and(|id| p.node(id).node_type == exact_kernel::NodeType::List as u8)
         })
         .unwrap() as u32;
@@ -446,14 +445,18 @@ fn a_scroll_panel_refusal_records_its_key_and_region() {
                   view height=12 testId="body-b"
 "#;
     let p = contract::compile(source).unwrap();
+    let view = exact_plan::PlanView::new(&p);
     let expected_region = p
         .regions
         .iter()
-        .position(|row| {
+        .enumerate()
+        .position(|(i, row)| {
             row.kind == exact_plan::RegionKind::Each
-                && !row.parent.is_some_and(|parent| {
-                    p.node(parent).node_type == exact_kernel::NodeType::List as u8
-                })
+                && !view
+                    .region_parent(exact_plan::RegionsId(i as u32))
+                    .is_some_and(|parent| {
+                        p.node(parent).node_type == exact_kernel::NodeType::List as u8
+                    })
         })
         .unwrap() as u32;
     let mut core = Host::new(CoreEngine::new(&p, 7, grid_baseline_inputs()).unwrap(), &p);
@@ -569,13 +572,13 @@ END
                 cause,
             },
         ) if key == "list.extent-range" => {
-            let expected = p
-                .regions
-                .iter()
-                .rposition(|r| {
-                    r.parent.is_some_and(|id| {
-                        p.node(id).node_type == exact_kernel::NodeType::List as u8
-                    })
+            let view = exact_plan::PlanView::new(&p);
+            let expected = (0..p.regions.len())
+                .rposition(|i| {
+                    view.region_parent(exact_plan::RegionsId(i as u32))
+                        .is_some_and(|id| {
+                            p.node(id).node_type == exact_kernel::NodeType::List as u8
+                        })
                 })
                 .unwrap() as u32;
             assert_eq!(*region, expected);

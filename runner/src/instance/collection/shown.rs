@@ -145,10 +145,11 @@ impl Collection {
 /// Whether this scope is a virtualized list's row: an inner list's (LLP
 /// 1070), whose first rows are bounded by its own literal size.
 pub(super) fn in_collection_row(plan: &Plan, frames: &[Frame]) -> bool {
+    let view = exact_plan::PlanView::new(plan);
     frames.iter().filter_map(|f| f.region).any(|region| {
-        let region = plan.region(RegionsId(region));
-        region.kind == RegionKind::Each
-            && region.parent.is_some_and(|node| {
+        let rid = RegionsId(region);
+        plan.region(rid).kind == RegionKind::Each
+            && view.region_parent(rid).is_some_and(|node| {
                 plan.node(node)
                     .bindings
                     .iter()

@@ -97,15 +97,15 @@ pub(crate) fn numeric(plan: &Plan, ty: TypesId) -> bool {
                 .is_some_and(|elem| plan.type_(elem).kind == TypeKind::Number)
 }
 
-fn in_region(plan: &Plan, mut node: exact_plan::NodesRow) -> bool {
+fn in_region(plan: &Plan, mut id: NodesId) -> bool {
     loop {
-        if node.arm.is_some() {
+        if plan.node_arm(id).is_some() {
             return true;
         }
-        let Some(parent) = node.parent else {
+        let Some(parent) = plan.node_parent(id) else {
             return false;
         };
-        node = plan.node(parent);
+        id = parent;
     }
 }
 
@@ -142,7 +142,7 @@ pub(crate) fn form(plan: &Plan) -> bool {
                 return false;
             }
             let marked = active.node(plan, NodesId(id as u32), false, false, true, &mut census);
-            if !census.refusals.is_empty() || marked && in_region(plan, node) {
+            if !census.refusals.is_empty() || marked && in_region(plan, NodesId(id as u32)) {
                 return false;
             }
         }

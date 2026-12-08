@@ -1,7 +1,7 @@
 //! Build-time selection of the optional browser tab focus helper (LLP 1172.011 E6).
 use crate::{expr, plan::Plan, projection::props};
 use exact_kernel::PropId;
-use exact_plan::{RegionKind, Value};
+use exact_plan::{NodesId, RegionKind, RegionsId, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
@@ -25,7 +25,8 @@ pub(crate) fn select(plan: &Plan) -> Selection {
         if region.kind != RegionKind::When || arms.contains_key(&(id as u32)) {
             continue;
         }
-        let scope = props::site_scope(&guarded, region.parent, region.arm);
+        let rid = RegionsId(id as u32);
+        let scope = props::site_scope(&guarded, plan.region_parent(rid), plan.region_arm(rid));
         if let Some(Value::Bool(yes)) = expr::constant(&guarded, region.subject, &scope) {
             arms.insert(id as u32, usize::from(!yes));
         }
@@ -35,10 +36,12 @@ pub(crate) fn select(plan: &Plan) -> Selection {
         let Some(binding) = props::binding(plan, id, PropId::AccessibilityRole) else {
             continue;
         };
-        if !crate::regions::included(&guarded, node.parent, node.arm) {
+        let nid = NodesId(id as u32);
+        let (parent, arm) = (plan.node_parent(nid), plan.node_arm(nid));
+        if !crate::regions::included(&guarded, parent, arm) {
             continue;
         }
-        let mut scope = props::site_scope(&guarded, node.parent, node.arm);
+        let mut scope = props::site_scope(&guarded, parent, arm);
         scope.finite_items = true;
         let mut roles = BTreeSet::new();
         let _ = expr::finite(&guarded, binding.expr, &scope, &mut |value| {
@@ -58,7 +61,7 @@ pub(crate) fn select(plan: &Plan) -> Selection {
             }
         }
         if handles_keys && roles.contains("tab") {
-            keys.push((node.parent, node.arm));
+            keys.push((parent, arm));
         }
     }
     for (mut parent, mut arm) in keys {
@@ -70,11 +73,10 @@ pub(crate) fn select(plan: &Plan) -> Selection {
                         break;
                     }
                 }
-                let node = plan.node(id);
-                (parent, arm) = (node.parent, node.arm);
+                (parent, arm) = (plan.node_parent(id), plan.node_arm(id));
             } else if let Some(id) = arm {
-                let region = plan.region(plan.arm(id).region);
-                (parent, arm) = (region.parent, region.arm);
+                let region = plan.arm(id).region;
+                (parent, arm) = (plan.region_parent(region), plan.region_arm(region));
             } else {
                 break;
             }

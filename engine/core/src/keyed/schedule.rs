@@ -170,9 +170,9 @@ impl Topology {
             .map(Vec::as_slice)
             .unwrap_or_default()
     }
-    pub fn descendants(
+    pub fn descendants<I: IntoIterator<Item = u32>>(
         &self,
-        arms: impl Fn(u32) -> core::ops::Range<u32>,
+        arms: impl Fn(u32) -> I,
     ) -> Result<Vec<u32>, &'static str> {
         let mut stack = vec![(self.root, 0)];
         let mut nodes = Vec::new();
@@ -187,7 +187,7 @@ impl Topology {
                         stack.push((Group::Node(id), depth + 1));
                     }
                     Site::Branch(id) => {
-                        stack.extend(arms(id).map(|id| (Group::Arm(id), depth + 1)))
+                        stack.extend(arms(id).into_iter().map(|id| (Group::Arm(id), depth + 1)))
                     }
                 }
             }

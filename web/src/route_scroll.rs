@@ -47,7 +47,7 @@ pub(super) fn entry_tabs(plan: &Plan, id: RegionsId) -> Option<Option<RegionsId>
     }
     let tab =
         projection(plan, stack.subject, Opcode::Field, 1).filter(|i| i.op == Opcode::LoadItem)?;
-    let scope = Scope::at_arm(plan, stack.arm?);
+    let scope = Scope::at_arm(plan, plan.region_arm(id)?);
     let tabs_id = scope.frame_region(tab.args[0])?;
     router_tabs(plan, tabs_id).then_some(Some(tabs_id))
 }
@@ -196,8 +196,8 @@ fn dom_parent(
     mut arm: Option<exact_plan::ArmsId>,
 ) -> Option<NodesId> {
     while parent.is_none() {
-        let region = plan.region(plan.arm(arm?).region);
-        (parent, arm) = (region.parent, region.arm);
+        let rid = plan.arm(arm?).region;
+        (parent, arm) = (plan.region_parent(rid), plan.region_arm(rid));
     }
     parent
 }
@@ -216,13 +216,15 @@ fn shared_paths(plan: &Plan, kinds: &[usize]) -> bool {
         .iter()
         .enumerate()
         .filter(|(i, row)| row.kind == RegionKind::Each && !stacks.contains(&RegionsId(*i as u32)))
-        .map(|(_, row)| dom_parent(plan, row.parent, row.arm))
+        .map(|(i, _)| {
+            let rid = RegionsId(i as u32);
+            dom_parent(plan, plan.region_parent(rid), plan.region_arm(rid))
+        })
         .collect();
     kinds.iter().any(|&site| {
         let mut node = Some(NodesId(site as u32));
         while let Some(id) = node {
-            let row = plan.node(id);
-            node = dom_parent(plan, row.parent, row.arm);
+            node = dom_parent(plan, plan.node_parent(id), plan.node_arm(id));
             if repeating.contains(&node) {
                 return true;
             }

@@ -1111,26 +1111,39 @@ fn an_unimplemented_window_policy_names_the_authored_repair() {
     );
     // The compiler already rejects a static sibling inside the port. Seed one
     // in the plan to exercise the core's refusal of the same invalid shape.
-    let mut plan = contract::compile(
-        "component App\n  view\n    list virtualized=true height=96\n      for i in range(32) key=i\n        view height=24\n",
-    )
-    .unwrap();
-    let mut sibling = plan.node(exact_plan::NodesId(1));
-    sibling.arm = None;
-    sibling.parent = Some(exact_plan::NodesId(0));
-    sibling.order = plan.regions[0].order + 1;
-    plan.nodes.to_mut().push(sibling);
-    check_plan(&plan, "list.window-content", "one keyed loop");
+    let src = "component App\n  view\n    list virtualized=true height=96\n      for i in range(32) key=i\n        view height=24\n";
+    let base = contract::compile(src).unwrap();
+    let view = exact_plan::PlanView::new(&base);
+    let mut b = exact_plan::builder::PlanBuilder::from_plan(base.clone());
+    b.node(
+        base.node(exact_plan::NodesId(1)).node_type,
+        Some(exact_plan::NodesId(0)),
+        None,
+        view.region_order(exact_plan::RegionsId(0)) + 1,
+        &[],
+        &[],
+        None,
+    );
+    check_plan(
+        &b.finish().unwrap(),
+        "list.window-content",
+        "one keyed loop",
+    );
     // Two flow roots in a row: the compiler rejects them too, so the second root is
     // seeded in the plan.
-    let mut plan = contract::compile(
-        "component App\n  view\n    list virtualized=true height=96\n      for i in range(32) key=i\n        view height=24\n",
-    )
-    .unwrap();
-    let second = plan.node(exact_plan::NodesId(1));
-    assert!(second.arm.is_some() && second.parent.is_none());
-    plan.nodes.to_mut().push(second);
-    check_plan(&plan, "list.row-root", "one flow root");
+    let arm = view.node_arm(exact_plan::NodesId(1));
+    assert!(arm.is_some() && view.node_parent(exact_plan::NodesId(1)).is_none());
+    let mut b = exact_plan::builder::PlanBuilder::from_plan(base.clone());
+    b.node(
+        base.node(exact_plan::NodesId(1)).node_type,
+        None,
+        arm,
+        view.node_order(exact_plan::NodesId(1)) + 1,
+        &[],
+        &[],
+        None,
+    );
+    check_plan(&b.finish().unwrap(), "list.row-root", "one flow root");
 }
 
 #[test]

@@ -234,17 +234,18 @@ impl Collection {
         if descriptor.node_type != exact_kernel::NodeType::List as u8 {
             return Err(invalid("virtualized requires List"));
         }
-        let child_sites = u.sites.children(Some(node), descriptor.arm);
+        let child_sites = u.sites.children(Some(node), u.sites.view().node_arm(node));
         let [(_, Site::Region(region))] = child_sites else {
             return Err(invalid("collection needs one direct `for`"));
         };
         let region = *region;
         let row = plan.region(region);
-        if row.kind != RegionKind::Each || row.arms.len != 1 {
+        let arms = u.sites.view().region_arms(region);
+        if row.kind != RegionKind::Each || arms.len() != 1 {
             return Err(invalid("collection needs one `for` arm"));
         }
         if !matches!(
-            u.sites.children(None, row.arms.iter().next()),
+            u.sites.children(None, arms.first().copied()),
             [(_, Site::Node(_))]
         ) {
             return Err(invalid("collection row needs one flow root"));

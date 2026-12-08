@@ -330,16 +330,28 @@ fn gap_separates_flex_children_only() {
 #[test]
 fn layout_depth_boundary_is_admitted_before_boot() {
     let mut plan = compile("component App\n  view\n    view width=100\n      view height=1\n");
-    let mut node = plan.nodes.get(0).unwrap();
+    let node = plan.nodes.get(0).unwrap();
     plan.nodes.to_mut().truncate(1);
+    let mut sites = vec![exact_plan::SitePlacement {
+        parent: None,
+        arm: None,
+        order: 0,
+    }];
     for count in 2..=129 {
-        node.parent = Some(exact_plan::NodesId(count - 2));
         plan.nodes.to_mut().push(node);
+        sites.push(exact_plan::SitePlacement {
+            parent: Some(exact_plan::NodesId(count - 2)),
+            arm: None,
+            order: 0,
+        });
         if count == 128 {
+            plan.view =
+                exact_plan::Rows::from(exact_plan::build_view_from_upward(&sites, &[], &[]));
             assert!(admit(&plan).unwrap().missing.is_empty());
             assert_eq!(layout(&plan).len(), 128);
         }
     }
+    plan.view = exact_plan::Rows::from(exact_plan::build_view_from_upward(&sites, &[], &[]));
     let gaps = admit(&plan).unwrap().missing;
     if gaps.is_empty() {
         let e = boot(

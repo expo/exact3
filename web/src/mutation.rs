@@ -105,8 +105,9 @@ pub(crate) fn script(
     let instance_slots = crate::routes::InstanceSlots::select(plan, development, instances)?;
     let flat = plan.facts.cold_region.is_none()
         && !crate::regions::eligible(plan)
-        && plan.regions.iter().any(|r| {
-            crate::regions::included(plan, r.parent, r.arm)
+        && plan.regions.iter().enumerate().any(|(i, r)| {
+            let rid = exact_plan::RegionsId(i as u32);
+            crate::regions::included(plan, plan.region_parent(rid), plan.region_arm(rid))
                 && (r.kind != exact_plan::RegionKind::When
                     || crate::routes::joined(plan)
                     || plan.facts.binding_graph.get())
@@ -756,9 +757,10 @@ pub(crate) fn script(
         row_hooks.attrs.clear();
     }
     if cold
-        && !plan.view_nodes().any(|(_, node)| {
+        && !plan.view_nodes().any(|(i, node)| {
+            let nid = exact_plan::NodesId(i as u32);
             controls.ordinary
-                || crate::regions::included(plan, node.parent, node.arm)
+                || crate::regions::included(plan, plan.node_parent(nid), plan.node_arm(nid))
                     && crate::projection::nodes::plan_element(plan, &node)
                         .is_ok_and(|(tag, _)| tag == "input")
         })

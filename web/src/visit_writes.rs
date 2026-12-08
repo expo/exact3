@@ -54,9 +54,10 @@ fn sensitive(plan: &Plan, site: usize, node: &exact_plan::NodesRow) -> bool {
             _ => true,
         }
     };
+    let nid = exact_plan::NodesId(site as u32);
     let property = |id, test: &dyn Fn(&str) -> bool| {
         props::binding(plan, site, id).is_some_and(|binding| {
-            let mut scope = props::site_scope(plan, node.parent, node.arm);
+            let mut scope = props::site_scope(plan, plan.node_parent(nid), plan.node_arm(nid));
             scope.finite_items = true;
             crate::expr::finite(
                 plan,
@@ -104,15 +105,16 @@ fn credential<'p>(
     raw: &'p exact_plan::Plan,
     probe: &OnceCell<Plan<'p>>,
     site: usize,
-    node: &exact_plan::NodesRow,
+    _node: &exact_plan::NodesRow,
 ) -> bool {
+    let nid = exact_plan::NodesId(site as u32);
     let property = |id, test: fn(&str) -> bool| {
         props::binding(raw, site, id).is_some_and(|binding| {
             if let Some(value) = crate::routes::split::literal_value(raw, binding.expr) {
                 return test(value);
             }
             let plan = probe.get_or_init(|| Plan::new(raw));
-            let mut scope = props::site_scope(plan, node.parent, node.arm);
+            let mut scope = props::site_scope(plan, plan.node_parent(nid), plan.node_arm(nid));
             scope.finite_items = true;
             crate::expr::any_finite_alternative(plan, binding.expr, &scope, test)
         })
@@ -278,8 +280,8 @@ impl Graph {
                 .arms
                 .iter()
                 .map(|arm| {
-                    let owner = plan.region(arm.region);
-                    graph.site_scope(plan, owner.parent, owner.arm)
+                    let rid = arm.region;
+                    graph.site_scope(plan, plan.region_parent(rid), plan.region_arm(rid))
                 })
                 .collect();
         }
@@ -309,14 +311,15 @@ impl Graph {
                 }
             }
         }
-        for region in &plan.regions {
-            let outer = self.site_scope(plan, region.parent, region.arm);
+        for (id, region) in plan.regions.iter().enumerate() {
+            let rid = exact_plan::RegionsId(id as u32);
+            let outer = self.site_scope(plan, plan.region_parent(rid), plan.region_arm(rid));
             let bound = if region.kind != RegionKind::When {
                 self.code(plan, region.subject, 0, outer, None)?
             } else {
                 self.clean
             };
-            for (i, arm) in region.arms.iter().enumerate() {
+            for (i, &arm) in plan.region_arms(rid).iter().enumerate() {
                 let scope = self.scope(Some(arm));
                 if !self.carried {
                     self.edge(outer, scope);
@@ -327,7 +330,8 @@ impl Graph {
             }
         }
         for (site, node) in plan.nodes.iter().enumerate() {
-            let scope = self.site_scope(plan, node.parent, node.arm);
+            let nid = exact_plan::NodesId(site as u32);
+            let scope = self.site_scope(plan, plan.node_parent(nid), plan.node_arm(nid));
             for handler in node.handlers.iter().map(|id| plan.handler(id)) {
                 let action = handler.action.0 as usize;
                 let Action { params, frame, .. } = self.actions[action];
@@ -400,9 +404,8 @@ impl Graph {
         if self.carried {
             while arm.is_none() {
                 let Some(site) = parent else { break };
-                let node = plan.node(site);
-                parent = node.parent;
-                arm = node.arm;
+                parent = plan.node_parent(site);
+                arm = plan.node_arm(site);
             }
         }
         self.scope(arm)

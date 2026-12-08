@@ -9,19 +9,21 @@ use exact_plan::{BindingKind, EventKind, NodesId, Opcode, Plan, StrId};
 
 /// A site's enclosing node: its parent, else the parent of its arm's region.
 pub(super) fn enclosing(p: &Plan, n: NodesId) -> Option<NodesId> {
-    let node = p.node(n);
-    if node.parent.is_some() {
-        return node.parent;
-    }
-    let mut arm = node.arm;
-    while let Some(a) = arm {
-        let region = p.region(p.arm(a).region);
-        if region.parent.is_some() {
-            return region.parent;
+    crate::translate::StaticView::new(p).layout_parent(p, n)
+}
+
+fn is_root_node(p: &Plan, target: NodesId) -> bool {
+    let mut top_end: u32 = 0;
+    for (idx, row) in p.view.iter().enumerate() {
+        let i = idx as u32;
+        if i >= top_end {
+            if row.kind == exact_plan::ViewKind::Node && row.payload == target.0 {
+                return true;
+            }
+            top_end = row.subtree_end;
         }
-        arm = region.arm;
     }
-    None
+    false
 }
 
 #[derive(Copy, Clone, Default)]
@@ -65,7 +67,7 @@ impl Site {
                         _ => None,
                     }
                 }),
-            root: node.parent.is_none() && node.arm.is_none(),
+            root: is_root_node(p, id),
             press: node
                 .handlers
                 .iter()

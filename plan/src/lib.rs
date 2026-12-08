@@ -80,7 +80,10 @@ pub mod value;
 pub mod verify;
 pub mod view;
 pub use verify::{BodySummary, VerifiedPlan, VerifiedSite, VerifyError, VerifyMode};
-pub use view::{classify_simple_expr, PlanView, SimpleExpr, ViewChild};
+pub use view::{
+    build_view_from_upward, classify_simple_expr, validate_view, PlanView, SimpleExpr,
+    SitePlacement, ViewChild,
+};
 
 /// Generated from `tables/format.json`.
 #[allow(missing_docs, clippy::all)]
@@ -481,13 +484,7 @@ impl Plan {
             if self.activity_slots.len() != ACTIVITY_PLACEMENTS.len() {
                 return Err(PlanError::WrongEntry);
             }
-            let roots: Vec<_> = self
-                .nodes
-                .iter()
-                .enumerate()
-                .filter(|(_, n)| n.parent == Some(NodesId(0)) && n.arm.is_none())
-                .map(|(i, _)| i as u32)
-                .collect();
+            let roots = crate::view::direct_root_node_children(self, NodesId(0));
             for (i, slot) in self.activity_slots.iter().enumerate() {
                 if self.str(slot.name) != ACTIVITY_PLACEMENTS[i]
                     || roots.get(i) != Some(&slot.root.0)
@@ -666,25 +663,13 @@ impl Plan {
                 }
             }
         }
-        if has::<ADMITTED>(table_id::REGIONS) {
-            for (i, r) in self.regions.iter().enumerate() {
-                let want = match r.kind {
-                    RegionKind::When | RegionKind::Match => 2,
-                    RegionKind::Each | RegionKind::CollectionEach => 1,
-                };
-                if r.arms.len != want {
-                    return Err(PlanError::RegionArms {
-                        region: i as u32,
-                        kind: r.kind,
-                        arms: r.arms.len,
-                    });
-                }
-                for a in r.arms.iter() {
-                    if self.arm(a).region.0 as usize != i {
-                        return Err(PlanError::ArmOwner { arm: a.0 });
-                    }
-                }
-            }
+        if has::<ADMITTED>(table_id::VIEW)
+            || has::<ADMITTED>(table_id::NODES)
+            || has::<ADMITTED>(table_id::REGIONS)
+            || has::<ADMITTED>(table_id::ARMS)
+            || has::<ADMITTED>(table_id::COMPONENT_USES)
+        {
+            crate::view::validate_view(self)?;
         }
         if has::<ADMITTED>(table_id::TIMERS) {
             for (i, t) in self.timers.iter().enumerate() {
@@ -831,9 +816,6 @@ impl Plan {
         {
             self.validate_texts()?;
         }
-        if has::<ADMITTED>(table_id::NODES) || has::<ADMITTED>(table_id::REGIONS) {
-            self.validate_site_depth()?;
-        }
         if has::<ADMITTED>(table_id::TYPES) {
             self.validate_acyclic_types()?;
         }
@@ -869,90 +851,9 @@ impl Plan {
                 return Err(bad("component_defs", i, "props"));
             }
         }
-        // A body holds no use, and a definition's region sits at the root: following a
-        // use to its definition never leads to another use, so no cycle and depth one.
-        // The site depth check before this bounds each walk up.
-        let body = |region: RegionsId| self.is_component_region(region);
-        for (i, d) in self.component_defs.iter().enumerate() {
-            let region = self.region(self.arm(d.arm).region);
-            if region.parent.is_some() || region.arm.is_some() {
-                return Err(bad("component_defs", i, "arm"));
-            }
-        }
         for (i, u) in self.component_uses.iter().enumerate() {
             if u.args.len != self.component_def(u.def).props.len {
                 return Err(bad("component_uses", i, "args"));
-            }
-            let (mut node, mut arm) = (u.parent, u.arm);
-            loop {
-                if let Some(n) = node {
-                    (node, arm) = (self.node(n).parent, self.node(n).arm);
-                } else if let Some(a) = arm {
-                    let region = self.arm(a).region;
-                    if body(region) {
-                        return Err(bad("component_uses", i, "arm"));
-                    }
-                    (node, arm) = (self.region(region).parent, self.region(region).arm);
-                } else {
-                    break;
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Every node and region sits at most [`MAX_SITE_DEPTH`] levels below
-    /// the root, following node parents and arm regions (no recursion here).
-    fn validate_site_depth(&self) -> Result<(), PlanError> {
-        // Sites: nodes first, then regions. 0 = unknown, u32::MAX = on the path.
-        let first_region = self.nodes.len();
-        let mut depth = vec![0u32; first_region + self.regions.len()];
-        let up = |site: usize| -> Option<usize> {
-            let (parent, arm) = match site.checked_sub(first_region) {
-                None => {
-                    let node = self.node(NodesId(site as u32));
-                    (node.parent, node.arm)
-                }
-                Some(r) => (self.regions[r].parent, self.regions[r].arm),
-            };
-            match (parent, arm) {
-                (Some(node), _) => Some(node.0 as usize),
-                (None, Some(arm)) => Some(first_region + self.arm(arm).region.0 as usize),
-                (None, None) => None,
-            }
-        };
-        let refuse = |site: usize| match site.checked_sub(first_region) {
-            None => PlanError::SiteTooDeep {
-                table: "nodes",
-                row: site as u32,
-            },
-            Some(r) => PlanError::SiteTooDeep {
-                table: "regions",
-                row: r as u32,
-            },
-        };
-        let mut path = Vec::new();
-        for start in 0..depth.len() {
-            let mut site = Some(start);
-            while let Some(s) = site.filter(|s| depth[*s] == 0) {
-                if path.len() >= MAX_SITE_DEPTH {
-                    return Err(refuse(start));
-                }
-                depth[s] = u32::MAX;
-                path.push(s);
-                site = up(s);
-            }
-            let mut below = match site {
-                None => 0,
-                Some(s) if depth[s] == u32::MAX => return Err(refuse(s)),
-                Some(s) => depth[s],
-            };
-            while let Some(s) = path.pop() {
-                below += 1;
-                if below as usize > MAX_SITE_DEPTH {
-                    return Err(refuse(s));
-                }
-                depth[s] = below;
             }
         }
         Ok(())

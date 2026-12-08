@@ -979,7 +979,7 @@ fn alert_targets(
     ] {
         let candidates: Vec<_> = (0..plan.nodes.len())
             .filter(|&i| {
-                plan.node(exact_plan::NodesId(i as u32)).parent
+                plan.node_parent(exact_plan::NodesId(i as u32))
                     == Some(exact_plan::NodesId(site as u32))
                     && literal(plan, i, PropId::AlertPart).as_deref() == Some(part)
             })
@@ -996,7 +996,8 @@ fn alert_targets(
     Ok(out)
 }
 pub(crate) fn viewport_meta(plan: &Plan, fragment: bool) -> Result<String, (usize, String)> {
-    let root = plan.nodes.iter().position(|node| node.parent.is_none());
+    let root = (0..plan.nodes.len())
+        .position(|i| plan.node_parent(exact_plan::NodesId(i as u32)).is_none());
     let mut content = String::new();
     for (prop, name, choices) in [
         (

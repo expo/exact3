@@ -339,6 +339,7 @@ fn name(
                 RegionKind::Each | RegionKind::CollectionEach => "render loop".into(),
                 RegionKind::When => "render condition".into(),
                 RegionKind::Match => "render match".into(),
+                RegionKind::WithContext => "render context".into(),
             },
             mapped.and_then(|m| m.region_spans.get(id.0 as usize).map(|s| s.0)),
         ),

@@ -137,18 +137,48 @@ component App
         offset: unit_off,
         len: unit_bytes.len() as u32,
     };
+    let view = exact_plan::PlanView::new(&plan);
+    let node_sites: Vec<_> = (0..plan.nodes.len())
+        .map(|i| {
+            let id = exact_plan::NodesId(i as u32);
+            exact_plan::SitePlacement {
+                parent: view.node_parent(id),
+                arm: view.node_arm(id),
+                order: view.node_order(id),
+            }
+        })
+        .collect();
+    let mut region_sites: Vec<_> = (0..plan.regions.len())
+        .map(|i| {
+            let id = exact_plan::RegionsId(i as u32);
+            (
+                exact_plan::SitePlacement {
+                    parent: view.region_parent(id),
+                    arm: view.region_arm(id),
+                    order: view.region_order(id),
+                },
+                view.region_arms(id).to_vec(),
+            )
+        })
+        .collect();
     plan.regions.push(exact_plan::RegionsRow {
         kind: RegionKind::CollectionEach,
-        parent: Some(exact_plan::NodesId(0)),
-        arm: None,
-        order: 99,
         subject: unit_code,
         key: unit_code,
-        arms: exact_plan::ArmsRange {
-            start: arm_id.0,
-            len: 1,
-        },
     });
+    region_sites.push((
+        exact_plan::SitePlacement {
+            parent: Some(exact_plan::NodesId(0)),
+            arm: None,
+            order: 99,
+        },
+        vec![arm_id],
+    ));
+    plan.view = exact_plan::Rows::from(exact_plan::build_view_from_upward(
+        &node_sites,
+        &region_sites,
+        &[],
+    ));
 
     let col_name = intern(&mut plan, "notes");
     let key_field = exact_plan::FieldsId(field_start);

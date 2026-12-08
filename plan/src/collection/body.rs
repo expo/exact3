@@ -3,7 +3,7 @@ use super::*;
 // Inspect only the Format-7 rows needed to resolve declaration references. The
 // ordinary decoder still reads and validates the entire normalized body.
 pub(super) struct Body<'a> {
-    tables: [&'a [u8]; ROW_WIDTHS.len()],
+    tables: [&'a [u8]; ALL_ROW_WIDTHS.len()],
     header_slots: [u32; HEADER_SLOT_BITS.len()],
     code_len: usize,
     regions_at: usize,
@@ -120,14 +120,14 @@ impl<'a> Body<'a> {
             *slot = (id, count);
         }
 
-        let mut tables = [&[][..]; ROW_WIDTHS.len()];
+        let mut tables = [&[][..]; ALL_ROW_WIDTHS.len()];
         let mut regions_at = 0;
         for &(id, count) in &dir[..table_count] {
             let idx = id as usize;
-            if idx >= ROW_WIDTHS.len() {
+            if idx > VIEW {
                 break;
             }
-            let width = ROW_WIDTHS[idx];
+            let width = ALL_ROW_WIDTHS[idx];
             if idx == REGIONS {
                 regions_at = reader.position();
             }
@@ -145,10 +145,33 @@ impl<'a> Body<'a> {
     }
 
     fn row(&self, table: usize, id: u32) -> Option<&[u8]> {
-        let width = ROW_WIDTHS[table];
+        let width = ALL_ROW_WIDTHS[table];
         let index = id as usize;
         (index < self.tables[table].len() / width)
             .then(|| &self.tables[table][index * width..][..width])
+    }
+
+    fn region_parent_node(&self, region_id: u32) -> Option<u32> {
+        let width = ALL_ROW_WIDTHS[VIEW];
+        let count = self.tables[VIEW].len() / width;
+        let mut stack: Vec<(u8, u32, u32)> = Vec::new();
+        for i in 0..count {
+            while stack.last().is_some_and(|&(_, _, end)| end <= i as u32) {
+                stack.pop();
+            }
+            let row = &self.tables[VIEW][i * width..][..width];
+            let kind = row[VIEW_KIND];
+            let payload = word(row, VIEW_PAYLOAD);
+            let subtree_end = word(row, VIEW_SUBTREE_END);
+            if kind == crate::ViewKind::Region as u8 && payload == region_id {
+                return stack
+                    .last()
+                    .filter(|&&(k, _, _)| k == crate::ViewKind::Node as u8)
+                    .map(|&(_, p, _)| p);
+            }
+            stack.push((kind, payload, subtree_end));
+        }
+        None
     }
 
     pub(super) fn check<const EXTENDED: bool, const PROJECTED: bool>(
@@ -208,7 +231,9 @@ impl<'a> Body<'a> {
         let region = self
             .row(REGIONS, decl.region.0)
             .ok_or_else(|| bad(Refusal::Region))?;
-        let parent = word(region, REGIONS_PARENT);
+        let parent = self
+            .region_parent_node(decl.region.0)
+            .ok_or_else(|| bad(Refusal::Region))?;
         let kind = region[REGIONS_KIND];
         if (kind != RegionKind::Each as u8 && kind != COLLECTION_EACH)
             || !self
@@ -263,7 +288,7 @@ impl<'a> Body<'a> {
                 .into_iter()
                 .flat_map(|(table, field)| {
                     self.tables[table]
-                        .chunks_exact(ROW_WIDTHS[table])
+                        .chunks_exact(ALL_ROW_WIDTHS[table])
                         .map(move |row| word(row, field))
                 });
             if self
@@ -275,7 +300,7 @@ impl<'a> Body<'a> {
                 return Err(bad(Refusal::ResultSlot));
             }
         }
-        Ok(self.regions_at + decl.region.0 as usize * ROW_WIDTHS[REGIONS] + REGIONS_KIND)
+        Ok(self.regions_at + decl.region.0 as usize * ALL_ROW_WIDTHS[REGIONS] + REGIONS_KIND)
     }
 }
 

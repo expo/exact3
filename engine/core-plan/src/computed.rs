@@ -570,7 +570,7 @@ pub(crate) fn control_ancestors(p: &Plan) -> alloc::collections::BTreeSet<u32> {
                 if !control_ancestors.insert(id.0) {
                     break;
                 }
-                at = exact_core_regions::template::layout_parent(p, &p.node(id));
+                at = exact_core_regions::template::layout_parent(p, id);
             }
         }
     }

@@ -71,7 +71,7 @@ fn walk(
             Child::Region(r) => {
                 if u.stale(&sites.data.deps.regions[r.region.0 as usize]) {
                     region(u, r, frames, parent, out).map_err(|e| {
-                        match (parent, u.env.plan.region(r.region).parent) {
+                        match (parent, sites.view().region_parent(r.region)) {
                             (Some(view), Some(site)) => e.at_view(view, site),
                             _ => e,
                         }
@@ -163,7 +163,7 @@ fn region(
                 return Ok(());
             };
             new_frame.region = Some(r.region.0);
-            let arm_id = plan.region(r.region).arms.iter().nth(i);
+            let arm_id = sites.view().region_arms(r.region).get(i).copied();
             if let Some(id) = arm_id.filter(|id| plan.slots.iter().any(|s| s.owner == Some(*id))) {
                 let slots: RowSlots = Rc::new(RefCell::new(BTreeMap::new()));
                 new_frame.region = Some(r.region.0);

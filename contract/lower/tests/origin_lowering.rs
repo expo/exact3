@@ -59,7 +59,15 @@ fn origin_contract_selects_only_its_descriptor() {
     assert_eq!(plan.type_(plan.field(decl.key).ty).kind, TypeKind::String);
     let region = plan.region(decl.region);
     assert_eq!(region.kind, exact_plan::RegionKind::Each);
-    assert_eq!(plan.node(region.parent.unwrap()).node_type, 4);
+    assert_eq!(
+        plan.node(
+            exact_plan::PlanView::new(plan)
+                .region_parent(decl.region)
+                .unwrap()
+        )
+        .node_type,
+        4
+    );
     assert_eq!(
         plan.code(region.subject),
         [Opcode::List as u8, 0, 0, 0, 0, Opcode::Return as u8]

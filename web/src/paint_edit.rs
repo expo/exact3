@@ -477,6 +477,7 @@ fn same_tables(mut old: Plan, mut next: Plan, same_strings: bool, #[cfg(test)] s
     #[cfg(test)]
     if seed == Seed::SkipNodes {
         next.nodes.clone_from(&old.nodes);
+        next.view.clone_from(&old.view);
     }
     if same_strings {
         return old.encode() == next.encode();

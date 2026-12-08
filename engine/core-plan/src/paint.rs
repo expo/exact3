@@ -815,7 +815,7 @@ fn prepare<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
             } else if BOUND {
                 choices::<ROWS>(p, &b, parse)
                     .map(|(choices, ops)| {
-                        if node.arm.is_some() || !p.regions.is_empty() {
+                        if !p.regions.is_empty() {
                             regional
                                 .get_or_insert_with(Default::default)
                                 .add(i as u32, b.id, choices, ops)

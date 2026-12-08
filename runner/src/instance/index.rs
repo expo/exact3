@@ -19,6 +19,7 @@ pub struct SiteIndex {
 pub(crate) struct SiteData {
     groups: Vec<(SiteParent, std::ops::Range<usize>)>,
     sites: Vec<(u32, Site)>,
+    pub(crate) view: exact_plan::PlanView,
     pub(super) deps: Deps,
     pub(super) projections: Vec<vm::Prepared>,
 }
@@ -57,16 +58,26 @@ impl SiteIndex {
         keyframes: bridge::KeyframesLink,
         components: Option<&'static ComponentLinks>,
     ) -> Self {
+        let view = exact_plan::PlanView::new(plan);
         let mut entries = Vec::with_capacity(plan.nodes.len() + plan.regions.len());
-        for (i, n) in plan.nodes.iter().enumerate() {
-            entries.push(((n.parent, n.arm), n.order, Site::Node(NodesId(i as u32))));
+        for i in 0..plan.nodes.len() {
+            let id = NodesId(i as u32);
+            entries.push((
+                (view.node_parent(id), view.node_arm(id)),
+                view.node_order(id),
+                Site::Node(id),
+            ));
         }
-        for (i, r) in plan.regions.iter().enumerate() {
+        for i in 0..plan.regions.len() {
             let id = RegionsId(i as u32);
-            entries.push(((r.parent, r.arm), r.order, Site::Region(id)));
+            entries.push((
+                (view.region_parent(id), view.region_arm(id)),
+                view.region_order(id),
+                Site::Region(id),
+            ));
         }
         if EXT {
-            component::index(plan, &mut entries);
+            component::index(plan, &view, &mut entries);
         }
         let key = |i: usize| (entries[i].0, entries[i].1, entries[i].2.rank());
         let order = stable_order(entries.len(), &|i, j| key(i) < key(j));
@@ -90,6 +101,7 @@ impl SiteIndex {
             data: std::sync::Arc::new(SiteData {
                 groups,
                 sites,
+                view,
                 deps: Deps::default(),
                 projections: plan
                     .bindings
@@ -105,6 +117,10 @@ impl SiteIndex {
         let deps = Deps::new::<EXT>(plan, &index);
         std::sync::Arc::get_mut(&mut index.data).unwrap().deps = deps;
         index
+    }
+
+    pub(crate) fn view(&self) -> &exact_plan::PlanView {
+        &self.data.view
     }
 
     pub(crate) fn sharing(

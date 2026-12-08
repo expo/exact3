@@ -358,11 +358,13 @@ impl Census {
         } else {
             plan.nodes
                 .iter()
-                .filter(|n| {
-                    crate::bindings::dead_length_site(plan, n)
-                        && crate::regions::included(plan, n.parent, n.arm)
+                .enumerate()
+                .filter(|(i, _n)| {
+                    let nid = exact_plan::NodesId(*i as u32);
+                    crate::bindings::dead_length_site(plan, nid)
+                        && crate::regions::included(plan, plan.node_parent(nid), plan.node_arm(nid))
                 })
-                .flat_map(|n| n.handlers.iter())
+                .flat_map(|(_, n)| n.handlers.iter())
                 .filter(|id| {
                     plan.facts.cold_region.is_none()
                         || plan.handler(*id).event != exact_plan::EventKind::Navigate
@@ -397,8 +399,9 @@ impl Census {
     }
     pub fn plan(&mut self, plan: &Plan) {
         self.visit_excluded.take();
-        for node in plan.nodes.iter() {
-            let dead = !plan.baked_site(&node) || crate::bindings::dead_length_site(plan, &node);
+        for (i, node) in plan.nodes.iter().enumerate() {
+            let nid = exact_plan::NodesId(i as u32);
+            let dead = !plan.baked_site_id(nid) || crate::bindings::dead_length_site(plan, nid);
             for key in node
                 .handlers
                 .iter()

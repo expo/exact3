@@ -9,16 +9,15 @@ use exact_plan::EventKind::{Change, Input};
 /// Whether a node is mounted once and for the page's life: no region arm (`if`, `match`, `for`,
 /// a keyed region, a component instance under one) and no list window is among its ancestors.
 /// What a region's subject reads is not asked.
-pub(super) fn unconditional(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
-    let mut parent = node.parent;
+pub(super) fn unconditional(plan: &Plan, site: exact_plan::NodesId) -> bool {
+    let mut parent = plan.node_parent(site);
     while let Some(id) = parent {
-        let node = plan.node(id);
-        if node.arm.is_some() {
+        if plan.node_arm(id).is_some() {
             return false;
         }
-        parent = node.parent;
+        parent = plan.node_parent(id);
     }
-    node.arm.is_none() && !crate::list_window::contains_node(plan, node)
+    plan.node_arm(site).is_none() && !crate::list_window::contains_node(plan, site)
 }
 
 /// Whether a control's row, as the emitter lowered it, gives `controlListen` a reader. A lowered

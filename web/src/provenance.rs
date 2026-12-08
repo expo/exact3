@@ -197,8 +197,8 @@ pub(crate) fn sites(
         .nodes
         .iter()
         .enumerate()
-        .map(|(id, node)| {
-            if !plan.baked_site(&node) {
+        .map(|(id, _node)| {
+            if !plan.baked_site_id(exact_plan::NodesId(id as u32)) {
                 return Ok(serde_json::Value::Null);
             }
             let at = table

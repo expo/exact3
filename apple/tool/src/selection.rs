@@ -578,10 +578,13 @@ fn selects_style(
 
 /// A leaf's authored state is already applied by the accessibility presenter.
 pub(crate) fn accessibility_hidden(plan: &exact_plan::Plan) -> bool {
-    plan.nodes
-        .iter()
-        .filter_map(|node| node.parent)
-        .chain(plan.regions.iter().filter_map(|region| region.parent))
+    let view = exact_plan::PlanView::new(plan);
+    (0..plan.nodes.len())
+        .filter_map(|i| view.node_parent(exact_plan::NodesId(i as u32)))
+        .chain(
+            (0..plan.regions.len())
+                .filter_map(|i| view.region_parent(exact_plan::RegionsId(i as u32))),
+        )
         .any(|parent| {
             plan.node(parent)
                 .bindings
@@ -853,22 +856,22 @@ pub fn reports(plan: &exact_plan::Plan) -> bool {
 pub fn clock(plan: &exact_plan::Plan) -> bool {
     !exact_engine_interim::never_wakes(plan)
 }
-fn ancestor_nodes(
-    plan: &exact_plan::Plan,
+fn ancestor_nodes<'a>(
+    plan: &'a exact_plan::Plan,
+    view: &'a exact_plan::PlanView,
     start: Option<exact_plan::NodesId>,
     start_arm: Option<exact_plan::ArmsId>,
-) -> impl Iterator<Item = exact_plan::NodesId> + '_ {
+) -> impl Iterator<Item = exact_plan::NodesId> + 'a {
     let mut next = (start, start_arm);
     std::iter::from_fn(move || loop {
         match next {
             (Some(id), _) => {
-                let node = plan.node(id);
-                next = (node.parent, node.arm);
+                next = (view.node_parent(id), view.node_arm(id));
                 return Some(id);
             }
             (None, Some(arm)) => {
-                let region = plan.region(plan.arm(arm).region);
-                next = (region.parent, region.arm);
+                let rid = plan.arm(arm).region;
+                next = (view.region_parent(rid), view.region_arm(rid));
             }
             (None, None) => return None,
         }
@@ -878,11 +881,14 @@ fn ancestor_nodes(
 /// An image below a pressable control must pass the hit to that control.
 pub(crate) fn image_control_hit(plan: &exact_plan::Plan) -> bool {
     use exact_kernel::NodeType;
+    let view = exact_plan::PlanView::new(plan);
     plan.nodes
         .iter()
-        .filter(|node| node.node_type == NodeType::Image as u8)
-        .any(|image| {
-            ancestor_nodes(plan, image.parent, image.arm).any(|parent| {
+        .enumerate()
+        .filter(|(_, node)| node.node_type == NodeType::Image as u8)
+        .any(|(i, _)| {
+            let nid = exact_plan::NodesId(i as u32);
+            ancestor_nodes(plan, &view, view.node_parent(nid), view.node_arm(nid)).any(|parent| {
                 let node_type = plan.node(parent).node_type;
                 node_type == NodeType::Control as u8 || node_type == NodeType::Pressable as u8
             })
@@ -1050,9 +1056,10 @@ pub(crate) fn prompt_fields(plan: &exact_plan::Plan) -> bool {
     use exact_plan::{BindingKind, NodesId};
 
     let alert_role = ["alertdialog".into()];
+    let view = exact_plan::PlanView::new(plan);
     plan.nodes.iter().enumerate().any(|(index, field)| {
         field.node_type == NodeType::TextInput as u8
-            && ancestor_nodes(plan, Some(NodesId(index as u32)), None).any(|id| {
+            && ancestor_nodes(plan, &view, Some(NodesId(index as u32)), None).any(|id| {
                 plan.node(id)
                     .bindings
                     .iter()
@@ -1130,6 +1137,7 @@ pub fn viewport(plan: &exact_plan::Plan) -> bool {
 }
 /// SVG admission belongs to the build-time lowering, including every descendant's bindings.
 pub fn vector_sites(plan: &exact_plan::Plan) -> std::collections::BTreeSet<u32> {
+    let view = exact_plan::PlanView::new(plan);
     let (records, _) = exact_vector::lower::lower_plan(plan, None);
     let roots: std::collections::BTreeSet<_> = records.iter().map(|r| r.site).collect();
     (0..plan.nodes.len() as u32)
@@ -1139,7 +1147,7 @@ pub fn vector_sites(plan: &exact_plan::Plan) -> std::collections::BTreeSet<u32> 
                 if roots.contains(&id.0) {
                     return true;
                 };
-                at = plan.node(id).parent;
+                at = view.node_parent(id);
             }
             false
         })

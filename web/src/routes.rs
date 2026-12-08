@@ -759,8 +759,12 @@ pub(crate) fn lowered_inputs(plan: &Plan, development: bool) -> BTreeSet<usize> 
         let cold_handlers = plan.facts.cold_region.as_ref().map(|_| {
             plan.nodes
                 .iter()
-                .filter(|node| crate::regions::included(plan, node.parent, node.arm))
-                .flat_map(|node| node.handlers.iter().map(|id| id.0 as usize))
+                .enumerate()
+                .filter(|(i, _)| {
+                    let nid = exact_plan::NodesId(*i as u32);
+                    crate::regions::included(plan, plan.node_parent(nid), plan.node_arm(nid))
+                })
+                .flat_map(|(_, node)| node.handlers.iter().map(|id| id.0 as usize))
                 .collect::<BTreeSet<_>>()
         });
         let ordinary = crate::control::admission::outside(plan);
@@ -1252,9 +1256,10 @@ pub(crate) fn instances(
     for (i, id) in reached.iter().enumerate() {
         let mut arm = plan.slots[*id as usize].owner;
         while let Some(a) = arm {
-            let region = plan.region(plan.arm(a).region);
+            let rid = plan.arm(a).region;
+            let region = plan.region(rid);
             depths[i] += usize::from(region.kind == exact_plan::RegionKind::Each);
-            arm = region.arm;
+            arm = plan.region_arm(rid);
         }
     }
     if !plan.facts.flat_view.get() {

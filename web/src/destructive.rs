@@ -6,14 +6,15 @@ use exact_plan::{BindingKind, NodesId};
 use std::collections::BTreeSet;
 
 pub(crate) fn uses_ink(plan: &Plan, site: usize) -> bool {
-    let node = plan.node(NodesId(site as u32));
+    let id = NodesId(site as u32);
+    let node = plan.node(id);
     if node.bindings.iter().map(|id| plan.binding(id)).any(|row| {
         row.kind == BindingKind::Style && row.id == StyleId::TextColor as u16
             || row.kind == BindingKind::Prop && row.id == PropId::GroupedAction as u16
     }) {
         return false;
     }
-    let (mut parent, mut arm) = (node.parent, node.arm);
+    let (mut parent, mut arm) = (plan.node_parent(id), plan.node_arm(id));
     loop {
         if let Some(id) = parent {
             if literal(plan, id.0 as usize, PropId::ListStyle)
@@ -21,11 +22,10 @@ pub(crate) fn uses_ink(plan: &Plan, site: usize) -> bool {
             {
                 return false;
             }
-            let ancestor = plan.node(id);
-            (parent, arm) = (ancestor.parent, ancestor.arm);
+            (parent, arm) = (plan.node_parent(id), plan.node_arm(id));
         } else if let Some(id) = arm {
-            let region = plan.region(plan.arm(id).region);
-            (parent, arm) = (region.parent, region.arm);
+            let region = plan.arm(id).region;
+            (parent, arm) = (plan.region_parent(region), plan.region_arm(region));
         } else {
             return true;
         }
@@ -66,7 +66,8 @@ pub(crate) fn live(plan: &Plan, runner: &exact_runner::Runner<()>) -> (bool, BTr
     };
     for (id, region) in plan.regions.iter().enumerate() {
         if region.kind == exact_plan::RegionKind::When {
-            let scope = super::site_scope(&selected, region.parent, region.arm);
+            let rid = exact_plan::RegionsId(id as u32);
+            let scope = super::site_scope(&selected, plan.region_parent(rid), plan.region_arm(rid));
             if let Some(exact_plan::Value::Bool(value)) =
                 crate::expr::constant(&selected, region.subject, &scope)
             {
@@ -78,12 +79,13 @@ pub(crate) fn live(plan: &Plan, runner: &exact_runner::Runner<()>) -> (bool, BTr
     let plan = &selected;
     let mut ink = false;
     let mut unreachable = BTreeSet::new();
-    for (site, node) in plan.nodes.iter().enumerate() {
+    for (site, _) in plan.nodes.iter().enumerate() {
         let Some(binding) = binding(plan, site, PropId::Destructive) else {
             continue;
         };
-        if !crate::regions::included(plan, node.parent, node.arm) {
-            unreachable.insert(NodesId(site as u32));
+        let nid = NodesId(site as u32);
+        if !crate::regions::included(plan, plan.node_parent(nid), plan.node_arm(nid)) {
+            unreachable.insert(nid);
             continue;
         }
         if !ink && uses_ink(plan, site) {
@@ -91,7 +93,7 @@ pub(crate) fn live(plan: &Plan, runner: &exact_runner::Runner<()>) -> (bool, BTr
                 crate::expr::constant(
                     plan,
                     binding.expr,
-                    &super::site_scope(plan, node.parent, node.arm)
+                    &super::site_scope(plan, plan.node_parent(nid), plan.node_arm(nid))
                 ),
                 Some(exact_plan::Value::Bool(false))
             );

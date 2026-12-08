@@ -39,30 +39,26 @@ pub(crate) fn slots<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
             .collect::<BTreeSet<_>>();
         let mut observed = BTreeSet::new();
         for (id, node) in plan.nodes.iter().enumerate() {
+            let nid = NodesId(id as u32);
+            let node_arm = plan.node_arm(nid);
             // List styling copies each immediate row before the DOM attaches it.
             let copied = flat
-                && node.parent.is_some_and(|parent| {
+                && plan.node_parent(nid).is_some_and(|parent| {
                     props::has_prop(plan, parent.0 as usize, exact_kernel::PropId::Virtualized)
                 });
-            let leaf = plan
-                .nodes_at(Some(NodesId(id as u32)), node.arm)
-                .next()
-                .is_none()
-                && plan
-                    .regions_at(Some(NodesId(id as u32)), node.arm)
-                    .next()
-                    .is_none();
-            let mut arm = node.arm;
+            let leaf = plan.nodes_at(Some(nid), node_arm).next().is_none()
+                && plan.regions_at(Some(nid), node_arm).next().is_none();
+            let mut arm = node_arm;
             let mut repeated = false;
             while let Some(current) = arm {
-                let region = plan.region(plan.arm(current).region);
+                let rid = plan.arm(current).region;
+                let region = plan.region(rid);
                 repeated |= region.kind == exact_plan::RegionKind::Each;
-                arm = region.arm;
-                let mut parent = region.parent;
+                arm = plan.region_arm(rid);
+                let mut parent = plan.region_parent(rid);
                 while let Some(id) = parent {
-                    let node = plan.node(id);
-                    parent = node.parent;
-                    arm = node.arm;
+                    parent = plan.node_parent(id);
+                    arm = plan.node_arm(id);
                 }
             }
             for binding in node.bindings.iter().map(|id| plan.binding(id)) {

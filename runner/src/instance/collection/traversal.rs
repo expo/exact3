@@ -765,7 +765,7 @@ pub(super) fn validate_nesting(
     let mut visited: Vec<(Site, Option<usize>)> = Vec::new();
     let mut lists: Vec<usize> = Vec::new();
     let mut stack: Vec<_> = sites
-        .children(None, plan.region(region).arms.iter().next())
+        .children(None, sites.view().region_arms(region).first().copied())
         .iter()
         .map(|site| (*site, 0, None))
         .collect();
@@ -799,13 +799,13 @@ pub(super) fn validate_nesting(
                 }
                 stack.extend(
                     sites
-                        .children(Some(node), row.arm)
+                        .children(Some(node), sites.view().node_arm(node))
                         .iter()
                         .map(|s| (*s, inner, Some(at))),
                 );
             }
             Site::Region(region) => {
-                for arm in plan.region(region).arms.iter() {
+                for &arm in sites.view().region_arms(region) {
                     stack.extend(
                         sites
                             .children(None, Some(arm))

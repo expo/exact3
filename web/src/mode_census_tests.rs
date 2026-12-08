@@ -78,8 +78,9 @@ fn mode_binding_shape_census() {
             let plan = Plan::new(&raw);
             let n = bridge::tuples(&plan);
             for (i, node) in plan.nodes.iter().enumerate() {
-                let mut scope = node
-                    .arm
+                let nid = exact_plan::NodesId(i as u32);
+                let mut scope = plan
+                    .node_arm(nid)
                     .map_or_else(Scope::default, |arm| Scope::at_arm(&plan, arm));
                 scope.turns = true;
                 for b in node.bindings.iter().map(|id| plan.binding(id)) {
@@ -135,7 +136,7 @@ fn mode_binding_shape_census() {
                             let classification = format!(
                                 "{keys:?} paired={} root={}",
                                 styles::paired_shadow(&style),
-                                node.parent.is_none() && styles::root_value(&style)
+                                plan.node_parent(nid).is_none() && styles::root_value(&style)
                             );
                             shapes.insert(classification.clone());
                             results.insert(format!("{printed:?}"));

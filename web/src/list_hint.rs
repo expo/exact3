@@ -97,20 +97,27 @@ fn location(map: &contract::SourceMap, app: &Path, region: RegionsId, row: usize
 }
 
 fn reachable_on_route(plan: &Plan, region_id: RegionsId, selected: &Plan) -> bool {
-    let mut parent = plan.region(region_id).parent;
-    let mut arm = plan.region(region_id).arm;
+    let mut parent = plan.region_parent(region_id);
+    let mut arm = plan.region_arm(region_id);
     loop {
         if let Some(arm_id) = arm {
             let enclosing_id = plan.arm(arm_id).region;
             let enclosing = plan.region(enclosing_id);
             if enclosing.kind == RegionKind::When {
-                let arm_index = enclosing.arms.iter().position(|id| id == arm_id);
+                let arm_index = plan
+                    .region_arms(enclosing_id)
+                    .iter()
+                    .position(|&id| id == arm_id);
                 if let Some(chosen) = selected.route_arm(enclosing_id.0) {
                     if arm_index != Some(chosen) {
                         return false;
                     }
                 } else {
-                    let scope = props::site_scope(plan, enclosing.parent, enclosing.arm);
+                    let scope = props::site_scope(
+                        plan,
+                        plan.region_parent(enclosing_id),
+                        plan.region_arm(enclosing_id),
+                    );
                     if let Some(Value::Bool(yes)) = expr::constant(plan, enclosing.subject, &scope)
                     {
                         if arm_index != Some(usize::from(!yes)) {
@@ -119,12 +126,11 @@ fn reachable_on_route(plan: &Plan, region_id: RegionsId, selected: &Plan) -> boo
                     }
                 }
             }
-            parent = enclosing.parent;
-            arm = enclosing.arm;
+            parent = plan.region_parent(enclosing_id);
+            arm = plan.region_arm(enclosing_id);
         } else if let Some(node_id) = parent {
-            let node = plan.node(node_id);
-            parent = node.parent;
-            arm = node.arm;
+            parent = plan.node_parent(node_id);
+            arm = plan.node_arm(node_id);
         } else {
             return true;
         }
@@ -136,7 +142,7 @@ fn reachable_on_route(plan: &Plan, region_id: RegionsId, selected: &Plan) -> boo
 /// 200 or more. State lists of unknown length return false.
 fn may_be_long(plan: &Plan, id: RegionsId) -> bool {
     let region = plan.region(id);
-    let scope = props::site_scope(plan, region.parent, region.arm);
+    let scope = props::site_scope(plan, plan.region_parent(id), plan.region_arm(id));
     if let Some(Value::List(items)) = expr::constant(plan, region.subject, &scope) {
         return items.len() >= LONG_LIST_THRESHOLD;
     }
@@ -292,23 +298,22 @@ fn dom_parent(
     mut arm: Option<ArmsId>,
 ) -> Option<NodesId> {
     while parent.is_none() {
-        let region = plan.region(plan.arm(arm?).region);
-        (parent, arm) = (region.parent, region.arm);
+        let region = plan.arm(arm?).region;
+        (parent, arm) = (plan.region_parent(region), plan.region_arm(region));
     }
     parent
 }
 
 fn has_scroll_ancestor(plan: &Plan, region_id: RegionsId) -> bool {
-    let region = plan.region(region_id);
-    let mut parent = region.parent;
-    let mut arm = region.arm;
+    let mut parent = plan.region_parent(region_id);
+    let mut arm = plan.region_arm(region_id);
     while let Some(node_id) = dom_parent(plan, parent, arm) {
         let node = plan.node(node_id);
         if is_scroll_container(plan, &node) {
             return true;
         }
-        parent = node.parent;
-        arm = node.arm;
+        parent = plan.node_parent(node_id);
+        arm = plan.node_arm(node_id);
     }
     false
 }
@@ -337,7 +342,7 @@ fn is_scroll_container(plan: &Plan, node: &NodesRow) -> bool {
 }
 
 fn single_row(plan: &Plan, region_id: RegionsId) -> Option<(usize, NodesRow)> {
-    let mut arms = plan.region(region_id).arms.iter();
+    let mut arms = plan.region_arms(region_id).iter().copied();
     let arm = arms.next()?;
     if arms.next().is_some() {
         return None;

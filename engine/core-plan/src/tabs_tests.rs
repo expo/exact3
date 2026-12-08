@@ -266,12 +266,16 @@ fn a_refused_panel_opening_keeps_both_windows_at_their_previous_rows_and_offsets
     let ports = ["first", "second"].map(|name| s.target(name).unwrap());
     let positions = ports.map(|id| s.window_position(id));
     let body = s.target("body-a").unwrap();
+    let view = exact_plan::PlanView::new(&p);
     let at = p
         .regions
         .iter()
-        .position(|row| {
+        .enumerate()
+        .position(|(i, row)| {
             row.kind == exact_plan::RegionKind::Each
-                && !row.parent.is_some_and(|id| crate::lists::enabled(&p, id))
+                && !view
+                    .region_parent(exact_plan::RegionsId(i as u32))
+                    .is_some_and(|id| crate::lists::enabled(&p, id))
         })
         .unwrap() as u32;
     let refused = s
@@ -404,10 +408,12 @@ fn a_scroll_checks_its_window_charge_before_opening_a_siblings_panel() {
     }
     let epoch = s.reader().epoch();
     let port = s.target("first").unwrap();
-    let at = p
-        .regions
-        .iter()
-        .position(|row| row.parent.is_some_and(|id| crate::lists::enabled(&p, id)))
+    let view = exact_plan::PlanView::new(&p);
+    let at = (0..p.regions.len())
+        .position(|i| {
+            view.region_parent(exact_plan::RegionsId(i as u32))
+                .is_some_and(|id| crate::lists::enabled(&p, id))
+        })
         .unwrap() as u32;
     let anchor = s.window_position(port);
     let panel = s.target("body-a").unwrap();
@@ -461,10 +467,12 @@ fn a_gated_arm_reports_the_window_that_crosses_the_render_budget() {
         let p = contract::compile(source).unwrap();
         let mut s = panel_windows(&p);
         let epoch = s.reader().epoch();
-        let at = p
-            .regions
-            .iter()
-            .rposition(|r| r.parent.is_some_and(|id| crate::lists::enabled(&p, id)))
+        let view = exact_plan::PlanView::new(&p);
+        let at = (0..p.regions.len())
+            .rposition(|i| {
+                view.region_parent(exact_plan::RegionsId(i as u32))
+                    .is_some_and(|id| crate::lists::enabled(&p, id))
+            })
             .unwrap() as u32;
         let refused = s
             .action(

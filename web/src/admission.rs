@@ -81,7 +81,9 @@ pub(crate) fn snapshot_data(
     let mut selected = Plan::new(plan);
     selected.facts.route_arms = Some(crate::regions::selection(plan, runner));
     for (site, node) in plan.nodes.iter().enumerate() {
-        if !crate::regions::included(&selected, node.parent, node.arm) {
+        let nid = exact_plan::NodesId(site as u32);
+        let (parent, arm) = (plan.node_parent(nid), plan.node_arm(nid));
+        if !crate::regions::included(&selected, parent, arm) {
             continue;
         }
         for binding in node
@@ -90,7 +92,7 @@ pub(crate) fn snapshot_data(
             .map(|id| plan.binding(id))
             .filter(props::dataset)
         {
-            let scope = props::site_scope(plan, node.parent, node.arm);
+            let scope = props::site_scope(plan, parent, arm);
             let diagnostic = |why: String| {
                 let mut diagnostic = refusal(
                     STATIC,
@@ -330,9 +332,10 @@ pub(crate) fn admit_static(
                     && !crate::bindings::fixed_length(plan, &b)
                     && crate::active::reads_state(plan, b.expr)
             });
+        let nid = exact_plan::NodesId(site as u32);
         if active
-            && repeated(plan, node.parent, node.arm)
-            && !crate::bindings::dead_length_site(plan, &node)
+            && repeated(plan, plan.node_parent(nid), plan.node_arm(nid))
+            && !crate::bindings::dead_length_site(plan, nid)
         {
             let d = refusal(
                 crate::diagnostic::REPEATED,
@@ -345,8 +348,9 @@ pub(crate) fn admit_static(
                 .insert((format!("node:{site}"), d.message.clone()), d);
         }
     }
-    for region in &plan.regions {
-        if plan.baked_path(region.parent, region.arm)
+    for (id, region) in plan.regions.iter().enumerate() {
+        let rid = exact_plan::RegionsId(id as u32);
+        if plan.baked_path(plan.region_parent(rid), plan.region_arm(rid))
             && [region.subject, region.key]
                 .iter()
                 .any(|code| crate::active::reads_state(plan, *code))
@@ -409,13 +413,13 @@ pub(crate) fn repeated(
     parent: Option<exact_plan::NodesId>,
     arm: Option<exact_plan::ArmsId>,
 ) -> bool {
-    parent.is_some_and(|id| {
-        let node = plan.node(id);
-        repeated(plan, node.parent, node.arm)
-    }) || arm.is_some_and(|id| {
-        let region = &plan.regions[plan.arms[id.0 as usize].region.0 as usize];
-        region.kind == exact_plan::RegionKind::Each || repeated(plan, region.parent, region.arm)
-    })
+    parent.is_some_and(|id| repeated(plan, plan.node_parent(id), plan.node_arm(id)))
+        || arm.is_some_and(|id| {
+            let rid = plan.arms[id.0 as usize].region;
+            let region = &plan.regions[rid.0 as usize];
+            region.kind == exact_plan::RegionKind::Each
+                || repeated(plan, plan.region_parent(rid), plan.region_arm(rid))
+        })
 }
 
 #[cfg(test)]

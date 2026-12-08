@@ -987,12 +987,10 @@ impl Windows {
         sources: usize,
         select: Option<crate::tabs::WindowLink>,
     ) -> Self {
-        let regions = p
-            .regions
-            .iter()
-            .enumerate()
-            .filter_map(|(i, r)| {
-                r.parent
+        let view = exact_plan::PlanView::new(p);
+        let regions = (0..p.regions.len())
+            .filter_map(|i| {
+                view.region_parent(exact_plan::RegionsId(i as u32))
                     .filter(|&id| crate::lists::enabled(p, id))
                     .map(|_| i as u32)
             })

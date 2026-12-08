@@ -5,10 +5,12 @@ fn boot(p: &Plan) -> Session {
 }
 
 fn window_regions(p: &Plan) -> Vec<u32> {
-    p.regions
-        .iter()
-        .enumerate()
-        .filter_map(|(i, r)| crate::lists::enabled(p, r.parent?).then_some(i as u32))
+    let view = exact_plan::PlanView::new(p);
+    (0..p.regions.len())
+        .filter_map(|i| {
+            crate::lists::enabled(p, view.region_parent(exact_plan::RegionsId(i as u32))?)
+                .then_some(i as u32)
+        })
         .collect()
 }
 

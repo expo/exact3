@@ -213,13 +213,12 @@ impl Scope {
     }
     pub fn at_arm(plan: &Plan, arm: exact_plan::ArmsId) -> Self {
         fn ancestry(plan: &Plan, arm: exact_plan::ArmsId, out: &mut Vec<exact_plan::ArmsId>) {
-            let region = plan.region(plan.arm(arm).region);
-            let mut parent = region.parent;
-            let mut enclosing = region.arm;
+            let rid = plan.arm(arm).region;
+            let mut parent = plan.region_parent(rid);
+            let mut enclosing = plan.region_arm(rid);
             while let Some(id) = parent {
-                let node = plan.node(id);
-                parent = node.parent;
-                enclosing = node.arm;
+                parent = plan.node_parent(id);
+                enclosing = plan.node_arm(id);
             }
             if let Some(outer) = enclosing {
                 ancestry(plan, outer, out);
@@ -229,18 +228,19 @@ impl Scope {
         let mut arms = vec![];
         ancestry(plan, arm, &mut arms);
         arms.into_iter().fold(Self::default(), |scope, arm| {
-            let region = plan.region(plan.arm(arm).region);
+            let rid = plan.arm(arm).region;
+            let region = plan.region(rid);
             let value = scope.next(crate::routes::joined(plan));
             let bound = region.kind == exact_plan::RegionKind::Each
                 || region.kind == exact_plan::RegionKind::Match
-                    && region.arms.iter().next() == Some(arm);
+                    && plan.region_arms(rid).first() == Some(&arm);
             let index = (region.kind == exact_plan::RegionKind::Each && indexed(plan))
                 .then(|| format!("x{}", value.trim_start_matches('v')));
             let failure =
                 lower(plan, region.subject, &scope).is_ok_and(|v| v.ends_with(".failure"));
             scope
                 .with(bound.then_some(value), index, failure)
-                .in_region(plan.arm(arm).region.0)
+                .in_region(rid.0)
         })
     }
     pub(crate) fn owner(&self, plan: &Plan, owner: Option<exact_plan::ArmsId>) -> Checked<Self> {

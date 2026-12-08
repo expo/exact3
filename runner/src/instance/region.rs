@@ -131,15 +131,17 @@ impl RegionInst {
                     && !u.ids.work.sites.is_empty()
                     && u.ids.work.long_lists.insert(self.region.0)
                 {
-                    let site = row
-                        .parent
+                    let site = u
+                        .sites
+                        .view()
+                        .region_parent(self.region)
                         .map_or_else(|| "an arm's root".into(), |p| format!("site {}", p.0));
                     u.notes.push(format!(
                         "long-list: a `for` under {site} repeats {} rows and builds every one; `list virtualized=true` builds the rows that show (`perf` names the site's source)",
                         items.len()
                     ));
                 }
-                let arm = row.arms.iter().next();
+                let arm = u.sites.view().region_arms(self.region).first().copied();
                 let mut slots_needed = None;
                 // An index key gives each position its identity, regardless
                 // of which item occupies it. No key evaluation or lookup is
@@ -440,7 +442,7 @@ impl RegionInst {
         u.refusal_point("switch")?;
         if let Some(i) = want {
             frame.region = Some(region.0);
-            let arm_id = plan.region(region).arms.iter().nth(i);
+            let arm_id = u.sites.view().region_arms(region).get(i).copied();
             if let Some(id) = arm_id.filter(|id| owns_slots(plan, *id)) {
                 let slots: RowSlots = Rc::new(RefCell::new(BTreeMap::new()));
                 frame.region = Some(region.0);

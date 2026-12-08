@@ -389,10 +389,9 @@ pub(crate) fn runner_links() -> exact_runner::RunnerLinks {
 pub fn check_component_uses(plan: &exact_plan::Plan) -> Result<(), String> {
     let subject = if let Some(site) = plan.component_uses.first() {
         let name = plan.str(plan.component_def(site.def).name);
-        format!(
-            "compiled-once component `{name}` at component use 0 (sibling order {})",
-            site.order
-        )
+        let order =
+            exact_plan::PlanView::new(plan).component_use_order(exact_plan::ComponentUsesId(0));
+        format!("compiled-once component `{name}` at component use 0 (sibling order {order})")
     } else if let Some(def) = plan.component_defs.first() {
         format!("compiled-once component `{}`", plan.str(def.name))
     } else {

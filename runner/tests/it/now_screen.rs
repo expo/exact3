@@ -979,26 +979,48 @@ fn values_conform_to_declared_types_at_every_boundary() {
 #[test]
 fn a_region_at_the_plan_root_is_refused() {
     let (mut plan, _) = now_screen();
-    // Detach the `if` region from its parent: it becomes a root site.
-    plan.regions[0].parent = None;
-    // Remove the root node so the site count stays one.
-    let root_children: Vec<usize> = (0..plan.nodes.len())
-        .filter(|i| plan.nodes.get(*i).unwrap().parent == Some(exact_plan::NodesId(0)))
+    // Detach the `if` region from its parent so it becomes a root site, remove node 0,
+    // and shift surviving node indices down by 1.
+    let view = exact_plan::PlanView::new(&plan);
+    let mut node_sites: Vec<_> = (0..plan.nodes.len())
+        .map(|i| {
+            let id = exact_plan::NodesId(i as u32);
+            exact_plan::SitePlacement {
+                parent: view.node_parent(id),
+                arm: view.node_arm(id),
+                order: view.node_order(id),
+            }
+        })
         .collect();
-    for i in root_children {
-        plan.nodes.to_mut()[i].parent = None;
-    }
+    let mut region_sites: Vec<_> = (0..plan.regions.len())
+        .map(|i| {
+            let id = exact_plan::RegionsId(i as u32);
+            (
+                exact_plan::SitePlacement {
+                    parent: view.region_parent(id),
+                    arm: view.region_arm(id),
+                    order: view.region_order(id),
+                },
+                view.region_arms(id).to_vec(),
+            )
+        })
+        .collect();
+    region_sites[0].0.parent = None;
     plan.nodes.to_mut().remove(0);
-    // Every surviving parent index moves down with the removal.
-    for parent in plan
-        .nodes
-        .to_mut()
+    node_sites.remove(0);
+    for p in node_sites
         .iter_mut()
-        .map(|n| &mut n.parent)
-        .chain(plan.regions.iter_mut().map(|r| &mut r.parent))
+        .chain(region_sites.iter_mut().map(|(p, _)| p))
     {
-        *parent = parent.and_then(|p| p.0.checked_sub(1).map(exact_plan::NodesId));
+        p.parent = p
+            .parent
+            .and_then(|id| id.0.checked_sub(1).map(exact_plan::NodesId));
     }
+    plan.view = exact_plan::Rows::from(exact_plan::build_view_from_upward(
+        &node_sites,
+        &region_sites,
+        &[],
+    ));
     plan.validate().unwrap_or_else(|e| panic!("{e:?}"));
     let err = Runner::boot(
         plan,

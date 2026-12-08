@@ -287,7 +287,8 @@ pub(crate) fn admitted(
         if !link && !markdown {
             return true;
         }
-        let repeated = crate::admission::repeated(plan, node.parent, node.arm);
+        let nid = exact_plan::NodesId(site as u32);
+        let repeated = crate::admission::repeated(plan, plan.node_parent(nid), plan.node_arm(nid));
         !(repeated && link)
             && (!markdown
                 || crate::markup::content(plan, site).is_ok_and(|content| {

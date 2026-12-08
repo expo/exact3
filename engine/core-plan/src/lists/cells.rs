@@ -17,7 +17,7 @@ fn defaults(p: &Plan, id: NodesId, column: StyleColumn) -> Vec<(P, Value)> {
         return Vec::new();
     }
     let n = p.node(id);
-    let Some(parent) = exact_core_regions::template::layout_parent(p, &n) else {
+    let Some(parent) = exact_core_regions::template::layout_parent(p, id) else {
         return Vec::new();
     };
     if p.node(parent).node_type != NodeType::List as u8
@@ -107,12 +107,10 @@ pub(crate) fn select(
     mut links: RegionLinks,
     program: Program,
 ) -> (RegionLinks, Program) {
-    let fields = p
-        .nodes
-        .iter()
-        .enumerate()
-        .filter(|(_, n)| n.arm.is_some())
-        .filter_map(|(i, _)| {
+    let view = exact_plan::PlanView::new(p);
+    let fields = (0..p.nodes.len())
+        .filter(|&i| view.node_arm(NodesId(i as u32)).is_some())
+        .filter_map(|i| {
             let values = defaults(p, NodesId(i as u32), column);
             (!values.is_empty()).then_some((i as u32, values))
         })

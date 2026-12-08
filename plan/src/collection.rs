@@ -783,8 +783,10 @@ impl Declaration {
         sets: SetCheck,
     ) -> Result<(), Error> {
         let region = || named(&self.name, Refusal::Region);
+        let view = crate::PlanView::new(plan);
         let repeat = plan.region(self.region);
-        let list = plan.node(repeat.parent.ok_or_else(region)?);
+        let list_id = view.region_parent(self.region).ok_or_else(region)?;
+        let list = plan.node(list_id);
         let mut virtualized = false;
         let mut matching_pitch = false;
         for binding in list.bindings.iter().map(|id| plan.binding(id)) {
@@ -804,7 +806,7 @@ impl Declaration {
                 _ => {}
             }
         }
-        if !virtualized || repeat.arm != list.arm {
+        if !virtualized || view.region_arm(self.region) != view.node_arm(list_id) {
             return Err(region());
         }
         if !matching_pitch {

@@ -442,7 +442,35 @@ fn collection_key_excludes_string_enums() {
 #[test]
 fn collection_region_inherits_its_list_arm() {
     assert_refused(Refusal::Region, |plan, decl| {
-        plan.regions[decl.region.0 as usize].arm = Some(ArmsId(0));
+        // Reparent `decl.region` out of the virtualized list into arm 0 via `plan.view`.
+        let view = exact_plan::PlanView::new(plan);
+        let nodes: Vec<_> = (0..plan.nodes.len())
+            .map(|i| {
+                let id = exact_plan::NodesId(i as u32);
+                exact_plan::SitePlacement {
+                    parent: view.node_parent(id),
+                    arm: view.node_arm(id),
+                    order: view.node_order(id),
+                }
+            })
+            .collect();
+        let mut regions: Vec<_> = (0..plan.regions.len())
+            .map(|i| {
+                let id = exact_plan::RegionsId(i as u32);
+                (
+                    exact_plan::SitePlacement {
+                        parent: view.region_parent(id),
+                        arm: view.region_arm(id),
+                        order: view.region_order(id),
+                    },
+                    view.region_arms(id).to_vec(),
+                )
+            })
+            .collect();
+        regions[decl.region.0 as usize].0.parent = None;
+        regions[decl.region.0 as usize].0.arm = Some(ArmsId(0));
+        plan.view =
+            exact_plan::Rows::from(exact_plan::build_view_from_upward(&nodes, &regions, &[]));
     });
 }
 

@@ -18,7 +18,7 @@ pub(super) fn regions(kind: RegionKind) -> &'static [Shape] {
     match kind {
         RegionKind::When => &[Shape::If, Shape::Switch, Shape::Mount],
         RegionKind::Match => &[Shape::MatchKeep, Shape::MatchSwap],
-        RegionKind::Each => &[
+        RegionKind::Each | RegionKind::CollectionEach => &[
             Shape::Value,
             Shape::Index,
             Shape::Duplicate,
@@ -27,6 +27,7 @@ pub(super) fn regions(kind: RegionKind) -> &'static [Shape] {
             Shape::Nested,
             Shape::Owned,
         ],
+        RegionKind::WithContext => &[],
     }
 }
 pub(super) fn shapes() -> Vec<Shape> {

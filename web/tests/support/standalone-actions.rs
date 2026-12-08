@@ -942,7 +942,7 @@ component App
     let record = read_case_with(scratch.path(), case, |plan| {
         use exact_plan::{DerivesId, Value};
         let mut builder = PlanBuilder::from_plan(plan);
-        let arm = builder.plan().regions[0].arms.iter().next().unwrap();
+        let arm = builder.region_arms(exact_plan::RegionsId(0))[0];
         builder.set_derive_unsettled(DerivesId(0), Some(arm));
         let plan = builder.finish().unwrap();
         let entry = crate::RustBakeEntry::new(&plan).unwrap();

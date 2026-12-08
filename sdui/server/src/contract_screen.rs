@@ -57,8 +57,8 @@ pub fn compile_plan_to_screen(
     // Refuse non-component-def conditional view arms cleanly instead of flattening simultaneous
     // branches (`LLP 1222.002` D2), while skipping all arms transitively inside a `ComponentDef`
     // client island (`LLP 1228.002` D4.2).
-    for (idx, node) in plan.nodes.iter().enumerate() {
-        if let Some(arm) = node.arm {
+    for idx in 0..plan.nodes.len() {
+        if let Some(arm) = view.node_arm(NodesId(idx as u32)) {
             if view.arm_component_def(arm).is_some() {
                 continue;
             }
@@ -72,8 +72,8 @@ pub fn compile_plan_to_screen(
             });
         }
     }
-    for (use_idx, cu) in plan.component_uses.iter().enumerate() {
-        if let Some(arm) = cu.arm {
+    for use_idx in 0..plan.component_uses.len() {
+        if let Some(arm) = view.component_use_arm(exact_plan::ComponentUsesId(use_idx as u32)) {
             if view.arm_component_def(arm).is_some() {
                 continue;
             }

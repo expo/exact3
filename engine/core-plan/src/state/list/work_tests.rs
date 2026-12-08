@@ -693,10 +693,12 @@ fn check_arm_exchange(n: usize) {
     let held = [rows(&s, a), rows(&s, b)];
     #[cfg(debug_assertions)]
     let slots = s.core().slot_image();
-    let key_region = p
-        .regions
-        .iter()
-        .position(|r| r.parent.is_some_and(|id| crate::lists::enabled(&p, id)))
+    let view = exact_plan::PlanView::new(&p);
+    let key_region = (0..p.regions.len())
+        .position(|i| {
+            view.region_parent(exact_plan::RegionsId(i as u32))
+                .is_some_and(|id| crate::lists::enabled(&p, id))
+        })
         .unwrap() as u32;
     for abort in [false, true] {
         if abort {
@@ -1068,11 +1070,12 @@ fn kept_windows_and_eager_regions_refuse_in_authored_order() {
 {first}{second}"#
         ))
         .unwrap();
-        let wanted = p
-            .regions
-            .iter()
-            .position(|r| {
-                let Some(parent) = r.parent else { return false };
+        let view = exact_plan::PlanView::new(&p);
+        let wanted = (0..p.regions.len())
+            .position(|i| {
+                let Some(parent) = view.region_parent(exact_plan::RegionsId(i as u32)) else {
+                    return false;
+                };
                 if name == "port" {
                     crate::lists::enabled(&p, parent)
                 } else {
@@ -1237,12 +1240,10 @@ fn kept_windows_refuse_in_the_current_group_order() {
 "#,
     )
     .unwrap();
-    let lists: Vec<_> = p
-        .regions
-        .iter()
-        .enumerate()
-        .filter_map(|(i, r)| {
-            r.parent
+    let view = exact_plan::PlanView::new(&p);
+    let lists: Vec<_> = (0..p.regions.len())
+        .filter_map(|i| {
+            view.region_parent(exact_plan::RegionsId(i as u32))
                 .filter(|&parent| crate::lists::enabled(&p, parent))
                 .map(|_| i as u32)
         })

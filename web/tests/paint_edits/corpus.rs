@@ -710,10 +710,38 @@ fn seeded_short_preparation_skips_a_changed_node_table() {
             crate::compile_publication(&entry, &mut census)
         })
         .unwrap();
-    let nodes = checked.0.nodes.to_mut();
-    let first = nodes[1].order;
-    nodes[1].order = nodes[2].order;
-    nodes[2].order = first;
+    let view = exact_plan::PlanView::new(&checked.0);
+    let mut node_sites: Vec<_> = (0..checked.0.nodes.len())
+        .map(|i| {
+            let id = exact_plan::NodesId(i as u32);
+            exact_plan::SitePlacement {
+                parent: view.node_parent(id),
+                arm: view.node_arm(id),
+                order: view.node_order(id),
+            }
+        })
+        .collect();
+    let region_sites: Vec<_> = (0..checked.0.regions.len())
+        .map(|i| {
+            let id = exact_plan::RegionsId(i as u32);
+            (
+                exact_plan::SitePlacement {
+                    parent: view.region_parent(id),
+                    arm: view.region_arm(id),
+                    order: view.region_order(id),
+                },
+                view.region_arms(id).to_vec(),
+            )
+        })
+        .collect();
+    let first = node_sites[1].order;
+    node_sites[1].order = node_sites[2].order;
+    node_sites[2].order = first;
+    checked.0.view = exact_plan::Rows::from(exact_plan::build_view_from_upward(
+        &node_sites,
+        &region_sites,
+        &[],
+    ));
     let checked = exact_session_host::CompiledStyle {
         path: entry.canonicalize().unwrap(),
         plan: checked,

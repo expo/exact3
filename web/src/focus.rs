@@ -5,8 +5,8 @@ use exact_plan::{Opcode, RegionKind, RegionsId, Stdlib, Value};
 use exact_runner::vm;
 
 pub(crate) fn reachable(plan: &Plan, site: usize) -> bool {
-    let node = plan.node(exact_plan::NodesId(site as u32));
-    crate::regions::included(plan, node.parent, node.arm)
+    let nid = exact_plan::NodesId(site as u32);
+    crate::regions::included(plan, plan.node_parent(nid), plan.node_arm(nid))
         && enclosing(plan, site).all(|(region, arm)| match plan.region(region).kind {
             RegionKind::When => selected_arm(plan, region, arm).unwrap_or(true),
             RegionKind::Each => row_count(plan, region) != Some(0),
@@ -25,7 +25,7 @@ fn enclosing<'a>(
 
 fn arm_value(plan: &Plan, id: RegionsId) -> Option<Value> {
     let region = plan.region(id);
-    let scope = props::site_scope(plan, region.parent, region.arm);
+    let scope = props::site_scope(plan, plan.region_parent(id), plan.region_arm(id));
     expr::constant(plan, region.subject, &scope)
 }
 
@@ -33,7 +33,7 @@ fn selected_arm(plan: &Plan, id: RegionsId, arm: exact_plan::ArmsId) -> Option<b
     let Value::Bool(yes) = arm_value(plan, id)? else {
         return None;
     };
-    Some(plan.region(id).arms.iter().nth(usize::from(!yes)) == Some(arm))
+    Some(plan.region_arms(id).get(usize::from(!yes)) == Some(&arm))
 }
 
 fn row_count(plan: &Plan, id: RegionsId) -> Option<usize> {
@@ -115,8 +115,8 @@ pub(crate) fn row(plan: &Plan, site: usize) -> String {
     if !crate::commands::selected(plan).focus || !props::has_prop(plan, site, PropId::Id) {
         return String::new();
     }
-    let node = plan.node(exact_plan::NodesId(site as u32));
-    if !crate::admission::repeated(plan, node.parent, node.arm) {
+    let nid = exact_plan::NodesId(site as u32);
+    if !crate::admission::repeated(plan, plan.node_parent(nid), plan.node_arm(nid)) {
         return String::new();
     }
     let alias = props::idref::repeated_id(plan, site)

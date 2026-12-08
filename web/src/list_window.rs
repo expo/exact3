@@ -132,11 +132,12 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
                 .into_iter()
                 .any(|s| has_style(n, s))
     };
+    let node_arm = plan.node_arm(id);
     if node.node_type != NodeType::List as u8
         || !matches!(prop(node, PropId::Virtualized), Some(Value::Bool(true)))
         || has_style(node, Display)
             && style(node, Display).as_ref().and_then(Value::as_str) != Some("block")
-        || plan.nodes_at(Some(id), node.arm).next().is_some()
+        || plan.nodes_at(Some(id), node_arm).next().is_some()
         || !in_flow(node)
         || [
             RowGap,
@@ -151,12 +152,15 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
     {
         return None;
     }
-    let mut regions = plan.regions_at(Some(id), node.arm);
-    let (_, region) = regions.next()?;
+    let mut regions = plan.regions_at(Some(id), node_arm);
+    let (region_idx, region) = regions.next()?;
     if region.kind != RegionKind::Each || region.key.len == 0 || regions.next().is_some() {
         return None;
     }
-    let mut arms = region.arms.iter();
+    let mut arms = plan
+        .region_arms(RegionsId(region_idx as u32))
+        .iter()
+        .copied();
     let arm = arms.next()?;
     let mut rows = plan.nodes_at(None, Some(arm));
     let (root, row) = rows.next()?;
@@ -206,8 +210,8 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         {
             return None;
         }
-        let mut parent = node.parent;
-        let mut arm = node.arm;
+        let mut parent = plan.node_parent(id);
+        let mut arm = node_arm;
         while parent.is_some() || arm.is_some() {
             if let Some(site) = parent {
                 let owner = plan.node(site);
@@ -228,12 +232,12 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
                 {
                     return None;
                 }
-                parent = owner.parent;
-                arm = owner.arm;
+                parent = plan.node_parent(site);
+                arm = plan.node_arm(site);
             } else {
-                let region = plan.region(plan.arm(arm?).region);
-                parent = region.parent;
-                arm = region.arm;
+                let region = plan.arm(arm?).region;
+                parent = plan.region_parent(region);
+                arm = plan.region_arm(region);
             }
         }
     } else if has_style(node, MaxHeight) || flex_port && has_style(node, Height) && port.is_none() {
@@ -268,8 +272,10 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
                 .any(|op| crate::active::access(plan, id.expr, op).contains(&depth))
         })
     };
-    let parent = Some(NodesId(root as u32));
-    let fragment_children = descendants(plan, parent, row.arm, 0, &row_id);
+    let root_id = NodesId(root as u32);
+    let parent = Some(root_id);
+    let row_arm = plan.node_arm(root_id);
+    let fragment_children = descendants(plan, parent, row_arm, 0, &row_id);
     let changing = |node: &NodesRow, depth| {
         depth != 0
             || !node.handlers.is_empty()
@@ -282,7 +288,7 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
                 !exact_runner::vm::is_literal(plan, plan.code(binding.expr))
             })
     };
-    let patch_items = changing(&row, 0) || descendants(plan, parent, row.arm, 0, &changing);
+    let patch_items = changing(&row, 0) || descendants(plan, parent, row_arm, 0, &changing);
     let end = node
         .handlers
         .iter()
@@ -313,7 +319,7 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         document,
         measured: fixed.is_none(),
         pins: can_pin(plan, &row)
-            || descendants(plan, parent, row.arm, 0, &|node, _| can_pin(plan, node)),
+            || descendants(plan, parent, row_arm, 0, &|node, _| can_pin(plan, node)),
         start,
         scroll,
         fragments,
@@ -346,11 +352,10 @@ fn descendants(
 ) -> bool {
     plan.nodes_at(parent, arm).any(|(id, node)| {
         has_fact(&node, depth) || descendants(plan, Some(NodesId(id as u32)), arm, depth, has_fact)
-    }) || plan.regions_at(parent, arm).any(|(_, region)| {
-        region
-            .arms
+    }) || plan.regions_at(parent, arm).any(|(rid, _)| {
+        plan.region_arms(RegionsId(rid as u32))
             .iter()
-            .any(|arm| descendants(plan, None, Some(arm), depth + 1, has_fact))
+            .any(|&arm| descendants(plan, None, Some(arm), depth + 1, has_fact))
     })
 }
 
@@ -405,16 +410,34 @@ pub(crate) fn contains_region(plan: &Plan, id: usize) -> bool {
     if windows(plan).is_empty() {
         return false;
     }
-    let region = plan.region(RegionsId(id as u32));
-    contains(plan, region.parent, region.arm, true, true)
+    let rid = RegionsId(id as u32);
+    contains(
+        plan,
+        plan.region_parent(rid),
+        plan.region_arm(rid),
+        true,
+        true,
+    )
 }
 
-pub(crate) fn owns_intersection(plan: &Plan, node: &NodesRow) -> bool {
-    contains(plan, node.parent, node.arm, true, false)
+pub(crate) fn owns_intersection(plan: &Plan, site: NodesId) -> bool {
+    contains(
+        plan,
+        plan.node_parent(site),
+        plan.node_arm(site),
+        true,
+        false,
+    )
 }
 
-pub(crate) fn contains_node(plan: &Plan, node: &NodesRow) -> bool {
-    contains(plan, node.parent, node.arm, false, false)
+pub(crate) fn contains_node(plan: &Plan, site: NodesId) -> bool {
+    contains(
+        plan,
+        plan.node_parent(site),
+        plan.node_arm(site),
+        false,
+        false,
+    )
 }
 
 fn contains(
@@ -433,10 +456,10 @@ fn contains(
                 Some(NodeType::ScrollView) if stop_at_scroll => return false,
                 _ => {}
             }
-            (parent, arm) = (node.parent, node.arm);
+            (parent, arm) = (plan.node_parent(site), plan.node_arm(site));
         } else if let Some(id) = arm {
-            let owner = plan.region(plan.arm(id).region);
-            (parent, arm) = (owner.parent, owner.arm);
+            let owner = plan.arm(id).region;
+            (parent, arm) = (plan.region_parent(owner), plan.region_arm(owner));
         }
     }
     false
@@ -446,18 +469,17 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
     !windows(plan).is_empty()
 }
 
-fn has_enclosing_repeat(plan: &Plan, node: &NodesRow) -> bool {
-    let (mut parent, mut arm) = (node.parent, node.arm);
+fn has_enclosing_repeat(plan: &Plan, site: NodesId) -> bool {
+    let (mut parent, mut arm) = (plan.node_parent(site), plan.node_arm(site));
     loop {
         if let Some(id) = parent {
-            let node = plan.node(id);
-            (parent, arm) = (node.parent, node.arm);
+            (parent, arm) = (plan.node_parent(id), plan.node_arm(id));
         } else if let Some(id) = arm {
-            let region = plan.region(plan.arm(id).region);
-            if region.kind == RegionKind::Each {
+            let rid = plan.arm(id).region;
+            if plan.region(rid).kind == RegionKind::Each {
                 return true;
             }
-            (parent, arm) = (region.parent, region.arm);
+            (parent, arm) = (plan.region_parent(rid), plan.region_arm(rid));
         } else {
             return false;
         }
@@ -476,16 +498,17 @@ pub(crate) fn kept_ports(plan: &Plan, qualified_keys: bool) -> Option<(bool, boo
     let mut ports = (false, false);
     for (&site, window) in windows(plan).iter().filter(|(_, window)| window.measured) {
         let id = NodesId(site as u32);
-        let node = plan.node(id);
         let retention = match () {
-            _ if !crate::regions::included(plan, node.parent, node.arm) => Retention::Pruned,
-            _ if crate::bindings::dead_length_site(plan, &node) => Retention::Dead,
+            _ if !crate::regions::included(plan, plan.node_parent(id), plan.node_arm(id)) => {
+                Retention::Pruned
+            }
+            _ if crate::bindings::dead_length_site(plan, id) => Retention::Dead,
             _ if crate::resource::outlet_key(plan).is_some()
                 && crate::resource::navigation_shell(plan, id) =>
             {
                 Retention::Shell
             }
-            _ if !qualified_keys && has_enclosing_repeat(plan, &node) => Retention::ShortRepeat,
+            _ if !qualified_keys && has_enclosing_repeat(plan, id) => Retention::ShortRepeat,
             _ => Retention::Kept,
         };
         match retention {
@@ -1371,13 +1394,12 @@ mod tests {
             let mut plan = Plan::new(&compiled);
             if name == "pruned" {
                 let (&site, _) = windows(&plan).first_key_value().unwrap();
-                let arm = plan.node(NodesId(site as u32)).arm.unwrap();
+                let arm = plan.node_arm(NodesId(site as u32)).unwrap();
                 let region = plan.arm(arm).region;
                 let other = plan
-                    .region(region)
-                    .arms
+                    .region_arms(region)
                     .iter()
-                    .position(|id| id != arm)
+                    .position(|&id| id != arm)
                     .unwrap();
                 plan.facts.route_arms = Some(BTreeMap::from([(region.0, other)]));
             }

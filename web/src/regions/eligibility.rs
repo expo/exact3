@@ -34,11 +34,12 @@ pub(crate) fn own_selection(plan: &Plan, runner: &Runner<()>) -> Option<BTreeMap
 /// some route's template can lack it.
 pub(super) fn guarded_frames(plan: &Plan) -> bool {
     let guards = name_guards(plan);
-    plan.nodes.iter().any(|node| {
+    plan.nodes.iter().enumerate().any(|(i, node)| {
         if !crate::routes::entry_frame(plan, &node) {
             return false;
         }
-        let (mut parent, mut arm) = (node.parent, node.arm);
+        let nid = exact_plan::NodesId(i as u32);
+        let (mut parent, mut arm) = (plan.node_parent(nid), plan.node_arm(nid));
         loop {
             if let Some(id) = arm {
                 let region = plan.arm(id).region;
@@ -48,14 +49,13 @@ pub(super) fn guarded_frames(plan: &Plan) -> bool {
                 {
                     return true;
                 }
-                arm = plan.region(region).arm;
+                arm = plan.region_arm(region);
                 continue;
             }
             let Some(id) = parent else {
                 return false;
             };
-            let node = plan.node(id);
-            (parent, arm) = (node.parent, node.arm);
+            (parent, arm) = (plan.node_parent(id), plan.node_arm(id));
         }
     })
 }
@@ -151,8 +151,8 @@ pub(crate) fn stack_views(plan: &Plan) -> BTreeSet<usize> {
         .filter_map(|id| {
             let id = exact_plan::RegionsId(id as u32);
             let subject = crate::route_scroll::entry_tabs(plan, id)?.unwrap_or(id);
-            let region = plan.region(subject);
-            included(plan, region.parent, region.arm).then_some(subject.0 as usize)
+            included(plan, plan.region_parent(subject), plan.region_arm(subject))
+                .then_some(subject.0 as usize)
         })
         .collect()
 }

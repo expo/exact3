@@ -53,15 +53,21 @@ impl Readers {
             map,
             files: BTreeMap::new(),
         };
-        for (site, node) in plan.nodes.iter().enumerate() {
+        for (site, _node) in plan.nodes.iter().enumerate() {
             let Ok(Some(text)) = text_binding(plan, NodesId(site as u32)) else {
                 continue;
             };
             if literal(plan, text.expr) {
                 continue;
             }
-            let reader = inspect(plan, site, text.expr, node.arm, &mut authored)
-                .map_err(|reason| refusal(site, &reason, map, app))?;
+            let reader = inspect(
+                plan,
+                site,
+                text.expr,
+                plan.node_arm(NodesId(site as u32)),
+                &mut authored,
+            )
+            .map_err(|reason| refusal(site, &reason, map, app))?;
             readers.insert(site, reader);
         }
         Ok(Self(readers))
@@ -237,7 +243,7 @@ fn inspect(
         .filter(|&id| plan.region(id).kind == RegionKind::Each)
         .ok_or("text is not a row field path")?;
     let loop_row = plan.region(region);
-    if crate::list_window::contains_node(plan, &plan.node(NodesId(site as u32))) {
+    if crate::list_window::contains_node(plan, NodesId(site as u32)) {
         return Err("list is windowed".into());
     }
     let route_stacks = crate::regions::stack_views(plan);
@@ -297,7 +303,7 @@ fn inspect(
 }
 
 fn frames<'a>(plan: &'a Plan, arm: Option<ArmsId>) -> impl Iterator<Item = RegionsId> + 'a {
-    std::iter::successors(arm, |&id| plan.region(plan.arm(id).region).arm)
+    std::iter::successors(arm, |&id| plan.region_arm(plan.arm(id).region))
         .map(|id| plan.arm(id).region)
 }
 

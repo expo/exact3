@@ -200,14 +200,12 @@ fn changing_control_membership(
     arm: Option<exact_plan::ArmsId>,
 ) -> bool {
     match (parent, arm) {
-        (Some(id), _) => {
-            let n = plan.node(id);
-            changing_control_membership(plan, n.parent, n.arm)
-        }
+        (Some(id), _) => changing_control_membership(plan, plan.node_parent(id), plan.node_arm(id)),
         (_, Some(id)) => {
-            let r = plan.region(plan.arm(id).region);
+            let rid = plan.arm(id).region;
+            let r = plan.region(rid);
             changing_inputs(plan, vec![r.subject, r.key])
-                || changing_control_membership(plan, r.parent, r.arm)
+                || changing_control_membership(plan, plan.region_parent(rid), plan.region_arm(rid))
         }
         _ => false,
     }
@@ -235,12 +233,11 @@ pub(crate) fn needs_control(
     {
         return true;
     }
+    let nid = exact_plan::NodesId(site as u32);
+    let arm = plan.node_arm(nid);
     tag == "select"
-        && (changing_control_membership(plan, node.parent, node.arm)
-            || changing_inputs(
-                plan,
-                crate::bindings::codes(plan, Some(exact_plan::NodesId(site as u32)), node.arm).0,
-            ))
+        && (changing_control_membership(plan, plan.node_parent(nid), arm)
+            || changing_inputs(plan, crate::bindings::codes(plan, Some(nid), arm).0))
 }
 
 pub(crate) fn supplies_value(plan: &crate::plan::Plan, node: &NodesRow) -> bool {
@@ -289,18 +286,19 @@ pub(crate) fn written_text(plan: &crate::plan::Plan, node: &exact_plan::NodesRow
 /// Whether the page has a control that only the turn runtime can write.
 pub(crate) fn discrete_control(plan: &crate::plan::Plan) -> bool {
     plan.view_nodes().any(|(site, node)| {
-        crate::regions::included(plan, node.parent, node.arm)
-            && (needs_control(plan, site, &node) || turned_textarea(plan, &node))
+        let nid = exact_plan::NodesId(site as u32);
+        crate::regions::included(plan, plan.node_parent(nid), plan.node_arm(nid))
+            && (needs_control(plan, site, &node) || turned_textarea(plan, nid, &node))
     })
 }
 
 /// A multiline field whose value, readers or membership can change after the page opens.
-fn turned_textarea(plan: &crate::plan::Plan, node: &NodesRow) -> bool {
+fn turned_textarea(plan: &crate::plan::Plan, site: exact_plan::NodesId, node: &NodesRow) -> bool {
     textarea(plan, node)
         && (bound_value(plan, node)
             || reads_control(plan, node)
             || !plan.resources.is_empty()
-            || changing_control_membership(plan, node.parent, node.arm))
+            || changing_control_membership(plan, plan.node_parent(site), plan.node_arm(site)))
 }
 
 /// Whether the page links the control writer: it has a control that writes.
@@ -308,10 +306,11 @@ fn turned_textarea(plan: &crate::plan::Plan, node: &NodesRow) -> bool {
 pub(crate) fn controlled(plan: &crate::plan::Plan) -> bool {
     *plan.facts.controlled.get_or_init(|| {
         plan.view_nodes().any(|(site, node)| {
-            crate::regions::included(plan, node.parent, node.arm)
+            let nid = exact_plan::NodesId(site as u32);
+            crate::regions::included(plan, plan.node_parent(nid), plan.node_arm(nid))
                 && (needs_control(plan, site, &node)
                     || written_text(plan, &node)
-                    || turned_textarea(plan, &node))
+                    || turned_textarea(plan, nid, &node))
         })
     })
 }
@@ -334,7 +333,8 @@ pub(crate) fn unread_control(plan: &crate::plan::Plan, site: usize, node: &Nodes
 
 pub(crate) fn scoped_ids(plan: &crate::plan::Plan) -> bool {
     plan.view_nodes().any(|(site, n)| {
-        crate::admission::repeated(plan, n.parent, n.arm)
+        let nid = exact_plan::NodesId(site as u32);
+        crate::admission::repeated(plan, plan.node_parent(nid), plan.node_arm(nid))
             && n.bindings.iter().any(|b| {
                 let b = plan.binding(b);
                 b.kind == exact_plan::BindingKind::Prop
@@ -365,9 +365,10 @@ pub(crate) fn runtime(
                 .is_ok_and(|v| serde_json::from_str::<String>(&v).is_ok())
     });
     if plan.view_nodes().any(|(i, n)| {
+        let nid = exact_plan::NodesId(i as u32);
         if plan.facts.cold_region.is_some()
             && !crate::control::admission::outside(plan)
-            && !crate::regions::included(plan, n.parent, n.arm)
+            && !crate::regions::included(plan, plan.node_parent(nid), plan.node_arm(nid))
         {
             return false;
         }

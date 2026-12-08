@@ -63,14 +63,14 @@ fn query_independent(plan: &Plan) -> bool {
             .collect::<Vec<_>>();
         let mut parent = Some(exact_plan::NodesId(i as u32));
         while let Some(id) = parent {
-            let node = plan.node(id);
-            let mut arm = node.arm;
+            let mut arm = plan.node_arm(id);
             while let Some(id) = arm {
-                let region = plan.region(plan.arm(id).region);
+                let rid = plan.arm(id).region;
+                let region = plan.region(rid);
                 codes.extend([region.subject, region.key]);
-                arm = region.arm;
+                arm = plan.region_arm(rid);
             }
-            parent = node.parent;
+            parent = plan.node_parent(id);
         }
         if codes
             .into_iter()

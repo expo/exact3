@@ -182,8 +182,8 @@ component App
     assert!(resource::slots(&plan).contains(&count));
     assert_eq!(resource::slots(&selected), resource::slots(&plan));
     // The selection still settles the route's arms: the detail arm is not included.
-    let region = plan.region(exact_plan::RegionsId(guard));
-    let [detail, home] = [0, 1].map(|n| region.arms.iter().nth(n).unwrap());
+    let arms = plan.region_arms(exact_plan::RegionsId(guard));
+    let [detail, home] = [0, 1].map(|n| arms[n]);
     assert!(!included(&selected, None, Some(detail)));
     assert!(included(&selected, None, Some(home)));
 }

@@ -10,12 +10,15 @@ use exact_core::keyed::{
 };
 use exact_core::{layout_seam::LayoutKind, scene_delta::Field};
 use exact_core_eval::{run, ReadSite, Scope, Step, Trap};
-use exact_plan::{BindingsId, NodesId, Opcode, Plan, RegionKind, SlotsId, Value};
+use exact_plan::{
+    ArmsId, BindingsId, NodesId, Opcode, Plan, PlanView, RegionKind, RegionsId, SlotsId, Value,
+};
 
 type Body = Vec<Step>;
 pub struct Template {
     tree: Topology,
     nodes: Declarations<BindingsId>,
+    region_arms: Vec<Vec<ArmsId>>,
 }
 pub type Render = fn(
     &Forest,
@@ -28,6 +31,7 @@ pub struct Forest {
     tree: Topology,
     nodes: Declarations<(BindingsId, Body)>,
     regions: Vec<Region>,
+    pub(crate) region_arms: Vec<Vec<ArmsId>>,
     initializers: Vec<Vec<(SlotsId, Body)>>,
     scoped: bool,
 }
@@ -251,29 +255,33 @@ pub struct Rendered {
 }
 /// The single keyed collection occupies this interval among its parent's children.
 pub fn interval(p: &Plan) -> Option<exact_core::keyed::schedule::Interval<NodesId>> {
+    let view = PlanView::new(p);
+    interval_with(&view, p)
+}
+
+/// [`interval`] reusing an existing [`PlanView`].
+pub fn interval_with(
+    view: &PlanView,
+    p: &Plan,
+) -> Option<exact_core::keyed::schedule::Interval<NodesId>> {
     exact_core::keyed::schedule::Interval::common(
-        p.regions
-            .iter()
-            .filter(|r| r.arm.is_none())
-            .map(|r| (r.parent, r.order)),
-        |id| {
-            let n = p.node(id);
-            (n.parent, n.order)
-        },
+        (0..p.regions.len())
+            .map(|i| RegionsId(i as u32))
+            .filter(|&r| view.region_arm(r).is_none())
+            .map(|r| (view.region_parent(r), view.region_order(r))),
+        |id| (view.node_parent(id), view.node_order(id)),
     )
 }
 
 /// The layout parent of a declaration. An arm root contributes children
 /// directly to the enclosing region's parent.
-pub fn layout_parent(p: &Plan, n: &exact_plan::NodesRow) -> Option<NodesId> {
-    let mut arm = n.arm;
-    let mut parent = n.parent;
-    while parent.is_none() {
-        let region = p.region(p.arm(arm?).region);
-        parent = region.parent;
-        arm = region.arm;
-    }
-    parent
+pub fn layout_parent(p: &Plan, node: NodesId) -> Option<NodesId> {
+    PlanView::new(p).layout_parent(p, node)
+}
+
+/// [`layout_parent`] reusing an existing [`PlanView`].
+pub fn layout_parent_with(view: &PlanView, p: &Plan, node: NodesId) -> Option<NodesId> {
+    view.layout_parent(p, node)
 }
 
 impl Template {
@@ -282,8 +290,12 @@ impl Template {
         kind: impl Fn(&exact_plan::NodesRow) -> Option<LayoutKind>,
         field: impl Fn(&exact_plan::BindingsRow) -> Result<Option<Field>, &'static str>,
     ) -> Result<Self, &'static str> {
-        let span = interval(p).ok_or("regions.container")?.map(|id| id.0);
-        let root = p.node(NodesId(span.parent));
+        let view = PlanView::new(p);
+        let span = interval_with(&view, p)
+            .ok_or("regions.container")?
+            .map(|id| id.0);
+        let root_id = NodesId(span.parent);
+        let root = p.node(root_id);
         use LayoutKind as K;
         const CONTAINERS: &[K] = &[
             K::Container,
@@ -301,42 +313,48 @@ impl Template {
             K::Canvas,
             K::Svg,
         ];
-        if root.arm.is_some() || !kind(&root).is_some_and(|k| CONTAINERS.contains(&k)) {
+        if view.node_arm(root_id).is_some() || !kind(&root).is_some_and(|k| CONTAINERS.contains(&k))
+        {
             return Err("regions.container");
         }
-        let places = p
-            .nodes
-            .iter()
-            .map(|n| Place {
-                arm: n.arm.map(|id| id.0),
-                parent: n.parent.map(|id| id.0),
-                order: n.order,
+        let places = (0..p.nodes.len())
+            .map(|i| {
+                let id = NodesId(i as u32);
+                Place {
+                    arm: view.node_arm(id).map(|id| id.0),
+                    parent: view.node_parent(id).map(|id| id.0),
+                    order: view.node_order(id),
+                }
             })
             .collect::<Vec<_>>();
-        let regions = p
-            .regions
-            .iter()
-            .map(|r| Place {
-                arm: r.arm.map(|id| id.0),
-                parent: r.parent.map(|id| id.0),
-                order: r.order,
+        let regions = (0..p.regions.len())
+            .map(|i| {
+                let id = RegionsId(i as u32);
+                Place {
+                    arm: view.region_arm(id).map(|id| id.0),
+                    parent: view.region_parent(id).map(|id| id.0),
+                    order: view.region_order(id),
+                }
             })
             .collect::<Vec<_>>();
         let tree = Topology::new(span, &places, &regions)?;
-        if p.regions.iter().any(|r| {
+        let region_arms: Vec<Vec<ArmsId>> = (0..p.regions.len())
+            .map(|i| view.region_arms(RegionsId(i as u32)).to_vec())
+            .collect();
+        if p.regions.iter().enumerate().any(|(i, r)| {
             !matches!(
-                (r.kind, r.arms.len),
+                (r.kind, region_arms[i].len()),
                 (RegionKind::When, 1 | 2)
                     | (RegionKind::Match, 2)
-                    | (RegionKind::Each | RegionKind::CollectionEach, 1)
+                    | (
+                        RegionKind::Each | RegionKind::CollectionEach | RegionKind::WithContext,
+                        1
+                    )
             )
         }) {
             return Err("regions.arm-shape");
         }
-        let sites = tree.descendants(|i| {
-            let a = p.regions[i as usize].arms;
-            a.start..a.start + a.len
-        })?;
+        let sites = tree.descendants(|i| region_arms[i as usize].iter().map(|a| a.0))?;
         let nodes = Declarations::new(sites, |id| {
             let n = p.node(NodesId(id));
             let kind = kind(&n).ok_or("regions.arm-shape")?;
@@ -348,7 +366,11 @@ impl Template {
             }
             Ok::<_, &'static str>((kind, fields))
         })?;
-        Ok(Self { tree, nodes })
+        Ok(Self {
+            tree,
+            nodes,
+            region_arms,
+        })
     }
     pub fn lower_forest(self, p: &Plan, lower: Lower) -> Result<Forest, String> {
         let nodes = self
@@ -383,14 +405,17 @@ impl Template {
                 initializers[arm.0 as usize].push((SlotsId(i as u32), lower(p.code(s.init))?));
             }
         }
+        let view = PlanView::new(p);
         let scoped = initializers.iter().any(|v| !v.is_empty())
             || p.nodes
                 .iter()
-                .any(|n| n.arm.is_some() && !n.handlers.is_empty());
+                .enumerate()
+                .any(|(i, n)| view.node_arm(NodesId(i as u32)).is_some() && !n.handlers.is_empty());
         Ok(Forest {
             tree: self.tree,
             nodes,
             regions,
+            region_arms: self.region_arms,
             initializers,
             scoped,
         })
@@ -442,7 +467,7 @@ impl Forest {
     ) -> Result<(), Trap> {
         frame.track_owned = hook.as_deref().is_some_and(Sole::tracks_owned);
         let i = at.region as usize;
-        let Some(arm) = p.regions[i].arms.iter().nth(at.branch) else {
+        let Some(&arm) = self.region_arms[i].get(at.branch) else {
             return Ok(());
         };
         let prefix = address(at.path, at.key);

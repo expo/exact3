@@ -17,11 +17,10 @@ fn parent_arms(
         out: &mut Vec<exact_plan::ArmsId>,
     ) {
         if let Some(p) = parent {
-            let n = plan.node(p);
-            collect(plan, n.parent, n.arm, out);
+            collect(plan, plan.node_parent(p), plan.node_arm(p), out);
         } else if let Some(a) = arm {
-            let r = &plan.regions[plan.arms[a.0 as usize].region.0 as usize];
-            collect(plan, r.parent, r.arm, out);
+            let rid = plan.arms[a.0 as usize].region;
+            collect(plan, plan.region_parent(rid), plan.region_arm(rid), out);
             out.push(a);
         }
     }
@@ -30,8 +29,8 @@ fn parent_arms(
     out
 }
 pub(crate) fn arms(plan: &Plan, site: usize) -> Vec<exact_plan::ArmsId> {
-    let n = plan.node(exact_plan::NodesId(site as u32));
-    parent_arms(plan, n.parent, n.arm)
+    let nid = NodesId(site as u32);
+    parent_arms(plan, plan.node_parent(nid), plan.node_arm(nid))
 }
 pub(crate) fn site_scope(
     plan: &Plan,
@@ -44,8 +43,8 @@ pub(crate) fn site_scope(
         .unwrap_or_default()
 }
 pub(crate) fn repeated_site(plan: &crate::plan::Plan, site: usize) -> bool {
-    let n = plan.node(exact_plan::NodesId(site as u32));
-    crate::admission::repeated(plan, n.parent, n.arm)
+    let nid = NodesId(site as u32);
+    crate::admission::repeated(plan, plan.node_parent(nid), plan.node_arm(nid))
 }
 pub(crate) fn repeated_id(plan: &Plan, site: usize) -> Option<String> {
     plan.facts
@@ -74,19 +73,11 @@ pub(crate) fn instance_id(plan: &crate::plan::Plan, site: usize, name: &str) -> 
     )
 }
 fn route_owner(plan: &crate::plan::Plan, site: usize) -> Option<usize> {
-    let n = plan.node(exact_plan::NodesId(site as u32));
     if literal(plan, site, PropId::NavigationKey).is_some() {
         return Some(site);
     }
-    let mut parent = n.parent;
-    let mut arm = n.arm;
-    while parent.is_none() {
-        let a = arm?;
-        let r = &plan.regions[plan.arms[a.0 as usize].region.0 as usize];
-        parent = r.parent;
-        arm = r.arm;
-    }
-    route_owner(plan, parent?.0 as usize)
+    let parent = plan.plan_view().layout_parent(plan, NodesId(site as u32))?;
+    route_owner(plan, parent.0 as usize)
 }
 fn id_binding(plan: &crate::plan::Plan, site: usize) -> Option<exact_plan::BindingsRow> {
     plan.node(exact_plan::NodesId(site as u32))
@@ -96,8 +87,8 @@ fn id_binding(plan: &crate::plan::Plan, site: usize) -> Option<exact_plan::Bindi
         .find(|b| b.kind == exact_plan::BindingKind::Prop && b.id == PropId::Id as u16)
 }
 fn id_scope(plan: &crate::plan::Plan, site: usize) -> crate::expr::Scope {
-    let n = plan.node(exact_plan::NodesId(site as u32));
-    site_scope(plan, n.parent, n.arm)
+    let nid = NodesId(site as u32);
+    site_scope(plan, plan.node_parent(nid), plan.node_arm(nid))
 }
 // An injective template of the list key names one possible row. Other data
 // expressions cannot prove a unique target and retain the named refusal.
@@ -299,14 +290,9 @@ fn unique_constant(plan: &Plan, name: &str) -> Result<usize, String> {
 }
 
 fn parent(plan: &Plan, site: usize) -> Option<usize> {
-    let node = plan.node(NodesId(site as u32));
-    let (mut parent, mut arm) = (node.parent, node.arm);
-    while parent.is_none() {
-        let region = plan.region(plan.arm(arm?).region);
-        parent = region.parent;
-        arm = region.arm;
-    }
-    parent.map(|parent| parent.0 as usize)
+    plan.plan_view()
+        .layout_parent(plan, NodesId(site as u32))
+        .map(|parent| parent.0 as usize)
 }
 
 fn dialog_copy(plan: &Plan, source: usize, target: usize) -> Option<Vec<exact_plan::ArmsId>> {
