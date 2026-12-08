@@ -52,6 +52,7 @@ pub use style::parse as parse_style;
 /// session in a column.
 pub const DYNAMIC: Links = Links {
     product: None,
+    decode: exact_core_plan::PlanCodec::DYNAMIC,
     opcodes: exact_core_eval::supports,
     property_mask: exact_core_plan::PROPERTY_WORDS
         | exact_core_plan::LISTS
@@ -206,6 +207,7 @@ const TERMINAL_DATA: exact_core_plan::SourceLinks = exact_core_plan::SOURCES
 /// terminal code (P9).
 pub const fn terminal() -> Links {
     Links {
+        decode: exact_core_plan::PlanCodec::TERMINAL,
         layout: Some(style::math::driver_terminal),
         styles: Some(&TERMINAL_STYLES),
         data: Some(&TERMINAL_DATA),
@@ -602,9 +604,15 @@ fn emit_for(p: &Plan, terminal_surface: bool, with_images: bool) -> Result<(Stri
     if !p.timers.is_empty() {
         property_mask |= exact_core_plan::TIMERS;
     }
+    let admitted_tables = p.populated_tables_mask();
+    let decode = if terminal_surface {
+        format!("exact_core_plan::PlanCodec::terminal_admitted::<{admitted_tables:#x}>()")
+    } else {
+        format!("exact_core_plan::PlanCodec::admitted::<{admitted_tables:#x}>()")
+    };
     writeln!(
         out,
-        "    product: Some(&exact_core_plan::Product {{ flex: {flex}, grid: {grid}, buttons: {buttons}, bound_edges: &{edges:?} }}),\n    property_mask: {property_mask},\n    style_column: {style_column},\n    run: {run},\n    layout: {layout},\n    routes: {routes},\n    regions: {regions},\n    clips: {clips},\n    styles: {styles},\n    data: {data},\n    fetches: {fetches},\n    theme: {theme},\n    columns: {columns},\n    native: {native},\n}}"
+        "    product: Some(&exact_core_plan::Product {{ flex: {flex}, grid: {grid}, buttons: {buttons}, bound_edges: &{edges:?} }}),\n    decode: {decode},\n    property_mask: {property_mask},\n    style_column: {style_column},\n    run: {run},\n    layout: {layout},\n    routes: {routes},\n    regions: {regions},\n    clips: {clips},\n    styles: {styles},\n    data: {data},\n    fetches: {fetches},\n    theme: {theme},\n    columns: {columns},\n    native: {native},\n}}"
     )
     .unwrap();
     Ok((out, uses_data))

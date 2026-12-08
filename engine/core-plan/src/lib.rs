@@ -220,9 +220,14 @@ pub struct Product {
     pub bound_edges: &'static [u16],
 }
 
+mod codec;
+pub use codec::{DecodeLink, PlanCodec};
+
 #[derive(Clone, Copy)]
 pub struct Links {
     pub product: Option<&'static Product>,
+    /// Product-specialized Plan wire decoder and validator admitting only this product's tables.
+    pub decode: PlanCodec,
     /// The host may name a metric column distinct from its typography column.
     pub style_column: Option<StyleColumn>,
     /// The plan sets a property whose words select layout, publication or secure input, has a
@@ -711,8 +716,7 @@ fn inspect_selected<const DATA: bool, const SELECT: u32>(
         links.styles,
         links.clips,
     );
-    p.validate()
-        .map_err(|e| format!("invalid format-6 plan: {e}"))?;
+    (links.decode.validate)(p).map_err(|e| format!("invalid format-6 plan: {e}"))?;
     if p.kernel_schema_digest != catalog::KERNEL_DIGEST {
         return Err("kernel schema digest differs; recompile the plan".into());
     }

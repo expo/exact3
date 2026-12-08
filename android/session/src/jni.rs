@@ -4,9 +4,9 @@ pub use crate::gestures::{haptic_wire_code, AndroidGestureSession};
 use crate::handles::{Kind, Shell};
 #[cfg(feature = "ibex-carrier")]
 pub use crate::ibex_carrier::AndroidIbexWorker;
-use crate::{app_create, App, BorrowedRange, Drain, Session};
+use crate::{app_create_with, App, BorrowedRange, Drain, Session};
 pub use exact_core_engine::{edits, routes};
-pub use exact_core_plan::Links;
+pub use exact_core_plan::{DecodeLink, Links};
 #[cfg(feature = "ibex-carrier")]
 pub use exact_engine_api::Reply as IbexReply;
 #[cfg(feature = "gestures")]
@@ -36,22 +36,32 @@ pub struct Presentation {
     pub drain: Option<Drain>,
 }
 
-pub fn create_app(
+pub fn create_app_with(
     env: &mut Env<'_>,
     bytes: JByteArray<'_>,
     files: JString<'_>,
     cache: JString<'_>,
+    decode: DecodeLink,
 ) -> Result<jlong> {
     let bytes = env.convert_byte_array(&bytes)?;
     let files = files.try_to_string(env)?.into();
     let cache = cache.try_to_string(env)?.into();
-    let app = reported(env, app_create(&bytes, files, cache))?;
+    let app = reported(env, app_create_with(&bytes, files, cache, decode))?;
     let state = Application {
         app,
         sessions: Vec::new(),
     };
     // Keep a few words per app for the process so late app calls never read freed memory.
     Ok(Box::into_raw(Shell::new(Kind::App, state)) as jlong)
+}
+
+pub fn create_app(
+    env: &mut Env<'_>,
+    bytes: JByteArray<'_>,
+    files: JString<'_>,
+    cache: JString<'_>,
+) -> Result<jlong> {
+    create_app_with(env, bytes, files, cache, exact_plan::Plan::decode)
 }
 
 /// # Safety
@@ -250,7 +260,7 @@ macro_rules! android_jni {
             $crate::android_jni!(@entry Java_dev_exact_core_ExactJni_appCreate(
                 env, bytes: JByteArray<'frame>, files: JString<'frame>, cache: JString<'frame>
             ) -> jlong {
-                create_app(env, bytes, files, cache)
+                create_app_with(env, bytes, files, cache, EXACT_ANDROID_LINKS.decode.decode)
             });
 
             // The host quiesces session calls before app destroy.

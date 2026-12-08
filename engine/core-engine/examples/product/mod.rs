@@ -1,7 +1,6 @@
 //! An engine product through its first acknowledged frame.
 use exact_core_engine::{CoreEngine, HostInputs};
 use exact_engine_api::{Acknowledgement, Engine, Metrics, StyledPlatform, Verdict, Viewport};
-use exact_plan::Plan;
 
 pub(super) fn open<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>(
     bytes: &[u8],
@@ -9,7 +8,7 @@ pub(super) fn open<const DATA: bool, const EDITS: bool, const ROUTES: bool, cons
 ) where
     CoreEngine<DATA, EDITS, ROUTES, SELECT>: exact_core_engine::DataPath,
 {
-    let plan = Plan::decode(std::hint::black_box(bytes)).unwrap();
+    let plan = (links.decode.decode)(std::hint::black_box(bytes)).unwrap();
     let viewport = Viewport {
         width: 320.,
         height: 640.,

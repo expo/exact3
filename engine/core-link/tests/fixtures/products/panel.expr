@@ -76,6 +76,7 @@ exact_core_plan::Links {
     },
     opcodes: |_| true,
     product: Some(&exact_core_plan::Product { flex: true, grid: false, buttons: false, bound_edges: &[] }),
+    decode: exact_core_plan::PlanCodec::admitted::<0x253280073>(),
     property_mask: 57472,
     style_column: None,
     run: Some(exact_core_eval::run),

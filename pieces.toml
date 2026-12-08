@@ -360,6 +360,7 @@ grow = [
   [19, "Read a component-owned resource's mount entry in CoreEngine: unmounted, its request is retired and its value is the stand-in, so a remounted instance never shows the previous one's answer (LLP 1191 S4b); the rest of the lines fit in the row's slack."],
   [8, "Guard iOS/no_std-unused bindings and helpers in core-plan and core-engine for zero -D warnings (LLP 1224.000 D1)."],
   [43, "Add opt-in CoreEngine portable_symbols publication seam, CoreEngine<false> surface no-ops, and exact-core-link plan_uses_images CLI (LLP 1224.000 D2)."],
+  [34, "Add PlanCodec and product-specialized admitted-table decoder wiring in core-plan and core-link (LLP 1228.000 D3.1)."],
 ]
 
 [[piece]]
@@ -1091,6 +1092,7 @@ grow = [
   [109, "Add LLP 1210.000 runtime VectorRecord canvas bounds and gradient lowering in android/session."],
   [1, "Gate android/session runtime_vector behind runtime-vector feature on Android so hello pays 0 B (P9, LLP 1210.000)."],
   [46, "Cut over android/session off interim onto CoreEngine with product-selected const-generic boot and Erased engine adapter (Wave 5D-1)."],
+  [16, "Pass product-specialized PlanCodec decode entry into Android session app_create_with (LLP 1228.000 D3.1)."],
 ]
 
 [[piece]]

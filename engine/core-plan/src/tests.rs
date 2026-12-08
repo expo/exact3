@@ -10,6 +10,7 @@ mod grid;
 /// The dynamic loader's links, for this crate's own tests.
 pub(crate) const DYNAMIC: Links = Links {
     product: None,
+    decode: PlanCodec::DYNAMIC,
     opcodes: exact_core_eval::supports,
     property_mask: PAINT_ORDER
         | PROPERTY_WORDS

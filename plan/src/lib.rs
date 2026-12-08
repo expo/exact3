@@ -330,6 +330,12 @@ pub enum PlanError {
     TypeCycle {
         ty: u32,
     },
+    /// A product-specialized decoder encountered a non-empty table outside its
+    /// admitted table bitmask (LLP 1228.000 D3.1).
+    UnsupportedTable {
+        id: u8,
+        table: &'static str,
+    },
 }
 
 /// How deeply sites may nest: nodes inside nodes and region arms.
@@ -437,9 +443,20 @@ impl Plan {
     }
 
     fn validate_base_semantics(&self) -> Result<(), PlanError> {
-        self.validate_unsettled()?;
-        self.validate_list_maxima()?;
-        let activity = !self.activity_slots.is_empty();
+        self.validate_base_semantics_admitted::<{ table_id::ALL_MASK }>()
+    }
+
+    fn validate_base_semantics_admitted<const ADMITTED: u128>(&self) -> Result<(), PlanError> {
+        const fn has<const ADMITTED: u128>(id: u8) -> bool {
+            (ADMITTED & (1u128 << id)) != 0
+        }
+        if has::<ADMITTED>(table_id::DERIVES) {
+            self.validate_unsettled()?;
+        }
+        if has::<ADMITTED>(table_id::LIST_MAXIMA) {
+            self.validate_list_maxima()?;
+        }
+        let activity = has::<ADMITTED>(table_id::ACTIVITY_SLOTS) && !self.activity_slots.is_empty();
         if self.snapshot_entry.is_empty() {
             if self.snapshot_refresh.is_some() || activity {
                 return Err(PlanError::WrongEntry);
@@ -447,7 +464,7 @@ impl Plan {
         } else if self.snapshot_refresh.is_some() == activity {
             return Err(PlanError::WrongEntry);
         }
-        if activity {
+        if has::<ADMITTED>(table_id::ACTIVITY_SLOTS) && activity {
             if self.activity_slots.len() != ACTIVITY_PLACEMENTS.len() {
                 return Err(PlanError::WrongEntry);
             }
@@ -476,241 +493,260 @@ impl Plan {
             }
         }
         // @ref LLP 1038 D2 — declaration order and the one root router slot.
-        let mut notfound = false;
-        for (i, route) in self.routes.iter().enumerate() {
-            let bad = |field| PlanError::BadReference {
-                table: "routes",
-                row: i as u32,
-                field,
-            };
-            if route.parent.is_some_and(|parent| parent.0 as usize >= i) {
-                return Err(bad("parent"));
-            }
-            if route.notfound && notfound {
-                return Err(bad("notfound"));
-            }
-            notfound |= route.notfound;
-            // @ref LLP 1048.000 D2 — a pages source's arguments are a list.
-            let listed = matches!(
-                Value::from_bytes(self.bytes(route.pages_args)),
-                Ok(Value::List(_))
-            );
-            if self.str(route.pages).is_empty() != (route.pages_args.len == 0)
-                || (route.pages_args.len > 0 && !listed)
-            {
-                return Err(bad("pages_args"));
-            }
-        }
-        if let Some(id) = self.router {
-            let slot = self.slot(id);
-            if self.type_(slot.ty).kind != TypeKind::Record || slot.owner.is_some() || slot.late {
-                return Err(PlanError::BadReference {
-                    table: "header",
-                    row: 0,
-                    field: "router",
-                });
-            }
-        }
-        // A late slot is a root slot: an owned one is its instance's. A
-        // persisted one is an authored root slot of a small setting (LLP
-        // 1116 D5).
-        for (i, slot) in self.slots.iter().enumerate() {
-            let here = Some(SlotsId(i as u32));
-            if slot.late && (slot.owner.is_some() || self.locale == here) {
-                return Err(PlanError::BadReference {
-                    table: "slots",
+        if has::<ADMITTED>(table_id::ROUTES) {
+            let mut notfound = false;
+            for (i, route) in self.routes.iter().enumerate() {
+                let bad = |field| PlanError::BadReference {
+                    table: "routes",
                     row: i as u32,
-                    field: "late",
-                });
-            }
-            if slot.persist
-                && (slot.owner.is_some()
-                    || slot.late
-                    || self.locale == here
-                    || self.router == here
-                    || !self.persistable(slot.ty))
-            {
-                return Err(PlanError::BadReference {
-                    table: "slots",
-                    row: i as u32,
-                    field: "persist",
-                });
-            }
-        }
-        // @ref LLP 1048.003 D6 — a placeholder row is another row of the
-        // same type with no placeholder of its own.
-        for (i, resource) in self.resources.iter().enumerate() {
-            let Some(p) = resource.placeholder else {
-                continue;
-            };
-            let row = &self.resources[p.0 as usize];
-            if p.0 as usize == i || row.ty != resource.ty || row.placeholder.is_some() {
-                return Err(PlanError::BadReference {
-                    table: "resources",
-                    row: i as u32,
-                    field: "placeholder",
-                });
-            }
-        }
-        // @ref LLP 1038 D5 — compiled data and its argument list form one cache entry.
-        for (i, resource) in self.resources.iter().enumerate() {
-            // @ref LLP 1027.005 D6 — the identity is the remaining prefix.
-            if u32::from(resource.context) > resource.args.len {
-                return Err(PlanError::BadReference {
-                    table: "resources",
-                    row: i as u32,
-                    field: "context",
-                });
-            }
-            let valid = if resource.initial.len == 0 {
-                resource.initial_args.len == 0
-            } else {
-                matches!(Value::from_bytes(self.bytes(resource.initial_args)), Ok(Value::List(args)) if args.len() == resource.args.len as usize)
-            };
-            if !valid {
-                return Err(PlanError::BadReference {
-                    table: "resources",
-                    row: i as u32,
-                    field: "initial_args",
-                });
-            }
-            // @ref LLP 1017.000 P4c — over a list: its list and key, a list
-            // type, and nothing compiled, placed or kept for it.
-            let list = self.types.get(resource.ty.0 as usize);
-            if resource.each.len != 0
-                && (resource.each.len != 2
-                    || !list.is_some_and(|t| t.kind == TypeKind::List && t.elem.is_some())
-                    || resource.initial.len != 0
-                    || resource.placeholder.is_some()
-                    || resource.context != 0)
-            {
-                return Err(PlanError::BadReference {
-                    table: "resources",
-                    row: i as u32,
-                    field: "each",
-                });
-            }
-        }
-        for (i, surface) in self.surfaces.iter().enumerate() {
-            let expected = if surface.args.len != 0
-                && self
-                    .str(self.surface_arg(surface.args.iter().next().unwrap()).name)
-                    .is_empty()
-            {
-                SurfaceArgsMode::Positional
-            } else {
-                SurfaceArgsMode::Named
-            };
-            if surface.mode != expected {
-                return Err(PlanError::BadReference {
-                    table: "surfaces",
-                    row: i as u32,
-                    field: "mode",
-                });
-            }
-            // A surface's argument names are few: a scan, not a tree's code.
-            let mut names: Vec<&str> = Vec::new();
-            let mut positional = false;
-            for id in surface.args.iter() {
-                let name = self.str(self.surface_arg(id).name);
-                positional |= name.is_empty();
-                let repeated = !name.is_empty() && names.contains(&name);
-                if !name.is_empty() && !repeated {
-                    names.push(name);
+                    field,
+                };
+                if route.parent.is_some_and(|parent| parent.0 as usize >= i) {
+                    return Err(bad("parent"));
                 }
-                if repeated || (positional && !names.is_empty()) {
+                if route.notfound && notfound {
+                    return Err(bad("notfound"));
+                }
+                notfound |= route.notfound;
+                // @ref LLP 1048.000 D2 — a pages source's arguments are a list.
+                let listed = matches!(
+                    Value::from_bytes(self.bytes(route.pages_args)),
+                    Ok(Value::List(_))
+                );
+                if self.str(route.pages).is_empty() != (route.pages_args.len == 0)
+                    || (route.pages_args.len > 0 && !listed)
+                {
+                    return Err(bad("pages_args"));
+                }
+            }
+        }
+        if has::<ADMITTED>(table_id::SLOTS) {
+            if let Some(id) = self.router {
+                let slot = self.slot(id);
+                if self.type_(slot.ty).kind != TypeKind::Record || slot.owner.is_some() || slot.late
+                {
+                    return Err(PlanError::BadReference {
+                        table: "header",
+                        row: 0,
+                        field: "router",
+                    });
+                }
+            }
+            // A late slot is a root slot: an owned one is its instance's. A
+            // persisted one is an authored root slot of a small setting (LLP
+            // 1116 D5).
+            for (i, slot) in self.slots.iter().enumerate() {
+                let here = Some(SlotsId(i as u32));
+                if slot.late && (slot.owner.is_some() || self.locale == here) {
+                    return Err(PlanError::BadReference {
+                        table: "slots",
+                        row: i as u32,
+                        field: "late",
+                    });
+                }
+                if slot.persist
+                    && (slot.owner.is_some()
+                        || slot.late
+                        || self.locale == here
+                        || self.router == here
+                        || !self.persistable(slot.ty))
+                {
+                    return Err(PlanError::BadReference {
+                        table: "slots",
+                        row: i as u32,
+                        field: "persist",
+                    });
+                }
+            }
+        }
+        if has::<ADMITTED>(table_id::RESOURCES) {
+            // @ref LLP 1048.003 D6 — a placeholder row is another row of the
+            // same type with no placeholder of its own.
+            for (i, resource) in self.resources.iter().enumerate() {
+                let Some(p) = resource.placeholder else {
+                    continue;
+                };
+                let row = &self.resources[p.0 as usize];
+                if p.0 as usize == i || row.ty != resource.ty || row.placeholder.is_some() {
+                    return Err(PlanError::BadReference {
+                        table: "resources",
+                        row: i as u32,
+                        field: "placeholder",
+                    });
+                }
+            }
+            // @ref LLP 1038 D5 — compiled data and its argument list form one cache entry.
+            for (i, resource) in self.resources.iter().enumerate() {
+                // @ref LLP 1027.005 D6 — the identity is the remaining prefix.
+                if u32::from(resource.context) > resource.args.len {
+                    return Err(PlanError::BadReference {
+                        table: "resources",
+                        row: i as u32,
+                        field: "context",
+                    });
+                }
+                let valid = if resource.initial.len == 0 {
+                    resource.initial_args.len == 0
+                } else {
+                    matches!(Value::from_bytes(self.bytes(resource.initial_args)), Ok(Value::List(args)) if args.len() == resource.args.len as usize)
+                };
+                if !valid {
+                    return Err(PlanError::BadReference {
+                        table: "resources",
+                        row: i as u32,
+                        field: "initial_args",
+                    });
+                }
+                // @ref LLP 1017.000 P4c — over a list: its list and key, a list
+                // type, and nothing compiled, placed or kept for it.
+                let list = self.types.get(resource.ty.0 as usize);
+                if resource.each.len != 0
+                    && (resource.each.len != 2
+                        || !list.is_some_and(|t| t.kind == TypeKind::List && t.elem.is_some())
+                        || resource.initial.len != 0
+                        || resource.placeholder.is_some()
+                        || resource.context != 0)
+                {
+                    return Err(PlanError::BadReference {
+                        table: "resources",
+                        row: i as u32,
+                        field: "each",
+                    });
+                }
+            }
+        }
+        if has::<ADMITTED>(table_id::SURFACES) {
+            for (i, surface) in self.surfaces.iter().enumerate() {
+                let expected = if surface.args.len != 0
+                    && self
+                        .str(self.surface_arg(surface.args.iter().next().unwrap()).name)
+                        .is_empty()
+                {
+                    SurfaceArgsMode::Positional
+                } else {
+                    SurfaceArgsMode::Named
+                };
+                if surface.mode != expected {
                     return Err(PlanError::BadReference {
                         table: "surfaces",
                         row: i as u32,
-                        field: "args",
+                        field: "mode",
                     });
                 }
-            }
-        }
-        for (i, r) in self.regions.iter().enumerate() {
-            let want = match r.kind {
-                RegionKind::When | RegionKind::Match => 2,
-                RegionKind::Each => 1,
-            };
-            if r.arms.len != want {
-                return Err(PlanError::RegionArms {
-                    region: i as u32,
-                    kind: r.kind,
-                    arms: r.arms.len,
-                });
-            }
-            for a in r.arms.iter() {
-                if self.arm(a).region.0 as usize != i {
-                    return Err(PlanError::ArmOwner { arm: a.0 });
+                // A surface's argument names are few: a scan, not a tree's code.
+                let mut names: Vec<&str> = Vec::new();
+                let mut positional = false;
+                for id in surface.args.iter() {
+                    let name = self.str(self.surface_arg(id).name);
+                    positional |= name.is_empty();
+                    let repeated = !name.is_empty() && names.contains(&name);
+                    if !name.is_empty() && !repeated {
+                        names.push(name);
+                    }
+                    if repeated || (positional && !names.is_empty()) {
+                        return Err(PlanError::BadReference {
+                            table: "surfaces",
+                            row: i as u32,
+                            field: "args",
+                        });
+                    }
                 }
             }
         }
-        for (i, t) in self.timers.iter().enumerate() {
-            if t.change
-                && (!t.keyed
-                    || !t.once
-                    || t.frame
-                    || t.interval_ms != 0
-                    || t.wait != 0
-                    || t.max_ms != 0
-                    || t.tolerance_ms != 0)
-            {
-                return Err(PlanError::TimerWait { timer: i as u32 });
-            }
-            if (t.tolerance_ms != 0 && (t.wait != 0 || t.frame))
-                || t.wait > 4
-                || (t.wait != 0 && t.frame)
-                || (t.max_ms != 0 && t.wait < 3)
-            {
-                return Err(PlanError::TimerWait { timer: i as u32 });
-            }
-            if t.frame && (t.interval_ms != 0 || t.once) {
-                return Err(PlanError::FrameTimer { timer: i as u32 });
-            }
-            if !t.frame && !t.change && t.interval_ms == 0 {
-                return Err(PlanError::ZeroInterval { timer: i as u32 });
+        if has::<ADMITTED>(table_id::REGIONS) {
+            for (i, r) in self.regions.iter().enumerate() {
+                let want = match r.kind {
+                    RegionKind::When | RegionKind::Match => 2,
+                    RegionKind::Each => 1,
+                };
+                if r.arms.len != want {
+                    return Err(PlanError::RegionArms {
+                        region: i as u32,
+                        kind: r.kind,
+                        arms: r.arms.len,
+                    });
+                }
+                for a in r.arms.iter() {
+                    if self.arm(a).region.0 as usize != i {
+                        return Err(PlanError::ArmOwner { arm: a.0 });
+                    }
+                }
             }
         }
-        for i in 0..self.mutations.len() {
-            self.validate_mutation_slot(MutationsId(i as u32))?;
+        if has::<ADMITTED>(table_id::TIMERS) {
+            for (i, t) in self.timers.iter().enumerate() {
+                if t.change
+                    && (!t.keyed
+                        || !t.once
+                        || t.frame
+                        || t.interval_ms != 0
+                        || t.wait != 0
+                        || t.max_ms != 0
+                        || t.tolerance_ms != 0)
+                {
+                    return Err(PlanError::TimerWait { timer: i as u32 });
+                }
+                if (t.tolerance_ms != 0 && (t.wait != 0 || t.frame))
+                    || t.wait > 4
+                    || (t.wait != 0 && t.frame)
+                    || (t.max_ms != 0 && t.wait < 3)
+                {
+                    return Err(PlanError::TimerWait { timer: i as u32 });
+                }
+                if t.frame && (t.interval_ms != 0 || t.once) {
+                    return Err(PlanError::FrameTimer { timer: i as u32 });
+                }
+                if !t.frame && !t.change && t.interval_ms == 0 {
+                    return Err(PlanError::ZeroInterval { timer: i as u32 });
+                }
+            }
         }
-        for (i, face) in self.faces.iter().enumerate() {
-            if !is_portable_asset_path(self.str(face.source)) {
-                return Err(PlanError::FaceSource { face: i as u32 });
-            }
-            if !(1..=1000).contains(&face.weight)
-                || !(face.weight..=1000).contains(&face.weight_max)
-            {
-                return Err(PlanError::FaceWeight {
-                    face: i as u32,
-                    weight: face.weight,
-                });
-            }
-            if face.stretch_min == 0 || face.stretch_max < face.stretch_min {
-                return Err(PlanError::FaceStretch { face: i as u32 });
+        if has::<ADMITTED>(table_id::MUTATIONS) {
+            for i in 0..self.mutations.len() {
+                self.validate_mutation_slot(MutationsId(i as u32))?;
             }
         }
-        for (i, family) in self.families.iter().enumerate() {
-            // A family's faces are few: a scan, not a hash table's code.
-            let mut coordinates = Vec::new();
-            for face_id in family.faces.iter() {
-                let face = self.face(face_id);
-                let coordinate = (
-                    face.weight,
-                    face.weight_max,
-                    face.stretch_min,
-                    face.stretch_max,
-                    face.italic,
-                );
-                if coordinates.contains(&coordinate) {
-                    return Err(PlanError::DuplicateFace {
-                        family: i as u32,
-                        face: face_id.0,
+        if has::<ADMITTED>(table_id::FACES) {
+            for (i, face) in self.faces.iter().enumerate() {
+                if !is_portable_asset_path(self.str(face.source)) {
+                    return Err(PlanError::FaceSource { face: i as u32 });
+                }
+                if !(1..=1000).contains(&face.weight)
+                    || !(face.weight..=1000).contains(&face.weight_max)
+                {
+                    return Err(PlanError::FaceWeight {
+                        face: i as u32,
                         weight: face.weight,
-                        italic: face.italic,
                     });
                 }
-                coordinates.push(coordinate);
+                if face.stretch_min == 0 || face.stretch_max < face.stretch_min {
+                    return Err(PlanError::FaceStretch { face: i as u32 });
+                }
+            }
+        }
+        if has::<ADMITTED>(table_id::FAMILIES) {
+            for (i, family) in self.families.iter().enumerate() {
+                // A family's faces are few: a scan, not a hash table's code.
+                let mut coordinates = Vec::new();
+                for face_id in family.faces.iter() {
+                    let face = self.face(face_id);
+                    let coordinate = (
+                        face.weight,
+                        face.weight_max,
+                        face.stretch_min,
+                        face.stretch_max,
+                        face.italic,
+                    );
+                    if coordinates.contains(&coordinate) {
+                        return Err(PlanError::DuplicateFace {
+                            family: i as u32,
+                            face: face_id.0,
+                            weight: face.weight,
+                            italic: face.italic,
+                        });
+                    }
+                    coordinates.push(coordinate);
+                }
             }
         }
         if self.stacks.len() > u16::MAX as usize + 1 {
@@ -752,31 +788,43 @@ impl Plan {
         {
             return Err(PlanError::GenericStacks);
         }
-        // @ref LLP 1121 D8 — looks by node, then state, one a state a node
-        // (hosts binary-search by node).
-        if let Some(i) = self
-            .looks
-            .windows(2)
-            .position(|pair| (pair[0].node.0, pair[0].state) >= (pair[1].node.0, pair[1].state))
+        if has::<ADMITTED>(table_id::LOOKS) {
+            // @ref LLP 1121 D8 — looks by node, then state, one a state a node
+            // (hosts binary-search by node).
+            if let Some(i) = self
+                .looks
+                .windows(2)
+                .position(|pair| (pair[0].node.0, pair[0].state) >= (pair[1].node.0, pair[1].state))
+            {
+                return Err(PlanError::BadReference {
+                    table: "looks",
+                    row: i as u32 + 1,
+                    field: "node",
+                });
+            }
+            // A look is `:hover` (1) or `:focus-visible` (2): `:active` (0) lowers
+            // to the press paint (LLP 1121 D8).
+            if let Some(i) = self.looks.iter().position(|l| !(1..=2).contains(&l.state)) {
+                return Err(PlanError::BadReference {
+                    table: "looks",
+                    row: i as u32,
+                    field: "state",
+                });
+            }
+        }
+        if has::<ADMITTED>(table_id::LOCALES)
+            || has::<ADMITTED>(table_id::TEXTS)
+            || has::<ADMITTED>(table_id::SLOTS)
         {
-            return Err(PlanError::BadReference {
-                table: "looks",
-                row: i as u32 + 1,
-                field: "node",
-            });
+            self.validate_texts()?;
         }
-        // A look is `:hover` (1) or `:focus-visible` (2): `:active` (0) lowers
-        // to the press paint (LLP 1121 D8).
-        if let Some(i) = self.looks.iter().position(|l| !(1..=2).contains(&l.state)) {
-            return Err(PlanError::BadReference {
-                table: "looks",
-                row: i as u32,
-                field: "state",
-            });
+        if has::<ADMITTED>(table_id::NODES) || has::<ADMITTED>(table_id::REGIONS) {
+            self.validate_site_depth()?;
         }
-        self.validate_texts()?;
-        self.validate_site_depth()?;
-        self.validate_acyclic_types()
+        if has::<ADMITTED>(table_id::TYPES) {
+            self.validate_acyclic_types()?;
+        }
+        Ok(())
     }
 
     /// Whether `region` is a synthetic arm carrier for a component def.

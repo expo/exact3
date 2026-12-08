@@ -38,20 +38,29 @@ impl App {
     }
 }
 
-/// Decode the baked plan and hold its roots without opening either directory.
-pub fn app_create(
+/// Decode the baked plan with `decode` and hold its roots without opening either directory.
+pub fn app_create_with(
     bytes: &[u8],
     files_dir: PathBuf,
     cache_dir: PathBuf,
+    decode: exact_core_plan::DecodeLink,
 ) -> Result<Arc<App>, String> {
-    let plan =
-        Plan::decode(bytes).map_err(|error| format!("load the app's baked plan: {error}"))?;
+    let plan = decode(bytes).map_err(|error| format!("load the app's baked plan: {error}"))?;
     Ok(Arc::new(App {
         plan,
         bytes: bytes.into(),
         files_dir,
         cache_dir,
     }))
+}
+
+/// Decode the baked plan and hold its roots without opening either directory.
+pub fn app_create(
+    bytes: &[u8],
+    files_dir: PathBuf,
+    cache_dir: PathBuf,
+) -> Result<Arc<App>, String> {
+    app_create_with(bytes, files_dir, cache_dir, Plan::decode)
 }
 
 /// Release the application's reference.

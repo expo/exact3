@@ -4,6 +4,7 @@ exact_core_plan::Links {
     },
     opcodes: |_| true,
     product: Some(&exact_core_plan::Product { flex: true, grid: false, buttons: false, bound_edges: &[] }),
+    decode: exact_core_plan::PlanCodec::admitted::<0x50000030>(),
     property_mask: 0,
     style_column: None,
     run: None,

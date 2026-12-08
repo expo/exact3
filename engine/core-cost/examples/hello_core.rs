@@ -3,7 +3,6 @@
 //! the first revision and acknowledge it.
 use exact_core_engine::{CoreEngine, HostInputs};
 use exact_engine_api::{Acknowledgement, Engine, Metrics, StyledPlatform, Verdict, Viewport};
-use exact_plan::Plan;
 
 struct Fixed;
 impl StyledPlatform for Fixed {
@@ -14,8 +13,9 @@ impl StyledPlatform for Fixed {
 }
 
 pub fn main() {
+    const LINKS: exact_core_plan::Links = include!(concat!(env!("OUT_DIR"), "/hello.links.rs"));
     let bytes = include_bytes!(concat!(env!("OUT_DIR"), "/hello.plan"));
-    let plan = Plan::decode(std::hint::black_box(bytes)).unwrap();
+    let plan = (LINKS.decode.decode)(std::hint::black_box(bytes)).unwrap();
     let viewport = Viewport {
         width: 320.,
         height: 640.,
@@ -26,7 +26,6 @@ pub fn main() {
         platform: Box::new(Fixed),
         column: exact_kernel::style::metrics::Column::Web,
     };
-    const LINKS: exact_core_plan::Links = include!(concat!(env!("OUT_DIR"), "/hello.links.rs"));
     let mut engine = CoreEngine::<
         { LINKS.data.is_some() },
         { exact_core_engine::edits(&LINKS) },
@@ -46,8 +45,9 @@ pub fn main() {
 /// plan it owns.
 #[allow(dead_code)]
 pub fn open() -> impl Sized {
+    const LINKS: exact_core_plan::Links = include!(concat!(env!("OUT_DIR"), "/hello.links.rs"));
     let bytes = include_bytes!(concat!(env!("OUT_DIR"), "/hello.plan"));
-    let plan = Plan::decode(std::hint::black_box(bytes)).unwrap();
+    let plan = (LINKS.decode.decode)(std::hint::black_box(bytes)).unwrap();
     let host = HostInputs {
         viewport: Viewport {
             width: 320.,
@@ -57,7 +57,6 @@ pub fn open() -> impl Sized {
         platform: Box::new(Fixed),
         column: exact_kernel::style::metrics::Column::Web,
     };
-    const LINKS: exact_core_plan::Links = include!(concat!(env!("OUT_DIR"), "/hello.links.rs"));
     let mut engine = CoreEngine::<
         { LINKS.data.is_some() },
         { exact_core_engine::edits(&LINKS) },

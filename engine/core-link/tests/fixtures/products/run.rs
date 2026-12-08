@@ -1,7 +1,7 @@
 //! The body every product shares: boot the plan named on the command line with the
 //! product's generated links, run each action that takes no parameter, type into
 //! the field named `a`, and print the published texts.
-use exact_plan::{ActionsId, EventKind, Plan, Value};
+use exact_plan::{ActionsId, EventKind, Value};
 
 macro_rules! product {
     ($links:expr $(,)?) => {
@@ -21,7 +21,7 @@ pub fn run_with<const DATA: bool, const SELECT: u32>(
     let path = std::env::args_os()
         .nth(1)
         .expect("supply the compiled plan");
-    let p = std::rc::Rc::new(Plan::decode(&std::fs::read(path).unwrap()).unwrap());
+    let p = std::rc::Rc::new((links.decode.decode)(&std::fs::read(path).unwrap()).unwrap());
     let mut session = exact_core_plan::boot_linked::<DATA, SELECT>(
         &p,
         1,
