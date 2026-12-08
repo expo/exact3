@@ -179,6 +179,7 @@ impl Selected {
         }
         if self.is_tier2() {
             sources.push(root().join("apple/swift/GlyphTextView.swift"));
+            sources.push(root().join("apple/swift/Tier2StressLab.swift"));
         }
     }
 

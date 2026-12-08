@@ -81,17 +81,34 @@ final class GlyphTextView: UIView {
 
   override func draw(_ rect: CGRect) {
     guard let ctx = UIGraphicsGetCurrentContext(), let session = host?.session else { return }
-    let h = bounds.height
+    Self.drawLines(
+      decodedLines,
+      in: ctx,
+      session: session,
+      originX: 0,
+      originY: 0,
+      canvasHeight: bounds.height,
+      ink: inkColor.resolvedColor(with: traitCollection).cgColor
+    )
+  }
+
+  static func drawLines(
+    _ lines: [DecodedLine],
+    in ctx: CGContext,
+    session: UnsafeMutableRawPointer,
+    originX: CGFloat,
+    originY: CGFloat,
+    canvasHeight: CGFloat,
+    ink: CGColor
+  ) {
     ctx.saveGState()
-    ctx.setFillColor(inkColor.resolvedColor(with: traitCollection).cgColor)
-    // Flip into CoreText Y-up user space once so glyphs draw upright and positive
-    // CoreText Y-offsets move upward.
-    ctx.translateBy(x: 0, y: h)
+    ctx.setFillColor(ink)
+    ctx.translateBy(x: 0, y: canvasHeight)
     ctx.scaleBy(x: 1, y: -1)
     ctx.textMatrix = .identity
 
     var flipped: [CGPoint] = []
-    for line in decodedLines {
+    for line in lines {
       for run in line.runs where !run.glyphs.isEmpty {
         guard let rawFont = exact_session_font_ref(session, run.faceIndex, run.sizeBits) else {
           continue
@@ -100,7 +117,7 @@ final class GlyphTextView: UIView {
         flipped.removeAll(keepingCapacity: true)
         flipped.reserveCapacity(run.positions.count)
         for p in run.positions {
-          flipped.append(CGPoint(x: p.x, y: h - p.y))
+          flipped.append(CGPoint(x: originX + p.x, y: canvasHeight - (originY + p.y)))
         }
         CTFontDrawGlyphs(ctFont, run.glyphs, flipped, run.glyphs.count, ctx)
       }
@@ -108,85 +125,93 @@ final class GlyphTextView: UIView {
     ctx.restoreGState()
   }
 
-  private static func decodeWire(_ b64: String) -> [DecodedLine] {
-    guard let data = Data(base64Encoded: b64) else { return [] }
-    return data.withUnsafeBytes { buf -> [DecodedLine] in
-      let count = buf.count
-      guard count >= 12 else { return [] }
-      if buf[0] != 0x45 || buf[1] != 0x58 || buf[2] != 0x47 || buf[3] != 0x4C {
-        return []
-      }
-      var at = 4
-      func readU16() -> UInt16? {
-        guard at + 2 <= count else { return nil }
-        let v = UInt16(buf[at]) | (UInt16(buf[at + 1]) << 8)
-        at += 2
-        return v
-      }
-      func readU32() -> UInt32? {
-        guard at + 4 <= count else { return nil }
-        let v =
-          UInt32(buf[at])
-          | (UInt32(buf[at + 1]) << 8)
-          | (UInt32(buf[at + 2]) << 16)
-          | (UInt32(buf[at + 3]) << 24)
-        at += 4
-        return v
-      }
-      func readF32() -> CGFloat? {
-        readU32().map { CGFloat(Float(bitPattern: $0)) }
-      }
+  static func decodeRawEXGL(
+    _ buf: UnsafeRawBufferPointer,
+    start: Int,
+    length: Int
+  ) -> [DecodedLine] {
+    let endLimit = start + length
+    guard start >= 0, length >= 12, endLimit <= buf.count else { return [] }
+    if buf[start] != 0x45 || buf[start + 1] != 0x58 || buf[start + 2] != 0x47
+      || buf[start + 3] != 0x4C
+    {
+      return []
+    }
+    var at = start + 4
+    func readU16() -> UInt16? {
+      guard at + 2 <= endLimit else { return nil }
+      let v = UInt16(buf[at]) | (UInt16(buf[at + 1]) << 8)
+      at += 2
+      return v
+    }
+    func readU32() -> UInt32? {
+      guard at + 4 <= endLimit else { return nil }
+      let v =
+        UInt32(buf[at])
+        | (UInt32(buf[at + 1]) << 8)
+        | (UInt32(buf[at + 2]) << 16)
+        | (UInt32(buf[at + 3]) << 24)
+      at += 4
+      return v
+    }
+    func readF32() -> CGFloat? {
+      readU32().map { CGFloat(Float(bitPattern: $0)) }
+    }
 
-      guard let version = readU16(), version == 1, readU16() != nil, let lineCount = readU32()
-      else { return [] }
-      var lines: [DecodedLine] = []
-      lines.reserveCapacity(Int(lineCount))
-      for _ in 0..<lineCount {
+    guard let version = readU16(), version == 1, readU16() != nil, let lineCount = readU32()
+    else { return [] }
+    var lines: [DecodedLine] = []
+    lines.reserveCapacity(Int(lineCount))
+    for _ in 0..<lineCount {
+      guard
+        let originX = readF32(),
+        let originY = readF32(),
+        let baseline = readF32(),
+        let used = readF32(),
+        let height = readF32(),
+        let runCount = readU32()
+      else { break }
+      var runs: [GlyphRun] = []
+      runs.reserveCapacity(Int(runCount))
+      for _ in 0..<runCount {
         guard
-          let originX = readF32(),
-          let originY = readF32(),
-          let baseline = readF32(),
-          let used = readF32(),
-          let height = readF32(),
-          let runCount = readU32()
+          let faceIndex = readU32(),
+          let sizeBits = readU32(),
+          let glyphCount = readU32()
         else { break }
-        var runs: [GlyphRun] = []
-        runs.reserveCapacity(Int(runCount))
-        for _ in 0..<runCount {
-          guard
-            let faceIndex = readU32(),
-            let sizeBits = readU32(),
-            let glyphCount = readU32()
-          else { break }
-          var glyphs: [CGGlyph] = []
-          var positions: [CGPoint] = []
-          glyphs.reserveCapacity(Int(glyphCount))
-          positions.reserveCapacity(Int(glyphCount))
-          for _ in 0..<glyphCount {
-            guard let gid = readU16(), let x = readF32(), let y = readF32() else { break }
-            glyphs.append(CGGlyph(gid))
-            positions.append(CGPoint(x: x, y: y))
-          }
-          runs.append(
-            GlyphRun(
-              faceIndex: faceIndex,
-              sizeBits: sizeBits,
-              glyphs: glyphs,
-              positions: positions
-            ))
+        var glyphs: [CGGlyph] = []
+        var positions: [CGPoint] = []
+        glyphs.reserveCapacity(Int(glyphCount))
+        positions.reserveCapacity(Int(glyphCount))
+        for _ in 0..<glyphCount {
+          guard let gid = readU16(), let x = readF32(), let y = readF32() else { break }
+          glyphs.append(CGGlyph(gid))
+          positions.append(CGPoint(x: x, y: y))
         }
-        lines.append(
-          DecodedLine(
-            originX: originX,
-            originY: originY,
-            baseline: baseline,
-            used: used,
-            height: height,
-            runs: runs
+        runs.append(
+          GlyphRun(
+            faceIndex: faceIndex,
+            sizeBits: sizeBits,
+            glyphs: glyphs,
+            positions: positions
           ))
       }
-      return lines
+      lines.append(
+        DecodedLine(
+          originX: originX,
+          originY: originY,
+          baseline: baseline,
+          used: used,
+          height: height,
+          runs: runs
+        ))
     }
+    return lines
+  }
+
+  private static func decodeWire(_ b64: String) -> [DecodedLine] {
+    guard let data = Data(base64Encoded: b64) else { return [] }
+    return data.withUnsafeBytes { decodeRawEXGL($0, start: 0, length: $0.count) }
   }
 }
 
@@ -203,14 +228,42 @@ extension SessionView {
       ink = .label
     }
     view.apply(wire: wire, ink: ink, host: self)
+    // Keep Contract scroll views locked to vertical scrolling when content fits horizontally.
+    var cur: UIView? = view.superview
+    while let ancestor = cur {
+      if let scroll = ancestor as? UIScrollView {
+        scroll.alwaysBounceHorizontal = false
+        scroll.showsHorizontalScrollIndicator = false
+        if scroll.contentSize.width > scroll.bounds.width && scroll.bounds.width > 0 {
+          scroll.contentSize.width = scroll.bounds.width
+        }
+        break
+      }
+      cur = ancestor.superview
+    }
+    if let lab = subviews.first(where: { $0 is Tier2StressLabView }) {
+      bringSubviewToFront(lab)
+    }
   }
 
   func runTier2BenchIfRequested(_ raw: UnsafeMutableRawPointer) {
-    guard CommandLine.arguments.contains("--tier2-bench") else { return }
-    let json = stringBytes { exact_session_tier2_benchmark(raw, $0) }
-    let line = "exact-tier2-bench \(json)\n"
-    fputs(line, stdout)
-    fflush(stdout)
-    NSLog("%@", "exact-tier2-bench \(json)")
+    if CommandLine.arguments.contains("--tier2-bench") {
+      let json = stringBytes { exact_session_tier2_benchmark(raw, $0) }
+      let line = "exact-tier2-bench \(json)\n"
+      fputs(line, stdout)
+      fflush(stdout)
+      NSLog("%@", "exact-tier2-bench \(json)")
+      return
+    }
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      if self.subviews.contains(where: { $0 is Tier2StressLabView }) { return }
+      let lab = Tier2StressLabView(host: self)
+      lab.frame = self.bounds
+      lab.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+      lab.layer.zPosition = 1000
+      self.addSubview(lab)
+      self.bringSubviewToFront(lab)
+    }
   }
 }

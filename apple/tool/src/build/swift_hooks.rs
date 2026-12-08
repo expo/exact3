@@ -44,7 +44,10 @@ pub fn emit_image_loader_hooks(source: &mut String) {
 /// C header declarations for the opt-in Tier-2 CoreText glyph renderer (`exact-apple-session --features tier2-text`).
 pub const TIER2_TEXT_C_HEADER: &str = "\
 const void *exact_session_font_ref(void *, uint32_t, uint32_t);\n\
-const uint8_t *exact_session_tier2_benchmark(void *, size_t *);\n";
+const uint8_t *exact_session_tier2_benchmark(void *, size_t *);\n\
+size_t exact_tier2_benchmark_into(uint32_t, uint8_t *, size_t);\n\
+const uint8_t *exact_session_stress_prepare(void *, uint32_t, size_t *);\n\
+const uint8_t *exact_session_stress_reflow(void *, float, float, float, uint32_t, size_t *);\n";
 
 /// C header declarations for the opt-in hybrid gesture bridge (`exact-apple-session --features gestures`).
 pub const GESTURE_BRIDGE_C_HEADER: &str = "\
