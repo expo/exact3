@@ -24,7 +24,7 @@ fn tagged_buttons_have_one_native_scroll_path() -> Result<()> {
         let name = format!("accessibility-duplicate-{kind}");
         let source = out.join(&name);
         fs::create_dir_all(&source).map_err(|error| error.to_string())?;
-        fs::copy(root().join("apps/hello/app.json"), source.join("app.json"))
+        fs::write(source.join("app.json"), fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", ""))
             .map_err(|error| error.to_string())?;
         let contract = source.join("app.contract");
         // The barred product is the painted screen with its navigation bar shown.

@@ -719,7 +719,11 @@ fn fmt(args: &[String]) -> ExitCode {
     let result = std::fs::read_to_string(input)
         .map_err(|e| e.to_string())
         .and_then(|before| {
-            let after = if canonical {
+            let after = if let Some(slate_res) =
+                contract::format_if_slate(std::path::Path::new(input), &before)
+            {
+                slate_res.map_err(|e| e.to_string())?
+            } else if canonical {
                 contract_syntax::fmt::format_canonical(&before).map_err(|e| e.to_string())?
             } else {
                 contract_syntax::fmt::format_checked(&before, |file| {

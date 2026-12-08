@@ -1,0 +1,53 @@
+routes nav:
+  home "/" render=build:
+    stations "/stations" render=build
+    webDeck "/web-deck" render=build
+
+fn countdownText(at: int, now: int) -> string =
+  toString(max(0, -floor(-(IntToFloat(at - now) / 60000.0))))
+
+fn walkText(metres: int) -> string =
+  toString(max(1, -floor(-(IntToFloat(metres) / 80.0)))) + " min walk"
+
+type Station = {
+  id: string
+  name: string
+  zone: int
+  distance: float
+}
+
+type ActivityFact = {
+  id: string
+  kind: string
+  state: string
+  activityState: string
+  token: string?
+}
+
+type Activities = {
+  linked: bool
+  activities: ActivityFact[64]
+  frequentPushesEnabled: bool
+}
+
+component Caltrain:
+  state seededEpoch: int = 1787915400000
+  state nowMs: int = 1787915400000
+  state query: string = ""
+  state sky: string? = some("#05081a")
+
+  def search(v: string):
+    query = v
+
+  def clearSky():
+    sky = none
+
+  view:
+    column(gap=8):
+      input(value=query, input=search, aria-label="Station search", testId="search")
+      button(press=clearSky, testId="sky-off"):
+        text "Sky off"
+      if let s = sky:
+        text(s, testId="sky-value")
+      else:
+        text("Plain", testId="sky-plain")

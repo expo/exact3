@@ -76,13 +76,13 @@ pub fn signed_nan(list: &str) -> String {
 /// view must be its one text.
 #[allow(dead_code)] // The library shares this file and reads only the plan the build compiles.
 pub fn press(hello: &str) -> String {
-    let (component, text) = ("component Hello\n", "    text \"Hello world\"\n");
+    let (component, text) = ("component Hello:\n", "    text \"Hello world\"\n");
     assert!(
         hello.contains(component) && hello.contains(text),
         "Hello's anchors"
     );
-    let state = "  state presses = 0\n  action count\n    presses = presses + 1\n";
-    let button = "    button press=count testId=\"press\"\n      text \"Hello world\"\n";
+    let state = "  state presses: int = 0\n  def count():\n    presses = presses + 1\n";
+    let button = "    button(press=count, testId=\"press\"):\n      text \"Hello world\"\n";
     hello
         .replacen(component, &format!("{component}{state}"), 1)
         .replacen(text, button, 1)

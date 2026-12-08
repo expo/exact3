@@ -209,14 +209,29 @@ impl Lowerer<'_> {
                 ..
             } => {
                 expr::compile(self, asm, cond, scope, locals)?;
-                let els = asm.label();
-                let end = asm.label();
-                asm.jump_if_false(els);
-                self.block(asm, then, scope, locals)?;
-                asm.jump(end);
-                asm.place(els);
-                self.block(asm, otherwise, scope, locals)?;
-                asm.place(end);
+                if then.is_empty() && otherwise.is_empty() {
+                    asm.simple(Opcode::Pop);
+                } else if otherwise.is_empty() {
+                    let end = asm.label();
+                    asm.jump_if_false(end);
+                    self.block(asm, then, scope, locals)?;
+                    asm.place(end);
+                } else if then.is_empty() {
+                    let end = asm.label();
+                    asm.simple(Opcode::Not);
+                    asm.jump_if_false(end);
+                    self.block(asm, otherwise, scope, locals)?;
+                    asm.place(end);
+                } else {
+                    let els = asm.label();
+                    let end = asm.label();
+                    asm.jump_if_false(els);
+                    self.block(asm, then, scope, locals)?;
+                    asm.jump(end);
+                    asm.place(els);
+                    self.block(asm, otherwise, scope, locals)?;
+                    asm.place(end);
+                }
             }
             Stmt::Match {
                 subject,

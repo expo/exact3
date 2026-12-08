@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { tool } from '../../../tools/browser/paths.mjs';
@@ -40,7 +40,7 @@ export function sameAddressFocusTests({test, tab, afterAll}) {
       for (const [revision, readsQuery] of [['before', true], ['after', false]]) {
         const app = join(temp, revision);
         mkdirSync(app, {recursive:true});
-        copyFileSync(join(root, 'apps/hello/app.json'), join(app, 'app.json'));
+        writeFileSync(join(app, 'app.json'), readFileSync(join(root, 'apps/hello/app.json'), 'utf8').replace('  "contractEdition": "slate-1",\n', ''));
         writeFileSync(join(app, 'app.contract'), source(readsQuery));
         const args = ['--static-web', 'build', app, '--out', join(temp, 'sites', revision, mode)];
         if (mode === 'development') args.push('--dev');

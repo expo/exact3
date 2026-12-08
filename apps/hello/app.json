@@ -2,6 +2,7 @@
   "name": "Hello",
   "short_name": "Hello",
   "id": "com.exact.hello",
+  "contractEdition": "slate-1",
   "start_url": "/",
   "display": "standalone",
   "theme_color": "#ffffff",

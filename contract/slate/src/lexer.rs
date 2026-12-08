@@ -1,6 +1,7 @@
 //! Contract Slate 2-space indentation lexer (`LLP 1225.000` D1).
 
 use crate::cst::{CstSink, SlateDiag, Token, TokenKind};
+use crate::props_table::is_known_unit;
 use contract_hir_api::{ModuleId, Span};
 
 pub(crate) fn lex(
@@ -152,6 +153,22 @@ pub(crate) fn lex(
             spaced = false;
             continue;
         }
+        if b == b'@' && i + 1 < len && bytes[i + 1].is_ascii_digit() {
+            let start = i;
+            i += 1;
+            while i < len && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            push_tok(
+                TokenKind::FieldNum,
+                src[start + 1..i].into(),
+                start,
+                i,
+                spaced,
+            );
+            spaced = false;
+            continue;
+        }
         if matches!(b, b'@' | b'$' | b'~' | b'^' | b'`' | b'\\') {
             diags.push(SlateDiag::new(
                 "S008",
@@ -183,7 +200,23 @@ pub(crate) fn lex(
                         b'$' => buf.push('$'),
                         b'{' => buf.push_str("\\{"),
                         b'}' => buf.push_str("\\}"),
-                        other => buf.push(other as char),
+                        other => {
+                            diags.push(
+                                SlateDiag::new(
+                                    "S003",
+                                    format!(
+                                        "unknown string escape `\\{}` in Contract Slate",
+                                        other as char
+                                    ),
+                                    Span::new(module, i as u32, (i + 2) as u32),
+                                )
+                                .with_fix(format!(
+                                    "use a valid escape (`\\n`, `\\t`, `\\r`, `\\\"`, `\\\\`, `\\{{`, `\\}}`) or escape the backslash as `\\\\{}`",
+                                    other as char
+                                )),
+                            );
+                            buf.push(other as char);
+                        }
                     }
                     i += 2;
                     continue;
@@ -246,16 +279,57 @@ pub(crate) fn lex(
                     i += 1;
                 }
             }
-            let text = src[start..i].to_string();
+            let num_end = i;
+            let text = src[start..num_end].to_string();
             if !is_float && text.len() > 1 && text.starts_with('0') {
                 diags.push(
                     SlateDiag::new(
                         "S004",
                         format!("leading-zero integer literal `{text}` is refused"),
-                        Span::new(module, start as u32, i as u32),
+                        Span::new(module, start as u32, num_end as u32),
                     )
                     .with_fix("remove leading zeros"),
                 );
+            }
+            if i < len && bytes[i].is_ascii_alphabetic() {
+                let unit_start = i;
+                while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                    i += 1;
+                }
+                let unit = &src[unit_start..i];
+                let full = src[start..i].to_string();
+                if !is_known_unit(unit) {
+                    diags.push(
+                        SlateDiag::new(
+                            "S004",
+                            format!("invalid numeric unit `{full}` (`{unit}` is not a valid unit)"),
+                            Span::new(module, start as u32, i as u32),
+                        )
+                        .with_fix(
+                            "use a valid unit (`px`, `rem`, `em`, `ms`, `s`, `deg`, `ch`, `lh`, `vh`, `vw`, `dvh`, `dvw`, `fr`, `%`) or insert whitespace",
+                        ),
+                    );
+                }
+                push_tok(TokenKind::UnitLit, full, start, i, spaced);
+                spaced = false;
+                continue;
+            }
+            if i < len
+                && bytes[i] == b'%'
+                && !bytes
+                    .get(i + 1)
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'(' || *c == b'_')
+            {
+                i += 1;
+                push_tok(
+                    TokenKind::UnitLit,
+                    src[start..i].to_string(),
+                    start,
+                    i,
+                    spaced,
+                );
+                spaced = false;
+                continue;
             }
             push_tok(
                 if is_float {
@@ -265,7 +339,7 @@ pub(crate) fn lex(
                 },
                 text,
                 start,
-                i,
+                num_end,
                 spaced,
             );
             spaced = false;
@@ -288,8 +362,28 @@ pub(crate) fn lex(
             continue;
         }
 
-        // Two-character operators and forbidden `++` / `--` / `===`.
+        // Three- and two-character operators and forbidden `++` / `--` / `===` / `!==`.
         let next = bytes.get(i + 1).copied();
+        let next2 = bytes.get(i + 2).copied();
+        if (b == b'=' && next == Some(b'=') && next2 == Some(b'='))
+            || (b == b'!' && next == Some(b'=') && next2 == Some(b'='))
+        {
+            let replacement = if b == b'=' { "==" } else { "!=" };
+            diags.push(
+                SlateDiag::new(
+                    "S005",
+                    format!(
+                        "operator `{}=` is refused in Contract Slate; use `{replacement}`",
+                        &src[i..i + 2]
+                    ),
+                    Span::new(module, i as u32, (i + 3) as u32),
+                )
+                .with_fix(format!("replace with `{replacement}`")),
+            );
+            i += 3;
+            spaced = false;
+            continue;
+        }
         if (b == b'+' && next == Some(b'+')) || (b == b'-' && next == Some(b'-')) {
             diags.push(
                 SlateDiag::new(
@@ -315,6 +409,9 @@ pub(crate) fn lex(
             (b'|', Some(b'|')) => Some((TokenKind::PipePipe, "||")),
             (b'-', Some(b'>')) => Some((TokenKind::Arrow, "->")),
             (b'=', Some(b'>')) => Some((TokenKind::FatArrow, "=>")),
+            (b'?', Some(b'?')) => Some((TokenKind::QuestionQuestion, "??")),
+            (b'?', Some(b'.')) => Some((TokenKind::QuestionDot, "?.")),
+            (b'.', Some(b'.')) => Some((TokenKind::DotDot, "..")),
             _ => None,
         };
         if let Some((kind, text)) = two {
@@ -395,5 +492,25 @@ pub(crate) fn lex(
         push_tok(TokenKind::Dedent, String::new(), len, len, false);
     }
     push_tok(TokenKind::Eof, String::new(), len, len, false);
+    drop(push_tok);
+
+    // Refuse empty trailing `:` at EOF (`LLP 1229.001` D1.2).
+    if let Some(last) = out.iter().rev().find(|t| {
+        !matches!(
+            t.kind,
+            TokenKind::Newline | TokenKind::Dedent | TokenKind::Eof
+        )
+    }) {
+        if last.kind == TokenKind::Colon {
+            diags.push(
+                SlateDiag::new(
+                    "S001",
+                    "block-opening `:` at end of file has no indented body",
+                    last.span,
+                )
+                .with_fix("add a 2-space indented body after `:` or remove `:`"),
+            );
+        }
+    }
     out
 }

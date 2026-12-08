@@ -168,7 +168,7 @@ fn publication_fixtures_without_omissions() {
         fs::create_dir(&app).unwrap();
         fs::write(
             app.join("app.json"),
-            include_str!("../../apps/hello/app.json"),
+            include_str!("../../apps/hello/app.json").replace("  \"contractEdition\": \"slate-1\",\n", ""),
         )
         .unwrap();
         let mut source = String::from(
@@ -511,7 +511,7 @@ fn release_archive_rejects_stale_missing_and_orphan_rows() {
     fs::create_dir_all(&app).unwrap();
     fs::write(
         app.join("app.json"),
-        include_str!("../../apps/hello/app.json"),
+        include_str!("../../apps/hello/app.json").replace("  \"contractEdition\": \"slate-1\",\n", ""),
     )
     .unwrap();
     fs::write(
@@ -647,7 +647,7 @@ fn design_app(design: &str) -> tempfile::TempDir {
     let temp = tempfile::tempdir().unwrap();
     fs::write(
         temp.path().join("app.json"),
-        include_str!("../../apps/hello/app.json"),
+        include_str!("../../apps/hello/app.json").replace("  \"contractEdition\": \"slate-1\",\n", ""),
     )
     .unwrap();
     fs::write(temp.path().join("app.contract"), "component App\n  view\n    button color=\"control.accent\" testId=\"primary\"\n      text \"Action\"\n").unwrap();
@@ -727,7 +727,7 @@ fn publication_fixtures_query_work() {
                 let app = tempfile::tempdir().unwrap();
                 fs::write(
                     app.path().join("app.json"),
-                    include_str!("../../apps/hello/app.json"),
+                    include_str!("../../apps/hello/app.json").replace("  \"contractEdition\": \"slate-1\",\n", ""),
                 )
                 .unwrap();
                 let mut source = String::new();
@@ -927,7 +927,7 @@ fn publication_fixtures_app_token_wins() {
     fs::remove_file(app.path().join("theme.design")).unwrap();
     fs::write(
         app.path().join("app.json"),
-        include_str!("../../apps/hello/app.json"),
+        include_str!("../../apps/hello/app.json").replace("  \"contractEdition\": \"slate-1\",\n", ""),
     )
     .unwrap();
     let seed = read_test_style(app.path(), "primary").unwrap();
@@ -1033,7 +1033,7 @@ fn publication_fixtures_explicit_clears() {
     let app = tempfile::tempdir().unwrap();
     fs::write(
         app.path().join("app.json"),
-        include_str!("../../apps/hello/app.json"),
+        include_str!("../../apps/hello/app.json").replace("  \"contractEdition\": \"slate-1\",\n", ""),
     )
     .unwrap();
     fs::write(

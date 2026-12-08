@@ -66,42 +66,6 @@ pub(crate) fn primitive(op: Opcode, args: &[impl AsRef<str>], scalar: bool) -> S
     }
 }
 
-pub(super) fn merge_entries(
-    no: &mut [Entry],
-    yes: Vec<Entry>,
-    test: &Entry,
-    mut arms: Option<(&mut String, &mut String, String)>,
-) -> Checked<()> {
-    if no.len() != yes.len() {
-        return Err("resource conditional arms need equal stack and local shapes".into());
-    }
-    for (index, (no, yes)) in no.iter_mut().zip(yes).enumerate() {
-        let source = |value: &Entry| {
-            value
-                .binding
-                .as_ref()
-                .map(|(js, _)| js.clone())
-                .unwrap_or_else(|| value.js.clone())
-        };
-        let (yes_js, no_js) = (source(&yes), source(no));
-        if yes_js != no_js {
-            let js = if let Some((yes, no, prefix)) = arms.as_mut() {
-                let name = format!("{prefix}{index}");
-                yes.push_str(&format!("var {name}={yes_js};"));
-                no.push_str(&format!("var {name}={no_js};"));
-                name
-            } else {
-                conditional(&test.js, &yes_js, &no_js)
-            };
-            *no = Entry {
-                option: yes.option || no.option,
-                ..entry(js, yes.scalar && no.scalar)
-            };
-        }
-    }
-    Ok(())
-}
-
 /// A constant as script, where it has one.
 pub(super) fn literal(v: &Value) -> Option<String> {
     match v {
@@ -208,10 +172,6 @@ pub(crate) fn event_arguments(
     )
 }
 
-pub(super) fn joins_strings(instruction: &exact_runner::vm::Instruction) -> bool {
-    instruction.op == Opcode::Call && instruction.args[0] == Stdlib::Join as u64
-}
-
 pub(super) fn check_list(plan: &Plan, value: &mut Entry) {
     use exact_runner::vm::{MAX_VALUE_BYTES, MAX_VALUE_DEPTH, MAX_VALUE_NODES};
     Helper::CheckedList.require(plan);
@@ -219,24 +179,6 @@ pub(super) fn check_list(plan: &Plan, value: &mut Entry) {
         "$checkedList({},{MAX_VALUE_BYTES},{MAX_VALUE_NODES},{MAX_VALUE_DEPTH})",
         value.js
     );
-}
-
-pub(super) fn ordered_instruction(
-    plan: &Plan,
-    instruction: &exact_runner::vm::Instruction,
-) -> bool {
-    matches!(instruction.op, Opcode::Div | Opcode::Rem) || can_refuse(plan, instruction)
-}
-
-pub(super) fn can_refuse(plan: &Plan, instruction: &exact_runner::vm::Instruction) -> bool {
-    let id = instruction.args[0] as usize;
-    match instruction.op {
-        Opcode::Concat | Opcode::Unwrap => true,
-        Opcode::List => id > 1,
-        Opcode::Call => Stdlib::from_wire(id as u8).is_some_and(super::call_can_refuse),
-        Opcode::LoadDerive => crate::derive::read_may_refuse(plan, id as u32),
-        _ => false,
-    }
 }
 
 /// A standard call, folded where its arguments are constant, else printed by its disposition.

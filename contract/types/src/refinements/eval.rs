@@ -140,13 +140,27 @@ impl<'a> Checker<'a, '_> {
                 self.eval_fact(body, &inner, &inner_scope)
             }
             Expr::Member(obj, field, _) => {
-                if field == "length" {
+                // LLP 1229.001 D4.2: dispatch `.length` / `.scalars` / `.utf16Length` /
+                // `.utf8Bytes` non-negativity strictly on resolved sequence/string types,
+                // never on arbitrary record fields named `length` (e.g. `{ length: -1 }`).
+                let obj_ty = infer(obj, scope, &self.types.shapes);
+                if field == "length"
+                    && matches!(obj_ty, Ok(Ty::List(_) | Ty::BoundedList(..) | Ty::String))
+                {
                     return VarFact {
                         num: self.eval_length_interval(obj, env, scope),
                         seq: SeqFact::Unknown,
                     };
                 }
-                if let Ok(Ty::Record(shape)) = infer(obj, scope, &self.types.shapes) {
+                if matches!(field.as_str(), "scalars" | "utf16Length" | "utf8Bytes")
+                    && matches!(obj_ty, Ok(Ty::String))
+                {
+                    return VarFact {
+                        num: self.eval_string_unit_interval(obj, field, env, scope),
+                        seq: SeqFact::Unknown,
+                    };
+                }
+                if let Ok(Ty::Record(shape)) = obj_ty {
                     let key = RefinementTarget::ShapeField {
                         shape: shape.clone(),
                         field: field.clone(),
@@ -167,6 +181,30 @@ impl<'a> Checker<'a, '_> {
                 self.eval_fact(inner, env, scope)
             }
             _ => VarFact::default(),
+        }
+    }
+
+    fn eval_string_unit_interval(
+        &self,
+        obj: &Expr,
+        unit: &str,
+        env: &FactEnv,
+        scope: &Scope,
+    ) -> Interval {
+        let obj = strip_typed(obj);
+        if let Expr::Str(s, _) = obj {
+            let n = match unit {
+                "scalars" => s.chars().count(),
+                "utf16Length" => s.encode_utf16().count(),
+                "utf8Bytes" => s.len(),
+                _ => s.chars().count(),
+            };
+            return Interval::point(n as f64);
+        }
+        match self.eval_fact(obj, env, scope).seq {
+            SeqFact::Empty => Interval::point(0.0),
+            SeqFact::NonEmpty => Interval::from_range(1.0, f64::MAX),
+            SeqFact::Unknown => Interval::from_range(0.0, f64::MAX),
         }
     }
 
@@ -209,6 +247,29 @@ impl<'a> Checker<'a, '_> {
                     .js_min(self.eval_fact(b, env, scope).num),
                 seq: SeqFact::Unknown,
             },
+            // LLP 1229.001 D4.2: sound `clamp(x, lo, hi)` (`max(lo, min(hi, x))`) certifies
+            // `[lo_min, hi_max]` IF AND ONLY IF `lo_max <= hi_min`; otherwise returns `Top` (`Unproved`).
+            ("clamp", [x, lo, hi]) => {
+                let fx = self.eval_fact(x, env, scope).num;
+                let flo = self.eval_fact(lo, env, scope).num;
+                let fhi = self.eval_fact(hi, env, scope).num;
+                let num = match (flo.finite_bounds(), fhi.finite_bounds()) {
+                    (Some((lo_min, lo_max)), Some((hi_min, hi_max))) if lo_max <= hi_min => {
+                        if let Some((x_min, x_max)) = fx.finite_bounds() {
+                            let c_lo = lo_min.max(hi_min.min(x_min));
+                            let c_hi = lo_max.max(hi_max.min(x_max));
+                            Interval::from_range(c_lo.min(c_hi), c_lo.max(c_hi))
+                        } else {
+                            Interval::from_range(lo_min, hi_max)
+                        }
+                    }
+                    _ => Interval::top(),
+                };
+                VarFact {
+                    num,
+                    seq: SeqFact::Unknown,
+                }
+            }
             ("max", [a, b]) => {
                 let num = if is_negation_pair(a, b) {
                     let base = if matches!(strip_typed(a), Expr::Unary(UnOp::Neg, ..)) {

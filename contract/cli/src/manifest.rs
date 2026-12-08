@@ -15,6 +15,31 @@ pub use activities::Activity;
 mod watch;
 pub use watch::{WatchEntry, WATCH_KIND};
 
+/// Contract language edition (`LLP 1229.001` D2.1).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ContractEdition {
+    /// Legacy Contract syntax during staged cutover.
+    #[default]
+    Legacy,
+    /// Canonical Contract Slate v1 (`"contractEdition": "slate-1"`).
+    Slate1,
+}
+
+/// Explicit compilation options for entries without `app.json` (such as terminal `build.rs`,
+/// `LLP 1229.001` D2.1).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CompileOptions {
+    /// Selected Contract language edition.
+    pub edition: ContractEdition,
+}
+
+impl CompileOptions {
+    /// Construct [`CompileOptions`] pinned to `edition`.
+    pub const fn edition(edition: ContractEdition) -> Self {
+        Self { edition }
+    }
+}
+
 /// The app manifest (`app.json`, LLP 1030 D2; 1030.000 D7) as the bake
 /// reads it — the JSON, and the identity every platform derives from it.
 /// An app without one gets the defaults `scripts/app.mjs` gives it.
@@ -28,6 +53,16 @@ pub struct Manifest {
     pub name: String,
     /// Whether the app has an `app.json` at all.
     pub declared: bool,
+}
+
+impl Manifest {
+    /// Declared Contract language edition from `"contractEdition"` (`LLP 1229.001` D2.1).
+    pub fn contract_edition(&self) -> ContractEdition {
+        match self.json.get("contractEdition").and_then(|v| v.as_str()) {
+            Some("slate-1") => ContractEdition::Slate1,
+            _ => ContractEdition::Legacy,
+        }
+    }
 }
 
 /// The selected manifest bytes previously captured by a publication driver.

@@ -7,6 +7,14 @@
     "app"
   ],
   "properties": {
+    "contractEdition": {
+      "type": "string",
+      "enum": [
+        "legacy",
+        "slate-1"
+      ],
+      "description": "Contract language edition for this app (`legacy` during cutover, `slate-1` for Contract Slate v1; LLP 1229.001 D2.1)."
+    },
     "toolchain": {
       "type": "string",
       "pattern": "^sha256:[0-9a-f]{64}$",

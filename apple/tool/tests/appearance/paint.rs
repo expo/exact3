@@ -35,7 +35,7 @@ const KINDS: &[(&str, [u64; 5])] = &[
 fn source() -> Result<PathBuf> {
     let source = root().join(format!("target/painted-boxes-{}", std::process::id()));
     fs::create_dir_all(&source).map_err(|error| error.to_string())?;
-    fs::copy(root().join("apps/hello/app.json"), source.join("app.json"))
+    fs::write(source.join("app.json"), fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", ""))
         .map_err(|error| error.to_string())?;
     let path = source.join("app.contract");
     fs::write(&path, FIXTURE).map_err(|error| error.to_string())?;

@@ -1,7 +1,6 @@
 use super::{collect, entry, known, lower_checked, quote, Checked, Entry, Helper};
 use crate::plan::Plan;
 use exact_plan::{Code, Opcode, Stdlib, Value};
-use exact_runner::vm::Instruction;
 use std::ops::Range;
 
 #[path = "dataset-format.rs"]
@@ -152,14 +151,6 @@ pub(super) fn project_record_field(mut fields: Vec<Entry>, index: usize) -> Chec
     Ok(selected)
 }
 
-pub(super) fn project_record(fields: Vec<Entry>, next: Option<&Instruction>) -> Checked<Entry> {
-    let index = next
-        .filter(|op| op.op == Opcode::Field)
-        .map(|op| op.args[0] as usize)
-        .ok_or("data attributes need a direct field read from a constructed record")?;
-    project_record_field(fields, index)
-}
-
 #[derive(Clone, Default)]
 pub(super) enum Scope {
     #[default]
@@ -175,26 +166,6 @@ impl Scope {
 
     pub(super) fn enabled(&self) -> bool {
         !matches!(self, Self::Off)
-    }
-
-    pub(super) fn string(
-        &self,
-        plan: &Plan,
-        id: u32,
-        ops: &[Instruction],
-        at: usize,
-    ) -> Option<Entry> {
-        let mut entry = known(Value::str(plan.str(exact_plan::StrId(id))))?;
-        if matches!(self, Self::Layout) {
-            entry.data_key = ops.get(at + 1).map(|next| (ops[at].pc, next.pc));
-        }
-        Some(entry)
-    }
-
-    pub(super) fn group(&self, ops: &[Instruction], at: usize) -> bool {
-        matches!(self, Self::Live | Self::Layout)
-            && at + 2 == ops.len()
-            && ops[at + 1].op == Opcode::Return
     }
 
     pub(super) fn string_span(
@@ -241,21 +212,6 @@ impl Scope {
             data_words: words,
             ..Entry::default()
         })
-    }
-
-    pub(super) fn lower_group(
-        &self,
-        plan: &Plan,
-        stack: &mut Vec<Entry>,
-        count: u32,
-        end: usize,
-    ) -> Checked<Entry> {
-        let start = stack
-            .len()
-            .checked_sub(count as usize * 2)
-            .ok_or("dataset word and value arguments")?;
-        let pairs = stack.split_off(start);
-        self.lower_group_entries(plan, pairs, end)
     }
 }
 

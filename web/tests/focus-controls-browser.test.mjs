@@ -87,7 +87,7 @@ async function publish(mode, source, exact = publisher, {fragment, refused, insp
   if (built.has(key)) return built.get(key);
   const dir = mkdtempSync(resolve(temp, "page-"));
   const output = resolve(dir, 'site');
-  copyFileSync('apps/hello/app.json', resolve(dir, 'app.json'));
+  writeFileSync(resolve(dir, 'app.json'), readFileSync('apps/hello/app.json', 'utf8').replace('  "contractEdition": "slate-1",\n', ''));
   writeFileSync(resolve(dir, 'app.contract'), source);
   const args = ['--static-web', 'build', dir, '--out', output, '--json'];
   if (mode === 'development') args.push('--dev');

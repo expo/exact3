@@ -490,7 +490,7 @@ style Bright
         let app = tempfile::tempdir().unwrap();
         fs::write(
             app.path().join("app.json"),
-            include_str!("../../../apps/hello/app.json"),
+            include_str!("../../../apps/hello/app.json").replace("  \"contractEdition\": \"slate-1\",\n", ""),
         )
         .unwrap();
         if !mode.is_empty() {
@@ -652,7 +652,7 @@ fn published_fixture(source: &str, design: Option<&str>) -> (tempfile::TempDir, 
     fs::write(app.path().join("app.contract"), source).unwrap();
     fs::write(
         app.path().join("app.json"),
-        include_str!("../../../apps/hello/app.json"),
+        include_str!("../../../apps/hello/app.json").replace("  \"contractEdition\": \"slate-1\",\n", ""),
     )
     .unwrap();
     if let Some(design) = design {
@@ -907,7 +907,7 @@ fn a_kept_edit_reuses_the_installed_fingerprint_of_a_twenty_megabyte_asset() {
 "#;
         fs::write(
             app.path().join("app.json"),
-            include_str!("../../../apps/hello/app.json"),
+            include_str!("../../../apps/hello/app.json").replace("  \"contractEdition\": \"slate-1\",\n", ""),
         )
         .unwrap();
         fs::write(app.path().join("app.contract"), source).unwrap();
@@ -975,7 +975,7 @@ component App
 "#;
     fs::write(
         app.join("app.json"),
-        include_str!("../../../apps/hello/app.json"),
+        include_str!("../../../apps/hello/app.json").replace("  \"contractEdition\": \"slate-1\",\n", ""),
     )
     .unwrap();
     fs::write(&entry, source).unwrap();

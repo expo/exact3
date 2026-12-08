@@ -67,27 +67,3 @@ pub(super) fn hint_values(entry: &Entry, hints: &mut BTreeSet<String>) {
         hints.insert(address.into());
     }
 }
-
-// Function arguments and lexical values are strict, kept values. A use inside
-// a callback is repeated even when it occurs only once in the bytecode.
-pub(super) fn reused(ops: &[exact_runner::vm::Instruction], id: usize) -> bool {
-    let (mut depth, mut reads) = (0, 0);
-    let mut callbacks = Vec::new();
-    for i in ops {
-        callbacks.retain(|end| *end > i.pc);
-        match i.op {
-            Opcode::BindLocal => depth += 1,
-            Opcode::DropLocal if depth == 0 => break,
-            Opcode::DropLocal => depth -= 1,
-            Opcode::Map | Opcode::Filter => callbacks.push(i.args[0] as usize),
-            Opcode::LoadLocal if i.args[0] as usize == id => {
-                reads += 1;
-                if reads > 1 || !callbacks.is_empty() {
-                    return true;
-                }
-            }
-            _ => {}
-        }
-    }
-    false
-}

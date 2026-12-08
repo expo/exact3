@@ -1,0 +1,61 @@
+type Card = {
+  id: string
+  handle: string
+  title: string
+  image: string
+  price: string
+  compare: string
+  index: int
+}
+
+style SkeletonBase:
+  background-color = #ede9e3
+  flex-shrink = 0
+
+style CardButton:
+  appearance = "none"
+  display = "flex"
+  flex-direction = "column"
+  text-align = "start"
+  color = #1c1b19
+
+style ProductCardButton = CardButton with:
+  width = 100%
+  gap = 8
+
+style MiniCardButton = CardButton with:
+  flex-shrink = 0
+  width = 140
+  gap = 6
+
+fn toneColor(onSale: bool) -> Color =
+  onSale ? Color("#b4361e") : Color("#1c1b19")
+
+component Skeleton(width: int, height: int, radius: int):
+  view:
+    view(style=[SkeletonBase], width=width, height=height, border-radius=radius)
+
+component Spinner:
+  view:
+    progress(aria-label="Loading", testId="loading")
+
+component Price(price: string, compare: string, size: int):
+  view:
+    row(gap=6, align-items="baseline"):
+      text(price, color=toneColor(compare != ""), font-size=size, font-weight=700)
+      if compare != "":
+        text(compare, font-size=13, color=#6e6a63, text-decoration-line="line-through")
+
+component ProductCard(card: Card, testId: string, open: event(string)):
+  view:
+    button(press=open(card.handle), testId=testId, a11y-merge=true, style=[ProductCardButton]):
+      image(card.image, width=100%, aspect-ratio="3 / 4", object-fit="cover", border-radius=8, background-color=#f4f1ec, alt="", loading="lazy")
+      text(card.title, font-size=14, line-height=18px, line-clamp=2, overflow="hidden")
+      Price(price=card.price, compare=card.compare, size=15)
+
+component MiniCard(card: Card, testId: string, open: event(string)):
+  view:
+    button(press=open(card.handle), testId=testId, a11y-merge=true, style=[MiniCardButton]):
+      image(card.image, width=140, height=187, object-fit="cover", border-radius=8, background-color=#f4f1ec, alt="")
+      text(card.title, font-size=14, line-height=18px, line-clamp=2, overflow="hidden")
+      Price(price=card.price, compare=card.compare, size=14)

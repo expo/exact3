@@ -2,10 +2,7 @@ use std::path::Path;
 
 fn publish(attrs: &str, stateful: bool) -> Result<String, String> {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::copy(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/hello/app.json"),
-        dir.path().join("app.json"),
-    )
+    std::fs::write(dir.path().join("app.json"), std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", ""))
     .unwrap();
     let state = if stateful {
         "  state source: string = \"/hero.png\"\n"

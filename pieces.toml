@@ -118,6 +118,7 @@ grow = [
   [89, "Handle optional Format-7 opcodes, TypeKind::{Int, Float}, and CfgStmtKind/CfgExprKind variants in web lowering and route scanners (LLP 1229.003 D1/D3)."],
   [20, "Handle Value::{Int, Float} and 8 optional Slate stdlib entries in web address_check, app_data, dataset-format, expr_calls, and expr (LLP 1229.001 D3)."],
   [1353, "Close all 7 SCNF expr_cfg soundness bugs, unify Web expression/action lowering on cfg_fold, add canonical PIC factory CSS/HTML/DFS hydration/W10 checks, and add LLP 1229.004 tests (LLP 1229.004 D1/S0a/S1)."],
+  [-1119, "Delete legacy Web lowerer (lowering_legacy.rs), flat decompiler (expr.rs), reused(), and dead legacy helpers after 0-fallback SCNF census (LLP 1229.004 S0b)."],
 ]
 
 [[piece]]
@@ -132,6 +133,7 @@ grow = [
   [14, "Wire opt-in --agent-manifest flag into exact --static-web build (LLP 1216.002 D1)."],
   [128, "Add --embed, --history, and --element flags with mutual-exclusion validation to exact --static-web build (LLP 1212.002 D4)."],
   [158, "Wire multi-file exact check --json structured holes and edits, exact fix - stdin pipeline, exact fmt --canonical, and end-to-end process tests (LLP 1223.003 D2)."],
+  [6, "Dispatch exact fmt to Contract Slate formatter on slate-1 edition (LLP 1229.001 D2.1)."],
 ]
 
 [[piece]]
@@ -1090,6 +1092,9 @@ check = "cargo test -p contract-slate"
 seeded = "cargo test -p contract-slate sequential_ssa_handler_verified_by_independent_hir_lean_oracle_and_seeded_bug"
 interface = "contract/hir-api/src/lib.rs"
 ceiling = 7500
+grow = [
+  [2505, "Add canonical Slate v1 grammar, table-driven props, formatter, strict semantic checks, and W1 tests (LLP 1229.001 S0-S3)."],
+]
 
 [[piece]]
 path = "contract/validate"
@@ -1101,6 +1106,7 @@ grow = [
   [62, "Enforce snapshot LoadSlot, per-slot store-presence mask DAGs, and post-store-load checks in contract/validate (LLP 1228.001 D4)."],
   [274, "Add StoreLocal, AbortTurn rollback gating, CollectionWrite/CollectionStatus DAGs, and W1 tests in contract/validate (LLP 1228.001 S2)."],
   [126, "Harden contract/validate DAG (remove declared.is_empty bypass, single_store_ok, aborted_cond, LoadEnv, AbortTurn propagation, W1 test; LLP 1229.004 D3.1)."],
+  [450, "Add pre-SSA DefIr Stage-2 validator, Emit effect verification, and S3a seeded-mutation test (LLP 1229.004 S3a)."],
 ]
 
 [[piece]]

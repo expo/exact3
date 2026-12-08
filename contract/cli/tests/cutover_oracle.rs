@@ -262,11 +262,15 @@ fn cutover_oracle_catches_seeded_route_persist_sdui_and_scene_drift() {
 fn tier1_apps_hold_frozen_cutover_oracle_baselines() {
     let root = repo_root();
 
-    // 1. apps/hello: 250 B on Format 7 (down from 442 B on Format 6; < 300 B gate, LLP 1228.000 S1).
+    // 1. apps/hello: 228 B on Slate v1 Format 7 (down from 250 B legacy Format 7 / 442 B Format 6; <= 249 B gate, LLP 1229.004 Appendix B).
     let hello_plan = contract::compile_path(&root.join("apps/hello/app.contract")).unwrap();
     let hello_bytes = hello_plan.encode();
-    assert_eq!(hello_bytes.len(), 250, "Format-7 apps/hello.plan baseline");
-    assert!(hello_bytes.len() < 300);
+    assert_eq!(
+        hello_bytes.len(),
+        228,
+        "Format-7 Slate v1 apps/hello.plan baseline"
+    );
+    assert!(hello_bytes.len() <= 249);
     let hello_obs = observe_plan(&hello_plan).expect("hello must boot cleanly");
     assert_oracle_matches(
         "hello",
@@ -475,17 +479,11 @@ fn dry_run_scnf_census_over_corpus_and_apps() {
         "expected >= 50 compiled plans, got {plans_checked}"
     );
     assert!(total_bodies > 0, "expected non-empty bytecode census");
-    for (kind, count) in &fail_kinds {
-        assert!(
-            matches!(kind.as_str(), "LocalPrefixViolation" | "VacuousJump"),
-            "unexpected non-SCNF legacy category {kind} ({count}): {sample_failures:?}"
-        );
-    }
-    eprintln!(
-        "SCNF census: {plans_checked} plans, {total_bodies} unique bodies, {scnf_ok} SCNF-valid, {} non-SCNF: {fail_kinds:?}",
-        total_bodies - scnf_ok
+    assert_eq!(
+        scnf_ok, total_bodies,
+        "S0b zero-fallback gate: expected 0 non-SCNF bodies across corpus and apps, got {fail_kinds:?}: {sample_failures:?}"
     );
-    for sample in &sample_failures {
-        eprintln!("  non-SCNF sample: {sample}");
-    }
+    eprintln!(
+        "SCNF census: {plans_checked} plans, {total_bodies} unique bodies, {scnf_ok} SCNF-valid, 0 non-SCNF"
+    );
 }

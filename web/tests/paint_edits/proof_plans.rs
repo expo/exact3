@@ -39,7 +39,7 @@ fn seeded_unbound_theme_misses_a_published_shadow_reader() {
     let design = app.path().join("app.forma");
     fs::write(
         app.path().join("app.json"),
-        include_str!("../../../apps/hello/app.json"),
+        include_str!("../../../apps/hello/app.json").replace("  \"contractEdition\": \"slate-1\",\n", ""),
     )
     .unwrap();
     fs::write(

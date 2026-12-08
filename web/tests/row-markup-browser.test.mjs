@@ -11,7 +11,7 @@ import {documentFor} from './routes-publication.mjs';
 import {editActivation, exactlyOne, syntax} from './support/reply-script.mjs';
 
 const root = resolve(import.meta.dir, '../..');
-const manifest = readFileSync(join(root, 'apps/hello/app.json'), 'utf8');
+const manifest = readFileSync(join(root, 'apps/hello/app.json'), 'utf8').replace('  "contractEdition": "slate-1",\n', '');
 const cli = process.env.EXACT_ROW_MARKUP_CLI ?? tool(root, 'exact', ['-p', 'exact-cli', '--bin', 'exact']);
 const modes = ['release', 'development'];
 const constantSuite = JSON.parse(/text ("(?:[^"\\]|\\.)*") markup/.exec(

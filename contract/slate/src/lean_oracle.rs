@@ -177,9 +177,43 @@ fn eval_hir_stmts(
                     }
                 }
             }
+            Stmt::IfLet {
+                name,
+                expr,
+                then_body,
+                else_body,
+                ..
+            } => {
+                let v = eval_hir_expr(expr, slot_idx, derives, slots, locals)?;
+                if let Value::Option(Some(inner)) = v {
+                    let mut inner_locals = locals.clone();
+                    inner_locals.insert(name.clone(), inner.as_ref().clone());
+                    eval_hir_stmts(
+                        then_body,
+                        slot_idx,
+                        derives,
+                        slots,
+                        &mut inner_locals,
+                        returned,
+                        aborted,
+                    )?;
+                } else {
+                    eval_hir_stmts(
+                        else_body, slot_idx, derives, slots, locals, returned, aborted,
+                    )?;
+                }
+            }
             Stmt::Return { .. } => *returned = true,
             Stmt::Abort { .. } => *aborted = true,
-            Stmt::Send { .. } | Stmt::Emit { .. } | Stmt::Focus { .. } | Stmt::Expr { .. } => {}
+            Stmt::Match { .. }
+            | Stmt::Send { .. }
+            | Stmt::Emit { .. }
+            | Stmt::Go { .. }
+            | Stmt::Back { .. }
+            | Stmt::Reload { .. }
+            | Stmt::Reset { .. }
+            | Stmt::Focus { .. }
+            | Stmt::Expr { .. } => {}
         }
     }
     Ok(())

@@ -7,10 +7,7 @@ fn constant_markdown_lowers_to_existing_rows() {
     let mut pages = serde_json::Map::new();
     for live in [false, true] {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::copy(
-            root().join("apps/hello/app.json"),
-            dir.path().join("app.json"),
-        )
+        std::fs::write(dir.path().join("app.json"), std::fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", ""))
         .unwrap();
         let source = include_str!("root-markup.contract");
         let source = if live {
@@ -39,7 +36,7 @@ fn constant_markdown_lowers_to_existing_rows() {
         pages.insert(if live { "live" } else { "static" }.into(), html.into());
     }
     let (plan, _) = contract::compile_path_source_mapped(
-        &root().join("apps/hello/app.contract"),
+        &root().join("web/tests/root-markup.contract"),
         include_str!("root-markup.contract"),
     )
     .unwrap();
@@ -84,10 +81,7 @@ fn constant_markdown_lowers_to_existing_rows() {
 #[test]
 fn seeded_mutable_markdown_refuses_before_publication() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::copy(
-        root().join("apps/hello/app.json"),
-        dir.path().join("app.json"),
-    )
+    std::fs::write(dir.path().join("app.json"), std::fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", ""))
     .unwrap();
     std::fs::write(dir.path().join("app.contract"),"component Reader\n  state source = \"initial\"\n  action change\n    source = \"changed\"\n  view\n    column\n      text source markup=\"markdown\"\n      button press=change\n        text \"Change\"\n").unwrap();
     for development in [false, true] {

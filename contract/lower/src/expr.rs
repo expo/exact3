@@ -677,23 +677,24 @@ fn compile_binary(
             compile(l, asm, a, scope, locals)?;
             let end = asm.label();
             let other = asm.label();
-            // Stack: [a]. Duplicate by re-evaluating is wrong (effects are none, but cost);
-            // instead branch on a copy via BindLocal/LoadLocal.
+            // Stack: [a]. Keep `a` in a local across both arms and drop once at the join
+            // so the bytecode satisfies strict SCNF (`LLP 1229.003` D3.1, `LLP 1229.004` S0b).
             asm.bind_local();
-            asm.load_local(*locals);
+            let slot = crate::next_local(locals, a.span())?;
+            asm.load_local(slot);
             if op == BinOp::And {
                 asm.jump_if_false(other);
             } else {
                 asm.simple(Opcode::Not);
                 asm.jump_if_false(other);
             }
-            asm.drop_local();
             compile(l, asm, b, scope, locals)?;
             asm.jump(end);
             asm.place(other);
-            asm.load_local(*locals);
-            asm.drop_local();
+            asm.load_local(slot);
             asm.place(end);
+            *locals -= 1;
+            asm.drop_local();
             Ok(Ty::Bool)
         }
         _ => {

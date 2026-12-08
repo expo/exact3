@@ -48,6 +48,12 @@ pub enum DefStmt {
         then_body: Vec<DefStmt>,
         else_body: Vec<DefStmt>,
     },
+    IfLet {
+        name: String,
+        expr: DefExpr,
+        then_body: Vec<DefStmt>,
+        else_body: Vec<DefStmt>,
+    },
     Return(Option<DefExpr>),
     Send(String, Vec<DefExpr>),
     Emit(String, Vec<DefExpr>),
@@ -157,8 +163,6 @@ pub fn lower_hir_to_def_ir(
 
     let mut diags = Vec::new();
     let mut lowered_components = Vec::with_capacity(hir.components.len());
-    let mut promoted = Vec::<DefIrComponent>::new();
-    let mut promoted_count = 0usize;
 
     // Place entry root component at index 0, all reusable child components at 1..
     let mut order = Vec::with_capacity(hir.components.len());
@@ -236,16 +240,12 @@ pub fn lower_hir_to_def_ir(
 
         let mut view_ctx = ViewLowerCtx {
             comp_name: &hc.decl.name,
-            comp_def_id: &hc.def_id,
             frags: &frags,
             styles: &flat_styles,
             guarded_defs: &hc.guarded_defs,
             inlined_nodes: 0,
             use_seq: 0,
             outlet_seq: 0,
-            promoted_names: BTreeMap::new(),
-            promoted_out: &mut promoted,
-            promoted_count: &mut promoted_count,
             diags: &mut diags,
         };
         let view = lower_view_nodes(
@@ -284,10 +284,9 @@ pub fn lower_hir_to_def_ir(
     if !diags.is_empty() {
         return Err(diags);
     }
-    lowered_components.extend(promoted);
     Ok(DefIrProgram {
         components: lowered_components,
-        promoted_fragments: promoted_count,
+        promoted_fragments: 0,
     })
 }
 
@@ -364,7 +363,9 @@ fn lower_expr(
             DefExpr::Float(clean)
         }
         Expr::Bool(b, _) => DefExpr::Bool(*b),
-        Expr::Str(s, _) | Expr::HexColor(s, _) => DefExpr::Str(s.clone()),
+        Expr::Str(s, _) | Expr::HexColor(s, _) | Expr::UnitLit(s, _) | Expr::Anchor(s, _) => {
+            DefExpr::Str(s.clone())
+        }
         Expr::Interpolated(parts, _) => {
             DefExpr::Interpolated(parts.iter().map(|p| lower_expr(p, subst, diags)).collect())
         }
@@ -387,6 +388,19 @@ fn lower_expr(
             Box::new(lower_expr(left, subst, diags)),
             Box::new(lower_expr(right, subst, diags)),
         ),
+        Expr::Coalesce { left, right, .. } => {
+            let l = lower_expr(left, subst, diags);
+            let r = lower_expr(right, subst, diags);
+            DefExpr::Ternary(
+                Box::new(DefExpr::Binary(
+                    BinOp::Ne,
+                    Box::new(l.clone()),
+                    Box::new(DefExpr::Null),
+                )),
+                Box::new(l),
+                Box::new(r),
+            )
+        }
         Expr::Ternary { cond, yes, no, .. } => DefExpr::Ternary(
             Box::new(lower_expr(cond, subst, diags)),
             Box::new(lower_expr(yes, subst, diags)),
@@ -405,6 +419,19 @@ fn lower_expr(
                 args.iter().map(|a| lower_expr(a, subst, diags)).collect(),
             )
         }
+        Expr::NamedArg { value, .. } => lower_expr(value, subst, diags),
+        Expr::With { base, fields, .. } => {
+            let mut out = vec![("__base".to_string(), lower_expr(base, subst, diags))];
+            for (k, v) in fields {
+                out.push((k.clone(), lower_expr(v, subst, diags)));
+            }
+            DefExpr::Record(out)
+        }
+        Expr::Match { arms, .. } => arms
+            .first()
+            .map(|(_, e)| lower_expr(e, subst, diags))
+            .unwrap_or(DefExpr::Null),
+        Expr::Lambda { body, .. } => lower_expr(body, subst, diags),
         Expr::Record { fields, .. } => DefExpr::Record(
             fields
                 .iter()
@@ -455,6 +482,25 @@ fn lower_stmts(stmts: &[Stmt], diags: &mut Vec<SlateDiag>) -> Vec<DefStmt> {
                     else_body: cur_else,
                 });
             }
+            Stmt::IfLet {
+                name,
+                expr,
+                then_body,
+                else_body,
+                ..
+            } => {
+                out.push(DefStmt::IfLet {
+                    name: name.clone(),
+                    expr: lower_expr(expr, &empty, diags),
+                    then_body: lower_stmts(then_body, diags),
+                    else_body: lower_stmts(else_body, diags),
+                });
+            }
+            Stmt::Match { arms, .. } => {
+                if let Some((_, body)) = arms.first() {
+                    out.extend(lower_stmts(body, diags));
+                }
+            }
             Stmt::Return { expr, .. } => {
                 out.push(DefStmt::Return(
                     expr.as_ref().map(|e| lower_expr(e, &empty, diags)),
@@ -474,7 +520,11 @@ fn lower_stmts(stmts: &[Stmt], diags: &mut Vec<SlateDiag>) -> Vec<DefStmt> {
             }
             Stmt::Focus { anchor, .. } => out.push(DefStmt::Focus(anchor.clone())),
             Stmt::Abort { .. } => out.push(DefStmt::Abort),
-            Stmt::Expr { .. } => {}
+            Stmt::Go { .. }
+            | Stmt::Back { .. }
+            | Stmt::Reload { .. }
+            | Stmt::Reset { .. }
+            | Stmt::Expr { .. } => {}
         }
     }
     out
@@ -482,16 +532,12 @@ fn lower_stmts(stmts: &[Stmt], diags: &mut Vec<SlateDiag>) -> Vec<DefStmt> {
 
 struct ViewLowerCtx<'a> {
     comp_name: &'a str,
-    comp_def_id: &'a DefId,
     frags: &'a BTreeMap<String, FragmentDecl>,
     styles: &'a BTreeMap<String, FlattenedStyle>,
     guarded_defs: &'a BTreeMap<String, bool>,
     inlined_nodes: usize,
     use_seq: u32,
     outlet_seq: u16,
-    promoted_names: BTreeMap<String, String>,
-    promoted_out: &'a mut Vec<DefIrComponent>,
-    promoted_count: &'a mut usize,
     diags: &'a mut Vec<SlateDiag>,
 }
 
@@ -589,7 +635,8 @@ fn lower_view_nodes(
                 children,
                 span,
             } => {
-                // Component-private `fragment` inlining with `<= 256` node cap & auto-promotion!
+                // Component-private `fragment` inlining with HARD `256`-node expansion cap
+                // (`LLP 1229.001` D5.3: silent auto-promotion deleted!).
                 if let Some(frag) = ctx.frags.get(name).cloned() {
                     if !active_frags.insert(name.clone()) {
                         ctx.diags.push(SlateDiag::new(
@@ -600,95 +647,36 @@ fn lower_view_nodes(
                         continue;
                     }
                     let est = count_view_nodes(&frag.view);
-                    if ctx.inlined_nodes + est <= MAX_FRAGMENT_INLINE_NODES
-                        && !ctx.promoted_names.contains_key(name)
-                    {
-                        ctx.inlined_nodes += est;
-                        let mut f_subst = local_subst.clone();
-                        for (pi, (pn, _)) in frag.params.iter().enumerate() {
-                            if let Some(a) = attrs
-                                .iter()
-                                .find(|a| &a.name == pn)
-                                .or_else(|| attrs.get(pi))
-                            {
-                                f_subst.insert(
-                                    pn.clone(),
-                                    lower_expr(&a.value, &local_subst, ctx.diags),
-                                );
-                            }
-                        }
-                        let expanded = lower_view_nodes(&frag.view, &f_subst, active_frags, ctx);
-                        out.extend(expanded);
+                    if ctx.inlined_nodes + est > MAX_FRAGMENT_INLINE_NODES {
+                        ctx.diags.push(
+                            SlateDiag::new(
+                                "contract-fragment-expansion-limit",
+                                format!(
+                                    "fragment `{name}` in `{}` expands past the {MAX_FRAGMENT_INLINE_NODES}-node limit ({} + {est} nodes); extract a reusable `component` instead (`LLP 1229.001` D5.3)",
+                                    ctx.comp_name, ctx.inlined_nodes
+                                ),
+                                *span,
+                            )
+                            .with_fix(format!("replace `fragment {name}` with `component {name}`")),
+                        );
                         active_frags.remove(name);
                         continue;
                     }
-                    // Exceeded 256-node inline cap: auto-promote `fragment` to internal stateless
-                    // compiled-once `DefIrComponent` (`LLP 1227.003` D5.1, W10 Control C)!
-                    let promoted_name = if let Some(existing) = ctx.promoted_names.get(name) {
-                        existing.clone()
-                    } else {
-                        let pname = format!("{}__frag_{}", ctx.comp_name, name);
-                        ctx.promoted_names.insert(name.clone(), pname.clone());
-                        *ctx.promoted_count += 1;
-                        let mut p_view = Vec::new();
-                        // Lower fragment body ONCE as its own stateless `DefIrComponent`!
-                        let mut inner_subst = BTreeMap::new();
-                        for (pn, _) in &frag.params {
-                            inner_subst.insert(pn.clone(), DefExpr::Ident(pn.clone()));
-                        }
-                        let body_nodes =
-                            lower_view_nodes(&frag.view, &inner_subst, active_frags, ctx);
-                        p_view.extend(body_nodes);
-                        let p_props: Vec<(String, Ty)> = frag
-                            .params
+                    ctx.inlined_nodes += est;
+                    let mut f_subst = local_subst.clone();
+                    for (pi, (pn, _)) in frag.params.iter().enumerate() {
+                        if let Some(a) = attrs
                             .iter()
-                            .map(|(pn, _)| (pn.clone(), Ty::Str))
-                            .collect();
-                        ctx.promoted_out.push(DefIrComponent {
-                            def_id: DefId::new(
-                                ctx.comp_def_id.module,
-                                contract_hir_api::DeclKind::Fragment,
-                                &pname,
-                            ),
-                            name: pname.clone(),
-                            exported: false,
-                            props: p_props,
-                            events: Vec::new(),
-                            states: Vec::new(),
-                            derives: Vec::new(),
-                            loads: Vec::new(),
-                            sends: Vec::new(),
-                            defs: Vec::new(),
-                            ons: Vec::new(),
-                            view: p_view,
-                        });
-                        pname
-                    };
+                            .find(|a| &a.name == pn)
+                            .or_else(|| attrs.get(pi))
+                        {
+                            f_subst
+                                .insert(pn.clone(), lower_expr(&a.value, &local_subst, ctx.diags));
+                        }
+                    }
+                    let expanded = lower_view_nodes(&frag.view, &f_subst, active_frags, ctx);
+                    out.extend(expanded);
                     active_frags.remove(name);
-                    let seq = ctx.use_seq;
-                    ctx.use_seq += 1;
-                    let anchor_id = compute_use_anchor(
-                        &format!("{}:frag:{seq}", ctx.comp_name),
-                        seq,
-                        anchor.as_deref(),
-                    )
-                    .anchor_id();
-                    let args = attrs
-                        .iter()
-                        .map(|a| {
-                            (
-                                a.name.clone(),
-                                lower_expr(&a.value, &local_subst, ctx.diags),
-                            )
-                        })
-                        .collect();
-                    out.push(DefViewNode::ComponentUse {
-                        target_def_name: promoted_name,
-                        anchor_id,
-                        args,
-                        event_bindings: Vec::new(),
-                        slot_fills: Vec::new(),
-                    });
                     continue;
                 }
 
@@ -781,6 +769,30 @@ fn lower_view_nodes(
                     empty: empty_nodes,
                 });
             }
+            ViewNode::IfLet {
+                name,
+                expr,
+                then_children,
+                else_children,
+                ..
+            } => {
+                let scrut = lower_expr(expr, &local_subst, ctx.diags);
+                let mut then_subst = local_subst.clone();
+                then_subst.insert(name.clone(), scrut.clone());
+                out.push(DefViewNode::When {
+                    cond: DefExpr::Binary(BinOp::Ne, Box::new(scrut), Box::new(DefExpr::Null)),
+                    then_children: lower_view_nodes(then_children, &then_subst, active_frags, ctx),
+                    else_children: lower_view_nodes(else_children, &local_subst, active_frags, ctx),
+                });
+            }
+            ViewNode::Match { arms, .. } => {
+                if let Some((_, body)) = arms.first() {
+                    out.extend(lower_view_nodes(body, &local_subst, active_frags, ctx));
+                }
+            }
+            ViewNode::Chrome { body, .. } | ViewNode::WithStyle { body, .. } => {
+                out.extend(lower_view_nodes(body, &local_subst, active_frags, ctx));
+            }
             ViewNode::SlotOutlet {
                 params, fallback, ..
             } => {
@@ -826,6 +838,21 @@ fn count_view_nodes(nodes: &[ViewNode]) -> usize {
                 for (_, b) in elif_branches {
                     n += count_view_nodes(b);
                 }
+            }
+            ViewNode::IfLet {
+                then_children,
+                else_children,
+                ..
+            } => {
+                n += count_view_nodes(then_children) + count_view_nodes(else_children);
+            }
+            ViewNode::Match { arms, .. } => {
+                for (_, b) in arms {
+                    n += count_view_nodes(b);
+                }
+            }
+            ViewNode::Chrome { body, .. } | ViewNode::WithStyle { body, .. } => {
+                n += count_view_nodes(body);
             }
             ViewNode::For { body, empty, .. } => {
                 n += count_view_nodes(body) + count_view_nodes(empty);

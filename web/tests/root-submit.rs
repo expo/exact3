@@ -9,10 +9,7 @@ fn root() -> PathBuf {
 #[test]
 fn submit_uses_a_native_form_and_keeps_input_delivery() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::copy(
-        root().join("apps/hello/app.json"),
-        dir.path().join("app.json"),
-    )
+    std::fs::write(dir.path().join("app.json"), std::fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", ""))
     .unwrap();
     std::fs::write(
         dir.path().join("app.contract"),

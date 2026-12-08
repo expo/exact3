@@ -228,13 +228,13 @@ component App {
     r.dispatch(chip, Event::Press).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 
-    // 2. `apps/hello` stays exact 250 B on Format 7 with zero synthesized `@exact_rm` resource (`P9`, `LLP 1229.003` D1.2).
+    // 2. `apps/hello` stays exact 228 B on Slate v1 Format 7 with zero synthesized `@exact_rm` resource (`P9`, `LLP 1229.004` S3a).
     let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let hello_plan = contract::compile_path(&repo_root.join("apps/hello/app.contract")).unwrap();
     assert_eq!(
         hello_plan.encode().len(),
-        250,
-        "apps/hello must stay 250 B on Format 7"
+        228,
+        "apps/hello must stay 228 B on Slate v1 Format 7"
     );
     assert!(
         hello_plan.resources.is_empty(),

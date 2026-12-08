@@ -192,7 +192,7 @@ function publish(source, development) {
   const id = source + development;
   if (!published.has(id)) {
     const app = mkdtempSync(join(tmpdir(), 'control-model-')), out = join(app, 'out');
-    writeFileSync(join(app, 'app.json'), readFileSync(join(repo, 'apps/hello/app.json')));
+    writeFileSync(join(app, 'app.json'), readFileSync(join(repo, 'apps/hello/app.json'), 'utf8').replace('  "contractEdition": "slate-1",\n', ''));
     writeFileSync(join(app, 'app.contract'), source);
     try {
       execFileSync(exact, ['--static-web', 'build', app, '--out', out, ...(development ? ['--dev'] : [])], { stdio: 'pipe' });

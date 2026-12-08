@@ -524,8 +524,9 @@ export component Badge(label: str):
 }
 
 #[test]
-fn bounded_fragment_inlining_auto_promotes_diamond_to_compiled_once_def() {
-    // 5-level binary fragment diamond -> naive inline would be 2^5 * 10 = 320+ nodes > 256 cap!
+fn bounded_fragment_expansion_fails_loudly_past_256_nodes_while_components_scale_linearly() {
+    // 5-level binary fragment diamond -> >256 nodes MUST fail with `contract-fragment-expansion-limit`
+    // (`LLP 1229.001` D5.3: silent auto-promotion deleted!).
     let src = "\
 component App:
   fragment Leaf:
@@ -559,73 +560,97 @@ component App:
     L0
 ";
     let hir = check_source(src).expect("diamond check");
-    let ir = lower_hir_to_def_ir(&hir, &DesignInput::default()).expect("diamond def_ir");
+    let err = lower_hir_to_def_ir(&hir, &DesignInput::default()).unwrap_err();
     assert!(
-        ir.promoted_fragments >= 1,
-        "diamond exceeding MAX_FRAGMENT_INLINE_NODES must auto-promote, got promoted={}",
-        ir.promoted_fragments
+        err.iter()
+            .any(|d| d.code == "contract-fragment-expansion-limit"),
+        "fragment exceeding 256 MIR nodes MUST emit `contract-fragment-expansion-limit`: {err:?}"
     );
-    let plan = contract_slate::emit_format7_plan(&ir).expect("diamond emit");
-    let bytes5 = plan.encode();
 
-    // Now test a 10-level binary diamond (32x larger naively: 10,240 nodes!):
-    // Auto-promotion MUST keep it linear (< 2x of 5-level, NEVER 32x)!
-    let src10 = "\
+    // Extracting reusable `component`s compiles once per def and scales linearly O(levels)!
+    let comp5 = "\
 component App:
-  fragment Leaf:
-    view:
-      text \"0\"
-      text \"1\"
-      text \"2\"
-      text \"3\"
-      text \"4\"
-      text \"5\"
-      text \"6\"
-      text \"7\"
-      text \"8\"
-      text \"9\"
-  fragment L9:
-    Leaf
-    Leaf
-  fragment L8:
-    L9
-    L9
-  fragment L7:
-    L8
-    L8
-  fragment L6:
-    L7
-    L7
-  fragment L5:
-    L6
-    L6
-  fragment L4:
-    L5
-    L5
-  fragment L3:
-    L4
-    L4
-  fragment L2:
-    L3
-    L3
-  fragment L1:
-    L2
-    L2
-  fragment L0:
-    L1
-    L1
   view:
-    L0
+    L1
+    L1
+component L1:
+  view:
+    L2
+    L2
+component L2:
+  view:
+    L3
+    L3
+component L3:
+  view:
+    L4
+    L4
+component L4:
+  view:
+    Leaf
+    Leaf
+component Leaf:
+  view:
+    text \"0\"
+    text \"1\"
+    text \"2\"
+    text \"3\"
+    text \"4\"
 ";
-    let hir10 = check_source(src10).expect("diamond10 check");
-    let ir10 = lower_hir_to_def_ir(&hir10, &DesignInput::default()).expect("diamond10 def_ir");
-    assert!(ir10.promoted_fragments >= 1);
-    let bytes10 = contract_slate::emit_format7_plan(&ir10)
-        .expect("diamond10 emit")
-        .encode();
+    let comp10 = "\
+component App:
+  view:
+    L1
+    L1
+component L1:
+  view:
+    L2
+    L2
+component L2:
+  view:
+    L3
+    L3
+component L3:
+  view:
+    L4
+    L4
+component L4:
+  view:
+    L5
+    L5
+component L5:
+  view:
+    L6
+    L6
+component L6:
+  view:
+    L7
+    L7
+component L7:
+  view:
+    L8
+    L8
+component L8:
+  view:
+    L9
+    L9
+component L9:
+  view:
+    Leaf
+    Leaf
+component Leaf:
+  view:
+    text \"0\"
+    text \"1\"
+    text \"2\"
+    text \"3\"
+    text \"4\"
+";
+    let bytes5 = compile_source(comp5).expect("comp5").encode();
+    let bytes10 = compile_source(comp10).expect("comp10").encode();
     assert!(
         bytes10.len() <= bytes5.len() * 2 + 2048,
-        "10-level fragment diamond MUST scale linearly via auto-promotion (5-level={} B, 10-level={} B)",
+        "10-level component diamond MUST scale linearly (5-level={} B, 10-level={} B)",
         bytes5.len(),
         bytes10.len()
     );

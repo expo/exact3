@@ -496,8 +496,243 @@ impl Emitter<'_, '_, '_, '_> {
         result
     }
 
+    #[inline(never)]
+    fn emit_load_derive(&mut self, pc: usize, id: u32) -> Checked<Entry> {
+        let mut value = if self.plan.facts.derive_cache.get()
+            && !self.scope.alternatives
+            && !capture_thunk(self.plan, &self.plan.derives[id as usize])
+        {
+            match crate::derive::call(self.plan, id, self.scope) {
+                Ok(js) => Entry {
+                    option: self.typed(Some(self.plan.derives[id as usize].ty)),
+                    ..entry(js, false)
+                },
+                Err(err) => {
+                    return self.record_expr_error(
+                        err,
+                        self.typed(Some(self.plan.derives[id as usize].ty)),
+                    )
+                }
+            }
+        } else {
+            let d = &self.plan.derives[id as usize];
+            let owner_scope = match self.scope.owner(self.plan, d.owner) {
+                Ok(s) => s,
+                Err(err) => return self.record_expr_error(err, false),
+            };
+            let res = lower_checked(
+                self.plan,
+                d.body,
+                &owner_scope,
+                self.errors.as_deref_mut(),
+                self.traps,
+                None,
+            );
+            let mut v = match res {
+                Ok(v) => v,
+                Err(err) => return self.record_expr_error(err, false),
+            };
+            if self.scope.dimension_strings && v.condition_key.is_none() {
+                v.condition_key = Some(v.js.clone());
+            }
+            if !capture_thunk(self.plan, d) && guarded(self.plan, None) {
+                let t = self.plan.type_(d.ty);
+                let ty = t
+                    .elem
+                    .filter(|_| t.kind == TypeKind::Option)
+                    .unwrap_or(d.ty);
+                *self.traps |= self.plan.type_(ty).kind == TypeKind::Number;
+                self.plan.facts.expr_finite.set(true);
+                v.js = format!("finite({},{})", v.js, quote(self.plan.str(d.name)));
+            }
+            if self.plan.facts.development {
+                v.js = format!("($work.derives[{id}]=($work.derives[{id}]||0)+1,{})", v.js);
+            }
+            v.option = self.typed(Some(d.ty));
+            v
+        };
+        if self.ordered && crate::derive::read_may_refuse(self.plan, id) {
+            self.materialize(format!("$v{pc}"), &mut value);
+        }
+        Ok(value)
+    }
+
+    #[inline(never)]
+    fn emit_call(
+        &mut self,
+        pc: usize,
+        func: Stdlib,
+        args: &[CfgExpr],
+        unwrapped: Option<&Entry>,
+    ) -> Checked<Entry> {
+        let mut eval_args = Vec::with_capacity(args.len());
+        for a in args {
+            eval_args.push(self.emit_expr(a, unwrapped)?);
+        }
+        let id = func as u32;
+        let mut forwards = false;
+        if let Some(nav) = self.navigation.as_mut() {
+            if matches!(
+                func,
+                Stdlib::Go | Stdlib::Push | Stdlib::Replace | Stdlib::Open | Stdlib::Reset
+            ) {
+                if let Some(address) = eval_args.last() {
+                    hint_values(address, nav.hints);
+                    forwards = address.carried && matches!(func, Stdlib::Go | Stdlib::Push);
+                }
+            }
+        }
+        let known_alt = self
+            .scope
+            .credential_alternatives
+            .is_some()
+            .then(|| alternatives::call(self.plan, id, &eval_args))
+            .flatten();
+        let mut printed = match call(
+            self.plan,
+            &mut eval_args,
+            id,
+            self.traps,
+            self.ordered,
+            known_alt.as_ref(),
+        ) {
+            Ok(p) => Entry { forwards, ..p },
+            Err(err) => return self.record_expr_error(err, optional_result(func)),
+        };
+        if self.ordered && super::call_can_refuse(func) && printed.value.is_none() {
+            self.materialize(format!("$v{pc}"), &mut printed);
+        }
+        Ok(match known_alt {
+            Some(known) => alternatives::attach(printed, known),
+            None => printed,
+        })
+    }
+
     fn emit_expr(&mut self, expr: &CfgExpr, unwrapped: Option<&Entry>) -> Checked<Entry> {
         self.emit_expr_inner(expr, unwrapped, false)
+    }
+
+    #[inline(never)]
+    fn emit_let_chain(&mut self, expr: &CfgExpr, unwrapped: Option<&Entry>) -> Checked<Entry> {
+        let mut cur = expr;
+        let mut bound = 0usize;
+        let mut res = loop {
+            let CfgExprKind::Let(binding, slot, value, body) = &cur.kind else {
+                unreachable!("emit_let_chain expects CfgExprKind::Let");
+            };
+            let v = self.emit_expr(value, unwrapped)?;
+            self.bind_entry(cur.pc, *binding, *slot, v);
+            bound += 1;
+            if body.stmts.is_empty() {
+                if let Some(tail) = &body.result {
+                    if matches!(tail.kind, CfgExprKind::Let(..)) {
+                        cur = tail;
+                        continue;
+                    }
+                }
+            }
+            break self
+                .emit_block(body, unwrapped, false)?
+                .ok_or("resource expression result")?;
+        };
+        for _ in 0..bound {
+            self.drop_entry(Some(&mut res))?;
+        }
+        Ok(res)
+    }
+
+    #[inline(never)]
+    fn emit_if_else(
+        &mut self,
+        pc: usize,
+        cond: &CfgExpr,
+        then_b: &CfgBlock,
+        else_b: &CfgBlock,
+        unwrapped: Option<&Entry>,
+    ) -> Checked<Entry> {
+        let test = self.emit_expr(cond, unwrapped)?;
+        let saved = self.locals.clone();
+        let prefix = self.statements.len();
+        self.branch_depth += 1;
+        let r1 = self.emit_block(then_b, unwrapped, false);
+        let yes_stmts = self.statements.split_off(prefix);
+        self.locals = saved.clone();
+        let r2 = self.emit_block(else_b, unwrapped, false);
+        self.branch_depth -= 1;
+        self.locals = saved;
+        let no_stmts = self.statements.split_off(prefix);
+        let yes = r1?.ok_or("resource branch result shape")?;
+        let no = r2?.ok_or("resource branch result shape")?;
+        Ok(self.merge_expr_branch(pc, test, yes, yes_stmts, no, no_stmts))
+    }
+
+    #[inline(never)]
+    fn emit_if_some(
+        &mut self,
+        pc: usize,
+        scrutinee: &CfgExpr,
+        kind: exact_plan::cfg_fold::IfSomeKind,
+        some_b: &CfgBlock,
+        none_b: &CfgBlock,
+        unwrapped: Option<&Entry>,
+    ) -> Checked<Entry> {
+        let mut scrut = self.emit_expr(scrutinee, unwrapped)?;
+        if !self.scope.alternatives && scrut.value.is_none() && !is_simple_js(&scrut.js) {
+            self.materialize(format!("$opt{pc}"), &mut scrut);
+        }
+        let test = self.option_test(&scrut);
+        let saved = self.locals.clone();
+        let prefix = self.statements.len();
+        self.branch_depth += 1;
+        let r1 = self.emit_some_arm(pc, kind, scrut, some_b, unwrapped);
+        let yes_stmts = self.statements.split_off(prefix);
+        self.locals = saved.clone();
+        let r2 = self.emit_block(none_b, unwrapped, false);
+        self.branch_depth -= 1;
+        self.locals = saved;
+        let no_stmts = self.statements.split_off(prefix);
+        let yes = r1?.ok_or("resource branch result shape")?;
+        let no = r2?.ok_or("resource branch result shape")?;
+        Ok(self.merge_expr_branch(pc, test, yes, yes_stmts, no, no_stmts))
+    }
+
+    #[inline(never)]
+    fn emit_callback(
+        &mut self,
+        pc: usize,
+        op: Opcode,
+        list_expr: &CfgExpr,
+        body: &CfgBlock,
+        unwrapped: Option<&Entry>,
+    ) -> Checked<Entry> {
+        let list = self.emit_expr(list_expr, unwrapped)?.js;
+        let at = self.locals.len();
+        self.locals.push(entry(format!("a{at}"), false));
+        self.locals.push(entry(format!("a{}", at + 1), true));
+        let start = self.statements.len();
+        self.callback_depth += 1;
+        let res = self.emit_block(body, unwrapped, false);
+        self.callback_depth -= 1;
+        self.locals.truncate(at);
+        let body_val = res?.ok_or("callback result")?;
+        let method = if op == Opcode::Filter {
+            "filter"
+        } else {
+            "map"
+        };
+        let js = if self.statements.len() == start {
+            format!("{list}.{method}((a{at},a{})=>{})", at + 1, body_val.js)
+        } else {
+            let effects = self.statements.split_off(start);
+            let result = format!("callback{pc}");
+            self.statements.push_str(&format!(
+                "var {result}={list}.{method}((a{at},a{})=>{{{effects}return {};}});",
+                at + 1,
+                body_val.js
+            ));
+            result
+        };
+        Ok(entry(js, false))
     }
 
     fn emit_expr_inner(
@@ -631,66 +866,7 @@ impl Emitter<'_, '_, '_, '_> {
                     ..entry(value, false)
                 })
             }
-            CfgExprKind::LoadDerive(id) => {
-                let id = id.0;
-                let mut value = if self.plan.facts.derive_cache.get()
-                    && !self.scope.alternatives
-                    && !capture_thunk(self.plan, &self.plan.derives[id as usize])
-                {
-                    match crate::derive::call(self.plan, id, self.scope) {
-                        Ok(js) => Entry {
-                            option: self.typed(Some(self.plan.derives[id as usize].ty)),
-                            ..entry(js, false)
-                        },
-                        Err(err) => {
-                            return self.record_expr_error(
-                                err,
-                                self.typed(Some(self.plan.derives[id as usize].ty)),
-                            )
-                        }
-                    }
-                } else {
-                    let d = &self.plan.derives[id as usize];
-                    let owner_scope = match self.scope.owner(self.plan, d.owner) {
-                        Ok(s) => s,
-                        Err(err) => return self.record_expr_error(err, false),
-                    };
-                    let res = lower_checked(
-                        self.plan,
-                        d.body,
-                        &owner_scope,
-                        self.errors.as_deref_mut(),
-                        self.traps,
-                        None,
-                    );
-                    let mut v = match res {
-                        Ok(v) => v,
-                        Err(err) => return self.record_expr_error(err, false),
-                    };
-                    if self.scope.dimension_strings && v.condition_key.is_none() {
-                        v.condition_key = Some(v.js.clone());
-                    }
-                    if !capture_thunk(self.plan, d) && guarded(self.plan, None) {
-                        let t = self.plan.type_(d.ty);
-                        let ty = t
-                            .elem
-                            .filter(|_| t.kind == TypeKind::Option)
-                            .unwrap_or(d.ty);
-                        *self.traps |= self.plan.type_(ty).kind == TypeKind::Number;
-                        self.plan.facts.expr_finite.set(true);
-                        v.js = format!("finite({},{})", v.js, quote(self.plan.str(d.name)));
-                    }
-                    if self.plan.facts.development {
-                        v.js = format!("($work.derives[{id}]=($work.derives[{id}]||0)+1,{})", v.js);
-                    }
-                    v.option = self.typed(Some(d.ty));
-                    v
-                };
-                if self.ordered && crate::derive::read_may_refuse(self.plan, id) {
-                    self.materialize(format!("$v{pc}"), &mut value);
-                }
-                Ok(value)
-            }
+            CfgExprKind::LoadDerive(id) => self.emit_load_derive(pc, id.0),
             CfgExprKind::LoadResource(id) => Ok(entry(format!("resources[{}].value", id.0), false)),
             CfgExprKind::ResourceStatus(op, id) => match op {
                 Opcode::PendingResource => Ok(entry(format!("resources[{}].pending", id.0), true)),
@@ -942,124 +1118,16 @@ impl Emitter<'_, '_, '_, '_> {
             {
                 Ok(entry("$clockAt".into(), true))
             }
-            CfgExprKind::Call(func, args) => {
-                let mut eval_args = Vec::with_capacity(args.len());
-                for a in args {
-                    eval_args.push(self.emit_expr(a, unwrapped)?);
-                }
-                let id = *func as u32;
-                let mut forwards = false;
-                if let Some(nav) = self.navigation.as_mut() {
-                    if matches!(
-                        func,
-                        Stdlib::Go | Stdlib::Push | Stdlib::Replace | Stdlib::Open | Stdlib::Reset
-                    ) {
-                        if let Some(address) = eval_args.last() {
-                            hint_values(address, nav.hints);
-                            forwards = address.carried && matches!(func, Stdlib::Go | Stdlib::Push);
-                        }
-                    }
-                }
-                let known_alt = self
-                    .scope
-                    .credential_alternatives
-                    .is_some()
-                    .then(|| alternatives::call(self.plan, id, &eval_args))
-                    .flatten();
-                let mut printed = match call(
-                    self.plan,
-                    &mut eval_args,
-                    id,
-                    self.traps,
-                    self.ordered,
-                    known_alt.as_ref(),
-                ) {
-                    Ok(p) => Entry { forwards, ..p },
-                    Err(err) => return self.record_expr_error(err, optional_result(*func)),
-                };
-                if self.ordered && super::call_can_refuse(*func) && printed.value.is_none() {
-                    self.materialize(format!("$v{pc}"), &mut printed);
-                }
-                Ok(match known_alt {
-                    Some(known) => alternatives::attach(printed, known),
-                    None => printed,
-                })
-            }
-            CfgExprKind::Let(binding, slot, value, body) => {
-                let v = self.emit_expr(value, unwrapped)?;
-                self.bind_entry(pc, *binding, *slot, v);
-                let mut res = self
-                    .emit_block(body, unwrapped, false)?
-                    .ok_or("resource expression result")?;
-                self.drop_entry(Some(&mut res))?;
-                Ok(res)
-            }
+            CfgExprKind::Call(func, args) => self.emit_call(pc, *func, args, unwrapped),
+            CfgExprKind::Let(..) => self.emit_let_chain(expr, unwrapped),
             CfgExprKind::IfElse(cond, then_b, else_b) => {
-                let test = self.emit_expr(cond, unwrapped)?;
-                let saved = self.locals.clone();
-                let prefix = self.statements.len();
-                self.branch_depth += 1;
-                let r1 = self.emit_block(then_b, unwrapped, false);
-                let yes_stmts = self.statements.split_off(prefix);
-                self.locals = saved.clone();
-                let r2 = self.emit_block(else_b, unwrapped, false);
-                self.branch_depth -= 1;
-                self.locals = saved;
-                let no_stmts = self.statements.split_off(prefix);
-                let yes = r1?.ok_or("resource branch result shape")?;
-                let no = r2?.ok_or("resource branch result shape")?;
-                Ok(self.merge_expr_branch(pc, test, yes, yes_stmts, no, no_stmts))
+                self.emit_if_else(pc, cond, then_b, else_b, unwrapped)
             }
             CfgExprKind::IfSome(scrutinee, kind, some_b, none_b) => {
-                // Bug 6 fix: materialize non-simple `IfSome` scrutinees ONCE before `option_test`!
-                let mut scrut = self.emit_expr(scrutinee, unwrapped)?;
-                if !self.scope.alternatives && scrut.value.is_none() && !is_simple_js(&scrut.js) {
-                    self.materialize(format!("$opt{pc}"), &mut scrut);
-                }
-                let test = self.option_test(&scrut);
-                let saved = self.locals.clone();
-                let prefix = self.statements.len();
-                self.branch_depth += 1;
-                let r1 = self.emit_some_arm(pc, *kind, scrut, some_b, unwrapped);
-                let yes_stmts = self.statements.split_off(prefix);
-                self.locals = saved.clone();
-                let r2 = self.emit_block(none_b, unwrapped, false);
-                self.branch_depth -= 1;
-                self.locals = saved;
-                let no_stmts = self.statements.split_off(prefix);
-                let yes = r1?.ok_or("resource branch result shape")?;
-                let no = r2?.ok_or("resource branch result shape")?;
-                Ok(self.merge_expr_branch(pc, test, yes, yes_stmts, no, no_stmts))
+                self.emit_if_some(pc, scrutinee, *kind, some_b, none_b, unwrapped)
             }
             CfgExprKind::Callback(op, list_expr, _, _, body) => {
-                let list = self.emit_expr(list_expr, unwrapped)?.js;
-                let at = self.locals.len();
-                self.locals.push(entry(format!("a{at}"), false));
-                self.locals.push(entry(format!("a{}", at + 1), true));
-                let start = self.statements.len();
-                self.callback_depth += 1;
-                let res = self.emit_block(body, unwrapped, false);
-                self.callback_depth -= 1;
-                self.locals.truncate(at);
-                let body_val = res?.ok_or("callback result")?;
-                let method = if *op == Opcode::Filter {
-                    "filter"
-                } else {
-                    "map"
-                };
-                let js = if self.statements.len() == start {
-                    format!("{list}.{method}((a{at},a{})=>{})", at + 1, body_val.js)
-                } else {
-                    let effects = self.statements.split_off(start);
-                    let result = format!("callback{pc}");
-                    self.statements.push_str(&format!(
-                        "var {result}={list}.{method}((a{at},a{})=>{{{effects}return {};}});",
-                        at + 1,
-                        body_val.js
-                    ));
-                    result
-                };
-                Ok(entry(js, false))
+                self.emit_callback(pc, *op, list_expr, body, unwrapped)
             }
             CfgExprKind::WithTail(inner, tail) => {
                 // Bug 2 fix: materialize `inner` BEFORE emitting effectful `tail` so `tail`

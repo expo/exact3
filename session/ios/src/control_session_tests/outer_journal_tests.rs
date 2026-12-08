@@ -65,7 +65,7 @@ fn secure_app(case: &str) -> (PathBuf, PathBuf) {
     let out = root().join(format!("target/{case}-{}", std::process::id()));
     let app = out.join("app");
     fs::create_dir_all(&app).unwrap();
-    fs::copy(root().join("apps/hello/app.json"), app.join("app.json")).unwrap();
+    fs::write(app.join("app.json"), fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", "")).unwrap();
     fs::write(
         app.join("app.contract"),
         r#"component App

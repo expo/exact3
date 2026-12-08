@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 
 pub mod dag;
+pub mod def_ir;
+pub use def_ir::validate_def_ir_plan;
 
 use contract_syntax::{BinOp, Expanded, Expr, File, Stmt, TemplatePart, TypeExpr, UnOp};
 use dag::{BodyObs, DagArena, DagNode, EffectObs, NodeId};
@@ -500,6 +502,7 @@ enum VmOp {
     Call(u8, usize),
     StoreSlot(u32),
     Command(String, u16),
+    Emit(u16, u16),
     Pop,
     BindLocal,
     LoadLocal(u16),
@@ -565,6 +568,7 @@ fn decode_bytecode(plan: &Plan, code: Code) -> Result<Vec<Instr>, String> {
             }
             Opcode::StoreSlot => VmOp::StoreSlot(dec(r.u32())?),
             Opcode::Command => VmOp::Command(plan.str(StrId(dec(r.u32())?)).into(), dec(r.u16())?),
+            Opcode::Emit => VmOp::Emit(dec(r.u16())?, dec(r.u16())?),
             Opcode::Pop => VmOp::Pop,
             Opcode::BindLocal => VmOp::BindLocal,
             Opcode::LoadLocal => VmOp::LoadLocal(dec(r.u16())?),
@@ -749,6 +753,10 @@ fn exec_range(
             VmOp::Command(name, argc) => {
                 let vs = st.pop_n(*argc as usize)?;
                 st.effects.push((pc, EffectObs::Command(name.clone(), vs)));
+            }
+            VmOp::Emit(ev, argc) => {
+                let vs = st.pop_n(*argc as usize)?;
+                st.effects.push((pc, EffectObs::Emit(*ev, vs)));
             }
             VmOp::Send(m, src, argc) => {
                 let vs = st.pop_n(*argc as usize)?;

@@ -236,10 +236,7 @@ fn escape(text: &str) -> String {
 #[test]
 fn seeded_unbounded_cold_links_refuse_before_publication() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::copy(
-        root().join("apps/hello/app.json"),
-        dir.path().join("app.json"),
-    )
+    std::fs::write(dir.path().join("app.json"), std::fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", ""))
     .unwrap();
     let source="routes nav\n  home \"/\" render=build\n  next \"/next/:id\" render=request\n  notfound render=build\ncomponent Closure\n  derive id = top(nav).name == \"next\" ? top(nav).params.id : \"\"\n  view\n    column\n      head title=\"Cold\"\n      link href=path(\"next\", id + \"x\")\n        text \"Next\"\n";
     std::fs::write(dir.path().join("app.contract"), source).unwrap();

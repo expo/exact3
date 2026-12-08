@@ -117,14 +117,14 @@ fn main() {
 /// and sizes its label from the body, as Hello's text is, so each of the script's steps
 /// changes the control as it changes Hello.
 fn control(hello: &str) -> String {
-    let (component, text) = ("component Hello\n", "    text \"Hello world\"\n");
+    let (component, text) = ("component Hello:\n", "    text \"Hello world\"\n");
     assert!(
         hello.contains(component) && hello.contains(text),
         "Hello's source is one component whose view is its text"
     );
-    let state = "  state greeted = false\n  action greet\n    greeted = not greeted\n";
+    let state = "  state greeted: bool = false\n  def greet():\n    greeted = !greeted\n";
     let button =
-        "    button press=greet width=\"100%\" font-size=\"1em\"\n      text (greeted ? \"Hello again\" : \"Hello world\")\n";
+        "    button(press=greet, width=100%, font-size=1em):\n      text(greeted ? \"Hello again\" : \"Hello world\")\n";
     hello
         .replacen(component, &format!("{component}{state}"), 1)
         .replacen(text, button, 1)

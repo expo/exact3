@@ -947,10 +947,7 @@ fn publisher_lint_has_zero_unguarded_href_or_raw_script_or_style_writes() {
 #[test]
 fn routed_constant_backslash_hrefs_match_between_static_html_and_live_rows() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::copy(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/hello/app.json"),
-        dir.path().join("app.json"),
-    )
+    std::fs::write(dir.path().join("app.json"), std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", ""))
     .unwrap();
     std::fs::write(
         dir.path().join("app.contract"),

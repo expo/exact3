@@ -11,19 +11,20 @@
 
 use crate::cst::SlateDiag;
 use crate::def_ir::{DefAttr, DefExpr, DefIrComponent, DefIrProgram, DefViewNode};
+use crate::props_table::{lookup_event_kind, lookup_node_type, lookup_prop_id, lookup_style_id};
 use crate::ssa::{emit_handler_body, emit_pure_expr, CodeSymbols};
 use contract_hir_api::{Span, Ty};
-use exact_kernel::{NodeType, PropId, StyleId};
+use exact_kernel::PropId;
 use exact_plan::asm::Asm;
 use exact_plan::builder::PlanBuilder;
 use exact_plan::pic_builder::{link_pic_plan, PicDefArtifact, PicImport, SduiExportSpec};
 use exact_plan::{
     ActionsId, ActionsRow, ArgsRange, ArgsRow, ArmsRow, BindingKind, BindingsRange, BindingsRow,
     Code, ComponentDefsId, ComponentEventBindingsRange, ComponentUsesRow, DeriveKind, DerivesRange,
-    DerivesRow, EventKind, FieldsRange, HandlersRange, HandlersRow, ImportKind, LooksRow, NodesRow,
-    Opcode, ParamsRange, ParamsRow, Plan, RegionKind, RegionsId, RegionsRow, SlotFillsRange,
-    SlotFillsRow, SlotOutletsRow, SlotsId, SlotsRow, StrId, TypeKind, TypesId, TypesRow, ViewKind,
-    ViewRow, WritesRange, WritesRow,
+    DerivesRow, FieldsRange, HandlersRange, HandlersRow, ImportKind, LooksRow, NodesRow, Opcode,
+    ParamsRange, ParamsRow, Plan, RegionKind, RegionsId, RegionsRow, SlotFillsRange, SlotFillsRow,
+    SlotOutletsRow, SlotsId, SlotsRow, StrId, TypeKind, TypesId, TypesRow, ViewKind, ViewRow,
+    WritesRange, WritesRow,
 };
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -690,7 +691,7 @@ fn emit_view_node(node: &DefViewNode, em: &mut DefEmitter<'_>) {
                 });
             }
             for DefAttr { name, value } in attrs {
-                if let Some(ev) = event_kind_for(name) {
+                if let Some(ev) = lookup_event_kind(name) {
                     if let DefExpr::Ident(hname) = value {
                         if let Some(&aid) = em.action_indices.get(hname) {
                             em.art.handlers.push(HandlersRow {
@@ -702,7 +703,7 @@ fn emit_view_node(node: &DefViewNode, em: &mut DefEmitter<'_>) {
                         }
                     }
                 }
-                if let Some(pid) = prop_id_for(name) {
+                if let Some(pid) = lookup_prop_id(name) {
                     let mut a = Asm::new();
                     emit_pure_expr(value, em, &empty_locals, &empty_dirty, &mut a);
                     let expr = em.push_asm(a);
@@ -712,7 +713,7 @@ fn emit_view_node(node: &DefViewNode, em: &mut DefEmitter<'_>) {
                         expr,
                         written: false,
                     });
-                } else if let Some(sid) = style_id_for(name) {
+                } else if let Some(sid) = lookup_style_id(name) {
                     let mut a = Asm::new();
                     emit_pure_expr(value, em, &empty_locals, &empty_dirty, &mut a);
                     let expr = em.push_asm(a);
@@ -729,7 +730,7 @@ fn emit_view_node(node: &DefViewNode, em: &mut DefEmitter<'_>) {
 
             let nid = em.art.nodes.len() as u32;
             em.art.nodes.push(NodesRow {
-                node_type: node_type_for(tag) as u8,
+                node_type: lookup_node_type(tag) as u8,
                 bindings: BindingsRange {
                     start: b_start,
                     len: b_len,
@@ -745,7 +746,7 @@ fn emit_view_node(node: &DefViewNode, em: &mut DefEmitter<'_>) {
             for (&state_code, props) in looks {
                 let lb_start = em.art.bindings.len() as u32;
                 for (sname, sval) in props {
-                    if let Some(sid) = style_id_for(sname) {
+                    if let Some(sid) = lookup_style_id(sname) {
                         let mut a = Asm::new();
                         emit_pure_expr(sval, em, &empty_locals, &empty_dirty, &mut a);
                         let expr = em.push_asm(a);
@@ -969,53 +970,5 @@ fn emit_view_node(node: &DefViewNode, em: &mut DefEmitter<'_>) {
             }
             em.art.view[pos].subtree_end = em.art.view.len() as u32;
         }
-    }
-}
-
-fn node_type_for(tag: &str) -> NodeType {
-    match tag {
-        "text" | "h1" | "h2" | "h3" | "p" => NodeType::Text,
-        "button" => NodeType::Pressable,
-        "input" | "textarea" => NodeType::TextInput,
-        "image" | "img" => NodeType::Image,
-        "scroll" => NodeType::ScrollView,
-        "list" => NodeType::List,
-        _ => NodeType::View,
-    }
-}
-
-fn event_kind_for(name: &str) -> Option<EventKind> {
-    match name {
-        "press" => Some(EventKind::Press),
-        "input" => Some(EventKind::Input),
-        "submit" => Some(EventKind::Submit),
-        "close" => Some(EventKind::Close),
-        _ => None,
-    }
-}
-
-fn prop_id_for(name: &str) -> Option<PropId> {
-    match name {
-        "id" => Some(PropId::Id),
-        "testId" => Some(PropId::TestId),
-        "text" => Some(PropId::Text),
-        "value" => Some(PropId::Value),
-        "disabled" => Some(PropId::Disabled),
-        "aria-label" => Some(PropId::AccessibilityLabel),
-        "placeholder" => Some(PropId::Placeholder),
-        _ => None,
-    }
-}
-
-fn style_id_for(name: &str) -> Option<StyleId> {
-    match name {
-        "color" => Some(StyleId::TextColor),
-        "background" | "background-color" => Some(StyleId::BackgroundColor),
-        "font-size" => Some(StyleId::FontSize),
-        "font-weight" => Some(StyleId::FontWeight),
-        "padding" => Some(StyleId::PaddingTop),
-        "gap" => Some(StyleId::RowGap),
-        "opacity" => Some(StyleId::Opacity),
-        _ => None,
     }
 }

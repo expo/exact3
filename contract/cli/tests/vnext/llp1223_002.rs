@@ -658,13 +658,13 @@ component App {
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(multi_err.id, "analyze-app-not-root", "{multi_err}");
 
-    // 6. `apps/hello` stays strictly at 250 B on Format 7 (`P9`, `LLP 1229.003` D1.2).
+    // 6. `apps/hello` stays strictly at 228 B on Slate v1 Format 7 (`P9`, `LLP 1229.004` S3a).
     let hello_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/hello/app.contract");
     let hello_plan = contract::compile_path(&hello_path).expect("compile apps/hello");
     assert_eq!(
         hello_plan.encode().len(),
-        250,
-        "apps/hello must stay 250 B on Format 7"
+        228,
+        "apps/hello must stay 228 B on Slate v1 Format 7"
     );
 }
 

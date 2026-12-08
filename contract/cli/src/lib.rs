@@ -71,6 +71,7 @@ pub mod root;
 mod shape_schema;
 mod slate_bridge;
 pub use retained::{check_path_reusing, retention_build, Check, Kept, Retained, Stop};
+pub use slate_bridge::format_if_slate;
 mod properties;
 mod publication;
 pub use publication::{publish_plan, publish_plan_output};
@@ -122,8 +123,8 @@ pub use logic::{
     web_linked, web_rust_mode,
 };
 pub use manifest::{
-    web_auth, Activity, AuthManifest, CapturedManifest, Configuration, Manifest, Parameter,
-    WebAuth, Widget, WEB_FIX, WEB_PATHS,
+    web_auth, Activity, AuthManifest, CapturedManifest, CompileOptions, Configuration,
+    ContractEdition, Manifest, Parameter, WebAuth, Widget, WEB_FIX, WEB_PATHS,
 };
 pub use map::{
     compile_path_mapped_with_omissions, contract_revision, contract_revision_label, paint_row,
@@ -733,6 +734,18 @@ pub struct SurfaceFindings {
     pub findings: Vec<CompileError>,
     /// The game source newer than the declaration, when one is.
     pub newer: Option<PathBuf>,
+}
+
+/// Compile a terminal entry with explicit [`CompileOptions`] (`LLP 1229.001` D2.1).
+pub fn compile_path_terminal_with_options(
+    path: &Path,
+    options: CompileOptions,
+) -> Result<Plan, Vec<CompileError>> {
+    let src = read_source(path).map_err(|e| vec![e])?;
+    if options.edition == ContractEdition::Slate1 {
+        return slate_bridge::compile_terminal_path(path, &src);
+    }
+    compile_path_terminal(path)
 }
 
 /// Compile a terminal entry (LLP 1101 D2): the terminal profile's refusals,

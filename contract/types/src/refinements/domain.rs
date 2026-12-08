@@ -73,6 +73,10 @@ impl Interval {
         }
     }
 
+    pub(super) fn finite_bounds(self) -> Option<(f64, f64)> {
+        (self.not_nan && self.lo.is_finite() && self.hi.is_finite()).then_some((self.lo, self.hi))
+    }
+
     pub(super) fn point(x: f64) -> Self {
         if x.is_nan() {
             Self::top()

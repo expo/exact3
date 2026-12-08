@@ -17,7 +17,7 @@ fn publish_with(
     let temp = tempfile::tempdir().unwrap();
     std::fs::write(
         temp.path().join("app.json"),
-        include_str!("../../apps/hello/app.json"),
+        include_str!("../../apps/hello/app.json").replace("  \"contractEdition\": \"slate-1\",\n", ""),
     )
     .unwrap();
     std::fs::write(temp.path().join("app.contract"), source).unwrap();
@@ -104,7 +104,7 @@ fn native_controls_admit_publication() {
     ] {
         let source = format!("component App\n  state draft = \"a\"\n  state checked = false\n  action edit(value: string)\n    draft = \"a\"\n  action keep(value: bool)\n    checked = false\n  view\n    {node}\n");
         let temp = tempfile::tempdir().unwrap();
-        std::fs::write(temp.path().join("app.json"), include_str!("../../apps/hello/app.json")).unwrap();
+        std::fs::write(temp.path().join("app.json"), include_str!("../../apps/hello/app.json").replace("  \"contractEdition\": \"slate-1\",\n", "")).unwrap();
         std::fs::write(temp.path().join("app.contract"), source).unwrap();
         let result = exact_static_web::build(&exact_static_web::Build {app:temp.path().into(),out:temp.path().join("site"),development:true,fragment:None});
         println!("CONTROL_ADMISSION={node}: {:?}", result.findings.iter().map(|d| &d.message).collect::<Vec<_>>());

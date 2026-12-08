@@ -276,6 +276,49 @@ fn walk_nodes(
                 has_each |= ee;
                 has_label |= el;
             }
+            ViewNode::IfLet {
+                then_children,
+                else_children,
+                ..
+            } => {
+                let (ti, te, tl) = walk_nodes(
+                    comp_name,
+                    then_children,
+                    ctx,
+                    callees,
+                    fragments,
+                    summary,
+                    diags,
+                );
+                let (ei, ee, el) = walk_nodes(
+                    comp_name,
+                    else_children,
+                    ctx,
+                    callees,
+                    fragments,
+                    summary,
+                    diags,
+                );
+                has_inter |= ti || ei;
+                has_each |= te || ee;
+                has_label |= tl || el;
+            }
+            ViewNode::Match { arms, .. } => {
+                for (_, body) in arms {
+                    let (ai, ae, al) =
+                        walk_nodes(comp_name, body, ctx, callees, fragments, summary, diags);
+                    has_inter |= ai;
+                    has_each |= ae;
+                    has_label |= al;
+                }
+            }
+            ViewNode::Chrome { body, .. } | ViewNode::WithStyle { body, .. } => {
+                let (bi, be, bl) =
+                    walk_nodes(comp_name, body, ctx, callees, fragments, summary, diags);
+                has_inter |= bi;
+                has_each |= be;
+                has_label |= bl;
+            }
             ViewNode::SlotOutlet { fallback, .. } => {
                 let ord = summary.outlets.len() as u16;
                 summary.outlets.insert(

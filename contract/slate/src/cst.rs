@@ -46,6 +46,8 @@ pub enum TokenKind {
     Ident,
     Int,
     Float,
+    UnitLit,
+    FieldNum,
     Str,
     HashWord,
     LParen,
@@ -57,7 +59,10 @@ pub enum TokenKind {
     Colon,
     Comma,
     Dot,
+    DotDot,
     Question,
+    QuestionQuestion,
+    QuestionDot,
     Eq,
     EqEq,
     BangEq,
@@ -100,13 +105,106 @@ pub struct SlateModule {
     pub module: ModuleId,
     pub uses: Vec<UseDecl>,
     pub types: Vec<TypeDecl>,
+    pub enums: Vec<EnumDecl>,
+    pub routes: Vec<RoutesDecl>,
+    pub apis: Vec<ApiDecl>,
     pub sources: Vec<SourceDecl>,
     pub collections: Vec<CollectionDecl>,
     pub styles: Vec<StyleDecl>,
+    pub tokens: Vec<(String, Expr, Span)>,
     pub pure_fns: Vec<DefDecl>,
     pub components: Vec<ComponentDecl>,
     pub asserts: Vec<AssertDecl>,
     pub previews: Vec<PreviewDecl>,
+    pub tests: Vec<TestDecl>,
+}
+
+#[derive(Clone, Debug)]
+pub struct EnumDecl {
+    pub exported: bool,
+    pub name: String,
+    pub variants: Vec<SumVariant>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SumVariant {
+    StringLit(String),
+    Tag {
+        name: String,
+        params: Vec<(String, TypeExpr)>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RefinementPred {
+    Range(String, String),
+    NotEmpty,
+    MaxLength(u32),
+}
+
+#[derive(Clone, Debug)]
+pub struct RoutesDecl {
+    pub name: String,
+    pub items: Vec<RouteItem>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum RouteItem {
+    Route {
+        is_tab: bool,
+        name: String,
+        pattern: String,
+        target: Option<RouteTarget>,
+        render: Option<String>,
+        presentation: Option<String>,
+        children: Vec<RouteItem>,
+        span: Span,
+    },
+    Redirect {
+        from: String,
+        to: String,
+        span: Span,
+    },
+    NotFound {
+        target: Option<RouteTarget>,
+        render: Option<String>,
+        presentation: Option<String>,
+        span: Span,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct RouteTarget {
+    pub component: String,
+    pub args: Vec<(String, Option<Expr>)>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ApiDecl {
+    pub name: String,
+    pub url: String,
+    pub method: String,
+    pub headers: Vec<(String, String)>,
+    pub body_json: bool,
+    pub sources: Vec<SourceDecl>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct TaskDecl {
+    pub name: String,
+    pub when_gate: Option<Expr>,
+    pub key: Option<Expr>,
+    pub stmts: Vec<(String, Vec<Expr>, Span)>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct TestDecl {
+    pub name: String,
+    pub span: Span,
 }
 
 #[derive(Clone, Debug)]
@@ -129,8 +227,12 @@ pub enum TypeExpr {
     Name(String),
     Option(Box<TypeExpr>),
     List(Box<TypeExpr>),
+    BoundedList(Box<TypeExpr>, u32),
     Id(String),
+    IdCarrier(String, String),
     Record(Vec<(String, TypeExpr)>),
+    Sum(Vec<SumVariant>),
+    Refined(Box<TypeExpr>, RefinementPred),
     Event(Vec<TypeExpr>),
 }
 
@@ -141,6 +243,10 @@ pub struct SourceDecl {
     pub ret: TypeExpr,
     pub url: String,
     pub method: String,
+    pub headers: Vec<(String, String)>,
+    pub body_json: bool,
+    pub pointer: Option<String>,
+    pub remote_profile: Option<String>,
     pub span: Span,
 }
 
@@ -149,12 +255,18 @@ pub struct CollectionDecl {
     pub name: String,
     pub row_type: String,
     pub key_field: String,
+    pub origin: bool,
+    pub order: Vec<(String, bool)>,
+    pub partition_account: bool,
+    pub keep_sealed: bool,
     pub span: Span,
 }
 
 #[derive(Clone, Debug)]
 pub struct StyleDecl {
+    pub exported: bool,
     pub name: String,
+    pub params: Vec<(String, TypeExpr)>,
     pub extends: Option<String>,
     pub props: Vec<(String, Expr, Span)>,
     pub states: Vec<(String, Vec<(String, Expr, Span)>)>,
@@ -171,6 +283,9 @@ pub struct ComponentDecl {
     pub derives: Vec<DeriveDecl>,
     pub loads: Vec<LoadDecl>,
     pub sends: Vec<SendDecl>,
+    pub provides: Vec<(String, Expr, Span)>,
+    pub injects: Vec<(String, TypeExpr, Span)>,
+    pub tasks: Vec<TaskDecl>,
     pub defs: Vec<DefDecl>,
     pub ons: Vec<OnDecl>,
     pub fragments: Vec<FragmentDecl>,
@@ -192,7 +307,7 @@ pub enum StateHome {
     State,
     Url,
     Entry,
-    Device,
+    Persist,
     Secret,
     Session,
 }
@@ -201,6 +316,7 @@ pub enum StateHome {
 pub struct StateDecl {
     pub home: StateHome,
     pub name: String,
+    pub key: Option<String>,
     pub ty: Option<TypeExpr>,
     pub init: Expr,
     pub persist: bool,
@@ -221,6 +337,7 @@ pub struct LoadDecl {
     pub source: String,
     pub args: Vec<Expr>,
     pub when_gate: Option<Expr>,
+    pub keep: bool,
     pub span: Span,
 }
 
@@ -238,6 +355,7 @@ pub struct SendDecl {
     pub source: String,
     pub args: Vec<Expr>,
     pub policy: SendPolicyKind,
+    pub queue_key: Option<Expr>,
     pub refreshes: Vec<String>,
     pub optimistic: Vec<(String, Expr, Span)>,
     pub span: Span,
@@ -246,6 +364,7 @@ pub struct SendDecl {
 #[derive(Clone, Debug)]
 pub struct DefDecl {
     pub exported: bool,
+    pub is_fn: bool,
     pub name: String,
     pub params: Vec<(String, TypeExpr)>,
     pub ret: Option<TypeExpr>,
@@ -257,8 +376,8 @@ pub struct DefDecl {
 #[derive(Clone, Debug)]
 pub struct OnDecl {
     pub target: String,
-    pub kind: String, // "ok", "err", "mount", "enter", "leave", etc.
-    pub param: Option<String>,
+    pub kind: String, // "ok", "err", "sent", "settled", "mount", etc.
+    pub params: Vec<String>,
     pub body: Vec<Stmt>,
     pub span: Span,
 }
@@ -284,9 +403,30 @@ pub struct PreviewDecl {
 }
 
 #[derive(Clone, Debug)]
+pub enum MatchPattern {
+    Wildcard(Span),
+    Str(String, Span),
+    Int(i64, Span),
+    Bool(bool, Span),
+    Null(Span),
+    Outcome {
+        tag: String,
+        binders: Vec<String>,
+        span: Span,
+    },
+    Variant {
+        name: String,
+        args: Vec<MatchPattern>,
+        span: Span,
+    },
+    Ident(String, Span),
+}
+
+#[derive(Clone, Debug)]
 pub enum Stmt {
     Let {
         name: String,
+        ty: Option<TypeExpr>,
         expr: Expr,
         span: Span,
     },
@@ -302,6 +442,18 @@ pub enum Stmt {
         else_body: Vec<Stmt>,
         span: Span,
     },
+    IfLet {
+        name: String,
+        expr: Expr,
+        then_body: Vec<Stmt>,
+        else_body: Vec<Stmt>,
+        span: Span,
+    },
+    Match {
+        subject: Expr,
+        arms: Vec<(MatchPattern, Vec<Stmt>)>,
+        span: Span,
+    },
     Return {
         expr: Option<Expr>,
         span: Span,
@@ -314,6 +466,23 @@ pub enum Stmt {
     Emit {
         event: String,
         args: Vec<Expr>,
+        span: Span,
+    },
+    Go {
+        target: String,
+        args: Vec<Expr>,
+        replace: bool,
+        span: Span,
+    },
+    Back {
+        span: Span,
+    },
+    Reload {
+        target: String,
+        span: Span,
+    },
+    Reset {
+        target: String,
         span: Span,
     },
     Focus {
@@ -360,6 +529,18 @@ pub enum ViewNode {
         else_children: Vec<ViewNode>,
         span: Span,
     },
+    IfLet {
+        name: String,
+        expr: Expr,
+        then_children: Vec<ViewNode>,
+        else_children: Vec<ViewNode>,
+        span: Span,
+    },
+    Match {
+        subject: Expr,
+        arms: Vec<(MatchPattern, Vec<ViewNode>)>,
+        span: Span,
+    },
     For {
         item: String,
         index: Option<String>,
@@ -378,6 +559,17 @@ pub enum ViewNode {
     SlotFill {
         name: Option<String>,
         binders: Vec<String>,
+        inline_expr: Option<Expr>,
+        body: Vec<ViewNode>,
+        span: Span,
+    },
+    Chrome {
+        name: String,
+        body: Vec<ViewNode>,
+        span: Span,
+    },
+    WithStyle {
+        attrs: Vec<ViewAttr>,
         body: Vec<ViewNode>,
         span: Span,
     },
@@ -416,10 +608,12 @@ pub enum UnOp {
 pub enum Expr {
     Int(i64, Span),
     Float(f64, Span),
+    UnitLit(String, Span),
     Bool(bool, Span),
     Str(String, Span),
     Interpolated(Vec<Expr>, Span),
     HexColor(String, Span),
+    Anchor(String, Span),
     Null(Span),
     Ident(String, Span),
     Hole(Span),
@@ -434,6 +628,11 @@ pub enum Expr {
         right: Box<Expr>,
         span: Span,
     },
+    Coalesce {
+        left: Box<Expr>,
+        right: Box<Expr>,
+        span: Span,
+    },
     Ternary {
         cond: Box<Expr>,
         yes: Box<Expr>,
@@ -443,11 +642,32 @@ pub enum Expr {
     Field {
         base: Box<Expr>,
         field: String,
+        optional: bool,
         span: Span,
     },
     Call {
         callee: Box<Expr>,
         args: Vec<Expr>,
+        span: Span,
+    },
+    NamedArg {
+        name: String,
+        value: Box<Expr>,
+        span: Span,
+    },
+    With {
+        base: Box<Expr>,
+        fields: Vec<(String, Expr)>,
+        span: Span,
+    },
+    Match {
+        subject: Box<Expr>,
+        arms: Vec<(MatchPattern, Expr)>,
+        span: Span,
+    },
+    Lambda {
+        params: Vec<String>,
+        body: Box<Expr>,
         span: Span,
     },
     Record {
@@ -465,18 +685,25 @@ impl Expr {
         match self {
             Self::Int(_, s)
             | Self::Float(_, s)
+            | Self::UnitLit(_, s)
             | Self::Bool(_, s)
             | Self::Str(_, s)
             | Self::Interpolated(_, s)
             | Self::HexColor(_, s)
+            | Self::Anchor(_, s)
             | Self::Null(s)
             | Self::Ident(_, s)
             | Self::Hole(s)
             | Self::Unary { span: s, .. }
             | Self::Binary { span: s, .. }
+            | Self::Coalesce { span: s, .. }
             | Self::Ternary { span: s, .. }
             | Self::Field { span: s, .. }
             | Self::Call { span: s, .. }
+            | Self::NamedArg { span: s, .. }
+            | Self::With { span: s, .. }
+            | Self::Match { span: s, .. }
+            | Self::Lambda { span: s, .. }
             | Self::Record { span: s, .. }
             | Self::List { span: s, .. } => *s,
         }

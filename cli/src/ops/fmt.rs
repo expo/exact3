@@ -18,7 +18,13 @@ pub fn run(request: &Request) -> Outcome {
         }
     };
     let canonical = request.flag("canonical");
-    let formatted = if canonical {
+    let formatted = if let Some(slate_res) = contract::format_if_slate(&path, &src) {
+        slate_res.map_err(|err| contract_syntax::SyntaxError {
+            id: "slate-fmt",
+            message: err.message,
+            span: err.span,
+        })
+    } else if canonical {
         contract_syntax::fmt::format_canonical(&src)
     } else {
         contract_syntax::fmt::format(&src)

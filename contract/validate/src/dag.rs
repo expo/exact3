@@ -35,6 +35,7 @@ pub enum DagNode {
 pub enum EffectObs {
     Send(u32, String, Vec<NodeId>),
     Command(String, Vec<NodeId>),
+    Emit(u16, Vec<NodeId>),
     Refresh(u32),
     CollectionWrite(u16, NodeId),
 }
@@ -97,33 +98,67 @@ impl DagArena {
         &self.nodes[id.0]
     }
 
-    pub fn mk_ternary(&mut self, c: NodeId, t: NodeId, e: NodeId) -> NodeId {
+    pub fn mk_ternary(&mut self, c: NodeId, mut t: NodeId, mut e: NodeId) -> NodeId {
+        if t == c {
+            t = self.mk(DagNode::Bool(true));
+        } else if matches!(self.node(t), DagNode::Unary(1, x) if *x == c) {
+            t = self.mk(DagNode::Bool(false));
+        } else if let DagNode::Ternary(tc, tt, te) = *self.node(t) {
+            if tc == c {
+                t = tt;
+            } else if matches!(self.node(tc), DagNode::Unary(1, x) if *x == c) {
+                t = te;
+            }
+        }
+        if e == c {
+            e = self.mk(DagNode::Bool(false));
+        } else if matches!(self.node(e), DagNode::Unary(1, x) if *x == c) {
+            e = self.mk(DagNode::Bool(true));
+        } else if let DagNode::Ternary(ec, et, ee) = *self.node(e) {
+            if ec == c {
+                e = ee;
+            } else if matches!(self.node(ec), DagNode::Unary(1, x) if *x == c) {
+                e = et;
+            }
+        }
         if t == e {
             return t;
         }
-        match self.node(c) {
-            DagNode::Bool(true) => t,
-            DagNode::Bool(false) => e,
+        match (self.node(c), self.node(t), self.node(e)) {
+            (DagNode::Bool(true), _, _) => t,
+            (DagNode::Bool(false), _, _) => e,
+            (_, DagNode::Bool(true), DagNode::Bool(false)) => c,
+            (_, DagNode::Bool(false), DagNode::Bool(true)) => self.mk_not(c),
             _ => self.mk(DagNode::Ternary(c, t, e)),
         }
     }
 
     pub fn mk_and(&mut self, a: NodeId, b: NodeId) -> NodeId {
+        if a == b {
+            return a;
+        }
         let f = self.mk(DagNode::Bool(false));
         match (self.node(a), self.node(b)) {
             (DagNode::Bool(true), _) => b,
             (_, DagNode::Bool(true)) => a,
             (DagNode::Bool(false), _) | (_, DagNode::Bool(false)) => f,
+            (DagNode::Unary(1, x), _) if *x == b => f,
+            (_, DagNode::Unary(1, x)) if *x == a => f,
             _ => self.mk_ternary(a, b, f),
         }
     }
 
     pub fn mk_or(&mut self, a: NodeId, b: NodeId) -> NodeId {
+        if a == b {
+            return a;
+        }
         let t = self.mk(DagNode::Bool(true));
         match (self.node(a), self.node(b)) {
             (DagNode::Bool(true), _) | (_, DagNode::Bool(true)) => t,
             (DagNode::Bool(false), _) => b,
             (_, DagNode::Bool(false)) => a,
+            (DagNode::Unary(1, x), _) if *x == b => t,
+            (_, DagNode::Unary(1, x)) if *x == a => t,
             _ => self.mk_ternary(a, t, b),
         }
     }

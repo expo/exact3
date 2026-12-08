@@ -158,7 +158,7 @@ fn styled_labels_keep_their_hover_gate() -> Result<()> {
 fn styled_hover_source() -> Result<PathBuf> {
     let source = root().join("target/lane/styled-hover");
     fs::create_dir_all(&source).map_err(|error| error.to_string())?;
-    fs::copy(root().join("apps/hello/app.json"), source.join("app.json"))
+    fs::write(source.join("app.json"), fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", ""))
         .map_err(|error| error.to_string())?;
     let path = source.join("app.contract");
     fs::write(&path, include_str!("appearance/hover.contract"))

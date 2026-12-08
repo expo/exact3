@@ -9,9 +9,6 @@ use exact_plan::{Code, Opcode, Stdlib, TypeKind, Value};
 use exact_runner::machine::Instruction;
 use std::{collections::BTreeSet, rc::Rc};
 
-#[path = "lowering_legacy.rs"]
-mod legacy;
-
 type Args = Vec<Rc<Expr>>;
 type Checked<T> = Result<T, String>;
 
@@ -729,9 +726,8 @@ fn lower_at(
     if depth > 32 {
         return Err("derive depth above 32".into());
     }
-    let Ok(folded) = fold(plan, code) else {
-        return legacy::lower_at_legacy(plan, code, args, depth, checked, used);
-    };
+    let folded = fold(plan, code)
+        .map_err(|e| format!("non-SCNF bytecode refused by single-path web lowerer: {e:?}"))?;
     let mut st = LowerState::default();
     let result = lower_block(
         plan,

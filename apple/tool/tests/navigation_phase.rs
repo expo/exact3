@@ -76,7 +76,7 @@ fn source_with(template: &str, name: &str, paint: &str, cover: bool, inner: bool
             .expect("the viewport fixture needs one root");
     }
     fs::write(dir.join("app.contract"), text).unwrap();
-    fs::copy(root().join("apps/hello/app.json"), dir.join("app.json")).unwrap();
+    fs::write(dir.join("app.json"), fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", "")).unwrap();
     dir.join("app.contract")
 }
 fn oracle(source: &Path, cold: &str, steps: &[Value]) -> Vec<Value> {
@@ -1099,7 +1099,7 @@ fn law_source(tabs: usize, screens: usize) -> PathBuf {
         text = text.replacen(from, to, 1);
     }
     fs::write(dir.join("app.contract"), text).unwrap();
-    fs::copy(root().join("apps/hello/app.json"), dir.join("app.json")).unwrap();
+    fs::write(dir.join("app.json"), fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", "")).unwrap();
     dir.join("app.contract")
 }
 fn counts(row: &Value) -> [u64; 4] {

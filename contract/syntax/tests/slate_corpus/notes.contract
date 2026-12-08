@@ -1,0 +1,99 @@
+routes nav:
+  notes "/" NotesList:
+    note "/notes/:id" NoteDetail
+  notfound NotFound
+
+type Note = {
+  id: Id<Note, string>
+  title: string
+}
+
+type Draft = Clean | Editing(noteId: Id<Note, string>, text: string)
+
+source allNotes() -> Note[]:
+  url "https://notes.example/notes"
+
+source oneNote(id: Id<Note, string>) -> Note:
+  url "https://notes.example/notes/{id}"
+
+source rename(id: Id<Note, string>, title: string) -> Note:
+  url "https://notes.example/notes/{id}"
+  method "PATCH"
+  body json
+
+component Notes:
+  state draft: Draft = Draft.Clean
+  derive isOpen = nav.current.name == "note" && nav.current.params.id != ""
+  derive openId = parseId<Note, string>(nav.current.params.id)
+  derive title = match draft:
+    Clean: detail.current ? detail.value.title : ""
+    Editing(noteId, text): noteId == openId ? text : (detail.current ? detail.value.title : "")
+  load list = allNotes() keep
+  load detail = oneNote(openId) when isOpen keep
+  send saved(id: Id<Note, string>, title: string) = rename(id, title) refreshes list
+
+  provide:
+    list = list.value
+    title = title
+    saveFailed = saved.failed
+    open = open
+    home = home
+    edit = edit
+    save = save
+
+  def home():
+    go nav.notes
+
+  def open(id: Id<Note, string>):
+    go nav.note(id=id)
+
+  def edit(v: string):
+    draft = Draft.Editing(openId, v)
+
+  def save():
+    let hasDraft = match draft:
+      Clean: false
+      Editing(noteId, _): noteId == openId
+    if isOpen && (hasDraft || detail.current):
+      start saved(openId, title)
+
+  view:
+    main(navigationKey=nav.current.id, width=100%, height=100%):
+      outlet
+
+component NotesList:
+  inject:
+    list: Note[]
+    open: event(Id<Note, string>)
+
+  view:
+    column(position="absolute", inset=0, testId="list"):
+      for n in list key=n.id:
+        button(press=open(n.id), appearance="none", testId="row-" + formatId(n.id)):
+          text(n.title, color="note.ink", testId="title-" + formatId(n.id))
+
+component NoteDetail:
+  inject:
+    title: string
+    saveFailed: bool
+    edit: event(string)
+    save: event()
+
+  view:
+    column(position="absolute", inset=0, gap=8):
+      input(value=title, input=edit, aria-label="Title", testId="title")
+      button(press=save, testId="save"):
+        text "Save"
+      if saveFailed:
+        text("The note couldn't be saved.", testId="error")
+
+component NotFound(url: string):
+  inject:
+    home: event()
+
+  view:
+    column(position="absolute", inset=0, gap=8, testId="not-found"):
+      h1("Page not found", testId="not-found-title")
+      text("There is no page at " + url + ".", testId="not-found-message")
+      button(press=home, testId="not-found-home"):
+        text "Home"

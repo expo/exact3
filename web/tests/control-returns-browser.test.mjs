@@ -9,7 +9,7 @@ import {tool} from '../../tools/browser/paths.mjs';
 const exact = process.env.EXACT_BIN === undefined
   ? tool(resolve(import.meta.dir, '../..'), 'exact', ['-p', 'exact-cli', '--bin', 'exact'])
   : resolve(process.env.EXACT_BIN);
-const config = readFileSync('apps/hello/app.json');
+const config = readFileSync('apps/hello/app.json', 'utf8').replace('  "contractEdition": "slate-1",\n', '');
 const states = {
   controlled: 'input value=draft input=edit',
   unbound: 'input input=edit',

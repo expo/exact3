@@ -866,8 +866,8 @@ fn zero_bloat_hello_parity() {
     let hello_bytes = hello_plan.encode();
     assert_eq!(
         hello_bytes.len(),
-        250,
-        "apps/hello plan byte ratchet regressed: got {} bytes (expected 250 on Format 7)",
+        228,
+        "apps/hello plan byte ratchet regressed: got {} bytes (expected 228 on Slate v1 Format 7)",
         hello_bytes.len()
     );
 

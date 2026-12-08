@@ -126,7 +126,7 @@ fn publish_fixture(
 ) -> Result<Product> {
     let dir = build::product_directory("completed-field-fixture");
     fs::create_dir_all(&dir).unwrap();
-    fs::copy(root().join("apps/hello/app.json"), dir.join("app.json")).unwrap();
+    fs::write(dir.join("app.json"), fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", "")).unwrap();
     let source = dir.join("app.contract");
     let mut fixture = include_str!("completed.contract").to_owned();
     if !submit {

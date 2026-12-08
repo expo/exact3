@@ -188,20 +188,54 @@ pub fn emit_pure_expr<S: CodeSymbols>(
         }
         DefExpr::Field(base, field) => {
             emit_pure_expr(base, syms, locals, dirty_slots, asm);
-            if field == "length" {
-                asm.call(exact_plan::Stdlib::Length);
-            } else {
-                asm.field(0);
+            match field.as_str() {
+                "length" => {
+                    asm.call(exact_plan::Stdlib::Length);
+                }
+                "scalars" => {
+                    asm.call(exact_plan::Stdlib::Scalars);
+                }
+                "utf16Length" => {
+                    asm.call(exact_plan::Stdlib::Utf16Length);
+                }
+                "utf8Bytes" => {
+                    asm.call(exact_plan::Stdlib::Utf8Bytes);
+                }
+                _ => {
+                    asm.field(0);
+                }
             }
         }
         DefExpr::Call(name, args) => {
             for a in args {
                 emit_pure_expr(a, syms, locals, dirty_slots, asm);
             }
-            if name == "trim" {
-                asm.call(exact_plan::Stdlib::Trim);
-            } else if args.is_empty() {
-                asm.simple(Opcode::Unit);
+            match name.as_str() {
+                "trim" => {
+                    asm.call(exact_plan::Stdlib::Trim);
+                }
+                "clamp" => {
+                    asm.call(exact_plan::Stdlib::Clamp);
+                }
+                "round" => {
+                    asm.call(exact_plan::Stdlib::Round);
+                }
+                "IntToFloat" => {
+                    asm.simple(Opcode::IntToFloat);
+                }
+                "truncToInt" => {
+                    asm.float_to_int(0);
+                }
+                "roundToInt" => {
+                    asm.float_to_int(1);
+                }
+                "floorToInt" => {
+                    asm.float_to_int(2);
+                }
+                _ if args.is_empty() => {
+                    asm.simple(Opcode::Unit);
+                }
+                _ => {}
             }
         }
         DefExpr::List(items) => {
@@ -383,6 +417,64 @@ fn emit_stmt_seq<S: CodeSymbols>(
                 dirty.extend(then_dirty);
                 dirty.extend(else_dirty);
             }
+            DefStmt::IfLet {
+                name,
+                expr,
+                then_body,
+                else_body,
+            } => {
+                let else_lbl = asm.label();
+                let end_lbl = asm.label();
+                emit_pure_expr(expr, syms, user_locals, dirty, asm);
+                asm.jump_if_none(else_lbl);
+                asm.bind_local();
+                let bound_loc = *active_locals;
+                *active_locals += 1;
+
+                let before_then = *active_locals;
+                let mut then_locals = user_locals.clone();
+                then_locals.insert(name.clone(), bound_loc);
+                let mut then_dirty = dirty.clone();
+                emit_stmt_seq(
+                    then_body,
+                    syms,
+                    slot_locals,
+                    ret_local,
+                    &mut then_locals,
+                    &mut then_dirty,
+                    active_locals,
+                    asm,
+                );
+                while *active_locals > before_then {
+                    asm.drop_local();
+                    *active_locals -= 1;
+                }
+                asm.drop_local();
+                *active_locals -= 1;
+                asm.jump(end_lbl);
+
+                asm.place(else_lbl);
+                let before_else = *active_locals;
+                let mut else_locals = user_locals.clone();
+                let mut else_dirty = dirty.clone();
+                emit_stmt_seq(
+                    else_body,
+                    syms,
+                    slot_locals,
+                    ret_local,
+                    &mut else_locals,
+                    &mut else_dirty,
+                    active_locals,
+                    asm,
+                );
+                while *active_locals > before_else {
+                    asm.drop_local();
+                    *active_locals -= 1;
+                }
+                asm.place(end_lbl);
+                dirty.extend(then_dirty);
+                dirty.extend(else_dirty);
+            }
             DefStmt::Return(_) => {
                 if let Some(rl) = ret_local {
                     asm.bool(true);
@@ -423,6 +515,11 @@ fn collect_stmt_effects(stmts: &[DefStmt], written: &mut BTreeSet<String>, has_r
                 written.insert(target.clone());
             }
             DefStmt::If {
+                then_body,
+                else_body,
+                ..
+            }
+            | DefStmt::IfLet {
                 then_body,
                 else_body,
                 ..

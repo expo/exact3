@@ -31,7 +31,7 @@ fn fixture(run: &str, rows: usize, images: bool) -> Result<PathBuf> {
 
 fn write_fixture(dir: PathBuf, source: &str) -> Result<PathBuf> {
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    fs::copy(root().join("apps/hello/app.json"), dir.join("app.json"))
+    fs::write(dir.join("app.json"), fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", ""))
         .map_err(|e| e.to_string())?;
     let path = dir.join("app.contract");
     fs::write(&path, source).map_err(|e| e.to_string())?;

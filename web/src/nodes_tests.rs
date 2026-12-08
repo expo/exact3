@@ -340,7 +340,7 @@ fn nodes_cases_for_browser() {
         temp.join("app.contract"),
     )
     .unwrap();
-    std::fs::copy(root().join("apps/hello/app.json"), temp.join("app.json")).unwrap();
+    std::fs::write(temp.join("app.json"), std::fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", "")).unwrap();
     let out = temp.join("site");
     let built = crate::build(&crate::Build {
         app: temp.clone(),

@@ -380,10 +380,7 @@ fn seeded_page_baseline_names_changed_page_and_bless_command() {
     recorded_directory_checks();
     let expected = publication_hashes("apps/hello");
     let seed = tempfile::tempdir().unwrap();
-    std::fs::copy(
-        root().join("apps/hello/app.json"),
-        seed.path().join("app.json"),
-    )
+    std::fs::write(seed.path().join("app.json"), std::fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", ""))
     .unwrap();
     std::fs::write(
         seed.path().join("app.contract"),

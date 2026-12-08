@@ -35,10 +35,7 @@ fn source(fit: &str, paint: bool) -> PathBuf {
     );
     let path = directory.join("app.contract");
     fs::write(&path, contract).unwrap();
-    fs::copy(
-        root().join("apps/hello/app.json"),
-        directory.join("app.json"),
-    )
+    fs::write(directory.join("app.json"), fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", ""))
     .unwrap();
     path
 }

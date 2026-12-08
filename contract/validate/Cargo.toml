@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+contract-slate = { path = "../slate" }
 contract-syntax = { path = "../syntax" }
 exact-plan = { path = "../../plan" }
 serde = { version = "1", features = ["derive"] }

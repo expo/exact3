@@ -1,0 +1,376 @@
+(*
+ * Contract Slate v1 (edition "slate-1") — Complete Normative EBNF Grammar
+ * Governs: contract/syntax/, contract/slate/, apps/ (LLP 1229.001 D1)
+ *
+ * Lexical & Indentation Rules:
+ *   - Block indentation is strictly +2 ASCII spaces per INDENT level.
+ *   - Tabs, odd columns, indent jumps != +2, empty trailing `:` at EOF, and
+ *     single-line blocks (`if flag: p "x"`, `row: p "x"`) are hard errors.
+ *   - Trailing `:` at bracket depth 0 opens a non-empty indented block (>= 1 item).
+ *   - Trailing `=` admits one +2-indented continuation expression on the next line
+ *     (including `match expr:` expression blocks).
+ *   - Four named mid-line `:` positions:
+ *       (1) type annotations (`x: T`)
+ *       (2) ternaries (`c ? a : b`)
+ *       (3) brace-delimited record types/literals/updates (`{ a: int }`, `{ a: 1 }`, `x with { a: 2 }`)
+ *       (4) single-line `match` expression arms (`ok v: v.title`, `"featured": t("...")`)
+ *   - Comments use `//` exclusively; `#` at column 0 is a hard error with 1-turn fix.
+ *   - Isolated `/-` slashdash discards one item/node and its indented subtree.
+ *   - Purely lexical `#hex` vs `#id` disambiguation:
+ *       * `#hex` (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`) is valid ONLY in style-value
+ *         positions (`style:`, `tokens:`, and presentation prop literals on elements).
+ *         General expressions use `Color("#...")` or a named design token.
+ *       * `#id` (`HashWord`, admitting numeric-starting anchors like `#2fa`) is valid
+ *         strictly glued to a tag head (`button#save`), after `focus` (`focus #save`),
+ *         and in anchor-typed attributes (`aria-describedby`, `aria-labelledby`,
+ *         `aria-controls`, `for`, including inside `? :` and `??`).
+ *   - Whitespace between a tag head and `(props)` (`button (press=save)`) is refused.
+ *   - Unknown string escapes (anything other than \", \\, \n, \t, \r, \$, \{, \})
+ *     and unescaped `${` in strings are refused.
+ *   - Physical units touching a number (e.g. `12px`, `300ms`, `2ch`, `1lh`) must belong
+ *     to the closed unit table (`px`, `ms`, `s`, `deg`, `rem`, `em`, `vh`, `vw`, `dvh`,
+ *     `dvw`, `fr`, `ch`, `lh`); invalid suffixes such as `16pxx` are refused at lex time.
+ *   - Contextual keywords: top-level declaration keywords (`collection`, `routes`, `style`,
+ *     `shape`, `component`, `api`, `source`, `type`, `enum`, `preview`, `assert`, `test`,
+ *     `use`, `export`) and statement-head verbs (`go`, `replace`, `back`, `reload`, `reset`,
+ *     `focus`, `start`, `emit`) remain valid identifiers outside their head positions.
+ *   - Hard reserved keywords: `true`, `false`, `null`, `if`, `elif`, `else`, `for`, `in`,
+ *     `match`, `let`, `return`, `abort`, `when`, `where`, `with`, `fn`, `def`.
+ *)
+
+(* ========================================================================= *)
+(* Module & Top-Level Items                                                  *)
+(* ========================================================================= *)
+
+Module        ::= (NEWLINE | TopItem | SlashDashItem)* EOF
+
+TopItem       ::= UseDecl
+                | TypeDecl
+                | EnumDecl
+                | CollectionDecl
+                | RouteDecl
+                | ApiDecl
+                | SourceDecl
+                | StyleDecl
+                | TokensDecl
+                | FnDecl
+                | CompDecl
+                | PreviewDecl
+                | AssertDecl
+                | TestDecl
+                | MediaAssetDecl
+                | PropertyDecl
+
+SlashDashItem ::= "/-" RawLine (NEWLINE INDENT RawBlock DEDENT)?
+
+UseDecl       ::= "use" (Ident | "{" Ident ("," Ident)* ","? "}") "from" StringLit NEWLINE
+
+(* ========================================================================= *)
+(* Types, Enums, Collections                                                 *)
+(* ========================================================================= *)
+
+TypeDecl      ::= "export"? "type" UpperIdent "=" TypeBody NEWLINE
+
+TypeBody      ::= RecordType
+                | SumType
+                | TypeExpr ("where" RefinementPred)?
+
+RecordType    ::= "{" (RecordField ("," RecordField)* ","?)? "}"
+RecordField   ::= FieldNum? Ident ":" TypeExpr ("where" RefinementPred)?
+FieldNum      ::= "@" IntLit
+
+SumType       ::= SumVariant ("|" SumVariant)*
+                | NEWLINE INDENT ("|"? SumVariant NEWLINE)+ DEDENT
+SumVariant    ::= StringLit
+                | UpperIdent ("(" TypedParamList? ")")?
+
+EnumDecl      ::= "export"? "enum" UpperIdent "=" SumType NEWLINE
+
+TypeExpr      ::= BaseType ("?" | "[" IntLit? "]")*
+BaseType      ::= "int" | "float" | "bool" | "string" | "unit"
+                | "Color" | "Style" | "Url"
+                | "Id" "<" UpperIdent "," ("string" | "int") ">"
+                | "event" ("(" (TypeExpr ("," TypeExpr)* ","?)? ")")?
+                | RecordType
+                | StringLit ("|" StringLit)+
+                | UpperIdent
+
+RefinementPred ::= Expr ".." Expr
+                 | "!" "isEmpty"
+                 | "length" "<=" IntLit
+
+CollectionDecl ::= "collection" Ident ":" UpperIdent "key" Ident "origin"?
+                   (NEWLINE | ":" NEWLINE INDENT CollectionClause+ DEDENT)
+CollectionClause ::= "order" "(" OrderField ("," OrderField)* ")" NEWLINE
+                   | "partition" "account" "keep-sealed"? NEWLINE
+                   | "row" "="? UpperIdent NEWLINE
+                   | "key" "="? Ident NEWLINE
+OrderField     ::= Ident ("asc" | "desc")?
+
+(* ========================================================================= *)
+(* Routing                                                                   *)
+(* ========================================================================= *)
+
+RouteDecl     ::= "routes" Ident ":" NEWLINE INDENT RouteItem+ DEDENT
+RouteItem     ::= TabRoute | ChildRoute | Redirect | NotFound
+TabRoute      ::= "tab" Ident StringLit RouteTarget? RouteAttrs (RouteBlock | NEWLINE)
+ChildRoute    ::= Ident StringLit RouteTarget? RouteAttrs (RouteBlock | NEWLINE)
+RouteTarget   ::= UpperIdent ("(" RouteArg ("," RouteArg)* ")")?
+RouteArg      ::= Ident ("=" Expr)?
+RouteAttrs    ::= ("render" "=" ("build" | "request"))?
+                  ("presentation" "=" ("push" | "modal" | "sheet" | "split"))?
+RouteBlock    ::= ":" NEWLINE INDENT ChildRoute+ DEDENT
+Redirect      ::= "redirect" StringLit "->" Ident NEWLINE
+NotFound      ::= "notfound" RouteTarget? RouteAttrs NEWLINE
+
+(* ========================================================================= *)
+(* APIs & Sources                                                            *)
+(* ========================================================================= *)
+
+ApiDecl       ::= "api" Ident ":" NEWLINE INDENT ApiMember+ DEDENT
+ApiMember     ::= SourceProp | SourceDecl
+
+SourceDecl    ::= "source" Ident "(" TypedParamList? ")" ("->" TypeExpr)?
+                  ("as" "remote" ("X3RS" | "X3WD"))?
+                  (":" NEWLINE INDENT SourceProp+ DEDENT | NEWLINE)
+SourceProp    ::= "url" "="? StringLit NEWLINE
+                | "method" "="? StringLit NEWLINE
+                | "header" StringLit StringLit NEWLINE
+                | "body" ("json" | StringLit | Expr) NEWLINE
+                | "pointer" "="? StringLit NEWLINE
+                | "as" "remote" ("X3RS" | "X3WD") NEWLINE
+
+(* ========================================================================= *)
+(* Styles & Tokens                                                           *)
+(* ========================================================================= *)
+
+StyleDecl     ::= "export"? "style" StyleName ("(" TypedParamList? ")")?
+                  ("=" StyleBase "with")? ":" NEWLINE INDENT StyleItem+ DEDENT
+StyleName     ::= UpperIdent | Ident
+StyleBase     ::= StyleName ("(" ArgList? ")")?
+
+StyleItem     ::= StyleProp
+                | StatePseudo ":" NEWLINE INDENT StyleProp+ DEDENT
+                | "when" Expr ":" NEWLINE INDENT StyleProp+ DEDENT
+                | SlashDashItem
+StatePseudo   ::= "hover" | "focus" | "focus-visible" | "pressed" | "active" | "disabled" | "checked" | "placeholder"
+StyleProp     ::= Ident "=" StyleValue NEWLINE
+
+TokensDecl    ::= "tokens" ":" NEWLINE INDENT (Ident "=" StyleValue NEWLINE)+ DEDENT
+
+(* ========================================================================= *)
+(* Pure Functions                                                            *)
+(* ========================================================================= *)
+
+FnDecl        ::= "export"? "fn" Ident "(" TypedParamList? ")" ("->" TypeExpr)?
+                  ("=" (Expr NEWLINE | NEWLINE INDENT Expr NEWLINE DEDENT)
+                   | ":" NEWLINE INDENT PureStmt+ DEDENT)
+
+PureStmt      ::= "let" Ident (":" TypeExpr)? "=" Expr NEWLINE
+                | "if" Expr ":" NEWLINE INDENT PureStmt+ DEDENT
+                  ("elif" Expr ":" NEWLINE INDENT PureStmt+ DEDENT)*
+                  ("else" ":" NEWLINE INDENT PureStmt+ DEDENT)?
+                | "if" "let" Ident "=" Expr ":" NEWLINE INDENT PureStmt+ DEDENT
+                  ("else" ":" NEWLINE INDENT PureStmt+ DEDENT)?
+                | "match" Expr ":" NEWLINE INDENT MatchArm+ DEDENT
+                | "return" Expr? NEWLINE
+                | Expr NEWLINE
+
+(* ========================================================================= *)
+(* Components & Members                                                      *)
+(* ========================================================================= *)
+
+CompDecl      ::= "export"? "component" UpperIdent ("(" PropParamList? ")")? ":"
+                  NEWLINE INDENT CompMember+ DEDENT
+
+PropParamList ::= PropParam ("," PropParam)* ","?
+PropParam     ::= Ident ":" TypeExpr ("where" RefinementPred)? ("=" Expr)?
+
+CompMember    ::= StateDecl
+                | DeriveDecl
+                | LoadDecl
+                | SendDecl
+                | OnDecl
+                | ProvideDecl
+                | InjectDecl
+                | TaskDecl
+                | DefDecl
+                | FragmentDecl
+                | StyleDecl
+                | ViewDecl
+                | SlashDashItem
+
+StateDecl     ::= StateHome Ident KeyAttr? (":" TypeExpr ("where" RefinementPred)?)? "="
+                  (Expr NEWLINE | NEWLINE INDENT Expr NEWLINE DEDENT)
+StateHome     ::= "state" | "url" | "entry" | "session" | "persist"
+KeyAttr       ::= "key" "=" StringLit
+
+DeriveDecl    ::= "derive" Ident (":" TypeExpr)? "="
+                  (Expr NEWLINE | NEWLINE INDENT Expr NEWLINE DEDENT)
+
+LoadDecl      ::= "load" Ident "=" SourceRef "(" ArgList? ")" ("when" Expr)? "keep"? NEWLINE
+
+SendDecl      ::= "send" Ident "(" TypedParamList? ")" "=" SourceRef "(" ArgList? ")"
+                  SendModifier* (":" NEWLINE INDENT SendClause+ DEDENT | NEWLINE)
+SourceRef     ::= Ident ("." Ident)?
+SendModifier  ::= "exclusive"
+                | "latest"
+                | "queue" ("(" QueueArg ("," QueueArg)* ")")?
+                | "refreshes" Ident ("," Ident)*
+QueueArg      ::= "cap" "=" IntLit
+                | "key" "=" Expr
+SendClause    ::= "optimistic" ":" NEWLINE INDENT (Ident "=" Expr NEWLINE)+ DEDENT
+
+OnDecl        ::= "on" OnTarget ("(" Ident ("," Ident)* ")")? ":"
+                  NEWLINE INDENT HandlerStmt+ DEDENT
+OnTarget      ::= "mount" | Ident "." ("ok" | "err" | "sent" | "settled")
+
+ProvideDecl   ::= "provide" ":" NEWLINE INDENT (Ident "=" Expr NEWLINE)+ DEDENT
+InjectDecl    ::= "inject" ":" NEWLINE INDENT (Ident ":" TypeExpr NEWLINE)+ DEDENT
+
+TaskDecl      ::= "task" Ident ("when" Expr)? ("key" "=" Expr)? ":"
+                  NEWLINE INDENT TaskStmt+ DEDENT
+TaskStmt      ::= ("after" | "every") "(" Expr "," Ident ")" NEWLINE
+                | "mount" "(" Ident ")" NEWLINE
+
+DefDecl       ::= "def" Ident "(" TypedParamList? ")" ("when" Expr)? ":"
+                  NEWLINE INDENT HandlerStmt+ DEDENT
+
+FragmentDecl  ::= "fragment" UpperIdent ("(" TypedParamList? ")")? ":"
+                  NEWLINE INDENT ViewNode+ DEDENT
+
+ViewDecl      ::= "view" ":" NEWLINE INDENT ViewNode+ DEDENT
+
+(* ========================================================================= *)
+(* Handler Statements                                                        *)
+(* ========================================================================= *)
+
+HandlerStmt   ::= "let" Ident (":" TypeExpr)? "=" Expr NEWLINE
+                | Ident "=" Expr NEWLINE
+                | "if" "let" Ident "=" Expr ":" NEWLINE INDENT HandlerStmt+ DEDENT
+                  ("else" ":" NEWLINE INDENT HandlerStmt+ DEDENT)?
+                | "if" Expr ":" NEWLINE INDENT HandlerStmt+ DEDENT
+                  ("elif" Expr ":" NEWLINE INDENT HandlerStmt+ DEDENT)*
+                  ("else" ":" NEWLINE INDENT HandlerStmt+ DEDENT)?
+                | "match" Expr ":" NEWLINE INDENT HandlerMatchArm+ DEDENT
+                | "start" Ident "(" ArgList? ")" NEWLINE
+                | "emit" Ident "(" ArgList? ")" NEWLINE
+                | "go" UpperIdent ("(" ArgList? ")")? NEWLINE
+                | "replace" UpperIdent ("(" ArgList? ")")? NEWLINE
+                | "back" NEWLINE
+                | "reload" Ident NEWLINE
+                | "reset" Ident NEWLINE
+                | "focus" HashWord NEWLINE
+                | "return" Expr? NEWLINE
+                | "abort" NEWLINE
+                | Expr NEWLINE
+                | SlashDashItem
+
+HandlerMatchArm ::= MatchPattern ":" NEWLINE INDENT HandlerStmt+ DEDENT
+
+(* ========================================================================= *)
+(* Views, Props, and Presentation Values                                     *)
+(* ========================================================================= *)
+
+ViewNode      ::= ElementNode
+                | ComponentNode
+                | ViewIf
+                | ViewFor
+                | ViewMatch
+                | SlotOutlet
+                | SlotFill
+                | ChromeFill
+                | WithStyle
+                | ViewLet
+                | "?" NEWLINE
+                | SlashDashItem
+
+ElementNode   ::= LowerIdent HashWord? ("(" PropArgList? ")")? InlineContent?
+                  (":" NEWLINE INDENT ViewNode+ DEDENT | NEWLINE)
+ComponentNode ::= UpperIdent HashWord? ("(" PropArgList? ")")?
+                  (":" NEWLINE INDENT ViewNode+ DEDENT | NEWLINE)
+InlineContent ::= "=" Expr | StringLit
+
+PropArgList   ::= PropArg ("," PropArg)* ","?
+PropArg       ::= Ident ("=" PropValue)?
+
+PropValue     ::= AnchorValue       (* when prop is aria-describedby|aria-labelledby|aria-controls|for *)
+                | StyleValue        (* when prop is a kernel presentation style prop *)
+                | Expr              (* structural, event, a11y, and component props *)
+
+AnchorValue   ::= HashWord | Expr   (* supports HashWord inside `? :` and `??` *)
+StyleValue    ::= HexColor | NumberUnit | StyleKeyword | Expr
+
+ViewIf        ::= "if" "let" Ident "=" Expr ":" NEWLINE INDENT ViewNode+ DEDENT
+                  ("else" ":" NEWLINE INDENT ViewNode+ DEDENT)?
+                | "if" Expr ":" NEWLINE INDENT ViewNode+ DEDENT
+                  ("elif" Expr ":" NEWLINE INDENT ViewNode+ DEDENT)*
+                  ("else" ":" NEWLINE INDENT ViewNode+ DEDENT)?
+
+ViewFor       ::= "for" Ident ("," Ident)? "in" Expr "key" "=" Expr ":"
+                  NEWLINE INDENT ViewNode+ DEDENT
+                  ("empty" ":" NEWLINE INDENT ViewNode+ DEDENT)?
+
+ViewMatch     ::= "match" Expr ":" NEWLINE INDENT ViewMatchArm+ DEDENT
+ViewMatchArm  ::= MatchPattern ":" NEWLINE INDENT ViewNode+ DEDENT
+
+SlotOutlet    ::= "slot" Ident? ("(" PropArgList? ")")?
+                  (":" NEWLINE INDENT ViewNode+ DEDENT | NEWLINE)
+SlotFill      ::= "fill" Ident? ("(" Ident ("," Ident)* ")")?
+                  ("=" (Expr NEWLINE | NEWLINE INDENT Expr NEWLINE DEDENT)
+                   | ":" NEWLINE INDENT ViewNode+ DEDENT)
+ChromeFill    ::= "chrome" Ident ":" NEWLINE INDENT ViewNode+ DEDENT
+WithStyle     ::= "with" "style" "(" PropArgList ")" ":" NEWLINE INDENT ViewNode+ DEDENT
+ViewLet       ::= "let" Ident "=" Expr NEWLINE
+
+(* ========================================================================= *)
+(* Expressions                                                               *)
+(* ========================================================================= *)
+
+Expr          ::= MatchExpr | LambdaExpr | TernaryExpr
+MatchExpr     ::= "match" Expr ":" NEWLINE INDENT MatchArm+ DEDENT
+MatchArm      ::= MatchPattern ":" (Expr NEWLINE | NEWLINE INDENT Expr NEWLINE DEDENT)
+MatchPattern  ::= "_"
+                | StringLit
+                | IntLit
+                | "true" | "false" | "null"
+                | ("ok" | "err" | "pending" | "refreshing" | "stale" | "idle")
+                  (Ident ("," Ident)*)?
+                | UpperIdent ("(" MatchPattern ("," MatchPattern)* ")")?
+                | Ident
+
+LambdaExpr    ::= (Ident | "(" (Ident ("," Ident)*)? ")") "=>" Expr
+TernaryExpr   ::= CoalesceExpr ("?" Expr ":" Expr)?
+CoalesceExpr  ::= OrExpr ("??" OrExpr)*
+OrExpr        ::= AndExpr ("||" AndExpr)*
+AndExpr       ::= CmpExpr ("&&" CmpExpr)*
+CmpExpr       ::= AddExpr (("==" | "!=" | "<" | "<=" | ">" | ">=") AddExpr)*
+AddExpr       ::= MulExpr (("+" | "-") MulExpr)*
+MulExpr       ::= UnaryExpr (("*" | "/" | "%" | "div" | "rem") UnaryExpr)*
+UnaryExpr     ::= ("-" | "!") UnaryExpr | PostfixExpr
+PostfixExpr   ::= PrimaryExpr
+                  ("." Ident
+                   | "?." Ident
+                   | "(" ArgList? ")"
+                   | "with" "{" (Ident ":" Expr ("," Ident ":" Expr)* ","?)? "}")*
+
+PrimaryExpr   ::= IntLit | FloatLit | StringLit | "true" | "false" | "null" | "?"
+                | Ident
+                | "(" Expr ")"
+                | "[" (Expr ("," Expr)* ","?)? "]"
+                | "{" (Ident ":" Expr ("," Ident ":" Expr)* ","?)? "}"
+
+ArgList       ::= Arg ("," Arg)* ","?
+Arg           ::= (Ident "=")? Expr
+TypedParamList ::= TypedParam ("," TypedParam)* ","?
+TypedParam    ::= Ident ":" TypeExpr ("where" RefinementPred)?
+
+(* ========================================================================= *)
+(* Previews, Asserts, Tests, Assets, Properties                              *)
+(* ========================================================================= *)
+
+PreviewDecl   ::= "preview" StringLit? ":" NEWLINE INDENT ViewNode+ DEDENT
+AssertDecl    ::= "assert" Expr NEWLINE
+TestDecl      ::= "test" StringLit ":" NEWLINE INDENT TestStep+ DEDENT
+MediaAssetDecl ::= ("font" | "sound" | "keyframes" | "color-profile" | "theme" | "atom" | "decoration") RawBlock
+PropertyDecl  ::= ("always" | "never" | "after") RawBlock

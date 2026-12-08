@@ -1,7 +1,20 @@
 //! Contract Slate top-level and component declaration parser (`LLP 1225.000` D1).
 
 use crate::cst::*;
-use contract_hir_api::{ModuleId, Span};
+use contract_hir_api::ModuleId;
+
+/// Grammatical expression mode enforcing purely lexical `#hex` vs `#id` disambiguation
+/// (`LLP 1229.001` D1.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ExprMode {
+    /// General expression: raw `#word` is refused (`S013`, use `Color("#...")`).
+    General,
+    /// Style-value position (`style:`, `tokens:`, presentation prop): `#hex` and units admitted.
+    StyleValue,
+    /// Anchor-typed prop (`aria-describedby`, `aria-labelledby`, `aria-controls`, `for`):
+    /// `#id` (`HashWord`) admitted directly and inside `? :` / `??`.
+    AnchorProp,
+}
 
 pub(crate) fn parse_tokens(
     module: ModuleId,
@@ -121,19 +134,25 @@ impl Parser {
             module: self.module,
             uses: Vec::new(),
             types: Vec::new(),
+            enums: Vec::new(),
+            routes: Vec::new(),
+            apis: Vec::new(),
             sources: Vec::new(),
             collections: Vec::new(),
             styles: Vec::new(),
+            tokens: Vec::new(),
             pure_fns: Vec::new(),
             components: Vec::new(),
             asserts: Vec::new(),
             previews: Vec::new(),
+            tests: Vec::new(),
         };
         loop {
             self.skip_newlines();
             if self.peek().kind == TokenKind::Eof {
                 break;
             }
+            let loop_start = self.pos;
             if self.eat(TokenKind::SlashDash) {
                 self.skip_slashdash();
                 continue;
@@ -151,25 +170,55 @@ impl Parser {
                         m.types.push(t);
                     }
                 }
+                "enum" => {
+                    if let Some(e) = self.parse_enum_decl(exported) {
+                        m.enums.push(e);
+                    }
+                }
+                "routes" => {
+                    if let Some(r) = self.parse_routes_decl() {
+                        m.routes.push(r);
+                    }
+                }
+                "api" => {
+                    if let Some(a) = self.parse_api_decl() {
+                        m.apis.push(a);
+                    }
+                }
                 "source" => {
-                    if let Some(s) = self.parse_source_decl() {
+                    if let Some(s) = self.parse_source_decl_full() {
                         m.sources.push(s);
                     }
                 }
                 "collection" => {
-                    if let Some(c) = self.parse_collection_decl() {
+                    if let Some(c) = self.parse_collection_decl_full() {
                         m.collections.push(c);
                     }
                 }
                 "style" => {
-                    if let Some(st) = self.parse_style_decl() {
+                    if let Some(st) = self.parse_style_decl(exported) {
                         m.styles.push(st);
                     }
                 }
-                "def" => {
-                    if let Some(d) = self.parse_def_decl(exported) {
-                        m.pure_fns.push(d);
+                "tokens" => {
+                    m.tokens.extend(self.parse_tokens_decl());
+                }
+                "fn" => {
+                    if let Some(f) = self.parse_fn_decl(exported) {
+                        m.pure_fns.push(f);
                     }
+                }
+                "def" => {
+                    let span = self.peek().span;
+                    self.diags.push(
+                        SlateDiag::new(
+                            "S014",
+                            "top-level pure functions use `fn`, not `def` (`def` is for effectful component handlers)",
+                            span,
+                        )
+                        .with_fix("replace `def` with `fn`"),
+                    );
+                    self.skip_slashdash();
                 }
                 "component" => {
                     if let Some(c) = self.parse_component_decl(exported) {
@@ -192,6 +241,20 @@ impl Parser {
                     self.skip_slashdash();
                     m.previews.push(PreviewDecl { name, span });
                 }
+                "test" => {
+                    let span = self.bump().span;
+                    let name = if self.peek().kind == TokenKind::Str {
+                        self.bump().text
+                    } else {
+                        String::new()
+                    };
+                    self.skip_slashdash();
+                    m.tests.push(TestDecl { name, span });
+                }
+                "font" | "sound" | "keyframes" | "color-profile" | "theme" | "atom"
+                | "decoration" | "always" | "never" | "after" => {
+                    self.skip_slashdash();
+                }
                 _ => {
                     let tok = self.bump();
                     self.diags.push(SlateDiag::new(
@@ -201,6 +264,9 @@ impl Parser {
                     ));
                     self.skip_slashdash();
                 }
+            }
+            if self.pos == loop_start && self.peek().kind != TokenKind::Eof {
+                self.bump();
             }
         }
         m
@@ -254,7 +320,27 @@ impl Parser {
             return None;
         }
         self.expect(TokenKind::Eq, "`=`");
-        let body = self.parse_type_expr();
+        // Indented sum type (`type Draft =\n  | Clean\n  | Editing(...)`) or inline sum/record/alias.
+        let body = if self.peek().kind == TokenKind::Newline {
+            let variants = self.parse_sum_variants();
+            TypeExpr::Sum(variants)
+        } else if self.peek().kind == TokenKind::Pipe {
+            TypeExpr::Sum(self.parse_sum_variants())
+        } else if self.peek().kind == TokenKind::Str && self.peek_at(1).kind == TokenKind::Pipe {
+            TypeExpr::Sum(self.parse_sum_variants())
+        } else if self.peek().kind == TokenKind::Ident
+            && self
+                .peek()
+                .text
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_uppercase())
+            && matches!(self.peek_at(1).kind, TokenKind::Pipe | TokenKind::LParen)
+        {
+            TypeExpr::Sum(self.parse_sum_variants())
+        } else {
+            self.parse_type_expr()
+        };
         self.skip_newlines();
         Some(TypeDecl {
             exported,
@@ -265,9 +351,11 @@ impl Parser {
     }
 
     pub(crate) fn parse_type_expr(&mut self) -> TypeExpr {
-        let base = if self.eat(TokenKind::LBrace) {
+        let mut ty = if self.eat(TokenKind::LBrace) {
             let mut fields = Vec::new();
             while self.peek().kind != TokenKind::RBrace && self.peek().kind != TokenKind::Eof {
+                let before = self.pos;
+                let _ = self.eat(TokenKind::FieldNum);
                 let fname = self.expect_ident("record field name");
                 if self.peek().kind == TokenKind::Eq {
                     let tok = self.bump();
@@ -280,12 +368,24 @@ impl Parser {
                 }
                 let fty = self.parse_type_expr();
                 fields.push((fname, fty));
-                if !self.eat(TokenKind::Comma) {
-                    break;
+                self.eat(TokenKind::Comma);
+                if self.pos == before {
+                    self.bump();
                 }
             }
             self.expect(TokenKind::RBrace, "`}`");
             TypeExpr::Record(fields)
+        } else if self.peek().kind == TokenKind::Str {
+            let first = self.bump().text;
+            let mut variants = vec![SumVariant::StringLit(first)];
+            while self.eat(TokenKind::Pipe) {
+                let s = self
+                    .expect(TokenKind::Str, "string literal enum variant")
+                    .map(|t| t.text)
+                    .unwrap_or_default();
+                variants.push(SumVariant::StringLit(s));
+            }
+            TypeExpr::Sum(variants)
         } else if self.eat_kw("event") {
             let mut params = Vec::new();
             if self.eat(TokenKind::LParen) {
@@ -299,117 +399,91 @@ impl Parser {
             }
             TypeExpr::Event(params)
         } else {
+            let name_tok = self.peek().clone();
             let name = self.expect_ident("type name");
-            if (name == "List" || name == "list") && self.eat(TokenKind::Lt) {
+            if self.peek().kind == TokenKind::Dot && self.peek_at(1).text == "id" {
+                let dot_span = self.bump().span;
+                self.bump(); // `id`
+                self.diags.push(
+                    SlateDiag::new(
+                        "S019",
+                        format!("`{name}.id` is retired in Slate v1; use `Id<{name}, string>` or `Id<{name}, int>`"),
+                        dot_span,
+                    )
+                    .with_fix(format!("replace `{name}.id` with `Id<{name}, string>`")),
+                );
+                TypeExpr::IdCarrier(name, "string".into())
+            } else if (name == "List" || name == "list") && self.eat(TokenKind::Lt) {
                 let inner = self.parse_type_expr();
                 self.expect(TokenKind::Gt, "`>`");
                 TypeExpr::List(Box::new(inner))
             } else if (name == "Id" || name == "id") && self.eat(TokenKind::Lt) {
                 let brand = self.expect_ident("id brand");
-                self.expect(TokenKind::Gt, "`>`");
-                TypeExpr::Id(brand)
+                if self.eat(TokenKind::Comma) {
+                    let carrier = self.expect_ident("id carrier (`string` or `int`)");
+                    if !matches!(carrier.as_str(), "string" | "int") {
+                        self.diags.push(
+                            SlateDiag::new(
+                                "S019",
+                                format!("invalid `Id<{brand}, {carrier}>` carrier; expected `string` or `int`"),
+                                name_tok.span,
+                            )
+                            .with_fix(format!("use `Id<{brand}, string>` or `Id<{brand}, int>`")),
+                        );
+                    }
+                    self.expect(TokenKind::Gt, "`>`");
+                    TypeExpr::IdCarrier(brand, carrier)
+                } else {
+                    self.expect(TokenKind::Gt, "`>`");
+                    TypeExpr::Id(brand)
+                }
             } else {
                 TypeExpr::Name(name)
             }
         };
-        if self.eat(TokenKind::Question) {
-            TypeExpr::Option(Box::new(base))
-        } else if self.eat(TokenKind::LBracket) {
-            self.expect(TokenKind::RBracket, "`]`");
-            TypeExpr::List(Box::new(base))
-        } else {
-            base
-        }
-    }
-
-    fn parse_source_decl(&mut self) -> Option<SourceDecl> {
-        let start = self.bump().span;
-        let name = self.expect_ident("source name");
-        let params = self.parse_typed_params();
-        let ret = if self.eat(TokenKind::Arrow) {
-            self.parse_type_expr()
-        } else {
-            TypeExpr::Name("unit".into())
-        };
-        let mut url = String::new();
-        let mut method = "GET".to_string();
-        if self.eat(TokenKind::Colon) {
-            self.skip_newlines();
-            if self.eat(TokenKind::Indent) {
-                while self.peek().kind != TokenKind::Dedent && self.peek().kind != TokenKind::Eof {
-                    self.skip_newlines();
-                    if self.peek().kind == TokenKind::Dedent {
-                        break;
-                    }
-                    if self.eat_kw("url") {
-                        self.eat(TokenKind::Eq);
-                        if self.peek().kind == TokenKind::Str {
-                            url = self.bump().text;
-                        }
-                    } else if self.eat_kw("method") {
-                        self.eat(TokenKind::Eq);
-                        if self.peek().kind == TokenKind::Str {
-                            method = self.bump().text;
-                        }
-                    } else {
-                        self.skip_slashdash();
-                    }
-                    self.skip_newlines();
+        loop {
+            if self.eat(TokenKind::Question) {
+                ty = TypeExpr::Option(Box::new(ty));
+            } else if self.eat(TokenKind::LBracket) {
+                if self.peek().kind == TokenKind::Int {
+                    let max = self.bump().text.parse::<u32>().unwrap_or(0);
+                    self.expect(TokenKind::RBracket, "`]`");
+                    ty = TypeExpr::BoundedList(Box::new(ty), max);
+                } else {
+                    self.expect(TokenKind::RBracket, "`]`");
+                    ty = TypeExpr::List(Box::new(ty));
                 }
-                self.eat(TokenKind::Dedent);
+            } else {
+                break;
             }
         }
-        self.skip_newlines();
-        Some(SourceDecl {
-            name,
-            params,
-            ret,
-            url,
-            method,
-            span: start,
-        })
-    }
-
-    fn parse_collection_decl(&mut self) -> Option<CollectionDecl> {
-        let start = self.bump().span;
-        let name = self.expect_ident("collection name");
-        let mut row_type = String::new();
-        let mut key_field = "id".to_string();
-        if self.eat(TokenKind::Colon) {
-            self.skip_newlines();
-            if self.eat(TokenKind::Indent) {
-                while self.peek().kind != TokenKind::Dedent && self.peek().kind != TokenKind::Eof {
-                    self.skip_newlines();
-                    if self.peek().kind == TokenKind::Dedent {
-                        break;
-                    }
-                    if self.eat_kw("row") || self.eat_kw("of") {
-                        self.eat(TokenKind::Eq);
-                        row_type = self.expect_ident("row type");
-                    } else if self.eat_kw("key") {
-                        self.eat(TokenKind::Eq);
-                        key_field = self.expect_ident("key field");
-                    } else {
-                        self.skip_slashdash();
-                    }
-                    self.skip_newlines();
-                }
-                self.eat(TokenKind::Dedent);
+        if self.eat_kw("where") {
+            let pred = self.parse_refinement_pred();
+            if let (TypeExpr::List(inner), RefinementPred::MaxLength(max)) = (&ty, &pred) {
+                ty = TypeExpr::BoundedList(inner.clone(), *max);
+            } else {
+                ty = TypeExpr::Refined(Box::new(ty), pred);
             }
         }
-        self.skip_newlines();
-        Some(CollectionDecl {
-            name,
-            row_type,
-            key_field,
-            span: start,
-        })
+        ty
     }
 
-    fn parse_style_decl(&mut self) -> Option<StyleDecl> {
+    fn parse_style_decl(&mut self, exported: bool) -> Option<StyleDecl> {
         let start = self.bump().span;
         let name = self.expect_ident("style name");
-        let extends = if self.eat_kw("extends") {
+        let params = if self.peek().kind == TokenKind::LParen {
+            self.parse_typed_params()
+        } else {
+            Vec::new()
+        };
+        let extends = if self.eat(TokenKind::Eq) {
+            let base = self.expect_ident("base style name");
+            if self.peek().kind == TokenKind::LParen {
+                let _ = self.parse_call_args();
+            }
+            let _ = self.eat_kw("with");
+            Some(base)
+        } else if self.eat_kw("extends") {
             Some(self.expect_ident("base style name"))
         } else {
             None
@@ -419,71 +493,82 @@ impl Parser {
         let mut when_blocks = Vec::new();
         if self.eat(TokenKind::Colon) {
             self.skip_newlines();
-            if self.eat(TokenKind::Indent) {
+            if !self.eat(TokenKind::Indent) {
+                self.diags.push(SlateDiag::new(
+                    "S001",
+                    "expected indented style body after `:`",
+                    self.peek().span,
+                ));
+            } else {
                 while self.peek().kind != TokenKind::Dedent && self.peek().kind != TokenKind::Eof {
                     self.skip_newlines();
                     if self.peek().kind == TokenKind::Dedent {
                         break;
                     }
+                    let before = self.pos;
                     if self.eat(TokenKind::SlashDash) {
+                        self.skip_slashdash();
+                        continue;
+                    }
+                    if self.eat_kw("under") {
+                        let uspan = self.peek().span;
+                        self.diags.push(
+                            SlateDiag::new(
+                                "S017",
+                                "`under ...` is retired in Slate v1; use `when env.scheme == \"dark\":`",
+                                uspan,
+                            )
+                            .with_fix("replace `under scheme=dark` with `when env.scheme == \"dark\":`"),
+                        );
                         self.skip_slashdash();
                         continue;
                     }
                     if self.eat_kw("when") {
                         let cond = self.parse_expr();
                         self.expect(TokenKind::Colon, "`:`");
-                        let block = self.parse_style_props_block();
+                        let block = self.parse_style_props_block_public();
                         when_blocks.push((cond, block));
                     } else if matches!(
                         self.peek().text.as_str(),
-                        "hover" | "focus" | "pressed" | "disabled"
+                        "hover"
+                            | "focus"
+                            | "focus-visible"
+                            | "pressed"
+                            | "active"
+                            | "disabled"
+                            | "checked"
+                            | "placeholder"
                     ) && self.peek_at(1).kind == TokenKind::Colon
                     {
                         let st = self.bump().text;
                         self.bump(); // `:`
-                        let block = self.parse_style_props_block();
+                        let block = self.parse_style_props_block_public();
                         states.push((st, block));
                     } else {
                         let pspan = self.peek().span;
                         let pname = self.expect_ident("style property");
                         self.expect(TokenKind::Eq, "`=`");
-                        let val = self.parse_expr();
+                        let val = self.parse_expr_in(ExprMode::StyleValue);
                         props.push((pname, val, pspan));
                         self.skip_newlines();
+                    }
+                    if self.pos == before {
+                        self.bump();
                     }
                 }
                 self.eat(TokenKind::Dedent);
             }
         }
         Some(StyleDecl {
+            exported,
             name,
+            params,
             extends,
             props,
             states,
             when_blocks,
             span: start,
         })
-    }
-
-    fn parse_style_props_block(&mut self) -> Vec<(String, Expr, Span)> {
-        let mut props = Vec::new();
-        self.skip_newlines();
-        if self.eat(TokenKind::Indent) {
-            while self.peek().kind != TokenKind::Dedent && self.peek().kind != TokenKind::Eof {
-                self.skip_newlines();
-                if self.peek().kind == TokenKind::Dedent {
-                    break;
-                }
-                let pspan = self.peek().span;
-                let pname = self.expect_ident("style property");
-                self.expect(TokenKind::Eq, "`=`");
-                let val = self.parse_expr();
-                props.push((pname, val, pspan));
-                self.skip_newlines();
-            }
-            self.eat(TokenKind::Dedent);
-        }
-        props
     }
 
     pub(crate) fn parse_typed_params(&mut self) -> Vec<(String, TypeExpr)> {
@@ -544,6 +629,9 @@ impl Parser {
             derives: Vec::new(),
             loads: Vec::new(),
             sends: Vec::new(),
+            provides: Vec::new(),
+            injects: Vec::new(),
+            tasks: Vec::new(),
             defs: Vec::new(),
             ons: Vec::new(),
             fragments: Vec::new(),
@@ -564,37 +652,61 @@ impl Parser {
             if self.peek().kind == TokenKind::Dedent {
                 break;
             }
+            let before = self.pos;
             if self.eat(TokenKind::SlashDash) {
                 self.skip_slashdash();
                 continue;
             }
             let kw = self.peek().text.clone();
             match kw.as_str() {
-                "state" | "url" | "entry" | "device" | "secret" | "session" => {
+                "state" | "url" | "entry" | "persist" | "device" | "secret" | "session" => {
+                    let sspan = self.bump().span;
+                    if kw == "device" {
+                        self.diags.push(
+                            SlateDiag::new(
+                                "S015",
+                                "`device` state home is retired in Slate v1; use `persist name key=\"...\": T = init` or `env.*`",
+                                sspan,
+                            )
+                            .with_fix("replace `device` with `persist` and add `key=\"...\"`"),
+                        );
+                    }
                     let home = match kw.as_str() {
                         "state" => StateHome::State,
                         "url" => StateHome::Url,
                         "entry" => StateHome::Entry,
-                        "device" => StateHome::Device,
+                        "persist" | "device" => StateHome::Persist,
                         "secret" => StateHome::Secret,
                         _ => StateHome::Session,
                     };
-                    let sspan = self.bump().span;
                     let sname = self.expect_ident("state name");
+                    let mut key = None;
+                    if self.eat_kw("key") {
+                        if !self.eat(TokenKind::Eq) {
+                            let kspan = self.peek().span;
+                            self.diags.push(
+                                SlateDiag::new("S016", "`key` requires `=` (`key=\"...\"`)", kspan)
+                                    .with_fix("insert `=` after `key`"),
+                            );
+                        }
+                        if self.peek().kind == TokenKind::Str {
+                            key = Some(self.bump().text);
+                        }
+                    }
                     let ty = if self.eat(TokenKind::Colon) {
                         Some(self.parse_type_expr())
                     } else {
                         None
                     };
                     self.expect(TokenKind::Eq, "`=`");
-                    let init = self.parse_expr();
-                    self.skip_newlines();
+                    let init = self.parse_continuation_expr(ExprMode::General);
                     decl.states.push(StateDecl {
                         home,
                         name: sname,
+                        key,
                         ty,
                         init,
-                        persist: home == StateHome::Device,
+                        persist: home == StateHome::Persist,
                         span: sspan,
                     });
                 }
@@ -607,8 +719,7 @@ impl Parser {
                         None
                     };
                     self.expect(TokenKind::Eq, "`=`");
-                    let expr = self.parse_expr();
-                    self.skip_newlines();
+                    let expr = self.parse_continuation_expr(ExprMode::General);
                     decl.derives.push(DeriveDecl {
                         name: dname,
                         ty,
@@ -626,23 +737,41 @@ impl Parser {
                         source = format!("{source}.{method}");
                     }
                     let args = self.parse_call_args();
-                    let when_gate = if self.eat_kw("when") {
-                        Some(self.parse_expr())
-                    } else {
-                        None
-                    };
+                    let mut when_gate = None;
+                    let mut keep = false;
+                    loop {
+                        if self.eat_kw("when") {
+                            when_gate = Some(self.parse_expr());
+                        } else if self.eat_kw("keep") {
+                            keep = true;
+                        } else {
+                            break;
+                        }
+                    }
                     self.skip_newlines();
                     decl.loads.push(LoadDecl {
                         name: lname,
                         source,
                         args,
                         when_gate,
+                        keep,
                         span: lspan,
                     });
                 }
                 "send" => {
                     if let Some(s) = self.parse_send_decl() {
                         decl.sends.push(s);
+                    }
+                }
+                "provide" => {
+                    decl.provides.extend(self.parse_provide_block());
+                }
+                "inject" => {
+                    decl.injects.extend(self.parse_inject_block());
+                }
+                "task" => {
+                    if let Some(t) = self.parse_task_decl() {
+                        decl.tasks.push(t);
                     }
                 }
                 "def" => {
@@ -669,7 +798,7 @@ impl Parser {
                     });
                 }
                 "style" => {
-                    if let Some(st) = self.parse_style_decl() {
+                    if let Some(st) = self.parse_style_decl(false) {
                         decl.styles.push(st);
                     }
                 }
@@ -688,6 +817,9 @@ impl Parser {
                     self.skip_slashdash();
                 }
             }
+            if self.pos == before {
+                self.bump();
+            }
         }
         self.eat(TokenKind::Dedent);
         Some(decl)
@@ -705,6 +837,7 @@ impl Parser {
         }
         let args = self.parse_call_args();
         let mut policy = SendPolicyKind::Exclusive;
+        let mut queue_key = None;
         let mut refreshes = Vec::new();
         loop {
             if self.eat_kw("exclusive") {
@@ -718,10 +851,26 @@ impl Parser {
                         && self.peek().kind != TokenKind::Eof
                     {
                         if self.eat_kw("cap") {
-                            self.eat(TokenKind::Eq);
+                            self.expect(TokenKind::Eq, "`=` after `cap`");
                             if self.peek().kind == TokenKind::Int {
-                                cap = self.bump().text.parse::<u8>().unwrap_or(1);
+                                let parsed_cap = self.bump().text.parse::<u8>().unwrap_or(1);
+                                if !(1..=16).contains(&parsed_cap) {
+                                    self.diags.push(SlateDiag::new(
+                                        "S007",
+                                        format!("queue `cap={parsed_cap}` must be in 1..=16"),
+                                        span,
+                                    ));
+                                }
+                                cap = parsed_cap.clamp(1, 16);
                             }
+                        } else if self.eat_kw("key") {
+                            if !self.eat(TokenKind::Eq) {
+                                self.diags.push(
+                                    SlateDiag::new("S016", "`key` requires `=`", self.peek().span)
+                                        .with_fix("write `key=...`"),
+                                );
+                            }
+                            queue_key = Some(self.parse_expr());
                         } else {
                             self.bump();
                         }
@@ -750,6 +899,7 @@ impl Parser {
                     if self.peek().kind == TokenKind::Dedent {
                         break;
                     }
+                    let before = self.pos;
                     if self.eat_kw("optimistic") {
                         self.expect(TokenKind::Colon, "`:`");
                         self.skip_newlines();
@@ -761,17 +911,32 @@ impl Parser {
                                 if self.peek().kind == TokenKind::Dedent {
                                     break;
                                 }
+                                let obefore = self.pos;
                                 let ospan = self.peek().span;
                                 let target = self.expect_ident("optimistic slot");
                                 self.expect(TokenKind::Eq, "`=`");
                                 let expr = self.parse_expr();
                                 optimistic.push((target, expr, ospan));
                                 self.skip_newlines();
+                                if self.pos == obefore {
+                                    self.bump();
+                                }
                             }
                             self.eat(TokenKind::Dedent);
                         }
+                    } else if self.eat_kw("refreshes") || self.eat_kw("refresh") {
+                        loop {
+                            refreshes.push(self.expect_ident("refreshed load name"));
+                            if !self.eat(TokenKind::Comma) {
+                                break;
+                            }
+                        }
+                        self.skip_newlines();
                     } else {
                         self.skip_slashdash();
+                    }
+                    if self.pos == before {
+                        self.bump();
                     }
                 }
                 self.eat(TokenKind::Dedent);
@@ -784,6 +949,7 @@ impl Parser {
             source,
             args,
             policy,
+            queue_key,
             refreshes,
             optimistic,
             span,
@@ -808,6 +974,7 @@ impl Parser {
         let body = self.parse_stmt_block();
         Some(DefDecl {
             exported,
+            is_fn: false,
             name,
             params,
             ret,
@@ -825,19 +992,22 @@ impl Parser {
         } else {
             (String::new(), first)
         };
-        let param = if self.eat(TokenKind::LParen) {
-            let p = self.expect_ident("on param");
+        let mut params = Vec::new();
+        if self.eat(TokenKind::LParen) {
+            while self.peek().kind != TokenKind::RParen && self.peek().kind != TokenKind::Eof {
+                params.push(self.expect_ident("on param"));
+                if !self.eat(TokenKind::Comma) {
+                    break;
+                }
+            }
             self.expect(TokenKind::RParen, "`)`");
-            Some(p)
-        } else {
-            None
-        };
+        }
         self.expect(TokenKind::Colon, "`:` after on header");
         let body = self.parse_stmt_block();
         Some(OnDecl {
             target,
             kind,
-            param,
+            params,
             body,
             span,
         })

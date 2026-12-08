@@ -6,10 +6,7 @@ use std::path::PathBuf;
 fn build_contract_source(name: &str, src: &str) -> (tempfile::TempDir, String) {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-    std::fs::copy(
-        root.join("apps/hello/app.json"),
-        dir.path().join("app.json"),
-    )
+    std::fs::write(dir.path().join("app.json"), std::fs::read_to_string(root.join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", ""))
     .expect("copy app.json");
     std::fs::write(dir.path().join("app.contract"), src).expect("write contract");
     let out = dir.path().join("dist");

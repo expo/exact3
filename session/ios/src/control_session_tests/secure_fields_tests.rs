@@ -103,7 +103,7 @@ fn marked_draft_through_listener(reader: &str) {
 fn secure_editor_fixture(out: &Path, reader: &str) -> PathBuf {
     let app = out.join("app");
     fs::create_dir_all(&app).unwrap();
-    fs::copy(root().join("apps/hello/app.json"), app.join("app.json")).unwrap();
+    fs::write(app.join("app.json"), fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", "")).unwrap();
     let source = r#"component App
   state saved = ""
   state changes = 0
@@ -243,7 +243,7 @@ fn secure_platform_reply_cells() {
     let out = root().join(format!("target/resident-privacy-{}", std::process::id()));
     let app = out.join("app");
     fs::create_dir_all(&app).unwrap();
-    fs::copy(root().join("apps/hello/app.json"), app.join("app.json")).unwrap();
+    fs::write(app.join("app.json"), fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", "")).unwrap();
     fs::write(
         app.join("app.contract"),
         r#"component App
@@ -399,7 +399,7 @@ fn refused_open_after_secure_typing_keeps_the_live_session() {
     ));
     let app = out.join("app");
     fs::create_dir_all(&app).unwrap();
-    fs::copy(root().join("apps/hello/app.json"), app.join("app.json")).unwrap();
+    fs::write(app.join("app.json"), fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", "")).unwrap();
     fs::write(
         app.join("app.contract"),
         r#"routes nav

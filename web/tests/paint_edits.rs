@@ -10,7 +10,7 @@ fn app(source: &str) -> tempfile::TempDir {
     fs::write(app.path().join("app.contract"), source).unwrap();
     fs::write(
         app.path().join("app.json"),
-        include_str!("../../apps/hello/app.json"),
+        include_str!("../../apps/hello/app.json").replace("  \"contractEdition\": \"slate-1\",\n", ""),
     )
     .unwrap();
     app

@@ -443,6 +443,7 @@ dependencies = [
 name = "contract-validate"
 version = "0.1.0"
 dependencies = [
+ "contract-slate",
  "contract-syntax",
  "exact-plan",
  "serde",

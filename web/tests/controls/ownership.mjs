@@ -93,7 +93,7 @@ function modelPlan(q, beside) {
 let fixtures = 0, matrix = 0;
 const directory = mkdtempSync(join(tmpdir(), 'control-ownership-'));
 try {
-  writeFileSync(join(directory, 'app.json'), readFileSync(join(repo, 'apps/hello/app.json')));
+  writeFileSync(join(directory, 'app.json'), readFileSync(join(repo, 'apps/hello/app.json'), 'utf8').replace('  "contractEdition": "slate-1",\n', ''));
   for (const q of sequences.filter(q => !q.emitted)) for (const development of [false, true]) for (let beside of [false, true]) {
     const label = `${q.id}/${development ? 'development' : 'release'}/${beside ? 'beside' : 'alone'}`;
     const out = join(directory, 'site-' + fixtures);

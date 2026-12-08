@@ -13,7 +13,9 @@ use exact_plan::Plan;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 
-/// True when `src` starts with `// slate` or an adjacent `exact.toml` enables `syntax = "slate"`.
+/// True when `src` starts with `// slate`, an enclosing `app.json` sets
+/// `"contractEdition": "slate-1"` (`LLP 1229.001` D2.1), or an adjacent `exact.toml`
+/// enables `syntax = "slate"`.
 pub(crate) fn is_slate_file(path: &Path, src: &str) -> bool {
     if contract_slate::is_slate_source(src) {
         return true;
@@ -21,6 +23,9 @@ pub(crate) fn is_slate_file(path: &Path, src: &str) -> bool {
     let Some(dir) = path.parent() else {
         return false;
     };
+    if manifest_is_slate(dir) {
+        return true;
+    }
     let manifest = dir.join("exact.toml");
     let Ok(text) = std::fs::read_to_string(manifest) else {
         return false;
@@ -43,6 +48,47 @@ pub(crate) fn is_slate_file(path: &Path, src: &str) -> bool {
         }
     }
     false
+}
+
+/// Check `app.json` in `dir` (walking up at most 4 parent directories for nested fixtures)
+/// for `"contractEdition": "slate-1"`.
+fn manifest_is_slate(dir: &Path) -> bool {
+    let mut cur = Some(dir);
+    for _ in 0..5 {
+        let Some(d) = cur else {
+            break;
+        };
+        let app_json = d.join("app.json");
+        if let Ok(bytes) = std::fs::read(&app_json) {
+            if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                return v.get("contractEdition").and_then(|e| e.as_str()) == Some("slate-1");
+            }
+            return false;
+        }
+        cur = d.parent();
+    }
+    false
+}
+
+/// Format `src` with Contract Slate's canonical formatter when `path`/`src` selects
+/// `slate-1` edition (or `// slate` header); returns `None` for legacy files.
+pub fn format_if_slate(path: &Path, src: &str) -> Option<Result<String, CompileError>> {
+    if !is_slate_file(path, src) {
+        return None;
+    }
+    Some(
+        contract_slate::format_slate(src)
+            .map_err(|diags| diag_to_compile_error(&diags[0], src, Some(path))),
+    )
+}
+
+/// Compile a terminal Slate entry explicitly configured via `CompileOptions::edition(Slate1)`.
+pub(crate) fn compile_terminal_path(path: &Path, src: &str) -> Result<Plan, Vec<CompileError>> {
+    let (lowered, _) = compile_path(path, src, CaptureSites::None)?;
+    match lowered {
+        LoweredPlan::Ordinary(plan) => Ok(plan),
+        LoweredPlan::Collection(cp, _) => Ok(cp.plan().clone()),
+    }
 }
 
 /// Compile standalone Contract Slate source directly into a validated Format-7 [`Plan`].

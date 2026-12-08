@@ -28,10 +28,7 @@ fn nodes_vectors_images_and_properties_publish_without_script() {
 #[test]
 fn props_placeholder_publishes_without_script() {
     let temp = tempfile::tempdir().unwrap();
-    std::fs::copy(
-        root().join("apps/hello/app.json"),
-        temp.path().join("app.json"),
-    )
+    std::fs::write(temp.path().join("app.json"), std::fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", ""))
     .unwrap();
     std::fs::write(
         temp.path().join("app.contract"),

@@ -291,7 +291,7 @@ fn mixed_source() -> Result<std::path::PathBuf> {
         source.join("app.contract"),
     )
     .map_err(|e| e.to_string())?;
-    fs::copy(root().join("apps/hello/app.json"), source.join("app.json"))
+    fs::write(source.join("app.json"), fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", ""))
         .map_err(|e| e.to_string())?;
     Ok(source.join("app.contract"))
 }
