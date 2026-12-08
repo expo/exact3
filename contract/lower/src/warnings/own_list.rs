@@ -11,13 +11,103 @@ use super::{path, WALKS};
 use crate::LowerError;
 use contract_syntax::{Expr, FnDecl, Node};
 use contract_types::{infer, Ref, Scope, Shapes, Ty};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 /// How deep a `fn` calling a `fn` is followed to a walk of its parameter.
 const DEPTH: usize = 4;
 
-struct Own<'a> {
+struct WalkMemo<'a> {
     fns: &'a [FnDecl],
+    by_name: HashMap<&'a str, usize>,
+    cache: HashMap<(usize, usize, usize), bool>,
+}
+
+impl<'a> WalkMemo<'a> {
+    fn new(fns: &'a [FnDecl]) -> Self {
+        let mut by_name = HashMap::with_capacity(fns.len());
+        for (i, f) in fns.iter().enumerate() {
+            by_name.entry(f.name.as_str()).or_insert(i);
+        }
+        Self {
+            fns,
+            by_name,
+            cache: HashMap::new(),
+        }
+    }
+
+    fn fn_walks_param(&mut self, fn_idx: usize, param_idx: usize, depth: usize) -> bool {
+        if let Some(&cached) = self.cache.get(&(fn_idx, param_idx, depth)) {
+            return cached;
+        }
+        let f = &self.fns[fn_idx];
+        let param_name = f.params[param_idx].name.as_str();
+        let result = self.walks_expr(&f.body, param_name, depth);
+        self.cache.insert((fn_idx, param_idx, depth), result);
+        result
+    }
+
+    /// Whether `e` walks the parameter `name` (never rebound in a `fn` body
+    /// but by an arrow, `let` or `match`, which are followed as `rows::reads`
+    /// follows them).
+    fn walks_expr(&mut self, e: &Expr, name: &str, depth: usize) -> bool {
+        if let Expr::Call(callee, args, _) = e {
+            if WALKS.contains(&callee.as_str()) {
+                if args
+                    .first()
+                    .is_some_and(|a| matches!(a, Expr::Ident(n, _) if n == name))
+                {
+                    return true;
+                }
+            } else if depth > 0 {
+                if let Some(&fn_idx) = self.by_name.get(callee.as_str()) {
+                    let param_len = self.fns[fn_idx].params.len();
+                    for (i, arg) in args.iter().take(param_len).enumerate() {
+                        if matches!(arg, Expr::Ident(n, _) if n == name)
+                            && self.fn_walks_param(fn_idx, i, depth - 1)
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        e.scoped_operands()
+            .any(|(x, binds)| !binds.contains(name) && self.walks_expr(x, name, depth))
+    }
+
+    /// The receiver as written when `e` walks one: a roster walk's first
+    /// argument, or an argument a `fn` walks, as its parameter.
+    fn walked<'e>(&mut self, e: &'e Expr, depth: usize) -> Vec<(&'e Expr, String)> {
+        let Expr::Call(name, args, _) = e else {
+            return Vec::new();
+        };
+        if WALKS.contains(&name.as_str()) {
+            let how = if contract_syntax::idioms::is_method(name) {
+                format!("`.{name}`")
+            } else {
+                format!("`{name}(…)`")
+            };
+            return args.first().map(|a| (a, how)).into_iter().collect();
+        }
+        if depth == 0 {
+            return Vec::new();
+        }
+        let Some(&fn_idx) = self.by_name.get(name.as_str()) else {
+            return Vec::new();
+        };
+        let param_len = self.fns[fn_idx].params.len();
+        let mut out = Vec::new();
+        for (i, a) in args.iter().take(param_len).enumerate() {
+            if self.fn_walks_param(fn_idx, i, depth - 1) {
+                out.push((a, format!("`{name}(…)`")));
+            }
+        }
+        out
+    }
+}
+
+struct Own<'a> {
+    walks: WalkMemo<'a>,
     shapes: &'a Shapes,
     /// The file's own shapes: a router's tabs are records too, but each of
     /// their rows is a screen.
@@ -26,49 +116,11 @@ struct Own<'a> {
     out: Vec<LowerError>,
 }
 
-/// The receiver as written when `e` walks one: a roster walk's first
-/// argument, or an argument a `fn` walks, as its parameter.
-fn walked<'e>(e: &'e Expr, fns: &[FnDecl], depth: usize) -> Vec<(&'e Expr, String)> {
-    let Expr::Call(name, args, _) = e else {
-        return Vec::new();
-    };
-    if WALKS.contains(&name.as_str()) {
-        let how = if contract_syntax::idioms::is_method(name) {
-            format!("`.{name}`")
-        } else {
-            format!("`{name}(…)`")
-        };
-        return args.first().map(|a| (a, how)).into_iter().collect();
-    }
-    let Some(f) = fns.iter().find(|f| &f.name == name).filter(|_| depth > 0) else {
-        return Vec::new();
-    };
-    args.iter()
-        .zip(&f.params)
-        .filter(|(_, p)| walks(&f.body, &p.name, fns, depth - 1))
-        .map(|(a, _)| (a, format!("`{name}(…)`")))
-        .collect()
-}
-
-/// Whether `e` walks the parameter `name` (never rebound in a `fn` body
-/// but by an arrow, `let` or `match`, which are followed as `rows::reads`
-/// follows them).
-fn walks(e: &Expr, name: &str, fns: &[FnDecl], depth: usize) -> bool {
-    if walked(e, fns, depth)
-        .iter()
-        .any(|(a, _)| matches!(a, Expr::Ident(n, _) if n == name))
-    {
-        return true;
-    }
-    e.scoped_operands()
-        .any(|(x, binds)| !binds.contains(name) && walks(x, name, fns, depth))
-}
-
 impl Own<'_> {
     /// The walks `e` makes of a list in `rows` (each enclosing `for`'s list
     /// as written, and the name it starts from).
     fn expr(&mut self, e: &Expr, rows: &[(String, String)]) {
-        for (receiver, how) in walked(e, self.fns, DEPTH) {
+        for (receiver, how) in self.walks.walked(e, DEPTH) {
             let Some((list, _)) = path(receiver) else {
                 continue;
             };
@@ -249,7 +301,7 @@ pub(super) fn own_list(checked: &contract_types::Checked<'_>) -> Vec<LowerError>
         return Vec::new();
     };
     let mut own = Own {
-        fns: &checked.file.fns,
+        walks: WalkMemo::new(&checked.file.fns),
         shapes: &checked.types.shapes,
         declared: checked
             .file
@@ -263,4 +315,53 @@ pub(super) fn own_list(checked: &contract_types::Checked<'_>) -> Vec<LowerError>
     let scope = checked.types.component_scope(root, types);
     own.nodes(&root.view, &scope, &[]);
     own.out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::own_list;
+    use std::time::Instant;
+
+    #[test]
+    fn four_level_helper_diamond_is_memoized_and_fast() {
+        // 4-level helper diamond (fanout 6 per level, 2 params each): un-memoized
+        // traversal scales exponentially with DEPTH and fanout, whereas memoized
+        // `(fn_idx, param_idx, depth)` summaries finish in a few milliseconds.
+        let mut src = String::from(
+            "shape Row { id: number }\n\
+             fn f3(xs: Row[], n: number): number = (n + 1) + (n + 2) + xs.filter(r => r.id < n).length\n\
+             fn f2(xs: Row[], n: number): number = f3(xs, n + 1) + f3(xs, n + 2) + f3(xs, n + 3) + f3(xs, n + 4) + f3(xs, n + 5) + f3(xs, n + 6) + f3(xs, n + 7) + f3(xs, n + 8)\n\
+             fn f1(xs: Row[], n: number): number = f2(xs, n + 1) + f2(xs, n + 2) + f2(xs, n + 3) + f2(xs, n + 4) + f2(xs, n + 5) + f2(xs, n + 6) + f2(xs, n + 7) + f2(xs, n + 8)\n\
+             fn f0(xs: Row[], n: number): number = f1(xs, n + 1) + f1(xs, n + 2) + f1(xs, n + 3) + f1(xs, n + 4) + f1(xs, n + 5) + f1(xs, n + 6) + f1(xs, n + 7) + f1(xs, n + 8)\n\
+             component App {\n\
+               state rows: Row[] = []\n\
+               view {\n\
+                 column {\n\
+                   for row, i in rows key=row.id {\n",
+        );
+        for k in 0..8 {
+            src.push_str(&format!(
+                "                     text(`${{f0(rows, i + {k})}}`)\n"
+            ));
+        }
+        src.push_str(
+            "                   }\n                 }\n               }\n             }\n",
+        );
+
+        let file = contract_syntax::parse(&src).expect("parse diamond fixture");
+        let checked = contract_types::check(&file, |_| false).expect("typecheck diamond fixture");
+        let t0 = Instant::now();
+        let warnings = own_list(&checked);
+        let elapsed = t0.elapsed();
+        assert_eq!(warnings.len(), 8, "every row call site must still warn");
+        assert!(
+            warnings.iter().all(|w| w.id == "lower-row-own-list"),
+            "unexpected warning ids: {warnings:?}"
+        );
+        assert!(
+            elapsed.as_millis() <= 25,
+            "own_list took {} ms on a 4-level helper diamond (expected <= 25 ms)",
+            elapsed.as_millis()
+        );
+    }
 }

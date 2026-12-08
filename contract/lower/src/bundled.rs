@@ -7,7 +7,7 @@
 //! the app's; a bare word is `lower-image-source`'s warning.
 
 use crate::LowerError;
-use contract_syntax::{Expr, File, Node, Span};
+use contract_syntax::{Expr, File, Node, Span, TemplatePart};
 use std::path::Path;
 
 /// The folders the build bundles into the app.
@@ -40,6 +40,9 @@ pub(crate) fn check(
 /// Literal bundled SVG images the build may read, including files not yet
 /// present. Watchers use the same path and expression rules as lowering.
 pub fn image_svg_paths(file: &File) -> Vec<String> {
+    if !has_unexpanded_svg_image_candidate(file) {
+        return Vec::new();
+    }
     let mut paths = Vec::new();
     let view = contract_syntax::inline(file).unwrap_or_default();
     sources(&view, |what, source, _| {
@@ -52,6 +55,163 @@ pub fn image_svg_paths(file: &File) -> Vec<String> {
         }
     });
     paths
+}
+
+fn contains_svg_ascii(s: &str) -> bool {
+    s.as_bytes()
+        .windows(3)
+        .any(|w| w.eq_ignore_ascii_case(b"svg"))
+}
+
+fn expr_mentions_svg(e: &Expr) -> bool {
+    match e {
+        Expr::Str(s, _) => contains_svg_ascii(s),
+        Expr::Template(parts, _) => parts.iter().any(|p| match p {
+            TemplatePart::Text(t) => contains_svg_ascii(t),
+            TemplatePart::Expr(inner) => expr_mentions_svg(inner),
+        }),
+        _ => e.scoped_operands().any(|(x, _)| expr_mentions_svg(x)),
+    }
+}
+
+fn nodes_scan(view: &[Node], has_image: &mut bool, has_svg: &mut bool) {
+    let mut stack: Vec<&Node> = view.iter().collect();
+    while let Some(node) = stack.pop() {
+        match node {
+            Node::Element {
+                tag,
+                positional,
+                attrs,
+                children,
+                ..
+            } => {
+                if tag == "image" {
+                    *has_image = true;
+                }
+                if !*has_svg
+                    && positional
+                        .iter()
+                        .chain(attrs.iter().map(|a| &a.value))
+                        .any(expr_mentions_svg)
+                {
+                    *has_svg = true;
+                }
+                stack.extend(children.iter());
+            }
+            Node::Use { args, children, .. } => {
+                if !*has_svg && args.iter().any(|a| expr_mentions_svg(&a.value)) {
+                    *has_svg = true;
+                }
+                stack.extend(children.iter());
+            }
+            Node::When {
+                cond,
+                then,
+                otherwise,
+                ..
+            } => {
+                if !*has_svg && expr_mentions_svg(cond) {
+                    *has_svg = true;
+                }
+                stack.extend(then.iter());
+                stack.extend(otherwise.iter());
+            }
+            Node::Each { list, body, .. } => {
+                if !*has_svg && expr_mentions_svg(list) {
+                    *has_svg = true;
+                }
+                stack.extend(body.iter());
+            }
+            Node::Match {
+                subject,
+                some,
+                none,
+                ..
+            } => {
+                if !*has_svg && expr_mentions_svg(subject) {
+                    *has_svg = true;
+                }
+                stack.extend(some.1.iter());
+                stack.extend(none.iter());
+            }
+            Node::MatchArms {
+                subject,
+                outcome,
+                arms,
+                ..
+            } => {
+                if !*has_svg
+                    && (expr_mentions_svg(subject)
+                        || outcome
+                            .as_ref()
+                            .and_then(|o| o.gate.as_deref())
+                            .is_some_and(expr_mentions_svg))
+                {
+                    *has_svg = true;
+                }
+                for arm in arms {
+                    stack.extend(arm.body.iter());
+                }
+            }
+            Node::Let { value, body, .. } => {
+                if !*has_svg && expr_mentions_svg(value) {
+                    *has_svg = true;
+                }
+                stack.extend(body.iter());
+            }
+            Node::WithStyle { attrs, body, .. } => {
+                if !*has_svg && attrs.iter().any(|a| expr_mentions_svg(&a.value)) {
+                    *has_svg = true;
+                }
+                stack.extend(body.iter());
+            }
+            Node::Section {
+                attrs, when, body, ..
+            } => {
+                if !*has_svg
+                    && (attrs.iter().any(|a| expr_mentions_svg(&a.value))
+                        || when.as_ref().is_some_and(expr_mentions_svg))
+                {
+                    *has_svg = true;
+                }
+                stack.extend(body.iter());
+            }
+            Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
+        }
+    }
+}
+
+/// Fast un-inlined guard (LLP 1226.000 D1 / LLP 1228.003 S0): `image_svg_paths`
+/// can only find a bundled `.svg` if some un-inlined component contains an
+/// `image` element and some string/template/param default in the file mentions
+/// `svg`. Skipping `contract_syntax::inline` otherwise avoids exponential AST
+/// expansion during dev discovery on SVG-free apps.
+fn has_unexpanded_svg_image_candidate(file: &File) -> bool {
+    let mut has_image = false;
+    let mut has_svg = false;
+    for comp in file.components.iter().chain(file.members.iter()) {
+        nodes_scan(&comp.view, &mut has_image, &mut has_svg);
+        if !has_svg {
+            has_svg = comp
+                .provides
+                .iter()
+                .chain(comp.states.iter())
+                .chain(comp.derives.iter())
+                .any(|b| expr_mentions_svg(&b.expr))
+                || comp
+                    .params
+                    .list
+                    .iter()
+                    .any(|p| contains_svg_ascii(&p.default));
+        }
+    }
+    if !has_image {
+        return false;
+    }
+    if has_svg {
+        return true;
+    }
+    file.fns.iter().any(|f| expr_mentions_svg(&f.body))
 }
 
 fn sources(view: &[Node], mut visit: impl FnMut(&str, String, Span)) {
@@ -250,7 +410,39 @@ fn is_outside(source: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_outside;
+    use super::{image_svg_paths, is_outside};
+    use std::time::Instant;
+
+    #[test]
+    fn image_svg_paths_skips_inlining_without_svg_and_still_finds_prop_svg() {
+        // 16-level binary component diamond (65,536 expanded leaves) with no SVG:
+        // must return empty immediately without invoking `contract_syntax::inline`.
+        let mut src = String::from("component App {\n  view { L0() }\n}\n");
+        for k in 0..16 {
+            src.push_str(&format!(
+                "component L{k} {{\n  view {{\n    column {{\n      L{}()\n      L{}()\n    }}\n  }}\n}}\n",
+                k + 1,
+                k + 1
+            ));
+        }
+        src.push_str("component L16 {\n  view { image(\"assets/photo.png\") }\n}\n");
+        let file = contract_syntax::parse(&src).expect("parse component diamond");
+        let t0 = Instant::now();
+        let paths = image_svg_paths(&file);
+        let elapsed = t0.elapsed();
+        assert!(paths.is_empty());
+        assert!(
+            elapsed.as_millis() <= 20,
+            "image_svg_paths took {} ms on an SVG-free 16-level component diamond",
+            elapsed.as_millis()
+        );
+
+        // Positive case: bundled `.svg` passed via component prop must still be discovered.
+        let with_svg = "component App {\n  view { Icon(src=\"assets/icons/star.svg\") }\n}\n\
+            component Icon {\n  props { src: string }\n  view { image(src) }\n}\n";
+        let svg_file = contract_syntax::parse(with_svg).expect("parse prop-svg fixture");
+        assert_eq!(image_svg_paths(&svg_file), vec!["assets/icons/star.svg"]);
+    }
 
     #[test]
     fn a_literal_file_outside_assets_is_refused_and_urls_and_bundled_paths_are_not() {
