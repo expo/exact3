@@ -245,9 +245,7 @@ mod registry {
                 /// Selection is exclusive and transferred once to the session constructor.
                 #[export_name = concat!("exact_links_", stringify!($name))]
                 pub unsafe extern "C" fn select(raw: *mut c_void) {
-                    use exact_engine_interim::{Linked, Links};
-                    let selection = &mut *raw.cast::<Linked>();
-                    selection.0.$field = Links::ALL.$field;
+                    (*raw.cast::<ArchiveRegistry>()).transport = true;
                 }
             }
         };

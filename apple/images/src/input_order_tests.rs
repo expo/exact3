@@ -1,7 +1,6 @@
 use super::*;
 use crate::entries::{exact_images_clock_shown_field_edit_queued, exact_images_clock_shown_submit};
 use exact_core_scene::{NativeEvent, Observation, Observed, Phase};
-use exact_engine_interim::Links;
 
 #[path = "navigation_tests.rs"]
 mod navigation_tests;
@@ -16,11 +15,6 @@ impl Platform for Fixed {
         }
     }
 }
-
-#[cfg(not(feature = "shown-archive"))]
-type Source = captured::both::Source;
-#[cfg(feature = "shown-archive")]
-type Source = captured::shown::Source;
 
 #[derive(Clone, Copy, Debug)]
 enum Input {
@@ -99,14 +93,9 @@ fn order(input: Input, rows: usize, overtakes: bool) -> Result<(), String> {
     ))
     .unwrap()
     .encode();
-    let mut session = ImageSession::<Source>::build::<true>(7, || {
-        let mut engine = Calling::from_plan_inputs::<false>(
-            &plan,
-            7,
-            Box::new(Fixed),
-            exact_engine_interim::DEFAULT_VIEWPORT,
-            Links::ALL,
-        )?;
+    let mut session = ImageSession::build::<true>(7, || {
+        let mut engine =
+            exact_apple_session::core_engine(&plan, 7, Box::new(Fixed), DEFAULT_VIEWPORT)?;
         engine.install_field_policy();
         engine.install_key_receiver();
         engine.install_hover_receiver();
@@ -117,9 +106,10 @@ fn order(input: Input, rows: usize, overtakes: bool) -> Result<(), String> {
     assert!(revision.nodes.len() >= rows);
     let h = revision.header;
     assert_eq!(
-        session
-            .images
-            .acknowledge(Acknowledgement::new(h.session, h.revision, h.generation)),
+        session.images.acknowledge(
+            &mut session.base.engine().unwrap().engine,
+            Acknowledgement::new(h.session, h.revision, h.generation),
+        ),
         Verdict::Accepted
     );
     let shown = unsafe { *Box::from_raw(capture(&mut session)) };
@@ -134,7 +124,7 @@ fn order(input: Input, rows: usize, overtakes: bool) -> Result<(), String> {
     };
     let remove = find("remove");
     let owner = find("owner");
-    let raw = (&mut session as *mut ImageSession<Source>).cast();
+    let raw = (&mut session as *mut ImageSession).cast();
     let mut queued = false;
     if matches!(input, Input::Key) {
         let Event::Native {
@@ -249,14 +239,9 @@ fn image_submit_reports_a_missing_receiver_at_post() {
         )
         .unwrap()
         .encode();
-        let mut session = ImageSession::<Source>::build::<true>(7, || {
-            let mut engine = Calling::from_plan_inputs::<false>(
-                &plan,
-                7,
-                Box::new(Fixed),
-                exact_engine_interim::DEFAULT_VIEWPORT,
-                Links::ALL,
-            )?;
+        let mut session = ImageSession::build::<true>(7, || {
+            let mut engine =
+                exact_apple_session::core_engine(&plan, 7, Box::new(Fixed), DEFAULT_VIEWPORT)?;
             engine.install_field_policy();
             if installed {
                 engine.install_field_submit();
@@ -267,9 +252,10 @@ fn image_submit_reports_a_missing_receiver_at_post() {
         let publication = unsafe { Box::from_raw(session.take(None).cast::<Revision>()) };
         let h = publication.header;
         assert_eq!(
-            session
-                .images
-                .acknowledge(Acknowledgement::new(h.session, h.revision, h.generation)),
+            session.images.acknowledge(
+                &mut session.base.engine().unwrap().engine,
+                Acknowledgement::new(h.session, h.revision, h.generation),
+            ),
             Verdict::Accepted
         );
         let shown = unsafe { *Box::from_raw(capture(&mut session)) };
@@ -287,7 +273,7 @@ fn image_submit_reports_a_missing_receiver_at_post() {
             snapshot.item(node).unwrap().node.generation,
         );
         assert_eq!(snapshot.field_accepts_submit(node), installed);
-        let raw = (&mut session as *mut ImageSession<Source>).cast();
+        let raw = (&mut session as *mut ImageSession).cast();
         let mut queued = true;
         let accepted =
             unsafe { exact_images_clock_shown_submit(raw, &target, &shown, &mut queued) };
@@ -339,25 +325,21 @@ fn ordinary_change_draft_survives_an_unrelated_image_publication_in_the_record()
     )
     .unwrap()
     .encode();
-    let mut session = ImageSession::<Source>::build::<true>(7, || {
-        let mut engine = Calling::from_plan_inputs::<false>(
-            &plan,
-            7,
-            Box::new(Fixed),
-            exact_engine_interim::DEFAULT_VIEWPORT,
-            Links::ALL,
-        )?;
+    let mut session = ImageSession::build::<true>(7, || {
+        let mut engine =
+            exact_apple_session::core_engine(&plan, 7, Box::new(Fixed), DEFAULT_VIEWPORT)?;
         engine.install_field_policy();
         Ok(engine)
     })
     .unwrap();
-    let publish = |session: &mut ImageSession<Source>| {
+    let publish = |session: &mut ImageSession| {
         let revision = unsafe { Box::from_raw(session.take(None).cast::<Revision>()) };
         let h = revision.header;
         assert_eq!(
-            session
-                .images
-                .acknowledge(Acknowledgement::new(h.session, h.revision, h.generation)),
+            session.images.acknowledge(
+                &mut session.base.engine().unwrap().engine,
+                Acknowledgement::new(h.session, h.revision, h.generation),
+            ),
             Verdict::Accepted
         );
         h.revision
@@ -375,7 +357,7 @@ fn ordinary_change_draft_survives_an_unrelated_image_publication_in_the_record()
     };
     let owner = find("owner");
     let tick = find("tick");
-    let raw = (&mut session as *mut ImageSession<Source>).cast();
+    let raw = (&mut session as *mut ImageSession).cast();
     let mut queued = false;
     assert!(unsafe { exact_images_press(raw, &tick, &shown, &mut queued) } && queued);
     assert!(unsafe { exact_images_run(raw) });
@@ -427,14 +409,9 @@ fn image_field_capture_stays_secure_when_an_earlier_turn_reveals_the_field() {
     .encode();
     for (input, visible) in [(Input::Text, "new"), (Input::Key, "x")] {
         for forget in [false, true] {
-            let mut session = ImageSession::<Source>::build::<true>(7, || {
-                let mut engine = Calling::from_plan_inputs::<false>(
-                    &plan,
-                    7,
-                    Box::new(Fixed),
-                    exact_engine_interim::DEFAULT_VIEWPORT,
-                    Links::ALL,
-                )?;
+            let mut session = ImageSession::build::<true>(7, || {
+                let mut engine =
+                    exact_apple_session::core_engine(&plan, 7, Box::new(Fixed), DEFAULT_VIEWPORT)?;
                 engine.install_field_policy();
                 engine.install_key_receiver();
                 Ok(engine)
@@ -443,11 +420,10 @@ fn image_field_capture_stays_secure_when_an_earlier_turn_reveals_the_field() {
             let revision = unsafe { Box::from_raw(session.take(None).cast::<Revision>()) };
             let h = revision.header;
             assert_eq!(
-                session.images.acknowledge(Acknowledgement::new(
-                    h.session,
-                    h.revision,
-                    h.generation
-                )),
+                session.images.acknowledge(
+                    &mut session.base.engine().unwrap().engine,
+                    Acknowledgement::new(h.session, h.revision, h.generation),
+                ),
                 Verdict::Accepted
             );
             let shown = unsafe { *Box::from_raw(capture(&mut session)) };
@@ -464,7 +440,7 @@ fn image_field_capture_stays_secure_when_an_earlier_turn_reveals_the_field() {
             };
             let reveal = find("reveal");
             let owner = find("owner");
-            let raw = (&mut session as *mut ImageSession<Source>).cast();
+            let raw = (&mut session as *mut ImageSession).cast();
             let mut queued = false;
             assert!(unsafe { exact_images_press(raw, &reveal, &shown, &mut queued) } && queued);
             assert!(input.post(raw, owner, shown));
@@ -496,7 +472,6 @@ fn image_field_capture_stays_secure_when_an_earlier_turn_reveals_the_field() {
 fn a_shown_press_reads_the_already_due_timer() {
     use std::{cell::Cell, rc::Rc};
 
-    type Timed = captured::both::Source;
     let plan = contract::compile(
         r#"component App
   state count = 0
@@ -516,22 +491,17 @@ fn a_shown_press_reads_the_already_due_timer() {
     )
     .unwrap()
     .encode();
-    let mut session = ImageSession::<Timed>::build::<true>(7, || {
-        Calling::from_plan_inputs::<true>(
-            &plan,
-            7,
-            Box::new(Fixed),
-            exact_engine_interim::DEFAULT_VIEWPORT,
-            Links::ALL,
-        )
+    let mut session = ImageSession::build::<true>(7, || {
+        exact_apple_session::core_engine(&plan, 7, Box::new(Fixed), DEFAULT_VIEWPORT)
     })
     .unwrap();
     let revision = unsafe { Box::from_raw(session.take(None).cast::<Revision>()) };
     let h = revision.header;
     assert_eq!(
-        session
-            .images
-            .acknowledge(Acknowledgement::new(h.session, h.revision, h.generation)),
+        session.images.acknowledge(
+            &mut session.base.engine().unwrap().engine,
+            Acknowledgement::new(h.session, h.revision, h.generation),
+        ),
         Verdict::Accepted
     );
     let shown = unsafe { *Box::from_raw(capture(&mut session)) };
@@ -566,7 +536,7 @@ fn a_shown_press_reads_the_already_due_timer() {
             .node
             .generation,
     );
-    let raw = (&mut session as *mut ImageSession<Timed>).cast();
+    let raw = (&mut session as *mut ImageSession).cast();
     let mut queued = false;
     time.set(6.);
     assert!(unsafe { exact_images_press(raw, &target, &shown, &mut queued) } && queued);

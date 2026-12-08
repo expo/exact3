@@ -12,8 +12,6 @@ use exact_style::StyleRead;
 use serde_json::{json, Value};
 use std::{ffi::c_void, slice};
 mod selections;
-#[cfg(not(exact_apple_canvas))]
-type ResidentSource = exact_apple_images::captured::both::Source;
 #[derive(Default)]
 struct Listener {
     record: Option<Record>,
@@ -346,7 +344,7 @@ unsafe fn host_begin<const SKIP_DRAIN: bool>(
             let old = (&mut *session.cast::<Session>())
                 .engine()?
                 .engine
-                .read_development(|_, plan, _| Ok(plan.encode()))?;
+                .read_development(|plan, _| Ok(plan.encode()))?;
             let (table, _) = l.bound_selections(&old, &bytes, false)?;
             #[cfg(not(exact_apple_canvas))]
             if !cfg!(test) || !SKIP_DRAIN {
@@ -492,10 +490,9 @@ macro_rules! session_constructor {
             measure: exact_apple_session::$measure,
             links: *mut c_void,
         ) -> *mut c_void {
-            let links =
-                exact_apple_session::links::Registry::<ResidentSource>::take(links).selected();
-            let result = exact_apple_images::resident_image_session::<ResidentSource>(id, || {
-                let engine = exact_apple_images::captured::both::E::$boot::<true>(
+            let _links = exact_apple_session::links::Registry::take(links);
+            let result = exact_apple_images::resident_image_session(id, || {
+                let engine = exact_apple_session::$boot(
                     slice::from_raw_parts(bytes, len),
                     id,
                     Box::new(exact_apple_session::$platform(measure)),
@@ -504,7 +501,6 @@ macro_rules! session_constructor {
                         height,
                         font,
                     },
-                    links,
                 );
                 #[cfg(exact_native)]
                 let engine = engine.and_then(exact_apple_images::captured::select_dialog_carrier);
@@ -520,17 +516,12 @@ macro_rules! session_constructor {
         }
     };
 }
-session_constructor!(
-    exact_host_session,
-    Measure,
-    PlatformMeasure,
-    from_plan_selected
-);
+session_constructor!(exact_host_session, Measure, PlatformMeasure, core_engine);
 session_constructor!(
     exact_host_styled_session,
     StyledMeasure,
     PlatformStyledMeasure,
-    from_styled_plan_selected
+    core_styled_engine
 );
 #[cfg(exact_app_calls)]
 mod calls;

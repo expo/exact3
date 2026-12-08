@@ -44,7 +44,7 @@ fn run_press(raw: *mut c_void) {
 
 fn check_captured_retention(steps: u64, expected: u64, prepare: impl FnOnce(&mut SelectedSession)) {
     let plan = contract::compile(COUNTER).unwrap().encode();
-    let engine = E::from_plan_inputs::<false>(
+    let engine = exact_apple_session::core_engine(
         &plan,
         3,
         Box::new(Measured),
@@ -53,7 +53,6 @@ fn check_captured_retention(steps: u64, expected: u64, prepare: impl FnOnce(&mut
             height: 700.,
             font: 17.,
         },
-        Interim::required_links(&plan).unwrap(),
     )
     .unwrap();
     let mut session = Session::prepared::<true>(engine).unwrap();

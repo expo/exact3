@@ -121,9 +121,8 @@ impl Session {
         height: f32,
         font: f32,
         measure: Box<dyn StyledPlatform>,
-        links: impl Into<exact_engine_interim::Linked>,
     ) -> Result<Self, String> {
-        Self::boot_styled_inputs::<OPEN, true>(bytes, id, width, height, font, measure, links)
+        Self::boot_styled_inputs::<OPEN, true>(bytes, id, width, height, font, measure)
     }
     pub fn boot_styled_inputs<const OPEN: bool, const INPUTS: bool>(
         bytes: &[u8],
@@ -132,25 +131,24 @@ impl Session {
         height: f32,
         font: f32,
         measure: Box<dyn StyledPlatform>,
-        links: impl Into<exact_engine_interim::Linked>,
     ) -> Result<Self, String> {
         #[cfg(exact_apple_canvas)]
         {
-            let _ = (bytes, id, width, height, font, measure, links);
+            let _ = (bytes, id, width, height, font, measure);
             Err("create this product with its selected canvas constructor".into())
         }
         #[cfg(not(exact_apple_canvas))]
-        Self::prepared::<OPEN>(Interim::from_styled_plan_inputs::<INPUTS>(
+        Self::boot_core_styled(
             bytes,
             id,
-            measure,
             Viewport {
                 width,
                 height,
                 font,
             },
-            links,
-        )?)
+            measure,
+            OPEN,
+        )
     }
     pub(crate) fn boot_styled_selected<const INPUTS: bool>(
         bytes: &[u8],
@@ -159,12 +157,13 @@ impl Session {
         measure: Box<dyn StyledPlatform>,
         links: crate::links::Registry,
     ) -> Result<Self, String> {
-        boot_selected!(
-            links,
-            Interim::from_styled_plan_inputs::<INPUTS>,
-            Interim::from_styled_plan_selected::<INPUTS>,
-            (bytes, id, measure, viewport)
-        )
+        #[cfg(exact_apple_canvas)]
+        {
+            let _ = (bytes, id, viewport, measure, links);
+            Err("create this product with its selected canvas constructor".into())
+        }
+        #[cfg(not(exact_apple_canvas))]
+        Self::boot_core_styled(bytes, id, viewport, measure, links.open_at_creation)
     }
 }
 /// # Safety

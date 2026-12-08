@@ -8,7 +8,7 @@ publish = false
 crate-type = ["staticlib", "rlib"]
 [features]
 app-calls = ["dep:serde"]
-canvas-draw = ["exact-apple-session/canvas-draw"]
+canvas-draw = ["exact-apple-session/canvas-draw", "exact-core-engine/canvas-draw"]
 
 [dependencies]
 exact-style = { path = "../../engine/style" }
@@ -21,7 +21,7 @@ exact-session-host = { path = "../../session/host" }
 exact-loader = { path = "../../loader" }
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = "1"
-exact-engine-interim = { path = "../../engine/interim", features = ["state-schema"] }
+exact-core-engine = { path = "../../engine/core-engine", features = ["state-schema"] }
 exact-plan = { path = "../../plan" }
 exact-kernel = { path = "../../kernel" }
 sha2 = "0.10"

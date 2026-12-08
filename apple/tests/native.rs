@@ -14,16 +14,8 @@ impl Platform for Measure {
 }
 fn boot(source: &str) -> Session {
     let plan = contract::compile(source).unwrap();
-    let mut s = Session::boot::<true>(
-        &plan.encode(),
-        1,
-        390.,
-        844.,
-        17.,
-        Box::new(Measure),
-        exact_engine_interim::Links::ALL,
-    )
-    .unwrap();
+    let mut s =
+        Session::boot::<true>(&plan.encode(), 1, 390., 844., 17., Box::new(Measure)).unwrap();
     assert!(s.open("/"));
     s
 }
@@ -32,7 +24,7 @@ fn target(s: &mut Session, id: &str) -> Target {
     let Answered::Node(Some(node)) = e.sync(Question::Find { test_id: id.into() }).unwrap() else {
         panic!("target {id}")
     };
-    let tables = e.engine.walk().unwrap().unwrap();
+    let tables = e.engine.project_tables().unwrap().unwrap();
     let n = tables
         .items
         .iter()
@@ -67,26 +59,28 @@ fn activation_close_and_cancel_use_authored_handlers_and_refuse_stale_input() {
         post(&mut s, action, NativeEvent::Activate, 1),
         Verdict::Accepted
     );
-    assert_eq!(
-        s.engine()
-            .unwrap()
-            .engine
-            .state(&["chosen".into()])
-            .unwrap(),
-        vec!["\"remove\""]
-    );
+    assert!(s
+        .engine()
+        .unwrap()
+        .turns(0)
+        .last()
+        .unwrap()
+        .writes
+        .iter()
+        .any(|w| w.slot == "chosen" && w.value == "\"remove\""));
     assert_eq!(
         post(&mut s, dialog, NativeEvent::Close, 2),
         Verdict::Accepted
     );
-    assert_eq!(
-        s.engine()
-            .unwrap()
-            .engine
-            .state(&["closes".into()])
-            .unwrap(),
-        vec!["1"]
-    );
+    assert!(s
+        .engine()
+        .unwrap()
+        .turns(0)
+        .last()
+        .unwrap()
+        .writes
+        .iter()
+        .any(|w| w.slot == "closes" && w.value == "1"));
     let stale = Target {
         generation: action.generation + 1,
         ..action
@@ -103,12 +97,13 @@ fn activation_close_and_cancel_use_authored_handlers_and_refuse_stale_input() {
     );
     let d = s.engine().unwrap().engine.native_decision();
     assert_eq!((d.request, d.allowed), (4, 0));
-    assert_eq!(
-        s.engine()
-            .unwrap()
-            .engine
-            .state(&["cancels".into()])
-            .unwrap(),
-        vec!["1"]
-    );
+    assert!(s
+        .engine()
+        .unwrap()
+        .turns(0)
+        .last()
+        .unwrap()
+        .writes
+        .iter()
+        .any(|w| w.slot == "cancels" && w.value == "1"));
 }

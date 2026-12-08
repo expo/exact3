@@ -22,11 +22,10 @@ exact-loader = { path = "../../loader" }
 exact-scene = { path = "../../scene" }
 serde_json = "1"
 
-[target.'cfg(not(exact_core_product))'.dependencies]
-exact-engine-interim = { path = "../../engine/interim" }
-
 [dev-dependencies]
 contract = { path = "../../contract/cli" }
+exact-core-engine = { path = "../../engine/core-engine" }
+exact-plan = { path = "../../plan" }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 exact-engine-cost = { path = "../../engine/cost" }

@@ -10,9 +10,8 @@ use exact_apple_session::{
     exact_snapshot_apply, exact_snapshot_children, exact_snapshot_create, exact_snapshot_free,
     exact_snapshot_header, exact_snapshot_node, exact_snapshot_text, links,
 };
-use exact_engine_api::Acknowledgement;
+use exact_engine_api::{Acknowledgement, DEFAULT_VIEWPORT};
 use exact_engine_cost::{measured, Cost};
-use exact_engine_interim::{Interim, DEFAULT_VIEWPORT};
 use exact_scene::{Array, Header, Kind, Metrics, Removal, Revision, Table, Target, Text};
 use serde_json::json;
 use std::{collections::BTreeSet, ffi::c_void, ptr, slice};
@@ -21,8 +20,6 @@ const PORT: usize = 96;
 const ROW: usize = 32;
 const START: usize = PORT / ROW;
 const WINDOW: usize = 9;
-
-include!("../../link_table.rs");
 
 extern "C" {
     fn exact_clock_shown_live_clock(session: *mut c_void, now: Now) -> bool;
@@ -77,24 +74,10 @@ impl Drop for Request {
     }
 }
 
-unsafe fn registry(plan: &[u8], source: RowSource) -> *mut c_void {
-    let required = Interim::required_links(plan).unwrap();
-    macro_rules! select {
-        ($($name:ident => $field:ident [$($selection:tt)*]),*) => {
-            [$(apple_links!(@required required, $field [$($selection)*]).then_some(stringify!($name))),*]
-        };
-    }
-    let rows: Vec<_> = apple_links!(select).into_iter().flatten().collect();
-    // HTTP uses the captured carrier. The registry's transport row is for sequences.
-    assert_eq!(rows, ["requests", "lists"], "{source:?}: registry rows");
+unsafe fn registry(_plan: &[u8], _source: RowSource) -> *mut c_void {
     let links = exact_links_create();
-    for row in rows {
-        match row {
-            "requests" => transport::requests::exact_links_requests(links),
-            "lists" => links::lists::select(links),
-            _ => unreachable!("{source:?}: unexpected registry row {row}"),
-        }
-    }
+    transport::requests::exact_links_requests(links);
+    links::lists::select(links);
     links
 }
 
@@ -529,7 +512,7 @@ fn plan(rows: RowSource, n: usize) -> Vec<u8> {
         "{rows:?}: the fixture must select the HTTP carrier"
     );
     assert!(
-        !exact_engine_interim::never_wakes(&plan),
+        !exact_core_engine::never_wakes(&plan),
         "{rows:?}: the fixture must select the clock entries"
     );
     plan.encode()

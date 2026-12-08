@@ -258,9 +258,12 @@ fn select_product(
         .filter(|selected| product.clock == ClockEntries::for_plan(selected.plan()))
         .filter(|_| product.clock.wake == product.wakes)
         .ok_or_else(|| refused(Why::product_links(name)))?;
-    let links = product.links.selected();
-    let checked = links.check(selected.plan());
-    checked.map_err(|reason| refused(Why::Engine(reason)))?;
+    product
+        .links
+        .check_origin_plan(selected.plan().plan(), || {
+            selected.plan().needs_account_classification()
+        })
+        .map_err(|reason| refused(Why::Engine(reason)))?;
     Ok(selected)
 }
 
@@ -377,12 +380,13 @@ fn start_with_registry(
             why: Why::product_links(&name),
         });
     }
-    let links = registry.selected();
-    links.check(&plan).map_err(|reason| StartRefused {
-        name: name.clone(),
-        path: path.clone(),
-        why: Why::Engine(reason),
-    })?;
+    registry
+        .check_origin_plan(plan.plan(), || plan.needs_account_classification())
+        .map_err(|reason| StartRefused {
+            name: name.clone(),
+            path: path.clone(),
+            why: Why::Engine(reason),
+        })?;
     let partition = collection_partition(&plan.plan().app_id, &name);
     exact_origin_start::start_admitted(
         plan,

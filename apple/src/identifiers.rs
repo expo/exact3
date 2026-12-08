@@ -1,6 +1,4 @@
 #[cfg(not(exact_core_product))]
-use exact_engine_interim::{Answering, Interim};
-#[cfg(not(exact_core_product))]
 use exact_kernel::{Kernel, PropId};
 use std::{collections::BTreeMap, ffi::c_void, ptr};
 
@@ -12,32 +10,6 @@ pub struct Cursor {
 }
 
 pub type Receive = extern "C" fn(*mut c_void, u32, u32, *const u8, usize);
-
-/// # Safety
-/// The cursor is null or belongs to this exclusive UIKit session turn.
-#[cfg(not(exact_core_product))]
-pub unsafe fn read<S: Answering>(
-    engine: &Interim<S>,
-    mut cursor: *mut Cursor,
-    context: *mut c_void,
-    receive: Receive,
-) -> *mut Cursor {
-    engine.image_read(|kernel, _, _| {
-        if cursor.is_null() {
-            cursor = Box::into_raw(Box::default());
-        }
-        sample::<false>(
-            kernel,
-            &mut *cursor,
-            || {},
-            |slot, id, value| {
-                let (bytes, count) = value.map_or((ptr::null(), 0), |s| (s.as_ptr(), s.len()));
-                receive(context, slot, id, bytes, count);
-            },
-        );
-    });
-    cursor
-}
 
 /// # Safety
 /// The cursor is null or belongs to this exclusive UIKit session turn.
@@ -77,7 +49,6 @@ pub unsafe fn read_test_identifiers(
 
 /// # Safety
 /// The cursor is null or belongs to this exclusive UIKit session turn.
-#[cfg(exact_core_product)]
 pub unsafe fn read(
     engine: &crate::CoreEngine,
     cursor: *mut Cursor,

@@ -22,31 +22,6 @@ use exact_engine_selected::Interim;
 use exact_loader::Exchange;
 use exact_loader::{faults::Faults, Loaded};
 use exact_scene::{Array, Header, Metrics, Revision, Target};
-// The plain and styled constructors use the same archive selection.
-#[cfg(not(exact_core_no_std))]
-macro_rules! boot_selected {
-    ($links:ident, $inputs:path, $selected:path, ($($arg:ident),+)) => {{
-        #[cfg(exact_apple_canvas)]
-        {
-            let _ = ($links, $($arg),+);
-            Err("create this product with its selected canvas constructor".into())
-        }
-        #[cfg(exact_core_product)]
-        {
-            let _ = ($links, $($arg),+);
-            Err("create this product with its selected core constructor".into())
-        }
-        #[cfg(not(any(exact_apple_canvas, exact_core_product)))]
-        {
-            let open = $links.open_at_creation;
-            #[cfg(exact_app_calls)]
-            let engine = $inputs($($arg),+, $links.linked)?;
-            #[cfg(not(exact_app_calls))]
-            let engine = $selected($($arg),+, $links.selected())?;
-            Self::prepare(engine, open)
-        }
-    }};
-}
 #[cfg(not(exact_core_no_std))]
 mod text;
 #[cfg(not(exact_core_no_std))]
@@ -134,9 +109,8 @@ impl Session {
         height: f32,
         font: f32,
         measure: Box<dyn Platform>,
-        links: impl Into<exact_engine_interim::Linked>,
     ) -> Result<Self, String> {
-        Self::boot_inputs::<OPEN, true>(bytes, id, width, height, font, measure, links)
+        Self::boot_inputs::<OPEN, true>(bytes, id, width, height, font, measure)
     }
     #[cfg(not(exact_core_product))]
     pub fn boot_inputs<const OPEN: bool, const INPUTS: bool>(
@@ -146,31 +120,30 @@ impl Session {
         height: f32,
         font: f32,
         measure: Box<dyn Platform>,
-        links: impl Into<exact_engine_interim::Linked>,
     ) -> Result<Self, String> {
         #[cfg(exact_apple_canvas)]
         {
-            let _ = (bytes, id, width, height, font, measure, links);
+            let _ = (bytes, id, width, height, font, measure);
             Err("create this product with its selected canvas constructor".into())
         }
         #[cfg(not(exact_apple_canvas))]
-        Self::prepared::<OPEN>(Interim::from_plan_inputs::<INPUTS>(
+        Self::boot_core(
             bytes,
             id,
-            measure,
             Viewport {
                 width,
                 height,
                 font,
             },
-            links,
-        )?)
+            measure,
+            OPEN,
+        )
     }
 
     /// The session of a product on the incremental core: the engine the product's links
     /// select, built for the plan it owns, at the column this host's sessions show, with
     /// its root opened here or left for its host to open.
-    #[cfg(exact_core_product)]
+    #[cfg(not(exact_apple_canvas))]
     #[doc(hidden)]
     pub fn boot_core(
         bytes: &[u8],
@@ -179,12 +152,12 @@ impl Session {
         measure: Box<dyn Platform>,
         open: bool,
     ) -> Result<Self, String> {
-        let column = exact_engine_selected::COLUMN;
-        let engine = exact_engine_selected::engine(bytes, id, measure, viewport, column)?;
+        let column = core_product::COLUMN;
+        let engine = core_product::engine(bytes, id, measure, viewport, column)?;
         Self::prepare(engine, open)
     }
 
-    #[cfg(all(exact_core_product, not(exact_core_no_std)))]
+    #[cfg(all(not(exact_apple_canvas), not(exact_core_no_std)))]
     #[doc(hidden)]
     pub fn boot_core_styled(
         bytes: &[u8],
@@ -193,8 +166,8 @@ impl Session {
         measure: Box<dyn StyledPlatform>,
         open: bool,
     ) -> Result<Self, String> {
-        let column = exact_engine_selected::COLUMN;
-        let engine = exact_engine_selected::engine_styled(bytes, id, measure, viewport, column)?;
+        let column = core_product::COLUMN;
+        let engine = core_product::engine_styled(bytes, id, measure, viewport, column)?;
         Self::prepare(engine, open)
     }
 
@@ -206,12 +179,13 @@ impl Session {
         measure: Box<dyn Platform>,
         links: crate::links::Registry,
     ) -> Result<Self, String> {
-        boot_selected!(
-            links,
-            Interim::from_plan_inputs::<INPUTS>,
-            Interim::from_plan_selected::<INPUTS>,
-            (bytes, id, measure, viewport)
-        )
+        #[cfg(exact_apple_canvas)]
+        {
+            let _ = (bytes, id, viewport, measure, links);
+            Err("create this product with its selected canvas constructor".into())
+        }
+        #[cfg(not(exact_apple_canvas))]
+        Self::boot_core(bytes, id, viewport, measure, links.open_at_creation)
     }
     #[doc(hidden)]
     pub fn prepared<const OPEN: bool>(engine: Interim) -> Result<Self, String> {
@@ -234,9 +208,7 @@ impl Session {
         }
     }
 
-    fn prepare(#[allow(unused_mut)] mut engine: Interim, open: bool) -> Result<Self, String> {
-        #[cfg(not(exact_core_product))]
-        engine.set_row_reuse(true);
+    fn prepare(engine: Interim, open: bool) -> Result<Self, String> {
         let mut engine: SessionLoader<Interim> =
             Loaded::with_turn_count(engine, Faults::default(), BODY_CEILING, |engine| {
                 engine.next_turn_index() as usize
@@ -581,14 +553,10 @@ mod native;
 #[cfg(exact_native)]
 mod viewport;
 
-#[cfg(all(exact_app_calls, not(exact_apple_canvas)))]
-#[path = "app_calls.rs"]
-mod exact_engine_selected;
-#[cfg(exact_core_product)]
 #[path = "core_product.rs"]
-mod exact_engine_selected;
-#[cfg(not(any(exact_app_calls, exact_apple_canvas, exact_core_product)))]
-use exact_engine_interim as exact_engine_selected;
+mod core_product;
+#[cfg(not(exact_apple_canvas))]
+use core_product as exact_engine_selected;
 #[cfg(exact_apple_canvas)]
 #[path = "../canvas/session.rs"]
 pub mod canvas;
@@ -598,11 +566,13 @@ mod canvas_commands;
 #[cfg(exact_apple_canvas)]
 use canvas as exact_engine_selected;
 
-#[cfg(exact_core_product)]
 #[doc(hidden)]
-pub type CoreEngine = exact_engine_selected::Interim;
+pub type CoreEngine = core_product::Interim;
+#[cfg(not(exact_core_no_std))]
+#[doc(hidden)]
+pub use exact_core_engine::{ImageNodeRow, VectorNodeRow};
 
-#[cfg(all(exact_core_product, not(exact_core_no_std)))]
+#[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
 pub fn core_engine(
     bytes: &[u8],
@@ -610,10 +580,10 @@ pub fn core_engine(
     measure: Box<dyn Platform>,
     viewport: Viewport,
 ) -> Result<CoreEngine, String> {
-    exact_engine_selected::engine(bytes, id, measure, viewport, exact_engine_selected::COLUMN)
+    core_product::engine(bytes, id, measure, viewport, core_product::COLUMN)
 }
 
-#[cfg(all(exact_core_product, not(exact_core_no_std)))]
+#[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
 pub fn core_styled_engine(
     bytes: &[u8],
@@ -621,13 +591,72 @@ pub fn core_styled_engine(
     measure: Box<dyn StyledPlatform>,
     viewport: Viewport,
 ) -> Result<CoreEngine, String> {
-    exact_engine_selected::engine_styled(
-        bytes,
-        id,
-        measure,
-        viewport,
-        exact_engine_selected::COLUMN,
-    )
+    core_product::engine_styled(bytes, id, measure, viewport, core_product::COLUMN)
+}
+
+/// Report host-decoded natural image sizes to a CoreEngine session (used by Core products
+/// with `exact_canvas_images` and `CORE_IMAGE_SHIMS`).
+///
+/// # Safety
+/// Session, records, and arena follow the `exact_images_sizes` contract.
+#[cfg(all(exact_canvas_images, not(exact_core_no_std)))]
+#[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
+pub unsafe extern "C" fn exact_session_image_sizes(
+    raw: *mut c_void,
+    records: *const exact_scene::NaturalImageSize,
+    n: usize,
+    arena: *const u8,
+    len: usize,
+) -> bool {
+    let s = &mut *raw.cast::<Session>();
+    if n == 0 {
+        return true;
+    }
+    if records.is_null() || (arena.is_null() && len != 0) {
+        return s.record(Err(
+            "image size records and source arena must be present; report the shown source".into(),
+        ));
+    }
+    let recs = slice::from_raw_parts(records, n);
+    let bytes = if len == 0 {
+        &[]
+    } else {
+        slice::from_raw_parts(arena, len)
+    };
+    let verdict = match s.engine() {
+        Ok(loaded) => {
+            let mut decoded = Vec::with_capacity(n);
+            for r in recs {
+                let Some(source) = bytes
+                    .get(r.source_offset as usize..)
+                    .and_then(|b| b.get(..r.source_count as usize))
+                    .and_then(|b| core::str::from_utf8(b).ok())
+                else {
+                    return s.record(Err(
+                        "image size source is outside its UTF-8 arena; report the shown source"
+                            .into(),
+                    ));
+                };
+                decoded.push(exact_image_api::ImageSize {
+                    session: r.session,
+                    revision: r.revision,
+                    node: r.node,
+                    generation: r.generation,
+                    source: source.into(),
+                    width: r.width,
+                    height: r.height,
+                });
+            }
+            CoreEngine::image_sizes(&mut loaded.engine, &decoded)
+        }
+        Err(_) => Verdict::Ended,
+    };
+    s.record(match verdict {
+        Verdict::Accepted | Verdict::Idle | Verdict::Dropped => Ok(()),
+        v => Err(format!(
+            "image size {v:?}; report positive finite dimensions for the shown source, or zero for a cleared one"
+        )),
+    })
 }
 
 #[cfg(not(exact_core_no_std))]

@@ -17,8 +17,5 @@ exact-engine-api = { path = "../../engine/api" }
 exact-loader = { path = "../../loader" }
 serde_json = "1"
 
-[target.'cfg(not(exact_core_product))'.dependencies]
-exact-engine-interim = { path = "../../engine/interim" }
-
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_core_product)', 'cfg(feature, values("captured-carrier"))'] }

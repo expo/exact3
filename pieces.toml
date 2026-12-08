@@ -237,6 +237,7 @@ grow = [
   [502, "Add Apple HID key table, pressure/safe-area exports, scoped FFI UTF-8, ended-handle mount diagnostics, non-lossy record reads, and WorldView primary-touch parity (LLP 1225.004 D2-D4)."],
   [537, "Add generalized two-phase Apple world shader baking, pre-ld-r demangled archive audit, WGSL/dev byte scan, and header-derived export verification in world_audit.rs (LLP 1225.002)."],
   [1, "Take the gestures session archive from the file Cargo reports for its build instead of a fixed release layout."],
+  [155, "Cut all 15 Apple runtime crates and engine/style off engine/interim and engine/images onto CoreEngine via apple/images/src/scene_bridge.rs (Wave 5E-3b, LLP 1190 C10)."],
 ]
 
 [[piece]]
@@ -373,6 +374,7 @@ grow = [
   [1, "Admit style.overflow_wrap as terminal metadata in engine/core-plan (LLP 1211)."],
   [3054, "Cut session, session/verify, trials/app-census, and apple/origin over to CoreEngine with canonical state encoding, dialog presentation, component-use expansion, write-source tracking, and development/verify hooks (Wave 5E-2, LLP 1190 C10)."],
   [2324, "Add Apple runtime hooks (CoreDrawing under canvas-draw, image_sizes, image_and_vector_rows, native key/hover/field installers, post_observation, call turn/refusal/visit accessors) to engine/core-plan and engine/core-engine before retiring engine/interim (Wave 5E-3a, LLP 1190 C10)."],
+  [36, "Add dynamic_images links helper in engine/core-link and mount_generation resolution in engine/core-engine/src/image_sizes.rs for Apple image archives (Wave 5E-3b, LLP 1190 C10)."],
 ]
 
 [[piece]]

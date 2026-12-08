@@ -182,6 +182,50 @@ pub const fn dynamic(column: StyleColumn) -> Links {
     }
 }
 
+/// Dynamic links for hosts whose scene catalogue admits image nodes even without
+/// `--cfg exact_canvas_images` (such as Apple companion image archives).
+pub const fn dynamic_images(column: StyleColumn) -> Links {
+    const ROWS: u32 =
+        exact_core_plan::UNREAD_ROWS | exact_core_plan::GUARD_CALLS | exact_core_plan::IMAGES;
+    const IMAGE_PAINT: paint::PaintUnit = paint::dynamic_bound_with::<ROWS>();
+    const fn unit<const COLUMN: usize>() -> StyleUnit {
+        StyleUnit {
+            borders: Some(exact_core_plan::read_border),
+            grid: Some(grid::LINK),
+            typography: Some(exact_core_layout::with_typography),
+            insets: Some(exact_core::layout_seam::enable_insets),
+            named: Some(exact_core_plan::NAMED_STYLES),
+            metric: Some(style::metric),
+            baked: Some(exact_core_plan::baked::prepare_guarded),
+            paint: Some(&IMAGE_PAINT),
+            parse: parse_in::<COLUMN>,
+            bind: Some(exact_core_plan::bind_painted_style),
+        }
+    }
+    let styles: &'static StyleUnit = match column {
+        StyleColumn::Web => &const { unit::<0>() },
+        StyleColumn::Ios => &const { unit::<1>() },
+        StyleColumn::Mac => &const { unit::<2>() },
+        StyleColumn::Neutral => &const { unit::<3>() },
+        StyleColumn::Material => &const { unit::<4>() },
+        StyleColumn::Terminal => &const { unit::<5>() },
+    };
+    Links {
+        property_mask: DYNAMIC.property_mask | exact_core_plan::IMAGES,
+        style_column: Some(column),
+        styles: Some(styles),
+        regions: Some(exact_core_plan::delivering(
+            exact_core_plan::tab_regions_with::<ROWS>(),
+            |program, p, region, scope, kept| {
+                exact_core_plan::delivered_tabs(program, p, region, scope, kept, |p, region| {
+                    Some(delivered(p).find(|fed| fed.0 == region)?.1)
+                })
+            },
+        )),
+        ..DYNAMIC
+    }
+}
+
 const TERMINAL_STYLES: StyleUnit = StyleUnit {
     borders: Some(exact_core_plan::read_border),
     grid: Some(grid::TERMINAL_LINK),

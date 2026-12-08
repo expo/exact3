@@ -1,11 +1,11 @@
 //! The selected Apple session owns one engine incarnation and its drawer.
 use super::{c_void, ptr, slice, PlatformStyledMeasure, Revision, Session, StyledMeasure};
+use exact_core_engine::{CoreDrawing, DrawingCapability};
 use exact_engine_api::{
     Acknowledgement, CanvasAcknowledgement, DrawBox, DrawFailure, Draws, Engine, Reply, Verdict,
     Viewport,
 };
 use exact_engine_carrier::{DrawCarrier, DrawWork};
-use exact_engine_interim::{Drawing, DrawingCapability};
 use std::{
     collections::VecDeque,
     sync::{
@@ -14,35 +14,7 @@ use std::{
     },
 };
 
-#[cfg(all(exact_app_calls, any(exact_canvas_field_events, exact_canvas_seek)))]
-pub type InputSource = exact_engine_interim::CapturedAppSources<
-    { cfg!(exact_canvas_seek) },
-    { cfg!(exact_canvas_field_events) },
->;
-#[cfg(all(
-    exact_app_calls,
-    not(any(exact_canvas_field_events, exact_canvas_seek))
-))]
-pub type InputSource = exact_engine_interim::AppSources;
-#[cfg(all(
-    not(exact_app_calls),
-    any(exact_canvas_field_events, exact_canvas_seek)
-))]
-pub(crate) type InputSource = exact_engine_interim::CapturedInputs<
-    { cfg!(exact_canvas_seek) },
-    { cfg!(exact_canvas_field_events) },
->;
-#[cfg(all(
-    not(exact_app_calls),
-    not(any(exact_canvas_field_events, exact_canvas_seek))
-))]
-pub(crate) type InputSource = exact_engine_interim::Declared;
-
-#[cfg(exact_app_calls)]
-pub type Interim = Drawing<InputSource>;
-#[cfg(not(exact_app_calls))]
-#[doc(hidden)]
-pub type Interim = Drawing<InputSource>;
+pub type Interim = CoreDrawing;
 
 type WakeCallback = extern "C" fn(usize);
 type ReplyChannel = (DrawingCapability, Reply);
@@ -229,7 +201,7 @@ pub unsafe fn create<D: exact_engine_carrier::DrawingSource>(
         signal,
         release,
     };
-    let links = crate::links::Registry::<InputSource>::take(links).selected();
+    let _links = crate::links::Registry::take(links);
     let bytes = slice::from_raw_parts(bytes, len);
     let made = (|| -> Result<Session, String> {
         let executable = std::env::current_exe().map_err(|error| error.to_string())?;
@@ -241,7 +213,7 @@ pub unsafe fn create<D: exact_engine_carrier::DrawingSource>(
         let drawers: Vec<String> =
             serde_json::from_slice(&roster).map_err(|error| error.to_string())?;
         let drawers: Vec<_> = drawers.iter().map(String::as_str).collect();
-        let plan = links.decode_plan(bytes)?;
+        let plan = exact_plan::Plan::decode(bytes).map_err(|e| e.to_string())?;
         for canvas in plan
             .nodes
             .iter()
@@ -255,15 +227,14 @@ pub unsafe fn create<D: exact_engine_carrier::DrawingSource>(
                 return Err(format!("UIKit cannot present Canvas surface `{name}`; register its 2D drawer and rebuild"));
             }
         }
-        let core = exact_engine_interim::Calling::from_styled_plan_selected::<true>(
+        let core = crate::core_styled_engine(
             bytes,
             id,
             Box::new(PlatformStyledMeasure(measure)),
             viewport,
-            links,
         )?;
         let incarnation = exact_engine_api::DrawSession::new(id).advance();
-        let engine = Drawing::new(core, incarnation, &drawers, scale)?;
+        let engine = CoreDrawing::new(core, incarnation, &drawers, scale)?;
         let (send, replies) = mpsc::channel();
         let wake = Arc::new(wake);
         let freed = Arc::clone(&wake);
@@ -495,12 +466,14 @@ pub extern "C" fn exact_canvas_backing_limit(
     charged: u64,
     physical: u64,
 ) -> u32 {
-    let limits = exact_runner::Limits::native(physical, true);
-    if width.max(height) > u64::from(limits.max_side) {
+    const MAX_SIDE: u64 = 65_535;
+    const IOS_MAX_AREA: u64 = 67_108_864;
+    let budget = physical / 4;
+    if width.max(height) > MAX_SIDE {
         1
-    } else if width * height > limits.max_area {
+    } else if width * height > IOS_MAX_AREA {
         2
-    } else if charged.saturating_add(8 * width * height) > limits.budget {
+    } else if charged.saturating_add(8 * width * height) > budget {
         3
     } else {
         0

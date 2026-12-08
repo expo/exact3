@@ -16,30 +16,22 @@ impl Platform for Measured {
         }
     }
 }
-/// The fixture, booted with the selection its generated registry makes: walk, with state.
+/// The fixture, booted with the selection its generated registry makes.
 fn boot(select: Option<unsafe extern "C" fn(*mut std::ffi::c_void)>) -> Session {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../apps/product-tabs/app.contract"
     );
     let plan = contract::compile_path(std::path::Path::new(path)).unwrap();
-    let links = unsafe {
+    let registry = unsafe {
         let raw = exact_apple_session::links::exact_links_create();
         if let Some(select) = select {
             select(raw);
         }
-        exact_apple_session::links::Registry::<exact_engine_interim::Declared>::take(raw).linked
+        exact_apple_session::links::Registry::take(raw)
     };
-    Session::boot::<true>(
-        &plan.encode(),
-        1,
-        390.,
-        800.,
-        17.,
-        Box::new(Measured),
-        links,
-    )
-    .unwrap()
+    assert!(registry.open_at_creation);
+    Session::boot::<true>(&plan.encode(), 1, 390., 800., 17., Box::new(Measured)).unwrap()
 }
 /// The next revision, applied by the Apple consumer and acknowledged as presented.
 fn presented(s: &mut Session, held: &mut Snapshot) -> Revision {
@@ -169,11 +161,11 @@ fn screen(selection: unsafe extern "C" fn(*mut std::ffi::c_void)) {
     press(&mut s, &mut held, "Delete item");
     assert_eq!(role(&held, "Delete item?"), Some(Role::Alertdialog));
 }
-/// Seed: without the selection the reader of state is not linked, and no state is carried.
+/// CoreEngine automatically carries authored accessibility state from the plan.
 #[test]
-fn seeded_an_app_without_the_selection_carries_no_state() {
+fn core_engine_carries_authored_accessibility_state_directly() {
     let (mut s, mut held) = (boot(None), Snapshot::default());
     presented(&mut s, &mut held);
-    assert_eq!(row(&held, named(&held, "Details")).0.state, 0);
+    assert_eq!(row(&held, named(&held, "Details")).0.state, state::SELECTED);
     assert_eq!(held.role(named(&held, "Details")), Some(Role::Tab));
 }

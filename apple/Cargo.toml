@@ -11,13 +11,11 @@ crate-type = ["staticlib", "rlib"]
 
 [features]
 captured-archive = []
-canvas-draw = ["dep:exact-engine-carrier", "dep:exact-canvas", "dep:exact-plan", "dep:exact-runner", "dep:exact-textflow"]
+canvas-draw = ["exact-core-engine/canvas-draw", "dep:exact-engine-carrier", "dep:exact-canvas", "dep:exact-textflow"]
 ibex-carrier = ["dep:exact-js-ibex", "dep:exact-js-api"]
 gestures = ["dep:exact-motion"]
 
 [dependencies]
-exact-runner = { path = "../runner", optional = true }
-exact-plan = { path = "../plan", optional = true }
 exact-textflow = { path = "../textflow", optional = true }
 exact-canvas = { path = "../canvas", optional = true }
 exact-engine-carrier = { path = "../engine/carrier", optional = true }
@@ -27,17 +25,6 @@ exact-js-ibex = { path = "../js/ibex", optional = true }
 exact-motion = { path = "../motion", optional = true }
 exact-loader = { path = "../loader" }
 exact-scene = { path = "../scene" }
-
-[target.'cfg(not(exact_core_no_std))'.dependencies]
-serde_json = "1"
-
-[target.'cfg(not(exact_core_product))'.dependencies]
-exact-kernel = { path = "../kernel" }
-exact-engine-interim = { path = "../engine/interim" }
-
-# A product on the incremental core (LLP 1190 C8) links the core in place of the current
-# engine. The tool states the choice for that one product's archive with this cfg.
-[target.'cfg(exact_core_product)'.dependencies]
 exact-core = { path = "../engine/core" }
 exact-core-engine = { path = "../engine/core-engine" }
 exact-core-plan = { path = "../engine/core-plan" }
@@ -45,10 +32,13 @@ exact-core-layout = { path = "../engine/core-layout" }
 exact-core-eval = { path = "../engine/core-eval" }
 exact-plan = { path = "../plan" }
 
-[target.'cfg(all(exact_core_product, not(exact_core_no_std)))'.dependencies]
+[target.'cfg(not(exact_core_no_std))'.dependencies]
+serde_json = "1"
 exact-core-fetch = { path = "../engine/core-fetch" }
+exact-kernel = { path = "../kernel" }
+exact-image-api = { path = "../engine/api/images" }
 
-[target.'cfg(all(exact_core_product, exact_apple_world))'.dependencies]
+[target.'cfg(any(not(exact_core_product), exact_apple_world))'.dependencies]
 exact-core-link = { path = "../engine/core-link" }
 
 [dev-dependencies]
@@ -58,4 +48,4 @@ exact-plan = { path = "../plan" }
 toml = "0.8"
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_core_no_std)', 'cfg(exact_core_product)', 'cfg(exact_canvas_images)', 'cfg(exact_native)', 'cfg(exact_app_calls)', 'cfg(exact_scene_admission)', 'cfg(exact_apple_canvas)', 'cfg(exact_apple_world)', 'cfg(exact_canvas_field_events)', 'cfg(exact_canvas_measure)', 'cfg(exact_canvas_seek)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_core_no_std)', 'cfg(exact_core_product)', 'cfg(exact_canvas_images)', 'cfg(exact_canvas_draw)', 'cfg(exact_native)', 'cfg(exact_app_calls)', 'cfg(exact_scene_admission)', 'cfg(exact_apple_canvas)', 'cfg(exact_apple_world)', 'cfg(exact_canvas_field_events)', 'cfg(exact_canvas_measure)', 'cfg(exact_canvas_seek)'] }

@@ -280,8 +280,9 @@ where
             let portable = self.sites.portable_symbols;
             #[cfg(not(exact_canvas_images))]
             let portable = false;
+            let style_reader = session.style_reader();
             let core = session.core();
-            let reader = session.reader();
+            let reader = style_reader.reader();
             let snapshot = self.scene.snapshot();
             let mut seen = BTreeSet::new();
             for size in sizes {
@@ -310,7 +311,17 @@ where
                 let Some(slot) = self.numbers.resolve(&reader, size.node) else {
                     return Verdict::Dropped;
                 };
-                if slot.generation != size.generation {
+                let Some(row) = reader.get(slot) else {
+                    return Verdict::Dropped;
+                };
+                let live_gen = if const { SELECT & exact_core_plan::WINDOWS != 0 } {
+                    style_reader
+                        .list_generation(slot)
+                        .unwrap_or(row.mount_generation)
+                } else {
+                    row.mount_generation
+                };
+                if live_gen != size.generation {
                     return Verdict::Dropped;
                 }
                 let is_image = self
@@ -320,9 +331,9 @@ where
                 if !is_image {
                     return Verdict::Dropped;
                 }
-                let current_source = reader
-                    .get(slot)
-                    .and_then(|row| resolved_image_source(&row, portable).ok().flatten())
+                let current_source = resolved_image_source(&row, portable)
+                    .ok()
+                    .flatten()
                     .map(|(_, s, _)| s)
                     .unwrap_or_default();
                 if current_source != size.source {
@@ -384,9 +395,17 @@ where
     /// Live generation of host node `node` in the current mounted session, if mounted.
     pub fn node_generation(&self, node: u32) -> Option<u32> {
         let session = self.session.as_ref()?;
-        self.numbers
-            .resolve(&session.reader(), node)
-            .map(|id| id.generation)
+        let style_reader = session.style_reader();
+        let reader = style_reader.reader();
+        let id = self.numbers.resolve(&reader, node)?;
+        let row = reader.get(id)?;
+        Some(if const { SELECT & exact_core_plan::WINDOWS != 0 } {
+            style_reader
+                .list_generation(id)
+                .unwrap_or(row.mount_generation)
+        } else {
+            row.mount_generation
+        })
     }
 
     /// Record one scroll resolved by a companion scene publisher that presented its target.

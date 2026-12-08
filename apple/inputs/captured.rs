@@ -1,37 +1,20 @@
 //! Direct UIKit publications borrow a construction token from their selected engine.
 use exact_apple_session::captured_session::{read, Session};
-#[cfg(not(any(exact_apple_canvas, exact_core_product)))]
+#[cfg(not(exact_core_product))]
 use exact_apple_session::links::Registry;
 use exact_apple_session::SessionLoader;
 #[cfg(not(exact_apple_canvas))]
 use exact_apple_session::{Measure, PlatformMeasure, PlatformStyledMeasure, StyledMeasure};
 use exact_engine_api::*;
-#[cfg(not(any(exact_apple_canvas, exact_core_product)))]
-use exact_engine_interim::SelectedLinks;
-#[cfg(not(exact_core_product))]
-use exact_engine_interim::{Answering, Calling};
 use exact_loader::Exchange;
 use exact_scene::Target;
 use serde_json::json;
 use std::{ffi::c_void, ptr, slice};
 
-#[cfg(all(not(exact_core_product), not(exact_app_calls)))]
-pub type SelectedSource<const CLOCK: bool, const SHOWN: bool> =
-    exact_engine_interim::CapturedInputs<CLOCK, SHOWN>;
-#[cfg(all(not(exact_core_product), exact_app_calls))]
-pub type SelectedSource<const CLOCK: bool, const SHOWN: bool> =
-    exact_engine_interim::CapturedAppSources<CLOCK, SHOWN>;
-#[cfg(not(exact_core_product))]
-pub type Selected<const CLOCK: bool, const SHOWN: bool> = Calling<SelectedSource<CLOCK, SHOWN>>;
-#[cfg(exact_core_product)]
 pub type Selected<const CLOCK: bool, const SHOWN: bool> = exact_apple_session::CoreEngine;
 pub type Now = unsafe extern "C" fn() -> f64;
 
 #[cfg(not(exact_core_product))]
-type Source = SelectedSource<{ !cfg!(feature = "shown-archive") }, true>;
-#[cfg(not(any(exact_apple_canvas, exact_core_product)))]
-pub type ArchiveRegistry = Registry<Source>;
-#[cfg(all(exact_apple_canvas, not(exact_core_product)))]
 pub type ArchiveRegistry = exact_apple_session::links::FixedRegistry;
 
 /// # Safety
@@ -76,80 +59,20 @@ fn create<E: Engine>(engine: Result<E, String>, open: bool) -> *mut c_void {
     Box::into_raw(Box::new(session)).cast()
 }
 
-#[cfg(not(any(exact_apple_canvas, exact_core_product)))]
-unsafe fn engine_from_plan<S: Answering, E>(
-    (bytes, len): (*const u8, usize),
-    links: *mut c_void,
-    construct: impl FnOnce(&[u8], SelectedLinks<S>) -> Result<E, String>,
-) -> Result<E, String> {
-    let links = Registry::<S>::take(links).selected();
-    if bytes.is_null() || len == 0 {
-        Err("empty plan; embed a compiled plan".into())
-    } else {
-        construct(slice::from_raw_parts(bytes, len), links)
-    }
-}
-
 /// # Safety
 /// Plan bytes and callback are live. Links transfers exactly once.
-#[cfg(not(any(exact_apple_canvas, exact_core_product)))]
-pub unsafe fn unstyled_engine<S: Answering, const SCROLL: bool>(
-    plan: (*const u8, usize),
-    id: u64,
-    viewport: Viewport,
-    measure: Option<Measure>,
-    links: *mut c_void,
-) -> Result<Calling<S>, String> {
-    engine_from_plan(plan, links, |bytes, links| {
-        let measure = measure.ok_or("missing text measurer; supply the platform callback")?;
-        Calling::from_plan_selected::<SCROLL>(
-            bytes,
-            id,
-            Box::new(PlatformMeasure(measure)),
-            viewport,
-            links,
-        )
-        .map(|mut engine| {
-            engine.set_row_reuse(true);
-            engine
-        })
-    })
-}
-
-/// # Safety
-/// Plan bytes and callback are live. Links transfers exactly once.
-#[cfg(not(any(exact_apple_canvas, exact_core_product)))]
-pub unsafe fn styled_engine<S: Answering, const SCROLL: bool>(
-    plan: (*const u8, usize),
-    id: u64,
-    viewport: Viewport,
-    measure: StyledMeasure,
-    links: *mut c_void,
-) -> Result<Calling<S>, String> {
-    engine_from_plan(plan, links, |bytes, links| {
-        Calling::from_styled_plan_selected::<SCROLL>(
-            bytes,
-            id,
-            Box::new(PlatformStyledMeasure(measure)),
-            viewport,
-            links,
-        )
-        .map(|mut engine| {
-            engine.set_row_reuse(true);
-            engine
-        })
-    })
-}
-
-/// # Safety
-/// Plan bytes and callback are live.
-#[cfg(exact_core_product)]
-unsafe fn core_unstyled_engine(
+#[cfg(not(exact_apple_canvas))]
+pub unsafe fn unstyled_engine(
     (bytes, len): (*const u8, usize),
     id: u64,
     viewport: Viewport,
     measure: Option<Measure>,
+    links: *mut c_void,
 ) -> Result<exact_apple_session::CoreEngine, String> {
+    #[cfg(not(exact_core_product))]
+    let _ = Registry::take(links);
+    #[cfg(exact_core_product)]
+    let _ = links;
     if bytes.is_null() || len == 0 {
         return Err("empty plan; embed a compiled plan".into());
     }
@@ -163,14 +86,19 @@ unsafe fn core_unstyled_engine(
 }
 
 /// # Safety
-/// Plan bytes and callback are live.
-#[cfg(exact_core_product)]
-unsafe fn core_styled_engine(
+/// Plan bytes and callback are live. Links transfers exactly once.
+#[cfg(not(exact_apple_canvas))]
+pub unsafe fn styled_engine(
     (bytes, len): (*const u8, usize),
     id: u64,
     viewport: Viewport,
     measure: StyledMeasure,
+    links: *mut c_void,
 ) -> Result<exact_apple_session::CoreEngine, String> {
+    #[cfg(not(exact_core_product))]
+    let _ = Registry::take(links);
+    #[cfg(exact_core_product)]
+    let _ = links;
     if bytes.is_null() || len == 0 {
         return Err("empty plan; embed a compiled plan".into());
     }
@@ -351,57 +279,19 @@ pub unsafe extern "C" fn exact_shown_identity_same(
     *first == *second
 }
 
-#[cfg(all(exact_native, not(exact_core_product)))]
-pub fn live_alert_target<S: Answering>(engine: &Calling<S>, target: Target) -> bool {
-    engine
-        .image_read(|kernel, _, _| {
-            kernel
-                .node(target.node)
-                .is_some_and(|node| node.key.generation == target.generation)
-        })
-        .unwrap_or(false)
-}
-
-#[cfg(all(exact_native, exact_core_product))]
+#[cfg(exact_native)]
 pub fn live_alert_target(engine: &exact_apple_session::CoreEngine, target: Target) -> bool {
     engine.live_alert_target(target)
 }
 
-#[cfg(not(any(exact_apple_canvas, exact_core_product)))]
+#[cfg(not(exact_apple_canvas))]
 macro_rules! constructors {
-    ($prefix:literal, $($name:ident: $suffix:literal, $factory:ident, $measure:ty, $scroll:literal $(, $select:path)?);+ $(;)?) => {
-        $(
-            /// # Safety
-            /// Nonempty plan bytes must be readable for `len` bytes during this call, and a supplied
-            /// measurement callback must remain callable on the session thread until the session is freed.
-            /// Transfer an owned registry from this archive exactly once.
-            #[export_name = concat!($prefix, $suffix)]
-            pub unsafe extern "C" fn $name(
-                bytes: *const u8,
-                len: usize,
-                id: u64,
-                width: f32,
-                height: f32,
-                font: f32,
-                measure: $measure,
-                links: *mut c_void,
-            ) -> *mut c_void {
-                let open = (*links.cast::<Registry<Source>>()).open_at_creation;
-                create($factory::<Source, $scroll>(
-                    (bytes, len), id, Viewport { width, height, font }, measure, links,
-                )$(.and_then($select))?, open)
-            }
-        )+
-    };
-}
-
-#[cfg(exact_core_product)]
-macro_rules! core_constructors {
     ($prefix:literal, $($name:ident: $suffix:literal, $factory:ident, $measure:ty $(, $select:path)?);+ $(;)?) => {
         $(
             /// # Safety
             /// Nonempty plan bytes must be readable for `len` bytes during this call, and a supplied
             /// measurement callback must remain callable on the session thread until the session is freed.
+            /// Transfer an owned registry from this archive exactly once (or null for core products).
             #[export_name = concat!($prefix, $suffix)]
             pub unsafe extern "C" fn $name(
                 bytes: *const u8,
@@ -413,8 +303,17 @@ macro_rules! core_constructors {
                 measure: $measure,
                 links: *mut c_void,
             ) -> *mut c_void {
+                #[cfg(exact_core_product)]
                 let open = links.is_null();
-                create($factory((bytes, len), id, Viewport { width, height, font }, measure)$(.and_then($select))?, open)
+                #[cfg(not(exact_core_product))]
+                let open = if links.is_null() {
+                    true
+                } else {
+                    (*links.cast::<Registry>()).open_at_creation
+                };
+                create($factory(
+                    (bytes, len), id, Viewport { width, height, font }, measure, links,
+                )$(.and_then($select))?, open)
             }
         )+
     };
@@ -630,8 +529,6 @@ macro_rules! host {
     ($module:ident, $prefix:literal, $clock:literal, $shown:literal; $($extra:ident $(($flag:literal))?),*) => {
         pub mod $module {
             use super::*;
-            #[cfg(not(exact_core_product))]
-            pub type Source = SelectedSource<$clock, $shown>;
             pub type E = Selected<$clock, $shown>;
             exact_apple_session::core_entries!($prefix, E);
             host_entries!($prefix, E);
@@ -640,19 +537,12 @@ macro_rules! host {
             #[cfg(exact_native)]
             exact_apple_session::viewport_entries!($prefix, E);
             $(enable!($extra, $prefix $(, $flag)?);)*
-            #[cfg(not(any(exact_apple_canvas, exact_core_product)))]
+            #[cfg(not(exact_apple_canvas))]
             constructors!($prefix,
-                plain: "create", unstyled_engine, Option<Measure>, false;
-                styled: "create_styled", styled_engine, StyledMeasure, false;
-                plain_scroll: "create_inputs", unstyled_engine, Option<Measure>, true;
-                styled_scroll: "create_styled_inputs", styled_engine, StyledMeasure, true;
-            );
-            #[cfg(exact_core_product)]
-            core_constructors!($prefix,
-                plain: "create", core_unstyled_engine, Option<Measure>;
-                styled: "create_styled", core_styled_engine, StyledMeasure;
-                plain_scroll: "create_inputs", core_unstyled_engine, Option<Measure>;
-                styled_scroll: "create_styled_inputs", core_styled_engine, StyledMeasure;
+                plain: "create", unstyled_engine, Option<Measure>;
+                styled: "create_styled", styled_engine, StyledMeasure;
+                plain_scroll: "create_inputs", unstyled_engine, Option<Measure>;
+                styled_scroll: "create_styled_inputs", styled_engine, StyledMeasure;
             );
             #[cfg(all(exact_core_product, not(exact_apple_canvas)))]
             #[export_name = concat!($prefix, "create_in_app")]
@@ -741,7 +631,7 @@ macro_rules! enable {
         shown_entries!($prefix, E);
         #[cfg(exact_native)]
         exact_apple_session::native_entries!($prefix, E);
-        #[cfg(all(exact_native, not(exact_core_product)))]
+        #[cfg(exact_native)]
         exact_apple_session::native_input_installers!(
             $prefix,
             Session<E>,
@@ -792,14 +682,14 @@ unsafe extern "C" fn exact_clock_shown_submit(
     )
 }
 
-#[cfg(all(exact_native, not(exact_core_product)))]
+#[cfg(exact_native)]
 exact_apple_session::native_input_installers!(
     "exact_clock_shown_",
     FieldSession,
     install_field_submit,
 );
 
-#[cfg(all(exact_native, not(exact_core_product)))]
+#[cfg(exact_native)]
 pub fn deliver_dialog_commands(
     commands: Vec<DialogCommand>,
     context: *mut c_void,
@@ -825,20 +715,22 @@ pub fn deliver_dialog_commands(
     Ok(())
 }
 
-#[cfg(all(exact_native, not(exact_core_product)))]
-pub fn select_dialog_carrier<S: Answering>(mut engine: Calling<S>) -> Result<Calling<S>, String> {
+#[cfg(exact_native)]
+pub fn select_dialog_carrier(
+    mut engine: exact_apple_session::CoreEngine,
+) -> Result<exact_apple_session::CoreEngine, String> {
     engine.select_dialog_commands()?;
     Ok(engine)
 }
 
-#[cfg(all(exact_native, not(exact_core_product)))]
+#[cfg(exact_native)]
 pub(crate) mod dialogs {
     use super::*;
 
     type DialogSession = Session<Selected<{ !cfg!(feature = "shown-archive") }, true>>;
 
     macro_rules! constructor {
-        ($name:ident, $factory:ident, $measure:ty, $scroll:literal) => {
+        ($name:ident, $factory:ident, $measure:ty) => {
             #[cfg(not(exact_apple_canvas))]
             #[no_mangle]
             pub(crate) unsafe extern "C" fn $name(
@@ -851,12 +743,23 @@ pub(crate) mod dialogs {
                 measure: $measure,
                 links: *mut c_void,
             ) -> *mut c_void {
-                let open = (*links.cast::<ArchiveRegistry>()).open_at_creation;
+                #[cfg(exact_core_product)]
+                let open = links.is_null();
+                #[cfg(not(exact_core_product))]
+                let open = if links.is_null() {
+                    true
+                } else {
+                    (*links.cast::<ArchiveRegistry>()).open_at_creation
+                };
                 create(
-                    $factory::<SelectedSource<{ !cfg!(feature = "shown-archive") }, true>, $scroll>(
+                    $factory(
                         (bytes, len),
                         id,
-                        Viewport { width, height, font },
+                        Viewport {
+                            width,
+                            height,
+                            font,
+                        },
                         measure,
                         links,
                     )
@@ -870,26 +773,22 @@ pub(crate) mod dialogs {
     constructor!(
         exact_clock_shown_create_dialogs,
         unstyled_engine,
-        Option<Measure>,
-        false
+        Option<Measure>
     );
     constructor!(
         exact_clock_shown_create_inputs_dialogs,
         unstyled_engine,
-        Option<Measure>,
-        true
+        Option<Measure>
     );
     constructor!(
         exact_clock_shown_create_styled_dialogs,
         styled_engine,
-        StyledMeasure,
-        false
+        StyledMeasure
     );
     constructor!(
         exact_clock_shown_create_styled_inputs_dialogs,
         styled_engine,
-        StyledMeasure,
-        true
+        StyledMeasure
     );
 
     #[no_mangle]
@@ -929,7 +828,6 @@ pub(crate) mod dialogs {
     }
 }
 
-#[cfg(exact_core_product)]
 pub fn select_back_guard_carrier(
     mut engine: exact_apple_session::CoreEngine,
 ) -> Result<exact_apple_session::CoreEngine, String> {
@@ -937,36 +835,15 @@ pub fn select_back_guard_carrier(
     Ok(engine)
 }
 
-#[cfg(all(exact_core_product, not(exact_apple_canvas)))]
+#[cfg(not(exact_apple_canvas))]
 mod back_guards {
     use super::*;
-
-    core_constructors!("exact_clock_shown_",
-        plain: "create_back_guards", core_unstyled_engine, Option<Measure>, select_back_guard_carrier;
-        styled: "create_styled_back_guards", core_styled_engine, StyledMeasure, select_back_guard_carrier;
-        plain_scroll: "create_inputs_back_guards", core_unstyled_engine, Option<Measure>, select_back_guard_carrier;
-        styled_scroll: "create_styled_inputs_back_guards", core_styled_engine, StyledMeasure, select_back_guard_carrier;
-    );
-}
-
-#[cfg(not(exact_core_product))]
-pub fn select_back_guard_carrier<S: Answering>(
-    mut engine: Calling<S>,
-) -> Result<Calling<S>, String> {
-    engine.select_back_guards()?;
-    Ok(engine)
-}
-
-#[cfg(not(any(exact_apple_canvas, exact_core_product)))]
-mod back_guards {
-    use super::*;
-    type Source = SelectedSource<{ !cfg!(feature = "shown-archive") }, true>;
 
     constructors!("exact_clock_shown_",
-        plain: "create_back_guards", unstyled_engine, Option<Measure>, false, select_back_guard_carrier;
-        styled: "create_styled_back_guards", styled_engine, StyledMeasure, false, select_back_guard_carrier;
-        plain_scroll: "create_inputs_back_guards", unstyled_engine, Option<Measure>, true, select_back_guard_carrier;
-        styled_scroll: "create_styled_inputs_back_guards", styled_engine, StyledMeasure, true, select_back_guard_carrier;
+        plain: "create_back_guards", unstyled_engine, Option<Measure>, select_back_guard_carrier;
+        styled: "create_styled_back_guards", styled_engine, StyledMeasure, select_back_guard_carrier;
+        plain_scroll: "create_inputs_back_guards", unstyled_engine, Option<Measure>, select_back_guard_carrier;
+        styled_scroll: "create_styled_inputs_back_guards", styled_engine, StyledMeasure, select_back_guard_carrier;
     );
 }
 
@@ -1002,7 +879,7 @@ pub unsafe extern "C" fn exact_clock_shown_text_with_capture(
 /// The session must be live and exclusive and must have issued a shown identity.
 /// The target and identity must be readable, the arena must contain `len` readable
 /// bytes with the settled value at `offset`, and `queued` must be writable.
-#[cfg(all(exact_native, not(exact_core_product)))]
+#[cfg(exact_native)]
 #[no_mangle]
 pub unsafe extern "C" fn exact_clock_shown_field_completed(
     raw: *mut c_void,
@@ -1066,7 +943,7 @@ pub unsafe extern "C" fn exact_clock_shown_field_completed(
 /// # Safety
 /// The pointers have the same requirements as a field completion post. The
 /// writable cursor names the first possible turn of the queued interaction.
-#[cfg(all(exact_native, not(feature = "shown-archive"), not(exact_core_product)))]
+#[cfg(all(exact_native, not(feature = "shown-archive")))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_clock_shown_field_completed_with_cursor(
     raw: *mut c_void,
@@ -1108,7 +985,7 @@ pub unsafe extern "C" fn exact_clock_shown_field_completed_with_cursor(
 /// The session must be live and exclusive. The writable cursor starts at the
 /// value returned by the post for this interaction. The outcome is written only
 /// when that interaction has run.
-#[cfg(all(exact_native, not(feature = "shown-archive"), not(exact_core_product)))]
+#[cfg(all(exact_native, not(feature = "shown-archive")))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_clock_shown_field_verdict(
     raw: *mut c_void,

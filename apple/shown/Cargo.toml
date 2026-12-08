@@ -23,11 +23,10 @@ exact-loader = { path = "../../loader" }
 exact-scene = { path = "../../scene" }
 serde_json = "1"
 
-[target.'cfg(not(exact_core_product))'.dependencies]
-exact-engine-interim = { path = "../../engine/interim" }
-
 [dev-dependencies]
 contract = { path = "../../contract/cli" }
+exact-core-engine = { path = "../../engine/core-engine" }
+exact-plan = { path = "../../plan" }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_core_product)', 'cfg(exact_native)', 'cfg(exact_apple_canvas)', 'cfg(exact_apple_world)', 'cfg(exact_app_calls)', 'cfg(feature, values("shown-archive"))'] }

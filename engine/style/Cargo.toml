@@ -8,7 +8,6 @@ publish = false
 exact-style-api = { path = "api" }
 exact-engine-api = { path = "../api" }
 exact-core-engine = { path = "../core-engine", features = ["development"] }
-exact-engine-interim = { path = "../interim" }
 exact-kernel = { path = "../../kernel" }
 exact-plan = { path = "../../plan" }
 exact-runner = { path = "../../runner" }

@@ -1,10 +1,10 @@
 use super::*;
 
 macro_rules! constructor {
-    ($prefix:literal, $name:ident, $symbol:literal, $factory:ident, $measure:ty, $scroll:literal) => {
-        constructor!(@entry $prefix, $name, $symbol, $factory, $measure, $scroll);
+    ($prefix:literal, $name:ident, $symbol:literal, $factory:ident, $measure:ty) => {
+        constructor!(@entry $prefix, $name, $symbol, $factory, $measure);
     };
-    (@entry $prefix:literal, $name:ident, $symbol:literal, $factory:ident, $measure:ty, $scroll:literal $(, $select:path)?) => {
+    (@entry $prefix:literal, $name:ident, $symbol:literal, $factory:ident, $measure:ty $(, $select:path)?) => {
         /// # Safety
         /// Plan and callback follow exact_session_create. Links transfers once.
         #[export_name = concat!($prefix, $symbol)]
@@ -18,9 +18,13 @@ macro_rules! constructor {
             measure: $measure,
             links: *mut c_void,
         ) -> *mut c_void {
-            let open = (*links.cast::<exact_apple_session::links::Registry<Source>>()).open_at_creation;
+            let open = if links.is_null() {
+                true
+            } else {
+                (*links.cast::<exact_apple_session::links::Registry>()).open_at_creation
+            };
             SelectedSession::build_with_open(id, || {
-                captured::$factory::<Source, $scroll>(
+                captured::$factory(
                     (bytes, len),
                     id,
                     Viewport {
@@ -38,17 +42,16 @@ macro_rules! constructor {
 }
 
 macro_rules! companion {
-    ($module:ident, $prefix:literal, $source:ty, $dispatch:expr; $($extra:ident),*) => {
+    ($module:ident, $prefix:literal, $dispatch:expr; $($extra:ident),*) => {
         pub mod $module {
             use super::*;
-            type Source = $source;
-            type SelectedSession = ImageSession<Source>;
-            const DISPATCH: Option<Dispatch<Source>> = $dispatch;
+            type SelectedSession = ImageSession;
+            const DISPATCH: Option<Dispatch> = $dispatch;
 
-            constructor!($prefix, exact_images_create, "create", unstyled_engine, Option<Measure>, false);
-            constructor!($prefix, exact_images_create_styled, "create_styled", styled_engine, StyledMeasure, false);
-            constructor!($prefix, exact_images_create_inputs, "create_inputs", unstyled_engine, Option<Measure>, true);
-            constructor!($prefix, exact_images_create_styled_inputs, "create_styled_inputs", styled_engine, StyledMeasure, true);
+            constructor!($prefix, exact_images_create, "create", unstyled_engine, Option<Measure>);
+            constructor!($prefix, exact_images_create_styled, "create_styled", styled_engine, StyledMeasure);
+            constructor!($prefix, exact_images_create_inputs, "create_inputs", unstyled_engine, Option<Measure>);
+            constructor!($prefix, exact_images_create_styled_inputs, "create_styled_inputs", styled_engine, StyledMeasure);
 
             /// # Safety
             /// On the owning thread, pass a live, exclusive image session from this constructor family.
@@ -102,7 +105,10 @@ macro_rules! companion {
             #[export_name = concat!($prefix, "acknowledge")]
             pub unsafe extern "C" fn exact_images_acknowledge(raw: *mut c_void, ack: *const Acknowledgement) -> bool {
                 let s = &mut *raw.cast::<SelectedSession>();
-                let verdict = s.images.acknowledge(*ack);
+                let verdict = match s.base.engine() {
+                    Ok(loaded) => s.images.acknowledge(&mut loaded.engine, *ack),
+                    Err(_) => Verdict::Ended,
+                };
                 s.base.record_acknowledgement(match verdict {
                     Verdict::Accepted => Ok(()),
                     v => Err(format!("image acknowledgement {v:?}; acknowledge the revision presented")),
@@ -115,7 +121,11 @@ macro_rules! companion {
             #[export_name = concat!($prefix, "refuse")]
             pub unsafe extern "C" fn exact_images_refuse(raw: *mut c_void, ack: *const Acknowledgement) -> bool {
                 let s = &mut *raw.cast::<SelectedSession>();
-                match s.images.refuse(*ack) {
+                let verdict = match s.base.engine() {
+                    Ok(loaded) => s.images.refuse(&mut loaded.engine, *ack),
+                    Err(_) => Verdict::Ended,
+                };
+                match verdict {
                     Verdict::Accepted => s.base.record(Ok(())),
                     v => s.base.record(Err(format!("image refusal {v:?}; refuse the revision in flight"))),
                 }
@@ -153,7 +163,7 @@ macro_rules! companion {
             pub unsafe extern "C" fn scroll(
                 raw: *mut c_void, session: u64, target: *const Target, offset: f64,
             ) -> bool {
-                scroll_input::<Source, 0>(&mut *raw.cast::<SelectedSession>(), DISPATCH, session, target, offset)
+                scroll_input::<0>(&mut *raw.cast::<SelectedSession>(), DISPATCH, session, target, offset)
             }
 
             $(entry!($extra, $prefix);)*
@@ -273,13 +283,13 @@ macro_rules! entry {
     };
     (dialogs, $prefix:literal) => {
         #[cfg(exact_native)]
-        constructor!(@entry $prefix, create_dialogs, "create_dialogs", unstyled_engine, Option<Measure>, false, captured::select_dialog_carrier);
+        constructor!(@entry $prefix, create_dialogs, "create_dialogs", unstyled_engine, Option<Measure>, captured::select_dialog_carrier);
         #[cfg(exact_native)]
-        constructor!(@entry $prefix, create_inputs_dialogs, "create_inputs_dialogs", unstyled_engine, Option<Measure>, true, captured::select_dialog_carrier);
+        constructor!(@entry $prefix, create_inputs_dialogs, "create_inputs_dialogs", unstyled_engine, Option<Measure>, captured::select_dialog_carrier);
         #[cfg(exact_native)]
-        constructor!(@entry $prefix, create_styled_dialogs, "create_styled_dialogs", styled_engine, StyledMeasure, false, captured::select_dialog_carrier);
+        constructor!(@entry $prefix, create_styled_dialogs, "create_styled_dialogs", styled_engine, StyledMeasure, captured::select_dialog_carrier);
         #[cfg(exact_native)]
-        constructor!(@entry $prefix, create_styled_inputs_dialogs, "create_styled_inputs_dialogs", styled_engine, StyledMeasure, true, captured::select_dialog_carrier);
+        constructor!(@entry $prefix, create_styled_inputs_dialogs, "create_styled_inputs_dialogs", styled_engine, StyledMeasure, captured::select_dialog_carrier);
 
         #[cfg(exact_native)]
         #[export_name = concat!($prefix, "acknowledge_dialogs")]
@@ -348,7 +358,15 @@ macro_rules! entry {
                 value: String::new(),
             };
             run_captured(&mut s.base, |loaded| {
-                dispatch_shown(&s.images, &mut loaded.engine, shown, target, event)
+                dispatch_shown(
+                    &s.images,
+                    &mut loaded.engine,
+                    shown,
+                    target,
+                    event,
+                    #[cfg(exact_native)]
+                    false,
+                )
             })
             .map(|(verdict, _)| verdict)
         }
@@ -362,17 +380,12 @@ macro_rules! entry {
     };
 }
 
-#[cfg(exact_app_calls)]
-use exact_engine_interim::CapturedAppSources as SourceInputs;
-#[cfg(not(exact_app_calls))]
-use exact_engine_interim::CapturedInputs as SourceInputs;
-
 #[cfg(not(feature = "shown-archive"))]
-companion!(selected, "exact_images_clock_shown_", SourceInputs<true, true>, Some(dispatch_shown); shown, clock, resident, dialogs);
+companion!(selected, "exact_images_clock_shown_", Some(dispatch_shown); shown, clock, resident, dialogs);
 #[cfg(feature = "shown-archive")]
-companion!(selected, "exact_images_clock_shown_", SourceInputs<false, true>, Some(dispatch_shown); shown, dialogs);
+companion!(selected, "exact_images_clock_shown_", Some(dispatch_shown); shown, dialogs);
 
-type FieldSession = ImageSession<SourceInputs<{ !cfg!(feature = "shown-archive") }, true>>;
+type FieldSession = ImageSession;
 
 /// # Safety
 /// Session is live and exclusive.
@@ -431,13 +444,12 @@ pub(super) unsafe extern "C" fn exact_images_clock_shown_submit(
 
 mod back_guards {
     use super::*;
-    type Source = SourceInputs<{ !cfg!(feature = "shown-archive") }, true>;
-    type SelectedSession = ImageSession<Source>;
+    type SelectedSession = ImageSession;
 
-    constructor!(@entry "exact_images_clock_shown_", create, "create_back_guards", unstyled_engine, Option<Measure>, false, captured::select_back_guard_carrier);
-    constructor!(@entry "exact_images_clock_shown_", create_inputs, "create_inputs_back_guards", unstyled_engine, Option<Measure>, true, captured::select_back_guard_carrier);
-    constructor!(@entry "exact_images_clock_shown_", create_styled, "create_styled_back_guards", styled_engine, StyledMeasure, false, captured::select_back_guard_carrier);
-    constructor!(@entry "exact_images_clock_shown_", create_styled_inputs, "create_styled_inputs_back_guards", styled_engine, StyledMeasure, true, captured::select_back_guard_carrier);
+    constructor!(@entry "exact_images_clock_shown_", create, "create_back_guards", unstyled_engine, Option<Measure>, captured::select_back_guard_carrier);
+    constructor!(@entry "exact_images_clock_shown_", create_inputs, "create_inputs_back_guards", unstyled_engine, Option<Measure>, captured::select_back_guard_carrier);
+    constructor!(@entry "exact_images_clock_shown_", create_styled, "create_styled_back_guards", styled_engine, StyledMeasure, captured::select_back_guard_carrier);
+    constructor!(@entry "exact_images_clock_shown_", create_styled_inputs, "create_styled_inputs_back_guards", styled_engine, StyledMeasure, captured::select_back_guard_carrier);
 }
 
 /// # Safety
@@ -508,15 +520,9 @@ mod field_completion_tests {
 
     fn field(source: &str) -> (FieldSession, Acknowledgement, Target, ShownIdentity) {
         let plan = contract::compile(source).unwrap().encode();
-        let links = exact_engine_interim::Interim::required_links(&plan).unwrap();
         let mut session = FieldSession::build::<true>(7, || {
-            let mut engine = Calling::from_plan_inputs::<false>(
-                &plan,
-                7,
-                Box::new(Measured),
-                exact_engine_interim::DEFAULT_VIEWPORT,
-                links,
-            )?;
+            let mut engine =
+                exact_apple_session::core_engine(&plan, 7, Box::new(Measured), DEFAULT_VIEWPORT)?;
             engine.install_field_policy();
             Ok(engine)
         })
@@ -544,14 +550,10 @@ mod field_completion_tests {
         (session, ack, target, shown)
     }
 
-    fn run_completion(claimed: bool) -> (Verdict, Verdict, Vec<String>) {
+    #[test]
+    fn image_field_completion_runs_through_the_issuing_publisher() {
         let (mut session, ack, target, _) = field(SOURCE);
         let engine = &mut session.base.engine().unwrap().engine;
-        let _claim = claimed.then(|| {
-            engine
-                .claim_image_publication(ack.session, ack.generation)
-                .unwrap()
-        });
         let value = b"settled".to_vec();
         let record = exact_core_scene::Observation {
             session: ack.session,
@@ -565,38 +567,16 @@ mod field_completion_tests {
             value_offset: 0,
             value_count: value.len() as u32,
         };
-        let posted = engine.post_observation(ShownInput::observation(record, value, false));
-        let ran = engine.run_published_image_input(
-            &session.images,
-            |_, _, _| unreachable!(),
-            |_| unreachable!(),
-        );
-        let slots = engine.state(&["after".into(), "changes".into()]).unwrap();
-        (posted, ran, slots)
-    }
-
-    #[test]
-    fn image_field_completion_runs_when_the_engine_knows_its_publisher() {
         assert_eq!(
-            run_completion(true),
-            (
-                Verdict::Queued,
-                Verdict::Accepted,
-                vec![r#""settled""#.into(), "1".into()]
-            )
+            engine.post_observation(ShownInput::observation(record, value, false)),
+            Verdict::Queued
         );
-    }
-
-    #[test]
-    #[ignore = "the Apple image session has not claimed the engine's publication"]
-    fn image_field_completion_runs_through_the_issuing_publisher() {
-        assert_eq!(
-            run_completion(false),
-            (
-                Verdict::Queued,
-                Verdict::Accepted,
-                vec![r#""settled""#.into(), "1".into()]
-            )
-        );
+        assert_eq!(engine.run(), Verdict::Accepted);
+        let turns = engine.turns(0);
+        let writes = &turns.last().unwrap().writes;
+        assert!(writes
+            .iter()
+            .any(|w| w.slot == "after" && w.value == r#""settled""#));
+        assert!(writes.iter().any(|w| w.slot == "changes" && w.value == "1"));
     }
 }
