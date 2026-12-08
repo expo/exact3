@@ -25,19 +25,3 @@ pub fn digest(mut value: Value) -> u64 {
     let out = h.finalize();
     u64::from_le_bytes(out[..8].try_into().unwrap())
 }
-
-pub fn base_digest(mut value: Value) -> u64 {
-    value["tables"]
-        .as_array_mut()
-        .expect("format declares tables")
-        .retain(|table| table["format_extension"] != true);
-    digest(value)
-}
-
-pub fn extended_digest(mut value: Value) -> u64 {
-    value["tables"]
-        .as_array_mut()
-        .expect("format declares tables")
-        .retain(|table| table["component_extension"] != true);
-    digest(value)
-}

@@ -16,42 +16,61 @@ fn width(codec: &str) -> usize {
 pub fn check(p: &Plan, bytes: &[u8], usage: &Counts, schema: &Value) {
     let mut r = Reader::new(bytes);
     assert_eq!(r.bytes(4).unwrap(), exact_plan::MAGIC);
-    assert_eq!(r.u32().unwrap(), 6);
-    r.bytes(24).unwrap();
-    for field in schema["header"].as_array().unwrap() {
-        if field["codec"] == "string" {
-            r.str().unwrap();
-        } else {
-            r.u32().unwrap();
+    assert_eq!(r.u32().unwrap(), exact_plan::FORMAT_VERSION);
+    r.bytes(16).unwrap();
+    let header = schema["header"].as_array().unwrap();
+    r.str().unwrap();
+    let header_mask = r.u8().unwrap();
+    for (bit, field) in header[1..].iter().enumerate() {
+        if (header_mask & (1u8 << bit)) != 0 {
+            if field["codec"] == "string" {
+                r.str().unwrap();
+            } else {
+                r.u32().unwrap();
+            }
         }
     }
-    for _ in 0..r.u32().unwrap() {
-        r.str().unwrap();
+    let pool_mask = r.u8().unwrap();
+    if (pool_mask & 1) != 0 {
+        for _ in 0..r.u32().unwrap() {
+            r.str().unwrap();
+        }
     }
-    for _ in 0..2 {
-        let n = r.u32().unwrap() as usize;
-        r.bytes(n).unwrap();
+    for bit in [2, 4] {
+        if (pool_mask & bit) != 0 {
+            let n = r.u32().unwrap() as usize;
+            r.bytes(n).unwrap();
+        }
     }
-    for t in schema["tables"].as_array().unwrap() {
-        let n = if r.is_empty() {
-            assert!(t["omit_empty_tail"] == true || t["format_extension"] == true);
-            0
-        } else {
-            r.u32().unwrap() as usize
-        };
-        let name = t["name"].as_str().unwrap();
-        assert_eq!(
-            usage.get(&format!("table.{name}")).copied().unwrap_or(0),
-            n,
-            "{name}"
-        );
-        let row: usize = t["fields"]
+    let tables = schema["tables"].as_array().unwrap();
+    let table_count = r.u8().unwrap() as usize;
+    let dir: Vec<_> = (0..table_count)
+        .map(|_| {
+            let e = r.u32().unwrap();
+            (
+                (e >> 24) as usize,
+                (e & exact_plan::MAX_TABLE_ROWS) as usize,
+            )
+        })
+        .collect();
+    let mut seen = vec![0usize; tables.len()];
+    for (id, count) in dir {
+        seen[id] = count;
+        let row: usize = tables[id]["fields"]
             .as_array()
             .unwrap()
             .iter()
             .map(|f| width(f["codec"].as_str().unwrap()))
             .sum();
-        r.bytes(n * row).unwrap();
+        r.bytes(count * row).unwrap();
+    }
+    for (id, t) in tables.iter().enumerate() {
+        let name = t["name"].as_str().unwrap();
+        assert_eq!(
+            usage.get(&format!("table.{name}")).copied().unwrap_or(0),
+            seen[id],
+            "{name}"
+        );
     }
     assert!(r.is_empty());
     let mut vm = Counts::new();

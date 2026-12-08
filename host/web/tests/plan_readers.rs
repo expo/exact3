@@ -111,31 +111,79 @@ fn every_public_app_plan_decodes_in_both_readers() {
 }
 
 #[test]
-#[ignore = "the plan-readers gate unit tests the base and extended framing"]
+#[ignore = "the plan-readers gate unit tests Format-7 directory and mask framing"]
 fn both_readers_check_extended_plan_framing() {
+    use exact_plan::{bytes::Writer, table_id, FORMAT_DIGEST, MAGIC};
+
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let raw_v7 = |header_mask: u8,
+                  header_payload: &[u8],
+                  pool_mask: u8,
+                  pool_payload: &[u8],
+                  table_count: u8,
+                  dir: &[u32],
+                  payload: &[u8]| {
+        let mut w = Writer::default();
+        w.bytes(MAGIC);
+        w.u32(exact_plan::FORMAT_VERSION);
+        w.u64(FORMAT_DIGEST);
+        w.u64(0);
+        w.string("");
+        w.u8(header_mask);
+        w.bytes(header_payload);
+        w.u8(pool_mask);
+        w.bytes(pool_payload);
+        w.u8(table_count);
+        for &entry in dir {
+            w.u32(entry);
+        }
+        w.bytes(payload);
+        w.into_vec()
+    };
+
     let mut builder = PlanBuilder::new(1, 1);
     let number = builder.primitive(TypeKind::Number);
-    let mut base = builder.plan().encode();
-    base.extend_from_slice(&0_u32.to_le_bytes());
+    let mut base_trailing = builder.plan().encode();
+    base_trailing.push(0);
 
     builder.list_with_maximum(number, NonZeroU32::new(2));
-    let extended = builder.plan().encode();
-    let extension_count = extended.len() - 4 * (builder.plan().list_maxima.len() + 1);
-    // The required query count is directly before the extension count.
-    let mut missing_query_count = extended.clone();
-    missing_query_count.drain(extension_count - 4..extension_count);
-    let mut empty_extension = extended;
-    empty_extension.truncate(extension_count + 4);
-    empty_extension[extension_count..].copy_from_slice(&0_u32.to_le_bytes());
-
     let mut invalid = vec![
-        ("base writes its omitted zero count".into(), base),
+        ("trailing byte after final table".into(), base_trailing),
         (
-            "extended omits a required count".into(),
-            missing_query_count,
+            "zero-row directory entry".into(),
+            raw_v7(0, &[], 0, &[], 1, &[u32::from(table_id::TYPES) << 24], &[]),
         ),
-        ("extended has no extension rows".into(), empty_extension),
+        (
+            "descending directory table_id".into(),
+            raw_v7(
+                0,
+                &[],
+                0,
+                &[],
+                2,
+                &[
+                    (u32::from(table_id::FIELDS) << 24) | 1,
+                    (u32::from(table_id::TYPES) << 24) | 1,
+                ],
+                &[],
+            ),
+        ),
+        (
+            "reserved header_mask bit".into(),
+            raw_v7(0x80, &[], 0, &[], 0, &[], &[]),
+        ),
+        (
+            "set opt header bit with default u32::MAX".into(),
+            raw_v7(1, &u32::MAX.to_le_bytes(), 0, &[], 0, &[], &[]),
+        ),
+        (
+            "reserved pool_mask bit".into(),
+            raw_v7(0, &[], 0x08, &[], 0, &[], &[]),
+        ),
+        (
+            "set pool_mask bit with zero length".into(),
+            raw_v7(0, &[], 0x02, &0u32.to_le_bytes(), 0, &[], &[]),
+        ),
     ];
     let components = contract::compile(
         "component App\n  view\n    column\n      Badge(label=\"a\")\n      Badge(label=\"b\")\ncomponent Badge\n  props\n    label: string\n  view\n    text label\n",
@@ -151,9 +199,6 @@ fn both_readers_check_extended_plan_framing() {
     let mut defs_only = components.clone();
     defs_only.component_uses.clear();
     let defs_bytes = defs_only.encode();
-    let mut no_component_rows = defs_bytes[..defs_bytes.len() - (4 + 16 + 4)].to_vec();
-    no_component_rows.extend_from_slice(&[0; 8]);
-    invalid.push(("component tables are both empty".into(), no_component_rows));
     let mut with_maxima = PlanBuilder::from_plan(components);
     let number = with_maxima.primitive(TypeKind::Number);
     with_maxima.list_with_maximum(number, NonZeroU32::new(2));

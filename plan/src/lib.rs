@@ -14,7 +14,7 @@
 //!   validation pass, never trusted indexing** (0485 §3.4): every index, range,
 //!   and code reference is checked before a decoded plan is returned;
 //! - the expression VM's [`Opcode`] set and the [`Stdlib`] roster;
-//! - [`FORMAT_DIGEST`] or [`EXTENDED_FORMAT_DIGEST`], which each encoded plan carries and each reader
+//! - [`FORMAT_DIGEST`], which each encoded plan carries and each reader
 //!   compares.
 //!
 //! The digest hashes compact, key-sorted JSON after removing every key that
@@ -400,7 +400,11 @@ impl Plan {
 
     /// The declared list maximum, when the type has one.
     pub fn list_maximum(&self, ty: TypesId) -> Option<core::num::NonZeroU32> {
-        core::num::NonZeroU32::new(self.list_maxima.get(ty.0 as usize)?.maximum)
+        let idx = self
+            .list_maxima
+            .binary_search_by_key(&ty.0, |row| row.ty.0)
+            .ok()?;
+        core::num::NonZeroU32::new(self.list_maxima[idx].maximum)
     }
 
     /// The declared maximum exceeded by a list with this length.
@@ -420,14 +424,19 @@ impl Plan {
             row,
             field,
         };
-        if rows.is_empty() {
-            return Ok(());
-        }
-        if rows.len() != self.types.len() || rows.iter().all(|row| row.maximum == 0) {
-            return Err(bad(0, "count"));
-        }
-        for (i, (ty, maximum)) in self.types.iter().zip(rows).enumerate() {
-            if maximum.maximum != 0 && (ty.kind != TypeKind::List || ty.elem.is_none()) {
+        let mut prev: Option<u32> = None;
+        for (i, row) in rows.iter().enumerate() {
+            if let Some(p) = prev {
+                if row.ty.0 <= p {
+                    return Err(bad(i as u32, "ty"));
+                }
+            }
+            prev = Some(row.ty.0);
+            if row.maximum == 0 {
+                return Err(bad(i as u32, "maximum"));
+            }
+            let ty = &self.types[row.ty.0 as usize];
+            if ty.kind != TypeKind::List || ty.elem.is_none() {
                 return Err(bad(i as u32, "maximum"));
             }
         }

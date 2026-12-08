@@ -247,21 +247,30 @@ pub(super) fn write_codec(out: &mut String, row: &str, fields: &[Field], tail: &
 }
 
 fn write_body_layout(out: &mut String, schema: &Schema) {
-    let header: Vec<_> = schema
-        .header
+    let opt_headers = &schema.header[1..];
+    let allowed_header_mask: u8 = if opt_headers.len() == 8 {
+        u8::MAX
+    } else {
+        (1u8 << opt_headers.len()) - 1
+    };
+    writeln!(
+        out,
+        "const HEADER_MASK_ALLOWED: u8 = {allowed_header_mask:#04x};"
+    )
+    .unwrap();
+    let opt_strings: Vec<_> = opt_headers
         .iter()
         .map(|field| field.codec == "string")
         .collect();
-    writeln!(out, "const HEADER_STRINGS: &[bool] = &{header:?};").unwrap();
-    let header_slots: Vec<_> = schema
-        .header
+    writeln!(out, "const HEADER_OPT_STRINGS: &[bool] = &{opt_strings:?};").unwrap();
+    let header_slot_bits: Vec<_> = opt_headers
         .iter()
         .enumerate()
-        .filter_map(|(index, field)| (field.codec == "opt:slots").then_some(index))
+        .filter_map(|(bit, field)| (field.codec == "opt:slots").then_some(bit))
         .collect();
     writeln!(
         out,
-        "const HEADER_SLOT_FIELDS: &[usize] = &{header_slots:?};"
+        "const HEADER_SLOT_BITS: &[usize] = &{header_slot_bits:?};"
     )
     .unwrap();
     let nodes = schema
@@ -269,17 +278,18 @@ fn write_body_layout(out: &mut String, schema: &Schema) {
         .iter()
         .position(|table| table.name == "nodes")
         .unwrap();
-    let widths: Vec<_> = schema.tables[..=nodes]
-        .iter()
-        .map(|table| {
-            assert!(!table.omit_empty_tail && !table.format_extension);
-            row_width(table)
-        })
-        .collect();
+    let widths: Vec<_> = schema.tables[..=nodes].iter().map(row_width).collect();
     writeln!(
         out,
         "const ROW_WIDTHS: [usize; {}] = {widths:?};",
         widths.len()
+    )
+    .unwrap();
+    let all_widths: Vec<_> = schema.tables.iter().map(row_width).collect();
+    writeln!(
+        out,
+        "const ALL_ROW_WIDTHS: [usize; {}] = {all_widths:?};",
+        all_widths.len()
     )
     .unwrap();
     for (name, fields) in [

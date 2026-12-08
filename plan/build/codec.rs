@@ -1,20 +1,36 @@
-//! Generates `table_id`, `Plan::populated_tables_mask`, `Plan::decode*`,
+//! Generates `table_id`, `Plan::populated_tables_mask`, Format-7 `Plan::decode*`,
 //! `Plan::validate*`, `Plan::check_code`, and `ComponentPlanLink` from
-//! `tables/format.json` (LLP 1228.000 D3.1).
+//! `tables/format.json` (LLP 1228.000 D1 / D3.1).
 
 use super::{icon_path, parse_codec, pascal, row_width, Codec, Schema, LENT_TABLES};
 use std::fmt::Write as _;
 
+/// Tables gated by `ComponentPlanLink` (excluded from `table_id::BASE_MASK`).
+const COMPONENT_TABLES: &[&str] = &[
+    "component_defs",
+    "component_uses",
+    "route_params",
+    "redirects",
+    "route_guards",
+    "route_splits",
+    "route_windows",
+];
+
 pub(super) fn write_table_ids(w: &mut String, schema: &Schema) {
     assert!(
         schema.tables.len() <= 128,
-        "format: at most 128 tables fit in the u128 admitted mask"
+        "format: at most 128 tables fit in the Format-7 7-bit table_id and u128 admitted mask"
     );
     let mut base_mask: u128 = 0;
     let mut comp_mask: u128 = 0;
     let _ = writeln!(
         w,
-        "/// Canonical table IDs (`0..table_id::COUNT`) and bitmasks for product-specialized decoding (LLP 1228.000 D3.1)."
+        "/// Maximum rows a single Format-7 table directory entry can encode (24-bit count, LLP 1228.000 D1)."
+    );
+    let _ = writeln!(w, "pub const MAX_TABLE_ROWS: u32 = 0x00ff_ffff;");
+    let _ = writeln!(
+        w,
+        "/// Canonical table IDs (`0..table_id::COUNT`, strictly `< 128`) and bitmasks for Format-7 directory and product-specialized decoding (LLP 1228.000 D1 / D3.1)."
     );
     let _ = writeln!(w, "pub mod table_id {{");
     let _ = writeln!(
@@ -30,7 +46,7 @@ pub(super) fn write_table_ids(w: &mut String, schema: &Schema) {
             t.name
         );
         let bit = 1u128 << i;
-        if t.component_extension {
+        if COMPONENT_TABLES.contains(&t.name.as_str()) {
             comp_mask |= bit;
         } else {
             base_mask |= bit;
@@ -43,12 +59,24 @@ pub(super) fn write_table_ids(w: &mut String, schema: &Schema) {
     );
     let _ = writeln!(
         w,
-        "    /// Mask admitting every component-extension table.\n    pub const COMPONENT_MASK: u128 = {comp_mask:#034x};"
+        "    /// Mask admitting every component-linked table.\n    pub const COMPONENT_MASK: u128 = {comp_mask:#034x};"
     );
     let _ = writeln!(
         w,
         "    /// Mask admitting every declared plan table.\n    pub const ALL_MASK: u128 = {all_mask:#034x};"
     );
+    let _ = writeln!(
+        w,
+        "    /// Static name of a declared table id, or `\"unknown\"`."
+    );
+    let _ = writeln!(w, "    pub const fn name(id: u8) -> &'static str {{");
+    let _ = writeln!(w, "        match id {{");
+    for (i, t) in schema.tables.iter().enumerate() {
+        let _ = writeln!(w, "            {i} => \"{}\",", t.name);
+    }
+    let _ = writeln!(w, "            _ => \"unknown\",");
+    let _ = writeln!(w, "        }}");
+    let _ = writeln!(w, "    }}");
     let _ = writeln!(w, "}}");
     let _ = writeln!(w);
 }
@@ -57,9 +85,14 @@ pub(super) fn write_decode_and_validate(
     w: &mut String,
     schema: &Schema,
     all_enums: &[(String, Vec<String>)],
-    extension: &str,
-    plan_components_empty: &str,
 ) {
+    let opt_headers = &schema.header[1..];
+    let allowed_header_mask: u8 = if opt_headers.len() == 8 {
+        u8::MAX
+    } else {
+        (1u8 << opt_headers.len()) - 1
+    };
+
     // populated_tables_mask
     let _ = writeln!(
         w,
@@ -117,7 +150,7 @@ pub(super) fn write_decode_and_validate(
     );
     let _ = writeln!(w, "    pub fn decode_linked(bytes: &[u8], components: Option<ComponentPlanLink>) -> Result<Plan, PlanError> {{ match components {{ Some(link) => (link.0)(bytes), None => Self::decode_from_admitted::<{{ table_id::BASE_MASK }}, true>(bytes, None, None, false) }} }}");
 
-    // Specialized const-generic decoder.
+    // Format-7 specialized const-generic decoder (LLP 1228.000 D1 / D3.1).
     let _ = writeln!(
         w,
         "    fn decode_from_admitted<const ADMITTED: u128, const LEGACY_COMP_ERR: bool>(bytes: &[u8], lent: Option<&'static [u8]>, snapshot: Option<&str>, terminal: bool) -> Result<Plan, PlanError> {{"
@@ -128,81 +161,128 @@ pub(super) fn write_decode_and_validate(
         "        if r.bytes(4)? != MAGIC {{ return Err(PlanError::BadMagic); }}"
     );
     let _ = writeln!(w, "        let version = r.u32()?; if version != FORMAT_VERSION {{ return Err(PlanError::UnsupportedVersion(version)); }}");
-    let _ = writeln!(w, "        let digest = r.u64()?; let extended = digest == EXTENDED_FORMAT_DIGEST; let components = digest == COMPONENTS_FORMAT_DIGEST; if !extended && !components && digest != FORMAT_DIGEST {{ return Err(PlanError::FormatDigestMismatch {{ expected: FORMAT_DIGEST, actual: digest }}); }}");
+    let _ = writeln!(w, "        let digest = r.u64()?; if digest != FORMAT_DIGEST {{ return Err(PlanError::FormatDigestMismatch {{ expected: FORMAT_DIGEST, actual: digest }}); }}");
+    let _ = writeln!(w, "        let kernel_schema_digest = r.u64()?;");
+    // Unconditional app_id followed by typed header_mask.
+    let _ = writeln!(w, "        let app_id = r.string()?;");
+    let _ = writeln!(w, "        let header_mask = r.u8()?;");
     let _ = writeln!(
         w,
-        "        let kernel_schema_digest = r.u64()?; let compiler_identity = r.u64()?;"
+        "        if (header_mask & !{allowed_header_mask:#04x}u8) != 0 {{ return Err(PlanError::BadReference {{ table: \"header\", row: 0, field: \"header_mask\" }}); }}"
     );
-    for f in &schema.header {
-        let expr = if f.codec == "string" {
-            "r.string()?".into()
+    for (bit, f) in opt_headers.iter().enumerate() {
+        let mask = 1u8 << bit;
+        if f.codec == "string" {
+            let _ = writeln!(
+                w,
+                "        let {} = if (header_mask & {mask:#04x}u8) != 0 {{ let s = r.string()?; if s.is_empty() {{ return Err(PlanError::BadReference {{ table: \"header\", row: 0, field: \"{}\" }}); }} s }} else {{ String::new() }};",
+                f.name, f.name
+            );
         } else {
             let Codec::Opt(t) = parse_codec(&f.codec) else {
                 unreachable!()
             };
-            format!(
-                "{{ let v = r.u32()?; if v == u32::MAX {{ None }} else {{ Some({}Id(v)) }} }}",
-                pascal(&t)
-            )
-        };
-        let _ = writeln!(w, "        let {} = {expr};", f.name);
+            let p = pascal(&t);
+            let _ = writeln!(
+                w,
+                "        let {} = if (header_mask & {mask:#04x}u8) != 0 {{ let v = r.u32()?; if v == u32::MAX {{ return Err(PlanError::BadReference {{ table: \"header\", row: 0, field: \"{}\" }}); }} Some({p}Id(v)) }} else {{ None }};",
+                f.name, f.name
+            );
+        }
     }
     let _ = writeln!(w, "        if snapshot_entry != snapshot.unwrap_or(\"\") {{ return Err(PlanError::WrongEntry); }}");
     let _ = writeln!(w, "        if (surface == \"terminal\") != terminal {{ return Err(PlanError::WrongSurface {{ plan: if surface.is_empty() {{ \"gui\".into() }} else {{ surface }}, host: if terminal {{ \"terminal\" }} else {{ \"gui\" }} }}); }}");
-    let _ = writeln!(w, "        if components && (ADMITTED & table_id::COMPONENT_MASK) == 0 {{ if LEGACY_COMP_ERR {{ return Err(PlanError::BadReference {{ table: \"component_defs\", row: 0, field: \"missing components link; rebuild the host for this plan\" }}); }} else {{ return Err(PlanError::UnsupportedTable {{ id: table_id::COMPONENT_DEFS, table: \"component_defs\" }}); }} }}");
-    let _ = writeln!(
-        w,
-        "        let strings = crate::pool::Strings::decode(&mut r, bytes, lent)?;"
-    );
-    let _ = writeln!(
-        w,
-        "        let lend = |r: &mut Reader| -> Result<alloc::borrow::Cow<'static, [u8]>, PlanError> {{ let n = r.count()?; let at = bytes.len() - r.remaining(); let pool = r.bytes(n)?; Ok(match lent {{ Some(lent) => alloc::borrow::Cow::Borrowed(&lent[at..at + n]), None => alloc::borrow::Cow::Owned(pool.to_vec()) }}) }};"
-    );
-    let _ = writeln!(w, "        let code = lend(&mut r)?;");
-    let _ = writeln!(w, "        let data = lend(&mut r)?;");
-    let _ = writeln!(w, "        let mut s = crate::bytes::Sticky::new(r);");
 
+    // Typed pool_mask (bit 0 = strings, bit 1 = code, bit 2 = data; bits 3..=7 reserved 0).
+    let _ = writeln!(w, "        let pool_mask = r.u8()?;");
+    let _ = writeln!(
+        w,
+        "        if (pool_mask & !0x07u8) != 0 {{ return Err(PlanError::BadReference {{ table: \"header\", row: 0, field: \"pool_mask\" }}); }}"
+    );
+    let _ = writeln!(
+        w,
+        "        let strings = if (pool_mask & 1) != 0 {{ crate::pool::Strings::decode_nonempty(&mut r, bytes, lent)? }} else {{ crate::pool::Strings::default() }};"
+    );
+    let _ = writeln!(
+        w,
+        "        let lend = |r: &mut Reader| -> Result<alloc::borrow::Cow<'static, [u8]>, PlanError> {{ let n = r.count()?; if n == 0 {{ return Err(PlanError::BadCount(0)); }} let at = bytes.len() - r.remaining(); let pool = r.bytes(n)?; Ok(match lent {{ Some(lent) => alloc::borrow::Cow::Borrowed(&lent[at..at + n]), None => alloc::borrow::Cow::Owned(pool.to_vec()) }}) }};"
+    );
+    let _ = writeln!(w, "        let code = if (pool_mask & 2) != 0 {{ lend(&mut r)? }} else {{ alloc::borrow::Cow::Borrowed(&[][..]) }};");
+    let _ = writeln!(w, "        let data = if (pool_mask & 4) != 0 {{ lend(&mut r)? }} else {{ alloc::borrow::Cow::Borrowed(&[][..]) }};");
+
+    // Pass 1: packed (table_id:8, row_count:24) directory header.
+    let _ = writeln!(w, "        let table_count = r.u8()? as usize;");
+    let _ = writeln!(
+        w,
+        "        if table_count > 128 {{ return Err(PlanError::BadCount(table_count as u32)); }}"
+    );
+    let _ = writeln!(w, "        let mut dir = [(0u8, 0u32); 128];");
+    let _ = writeln!(w, "        let mut prev_id: Option<u8> = None;");
+    let _ = writeln!(w, "        for slot in &mut dir[..table_count] {{");
+    let _ = writeln!(w, "            let entry = r.u32()?;");
+    let _ = writeln!(w, "            let id = (entry >> 24) as u8;");
+    let _ = writeln!(w, "            let count = entry & MAX_TABLE_ROWS;");
+    let _ = writeln!(w, "            if id >= 128 || (id as usize) >= table_id::COUNT {{ return Err(PlanError::UnsupportedTable {{ id, table: \"unknown\" }}); }}");
+    let _ = writeln!(
+        w,
+        "            if count == 0 {{ return Err(PlanError::BadCount(0)); }}"
+    );
+    let _ = writeln!(w, "            if let Some(prev) = prev_id {{ if id <= prev {{ return Err(PlanError::BadReference {{ table: \"directory\", row: id as u32, field: \"table_id\" }}); }} }}");
+    let _ = writeln!(w, "            prev_id = Some(id);");
+    let _ = writeln!(w, "            if (ADMITTED & (1u128 << id)) == 0 {{");
+    let _ = writeln!(w, "                if LEGACY_COMP_ERR && (table_id::COMPONENT_MASK & (1u128 << id)) != 0 {{ return Err(PlanError::BadReference {{ table: \"component_defs\", row: 0, field: \"missing components link; rebuild the host for this plan\" }}); }}");
+    let _ = writeln!(w, "                return Err(PlanError::UnsupportedTable {{ id, table: table_id::name(id) }});");
+    let _ = writeln!(w, "            }}");
+    let _ = writeln!(w, "            *slot = (id, count);");
+    let _ = writeln!(w, "        }}");
+
+    // Initialize every table container (empty lent tables stay lent on static decode).
+    for t in &schema.tables {
+        let init = if LENT_TABLES.contains(&t.name.as_str()) {
+            "if lent.is_some() { Rows::lent(&[]) } else { Rows::default() }"
+        } else {
+            "Vec::new()"
+        };
+        let _ = writeln!(w, "        let mut {} = {init};", t.name);
+    }
+
+    // Pass 2: fixed-width row payloads in exact directory order.
+    let _ = writeln!(w, "        let mut s = crate::bytes::Sticky::new(r);");
+    let _ = writeln!(w, "        for &(id, count) in &dir[..table_count] {{");
+    let _ = writeln!(w, "            if s.failed() {{ break; }}");
+    let _ = writeln!(w, "            let n = count as usize;");
+    let _ = writeln!(w, "            match id {{");
     for (i, t) in schema.tables.iter().enumerate() {
         let p = pascal(&t.name);
         let row = row_width(t);
         let lent = LENT_TABLES.contains(&t.name.as_str());
-        let count = if t.component_extension {
-            "if (ADMITTED & table_id::COMPONENT_MASK) != 0 && components { s.count() } else { 0 }"
-        } else if t.omit_empty_tail {
-            "if extended || components { s.count() } else if s.position() == bytes.len() { 0 } else { let n = s.count(); if n == 0 { s.fail(PlanError::TrailingBytes(4), 0) } else { n } }"
-        } else if t.format_extension {
-            "if extended || components { s.count() } else { 0 }"
-        } else {
-            "s.count()"
-        };
-        let container_init = if lent {
-            "Rows::default()"
-        } else {
-            "Vec::new()"
-        };
-        let _ = writeln!(w, "        let mut {} = {container_init};", t.name);
-        let _ = writeln!(w, "        {{");
-        let _ = writeln!(w, "            let n = {count};");
-        let _ = writeln!(w, "            if (ADMITTED & (1u128 << {i})) != 0 {{");
+        let _ = writeln!(
+            w,
+            "                {i} if (ADMITTED & (1u128 << {i})) != 0 => {{"
+        );
+        let _ = writeln!(
+            w,
+            "                    if n.checked_mul({row}).is_none() {{ s.fail(PlanError::BadCount(count), ()); continue; }}"
+        );
         if lent {
-            let _ = writeln!(w, "                let at = s.position();");
+            let _ = writeln!(w, "                    let at = s.position();");
             let _ = writeln!(
                 w,
-                "                if lent.is_none() {{ {}.to_mut().reserve(s.reserve(n, {row})); }}",
+                "                    if lent.is_none() {{ {}.to_mut().reserve(s.reserve(n, {row})); }}",
                 t.name
             );
         } else {
             let _ = writeln!(
                 w,
-                "                {}.reserve(s.reserve(n, {row}));",
+                "                    {}.reserve(s.reserve(n, {row}));",
                 t.name
             );
         }
         let _ = writeln!(
             w,
-            "                for _ in 0..n {{ if s.failed() {{ break; }}"
+            "                    for _ in 0..n {{ if s.failed() {{ break; }}"
         );
-        let _ = writeln!(w, "                    let row = {p}Row {{");
+        let _ = writeln!(w, "                        let row = {p}Row {{");
         for f in &t.fields {
             let expr = match parse_codec(&f.codec) {
                 Codec::U8 => "s.u8()".to_string(),
@@ -220,34 +300,32 @@ pub(super) fn write_decode_and_validate(
                 Codec::Code => "Code { offset: s.u32(), len: s.u32() }".to_string(),
                 Codec::Bytes => "Bytes { offset: s.u32(), len: s.u32() }".to_string(),
             };
-            let _ = writeln!(w, "                        {}: {expr},", f.name);
+            let _ = writeln!(w, "                            {}: {expr},", f.name);
         }
-        let _ = writeln!(w, "                    }};");
+        let _ = writeln!(w, "                        }};");
         if lent {
             let _ = writeln!(
                 w,
-                "                    if lent.is_none() {{ {}.to_mut().push(row); }}",
+                "                        if lent.is_none() {{ {}.to_mut().push(row); }}",
                 t.name
             );
         } else {
-            let _ = writeln!(w, "                    {}.push(row);", t.name);
+            let _ = writeln!(w, "                        {}.push(row);", t.name);
+        }
+        let _ = writeln!(w, "                    }}");
+        if lent {
+            let _ = writeln!(w, "                    if let Some(bytes) = lent {{ if !s.failed() {{ {} = Rows::lent(&bytes[at..s.position()]); }} }}", t.name);
         }
         let _ = writeln!(w, "                }}");
-        if lent {
-            let _ = writeln!(w, "                if let Some(bytes) = lent {{ if !s.failed() {{ {} = Rows::lent(&bytes[at..s.position()]); }} }}", t.name);
-        }
-        let _ = writeln!(
-            w,
-            "            }} else if n != 0 {{ s.fail(PlanError::UnsupportedTable {{ id: {i}, table: \"{}\" }}, ()); }}",
-            t.name
-        );
-        let _ = writeln!(w, "        }}");
     }
+    let _ = writeln!(w, "                _ => unreachable!(),");
+    let _ = writeln!(w, "            }}");
+    let _ = writeln!(w, "        }}");
 
     let _ = writeln!(w, "        let r = s.finish()?; if !r.is_empty() {{ return Err(PlanError::TrailingBytes(r.remaining())); }}");
     let _ = write!(
         w,
-        "        let plan = Plan {{ kernel_schema_digest, compiler_identity, strings, code, data"
+        "        let plan = Plan {{ kernel_schema_digest, strings, code, data"
     );
     for f in &schema.header {
         let _ = write!(w, ", {}", f.name);
@@ -256,8 +334,6 @@ pub(super) fn write_decode_and_validate(
         let _ = write!(w, ", {}", t.name);
     }
     let _ = writeln!(w, " }};");
-    let _ = writeln!(w, "        if extended && plan.{extension}.is_empty() {{ return Err(PlanError::BadReference {{ table: \"{extension}\", row: 0, field: \"count\" }}); }}");
-    let _ = writeln!(w, "        if (ADMITTED & table_id::COMPONENT_MASK) != 0 && components {{ if {plan_components_empty} {{ return Err(PlanError::BadReference {{ table: \"component_defs\", row: 0, field: \"count\" }}); }} }}");
     let _ = writeln!(
         w,
         "        plan.validate_admitted::<ADMITTED>()?; Ok(plan) }}"

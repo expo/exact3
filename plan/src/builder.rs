@@ -97,11 +97,10 @@ impl BodyHasher {
 
 impl PlanBuilder {
     /// Empty, with the identities every plan must carry.
-    pub fn new(kernel_schema_digest: u64, compiler_identity: u64) -> PlanBuilder {
+    pub fn new(kernel_schema_digest: u64, _compiler_identity: u64) -> PlanBuilder {
         let mut builder = PlanBuilder {
             plan: Plan {
                 kernel_schema_digest,
-                compiler_identity,
                 ..Plan::default()
             },
             interned: HashMap::default(),
@@ -322,25 +321,24 @@ impl PlanBuilder {
         if let Some(rows) = self.types_by.get(&type_key(&row, maximum)) {
             return rows[0];
         }
+        let id = TypesId(self.plan.types.len() as u32);
         self.plan.types.push(row);
-        if maximum != 0 || !self.plan.list_maxima.is_empty() {
+        if maximum != 0 {
             self.plan
                 .list_maxima
-                .resize(self.plan.types.len(), ListMaximaRow { maximum: 0 });
-            self.plan
-                .list_maxima
-                .last_mut()
-                .expect("just appended a type")
-                .maximum = maximum;
+                .push(ListMaximaRow { ty: id, maximum });
         }
         self.index_types();
-        TypesId(self.plan.types.len() as u32 - 1)
+        id
     }
 
     /// Index the `types` rows not indexed yet, each under its structure.
     fn index_types(&mut self) {
         for i in self.types_indexed..self.plan.types.len() {
-            let maximum = self.plan.list_maxima.get(i).map_or(0, |row| row.maximum);
+            let maximum = self
+                .plan
+                .list_maximum(TypesId(i as u32))
+                .map_or(0, core::num::NonZeroU32::get);
             let key = type_key(&self.plan.types[i], maximum);
             self.types_by
                 .entry(key)
@@ -1400,11 +1398,6 @@ impl PlanBuilder {
                 ValueAt::Theme(i) => self.plan.theme[i].value = id,
                 ValueAt::Slice(i) => self.plan.theme_slices[i].value = id,
             }
-        }
-        if !self.plan.list_maxima.is_empty() {
-            self.plan
-                .list_maxima
-                .resize(self.plan.types.len(), ListMaximaRow { maximum: 0 });
         }
         self.plan.validate()?;
         Ok(self.plan)

@@ -1,6 +1,6 @@
 {
-  "formatVersion": 6,
-  "_header": "Extra header fields after the four fixed integers (magic, version, format digest, kernel schema, compiler identity), in declaration order. `string` is length-prefixed UTF-8. `app_id` is the app identity, reverse-DNS (LLP 1023 D5): bake writes it from DataSource::app_id(); empty is unnamed (a fixture or a stand-in) and unnamed matches anything at boot. LLP 1038 D2: router names the root slot filled before initializers.",
+  "formatVersion": 7,
+  "_header": "Extra header fields after the fixed prefix (magic, version, format digest, kernel schema digest). `app_id` is always encoded first as length-prefixed UTF-8; remaining fields are gated by `header_mask: u8` in declaration order (LLP 1228.000 D1). `app_id` is reverse-DNS (LLP 1023 D5): empty is unnamed and matches anything at boot. LLP 1038 D2: router names the root slot filled before initializers.",
   "header": [
     {
       "name": "app_id",
@@ -1124,28 +1124,29 @@
     },
     {
       "name": "query_params",
-      "omit_empty_tail": true,
-      "_comment": "The app-wide set of literal searchParam names, sorted and unique. Every route admits these optional strings (LLP 1177.006 §6). An empty trailing table has no count or rows on the wire.",
+      "_comment": "The app-wide set of literal searchParam names, sorted and unique. Every route admits these optional strings (LLP 1177.006 §6). Omitted from the Format-7 directory when empty.",
       "fields": [{"name": "name", "codec": "str"}]
     },
     {
       "name": "list_maxima",
-      "format_extension": true,
-      "_comment": "Present only when a list has a maximum. One row per types row, in type order; zero means no maximum. A positive maximum belongs to a List type.",
-      "fields": [{"name": "maximum", "codec": "u32"}]
+      "_comment": "Sparse declared list maxima (LLP 1228.000 D1), sorted strictly ascending by `ty`. Absent when no list has a maximum; each row names a List type and a nonzero maximum.",
+      "fields": [
+        {"name": "ty", "codec": "idx:types"},
+        {"name": "maximum", "codec": "u32"}
+      ]
     },
     {
-      "name": "component_defs", "format_extension": true, "component_extension": true,
+      "name": "component_defs",
       "_comment": "Compiled-once component declarations (LLP 1191 S4a).",
       "fields": [{"name": "name", "codec": "str"}, {"name": "arm", "codec": "idx:arms"}, {"name": "props", "codec": "range:derives"}]
     },
     {
-      "name": "component_uses", "format_extension": true, "component_extension": true,
+      "name": "component_uses",
       "_comment": "Use sites referencing a compiled component declaration.",
       "fields": [{"name": "def", "codec": "idx:component_defs"}, {"name": "parent", "codec": "opt:nodes"}, {"name": "arm", "codec": "opt:arms"}, {"name": "order", "codec": "u32"}, {"name": "args", "codec": "range:args"}]
     },
     {
-      "name": "route_params", "format_extension": true, "component_extension": true,
+      "name": "route_params",
       "_comment": "Route-scoped typed path and query parameter schemas (LLP 1212 D2/D4; omitted when empty).",
       "fields": [
         {"name": "route", "codec": "idx:routes"},
@@ -1159,7 +1160,7 @@
       ]
     },
     {
-      "name": "redirects", "format_extension": true, "component_extension": true,
+      "name": "redirects",
       "_comment": "Static acyclic single-hop redirect rules validated against typed routes (LLP 1212 D1/D2/D4; omitted when empty).",
       "fields": [
         {"name": "from_pattern", "codec": "str"},
@@ -1169,7 +1170,7 @@
       ]
     },
     {
-      "name": "route_guards", "format_extension": true, "component_extension": true,
+      "name": "route_guards",
       "_comment": "Route guards (`when <pred> else redirect <target>`, LLP 1212 D1/D2/D4, LLP 1212.001 D1/D2; omitted when empty).",
       "fields": [
         {"name": "route", "codec": "idx:routes"},
@@ -1182,7 +1183,7 @@
       ]
     },
     {
-      "name": "route_splits", "format_extension": true, "component_extension": true,
+      "name": "route_splits",
       "_comment": "Adaptive split columns declared on parent routes (LLP 1212.000 D2, LLP 1212.002 D2; omitted when empty).",
       "fields": [
         {"name": "route", "codec": "idx:routes"},
@@ -1193,7 +1194,7 @@
       ]
     },
     {
-      "name": "route_windows", "format_extension": true, "component_extension": true,
+      "name": "route_windows",
       "_comment": "Non-default inbound window targeting policies (LLP 1212.000 D3; omitted when empty; 1=reuse, 2=single, 3=new).",
       "fields": [
         {"name": "route", "codec": "idx:routes"},

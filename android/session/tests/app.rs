@@ -3,8 +3,8 @@ use exact_plan::builder::PlanBuilder;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-fn baked(compiler: u64) -> Vec<u8> {
-    PlanBuilder::new(1, compiler).finish().unwrap().encode()
+fn baked(schema: u64) -> Vec<u8> {
+    PlanBuilder::new(schema, 0).finish().unwrap().encode()
 }
 
 fn apps_are_independent(create: impl Fn(&[u8], PathBuf, PathBuf) -> Result<Arc<App>, String>) {

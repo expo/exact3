@@ -438,16 +438,10 @@ fn loading_is_a_validation_pass() {
         assert!(Plan::decode(&good[..cut]).is_err(), "cut at {cut}");
     }
 
-    // A partial trailing table is refused.
+    // Trailing bytes after the final directory table are refused.
     let mut long = good.clone();
     long.push(0);
-    assert_eq!(
-        Plan::decode(&long),
-        Err(PlanError::Truncated {
-            needed: 4,
-            available: 1
-        })
-    );
+    assert_eq!(Plan::decode(&long), Err(PlanError::TrailingBytes(1)));
 
     // A dangling row reference is named by table, row, and field.
     let mut dangling = plan.clone();
@@ -762,8 +756,9 @@ fn a_huge_announced_count_reserves_little_before_it_is_refused() {
     // (count > remaining), and never reserved 16M entries first.
     let plan = sample();
     let mut bytes = plan.encode();
-    // The strings count sits right after the 60-byte header.
-    bytes[60..64].copy_from_slice(&(1u32 << 24).to_le_bytes());
+    // The strings count sits right after the 30-byte Format-7 header
+    // (24 B prefix + 4 B empty app_id + 1 B header_mask + 1 B pool_mask).
+    bytes[30..34].copy_from_slice(&(1u32 << 24).to_le_bytes());
     assert!(matches!(Plan::decode(&bytes), Err(PlanError::BadCount(_))));
 }
 
@@ -1066,12 +1061,15 @@ fn a_plan_without_compiled_values_keeps_every_other_data_range() {
 /// LLP 1215.003 D1 adds `EventKind::Detentrelease` (`detentrelease(target, velocity)`)
 /// and `EventKind::Longpress` (`longpress`) for declarative gesture commit actions;
 /// every plan-reading host rebuilds for the updated format.
-/// Compatibility excludes `_` prose keys recursively. All plan-reading hosts
-/// use this digest and accept plans compiled by the matching compiler.
+/// LLP 1228.000 D1 upgrades the container to Format 7: single `FORMAT_DIGEST`,
+/// 24-byte fixed prefix, typed `header_mask` and `pool_mask`, strictly ascending
+/// packed `(table_id:8, row_count:24)` table directory, and sparse `(ty, maximum)`
+/// `list_maxima`. Every plan-reading host (`plan/`, `host/web/serve.mjs`) updates
+/// in lockstep; pre-freeze Format-7 compatibility keys by exact `FORMAT_DIGEST`.
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0xfbb721f953ff9d87,
+        FORMAT_DIGEST, 0x7ae596eb94f1682a,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
 }

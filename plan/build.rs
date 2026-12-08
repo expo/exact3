@@ -39,12 +39,6 @@ struct Schema {
 #[derive(Deserialize)]
 struct Table {
     name: String,
-    #[serde(default)]
-    omit_empty_tail: bool,
-    #[serde(default)]
-    format_extension: bool,
-    #[serde(default)]
-    component_extension: bool,
     fields: Vec<Field>,
 }
 
@@ -235,7 +229,7 @@ fn rows(w: &mut String) {
 
 fn validate(schema: &Schema) {
     assert_eq!(
-        schema.format_version, 6,
+        schema.format_version, 7,
         "format: unsupported formatVersion"
     );
     let tables: BTreeSet<&str> = schema.tables.iter().map(|t| t.name.as_str()).collect();
@@ -260,32 +254,21 @@ fn validate(schema: &Schema) {
             }
         }
     }
-    let base_len = schema
-        .tables
-        .iter()
-        .position(|t| t.format_extension)
-        .unwrap();
-    let comp = schema
-        .tables
-        .iter()
-        .position(|t| t.component_extension)
-        .unwrap();
-    assert_eq!(comp, base_len + 1, "format: one list_maxima extension");
-    for (i, t) in schema.tables.iter().enumerate() {
-        assert_eq!(
-            t.format_extension,
-            i >= base_len,
-            "format: trailing extensions"
-        );
-        assert_eq!(
-            t.component_extension,
-            i >= comp,
-            "format: component extensions"
-        );
-        assert!(
-            !t.omit_empty_tail || i + 1 == base_len,
-            "format: omit_empty_tail"
-        );
+    assert!(
+        !schema.header.is_empty()
+            && schema.header[0].name == "app_id"
+            && schema.header[0].codec == "string",
+        "format: header[0] must be unconditional string `app_id`"
+    );
+    assert!(
+        schema.header.len() - 1 <= 8,
+        "format: at most 8 optional header fields fit in header_mask: u8"
+    );
+    assert!(
+        schema.tables.len() <= 128,
+        "format: at most 128 tables fit in the Format-7 directory"
+    );
+    for t in &schema.tables {
         let mut names = BTreeSet::new();
         for f in &t.fields {
             assert!(
@@ -420,6 +403,7 @@ fn validate(schema: &Schema) {
 fn main() {
     println!("cargo:rerun-if-changed={SCHEMA_PATH}");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=build/codec.rs");
     println!("cargo:rerun-if-changed=build/digest.rs");
     println!("cargo:rerun-if-changed=build/rows.rs");
     let text = std::fs::read_to_string(SCHEMA_PATH).expect("read tables/format.json");
@@ -429,30 +413,7 @@ fn main() {
     collection::generate(&schema);
     // Only format declarations define compatibility: discard keys beginning
     // with `_` at every depth before hashing, so prose edits preserve it.
-    let extension = &schema
-        .tables
-        .iter()
-        .find(|t| t.format_extension && !t.component_extension)
-        .unwrap()
-        .name;
-    let comp_tables: Vec<&Table> = schema
-        .tables
-        .iter()
-        .filter(|t| t.component_extension)
-        .collect();
-    let self_components = comp_tables
-        .iter()
-        .map(|t| format!("!self.{}.is_empty()", t.name))
-        .collect::<Vec<_>>()
-        .join(" || ");
-    let plan_components_empty = comp_tables
-        .iter()
-        .map(|t| format!("plan.{}.is_empty()", t.name))
-        .collect::<Vec<_>>()
-        .join(" && ");
-    let digest = format_digest::base_digest(value.clone());
-    let extended_digest = format_digest::extended_digest(value.clone());
-    let components_digest = format_digest::digest(value);
+    let digest = format_digest::digest(value);
 
     let mut w = String::new();
     let _ = writeln!(
@@ -465,24 +426,8 @@ fn main() {
         "use crate::{{Bytes, Code, CodeError, IconPathId, PlanError, StrId}};"
     );
     let _ = writeln!(w);
-    let _ = writeln!(w, "/// Compatibility digest of the base plan format.");
+    let _ = writeln!(w, "/// Compatibility digest of the Format-7 plan format.");
     let _ = writeln!(w, "pub const FORMAT_DIGEST: u64 = {digest:#018x};");
-    let _ = writeln!(
-        w,
-        "/// Compatibility digest including the optional list-maxima extension."
-    );
-    let _ = writeln!(
-        w,
-        "pub const EXTENDED_FORMAT_DIGEST: u64 = {extended_digest:#018x};"
-    );
-    let _ = writeln!(
-        w,
-        "/// Compatibility digest including the compiled-component extension."
-    );
-    let _ = writeln!(
-        w,
-        "pub const COMPONENTS_FORMAT_DIGEST: u64 = {components_digest:#018x};"
-    );
     let _ = writeln!(w, "/// The format version the digest was computed under.");
     let _ = writeln!(
         w,
@@ -779,11 +724,6 @@ fn main() {
         "    /// The kernel schema digest the plan's ordinals were emitted against."
     );
     let _ = writeln!(w, "    pub kernel_schema_digest: u64,");
-    let _ = writeln!(
-        w,
-        "    /// The compiler identity (crate version plus configuration digest)."
-    );
-    let _ = writeln!(w, "    pub compiler_identity: u64,");
     for f in &schema.header {
         let _ = writeln!(
             w,
@@ -905,48 +845,69 @@ fn main() {
     }
     let _ = writeln!(w, " }}");
 
-    let _ = writeln!(w, "    fn format_digest(&self) -> u64 {{ if {self_components} {{ COMPONENTS_FORMAT_DIGEST }} else if !self.{extension}.is_empty() {{ EXTENDED_FORMAT_DIGEST }} else {{ FORMAT_DIGEST }} }}");
-
-    // encode
-    let _ = writeln!(w, "    /// Canonical encoding: header, pools, then every table in declaration order with fixed-width fields. Deterministic for equal plans.");
+    // encode (Format-7: 24 B prefix, app_id, header_mask, pool_mask, packed directory, rows).
+    let _ = writeln!(w, "    /// Canonical Format-7 encoding: 24-byte prefix, `app_id`, typed `header_mask` and `pool_mask`, strictly ascending packed `(table_id:8, row_count:24)` directory, then fixed-width rows for present tables only. Deterministic for equal plans.");
     let _ = writeln!(w, "    pub fn encode(&self) -> Vec<u8> {{");
     let _ = writeln!(w, "        let mut w = Writer::default();");
-    let _ = writeln!(w, "        w.bytes(MAGIC); w.u32(FORMAT_VERSION); w.u64(self.format_digest()); w.u64(self.kernel_schema_digest); w.u64(self.compiler_identity);");
-    for f in &schema.header {
+    let _ = writeln!(w, "        w.bytes(MAGIC); w.u32(FORMAT_VERSION); w.u64(FORMAT_DIGEST); w.u64(self.kernel_schema_digest);");
+    let _ = writeln!(w, "        w.string(&self.app_id);");
+    let opt_headers = &schema.header[1..];
+    let _ = writeln!(w, "        let mut header_mask = 0u8;");
+    for (bit, f) in opt_headers.iter().enumerate() {
+        let mask = 1u8 << bit;
         if f.codec == "string" {
-            let _ = writeln!(w, "        w.string(&self.{});", f.name);
+            let _ = writeln!(
+                w,
+                "        if !self.{}.is_empty() {{ header_mask |= {mask:#04x}u8; }}",
+                f.name
+            );
         } else {
             let _ = writeln!(
                 w,
-                "        w.u32(self.{}.map_or(u32::MAX, |v| v.0));",
+                "        if self.{}.is_some() {{ header_mask |= {mask:#04x}u8; }}",
                 f.name
             );
         }
     }
-    let _ = writeln!(
-        w,
-        "        w.u32(self.strings.len() as u32); for s in &self.strings {{ w.string(s); }}"
-    );
-    let _ = writeln!(
-        w,
-        "        w.u32(self.code.len() as u32); w.bytes(&self.code);"
-    );
-    let _ = writeln!(
-        w,
-        "        w.u32(self.data.len() as u32); w.bytes(&self.data);"
-    );
-    for t in &schema.tables {
-        if t.omit_empty_tail {
-            let _ = writeln!(w, "        if !self.{}.is_empty() || !self.{extension}.is_empty() || {self_components} {{", t.name);
-        } else if t.component_extension {
-            let _ = writeln!(w, "        if {self_components} {{");
-        } else if t.format_extension {
+    let _ = writeln!(w, "        w.u8(header_mask);");
+    for f in opt_headers {
+        if f.codec == "string" {
             let _ = writeln!(
                 w,
-                "        if !self.{extension}.is_empty() || {self_components} {{"
+                "        if !self.{}.is_empty() {{ w.string(&self.{}); }}",
+                f.name, f.name
+            );
+        } else {
+            let _ = writeln!(
+                w,
+                "        if let Some(v) = self.{} {{ w.u32(v.0); }}",
+                f.name
             );
         }
-        let _ = writeln!(w, "        w.u32(self.{}.len() as u32);", t.name);
+    }
+    let _ = writeln!(w, "        let pool_mask = (!self.strings.is_empty() as u8) | ((!self.code.is_empty() as u8) << 1) | ((!self.data.is_empty() as u8) << 2);");
+    let _ = writeln!(w, "        w.u8(pool_mask);");
+    let _ = writeln!(w, "        if !self.strings.is_empty() {{ w.u32(self.strings.len() as u32); for s in &self.strings {{ w.string(s); }} }}");
+    let _ = writeln!(w, "        if !self.code.is_empty() {{ w.u32(self.code.len() as u32); w.bytes(&self.code); }}");
+    let _ = writeln!(w, "        if !self.data.is_empty() {{ w.u32(self.data.len() as u32); w.bytes(&self.data); }}");
+    let _ = writeln!(w, "        let mut table_count = 0u8;");
+    for t in &schema.tables {
+        let _ = writeln!(
+            w,
+            "        if !self.{}.is_empty() {{ table_count += 1; }}",
+            t.name
+        );
+    }
+    let _ = writeln!(w, "        w.u8(table_count);");
+    for (i, t) in schema.tables.iter().enumerate() {
+        let _ = writeln!(
+            w,
+            "        if !self.{}.is_empty() {{ let n = self.{}.len(); assert!(n <= MAX_TABLE_ROWS as usize, \"table `{}` exceeds Format-7 24-bit row limit\"); w.u32((({i}u32) << 24) | (n as u32)); }}",
+            t.name, t.name, t.name
+        );
+    }
+    for t in &schema.tables {
+        let _ = writeln!(w, "        if !self.{}.is_empty() {{", t.name);
         let _ = writeln!(w, "        for r in self.{}.iter() {{", t.name);
         for f in &t.fields {
             let stmt = match parse_codec(&f.codec) {
@@ -968,9 +929,7 @@ fn main() {
             let _ = writeln!(w, "            {stmt}");
         }
         let _ = writeln!(w, "        }}");
-        if t.omit_empty_tail || t.format_extension {
-            let _ = writeln!(w, "        }}");
-        }
+        let _ = writeln!(w, "        }}");
     }
     let _ = writeln!(w, "        w.into_vec()");
     let _ = writeln!(w, "    }}");
@@ -1068,14 +1027,37 @@ fn main() {
         "        if !whole {{ values.iter_mut().for_each(|v| *v = false); }}"
     );
     let _ = writeln!(w, "        let mut w = Writer::default();");
-    let _ = writeln!(w, "        w.bytes(MAGIC); w.u32(FORMAT_VERSION); w.u64(self.format_digest()); w.u64(self.kernel_schema_digest); w.u64(self.compiler_identity);");
-    for f in &schema.header {
+    let _ = writeln!(w, "        w.bytes(MAGIC); w.u32(FORMAT_VERSION); w.u64(FORMAT_DIGEST); w.u64(self.kernel_schema_digest);");
+    let _ = writeln!(w, "        w.string(&self.app_id);");
+    let _ = writeln!(w, "        let mut header_mask = 0u8;");
+    for (bit, f) in opt_headers.iter().enumerate() {
+        let mask = 1u8 << bit;
         if f.codec == "string" {
-            let _ = writeln!(w, "        w.string(&self.{});", f.name);
+            let _ = writeln!(
+                w,
+                "        if !self.{}.is_empty() {{ header_mask |= {mask:#04x}u8; }}",
+                f.name
+            );
         } else {
             let _ = writeln!(
                 w,
-                "        w.u32(self.{}.map_or(u32::MAX, |v| v.0));",
+                "        if self.{}.is_some() {{ header_mask |= {mask:#04x}u8; }}",
+                f.name
+            );
+        }
+    }
+    let _ = writeln!(w, "        w.u8(header_mask);");
+    for f in opt_headers {
+        if f.codec == "string" {
+            let _ = writeln!(
+                w,
+                "        if !self.{}.is_empty() {{ w.string(&self.{}); }}",
+                f.name, f.name
+            );
+        } else {
+            let _ = writeln!(
+                w,
+                "        if let Some(v) = self.{} {{ w.u32(v.0); }}",
                 f.name
             );
         }
@@ -1087,9 +1069,8 @@ fn main() {
         if whole {
             strings.sort_unstable_by(|(_, a), (_, b)| a.cmp(b));
         }
-        for (rank, (id, text)) in strings.into_iter().enumerate() {
-            ids[id] = rank as u32;
-            w.string(text);
+        for (rank, (id, _)) in strings.iter().enumerate() {
+            ids[*id] = rank as u32;
         }
         let mut code = self.code.to_vec();
         if whole {
@@ -1097,24 +1078,44 @@ fn main() {
                 code[at..at + 4].copy_from_slice(&ids[id].to_le_bytes());
             }
         }
-        w.u32(code.len() as u32);
-        w.bytes(&code);
+        let pool_mask = (!strings.is_empty() as u8)
+            | ((!code.is_empty() as u8) << 1)
+            | ((!self.data.is_empty() as u8) << 2);
+        w.u8(pool_mask);
+        if !strings.is_empty() {
+            w.u32(strings.len() as u32);
+            for (_, text) in &strings {
+                w.string(text);
+            }
+        }
+        if !code.is_empty() {
+            w.u32(code.len() as u32);
+            w.bytes(&code);
+        }
+        if !self.data.is_empty() {
+            w.u32(self.data.len() as u32);
+            w.bytes(&self.data);
+        }
 "#,
     );
-    let _ = writeln!(
-        w,
-        "        w.u32(self.data.len() as u32); w.bytes(&self.data);"
-    );
+    let _ = writeln!(w, "        let mut table_count = 0u8;");
     for t in &schema.tables {
-        if t.component_extension {
-            let _ = writeln!(w, "        if {self_components} {{");
-        } else if t.format_extension {
-            let _ = writeln!(
-                w,
-                "        if !self.{extension}.is_empty() || {self_components} {{"
-            );
-        }
-        let _ = writeln!(w, "        w.u32(self.{}.len() as u32);", t.name);
+        let _ = writeln!(
+            w,
+            "        if !self.{}.is_empty() {{ table_count += 1; }}",
+            t.name
+        );
+    }
+    let _ = writeln!(w, "        w.u8(table_count);");
+    for (i, t) in schema.tables.iter().enumerate() {
+        let _ = writeln!(
+            w,
+            "        if !self.{}.is_empty() {{ w.u32((({i}u32) << 24) | (self.{}.len() as u32)); }}",
+            t.name, t.name
+        );
+    }
+    for t in &schema.tables {
+        let _ = writeln!(w, "        if !self.{}.is_empty() {{", t.name);
         let _ = writeln!(w, "        for r in self.{}.iter() {{", t.name);
         for f in &t.fields {
             // A token's value is the design's, a role override's too (LLP
@@ -1149,20 +1150,12 @@ fn main() {
             let _ = writeln!(w, "            {stmt}");
         }
         let _ = writeln!(w, "        }}");
-        if t.format_extension {
-            let _ = writeln!(w, "        }}");
-        }
+        let _ = writeln!(w, "        }}");
     }
     let _ = writeln!(w, "        w.into_vec()");
     let _ = writeln!(w, "    }}");
 
-    codec::write_decode_and_validate(
-        &mut w,
-        &schema,
-        &all_enums,
-        extension,
-        &plan_components_empty,
-    );
+    codec::write_decode_and_validate(&mut w, &schema, &all_enums);
     let out = Path::new(&std::env::var("OUT_DIR").unwrap()).join("format.rs");
     std::fs::write(out, w).unwrap();
 }

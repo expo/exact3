@@ -209,10 +209,11 @@ fn cutover_oracle_catches_seeded_route_persist_sdui_and_scene_drift() {
 fn tier1_apps_hold_frozen_cutover_oracle_baselines() {
     let root = repo_root();
 
-    // 1. apps/hello: 442 B on Format 6 (tightens to < 300 B at LLP 1228.000 S1).
+    // 1. apps/hello: 249 B on Format 7 (down from 442 B on Format 6; < 300 B gate, LLP 1228.000 S1).
     let hello_plan = contract::compile_path(&root.join("apps/hello/app.contract")).unwrap();
     let hello_bytes = hello_plan.encode();
-    assert_eq!(hello_bytes.len(), 442, "Format-6 apps/hello.plan baseline");
+    assert_eq!(hello_bytes.len(), 249, "Format-7 apps/hello.plan baseline");
+    assert!(hello_bytes.len() < 300);
     let hello_obs = observe_plan(&hello_plan);
     assert_oracle_matches(
         "hello",

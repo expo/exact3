@@ -474,10 +474,10 @@ export function appManifestDigest(app) {
 }
 
 function planAppId(bytes) {
-  if (bytes.length < 36 || bytes.subarray(0, 4).toString() !== 'EXPL') return null;
-  const idLen = bytes.readUInt32LE(32);
-  if (idLen === 0 || 36 + idLen > bytes.length) return null;
-  return bytes.subarray(36, 36 + idLen).toString('utf8');
+  if (bytes.length < 28 || bytes.subarray(0, 4).toString() !== 'EXPL') return null;
+  const idLen = bytes.readUInt32LE(24);
+  if (idLen === 0 || 28 + idLen > bytes.length) return null;
+  return bytes.subarray(28, 28 + idLen).toString('utf8');
 }
 
 // The schema is the wire authority; no table offsets or row sizes are mirrored here.
@@ -486,11 +486,9 @@ const planFormat = JSON.parse(readFileSync(new URL('../../plan/tables/format.jso
 const formatDeclarations = value => Array.isArray(value) ? value.map(formatDeclarations)
   : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).filter(([key]) => !key.startsWith('_')).map(([key, child]) => [key, formatDeclarations(child)])) : value;
 const digestPlanFormat = format => createHash('sha256').update('EXACT.PLAN.FORMAT.SHA256.V1\0').update(canonicalBytes(formatDeclarations(format))).digest().subarray(0, 8);
-const basePlanTables = planFormat.tables.filter(table => table.format_extension !== true);
-const extendedPlanTables = planFormat.tables.filter(table => table.component_extension !== true);
-const basePlanDigest = digestPlanFormat({ ...planFormat, tables: basePlanTables });
-const extendedPlanDigest = digestPlanFormat({ ...planFormat, tables: extendedPlanTables });
-const componentPlanDigest = digestPlanFormat(planFormat);
+const planDigest = digestPlanFormat(planFormat);
+const optHeaderFields = planFormat.header.slice(1);
+const allowedHeaderMask = optHeaderFields.length === 8 ? 0xff : (1 << optHeaderFields.length) - 1;
 const renderPolicies = planFormat.enums.RenderPolicy;
 const routeBuffers = new WeakMap();
 function planRoutes(bytes) {
@@ -503,22 +501,43 @@ function planRoutes(bytes) {
 /** The plan's route table, in its order: each route's name, pattern, render policy and whether it is the
  * `notfound` route (`routes.json`, LLP 1153 D3). Throws on a plan this format does not read. */
 export function planRouteTable(bytes) {
-  const digest = bytes.subarray(8, 16);
-  const extended = digest.equals(extendedPlanDigest), components = digest.equals(componentPlanDigest);
-  if (bytes.subarray(0, 4).toString() !== 'EXPL' || bytes.readUInt32LE(4) !== planFormat.formatVersion
-    || (!extended && !components && !digest.equals(basePlanDigest))) throw new Error('unknown plan format');
-  let at = 32;
+  if (bytes.length < 24 || bytes.subarray(0, 4).toString() !== 'EXPL' || bytes.readUInt32LE(4) !== planFormat.formatVersion
+    || !bytes.subarray(8, 16).equals(planDigest)) throw new Error('unknown plan format');
+  let at = 24;
   const take = n => { const start = at; at += n; if (at > bytes.length) throw new Error('truncated plan'); return start; };
+  const u8 = () => bytes[take(1)];
   const u32 = () => bytes.readUInt32LE(take(4));
   const decoder = new TextDecoder('utf-8', { fatal: true });
   const string = () => { const n = u32(); return decoder.decode(bytes.subarray(take(n), at)); };
-  for (const field of planFormat.header) {
-    if (field.codec === 'string') string(); else take(4);
+  string(); // app_id
+  const headerMask = u8();
+  if ((headerMask & ~allowedHeaderMask) !== 0) throw new Error('noncanonical plan');
+  for (let bit = 0; bit < optHeaderFields.length; bit++) {
+    if ((headerMask & (1 << bit)) === 0) continue;
+    if (optHeaderFields[bit].codec === 'string') {
+      if (string().length === 0) throw new Error('noncanonical plan');
+    } else if (u32() === 0xffffffff) {
+      throw new Error('noncanonical plan');
+    }
   }
-  const count = u32(), strings = [];
-  for (let i = 0; i < count; i++) strings.push(string());
-  take(u32()); // code pool
-  take(u32()); // data pool
+  const poolMask = u8();
+  if ((poolMask & ~0x07) !== 0) throw new Error('noncanonical plan');
+  const strings = [];
+  if ((poolMask & 1) !== 0) {
+    const count = u32();
+    if (count === 0) throw new Error('noncanonical plan');
+    for (let i = 0; i < count; i++) strings.push(string());
+  }
+  if ((poolMask & 2) !== 0) {
+    const n = u32();
+    if (n === 0) throw new Error('noncanonical plan');
+    take(n);
+  }
+  if ((poolMask & 4) !== 0) {
+    const n = u32();
+    if (n === 0) throw new Error('noncanonical plan');
+    take(n);
+  }
   const width = codec => {
     const kind = codec.split(':')[0];
     if (['u8', 'bool', 'enum'].includes(kind)) return 1;
@@ -527,16 +546,22 @@ export function planRouteTable(bytes) {
     if (['f64', 'range', 'code', 'bytes'].includes(kind)) return 8;
     throw new Error('unknown plan codec');
   };
+  const tableCount = u8();
+  if (tableCount > 128) throw new Error('noncanonical plan');
+  const dir = [];
+  let prevId = -1;
+  for (let i = 0; i < tableCount; i++) {
+    const entry = u32();
+    const id = entry >>> 24;
+    const count = entry & 0x00ffffff;
+    if (id >= 128 || id >= planFormat.tables.length || count === 0 || id <= prevId) throw new Error('noncanonical plan');
+    prevId = id;
+    dir.push([id, count]);
+  }
   const routes = [];
-  let componentRows = 0;
-  const tables = components ? planFormat.tables : extended ? extendedPlanTables : basePlanTables;
-  for (const table of tables) {
-    // Both extensions write every count. A base plan omits an empty tail.
-    const baseTail = !extended && !components && table.omit_empty_tail === true;
-    const omitted = baseTail && at === bytes.length;
-    const count = omitted ? 0 : u32(), size = table.fields.reduce((n, field) => n + width(field.codec), 0);
-    if (count === 0 && ((baseTail && !omitted) || (extended && table.format_extension === true))) throw new Error('noncanonical plan');
-    if (table.component_extension === true) componentRows += count;
+  for (const [id, count] of dir) {
+    const table = planFormat.tables[id];
+    const size = table.fields.reduce((n, field) => n + width(field.codec), 0);
     const start = take(count * size);
     if (table.name !== 'routes') continue;
     for (let i = 0; i < count; i++) {
@@ -554,7 +579,6 @@ export function planRouteTable(bytes) {
     }
   }
   if (at !== bytes.length) throw new Error('trailing plan bytes');
-  if (components && componentRows === 0) throw new Error('noncanonical plan');
   return routes;
 }
 const servedRoutePlans = new Map();

@@ -7,8 +7,8 @@ use exact_plan::{
         DIGEST, KEY_ASCENDING, MAGIC, ORIGIN, ROW_FIELDS, SERVED, SERVED_DIGEST, SERVED_ORDER,
     },
     ActionsId, ArmsId, BindingKind, BindingsRow, Code, FetchesId, FieldsId, FieldsRange, FieldsRow,
-    ListMaximaRow, Opcode, Plan, PlanError, RegionKind, RegionsId, SlotsId, StrId, TypeKind,
-    TypesId, TypesRow, Value,
+    Opcode, Plan, PlanError, RegionKind, RegionsId, SlotsId, StrId, TypeKind, TypesId, TypesRow,
+    Value,
 };
 use std::num::NonZeroU32;
 
@@ -891,9 +891,6 @@ fn push_record(plan: &mut Plan, name: &str, fields: &[&str]) -> TypesId {
         },
         name: StrId(plan.strings.len() as u32 - 1),
     });
-    if !plan.list_maxima.is_empty() {
-        plan.list_maxima.push(ListMaximaRow { maximum: 0 });
-    }
     TypesId(plan.types.len() as u32 - 1)
 }
 
@@ -1429,10 +1426,6 @@ fn a_row_field_the_engine_cannot_hold_is_refused() {
             fields: Default::default(),
             name: plan.types[string.0 as usize].name,
         });
-        if !plan.list_maxima.is_empty() {
-            plan.list_maxima
-                .resize(plan.types.len(), exact_plan::ListMaximaRow { maximum: 0 });
-        }
         let title = plan.types[decl.shape.0 as usize].fields.start + 1;
         plan.fields[title as usize].ty = TypesId(plan.types.len() as u32 - 1);
     };
@@ -1444,10 +1437,6 @@ fn a_row_field_the_engine_cannot_hold_is_refused() {
             fields: Default::default(),
             name: plan.types[string.0 as usize].name,
         });
-        if !plan.list_maxima.is_empty() {
-            plan.list_maxima
-                .resize(plan.types.len(), exact_plan::ListMaximaRow { maximum: 0 });
-        }
         let title = plan.types[decl.shape.0 as usize].fields.start + 1;
         plan.fields[title as usize].ty = TypesId(plan.types.len() as u32 - 1);
     };

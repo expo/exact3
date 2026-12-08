@@ -27,12 +27,35 @@ pub struct Strings {
 impl Strings {
     /// Decode the pool at `r`, which reads `whole`; `lent` is `whole` when it
     /// lives as long as the program, so the pool stays in it.
+    #[cfg(test)]
     pub(crate) fn decode(
         r: &mut Reader<'_>,
         whole: &[u8],
         lent: Option<&'static [u8]>,
     ) -> Result<Self, PlanError> {
+        Self::decode_inner(r, whole, lent, false)
+    }
+
+    /// Format-7 pool decoder for when `pool_mask` bit 0 is set: a zero count
+    /// is non-canonical and refused with [`PlanError::BadCount`].
+    pub(crate) fn decode_nonempty(
+        r: &mut Reader<'_>,
+        whole: &[u8],
+        lent: Option<&'static [u8]>,
+    ) -> Result<Self, PlanError> {
+        Self::decode_inner(r, whole, lent, true)
+    }
+
+    fn decode_inner(
+        r: &mut Reader<'_>,
+        whole: &[u8],
+        lent: Option<&'static [u8]>,
+        require_nonempty: bool,
+    ) -> Result<Self, PlanError> {
         let n = r.count()?;
+        if require_nonempty && n == 0 {
+            return Err(PlanError::BadCount(0));
+        }
         let start = whole.len() - r.remaining();
         let mut at = Vec::with_capacity(r.reserve(n, 4));
         for _ in 0..n {

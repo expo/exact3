@@ -361,7 +361,7 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         ("component_uses", "def parent arm order args"),
         // Declarations and literal data.
         ("types", "kind elem fields name"),
-        ("list_maxima", "maximum"),
+        ("list_maxima", "ty maximum"),
         ("fields", "name ty"),
         ("faces", "source weight weight_max stretch_min stretch_max italic"),
         ("families", "name faces"),
