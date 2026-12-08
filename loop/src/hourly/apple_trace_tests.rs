@@ -211,3 +211,31 @@ fn real_simctl_guard_refuses_unreserved_creation_and_boot() {
         );
     }
 }
+
+#[test]
+fn guarded_rows_never_borrow_the_callers_simulator() {
+    // Rows share the simulator pool, so a device borrowed from the caller's environment
+    // would be one device under several rows; each row creates its own instead.
+    const NAME: &str = "hourly::apple_trace_tests::guarded_rows_never_borrow_the_callers_simulator";
+    let root = std::env::temp_dir();
+    let guard = super::artifacts::Guard::new(&root, &root, false, 1).unwrap();
+    let mut command = guard.shell_command(
+        "test -z \"${EXACT_TEST_BOOTED_SIMULATOR+set}\" && echo unborrowed || echo borrowed",
+    );
+    let removed = command
+        .get_envs()
+        .any(|(key, value)| key == "EXACT_TEST_BOOTED_SIMULATOR" && value.is_none());
+    assert!(removed, "the guard must remove EXACT_TEST_BOOTED_SIMULATOR");
+    let output = command.output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "unborrowed");
+    if std::env::var_os("EXACT_TEST_BOOTED_SIMULATOR").is_none() {
+        // The same test in a process whose own environment exports a device.
+        let exported = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", NAME, "--test-threads=1"])
+            .env("EXACT_TEST_BOOTED_SIMULATOR", "seed-device")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&exported.stdout);
+        assert!(exported.status.success() && text.contains("1 passed"), "{text}");
+    }
+}

@@ -455,11 +455,21 @@ fn build_preparation(
     step: &str,
     until: Instant,
 ) -> Result<(Guard, Output), String> {
-    let storage = root.join("target/defects");
+    let shared_build = unit.exclusive.iter().any(|r| r == "build-directory");
+    let private_target = (!shared_build)
+        .then(|| std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET").map(std::path::PathBuf::from))
+        .flatten();
+    let storage = match &private_target {
+        Some(target) => target.join("defects"),
+        None => root.join("target/defects"),
+    };
     fs::create_dir_all(&storage).map_err(|e| format!("{}: {e}", storage.display()))?;
     let mut guard = Guard::new(root, &storage, guard_declared(unit), worker_settings()?.1)?;
+    if let Some(target) = &private_target {
+        guard.own_target(target);
+    }
     guard.simulator = unit.simulator_slots.is_some();
-    guard.shared_build_directory = unit.exclusive.iter().any(|r| r == "build-directory");
+    guard.shared_build_directory = shared_build;
     guard.reserve_caches(Some(unit), &unit.exclusive);
     guard.prebuilt = unit.prebuilt.clone();
     guard.publishes = unit.publishes.clone();
@@ -617,6 +627,158 @@ mod tests {
             &Timings::default(),
         );
         assert_eq!(limits.run, Duration::from_secs(3600 + 3600 + 3600) + WRAPPER_OVERHEAD);
+    }
+
+    /// What each platform's runner must hold, read from its active candidates: their exclusive
+    /// resources and prebuilt caches, the shared build directory when a candidate's build
+    /// preparation runs (its guard builds in the checkout's `target/`), and the most simulator
+    /// slots one candidate takes, since the runner runs its candidates one at a time.
+    fn wrapper_holding_problems(table: &Table, units: &Units) -> Vec<String> {
+        let find = |id: &str| units.units.iter().find(|u| u.id == id);
+        let mut problems = Vec::new();
+        for platform in PLATFORMS {
+            let candidates: BTreeSet<&str> = table
+                .defect
+                .iter()
+                .filter(|row| row.active() && row.platform == platform)
+                .map(|row| row.unit.as_str())
+                .collect();
+            if candidates.is_empty() {
+                continue;
+            }
+            let id = format!("defects-{platform}");
+            let Some(wrapper) = find(&id) else {
+                problems.push(format!("{id}: declare the runner of {candidates:?}"));
+                continue;
+            };
+            let (mut exclusive, mut prebuilt, mut slots, mut quiet) =
+                (BTreeSet::new(), BTreeSet::new(), None, false);
+            for name in &candidates {
+                let unit = find(name).unwrap();
+                exclusive.extend(unit.exclusive.iter().map(String::as_str));
+                if timings::identity((), Some(unit))
+                    .1
+                    .is_some_and(|step| !Guard::is_private_workspace_build(step))
+                {
+                    exclusive.insert("build-directory");
+                }
+                prebuilt.extend(unit.prebuilt.iter().map(String::as_str));
+                slots = slots.max(unit.simulator_slots);
+                quiet |= unit.quiet;
+            }
+            let held: BTreeSet<&str> = wrapper.exclusive.iter().map(String::as_str).collect();
+            let read: BTreeSet<&str> = wrapper.prebuilt.iter().map(String::as_str).collect();
+            if held != exclusive {
+                problems.push(format!("{id}: exclusive {held:?} must be {exclusive:?}"));
+            }
+            if read != prebuilt {
+                problems.push(format!("{id}: prebuilt {read:?} must be {prebuilt:?}"));
+            }
+            if wrapper.simulator_slots != slots {
+                problems.push(format!(
+                    "{id}: simulator_slots {:?} must be {slots:?}",
+                    wrapper.simulator_slots
+                ));
+            }
+            if wrapper.quiet != quiet {
+                problems.push(format!("{id}: quiet {} must be {quiet}", wrapper.quiet));
+            }
+        }
+        problems
+    }
+
+    #[test]
+    fn defects_runners_hold_what_their_candidates_hold() {
+        let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let mut units = Units::load(workspace, None).unwrap();
+        let table: Table =
+            toml::from_str(&fs::read_to_string(workspace.join(TABLE)).unwrap()).unwrap();
+        assert_eq!(wrapper_holding_problems(&table, &units), Vec::<String>::new());
+        let position = |units: &Units, id: &str| units.units.iter().position(|u| u.id == id);
+        // Seed: the iOS runner over-claims the shared build directory its candidates never use.
+        let ios = position(&units, "defects-ios-simulator").unwrap();
+        units.units[ios].exclusive.push("build-directory".into());
+        let refused = wrapper_holding_problems(&table, &units);
+        assert_eq!(refused.len(), 1, "{refused:?}");
+        assert!(refused[0].starts_with("defects-ios-simulator: exclusive"), "{refused:?}");
+        units.units[ios].exclusive.retain(|r| r != "build-directory");
+        // A root-workspace cargo build preparation stays in the wrapper's private target and
+        // requires no shared build-directory reservation; a non-workspace/shell writer does.
+        let candidate = table
+            .defect
+            .iter()
+            .find(|row| row.active() && row.platform == "ios-simulator")
+            .unwrap();
+        let index = position(&units, &candidate.unit).unwrap();
+        units.units[index].build_prepare = Some("cargo build -p exact-session-ios".into());
+        assert_eq!(wrapper_holding_problems(&table, &units), Vec::<String>::new());
+        // Seed: a candidate gains a genuine shared-directory writer (external manifest build).
+        units.units[index].build_prepare =
+            Some("cargo build --manifest-path game/Cargo.toml -p exact-game-core".into());
+        let refused = wrapper_holding_problems(&table, &units);
+        assert_eq!(refused.len(), 1, "{refused:?}");
+        assert!(refused[0].contains("\"build-directory\""), "{refused:?}");
+        units.units[index].build_prepare = None;
+        // Seed: the runner omits a prebuilt cache its candidate reads.
+        let dropped_cache = units.units[ios].prebuilt.pop().unwrap();
+        let refused = wrapper_holding_problems(&table, &units);
+        assert_eq!(refused.len(), 1, "{refused:?}");
+        assert!(refused[0].starts_with("defects-ios-simulator: prebuilt"), "{refused:?}");
+        units.units[ios].prebuilt.push(dropped_cache);
+        // Seed: a candidate requires quiet admission, which the runner does not declare.
+        units.units[index].quiet = true;
+        let refused = wrapper_holding_problems(&table, &units);
+        assert_eq!(refused, ["defects-ios-simulator: quiet false must be true"]);
+        units.units[index].quiet = false;
+        // Seed: the runner takes fewer simulator slots than its widest candidate.
+        units.units[ios].simulator_slots = Some(1);
+        let refused = wrapper_holding_problems(&table, &units);
+        assert_eq!(refused, ["defects-ios-simulator: simulator_slots Some(1) must be Some(2)"]);
+    }
+
+    #[test]
+    fn private_candidate_preparation_keeps_wrappers_private_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let private = dir.path().join("private-target");
+        let trace = dir.path().join("target-seen.txt");
+        if std::env::var_os("EXACT_DEFECTS_PRIVATE_PREP_CHILD").is_some() {
+            let unit: Unit = toml::from_str(
+                "check = 'true'\nbuild_prepare = 'printf %s \"$CARGO_TARGET_DIR\" > target-seen.txt'\ngate = false\n",
+            )
+            .unwrap();
+            let (guard, output) = build_preparation(
+                dir.path(),
+                &unit,
+                unit.build_prepare.as_deref().unwrap(),
+                Instant::now() + Duration::from_secs(30),
+            )
+            .unwrap();
+            assert!(output.success, "{}", output.log);
+            let cmd = guard.shell_command("true");
+            let envs: Vec<_> = cmd.get_envs().collect();
+            let private_env = std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET").unwrap();
+            assert!(
+                envs.iter()
+                    .any(|(k, v)| *k == "CARGO_TARGET_DIR" && *v == Some(private_env.as_os_str())),
+                "guard dropped private CARGO_TARGET_DIR: {envs:?}"
+            );
+            guard.finish().unwrap();
+            return;
+        }
+        let exe = std::env::current_exe().unwrap();
+        let status = std::process::Command::new(exe)
+            .args([
+                "--exact",
+                "hourly::defects::tests::private_candidate_preparation_keeps_wrappers_private_target",
+                "--nocapture",
+            ])
+            .env("EXACT_DEFECTS_PRIVATE_PREP_CHILD", "1")
+            .env("CARGO_TARGET_DIR", &private)
+            .env("EXACT_HOURLY_PRIVATE_TARGET", &private)
+            .status()
+            .unwrap();
+        assert!(status.success(), "child process failed: {status}");
+        let _ = trace;
     }
 
     #[test]

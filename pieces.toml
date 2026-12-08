@@ -402,6 +402,8 @@ grow = [
   [325, "Hold early Cargo rows to a pool of four private targets in dispatch and replay, pool browser rows by settings.browser_limit beside simulator_limit, add the daily tier behind scripts/hourly --tier, keep the tiers apart in caches, pruning, timings and Apple traces, and fail a panicking worker or compilation instead of hanging dispatch."],
   [89, "Keep the hourly host macOS while projecting both macOS and Linux budgets and Linux row ordering, run daily readers' hourly publishers and advertise their Apple traces, require recorded.jsonl base lines as an exact prefix and refuse duplicate same-kind appends across both single changes and concurrent queue merges, let zero-second measurements yield to apportioned readings, and pass EXACT_DEFECTS_PLATFORM so defects runners execute once per platform."],
   [6, "Name every unit path that does not exist in one load refusal instead of the first."],
+  [75, "Require each defects runner to hold exactly its active candidates' resources, caches and widest simulator share, with three seeds, and keep a caller's borrowed Simulator out of every guarded row, checked in a child process that exports one."],
+  [77, "Check candidate quiet requirements, share Guard::is_private_workspace_build so private preparations keep EXACT_HOURLY_PRIVATE_TARGET while shared writers require build-directory, and add quiet, missing-cache and private-target W1 tests."],
 ]
 
 [[piece]]

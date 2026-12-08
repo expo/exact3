@@ -11,7 +11,7 @@ whole_tables = true
 cargo_inputs = true
 
 builds = "The candidates compile and drive the iOS simulator hosts and control-sequence observer."
-exclusive = ["simulator", "build-directory"]
+exclusive = ["simulator"]
 simulator_slots = 2
 prebuilt = ["cache:apple-simulator", "cache:apple-resident"]
 requires = ["xcrun --find simctl", "xcrun --find xcodebuild", "bun --version"]
