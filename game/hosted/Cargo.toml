@@ -6,10 +6,11 @@ version.workspace = true
 license.workspace = true
 
 [features]
-dev-observer = []
+dev-observer = ["dep:exact-game-replay"]
 
 [dependencies]
 exact-game-host = { path = "../host" }
+exact-game-replay = { workspace = true, optional = true }
 exact-game-session.workspace = true
 exact-game-render-core.workspace = true
 exact-gpu-device.workspace = true

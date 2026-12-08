@@ -10,10 +10,10 @@ mod publications;
 
 pub use exact_game_host;
 pub use exact_game_session::DeviceEvent;
-#[cfg(feature = "dev-observer")]
-pub use observer::TickSample;
 #[cfg(all(debug_assertions, feature = "dev-observer"))]
 pub use observer::WorkCounters;
+#[cfg(feature = "dev-observer")]
+pub use observer::{FrameTimingLog, FrameTimingSample, TickSample, MAX_TIMING_SAMPLES};
 pub use publications::Field;
 
 use exact_game_host::{
@@ -699,6 +699,8 @@ impl World<DeviceEvent> for HostedWorld {
     }
 
     fn frame(&mut self, c: FrameClock, out: &mut Frame) -> Result<FrameAnswer, Failed> {
+        #[cfg(feature = "dev-observer")]
+        let frame_started = std::time::Instant::now();
         self.healthy()?;
         let mut answer = FrameAnswer {
             next: Next::Rest,
@@ -742,6 +744,8 @@ impl World<DeviceEvent> for HostedWorld {
         let dev = &mut self.dev;
         // A tick that pauses the game ends the reading: later ticks' inputs wait.
         let pausing = Cell::new(false);
+        #[cfg(feature = "dev-observer")]
+        let ticks_executed = Cell::new(0u32);
         let tick = |_, batch: &[_]| {
             let (focus_after, origin_after) =
                 Self::deliver_inputs(session, joined_pads, *focus, *origin, post, batch)?;
@@ -776,7 +780,10 @@ impl World<DeviceEvent> for HostedWorld {
                     session.discard_confirmed().map_err(session_refusal)?;
                 }
                 #[cfg(feature = "dev-observer")]
-                dev.observe(session, duration_ns)?;
+                {
+                    ticks_executed.set(ticks_executed.get().saturating_add(1));
+                    dev.observe(session, duration_ns)?;
+                }
             }
             pausing.set(session.sim().is_some_and(Sim::is_paused));
             Ok(())
@@ -835,6 +842,12 @@ impl World<DeviceEvent> for HostedWorld {
         } else {
             Next::Frame
         };
+        #[cfg(feature = "dev-observer")]
+        self.dev.record_frame(
+            frame_started.elapsed().as_nanos() as u64,
+            ticks_executed.get(),
+            self.render_scale,
+        );
         Ok(answer)
     }
 
@@ -895,6 +908,11 @@ impl World<DeviceEvent> for HostedWorld {
     }
 
     fn pressure(&mut self, memory: Level, thermal: Level) {
+        #[cfg(feature = "dev-observer")]
+        {
+            self.dev.memory_pressure = memory;
+            self.dev.thermal_pressure = thermal;
+        }
         self.max_hz = exact_game_host::pressure_max_hz(
             memory,
             thermal,
@@ -908,11 +926,18 @@ impl World<DeviceEvent> for HostedWorld {
     }
 
     fn replies(&mut self, replies: &[Reply]) {
-        self.owed |= replies.iter().any(|r| {
+        let skipped = replies.iter().any(|r| {
             Some(r.generation) == self.shaders
-                && (r.body.presentation_outcome() == Some(Presentation::PresentSkipped)
-                    || matches!(r.body, ReplyBody::Fault { .. }))
+                && r.body.presentation_outcome() == Some(Presentation::PresentSkipped)
         });
+        #[cfg(feature = "dev-observer")]
+        if skipped {
+            self.dev.last_present_skipped = true;
+        }
+        self.owed |= skipped
+            || replies.iter().any(|r| {
+                Some(r.generation) == self.shaders && matches!(r.body, ReplyBody::Fault { .. })
+            });
     }
 
     fn save(&mut self, at: WallTime) -> Result<Vec<u8>, Refusal> {

@@ -431,6 +431,19 @@ pub trait PlaytestAdapter<G: Game>: Clone {
         _out: &mut Vec<String>,
     ) {
     }
+
+    /// Optional geometry-backed ID-pass scene builder for exact `pick_pixel(x, y)`
+    /// (`LLP 1226.000 D2`, `LLP 1226.003 D1`).
+    fn build_id_scene(
+        &self,
+        _read: &Read<'_>,
+        _view: ViewId,
+    ) -> Option<(
+        exact_game_id_pass::IdScene,
+        exact_game_id_pass::ProducerIdTable,
+    )> {
+        None
+    }
 }
 
 /// Zero-boilerplate adapter working with any `G: Game`.

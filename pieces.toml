@@ -790,6 +790,7 @@ grow = [
   [84, "Add quantized RenderScale internal view-scale helper in game/host/src/scale.rs (LLP 1226.000 D1)."],
     [952, "LLP 1226.001 D1/D2/D3: Z1 pure-integer ASTC 4x4 baker, EXASBND1 AssetBundle, AssetBakeSpec, and Plant Life textured parity"],
     [221, "LLP 1226.002 D2-D4 shared pressure_max_hz, canonical WorldHaptic, Player BatchQueue, opt-in EXM1 bridge, and Web GAMEPAD"],
+    [221, "LLP 1226.003 D1/D3 dev-only drift and plant-life playtest example binaries and verified staged reload runner"],
 ]
 
 [[piece]]
@@ -798,6 +799,9 @@ check = "cargo test --manifest-path game/Cargo.toml -p exact-game-hosted --featu
 seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-hosted --features dev-observer seeded_"
 interface = "game/host/src/lib.rs"
 ceiling = 1500
+grow = [
+    [88, "LLP 1226.003 D2 opt-in dev-observer Session::tape capsule exporter and bounded FrameTimingLog ring"],
+]
 
 [[piece]]
 path = "game/physics"
@@ -857,6 +861,7 @@ grow = [
   [12, "Switch game/android pump to transactional PostInbox batches and typed UnsentKind handling (LLP 1225.004 D1)."],
     [82, "LLP 1226.001 D1/D3: Android Vulkan Z3 ASTC negotiation and optional asset bundle handoff"],
     [123, "LLP 1226.002 D3 Android gamepad Pad routing and bounded haptics sink wiring"],
+    [4, "Sync game/android ceiling for LLP 1226.002 PadButton/PadAxis pump arms and focus check"],
 ]
 
 [[piece]]
@@ -868,6 +873,7 @@ ceiling = 2200
 grow = [
   [620, "Add per-player gesture leases, CoW-atomic multi-event enqueue, failure-honesty envelopes, and grouped owner actionability (LLP 1214.000)."],
   [459, "Add deterministic timed flick, detent_drag, and longpress gesture verbs and W1 tests (LLP 1215.002)."],
+    [530, "LLP 1226.003 D1 reusable run_stdio_jsonl driver, capsule export/replay, verify_held_save, and geometry-backed pick_pixel"],
 ]
 
 [[piece]]

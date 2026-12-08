@@ -455,6 +455,106 @@ fn dispatch_obj<G: Game, A: PlaytestAdapter<G>>(
                 bytes.len()
             ))
         }
+        "export_save" => {
+            let bytes = session.save_bytes();
+            Ok(format!(
+                "{{\"save_b64\":{},\"bytes\":{}}}",
+                quote(&crate::stdio::base64_encode(&bytes)),
+                bytes.len()
+            ))
+        }
+        "export_capsule" => {
+            let bytes = session.export_capsule_bytes()?;
+            Ok(format!(
+                "{{\"capsule_b64\":{},\"bytes\":{}}}",
+                quote(&crate::stdio::base64_encode(&bytes)),
+                bytes.len()
+            ))
+        }
+        "replay_capsule" => {
+            let b64 = req(obj, "capsule_b64")?.as_str("capsule_b64")?;
+            let bytes = crate::stdio::base64_decode(b64)?;
+            let report = session.replay_capsule_bytes(&bytes)?;
+            let div = match report.first_divergence_tick {
+                Some(t) => format!("\"{t}\""),
+                None => "null".to_string(),
+            };
+            let detail = match &report.detail {
+                Some(d) => quote(d),
+                None => "null".to_string(),
+            };
+            Ok(format!(
+                "{{\"matched\":{},\"end_tick\":\"{}\",\"final_hash\":\"{:#018x}\",\"first_divergence_tick\":{},\"detail\":{}}}",
+                report.matched, report.end_tick, report.final_hash, div, detail
+            ))
+        }
+        "verify_held_save" => {
+            let b64 = req(obj, "save_b64")?.as_str("save_b64")?;
+            let held = crate::stdio::base64_decode(b64)?;
+            let ticks = opt_u64(obj, "ticks", 0)?;
+            let mut actions = Vec::new();
+            if let Some(arr) = obj.get(&"actions".to_string()) {
+                for item in arr.as_arr("actions")? {
+                    actions.push(item.as_str("actions[]")?.to_string());
+                }
+            }
+            let baseline = match obj.get(&"baseline_save_b64".to_string()) {
+                Some(v) if !matches!(v, Json::Null) => {
+                    Some(crate::stdio::base64_decode(v.as_str("baseline_save_b64")?)?)
+                }
+                _ => None,
+            };
+            let report = session.verify_held_save(&held, ticks, &actions, baseline.as_deref())?;
+            let refusal = match &report.refusal {
+                Some(r) => quote(r),
+                None => "null".to_string(),
+            };
+            let matched = match report.world_hash_matched {
+                Some(b) => b.to_string(),
+                None => "null".to_string(),
+            };
+            let diff = match &report.first_difference {
+                Some(d) => quote(d),
+                None => "null".to_string(),
+            };
+            Ok(format!(
+                "{{\"outcome\":{},\"refusal\":{},\"end_tick\":\"{}\",\"world_hash\":\"{:#018x}\",\"identity_changed\":{},\"world_hash_matched\":{},\"first_difference\":{},\"candidate_save_b64\":{}}}",
+                quote(report.outcome.as_str()),
+                refusal,
+                report.end_tick,
+                report.world_hash,
+                report.identity_changed,
+                matched,
+                diff,
+                quote(&crate::stdio::base64_encode(&report.candidate_save))
+            ))
+        }
+        "pick_pixel" => {
+            let x = req(obj, "x")?.as_u64("x")? as u32;
+            let y = req(obj, "y")?.as_u64("y")? as u32;
+            let view = ViewId(opt_u64(obj, "view", 0)? as u32);
+            let report = session.pick_pixel(x, y, view)?;
+            let id = match report.id {
+                Some(v) => v.to_string(),
+                None => "null".to_string(),
+            };
+            let owner = match &report.owner {
+                Some(o) => encode_owner(o),
+                None => "null".to_string(),
+            };
+            let producer = match &report.producer {
+                Some(p) => quote(p),
+                None => "null".to_string(),
+            };
+            let opaque = match report.opaque {
+                Some(b) => b.to_string(),
+                None => "null".to_string(),
+            };
+            Ok(format!(
+                "{{\"x\":{},\"y\":{},\"id\":{},\"owner\":{},\"producer\":{},\"opaque\":{}}}",
+                report.x, report.y, id, owner, producer, opaque
+            ))
+        }
         "batch" => {
             let steps = req(obj, "steps")?.as_arr("steps")?;
             let stop_on_error = obj
@@ -1135,6 +1235,16 @@ fn encode_observation(obs: &Observation) -> String {
     }
     s.push('}');
     s
+}
+
+fn encode_owner(owner: &Owner) -> String {
+    let label = match owner {
+        Owner::Entity(e) => format!("entity:{}:{}", e.index, e.generation),
+        Owner::Instance { scope, key } => {
+            format!("instance:{}:{}:{}", scope.0, scope.1, hex_encode(key))
+        }
+    };
+    quote(&label)
 }
 
 fn encode_owner_actionability(out: &mut String, entry: &OwnerActionability) {

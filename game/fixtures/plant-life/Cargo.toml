@@ -39,6 +39,7 @@ exact-game-native = { workspace = true }
 exact-game-native-sound = { path = "../../native/sound" }
 
 [dev-dependencies]
+exact-game-playtest = { path = "../../playtest" }
 exact-game-replay = { workspace = true }
 exact-gpu-device = { workspace = true }
 exact-game-scenario = { workspace = true }
