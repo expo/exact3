@@ -14,13 +14,13 @@ use exact_module_schema::codegen::{
     generate_kotlin, generate_kotlin_package, generate_rust, generate_swift6,
     generate_swift6_package, reachable_types, GeneratedFile,
 };
-use exact_module_schema::ModuleSchema;
+use exact_module_schema::{CallbackDecl, ModuleSchema, TypeRef};
 use std::collections::BTreeMap;
 
 /// Roster packages that declare more than one slice.
-const MULTI_SLICE_PACKAGES: usize = 13;
+const MULTI_SLICE_PACKAGES: usize = 7;
 /// Roster slices whose siblings reach a type they do not.
-const SLICES_WITH_FOREIGN_TYPES: usize = 12;
+const SLICES_WITH_FOREIGN_TYPES: usize = 5;
 
 fn slices(schema: &ModuleSchema) -> Vec<&str> {
     schema.slices.iter().map(|s| s.name.as_str()).collect()
@@ -334,30 +334,36 @@ fn seeded_missing_and_extra_declarations_are_refused() {
         ["generated/kotlin/ExactMedia_types.kt declares unexpected AudioCodec"]
     );
 
-    // A callback handle removed, in each package build whose operations declare one.
+    // A callback handle removed, on a schema whose operation declares a callback.
+    let mut with_callback = media.clone();
+    with_callback.operations[0].callbacks.push(CallbackDecl {
+        name: "onProgress".into(),
+        args: vec![],
+        result: TypeRef::Unit,
+        budget_ms: 50,
+        allowed_reentrant_ops: vec![],
+    });
     let mut handles = 0;
-    for item in &packages {
-        let schema = &item.schema;
-        let Some(handle) = (slices(schema).into_iter())
-            .flat_map(|slice| slice_names(schema, slice))
-            .find(|n| n.ends_with("Callback"))
-        else {
-            continue;
-        };
-        for mut files in [kotlin_package(schema), swift_package(schema)] {
-            let owner = files
-                .iter_mut()
-                .find(|f| declared_names(&f.content).contains(&handle.as_str()))
-                .unwrap();
-            owner.content = owner.content.replace(&handle, &format!("{handle}Gone"));
-            let want = format!("{} declares {handle} 0x", owner.relative_path);
-            let refused = package_failures(schema, &files);
-            assert!(refused.contains(&want), "{refused:?}");
-            handles += 1;
-        }
+    let handle = (slices(&with_callback).into_iter())
+        .flat_map(|slice| slice_names(&with_callback, slice))
+        .find(|n| n.ends_with("Callback"))
+        .expect("operation with callback must generate a Callback handle");
+    for mut files in [
+        kotlin_package(&with_callback),
+        swift_package(&with_callback),
+    ] {
+        let owner = files
+            .iter_mut()
+            .find(|f| declared_names(&f.content).contains(&handle.as_str()))
+            .unwrap();
+        owner.content = owner.content.replace(&handle, &format!("{handle}Gone"));
+        let want = format!("{} declares {handle} 0x", owner.relative_path);
+        let refused = package_failures(&with_callback, &files);
+        assert!(refused.contains(&want), "{refused:?}");
+        handles += 1;
     }
     println!("callback handle seed refused in {handles} package builds");
-    assert!(handles >= 2, "no roster operation declares a callback");
+    assert_eq!(handles, 2);
 }
 
 #[test]
@@ -411,7 +417,7 @@ fn seeded_types_in_every_slice_file_are_refused_in_every_package() {
         refused.len()
     );
     assert_eq!(refused.len(), generating);
-    assert_eq!(generating, 2 * (MULTI_SLICE_PACKAGES - 1));
+    assert_eq!(generating, 2 * MULTI_SLICE_PACKAGES);
 }
 
 /// Seed (W1): a single-slice file generated without reachability filtering is refused for

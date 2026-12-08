@@ -92,7 +92,7 @@ const CHECKSUM: &str = "executable.sha256";
 pub(super) fn authored_inert(plan: &exact_plan::Plan) -> bool {
     plan.bindings.iter().any(|binding| {
         binding.kind == exact_plan::BindingKind::Prop
-            && binding.id == exact_kernel::PropId::Inert as u16
+            && binding.id == exact_schema::PropId::Inert as u16
     })
 }
 

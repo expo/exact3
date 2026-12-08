@@ -6,7 +6,8 @@ use crate::json::handle_json_line;
 use crate::session::PlaytestSession;
 use crate::types::{PlaytestAdapter, PlaytestError, MAX_JSON_LINE_BYTES};
 use exact_game_core::{
-    first_difference, Game, InputEvent, InputKind, Owner, Player, Section, Sim, ViewId,
+    first_difference, AdoptOutcome, Game, InputEvent, InputKind, Owner, Player, Section, Sim,
+    ViewId,
 };
 use exact_game_id_pass::rasterize_geometry_id;
 use exact_game_replay::{Capsule, Recorder, Replay};
@@ -245,43 +246,33 @@ impl<G: Game, A: PlaytestAdapter<G>> PlaytestSession<G, A> {
                 limit: self.max_step_budget,
             });
         }
-        let held_identity = Sim::inspect(held_save).ok().map(|info| info.identity);
-        let identity_changed = held_identity.is_some_and(|id| id != self.identity);
-
-        let (mut sim, outcome, refusal) = match Sim::load_reported::<G>(held_save) {
-            Ok((sim, report)) => {
-                let migrated =
-                    report.records.iter().any(|r| {
-                        r.migrated > 0 || r.changed > 0 || r.defaulted > 0 || r.removed > 0
-                    }) || report
-                        .fields
-                        .iter()
-                        .any(|f| f.changed > 0 || f.defaulted > 0 || f.removed > 0);
-                if identity_changed
-                    && held_identity
-                        .is_some_and(|saved| !self.sim.accepts_identity(saved, self.identity))
-                {
+        let (mut sim, outcome, refusal, identity_changed) =
+            match Sim::adopt_save::<G>(held_save, self.identity, None) {
+                Ok((sim, AdoptOutcome::Continued)) => (sim, ReloadOutcome::Continued, None, false),
+                Ok((sim, AdoptOutcome::Restored(_))) => {
+                    let changed = Sim::identity_of(held_save)
+                        .ok()
+                        .is_some_and(|id| id != self.identity);
+                    (sim, ReloadOutcome::Restored, None, changed)
+                }
+                Ok((sim, AdoptOutcome::Restarted(why))) => {
+                    let changed = Sim::identity_of(held_save)
+                        .ok()
+                        .is_some_and(|id| id != self.identity);
+                    (sim, ReloadOutcome::Restarted, Some(why), changed)
+                }
+                Err(adopt_err) => {
                     let fresh = Sim::load::<G>(&self.initial_save).map_err(|e| {
                         PlaytestError::InitFailed(format!("candidate restart failed: {e}"))
                     })?;
-                    let why = format!(
-                        "held save identity {:?} does not match candidate {:?} and no migration upgraded it",
-                        held_identity, self.identity
-                    );
-                    (fresh, ReloadOutcome::Restarted, Some(why))
-                } else if !identity_changed && !migrated {
-                    (sim, ReloadOutcome::Continued, None)
-                } else {
-                    (sim, ReloadOutcome::Restored, None)
+                    (
+                        fresh,
+                        ReloadOutcome::Restarted,
+                        Some(adopt_err.reason),
+                        adopt_err.identity_changed,
+                    )
                 }
-            }
-            Err(load_err) => {
-                let fresh = Sim::load::<G>(&self.initial_save).map_err(|e| {
-                    PlaytestError::InitFailed(format!("candidate restart failed: {e}"))
-                })?;
-                (fresh, ReloadOutcome::Restarted, Some(load_err.to_string()))
-            }
-        };
+            };
 
         for action in actions {
             let at = sim.tick();
@@ -291,7 +282,7 @@ impl<G: Game, A: PlaytestAdapter<G>> PlaytestSession<G, A> {
                 kind: InputKind::Pressed(action.clone()),
             });
         }
-        if step_ticks > 0 {
+        if step_ticks > 0 && !sim.is_paused() {
             sim.step(step_ticks);
         }
         let candidate_save = sim.save();

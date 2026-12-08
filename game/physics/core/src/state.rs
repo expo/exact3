@@ -173,6 +173,12 @@ impl Impacts {
         events.truncate(events.len() - dropped);
         dropped as u64
     }
+
+    /// Swaps two impacts in place for W1 publication-order fault seeding.
+    #[doc(hidden)]
+    pub fn swap_for_seed(&mut self, a: usize, b: usize) {
+        self.0 .0.swap(a, b);
+    }
 }
 
 impl<'a> IntoIterator for &'a Impacts {

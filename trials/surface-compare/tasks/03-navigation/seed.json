@@ -1,5 +1,0 @@
-{
-  "test": "next replaces the screen",
-  "reason": "`heading` is not shown",
-  "why": "`next` pushes a screen instead of replacing it, so Back returns to the previous book"
-}

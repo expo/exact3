@@ -944,6 +944,11 @@ pub fn compact_save(bytes: &[u8]) -> Result<Vec<u8>, LoadError> {
 mod migration;
 pub(crate) use migration::LoadHook;
 
+#[cfg(not(all(target_arch = "wasm32", not(debug_assertions))))]
+mod adopt;
+#[cfg(not(all(target_arch = "wasm32", not(debug_assertions))))]
+pub use adopt::{AdoptOutcome, AdoptRefusal};
+
 #[cfg(all(test, debug_assertions))]
 #[path = "../tests/save/resource_work.rs"]
 mod resource_work;

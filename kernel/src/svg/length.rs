@@ -23,26 +23,7 @@ impl AttributeLength {
     /// Attribute-only lengths covered by LLP 1055.000 D4 and D11.
     /// CSS geometry, filter primitives, `offset` and `orient` have other grammars.
     pub fn of(prop: PropId) -> Option<Self> {
-        let list = match prop {
-            PropId::TextX | PropId::TextY | PropId::TextDx | PropId::TextDy => true,
-            PropId::X1
-            | PropId::Y1
-            | PropId::X2
-            | PropId::Y2
-            | PropId::Fx
-            | PropId::Fy
-            | PropId::Fr
-            | PropId::MarkerWidth
-            | PropId::MarkerHeight
-            | PropId::RefX
-            | PropId::RefY => false,
-            _ => return None,
-        };
-        let keywords: &[_] = match prop {
-            PropId::RefX => &["left", "center", "right"],
-            PropId::RefY => &["top", "center", "bottom"],
-            _ => &[],
-        };
+        let (list, keywords) = prop.svg_attribute_length_spec()?;
         Some(Self { list, keywords })
     }
 

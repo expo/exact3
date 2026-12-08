@@ -51,6 +51,9 @@ pub enum PostSeed {
     ProducerChoosesDepth,
     /// Teardown removes records without returning their payloads.
     PayloadFreeSkipped,
+    /// An effect's entry copies its whole payload and fills its parameters at
+    /// indices it computes at run time.
+    PayloadCopied,
     /// Active TIME effects omit their frame-liveness deadline.
     TimeDeadlineDropped,
 }
@@ -466,6 +469,7 @@ impl Entry {
         number: usize,
         #[cfg(not(exact_baked_shaders))] source: &mut String,
         #[cfg(not(exact_baked_shaders))] seed: bool,
+        #[cfg(not(exact_baked_shaders))] copied: bool,
         lit: bool,
     ) {
         (self.look)(r);
@@ -486,7 +490,7 @@ impl Entry {
                 true => self.snippet.assemble_seeded(numbered("post_", number, "")),
                 _ => self.snippet.assemble(numbered("post_", number, "")),
             });
-            source.push_str(&shader_stage::<true>(number, &function));
+            source.push_str(&shader_stage::<true>(number, &function, copied));
         }
         self.pipelines = Some(effect_pipelines::<true>(r, number));
     }
@@ -523,8 +527,37 @@ fn effect_pipelines<const DEPTH: bool>(r: &mut Registrar<'_>, number: usize) -> 
     })
 }
 
+/// An entry's parameters at the frame's phase: each slot read from the payload in
+/// place by a constant index, so no copy of the payload or of its slots is indexed at
+/// run time, which a tiled GPU's compiler keeps in scratch memory (LLP 1183.014 §3).
 #[cfg(not(exact_baked_shaders))]
-fn shader_stage<const DEPTH: bool>(number: usize, function: &str) -> String {
+const PARAMETERS: &str = r#"    let id = in.payload;
+    let stepped = post_payloads[id].stepped;
+    let values = array<vec4f, 8>(post_value(id, stepped.x, 0u), post_value(id, stepped.x, 1u),
+        post_value(id, stepped.x, 2u), post_value(id, stepped.x, 3u), post_value(id, stepped.x, 4u),
+        post_value(id, stepped.x, 5u), post_value(id, stepped.x, 6u), post_value(id, stepped.x, 7u));
+"#;
+
+#[cfg(not(exact_baked_shaders))]
+fn parameters(copied: bool) -> &'static str {
+    // The seed: the payload copied whole and its slots filled in a loop.
+    #[cfg(debug_assertions)]
+    if copied {
+        return r#"    let raw = post_payloads[in.payload];
+    let stepped = raw.stepped;
+    var values: array<vec4f, 8>;
+    for (var i = 0u; i < 8u; i++) {
+        let step = (stepped.x & (1u << i)) != 0u;
+        values[i] = select(mix(raw.before[i], raw.now[i], exact_globals.phase), raw.before[i], step && exact_globals.phase < 1.0);
+    }
+"#;
+    }
+    let _ = copied;
+    PARAMETERS
+}
+
+#[cfg(not(exact_baked_shaders))]
+fn shader_stage<const DEPTH: bool>(number: usize, function: &str, copied: bool) -> String {
     let depth = if DEPTH {
         r#"    let limit = vec2i(exact_globals.viewport) - vec2i(1);
     let centre = textureLoad(post_depth, clamp(pixel, vec2i(0), limit), 0);
@@ -542,21 +575,16 @@ fn shader_stage<const DEPTH: bool>(number: usize, function: &str) -> String {
         &data::decimal(number as u64),
         r#"(in: PostVertex) -> @location(0) vec4f {
     let at = in.position;
-    let raw = post_payloads[in.payload];
-    var values: array<vec4f, 8>;
-    for (var i = 0u; i < 8u; i++) {
-        let step = (raw.stepped.x & (1u << i)) != 0u;
-        values[i] = select(mix(raw.before[i], raw.now[i], exact_globals.phase), raw.before[i], step && exact_globals.phase < 1.0);
-    }
-    let pixel = vec2i(at.xy);
 "#,
+        parameters(copied),
+        "    let pixel = vec2i(at.xy);\n",
         depth,
         r#"    let sampled = textureLoad(post_colour, pixel, 0);
-    let linear = select(sampled, vec4f(post_srgb_to_linear(sampled.rgb), sampled.a), raw.stepped.y != 0u);
+    let linear = select(sampled, vec4f(post_srgb_to_linear(sampled.rgb), sampled.a), stepped.y != 0u);
     let effected = "#,
         function,
         r#"(linear, vec4f(centre, left, right, edge), exact_globals.viewport, at.xy / exact_globals.viewport, values);
-    return select(effected, vec4f(post_linear_to_srgb(effected.rgb), effected.a), raw.stepped.z != 0u);
+    return select(effected, vec4f(post_linear_to_srgb(effected.rgb), effected.a), stepped.z != 0u);
 }
 "#,
     ])
@@ -871,6 +899,12 @@ struct PostVertex {
     out.payload = exact_record(instance).payload;
     return out;
 }
+// A parameter slot at the frame's phase, read from the payload in place.
+fn post_value(id: u32, stepped: u32, slot: u32) -> vec4f {
+    let before = post_payloads[id].before[slot];
+    let step = (stepped & (1u << slot)) != 0u;
+    return select(mix(before, post_payloads[id].now[slot], exact_globals.phase), before, step && exact_globals.phase < 1.0);
+}
 fn post_srgb_to_linear(x: vec3f) -> vec3f {
     return select(x / 12.92, pow((x + vec3f(0.055)) / 1.055, vec3f(2.4)), x > vec3f(0.04045));
 }
@@ -880,10 +914,12 @@ fn post_linear_to_srgb(x: vec3f) -> vec3f {
 "#,
         );
         let seed = self.seeded_with(PostSeed::Unscoped);
-        // The shader's selection: whether it is lit and seeded, then each effect by
-        // its snippet's digest, in order; an effect a game writes is selected as a
-        // built-in is.
-        r.shader_part(1, &[u32::from(self.lit.is_some()), u32::from(seed)]);
+        let copied = self.seeded_with(PostSeed::PayloadCopied);
+        // The shader's selection: whether it is lit and which seeds it holds, then
+        // each effect by its snippet's digest, in order; an effect a game writes is
+        // selected as a built-in is.
+        let seeds = u32::from(seed) | u32::from(copied) << 1;
+        r.shader_part(1, &[u32::from(self.lit.is_some()), seeds]);
         for (number, entry) in self.entries.iter_mut().enumerate() {
             entry.register::<MULTI>(
                 r,
@@ -892,6 +928,8 @@ fn post_linear_to_srgb(x: vec3f) -> vec3f {
                 &mut source,
                 #[cfg(not(exact_baked_shaders))]
                 seed,
+                #[cfg(not(exact_baked_shaders))]
+                copied,
                 LIT,
             );
         }
@@ -901,6 +939,8 @@ fn post_linear_to_srgb(x: vec3f) -> vec3f {
                 r,
                 #[cfg(not(exact_baked_shaders))]
                 &mut source,
+                #[cfg(not(exact_baked_shaders))]
+                copied,
             );
         }
         if MULTI {
@@ -1180,7 +1220,7 @@ fn post_schedule<const LIT: bool>(
 
 struct LitHooks {
     #[cfg(not(exact_baked_shaders))]
-    register: fn(&mut [Entry], &mut Registrar<'_>, &mut String),
+    register: fn(&mut [Entry], &mut Registrar<'_>, &mut String, bool),
     #[cfg(exact_baked_shaders)]
     register: fn(&mut [Entry], &mut Registrar<'_>),
     scene: fn(&mut Post, exact_game_core::ViewId, bool),
@@ -1189,7 +1229,7 @@ struct LitHooks {
 }
 const LIT: LitHooks = LitHooks {
     #[cfg(not(exact_baked_shaders))]
-    register: |entries, r, source| {
+    register: |entries, r, source, copied| {
         let count = entries.len();
         for (number, entry) in entries
             .iter_mut()
@@ -1198,7 +1238,7 @@ const LIT: LitHooks = LitHooks {
         {
             let function = numbered("post_", number, "_effect");
             let variant = count + number;
-            source.push_str(&shader_stage::<false>(variant, &function));
+            source.push_str(&shader_stage::<false>(variant, &function, copied));
             entry.scene_pipelines = Some(effect_pipelines::<false>(r, variant));
         }
     },

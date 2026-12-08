@@ -77,14 +77,6 @@ pub(crate) fn border(
     )
 }
 
-impl Snapshot {
-    /// A drawing reader without a platform palette stops before projecting the snapshot.
-    pub fn require_literal_colours(&self, reader: &str) -> Refusal {
-        let mut rows = self.sides.colour_roles.values();
-        rows.find_map(|(row, _)| row.refusal(reader)).map_or(Ok(()), Err)
-    }
-}
-
 #[cfg(test)]
 #[path = "paint_tests.rs"]
 mod tests;

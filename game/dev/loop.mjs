@@ -1,0 +1,820 @@
+// Resident `game dev` loop: event-driven watching, fixed-path frozen snapshots, build
+// superseding, immutable generation directories, live O8/O14 whole-instance transactions,
+// post-commit O9 witness diffing, `restart`/`back`/`quit`, and loopback web+tune server
+// (LLP 1183.009 O6–O17, LLP 1229 D4 Slice 4).
+import { existsSync, mkdirSync, readFileSync, watch as fsWatch } from 'node:fs';
+import { extname, join, resolve } from 'node:path';
+import { scanPaths } from '../scripts/determinism.mjs';
+import {
+  buildCacheKey,
+  compileNativeCandidate,
+  compileWasmCandidate,
+  devCacheRoot,
+} from './build-cache.mjs';
+import { Refusal } from './line.mjs';
+import { captureSnapshot, copyGenerationArtifacts } from './snapshot.mjs';
+
+const IGNORE_WATCH = /(?:^|\/)(?:target|dist|dist-kept|node_modules|\.git|engine)(?:\/|$)|\.DS_Store$/;
+const DEV_USAGE = 'game dev [--window] [--port N] [--once]';
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.wasm': 'application/wasm',
+  '.json': 'application/json; charset=utf-8',
+};
+
+/** Parses `game dev` CLI arguments; refuses unknown flags with usage. */
+export function parseDevArgs(args = []) {
+  const opts = { window: false, port: 8000, once: false };
+  for (let i = 0; i < args.length; i += 1) {
+    const flag = args[i];
+    if (flag === '--window') opts.window = true;
+    else if (flag === '--once') opts.once = true;
+    else if (flag === '--port') {
+      const next = Number(args[++i]);
+      if (!Number.isInteger(next) || next < 0 || next > 65535) {
+        throw new Refusal(`--port requires an integer 0..65535`, DEV_USAGE);
+      }
+      opts.port = next;
+    } else {
+      throw new Refusal(`game dev has no option "${flag}"`, DEV_USAGE);
+    }
+  }
+  return opts;
+}
+
+/**
+ * Spawns a compiled desktop binary with `--reload-stdio` and exposes an async JSONL `O14` client.
+ */
+export function spawnNativeInstance(binaryPath, { env = process.env, cwd } = {}) {
+  const proc = Bun.spawn([binaryPath, '--reload-stdio'], {
+    cwd,
+    env,
+    stdin: 'pipe',
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  const reader = proc.stdout.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  const waiters = [];
+  let closed = false;
+  let closeReason = null;
+
+  (async () => {
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, nl).trim();
+          buf = buf.slice(nl + 1);
+          if (!line) continue;
+          const waiter = waiters.shift();
+          if (waiter) {
+            clearTimeout(waiter.timer);
+            try {
+              waiter.resolve(JSON.parse(line));
+            } catch (err) {
+              waiter.reject(new Error(`invalid JSONL from instance: ${line} (${err.message})`));
+            }
+          }
+        }
+      }
+    } catch (err) {
+      closeReason = err?.message ?? String(err);
+    } finally {
+      closed = true;
+      while (waiters.length) {
+        const waiter = waiters.shift();
+        clearTimeout(waiter.timer);
+        waiter.reject(new Error(closeReason ?? 'instance stdout closed before reply'));
+      }
+    }
+  })();
+
+  const call = (op, payload = {}, { timeoutMs = 5_000 } = {}) => {
+    if (closed) return Promise.reject(new Error('instance already closed'));
+    return new Promise((resolveCall, rejectCall) => {
+      const timer = setTimeout(() => {
+        const idx = waiters.findIndex(w => w.timer === timer);
+        if (idx >= 0) waiters.splice(idx, 1);
+        rejectCall(new Error(`O14 op "${op}" timed out after ${timeoutMs} ms`));
+      }, timeoutMs);
+      waiters.push({
+        timer,
+        resolve: msg => {
+          if (!msg || msg.ok !== true) {
+            rejectCall(new Error(msg?.error ?? `O14 op "${op}" refused`));
+          } else {
+            resolveCall(msg);
+          }
+        },
+        reject: rejectCall,
+      });
+      const line = `${JSON.stringify({ op, ...payload })}\n`;
+      proc.stdin.write(line);
+      proc.stdin.flush?.();
+    });
+  };
+
+  return {
+    call,
+    async end() {
+      if (!closed) {
+        await call('end', {}, { timeoutMs: 1_000 }).catch(() => {});
+      }
+      try {
+        proc.kill();
+      } catch {}
+      await proc.exited.catch(() => {});
+    },
+    kill() {
+      closed = true;
+      try {
+        proc.kill();
+      } catch {}
+    },
+  };
+}
+
+/**
+ * Core resident `game dev` state machine (`LLP 1183.009` O7–O17, `LLP 1229` D4 Slice 4).
+ * Decoupled from concrete build/spawn adapters so every law (3–13) is deterministically testable
+ * both with doubles and with real compiled Rust game binaries.
+ */
+export function createLoopController({
+  game,
+  cacheRoot,
+  build,
+  spawnInstance,
+  onRecord = () => {},
+  warmBudgetMs = 10_000,
+  holdBudgetMs = 2_000,
+  surface = false,
+  determinismCheck = true,
+  engineCommit,
+}) {
+  const snapshotDir = join(cacheRoot, 'snapshot');
+  const gensRoot = join(cacheRoot, 'gen');
+  mkdirSync(gensRoot, { recursive: true });
+
+  let nextGen = 0;
+  let active = null; // { gen, genDir, artifact, instance }
+  let kept = null; // { gen, genDir, artifact, carried } for `back` (O11) and O9 witness
+  let inFlight = false;
+  let superseded = false;
+  let txNumber = 0;
+  let watcher = null;
+  let buildsStarted = 0;
+  let snapshotsTaken = 0;
+  const records = [];
+
+  const emit = rec => {
+    records.push(rec);
+    onRecord(rec);
+    return rec;
+  };
+
+  async function runWitness({ prevGen, carried, candidateForkHash, candidateInstance, tx }) {
+    let witnessInst = null;
+    try {
+      witnessInst = await spawnInstance(prevGen);
+      await witnessInst.call('warm', { surface: false }, { timeoutMs: warmBudgetMs });
+      const oldAdopt = await witnessInst.call(
+        'adopt',
+        {
+          save_hex: carried.save_hex,
+          allow_restart: false,
+          held: carried.held ?? '',
+        },
+        { timeoutMs: holdBudgetMs },
+      );
+      if (oldAdopt.paused || oldAdopt.ticks_run === 0) {
+        return emit({
+          type: 'witness',
+          tx,
+          gen: active?.gen,
+          status: 'paused: no tick ran',
+        });
+      }
+      if (oldAdopt.fork_hash === candidateForkHash) {
+        return emit({
+          type: 'witness',
+          tx,
+          gen: active?.gen,
+          status: 'no difference in one tick',
+          covers: 'simulation state and emissions (not presentation or setup)',
+          forkHash: candidateForkHash,
+        });
+      }
+      const oldFork = await witnessInst.call('forked', {}, { timeoutMs: holdBudgetMs }).catch(() => null);
+      const newFork = await candidateInstance.call('forked', {}, { timeoutMs: holdBudgetMs }).catch(() => null);
+      return emit({
+        type: 'witness',
+        tx,
+        gen: active?.gen,
+        status: 'difference in one tick',
+        oldForkHash: oldAdopt.fork_hash,
+        newForkHash: candidateForkHash,
+        hasSaves: Boolean(oldFork?.save_hex && newFork?.save_hex),
+      });
+    } catch (err) {
+      return emit({
+        type: 'witness',
+        tx,
+        gen: active?.gen,
+        status: 'old program gave no witness',
+        error: err?.message ?? String(err),
+      });
+    } finally {
+      await witnessInst?.end?.().catch(() => {});
+    }
+  }
+
+  async function start() {
+    const t0 = performance.now();
+    const snap = captureSnapshot(game, snapshotDir, { engineCommit });
+    snapshotsTaken += 1;
+    const gen = ++nextGen;
+    const genDir = join(gensRoot, String(gen));
+    mkdirSync(genDir, { recursive: true });
+    buildsStarted += 1;
+    const built = await build({ snapshotDir, gen, genDir, snap });
+    if (!built?.ok) {
+      return emit({
+        type: 'transaction',
+        tx: ++txNumber,
+        gen,
+        ok: false,
+        outcome: 'build-failed',
+        message: built?.message ?? built?.stderr ?? 'initial build failed',
+        snapshotMs: snap.snapshotMs,
+        compileMs: built?.compileMs ?? 0,
+      });
+    }
+    const inst = await spawnInstance({ gen, genDir, artifact: built.artifact });
+    const tWarm = performance.now();
+    await inst.call('warm', { surface }, { timeoutMs: warmBudgetMs });
+    const warmMs = Math.round((performance.now() - tWarm) * 100) / 100;
+    const started = await inst.call('start', {}, { timeoutMs: holdBudgetMs });
+    active = { gen, genDir, artifact: built.artifact, instance: inst };
+    return emit({
+      type: 'transaction',
+      tx: ++txNumber,
+      gen,
+      ok: true,
+      outcome: 'started',
+      tick: started.tick,
+      hash: started.hash,
+      snapshotMs: snap.snapshotMs,
+      compileMs: built.compileMs ?? 0,
+      warmMs,
+      holdMs: 0,
+      totalMs: Math.round((performance.now() - t0) * 100) / 100,
+    });
+  }
+
+  async function runOneReload() {
+    const t0 = performance.now();
+    const tx = ++txNumber;
+    const snap = captureSnapshot(game, snapshotDir, { engineCommit });
+    snapshotsTaken += 1;
+
+    if (determinismCheck) {
+      const srcDir = join(snapshotDir, 'src');
+      if (existsSync(srcDir)) {
+        const det = await scanPaths([srcDir]);
+        if (!det.ok) {
+          return emit({
+            type: 'transaction',
+            tx,
+            ok: false,
+            outcome: 'abandoned',
+            stage: 'determinism',
+            message: `refused reload: ${det.violations.length} determinism violation(s)`,
+            violations: det.violations,
+            snapshotMs: snap.snapshotMs,
+          });
+        }
+      }
+    }
+
+    const gen = ++nextGen;
+    const genDir = join(gensRoot, String(gen));
+    mkdirSync(genDir, { recursive: true });
+    buildsStarted += 1;
+    const built = await build({ snapshotDir, gen, genDir, snap });
+
+    // Law 7: an edit arriving during a build supersedes this candidate before staging.
+    if (superseded) {
+      return emit({
+        type: 'transaction',
+        tx,
+        gen,
+        ok: false,
+        outcome: 'superseded',
+        snapshotMs: snap.snapshotMs,
+        compileMs: built?.compileMs ?? 0,
+      });
+    }
+
+    if (!built?.ok) {
+      return emit({
+        type: 'transaction',
+        tx,
+        gen,
+        ok: false,
+        outcome: 'abandoned',
+        stage: 'build',
+        message: built?.message ?? built?.stderr ?? 'candidate build failed',
+        snapshotMs: snap.snapshotMs,
+        compileMs: built?.compileMs ?? 0,
+      });
+    }
+
+    // Step 2: Warm candidate while old instance keeps playing (O8).
+    let cand = null;
+    const tWarm = performance.now();
+    try {
+      cand = await spawnInstance({ gen, genDir, artifact: built.artifact });
+      await cand.call('warm', { surface }, { timeoutMs: warmBudgetMs });
+    } catch (err) {
+      cand?.kill?.();
+      return emit({
+        type: 'transaction',
+        tx,
+        gen,
+        ok: false,
+        outcome: 'abandoned',
+        stage: 'warm',
+        message: err?.message ?? String(err),
+        snapshotMs: snap.snapshotMs,
+        compileMs: built.compileMs ?? 0,
+        warmMs: Math.round((performance.now() - tWarm) * 100) / 100,
+      });
+    }
+    const warmMs = Math.round((performance.now() - tWarm) * 100) / 100;
+
+    if (superseded) {
+      cand.kill();
+      return emit({ type: 'transaction', tx, gen, ok: false, outcome: 'superseded' });
+    }
+
+    // Steps 3–5: Hold old -> carry -> adopt -> draw -> commit or abandon (O8).
+    const old = active;
+    const tHold = performance.now();
+    let carried = null;
+    try {
+      await old.instance.call('hold', {}, { timeoutMs: holdBudgetMs });
+      carried = await old.instance.call('carry', {}, { timeoutMs: holdBudgetMs });
+      const adopted = await cand.call(
+        'adopt',
+        {
+          save_hex: carried.save_hex,
+          allow_restart: true,
+          held: carried.held ?? '',
+        },
+        { timeoutMs: holdBudgetMs },
+      );
+      await cand.call('draw', {}, { timeoutMs: holdBudgetMs });
+      const holdMs = Math.round((performance.now() - tHold) * 100) / 100;
+      if (holdMs > holdBudgetMs) {
+        throw new Error(`hold exceeded ${holdBudgetMs} ms budget (${holdMs} ms)`);
+      }
+      await cand.call('show', {}, { timeoutMs: holdBudgetMs });
+      await old.instance.end();
+
+      const prevGen = { gen: old.gen, genDir: old.genDir, artifact: old.artifact };
+      kept = { ...prevGen, carried };
+      active = { gen, genDir, artifact: built.artifact, instance: cand };
+
+      const rec = emit({
+        type: 'transaction',
+        tx,
+        gen,
+        ok: true,
+        outcome: adopted.outcome,
+        refusal: adopted.refusal ?? null,
+        paused: Boolean(adopted.paused),
+        tick: adopted.tick,
+        hash: adopted.hash,
+        forkHash: adopted.fork_hash,
+        snapshotMs: snap.snapshotMs,
+        compileMs: built.compileMs ?? 0,
+        warmMs,
+        holdMs,
+        totalMs: Math.round((performance.now() - t0) * 100) / 100,
+      });
+
+      // O9: post-commit out-of-band witness only for `continued` and unpaused worlds.
+      if (adopted.outcome === 'continued' && !adopted.paused && adopted.ticks_run > 0) {
+        await runWitness({
+          prevGen,
+          carried,
+          candidateForkHash: adopted.fork_hash,
+          candidateInstance: cand,
+          tx,
+        });
+      }
+      return rec;
+    } catch (err) {
+      cand.kill();
+      await old.instance.call('resume', {}, { timeoutMs: holdBudgetMs }).catch(() => {});
+      return emit({
+        type: 'transaction',
+        tx,
+        gen,
+        ok: false,
+        outcome: 'abandoned',
+        stage: 'hold',
+        message: err?.message ?? String(err),
+        snapshotMs: snap.snapshotMs,
+        compileMs: built.compileMs ?? 0,
+        warmMs,
+        holdMs: Math.round((performance.now() - tHold) * 100) / 100,
+      });
+    }
+  }
+
+  async function notifyChange() {
+    if (!active) return null;
+    if (inFlight) {
+      superseded = true;
+      return null;
+    }
+    inFlight = true;
+    let last = null;
+    try {
+      do {
+        superseded = false;
+        last = await runOneReload();
+      } while (superseded);
+    } finally {
+      inFlight = false;
+    }
+    return last;
+  }
+
+  /** `restart` (O15): starts a fresh staged world at tick 0 under the current generation. */
+  async function restart() {
+    if (!active) throw new Error('no active generation to restart');
+    const tx = ++txNumber;
+    const old = active;
+    const t0 = performance.now();
+    let cand = null;
+    try {
+      cand = await spawnInstance({ gen: old.gen, genDir: old.genDir, artifact: old.artifact });
+      await cand.call('warm', { surface }, { timeoutMs: warmBudgetMs });
+      await old.instance.call('hold', {}, { timeoutMs: holdBudgetMs });
+      const carried = await old.instance.call('carry', {}, { timeoutMs: holdBudgetMs });
+      const started = await cand.call('start', {}, { timeoutMs: holdBudgetMs });
+      await old.instance.end();
+      kept = { gen: old.gen, genDir: old.genDir, artifact: old.artifact, carried };
+      active = { ...old, instance: cand };
+      return emit({
+        type: 'transaction',
+        tx,
+        gen: old.gen,
+        ok: true,
+        outcome: 'restarted',
+        reason: 'author requested restart',
+        tick: started.tick,
+        hash: started.hash,
+        totalMs: Math.round((performance.now() - t0) * 100) / 100,
+      });
+    } catch (err) {
+      cand?.kill?.();
+      await old.instance.call('resume', {}, { timeoutMs: holdBudgetMs }).catch(() => {});
+      return emit({
+        type: 'transaction',
+        tx,
+        gen: old.gen,
+        ok: false,
+        outcome: 'abandoned',
+        stage: 'restart',
+        message: err?.message ?? String(err),
+      });
+    }
+  }
+
+  /** `back` (O11/O15): returns immediately to the kept previous generation + carried record. */
+  async function back() {
+    if (!kept) {
+      return emit({
+        type: 'transaction',
+        tx: ++txNumber,
+        ok: false,
+        outcome: 'refused',
+        message: 'no kept previous generation to roll back to',
+      });
+    }
+    const tx = ++txNumber;
+    const target = kept;
+    const old = active;
+    const t0 = performance.now();
+    let restored = null;
+    try {
+      restored = await spawnInstance({
+        gen: target.gen,
+        genDir: target.genDir,
+        artifact: target.artifact,
+      });
+      await restored.call('warm', { surface }, { timeoutMs: warmBudgetMs });
+      const adopted = await restored.call(
+        'adopt',
+        {
+          save_hex: target.carried.save_hex,
+          allow_restart: false,
+          held: target.carried.held ?? '',
+        },
+        { timeoutMs: holdBudgetMs },
+      );
+      await restored.call('draw', {}, { timeoutMs: holdBudgetMs });
+      await restored.call('show', {}, { timeoutMs: holdBudgetMs });
+      await old?.instance?.end?.().catch(() => {});
+      active = {
+        gen: target.gen,
+        genDir: target.genDir,
+        artifact: target.artifact,
+        instance: restored,
+      };
+      return emit({
+        type: 'transaction',
+        tx,
+        gen: target.gen,
+        ok: true,
+        outcome: 'rolled-back',
+        tick: adopted.tick,
+        hash: adopted.hash,
+        totalMs: Math.round((performance.now() - t0) * 100) / 100,
+      });
+    } catch (err) {
+      restored?.kill?.();
+      return emit({
+        type: 'transaction',
+        tx,
+        gen: target.gen,
+        ok: false,
+        outcome: 'abandoned',
+        stage: 'back',
+        message: err?.message ?? String(err),
+      });
+    }
+  }
+
+  /** Event-driven filesystem watch (zero polling, Law 10). */
+  function startWatching() {
+    if (watcher) return watcher;
+    watcher = fsWatch(game.dir, { recursive: true }, (_event, filename) => {
+      if (!filename) return;
+      const rel = String(filename).replace(/\\/g, '/');
+      if (IGNORE_WATCH.test(rel)) return;
+      notifyChange().catch(() => {});
+    });
+    return watcher;
+  }
+
+  async function close() {
+    try {
+      watcher?.close?.();
+    } catch {}
+    watcher = null;
+    if (active) {
+      await active.instance.end().catch(() => {});
+      active = null;
+    }
+  }
+
+  return {
+    start,
+    notifyChange,
+    restart,
+    back,
+    startWatching,
+    close,
+    get active() {
+      return active;
+    },
+    get kept() {
+      return kept;
+    },
+    get stats() {
+      return { buildsStarted, snapshotsTaken, records: records.length };
+    },
+    records,
+  };
+}
+
+/**
+ * Loopback HTTP + SSE server for web `game dev` (`LLP 1183.009` O6–O15; `LLP 1229` D4 Slice 4).
+ * Serves immutable `/gen/<n>/*` artifacts, `/dev/web-shell.mjs`, `/dev/web-worker.mjs`,
+ * `/dev/reload/stream` SSE, and mounts `tuneHandler` (`/tune/*`) when `looks` are declared.
+ */
+export function startWebReloadServer({ game, cacheRoot, port = 0, tuneHandler = null }) {
+  const streams = new Set();
+  const gensRoot = join(cacheRoot, 'gen');
+  const devRoot = import.meta.dir;
+  const webRoot = resolve(import.meta.dir, '../web');
+  let latestGenEvent = null;
+
+  const broadcast = (eventName, payload) => {
+    const chunk = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+    if (eventName === 'generation') latestGenEvent = chunk;
+    for (const c of streams) {
+      try {
+        c.enqueue(chunk);
+      } catch {
+        streams.delete(c);
+      }
+    }
+  };
+
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port,
+    async fetch(request) {
+      const { pathname } = new URL(request.url);
+      if (tuneHandler && pathname.startsWith('/tune/')) {
+        const res = await tuneHandler(request);
+        if (res) return res;
+      }
+      if (pathname === '/dev/reload/stream') {
+        let ctrl;
+        const body = new ReadableStream({
+          start(c) {
+            ctrl = c;
+            streams.add(c);
+            if (latestGenEvent) c.enqueue(latestGenEvent);
+          },
+          cancel() {
+            streams.delete(ctrl);
+          },
+        });
+        return new Response(body, {
+          headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' },
+        });
+      }
+      if (pathname === '/dev/web-shell.mjs' || pathname === '/dev/web-worker.mjs') {
+        const file = join(devRoot, pathname.slice('/dev/'.length));
+        return new Response(Bun.file(file), { headers: { 'Content-Type': MIME['.mjs'] } });
+      }
+      if (pathname === '/dev/wire.mjs') {
+        return new Response(Bun.file(join(webRoot, 'wire.mjs')), {
+          headers: { 'Content-Type': MIME['.mjs'] },
+        });
+      }
+      if (pathname.startsWith('/dev/ring/')) {
+        const rel = pathname.slice('/dev/ring/'.length);
+        if (rel.includes('..')) return new Response('Forbidden', { status: 403 });
+        const file = join(webRoot, 'ring', rel);
+        if (!existsSync(file)) return new Response('Not found', { status: 404 });
+        return new Response(Bun.file(file), {
+          headers: { 'Content-Type': MIME[extname(file)] ?? 'application/octet-stream' },
+        });
+      }
+      if (pathname.startsWith('/gen/')) {
+        const rel = pathname.slice('/gen/'.length);
+        if (rel.includes('..')) return new Response('Forbidden', { status: 403 });
+        const file = join(gensRoot, rel);
+        if (!existsSync(file)) return new Response('Not found', { status: 404 });
+        return new Response(Bun.file(file), {
+          headers: { 'Content-Type': MIME[extname(file)] ?? 'application/octet-stream' },
+        });
+      }
+      if (pathname === '/' || pathname === '/index.html') {
+        const htmlPath = join(game.dir, 'web/index.html');
+        const baseHtml = existsSync(htmlPath)
+          ? readFileSync(htmlPath, 'utf8')
+          : '<!doctype html><meta charset="utf-8"><canvas id="game" width="640" height="360"></canvas>';
+        const boot = `\n<script type="module">\nimport { mountReloadShell } from '/dev/web-shell.mjs';\nconst canvas = document.querySelector('canvas');\nif (canvas) mountReloadShell(canvas);\n</script>\n`;
+        return new Response(baseHtml + boot, { headers: { 'Content-Type': MIME['.html'] } });
+      }
+      return new Response('Not found', { status: 404 });
+    },
+  });
+
+  return {
+    url: `http://127.0.0.1:${server.port}`,
+    port: server.port,
+    broadcast,
+    stop() {
+      for (const c of streams) {
+        try {
+          c.close();
+        } catch {}
+      }
+      streams.clear();
+      server.stop(true);
+    },
+  };
+}
+
+/** CLI entry for `game dev [--window] [--port N] [--once]`. */
+export async function dev(game, args = [], seams = {}) {
+  const opts = parseDevArgs(args);
+  const env = seams.env ?? process.env;
+  const cacheRoot = devCacheRoot(game.dir, env);
+  const commit =
+    game.line ??
+    Bun.spawnSync(['git', '-C', game.engine, 'rev-parse', 'HEAD'], { stdout: 'pipe' })
+      .stdout.toString()
+      .trim();
+
+  if (opts.window) {
+    const key = buildCacheKey({ engineCommit: commit, profile: 'dev', target: 'host' });
+    const targetDir = join(cacheRoot, 'target', key);
+    const loop = createLoopController({
+      game,
+      cacheRoot,
+      engineCommit: commit,
+      surface: false,
+      build: async ({ snapshotDir, genDir }) => {
+        const res = await compileNativeCandidate({ game, snapshotDir, targetDir, env });
+        if (!res.ok) return res;
+        const binName = process.platform === 'win32' ? `${game.name}.exe` : game.name;
+        const copied = copyGenerationArtifacts([{ from: res.artifactPath, to: binName }], genDir);
+        return { ok: true, compileMs: res.compileMs, artifact: copied.files[0] };
+      },
+      spawnInstance: ({ artifact }) => spawnNativeInstance(artifact, { env }),
+      onRecord: rec => console.log(JSON.stringify(rec)),
+    });
+    const first = await loop.start();
+    if (!first.ok) throw new Refusal(first.message ?? 'game dev failed to start', 'fix the build error above');
+    if (opts.once) {
+      await loop.close();
+      return first;
+    }
+    loop.startWatching();
+    console.log('game dev: watching (commands: restart | back | quit)');
+    const decoder = new TextDecoder();
+    for await (const chunk of Bun.stdin.stream()) {
+      for (const word of decoder.decode(chunk).split('\n').map(s => s.trim()).filter(Boolean)) {
+        if (word === 'quit') {
+          await loop.close();
+          return;
+        }
+        if (word === 'restart') await loop.restart();
+        else if (word === 'back') await loop.back();
+      }
+    }
+    await loop.close();
+    return;
+  }
+
+  // Default: web dev loop over loopback HTTP + SSE.
+  const key = buildCacheKey({ engineCommit: commit, profile: 'dev', target: 'wasm32' });
+  const targetDir = join(cacheRoot, 'target', key);
+  const webServer = startWebReloadServer({ game, cacheRoot, port: opts.port });
+  console.log(`game dev: serving ${webServer.url}`);
+
+  let gen = 0;
+  const snapshotDir = join(cacheRoot, 'snapshot');
+  const buildAndBroadcast = async () => {
+    const snap = captureSnapshot(game, snapshotDir, { engineCommit: commit });
+    const built = await compileWasmCandidate({ game, snapshotDir, targetDir, env });
+    if (!built.ok) {
+      const msg = built.stderr || 'wasm build failed';
+      console.error(`game dev: build failed (${built.compileMs} ms)`);
+      webServer.broadcast('diagnostic', { message: msg });
+      return { ok: false, message: msg };
+    }
+    const id = ++gen;
+    const genDir = join(cacheRoot, 'gen', String(id));
+    copyGenerationArtifacts([{ from: built.artifactPath, to: 'fixture.wasm' }], genDir);
+    const info = {
+      gen: id,
+      wasmUrl: `/gen/${id}/fixture.wasm`,
+      schemaUrl: `/gen/${id}/schema.mjs`,
+      snapshotMs: snap.snapshotMs,
+      compileMs: built.compileMs,
+    };
+    webServer.broadcast('generation', info);
+    console.log(`game dev: gen ${id} ready (snapshot ${snap.snapshotMs} ms, compile ${built.compileMs} ms)`);
+    return { ok: true, ...info };
+  };
+
+  const first = await buildAndBroadcast();
+  if (!first.ok) {
+    webServer.stop();
+    throw new Refusal(first.message, 'fix the compile error above');
+  }
+  if (opts.once) {
+    webServer.stop();
+    return first;
+  }
+  const watcher = fsWatch(game.dir, { recursive: true }, (_ev, filename) => {
+    if (!filename || IGNORE_WATCH.test(String(filename).replace(/\\/g, '/'))) return;
+    buildAndBroadcast().catch(() => {});
+  });
+  await new Promise(resolveQuit => {
+    process.on('SIGINT', () => {
+      watcher.close();
+      webServer.stop();
+      resolveQuit();
+    });
+  });
+}

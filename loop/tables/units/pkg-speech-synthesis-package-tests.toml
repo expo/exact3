@@ -1,8 +1,0 @@
-check = "cargo test -p exact-pkg-speech-synthesis"
-measured_ms = 410
-budget_ms = 900
-readings_ms = [396, 405, 410, 404, 394]
-
-gate = true
-
-package = "exact-pkg-speech-synthesis"

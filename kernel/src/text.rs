@@ -250,22 +250,6 @@ pub struct Paragraph {
     pub text_box_edge: crate::TextBoxEdge,
 }
 
-impl TextAlign {
-    /// CSS's `start` and `end` as `left` or `right` for a paragraph whose
-    /// base direction is `direction`; every other value is already physical.
-    pub fn physical(self, direction: Direction) -> TextAlign {
-        match (self, direction) {
-            (TextAlign::Start, Direction::Ltr) | (TextAlign::End, Direction::Rtl) => {
-                TextAlign::Left
-            }
-            (TextAlign::Start, Direction::Rtl) | (TextAlign::End, Direction::Ltr) => {
-                TextAlign::Right
-            }
-            (other, _) => other,
-        }
-    }
-}
-
 impl Paragraph {
     /// [`Paragraph::from_style`] of a style read row by row (see
     /// [`TextStyle::from_rows`]).
@@ -317,19 +301,6 @@ impl Paragraph {
             text_box_trim: s.text_box_trim,
             text_box_edge: s.text_box_edge,
         }
-    }
-}
-
-impl crate::Hyphens {
-    /// `text` as this paragraph's runs carry it: under `hyphens: none` a
-    /// soft hyphen is no break, so it becomes U+034F COMBINING GRAPHEME
-    /// JOINER, as invisible, no break opportunity (UAX #14 CM), and the
-    /// same length in UTF-8 and UTF-16, so no offset moves.
-    pub fn shown(self, text: Cow<'_, str>) -> Cow<'_, str> {
-        if self != crate::Hyphens::None || !text.contains('\u{ad}') {
-            return text;
-        }
-        Cow::Owned(text.replace('\u{ad}', "\u{34f}"))
     }
 }
 
@@ -470,62 +441,7 @@ pub struct TextEdges {
     pub text_under: f32,
 }
 
-impl crate::TextBoxTrim {
-    /// Whether the first line's over edge is cut.
-    pub fn start(self) -> bool {
-        matches!(
-            self,
-            crate::TextBoxTrim::TrimStart | crate::TextBoxTrim::TrimBoth
-        )
-    }
-    /// Whether the last line's under edge is cut.
-    pub fn end(self) -> bool {
-        matches!(
-            self,
-            crate::TextBoxTrim::TrimEnd | crate::TextBoxTrim::TrimBoth
-        )
-    }
-}
-
-/// `text-box-edge`'s over edge.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OverEdge {
-    /// The font's ascent.
-    Text = 0,
-    /// The cap height.
-    Cap = 1,
-    /// The x-height.
-    Ex = 2,
-}
-
-/// `text-box-edge`'s under edge.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UnderEdge {
-    /// The font's descent.
-    Text = 0,
-    /// The alphabetic baseline.
-    Alphabetic = 1,
-}
-
-impl crate::TextBoxEdge {
-    /// The over edge: `auto` is `text`.
-    pub fn over(self) -> OverEdge {
-        use crate::TextBoxEdge::*;
-        match self {
-            Cap | CapAlphabetic => OverEdge::Cap,
-            Ex | ExAlphabetic => OverEdge::Ex,
-            Auto | Text | TextAlphabetic => OverEdge::Text,
-        }
-    }
-    /// The under edge: one keyword leaves it `text`.
-    pub fn under(self) -> UnderEdge {
-        use crate::TextBoxEdge::*;
-        match self {
-            TextAlphabetic | CapAlphabetic | ExAlphabetic => UnderEdge::Alphabetic,
-            Auto | Text | Cap | Ex => UnderEdge::Text,
-        }
-    }
-}
+pub use exact_schema::{OverEdge, UnderEdge};
 
 impl Paragraph {
     /// `text-box-trim` applied to a measurement: how much comes off the top,
@@ -746,17 +662,15 @@ enum Token {
     Box { width: f32, above: f32, below: f32 },
 }
 
-impl crate::WhiteSpace {
-    /// The walker's and hosts' model of this row: collapse × wrap mode.
-    /// @ref LLP 1053 §0 G5
-    pub fn model(self) -> exact_textflow::WhiteSpace {
-        match self {
-            crate::WhiteSpace::Normal => exact_textflow::WhiteSpace::Normal,
-            crate::WhiteSpace::PreWrap => exact_textflow::WhiteSpace::PreWrap,
-            crate::WhiteSpace::Nowrap => exact_textflow::WhiteSpace::Nowrap,
-            crate::WhiteSpace::PreLine => exact_textflow::WhiteSpace::PreLine,
-            crate::WhiteSpace::Pre => exact_textflow::WhiteSpace::Pre,
-        }
+/// The walker's and hosts' model of a `white-space` row: collapse × wrap mode.
+/// @ref LLP 1053 §0 G5
+pub fn white_space_model(ws: crate::WhiteSpace) -> exact_textflow::WhiteSpace {
+    match ws {
+        crate::WhiteSpace::Normal => exact_textflow::WhiteSpace::Normal,
+        crate::WhiteSpace::PreWrap => exact_textflow::WhiteSpace::PreWrap,
+        crate::WhiteSpace::Nowrap => exact_textflow::WhiteSpace::Nowrap,
+        crate::WhiteSpace::PreLine => exact_textflow::WhiteSpace::PreLine,
+        crate::WhiteSpace::Pre => exact_textflow::WhiteSpace::Pre,
     }
 }
 
@@ -797,7 +711,7 @@ impl MonospaceMeasurer {
         let prepared = exact_textflow::Prepared::new(
             &text,
             exact_textflow::Options {
-                white_space: request.paragraph.white_space.model(),
+                white_space: white_space_model(request.paragraph.white_space),
                 overflow_wrap: match request.paragraph.overflow_wrap {
                     OverflowWrap::Normal => exact_textflow::OverflowWrap::Normal,
                     OverflowWrap::BreakWord => exact_textflow::OverflowWrap::BreakWord,
@@ -967,7 +881,7 @@ impl MonospaceMeasurer {
     }
 
     fn lay_out(&mut self, request: &TextMeasureRequest<'_>) -> Option<MonoLayout> {
-        let white_space = request.paragraph.white_space.model();
+        let white_space = white_space_model(request.paragraph.white_space);
         // CSS collapsing first, as every native engine now does (LLP 1053 G5).
         let collapsed = exact_textflow::collapse(request.runs, white_space);
         // Tokenize across runs. A word may span runs; its width accumulates.

@@ -53,14 +53,6 @@ shared = true
 reason = "The bootstrap builds and immutably captures its helper in a separately owned tooling cache."
 hits = ["`debug/exact-filesystem"]
 
-["trials/scene-comparison/measure.py"]
-reason = "The standalone native trial reads its generated source and archive from its declared build resource."
-hits = ["target/aarch64-apple-ios-sim/release/build"]
-
-["trials/scene-comparison/run.py"]
-reason = "The standalone native trial reads its generated source and archive from its declared build resource."
-hits = ["target/aarch64-apple-ios-sim/release/libscene_comparison.a", "target/aarch64-apple-ios-sim/release/build"]
-
 ["web/tests/turn-shop-browser.test.mjs"]
 reason = "The test reads its release publication from its temporary directory."
 hits = ["'release/turn-shop"]

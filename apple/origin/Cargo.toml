@@ -18,7 +18,7 @@ timer = []
 exact-apple-session = { path = ".." }
 exact-apple-shown = { path = "../shown" }
 exact-collection-door = { path = "../../engine/api/collections" }
-exact-engine-api = { path = "../../engine/api" }
+exact-engine-api = { path = "../../engine/api", features = ["kernel"] }
 exact-engine-origin = { path = "../../engine/origin" }
 exact-origin-start = { path = "../../engine/origin-start" }
 exact-plan = { path = "../../plan" }
@@ -26,7 +26,7 @@ exact-runner = { path = "../../runner" }
 exact-store-file-host = { path = "../../store/file-host" }
 exact-partition-writer = { path = "../../engine/partition-writer" }
 exact-store-api = { path = "../../store/api" }
-exact-scene = { path = "../../scene" }
+exact-scene = { path = "../../scene", features = ["kernel"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

@@ -1,4 +1,0 @@
-{
-  "refused": "analyze-read-after-assign",
-  "why": "the message reads the cart after assigning it, expecting the new value"
-}

@@ -6,7 +6,7 @@ license.workspace = true
 
 [dependencies]
 exact-engine-wire = { path = "../../engine/wire" }
-exact-kernel = { path = "../../kernel" }
+exact-schema = { path = "../../kernel/schema" }
 exact-plan = { path = "../../plan" }
 exact-sdui-wire = { path = "../wire" }
 exact-vector = { path = "../../vector" }

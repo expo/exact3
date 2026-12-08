@@ -41,6 +41,9 @@ const Waiting = new Set();
 /** The tickets `inflight` counts now: a wake owns those that were not counted at its delivery (wakes.js). */
 export const Counting = new Set();
 const current = t => !!t && t.owner?.ticket === t && !t.owner.gone;
+/** A parallel mutation's send `t` (LLP 1161.000) is current while it is in flight: its owner is the mutation seen with
+ * `t` as its `ticket` while `t` is among its `tickets`, and none once it concludes (resources.js gives it each send). */
+export const sendOwner = (m, t) => Object.create(m, { ticket: { get: () => (m.tickets.includes(t) ? t : null) } });
 export const heldAsks = () => [...HeldAsks].filter(current).map(t => ({ name: t.name, ticket: t.id }));
 /** The held tickets themselves (wakes.js tells a stream's from an answer's). */
 export const heldTickets = () => [...HeldAsks].filter(current);

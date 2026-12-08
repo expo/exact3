@@ -41,6 +41,7 @@ import {
   Invocation,
 } from './rt.js';
 import { checkpoint, READER, keptAnswer } from './mount.js';
+import { sendOwner } from './held.js';
 /** Resource instances, including list members; list aggregates have no entry. */
 export const Resources = [];
 let ResourceIndex = 0;
@@ -672,7 +673,7 @@ export function mut(name, slot, refreshes, type, mode) {
           const req = { ...p.req, origin: t.req?.origin };
           if (o.more) {
             const n = { id: ++Ticket, name, owner: m, invocation: t.invocation, askOrigin: t.askOrigin, source: t.source, args: t.args, req, write: t.write, send: t.send };
-            if (m.parallel) m.tickets = [...m.tickets.filter(x => x !== t), n];
+            if (m.parallel) (m.tickets = [...m.tickets.filter(x => x !== t), n]), (n.owner = sendOwner(m, n));
             else m.ticket = n;
             send(n, land(n));
           } else {
@@ -797,7 +798,7 @@ export function mut(name, slot, refreshes, type, mode) {
           send: at,
         };
         if (t.call) t.call.ticket = t;
-        if (m.parallel) m.tickets = [...m.tickets, t];
+        if (m.parallel) (m.tickets = [...m.tickets, t]), (t.owner = sendOwner(m, t));
         else {
           Invocation.letGo(m.ticket, true);
           m.ticket = t;

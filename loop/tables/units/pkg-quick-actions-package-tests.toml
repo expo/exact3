@@ -1,8 +1,0 @@
-check = "cargo test -p exact-pkg-quick-actions"
-measured_ms = 413
-budget_ms = 900
-readings_ms = [410, 413, 408, 413, 406]
-
-gate = true
-
-package = "exact-pkg-quick-actions"

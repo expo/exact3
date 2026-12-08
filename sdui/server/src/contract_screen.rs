@@ -9,8 +9,8 @@ use crate::sdk::EnvelopeManifest;
 use crate::template::{
     CompiledScreen, ScreenNode, ScreenSession, ScreenTemplate, StyleSpec, TemplateError,
 };
-use exact_kernel::{NodeType, PropId, StyleId};
 use exact_plan::{BindingKind, Code, DerivesId, NodesId, Opcode, Plan, SlotsId, StrId};
+use exact_schema::{NodeType, PropId, StyleId};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Compiled `.contract`-derived `X3RS` server screen bundle (`LLP 1220.000` D3).

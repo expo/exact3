@@ -6,8 +6,8 @@
 //! negotiating capabilities via `envelope_digest` (`Accept-Exact-Envelope`).
 
 use crate::template::NamedSlotMap;
-use exact_kernel::NodeType;
 use exact_plan::{Plan, TypeKind, TypesId};
+use exact_schema::NodeType;
 use exact_sdui_wire::{
     compute_skeleton_id, try_encode_frame, FormulaExpr, Frame, NodeAction, NodeAttr, NodeKind,
     Profile, ScalarValue, WireError, WireNode, ALIGN_NAMES, EMPHASIS_NAMES, SPACING_NAMES,

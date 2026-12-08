@@ -127,6 +127,16 @@ pub(crate) fn finalize(
         let all = all.as_slice();
         impacts = Impacts::new(all[all.len() - impacts.as_slice().len()..].to_vec())?;
     }
+    #[cfg(test)]
+    if s.ccd.fault == crate::support_tests::SupportFault::InvertImpactTieBreak {
+        if let Some(i) = impacts
+            .as_slice()
+            .windows(2)
+            .position(|w| w[0].substep == w[1].substep && w[0].toi_bits == w[1].toi_bits)
+        {
+            impacts.swap_for_seed(i, i + 1);
+        }
+    }
     let mut diagnostics = *w.resource::<SolverDiagnostics>();
     diagnostics.clamped_ccd = diagnostics
         .clamped_ccd
@@ -220,7 +230,13 @@ pub(crate) fn finalize(
     }
     for &k in remove.iter() {
         w.resource_mut::<ManifoldMetas3D>().0.remove(&k);
-        w.resource_mut::<ManifoldImpulses3D>().0.remove(&k);
+        #[cfg(test)]
+        let keep_impulse = s.ccd.fault == crate::support_tests::SupportFault::LeakRemovedImpulses;
+        #[cfg(not(test))]
+        let keep_impulse = false;
+        if !keep_impulse {
+            w.resource_mut::<ManifoldImpulses3D>().0.remove(&k);
+        }
         d.incidence(k, false);
     }
     report.changed_manifold_rows = 2 * remove.len() as u64;
@@ -269,11 +285,53 @@ pub(crate) fn finalize(
         if present {
             w.resource_mut::<TouchingSet>().0.insert(p, ());
         } else {
-            w.resource_mut::<TouchingSet>().0.remove(&p);
+            #[cfg(test)]
+            let leak_touching =
+                s.ccd.fault == crate::support_tests::SupportFault::LeakEndedTouching;
+            #[cfg(not(test))]
+            let leak_touching = false;
+            if !leak_touching {
+                w.resource_mut::<TouchingSet>().0.remove(&p);
+            }
         }
         d.incidence(touching(p), present);
     }
-    let events = finish_observation(w, changes, next);
+    #[cfg(test)]
+    let (was_pending, mid_changes) = (w.resource::<RebuildState>().pending != 0, changes.clone());
+    #[allow(unused_mut)]
+    let mut events = finish_observation(w, changes, next);
+    #[cfg(test)]
+    match s.ccd.fault {
+        crate::support_tests::SupportFault::PublishMidRebuild
+            if w.resource::<RebuildState>().pending != 0 =>
+        {
+            events = Contacts::new(mid_changes);
+        }
+        crate::support_tests::SupportFault::DropBeganReconcile
+            if was_pending && w.resource::<RebuildState>().pending == 0 =>
+        {
+            events = Contacts::new(
+                events
+                    .iter()
+                    .copied()
+                    .filter(|c| c.phase != Phase::Began)
+                    .collect(),
+            );
+        }
+        crate::support_tests::SupportFault::LeakBaselineTouching
+            if was_pending && w.resource::<RebuildState>().pending == 0 =>
+        {
+            if let Some(ended) = events.iter().find(|c| c.phase == Phase::Ended) {
+                let pair = Pair::new(
+                    EntityKey::from_entity(ended.low),
+                    EntityKey::from_entity(ended.high),
+                )
+                .unwrap();
+                w.resource_mut::<TouchingSet>().0.insert(pair, ());
+            }
+        }
+        _ => {}
+    }
     work.published_events = (events.len() + impacts.as_slice().len()) as u64;
     publish(w, PublishedContacts(events));
     publish(w, impacts);

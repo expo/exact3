@@ -107,6 +107,20 @@ fn a_blocked_body_still_stops_the_following_sweep() {
     assert_eq!(sim.world().resource::<SolverDiagnostics>().clamped_ccd, 2);
 }
 
+fn impacts_canonically_ordered(hits: &[Impact]) -> bool {
+    let key = |h: &Impact| {
+        (
+            h.substep,
+            h.toi_bits,
+            h.low,
+            h.high,
+            h.low_subshape,
+            h.high_subshape,
+        )
+    };
+    hits.iter().all(|h| h.low < h.high) && hits.windows(2).all(|w| key(&w[0]) < key(&w[1]))
+}
+
 #[test]
 fn two_wall_ricochet_in_one_drift() {
     let mut sim = scene();
@@ -131,6 +145,71 @@ fn two_wall_ricochet_in_one_drift() {
     let hits = impacts.as_slice();
     assert_eq!(hits.len(), 2);
     assert!(hits[0].toi_bits < hits[1].toi_bits);
+    assert!(impacts_canonically_ordered(hits));
+}
+
+#[test]
+fn simultaneous_and_multi_substep_swept_impacts_follow_canonical_order() {
+    for reversed in [false, true] {
+        let mut sim = scene();
+        let (same_time_pairs, later_pair) = sim.edit(|w| {
+            no_gravity(w);
+            {
+                let mut c = w.resource_mut::<PhysicsConfig>();
+                c.substeps = 2;
+                c.contact_hertz = 12.;
+            }
+            let mut spawn_lane = |z: f32, wall_x: f32| {
+                let ball = body(w, 0., 0., 2, circle(0.05));
+                let mut tp = w.require::<Transform>(ball).0;
+                tp.translation.z = z;
+                w.insert(ball, Transform(tp));
+                swept(w, ball);
+                velocity(w, ball, 120., 0.);
+                let wall = body(w, wall_x, 0., 0, block(0.01, 1.));
+                let mut wp = w.require::<Transform>(wall).0;
+                wp.translation.z = z;
+                w.insert(wall, Transform(wp));
+                Pair::new(EntityKey::from_entity(ball), EntityKey::from_entity(wall)).unwrap()
+            };
+            let lanes = if reversed {
+                [(20., 1.55), (10., 0.55), (0., 0.55)]
+            } else {
+                [(0., 0.55), (10., 0.55), (20., 1.55)]
+            };
+            let pairs = lanes.map(|(z, wall_x)| spawn_lane(z, wall_x));
+            let mut same = if reversed {
+                [pairs[1], pairs[2]]
+            } else {
+                [pairs[0], pairs[1]]
+            };
+            same.sort();
+            let later = if reversed { pairs[0] } else { pairs[2] };
+            (same, later)
+        });
+        sim.step(1);
+        let impacts = sim.world().resource::<Impacts>();
+        let hits = impacts.as_slice();
+        assert_eq!(hits.len(), 3);
+        assert!(impacts_canonically_ordered(hits));
+        assert_eq!(
+            (hits[0].substep, hits[1].substep, hits[2].substep),
+            (0, 0, 1)
+        );
+        assert_eq!(hits[0].toi_bits, hits[1].toi_bits);
+        assert_eq!(
+            (hits[0].low, hits[0].high),
+            (same_time_pairs[0].low, same_time_pairs[0].high)
+        );
+        assert_eq!(
+            (hits[1].low, hits[1].high),
+            (same_time_pairs[1].low, same_time_pairs[1].high)
+        );
+        assert_eq!(
+            (hits[2].low, hits[2].high),
+            (later_pair.low, later_pair.high)
+        );
+    }
 }
 #[test]
 fn rotating_thin_bar_has_swept_only_impact() {

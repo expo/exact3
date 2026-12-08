@@ -22,6 +22,8 @@ mod answers;
 mod commands;
 #[path = "each.rs"]
 mod each;
+#[path = "field.rs"]
+mod field;
 #[path = "list_options.rs"]
 mod list_options;
 #[path = "lower.rs"]
@@ -983,19 +985,8 @@ impl Em<'_> {
             return Ok(());
         }
         let parts = self.parts[i as usize].clone().ok_or("no parts")?;
-        let mut virtualized = false;
-        for b in row.bindings.iter().map(|b| plan.binding(b)) {
-            if b.kind == BindingKind::Prop && b.id == PropId::Virtualized as u16 {
-                match style::literal(plan, plan.code(b.expr)) {
-                    Some(Value::Bool(v)) => virtualized = v,
-                    _ => {
-                        return Err(format!(
-                            "node {i}: a dynamic `virtualized` is not in the JS target"
-                        ))
-                    }
-                }
-            }
-        }
+        let virtualized = self.virtualized(i)?;
+        let filter_input = self.filters_input(i, &parts);
         let element = if parts.tag == "canvas" {
             "div"
         } else {
@@ -1233,6 +1224,9 @@ impl Em<'_> {
                     self.markdown(i, &e, &f, plan.code(b.expr))
                 }
                 BindingKind::Prop if b.id == PropId::Dataset as u16 => self.dataset(&e, &f),
+                BindingKind::Prop if filter_input && b.id == PropId::Value as u16 => {
+                    self.field_value(&e, &f)
+                }
                 BindingKind::Prop => {
                     let prop = PropId::from_wire(b.id).ok_or("unknown prop")?;
                     let name = style::prop_name(node_type, prop)?;
@@ -1460,6 +1454,8 @@ impl Em<'_> {
             }
             // The event family's binder (rt.js), imported only where a plan binds it.
             let bind = crate::events::binder(h.event).map(|b| format!(",{}", self.uses.rt(b)));
+            let handler =
+                self.filter_input(filter_input && h.event == EventKind::Input, &e, handler);
             let (bind, name) = (bind.unwrap_or_default(), h.event.name());
             let _ = write!(self.out, "{on}({e},\"{name}\",{handler}{bind});");
         }

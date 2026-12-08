@@ -1,18 +1,15 @@
+[workspace]
+
 [package]
 name = "exact-js-test262"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
 publish = false
 
-# Test262 over any engine behind the realm interface (LLP 1189 §7). Test-only:
-# no product depends on this crate.
+# Test262 over ibex3 (LLP 1208). Test-only: no product depends on this crate.
 [lib]
 doctest = false
-test = false
-
-[[bin]]
-name = "test262-rust-vm"
 test = false
 
 [[bin]]
@@ -22,17 +19,7 @@ test = false
 [dependencies]
 exact-plan = { path = "../../plan" }
 exact-js-value = { path = "../value" }
-exact-js-vm-api = { path = "../vm-api" }
-exact-js-vm = { path = "../vm" }
-exact-js-compile = { path = "../compile" }
-exact-js-syntax = { path = "../syntax" }
-exact-js-typed-arrays = { path = "../builtins/typed-arrays" }
 sha2 = "0.10"
-exact-js-regexp = { path = "../builtins/regexp" }
-exact-js-bigint = { path = "../builtins/bigint" }
-exact-js-normalize = { path = "../builtins/normalize" }
-exact-js-structured-clone = { path = "../builtins/structured-clone" }
-exact-js-intl = { path = "../builtins/intl" }
 # The ibex3 revision the root workspace pins (LLP 1208), with the VM
 # features the carrier selects.
 ibex-bc = { git = "https://github.com/expo/ibex3", rev = "3f1b406b64de3690a4f0a3890aac05f5a6c769e1" }

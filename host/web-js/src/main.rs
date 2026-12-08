@@ -24,9 +24,13 @@ mod emit_tests;
 mod events;
 mod faces;
 mod facts;
+#[cfg(test)]
+mod field_tests;
 mod inspect;
 #[cfg(test)]
 mod inspect_tests;
+#[cfg(test)]
+mod instances_tests;
 #[cfg(test)]
 mod lower_tests;
 mod measures;

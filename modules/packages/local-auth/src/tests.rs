@@ -1,5 +1,5 @@
 use super::*;
-use exact_desktop_secrets::{DesktopPlatform, OsStoreProbe, SecretScope};
+use exact_secrets::desktop::{DesktopPlatform, OsStoreProbe, SecretScope};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 

@@ -237,6 +237,10 @@ pub(crate) fn run<G: Game<Args: Send>>(
     started: Instant,
 ) -> Result<(), String> {
     let system: Here = Default::default();
+    #[cfg(debug_assertions)]
+    if command.reload_stdio {
+        return crate::reload::run_stdio_chosen(&system, &options, &command);
+    }
     match command {
         Command { held: true, .. } if !command.window => held_on(&system, &options, &command),
         Command {

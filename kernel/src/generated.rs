@@ -6,4 +6,6 @@
 
 #![allow(missing_docs, clippy::all)]
 
+pub use exact_schema::*;
+
 include!(concat!(env!("OUT_DIR"), "/schema.rs"));

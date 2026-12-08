@@ -31,7 +31,9 @@ const HOLD = 50, BATCH = 50;
  * `now`, `frame` and `hidden`. */
 function installMidi({ log, origin, deliver, nav = globalThis.navigator, now = () => performance.now(), frame, hidden = () => globalThis.document?.hidden === true }) {
   const nextFrame = frame ?? (f => (hidden() || typeof requestAnimationFrame !== 'function' ? setTimeout(f, 16) : requestAnimationFrame(f)));
-  let access = null, state = 'prompt', asking = null, timer = null, late = 0, inbox = [], flushing = false, ticking = null;
+  let access = null, state = 'prompt', asking = null, toldUnavailable = false, timer = null, late = 0, inbox = [], flushing = false, ticking = null;
+  /** The runner's boot: a frame asked for under an earlier one flushes nothing when it comes. */
+  let boots = 0;
   /** Messages not yet handed, earliest first: `{id, output, data, at}`. */
   let held = [];
   /** The inputs the runner opened, by id, and those whose clock it follows. */
@@ -64,6 +66,7 @@ function installMidi({ log, origin, deliver, nav = globalThis.navigator, now = (
   }
   if (typeof nav?.requestMIDIAccess !== 'function') {
     state = 'unavailable';
+    toldUnavailable = true;
     deliver({ ports: { state: 'unavailable' } });
   } else {
     Promise.resolve(nav.permissions?.query({ name: 'midi' })).then(p => { if (p?.state === 'granted') ask(true); }, () => {});
@@ -83,7 +86,9 @@ function installMidi({ log, origin, deliver, nav = globalThis.navigator, now = (
     const data = [...e.data];
     if (data[0] === 0xfe || data[0] === 0xf8 && !clockIn.has(input)) return;
     inbox.push([input, e.timeStamp - origin(), data]);
-    if (data[0] !== 0xf8) { if (!flushing) { flushing = true; nextFrame(flush); } }
+    if (data[0] !== 0xf8) {
+      if (!flushing) { flushing = true; const at = boots; nextFrame(() => { if (at === boots) flush(); }); }
+    }
     else if (!flushing && ticking == null) ticking = setTimeout(flush, Math.max(0, BATCH - (now() - e.timeStamp)));
   }
   function flush() {
@@ -112,9 +117,16 @@ function installMidi({ log, origin, deliver, nav = globalThis.navigator, now = (
   }
   /** A new runner: what an earlier one left held is let go, but a note-off or a Stop goes now, so no note is left sounding
    * and no device follows a dead clock, stamped no earlier than its note-on or the output's last message handed (which
-   * the browser may still hold). */
+   * the browser may still hold). The new runner has opened no input and heard nothing: each input is let go, what
+   * arrived for the old one is dropped, and the ports are told again at its first request. A frame the old one waits
+   * for is its own: the new runner's messages ask for their own frame or tick. */
   function end() {
     clearTimeout(timer); timer = null;
+    clearTimeout(ticking); ticking = null;
+    boots++; flushing = false;
+    inbox.length = 0;
+    open.clear(); clockIn.clear(); listen();
+    toldUnavailable = false;
     for (const m of held.splice(0)) {
       const [s, n, v] = m.data, note = (s & 0xf0) === 0x80 || ((s & 0xf0) === 0x90 && v === 0), stop = s === 0xfc;
       const output = note || stop ? access?.outputs?.get?.(m.output) : null;
@@ -139,7 +151,12 @@ function installMidi({ log, origin, deliver, nav = globalThis.navigator, now = (
       }
     },
     open({ inputs, clock }) { open = new Set(inputs.map(String)); clockIn = new Set((clock ?? []).map(String)); listen(); },
-    request() { if (state !== 'unavailable') ask(false); },
+    request() {
+      if (state === 'unavailable') {
+        if (!toldUnavailable) { toldUnavailable = true; deliver({ ports: { state: 'unavailable' } }); }
+      } else if (access) report();
+      else ask(false);
+    },
   };
   return {
     /** The runner's ops, in order; `boot`: a new runner, so what an earlier one left held is forgotten. */

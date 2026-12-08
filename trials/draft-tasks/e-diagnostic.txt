@@ -1,4 +1,0 @@
-app.contract:42:29 error [analyze-read-after-assign] `count` here is its value from before the action, not the one assigned at line 41: writes land when the action ends. Bind the new value and read it: `let next = …`, `count = next`, then `next`
- 42 |     message = `Reset from ${count}`
-    |                             ^^^^^
-Fix: bind the value with `let` before the assignment and use the binding: for the new value, `let next = count + 1; count = next; label = "n=" + next`; for the old value, `let was = count; count = count + 1; label = "n=" + was`.

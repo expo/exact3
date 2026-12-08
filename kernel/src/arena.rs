@@ -714,7 +714,7 @@ impl NodeArena {
             paragraph.strut = paragraph.strut.scaled(scale);
         }
         if self.node_types[slot as usize] == NodeType::TextInput
-            && !paragraph.white_space.model().preserves()
+            && !paragraph.white_space.preserves()
         {
             paragraph.white_space = crate::WhiteSpace::PreWrap;
         }
@@ -880,7 +880,7 @@ impl NodeArena {
             return Some(text.into());
         }
         if transform != crate::TextTransform::Capitalize {
-            return Some(hyphens.shown(transform.apply(text, "")));
+            return Some(hyphens.shown(crate::text::case::apply(transform, text, "")));
         }
         let mut owner = slot;
         while self.is_inline_run(owner) {

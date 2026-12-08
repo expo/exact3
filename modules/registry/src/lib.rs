@@ -1,6 +1,6 @@
-//! Unified 62-package `@exact/*` roster registry, toolchain package resolver,
-//! public release record sanitizer, and full host-support table builder
-//! (LLP 1172.008 E7, E8, E10, E12, E13, E14; LLP 1172.008.000 §2).
+//! Locked 13-package Beta `@exact/*` roster registry, toolchain package resolver,
+//! public release record sanitizer, and host-support table builder
+//! (LLP 1172.008 E7, E8, E10, E12, E13, E14; LLP 1209.003 D1).
 #![forbid(unsafe_code)]
 
 #[cfg(test)]
@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-/// Expected total first-party `@exact/*` package count in LLP 1172.008.000 §2.
-pub const ROSTER_PACKAGE_COUNT: usize = 62;
+/// Expected total first-party `@exact/*` package count in the locked Beta roster (LLP 1209.003 D1).
+pub const ROSTER_PACKAGE_COUNT: usize = 13;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -58,12 +58,12 @@ pub struct ToolchainPackageManifest {
     pub packages: BTreeMap<String, ToolchainPackageEntry>,
 }
 
-/// Returns all 62 canonical `@exact/*` packages with their LLP 1172.008.000 §2 tier and wave.
+/// Returns the locked 13 Beta `@exact/*` packages (LLP 1209.003 D1) with their tier and wave.
 pub fn all_roster_packages() -> Vec<RosterPackage> {
     use RolloutWave::*;
     use RosterTier::*;
     vec![
-        // Wave 1B — 15 Tier-1A + 1 Tier-1B = 16 packages
+        // Wave 1B — 11 Tier-1A + 1 Tier-1B = 12 packages
         entry(Tier1A, Wave1B, exact_pkg_webview::schema()),
         entry(Tier1A, Wave1B, exact_pkg_notifications::schema()),
         entry(Tier1A, Wave1B, exact_pkg_auth_session::schema()),
@@ -72,62 +72,12 @@ pub fn all_roster_packages() -> Vec<RosterPackage> {
         entry(Tier1A, Wave1B, exact_pkg_local_auth::schema()),
         entry(Tier1A, Wave1B, exact_pkg_media::schema()),
         entry(Tier1A, Wave1B, exact_pkg_photos::schema()),
-        entry(Tier1A, Wave1B, exact_pkg_location::schema()),
         entry(Tier1A, Wave1B, exact_pkg_background::schema()),
         entry(Tier1A, Wave1B, exact_pkg_clipboard::schema()),
-        entry(Tier1A, Wave1B, exact_pkg_purchases::schema()),
         entry(Tier1A, Wave1B, exact_pkg_device::schema()),
-        entry(Tier1A, Wave1B, exact_pkg_desktop_window::schema()),
-        entry(Tier1A, Wave1B, exact_pkg_desktop_shell::schema()),
         entry(Tier1B, Wave1B, exact_pkg_local_server::schema()),
-        // Wave 2 — 11 Tier-1A + 13 Tier-1B + 1 GPU/Core + 2 Tier-2 = 27 packages
-        entry(Tier1A, Wave2, exact_pkg_maps::schema()),
-        entry(Tier1A, Wave2, exact_pkg_bluetooth::schema()),
-        entry(Tier1A, Wave2, exact_pkg_desktop_update::schema()),
-        entry(Tier1A, Wave2, exact_pkg_passkeys::schema()),
-        entry(Tier1A, Wave2, exact_pkg_in_app_browser::schema()),
-        entry(Tier1A, Wave2, exact_pkg_vision::schema()),
-        entry(Tier1A, Wave2, exact_pkg_speech_recognition::schema()),
-        entry(Tier1A, Wave2, exact_pkg_speech_synthesis::schema()),
-        entry(Tier1A, Wave2, exact_pkg_language_model::schema()),
-        entry(Tier1A, Wave2, exact_pkg_payments::schema()),
+        // Wave 2 — 1 Tier-1A = 1 package
         entry(Tier1A, Wave2, exact_pkg_keyboard::schema()),
-        entry(Tier1B, Wave2, exact_pkg_webview_automation::schema()),
-        entry(Tier1B, Wave2, exact_pkg_geocoding::schema()),
-        entry(Tier1B, Wave2, exact_pkg_sensors::schema()),
-        entry(Tier1B, Wave2, exact_pkg_translation::schema()),
-        entry(Tier1B, Wave2, exact_pkg_health::schema()),
-        entry(Tier1B, Wave2, exact_pkg_calls::schema()),
-        entry(Tier1B, Wave2, exact_pkg_global_shortcuts::schema()),
-        entry(Tier1B, Wave2, exact_pkg_process::schema()),
-        entry(Tier1B, Wave2, exact_pkg_screen_capture::schema()),
-        entry(Tier1B, Wave2, exact_pkg_print::schema()),
-        entry(Tier1B, Wave2, exact_pkg_haptics::schema()),
-        entry(Tier1B, Wave2, exact_pkg_calendar::schema()),
-        entry(Tier1B, Wave2, exact_pkg_contacts::schema()),
-        entry(GpuCore, Wave2, exact_pkg_shader::schema()),
-        entry(Tier2, Wave2, exact_pkg_convex::schema()),
-        entry(Tier2, Wave2, exact_pkg_reading::schema()),
-        // Wave 3 — 18 Tier-1B + 1 GPU/Core = 19 packages
-        entry(Tier1B, Wave3, exact_pkg_alarms::schema()),
-        entry(Tier1B, Wave3, exact_pkg_compose::schema()),
-        entry(Tier1B, Wave3, exact_pkg_quick_actions::schema()),
-        entry(Tier1B, Wave3, exact_pkg_search_index::schema()),
-        entry(Tier1B, Wave3, exact_pkg_app_icon::schema()),
-        entry(Tier1B, Wave3, exact_pkg_attestation::schema()),
-        entry(Tier1B, Wave3, exact_pkg_age_range::schema()),
-        entry(Tier1B, Wave3, exact_pkg_store_review::schema()),
-        entry(Tier1B, Wave3, exact_pkg_store_update::schema()),
-        entry(Tier1B, Wave3, exact_pkg_tracking_consent::schema()),
-        entry(Tier1B, Wave3, exact_pkg_audio::schema()),
-        entry(Tier1B, Wave3, exact_pkg_midi::schema()),
-        entry(Tier1B, Wave3, exact_pkg_gamepad::schema()),
-        entry(Tier1B, Wave3, exact_pkg_local_network::schema()),
-        entry(Tier1B, Wave3, exact_pkg_nfc::schema()),
-        entry(Tier1B, Wave3, exact_pkg_hid::schema()),
-        entry(Tier1B, Wave3, exact_pkg_serial::schema()),
-        entry(Tier1B, Wave3, exact_pkg_usb::schema()),
-        entry(GpuCore, Wave3, exact_pkg_model_viewer::schema()),
     ]
 }
 

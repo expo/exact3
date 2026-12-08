@@ -76,6 +76,24 @@ pub(crate) enum SupportFault {
     EveryResponse,
     /// A step past `max_impacts` keeps the last impacts in canonical order.
     KeepLastImpacts,
+    /// Emits pending observation changes before a cold rebuild completes.
+    #[allow(dead_code)]
+    PublishMidRebuild,
+    /// Drops `Phase::Began` events from cold-rebuild reconciliation.
+    #[allow(dead_code)]
+    DropBeganReconcile,
+    /// Leaves an ended baseline pair in `TouchingSet` when cold rebuild finishes.
+    #[allow(dead_code)]
+    LeakBaselineTouching,
+    /// Keeps removed manifold impulse rows in `ManifoldImpulses3D`.
+    #[allow(dead_code)]
+    LeakRemovedImpulses,
+    /// Keeps ended pairs in `TouchingSet` after emitting `Phase::Ended`.
+    #[allow(dead_code)]
+    LeakEndedTouching,
+    /// Swaps two equal-time swept impacts so the higher-key strike sorts first.
+    #[allow(dead_code)]
+    InvertImpactTieBreak,
 }
 
 impl SupportFault {

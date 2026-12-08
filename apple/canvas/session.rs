@@ -747,5 +747,5 @@ pub unsafe extern "C" fn exact_canvas_field_edit_queued(
     node: u32,
     generation: u32,
 ) -> bool {
-    (*raw.cast::<Session>()).field_edit_queued(node, generation)
+    (*raw.cast::<Session>()).field_edit_queued(exact_scene::Target::new(0, node, generation))
 }

@@ -169,7 +169,7 @@ fn cold_migration_quota_one_resumes_and_reconciles_once() {
     let mut sim = scene();
     let sensors = sim.edit(|w| {
         let mut ids = Vec::new();
-        for x in [0., 0.4, 0.8, 1.2] {
+        for x in [0., 10., 0.4, 0.8, 1.2] {
             let e = body(w, x, 0., 0, circle(1.));
             w.insert(e, Collider::sensor(circle(1.)));
             ids.push(e);
@@ -180,13 +180,15 @@ fn cold_migration_quota_one_resumes_and_reconciles_once() {
     assert_eq!(sim.world().resource::<TouchingSet>().0.len(), 6);
     sim.edit(|w| {
         begin_cold_rebuild(w);
-        let mut t = w.require::<Transform>(sensors[3]).0;
-        t.translation.x = 10.;
-        w.insert(sensors[3], Transform(t));
+        for (idx, x) in [(0, 20.), (1, 2.9), (2, 30.)] {
+            let mut t = w.require::<Transform>(sensors[idx]).0;
+            t.translation.x = x;
+            w.insert(sensors[idx], Transform(t));
+        }
     });
     sim.step(1);
     assert_eq!(sim.world().resource::<RebuildState>().pending, 1);
-    assert_eq!(sim.world().resource::<TouchingSet>().0.len(), 1);
+    assert!(sim.world().resource::<PublishedContacts>().0.is_empty());
     sim.edit(|w| {
         let limit = w.resource::<Limits>().max_touching_pairs;
         w.resource_mut::<Limits>().max_touching_pairs = 0;
@@ -202,7 +204,7 @@ fn cold_migration_quota_one_resumes_and_reconciles_once() {
         w.resource_mut::<Limits>().max_touching_pairs = limit;
     });
     let mut twin = Sim::load::<Scene>(&sim.save()).unwrap();
-    for _ in 0..sensors.len() + 2 {
+    for _ in 0..sensors.len() + 4 {
         if sim.world().resource::<RebuildState>().pending == 0 {
             break;
         }
@@ -212,15 +214,50 @@ fn cold_migration_quota_one_resumes_and_reconciles_once() {
         assert_eq!(sim.hash(), twin.hash());
     }
     assert_eq!(sim.world().resource::<RebuildState>().pending, 0);
-    assert_eq!(sim.world().resource::<PublishedContacts>().0.len(), 3);
-    assert!(sim
-        .world()
-        .resource::<PublishedContacts>()
-        .0
-        .iter()
-        .all(|e| e.phase == Phase::Ended));
+    assert_eq!(twin.world().resource::<RebuildState>().pending, 0);
+    let expected = [
+        (sensors[0], sensors[2], Phase::Ended),
+        (sensors[0], sensors[3], Phase::Ended),
+        (sensors[0], sensors[4], Phase::Ended),
+        (sensors[1], sensors[4], Phase::Began),
+        (sensors[2], sensors[3], Phase::Ended),
+        (sensors[2], sensors[4], Phase::Ended),
+    ]
+    .map(|(a, b, phase)| Contact::new(a, b, phase));
+    let expected_touching = [
+        Pair::new(
+            EntityKey::from_entity(sensors[1]),
+            EntityKey::from_entity(sensors[4]),
+        )
+        .unwrap(),
+        Pair::new(
+            EntityKey::from_entity(sensors[3]),
+            EntityKey::from_entity(sensors[4]),
+        )
+        .unwrap(),
+    ];
+    for world in [sim.world(), twin.world()] {
+        let final_events: Vec<_> = world
+            .resource::<PublishedContacts>()
+            .0
+            .iter()
+            .copied()
+            .collect();
+        assert_eq!(final_events, expected);
+        assert!(final_events
+            .windows(2)
+            .all(|w| (w[0].low, w[0].high) < (w[1].low, w[1].high)));
+        let touching = &world.resource::<TouchingSet>().0;
+        assert_eq!(touching.len(), expected_touching.len());
+        for pair in &expected_touching {
+            assert!(touching.get(pair).is_some());
+        }
+    }
     sim.step(1);
+    twin.step(1);
+    assert_eq!(sim.hash(), twin.hash());
     assert!(sim.world().resource::<PublishedContacts>().0.is_empty());
+    assert!(twin.world().resource::<PublishedContacts>().0.is_empty());
 }
 
 #[test]
@@ -485,17 +522,63 @@ fn child_placement_and_despawn_keep_collider_and_joint_ownership() {
         (root, child, ground, joint)
     });
     sim.step(1);
-    let pair = Pair::new(
+    let child_pair = Pair::new(
         EntityKey::from_entity(child),
         EntityKey::from_entity(ground),
     )
     .unwrap();
-    assert!(sim.world().resource::<TouchingSet>().0.get(&pair).is_some());
+    let expected_ended = Contact::new(
+        child_pair.low.to_entity(),
+        child_pair.high.to_entity(),
+        Phase::Ended,
+    );
+    assert!(sim
+        .world()
+        .resource::<TouchingSet>()
+        .0
+        .get(&child_pair)
+        .is_some());
     assert_eq!(sim.world().resource::<ManifoldMetas3D>().0.len(), 1);
+    assert_eq!(sim.world().resource::<ManifoldImpulses3D>().0.len(), 1);
     sim.edit(|w| {
+        assert_eq!(body_of(w, child), Some(root));
+        assert!(body_parts(w, root).any(|e| e == child));
         w.despawn(child);
     });
     sim.step(1);
-    assert!(sim.world().alive(root) && sim.world().alive(joint));
-    assert!(sim.world().resource::<TouchingSet>().0.get(&pair).is_none());
+    {
+        let w = sim.world();
+        assert!(w.alive(root) && w.alive(joint));
+        assert_eq!(
+            w.get::<Joint3D>(joint).unwrap().endpoints,
+            [EntityKey::from_entity(root), EntityKey::from_entity(ground)]
+        );
+        assert!(w.resource::<TouchingSet>().0.get(&child_pair).is_none());
+        assert!(w.resource::<ManifoldMetas3D>().0.is_empty());
+        assert!(w.resource::<ManifoldImpulses3D>().0.is_empty());
+        let ended: Vec<_> = w
+            .resource::<PublishedContacts>()
+            .0
+            .iter()
+            .copied()
+            .collect();
+        assert_eq!(ended, [expected_ended]);
+    }
+    // Bare follow-up step with no intervening edit stays quiet.
+    sim.step(1);
+    assert!(sim.world().resource::<PublishedContacts>().0.is_empty());
+    // Surviving root keeps its own collider and joint ownership after child removal.
+    sim.edit(|w| {
+        assert_eq!(body_parts(w, root).next(), None);
+        assert_eq!(body_of(w, root), Some(root));
+        let mut pose = w.require::<Transform>(root).0;
+        pose.translation.y = 0.05;
+        w.insert(root, Transform(pose));
+    });
+    sim.step(1);
+    let root_pair =
+        Pair::new(EntityKey::from_entity(root), EntityKey::from_entity(ground)).unwrap();
+    let w = sim.world();
+    assert!(w.resource::<TouchingSet>().0.get(&root_pair).is_some());
+    assert!(w.resource::<TouchingSet>().0.get(&child_pair).is_none());
 }

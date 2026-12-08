@@ -76,7 +76,10 @@ async function engine(game, [first, path], seams) {
   console.log(`engine: the game is at ${first}`);
 }
 
-const later = () => { throw new Refusal('dev, the loop that reloads a running game, is not built yet (LLP 1183.009 lanes 2 to 5)', 'build and serve the development page once: (cd engine && bun game/web/build.mjs --game "$OLDPWD" --development --serve)'); };
+const dev = async (game, args, seams) => {
+  const { dev: runDev } = await import('./loop.mjs');
+  return runDev(game, args, seams);
+};
 // A reader that closes early (a pager, `head`) ends the print.
 const guide = game => {
   const bytes = readFileSync(join(game.engine, 'game/GUIDE.md'));
@@ -87,9 +90,9 @@ const guide = game => {
  * `engine`, which is the fix a refusal of the line names. */
 export const NAMES = ['test', 'prove', 'ship', 'dev', 'guide', 'engine'];
 /** The commands that compile. Each asks Cargo first what it would build the engine's crates from (`sourced`). */
-export const BUILDS = ['test', 'prove', 'ship'];
+export const BUILDS = ['test', 'prove', 'ship', 'dev'];
 /** Their bodies, but `ship`'s. */
-export const BODIES = { test, prove, dev: later, guide, engine };
+export const BODIES = { test, prove, dev, guide, engine };
 const USAGE = 'usage: game new <dir> [--starter <kind>] [--member] | game [--dir <game>] test [filter] | prove | ship | dev | guide | engine --at <path> | engine <commit>';
 
 /** Runs one command line with the bodies in `commands`, one for each of `NAMES`. A check
@@ -110,6 +113,9 @@ export async function main(argv, { cwd = process.cwd(), state = engineState, hel
   if (!NAMES.includes(command ?? '')) throw new Refusal(command ? `game has no command ${JSON.stringify(command)}` : 'no command given', USAGE);
   const game = readGame(dir);
   if (command !== 'engine') held(game, state, { env, home });
+  if (command === 'dev' && rest.some(a => a.startsWith('-') && !['--window', '--port', '--once'].includes(a))) {
+    throw new Refusal(`game dev has no option ${JSON.stringify(rest.find(a => a.startsWith('-') && !['--window', '--port', '--once'].includes(a)))}`, 'game dev [--window] [--port N] [--once]');
+  }
   if (game.own && BUILDS.includes(command)) sourced(game, resolved(game, env));
   return commands[command](game, rest, { cwd, state, resolved, commands, env, home, ...(lock ? { lock } : {}) });
 }

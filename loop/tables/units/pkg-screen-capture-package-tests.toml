@@ -1,8 +1,0 @@
-check = "cargo test -p exact-pkg-screen-capture"
-measured_ms = 406
-budget_ms = 900
-readings_ms = [374, 406, 394, 323, 393]
-
-gate = true
-
-package = "exact-pkg-screen-capture"

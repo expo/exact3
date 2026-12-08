@@ -1,9 +1,0 @@
-check = "cargo test -p exact-sync-writer"
-measured_ms = 3252
-budget_ms = 6600
-readings_ms = [3099, 3122, 3081, 3252, 3251]
-gate = true
-# No package: the writer's tests build the native file store and SQLite, and those
-# paths' blocking selections have no room for this unit. The hourly row names the package.
-paths = ["sync/writer", "sync/device/src", "sync/api/src", "sync/client/src"]
-reason = "A synced partition's one writer (LLP 1203.000 §6.1) on the native file store and on SQLite: each posted call answered once with its own capability, a lost answer of each kind of call settled from the store at the call or at a later round, a busy reopen tried again and a superseded one final, one unit of work a step, a call refused as busy kept active while its slices run one a step and then applied once more, and a write's and a certification's store calls equal to the session's own."

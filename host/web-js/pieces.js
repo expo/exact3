@@ -439,20 +439,40 @@ export const x_elementsFromPoint = (x, y) => Geo?.namedPoints(x, y) ?? [];
 export let Editor = null;
 export function mde(e) {
   if (typeof requestAnimationFrame !== 'function' || globalThis.__exactRender) return;
+  // The `each` row `e` may begin, which the editor takes over when it replaces `e` (mount.js `each`).
+  const row = Owner?.row;
+  // The editor and the observer that mirrors the field's attributes end with the field's scope, as does an install
+  // still waiting for the editor's module.
+  const own = Owner;
+  let cur = e,
+    obs = null,
+    dead = false;
+  onEnd(() => {
+    dead = true;
+    obs?.disconnect();
+    obs = null;
+    cur?.exactMarkup?.destroy();
+  });
   inflight.n++;
   if (!Editor) {
     Editor = import('./markup-editor.js').then(() => globalThis.exact.installMarkupEditor);
     Hosts.format = (id, name, arg) => Editor.then(() => liveById(id)?.exactMarkup?.format(name, arg ?? ''));
   }
   Editor.then(install => {
-    if (!e.isConnected) return;
+    if (dead || own?.gone || !e.isConnected) return;
     const id = viewId(e);
     install(e, {
-      live: n => n.isConnected,
+      live: n => !dead && n.isConnected,
       replace(n) {
-        replaced(e, n);
+        if (row?.start === cur) {
+          if (row.end === cur) row.end = n;
+          row.start = n;
+        }
+        replaced(cur, n);
+        cur = n;
         Ids.set(n, id);
         Views.set(id, n);
+        e.$markup = n.exactMarkup;
         Object.defineProperties(e, {
           value: {
             configurable: true,
@@ -493,13 +513,15 @@ export function mde(e) {
             // before the editor applies its own key default
             t === 'keydown',
           );
-        new MutationObserver(ms => {
+        obs?.disconnect();
+        obs = new MutationObserver(ms => {
           for (const m of ms) {
             const v = e.getAttribute(m.attributeName);
             v == null ? n.removeAttribute(m.attributeName) : n.setAttribute(m.attributeName, v);
           }
           n.exactMarkup?.sync();
-        }).observe(e, { attributes: true });
+        });
+        obs.observe(e, { attributes: true });
       },
       select: (n, p) => {
         const [formats, mixed, unavailable, atom, ...link] = p.split('\n');

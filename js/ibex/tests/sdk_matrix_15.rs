@@ -4,7 +4,7 @@
 //!
 //! The blocking tests run a stand-in package through the same replay platform, turn host
 //! and checks, with the seeds each check refuses. The pinned bundles are built outside the
-//! tree (`js/conformance/README.md`); with `S2_BUNDLES` naming them,
+//! tree (`js/ibex/sdk-matrix/`); with `S2_BUNDLES` naming them,
 //!
 //! ```sh
 //! S2_BUNDLES=<dir> cargo test --locked --release -p exact-js-ibex --test sdk_matrix_15 -- --ignored --nocapture
@@ -491,7 +491,7 @@ fn the_turn_host_binds_beside_the_intl_capabilities() {
 }
 
 #[test]
-#[ignore = "needs S2_BUNDLES: the pinned bundles built by js/conformance/bundle.mjs"]
+#[ignore = "needs S2_BUNDLES: the pinned bundles built by js/ibex/sdk-matrix/bundle.mjs"]
 fn pinned_sdk_matrix_on_ibex3() {
     ledger::run_matrix();
 }

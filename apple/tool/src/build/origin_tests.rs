@@ -401,6 +401,28 @@ fn an_ios_build_refuses_the_reached_package_at_its_manifest_entry() {
             "../../../../contract/cli/tests/fixtures/standard_modules/desktop-shell.contract"
         ),
     );
+    let declaration =
+        include_str!("../../../../contract/cli/tests/fixtures/standard_modules/desktop-shell.json");
+    let declared: serde_json::Value = serde_json::from_str(declaration).unwrap();
+    let name = declared["name"].as_str().unwrap();
+    let pkg_dir = app.0.join("library");
+    fs::create_dir_all(&pkg_dir).unwrap();
+    fs::write(
+        app.0.join("package.json"),
+        serde_json::json!({"workspaces": ["library"], "dependencies": {name: "workspace:*"}})
+            .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        pkg_dir.join("package.json"),
+        serde_json::json!({"name": name, "version": "1.0.0", "exports": "./exact.json"})
+            .to_string(),
+    )
+    .unwrap();
+    fs::write(pkg_dir.join("exact.json"), declaration).unwrap();
+    let link = app.0.join("node_modules").join(name);
+    fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&pkg_dir, &link).unwrap();
     let source = app.source();
     let plan = contract::compile_path(&source).unwrap();
     let packages: Vec<_> = plan.package_extensions().into_values().collect();

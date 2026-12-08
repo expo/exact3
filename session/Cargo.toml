@@ -14,14 +14,14 @@ contract-lower = { path = "../contract/lower" }
 contract-syntax = { path = "../contract/syntax" }
 exact-diag = { path = "../diag" }
 exact-forma = { path = "../forma" }
-exact-engine-api = { path = "../engine/api" }
+exact-engine-api = { path = "../engine/api", features = ["kernel"] }
 exact-engine-carrier = { path = "../engine/carrier" }
 exact-kernel = { path = "../kernel" }
 exact-location = { path = "../location" }
 exact-plan = { path = "../plan" }
 exact-runner = { path = "../runner", features = ["observe"] }
 exact-op = { path = "../cli/op" }
-exact-scene = { path = "../scene" }
+exact-scene = { path = "../scene", features = ["kernel"] }
 exact-session-api = { path = "api" }
 exact-session-host = { path = "host" }
 exact-studio = { path = "../studio" }

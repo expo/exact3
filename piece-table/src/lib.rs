@@ -4,7 +4,7 @@ use toml::{Table, Value};
 
 mod revision;
 mod source;
-pub use revision::revision_transition;
+pub use revision::{revision_transition, revision_transition_retiring};
 pub use source::{is_counted, source_lines};
 
 type Growth = (i64, String);

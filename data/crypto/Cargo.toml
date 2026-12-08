@@ -1,0 +1,10 @@
+[package]
+name = "exact-data-crypto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Pure ChaCha20 agent stream, SHA-2 digest, and UUID v4 primitives shared by data and js/ibex without runner/fs dependencies"
+
+[dependencies]
+sha2 = "0.10"

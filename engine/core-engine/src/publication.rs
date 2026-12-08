@@ -256,7 +256,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             } else {
                 Some("Checkbox")
             };
-            exact_scene::kind_of_name(ty.variant_name(), control).ok_or(missing)?
+            exact_scene::kind_of_name(ty.name(), control).ok_or(missing)?
         };
         Ok((kind, s))
     }

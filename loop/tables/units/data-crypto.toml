@@ -1,0 +1,12 @@
+check = "cargo test -p exact-data-crypto"
+measured_ms = 189
+budget_ms = 400
+readings_ms = [189, 137, 139, 138, 139]
+
+gate = true
+
+package = "exact-data-crypto"
+
+paths = ["data/crypto"]
+
+reason = "Pure ChaCha20 agent stream, SHA-2 digest, and UUID v4 leaf crate shared by exact-data and exact-js-ibex."

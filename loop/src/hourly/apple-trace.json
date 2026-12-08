@@ -4776,15 +4776,6 @@
     ]
   },
   {
-    "id": "cd-trials-vectors-bun-simulator-mjs",
-    "command": "prepare: bun install --frozen-lockfile\ncheck: cd trials/vectors && bun simulator.mjs",
-    "recording": "6f7e47c9a29d04fe3ba3670d84b71f36a6f52611b7b415c7da0aeac93985884a",
-    "writes": [],
-    "simctl": [
-      "create"
-    ]
-  },
-  {
     "id": "apple-tool-navigation-navigation-phase-ignored",
     "command": "cargo test -p exact-apple-tool --test navigation -- --ignored --nocapture --test-threads=1",
     "recording": "c3e6045bb12359e1344356e01e3841236a93ec63fe7d5231f87049ee2f07f479",

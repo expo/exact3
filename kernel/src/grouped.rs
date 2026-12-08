@@ -298,7 +298,7 @@ pub(crate) fn text_of(node: &NodeRef<'_>) -> Option<String> {
     let runs: Vec<&str> = text_runs.iter().map(|r| &**r).collect();
     let mut rows = StyleMask::EMPTY;
     rows.set(StyleId::WhiteSpace);
-    let white_space = node.computed_style(rows).white_space.model();
+    let white_space = crate::text::white_space_model(node.computed_style(rows).white_space);
     let text = match exact_textflow::collapse(&runs, white_space) {
         Some(collapsed) => collapsed.runs.concat(),
         None => runs.concat(),

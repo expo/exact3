@@ -298,7 +298,7 @@ fn events_unchanged_pages_keep_all_main_artifacts() {
 fn root_all_published_artifacts_keep_main_bytes() {
     let baseline: PageHashes = serde_json::from_value(recorded::json("events-baseline")).unwrap();
     let reading: serde_json::Value =
-        serde_json::from_str(include_str!("../../trials/app-census/data/web-now.json")).unwrap();
+        serde_json::from_str(include_str!("fixtures/app-census/web-now.json")).unwrap();
     let mut apps = baseline
         .into_keys()
         .collect::<std::collections::BTreeSet<_>>();
@@ -773,7 +773,7 @@ fn events_recorded_app_census() {
     let mut after = 0;
     let elsewhere = 0;
     let mut apps = 0;
-    for file in std::fs::read_dir(root().join("trials/app-census/data")).unwrap() {
+    for file in std::fs::read_dir(root().join("web/tests/fixtures/app-census")).unwrap() {
         let file = file.unwrap().path();
         if file.extension().is_none_or(|e| e != "json") {
             continue;

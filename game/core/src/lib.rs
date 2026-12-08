@@ -247,6 +247,8 @@ pub use save::{
     assemble_autosave, compact_save, AutosaveDelta, AutosaveError, AutosaveStats, AutosaveTracker,
     FrozenSnapshot, LoadError, SaveHeader,
 };
+#[cfg(not(all(target_arch = "wasm32", not(debug_assertions))))]
+pub use save::{AdoptOutcome, AdoptRefusal};
 #[cfg(not(target_arch = "wasm32"))]
 pub use save::{BackgroundSaver, SaverStatus};
 pub use sim::{

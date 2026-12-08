@@ -1,15 +1,15 @@
 use Recorder from "./recorder.contract"
-use playPattern from "@exact/haptics"
-use status from "@exact/tracking-consent"
+use dismiss from "@exact/keyboard"
+use signInWithApple, SignInCredential from "@exact/sign-in"
 
 component App
-  mutation consent as shape string
+  mutation cred as shape SignInCredential
   action check
-    send consent = status()
-  action vibrate
-    playPattern()
+    send cred = signInWithApple(nonce="nonce-1")
+  action hide
+    dismiss()
   view
     column
       Recorder()
       button "Check" press=check
-      button "Vibrate" press=vibrate
+      button "Hide" press=hide

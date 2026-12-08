@@ -34,7 +34,7 @@ pub(super) fn width(
     bytes: &[u8],
     mut shape: impl FnMut(&[MeasureRun], &[u8]) -> f32,
 ) -> f32 {
-    let white_space = request.paragraph.white_space.model();
+    let white_space = exact_kernel::text::white_space_model(request.paragraph.white_space);
     if !white_space.wraps() {
         return f32::INFINITY;
     }

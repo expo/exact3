@@ -32,13 +32,13 @@ exact-core-fetch = { path = "../../engine/core-fetch" }
 exact-core-layout = { path = "../../engine/core-layout" }
 exact-core-link = { path = "../../engine/core-link", optional = true }
 exact-core-plan = { path = "../../engine/core-plan" }
-exact-engine-api = { path = "../../engine/api" }
+exact-engine-api = { path = "../../engine/api", features = ["kernel"] }
 exact-js-api = { path = "../../js/api", optional = true }
 exact-js-ibex = { path = "../../js/ibex", optional = true }
 exact-js-value = { path = "../../js/value", optional = true }
 exact-markdown = { path = "../../markdown", optional = true }
 exact-plan = { path = "../../plan" }
-exact-scene = { path = "../../scene" }
+exact-scene = { path = "../../scene", features = ["kernel"] }
 exact-style-api = { path = "../../engine/style/api" }
 base64 = { version = "0.22", optional = true }
 png = { version = "0.17", optional = true }

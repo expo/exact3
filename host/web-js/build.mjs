@@ -422,7 +422,7 @@ stageHostGlue(root, gen);
 // Keep navigation one runtime module and admission a separate lazy module on the JS target.
 writeFileSync(resolve(gen, 'navigation.js'), await bundleHostModule(root, 'navigation.js', { grants: true, production }));
 const grantNames = Object.keys(await import('../web/grant-admission.js'))
-  .filter(name => !['isCloudMetadata', 'isLocalNetwork'].includes(name));
+  .filter(name => !['address', 'isCloudMetadata', 'isLocalNetwork'].includes(name));
 writeFileSync(resolve(gen, 'grant-network.js'), await bundleHostModule(root, 'navigation/network.js'));
 // A production page whose every grant set is empty (no TypeScript grant, no Rust module, no native module, no page
 // module, no declared source) admits nothing, and says so without the parser (LLP 1047.002 D3): each export of admission answers as it
@@ -450,7 +450,7 @@ const emptyGrantAdmission = () => {
   return ['// Generated: the grant admission of a page that admits nothing (LLP 1047.002 D3). Every set is the empty set the compiler normalized.',
     `const EMPTY = Object.freeze({ ...${JSON.stringify(tsGrantSet)}, entries: Object.freeze([]) });`,
     ...grantNames.map(name => `export const ${name} = ${answers[name]};`),
-    "export { isCloudMetadata, isLocalNetwork } from './grant-network.js';"].join('\n');
+    "export { address, isCloudMetadata, isLocalNetwork } from './grant-network.js';"].join('\n');
 };
 // The agent adapter reads its own copies of the modules it shares with the
 // entry: a module lives in one chunk, so what only the agent reads from
@@ -466,11 +466,12 @@ writeFileSync(resolve(gen, 'grant-admission.js'), admitsNothing ? emptyGrantAdmi
 // With nothing admitted no request leaves the page's origin, so the driver's faults (LLP 1103), which fail a request
 // that would have gone out, have nothing to fail: `fetchWith` keeps its asset path and loses faults.js.
 // Likewise the local network's reach and redirect gates (address-space.js, LLP 1133.036 D6), which check a tool's, a
-// wake's or the device's request and pass the app's: with no module there is no origin but the app.
+// wake's or the device's request and pass the app's: with no module there is no origin but the app. A render's check
+// of the addresses a host resolves to follows a grant that admits the host, and there is none.
 const admission = readFileSync(resolve(here, 'admission.js'), 'utf8');
 const stubbed = [
   ["import { faultMessage, takeFault } from '../web/faults.js';", "const takeFault = () => false, faultMessage = () => '';"],
-  ["import { redirectFor, reachRefusal, UNATTRIBUTED } from '../web/address-space.js';", "const redirectFor = (origin, redirect) => redirect, reachRefusal = () => null, UNATTRIBUTED = 'unattributed';"],
+  ["import { redirectFor, reachRefusal, readStreamBytes, resolvable, resolvedRefusal, UNATTRIBUTED } from '../web/address-space.js';", "const redirectFor = (origin, redirect) => redirect, reachRefusal = () => null, readStreamBytes = () => null, resolvable = () => null, resolvedRefusal = () => null, UNATTRIBUTED = 'unattributed';"],
 ].reduce((text, [line, stub]) => {
   if (!admission.includes(line)) throw new Error(`host/web-js/admission.js: build.mjs replaces a line it no longer has: ${line}`);
   return admitsNothing ? text.replace(line, stub) : text;

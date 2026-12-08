@@ -10,7 +10,7 @@
 use exact_js_api::RuntimeFault;
 use exact_js_value::Shape;
 use exact_plan::bytes::MAX_COUNT;
-use exact_plan::Value as PlanValue;
+use exact_plan::{Plan, TypeKind, TypesId, Value as PlanValue};
 use ibex_heap::{ArrayCell, CellHeader, CellKind, ElementsKind, ObjectCell};
 use ibex_value::Value as JsValue;
 use ibex_vm::object::{
@@ -220,6 +220,42 @@ pub(crate) fn validate_plan_list_bytes(bytes: &[u8]) -> Result<(), RuntimeFault>
     reader.finish()
 }
 
+/// Validate canonical `exact_plan::Value::List` argument bytes directly against `plan` and
+/// `params` in one zero-allocation streaming pass (`LLP 1208` D2, `LLP 1208.001` D2):
+/// matches `exact_plan::Value::from_bytes` framing and `Value::conforms` typing (including
+/// Contract string-literal enum membership and `plan.list_length_violation`).
+pub(crate) fn validate_plan_args_bytes(
+    bytes: &[u8],
+    plan: &Plan,
+    params: &[TypesId],
+) -> Result<(), RuntimeFault> {
+    let bad_list = || RuntimeFault::BadArguments {
+        detail: format!("pass one plan list with {} arguments", params.len()),
+    };
+    let mut reader = PlanBytesReader(bytes);
+    let count = reader.read_list_len().map_err(|_| bad_list())?;
+    if count != params.len() {
+        return Err(bad_list());
+    }
+    for (index, &ty) in params.iter().enumerate() {
+        reader
+            .validate_conforms(plan, ty, 1)
+            .map_err(|err| match err {
+                ArgBytesErr::Framing => bad_list(),
+                ArgBytesErr::TypeMismatch => RuntimeFault::BadArguments {
+                    detail: format!("argument {} must match its declared plan type", index + 1),
+                },
+            })?;
+    }
+    reader.finish().map_err(|_| bad_list())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ArgBytesErr {
+    Framing,
+    TypeMismatch,
+}
+
 /// Decode canonical `exact_plan::Value` bytes (expecting a top-level `Value::List`, tag `6`)
 /// directly onto `ibex3`'s VM heap — zero intermediate `exact_plan::Value` allocations!
 pub(crate) fn decode_plan_bytes_args_to_vm(
@@ -305,7 +341,7 @@ impl<'a> PlanBytesReader<'a> {
     }
 
     fn read_str(&mut self) -> Result<&'a str, RuntimeFault> {
-        let len = self.read_u32()? as usize;
+        let len = self.read_count()?;
         std::str::from_utf8(self.take(len)?).map_err(|_| RuntimeFault::BadArguments {
             detail: "invalid UTF-8 string argument".into(),
         })
@@ -346,6 +382,67 @@ impl<'a> PlanBytesReader<'a> {
             tag => Err(RuntimeFault::BadArguments {
                 detail: format!("unknown argument value tag {tag}"),
             }),
+        }
+    }
+
+    fn validate_conforms(
+        &mut self,
+        plan: &Plan,
+        ty: TypesId,
+        depth: usize,
+    ) -> Result<(), ArgBytesErr> {
+        if depth > MAX_DEPTH {
+            return Err(ArgBytesErr::Framing);
+        }
+        let tag = self.read_u8().map_err(|_| ArgBytesErr::Framing)?;
+        let row = plan.type_(ty);
+        match (row.kind, tag) {
+            (TypeKind::Number, 0) => self
+                .read_number()
+                .map(|_| ())
+                .map_err(|_| ArgBytesErr::Framing),
+            (TypeKind::Bool, 1) => self.read_u8().map(|_| ()).map_err(|_| ArgBytesErr::Framing),
+            (TypeKind::String, 2) => {
+                let text = self.read_str().map_err(|_| ArgBytesErr::Framing)?;
+                if row.fields.is_empty()
+                    || row
+                        .fields
+                        .iter()
+                        .any(|field| plan.str(plan.field(field).name) == text)
+                {
+                    Ok(())
+                } else {
+                    Err(ArgBytesErr::TypeMismatch)
+                }
+            }
+            (TypeKind::Unit, 3) | (TypeKind::Option, 4) => Ok(()),
+            (TypeKind::Option, 5) => {
+                let elem = row.elem.ok_or(ArgBytesErr::TypeMismatch)?;
+                self.validate_conforms(plan, elem, depth + 1)
+            }
+            (TypeKind::List, 6) => {
+                let count = self.read_count().map_err(|_| ArgBytesErr::Framing)?;
+                let elem = row.elem.ok_or(ArgBytesErr::TypeMismatch)?;
+                if plan.list_length_violation(ty, count).is_some() {
+                    return Err(ArgBytesErr::TypeMismatch);
+                }
+                for _ in 0..count {
+                    self.validate_conforms(plan, elem, depth + 1)?;
+                }
+                Ok(())
+            }
+            (TypeKind::Record, 7) => {
+                let count = self.read_count().map_err(|_| ArgBytesErr::Framing)?;
+                if count != row.fields.len as usize {
+                    return Err(ArgBytesErr::TypeMismatch);
+                }
+                for field in row.fields.iter() {
+                    self.validate_conforms(plan, plan.field(field).ty, depth + 1)?;
+                }
+                Ok(())
+            }
+            (_, 0..=7) => Err(ArgBytesErr::TypeMismatch),
+            (_, _) => Err(ArgBytesErr::Framing),
         }
     }
 

@@ -191,20 +191,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "exact-gpu-d3d12"
-version = "0.1.0"
-dependencies = [
- "exact-gpu-bake",
- "exact-gpu-device",
- "exact-gpu-manifest",
- "exact-gpu-painter",
- "exact-gpu-web-fixture",
- "exact-gpu-wgpu",
- "pollster",
- "windows",
-]
-
-[[package]]
 name = "exact-gpu-device"
 version = "0.1.0"
 

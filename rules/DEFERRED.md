@@ -30,7 +30,8 @@ Without one of the two, a reviewer refuses the change.
 - **macOS, Windows, Linux, watchOS and tvOS app hosts.** They follow the beta. A change to shared
   code keeps them compiling where they compile today; nothing is built for them, and no check is
   added that only they read.
-- **Direct3D 12.** Games reach Metal, Vulkan and the web's command ring first (D9).
+- **Direct3D 12.** Games reach Metal, Vulkan and the web's command ring first (D9). Last commit
+  holding the retired `gpu/d3d12` code: `9b7ab6c51`.
 - **Android controls drawn or native beyond the settled set.** Text input, system dialogs, sheets,
   pickers, `WebView`, haptics, predictive back, dynamic colour and scroll physics are native; boxes,
   text, lists and painted visuals are drawn. Each remaining control is decided by measurement on a
@@ -43,20 +44,18 @@ Without one of the two, a reviewer refuses the change.
   engine (LLP 1207 D2, Q1). Add no new long-term substrate investment to `engine/interim`, which
   stays only until `engine/core` finishes its cutover checklist and deletes `engine/interim`, copied
   `runner/`, `kernel/`, and `vendor/taffy/`.
-- **Further investment in Thin Hermes** (`js/hermes`, `js/hermes-sys`, `tools/hermes-thin`). Exact 3
-  is moving straight to `ibex3` (LLP 1207 D3, LLP 1208); Thin Hermes is retired once `ibex3` wires
-  behind `js/api`.
-- **The earlier custom JavaScript prototype** (`js/vm`, `js/builtins`, LLP 1189). It is outside the
-  root workspace, the gate and the hourly tier, and nothing in a product depends on it. Work on it
-  has stopped (D3). The accidental `js/ibex` wrapper over `js/vm` and its hourly unit
-  (`loop/tables/units/js-ibex.toml`) are to be removed and replaced by real `ibex3`.
+- **Further investment in Thin Hermes** (`js/hermes`, `js/hermes-sys`, `tools/hermes-thin`). Retired
+  in favor of `ibex3` behind `js/api` (LLP 1207 D3, LLP 1208).
+- **The earlier custom JavaScript prototype** (`js/vm`, `js/builtins`, LLP 1189) and W3 interim
+  QuickJS-NG runtime (`js/runtime`). Retired in favor of `ibex3` (D3). Last commit holding the
+  retired `js/` VM prototype and `js/runtime` code: `7970ef605`.
 - **A new unlinked speculative crate** outside the committed shipping paths (`engine/core` +
   `layout/`, `ibex3` + `TypedSlab`, Exact's store, and `game/` + `gpu/`).
 - **SQLite in an app.** `store/sqlite` is the yardstick Exact's store is measured against and an arm
   of the power-cut rig. No app links it (D4). Exact's own store at SQLite-comparable binary size
   (~800–880 KB) is accepted without a separate beta size-cut track.
 - **Sync server expansion** (`sync/`), until an in-tree app uses a collection end to end on a phone
-  (D4).
+  (D4). Last commit holding the retired `sync/` code: `93d82574383cf89da8879e1b4608c3a7ebb53dd3`.
 - **Secondary orders and counted prefixes in the collection engine.** `store/collection` holds one
   order per collection and is not a many-index query engine (LLP 1203 D1; D4). Last commit holding
   the retired `store/collection-slice` code: `0338d41869ead72d036025a7b58f351528f6e558`.
@@ -71,6 +70,10 @@ Without one of the two, a reviewer refuses the change.
 - **Certified `.ibx.ts` native C11 leaves and Rust-to-`.ibx.ts` crate migrations.** First-party Rust
   crates stay pure Rust, and any `.ibx.ts` native leaf proposal waits until after Beta and
   `LLP 1208` S2 under a consumer-backed Spec (`LLP 1208.000` D1–D3).
+- **Live replacement of app Rust data crates** (`LLP 1029.000`, superseded by `LLP 1229`). Ordinary
+  app iteration uses Contract and TypeScript (`ibex3`); optional custom app Rust crates iterate via
+  hostless `cargo test` and incremental rebuilds, and in-process native `dylib` patching is not
+  built. Whole-instance save-carrying reload for Rust games remains on the game track (`LLP 1183.009`, `LLP 1229`).
 
 ## Authoring and verification
 
@@ -91,7 +94,7 @@ Without one of the two, a reviewer refuses the change.
   amending LLP 1207 D5), each qualified on the web, iOS and Android on a device (or an explicit
   schema-declared refusal on the web). Any additional beta package requires a recorded trade or
   waiver. A package directory that is a schema and a reducer double with no native code is not a
-  package.
+  package. Last commit holding the 49 retired schema-only stub package directories: `700ac3ab9`.
 
 ## Recorded beta waivers (2026-12-04, amended 2026-12-07)
 

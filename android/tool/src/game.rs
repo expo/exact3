@@ -30,7 +30,8 @@ const LIBRARY: &str = "lib/arm64-v8a/libexact_surface.so";
 /// One bundle for each game `libexact_surface.so` registers, opened as `<game>.shaders`.
 const SHADERS: [&str; 2] = ["assets/drift.shaders", "assets/greybox.shaders"];
 /// The libraries the platform provides; the package carries no other.
-pub(crate) const PLATFORM: [&str; 6] = [
+pub(crate) const PLATFORM: [&str; 7] = [
+    "libaaudio.so",
     "libandroid.so",
     "libc.so",
     "libdl.so",

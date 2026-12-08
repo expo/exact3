@@ -17,19 +17,8 @@ fn vortex_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) instanc
     return out;
 }
 
-fn vortex_params(payload: u32) -> array<vec4f, 8> {
-    let raw = post_payloads[payload];
-    var values: array<vec4f, 8>;
-    for (var i = 0u; i < 8u; i++) {
-        let step = (raw.stepped.x & (1u << i)) != 0u;
-        values[i] = select(
-            mix(raw.before[i], raw.now[i], exact_globals.phase),
-            raw.before[i],
-            step && exact_globals.phase < 1.0,
-        );
-    }
-    return values;
-}
+// Parameter slots are read in place through `post_value(payload, stepped, slot)`
+// so tiled GPU compilers keep no local aggregate array in scratch memory.
 
 fn vortex_px_jitter(px: vec2f) -> f32 {
     return fract(0.5 + 0.754877666 * px.x + 0.569840291 * px.y);
@@ -112,11 +101,12 @@ fn vortex_hg(cos_theta: f32, g: f32) -> f32 {
     return (1.0 - g2) / (12.5663706 * pow(max(1.0 + g2 - 2.0 * g * cos_theta, 1e-4), 1.5));
 }
 
-fn vortex_bound_radius(p: array<vec4f, 8>) -> f32 {
-    let top_r = p[1].x;
-    let sway_amp = p[1].w;
-    let dust_r = p[4].w;
-    let wall_r = p[6].y;
+fn vortex_bound_radius(payload: u32, stepped: u32) -> f32 {
+    let p1 = post_value(payload, stepped, 1u);
+    let top_r = p1.x;
+    let sway_amp = p1.w;
+    let dust_r = post_value(payload, stepped, 4u).w;
+    let wall_r = post_value(payload, stepped, 6u).y;
     return max(max(top_r + sway_amp + 26.0, dust_r * 1.16), wall_r * 1.05);
 }
 
@@ -158,18 +148,21 @@ fn vortex_spine_xz(y_norm: f32, sway_amp: f32, time_s: f32) -> vec2f {
 }
 
 // Evaluates `(total_density, dust_fraction, wall_fraction)` at world point `pos`.
-fn vortex_sample(pos: vec3f, p: array<vec4f, 8>, time_s: f32) -> vec3f {
-    let origin = p[0].xyz;
-    let base_r = max(p[0].w, 1.0);
-    let top_r = max(p[1].x, base_r);
-    let height = max(p[1].y, 10.0);
-    let twist = p[1].z;
-    let sway_amp = p[1].w;
-    let base_density = max(p[2].w, 0.0);
-    let dust_r = max(p[4].w, 1.0);
-    let dust_h = max(p[5].w, 1.0);
-    let wall_h = p[6].x;
-    let wall_r = max(p[6].y, top_r);
+fn vortex_sample(pos: vec3f, payload: u32, stepped: u32, time_s: f32) -> vec3f {
+    let p0 = post_value(payload, stepped, 0u);
+    let p1 = post_value(payload, stepped, 1u);
+    let origin = p0.xyz;
+    let base_r = max(p0.w, 1.0);
+    let top_r = max(p1.x, base_r);
+    let height = max(p1.y, 10.0);
+    let twist = p1.z;
+    let sway_amp = p1.w;
+    let base_density = max(post_value(payload, stepped, 2u).w, 0.0);
+    let dust_r = max(post_value(payload, stepped, 4u).w, 1.0);
+    let dust_h = max(post_value(payload, stepped, 5u).w, 1.0);
+    let p6 = post_value(payload, stepped, 6u);
+    let wall_h = p6.x;
+    let wall_r = max(p6.y, top_r);
 
     let y = pos.y - origin.y;
     if (y < -4.0 || y > height * 1.48) {
@@ -241,13 +234,16 @@ fn vortex_sample(pos: vec3f, p: array<vec4f, 8>, time_s: f32) -> vec3f {
     return vec3f(total, dust_d * inv_sum, wall_d * inv_sum);
 }
 
-fn vortex_march(ro: vec3f, rd: vec3f, scene_dist: f32, px_f: vec2f, p: array<vec4f, 8>) -> vec4f {
-    if (p[7].w <= 0.5 || p[2].w <= 0.0) {
+fn vortex_march(ro: vec3f, rd: vec3f, scene_dist: f32, px_f: vec2f, payload: u32, stepped: u32) -> vec4f {
+    let p2 = post_value(payload, stepped, 2u);
+    let p7 = post_value(payload, stepped, 7u);
+    if (p7.w <= 0.5 || p2.w <= 0.0) {
         return vec4f(0.0, 0.0, 0.0, 1.0);
     }
-    let origin = p[0].xyz;
-    let height = p[1].y;
-    let bound_r = vortex_bound_radius(p);
+    let p0 = post_value(payload, stepped, 0u);
+    let origin = p0.xyz;
+    let height = post_value(payload, stepped, 1u).y;
+    let bound_r = vortex_bound_radius(payload, stepped);
 
     let hit = vortex_bound_hit(ro, rd, origin, bound_r, origin.y - 4.0, origin.y + height * 1.48);
     if (hit.y <= hit.x || hit.x >= scene_dist) {
@@ -259,15 +255,17 @@ fn vortex_march(ro: vec3f, rd: vec3f, scene_dist: f32, px_f: vec2f, p: array<vec
         return vec4f(0.0, 0.0, 0.0, 1.0);
     }
 
-    let sun_raw = p[2].xyz;
+    let sun_raw = p2.xyz;
     let sun_dir = normalize(sun_raw + vec3f(0.0, select(0.0, 1.0, dot(sun_raw, sun_raw) < 1e-8), 0.0));
-    let sun_rgb = max(p[3].xyz, vec3f(0.0));
-    let silver = max(p[3].w, 0.0);
-    let core_rgb = max(p[4].xyz, vec3f(0.0));
-    let dust_rgb = max(p[5].xyz, vec3f(0.0));
-    let haze_density = max(p[6].z, 0.0);
-    let tick_hz = max(p[6].w, 1.0);
-    let haze_rgb = max(p[7].xyz, vec3f(0.0));
+    let p3 = post_value(payload, stepped, 3u);
+    let sun_rgb = max(p3.xyz, vec3f(0.0));
+    let silver = max(p3.w, 0.0);
+    let core_rgb = max(post_value(payload, stepped, 4u).xyz, vec3f(0.0));
+    let dust_rgb = max(post_value(payload, stepped, 5u).xyz, vec3f(0.0));
+    let p6 = post_value(payload, stepped, 6u);
+    let haze_density = max(p6.z, 0.0);
+    let tick_hz = max(p6.w, 1.0);
+    let haze_rgb = max(p7.xyz, vec3f(0.0));
     let time_s = (f32(exact_globals.time.x) + f32(exact_globals.time.z) / 256.0) / tick_hz;
 
     let steps = 72;
@@ -278,7 +276,7 @@ fn vortex_march(ro: vec3f, rd: vec3f, scene_dist: f32, px_f: vec2f, p: array<vec
 
     var trans = 1.0;
     var scatter = vec3f(0.0);
-    let sun_step = max(p[0].w * 0.55, 7.0);
+    let sun_step = max(p0.w * 0.55, 7.0);
 
     for (var i = 0; i < steps; i++) {
         if (trans < 0.008) {
@@ -286,7 +284,7 @@ fn vortex_march(ro: vec3f, rd: vec3f, scene_dist: f32, px_f: vec2f, p: array<vec
         }
         let t = t_start + (f32(i) + jitter) * dt;
         let pos = ro + rd * t;
-        let smp = vortex_sample(pos, p, time_s);
+        let smp = vortex_sample(pos, payload, stepped, time_s);
         let dens = smp.x;
         if (dens > 1e-5) {
             let dust_w = smp.y;
@@ -294,11 +292,11 @@ fn vortex_march(ro: vec3f, rd: vec3f, scene_dist: f32, px_f: vec2f, p: array<vec
 
             // 4-step sun optical-depth self-shadowing + crisp finite-diff billowing relief!
             var tau_sun = 0.0;
-            let d_sun1 = vortex_sample(pos + sun_dir * (sun_step * 0.28), p, time_s).x;
+            let d_sun1 = vortex_sample(pos + sun_dir * (sun_step * 0.28), payload, stepped, time_s).x;
             tau_sun += d_sun1 * (sun_step * 0.32);
             for (var j = 1; j <= 3; j++) {
                 let sp = pos + sun_dir * (sun_step * f32(j) * 0.72);
-                tau_sun += vortex_sample(sp, p, time_s).x * (sun_step * 0.72);
+                tau_sun += vortex_sample(sp, payload, stepped, time_s).x * (sun_step * 0.72);
             }
             let sun_trans = exp(-tau_sun * 2.95);
             let multi = 0.12 * exp(-tau_sun * 0.52);
@@ -333,8 +331,8 @@ fn vortex_march(ro: vec3f, rd: vec3f, scene_dist: f32, px_f: vec2f, p: array<vec
 
 @fragment
 fn vortex_raymarch(in: VortexVertex) -> @location(0) vec4f {
-    let p = vortex_params(in.payload);
-    if (p[7].w <= 0.5 || p[2].w <= 0.0) {
+    let stepped = post_payloads[in.payload].stepped.x;
+    if (post_value(in.payload, stepped, 7u).w <= 0.5 || post_value(in.payload, stepped, 2u).w <= 0.0) {
         return vec4f(0.0, 0.0, 0.0, 1.0);
     }
     let uv = clamp(in.uv, vec2f(0.0), vec2f(1.0));
@@ -362,21 +360,20 @@ fn vortex_raymarch(in: VortexVertex) -> @location(0) vec4f {
         scene_dist = length(wp - ro);
     }
 
-    return vortex_march(ro, rd, scene_dist, floor(in.position.xy), p);
+    return vortex_march(ro, rd, scene_dist, floor(in.position.xy), in.payload, stepped);
 }
 
 @fragment
 fn vortex_composite(in: VortexVertex) -> @location(0) vec4f {
-    let raw = post_payloads[in.payload];
-    let p = vortex_params(in.payload);
+    let stepped = post_payloads[in.payload].stepped;
     let full_dim = vec2i(textureDimensions(post_colour));
     let limit = max(full_dim - vec2i(1), vec2i(0));
     let px = clamp(vec2i(in.position.xy), vec2i(0), limit);
     let sampled = textureLoad(post_colour, px, 0);
-    let lin = select(sampled.rgb, post_srgb_to_linear(sampled.rgb), raw.stepped.y != 0u);
+    let lin = select(sampled.rgb, post_srgb_to_linear(sampled.rgb), stepped.y != 0u);
 
-    if (p[7].w <= 0.5 || p[2].w <= 0.0) {
-        return vec4f(select(lin, post_linear_to_srgb(lin), raw.stepped.z != 0u), sampled.a);
+    if (post_value(in.payload, stepped.x, 7u).w <= 0.5 || post_value(in.payload, stepped.x, 2u).w <= 0.0) {
+        return vec4f(select(lin, post_linear_to_srgb(lin), stepped.z != 0u), sampled.a);
     }
 
     let depth = textureLoad(post_depth, px, 0);
@@ -388,9 +385,9 @@ fn vortex_composite(in: VortexVertex) -> @location(0) vec4f {
     let ro = near.xyz / max(abs(near.w), 1e-6) * select(1.0, -1.0, near.w < 0.0);
     let rd = normalize(far.xyz * near.w - near.xyz * far.w);
 
-    let origin = p[0].xyz;
-    let bound_r = vortex_bound_radius(p);
-    let bhit = vortex_bound_hit(ro, rd, origin, bound_r, origin.y - 4.0, origin.y + p[1].y * 1.48);
+    let origin = post_value(in.payload, stepped.x, 0u).xyz;
+    let bound_r = vortex_bound_radius(in.payload, stepped.x);
+    let bhit = vortex_bound_hit(ro, rd, origin, bound_r, origin.y - 4.0, origin.y + post_value(in.payload, stepped.x, 1u).y * 1.48);
 
     var occluded = false;
     if (depth > 1e-5) {
@@ -426,18 +423,17 @@ fn vortex_composite(in: VortexVertex) -> @location(0) vec4f {
     }
 
     let out_rgb = lin * clamp(vol.a, 0.0, 1.0) + vol.rgb;
-    return vec4f(select(out_rgb, post_linear_to_srgb(out_rgb), raw.stepped.z != 0u), sampled.a);
+    return vec4f(select(out_rgb, post_linear_to_srgb(out_rgb), stepped.z != 0u), sampled.a);
 }
 
 @fragment
 fn vortex_single(in: VortexVertex) -> @location(0) vec4f {
-    let raw = post_payloads[in.payload];
-    let p = vortex_params(in.payload);
+    let stepped = post_payloads[in.payload].stepped;
     let full_dim = vec2i(textureDimensions(post_colour));
     let limit = max(full_dim - vec2i(1), vec2i(0));
     let px = clamp(vec2i(in.position.xy), vec2i(0), limit);
     let sampled = textureLoad(post_colour, px, 0);
-    let lin = select(sampled.rgb, post_srgb_to_linear(sampled.rgb), raw.stepped.y != 0u);
+    let lin = select(sampled.rgb, post_srgb_to_linear(sampled.rgb), stepped.y != 0u);
 
     let uv = clamp(in.uv, vec2f(0.0), vec2f(1.0));
     let depth = textureLoad(post_depth, px, 0);
@@ -453,7 +449,7 @@ fn vortex_single(in: VortexVertex) -> @location(0) vec4f {
         let wp = hit.xyz / max(abs(hit.w), 1e-6) * select(1.0, -1.0, hit.w < 0.0);
         scene_dist = length(wp - ro);
     }
-    let vol = vortex_march(ro, rd, scene_dist, floor(in.position.xy), p);
+    let vol = vortex_march(ro, rd, scene_dist, floor(in.position.xy), in.payload, stepped.x);
     let out_rgb = lin * clamp(vol.a, 0.0, 1.0) + vol.rgb;
-    return vec4f(select(out_rgb, post_linear_to_srgb(out_rgb), raw.stepped.z != 0u), sampled.a);
+    return vec4f(select(out_rgb, post_linear_to_srgb(out_rgb), stepped.z != 0u), sampled.a);
 }

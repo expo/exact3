@@ -1,12 +1,17 @@
 import { rt } from './rt-link.js';
 import { admitsNetwork, admitsSecret, coversPath, createGrantSet, grantError, grantWords, hasGrant, rawGrantText, scopedGrantSet, unionGrantSets } from '../web/grant-admission.js';
 import { faultMessage, takeFault } from '../web/faults.js';
-import { redirectFor, reachRefusal, UNATTRIBUTED } from '../web/address-space.js';
+import { redirectFor, reachRefusal, readStreamBytes, resolvable, resolvedRefusal, UNATTRIBUTED } from '../web/address-space.js';
 export { socketProtocols, admitsNetwork, admitsSecret, coversPath, createGrantSet, grantError, grantWords, hasGrant, rawGrantText, trimGrant, sameGrantDeclaration, scopedGrantSet, unionGrantSets } from '../web/grant-admission.js';
 
 // Captured while the entry graph loads. App source injection never replaces
 // the page global, so separately loaded host modules retain browser authority.
 const browserFetch = globalThis.fetch?.bind(globalThis);
+// A render's resolver of a fetch's host (render.mjs `resolveHost`), likewise captured: an app's write to the global
+// does not reach it.
+const resolveAddresses = globalThis.__exactAddresses;
+// On a render's request, the addresses its host was admitted at, which it connects to (render.mjs's pinned-fetch.mjs).
+const CONNECT = Symbol.for('exact.connect');
 
 export class FetchError extends Error {
   constructor(kind, message) { super(String(message)); this.name = 'FetchError'; this.kind = String(kind); }
@@ -15,6 +20,29 @@ export class FetchError extends Error {
 const refusal = capability => `outside the app's grants (${capability})`;
 const assetPath = value => typeof value === 'string' && /^\/assets\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.[A-Za-z0-9]+$/.test(value);
 const noHeaders = headers => headers == null || [...new Headers(headers)].length === 0;
+/** A data fetch's target, taken as `fetch` is called, before a stream, a mutation or a file read can wait for a
+ * different page: a `Request` as given, a host asset by the path the app wrote (`hostAsset`), and anything else as an
+ * absolute URL (`fetchURL`), which the grants are then checked against. */
+export function fetchTarget(input, init) {
+  if (typeof Request === 'function' && input instanceof Request) return input;
+  if (hostAsset(input, init ?? {}) && init?.exactStream === undefined && !init?.exactPrefetch && init?.exactBodyFrom === undefined) return input;
+  return fetchURL(String(input));
+}
+/** The URL a relative fetch resolves against: the page's own, never the document's base, which is the build's
+ * (`<base href="/">`, or a generation's, generations.mjs `withGenerationBase`). In a browser that is `location.href`;
+ * in a render it is the page URL its embedder gave (render.mjs `pageAt`), which a render given only a path lacks. */
+const pageURL = () => (globalThis.__exactRender ? globalThis.document?.URL : globalThis.location?.href);
+/** `value` as an absolute URL, resolved against the page where there is one (so `https:stats` on an `https:` page is a
+ * path there). With no page, a reference is refused with its fix, never sent to a stand-in origin. A refusal names
+ * no URL: its query may carry a token. */
+function fetchURL(value) {
+  const base = pageURL();
+  if (base ? URL.canParse(value, base) : URL.canParse(value) && new URL(value, 'https://a.invalid/b/').href === new URL(value).href)
+    return new URL(value, base).href;
+  if (!base && globalThis.__exactRender && URL.canParse(value, 'https://render.invalid/'))
+    throw new FetchError('Refused', 'relative fetch has no page origin: render the page at an absolute HTTP(S) URL, or fetch an absolute URL');
+  throw new FetchError('Network', 'Invalid URL');
+}
 const hostAsset = (input, init) => assetPath(input) && String(init.method ?? 'GET').toUpperCase() === 'GET'
   && init.body == null && noHeaders(init.headers);
 
@@ -91,10 +119,9 @@ export async function fetchWith(set, input, init = {}, expires = null, redirect 
   const ceiling = ceilingOf(init);
   try {
     asset = hostAsset(input, init);
-    value = typeof Request === 'function' && input instanceof Request ? input.url
-      : asset ? new URL(String(input), globalThis.location?.href).href : new URL(String(input)).href;
+    value = typeof Request === 'function' && input instanceof Request ? input.url : fetchURL(String(input));
   }
-  catch (error) { throw new FetchError('Network', error?.message ?? error); }
+  catch (error) { throw error instanceof FetchError ? error : new FetchError('Network', error?.message ?? error); }
   const invalid = grantError(set);
   if (invalid) throw new FetchError('Refused', invalid);
   if (!asset && !admitsNetwork(set, value, 'fetch')) throw new FetchError('Refused', refusal('net.fetch'));
@@ -130,7 +157,16 @@ export async function fetchWith(set, input, init = {}, expires = null, redirect 
     // By the clock, just before it goes out: grant work and a body read that
     // held the event loop past the deadline fire no timer first.
     if (until && performance.now() >= until.at) throw new FetchError('Timeout', `the request timed out after ${until.ms} ms`);
-    const response = await browserFetch(typeof Request === 'function' && input instanceof Request ? input : value, { ...rest, ...(signal ? { signal } : {}), redirect });
+    const first = typeof Request === 'function' && input instanceof Request ? input : value, out = { ...rest, ...(signal ? { signal } : {}) };
+    // A render admits every request before it is sent, and follows each redirect itself, admitting each hop as a new
+    // request (LLP 1172.000 E18): a data fetch by its grants and the reach rule, a host asset by the page's origin, and
+    // each by the addresses its host resolves to, which the request then connects to. A browser follows them unseen,
+    // and only its last hop is checked, below.
+    const ends = signal ?? own;
+    const pinned = globalThis.__exactRender ? await reachable(set, value, origin, ends) : null;
+    const response = globalThis.__exactRender && redirect === 'follow'
+      ? await hops(next => admitHop(set, next, origin, asset, ends), first, value, out, ends, pinned)
+      : await browserFetch(first, { ...out, redirect, ...connecting(pinned) });
     // A no-cors response hides its destination; a manual redirect is the browser's opaque-redirect result.
     if (!response.url && response.type !== 'opaqueredirect') {
       response.body?.cancel().catch(() => {});
@@ -163,6 +199,92 @@ export async function fetchWith(set, input, init = {}, expires = null, redirect 
     throw new FetchError('Network', error?.message ?? error);
   }
   finally { armed?.cancel(); }
+}
+
+/** In a render, the addresses a request's host resolves to, by the realm's resolver (render.mjs gives it), looked up
+ * once and admitted as the host is, for `origin` (address-space.js `resolvedRefusal`): the request connects to them
+ * (`connecting`). Null where the host is written as an address or a local name, admitted as written. A lookup ends
+ * the moment `signal` does, with its reason, so an abort or a deadline is never held by a slow resolver nor taken for
+ * a failed lookup. */
+async function reachable(set, url, origin, signal) {
+  const host = resolvable(url), resolve = resolveAddresses;
+  if (!host) {
+    const why = resolvedRefusal(set, url, [new URL(url).hostname], origin);
+    if (why) throw new FetchError('Refused', `NotAllowedError: ${why}`);
+    return null;
+  }
+  if (typeof resolve !== 'function') throw new FetchError('Refused', 'a render resolves a host before it fetches from it, and this realm has no resolver: render with render.mjs');
+  signal?.throwIfAborted();
+  let addresses, stop;
+  try {
+    addresses = await (signal ? Promise.race([resolve(host), new Promise((_, ended) => signal.addEventListener('abort', stop = () => ended(signal.reason), { once: true }))]) : resolve(host));
+  } catch (error) {
+    if (signal?.aborted) throw signal.reason;
+    throw new FetchError('Network', `${host} did not resolve`);
+  } finally { signal?.removeEventListener('abort', stop); }
+  const why = resolvedRefusal(set, url, addresses, origin);
+  if (why) throw new FetchError('Refused', `NotAllowedError: ${why}`);
+  return addresses;
+}
+/** A request's init members that connect it to the addresses its host was admitted at. */
+const connecting = pinned => (pinned ? { [CONNECT]: pinned } : {});
+/** A render's redirect hop to `next`, admitted as a new request before it is sent: a host asset's by the page's
+ * origin, a data fetch's by its grants and the reach rule; then each by the addresses its host resolves to, which it
+ * answers. */
+async function admitHop(set, next, origin, asset, signal) {
+  if (asset ? next.origin !== globalThis.location?.origin : !/^https?:$/.test(next.protocol) || !admitsNetwork(set, next.href, 'fetch'))
+    throw new FetchError('Refused', `${refusal('net.fetch')}: redirected to ${next.origin}`);
+  const unreached = reachRefusal(next.href, origin);
+  if (unreached) throw new FetchError('Refused', `NotAllowedError: ${unreached}`);
+  return reachable(set, next.href, origin, signal);
+}
+/** `response` answering `redirected`, as each of its clones does. */
+function markRedirected(response) {
+  const clone = response.clone;
+  return Object.defineProperties(response, {
+    redirected: { value: true, configurable: true },
+    clone: { value() { return markRedirected(clone.call(this)); }, configurable: true, writable: true },
+  });
+}
+
+const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+/** A render's fetch, each redirect taken as a new request that `admit` checks before it is sent (Fetch §4.4
+ * HTTP-redirect fetch), and that connects to the addresses `admit` answers (`pinned` for the first). Each hop sends
+ * what the one before it did: a 303, or a 301 or 302 of a POST, goes on as a GET with no body; a 307 or 308 sends the
+ * body again, a `Request`'s from a copy taken before the first hop, and only a stream the init gave, which was read
+ * once, is refused; credentials stay with their origin, and the caller's signal ends every hop. One that followed a
+ * redirect answers `redirected`, and so do its clones. */
+async function hops(admit, first, url, init, signal, pinned) {
+  const request = typeof Request === 'function' && first instanceof Request ? first : null;
+  let method = String(init.method ?? request?.method ?? 'GET').toUpperCase(), headers = new Headers(init.headers ?? request?.headers),
+    body = init.body;
+  // (a Request's body is read by the first hop: the copy is what a 307 or 308 sends)
+  let replay = body === undefined && request?.body ? request.clone() : null;
+  const credentials = init.credentials ?? request?.credentials;
+  let response, n = 0;
+  try {
+    response = await browserFetch(first, { ...init, redirect: 'manual', ...connecting(pinned) });
+    for (; REDIRECTS.has(response.status) && response.headers.has('location'); n++) {
+      response.body?.cancel().catch(() => {});
+      if (n === 20) throw new FetchError('Network', 'too many redirects');
+      if (!URL.canParse(response.headers.get('location'), url)) throw new FetchError('Network', 'a redirect named no valid URL');
+      const next = new URL(response.headers.get('location'), url);
+      pinned = await admit(next);
+      if (response.status === 303 ? method !== 'HEAD' : response.status <= 302 && method === 'POST') {
+        method = 'GET'; body = undefined;
+        replay?.body?.cancel().catch(() => {});
+        replay = null;
+        for (const name of ['content-type', 'content-length', 'content-encoding', 'content-language', 'content-location']) headers.delete(name);
+      } else if (replay) {
+        body = (await readStreamBytes(replay.body, signal)) ?? new Uint8Array(0);
+        replay = null;
+      } else if (body != null && typeof body.getReader === 'function') throw new FetchError('Network', 'a redirect cannot send a streamed body again');
+      if (next.origin !== new URL(url).origin) { headers.delete('authorization'); headers.delete('cookie'); headers.delete('proxy-authorization'); }
+      url = next.href;
+      response = await browserFetch(url, { ...init, method, headers, body, redirect: 'manual', ...(credentials ? { credentials } : {}), ...(signal ? { signal } : {}), ...connecting(pinned) });
+    }
+  } finally { replay?.body?.cancel().catch(() => {}); }
+  return n ? markRedirected(response) : response;
 }
 
 export function fetchHostAsset(input, init = {}) {

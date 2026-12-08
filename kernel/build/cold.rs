@@ -5,13 +5,23 @@
 fn emit_cold(w: &mut String, schema: &Schema) {
     let cold: Vec<&StyleRow> = schema.styles.iter().filter(|r| r.cold).collect();
     for row in &cold {
-        assert!(!row.inherited && !row.rare, "schema.json: cold row {} overlaps inherited or rare storage", row.field);
+        assert!(
+            !row.inherited && !row.rare,
+            "schema.json: cold row {} overlaps inherited or rare storage",
+            row.field
+        );
     }
     writeln!(w, "/// The rows few nodes set ([`OrdinaryRows::cold`]).").unwrap();
     writeln!(w, "#[derive(Debug, Clone, PartialEq)]").unwrap();
     writeln!(w, "pub struct ColdRows {{").unwrap();
     for row in &cold {
-        writeln!(w, "    pub {}: {},", row.field, parse_codec(&row.codec).rust_type()).unwrap();
+        writeln!(
+            w,
+            "    pub {}: {},",
+            row.field,
+            parse_codec(&row.codec).rust_type()
+        )
+        .unwrap();
     }
     writeln!(w, "}}").unwrap();
     writeln!(w, "impl Default for ColdRows {{").unwrap();
@@ -23,10 +33,6 @@ fn emit_cold(w: &mut String, schema: &Schema) {
         writeln!(w, "            {}: {},", row.field, default).unwrap();
     }
     writeln!(w, "        }}\n    }}\n}}").unwrap();
-    let mut mask = String::new();
-    for row in &cold {
-        write!(mask, "m.set(StyleId::{}); ", pascal(&row.field)).unwrap();
-    }
     w.push_str(concat!(
         "static INITIAL_COLD: std::sync::LazyLock<ColdRows> = std::sync::LazyLock::new(ColdRows::default);\n",
         "/// The cold rows of a style: shared, and absent while every one holds its\n",
@@ -65,10 +71,6 @@ fn emit_cold(w: &mut String, schema: &Schema) {
         "impl std::ops::Deref for OrdinaryRows { type Target = ColdRows; fn deref(&self) -> &ColdRows { &self.cold } }\n",
         "impl std::ops::DerefMut for OrdinaryRows { fn deref_mut(&mut self) -> &mut ColdRows { &mut self.cold } }\n",
     ));
-    writeln!(w, "impl StyleMask {{").unwrap();
-    writeln!(w, "    /// The rows [`ColdRows`] holds.").unwrap();
-    writeln!(w, "    pub fn cold() -> StyleMask {{ let mut m = StyleMask::EMPTY; {mask}m }}").unwrap();
-    writeln!(w, "}}").unwrap();
     emit_inherited_colors(w, schema);
 }
 
@@ -77,7 +79,11 @@ fn emit_cold(w: &mut String, schema: &Schema) {
 /// changes no wire byte.
 fn emit_inherited_colors(w: &mut String, schema: &Schema) {
     writeln!(w, "impl crate::style::wide::Colors for InheritedStyle {{").unwrap();
-    writeln!(w, "    fn colors(&self, m: &mut crate::style::wide::WideMark) {{").unwrap();
+    writeln!(
+        w,
+        "    fn colors(&self, m: &mut crate::style::wide::WideMark) {{"
+    )
+    .unwrap();
     for row in schema.styles.iter().filter(|r| r.inherited) {
         let coloured = match parse_codec(&row.codec) {
             Codec::ColorValue | Codec::KeywordColor(_) => true,
@@ -93,7 +99,12 @@ fn emit_inherited_colors(w: &mut String, schema: &Schema) {
             _ => false,
         };
         if coloured {
-            writeln!(w, "        crate::style::wide::Colors::colors(&self.{}, m);", row.field).unwrap();
+            writeln!(
+                w,
+                "        crate::style::wide::Colors::colors(&self.{}, m);",
+                row.field
+            )
+            .unwrap();
         }
     }
     writeln!(w, "    }}").unwrap();
@@ -108,9 +119,17 @@ fn emit_cold_copy(w: &mut String, schema: &Schema) {
         "        if mask.intersects(StyleMask::cold()) && !(self.cold.is_initial() && from.cold.is_initial()) {{"
     )
     .unwrap();
-    writeln!(w, "            let (to, from) = (&mut *self.cold, &*from.cold);").unwrap();
+    writeln!(
+        w,
+        "            let (to, from) = (&mut *self.cold, &*from.cold);"
+    )
+    .unwrap();
     for row in schema.styles.iter().filter(|r| r.cold) {
-        let clone = if parse_codec(&row.codec).is_copy() { "" } else { ".clone()" };
+        let clone = if parse_codec(&row.codec).is_copy() {
+            ""
+        } else {
+            ".clone()"
+        };
         writeln!(
             w,
             "            if mask.has(StyleId::{id}) {{ to.{f} = from.{f}{clone}; }}",
@@ -124,10 +143,18 @@ fn emit_cold_copy(w: &mut String, schema: &Schema) {
 
 /// The ordinary row block and the small per-node declaration around it.
 fn emit_style_storage(w: &mut String, schema: &Schema) {
-    writeln!(w, "/// Style values shared independently of animation declarations.").unwrap();
+    writeln!(
+        w,
+        "/// Style values shared independently of animation declarations."
+    )
+    .unwrap();
     writeln!(w, "#[derive(Debug, Clone, PartialEq)]").unwrap();
     writeln!(w, "pub struct OrdinaryRows {{").unwrap();
-    for row in schema.styles.iter().filter(|r| !r.rare && !r.cold && !r.separate) {
+    for row in schema
+        .styles
+        .iter()
+        .filter(|r| !r.rare && !r.cold && !r.separate)
+    {
         writeln!(
             w,
             "    pub {}: {},",
@@ -153,7 +180,11 @@ fn emit_style_storage(w: &mut String, schema: &Schema) {
     writeln!(w, "impl Default for OrdinaryRows {{").unwrap();
     writeln!(w, "    fn default() -> Self {{").unwrap();
     writeln!(w, "        OrdinaryRows {{").unwrap();
-    for row in schema.styles.iter().filter(|r| !r.rare && !r.cold && !r.separate) {
+    for row in schema
+        .styles
+        .iter()
+        .filter(|r| !r.rare && !r.cold && !r.separate)
+    {
         let codec = parse_codec(&row.codec);
         let default = default_of(&codec, &row.default, &row.field, &schema.colors);
         writeln!(w, "            {}: {},", row.field, default).unwrap();
@@ -163,9 +194,17 @@ fn emit_style_storage(w: &mut String, schema: &Schema) {
     writeln!(w, "        }}").unwrap();
     writeln!(w, "    }}").unwrap();
     writeln!(w, "}}").unwrap();
-    writeln!(w, "/// Ordinary rows, shared independently of a node's animation declaration.").unwrap();
+    writeln!(
+        w,
+        "/// Ordinary rows, shared independently of a node's animation declaration."
+    )
+    .unwrap();
     writeln!(w, "#[derive(Debug, Clone, Default)]").unwrap();
-    writeln!(w, "pub struct Ordinary(Option<std::sync::Arc<OrdinaryRows>>);").unwrap();
+    writeln!(
+        w,
+        "pub struct Ordinary(Option<std::sync::Arc<OrdinaryRows>>);"
+    )
+    .unwrap();
     w.push_str(concat!(
         "static INITIAL_ORDINARY: std::sync::LazyLock<OrdinaryRows> = std::sync::LazyLock::new(OrdinaryRows::default);\n",
         "impl Ordinary {\n",
@@ -187,7 +226,11 @@ fn emit_style_storage(w: &mut String, schema: &Schema) {
         "    } }\n",
         "}\n",
     ));
-    writeln!(w, "/// Every style row and its provenance; also a masked patch.").unwrap();
+    writeln!(
+        w,
+        "/// Every style row and its provenance; also a masked patch."
+    )
+    .unwrap();
     writeln!(w, "#[derive(Debug, Clone, Default, PartialEq)]").unwrap();
     writeln!(w, "pub struct StyleProps {{").unwrap();
     writeln!(w, "    /// Rows explicitly set.").unwrap();
@@ -199,9 +242,16 @@ fn emit_style_storage(w: &mut String, schema: &Schema) {
     )
     .unwrap();
     writeln!(w, "    pub relative: crate::style::relative::Relative,").unwrap();
-    writeln!(w, "    /// Ordinary rows, copied only when written.\n    pub ordinary: Ordinary,").unwrap();
+    writeln!(
+        w,
+        "    /// Ordinary rows, copied only when written.\n    pub ordinary: Ordinary,"
+    )
+    .unwrap();
     for row in schema.styles.iter().filter(|r| r.separate) {
-        assert!(!row.rare && !row.cold && !row.inherited, "separate row overlaps grouped storage");
+        assert!(
+            !row.rare && !row.cold && !row.inherited,
+            "separate row overlaps grouped storage"
+        );
         writeln!(w, "    /// Declaration shared independently of ordinary rows.\n    pub {}: {}Declaration,", row.field, pascal(&row.field)).unwrap();
     }
     writeln!(w, "}}").unwrap();
@@ -213,14 +263,6 @@ fn emit_style_storage(w: &mut String, schema: &Schema) {
         "    pub fn with_rows(mut self, write: impl FnOnce(&mut Self)) -> Self { write(&mut self); self }\n",
         "}\n",
     ));
-    let mut mask = String::new();
-    for row in schema.styles.iter().filter(|r| !r.separate) {
-        write!(mask, "m.set(StyleId::{}); ", pascal(&row.field)).unwrap();
-    }
-    writeln!(w, "impl StyleMask {{").unwrap();
-    writeln!(w, "    /// Rows shared independently of per-node declarations.").unwrap();
-    writeln!(w, "    pub fn ordinary() -> StyleMask {{ let mut m = StyleMask::EMPTY; {mask}m }}").unwrap();
-    writeln!(w, "}}").unwrap();
 }
 
 /// Each separate row has its own copy-on-write allocation and initial value.
@@ -228,8 +270,17 @@ fn emit_separate(w: &mut String, schema: &Schema) {
     for row in schema.styles.iter().filter(|r| r.separate) {
         let name = format!("{}Declaration", pascal(&row.field));
         let ty = parse_codec(&row.codec).rust_type();
-        let initial = default_of(&parse_codec(&row.codec), &row.default, &row.field, &schema.colors);
-        writeln!(w, "/// A declaration shared independently of the other style rows.").unwrap();
+        let initial = default_of(
+            &parse_codec(&row.codec),
+            &row.default,
+            &row.field,
+            &schema.colors,
+        );
+        writeln!(
+            w,
+            "/// A declaration shared independently of the other style rows."
+        )
+        .unwrap();
         writeln!(w, "#[derive(Debug, Clone, Default)]\npub struct {name} {{ rows: Option<std::sync::Arc<{ty}>> }}").unwrap();
         writeln!(w, "impl {name} {{").unwrap();
         writeln!(w, "    pub(crate) fn rows(&self) -> Option<&std::sync::Arc<{ty}>> {{ self.rows.as_ref() }}").unwrap();
@@ -240,11 +291,19 @@ fn emit_separate(w: &mut String, schema: &Schema) {
         writeln!(w, "    type Target = {ty};").unwrap();
         writeln!(w, "    fn deref(&self) -> &{ty} {{").unwrap();
         writeln!(w, "        static INITIAL: std::sync::LazyLock<{ty}> = std::sync::LazyLock::new(|| {initial});").unwrap();
-        writeln!(w, "        self.rows.as_deref().unwrap_or(&INITIAL)\n    }}\n}}").unwrap();
+        writeln!(
+            w,
+            "        self.rows.as_deref().unwrap_or(&INITIAL)\n    }}\n}}"
+        )
+        .unwrap();
         writeln!(w, "impl std::ops::DerefMut for {name} {{").unwrap();
         writeln!(w, "    fn deref_mut(&mut self) -> &mut {ty} {{ std::sync::Arc::make_mut(self.rows.get_or_insert_with(|| std::sync::Arc::new({initial}))) }}\n}}").unwrap();
         writeln!(w, "impl PartialEq for {name} {{").unwrap();
-        writeln!(w, "    fn eq(&self, other: &Self) -> bool {{ match (&self.rows, &other.rows) {{").unwrap();
+        writeln!(
+            w,
+            "    fn eq(&self, other: &Self) -> bool {{ match (&self.rows, &other.rows) {{"
+        )
+        .unwrap();
         writeln!(w, "        (Some(a), Some(b)) if std::sync::Arc::ptr_eq(a, b) => true,\n        (None, None) => true,\n        _ => **self == **other,\n    }} }}\n}}").unwrap();
     }
 }

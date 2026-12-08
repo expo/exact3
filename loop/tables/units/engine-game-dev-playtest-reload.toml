@@ -1,9 +1,14 @@
-check = "bun test game/dev/tests/playtest.test.mjs game/dev/tests/reload.test.mjs game/web/tests/gamepad.test.mjs"
-measured_ms = 350
-budget_ms = 800
-readings_ms = [345, 350, 339, 335, 345]
-builds = "Runs Bun tests without compiling Rust targets."
+prepare = "env CARGO_BUILD_JOBS=4 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo build --manifest-path game/Cargo.toml -p exact-game-starter-2d"
+check = "env CARGO_BUILD_JOBS=4 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 bun test game/dev/tests/playtest.test.mjs game/dev/tests/reload.test.mjs game/dev/tests/snapshot.test.mjs game/dev/tests/reload-policy.test.mjs game/dev/tests/loop.test.mjs game/web/tests/gamepad.test.mjs"
+measured_ms = 550
+budget_ms = 1100
+readings_ms = [550, 537, 512, 518, 546]
+
+builds = "Builds exact-game-starter-2d once in prepare so the live O14 reload test reuses it."
 exclusive = ["build-directory"]
+
 gate = true
-paths = ["game/dev/playtest.mjs", "game/dev/reload.mjs", "game/dev/tests/playtest.test.mjs", "game/dev/tests/reload.test.mjs", "game/web/gamepad.mjs", "game/web/tests/gamepad.test.mjs"]
-reason = "Verify playtest CLI/stdio interop, LLP 1183.009 O8/O10/O11/O16 staged reload verification, and compile-time gated Web Gamepad support in the blocking gate."
+
+paths = ["game/dev/playtest.mjs", "game/dev/reload.mjs", "game/dev/snapshot.mjs", "game/dev/build-cache.mjs", "game/dev/policy.mjs", "game/dev/loop.mjs", "game/dev/web-shell.mjs", "game/dev/web-worker.mjs", "game/dev/tests/playtest.test.mjs", "game/dev/tests/reload.test.mjs", "game/dev/tests/snapshot.test.mjs", "game/dev/tests/reload-policy.test.mjs", "game/dev/tests/loop.test.mjs", "game/web/gamepad.mjs", "game/web/tests/gamepad.test.mjs"]
+
+reason = "Verify playtest CLI/stdio interop, LLP 1183.009 O8/O10/O11/O16 staged reload, LLP 1229 policy/snapshots/resident game dev loop, and compile-time gated Web Gamepad support in the blocking gate."

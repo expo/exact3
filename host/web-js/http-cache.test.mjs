@@ -213,3 +213,35 @@ test('concurrent pending entries share the cache byte budget and release it afte
   expect((await kept.arrayBuffer()).byteLength).toBe(128);
   await Promise.all([...responses, again].map(r => r.arrayBuffer()));
 });
+
+// The refetch that replaces a stale answer goes to the addresses the request that found it stale was admitted at
+// (pinned-fetch.mjs `CONNECT`), never to its host looked up again.
+const CONNECT = Symbol.for('exact.connect');
+async function refetchPins(seeded = null) {
+  let t = 0;
+  const pins = [];
+  const outbound = async (input, init) => { pins.push(init?.[CONNECT]); return new Response('answer', { headers: { 'cache-control': 'max-age=10, stale-while-revalidate=30' } }); };
+  const fetch = (seeded ?? cachingFetch)(outbound, { now: () => t });
+  await (await fetch('http://api.test/swr', { [CONNECT]: ['203.0.113.7'] })).text();
+  await fetch.stored();
+  t += 15000;
+  await (await fetch('http://api.test/swr', { [CONNECT]: ['198.51.100.9'] })).text();
+  await fetch.stored();
+  return pins;
+}
+test("a stale answer's refetch connects to the addresses the request that found it was admitted at", async () => {
+  expect(await refetchPins()).toEqual([['203.0.113.7'], ['198.51.100.9']]);
+});
+test('seed: a refetch that leaves its host to be looked up again is refused', async () => {
+  const { seededModule } = await import('../web/tests/seeded-module.mjs');
+  const { cachingFetch: seeded } = await seededModule(new URL('./http-cache.mjs', import.meta.url).pathname, [[', [CONNECT]: init?.[CONNECT] })', ' })']]);
+  expect(await refetchPins(seeded)).toEqual([['203.0.113.7'], undefined]);
+});
+test("a cache hit keeps its URL on clones", async () => {
+  const o = origin({ 'http://api.test/u': { 'cache-control': 'max-age=60' } });
+  await (await o.fetch('http://api.test/u')).text();
+  await o.fetch.stored();
+  const hit = await o.fetch('http://api.test/u');
+  const copy = hit.clone();
+  expect([hit.url, copy.url, await hit.text(), await copy.text()]).toEqual(['http://api.test/u', 'http://api.test/u', 'answer 1', 'answer 1']);
+});

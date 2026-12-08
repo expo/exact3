@@ -79,8 +79,8 @@ pub(super) fn plan_uses_gestures(plan: &exact_plan::Plan) -> bool {
 
 /// Returns `true` when `plan` declares drag-to-reorder (`reorderdrop`, `reorderFor`, or `reorderGroup`).
 pub(super) fn plan_uses_reorder(plan: &exact_plan::Plan) -> bool {
-    use exact_kernel::PropId;
     use exact_plan::{BindingKind, EventKind};
+    use exact_schema::PropId;
     plan.handlers
         .iter()
         .any(|h| h.event == EventKind::Reorderdrop)

@@ -1,9 +1,0 @@
-check = "cargo test -p tui-kanban"
-measured_ms = 350
-budget_ms = 1000
-readings_ms = [350, 350, 350, 350, 350]
-
-gate = true
-package = "tui-kanban"
-paths = ["apps/tui-kanban", "host/terminal"]
-reason = "Precompiled kanban board plan build script and persistence/VT100 integration suite."

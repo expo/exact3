@@ -38,7 +38,9 @@ pub(super) fn measure(
         cached.metrics
     } else {
         let title = arena.alert_title_style(context.slot);
-        let shown = title.hyphens.shown(title.text_transform.apply(label, ""));
+        let shown = title
+            .hyphens
+            .shown(crate::text::case::apply(title.text_transform, label, ""));
         let run = TextRun {
             text: shown,
             style: crate::TextStyle::from_style(&title),

@@ -42,8 +42,8 @@ pub fn required_inputs(plan: &exact_plan::Plan) -> bool {
     !plan.timers.is_empty()
         || plan.nodes.iter().any(|node| {
             matches!(
-                exact_kernel::NodeType::from_wire(node.node_type),
-                Some(exact_kernel::NodeType::List | exact_kernel::NodeType::ScrollView)
+                exact_schema::NodeType::from_wire(node.node_type),
+                Some(exact_schema::NodeType::List | exact_schema::NodeType::ScrollView)
             )
         })
 }
@@ -83,8 +83,8 @@ fn scan_required_links(
     needs_account: impl FnOnce() -> bool,
     each_unit: impl FnOnce(&mut dyn FnMut(exact_plan::Code)),
 ) -> RequiredLinks {
-    use exact_kernel::{NodeType, PropId};
     use exact_plan::{bytes::Reader, BindingKind, Opcode, Operand, Stdlib, StrId};
+    use exact_schema::{NodeType, PropId};
 
     let node = |kind: NodeType| plan.nodes.iter().any(|n| n.node_type == kind as u8);
     let mut format = plan.format.is_some();
@@ -234,7 +234,7 @@ pub(crate) fn app_drawers_requested(
         && plan
             .nodes
             .iter()
-            .any(|node| node.node_type == exact_kernel::NodeType::Canvas as u8)
+            .any(|node| node.node_type == exact_schema::NodeType::Canvas as u8)
 }
 
 pub(crate) fn app_canvas(
@@ -325,7 +325,7 @@ fn canvas_selection(
     let mut surfaces = Vec::new();
     let mut refusals = Vec::new();
     for (site, node) in plan.nodes.iter().enumerate() {
-        if node.node_type != exact_kernel::NodeType::Canvas as u8 {
+        if node.node_type != exact_schema::NodeType::Canvas as u8 {
             continue;
         }
         let Some(surface) = node.surface else {
@@ -460,7 +460,7 @@ fn check_canvas_colour(
         .map(|id| plan.binding(id))
         .find(|binding| {
             binding.kind == exact_plan::BindingKind::Prop
-                && binding.id == exact_kernel::PropId::ColorSpace as u16
+                && binding.id == exact_schema::PropId::ColorSpace as u16
         })
     {
         let colour = literal_string(plan, binding.expr).unwrap_or("computed");
@@ -786,7 +786,7 @@ pub(crate) fn accessibility_hidden(plan: &exact_plan::Plan) -> bool {
                 .map(|id| plan.binding(id))
                 .any(|binding| {
                     binding.kind == exact_plan::BindingKind::Prop
-                        && binding.id == exact_kernel::PropId::AccessibilityElementsHidden as u16
+                        && binding.id == exact_schema::PropId::AccessibilityElementsHidden as u16
                 })
         })
 }
@@ -837,8 +837,8 @@ pub fn native(plan: &exact_plan::Plan, kind: &str) -> bool {
 
 /// A field with a value and only an input handler already uses the ordinary editor.
 pub(crate) fn field_policy(plan: &exact_plan::Plan) -> bool {
-    use exact_kernel::{NodeType, PropId};
     use exact_plan::{BindingKind, EventKind};
+    use exact_schema::{NodeType, PropId};
     plan.nodes
         .iter()
         .filter(|node| node.node_type == NodeType::TextInput as u8)
@@ -869,8 +869,8 @@ fn field_type_may_be_secure(plan: &exact_plan::Plan, expr: exact_plan::Code) -> 
 }
 
 pub(crate) fn secure_field_text(plan: &exact_plan::Plan) -> bool {
-    use exact_kernel::{NodeType, PropId};
     use exact_plan::BindingKind;
+    use exact_schema::{NodeType, PropId};
     plan.nodes
         .iter()
         .filter(|node| node.node_type == NodeType::TextInput as u8)
@@ -887,7 +887,7 @@ pub(crate) fn secure_field_text(plan: &exact_plan::Plan) -> bool {
 /// Apple installs readers only for the compiled handlers they can receive.
 pub(crate) fn field_handles(plan: &exact_plan::Plan, event: exact_plan::EventKind) -> bool {
     plan.nodes.iter().any(|node| {
-        node.node_type == exact_kernel::NodeType::TextInput as u8
+        node.node_type == exact_schema::NodeType::TextInput as u8
             && node
                 .handlers
                 .iter()
@@ -902,7 +902,7 @@ pub(crate) fn field_submit(plan: &exact_plan::Plan) -> bool {
 pub(crate) fn field_completion(plan: &exact_plan::Plan) -> bool {
     use exact_plan::EventKind::{Change, Input};
     plan.nodes.iter().any(|node| {
-        node.node_type == exact_kernel::NodeType::TextInput as u8
+        node.node_type == exact_schema::NodeType::TextInput as u8
             && [Input, Change].into_iter().all(|event| {
                 node.handlers
                     .iter()
@@ -940,7 +940,7 @@ fn has_heading(plan: &exact_plan::Plan, n: &exact_plan::NodesRow) -> bool {
 fn has_gesture(plan: &exact_plan::Plan, n: &exact_plan::NodesRow) -> bool {
     n.bindings.iter().map(|id| plan.binding(id)).any(|b| {
         b.kind == exact_plan::BindingKind::Prop
-            && b.id == exact_kernel::PropId::Dataset as u16
+            && b.id == exact_schema::PropId::Dataset as u16
             && pushes_str(plan, b.expr, "exact-gesture")
     })
 }
@@ -976,18 +976,18 @@ fn pushes_str(plan: &exact_plan::Plan, code: exact_plan::Code, target: &str) -> 
 fn has_reorder_handle(plan: &exact_plan::Plan, node: &exact_plan::NodesRow) -> bool {
     node.bindings.iter().map(|id| plan.binding(id)).any(|b| {
         b.kind == exact_plan::BindingKind::Prop
-            && exact_kernel::PropId::from_wire(b.id) == Some(exact_kernel::PropId::ReorderFor)
+            && exact_schema::PropId::from_wire(b.id) == Some(exact_schema::PropId::ReorderFor)
     })
 }
 fn gesture_carried_style(id: u32) -> bool {
-    id == exact_kernel::StyleId::Translate as u32
-        || id == exact_kernel::StyleId::TranslatePercent as u32
-        || id == exact_kernel::StyleId::TranslateZ as u32
-        || id == exact_kernel::StyleId::Scale as u32
-        || id == exact_kernel::StyleId::Rotate as u32
-        || id == exact_kernel::StyleId::RotateAxis as u32
-        || id == exact_kernel::StyleId::Opacity as u32
-        || id == exact_kernel::StyleId::TouchAction as u32
+    id == exact_schema::StyleId::Translate as u32
+        || id == exact_schema::StyleId::TranslatePercent as u32
+        || id == exact_schema::StyleId::TranslateZ as u32
+        || id == exact_schema::StyleId::Scale as u32
+        || id == exact_schema::StyleId::Rotate as u32
+        || id == exact_schema::StyleId::RotateAxis as u32
+        || id == exact_schema::StyleId::Opacity as u32
+        || id == exact_schema::StyleId::TouchAction as u32
 }
 /// Translation styles select the styled measurement and presentation link.
 pub fn text_styles(plan: &exact_plan::Plan) -> bool {
@@ -1021,7 +1021,7 @@ pub fn style_refusals(plan: &exact_plan::Plan) -> Vec<(u32, &'static str)> {
                         || exact_scene::uikit_style(b.id.into()).is_some_and(|r| r.1)
                         || (gesture && gesture_carried_style(b.id.into()))
                         || (reorder_handle
-                            && b.id as u32 == exact_kernel::StyleId::TouchAction as u32);
+                            && b.id as u32 == exact_schema::StyleId::TouchAction as u32);
                     (!carried && !(heading_only && has_heading(plan, &n)))
                         .then_some((i as u32, name))
                 })
@@ -1074,7 +1074,7 @@ fn ancestor_nodes(
 
 /// An image below a pressable control must pass the hit to that control.
 pub(crate) fn image_control_hit(plan: &exact_plan::Plan) -> bool {
-    use exact_kernel::NodeType;
+    use exact_schema::NodeType;
     plan.nodes
         .iter()
         .filter(|node| node.node_type == NodeType::Image as u8)
@@ -1243,8 +1243,8 @@ pub fn alerts(plan: &exact_plan::Plan) -> bool {
 }
 
 pub(crate) fn prompt_fields(plan: &exact_plan::Plan) -> bool {
-    use exact_kernel::{NodeType, PropId};
     use exact_plan::{BindingKind, NodesId};
+    use exact_schema::{NodeType, PropId};
 
     let alert_role = ["alertdialog".into()];
     plan.nodes.iter().enumerate().any(|(index, field)| {
@@ -1347,7 +1347,7 @@ pub fn vector_sites(plan: &exact_plan::Plan) -> std::collections::BTreeSet<u32> 
 pub(crate) fn test_identifiers(plan: &exact_plan::Plan) -> bool {
     plan.bindings.iter().any(|binding| {
         binding.kind == exact_plan::BindingKind::Prop
-            && binding.id == exact_kernel::PropId::TestId as u16
+            && binding.id == exact_schema::PropId::TestId as u16
     })
 }
 
@@ -1364,7 +1364,7 @@ pub(crate) fn sdui(plan: &exact_plan::Plan) -> bool {
     let surfaces = ["remote-surface".into(), "widget-surface".into()];
     plan.bindings.iter().any(|binding| {
         binding.kind == exact_plan::BindingKind::Prop
-            && binding.id == exact_kernel::PropId::SemanticTag as u16
+            && binding.id == exact_schema::PropId::SemanticTag as u16
             && names_role(plan, binding.expr, &surfaces)
     })
 }

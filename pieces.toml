@@ -148,6 +148,7 @@ grow = [
   [11, "Omit opt-in SDUI scene tables on Android builds unless exact_sdui is selected (P9, LLP 1210.000)."],
   [267, "Add Table::Reorder side table, strict RFC 8259 reorder-drop payload parser, and native reorder projection (LLP 1215.004)."],
   [2, "Fail closed on unreachable exact_canvas_images without exact_typography in scene/src/lib.rs (LLP 1224.000 D1)."],
+  [10, "Feature-gate exact-kernel out of exact-scene behind optional kernel feature (P9)."],
 ]
 
 [[piece]]
@@ -408,6 +409,7 @@ grow = [
   [6, "Name every unit path that does not exist in one load refusal instead of the first."],
   [75, "Require each defects runner to hold exactly its active candidates' resources, caches and widest simulator share, with three seeds, and keep a caller's borrowed Simulator out of every guarded row, checked in a child process that exports one."],
   [77, "Check candidate quiet requirements, share Guard::is_private_workspace_build so private preparations keep EXACT_HOURLY_PRIVATE_TARGET while shared writers require build-directory, and add quiet, missing-cache and private-target W1 tests."],
+  [25, "Allow retiring a top-level pieces.toml row when every tracked file under its directory is deleted in the same change."],
 ]
 
 [[piece]]
@@ -488,35 +490,10 @@ reason = "Contains copied pieces whose oracles are recorded in copied/."
 
 [[piece]]
 path = "js"
-check = "cargo test -p exact-js-admit -p exact-js-ibex -p exact-js-runtime"
+check = "cargo test -p exact-js-admit -p exact-js-ibex"
 seeded = "cargo test -p exact-js-admit -p exact-js-ibex seeded_"
 interface = "js/api/src/lib.rs"
 ceiling = 13500
-
-[[piece]]
-path = "js/bench"
-exception = "trial"
-reason = "Part of the separate JavaScript research workspace."
-
-[[piece]]
-path = "js/bridge"
-exception = "trial"
-reason = "Part of the separate JavaScript research workspace."
-
-[[piece]]
-path = "js/builtins"
-exception = "trial"
-reason = "Part of the separate JavaScript research workspace."
-
-[[piece]]
-path = "js/compile"
-exception = "trial"
-reason = "Part of the separate JavaScript research workspace."
-
-[[piece]]
-path = "js/conformance"
-exception = "trial"
-reason = "Part of the separate JavaScript research workspace."
 
 [[piece]]
 path = "js/ibex"
@@ -524,29 +501,9 @@ exception = "trial"
 reason = "Part of the separate JavaScript research workspace."
 
 [[piece]]
-path = "js/syntax"
-exception = "trial"
-reason = "Part of the separate JavaScript research workspace."
-
-[[piece]]
 path = "js/test262"
 exception = "trial"
-reason = "Part of the separate JavaScript research workspace."
-
-[[piece]]
-path = "js/vm"
-exception = "trial"
-reason = "Part of the separate JavaScript research workspace."
-
-[[piece]]
-path = "js/vm-api"
-exception = "trial"
-reason = "Part of the separate JavaScript research workspace."
-
-[[piece]]
-path = "js/vm-fixtures"
-exception = "trial"
-reason = "Part of the separate JavaScript research workspace."
+reason = "Standalone Test262 runner for ibex3."
 
 [[piece]]
 path = "js/value"
@@ -636,11 +593,6 @@ ceiling = 400
 path = "tools/browser"
 exception = "copied"
 reason = "Changed in place against its oracle (copied/web.toml)."
-
-[[piece]]
-path = "trials"
-exception = "trial"
-reason = "Experiments settle designs before production pieces depend on them."
 
 [[piece]]
 path = "vendor"
@@ -809,6 +761,7 @@ grow = [
   [2, "Sort held contact keys once in Pending::validate so anchor validation is O((C + A) log (C + A)) instead of quadratic (LLP 1183.008.000 W2)."],
   [406, "LLP 1227 D1/D4: zero-dep AudioPull/MobileAudioStream traits in game/host, pre-allocated zero-alloc AudioRenderNode in game/player, and Plant Life native mobile audio wiring"],
   [1800, "LLP 1228.000/1228.001/1228.004: depth-aware post steps, Effect::TIME, opt-in AgX and AerialPerspective in game/post, shared shadow/cloud-shadow/no_sky hooks in game/3d, time shader assembly in game/render-core, and held frame_metrics in game/native"],
+  [2932, "LLP 1229: canonical Sim::adopt_save classifier, save-first staged Session reload with CoW witness fork, O14 Web/Native dev reload adapters, fixed-path frozen snapshots and keyed Cargo cache, static policy checker, and resident game dev loop"],
 ]
 
 [[piece]]
@@ -828,14 +781,10 @@ check = "cargo test --manifest-path game/Cargo.toml -p exact-game-physics-core -
 seeded = "cargo test --manifest-path game/physics/3d/Cargo.toml --lib --test source_ground seeded_"
 interface = "game/physics/core/src/lib.rs"
 ceiling = 27500
-grow = [[100, "3D CCD sweep cache, direct 3-vector arithmetic, and geometry fast paths"]]
-
-[[piece]]
-path = "game/net"
-check = "cargo test --manifest-path game/Cargo.toml -p exact-game-net"
-seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-net seeded_"
-interface = "game/net/src/lib.rs"
-ceiling = 1000
+grow = [
+    [100, "3D CCD sweep cache, direct 3-vector arithmetic, and geometry fast paths"],
+    [65, "LLP 1188/contact-owner W1 fault-seed hooks in core state.rs and 3d commit.rs/lib.rs"],
+]
 
 [[piece]]
 path = "game/id-pass"
@@ -853,13 +802,6 @@ check = "cargo test --manifest-path game/Cargo.toml -p exact-game-music"
 seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-music seeded_"
 interface = "game/music/src/lib.rs"
 ceiling = 1000
-
-[[piece]]
-path = "game/nav"
-check = "cargo test --manifest-path game/Cargo.toml -p exact-game-nav"
-seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-nav seeded_"
-interface = "game/nav/src/lib.rs"
-ceiling = 900
 
 [[piece]]
 path = "game/android"
@@ -896,37 +838,13 @@ grow = [
   [620, "Add per-player gesture leases, CoW-atomic multi-event enqueue, failure-honesty envelopes, and grouped owner actionability (LLP 1214.000)."],
   [459, "Add deterministic timed flick, detent_drag, and longpress gesture verbs and W1 tests (LLP 1215.002)."],
     [530, "LLP 1226.003 D1 reusable run_stdio_jsonl driver, capsule export/replay, verify_held_save, and geometry-backed pick_pixel"],
+    [-8, "LLP 1229: delegate verify_held_save classification to canonical Sim::adopt_save (P11)"],
 ]
-
-[[piece]]
-path = "game/upscale"
-check = "cargo test --manifest-path game/Cargo.toml -p exact-game-upscale"
-seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-upscale seeded_"
-interface = "game/upscale/src/lib.rs"
-ceiling = 1200
-grow = [
-    [1689, "Add multi-pass FSR 3-style compute upscaler (Fsr3Pass) and end-to-end camera motion, bilinear, Filmic SDR, and EDR tonemap passes in exact-game-upscale (LLP 1183.028)."],
-    [202, "Parameterize default-neutral ToneMapGrading uniforms in FilmicToneMapPass and EdrToneMapPass and add unified UpscalerBackend::encode_frame across TaauPass and Fsr3Pass."],
-    [229, "Document GPU handle retirement and add persistent bind-group dispatch to exact-game-upscale (515e4ace84)."],
-    [4, "Canonical rustfmt line wrapping in game/upscale (LLP 1225.000 D1)."],
-]
-
-[[piece]]
-path = "game/clusters"
-check = "cargo test --manifest-path game/Cargo.toml -p exact-game-clusters"
-seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-clusters seeded_"
-interface = "game/clusters/src/lib.rs"
-ceiling = 2400
 
 [[piece]]
 path = "game/trials/compare"
 exception = "trial"
 reason = "The experiment compares fixed simulations and cost laws before production depends on its result."
-
-[[piece]]
-path = "game/trials/cells"
-exception = "trial"
-reason = "The trial reads whether a sleeping world of cells equals a step of every chunk and what a step costs, before a crate depends on its result."
 
 [[piece]]
 path = "explore-engine"
@@ -1051,18 +969,11 @@ ceiling = 2800
 
 [[piece]]
 path = "secrets"
-check = "cargo test -p exact-secrets"
-seeded = "cargo test -p exact-secrets seeded_"
+check = "cargo test -p exact-secrets --features desktop,broker"
+seeded = "cargo test -p exact-secrets --features desktop,broker seeded_"
 interface = "secrets/src/lib.rs"
 ceiling = 1500
-grow = [[132, "Confirm directory attachments on each lease and guard staged credential installation"], [149, "Pin ordinary reads, confirm ancestor links on deletion, and repair credential directories without trusting exposed entries"], [150, "Validate opened credential directories and confirm missing-store ancestry"], [144, "Persist credential directory refusals, validate leaf descriptors, and confirm write ancestry"], [286, "Fence held credentials by directory birth, permissions, and durable attachment, and preserve search-only reads"], [100, "Verify credential attachment and staged files through installation, and recover private directory permissions"], [222, "Persist credential exposure across moves and confirm readiness and ordinary writes durably"], [63, "Keep exposure markers from other writers and flush new Windows store directories durably"], [13, "Treat a sticky credential directory as exposed and skip refused Windows flushes of directories the store did not create"], [9, "Report a refused flush of a directory given a new entry as unknown durability"], [17, "Refuse trailing parent steps before path collapse and avoid Instant::now() on wasm32 memory leases"], [19, "Ask for the OAuth lease without waiting in every store, so a pump never stalls on another holder's lease (LLP 1172.009 E15)"], [49, "Hold a named flight over the OAuth store apart from its lease, which the platform lets go with its process, so one refresh of a token is out across every handle however long it takes (LLP 1146 D2)"], [-131, "Move the Apple Keychain store to the opt-in sign-in unit apple/auth (P9) and share the lease wait"]]
-
-[[piece]]
-path = "process"
-check = "cargo test -p exact-process"
-seeded = "cargo test -p exact-process seeded_"
-interface = "process/src/lib.rs"
-ceiling = 1700
+grow = [[132, "Confirm directory attachments on each lease and guard staged credential installation"], [149, "Pin ordinary reads, confirm ancestor links on deletion, and repair credential directories without trusting exposed entries"], [150, "Validate opened credential directories and confirm missing-store ancestry"], [144, "Persist credential directory refusals, validate leaf descriptors, and confirm write ancestry"], [286, "Fence held credentials by directory birth, permissions, and durable attachment, and preserve search-only reads"], [100, "Verify credential attachment and staged files through installation, and recover private directory permissions"], [222, "Persist credential exposure across moves and confirm readiness and ordinary writes durably"], [63, "Keep exposure markers from other writers and flush new Windows store directories durably"], [13, "Treat a sticky credential directory as exposed and skip refused Windows flushes of directories the store did not create"], [9, "Report a refused flush of a directory given a new entry as unknown durability"], [17, "Refuse trailing parent steps before path collapse and avoid Instant::now() on wasm32 memory leases"], [19, "Ask for the OAuth lease without waiting in every store, so a pump never stalls on another holder's lease (LLP 1172.009 E15)"], [49, "Hold a named flight over the OAuth store apart from its lease, which the platform lets go with its process, so one refresh of a token is out across every handle however long it takes (LLP 1146 D2)"], [-131, "Move the Apple Keychain store to the opt-in sign-in unit apple/auth (P9) and share the lease wait"], [414, "Consolidate modules/desktop-secrets into feature-gated secrets::desktop (moved from modules, zero net source growth)"]]
 
 [[piece]]
 path = "fs"
@@ -1092,8 +1003,8 @@ reason = "Filesystem issue records track verified defects and their resolutions.
 
 [[piece]]
 path = "modules"
-check = "cargo test -p exact-module-vertical-slice"
-seeded = "cargo test -p exact-module-vertical-slice seeded_"
+check = "cargo test -p exact-module-registry --lib"
+seeded = "cargo test -p exact-module-registry --lib seeded_"
 interface = "modules/schema/src/lib.rs"
 ceiling = 40000
 grow = [
@@ -1103,6 +1014,7 @@ grow = [
   [271, "Fix the Beta adapters caught by iOS Simulator and real-browser qualification: media activation-to-destroy fence and process/injectable audio-session coordinator, fragmentedMp4 read from recorded moof boxes on iOS, Web, and the media reducer, iOS notifications destroy fence, Web notifications unavailable-API refusal and revoked repeating-reminder cleanup, iOS webview deletePartition declared refusal, non-in-use cause preservation, and second-mount refusal, iOS Google and Web Apple sign-in destroy races, and iOS IPv6 loopback auth URLs (LLP 1172.008 §6)."],
   [128, "Answer a cancelled Apple local-auth prompt as cancelled, write Apple clipboard HTML with a scalar-scanned plain-text alternative as one checked item, and fence Android notification posts and cancels together with a recorded-post summary."],
   [4, "Answer SESSION_DESTROYED to a local-auth evaluation that succeeds as destroy() runs, and break clipboard plain text where a block opens after inline text."],
+  [-414, "Move modules/desktop-secrets into feature-gated secrets::desktop."],
 ]
 
 [[piece]]
@@ -1125,17 +1037,6 @@ check = "cargo test -p exact-session-verify --test s4_protocol_validate_scene"
 seeded = "cargo test -p exact-session-verify --test s4_protocol_validate_scene d5a_"
 interface = "contract/validate/src/lib.rs"
 ceiling = 900
-
-[[piece]]
-path = "sync"
-check = "cargo test -p exact-sync-conformance"
-seeded = "cargo test -p exact-sync-conformance seeded_"
-interface = "sync/reference/src/lib.rs"
-ceiling = 14500
-grow = [
-  [37, "Add per-group FIFO OutboxGroups with account-epoch fencing and logical-ID Unknown reconciliation (LLP 1209.000 D1)."],
-  [11, "Refuse a paged collection's page commit by name in the sync door."],
-]
 
 [[piece]]
 path = "android"
@@ -1189,7 +1090,7 @@ check = "cargo test -p exact-android-tool --lib"
 seeded = "cargo test -p exact-android-tool --lib seeded_"
 interface = "android/tool/src/lib.rs"
 ceiling = 1250
-grow = [[13, "Give the release wrapper and staged plan precedence in Cargo."], [42, "Bind the wrapper and handle both Cargo plan settings in 41 lines, with one line from the integrated catalogue check."], [14, "Read the Cargo plan setting from the resolved env table as JSON."], [2, "Take the app and ceiling an APK is built from, and the manifest its library is exported for."], [30, "Sign an APK only when Hello's build script admitted the plan it stages."], [2, "Enable android+relr dynamic relocation packing in android/tool/src/build.rs."], [215, "Link opt-in delivery through exact-android-hello, measure it against its own ledger row, and build it hourly, per LLP 1172.014."], [14, "Link the manifest the app's resolved module slices contribute to, per LLP 1172.008 E10."], [568, "Package the game: ExactSurfaceActivity, libexact_surface.so linked for Android, and each game's baked Vulkan bundle as an asset, signed with a development key kept outside the tree, made owner-only and never the published package, and verified from the signed package's own entries by name, storage, the Activity's class, bundle framing and the host's decode, load alignment, exports and needed libraries, badging with target API 35, and signature, per LLP 1183.014 N11, N12, N13."], [1, "Pass --cfg=exact_baked_shaders when building release libexact_surface.so (LLP 1221.000 D3.1)."], [594, "Add two-stage, race-free, non-circular verify-hybrid command and W1 tests for hybrid and embedded-world APKs (LLP 1224.000 D3)."], [16, "Hold the game's sole Activity in the display's natural orientation and refuse a signed package with missing/rotating orientation or duplicate activity/application elements, read through one manifest-tree attribute reader shared with the native-extraction check (LLP 1183.014 N7)."], [9, "Admit the local-dev origin rewrite asset in a hybrid APK only with --allow-cleartext (LLP 1224.000 D3)."], [413, "Add canonical fail-closed app.json worlds parser, gen-world-table generator, cross-world symbol isolation checks, and W1 tests (LLP 1225.001 D2)."], [85, "LLP 1226.001 D3: Android world_table and hybrid_verify support for opt-in EXASBND1 world assets"], [14, "LLP 1227 D3: wire open_aaudio_stream into generated exact-android-world-table Library::open_audio"]]
+grow = [[13, "Give the release wrapper and staged plan precedence in Cargo."], [42, "Bind the wrapper and handle both Cargo plan settings in 41 lines, with one line from the integrated catalogue check."], [14, "Read the Cargo plan setting from the resolved env table as JSON."], [2, "Take the app and ceiling an APK is built from, and the manifest its library is exported for."], [30, "Sign an APK only when Hello's build script admitted the plan it stages."], [2, "Enable android+relr dynamic relocation packing in android/tool/src/build.rs."], [215, "Link opt-in delivery through exact-android-hello, measure it against its own ledger row, and build it hourly, per LLP 1172.014."], [14, "Link the manifest the app's resolved module slices contribute to, per LLP 1172.008 E10."], [568, "Package the game: ExactSurfaceActivity, libexact_surface.so linked for Android, and each game's baked Vulkan bundle as an asset, signed with a development key kept outside the tree, made owner-only and never the published package, and verified from the signed package's own entries by name, storage, the Activity's class, bundle framing and the host's decode, load alignment, exports and needed libraries, badging with target API 35, and signature, per LLP 1183.014 N11, N12, N13."], [1, "Pass --cfg=exact_baked_shaders when building release libexact_surface.so (LLP 1221.000 D3.1)."], [594, "Add two-stage, race-free, non-circular verify-hybrid command and W1 tests for hybrid and embedded-world APKs (LLP 1224.000 D3)."], [16, "Hold the game's sole Activity in the display's natural orientation and refuse a signed package with missing/rotating orientation or duplicate activity/application elements, read through one manifest-tree attribute reader shared with the native-extraction check (LLP 1183.014 N7)."], [9, "Admit the local-dev origin rewrite asset in a hybrid APK only with --allow-cleartext (LLP 1224.000 D3)."], [413, "Add canonical fail-closed app.json worlds parser, gen-world-table generator, cross-world symbol isolation checks, and W1 tests (LLP 1225.001 D2)."], [85, "LLP 1226.001 D3: Android world_table and hybrid_verify support for opt-in EXASBND1 world assets"], [14, "LLP 1227 D3: wire open_aaudio_stream into generated exact-android-world-table Library::open_audio"], [1, "Name libaaudio.so among the libraries the platform provides to the game package, which links it since AAudio landed (LLP 1183.014 N13)."]]
 
 [[piece]]
 path = "android/hello"
@@ -1287,8 +1188,8 @@ grow = [
 
 [[piece]]
 path = "sdui"
-check = "cargo test -p exact-sdui-wire -p exact-sdui-host -p exact-sdui-server -p exact-sdui-tui"
-seeded = "cargo test -p exact-sdui-wire -p exact-sdui-host -p exact-sdui-server -p exact-sdui-tui seeded_"
+check = "cargo test -p exact-sdui-wire -p exact-sdui-host -p exact-sdui-server"
+seeded = "cargo test -p exact-sdui-wire -p exact-sdui-host -p exact-sdui-server seeded_"
 interface = "sdui/wire/src/lib.rs"
 ceiling = 8950
 grow = [

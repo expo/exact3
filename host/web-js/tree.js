@@ -145,7 +145,7 @@ if (typeof addEventListener === 'function')
 const Composing = new WeakSet(),
   Held = new WeakMap(),
   HeldTask = new WeakMap();
-function writeValue(e, v) {
+function writeValue(e, v, replace) {
   // An option's getter may equal its label without carrying an explicit value.
   if (e.localName === 'option') {
     if (e.getAttribute('value') !== v) e.value = v;
@@ -165,15 +165,46 @@ function writeValue(e, v) {
         e,
         setTimeout(() => {
           Composing.delete(e);
-          if (Held.has(e)) writeValue(e, Held.get(e));
+          if (Held.has(e)) writeValue(e, ...Held.get(e));
           e.exactDecorations?.sync();
         }, 0),
       );
     });
   }
-  if (e.value !== v && Composing.has(e)) return Held.set(e, v);
+  if (e.value !== v && Composing.has(e)) return Held.set(e, [v, replace]);
   Held.delete(e);
-  if (e.value !== v) e.value = v;
+  if (e.value !== v) {
+    if (replace) replace(e, v);
+    else e.value = v;
+    return true;
+  }
+}
+// The input types whose value is text the person edits in place (`fieldText`, events.js `replaceFieldText`).
+export const TextFieldType = /^(text|search|password|url|tel|email)$/;
+/** `text` as the field displays it, so it compares with the field's `value`: a textarea's line endings are `\n`, a
+ * one-line field drops line breaks, and a URL or email field trims its surrounding blanks. */
+export function fieldText(el, text) {
+  if (el.localName === 'textarea' || el.exactMarkup || el.$markup) return text.replace(/\r\n?/g, '\n');
+  if (el.localName === 'input' && TextFieldType.test(el.type)) {
+    text = text.replace(/[\r\n]/g, '');
+    if (el.type === 'url' || el.type === 'email') return text.replace(/^[\t\f ]+|[\t\f ]+$/g, '');
+  }
+  return text;
+}
+/** A text field whose `input` action may rewrite what was typed (events.js `filterInput`): its bound text, spelled as
+ * the field shows it, and `show`, which writes that text again where the field shows other text. */
+export function fieldValue(e, f) {
+  let accepted;
+  const show = () => {
+    if (writeValue(e, accepted, e.$field?.replace)) e.exactDecorations?.sync();
+  };
+  const binding = effect(() => {
+    const value = fieldText(e, String(f() ?? ''));
+    if (accepted === value) return;
+    accepted = value;
+    show();
+  });
+  return { binding, show };
 }
 // a URL that navigates (navigation.js `navigableURL`); an iframe's is iframes.js's
 const navigable = v => {

@@ -55,12 +55,12 @@ This principle is Exact 3's top-level values statement. It defines ten values in
 
 **Mechanisms:**
 
-- **Tiered edit latency with kept state.** Because the app is compiled data rather than host code, the tooling picks the cheapest path per edit while keeping compatible component state across saves (LLP 1172.010 E2): Contract and style edits within 100 ms p50, TypeScript re-evaluation within 500 ms, Rust data-crate live replacement within 2 s, incremental Swift/Kotlin recompile and relaunch with restored state, and asset/font/design pushes without a build.
+- **Tiered edit latency with kept state.** Because the app is compiled data rather than host code, the tooling picks the cheapest path per edit while keeping compatible component state across saves (LLP 1172.010 E2, LLP 1229): Contract and style edits within 100 ms p50, TypeScript re-evaluation within 500 ms, whole-instance save-carrying reload for Rust games (LLP 1183.009), incremental Swift/Kotlin or custom-Rust recompile and relaunch with restored state, and asset/font/design pushes without a build.
 - **No framework compiler on an author's machine.** Nothing of Exact compiles on an app author's machine (LLP 1172.010 E1, LLP 1172.025 A1). Exact ships as a prebuilt, hash-addressed toolchain; apps without custom native inputs need neither `rustc` nor a full platform SDK rebuild to develop.
 - **Fast cold setup and content-addressed builds.** Empty machine to verified hello within 60 s p50 on the web and 3 min p50 on an iOS simulator once Xcode and a simulator runtime are present (LLP 1172 §2, LLP 1172.010 E1). Builds are immutable content-addressed actions, never hand-kept staleness lists (LLP 1172.010 E11).
 - **Fast contributor loop.** Exact's own blocking gate stays under 30 s at p95 (LLP 1172.025 B1, `1177/gate-30s`); slower device and cross-platform suites run asynchronously with bisection.
 
-**How it is checked.** Save-to-presented latency and state preservation measured per edit kind (Contract, style, TS, Rust, native, asset) on localhost and devices, empty-machine setup readings, and the gate timing ledger.
+**How it is checked.** Save-to-presented latency and state preservation measured per edit kind (Contract, style, TS, game Rust whole-instance reload per LLP 1183.009/LLP 1229, native, asset) on localhost and devices, empty-machine setup readings, and the gate timing ledger.
 
 ---
 

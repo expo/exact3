@@ -200,10 +200,12 @@ export async function generationFile(dist, id, pathname, accept = '', { miss = f
     if (generationOf(dist) === id) {
       const found = await buildTreeFileAsync(dist, pathname, accept, { miss });
       if (found?.status === 503) return 'busy'; // (its route table unreadable: serve.mjs `buildTreeFile`)
+      // A redirect is an answer of the build its route table was read from, as a file is: kept only while the
+      // generation is still `id` after the look, since a swap meanwhile has the look retried on the new tree.
       let body = null;
-      try { body = found && readFileSync(found.path); } catch { /* moved */ }
+      try { body = found && (found.status === 301 || readFileSync(found.path)); } catch { /* moved */ }
       const now = generationOf(dist);
-      if (now === id && (!found || body)) return found ? { ...found, body, id } : null;
+      if (now === id && (!found || body)) return !found || found.status === 301 ? found : { ...found, body, id };
       if (now !== id) continue;
       if (Date.now() > end) return 'busy';
       await sleep(10);
@@ -214,8 +216,8 @@ export async function generationFile(dist, id, pathname, accept = '', { miss = f
       const found = await buildTreeFileAsync(dir, pathname, accept, { miss });
       if (found?.status === 503) return 'busy';
       let body = null;
-      try { body = found && readFileSync(found.path); } catch { /* reaped meanwhile */ }
-      if (body) return { ...found, body, id };
+      try { body = found && (found.status === 301 ? realDirectory(dir) : readFileSync(found.path)); } catch { /* reaped meanwhile */ }
+      if (body) return found.status === 301 ? found : { ...found, body, id };
     }
     if (!swapping(dist)) {
       // Since the looks above, a swap can have put the generation back in place, or kept it where the look found no
@@ -241,7 +243,8 @@ export function withGenerationBase(html, id, base = '/') {
 
 /** What a server answers for a request path on `dist` (`base`, the path it serves the build under): a generation's
  * file (a path under one, or any path for a drive's `pinned` one), else the current build's, read whole from one
- * build; a document's base set to its generation. `{ status, route?, body?, id?, render? }`: 200, 400 for a malformed
+ * build; a document's base set to its generation. `{ status, route?, body?, id?, render? }`: 200, 301 with the
+ * `location` of the page a path spells otherwise (`buildTreeFile`), 400 for a malformed
  * generation path, 404 (with the build's page for a miss where it has one), or 410 for a generation kept no more;
  * `render`, for the shell, is the render policy of the route it is served for. */
 export async function servedFile(dist, pathname, accept = '', { base = '/', pinned = null } = {}) {
@@ -262,15 +265,17 @@ export async function servedFile(dist, pathname, accept = '', { base = '/', pinn
       const id = generationOf(dist), at = await buildTreeFileAsync(dist, pathname.slice(base.length - 1) || '/', accept, { miss: true });
       if (at?.status === 503) return { status: 503 };
       let body = null;
-      try { body = at && readFileSync(at.path); } catch { /* moved */ }
+      try { body = at && (at.status === 301 || readFileSync(at.path)); } catch { /* moved */ }
       // (No dist and no swap under way: no build yet, or one a killed swap left as `.previous`, served as before.)
       const settled = realDirectory(dist) || !swapping(dist);
-      if (generationOf(dist) === id && settled && (!at || body)) found = at ? { ...at, body, id } : null;
+      if (generationOf(dist) === id && settled && (!at || body)) found = !at || at.status === 301 ? at : { ...at, body, id };
       else if (Date.now() > end) return { status: 503 };
       else await sleep(10);
     }
   }
   if (!found) return { status: 404 };
+  // (under the mount, or the generation, the request names)
+  if (found.status === 301) return { status: 301, location: pathname.slice(0, pathname.length - location.length) + found.location };
   const body = found.route.endsWith('.html') && found.id ? withGenerationBase(found.body, found.id, base) : found.body;
   return { status: found.status ?? 200, route: found.route, body, id: found.id, render: found.render, location };
 }

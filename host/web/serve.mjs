@@ -831,6 +831,11 @@ function* treeFile(dist, pathname, accept, miss) {
       // A route table that cannot be read is no answer yet (503 when serving), never "no route" (a 404 for a page).
       if (routes === null) return miss ? { status: 503 } : null;
       const at = appDocumentPath(pathname, true, routes) ? matchPattern(routes, canonical(pathname)) : -1;
+      // One URL per page: a path with an empty segment redirects to the page's (LLP 1048.000 D11), except a directory's
+      // own page; the root's index.html, which every build writes, is the root route's page whatever its render policy.
+      // The page's path is its nonempty segments under one slash, so it never names another host.
+      const one = '/' + pathname.split('/').filter(Boolean).join('/'), own = routes[matchPattern(routes, canonical(one))];
+      if (miss && at < 0 && one !== pathname && own && (!index || own.render === 'build' || one === '/') && appDocumentPath(one, true, routes)) return { status: 301, location: one };
       const render = at >= 0 ? routes[at].render : null, shell = file('/shell.html'), served = (policy) => policy === 'request' || policy === 'cached';
       // The shell, with its route's render policy, which `serve` renders in its place (`render=request` or `cached`):
       // before a directory's index.html for such a route, since the root's is the shell too; a page built for its
@@ -849,6 +854,14 @@ function* treeFile(dist, pathname, accept, miss) {
   }
   return null;
 }
+/** A request's target as `webRequestURL` admits it, with the path as the request spelled it: an origin-form target
+ * that begins with two slashes is a path whose first segment is empty (RFC 9112 §3.2.1), never a host and its path,
+ * so `GET //live` is the empty-segment spelling of `/live`, never `/`. */
+function requestTarget(raw) {
+  if (typeof raw !== 'string' || !raw.startsWith('//')) return webRequestURL(raw);
+  // (admitted by the same rule, which reads segments, so leading slashes folded change nothing it checks)
+  return webRequestURL(raw.replace(/^\/+/, '/')) && new URL(`http://exact.invalid${raw}`);
+}
 /** Whether a request may be for a page: a browser's navigation, or one taking any type at a path naming no file. */
 const asksPage = (req, pathname) => acceptsHTML(req.headers.accept) || (!!pathname && acceptsHTML(req.headers.accept, { wildcard: true }) && appDocumentPath(pathname));
 /** A JS-target build's file for a request, from the build the page booted (generations.mjs): a document names its
@@ -861,7 +874,7 @@ const asksPage = (req, pathname) => acceptsHTML(req.headers.accept) || (!!pathna
 export async function serveBuildTree(dist, req, res, { pinned = null, pages = null, compression = null } = {}) {
   // The raw target is refused as serveStatic refuses it (an encoded dot
   // segment); a parsed URL would resolve one into another route.
-  const target = webRequestURL(req.url);
+  const target = requestTarget(req.url);
   // A waiting page's answers, kept by the renderer that made it (render.mjs `deferredAnswers`, LLP 1048.007 D10).
   const answers = target && pages?.answers?.(target.pathname);
   if (answers) {
@@ -875,17 +888,21 @@ export async function serveBuildTree(dist, req, res, { pinned = null, pages = nu
   // server rendering pages answers it; a route the client draws stays a browser's.
   if (pages && target && r !== markdown && asksPage(req, target.pathname) && !acceptsHTML(req.headers.accept)) {
     const page = await servedFile(dist, target.pathname, 'text/html', { pinned });
-    if (page.route === '/shell.html' && ['request', 'cached'].includes(page.render)) r = page;
+    if (page.status === 301 || page.route === '/shell.html' && ['request', 'cached'].includes(page.render)) r = page;
   }
   if (markdown && r.status === 404 && (await servedFile(dist, target.pathname, 'text/html', { pinned })).status === 404) {
     const missing = await servedFile(dist, `${prefix}/404.md`, req.headers.accept, { pinned });
     if (missing.status === 200 && missing.route === '/404.md') r = { ...missing, status: 404 };
   }
+  if (r.status === 301) { res.writeHead(...(['GET', 'HEAD'].includes(req.method) ? [301, { location: r.location + target.search, 'cache-control': 'no-store' }] : [404])); res.end(); return; }
   if (r.status === 410) { res.writeHead(410, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }); res.end(`build generation ${r.id} is no longer kept here: load the page again\n`); return; }
   if (pages && [200, 404].includes(r.status) && r.route === '/shell.html' && ['request', 'cached'].includes(r.render) && ['GET', 'HEAD'].includes(req.method)) {
     let page = null;
     // A HEAD has no body to send the head of before the render.
     const header = (name) => (name === 'sec-fetch-dest' && req.method === 'HEAD' ? undefined : req.headers[name]);
+    // The render is given the page's path only: the Host header is the client's to say, so it names no page origin,
+    // and a relative fetch in that render is refused with its fix (admission.js `fetchURL`). An embedder that knows
+    // the site's origin renders at an absolute URL (render.mjs `pageAt`), as a browser resolves against its page.
     try { page = await pages(r.id, (r.location ?? target.pathname) + target.search, header); } catch (error) {
       console.error(`render ${target.pathname}: ${error.message}`);
       res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }); res.end('This page could not be rendered.\n'); return;
@@ -1149,7 +1166,7 @@ export async function serveStatic(dist, req, res, listener, compression = null, 
     return;
   }
   if (!publication) {
-    const target = webRequestURL(req.url);
+    const target = requestTarget(req.url);
     if (target) ({found, index} = await readWebRequest(dist, target.pathname, req.headers.accept));
   }
   if (!found) { res.writeHead(404, { 'cache-control': 'no-store', ...(index ? { vary: 'Accept' } : {}) }); res.end(); return; }
@@ -1231,7 +1248,7 @@ export async function serve(args = process.argv.slice(2), { js = null, sitePages
   // A recorded publication is served as recorded; a source-backed build is rebuilt on change.
   const rebuild = publication ? null : rebuildOnChange(dist);
   const server = createServer(async (req, res) => {
-    if (rebuild && (asksPage(req, webRequestURL(req.url)?.pathname) || (prefersMarkdown(req.headers.accept) && appDocumentPath(webRequestURL(req.url)?.pathname ?? '')))) {
+    if (rebuild && (asksPage(req, requestTarget(req.url)?.pathname) || (prefersMarkdown(req.headers.accept) && appDocumentPath(requestTarget(req.url)?.pathname ?? '')))) {
       const failed = await rebuild();
       if (failed) { res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }); res.end(`The app's build failed, so this is the last build's page no more:\n\n${failed.slice(-6000)}`); return; }
     }

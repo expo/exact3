@@ -1,9 +1,0 @@
-check = "cargo test -p tui-git"
-measured_ms = 1250
-budget_ms = 2500
-readings_ms = [1250, 1250, 1250, 1250, 1250]
-
-gate = true
-package = "tui-git"
-paths = ["apps/tui-git", "host/terminal"]
-reason = "Precompiled git inspector plan build script and staging/commit/VT100 integration suite."

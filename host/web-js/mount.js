@@ -171,6 +171,14 @@ export function each(p, list, key, row, pure, region, accept) {
   let rows = new Map(),
     single = false,
     order = null;
+  // A row built into `at`, in a scope of its own that names the row (`row`): an element the build makes that later
+  // replaces its node (`mde` swapping its textarea for the editor) moves the row's `start` and `end` to the new node, so
+  // the row's moves and removal reach it. Nothing else is kept per row, and nothing on the module.
+  const buildRow = (at, r) =>
+    scope(() => {
+      Owner.row = r;
+      row(at, r.item, r.index, r.k);
+    }, own);
   const update = effect(() => {
     const items = list(),
       // rows go where the end anchor is: at an arm's top, `p` is the fragment the arm was built in
@@ -236,11 +244,11 @@ export function each(p, list, key, row, pure, region, accept) {
             if (!e) throw new Mismatch(`adoption: expected a row, found nothing`);
             p.$n = e.nextSibling;
             r.start = r.end = e;
-            lazy([p, r, row, own]);
+            lazy([p, r, buildRow, own]);
           } else {
             const next = at(p),
               last = next ? next.previousSibling : p.lastChild;
-            r.s = scope(() => row(p, r.item, r.index, r.k), own);
+            r.s = buildRow(p, r);
             // A row of one element is that element, as a fresh build keeps it
             // (a region at its top would have put its own anchors beside it).
             const first = last ? last.nextSibling : p.firstChild;
@@ -256,7 +264,7 @@ export function each(p, list, key, row, pure, region, accept) {
           r = { k, item: sig(item), index: sig(i) };
           const frag = document.createDocumentFragment();
           frag.$listOwner = listOwner(parent);
-          r.s = scope(() => row(frag, r.item, r.index, r.k), own);
+          r.s = buildRow(frag, r);
           // A row of one element is that element (a region at its top would
           // have put its own anchors beside it); any other is bracketed.
           if (frag.childNodes.length === 1 && frag.firstChild.nodeType === 1) r.start = r.end = frag.firstChild;
@@ -437,7 +445,7 @@ function lazy(x) {
   LazyRows.set(x[1].start, x);
 }
 function adoptLazy(x) {
-  const [p, r, row, own] = x;
+  const [p, r, buildRow, own] = x;
   LazyRows.delete(r.start);
   // A row whose list left (its region's arm ended) has nothing to adopt.
   if (r.s || own?.gone || !r.start.isConnected) return;
@@ -446,7 +454,7 @@ function adoptLazy(x) {
   p.$n = r.start;
   Adopt = true;
   try {
-    r.s = scope(() => row(p, r.item, r.index, r.k), own);
+    r.s = buildRow(p, r);
   } catch (e) {
     if (!(e instanceof Mismatch)) throw e;
     say(`each: a row built afresh: ${e.message}`);
@@ -454,7 +462,7 @@ function adoptLazy(x) {
     const frag = document.createDocumentFragment(),
       old = r.start;
     frag.$listOwner = listOwner(p);
-    r.s = scope(() => row(frag, r.item, r.index, r.k), own);
+    r.s = buildRow(frag, r);
     if (frag.childNodes.length === 1 && frag.firstChild.nodeType === 1) r.start = r.end = frag.firstChild;
     else {
       r.start = document.createComment('');

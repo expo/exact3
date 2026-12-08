@@ -1,8 +1,0 @@
-check = "cargo test -p exact-pkg-desktop-update"
-measured_ms = 417
-budget_ms = 900
-readings_ms = [314, 366, 353, 329, 417]
-
-gate = true
-
-package = "exact-pkg-desktop-update"

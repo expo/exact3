@@ -16,6 +16,7 @@ use std::collections::HashMap;
 pub(super) struct PlanOrigin {
     pub(super) authored: PlanRef,
     pub(super) nodes: Vec<(NodesId, Option<u32>)>,
+    #[cfg_attr(not(feature = "development"), allow(dead_code))]
     pub(super) actions: Vec<ActionsId>,
 }
 
@@ -27,6 +28,7 @@ impl PlanOrigin {
             .unwrap_or((NodesId(expanded), None))
     }
 
+    #[cfg_attr(not(feature = "development"), allow(dead_code))]
     pub(super) fn action(&self, expanded: u32) -> u32 {
         self.actions
             .get(expanded as usize)

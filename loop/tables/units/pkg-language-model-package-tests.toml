@@ -1,8 +1,0 @@
-check = "cargo test -p exact-pkg-language-model"
-measured_ms = 410
-budget_ms = 900
-readings_ms = [410, 385, 323, 381, 387]
-
-gate = true
-
-package = "exact-pkg-language-model"

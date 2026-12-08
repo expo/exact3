@@ -83,7 +83,7 @@ fn len32(n: usize) -> Refused<u32> {
     u32::try_from(n).map_err(|_| "a revision table exceeds u32; split the screen".into())
 }
 
-#[cfg(not(exact_core_no_std))]
+#[cfg(all(feature = "kernel", not(exact_core_no_std)))]
 fn entry_order(n: usize) -> Refused<u32> {
     let order = len32(n)?;
     if order >= Entry::BACK_GUARDED {
@@ -104,7 +104,7 @@ fn dimensions_entry_order_leaves_room_for_the_back_guard() {
 struct Pack<const T: u64>(Revision);
 
 /// What hello's records need: the node, text and font tables, which nearly every app uses.
-#[cfg(not(exact_core_no_std))]
+#[cfg(all(feature = "kernel", not(exact_core_no_std)))]
 const CORE: u64 = (1u64 << Table::Text as u32) | (1u64 << Table::Font as u32);
 
 impl<const T: u64> Sink for Pack<T> {
@@ -184,7 +184,7 @@ impl Revision {
 
     /// A whole snapshot of the settled kernel that follows revision `base` (0 for the first),
     /// in generation 1, carrying the core tables only. A [`Producer`] sends changes.
-    #[cfg(not(exact_core_no_std))]
+    #[cfg(all(feature = "kernel", not(exact_core_no_std)))]
     pub fn after(kernel: &exact_kernel::Kernel, session: u64, base: u64) -> Refused<Self> {
         if session == 0 {
             return Err("session identity is zero; supply a nonzero session identity".into());

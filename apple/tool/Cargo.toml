@@ -12,7 +12,7 @@ path = "src/main.rs"
 [dependencies]
 exact-vector = { path = "../../vector" }
 exact-canvas = { path = "../../canvas" }
-exact-kernel = { path = "../../kernel" }
+exact-schema = { path = "../../kernel/schema" }
 libc = "0.2"
 exact-scene-images = { path = "../../scene/images" }
 exact-engine-api = { path = "../../engine/api" }
@@ -32,6 +32,7 @@ serde_json = "1"
 sha2 = "0.10"
 toml = "0.8"
 [dev-dependencies]
+exact-kernel = { path = "../../kernel" }
 exact-collection-api = { path = "../../store/collection-api" }
 exact-collection-door = { path = "../../engine/api/collections" }
 exact-partition-writer = { path = "../../engine/partition-writer" }

@@ -61,17 +61,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
-name = "layout-protocol-grid-engine"
-version = "0.14.0"
-dependencies = [
- "arrayvec",
- "cssparser",
- "serde",
- "slotmap",
- "smallvec",
-]
-
-[[package]]
 name = "litrs"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -186,7 +175,6 @@ dependencies = [
  "arrayvec",
  "cssparser",
  "document-features",
- "layout-protocol-grid-engine",
  "roxmltree",
  "serde",
  "serde_json",

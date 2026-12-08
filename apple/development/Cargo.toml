@@ -23,7 +23,7 @@ serde = { version = "1", features = ["derive"], optional = true }
 serde_json = "1"
 exact-core-engine = { path = "../../engine/core-engine", features = ["state-schema"] }
 exact-plan = { path = "../../plan" }
-exact-kernel = { path = "../../kernel" }
+exact-schema = { path = "../../kernel/schema" }
 sha2 = "0.10"
 
 [lints.rust]

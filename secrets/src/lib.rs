@@ -11,14 +11,24 @@
 //! - Linux: Secret Service hook + explicitly logged `0600` file fallback.
 //! - Session-scoped `SessionSecretBroker` replacing `data/src/secrets.rs:432–585` `BROKER`.
 
+#[cfg(feature = "broker")]
 pub mod broker;
+#[cfg(feature = "desktop")]
+pub mod desktop;
 mod file;
 #[cfg(windows)]
 pub mod windows;
 
+#[cfg(feature = "broker")]
 pub use broker::{SessionSecretBroker, MAX_LEASES_PER_SESSION};
+#[cfg(feature = "desktop")]
+pub use desktop::{
+    DesktopPlatform, DesktopSecretStore, OsCredentialBackend, OsStoreProbe, SecretScope,
+    SecretStoreError,
+};
 pub use file::{LoggedFileBackend, OAuthFileStore};
 
+#[cfg(feature = "broker")]
 use exact_data::secrets::Backend;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -145,11 +155,11 @@ pub trait CredentialLease {
 
 macro_rules! impl_exact_backend {
     ($ty:ty) => {
+        #[cfg(feature = "broker")]
         impl $crate::Backend for $ty {
             fn read(&self, name: &str) -> Result<Option<String>, String> {
                 <Self as $crate::TypedBackend>::read_typed(self, name).map_err(|e| e.to_string())
             }
-
             fn write(&self, name: &str, value: Option<&str>) -> Result<(), String> {
                 <Self as $crate::TypedBackend>::write_typed(self, name, value)
                     .map_err(|e| e.to_string())

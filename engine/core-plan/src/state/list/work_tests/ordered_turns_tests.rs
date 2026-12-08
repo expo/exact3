@@ -18,7 +18,7 @@ fn wrapping_test_id(p: &Plan) -> ReadSite {
         let node = p.node(exact_plan::NodesId(n));
         node.bindings.iter().find(|&id| {
             let b = p.binding(id);
-            b.id == exact_kernel::PropId::TestId as u16 && crate::literal_value(p, &b).is_none()
+            b.id == exact_schema::PropId::TestId as u16 && crate::literal_value(p, &b).is_none()
         })
     });
     ReadSite::Binding(found.unwrap())

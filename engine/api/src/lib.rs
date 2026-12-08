@@ -21,6 +21,7 @@ pub use exact_model::{
     CapabilityInfo, Class, InstanceKey, Kind, Life, Owner, OwnerId, OwnerKind, Recovery, Source,
     Ticket, Verdict,
 };
+#[cfg(any(feature = "kernel", exact_core_no_std))]
 pub use exact_scene::text::{Measurement, StyledPlatform};
 pub use exact_scene::{Acknowledgement, Metrics, Observation, Revision};
 use serde::{Deserialize, Serialize};

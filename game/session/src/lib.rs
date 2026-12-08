@@ -9,7 +9,13 @@
 #![forbid(unsafe_code)]
 mod clock;
 mod deliver;
+mod origin;
 mod publications;
+#[cfg(not(all(target_arch = "wasm32", not(debug_assertions))))]
+pub use origin::split_with_content;
+#[cfg(not(target_arch = "wasm32"))]
+pub use origin::NativeProducers;
+pub use origin::Origin;
 pub use publications::PublicationReader;
 #[doc(hidden)]
 pub mod refusal;
@@ -34,7 +40,7 @@ pub use views::{IndexedViews, ViewStorage};
 
 use exact_game_core::data;
 use exact_game_core::data::refusal::Fragment;
-use exact_game_core::{Game, Identity, InputEvent, InputKind, PointerPhase, Settings, Sim};
+use exact_game_core::{Identity, InputEvent, InputKind, PointerPhase, Settings, Sim};
 use exact_game_core::{Size, Tick, View, ViewId};
 use exact_game_render_core::LookReport;
 use exact_gpu_device::{Capabilities, Command, Format, Frame, Handle, PresentTarget, SampleCount};
@@ -44,13 +50,6 @@ use std::panic::AssertUnwindSafe;
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::panic::catch_unwind;
-
-#[cfg(not(target_arch = "wasm32"))]
-type NativeNew = fn(Box<dyn std::any::Any>, u64, Identity) -> Result<Sim, Refusal>;
-/// A native start's producer registration, retained until the session is made.
-#[cfg(not(target_arch = "wasm32"))]
-#[doc(hidden)]
-pub type NativeProducers = std::sync::Arc<dyn Fn(&mut Renderer) + Send + Sync>;
 
 /// The ticks one reading of the clock may run: after a stall, no more.
 pub const CAP: u64 = 4;
@@ -82,113 +81,6 @@ pub trait Tape: std::any::Any {
         false
     }
 }
-/// Where a world comes from: the game's identity (the digests of its logic and its
-/// simulation content, LLP 1183.000 F7), its arguments in the core's encoding, its
-/// seed, and the game's own functions, so one session serves every game.
-pub struct Origin {
-    pub identity: Identity,
-    pub args: Vec<u8>,
-    pub seed: u64,
-    new: fn(&[u8], u64, Identity) -> Result<Sim, Refusal>,
-    load: fn(&[u8]) -> Result<Sim, Refusal>,
-    /// The save in the form `load` reads, which a native host stores whole.
-    #[cfg(not(target_arch = "wasm32"))]
-    whole: fn(&Session, Vec<u8>) -> Vec<u8>,
-    accepts: Option<fn(&Sim, Identity, Identity) -> bool>,
-    producers: fn(&mut Renderer),
-    #[cfg(not(target_arch = "wasm32"))]
-    typed: Option<Box<dyn std::any::Any>>,
-    #[cfg(not(target_arch = "wasm32"))]
-    typed_new: Option<NativeNew>,
-    #[cfg(not(target_arch = "wasm32"))]
-    native_producers: Option<NativeProducers>,
-}
-
-impl Origin {
-    /// Game `G` from `args` in the core's encoding, drawn by what `producers` adds.
-    pub fn of<G: Game>(
-        identity: Identity,
-        args: Vec<u8>,
-        seed: u64,
-        producers: fn(&mut Renderer),
-    ) -> Origin {
-        Origin {
-            identity,
-            args,
-            seed,
-            new: |args, seed, identity| {
-                let args = data::decode::<G::Args>(args)
-                    .map_err(|e| refusal::bad_args(refusal::decode_error(e)))?;
-                Sim::new::<G>(args, seed, identity).map_err(refusal::sim_error)
-            },
-            accepts: None,
-            load: |bytes| {
-                Sim::load::<G>(bytes).map_err(|e| refusal::load_failed(refusal::load_error(e)))
-            },
-            #[cfg(not(target_arch = "wasm32"))]
-            whole: |_, save| save,
-            producers,
-            #[cfg(not(target_arch = "wasm32"))]
-            typed: None,
-            #[cfg(not(target_arch = "wasm32"))]
-            typed_new: None,
-            #[cfg(not(target_arch = "wasm32"))]
-            native_producers: None,
-        }
-    }
-
-    /// Game `G`, which supplies content (LLP 1183.004 K19). A new history's
-    /// `args` are the content it starts from, then its arguments in the core's
-    /// encoding; a save to load is followed by the content it may name and that
-    /// content's length as a `u32`. The content is a count, and for each a key
-    /// (a resource, for a start) and its bytes as a length and the bytes.
-    pub fn supplied<G: Game>(
-        identity: Identity,
-        args: Vec<u8>,
-        seed: u64,
-        producers: fn(&mut Renderer),
-    ) -> Origin {
-        let mut origin = Origin::of::<G>(identity, args, seed, producers);
-        origin.new = |bytes, seed, identity| {
-            let (source, starts, args) = supplied(bytes)?;
-            let args = data::decode::<G::Args>(args)
-                .map_err(|e| refusal::bad_args(refusal::decode_error(e)))?;
-            Sim::new_with::<G>(args, seed, identity, &source, &starts).map_err(refusal::sim_error)
-        };
-        origin.load = |bytes| {
-            let refused = |e| refusal::load_failed(refusal::load_error(e));
-            let at = bytes.len().saturating_sub(4);
-            let n = bytes[at..].try_into().map_or(0, u32::from_le_bytes) as usize;
-            let save = at
-                .checked_sub(n)
-                .ok_or(exact_game_core::LoadError::NotASave);
-            let save = save.map_err(refused)?;
-            let (source, _, _) = supplied(&bytes[save..at])?;
-            Sim::load_with::<G>(&bytes[..save], &source).map_err(refused)
-        };
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            origin.whole = |session, save| session.with_content(&save);
-        }
-        origin
-    }
-}
-
-/// Content ahead of a supplying game's arguments or save ([`Origin::supplied`]):
-/// the source holding it, each key with its digest, and the bytes after it.
-type Supplied<'a> = (exact_game_core::Content, Vec<(u64, u64)>, &'a [u8]);
-
-fn supplied(bytes: &[u8]) -> Result<Supplied<'_>, Refusal> {
-    let refused = |e| refusal::bad_args(refusal::decode_error(e));
-    let (source, mut keys) = (exact_game_core::Content::default(), Vec::new());
-    let mut r = data::Reader::new(bytes);
-    for _ in 0..r.count().map_err(refused)? {
-        let key = r.u64().map_err(refused)?;
-        keys.push((key, source.add(r.bytes().map_err(refused)?)));
-    }
-    Ok((source, keys, r.rest()))
-}
-
 /// A view's size in points, its pixels a point, and the target it draws to.
 #[derive(Clone, Copy)]
 pub struct Seat {
@@ -260,6 +152,15 @@ pub struct Session<V: ViewStorage = IndexedViews> {
     /// Whether `make`'s renderer records selections (`record_shader_selections`).
     #[cfg(not(target_arch = "wasm32"))]
     record_selections: bool,
+    /// True while adopted under `Policy::Staged` before `commit_staged` (`LLP 1229` D4 Slice 1).
+    #[cfg(not(all(target_arch = "wasm32", not(debug_assertions))))]
+    staged: bool,
+    /// Lazily retained CoW fork from `probe_fork` (`LLP 1183.009 §4`, serialized only on witness diff).
+    #[cfg(not(all(target_arch = "wasm32", not(debug_assertions))))]
+    probe_fork: Option<Sim>,
+    /// Seeded reload fault for W1 checks.
+    #[cfg(debug_assertions)]
+    reload_seed: Option<ReloadSeed>,
 }
 
 /// A step of an arrival that has not finished.
@@ -301,6 +202,12 @@ mod arrive;
 mod devices;
 mod held;
 mod hosted;
+#[cfg(not(all(target_arch = "wasm32", not(debug_assertions))))]
+mod reload;
+#[cfg(not(all(target_arch = "wasm32", not(debug_assertions))))]
+pub use reload::ForkProbe;
+#[cfg(debug_assertions)]
+pub use reload::ReloadSeed;
 #[cfg(not(target_arch = "wasm32"))]
 mod keys;
 #[cfg(not(target_arch = "wasm32"))]
@@ -381,6 +288,12 @@ impl<V: ViewStorage> Session<V> {
             seed: None,
             #[cfg(not(target_arch = "wasm32"))]
             record_selections: false,
+            #[cfg(not(all(target_arch = "wasm32", not(debug_assertions))))]
+            staged: false,
+            #[cfg(not(all(target_arch = "wasm32", not(debug_assertions))))]
+            probe_fork: None,
+            #[cfg(debug_assertions)]
+            reload_seed: None,
         }
     }
 
@@ -725,6 +638,10 @@ impl<V: ViewStorage> Session<V> {
     }
 
     fn advance_by(&mut self, n: u64) -> Result<(), Refusal> {
+        #[cfg(not(all(target_arch = "wasm32", not(debug_assertions))))]
+        if self.staged && n > 0 {
+            return Err(reload::staged_advance_refused());
+        }
         if let Some(arrive) = self.arrive.as_ref().map(|a| a.0).filter(|_| self.arriving) {
             return arrive(self);
         }
@@ -1020,13 +937,11 @@ impl<V: ViewStorage> Session<V> {
                 }
                 _ => continue,
             };
-            self.sim_mut()
-                .input(InputEvent {
-                    at,
-                    player: event.player,
-                    kind,
-                })
-                .map_err(refusal::refused_error)?;
+            self.queue(InputEvent {
+                at,
+                player: event.player,
+                kind,
+            })?;
         }
         self.nudged = true;
         Ok(())
@@ -1057,6 +972,10 @@ impl<V: ViewStorage> Session<V> {
     pub fn live(&mut self, now: u64) -> Result<Turn, Refusal> {
         call!(self, |s| {
             s.ready()?;
+            #[cfg(not(all(target_arch = "wasm32", not(debug_assertions))))]
+            if s.staged {
+                return Err(reload::staged_advance_refused());
+            }
             // While `start` arrives, a turn writes a step of it and runs no tick.
             let arriving = s.arriving;
             let (ticks, phase) = match arriving {
@@ -1361,6 +1280,10 @@ impl<V: ViewStorage> Session<V> {
     /// Hands what left the ticks confirmed since the last delivery to the readers,
     /// if the session has any: the session is the host, and owns delivery.
     fn deliver(&mut self) {
+        #[cfg(not(all(target_arch = "wasm32", not(debug_assertions))))]
+        if self.staged && !self.deliver_while_staged() {
+            return;
+        }
         if let Some(deliver) = self.deliver {
             deliver(self)
         }

@@ -1,9 +1,0 @@
-check = "cargo test -p tui-monitor"
-measured_ms = 400
-budget_ms = 1200
-readings_ms = [400, 400, 400, 400, 400]
-
-gate = true
-package = "tui-monitor"
-paths = ["apps/tui-monitor", "host/terminal"]
-reason = "Precompiled system monitor plan build script and process/VT100 integration suite."

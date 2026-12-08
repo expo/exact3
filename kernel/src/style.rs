@@ -1089,18 +1089,6 @@ fn align_content(v: AlignContent) -> Option<taffy::style::AlignContent> {
     })
 }
 
-impl Overflow {
-    /// CSS Overflow 3 §3.1: visible/clip compute to auto/hidden beside
-    /// a scrolling axis; together they remain non-scrolling.
-    pub fn computed(self, other: Self) -> Self {
-        match self {
-            Self::Visible if !matches!(other, Self::Visible | Self::Clip) => Self::Auto,
-            Self::Clip if !matches!(other, Self::Visible | Self::Clip) => Self::Hidden,
-            value => value,
-        }
-    }
-}
-
 pub(crate) fn set_grid_dynamic(
     style: &mut StyleProps,
     id: StyleId,
@@ -1456,6 +1444,5 @@ pub mod snap;
 mod tests;
 pub(crate) mod top_layer;
 // A `touch-action` value's pinch and pan parts.
-mod touch_action;
 #[cfg(test)]
 mod touch_action_tests;

@@ -30,3 +30,5 @@ mod lit_cull;
 mod lit_regressions;
 #[path = "no_naga_or_wgsl.rs"]
 mod no_naga_or_wgsl;
+#[path = "scratch.rs"]
+mod scratch;

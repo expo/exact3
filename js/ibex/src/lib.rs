@@ -782,7 +782,7 @@ impl IbexEngine {
         )
     }
 
-    fn exec_rooted(
+    pub(crate) fn exec_rooted(
         &mut self,
         module: &CompiledModule,
         export: &str,
@@ -813,7 +813,9 @@ impl IbexEngine {
             let r_exp = vm.push_root(exports_initial);
             let encoded = match args_source {
                 ArgsInput::Values(vals) => encode_plan_args_to_vm(vm, vals, arg_shapes),
-                ArgsInput::Bytes(bytes) => decode_plan_bytes_args_to_vm(vm, bytes, arg_shapes),
+                ArgsInput::Bytes(bytes) | ArgsInput::ValidatedBytes(bytes) => {
+                    decode_plan_bytes_args_to_vm(vm, bytes, arg_shapes)
+                }
             };
             match encoded {
                 Ok(js_args) => {
@@ -1166,9 +1168,10 @@ impl IbexEngine {
     }
 }
 
-enum ArgsInput<'a> {
+pub(crate) enum ArgsInput<'a> {
     Values(&'a [PlanValue]),
     Bytes(&'a [u8]),
+    ValidatedBytes(&'a [u8]),
 }
 
 pub(crate) fn is_callable(vm: &Vm, val: JsValue) -> bool {

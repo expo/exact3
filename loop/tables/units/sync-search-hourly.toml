@@ -1,7 +1,0 @@
-check = "cargo test --release -p exact-sync-search -- --ignored --test-threads=1"
-gate = false
-daily = true
-hourly_seconds = 436
-package = "exact-sync-search"
-block_on_dependency_change = true
-reason = "The search's eight menus to depth 9 and its small one to depth 11 for both logics, the eighteen changed versions refused only at depth, a session's road stopped at every call boundary, a million three-call sequences and the session's allocation counts. One test at a time: the deepest menu holds twenty million states."

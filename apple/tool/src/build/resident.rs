@@ -245,7 +245,7 @@ fn inspect(
     }
     if !canvas.drawers.is_empty() {
         for (node, row) in plan.nodes.iter().enumerate() {
-            if row.node_type == exact_kernel::NodeType::Svg as u8 {
+            if row.node_type == exact_schema::NodeType::Svg as u8 {
                 let message =
                     "this Canvas 2D catalogue has no Svg companion; separate those compositions";
                 admission.push(

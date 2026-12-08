@@ -1,3 +1,0 @@
-[build]
-target-dir = "../../target/layout-protocol"
-rustflags = ["--cfg", "exact_layout_trial", "--check-cfg", "cfg(exact_layout_trial)"]

@@ -254,3 +254,164 @@ fn seeded_invalid_vortex_parameters_are_refused() {
     };
     assert!(bad_d.validate().is_err());
 }
+
+#[test]
+fn vortex_fragment_entries_keep_nothing_in_scratch_memory() {
+    let mut renderer = Renderer::for_post(Capabilities::default(), 1, 1);
+    renderer.add(post!(
+        lit;
+        builtins,
+        AmbientOcclusion,
+        AerialPerspective,
+        VolumetricVortex,
+        Bloom,
+        AgX
+    ));
+    let shader = renderer
+        .shaders()
+        .into_iter()
+        .find(|s| s.name == "post")
+        .expect("assembled post shader");
+    let check_wgsl = |text: &str| -> (Vec<String>, Vec<String>) {
+        let module = naga::front::wgsl::parse_str(text)
+            .unwrap_or_else(|e| panic!("vortex post shader: {}", e.emit_to_string(text)));
+        let info = naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("vortex post shader invalid: {e}"));
+
+        fn aggregate(inner: &naga::TypeInner) -> bool {
+            matches!(
+                inner,
+                naga::TypeInner::Array { .. }
+                    | naga::TypeInner::Struct { .. }
+                    | naga::TypeInner::Matrix { .. }
+            )
+        }
+        fn check_fn(
+            module: &naga::Module,
+            f: &naga::Function,
+            finfo: &naga::valid::FunctionInfo,
+            at: &str,
+            found: &mut Vec<String>,
+        ) {
+            for (_, local) in f.local_variables.iter() {
+                if aggregate(&module.types[local.ty].inner) {
+                    found.push(format!(
+                        "{at}: local `{}` is an aggregate",
+                        local.name.as_deref().unwrap_or("?")
+                    ));
+                }
+            }
+            for (_, expr) in f.expressions.iter() {
+                if let naga::Expression::Access { base, .. } = expr {
+                    let inner = finfo[*base].ty.inner_with(&module.types);
+                    let is_agg = match inner {
+                        naga::TypeInner::Pointer { base, space }
+                            if matches!(
+                                space,
+                                naga::AddressSpace::Function
+                                    | naga::AddressSpace::Private
+                                    | naga::AddressSpace::WorkGroup
+                            ) =>
+                        {
+                            aggregate(&module.types[*base].inner)
+                        }
+                        other => aggregate(other),
+                    };
+                    if is_agg {
+                        found.push(format!("{at}: aggregate indexed at run time"));
+                    }
+                }
+            }
+        }
+        fn collect_calls(block: &naga::Block, out: &mut Vec<naga::Handle<naga::Function>>) {
+            for stmt in block.iter() {
+                match stmt {
+                    naga::Statement::Call { function, .. } => out.push(*function),
+                    naga::Statement::Block(b) => collect_calls(b, out),
+                    naga::Statement::If { accept, reject, .. } => {
+                        collect_calls(accept, out);
+                        collect_calls(reject, out);
+                    }
+                    naga::Statement::Loop {
+                        body, continuing, ..
+                    } => {
+                        collect_calls(body, out);
+                        collect_calls(continuing, out);
+                    }
+                    naga::Statement::Switch { cases, .. } => {
+                        for c in cases {
+                            collect_calls(&c.body, out);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let mut checked = Vec::new();
+        let mut found = Vec::new();
+        for (idx, entry) in module.entry_points.iter().enumerate() {
+            if entry.stage != naga::ShaderStage::Fragment {
+                continue;
+            }
+            checked.push(entry.name.clone());
+            check_fn(
+                &module,
+                &entry.function,
+                info.get_entry_point(idx),
+                &entry.name,
+                &mut found,
+            );
+            let mut stack = Vec::new();
+            let mut seen = std::collections::HashSet::new();
+            collect_calls(&entry.function.body, &mut stack);
+            while let Some(fh) = stack.pop() {
+                if !seen.insert(fh) {
+                    continue;
+                }
+                let f = &module.functions[fh];
+                let label = format!("{} > {}", entry.name, f.name.as_deref().unwrap_or("?"));
+                check_fn(&module, f, &info[fh], &label, &mut found);
+                collect_calls(&f.body, &mut stack);
+            }
+        }
+        (checked, found)
+    };
+    let (checked, found) = check_wgsl(&shader.text);
+    for name in ["vortex_raymarch", "vortex_composite", "vortex_single"] {
+        assert!(
+            checked.iter().any(|e| e == name),
+            "missing fragment entry {name}: {checked:?}"
+        );
+    }
+    assert!(
+        found.is_empty(),
+        "vortex post entries kept scratch memory: {found:#?}"
+    );
+    let seeded = shader.text.replacen(
+        "fn vortex_raymarch(in: VortexVertex) -> @location(0) vec4f {\n",
+        "fn vortex_raymarch(in: VortexVertex) -> @location(0) vec4f {\n    var spilled: array<vec4f, 8>;\n    for (var si = 0u; si < 8u; si++) { spilled[si] = post_payloads[in.payload].before[si]; }\n    if (spilled[in.payload & 7u].x < -1e30) { return vec4f(0.0); }\n",
+        1,
+    );
+    assert_ne!(
+        seeded, shader.text,
+        "seed anchor must match vortex_raymarch"
+    );
+    let (_, seeded_found) = check_wgsl(&seeded);
+    assert!(
+        seeded_found
+            .iter()
+            .any(|m| m.starts_with("vortex_raymarch:") && m.contains("local `spilled`")),
+        "seeded local array in vortex_raymarch was not refused: {seeded_found:#?}"
+    );
+    assert!(
+        seeded_found
+            .iter()
+            .any(|m| m.starts_with("vortex_raymarch:") && m.contains("indexed at run time")),
+        "seeded runtime index in vortex_raymarch was not refused: {seeded_found:#?}"
+    );
+}

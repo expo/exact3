@@ -380,7 +380,7 @@ pub fn tag(name: &str) -> Option<Tag> {
         // @ref LLP 1153 D7 — HTML's table and description list (`tables.rs`).
         "table" | "caption" | "thead" | "tbody" | "tfoot" | "tr" | "th" | "td" | "dl" | "dt"
         | "dd" => crate::tables::tag(name),
-        _ => { #[cfg(exact_layout_trial)] return crate::layout_trial::tag(name); #[cfg(not(exact_layout_trial))] return None; },
+        _ => return None,
     })
 }
 pub(crate) fn paragraph(tag: &str) -> bool {

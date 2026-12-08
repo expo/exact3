@@ -1,9 +1,0 @@
-check = "cargo test -p tui-fire"
-measured_ms = 200
-budget_ms = 1000
-readings_ms = [200, 200, 200, 200, 200]
-
-gate = true
-package = "tui-fire"
-paths = ["apps/tui-fire", "host/terminal"]
-reason = "Precompiled DOOM Fire plan and product-scoped terminal links with VT100 half-block integration suite."

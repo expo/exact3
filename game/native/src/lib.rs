@@ -26,6 +26,8 @@ mod durable;
 pub mod held;
 #[cfg(target_os = "macos")]
 pub mod metal;
+#[cfg(debug_assertions)]
+pub mod reload;
 mod screens;
 mod shelf;
 mod start;
@@ -148,6 +150,9 @@ pub struct Command {
     pub window: bool,
     #[doc(hidden)]
     pub seed: Option<Seed>,
+    /// Development-only `O14` stdio reload controller (`LLP 1183.009`, `LLP 1229` D4 Slice 3).
+    #[cfg(debug_assertions)]
+    pub reload_stdio: bool,
 }
 
 const USAGE: &str = "fix: use --held [--window] [--ticks N] [--input FILE] [--screenshot PNG] [--report JSON] [--frames FILE] [--hash] [--save FILE] [--load FILE], --offscreen, --seconds T, --size WxH, --scale S";
@@ -173,6 +178,8 @@ impl Command {
                 "--seed" if cfg!(debug_assertions) => {
                     c.seed = Some(Seed::named(&value()?).ok_or_else(bad)?)
                 }
+                #[cfg(debug_assertions)]
+                "--reload-stdio" => c.reload_stdio = true,
                 "--ticks" => c.ticks = value()?.parse().map_err(|_| bad())?,
                 "--input" => c.input = Some(value()?.into()),
                 "--screenshot" => c.screenshot = Some(value()?.into()),
@@ -274,6 +281,10 @@ fn run_command<E: Executor, G: Game<Args: Send>>(
     started: Instant,
     overlay: Option<Box<dyn Overlay>>,
 ) -> Result<(), String> {
+    #[cfg(debug_assertions)]
+    if command.reload_stdio {
+        return reload::run_stdio::<E, G>(&options, &command);
+    }
     match command {
         Command { held: true, .. } if !command.window => held::run_with::<E, G>(&options, &command)
             .and_then(|(mut world, drawn)| held::write(&command, &mut world, &drawn))

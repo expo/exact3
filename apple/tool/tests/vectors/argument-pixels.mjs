@@ -4,14 +4,14 @@ import {readFileSync, writeFileSync, existsSync, rmSync, mkdtempSync} from 'node
 import {resolve} from 'node:path';
 import {cdpBrowser} from '../../../../tools/browser/launch.mjs';
 import {decodePng} from '../../../../tools/browser/png.mjs';
-import {trial} from '../../../../trials/vectors/browser.mjs';
+import {publishWeb} from './oracle.mjs';
 import {pixelRuntime, pixelDevices} from './runtime.mjs';
 const runtime = pixelRuntime();
 const root = resolve(import.meta.dir,'../../../..');
 const run = (program,args) => execFileSync(program,args,{cwd:root,encoding:'utf8',maxBuffer:1<<28}).trim();
 const sim = (...args) => run('xcrun',['simctl',...args]);
 const out = resolve(mkdtempSync(resolve(root,'target/parameterized-vector-web-')),'site');
-trial('web','../../target/parameterized-vector-arguments-chrome',out);
+publishWeb('target/parameterized-vector-arguments-chrome',out);
 const server = Bun.serve({port:0,fetch(request) {
   const name = new URL(request.url).pathname.replace(/^\//,'') || 'index.html';
   return new Response(Bun.file(resolve(out,name)));

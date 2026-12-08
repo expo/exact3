@@ -1078,7 +1078,7 @@ fn kept_windows_and_eager_regions_refuse_in_authored_order() {
                 } else {
                     p.node(parent).bindings.iter().any(|id| {
                         let b = p.binding(id);
-                        b.id == exact_kernel::PropId::TestId as u16
+                        b.id == exact_schema::PropId::TestId as u16
                             && crate::literal_value(&p, &b) == Some(Value::str(name))
                     })
                 }
