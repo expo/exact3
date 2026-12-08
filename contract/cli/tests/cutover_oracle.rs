@@ -352,7 +352,23 @@ fn dry_run_scnf_census_over_corpus_and_apps() {
             }
             total_bodies += 1;
             match check_scnf(&plan, code) {
-                Ok(_) => scnf_ok += 1,
+                Ok(_) => {
+                    scnf_ok += 1;
+                    let folded = exact_plan::cfg_fold::fold(&plan, code).unwrap_or_else(|e| {
+                        panic!(
+                            "{name} [{}:{}]: cfg_fold failed on SCNF-valid body: {e:?}",
+                            code.offset, code.len
+                        )
+                    });
+                    let roundtrip = exact_plan::cfg_fold::emit(&folded);
+                    assert_eq!(
+                        roundtrip.as_slice(),
+                        plan.code(code),
+                        "{name} [{}:{}]: emit(cfg_fold(code)) != code",
+                        code.offset,
+                        code.len
+                    );
+                }
                 Err(err) => {
                     let kind = match &err {
                         ScnfError::Empty => "Empty",

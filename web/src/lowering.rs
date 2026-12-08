@@ -4,9 +4,13 @@ use crate::{
     expr::{self, Disposition, Helpers},
     plan::Plan,
 };
+use exact_plan::cfg_fold::{fold, CfgBlock, CfgExpr, CfgExprKind, CfgStmtKind};
 use exact_plan::{Code, Opcode, Stdlib, TypeKind, Value};
 use exact_runner::machine::Instruction;
 use std::{collections::BTreeSet, rc::Rc};
+
+#[path = "lowering_legacy.rs"]
+mod legacy;
 
 type Args = Vec<Rc<Expr>>;
 type Checked<T> = Result<T, String>;
@@ -421,17 +425,11 @@ pub(crate) fn refusals(plan: &Plan, code: Code, first: String) -> String {
 }
 
 #[derive(Clone, Default)]
-struct Frame {
-    stack: Args,
+struct LowerState {
     locals: Args,
     checks: Args,
     staging: Vec<Stage>,
-}
-
-struct Choice {
-    test: Rc<Expr>,
-    other: usize,
-    start: Frame,
+    writes: Vec<(u32, Expr)>,
 }
 
 fn temporary(used: &mut BTreeSet<usize>, mut pc: usize) -> usize {
@@ -439,67 +437,6 @@ fn temporary(used: &mut BTreeSet<usize>, mut pc: usize) -> usize {
         pc += 1;
     }
     pc
-}
-
-impl Frame {
-    fn merge(
-        &mut self,
-        test: &Rc<Expr>,
-        mut yes: Frame,
-        prefix: (usize, usize),
-        pc: usize,
-        used: &mut BTreeSet<usize>,
-    ) -> Checked<()> {
-        let no_checks = all(self.checks.split_off(prefix.0));
-        self.checks.extend(branch_check(
-            test,
-            all(yes.checks.split_off(prefix.0)),
-            no_checks,
-        ));
-        let (mut yes_stages, mut no_stages) = (
-            yes.staging.split_off(prefix.1),
-            self.staging.split_off(prefix.1),
-        );
-        let staged = !yes_stages.is_empty() || !no_stages.is_empty();
-        for (no_arm, yes_arm) in [(&mut self.stack, yes.stack), (&mut self.locals, yes.locals)] {
-            if no_arm.len() != yes_arm.len() {
-                return Err("conditional arms need equal stack and local shapes".into());
-            }
-            for (no, yes) in no_arm.iter_mut().zip(yes_arm) {
-                if Rc::ptr_eq(no, &yes) {
-                    continue;
-                }
-                let choice = Rc::new(Expr::Choose(test.clone(), yes.clone(), no.clone()));
-                *no = if staged {
-                    let id = temporary(used, pc);
-                    yes_stages.push(Stage::Value(id, (*yes).clone()));
-                    no_stages.push(Stage::Value(id, (**no).clone()));
-                    Rc::new(Expr::Temporary(id, choice))
-                } else {
-                    choice
-                };
-            }
-        }
-        if staged {
-            self.staging
-                .push(Stage::Branch(test.clone(), yes_stages, no_stages));
-        }
-        Ok(())
-    }
-}
-
-fn pop(stack: &mut Args) -> Checked<Rc<Expr>> {
-    stack
-        .pop()
-        .ok_or_else(|| "expression stack underflow".into())
-}
-
-fn operands(stack: &mut Args, count: usize) -> Checked<Args> {
-    let start = stack
-        .len()
-        .checked_sub(count)
-        .ok_or("expression stack underflow")?;
-    Ok(stack.split_off(start))
 }
 
 fn call(plan: &Plan, f: Stdlib, args: Args) -> Expr {
@@ -519,6 +456,262 @@ fn call(plan: &Plan, f: Stdlib, args: Args) -> Expr {
     Expr::Function(f, args)
 }
 
+#[allow(clippy::too_many_arguments)]
+fn lower_block(
+    plan: &Plan,
+    block: &CfgBlock,
+    args: &[Expr],
+    depth: usize,
+    checked: bool,
+    in_branch: bool,
+    used: &mut BTreeSet<usize>,
+    st: &mut LowerState,
+) -> Checked<Option<Rc<Expr>>> {
+    if block.aborted {
+        return Err("AbortTurn lowering".into());
+    }
+    let routed = plan.router.is_some();
+    for stmt in &block.stmts {
+        match &stmt.kind {
+            CfgStmtKind::BindLocal(_, _, value) => {
+                let v = lower_expr(plan, value, args, depth, checked, in_branch, used, st)?;
+                if routed {
+                    st.checks.extend(v.extent_check());
+                }
+                st.locals.push(v);
+            }
+            CfgStmtKind::DropLocal(_) => {
+                st.locals.pop().ok_or("unbound local")?;
+            }
+            CfgStmtKind::StoreSlot(id, value) => {
+                if !scalar_slot(plan, id.0) {
+                    return Err("non-scalar or persisted active state".into());
+                }
+                if in_branch {
+                    return Err("StoreSlot lowering (write inside a conditional arm)".into());
+                }
+                let v = lower_expr(plan, value, args, depth, checked, in_branch, used, st)?;
+                if checked {
+                    st.staging.push(Stage::Write(st.writes.len()));
+                }
+                st.writes.push((id.0, (*v).clone()));
+            }
+            CfgStmtKind::StoreLocal(..) => return Err("StoreLocal lowering".into()),
+            CfgStmtKind::Send(..) => return Err("Send lowering".into()),
+            CfgStmtKind::Command(..) => return Err("Command lowering".into()),
+            CfgStmtKind::Refresh(..) => return Err("Refresh lowering".into()),
+            CfgStmtKind::Pop(_) => return Err("Pop lowering".into()),
+            CfgStmtKind::If(..) | CfgStmtKind::IfElse(..) => {
+                return Err("JumpIfFalse lowering".into());
+            }
+            CfgStmtKind::IfSome(..) => return Err("JumpIfNone lowering".into()),
+        }
+    }
+    match &block.result {
+        Some(expr) => Ok(Some(lower_expr(
+            plan, expr, args, depth, checked, in_branch, used, st,
+        )?)),
+        None => Ok(None),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lower_expr(
+    plan: &Plan,
+    expr: &CfgExpr,
+    args: &[Expr],
+    depth: usize,
+    checked: bool,
+    in_branch: bool,
+    used: &mut BTreeSet<usize>,
+    st: &mut LowerState,
+) -> Checked<Rc<Expr>> {
+    let routed = plan.router.is_some();
+    let value = match &expr.kind {
+        CfgExprKind::Number(n) => {
+            if !n.is_finite() {
+                return Err("nonfinite literal".into());
+            }
+            Expr::Number(*n)
+        }
+        CfgExprKind::Str(id) => Expr::Text(plan.str(*id).into()),
+        CfgExprKind::Bool(b) => Expr::Bool(*b),
+        CfgExprKind::Unit => Expr::Unit,
+        CfgExprKind::None => Expr::Option(None),
+        CfgExprKind::Some(inner) => {
+            let v = lower_expr(plan, inner, args, depth, checked, in_branch, used, st)?;
+            if v.option() {
+                return Err("Some lowering (nested option)".into());
+            }
+            Expr::Option(Some(v))
+        }
+        CfgExprKind::LoadSlot(id) => {
+            if !scalar_slot(plan, id.0) {
+                return Err("non-scalar or persisted active state".into());
+            }
+            Expr::Slot(id.0)
+        }
+        CfgExprKind::LoadParam(i) => args
+            .get(*i as usize)
+            .cloned()
+            .ok_or("unbound action parameter")?,
+        CfgExprKind::LoadDerive(id) => {
+            let derive = &plan.derives[id.0 as usize];
+            let body = lower_at(plan, derive.body, args, depth + 1, checked, used)?;
+            if !body.writes.is_empty() {
+                return Err("derive writes state".into());
+            }
+            st.checks.extend(body.checks);
+            st.staging.extend(body.staging);
+            body.value
+        }
+        CfgExprKind::LoadLocal(_, slot) => {
+            return st
+                .locals
+                .get(*slot as usize)
+                .cloned()
+                .ok_or_else(|| "unbound local".into());
+        }
+        CfgExprKind::Let(_, _, bound, body) => {
+            let v = lower_expr(plan, bound, args, depth, checked, in_branch, used, st)?;
+            if routed {
+                st.checks.extend(v.extent_check());
+            }
+            st.locals.push(v);
+            let res = lower_block(plan, body, args, depth, checked, in_branch, used, st)?;
+            st.locals.pop().ok_or("unbound local")?;
+            return res.ok_or_else(|| "one expression result required".into());
+        }
+        CfgExprKind::IfElse(cond, then_b, else_b) => {
+            let test = lower_expr(plan, cond, args, depth, checked, in_branch, used, st)?;
+            let check_base = st.checks.len();
+            let stage_base = st.staging.len();
+            let saved_locals = st.locals.clone();
+            let yes = lower_block(plan, then_b, args, depth, checked, true, used, st)?
+                .ok_or("conditional arms need equal stack and local shapes")?;
+            let yes_checks = all(st.checks.split_off(check_base));
+            let mut yes_stages = st.staging.split_off(stage_base);
+            st.locals = saved_locals;
+            let no = lower_block(plan, else_b, args, depth, checked, true, used, st)?
+                .ok_or("conditional arms need equal stack and local shapes")?;
+            let no_checks = all(st.checks.split_off(check_base));
+            let mut no_stages = st.staging.split_off(stage_base);
+            st.checks.extend(branch_check(&test, yes_checks, no_checks));
+            let staged = !yes_stages.is_empty() || !no_stages.is_empty();
+            let out = if Rc::ptr_eq(&yes, &no) {
+                no
+            } else {
+                let choice = Rc::new(Expr::Choose(test.clone(), yes.clone(), no.clone()));
+                if staged {
+                    let id = temporary(used, expr.pc);
+                    yes_stages.push(Stage::Value(id, (*yes).clone()));
+                    no_stages.push(Stage::Value(id, (*no).clone()));
+                    Rc::new(Expr::Temporary(id, choice))
+                } else {
+                    choice
+                }
+            };
+            if staged {
+                st.staging.push(Stage::Branch(test, yes_stages, no_stages));
+            }
+            return Ok(out);
+        }
+        CfgExprKind::Call(f, call_args) => {
+            if !callable(*f) {
+                return Err(format!("Call lowering ({f:?})"));
+            }
+            let mut lowered = Vec::with_capacity(call_args.len());
+            for (idx, a) in call_args.iter().enumerate() {
+                if checked
+                    && *f == Stdlib::Length
+                    && idx == 0
+                    && matches!(&a.kind, CfgExprKind::List(items) if items.len() == 1)
+                {
+                    let CfgExprKind::List(items) = &a.kind else {
+                        unreachable!()
+                    };
+                    let item =
+                        lower_expr(plan, &items[0], args, depth, checked, in_branch, used, st)?;
+                    lowered.push(Rc::new(Expr::List(vec![item])));
+                } else {
+                    lowered.push(lower_expr(
+                        plan, a, args, depth, checked, in_branch, used, st,
+                    )?);
+                }
+            }
+            call(plan, *f, lowered)
+        }
+        CfgExprKind::Unary(op, arg) => {
+            if expr::primitive_arity(*op).is_none() {
+                return Err(format!("{op:?} lowering"));
+            }
+            let v = lower_expr(plan, arg, args, depth, checked, in_branch, used, st)?;
+            Expr::Op(*op, vec![v])
+        }
+        CfgExprKind::Binary(op, lhs, rhs) => {
+            if expr::primitive_arity(*op).is_none() {
+                return Err(format!("{op:?} lowering"));
+            }
+            let lv = lower_expr(plan, lhs, args, depth, checked, in_branch, used, st)?;
+            let rv = lower_expr(plan, rhs, args, depth, checked, in_branch, used, st)?;
+            let pair = vec![lv, rv];
+            let bounded = *op == Opcode::Concat && {
+                pair[0]
+                    .text_bound()
+                    .zip(pair[1].text_bound())
+                    .and_then(|(a, b)| a.checked_add(b))
+                    .is_some_and(|bytes| bytes <= exact_plan::strings::MAX_STRING)
+            };
+            let value = if *op == Opcode::Concat && checked && !bounded {
+                Expr::CheckedConcat(pair)
+            } else {
+                if *op == Opcode::Concat && !routed && !checked && !bounded {
+                    st.checks.push(Rc::new(Expr::Fits(pair.clone())));
+                }
+                Expr::Op(*op, pair)
+            };
+            if matches!(value, Expr::CheckedConcat(_))
+                || checked && matches!(op, Opcode::Div | Opcode::Rem)
+            {
+                let id = temporary(used, expr.pc);
+                st.staging.push(Stage::Value(id, value.clone()));
+                Expr::Temporary(id, Rc::new(value))
+            } else {
+                value
+            }
+        }
+        CfgExprKind::WithTail(inner, tail) => {
+            let v = lower_expr(plan, inner, args, depth, checked, in_branch, used, st)?;
+            let tail_block = CfgBlock {
+                stmts: tail.clone(),
+                result: None,
+                aborted: false,
+            };
+            lower_block(plan, &tail_block, args, depth, checked, in_branch, used, st)?;
+            return Ok(v);
+        }
+        CfgExprKind::List(_) => return Err("List lowering".into()),
+        CfgExprKind::Record(..) => return Err("Record lowering".into()),
+        CfgExprKind::Field(..) => return Err("Field lowering".into()),
+        CfgExprKind::LoadResource(_) => return Err("LoadResource lowering".into()),
+        CfgExprKind::LoadItem(_) => return Err("LoadItem lowering".into()),
+        CfgExprKind::LoadIndex(_) => return Err("LoadIndex lowering".into()),
+        CfgExprKind::LoadBound(_) => return Err("LoadBound lowering".into()),
+        CfgExprKind::ResourceStatus(op, _) | CfgExprKind::MutationStatus(op, _) => {
+            return Err(format!("{op:?} lowering"));
+        }
+        CfgExprKind::CollectionStatus(_) => return Err("CollectionStatus lowering".into()),
+        CfgExprKind::CollectionWrite(..) => return Err("CollectionWrite lowering".into()),
+        CfgExprKind::Unwrap(_) | CfgExprKind::UnwrappedValue => {
+            return Err("Unwrap lowering".into());
+        }
+        CfgExprKind::NativeProps(_) => return Err("NativeProps lowering".into()),
+        CfgExprKind::IfSome(..) => return Err("JumpIfNone lowering".into()),
+        CfgExprKind::Callback(op, ..) => return Err(format!("{op:?} lowering")),
+    };
+    Ok(Rc::new(value))
+}
+
 fn lower_at(
     plan: &Plan,
     code: Code,
@@ -530,167 +723,30 @@ fn lower_at(
     if depth > 32 {
         return Err("derive depth above 32".into());
     }
-    let mut frame = Frame::default();
-    let mut choices = Vec::<Choice>::new();
-    let mut joins = Vec::<(usize, Rc<Expr>, Frame, (usize, usize))>::new();
-    let mut writes = Vec::new();
-    let ops = exact_runner::vm::instructions(plan.code(code))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| format!("{e:?}"))?;
-    let routed = plan.router.is_some();
-    for (index, i) in ops.iter().enumerate() {
-        while joins.last().is_some_and(|(end, ..)| *end == i.pc) {
-            let (_, test, yes, prefix) = joins.pop().unwrap();
-            frame.merge(&test, yes, prefix, i.pc, used)?;
-        }
-        // The scalar writer can consume a singleton list directly through length.
-        let list_length = checked
-            && i.op == Opcode::List
-            && i.args[0] == 1
-            && ops.get(index + 1).is_some_and(|next| {
-                next.op == Opcode::Call && next.args[0] == Stdlib::Length as u64
-            });
-        if !list_length {
-            if let Some(why) = known_refusal(plan, i) {
-                return Err(why);
-            }
-        }
-        let id = i.args[0] as u32;
-        let value = match i.op {
-            Opcode::Number => Expr::Number(i.number),
-            Opcode::Str => Expr::Text(plan.str(exact_plan::StrId(id)).into()),
-            Opcode::Bool => Expr::Bool(id != 0),
-            Opcode::Unit => Expr::Unit,
-            Opcode::None => Expr::Option(None),
-            Opcode::Some => {
-                let value = pop(&mut frame.stack)?;
-                if value.option() {
-                    return Err("Some lowering (nested option)".into());
-                }
-                Expr::Option(Some(value))
-            }
-            Opcode::LoadSlot => Expr::Slot(id),
-            Opcode::LoadParam => args
-                .get(id as usize)
-                .cloned()
-                .ok_or("unbound action parameter")?,
-            Opcode::LoadDerive => {
-                let derive = &plan.derives[id as usize];
-                let body = lower_at(plan, derive.body, args, depth + 1, checked, used)?;
-                if !body.writes.is_empty() {
-                    return Err("derive writes state".into());
-                }
-                frame.checks.extend(body.checks);
-                frame.staging.extend(body.staging);
-                body.value
-            }
-            Opcode::BindLocal => {
-                let value = pop(&mut frame.stack)?;
-                if routed {
-                    // Routed snapshots keep their existing local extent checks.
-                    frame.checks.extend(value.extent_check());
-                }
-                frame.locals.push(value);
-                continue;
-            }
-            Opcode::LoadLocal => {
-                frame.stack.push(
-                    frame
-                        .locals
-                        .get(id as usize)
-                        .cloned()
-                        .ok_or("unbound local")?,
-                );
-                continue;
-            }
-            Opcode::DropLocal => {
-                frame.locals.pop().ok_or("unbound local")?;
-                continue;
-            }
-            Opcode::JumpIfFalse => {
-                let test = pop(&mut frame.stack)?;
-                choices.push(Choice {
-                    test,
-                    other: id as usize,
-                    start: frame.clone(),
-                });
-                continue;
-            }
-            Opcode::Jump => {
-                let choice = choices.pop().ok_or("Jump lowering (no conditional)")?;
-                if ops.get(index + 1).map(|next| next.pc) != Some(choice.other)
-                    || id as usize <= choice.other
-                {
-                    return Err("Jump lowering (conditional arms must join forward)".into());
-                }
-                let yes = std::mem::replace(&mut frame, choice.start);
-                joins.push((
-                    id as usize,
-                    choice.test,
-                    yes,
-                    (frame.checks.len(), frame.staging.len()),
-                ));
-                continue;
-            }
-            Opcode::Call => {
-                let f = Stdlib::from_wire(id as u8).ok_or("unknown standard function")?;
-                call(plan, f, operands(&mut frame.stack, f.arity())?)
-            }
-            Opcode::List => Expr::List(operands(&mut frame.stack, id as usize)?),
-            Opcode::StoreSlot => {
-                if !choices.is_empty() || !joins.is_empty() {
-                    return Err("StoreSlot lowering (write inside a conditional arm)".into());
-                }
-                if checked {
-                    frame.staging.push(Stage::Write(writes.len()));
-                }
-                writes.push((id, (*pop(&mut frame.stack)?).clone()));
-                continue;
-            }
-            Opcode::Return if index + 1 == ops.len() => break,
-            op => {
-                let arity = expr::primitive_arity(op).ok_or_else(|| format!("{op:?} lowering"))?;
-                let args = operands(&mut frame.stack, arity)?;
-                let bounded = op == Opcode::Concat && {
-                    args[0]
-                        .text_bound()
-                        .zip(args[1].text_bound())
-                        .and_then(|(a, b)| a.checked_add(b))
-                        .is_some_and(|bytes| bytes <= exact_plan::strings::MAX_STRING)
-                };
-                let value = if op == Opcode::Concat && checked && !bounded {
-                    Expr::CheckedConcat(args)
-                } else {
-                    if op == Opcode::Concat && !routed && !checked && !bounded {
-                        frame.checks.push(Rc::new(Expr::Fits(args.clone())));
-                    }
-                    Expr::Op(op, args)
-                };
-                if matches!(value, Expr::CheckedConcat(_))
-                    || checked && matches!(op, Opcode::Div | Opcode::Rem)
-                {
-                    let id = temporary(used, i.pc);
-                    frame.staging.push(Stage::Value(id, value.clone()));
-                    Expr::Temporary(id, Rc::new(value))
-                } else {
-                    value
-                }
-            }
-        };
-        frame.stack.push(Rc::new(value));
-    }
-    let mut stack = frame.stack;
-    if stack.is_empty() && !writes.is_empty() {
-        stack.push(Rc::new(Expr::Unit));
-    }
-    if stack.len() != 1 || !choices.is_empty() || !joins.is_empty() {
-        return Err("one expression result required".into());
-    }
+    let Ok(folded) = fold(plan, code) else {
+        return legacy::lower_at_legacy(plan, code, args, depth, checked, used);
+    };
+    let mut st = LowerState::default();
+    let result = lower_block(
+        plan,
+        &folded.block,
+        args,
+        depth,
+        checked,
+        false,
+        used,
+        &mut st,
+    )?;
+    let value = match result {
+        Some(v) => (*v).clone(),
+        None if !st.writes.is_empty() => Expr::Unit,
+        None => return Err("one expression result required".into()),
+    };
     Ok(Body {
-        value: (*stack.pop().unwrap()).clone(),
-        writes,
-        checks: frame.checks,
-        staging: frame.staging,
+        value,
+        writes: st.writes,
+        checks: st.checks,
+        staging: st.staging,
         temporaries: used.iter().copied().collect(),
     })
 }

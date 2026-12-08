@@ -976,3 +976,104 @@ component App {{
         );
     }
 }
+
+#[test]
+fn cfg_fold_lowers_store_local_and_abort_turn_to_web_js() {
+    use exact_plan::asm::Asm;
+    use exact_plan::{Opcode, SlotsId};
+
+    let mut plan = contract::compile(
+        r#"component App
+  state a = false
+  state b = false
+  state x = 10
+  action run
+    x = x + 1
+  view
+    column
+      button "Run" press=run
+      text `${a}/${b}/${x}`
+"#,
+    )
+    .expect("compile fixture");
+
+    let slot_of = |p: &exact_plan::Plan, name: &str| {
+        SlotsId(
+            p.slots
+                .iter()
+                .position(|s| p.str(s.name) == name)
+                .expect("slot") as u32,
+        )
+    };
+    let a = slot_of(&plan, "a");
+    let b = slot_of(&plan, "b");
+    let x = slot_of(&plan, "x");
+
+    let mut asm = Asm::new();
+    let ok_guard = asm.label();
+    let skip_a = asm.label();
+    let skip_b = asm.label();
+    let skip_store = asm.label();
+    asm.load_slot(x)
+        .bind_local()
+        .bool(false)
+        .bind_local()
+        .load_slot(a)
+        .simple(Opcode::Not)
+        .jump_if_false(ok_guard)
+        .abort_turn()
+        .place(ok_guard)
+        .load_slot(a)
+        .jump_if_false(skip_a)
+        .number(1.0)
+        .store_local(0)
+        .bool(true)
+        .store_local(1)
+        .place(skip_a)
+        .load_slot(b)
+        .jump_if_false(skip_b)
+        .load_local(0)
+        .number(1.0)
+        .simple(Opcode::Add)
+        .store_local(0)
+        .bool(true)
+        .store_local(1)
+        .place(skip_b)
+        .load_local(1)
+        .jump_if_false(skip_store)
+        .load_local(0)
+        .store_slot(x)
+        .place(skip_store)
+        .drop_local()
+        .drop_local();
+    let bytes = asm.finish();
+    let offset = plan.code.len() as u32;
+    let mut pool = plan.code.to_vec();
+    pool.extend_from_slice(&bytes);
+    plan.code = std::borrow::Cow::Owned(pool);
+    let code = exact_plan::Code {
+        offset,
+        len: bytes.len() as u32,
+    };
+    plan.actions[0].body = code;
+
+    let web_plan = crate::plan::Plan::new(&plan);
+    let mut scope = crate::expr::Scope::default();
+    scope.turns = true;
+    let js = crate::expr::lower(&web_plan, code, &scope)
+        .expect("cfg_fold emitter must lower StoreLocal + AbortTurn turns");
+    assert!(js.contains("let l0="), "expected mutable local l0 in: {js}");
+    assert!(
+        js.contains("let l1=false;"),
+        "expected mutable local l1 in: {js}"
+    );
+    assert!(js.contains("l0=1;"), "expected StoreLocal write in: {js}");
+    assert!(
+        js.contains("throw Error('TurnAborted');"),
+        "expected AbortTurn throw in: {js}"
+    );
+    assert!(
+        js.contains("if(l1){write("),
+        "expected exact-write-set epilogue in: {js}"
+    );
+}

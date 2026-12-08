@@ -18,6 +18,8 @@ mod alternatives;
 mod analysis;
 #[path = "expr_calls.rs"]
 mod calls;
+#[path = "expr_cfg.rs"]
+mod cfg;
 #[path = "expr_print.rs"]
 mod printer;
 #[path = "expr_script.rs"]
@@ -623,6 +625,11 @@ fn lower_checked(
     traps: &mut bool,
     mut navigation: Option<&mut Navigation<'_>>,
 ) -> Checked<Entry> {
+    if errors.is_none() && !scope.authored_data.enabled() {
+        if let Ok(folded) = exact_plan::cfg_fold::fold(plan, code) {
+            return cfg::lower_cfg_body(plan, &folded, code, scope, traps, navigation);
+        }
+    }
     let (mut stack, mut locals, mut choices) = (Vec::<Entry>::new(), Vec::<Entry>::new(), vec![]);
     let mut statements = String::new();
     let mut projected_record = false;

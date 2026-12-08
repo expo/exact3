@@ -138,15 +138,17 @@ pub struct ScnfSummary {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct Inst {
-    pc: usize,
-    next_pc: usize,
-    op: Opcode,
-    arg0: u32,
-    arg1: u32,
+pub(crate) struct Inst {
+    pub(crate) pc: usize,
+    pub(crate) next_pc: usize,
+    pub(crate) op: Opcode,
+    pub(crate) arg0: u32,
+    pub(crate) arg1: u32,
+    pub(crate) args: [u32; 3],
+    pub(crate) number: f64,
 }
 
-fn decode_insts(bytes: &[u8]) -> Result<Vec<Inst>, ScnfError> {
+pub(crate) fn decode_insts(bytes: &[u8]) -> Result<Vec<Inst>, ScnfError> {
     if bytes.is_empty() {
         return Err(ScnfError::Empty);
     }
@@ -157,6 +159,7 @@ fn decode_insts(bytes: &[u8]) -> Result<Vec<Inst>, ScnfError> {
         let b = r.u8().map_err(|_| ScnfError::MalformedBytecode { pc })?;
         let op = Opcode::from_wire(b).ok_or(ScnfError::MalformedBytecode { pc })?;
         let mut args = [0u32; 3];
+        let mut number = 0.0;
         for (i, operand) in op.operands().iter().enumerate() {
             let val = match operand {
                 Operand::U8 | Operand::Enum(_) => {
@@ -169,7 +172,7 @@ fn decode_insts(bytes: &[u8]) -> Result<Vec<Inst>, ScnfError> {
                     r.u32().map_err(|_| ScnfError::MalformedBytecode { pc })?
                 }
                 Operand::F64 => {
-                    let _ = r.f64().map_err(|_| ScnfError::MalformedBytecode { pc })?;
+                    number = r.f64().map_err(|_| ScnfError::MalformedBytecode { pc })?;
                     0
                 }
             };
@@ -188,9 +191,37 @@ fn decode_insts(bytes: &[u8]) -> Result<Vec<Inst>, ScnfError> {
             op,
             arg0: args[0],
             arg1,
+            args,
+            number,
         });
     }
     Ok(out)
+}
+
+pub(crate) fn resolve_target(
+    insts: &[Inst],
+    pc: usize,
+    target_pc: usize,
+    limit_idx: usize,
+) -> Result<usize, ScnfError> {
+    let limit_pc = if limit_idx < insts.len() {
+        insts[limit_idx].pc
+    } else {
+        insts.last().map_or(0, |i| i.next_pc)
+    };
+    if target_pc <= pc || target_pc > limit_pc {
+        return Err(ScnfError::BackwardOrCrossJump {
+            pc,
+            target: target_pc,
+        });
+    }
+    if target_pc == limit_pc {
+        return Ok(limit_idx);
+    }
+    find_pc(insts, target_pc).ok_or(ScnfError::BackwardOrCrossJump {
+        pc,
+        target: target_pc,
+    })
 }
 
 fn find_pc(insts: &[Inst], target_pc: usize) -> Option<usize> {

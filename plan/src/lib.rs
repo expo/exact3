@@ -37,6 +37,7 @@ pub mod asm;
 #[cfg(not(exact_core_no_std))]
 pub mod builder;
 pub mod bytes;
+pub mod cfg_fold;
 pub mod collection_v7;
 mod entry;
 pub mod i18n;

@@ -110,6 +110,7 @@ grow = [
   [207, "Replace in-place &mut Plan web mutations with sparse read-only WebOverlay deltas and W1 immutability tests (LLP 1228.001 D4.1)."],
   [6, "Handle RegionKind::CollectionEach, CollectionWrite, and CollectionStatus in web opcode/region tables (LLP 1228.001 D2)."],
   [13, "Handle StoreLocal and AbortTurn opcodes in web bytecode readers (LLP 1228.001 S2)."],
+  [1403, "Port web/src/expr.rs (expr_cfg.rs) and web/src/lowering.rs onto plan::cfg_fold with O(1) local_uses and StoreLocal/AbortTurn JS lowering, isolating transitional non-SCNF fallbacks for 1228.003 S4 deletion (LLP 1228.001 S3)."],
 ]
 
 [[piece]]
