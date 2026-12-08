@@ -1,6 +1,7 @@
 use relaunch from "@exact/desktop-shell"
+
 component App
-  action go
+  action restart
     relaunch()
   view
-    text "Desktop"
+    button "Restart" press=restart

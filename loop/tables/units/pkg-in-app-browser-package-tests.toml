@@ -1,8 +1,0 @@
-check = "cargo test -p exact-pkg-in-app-browser"
-measured_ms = 413
-budget_ms = 900
-readings_ms = [384, 361, 385, 413, 408]
-
-gate = true
-
-package = "exact-pkg-in-app-browser"

@@ -2328,68 +2328,19 @@ dependencies = [
  "exact-module-doubles",
  "exact-module-receipts",
  "exact-module-schema",
- "exact-pkg-age-range",
- "exact-pkg-alarms",
- "exact-pkg-app-icon",
- "exact-pkg-attestation",
- "exact-pkg-audio",
  "exact-pkg-auth-session",
  "exact-pkg-background",
- "exact-pkg-bluetooth",
- "exact-pkg-calendar",
- "exact-pkg-calls",
  "exact-pkg-clipboard",
- "exact-pkg-compose",
- "exact-pkg-contacts",
- "exact-pkg-convex",
- "exact-pkg-desktop-shell",
- "exact-pkg-desktop-update",
- "exact-pkg-desktop-window",
  "exact-pkg-device",
- "exact-pkg-gamepad",
- "exact-pkg-geocoding",
- "exact-pkg-global-shortcuts",
- "exact-pkg-haptics",
- "exact-pkg-health",
- "exact-pkg-hid",
- "exact-pkg-in-app-browser",
  "exact-pkg-keyboard",
- "exact-pkg-language-model",
  "exact-pkg-local-auth",
- "exact-pkg-local-network",
  "exact-pkg-local-server",
- "exact-pkg-location",
- "exact-pkg-maps",
  "exact-pkg-media",
- "exact-pkg-midi",
- "exact-pkg-model-viewer",
- "exact-pkg-nfc",
  "exact-pkg-notifications",
  "exact-pkg-oauth",
- "exact-pkg-passkeys",
- "exact-pkg-payments",
  "exact-pkg-photos",
- "exact-pkg-print",
- "exact-pkg-process",
- "exact-pkg-purchases",
- "exact-pkg-quick-actions",
- "exact-pkg-reading",
- "exact-pkg-screen-capture",
- "exact-pkg-search-index",
- "exact-pkg-sensors",
- "exact-pkg-serial",
- "exact-pkg-shader",
  "exact-pkg-sign-in",
- "exact-pkg-speech-recognition",
- "exact-pkg-speech-synthesis",
- "exact-pkg-store-review",
- "exact-pkg-store-update",
- "exact-pkg-tracking-consent",
- "exact-pkg-translation",
- "exact-pkg-usb",
- "exact-pkg-vision",
  "exact-pkg-webview",
- "exact-pkg-webview-automation",
  "exact-subtle-crypto",
  "serde",
  "serde_json",
@@ -2403,21 +2354,6 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "toml 0.8.23",
-]
-
-[[package]]
-name = "exact-module-vertical-slice"
-version = "0.1.0"
-dependencies = [
- "exact-engine-api",
- "exact-module-door",
- "exact-module-doubles",
- "exact-module-receipts",
- "exact-module-schema",
- "exact-plan",
- "exact-session-verify",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -2519,61 +2455,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "exact-pkg-age-range"
-version = "0.1.0"
-dependencies = [
- "exact-module-door",
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-alarms"
-version = "0.1.0"
-dependencies = [
- "exact-module-door",
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-app-icon"
-version = "0.1.0"
-dependencies = [
- "exact-module-door",
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-attestation"
-version = "0.1.0"
-dependencies = [
- "exact-module-door",
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-audio"
-version = "0.1.0"
-dependencies = [
- "exact-module-door",
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "exact-pkg-auth-session"
 version = "0.1.0"
 dependencies = [
@@ -2601,37 +2482,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "exact-pkg-bluetooth"
-version = "0.1.0"
-dependencies = [
- "exact-module-door",
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-calendar"
-version = "0.1.0"
-dependencies = [
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-calls"
-version = "0.1.0"
-dependencies = [
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "exact-pkg-clipboard"
 version = "0.1.0"
 dependencies = [
@@ -2641,69 +2491,6 @@ dependencies = [
  "exact-module-doubles",
  "exact-module-schema",
  "jni",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-compose"
-version = "0.1.0"
-dependencies = [
- "exact-module-door",
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-contacts"
-version = "0.1.0"
-dependencies = [
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-convex"
-version = "0.1.0"
-dependencies = [
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-desktop-shell"
-version = "0.1.0"
-dependencies = [
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-desktop-update"
-version = "0.1.0"
-dependencies = [
- "exact-module-doubles",
- "exact-module-schema",
- "exact-subtle-crypto",
- "serde",
- "serde_json",
- "sha2 0.10.9",
-]
-
-[[package]]
-name = "exact-pkg-desktop-window"
-version = "0.1.0"
-dependencies = [
- "exact-module-door",
- "exact-module-doubles",
- "exact-module-schema",
  "serde",
  "serde_json",
 ]
@@ -2720,91 +2507,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "exact-pkg-gamepad"
-version = "0.1.0"
-dependencies = [
- "exact-module-door",
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-geocoding"
-version = "0.1.0"
-dependencies = [
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-global-shortcuts"
-version = "0.1.0"
-dependencies = [
- "exact-module-door",
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-haptics"
-version = "0.1.0"
-dependencies = [
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-health"
-version = "0.1.0"
-dependencies = [
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-hid"
-version = "0.1.0"
-dependencies = [
- "exact-module-door",
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-in-app-browser"
-version = "0.1.0"
-dependencies = [
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "exact-pkg-keyboard"
-version = "0.1.0"
-dependencies = [
- "exact-module-door",
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-language-model"
 version = "0.1.0"
 dependencies = [
  "exact-module-door",
@@ -2827,17 +2530,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "exact-pkg-local-network"
-version = "0.1.0"
-dependencies = [
- "exact-module-door",
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "exact-pkg-local-server"
 version = "0.1.0"
 dependencies = [
@@ -2852,61 +2544,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "exact-pkg-location"
-version = "0.1.0"
-dependencies = [
- "exact-module-door",
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-maps"
-version = "0.1.0"
-dependencies = [
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "exact-pkg-media"
-version = "0.1.0"
-dependencies = [
- "exact-module-door",
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-midi"
-version = "0.1.0"
-dependencies = [
- "exact-module-door",
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-model-viewer"
-version = "0.1.0"
-dependencies = [
- "exact-module-door",
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-nfc"
 version = "0.1.0"
 dependencies = [
  "exact-module-door",
@@ -2942,135 +2580,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "exact-pkg-passkeys"
-version = "0.1.0"
-dependencies = [
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-payments"
-version = "0.1.0"
-dependencies = [
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "exact-pkg-photos"
 version = "0.1.0"
 dependencies = [
  "exact-module-door",
  "exact-module-doubles",
  "exact-module-receipts",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-print"
-version = "0.1.0"
-dependencies = [
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-process"
-version = "0.1.0"
-dependencies = [
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-purchases"
-version = "0.1.0"
-dependencies = [
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-quick-actions"
-version = "0.1.0"
-dependencies = [
- "exact-module-door",
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-reading"
-version = "0.1.0"
-dependencies = [
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-screen-capture"
-version = "0.1.0"
-dependencies = [
- "exact-module-door",
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-search-index"
-version = "0.1.0"
-dependencies = [
- "exact-module-door",
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-sensors"
-version = "0.1.0"
-dependencies = [
- "exact-module-door",
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-serial"
-version = "0.1.0"
-dependencies = [
- "exact-module-door",
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-shader"
-version = "0.1.0"
-dependencies = [
  "exact-module-schema",
  "serde",
  "serde_json",
@@ -3089,91 +2604,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "exact-pkg-speech-recognition"
-version = "0.1.0"
-dependencies = [
- "exact-module-door",
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-speech-synthesis"
-version = "0.1.0"
-dependencies = [
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-store-review"
-version = "0.1.0"
-dependencies = [
- "exact-module-door",
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-store-update"
-version = "0.1.0"
-dependencies = [
- "exact-module-door",
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-tracking-consent"
-version = "0.1.0"
-dependencies = [
- "exact-module-door",
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-translation"
-version = "0.1.0"
-dependencies = [
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-usb"
-version = "0.1.0"
-dependencies = [
- "exact-module-door",
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-vision"
-version = "0.1.0"
-dependencies = [
- "exact-module-doubles",
- "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "exact-pkg-webview"
 version = "0.1.0"
 dependencies = [
@@ -3181,18 +2611,6 @@ dependencies = [
  "exact-module-doubles",
  "exact-module-receipts",
  "exact-module-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "exact-pkg-webview-automation"
-version = "0.1.0"
-dependencies = [
- "exact-module-door",
- "exact-module-doubles",
- "exact-module-schema",
- "exact-pkg-webview",
  "serde",
  "serde_json",
 ]

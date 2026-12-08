@@ -27,64 +27,42 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 // ---------------------------------------------------------------------------
-// 1. Full 62-package roster, pure HostSupportTable, codegen, and E7 receipts
+// 1. Locked 13-package Beta roster, pure HostSupportTable, codegen, and E7 receipts
 // ---------------------------------------------------------------------------
 
 #[test]
-fn full_62_package_roster_validates_generates_and_builds_pure_host_support_table() {
+fn full_beta_13_package_roster_validates_generates_and_builds_pure_host_support_table() {
     let roster = all_roster_packages();
     assert_eq!(roster.len(), ROSTER_PACKAGE_COUNT);
 
-    // Verify exact LLP 1172.008.000 §2 tier and wave counts.
+    // Verify exact locked Beta-13 tier and wave counts (LLP 1209.003 D1).
     assert_eq!(
         roster
             .iter()
             .filter(|p| p.tier == RosterTier::Tier1A)
             .count(),
-        26
+        12
     );
     assert_eq!(
         roster
             .iter()
             .filter(|p| p.tier == RosterTier::Tier1B)
             .count(),
-        32
+        1
     );
-    assert_eq!(
-        roster
-            .iter()
-            .filter(|p| p.tier == RosterTier::GpuCore)
-            .count(),
-        2
-    );
-    assert_eq!(
-        roster
-            .iter()
-            .filter(|p| p.tier == RosterTier::Tier2)
-            .count(),
-        2
-    );
-
     assert_eq!(
         roster
             .iter()
             .filter(|p| p.wave == RolloutWave::Wave1B)
             .count(),
-        16
+        12
     );
     assert_eq!(
         roster
             .iter()
             .filter(|p| p.wave == RolloutWave::Wave2)
             .count(),
-        27
-    );
-    assert_eq!(
-        roster
-            .iter()
-            .filter(|p| p.wave == RolloutWave::Wave3)
-            .count(),
-        19
+        1
     );
 
     // Unique IDs, clean validation, all-7-target coverage, and multi-target codegen across all 62.
@@ -120,36 +98,33 @@ fn full_62_package_roster_validates_generates_and_builds_pure_host_support_table
     let table_a = build_full_host_support_table().unwrap();
     let table_b = build_full_host_support_table().unwrap();
     assert_eq!(table_a, table_b);
-    assert!(table_a.rows.len() >= 62 * 7);
+    assert!(table_a.rows.len() >= ROSTER_PACKAGE_COUNT * 7);
 
     // Target-projected schema digest isolation: editing Android-only target metadata
     // leaves Apple iOS target_schema_digest untouched (LLP 1172.008 E7).
-    let mut mutated = exact_pkg_alarms::schema();
-    let ios_before = target_schema_digest(&mutated, "default", "alarms", Target::Ios).unwrap();
+    let mut mutated = exact_pkg_clipboard::schema();
+    let ios_before = target_schema_digest(&mutated, "default", "core", Target::Ios).unwrap();
     for ts in &mut mutated.providers[0].targets {
         if ts.target == Target::Android {
             ts.min_os = Some("34".into());
         }
     }
-    let ios_after = target_schema_digest(&mutated, "default", "alarms", Target::Ios).unwrap();
+    let ios_after = target_schema_digest(&mutated, "default", "core", Target::Ios).unwrap();
     assert_eq!(ios_before, ios_after);
 
-    // B1 promotion verification across Unattended, Attended, and PeripheralRig receipts under single signer.
-    let alarms_row = table_a
-        .lookup("@exact/alarms", "default", "alarms", Target::Ios)
+    // B1 promotion verification across Unattended and Attended receipts under single signer.
+    let clipboard_row = table_a
+        .lookup("@exact/clipboard", "default", "core", Target::Ios)
         .unwrap();
     let sign_in_row = table_a
         .lookup("@exact/sign-in", "default", "apple", Target::Ios)
         .unwrap();
-    let usb_row = table_a
-        .lookup("@exact/usb", "default", "usb", Target::Macos)
-        .unwrap();
     let impl_hex = "a".repeat(64);
     let required = vec![
         RequiredSliceCell {
-            package_id: "@exact/alarms".into(),
+            package_id: "@exact/clipboard".into(),
             provider: "default".into(),
-            slice: "alarms".into(),
+            slice: "core".into(),
             target: Target::Ios,
             expected_impl_digest: impl_hex.clone(),
         },
@@ -158,13 +133,6 @@ fn full_62_package_roster_validates_generates_and_builds_pure_host_support_table
             provider: "default".into(),
             slice: "apple".into(),
             target: Target::Ios,
-            expected_impl_digest: impl_hex.clone(),
-        },
-        RequiredSliceCell {
-            package_id: "@exact/usb".into(),
-            provider: "default".into(),
-            slice: "usb".into(),
-            target: Target::Macos,
             expected_impl_digest: impl_hex.clone(),
         },
     ];
@@ -190,11 +158,8 @@ fn full_62_package_roster_validates_generates_and_builds_pure_host_support_table
         commit: "deadbeef".into(),
         record_sha256: "b".repeat(64),
         single_signer_verified: true,
-        unattended_receipts: vec![mk_receipt("@exact/alarms", alarms_row)],
-        verified_attestations: vec![
-            mk_receipt("@exact/sign-in", sign_in_row),
-            mk_receipt("@exact/usb", usb_row),
-        ],
+        unattended_receipts: vec![mk_receipt("@exact/clipboard", clipboard_row)],
+        verified_attestations: vec![mk_receipt("@exact/sign-in", sign_in_row)],
     };
     let verdict = verify_b1_promotion(&table_a, &required, &evidence);
     assert!(
@@ -203,30 +168,30 @@ fn full_62_package_roster_validates_generates_and_builds_pure_host_support_table
         verdict.failures
     );
     assert_eq!(
-        verdict.statuses["@exact/usb:default:usb:macos"],
+        verdict.statuses["@exact/sign-in:default:apple:ios"],
         SliceQualificationStatus::Qualified {
-            receipt_class: ReceiptClass::PeripheralRig
+            receipt_class: ReceiptClass::Attended
         }
     );
 }
 
 // ---------------------------------------------------------------------------
-// 2. E14: 40-capability app per-artifact containment, preflight, toolchain manifest
+// 2. E14: Beta-13 multi-artifact containment, preflight, toolchain manifest
 // ---------------------------------------------------------------------------
 
 #[test]
-fn e14_40_capability_app_per_artifact_containment_and_toolchain_manifest() {
+fn e14_beta_13_capability_app_per_artifact_containment_and_toolchain_manifest() {
     let schemas = all_first_party_schemas();
     let refs: Vec<&ModuleSchema> = schemas.iter().collect();
 
-    // Select 40 iOS-supported first-party packages to build a 40-capability release closure.
+    // Select all iOS-supported locked Beta packages to build a multi-capability release closure.
     let mut main_symbols = Vec::new();
     let mut config_values: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
     let mut acknowledged_privileged = BTreeSet::new();
     let mut chosen_packages = Vec::new();
 
     for schema in &schemas {
-        if chosen_packages.len() >= 40 {
+        if chosen_packages.len() >= ROSTER_PACKAGE_COUNT {
             break;
         }
         // Skip direct-only desktop-update for an AppStore iOS build.
@@ -286,7 +251,7 @@ fn e14_40_capability_app_per_artifact_containment_and_toolchain_manifest() {
         main_symbols.push(sym);
         chosen_packages.push(schema.package_id.clone());
     }
-    assert_eq!(chosen_packages.len(), 40);
+    assert_eq!(chosen_packages.len(), ROSTER_PACKAGE_COUNT);
 
     let plan = AppModulePlan {
         app_id: "com.example.fortycap".into(),
@@ -838,123 +803,9 @@ fn seeded_rfc_properties_release_scan_and_l1_serialized_vs_native_overhead() {
         .iter()
         .any(|g| matches!(g, GrantSpec::Capability { name } if name.contains("camera"))));
 
-    let maps = exact_pkg_maps::schema();
-    let maps_missing_style = AppModulePlan {
-        app_id: "com.example.maps".into(),
-        target: Target::Android,
-        profile: DistributionProfile::Play,
-        embed_mode: EmbedMode::Standalone,
-        selected_providers: BTreeMap::from([("@exact/maps".into(), "maplibre".into())]),
-        config_values: BTreeMap::new(),
-        acknowledged_privileged: BTreeSet::new(),
-        artifacts: vec![ArtifactPlan {
-            kind: ArtifactKind::MainExecutable,
-            id: "App".into(),
-            reached_symbols: vec![SymbolRef::View {
-                package_id: "@exact/maps".into(),
-                name: "MapView".into(),
-            }],
-            link_ahead_slices: vec![],
-            opted_in_activation_roots: vec![],
-        }],
-    };
-    assert!(solve_closure(&[&maps], &maps_missing_style).is_err());
-
-    // Android MapLibre with styleUrl succeeds and links zero Google Maps Maven repos or keys.
-    let mut maps_with_style = maps_missing_style.clone();
-    maps_with_style.config_values.insert(
-        "@exact/maps".into(),
-        BTreeMap::from([(
-            "styleUrl".into(),
-            "https://tiles.example.invalid/style.json".into(),
-        )]),
-    );
-    let ml_closure = solve_closure(&[&maps], &maps_with_style).unwrap();
-    assert!(!ml_closure.contributions.iter().any(
-        |c| matches!(c, BundleContribution::AndroidMavenRepo { url } if url.contains("google"))
-    ));
-
-    // Android opt-in Google Maps succeeds with apiKey alone and needs no MapLibre styleUrl.
-    let mut gm_plan = maps_missing_style;
-    gm_plan
-        .selected_providers
-        .insert("@exact/maps".into(), "google-maps".into());
-    gm_plan.config_values.insert(
-        "@exact/maps".into(),
-        BTreeMap::from([("googleMaps.apiKey".into(), "test-key-123".into())]),
-    );
-    let gm_closure = solve_closure(&[&maps], &gm_plan).unwrap();
-    assert!(gm_closure.contributions.iter().any(
-        |c| matches!(c, BundleContribution::AndroidMavenRepo { url } if url.contains("google"))
-    ));
-
-    // Property: desktop-update-trust (Direct admitted; all 6 store profiles refused).
-    let du = exact_pkg_desktop_update::schema();
-    for profile in [
-        DistributionProfile::AppStore,
-        DistributionProfile::Play,
-        DistributionProfile::Enterprise,
-        DistributionProfile::AppDrop,
-        DistributionProfile::MicrosoftStore,
-        DistributionProfile::Flatpak,
-    ] {
-        let p = AppModulePlan {
-            app_id: "com.example.desk".into(),
-            target: Target::Macos,
-            profile,
-            embed_mode: EmbedMode::Standalone,
-            selected_providers: BTreeMap::new(),
-            config_values: BTreeMap::new(),
-            acknowledged_privileged: BTreeSet::new(),
-            artifacts: vec![ArtifactPlan {
-                kind: ArtifactKind::MainExecutable,
-                id: "Desk".into(),
-                reached_symbols: vec![SymbolRef::Operation {
-                    package_id: "@exact/desktop-update".into(),
-                    name: "checkForUpdates".into(),
-                }],
-                link_ahead_slices: vec![],
-                opted_in_activation_roots: vec![],
-            }],
-        };
-        assert!(solve_closure(&[&du], &p).is_err());
-    }
-
-    // Property: tier2-isolation (@exact/convex and @exact/reading add zero grants/contributions).
-    let convex = exact_pkg_convex::schema();
-    let reading = exact_pkg_reading::schema();
-    let tier2_plan = AppModulePlan {
-        app_id: "com.example.t2".into(),
-        target: Target::Web,
-        profile: DistributionProfile::Direct,
-        embed_mode: EmbedMode::Standalone,
-        selected_providers: BTreeMap::new(),
-        config_values: BTreeMap::new(),
-        acknowledged_privileged: BTreeSet::new(),
-        artifacts: vec![ArtifactPlan {
-            kind: ArtifactKind::MainExecutable,
-            id: "Web".into(),
-            reached_symbols: vec![
-                SymbolRef::Operation {
-                    package_id: "@exact/convex".into(),
-                    name: "syncStatus".into(),
-                },
-                SymbolRef::Operation {
-                    package_id: "@exact/reading".into(),
-                    name: "extractArticle".into(),
-                },
-            ],
-            link_ahead_slices: vec![],
-            opted_in_activation_roots: vec![],
-        }],
-    };
-    let t2_closure = solve_closure(&[&convex, &reading], &tier2_plan).unwrap();
-    assert!(t2_closure.grants.is_empty());
-    assert!(t2_closure.contributions.is_empty());
-
     // E12 release link-map & asset scanner: clean passes; injected forbidden symbol fails.
     scan_release_artifacts(
-        &["_exact_pkg_audio_sequencer", "_ExactModules_CallContext"],
+        &["_exact_pkg_clipboard", "_ExactModules_CallContext"],
         &["PrivacyInfo.xcprivacy", "Metadata.appintents"],
     )
     .unwrap();
@@ -967,21 +818,18 @@ fn seeded_rfc_properties_release_scan_and_l1_serialized_vs_native_overhead() {
         now_ms: 1_000,
         target: Target::Ios,
         provider: "default".into(),
-        grants: BTreeSet::new(),
+        grants: BTreeSet::from(["clipboard.read".into(), "clipboard.write".into()]),
         binding: Binding::Double,
     };
-    let reducer = exact_pkg_alarms::AlarmsReducer;
+    let reducer = exact_pkg_clipboard::ClipboardReducer;
     let steps: Vec<(StepEnv, ReducerInput)> = (0..100u64)
         .map(|i| {
             (
                 env.clone(),
                 ReducerInput::Call {
                     request_id: i + 1,
-                    operation: "scheduleAlarm".into(),
-                    args: BTreeMap::from([
-                        ("id".into(), json!(format!("a-{i}"))),
-                        ("fireAtMs".into(), json!(5_000 + i)),
-                    ]),
+                    operation: "writeText".into(),
+                    args: BTreeMap::from([("text".into(), json!(format!("item-{i}")))]),
                 },
             )
         })
@@ -1009,9 +857,9 @@ fn seeded_rfc_properties_release_scan_and_l1_serialized_vs_native_overhead() {
     let _wire_elapsed = t1.elapsed();
     assert_eq!(st_native, st_wire);
 
-    // Ensure built-in parity link units compose cleanly alongside all 62 packages.
+    // Ensure built-in parity link units compose cleanly alongside all locked Beta packages.
     let table_len = build_full_host_support_table().unwrap().rows.len();
-    assert!(table_len >= 434);
+    assert!(table_len >= ROSTER_PACKAGE_COUNT * 7);
     assert!(exact_builtins_parity::dispatch_open_url(
         "https://exact.dev",
         &BTreeSet::from(["https".to_string()]),
@@ -1031,7 +879,7 @@ fn seeded_rfc_properties_release_scan_and_l1_serialized_vs_native_overhead() {
 }
 
 #[test]
-fn exported_declarations_match_all_62_schemas_without_drift() {
+fn exported_declarations_match_all_13_schemas_without_drift() {
     let dir = Path::new(DECLARATIONS_DIR);
     let schemas = all_first_party_schemas();
     let count = sync_declarations(&schemas, false)
@@ -1078,35 +926,61 @@ fn seeded_declaration_drift_refuses_mutated_operation_result() {
 }
 
 #[test]
-fn optional_icon_answer_uses_the_doors_null_or_bare_value_shape() {
+fn optional_answer_uses_the_doors_null_or_bare_value_shape() {
     use exact_module_door::{
         lease::HostCoordinatorRegistry, CallOrigin, DoorError, ModuleDoor, PermissionState,
     };
-    use exact_module_doubles::ReducerEffect;
 
-    let schema = exact_pkg_app_icon::schema();
+    let mut schema = exact_pkg_device::schema();
+    schema.operations.push(OperationDecl {
+        name: "optionalLabel".into(),
+        slice: schema.slices[0].name.clone(),
+        affinity: ExecutionAffinity::Pool,
+        sync_from_owner: false,
+        args: vec![],
+        result: TypeRef::Option {
+            inner: Box::new(TypeRef::String {
+                max_bytes: Some(64),
+            }),
+        },
+        errors: vec![],
+        resources: vec![],
+        coordinators: vec![],
+        contention: ContentionPolicy::Queue,
+        retain_lease_across_callbacks: false,
+        callbacks: vec![],
+        durable: None,
+        grants: vec![],
+        requires_user_activation: false,
+        requires_foreground: false,
+        doc: String::new(),
+    });
     let exported: serde_json::Value =
         serde_json::from_str(&export_declaration_json(&schema).unwrap()).unwrap();
-    let answer = &exported["operations"][0];
-    assert_eq!(answer["name"], "getIcon");
+    let answer = exported["operations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|op| op["name"] == "optionalLabel")
+        .unwrap();
     assert_eq!(answer["answers"], "option<string>");
     let exported_result: TypeRef = serde_json::from_value(answer["result"].clone()).unwrap();
-    let icon = schema
+    let op = schema
         .operations
         .iter()
-        .find(|op| op.name == "getIcon")
+        .find(|op| op.name == "optionalLabel")
         .unwrap();
-    assert_eq!(icon.result, exported_result);
-    assert!(exported["shapes"].get("GetIconResult").is_none());
+    assert_eq!(op.result, exported_result);
 
     let package = &schema.package_id.clone();
+    let slice_name = schema.slices[0].name.clone();
     let mut door =
         ModuleDoor::new(1, 1, Target::Ios, vec![schema], Default::default(), false).unwrap();
     door.bind_package(
         package,
         "default",
         Binding::Double,
-        BTreeSet::from(["icon".into()]),
+        BTreeSet::from([slice_name]),
         true,
         PermissionState::Granted,
     )
@@ -1117,7 +991,7 @@ fn optional_icon_answer_uses_the_doors_null_or_bare_value_shape() {
             .admit_call(
                 &mut coordinators,
                 package,
-                "getIcon",
+                "optionalLabel",
                 &BTreeMap::new(),
                 1,
                 CallOrigin::App,
@@ -1137,40 +1011,8 @@ fn optional_icon_answer_uses_the_doors_null_or_bare_value_shape() {
         }
         result
     };
-    let reducer = exact_pkg_app_icon::AppIconReducer;
-    let env = StepEnv {
-        now_ms: 0,
-        target: Target::Ios,
-        provider: "default".into(),
-        grants: BTreeSet::new(),
-        binding: Binding::Double,
-    };
-    let get = ReducerInput::Call {
-        request_id: 1,
-        operation: "getIcon".into(),
-        args: BTreeMap::new(),
-    };
-    let initial = reducer.initial_state();
-    let (active, _) = reducer.step(
-        &initial,
-        &ReducerInput::Call {
-            request_id: 2,
-            operation: "setIcon".into(),
-            args: BTreeMap::from([("name".into(), json!("Spring"))]),
-        },
-        &env,
-    );
-    for (state, expected) in [(initial, json!(null)), (active, json!("Spring"))] {
-        let (_, effects) = reducer.step(&state, &get, &env);
-        let [ReducerEffect::Reply {
-            result: Ok(actual), ..
-        }] = effects.as_slice()
-        else {
-            panic!("expected one successful reply, got {effects:?}");
-        };
-        assert_eq!(actual, &expected);
-        deliver(actual.clone()).unwrap();
-    }
+    deliver(json!(null)).unwrap();
+    deliver(json!("Spring")).unwrap();
     assert!(
         matches!(deliver(json!({"value": "Spring"})), Err(DoorError::InvalidArgument { field, .. }) if field == "result")
     );
@@ -1263,20 +1105,6 @@ fn declaration_drift_detects_bounds_stream_items_windows_and_view_fields() {
             .unwrap()
             .members
             .push("other".into());
-    });
-    refuses("app-icon", |icon| {
-        let result = &mut icon
-            .operations
-            .iter_mut()
-            .find(|op| op.name == "getIcon")
-            .unwrap()
-            .result;
-        let TypeRef::Option { inner } = result else {
-            panic!("optional icon result")
-        };
-        **inner = TypeRef::String {
-            max_bytes: Some(65),
-        };
     });
     refuses("device", |device| device.streams[0].item = TypeRef::Bool);
     refuses("device", |device| {

@@ -1,8 +1,0 @@
-check = "cargo test -p exact-pkg-attestation"
-measured_ms = 397
-budget_ms = 800
-readings_ms = [392, 373, 397, 373, 390]
-
-gate = true
-
-package = "exact-pkg-attestation"

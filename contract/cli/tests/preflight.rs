@@ -111,9 +111,9 @@ fn three_packages_pass_offline_before_build_and_keep_unused_slices_out() {
     assert_eq!(
         contract::reached_module_slices(&plan),
         [
-            ("@exact/haptics".into(), "waveforms".into()),
+            ("@exact/keyboard".into(), "core".into()),
             ("@exact/media".into(), "audio".into()),
-            ("@exact/tracking-consent".into(), "att".into()),
+            ("@exact/sign-in".into(), "apple".into()),
         ]
     );
 }
@@ -123,11 +123,11 @@ fn seeded_manifest_refusals_are_aggregated_and_build_preserves_output() {
     let app = App::new();
     let mut manifest = complete();
     manifest["packages"][0] = json!("@exact/clipboard");
-    manifest["grants"] = json!([]);
-    manifest["config"]["@exact/tracking-consent"]
+    manifest["grants"] = json!(["signin.apple"]);
+    manifest["config"]["@exact/sign-in"]
         .as_object_mut()
         .unwrap()
-        .remove("usageDescription");
+        .remove("apple.clientId");
     manifest["apple"]["permissions"]
         .as_object_mut()
         .unwrap()
@@ -142,7 +142,7 @@ fn seeded_manifest_refusals_are_aggregated_and_build_preserves_output() {
         ("manifest-grant-missing", "/grants/-"),
         (
             "manifest-config-missing",
-            "/config/@exact~1tracking-consent/usageDescription",
+            "/config/@exact~1sign-in/apple.clientId",
         ),
         (
             "manifest-usage-description-missing",
@@ -225,7 +225,7 @@ component App
 fn seeded_keys_name_the_nearest_key_in_their_object() {
     let app = App::new();
     let mut manifest = complete();
-    manifest["config"]["@exact/tracking-consent"] = json!({"usageDEscription": "example.com"});
+    manifest["config"]["@exact/sign-in"] = json!({"apple.clientID": "example.com"});
     manifest["apple"]["permisions"] = manifest["apple"]["permissions"].take();
     manifest["apple"]
         .as_object_mut()
@@ -233,13 +233,10 @@ fn seeded_keys_name_the_nearest_key_in_their_object() {
         .remove("permissions");
     app.manifest(&manifest);
     let actual = app.run(PREFLIGHT, 1);
-    assert_eq!(actual.len(), 5, "{actual:?}");
+    assert_eq!(actual.len(), 4, "{actual:?}");
     for (pointer, key) in [
         ("/apple/permisions", "permissions"),
-        (
-            "/config/@exact~1tracking-consent/usageDEscription",
-            "usageDescription",
-        ),
+        ("/config/@exact~1sign-in/apple.clientID", "apple.clientId"),
     ] {
         let error = actual
             .iter()
@@ -498,11 +495,11 @@ fn legacy_config_and_pinned_roster_build_and_match_the_web_packagers_schema() {
     app.write(
         "app.contract",
         r#"use ping from "@exact/maps"
-use playPattern from "@exact/haptics"
+use dismiss from "@exact/keyboard"
 component App
   action go
     ping()
-    playPattern()
+    dismiss()
   view
     button "Go" press=go
 "#,
@@ -510,7 +507,7 @@ component App
     let mut manifest = json!({"app": {"id": "example.compat", "name": "Compat"},
         "host": {"web": {}},
         "packages": {"@exact/maps": {"web": {"tiles": "https://example.com/{z}/{x}/{y}"}},
-            "@exact/haptics": {}}});
+            "@exact/keyboard": {}}});
     app.manifest(&manifest);
     assert!(app.run(PREFLIGHT, 0).is_empty());
     assert!(app.run(BUILD, 0).is_empty());
@@ -521,7 +518,7 @@ component App
     assert!(web_manifest(&app, Some(&bindings)).success());
 
     let mut shorthand = manifest.clone();
-    shorthand["packages"] = json!(["@exact/maps", "@exact/haptics"]);
+    shorthand["packages"] = json!(["@exact/maps", "@exact/keyboard"]);
     app.manifest(&shorthand);
     let actual = app.run(PREFLIGHT, 1);
     assert_eq!(app.run(BUILD, 1), actual);
@@ -541,7 +538,7 @@ component App
     assert_eq!(web_manifest(&app, None).code(), Some(4));
 
     let mut malformed: Value = serde_json::from_str(include_str!(
-        "../../../modules/registry/declarations/haptics.json"
+        "../../../modules/registry/declarations/device.json"
     ))
     .unwrap();
     malformed["name"] = json!("@exact/maps");
@@ -579,7 +576,7 @@ fn web_manifest(app: &App, bindings: Option<&Value>) -> std::process::ExitStatus
               throw error;
             }
             if (config.get("maps")?.tiles !== "https://example.com/{z}/{x}/{y}") process.exit(6);
-            if (Object.keys(manifest.packages["@exact/haptics"]).length) process.exit(6);
+            if (Object.keys(manifest.packages["@exact/keyboard"]).length) process.exit(6);
           }
         "#,
             app.0.to_str().unwrap(),
@@ -622,16 +619,16 @@ fn package_resolution_cannot_follow_a_link_outside_the_app() {
     std::fs::create_dir_all(outer.0.join("node_modules/@exact")).unwrap();
     std::os::unix::fs::symlink(
         outer.0.join("maps"),
-        outer.0.join("node_modules/@exact/haptics"),
+        outer.0.join("node_modules/@exact/keyboard"),
     )
     .unwrap();
     outer.write(
         "package.json",
-        r#"{"dependencies":{"@exact/haptics":"workspace:*"}}"#,
+        r#"{"dependencies":{"@exact/keyboard":"workspace:*"}}"#,
     );
-    app.write("app.contract", "use playPattern from \"@exact/haptics\"\ncomponent App\n  action go\n    playPattern()\n  view\n    button \"Go\" press=go\n");
+    app.write("app.contract", "use dismiss from \"@exact/keyboard\"\ncomponent App\n  action go\n    dismiss()\n  view\n    button \"Go\" press=go\n");
     app.manifest(&json!({"app":{"id":"example.compat","name":"Compat"},
-        "host":{"ios":{}}, "packages":["@exact/haptics"]}));
+        "host":{"ios":{}}, "packages":["@exact/keyboard"]}));
     assert!(app.run(PREFLIGHT, 0).is_empty());
     assert!(app.run(BUILD, 0).is_empty());
 }
@@ -670,9 +667,41 @@ fn an_android_entry_requires_its_reached_android_permission() {
     assert_eq!(app.run(BUILD, 1), full);
 }
 
+#[cfg(unix)]
 #[test]
 fn the_passkey_relying_party_is_reported_beside_a_data_only_import() {
     let app = App::new();
+    workspace_package(
+        &app,
+        "@exact/passkeys",
+        &json!({
+            "kind": "module-schema",
+            "schemaVersion": 1,
+            "name": "@exact/passkeys",
+            "operations": [{
+                "name": "get",
+                "slice": "core",
+                "answers": "PasskeyAssertion",
+                "grants": [{"kind": "capability", "name": "passkeys"}],
+                "options": {
+                    "challenge": {"optional": false, "type": "string", "wire": {"kind": "string", "max_bytes": 256}}
+                }
+            }],
+            "shapes": {
+                "PasskeyAssertion": {
+                    "signature": {"optional": false, "type": "bytes", "wire": {"kind": "bytes", "max_bytes": 4096}}
+                }
+            },
+            "slices": {
+                "core": {
+                    "linkUnit": "fixture_passkeys",
+                    "grants": [{"kind": "capability", "name": "passkeys"}],
+                    "requiredConfigKeys": ["passkeys.rpId"]
+                }
+            },
+            "targetRefusals": {}
+        }),
+    );
     app.write(
         "app.contract",
         r#"use get, PasskeyAssertion from "@exact/passkeys"
@@ -1232,14 +1261,14 @@ fn watch_pages_require_the_route_sources_grant_and_permission() {
         "app.contract",
         "component App\n  view\n    text \"Hello\"\n",
     );
-    app.write("watch.contract", "use listContacts from \"@exact/contacts\"\nroutes nav\n  home \"/\"\n  contact \"/contacts/:id\" render=build pages=listContacts()\ncomponent Wrist\n  view\n    text \"Contacts\"\n");
+    app.write("watch.contract", "use queryLibrary from \"@exact/photos\"\nroutes nav\n  home \"/\"\n  photo \"/photos/:id\" render=build pages=queryLibrary()\ncomponent Wrist\n  view\n    text \"Photos\"\n");
     let manifest = json!({"app": {"id": "example.hello", "name": "Hello"},
-        "host": {"ios": {}}, "packages": ["@exact/contacts"],
+        "host": {"ios": {}}, "packages": ["@exact/photos"],
         "watch": {"source": "watch.contract", "component": "Wrist"}});
     app.manifest(&manifest);
     for args in [PREFLIGHT, BUILD] {
         let errors = app.run(args, 1);
-        for name in ["contacts", "NSContactsUsageDescription"] {
+        for name in ["photos.library", "NSPhotoLibraryUsageDescription"] {
             assert!(errors.iter().any(|r| r["name"] == name), "{errors:?}");
         }
     }
@@ -1406,15 +1435,15 @@ fn a_typescript_only_recording_import_requires_the_microphone_and_usage_descript
 fn module_schema_platform_settings_are_checked_at_their_paths() {
     let app = App::new();
     let mut manifest = complete();
-    manifest["packages"] = json!({"@exact/tracking-consent": {"web": false}, "@exact/haptics": {"web": {"unknown": true}}, "@exact/media": {}});
+    manifest["packages"] = json!({"@exact/sign-in": {"web": false}, "@exact/keyboard": {"web": {"unknown": true}}, "@exact/media": {}});
     app.manifest(&manifest);
     for args in [PREFLIGHT, BUILD] {
         let errors = app.run(args, 1);
         for (code, pointer) in [
-            ("manifest-value", "/packages/@exact~1tracking-consent/web"),
+            ("manifest-value", "/packages/@exact~1sign-in/web"),
             (
                 "manifest-unknown-key",
-                "/packages/@exact~1haptics/web/unknown",
+                "/packages/@exact~1keyboard/web/unknown",
             ),
         ] {
             assert!(

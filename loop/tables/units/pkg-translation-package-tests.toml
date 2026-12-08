@@ -1,8 +1,0 @@
-check = "cargo test -p exact-pkg-translation"
-measured_ms = 321
-budget_ms = 700
-readings_ms = [321, 296, 279, 285, 301]
-
-gate = true
-
-package = "exact-pkg-translation"

@@ -20,66 +20,17 @@ exact-subtle-crypto = { path = "../subtle-crypto" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
-# All 62 first-party @exact/* packages from LLP 1172.008.000 §2
-exact-pkg-age-range = { path = "../packages/age-range" }
-exact-pkg-alarms = { path = "../packages/alarms" }
-exact-pkg-app-icon = { path = "../packages/app-icon" }
-exact-pkg-attestation = { path = "../packages/attestation" }
-exact-pkg-audio = { path = "../packages/audio" }
+# Locked 13 first-party Beta @exact/* packages (LLP 1209.003 D1)
 exact-pkg-auth-session = { path = "../packages/auth-session" }
 exact-pkg-background = { path = "../packages/background" }
-exact-pkg-bluetooth = { path = "../packages/bluetooth" }
-exact-pkg-calendar = { path = "../packages/calendar" }
-exact-pkg-calls = { path = "../packages/calls" }
 exact-pkg-clipboard = { path = "../packages/clipboard" }
-exact-pkg-compose = { path = "../packages/compose" }
-exact-pkg-contacts = { path = "../packages/contacts" }
-exact-pkg-convex = { path = "../packages/convex" }
-exact-pkg-desktop-shell = { path = "../packages/desktop-shell" }
-exact-pkg-desktop-update = { path = "../packages/desktop-update" }
-exact-pkg-desktop-window = { path = "../packages/desktop-window" }
 exact-pkg-device = { path = "../packages/device" }
-exact-pkg-gamepad = { path = "../packages/gamepad" }
-exact-pkg-geocoding = { path = "../packages/geocoding" }
-exact-pkg-global-shortcuts = { path = "../packages/global-shortcuts" }
-exact-pkg-haptics = { path = "../packages/haptics" }
-exact-pkg-health = { path = "../packages/health" }
-exact-pkg-hid = { path = "../packages/hid" }
-exact-pkg-in-app-browser = { path = "../packages/in-app-browser" }
 exact-pkg-keyboard = { path = "../packages/keyboard" }
-exact-pkg-language-model = { path = "../packages/language-model" }
 exact-pkg-local-auth = { path = "../packages/local-auth" }
-exact-pkg-local-network = { path = "../packages/local-network" }
 exact-pkg-local-server = { path = "../packages/local-server" }
-exact-pkg-location = { path = "../packages/location" }
-exact-pkg-maps = { path = "../packages/maps" }
 exact-pkg-media = { path = "../packages/media" }
-exact-pkg-midi = { path = "../packages/midi" }
-exact-pkg-model-viewer = { path = "../packages/model-viewer" }
-exact-pkg-nfc = { path = "../packages/nfc" }
 exact-pkg-notifications = { path = "../packages/notifications" }
 exact-pkg-oauth = { path = "../packages/oauth" }
-exact-pkg-passkeys = { path = "../packages/passkeys" }
-exact-pkg-payments = { path = "../packages/payments" }
 exact-pkg-photos = { path = "../packages/photos" }
-exact-pkg-print = { path = "../packages/print" }
-exact-pkg-process = { path = "../packages/process" }
-exact-pkg-purchases = { path = "../packages/purchases" }
-exact-pkg-quick-actions = { path = "../packages/quick-actions" }
-exact-pkg-reading = { path = "../packages/reading" }
-exact-pkg-screen-capture = { path = "../packages/screen-capture" }
-exact-pkg-search-index = { path = "../packages/search-index" }
-exact-pkg-sensors = { path = "../packages/sensors" }
-exact-pkg-serial = { path = "../packages/serial" }
-exact-pkg-shader = { path = "../packages/shader" }
 exact-pkg-sign-in = { path = "../packages/sign-in" }
-exact-pkg-speech-recognition = { path = "../packages/speech-recognition" }
-exact-pkg-speech-synthesis = { path = "../packages/speech-synthesis" }
-exact-pkg-store-review = { path = "../packages/store-review" }
-exact-pkg-store-update = { path = "../packages/store-update" }
-exact-pkg-tracking-consent = { path = "../packages/tracking-consent" }
-exact-pkg-translation = { path = "../packages/translation" }
-exact-pkg-usb = { path = "../packages/usb" }
-exact-pkg-vision = { path = "../packages/vision" }
 exact-pkg-webview = { path = "../packages/webview" }
-exact-pkg-webview-automation = { path = "../packages/webview-automation" }

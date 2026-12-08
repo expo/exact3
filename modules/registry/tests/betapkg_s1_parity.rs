@@ -377,12 +377,35 @@ fn seeded_divergent_real_stream_item_is_refused() {
     assert_ne!(l1, real);
 }
 
-/// `@exact/print.exportPdf` answers PDF bytes as a byte array: a `$byteLength` object
-/// in its reply is refused, and the call still accepts a real byte array afterwards.
+/// A `Bytes`-returning operation refuses a `$byteLength` object in its reply,
+/// and still accepts a real byte array afterwards.
 #[test]
 fn an_export_pdf_reply_carrying_a_byte_length_object_is_refused() {
-    let schema = exact_pkg_print::schema();
-    let mut door = bound_door(&schema, "pdf", Binding::Real, &grants(&[]));
+    use exact_module_schema::{ContentionPolicy, ExecutionAffinity, OperationDecl, TypeRef};
+    let mut schema = exact_pkg_device::schema();
+    schema.operations.push(OperationDecl {
+        name: "exportPdf".into(),
+        slice: schema.slices[0].name.clone(),
+        affinity: ExecutionAffinity::Pool,
+        sync_from_owner: false,
+        args: vec![],
+        result: TypeRef::Bytes {
+            max_bytes: Some(1_024),
+        },
+        errors: vec![],
+        resources: vec![],
+        coordinators: vec![],
+        contention: ContentionPolicy::Queue,
+        retain_lease_across_callbacks: false,
+        callbacks: vec![],
+        durable: None,
+        grants: vec![],
+        requires_user_activation: false,
+        requires_foreground: false,
+        doc: String::new(),
+    });
+    let slice = schema.slices[0].name.clone();
+    let mut door = bound_door(&schema, &slice, Binding::Real, &grants(&[]));
     let mut coords = HostCoordinatorRegistry::default();
     let id = admit(
         &mut door,

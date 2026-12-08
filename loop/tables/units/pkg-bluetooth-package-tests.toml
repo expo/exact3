@@ -1,8 +1,0 @@
-check = "cargo test -p exact-pkg-bluetooth"
-measured_ms = 367
-budget_ms = 800
-readings_ms = [344, 271, 284, 269, 367]
-
-gate = true
-
-package = "exact-pkg-bluetooth"

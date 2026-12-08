@@ -1,8 +1,0 @@
-check = "cargo test -p exact-pkg-gamepad"
-measured_ms = 398
-budget_ms = 800
-readings_ms = [362, 398, 375, 385, 271]
-
-gate = true
-
-package = "exact-pkg-gamepad"

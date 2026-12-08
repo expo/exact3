@@ -1,8 +1,0 @@
-check = "cargo test -p exact-pkg-app-icon"
-measured_ms = 377
-budget_ms = 800
-readings_ms = [258, 258, 377, 356, 374]
-
-gate = true
-
-package = "exact-pkg-app-icon"

@@ -1010,8 +1010,8 @@ reason = "Filesystem issue records track verified defects and their resolutions.
 
 [[piece]]
 path = "modules"
-check = "cargo test -p exact-module-vertical-slice"
-seeded = "cargo test -p exact-module-vertical-slice seeded_"
+check = "cargo test -p exact-module-registry --lib"
+seeded = "cargo test -p exact-module-registry --lib seeded_"
 interface = "modules/schema/src/lib.rs"
 ceiling = 40000
 grow = [
