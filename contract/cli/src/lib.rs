@@ -72,6 +72,7 @@ pub mod resolved_use;
 mod retained;
 pub mod root;
 mod shape_schema;
+mod slate_bridge;
 pub use retained::{check_path_reusing, retention_build, Check, Kept, Retained, Stop};
 mod properties;
 mod publication;
@@ -385,6 +386,9 @@ fn vars(file: &mut contract_syntax::File) -> Result<Vec<CompileError>, CompileEr
 /// `use … from "./file.contract"` in it cannot be resolved: compile a file
 /// that uses others with [`compile_path`].
 pub fn compile(src: &str) -> Result<Plan, CompileError> {
+    if contract_slate::is_slate_source(src) {
+        return slate_bridge::compile_source(src);
+    }
     let mut file = contract_syntax::parse(src)?;
     contract_syntax::resolve_clock_timelines(&mut file)?;
     params(&mut file)?;
@@ -633,7 +637,12 @@ pub fn source_graph_base(path: &Path) -> Result<GraphBase, SourceGraph> {
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     match source_root.canonicalize() {
-        Ok(app_root) => Ok(sources::graph_base(path, &src, &app_root)),
+        Ok(app_root) => {
+            if slate_bridge::is_slate_file(path, &src) {
+                return Ok(GraphBase::for_slate(path, &src, &app_root));
+            }
+            Ok(sources::graph_base(path, &src, &app_root))
+        }
         Err(e) => Err(refused(format!("{}: {e}", source_root.display()))),
     }
 }

@@ -97,6 +97,41 @@ pub fn contract_revision_label(revision: &[u8; 32]) -> String {
 }
 
 impl SourceMap {
+    pub(crate) fn for_slate(plan: &exact_plan::Plan, sources: Sources) -> Self {
+        let mut sites = Sites::default();
+        let root_span = Span::at(1, 1, 2, 0);
+        sites.instances.push(contract_syntax::Instance {
+            component: "App".to_string(),
+            parent: None,
+            span: None,
+        });
+        for _ in 0..plan.nodes.len() {
+            sites.nodes.push(contract_lower::NodeSite {
+                span: root_span,
+                end: root_span,
+                instance: 0,
+                component_def: None,
+                parent: None,
+                rows: Vec::new(),
+                omitted: Vec::new(),
+                looks: Vec::new(),
+                button: None,
+                part: None,
+                library: None,
+            });
+        }
+        for _ in 0..plan.regions.len() {
+            sites.regions.push(0);
+            sites.region_spans.push((root_span, root_span));
+        }
+        Self {
+            sites: sites.into(),
+            sources: sources.into(),
+            snapshot_input: None,
+            wrote_notfound: false,
+        }
+    }
+
     pub(crate) fn parts(&self) -> (&Sites, &Sources) {
         (&self.sites, &self.sources)
     }

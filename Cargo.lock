@@ -309,6 +309,7 @@ version = "0.1.0"
 dependencies = [
  "contract-analyze",
  "contract-lower",
+ "contract-slate",
  "contract-syntax",
  "contract-types",
  "exact-core-eval",
@@ -380,6 +381,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "contract-hir-api"
+version = "0.1.0"
+dependencies = [
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "contract-lower"
 version = "0.1.0"
 dependencies = [
@@ -396,6 +404,20 @@ dependencies = [
  "exact-svg-file",
  "icu_locale",
  "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "contract-slate"
+version = "0.1.0"
+dependencies = [
+ "contract-hir-api",
+ "exact-core-eval",
+ "exact-core-plan",
+ "exact-kernel",
+ "exact-plan",
+ "exact-sdui-server",
+ "exact-static-web",
  "sha2 0.10.9",
 ]
 

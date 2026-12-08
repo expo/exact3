@@ -1339,3 +1339,5 @@
 {"command":"env RUSTFLAGS='--cfg exact_native --cfg exact_typography --cfg exact_canvas_images' cargo test -p exact-android","seconds":0.40,"build_seconds":4.66,"evidence":"measured"}
 {"command":"cargo test -p exact-sdui-tui","seconds":0.307,"build_seconds":0.0,"evidence":"measured"}
 {"command":"cargo test -p exact-core-frames-api","seconds":0.167,"build_seconds":0.0,"evidence":"measured"}
+{"command":"cargo test -p contract-hir-api","seconds":0.151,"build_seconds":0.0,"evidence":"measured"}
+{"command":"cargo test -p contract-slate","seconds":0.258,"build_seconds":0.0,"evidence":"measured"}

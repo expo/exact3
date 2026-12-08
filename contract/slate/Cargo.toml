@@ -1,0 +1,17 @@
+[package]
+name = "contract-slate"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+contract-hir-api = { path = "../hir-api" }
+exact-kernel = { path = "../../kernel" }
+exact-plan = { path = "../../plan" }
+sha2 = "0.10"
+
+[dev-dependencies]
+exact-core-eval = { path = "../../engine/core-eval" }
+exact-core-plan = { path = "../../engine/core-plan" }
+exact-sdui-server = { path = "../../sdui/server" }
+exact-static-web = { path = "../../web" }

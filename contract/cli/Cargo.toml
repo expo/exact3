@@ -32,6 +32,7 @@ ts-imports = [
 [dependencies]
 contract-analyze = { path = "../analyze" }
 contract-lower = { path = "../lower" }
+contract-slate = { path = "../slate" }
 contract-syntax = { path = "../syntax" }
 contract-types = { path = "../types" }
 exact-kernel = { path = "../../kernel" }

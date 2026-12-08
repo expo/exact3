@@ -46,7 +46,7 @@ impl From<bool> for CaptureSites {
 }
 
 /// Where every row the map describes came from, in plan order.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Sites {
     pub(crate) capture_omissions: bool,
     pub(crate) capture_uses: bool,

@@ -47,7 +47,7 @@ thread_local! {
 
 #[derive(Clone)]
 pub(crate) struct Sources {
-    paths: Vec<PathBuf>,
+    pub(crate) paths: Vec<PathBuf>,
     /// Where each source came from, by source id (LLP 1091 D10).
     pub(crate) origins: Vec<Origin>,
     /// Every name a `use` brought, resolved, for navigation.
@@ -75,7 +75,7 @@ pub(crate) struct Sources {
     pub(crate) admission_importer: PathBuf,
     pub(crate) admission_root: PathBuf,
     pub(crate) admitted_watch: Option<Box<preflight::Loaded>>,
-    entry_names: HashMap<(Kind, String), String>,
+    pub(crate) entry_names: HashMap<(Kind, String), String>,
     pub(crate) views: std::collections::BTreeMap<String, crate::package_views::PackageView>,
     #[cfg(test)]
     pub(crate) declaration_opens: usize,

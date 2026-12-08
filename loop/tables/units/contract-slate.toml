@@ -1,0 +1,8 @@
+check = "cargo test -p contract-slate"
+measured_ms = 258
+budget_ms = 600
+readings_ms = [238, 252, 258, 240, 249]
+gate = true
+package = "contract-slate"
+paths = ["contract/slate"]
+reason = "Check the Format-7-only Contract Slate middle end: lossless CST lexer/parser, typed HIR, compositional a11y, bounded fragment auto-promotion, SSA StoreLocal/AbortTurn lowering, independent HIR Lean oracle, incremental PIC caching, and apps/hello <= 300 B / 286 B Web proof (LLP 1228.003 S1)."

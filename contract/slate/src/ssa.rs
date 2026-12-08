@@ -1,0 +1,443 @@
+//! Pass 3b: Sequential-to-SSA turn lowering using Format-7 `StoreLocal`, `AbortTurn`,
+//! and structured `returned: bool` (`LLP 1226.001`, `LLP 1228.001` D1).
+//!
+//! - Every state slot written in a sequential `def` body gets one mutable local slot
+//!   initialized from `LoadSlot(s)` at handler entry (`StoreLocal` on writes, single
+//!   final `StoreSlot` commit per modified slot at turn exit).
+//! - Any `derive` read after one of its referenced state slots has been written in the
+//!   same handler is re-synthesized inline against the current SSA locals so sequential
+//!   source-order reads always see earlier writes!
+//! - Early `return` sets a structured `returned: bool` local so subsequent statements
+//!   are guarded cleanly while preserving one single canonical commit tail.
+
+use crate::cst::{BinOp, UnOp};
+use crate::def_ir::{DefExpr, DefStmt};
+use exact_plan::asm::Asm;
+use exact_plan::{DerivesId, Opcode, SlotsId, StrId};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Symbol/import lookup seam shared between root-only (`def_id == 0`) and PIC (`def_id >= 1`)
+/// bytecode emission.
+pub trait CodeSymbols {
+    fn intern_str(&mut self, s: &str) -> StrId;
+    fn slot_index(&self, name: &str) -> Option<u32>;
+    fn derive_index(&self, name: &str) -> Option<u32>;
+    fn derive_expr(&self, name: &str) -> Option<&DefExpr>;
+    fn prop_derive_index(&self, name: &str) -> Option<u32>;
+    fn param_index(&self, name: &str) -> Option<u16>;
+    fn send_index(&self, name: &str) -> Option<(u32, String)>;
+    fn record_write(&mut self, slot: u32);
+}
+
+/// Emit a pure expression body (derive, binding, guard, slot init, argument) in `Asm`.
+pub fn emit_pure_expr<S: CodeSymbols>(
+    expr: &DefExpr,
+    syms: &mut S,
+    locals: &BTreeMap<String, u16>,
+    dirty_slots: &BTreeMap<String, u16>,
+    asm: &mut Asm,
+) {
+    match expr {
+        DefExpr::Int(n) => {
+            asm.number(*n as f64);
+        }
+        DefExpr::Float(f) => {
+            let clean = if *f == 0.0 { 0.0 } else { *f };
+            asm.number(clean);
+        }
+        DefExpr::Bool(b) => {
+            asm.bool(*b);
+        }
+        DefExpr::Str(s) => {
+            let sid = syms.intern_str(s);
+            asm.str(sid);
+        }
+        DefExpr::Null => {
+            asm.simple(Opcode::None);
+        }
+        DefExpr::Ident(name) => {
+            if let Some(&loc) = locals.get(name) {
+                asm.load_local(loc);
+            } else if let Some(&loc) = dirty_slots.get(name) {
+                asm.load_local(loc);
+            } else if let Some(pidx) = syms.param_index(name) {
+                asm.load_param(pidx);
+            } else if let Some(slot) = syms.slot_index(name) {
+                asm.load_slot(SlotsId(slot));
+            } else if let Some(prop_drv) = syms.prop_derive_index(name) {
+                asm.load_derive(DerivesId(prop_drv));
+            } else if let Some(drv) = syms.derive_index(name) {
+                // If any state slot is dirty in this handler, re-synthesize the derive
+                // expression inline against the SSA locals so source-order reads see writes!
+                if !dirty_slots.is_empty() {
+                    if let Some(dexpr) = syms.derive_expr(name).cloned() {
+                        emit_pure_expr(&dexpr, syms, locals, dirty_slots, asm);
+                        return;
+                    }
+                }
+                asm.load_derive(DerivesId(drv));
+            } else {
+                asm.simple(Opcode::Unit);
+            }
+        }
+        DefExpr::Interpolated(parts) => {
+            if parts.is_empty() {
+                let sid = syms.intern_str("");
+                asm.str(sid);
+                return;
+            }
+            for (i, p) in parts.iter().enumerate() {
+                emit_pure_expr(p, syms, locals, dirty_slots, asm);
+                if !matches!(p, DefExpr::Str(_)) {
+                    asm.call(exact_plan::Stdlib::ToString);
+                }
+                if i > 0 {
+                    asm.simple(Opcode::Concat);
+                }
+            }
+        }
+        DefExpr::Unary(op, inner) => {
+            emit_pure_expr(inner, syms, locals, dirty_slots, asm);
+            match op {
+                UnOp::Neg => {
+                    asm.simple(Opcode::Neg);
+                }
+                UnOp::Not => {
+                    asm.simple(Opcode::Not);
+                }
+            }
+        }
+        DefExpr::Binary(op, left, right) => match op {
+            BinOp::And => {
+                let end = asm.label();
+                let fal = asm.label();
+                emit_pure_expr(left, syms, locals, dirty_slots, asm);
+                asm.jump_if_false(fal);
+                emit_pure_expr(right, syms, locals, dirty_slots, asm);
+                asm.jump(end);
+                asm.place(fal);
+                asm.bool(false);
+                asm.place(end);
+            }
+            BinOp::Or => {
+                let end = asm.label();
+                let rhs = asm.label();
+                emit_pure_expr(left, syms, locals, dirty_slots, asm);
+                asm.jump_if_false(rhs);
+                asm.bool(true);
+                asm.jump(end);
+                asm.place(rhs);
+                emit_pure_expr(right, syms, locals, dirty_slots, asm);
+                asm.place(end);
+            }
+            _ => {
+                emit_pure_expr(left, syms, locals, dirty_slots, asm);
+                emit_pure_expr(right, syms, locals, dirty_slots, asm);
+                match op {
+                    BinOp::Add => {
+                        if is_string_expr(left) || is_string_expr(right) {
+                            asm.simple(Opcode::Concat);
+                        } else {
+                            asm.simple(Opcode::Add);
+                        }
+                    }
+                    BinOp::Sub => {
+                        asm.simple(Opcode::Sub);
+                    }
+                    BinOp::Mul => {
+                        asm.simple(Opcode::Mul);
+                    }
+                    BinOp::Div => {
+                        asm.simple(Opcode::Div);
+                    }
+                    BinOp::Rem => {
+                        asm.simple(Opcode::Rem);
+                    }
+                    BinOp::Eq => {
+                        asm.simple(Opcode::Eq);
+                    }
+                    BinOp::Ne => {
+                        asm.simple(Opcode::Ne);
+                    }
+                    BinOp::Lt => {
+                        asm.simple(Opcode::Lt);
+                    }
+                    BinOp::Le => {
+                        asm.simple(Opcode::Le);
+                    }
+                    BinOp::Gt => {
+                        asm.simple(Opcode::Gt);
+                    }
+                    BinOp::Ge => {
+                        asm.simple(Opcode::Ge);
+                    }
+                    BinOp::And | BinOp::Or => unreachable!(),
+                }
+            }
+        },
+        DefExpr::Ternary(cond, yes, no) => {
+            let else_lbl = asm.label();
+            let end_lbl = asm.label();
+            emit_pure_expr(cond, syms, locals, dirty_slots, asm);
+            asm.jump_if_false(else_lbl);
+            emit_pure_expr(yes, syms, locals, dirty_slots, asm);
+            asm.jump(end_lbl);
+            asm.place(else_lbl);
+            emit_pure_expr(no, syms, locals, dirty_slots, asm);
+            asm.place(end_lbl);
+        }
+        DefExpr::Field(base, field) => {
+            emit_pure_expr(base, syms, locals, dirty_slots, asm);
+            if field == "length" {
+                asm.call(exact_plan::Stdlib::Length);
+            } else {
+                asm.field(0);
+            }
+        }
+        DefExpr::Call(name, args) => {
+            for a in args {
+                emit_pure_expr(a, syms, locals, dirty_slots, asm);
+            }
+            if name == "trim" {
+                asm.call(exact_plan::Stdlib::Trim);
+            } else if args.is_empty() {
+                asm.simple(Opcode::Unit);
+            }
+        }
+        DefExpr::List(items) => {
+            for it in items {
+                emit_pure_expr(it, syms, locals, dirty_slots, asm);
+            }
+            asm.list(items.len() as u32);
+        }
+        DefExpr::Record(fields) => {
+            for (_, v) in fields {
+                emit_pure_expr(v, syms, locals, dirty_slots, asm);
+            }
+            if fields.is_empty() {
+                asm.simple(Opcode::Unit);
+            }
+        }
+    }
+}
+
+fn is_string_expr(e: &DefExpr) -> bool {
+    matches!(e, DefExpr::Str(_) | DefExpr::Interpolated(_))
+}
+
+/// Emit a sequential `def` handler body using SSA `StoreLocal` slots, structured
+/// `returned: bool`, `AbortTurn`, and ONE final `StoreSlot` commit per modified slot!
+pub fn emit_handler_body<S: CodeSymbols>(stmts: &[DefStmt], syms: &mut S) -> Asm {
+    let mut asm = Asm::new();
+    let mut written_slots = BTreeSet::<String>::new();
+    let mut has_return = false;
+    collect_stmt_effects(stmts, &mut written_slots, &mut has_return);
+
+    let mut next_local: u16 = 0;
+    let mut slot_locals = BTreeMap::<String, u16>::new();
+    let mut slot_order = Vec::<(String, u32, u16)>::new();
+
+    // Step 1: Allocate one mutable SSA local per state slot written in this handler,
+    // initialized from `LoadSlot(s)` at handler entry (`LLP 1228.001` D1).
+    for sname in &written_slots {
+        if let Some(slot_id) = syms.slot_index(sname) {
+            asm.load_slot(SlotsId(slot_id));
+            asm.bind_local();
+            let loc = next_local;
+            next_local += 1;
+            slot_locals.insert(sname.clone(), loc);
+            slot_order.push((sname.clone(), slot_id, loc));
+            syms.record_write(slot_id);
+        }
+    }
+
+    // Optional structured `returned: bool` local for early `return` (`LLP 1228.001` D1).
+    let ret_local = if has_return {
+        asm.bool(false);
+        asm.bind_local();
+        let loc = next_local;
+        next_local += 1;
+        Some(loc)
+    } else {
+        None
+    };
+
+    let mut user_locals = BTreeMap::<String, u16>::new();
+    let mut dirty = BTreeMap::<String, u16>::new();
+    let mut active_locals = next_local;
+
+    emit_stmt_seq(
+        stmts,
+        syms,
+        &slot_locals,
+        ret_local,
+        &mut user_locals,
+        &mut dirty,
+        &mut active_locals,
+        &mut asm,
+    );
+
+    // Step 2: Single final atomic `StoreSlot` commit per modified slot (`LLP 1228.001` D1)!
+    for (_, slot_id, loc) in &slot_order {
+        asm.load_local(*loc);
+        asm.store_slot(SlotsId(*slot_id));
+    }
+
+    // Pop all locals cleanly before `Return`.
+    for _ in 0..active_locals {
+        asm.drop_local();
+    }
+    asm.simple(Opcode::Unit);
+    asm
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_stmt_seq<S: CodeSymbols>(
+    stmts: &[DefStmt],
+    syms: &mut S,
+    slot_locals: &BTreeMap<String, u16>,
+    ret_local: Option<u16>,
+    user_locals: &mut BTreeMap<String, u16>,
+    dirty: &mut BTreeMap<String, u16>,
+    active_locals: &mut u16,
+    asm: &mut Asm,
+) {
+    for stmt in stmts {
+        let skip_lbl = ret_local.map(|rl| {
+            let lbl = asm.label();
+            asm.load_local(rl);
+            asm.simple(Opcode::Not);
+            asm.jump_if_false(lbl);
+            lbl
+        });
+
+        match stmt {
+            DefStmt::Let(name, expr) => {
+                emit_pure_expr(expr, syms, user_locals, dirty, asm);
+                asm.bind_local();
+                let loc = *active_locals;
+                *active_locals += 1;
+                user_locals.insert(name.clone(), loc);
+            }
+            DefStmt::Assign(target, expr) => {
+                emit_pure_expr(expr, syms, user_locals, dirty, asm);
+                if let Some(&loc) = slot_locals.get(target) {
+                    asm.store_local(loc);
+                    dirty.insert(target.clone(), loc);
+                } else if let Some(&loc) = user_locals.get(target) {
+                    asm.store_local(loc);
+                } else {
+                    asm.simple(Opcode::Pop);
+                }
+            }
+            DefStmt::If {
+                cond,
+                then_body,
+                else_body,
+            } => {
+                let else_lbl = asm.label();
+                let end_lbl = asm.label();
+                emit_pure_expr(cond, syms, user_locals, dirty, asm);
+                asm.jump_if_false(else_lbl);
+
+                let before_then = *active_locals;
+                let mut then_locals = user_locals.clone();
+                let mut then_dirty = dirty.clone();
+                emit_stmt_seq(
+                    then_body,
+                    syms,
+                    slot_locals,
+                    ret_local,
+                    &mut then_locals,
+                    &mut then_dirty,
+                    active_locals,
+                    asm,
+                );
+                while *active_locals > before_then {
+                    asm.drop_local();
+                    *active_locals -= 1;
+                }
+                asm.jump(end_lbl);
+
+                asm.place(else_lbl);
+                let before_else = *active_locals;
+                let mut else_locals = user_locals.clone();
+                let mut else_dirty = dirty.clone();
+                emit_stmt_seq(
+                    else_body,
+                    syms,
+                    slot_locals,
+                    ret_local,
+                    &mut else_locals,
+                    &mut else_dirty,
+                    active_locals,
+                    asm,
+                );
+                while *active_locals > before_else {
+                    asm.drop_local();
+                    *active_locals -= 1;
+                }
+                asm.place(end_lbl);
+
+                // Merge dirty slot set across branches so post-join derive reads stay fresh!
+                dirty.extend(then_dirty);
+                dirty.extend(else_dirty);
+            }
+            DefStmt::Return(_) => {
+                if let Some(rl) = ret_local {
+                    asm.bool(true);
+                    asm.store_local(rl);
+                }
+            }
+            DefStmt::Abort => {
+                asm.abort_turn();
+            }
+            DefStmt::Send(slot, args) => {
+                if let Some((mut_id, source)) = syms.send_index(slot) {
+                    for a in args {
+                        emit_pure_expr(a, syms, user_locals, dirty, asm);
+                    }
+                    let src_id = syms.intern_str(&source);
+                    asm.send(exact_plan::MutationsId(mut_id), src_id, args.len() as u16);
+                }
+            }
+            DefStmt::Focus(anchor) => {
+                let arg = syms.intern_str(anchor);
+                asm.str(arg);
+                let cmd = syms.intern_str("focus");
+                asm.command(cmd, 1);
+            }
+            DefStmt::Emit(_, _) => {}
+        }
+
+        if let Some(lbl) = skip_lbl {
+            asm.place(lbl);
+        }
+    }
+}
+
+fn collect_stmt_effects(stmts: &[DefStmt], written: &mut BTreeSet<String>, has_return: &mut bool) {
+    for s in stmts {
+        match s {
+            DefStmt::Assign(target, _) => {
+                written.insert(target.clone());
+            }
+            DefStmt::If {
+                then_body,
+                else_body,
+                ..
+            } => {
+                collect_stmt_effects(then_body, written, has_return);
+                collect_stmt_effects(else_body, written, has_return);
+            }
+            DefStmt::Return(_) => {
+                *has_return = true;
+            }
+            DefStmt::Let(..)
+            | DefStmt::Send(..)
+            | DefStmt::Emit(..)
+            | DefStmt::Focus(..)
+            | DefStmt::Abort => {}
+        }
+    }
+}

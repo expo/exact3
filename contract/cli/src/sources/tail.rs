@@ -25,6 +25,76 @@ pub struct GraphBase {
 }
 
 impl GraphBase {
+    /// Construct a minimal resolved [`GraphBase`] for a Contract Slate entry file
+    /// (plus any relative `use` dependencies) so `source_graph` and `exact-static-web`
+    /// resolve cleanly without invoking the legacy parser (`LLP 1228.003` D1.2).
+    pub(crate) fn for_slate(path: &Path, src: &str, app_root: &Path) -> Self {
+        let root_key = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let mut base = vec![Source {
+            path: root_key.clone(),
+            origin: crate::resolve::Origin::App,
+        }];
+        let mut seen = std::collections::BTreeSet::new();
+        seen.insert(root_key.clone());
+        let mut queue = std::collections::VecDeque::new();
+        queue.push_back((root_key.clone(), src.to_string()));
+        while let Some((cur, text)) = queue.pop_front() {
+            if let Ok(parsed) =
+                contract_slate::parse_module(contract_slate::hir_api::ModuleId(0), &text, None)
+            {
+                let dir = cur.parent().unwrap_or(app_root);
+                for u in &parsed.uses {
+                    let target = dir.join(&u.path);
+                    let canon = target.canonicalize().unwrap_or(target);
+                    if seen.insert(canon.clone()) {
+                        if let Ok(t) = std::fs::read_to_string(&canon) {
+                            base.push(Source {
+                                path: canon.clone(),
+                                origin: crate::resolve::Origin::App,
+                            });
+                            queue.push_back((canon, t));
+                        }
+                    }
+                }
+            }
+        }
+        let sources = Sources {
+            paths: vec![root_key.clone()],
+            origins: vec![crate::resolve::Origin::App],
+            imports: Vec::new(),
+            packages: Vec::new(),
+            consulted: Vec::new(),
+            digests: vec![crate::map::plan_digest(src.as_bytes())],
+            homes: vec![None],
+            texts: vec![std::sync::Arc::<str>::from(src)],
+            manifest: crate::Manifest::read(app_root).ok(),
+            manifest_bytes: Vec::new(),
+            package_admission: Vec::new(),
+            endorsed: std::collections::HashMap::new(),
+            admission_importer: app_root.to_path_buf(),
+            admission_root: app_root.to_path_buf(),
+            admitted_watch: None,
+            entry_names: std::collections::HashMap::new(),
+            views: std::collections::BTreeMap::new(),
+            #[cfg(test)]
+            declaration_opens: 0,
+            app_design_source: None,
+            motion: Vec::new(),
+            var_fallbacks: Vec::new(),
+        };
+        Self {
+            root_key,
+            sources,
+            base,
+            images: Vec::new(),
+            params: Vec::new(),
+            loaded_identities: Vec::new(),
+            identities: Vec::new(),
+            errors: Vec::new(),
+            app_root: app_root.to_path_buf(),
+        }
+    }
+
     /// What the compile load reads from the app's design, the app's Contract sources and its packages' designs aside
     /// (the design server keys the app's params by it with those, LLP 1121 D15): whether there is a design and it
     /// parses, its native components' params and their refusals (`params::design_tokens`), and the motion tokens it

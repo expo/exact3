@@ -1,0 +1,170 @@
+//! Transitional Contract Slate dialect dispatch (`LLP 1228.003` D1.2).
+//!
+//! Dispatches `.contract` sources marked with `// slate` (or an adjacent `exact.toml`
+//! setting `[contract] syntax = "slate"`) straight into `contract-slate`'s clean
+//! Format-7-only middle end, leaving legacy `.contract` files completely untouched until S4.
+
+use crate::{CompileError, SourceMap};
+use contract_lower::{CaptureSites, LoweredPlan};
+use contract_slate::hir_api::{DesignInput, ModuleId};
+use contract_slate::{CompilerSession, SlateDiag};
+use contract_syntax::Span;
+use exact_plan::Plan;
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+
+/// True when `src` starts with `// slate` or an adjacent `exact.toml` enables `syntax = "slate"`.
+pub(crate) fn is_slate_file(path: &Path, src: &str) -> bool {
+    if contract_slate::is_slate_source(src) {
+        return true;
+    }
+    let Some(dir) = path.parent() else {
+        return false;
+    };
+    let manifest = dir.join("exact.toml");
+    let Ok(text) = std::fs::read_to_string(manifest) else {
+        return false;
+    };
+    let mut in_contract = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            in_contract = trimmed == "[contract]";
+            continue;
+        }
+        if in_contract {
+            if let Some((k, v)) = trimmed.split_once('=') {
+                let key = k.trim();
+                let val = v.trim().trim_matches('"').trim_matches('\'');
+                if key == "syntax" && val == "slate" {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Compile standalone Contract Slate source directly into a validated Format-7 [`Plan`].
+pub(crate) fn compile_source(src: &str) -> Result<Plan, CompileError> {
+    contract_slate::compile_source(src).map_err(|diags| diag_to_compile_error(&diags[0], src, None))
+}
+
+/// Compile a Contract Slate file by path (loading any relative `use ... from "./..."` modules).
+pub(crate) fn compile_path(
+    path: &Path,
+    src: &str,
+    capture: CaptureSites,
+) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
+    let base_dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let entry_key = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("app.contract")
+        .to_string();
+
+    let mut files = BTreeMap::<String, String>::new();
+    let mut path_for_key = BTreeMap::<String, PathBuf>::new();
+    let mut queue = VecDeque::<(String, PathBuf, String)>::new();
+    files.insert(entry_key.clone(), src.to_string());
+    path_for_key.insert(entry_key.clone(), path.to_path_buf());
+    queue.push_back((entry_key.clone(), path.to_path_buf(), src.to_string()));
+
+    while let Some((key, file_path, text)) = queue.pop_front() {
+        let parsed = contract_slate::parse_module(ModuleId(0), &text, None).map_err(|diags| {
+            diags
+                .iter()
+                .map(|d| diag_to_compile_error(d, &text, Some(&file_path)))
+                .collect::<Vec<_>>()
+        })?;
+        let parent = file_path.parent().unwrap_or(base_dir);
+        for u in &parsed.uses {
+            let rel = u.path.trim_start_matches("./");
+            if files.contains_key(rel) {
+                continue;
+            }
+            let target_path = parent.join(&u.path);
+            let target_text = std::fs::read_to_string(&target_path).map_err(|e| {
+                vec![CompileError {
+                    pass: "use",
+                    id: "contract-use-unreadable".into(),
+                    message: format!("{}: {e}", target_path.display()),
+                    span: byte_span_to_legacy(u.span, &text),
+                    file: Some(file_path.as_path().into()),
+                    related: Box::new([]),
+                }]
+            })?;
+            files.insert(rel.to_string(), target_text.clone());
+            path_for_key.insert(rel.to_string(), target_path.clone());
+            queue.push_back((rel.to_string(), target_path, target_text));
+        }
+        let _ = key;
+    }
+
+    let mut session = CompilerSession::new(DesignInput::default());
+    let (plan, _stats) = session
+        .compile_in_memory(&files, &entry_key)
+        .map_err(|diags| {
+            diags
+                .iter()
+                .map(|d| diag_to_compile_error(d, src, Some(path)))
+                .collect::<Vec<_>>()
+        })?;
+
+    let map = if !matches!(capture, CaptureSites::None) {
+        let sources = crate::sources::Sources {
+            paths: vec![path.to_path_buf()],
+            origins: vec![crate::resolve::Origin::App],
+            imports: Vec::new(),
+            packages: Vec::new(),
+            consulted: Vec::new(),
+            digests: vec![crate::map::plan_digest(src.as_bytes())],
+            homes: vec![None],
+            texts: vec![std::sync::Arc::<str>::from(src)],
+            manifest: crate::Manifest::read(base_dir).ok(),
+            manifest_bytes: Vec::new(),
+            package_admission: Vec::new(),
+            endorsed: HashMap::new(),
+            admission_importer: base_dir.to_path_buf(),
+            admission_root: base_dir.to_path_buf(),
+            admitted_watch: None,
+            entry_names: HashMap::new(),
+            views: BTreeMap::new(),
+            #[cfg(test)]
+            declaration_opens: 0,
+            app_design_source: None,
+            motion: Vec::new(),
+            var_fallbacks: Vec::new(),
+        };
+        Some(SourceMap::for_slate(&plan, sources))
+    } else {
+        None
+    };
+
+    Ok((LoweredPlan::Ordinary(plan), map))
+}
+
+fn diag_to_compile_error(d: &SlateDiag, src: &str, file: Option<&Path>) -> CompileError {
+    CompileError {
+        pass: "slate",
+        id: d.code.to_string(),
+        message: d.message.clone(),
+        span: byte_span_to_legacy(d.span, src),
+        file: file.map(|p| p.into()),
+        related: Box::new([]),
+    }
+}
+
+fn byte_span_to_legacy(span: contract_slate::hir_api::Span, src: &str) -> Span {
+    let start = (span.start as usize).min(src.len());
+    let end = (span.end as usize).min(src.len()).max(start);
+    let prefix = &src[..start];
+    let line = prefix.bytes().filter(|&b| b == b'\n').count() as u32 + 1;
+    let line_start = prefix.rfind('\n').map_or(0, |i| i + 1);
+    let col = (start - line_start) as u32 + 1;
+    let end_col = (end - line_start) as u32 + 1;
+    Span::at(line, col, end_col, 0)
+}

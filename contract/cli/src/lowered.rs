@@ -40,6 +40,9 @@ fn compile_path_lowered(
     warned: Option<&mut Vec<CompileError>>,
     inline: bool,
 ) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
+    if crate::slate_bridge::is_slate_file(path, src) {
+        return crate::slate_bridge::compile_path(path, src, capture);
+    }
     let app_root = app_root(path)?;
     // A file's syntax refusals do not stop the passes after it: they check
     // what parsed, and the refusals lead what they report (`Refused::join`).
@@ -97,6 +100,9 @@ pub(crate) fn compile_publication(
         &source_dir
     };
     let source = sources::read_entry_source(boundary, path).map_err(|error| vec![error])?;
+    if crate::slate_bridge::is_slate_file(path, &source.text) {
+        return crate::slate_bridge::compile_path(path, &source.text, capture);
+    }
     let mut refused = sources::Refused::default();
     let loaded = sources::load_admitted(
         path,

@@ -1,0 +1,8 @@
+check = "cargo test -p contract-hir-api"
+measured_ms = 151
+budget_ms = 400
+readings_ms = [136, 139, 137, 151, 130]
+gate = true
+package = "contract-hir-api"
+paths = ["contract/hir-api"]
+reason = "Check the W3 Contract Slate HIR interface crate: non-positional DefId, ModuleInterface hashing, compositional a11y summary, InputLedger, and P12 zero thread_local invariant (LLP 1226.000, LLP 1228.003 S1)."
