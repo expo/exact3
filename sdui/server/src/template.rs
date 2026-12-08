@@ -348,6 +348,7 @@ pub struct ScreenTemplate {
     pub screen_id: String,
     pub title: String,
     pub envelope_digest: u64,
+    pub requires_component_frames: bool,
     roots: Vec<ScreenNode>,
 }
 
@@ -361,6 +362,7 @@ impl ScreenTemplate {
             screen_id: screen_id.into(),
             title: title.into(),
             envelope_digest,
+            requires_component_frames: false,
             roots: Vec::new(),
         }
     }
@@ -375,8 +377,20 @@ impl ScreenTemplate {
             screen_id: screen_id.into(),
             title: title.into(),
             envelope_digest,
+            requires_component_frames: false,
             roots: vec![root],
         }
+    }
+
+    /// Compile and enforce client capability negotiation fail-closed (`LLP 1229.004` D2.1).
+    pub fn compile_for_client(
+        &self,
+        version: u32,
+        caps: crate::sdk::ClientCapabilities,
+    ) -> Result<CompiledScreen, TemplateError> {
+        let screen = self.compile(version)?;
+        screen.admit_client(caps)?;
+        Ok(screen)
     }
 
     pub fn column(
@@ -499,6 +513,7 @@ impl ScreenTemplate {
             envelope_digest: self.envelope_digest,
             skeleton_id,
             version,
+            requires_component_frames: self.requires_component_frames,
             init_bytes,
             skeleton_bytes,
             done_bytes,
@@ -821,6 +836,7 @@ pub struct CompiledScreen {
     pub envelope_digest: u64,
     pub skeleton_id: u64,
     pub version: u32,
+    pub requires_component_frames: bool,
     pub init_bytes: Vec<u8>,
     pub skeleton_bytes: Vec<u8>,
     pub done_bytes: Vec<u8>,
@@ -831,6 +847,17 @@ pub struct CompiledScreen {
 }
 
 impl CompiledScreen {
+    /// Fail-closed client capability admission (`LLP 1229.004` D2.1).
+    pub fn admit_client(&self, caps: crate::sdk::ClientCapabilities) -> Result<(), TemplateError> {
+        if self.requires_component_frames && !caps.component_frames {
+            return Err(TemplateError {
+                code: "MISSING_COMPONENT_FRAMES",
+                message: "screen requires client capability COMPONENT_FRAMES".into(),
+                fix: Some("advertise COMPONENT_FRAMES in client capability negotiation".into()),
+            });
+        }
+        Ok(())
+    }
     /// Emit Rust string constants for every named slot so server handlers catch typos at compile time.
     pub fn generate_rust_slot_constants(&self) -> String {
         let mut out = String::from("// Generated slot constants from ScreenTemplate.\n");

@@ -7,8 +7,9 @@
 
 use crate::template::NamedSlotMap;
 use exact_kernel::NodeType;
+use exact_plan::bytes::Reader;
 use exact_plan::pic::{build_imports_index, DefSlices};
-use exact_plan::{ImportKind, Plan, TypeKind, TypesId};
+use exact_plan::{DeriveKind, ImportKind, Opcode, Operand, Plan, TypeKind, TypesId};
 use exact_sdui_wire::{
     compute_skeleton_id, try_encode_frame, FormulaExpr, Frame, NodeAction, NodeAttr, NodeKind,
     Profile, ScalarValue, WireError, WireNode, ALIGN_NAMES, EMPHASIS_NAMES, SPACING_NAMES,
@@ -45,6 +46,82 @@ pub struct ComponentSignature {
     pub schema_hash: u64,
 }
 
+/// Returns true iff PIC `root_def` or any transitively reachable private def requires client
+/// `COMPONENT_FRAMES` support (`LLP 1229.004` D2.1 / S1(c)):
+/// checks `component_uses`, `slots`, `slot_outlets`, `slot_fills`, `context_providers`,
+/// `DeriveKind::Context`, `component_event_bindings`, `chrome_fills`, `resources`, `mutations`,
+/// `timers`, `collection_writes`, and bytecode `LoadEnv`/`Emit`/`LoadSessionSlot`/`StoreSessionSlot`.
+pub fn pic_def_requires_component_frames(plan: &Plan, root_def: u32) -> bool {
+    let imports = build_imports_index(plan).ok();
+    let mut visited = BTreeSet::new();
+    let mut stack = vec![root_def];
+    while let Some(def_id) = stack.pop() {
+        if !visited.insert(def_id) {
+            continue;
+        }
+        let Some(slices) = DefSlices::of(plan, def_id) else {
+            continue;
+        };
+        if DefSlices::len(slices.component_uses) > 0
+            || DefSlices::len(slices.slots) > 0
+            || DefSlices::len(slices.slot_outlets) > 0
+            || DefSlices::len(slices.slot_fills) > 0
+            || DefSlices::len(slices.context_providers) > 0
+            || DefSlices::len(slices.component_event_bindings) > 0
+            || DefSlices::len(slices.chrome_fills) > 0
+            || DefSlices::len(slices.resources) > 0
+            || DefSlices::len(slices.mutations) > 0
+            || DefSlices::len(slices.timers) > 0
+            || DefSlices::len(slices.collection_writes) > 0
+            || plan.derives[DefSlices::range(slices.derives)]
+                .iter()
+                .any(|d| d.kind == DeriveKind::Context)
+            || def_code_uses_frame_opcodes(plan, &slices)
+        {
+            return true;
+        }
+        if let Some(im) = imports.as_ref().and_then(|v| v.get(def_id as usize)) {
+            for cu in &plan.component_uses[DefSlices::range(slices.component_uses)] {
+                if let Some(child_def) = im.resolve(plan, ImportKind::Def, cu.def.0) {
+                    stack.push(child_def);
+                }
+            }
+        }
+    }
+    false
+}
+
+fn def_code_uses_frame_opcodes(plan: &Plan, slices: &DefSlices) -> bool {
+    let bytes = &plan.code[DefSlices::range(slices.code)];
+    let mut r = Reader::new(bytes);
+    while r.remaining() > 0 {
+        let Ok(raw_op) = r.u8() else {
+            break;
+        };
+        let Some(op) = Opcode::from_wire(raw_op) else {
+            break;
+        };
+        if matches!(
+            op,
+            Opcode::LoadEnv | Opcode::Emit | Opcode::LoadSessionSlot | Opcode::StoreSessionSlot
+        ) {
+            return true;
+        }
+        for operand in op.operands() {
+            let skip_ok = match operand {
+                Operand::U8 | Operand::Enum(_) => r.u8().is_ok(),
+                Operand::U16 => r.u16().is_ok(),
+                Operand::F64 => r.f64().is_ok(),
+                _ => r.u32().is_ok(),
+            };
+            if !skip_ok {
+                return false;
+            }
+        }
+    }
+    false
+}
+
 /// Client capability manifest hashed into `envelope_digest` (`LLP 1210.000` D1.4, `LLP 1219.000` D3).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EnvelopeManifest {
@@ -53,6 +130,9 @@ pub struct EnvelopeManifest {
     pub components: Vec<ComponentSignature>,
     pub server_actions: Vec<String>,
     pub server_action_params: BTreeMap<String, Vec<(String, String)>>,
+    /// True iff this manifest exports or mounts PIC component defs requiring `COMPONENT_FRAMES`
+    /// (`LLP 1229.004` D2.1). Hashed into [`Self::envelope_digest`].
+    pub requires_component_frames: bool,
 }
 
 impl EnvelopeManifest {
@@ -78,6 +158,7 @@ impl EnvelopeManifest {
         let mut components = Vec::new();
         let mut action_set = BTreeSet::new();
         let mut server_action_params = BTreeMap::new();
+        let mut requires_component_frames = false;
 
         if !plan.pic_defs.is_empty() {
             let all_imports = build_imports_index(plan).ok();
@@ -88,6 +169,9 @@ impl EnvelopeManifest {
                 };
                 if !def_row.exported {
                     continue;
+                }
+                if pic_def_requires_component_frames(plan, def_id) {
+                    requires_component_frames = true;
                 }
                 let name = plan.str(exp.name).to_owned();
                 let slices = DefSlices::of(plan, def_id);
@@ -115,10 +199,54 @@ impl EnvelopeManifest {
                         slots.push(format!("slot_{}", outlet.outlet_ordinal));
                     }
                 }
-                for act_id in exp.action_names.iter() {
+                // Export-qualified server action names (`ExportName.actionName`, `LLP 1229.004` D2.2)
+                // so two exports declaring `save` with distinct signatures never collide!
+                for (ai, act_id) in exp.action_names.iter().enumerate() {
                     let aname = plan.str(plan.sdui_export_names[act_id.0 as usize].name);
                     if !aname.is_empty() {
-                        action_set.insert(aname.to_owned());
+                        let qualified = format!("{name}.{aname}");
+                        action_set.insert(qualified.clone());
+                        if let Some(s) = slices {
+                            let act_slice = &plan.actions[DefSlices::range(s.actions)];
+                            let action_row = act_slice
+                                .iter()
+                                .find(|a| {
+                                    imports
+                                        .and_then(|im| im.resolve(plan, ImportKind::Str, a.name.0))
+                                        .is_some_and(|sid| {
+                                            plan.str(exact_plan::StrId(sid)) == aname
+                                        })
+                                })
+                                .or_else(|| {
+                                    let events_end = def_row.events_end as usize;
+                                    act_slice.get(events_end + ai)
+                                });
+                            if let Some(arow) = action_row {
+                                let mut params = Vec::new();
+                                for pid in arow.params.iter() {
+                                    let Some(prow) = plan.params.get(s.params.0 + pid.0 as usize)
+                                    else {
+                                        continue;
+                                    };
+                                    let pname = imports
+                                        .and_then(|im| {
+                                            im.resolve(plan, ImportKind::Str, prow.name.0)
+                                        })
+                                        .map(|sid| plan.str(exact_plan::StrId(sid)).to_owned())
+                                        .unwrap_or_else(|| format!("p{}", pid.0));
+                                    let pty = imports
+                                        .and_then(|im| {
+                                            im.resolve(plan, ImportKind::Type, prow.ty.0)
+                                        })
+                                        .map(|gty| plan_type_name(plan, TypesId(gty)))
+                                        .unwrap_or_else(|| "unknown".into());
+                                    params.push((pname, pty));
+                                }
+                                if !params.is_empty() {
+                                    server_action_params.insert(qualified, params);
+                                }
+                            }
+                        }
                     }
                 }
                 let closure =
@@ -207,12 +335,18 @@ impl EnvelopeManifest {
             components,
             server_actions,
             server_action_params,
+            requires_component_frames,
         }
     }
 
     /// Deterministic 64-bit capability envelope digest sent via `Accept-Exact-Envelope`.
     pub fn envelope_digest(&self) -> u64 {
         let mut buf = Vec::new();
+        buf.extend_from_slice(if self.requires_component_frames {
+            b"CF:1\0"
+        } else {
+            b"CF:0\0"
+        });
         for p in &self.linked_primitives {
             buf.extend_from_slice(b"P:");
             buf.extend_from_slice(p.as_bytes());
@@ -331,27 +465,26 @@ impl EnvelopeManifest {
             }
         }
         for c in &self.components {
-            let fields = c
+            let mut prop_parts: Vec<String> = c
                 .props
                 .iter()
                 .map(|(k, ty)| format!("{k}: {}", map_ts_type(ty)))
-                .collect::<Vec<_>>()
-                .join("; ");
-            let slot_field = if c.slots.is_empty() {
-                String::new()
-            } else {
+                .collect();
+            if !c.slots.is_empty() {
                 let s_union = c
                     .slots
                     .iter()
                     .map(|s| format!("\"{s}\""))
                     .collect::<Vec<_>>()
                     .join(" | ");
-                format!("; slot?: {s_union}")
+                prop_parts.push(format!("slot?: {s_union}"));
+            }
+            let body = if prop_parts.is_empty() {
+                String::new()
+            } else {
+                format!(" {} ", prop_parts.join("; "))
             };
-            out.push_str(&format!(
-                "export interface {}Props {{ {}{} }}\n",
-                c.name, fields, slot_field
-            ));
+            out.push_str(&format!("export interface {}Props {{{body}}}\n", c.name));
             out.push_str(&format!(
                 "export function island{}(props: {}Props, fallbackId?: number) {{\n  return {{ kind: \"ComponentIsland\" as const, componentId: \"{}\", schemaHash: {}n, props, fallbackId }};\n}}\n",
                 c.name, c.name, c.name, c.schema_hash
@@ -372,27 +505,39 @@ fn plan_type_name(plan: &Plan, ty: TypesId) -> String {
         TypeKind::Option => row
             .elem
             .map(|e| format!("option<{}>", plan_type_name(plan, e)))
-            .unwrap_or_else(|| "option".into()),
+            .unwrap_or_else(|| "option<unknown>".into()),
         TypeKind::List => row
             .elem
             .map(|e| format!("list<{}>", plan_type_name(plan, e)))
-            .unwrap_or_else(|| "list".into()),
+            .unwrap_or_else(|| "list<unknown>".into()),
         TypeKind::Record => {
             let name = plan.str(row.name);
             if name.is_empty() {
                 "record".into()
             } else {
-                name.to_owned()
+                format!("record:{name}")
             }
         }
     }
 }
 
-fn map_ts_type(ty: &str) -> &'static str {
+fn map_ts_type(ty: &str) -> String {
+    if let Some(inner) = ty.strip_prefix("option<").and_then(|s| s.strip_suffix('>')) {
+        return format!("({}) | null", map_ts_type(inner));
+    }
+    if let Some(inner) = ty.strip_prefix("list<").and_then(|s| s.strip_suffix('>')) {
+        return format!("readonly ({})[]", map_ts_type(inner));
+    }
+    if ty == "record" || ty.starts_with("record:") {
+        return "Record<string, unknown>".into();
+    }
     match ty {
-        "number" | "i64" | "f64" | "u32" => "number",
-        "bool" | "boolean" => "boolean",
-        _ => "string",
+        "number" | "int" | "float" | "i64" | "f64" | "u32" => "number".into(),
+        "bool" | "boolean" => "boolean".into(),
+        "string" => "string".into(),
+        "unit" => "void".into(),
+        "unknown" => "unknown".into(),
+        _ => "Record<string, unknown>".into(),
     }
 }
 

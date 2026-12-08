@@ -5,15 +5,15 @@
 //! [`CompiledScreen`], [`NamedSlotMap`], and [`EnvelopeManifest`] without adding server-side I/O
 //! syntax to `.contract`.
 
-use crate::sdk::{ClientCapabilities, EnvelopeManifest};
+use crate::sdk::{pic_def_requires_component_frames, ClientCapabilities, EnvelopeManifest};
 use crate::template::{
     CompiledScreen, ScreenNode, ScreenSession, ScreenTemplate, StyleSpec, TemplateError,
 };
 use exact_kernel::{NodeType, PropId, StyleId};
-use exact_plan::pic::{build_imports_index, DefSlices};
+use exact_plan::pic::DefSlices;
 use exact_plan::{
-    classify_simple_expr, BindingKind, Code, ComponentUsesId, ImportKind, NodesId, Plan, PlanView,
-    SimpleExpr, ViewChild,
+    classify_simple_expr, BindingKind, Code, ComponentUsesId, NodesId, Plan, PlanView, SimpleExpr,
+    ViewChild,
 };
 use std::collections::BTreeSet;
 
@@ -44,6 +44,16 @@ impl ContractScreenBundle {
         ScreenSession::new(self.screen.clone())
     }
 
+    /// Start a capability-negotiated [`ScreenSession`], refusing fail-closed if the client
+    /// lacks `COMPONENT_FRAMES` when required (`LLP 1229.004` D2.1).
+    pub fn session_for_client(
+        &self,
+        caps: ClientCapabilities,
+    ) -> Result<ScreenSession, TemplateError> {
+        self.admit_client(caps)?;
+        Ok(ScreenSession::new(self.screen.clone()))
+    }
+
     /// Generate Rust `pub const SLOT_*: &str` constants for every named slot.
     pub fn rust_slot_constants(&self) -> String {
         self.screen.generate_rust_slot_constants()
@@ -65,8 +75,30 @@ pub fn compile_plan_to_screen(
     title: impl Into<String>,
     version: u32,
 ) -> Result<ContractScreenBundle, TemplateError> {
-    let manifest = EnvelopeManifest::from_plan(plan);
-    let digest = manifest.envelope_digest();
+    // 1:1 `pic_defs[d].exported == true` <-> `sdui_exports` integrity check (`LLP 1229.004` D2.2).
+    if !plan.pic_defs.is_empty() {
+        for (def_id, def_row) in plan.pic_defs.iter().enumerate() {
+            if !def_row.exported {
+                continue;
+            }
+            let matches = plan
+                .sdui_exports
+                .iter()
+                .filter(|e| e.def.0 == def_id as u32)
+                .count();
+            if matches != 1 {
+                return Err(TemplateError {
+                    code: "INVALID_SDUI_EXPORT_MAP",
+                    message: format!(
+                        "exported PIC def #{def_id} has {matches} sdui_exports rows (must be exactly 1)"
+                    ),
+                    fix: Some("emit exactly one sdui_exports entry per exported PIC def".into()),
+                });
+            }
+        }
+    }
+
+    let mut manifest = EnvelopeManifest::from_plan(plan);
     let view = PlanView::new(plan);
 
     let root_slices = DefSlices::of(plan, 0);
@@ -112,7 +144,7 @@ pub fn compile_plan_to_screen(
     }
 
     let mut used_slots = BTreeSet::new();
-    let mut requires_component_frames = false;
+    let mut requires_component_frames = manifest.requires_component_frames;
     let mut ctx = LowerCtx {
         plan,
         view: &view,
@@ -142,7 +174,10 @@ pub fn compile_plan_to_screen(
         },
     };
 
-    let tpl = ScreenTemplate::from_root(screen_id, title, digest, root_node);
+    manifest.requires_component_frames = requires_component_frames;
+    let digest = manifest.envelope_digest();
+    let mut tpl = ScreenTemplate::from_root(screen_id, title, digest, root_node);
+    tpl.requires_component_frames = requires_component_frames;
     let screen = tpl.compile(version)?;
     Ok(ContractScreenBundle {
         screen,
@@ -213,19 +248,45 @@ fn lower_entry(
                         ),
                     });
                 }
-                if pic_def_has_nested_frames(ctx.plan, target_def) {
+                if pic_def_requires_component_frames(ctx.plan, target_def) {
                     *ctx.requires_component_frames = true;
                 }
-                ctx.plan
-                    .sdui_exports
-                    .iter()
-                    .find(|e| e.def.0 == target_def)
-                    .map(|e| ctx.plan.str(e.name).to_owned())
-                    .unwrap_or_else(|| format!("Def_{target_def}"))
+                let Some(exp) = ctx.plan.sdui_exports.iter().find(|e| e.def.0 == target_def) else {
+                    return Err(TemplateError {
+                        code: "MISSING_SDUI_EXPORT",
+                        message: format!(
+                            "exported PIC def #{target_def} has no matching sdui_exports row"
+                        ),
+                        fix: Some(
+                            "declare an explicit sdui_exports entry for every exported def".into(),
+                        ),
+                    });
+                };
+                ctx.plan.str(exp.name).to_owned()
             } else {
                 let def = ctx.plan.component_def(cu.def);
                 ctx.plan.str(def.name).to_owned()
             };
+            if !cu.slot_fills.is_empty() {
+                return Err(TemplateError {
+                    code: "UNSUPPORTED_COMPONENT_SLOT_FILLS",
+                    message: format!(
+                        "component island '{comp_name}' call passes {} slot fill(s), which X3RS island refs cannot carry without dropping slot content",
+                        cu.slot_fills.len
+                    ),
+                    fix: Some("move projected slot fills inside the Client ComponentDef or pass X3RS child nodes".into()),
+                });
+            }
+            if !cu.event_bindings.is_empty() {
+                return Err(TemplateError {
+                    code: "UNSUPPORTED_COMPONENT_EVENT_BINDINGS",
+                    message: format!(
+                        "component island '{comp_name}' call passes {} event binding(s), which X3RS island refs cannot forward directly",
+                        cu.event_bindings.len
+                    ),
+                    fix: Some("dispatch exported Server Actions from inside the Client ComponentDef island".into()),
+                });
+            }
             if !cu.args.is_empty() {
                 return Err(TemplateError {
                     code: "UNSUPPORTED_COMPONENT_ARGS",
@@ -271,6 +332,18 @@ fn lower_node(ctx: &mut LowerCtx<'_>, node_idx: u32) -> Result<Option<ScreenNode
         let comp = explicit_slot
             .clone()
             .unwrap_or_else(|| format!("Island_{node_idx}"));
+        if !ctx.plan.pic_defs.is_empty() {
+            if let Some(exp) = ctx
+                .plan
+                .sdui_exports
+                .iter()
+                .find(|e| ctx.plan.str(e.name) == comp)
+            {
+                if pic_def_requires_component_frames(ctx.plan, exp.def.0) {
+                    *ctx.requires_component_frames = true;
+                }
+            }
+        }
         let slot = ctx.claim_slot(format!("{comp}_slot"));
         let children = lower_children(ctx, node_idx)?;
         return Ok(Some(ScreenNode::Island {
@@ -533,35 +606,4 @@ fn spacing_token(px: f64) -> &'static str {
     } else {
         "xl"
     }
-}
-
-/// Returns true iff PIC `root_def` or any transitively reachable private def mounts nested
-/// `ComponentUse` frames, owns frame-local slots, or uses slot outlets/fills (`LLP 1227.003` D4.2).
-fn pic_def_has_nested_frames(plan: &Plan, root_def: u32) -> bool {
-    let imports = build_imports_index(plan).ok();
-    let mut visited = BTreeSet::new();
-    let mut stack = vec![root_def];
-    while let Some(def_id) = stack.pop() {
-        if !visited.insert(def_id) {
-            continue;
-        }
-        let Some(slices) = DefSlices::of(plan, def_id) else {
-            continue;
-        };
-        if DefSlices::len(slices.component_uses) > 0
-            || DefSlices::len(slices.slots) > 0
-            || DefSlices::len(slices.slot_outlets) > 0
-            || DefSlices::len(slices.slot_fills) > 0
-        {
-            return true;
-        }
-        if let Some(im) = imports.as_ref().and_then(|v| v.get(def_id as usize)) {
-            for cu in &plan.component_uses[DefSlices::range(slices.component_uses)] {
-                if let Some(child_def) = im.resolve(plan, ImportKind::Def, cu.def.0) {
-                    stack.push(child_def);
-                }
-            }
-        }
-    }
-    false
 }

@@ -76,7 +76,11 @@ impl WebOverlay {
     }
 
     pub(crate) fn push_code(&mut self, base: &Plan, bytes: &[u8]) -> Code {
-        let offset = (base.code.len() + self.code.len()) as u32;
+        let root_end = base
+            .pic_defs
+            .first()
+            .map_or(base.code.len(), |d| d.code_end as usize);
+        let offset = (root_end + self.code.len()) as u32;
         self.code.extend_from_slice(bytes);
         Code {
             offset,
@@ -85,13 +89,19 @@ impl WebOverlay {
     }
 
     pub(crate) fn code<'a>(&'a self, base: &'a Plan, c: Code) -> &'a [u8] {
+        let root_end = base
+            .pic_defs
+            .first()
+            .map_or(base.code.len(), |d| d.code_end as usize);
         let start = c.offset as usize;
         let end = start + c.len as usize;
-        if end <= base.code.len() {
+        if end <= root_end {
             &base.code[start..end]
-        } else {
-            let rel = start - base.code.len();
+        } else if start >= root_end && end <= root_end + self.code.len() {
+            let rel = start - root_end;
             &self.code[rel..rel + c.len as usize]
+        } else {
+            &base.code[start..end]
         }
     }
 
@@ -122,6 +132,49 @@ impl WebOverlay {
 
     pub(crate) fn materialize(&self, base: &Plan) -> Plan {
         let mut plan = base.clone();
+        let is_pic = !base.pic_defs.is_empty();
+        let root_code_end = base
+            .pic_defs
+            .first()
+            .map_or(base.code.len(), |d| d.code_end as usize);
+        let root_bindings_end = base
+            .pic_defs
+            .first()
+            .map_or(base.bindings.len(), |d| d.bindings_end as usize);
+        let root_nodes_end = base
+            .pic_defs
+            .first()
+            .map_or(base.nodes.len(), |d| d.nodes_end as usize);
+        let root_looks_end = base
+            .pic_defs
+            .first()
+            .map_or(base.looks.len(), |d| d.looks_end as usize);
+        let root_regions_end = base
+            .pic_defs
+            .first()
+            .map_or(base.regions.len(), |d| d.regions_end as usize);
+        let root_arms_end = base
+            .pic_defs
+            .first()
+            .map_or(base.arms.len(), |d| d.arms_end as usize);
+        let root_uses_end = base
+            .pic_defs
+            .first()
+            .map_or(base.component_uses.len(), |d| d.component_uses_end as usize);
+        let root_view_end = base
+            .pic_defs
+            .first()
+            .map_or(base.view.len(), |d| d.view_end as usize);
+        let root_resources_end = base
+            .pic_defs
+            .first()
+            .map_or(base.resources.len(), |d| d.resources_end as usize);
+        let root_mr_end = base
+            .pic_defs
+            .first()
+            .map_or(base.mutation_refreshes.len(), |d| {
+                d.mutation_refreshes_end as usize
+            });
 
         if !self.strings.is_empty() {
             plan.strings.extend(self.strings.iter().cloned());
@@ -129,12 +182,21 @@ impl WebOverlay {
 
         if !self.code.is_empty() || !self.code_u32_patches.is_empty() {
             let mut buf = Vec::with_capacity(base.code.len() + self.code.len());
-            buf.extend_from_slice(&base.code);
+            buf.extend_from_slice(&base.code[..root_code_end]);
             buf.extend_from_slice(&self.code);
+            buf.extend_from_slice(&base.code[root_code_end..]);
             for (&offset, &val) in &self.code_u32_patches {
-                buf[offset..offset + 4].copy_from_slice(&val.to_le_bytes());
+                if offset + 4 <= root_code_end {
+                    buf[offset..offset + 4].copy_from_slice(&val.to_le_bytes());
+                }
             }
             plan.code = Cow::Owned(buf);
+            if is_pic && !self.code.is_empty() {
+                let delta = self.code.len() as u32;
+                for d in &mut plan.pic_defs {
+                    d.code_end += delta;
+                }
+            }
         }
 
         if !self.fetch_parts.is_empty() {
@@ -145,14 +207,23 @@ impl WebOverlay {
         }
 
         if !self.binding_overrides.is_empty() || !self.removed_bindings.is_empty() {
-            let removed: Vec<u32> = self.removed_bindings.iter().copied().collect();
+            let removed: Vec<u32> = self
+                .removed_bindings
+                .iter()
+                .copied()
+                .filter(|&idx| (idx as usize) < root_bindings_end)
+                .collect();
             let mut bindings = Vec::with_capacity(base.bindings.len() - removed.len());
             for (i, row) in base.bindings.iter().enumerate() {
                 let idx = i as u32;
-                if self.removed_bindings.contains(&idx) {
+                if i < root_bindings_end && self.removed_bindings.contains(&idx) {
                     continue;
                 }
-                bindings.push(self.binding_overrides.get(&idx).copied().unwrap_or(row));
+                bindings.push(if i < root_bindings_end {
+                    self.binding_overrides.get(&idx).copied().unwrap_or(row)
+                } else {
+                    row
+                });
             }
             plan.bindings = Rows::from(bindings);
 
@@ -161,35 +232,63 @@ impl WebOverlay {
                 let nodes: Vec<NodesRow> = plan
                     .nodes
                     .iter()
-                    .map(|mut n| {
-                        let start = remap(n.bindings.start);
-                        n.bindings.len = remap(n.bindings.start + n.bindings.len) - start;
-                        n.bindings.start = start;
+                    .enumerate()
+                    .map(|(i, mut n)| {
+                        if i < root_nodes_end {
+                            let start = remap(n.bindings.start);
+                            n.bindings.len = remap(n.bindings.start + n.bindings.len) - start;
+                            n.bindings.start = start;
+                        }
                         n
                     })
                     .collect();
-                for look in &mut plan.looks {
+                for look in &mut plan.looks[..root_looks_end] {
                     let start = remap(look.bindings.start);
                     look.bindings.len = remap(look.bindings.start + look.bindings.len) - start;
                     look.bindings.start = start;
                 }
                 plan.nodes = Rows::from(nodes);
+                if is_pic {
+                    let delta = removed.len() as u32;
+                    for d in &mut plan.pic_defs {
+                        d.bindings_end -= delta;
+                    }
+                }
             }
         }
 
         for (&id, &subject) in &self.region_subject_overrides {
-            plan.regions[id as usize].subject = subject;
+            if (id as usize) < root_regions_end {
+                plan.regions[id as usize].subject = subject;
+            }
         }
         if !self.extra_regions.is_empty() {
-            plan.regions
-                .extend(self.extra_regions.iter().map(|(r, _, _)| r.clone()));
+            let added = self.extra_regions.len() as u32;
+            plan.regions.splice(
+                root_regions_end..root_regions_end,
+                self.extra_regions.iter().map(|(r, _, _)| r.clone()),
+            );
+            if is_pic {
+                for d in &mut plan.pic_defs {
+                    d.regions_end += added;
+                }
+            }
         }
         if !self.extra_arms.is_empty() {
-            plan.arms.extend(self.extra_arms.iter().cloned());
+            let added = self.extra_arms.len() as u32;
+            plan.arms.splice(
+                root_arms_end..root_arms_end,
+                self.extra_arms.iter().cloned(),
+            );
+            if is_pic {
+                for d in &mut plan.pic_defs {
+                    d.arms_end += added;
+                }
+            }
         }
         if self.scale_orders || !self.extra_regions.is_empty() || !self.moved_arms.is_empty() {
             let view = PlanView::new(base);
-            let mut node_sites: Vec<SitePlacement> = (0..base.nodes.len())
+            let mut node_sites: Vec<SitePlacement> = (0..root_nodes_end)
                 .map(|i| {
                     let id = NodesId(i as u32);
                     SitePlacement {
@@ -199,7 +298,7 @@ impl WebOverlay {
                     }
                 })
                 .collect();
-            let mut region_sites: Vec<(SitePlacement, Vec<ArmsId>)> = (0..base.regions.len())
+            let mut region_sites: Vec<(SitePlacement, Vec<ArmsId>)> = (0..root_regions_end)
                 .map(|i| {
                     let id = RegionsId(i as u32);
                     (
@@ -212,7 +311,7 @@ impl WebOverlay {
                     )
                 })
                 .collect();
-            let mut use_sites: Vec<SitePlacement> = (0..base.component_uses.len())
+            let mut use_sites: Vec<SitePlacement> = (0..root_uses_end)
                 .map(|i| {
                     let id = ComponentUsesId(i as u32);
                     SitePlacement {
@@ -253,11 +352,19 @@ impl WebOverlay {
                     }
                 }
             }
-            plan.view = Rows::from(build_view_from_upward(
-                &node_sites,
-                &region_sites,
-                &use_sites,
-            ));
+            let mut new_view = build_view_from_upward(&node_sites, &region_sites, &use_sites);
+            let new_root_view_len = new_view.len();
+            if is_pic && root_view_end < base.view.len() {
+                for vi in root_view_end..base.view.len() {
+                    new_view.push(base.view.get(vi).unwrap());
+                }
+                let old_end = root_view_end as isize;
+                let delta = new_root_view_len as isize - old_end;
+                for d in &mut plan.pic_defs {
+                    d.view_end = (d.view_end as isize + delta) as u32;
+                }
+            }
+            plan.view = Rows::from(new_view);
         }
 
         for (&id, &body) in &self.derive_body_overrides {
@@ -266,18 +373,30 @@ impl WebOverlay {
 
         if let Some(map) = &self.resource_remap {
             let mut kept = Vec::with_capacity(plan.resources.len());
+            let mut removed_root = 0u32;
             for (id, mut row) in plan.resources.into_iter().enumerate() {
-                if map[id].is_none() {
-                    continue;
-                }
-                if let Some(ph) = &mut row.placeholder {
-                    ph.0 = map[ph.0 as usize].expect("placeholder resource retained");
+                if id < root_resources_end {
+                    if map.get(id).copied().flatten().is_none() {
+                        removed_root += 1;
+                        continue;
+                    }
+                    if let Some(ph) = &mut row.placeholder {
+                        ph.0 = map[ph.0 as usize].expect("placeholder resource retained");
+                    }
                 }
                 kept.push(row);
             }
             plan.resources = kept;
-            for row in &mut plan.mutation_refreshes {
-                row.resource.0 = map[row.resource.0 as usize].expect("refresh resource retained");
+            for row in &mut plan.mutation_refreshes[..root_mr_end] {
+                if (row.resource.0 as usize) < root_resources_end {
+                    row.resource.0 =
+                        map[row.resource.0 as usize].expect("refresh resource retained");
+                }
+            }
+            if is_pic && removed_root > 0 {
+                for d in &mut plan.pic_defs {
+                    d.resources_end -= removed_root;
+                }
             }
         }
 

@@ -117,6 +117,7 @@ grow = [
   [207, "Split web/src/resource.rs and web/src/lib.rs below 1,200 lines and pass explicit CompileOverlays without TLS (P12, LLP 1229.004 D3.3)."],
   [89, "Handle optional Format-7 opcodes, TypeKind::{Int, Float}, and CfgStmtKind/CfgExprKind variants in web lowering and route scanners (LLP 1229.003 D1/D3)."],
   [20, "Handle Value::{Int, Float} and 8 optional Slate stdlib entries in web address_check, app_data, dataset-format, expr_calls, and expr (LLP 1229.001 D3)."],
+  [1353, "Close all 7 SCNF expr_cfg soundness bugs, unify Web expression/action lowering on cfg_fold, add canonical PIC factory CSS/HTML/DFS hydration/W10 checks, and add LLP 1229.004 tests (LLP 1229.004 D1/S0a/S1)."],
 ]
 
 [[piece]]
@@ -1270,6 +1271,7 @@ grow = [
   [223, "Polish exact-sdui-tui live demo: decode /api/widget/math-diagram JSON into MathBox/VectorRecord, auto-reconnect PushStream with compact epoch badge, collapse empty degraded island shells, and size row button children intrinsically (LLP 1210.000, LLP 1211)."],
   [139, "Delete :: prefix stripping in sdui/server, switch EnvelopeManifest and compile_plan_to_screen onto explicit sdui_exports + transitive closure_sha256 + COMPONENT_FRAMES capability fencing (LLP 1228.002 S3)."],
   [2, "Handle TypeKind::{Int, Float} and Result digest returns in sdui/server/src/sdk.rs (LLP 1229.003 D2.4)."],
+  [243, "Enforce complete transitive requires_component_frames fencing across delivery/template/push/host, hash into envelope_digest, qualify exported SDUI actions, fix TS SDK types, and add W1 tests (LLP 1229.004 D2/S1c)."],
 ]
 
 [[piece]]
@@ -1288,4 +1290,5 @@ ceiling = 7500
 grow = [
   [222, "Add shared no_std i53/Float/IEEE-round/strict-UTF16 numeric module and branded CanonicalKey::IntId in plan/src/v7 (LLP 1229.001 D3)."],
   [43, "Add exact integer beat_after_ms and unified beat_after_phase timer helpers in plan/src/v7/numeric.rs (LLP 1229.002 D2.4)."],
+  [16, "Refuse non-finite Float literals and preserve CfgExpr next_pc spans in plan/src/v7/cfg_fold.rs (P13, LLP 1229.004 D1.1)."],
 ]

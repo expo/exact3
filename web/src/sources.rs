@@ -975,14 +975,26 @@ pub(crate) fn platforms(plan: &Plan) -> bool {
 pub(crate) fn omit_unread_viewport(plan: &exact_plan::Plan) -> crate::plan::WebOverlay {
     use exact_plan::Operand;
     let mut overlay = crate::plan::WebOverlay::default();
-    let mut bodies = std::collections::BTreeSet::new();
-    if crate::viewport_pointer::declared(plan) {
-        plan.each_code(&mut |body| {
-            bodies.insert((body.offset, body.len));
+    let root_code_end = plan
+        .pic_defs
+        .first()
+        .map_or(plan.code.len() as u32, |d| d.code_end);
+    let root_resources_end = plan
+        .pic_defs
+        .first()
+        .map_or(plan.resources.len(), |d| d.resources_end as usize);
+    let root_mr_end = plan
+        .pic_defs
+        .first()
+        .map_or(plan.mutation_refreshes.len(), |d| {
+            d.mutation_refreshes_end as usize
         });
-    } else {
-        bodies.insert((0, plan.code.len() as u32));
-    }
+    let mut bodies = std::collections::BTreeSet::new();
+    plan.each_code(&mut |body| {
+        if body.offset + body.len <= root_code_end {
+            bodies.insert((body.offset, body.len));
+        }
+    });
     let code = bodies.into_iter().flat_map(|(start, len)| {
         exact_runner::vm::instructions(&plan.code[start as usize..(start + len) as usize])
             .map(move |instruction| instruction.map(|i| (start as usize, i)))
@@ -995,7 +1007,7 @@ pub(crate) fn omit_unread_viewport(plan: &exact_plan::Plan) -> crate::plan::WebO
     for (start, i) in code {
         let mut offset = start + i.pc + 1;
         for (operand, arg) in i.op.operands().iter().zip(i.args) {
-            if *operand == Operand::Idx("resources") {
+            if *operand == Operand::Idx("resources") && (arg as usize) < root_resources_end {
                 read.insert(arg as usize);
                 references.push((offset, arg as usize));
             }
@@ -1008,18 +1020,17 @@ pub(crate) fn omit_unread_viewport(plan: &exact_plan::Plan) -> crate::plan::WebO
         }
     }
     read.extend(
-        plan.resources
+        plan.resources[..root_resources_end]
             .iter()
             .filter_map(|r| r.placeholder.map(|id| id.0 as usize)),
     );
     read.extend(
-        plan.mutation_refreshes
+        plan.mutation_refreshes[..root_mr_end]
             .iter()
             .map(|r| r.resource.0 as usize),
     );
     let mut next = 0_u32;
-    let map = plan
-        .resources
+    let map = plan.resources[..root_resources_end]
         .iter()
         .enumerate()
         .map(|(id, row)| {

@@ -1073,7 +1073,11 @@ fn cfg_fold_lowers_store_local_and_abort_turn_to_web_js() {
         "expected AbortTurn throw in: {js}"
     );
     assert!(
-        js.contains("if(l1){write("),
+        js.contains("if(l1){write(") || js.contains("if(l1){var $s"),
         "expected exact-write-set epilogue in: {js}"
+    );
+    assert!(
+        js.contains("write(2,"),
+        "expected guarded slot 2 write in: {js}"
     );
 }

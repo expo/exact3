@@ -29,10 +29,18 @@ pub(crate) enum Helper {
     CheckedList,
     Finite,
     Data,
+    I53,
+    FloatToInt,
+    ScalarToUtf16,
+    Utf16ToScalar,
+    SliceScalars,
+    Clamp,
+    UnicodeCmp,
+    JsonIntScan,
 }
 
 impl Helper {
-    pub(crate) const ALL: [Self; 16] = [
+    pub(crate) const ALL: [Self; 24] = [
         Self::Equal,
         Self::Slice,
         Self::Number,
@@ -49,6 +57,14 @@ impl Helper {
         Self::CheckedList,
         Self::Finite,
         Self::Data,
+        Self::I53,
+        Self::FloatToInt,
+        Self::ScalarToUtf16,
+        Self::Utf16ToScalar,
+        Self::SliceScalars,
+        Self::Clamp,
+        Self::UnicodeCmp,
+        Self::JsonIntScan,
     ];
 
     pub(crate) fn require(self, plan: &Plan) {
@@ -94,6 +110,50 @@ impl Helper {
             ),
             Self::Finite => include_str!("finite.js"),
             Self::Data => include_str!("dataset.js"),
+            Self::I53 => concat!(
+                "const $i53=n=>{if(!Number.isSafeInteger(n))throw Error('NumericFault');return n+0};",
+                "const $i53Add=(a,b)=>$i53(a+b),$i53Sub=(a,b)=>$i53(a-b),$i53Mul=(a,b)=>$i53(a*b),",
+                "$i53Div=(a,b)=>{if(b===0)throw Error('NumericFault');return $i53(Math.trunc(a/b))},",
+                "$i53Rem=(a,b)=>{if(b===0)throw Error('NumericFault');return $i53(a%b)},",
+                "$i53Neg=a=>$i53(-a);"
+            ),
+            Self::FloatToInt => concat!(
+                "const $f2i=(x,m)=>{if(!Number.isFinite(x))throw Error('NumericFault');",
+                "const r=m===0?Math.trunc(x):m===1?(x<0?-Math.floor(-x+0.5):Math.floor(x+0.5)):Math.floor(x);",
+                "if(!Number.isSafeInteger(r))throw Error('NumericFault');return r+0};"
+            ),
+            Self::ScalarToUtf16 => concat!(
+                "const $s2u16=(s,idx)=>{if(idx<0)return null;let u=0,i=0;",
+                "for(const c of s){if(i===idx)return u;u+=c.length;i++}return i===idx?u:null};"
+            ),
+            Self::Utf16ToScalar => concat!(
+                "const $u162s=(s,idx)=>{if(idx<0||idx>s.length)return null;let u=0,i=0;",
+                "for(const c of s){if(u===idx)return i;if(u>idx)return null;u+=c.length;i++}",
+                "return u===idx?i:null};"
+            ),
+            Self::SliceScalars => concat!(
+                "const $sliceScalars=(s,a,b)=>{const cs=[...s];",
+                "const lo=Math.max(0,Math.min(cs.length,Math.trunc(a)));",
+                "const hi=Math.max(lo,Math.min(cs.length,Math.trunc(b)));",
+                "return cs.slice(lo,hi).join('')};"
+            ),
+            Self::Clamp => concat!(
+                "const $clamp=(v,lo,hi)=>{if(!Number.isFinite(v)||!Number.isFinite(lo)||!Number.isFinite(hi)||lo>hi)throw Error('NumericFault');",
+                "return v<lo?lo:v>hi?hi:v+0};"
+            ),
+            Self::UnicodeCmp => concat!(
+                "const $ucmp=(a,b)=>{const ia=a[Symbol.iterator](),ib=b[Symbol.iterator]();",
+                "for(;;){const ra=ia.next(),rb=ib.next();if(ra.done&&rb.done)return 0;",
+                "if(ra.done)return -1;if(rb.done)return 1;",
+                "const ca=ra.value.codePointAt(0),cb=rb.value.codePointAt(0);",
+                "if(ca!==cb)return ca<cb?-1:1}};"
+            ),
+            Self::JsonIntScan => concat!(
+                "const $jsonInt=raw=>{const s=String(raw).trim();",
+                "if(!/^-?(?:0|[1-9]\\d*)$/.test(s))throw Error('InvalidIntJson');",
+                "const bi=BigInt(s);if(bi<-9007199254740991n||bi>9007199254740991n)throw Error('NumericFault');",
+                "return Number(bi)};"
+            ),
         }
     }
 }
@@ -106,12 +166,16 @@ pub(crate) fn function_helper(f: Stdlib) -> Option<Helper> {
         Stdlib::Range => Some(Helper::Range),
         Stdlib::FormatTime => Some(Helper::Time),
         Stdlib::SortBy => Some(Helper::Sort),
+        Stdlib::ScalarToUtf16 => Some(Helper::ScalarToUtf16),
+        Stdlib::Utf16ToScalar => Some(Helper::Utf16ToScalar),
+        Stdlib::SliceScalars => Some(Helper::SliceScalars),
+        Stdlib::Clamp => Some(Helper::Clamp),
         _ => None,
     }
 }
 
 #[derive(Clone, Copy, Default)]
-pub(crate) struct Helpers(u16);
+pub(crate) struct Helpers(u32);
 
 impl Helpers {
     pub(crate) fn with(self, helper: Helper) -> Self {

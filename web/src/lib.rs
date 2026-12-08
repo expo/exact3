@@ -40,6 +40,8 @@ pub(crate) mod head;
 mod height_drag;
 pub(crate) mod leaf_updates;
 mod list_maximum;
+#[cfg(test)]
+mod llp1229_004_tests;
 pub(crate) mod lowering;
 pub(crate) mod markup;
 pub(crate) mod mode;

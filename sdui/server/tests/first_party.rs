@@ -26,6 +26,7 @@ fn sample_manifest() -> EnvelopeManifest {
         }],
         server_actions: vec!["save_note".into(), "archive_note".into()],
         server_action_params: Default::default(),
+        requires_component_frames: false,
     }
 }
 
@@ -220,6 +221,7 @@ fn seeded_push_hub_resumable_catchup_keepalives_and_slow_subscriber_eviction_hol
         components: vec![],
         server_actions: vec![],
         server_action_params: Default::default(),
+        requires_component_frames: false,
     };
     let digest = manifest.envelope_digest();
     let mut sb = ScreenBuilder::new("push-screen", "Push Feed", digest);

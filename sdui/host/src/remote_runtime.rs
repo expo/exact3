@@ -58,6 +58,8 @@ struct StagedColdSync {
 pub struct RemoteRegion {
     pub arena_id: SubArenaId,
     pub local_envelope_digest: u64,
+    /// Whether this client host advertises and admits `COMPONENT_FRAMES` (`LLP 1229.004` D2.1).
+    pub component_frames_enabled: bool,
     pub canonical_url: Option<String>,
     pub registered_components: BTreeSet<String>,
     pub allowed_actions: BTreeSet<String>,
@@ -93,6 +95,7 @@ impl RemoteRegion {
         Self {
             arena_id,
             local_envelope_digest,
+            component_frames_enabled: true,
             canonical_url: None,
             registered_components: registered_components.into_iter().collect(),
             allowed_actions: allowed_actions.into_iter().collect(),
@@ -123,6 +126,23 @@ impl RemoteRegion {
             pending_cold_sync: None,
             push_decoder: PushStreamDecoder::new(),
         }
+    }
+
+    /// Configure whether this client host supports `COMPONENT_FRAMES` (`LLP 1229.004` D2.1).
+    pub fn with_component_frames(mut self, enabled: bool) -> Self {
+        self.component_frames_enabled = enabled;
+        self
+    }
+
+    /// Enforce client-side `COMPONENT_FRAMES` admission before applying a remote screen or reconnect.
+    pub fn admit_component_frames(
+        &self,
+        requires_component_frames: bool,
+    ) -> Result<(), &'static str> {
+        if requires_component_frames && !self.component_frames_enabled {
+            return Err("MISSING_COMPONENT_FRAMES");
+        }
+        Ok(())
     }
 
     /// Committed resumable `(has_skeleton, epoch, skeleton_id, last_seq)` cursor for persistent

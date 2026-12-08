@@ -50,6 +50,7 @@ struct ChannelState {
     epoch: u64,
     skeleton_id: u64,
     has_skeleton: bool,
+    requires_component_frames: bool,
     init_framed: Vec<u8>,
     skeleton_framed: Vec<u8>,
     done_framed: Vec<u8>,
@@ -68,6 +69,7 @@ impl ChannelState {
             epoch: epoch.max(1),
             skeleton_id: 0,
             has_skeleton: false,
+            requires_component_frames: false,
             init_framed: Vec::new(),
             skeleton_framed: Vec::new(),
             done_framed: Vec::new(),
@@ -210,6 +212,7 @@ impl PushHub {
         let mut st = ChannelState::new(next_epoch);
         st.skeleton_id = skel_id;
         st.has_skeleton = true;
+        st.requires_component_frames = compiled.requires_component_frames;
         st.init_framed = init_framed;
         st.skeleton_framed = skel_framed;
         st.done_framed = done_framed;
@@ -445,6 +448,36 @@ impl PushHub {
             catchup_frames: catchup,
             rx,
         }
+    }
+
+    /// Capability-checked subscribe / reconnect (`LLP 1229.004` D2.1 / S1(c)): refuses
+    /// fail-closed whenever the attached screen requires `COMPONENT_FRAMES` and the client
+    /// capability header does not advertise it.
+    pub fn subscribe_for_client(
+        &self,
+        channel: &str,
+        caps: crate::sdk::ClientCapabilities,
+        client_epoch: Option<u64>,
+        client_skeleton_id: Option<u64>,
+        client_last_seq: u64,
+    ) -> Result<PushSubscription, TemplateError> {
+        {
+            let map = self.channels.lock().unwrap();
+            if let Some(st) = map.get(channel) {
+                if st.requires_component_frames && !caps.component_frames {
+                    return Err(TemplateError {
+                        code: "MISSING_COMPONENT_FRAMES",
+                        message: format!(
+                            "push channel '{channel}' requires client capability COMPONENT_FRAMES"
+                        ),
+                        fix: Some(
+                            "advertise COMPONENT_FRAMES on initial connect and reconnect".into(),
+                        ),
+                    });
+                }
+            }
+        }
+        Ok(self.subscribe(channel, client_epoch, client_skeleton_id, client_last_seq))
     }
 
     /// Number of currently live subscribers on `channel`.

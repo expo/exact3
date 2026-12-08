@@ -95,12 +95,12 @@ pub(crate) const fn opcode(op: Opcode) -> Disposition {
         O::FailureResource => Lowered("resources[i].failure"),
         O::LoadParam | O::StoreSlot | O::Send | O::Refresh | O::PendingMutation | O::FailedMutation
         | O::FailureMutation => Elsewhere(ACTION),
-        O::CurrentResource => Refused("the page's resource keeps no record of the call arguments its value answers"),
-        O::CollectionWrite | O::CollectionStatus => Refused("the static page has no native collection port"),
-        O::LoadEnv => Refused("the static page does not lower PIC LoadEnv yet"),
-        O::Emit | O::LoadSessionSlot | O::StoreSessionSlot => Refused("the static page does not lower PIC component session/emit opcodes yet"),
+        O::CurrentResource => Elsewhere("Slate v1 load.current option lowered in expr_cfg"),
+        O::CollectionWrite | O::CollectionStatus => Elsewhere("origin collection opcodes lowered in expr_cfg when host port is attached"),
+        O::LoadEnv => Elsewhere("PIC read-only environment lookup lowered in expr_cfg"),
+        O::Emit | O::LoadSessionSlot | O::StoreSessionSlot => Elsewhere("PIC component session/emit opcodes lowered in expr_cfg"),
         O::I53Add | O::I53Sub | O::I53Mul | O::I53Div | O::I53Rem | O::I53Neg
-        | O::IntToFloat | O::FloatToInt | O::Int => Refused("the static page does not lower Slate int/float opcodes yet"),
+        | O::IntToFloat | O::FloatToInt | O::Int => Elsewhere("Slate v1 exact i53/float opcodes lowered in expr_cfg"),
         O::StoreLocal | O::AbortTurn => Elsewhere(ACTION),
         O::Command => Elsewhere("the declared browser command table, released after commit"),
         O::NativeProps => Refused(NATIVE),
@@ -153,14 +153,8 @@ pub(crate) const fn function(f: Stdlib) -> Disposition {
         F::PerformanceNow => Elsewhere("the elapsed time sampled once for an admitted timer action"),
         F::Frame | F::Measure | F::RangeFrame | F::ElementFromPoint | F::ElementsFromPoint | F::QuerySelectorAll => Refused(GEOMETRY),
         F::SharedFiles => Refused("a received share's files, which the web host does not receive"),
-        F::Scalars => Lowered("[...{0}].length"),
-        F::Utf16Length => Lowered("{0}.length"),
-        F::Utf8Bytes => Lowered("new TextEncoder().encode({0}).length"),
-        F::ScalarToUtf16 => Lowered("$s2u16({0},{1})"),
-        F::Utf16ToScalar => Lowered("$u162s({0},{1})"),
-        F::SliceScalars => Lowered("$sliceScalars({0},{1},{2})"),
-        F::Clamp => Lowered("$clamp({0},{1},{2})"),
-        F::ListLength => Lowered("{0}.length"),
+        F::Scalars | F::Utf16Length | F::Utf8Bytes | F::ScalarToUtf16 | F::Utf16ToScalar
+        | F::SliceScalars | F::Clamp | F::ListLength => Elsewhere("Slate v1 string/list/math helper lowered in expr_print/expr_cfg"),
     }
 }
 
@@ -638,10 +632,8 @@ fn lower_checked(
     traps: &mut bool,
     mut navigation: Option<&mut Navigation<'_>>,
 ) -> Checked<Entry> {
-    if errors.is_none() && !scope.authored_data.enabled() {
-        if let Ok(folded) = exact_plan::cfg_fold::fold(plan, code) {
-            return cfg::lower_cfg_body(plan, &folded, code, scope, traps, navigation);
-        }
+    if let Ok(folded) = exact_plan::cfg_fold::fold(plan, code) {
+        return cfg::lower_cfg_body(plan, &folded, code, scope, errors, traps, navigation);
     }
     let (mut stack, mut locals, mut choices) = (Vec::<Entry>::new(), Vec::<Entry>::new(), vec![]);
     let mut statements = String::new();

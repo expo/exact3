@@ -1,12 +1,20 @@
-//! Format-7 PIC Web emitter: memoized static HTML, saturating expanded-byte bound,
-//! and compiled-once top-level sibling ES factories (`LLP 1228.002` D3.2, `LLP 1227.003` D4).
+//! Format-7 PIC Web emitter: memoized static HTML, canonical scoped CSS,
+//! pre-order DFS hydration with strict tag/namespace/identity adoption, and
+//! compiled-once top-level sibling ES factories (`LLP 1228.002` D3.2, `LLP 1229.004` D1.3).
 //!
 //! Zero cost on non-PIC plans (such as `apps/hello`, which holds `286 B` raw / `118 B` Brotli).
+
+#[path = "pic_factories_expr.rs"]
+mod expr;
 
 use exact_kernel::{NodeType, PropId, StyleId};
 use exact_plan::bytes::Reader;
 use exact_plan::pic::{build_imports_index, DefImportsTable, DefSlices};
-use exact_plan::{BindingKind, Code, ImportKind, Opcode, Plan, StrId, ViewKind};
+use exact_plan::{BindingKind, Code, EventKind, ImportKind, Opcode, Plan, StrId, ViewKind};
+use expr::{
+    format_pic_css_decl, is_void_tag, lower_pic_action_js, lower_pic_expr_js, scope_dom_id,
+};
+pub use expr::{scan_js_fn_spans, structural_js_byte_bound};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::rc::Rc;
@@ -19,17 +27,29 @@ pub const HTML_EXPAND_BYTE_LIMIT: usize = 32 * 1024;
 /// ES functions (`LLP 1227.003` D4: `nested_closures_ge_4096_bytes == 0`).
 pub const HOIST_FILL_BYTE_LIMIT: usize = 4_096;
 
-/// Maximum ratio of summed function body spans to total JS chunk bytes (`LLP 1227.003` D4).
+/// Maximum ratio of summed function/`=>` body spans to total JS chunk bytes (`LLP 1227.003` D4).
 pub const MAX_BODY_SPAN_RATIO: f64 = 2.25;
 
 /// Optional small-tuple specialization allowance per unique literal tuple (`LLP 1227.003` D4).
 pub const SMALL_TUPLE_BYTE_LIMIT: usize = 512;
 
-/// Pay-per-use client JS frame cursor helper linked ONLY when interactive PIC uses exist.
-const PIC_FRAME_RUNTIME_JS: &str =
-    "function _e(c,t,d){var n=c&&c.n?c.n():document.createElement(t);if(d)n.dataset.exactD=d;return n;}\
-function _t(n,v){if(n.textContent!==v)n.textContent=v;}\
-function _a(r){var q=[r],i=0;return{n:function(){return q[i++]||null;},p:function(e){if(e)for(var c=e.firstElementChild;c;c=c.nextElementSibling)q.push(c);}};}";
+/// Pay-per-use client JS pre-order DFS hydration cursor helper linked ONLY when interactive
+/// PIC uses exist (`LLP 1229.004` D1.3 / S1(a)):
+/// - `_a(root)` collects element nodes in exact pre-order DFS matching the ViewRow emitter;
+/// - `_e(cur, tag, d, ns)` strictly adopts when `cur` is present, throwing loudly on any
+///   exhaustion, tag mismatch, namespace mismatch, or `data-exact-d` identity mismatch;
+/// - `_id(f, raw)` derives mount-scoped `#id`s (`P12`) matching static HTML.
+const PIC_FRAME_RUNTIME_JS: &str = concat!(
+    "function _a(r){var q=[],st=[];if(r){for(var c=r.lastElementChild;c;c=c.previousElementSibling)st.push(c);}",
+    "while(st.length){var x=st.pop();if(x&&x.nodeType===1){q.push(x);for(var k=x.lastElementChild;k;k=k.previousElementSibling)st.push(k);}}",
+    "var i=0;return{n:function(t,d,ns){if(i>=q.length)throw Error('HydrateExhausted:'+t);",
+    "var e=q[i++];if(e.tagName.toLowerCase()!==t.toLowerCase())throw Error('HydrateTagMismatch:'+e.tagName+'!='+t);",
+    "if(ns&&e.namespaceURI!==ns)throw Error('HydrateNsMismatch:'+e.namespaceURI+'!='+ns);",
+    "if(d&&e.dataset.exactD!==d)throw Error('HydrateIdMismatch:'+e.dataset.exactD+'!='+d);return e;}};}",
+    "function _e(c,t,d,ns){if(c)return c.n(t,d,ns);var n=ns?document.createElementNS(ns,t):document.createElement(t);if(d)n.dataset.exactD=d;return n;}",
+    "function _t(n,v){var s=String(v??'');if(n.textContent!==s)n.textContent=s;}",
+    "function _id(f,r){return f?f.replace(/[^A-Za-z0-9]/g,'_')+'__'+r:r;}",
+);
 
 /// Configuration knobs for [`compile_pic_web`].
 #[derive(Clone, Copy, Debug)]
@@ -49,7 +69,8 @@ impl Default for PicWebOptions {
     }
 }
 
-/// Deterministic work, size, and static-law metrics for `W10` scaling gates (`LLP 1228.002` S3).
+/// Deterministic work, size, and static-law metrics for `W10` scaling gates
+/// (`LLP 1228.002` S3, `LLP 1229.004` D1.3).
 #[derive(Clone, Debug, Default)]
 pub struct PicWebMetrics {
     pub work_ops: usize,
@@ -63,12 +84,31 @@ pub struct PicWebMetrics {
     pub shared_decl_bytes: usize,
     pub arg_and_fill_bytes: usize,
     pub runtime_helper_bytes: usize,
+    pub structural_js_bound: usize,
     pub unique_small_tuples: usize,
     pub hoisted_fills: usize,
     pub expanded_html_bound: usize,
     pub nested_closures_ge_4096_bytes: usize,
     pub body_span_ratio: f64,
     pub js_byte_law_holds: bool,
+}
+
+/// Evaluate independent non-tautological JS size & nesting laws directly against emitted JS text
+/// and a plan-derived `structural_bound` (`LLP 1229.004` D1.3 / S1(b)).
+pub fn evaluate_pic_js_laws(
+    js: &str,
+    structural_bound: usize,
+    hoist_limit: usize,
+) -> (usize, f64, bool) {
+    if js.is_empty() {
+        return (0, 0.0, true);
+    }
+    let (nested_violations, total_fn_spans) = scan_js_fn_spans(js, hoist_limit);
+    let body_span_ratio = total_fn_spans as f64 / js.len() as f64;
+    let holds = js.len() <= structural_bound
+        && nested_violations == 0
+        && body_span_ratio <= MAX_BODY_SPAN_RATIO;
+    (nested_violations, body_span_ratio, holds)
 }
 
 /// Output of compiling a Format-7 PIC `Plan` for Web.
@@ -90,9 +130,10 @@ struct DefAnalysis {
     expanded_html_bytes: usize,
     use_count: usize,
     has_theme_context: bool,
+    has_id_prop: bool,
 }
 
-/// Compile a validated Format-7 PIC [`Plan`] into memoized static HTML, deduplicated
+/// Compile a validated Format-7 PIC [`Plan`] into memoized static HTML, canonical deduplicated
 /// scoped CSS, and (strictly when needed) compiled-once top-level sibling ES factories.
 pub fn compile_pic_web(plan: &Plan, opts: PicWebOptions) -> Result<PicWebBundle, String> {
     if plan.pic_defs.is_empty() {
@@ -132,7 +173,7 @@ pub fn compile_pic_web(plan: &Plan, opts: PicWebOptions) -> Result<PicWebBundle,
         }
     }
 
-    // Step 1: Emit scoped CSS once per `(def_id, local_node)` across reachable defs.
+    // Step 1: Emit canonical scoped CSS once per `(def_id, local_node)` across reachable defs.
     let mut css = String::new();
     let mut styled_nodes = BTreeSet::<(u32, u32)>::new();
     for &d in &topo {
@@ -147,7 +188,9 @@ pub fn compile_pic_web(plan: &Plan, opts: PicWebOptions) -> Result<PicWebBundle,
         );
     }
 
-    // Step 2: Memoized static HTML walk from Root (`def_id == 0`).
+    // Step 2: Memoized static HTML walk from Root (`def_id == 0`), prerendering interactive
+    // factory subtrees inside `[data-exact-f="..."]` so `_boot` hydrates every DOM node in
+    // exact pre-order DFS order!
     let mut html_ctx = HtmlEmitCtx {
         plan,
         slices: &slices,
@@ -172,11 +215,10 @@ pub fn compile_pic_web(plan: &Plan, opts: PicWebOptions) -> Result<PicWebBundle,
     let mut uses_emitted = 0usize;
     let mut shared_decl_bytes = 0usize;
     let mut arg_and_fill_bytes = 0usize;
+    let mut literal_arg_bytes = 0usize;
     let mut runtime_helper_bytes = 0usize;
     let mut hoisted_fills = 0usize;
     let mut hoisted_fns = Vec::<String>::new();
-    let mut fn_spans = Vec::<usize>::new();
-    let mut boot_bytes = 0usize;
 
     let any_factory = needs_factory.iter().skip(1).any(|&f| f);
     if any_factory {
@@ -200,18 +242,17 @@ pub fn compile_pic_web(plan: &Plan, opts: PicWebOptions) -> Result<PicWebBundle,
                 &mut hoisted_fills,
                 &mut uses_emitted,
                 &mut arg_and_fill_bytes,
+                &mut literal_arg_bytes,
                 &mut work_ops,
             );
-            fn_spans.push(fn_src.len());
             shared_decl_bytes += fn_src.len() + 1;
             js.push_str(&fn_src);
             js.push('\n');
             defs_emitted += 1;
         }
 
-        // Emit hoisted large `slot_fill` functions at top level (`nested_closures_ge_4096_bytes == 0`).
+        let hoisted_before_root = hoisted_fns.len();
         for h in &hoisted_fns {
-            fn_spans.push(h.len());
             arg_and_fill_bytes += h.len() + 1;
             js.push_str(h);
             js.push('\n');
@@ -227,42 +268,29 @@ pub fn compile_pic_web(plan: &Plan, opts: PicWebOptions) -> Result<PicWebBundle,
             &mut hoisted_fills,
             &mut uses_emitted,
             &mut arg_and_fill_bytes,
+            &mut literal_arg_bytes,
             &mut work_ops,
         );
-        // Append any root-level hoisted fills emitted during root boot.
-        for h in hoisted_fns
-            .iter()
-            .skip(fn_spans.len().saturating_sub(defs_emitted))
-        {
-            fn_spans.push(h.len());
+        for h in hoisted_fns.iter().skip(hoisted_before_root) {
             arg_and_fill_bytes += h.len() + 1;
             js.push_str(h);
             js.push('\n');
         }
-        fn_spans.push(boot.len());
-        boot_bytes = boot.len() + 1;
         js.push_str(&boot);
         js.push('\n');
     }
 
-    let nested_closures_ge_4096_bytes = count_nested_closures_ge(&js, opts.hoist_fill_byte_limit);
-    let body_span_ratio = if js.is_empty() {
-        0.0
-    } else {
-        fn_spans.iter().sum::<usize>() as f64 / js.len() as f64
-    };
-    let js_byte_law_holds = if js.is_empty() {
-        true
-    } else {
-        let bound = shared_decl_bytes
-            .saturating_add(uses_emitted.saturating_mul(96))
-            .saturating_add(arg_and_fill_bytes)
-            .saturating_add(runtime_helper_bytes)
-            .saturating_add(boot_bytes);
-        js.len() <= bound
-            && nested_closures_ge_4096_bytes == 0
-            && body_span_ratio <= MAX_BODY_SPAN_RATIO
-    };
+    // Independent structural bound & independent JS lexer span scan (`LLP 1229.004` D1.3 / S1(b))!
+    let structural_js_bound = structural_js_byte_bound(
+        plan,
+        &slices,
+        &needs_factory,
+        uses_emitted,
+        literal_arg_bytes,
+        runtime_helper_bytes,
+    );
+    let (nested_closures_ge_4096_bytes, body_span_ratio, js_byte_law_holds) =
+        evaluate_pic_js_laws(&js, structural_js_bound, opts.hoist_fill_byte_limit);
 
     let metrics = PicWebMetrics {
         work_ops,
@@ -276,6 +304,7 @@ pub fn compile_pic_web(plan: &Plan, opts: PicWebOptions) -> Result<PicWebBundle,
         shared_decl_bytes,
         arg_and_fill_bytes,
         runtime_helper_bytes,
+        structural_js_bound,
         unique_small_tuples: 0,
         hoisted_fills,
         expanded_html_bound,
@@ -364,7 +393,10 @@ fn analyze_defs(
             for local_b in node.bindings.start..(node.bindings.start + node.bindings.len) {
                 *work_ops += 1;
                 let b = plan.bindings.get(s.bindings.0 + local_b as usize).unwrap();
-                if let Some(lit) = eval_def_literal_str(plan, d as u32, s, &imports[d], b.expr) {
+                if b.kind == BindingKind::Prop && b.id == PropId::Id as u16 {
+                    a.has_id_prop = true;
+                }
+                if let Some((lit, _)) = eval_def_literal(plan, d as u32, s, &imports[d], b.expr) {
                     a.own_html_bytes = a.own_html_bytes.saturating_add(lit.len() + 8);
                 } else {
                     a.is_interactive = true;
@@ -382,12 +414,15 @@ fn analyze_defs(
                 if out[c].is_interactive {
                     a.is_interactive = true;
                 }
+                if out[c].has_id_prop {
+                    a.has_id_prop = true;
+                }
                 expanded = expanded.saturating_add(out[c].expanded_html_bytes);
                 for ai in cu.args.start..(cu.args.start + cu.args.len) {
                     *work_ops += 1;
                     let arg = &plan.args[s.args.0 + ai as usize];
-                    if let Some(lit) =
-                        eval_def_literal_str(plan, d as u32, s, &imports[d], arg.expr)
+                    if let Some((lit, _)) =
+                        eval_def_literal(plan, d as u32, s, &imports[d], arg.expr)
                     {
                         expanded = expanded.saturating_add(lit.len() + 4);
                     } else {
@@ -416,19 +451,20 @@ fn resolve_use_def(
     }
 }
 
-fn eval_def_literal_str(
+/// Evaluate a constant single-instruction def-local literal, returning `(text, is_number)`.
+fn eval_def_literal(
     plan: &Plan,
     def_id: u32,
     slices: &DefSlices,
     imports: &DefImportsTable,
     code: Code,
-) -> Option<String> {
+) -> Option<(String, bool)> {
     let start = slices.code.0 + code.offset as usize;
     let end = start + code.len as usize;
     let bytes = plan.code.get(start..end)?;
     let mut r = Reader::new(bytes);
     let op = Opcode::from_wire(r.u8().ok()?)?;
-    let val = match op {
+    let (val, is_num) = match op {
         Opcode::Str => {
             let raw = r.u32().ok()?;
             let sid = if def_id == 0 {
@@ -436,17 +472,18 @@ fn eval_def_literal_str(
             } else {
                 imports.resolve(plan, ImportKind::Str, raw)?
             };
-            plan.str(StrId(sid)).to_owned()
+            (plan.str(StrId(sid)).to_owned(), false)
         }
-        Opcode::Number => format!("{}", r.f64().ok()?),
+        Opcode::Number => (format!("{}", r.f64().ok()?), true),
+        Opcode::Int => (format!("{}", r.f64().ok()? as i64), true),
         Opcode::Bool => match r.u8().ok()? {
-            0 => "false".into(),
-            1 => "true".into(),
+            0 => ("false".into(), false),
+            1 => ("true".into(), false),
             _ => return None,
         },
         _ => return None,
     };
-    (r.u8().ok()? == Opcode::Return as u8 && r.remaining() == 0).then_some(val)
+    (r.u8().ok()? == Opcode::Return as u8 && r.remaining() == 0).then_some((val, is_num))
 }
 
 fn eval_def_expr_with_props(
@@ -457,7 +494,7 @@ fn eval_def_expr_with_props(
     code: Code,
     props: &[String],
 ) -> Option<String> {
-    if let Some(lit) = eval_def_literal_str(plan, def_id, slices, imports, code) {
+    if let Some((lit, _)) = eval_def_literal(plan, def_id, slices, imports, code) {
         return Some(lit);
     }
     let start = slices.code.0 + code.offset as usize;
@@ -469,6 +506,13 @@ fn eval_def_expr_with_props(
         let idx = r.u32().ok()? as usize;
         if r.u8().ok()? == Opcode::Return as u8 && r.remaining() == 0 {
             return props.get(idx).cloned();
+        }
+    } else if op == Opcode::LoadSlot {
+        let idx = r.u32().ok()? as usize;
+        if r.u8().ok()? == Opcode::Return as u8 && r.remaining() == 0 {
+            if let Some(slot) = plan.slots.get(slices.slots.0 + idx) {
+                return eval_def_literal(plan, def_id, slices, imports, slot.init).map(|(v, _)| v);
+            }
         }
     }
     None
@@ -495,11 +539,13 @@ fn emit_def_css(
             if b.kind != BindingKind::Style {
                 continue;
             }
-            if let (Some(style), Some(val)) = (
+            if let (Some(style), Some((val, is_num))) = (
                 StyleId::from_bit(b.id as u32),
-                eval_def_literal_str(plan, def_id, slices, imports, b.expr),
+                eval_def_literal(plan, def_id, slices, imports, b.expr),
             ) {
-                let _ = write!(decls, "{}:{};", style.name(), val);
+                if let Some(decl) = format_pic_css_decl(style, &val, is_num) {
+                    decls.push_str(&decl);
+                }
             }
         }
         if !decls.is_empty() {
@@ -509,13 +555,26 @@ fn emit_def_css(
     }
 }
 
-fn html_tag(node_type: u8) -> &'static str {
+fn html_tag(node_type: u8) -> (&'static str, Option<&'static str>) {
     match NodeType::from_wire(node_type) {
-        Some(NodeType::Text) => "span",
-        Some(NodeType::Pressable | NodeType::Control) => "button",
-        Some(NodeType::Image) => "img",
-        Some(NodeType::TextInput) => "input",
-        _ => "div",
+        Some(NodeType::Text) => ("span", None),
+        Some(NodeType::Pressable | NodeType::Control) => ("button", None),
+        Some(NodeType::Image) => ("img", None),
+        Some(NodeType::TextInput) => ("input", None),
+        Some(NodeType::Svg) => ("svg", Some("http://www.w3.org/2000/svg")),
+        _ => ("div", None),
+    }
+}
+
+fn dom_event_name(kind: EventKind) -> Option<&'static str> {
+    match kind {
+        EventKind::Press => Some("click"),
+        EventKind::Input => Some("input"),
+        EventKind::Change => Some("change"),
+        EventKind::Submit => Some("submit"),
+        EventKind::Focus => Some("focus"),
+        EventKind::Blur => Some("blur"),
+        _ => None,
     }
 }
 
@@ -581,7 +640,8 @@ impl<'a> HtmlEmitCtx<'a> {
                 ViewKind::Node => {
                     let local_n = row.payload;
                     let node = self.plan.nodes.get(s.nodes.0 + local_n as usize).unwrap();
-                    let tag = html_tag(node.node_type);
+                    let (tag, _ns) = html_tag(node.node_type);
+                    let void = is_void_tag(tag);
                     let _ = write!(out, "<{tag}");
                     if self.styled_nodes.contains(&(def_id, local_n)) {
                         let _ = write!(out, " data-exact-d=\"{def_id}-{local_n}\"");
@@ -610,27 +670,48 @@ impl<'a> HtmlEmitCtx<'a> {
                                 if b.id == PropId::Text as u16 {
                                     text_content = Some(val);
                                 } else if b.id == PropId::Id as u16 {
+                                    let scoped = scope_dom_id(frame_path, &val);
+                                    let _ = write!(
+                                        out,
+                                        " id=\"{}\"",
+                                        crate::projection::escape(&scoped)
+                                    );
+                                } else if b.id == PropId::Src as u16 && tag == "img" {
                                     let _ =
-                                        write!(out, " id=\"{}\"", crate::projection::escape(&val));
+                                        write!(out, " src=\"{}\"", crate::projection::escape(&val));
+                                } else if b.id == PropId::AccessibilityLabel as u16 {
+                                    let _ = write!(
+                                        out,
+                                        " aria-label=\"{}\"",
+                                        crate::projection::escape(&val)
+                                    );
+                                } else if b.id == PropId::TestId as u16 {
+                                    let _ = write!(
+                                        out,
+                                        " data-testid=\"{}\"",
+                                        crate::projection::escape(&val)
+                                    );
                                 }
                             }
                         }
                     }
                     out.push('>');
-                    if let Some(t) = text_content {
-                        out.push_str(&crate::projection::escape(&t));
+                    if !void {
+                        if let Some(t) = text_content {
+                            out.push_str(&crate::projection::escape(&t));
+                        }
+                        self.emit_view_range(
+                            def_id,
+                            i + 1,
+                            sub_end,
+                            props,
+                            fills,
+                            frame_path,
+                            false,
+                            out,
+                        );
+                        let _ = write!(out, "</{tag}>");
                     }
-                    self.emit_view_range(
-                        def_id,
-                        i + 1,
-                        sub_end,
-                        props,
-                        fills,
-                        frame_path,
-                        false,
-                        out,
-                    );
-                    let _ = write!(out, "</{tag}>");
                 }
                 ViewKind::ComponentUse => {
                     let local_u = row.payload as usize;
@@ -682,35 +763,62 @@ impl<'a> HtmlEmitCtx<'a> {
                     if let Some(target_def) =
                         resolve_use_def(self.plan, def_id, cu.def.0, &self.imports[def_id as usize])
                     {
-                        if self.needs_factory[target_def as usize] {
-                            // Prerendered adopt anchor + CanonicalFramePath-keyed data_split payload.
-                            let _ = write!(
-                                out,
-                                "<div data-exact-f=\"{child_path}\" data-exact-d=\"{target_def}\"></div>"
-                            );
-                            let payload = serde_json::to_string(&child_args).unwrap_or_default();
-                            self.data_split.insert(child_path, payload);
-                        } else {
-                            // Pure static PIC component: memoize per `(target_def, literal_args, fills)`!
-                            let fill_key: Vec<(u16, String)> =
-                                child_fills.iter().map(|(&k, v)| (k, v.clone())).collect();
-                            let key = (target_def, child_args.clone(), fill_key);
-                            if let Some(cached) = self.memo.get(&key) {
-                                self.memo_hits += 1;
-                                out.push_str(cached);
-                            } else {
-                                self.memo_misses += 1;
-                                let rendered = self.emit_def_html(
+                        let target_needs_factory = self.needs_factory[target_def as usize];
+                        let target_has_id = self.analysis[target_def as usize].has_id_prop;
+                        let render_target = |ctx: &mut Self| -> String {
+                            if target_has_id {
+                                return ctx.emit_def_html(
                                     target_def,
                                     &child_args,
                                     &child_fills,
                                     &child_path,
                                     true,
                                 );
-                                let rc: Rc<str> = Rc::from(rendered);
-                                out.push_str(&rc);
-                                self.memo.insert(key, rc);
                             }
+                            let fill_key: Vec<(u16, String)> =
+                                child_fills.iter().map(|(&k, v)| (k, v.clone())).collect();
+                            let key = (target_def, child_args.clone(), fill_key);
+                            if let Some(cached) = ctx.memo.get(&key) {
+                                ctx.memo_hits += 1;
+                                cached.to_string()
+                            } else {
+                                ctx.memo_misses += 1;
+                                let rendered = ctx.emit_def_html(
+                                    target_def,
+                                    &child_args,
+                                    &child_fills,
+                                    &child_path,
+                                    true,
+                                );
+                                let rc: Rc<str> = Rc::from(rendered.as_str());
+                                ctx.memo.insert(key, rc);
+                                rendered
+                            }
+                        };
+                        if target_needs_factory && def_id == 0 {
+                            // Top-level interactive factory mount anchor: prerender memoized
+                            // component DOM inside `[data-exact-f="..."]` so `_boot` hydrates
+                            // every node in exact pre-order DFS order (`LLP 1229.004` D1.3)!
+                            let inner_html = if self.analysis[target_def as usize]
+                                .expanded_html_bytes
+                                <= HTML_EXPAND_BYTE_LIMIT
+                            {
+                                render_target(self)
+                            } else {
+                                String::new()
+                            };
+                            let _ = write!(
+                                out,
+                                "<div data-exact-f=\"{child_path}\" data-exact-d=\"{target_def}\">{inner_html}</div>"
+                            );
+                            let payload = serde_json::to_string(&child_args).unwrap_or_default();
+                            self.data_split.insert(child_path, payload);
+                        } else {
+                            // Static PIC component OR nested component inside a factory:
+                            // memoize HTML directly (no extra wrapper div inside a factory,
+                            // keeping pre-order DFS cursor alignment and O(defs) work!).
+                            let rendered = render_target(self);
+                            out.push_str(&rendered);
                         }
                     }
                 }
@@ -762,13 +870,41 @@ fn emit_def_factory(
     hoisted_fills: &mut usize,
     uses_emitted: &mut usize,
     arg_and_fill_bytes: &mut usize,
+    literal_arg_bytes: &mut usize,
     work_ops: &mut usize,
 ) -> String {
     let s = slices[def_id as usize];
+    let props_end = plan.pic_defs[def_id as usize].props_end;
     let mut body = String::new();
-    let _ = write!(body, "function _c{def_id}(s,f,p,ev,fl,cur){{");
+    let _ = write!(
+        body,
+        "function _c{def_id}(s,f,p,ev,fl,cur){{var fr={{pendingRetired:false}};"
+    );
+
+    // Initialize def-local state slots (`st[...]`) if any.
+    let slot_count = DefSlices::len(s.slots);
+    if slot_count > 0 {
+        let mut inits = Vec::with_capacity(slot_count);
+        for si in 0..slot_count {
+            let row = &plan.slots[s.slots.0 + si];
+            let init_js = lower_pic_expr_js(
+                plan,
+                def_id,
+                &s,
+                &imports[def_id as usize],
+                row.init,
+                props_end,
+            )
+            .unwrap_or_else(|| "null".into());
+            inits.push(init_js);
+        }
+        let _ = write!(body, "var st=[{}];", inits.join(","));
+    }
+
     let view_len = DefSlices::len(s.view);
     let mut el_counter = 0usize;
+    let mut sync_stmts = String::new();
+    let mut handler_stmts = String::new();
     emit_js_view_range(
         plan,
         def_id,
@@ -784,10 +920,20 @@ fn emit_def_factory(
         hoisted_fills,
         uses_emitted,
         arg_and_fill_bytes,
+        literal_arg_bytes,
         &mut el_counter,
+        &mut sync_stmts,
+        &mut handler_stmts,
         work_ops,
         &mut body,
     );
+    if !sync_stmts.is_empty() {
+        let _ = write!(body, "function _sync(){{{sync_stmts}}}");
+        body.push_str("_sync();");
+    }
+    if !handler_stmts.is_empty() {
+        body.push_str(&handler_stmts);
+    }
     if el_counter > 0 {
         body.push_str("return n0;");
     }
@@ -806,10 +952,11 @@ fn emit_root_boot(
     hoisted_fills: &mut usize,
     uses_emitted: &mut usize,
     arg_and_fill_bytes: &mut usize,
+    literal_arg_bytes: &mut usize,
     work_ops: &mut usize,
 ) -> String {
     let s = slices[0];
-    let mut out = String::from("export function _boot(s,r){var c=_a(r);");
+    let mut out = String::from("export function _boot(s,r){if(!s.ss)s.ss=[];");
     for local_u in 0..DefSlices::len(s.component_uses) {
         *work_ops += 1;
         let cu = &plan.component_uses[s.component_uses.0 + local_u];
@@ -817,7 +964,16 @@ fn emit_root_boot(
         if target_def == 0 || target_def >= needs_factory.len() || !needs_factory[target_def] {
             continue;
         }
-        let args_js = emit_use_args_js(plan, 0, &s, &imports[0], cu, arg_and_fill_bytes, work_ops);
+        let args_js = emit_use_args_js(
+            plan,
+            0,
+            &s,
+            &imports[0],
+            cu,
+            arg_and_fill_bytes,
+            literal_arg_bytes,
+            work_ops,
+        );
         let fills_js = emit_use_fills_js(
             plan,
             0,
@@ -830,11 +986,13 @@ fn emit_root_boot(
             hoisted_fills,
             uses_emitted,
             arg_and_fill_bytes,
+            literal_arg_bytes,
             work_ops,
         );
+        let anchor_sel = format!("[data-exact-f=\"u{}\"]", cu.anchor_id);
         let _ = write!(
             out,
-            "_c{target_def}(s,\"u{}\",{args_js},null,{fills_js},c);",
+            "{{var m=r.querySelector('{anchor_sel}');var c=m&&m.firstElementChild?_a(m):null;var k=_c{target_def}(s,\"u{}\",{args_js},null,{fills_js},c);if(m&&!c&&k)m.appendChild(k);}}",
             cu.anchor_id
         );
         *uses_emitted += 1;
@@ -859,11 +1017,15 @@ fn emit_js_view_range(
     hoisted_fills: &mut usize,
     uses_emitted: &mut usize,
     arg_and_fill_bytes: &mut usize,
+    literal_arg_bytes: &mut usize,
     el_counter: &mut usize,
+    sync_stmts: &mut String,
+    handler_stmts: &mut String,
     work_ops: &mut usize,
     out: &mut String,
 ) {
     let s = slices[def_id as usize];
+    let props_end = plan.pic_defs[def_id as usize].props_end;
     let mut i = start;
     while i < end {
         *work_ops += 1;
@@ -875,27 +1037,87 @@ fn emit_js_view_range(
                 let node = plan.nodes.get(s.nodes.0 + local_n as usize).unwrap();
                 let var = *el_counter;
                 *el_counter += 1;
-                let tag = html_tag(node.node_type);
-                if styled_nodes.contains(&(def_id, local_n)) {
-                    let _ = write!(out, "var n{var}=_e(cur,\"{tag}\",\"{def_id}-{local_n}\");");
+                let (tag, ns) = html_tag(node.node_type);
+                let d_arg = if styled_nodes.contains(&(def_id, local_n)) {
+                    format!("\"{def_id}-{local_n}\"")
+                } else {
+                    "0".into()
+                };
+                if let Some(ns_uri) = ns {
+                    let _ = write!(out, "var n{var}=_e(cur,\"{tag}\",{d_arg},\"{ns_uri}\");");
+                } else if styled_nodes.contains(&(def_id, local_n)) {
+                    let _ = write!(out, "var n{var}=_e(cur,\"{tag}\",{d_arg});");
                 } else {
                     let _ = write!(out, "var n{var}=_e(cur,\"{tag}\");");
                 }
                 for local_b in node.bindings.start..(node.bindings.start + node.bindings.len) {
                     *work_ops += 1;
                     let b = plan.bindings.get(s.bindings.0 + local_b as usize).unwrap();
-                    if b.kind == BindingKind::Prop && b.id == PropId::Text as u16 {
-                        if let Some(lit) = eval_def_literal_str(
+                    if b.kind != BindingKind::Prop {
+                        continue;
+                    }
+                    let expr_js = lower_pic_expr_js(
+                        plan,
+                        def_id,
+                        &s,
+                        &imports[def_id as usize],
+                        b.expr,
+                        props_end,
+                    );
+                    if b.id == PropId::Text as u16 {
+                        if let Some((lit, _)) =
+                            eval_def_literal(plan, def_id, &s, &imports[def_id as usize], b.expr)
+                        {
+                            let q = serde_json::to_string(&lit).unwrap_or_else(|_| "\"\"".into());
+                            let _ = write!(out, "_t(n{var},{q});");
+                        } else if let Some(js) = expr_js {
+                            let _ = write!(sync_stmts, "_t(n{var},{js});");
+                        }
+                    } else if b.id == PropId::Id as u16 {
+                        if let Some(js) = expr_js {
+                            let _ = write!(out, "n{var}.id=_id(f,{js});");
+                        }
+                    } else if b.id == PropId::Src as u16 && tag == "img" {
+                        if let Some(js) = expr_js {
+                            let _ = write!(sync_stmts, "n{var}.src={js};");
+                        }
+                    } else if b.id == PropId::AccessibilityLabel as u16 {
+                        if let Some(js) = expr_js {
+                            let _ = write!(sync_stmts, "n{var}.setAttribute('aria-label',{js});");
+                        }
+                    } else if b.id == PropId::TestId as u16 {
+                        if let Some(js) = expr_js {
+                            let _ = write!(out, "n{var}.dataset.testid={js};");
+                        }
+                    }
+                }
+                // Bind real DOM event listeners for handlers targeting def-local actions!
+                for local_h in node.handlers.start..(node.handlers.start + node.handlers.len) {
+                    *work_ops += 1;
+                    let h = &plan.handlers[s.handlers.0 + local_h as usize];
+                    let Some(ev_name) = dom_event_name(h.event) else {
+                        continue;
+                    };
+                    let act_idx = h.action.0 as usize;
+                    if let Some(act) = plan.actions.get(s.actions.0 + act_idx) {
+                        if let Some(act_js) = lower_pic_action_js(
                             plan,
                             def_id,
                             &s,
                             &imports[def_id as usize],
-                            b.expr,
+                            act.body,
+                            props_end,
                         ) {
-                            let q = serde_json::to_string(&lit).unwrap_or_else(|_| "\"\"".into());
-                            let _ = write!(out, "_t(n{var},{q});");
-                        } else {
-                            let _ = write!(out, "_t(n{var},String(p[0]??\"\"));");
+                            let sync_call = if sync_stmts.is_empty() && DefSlices::len(s.slots) == 0
+                            {
+                                ""
+                            } else {
+                                "if(typeof _sync==='function')_sync();"
+                            };
+                            let _ = write!(
+                                handler_stmts,
+                                "n{var}.addEventListener('{ev_name}',function(){{{act_js}{sync_call}}});"
+                            );
                         }
                     }
                 }
@@ -917,7 +1139,10 @@ fn emit_js_view_range(
                     hoisted_fills,
                     uses_emitted,
                     arg_and_fill_bytes,
+                    literal_arg_bytes,
                     el_counter,
+                    sync_stmts,
+                    handler_stmts,
                     work_ops,
                     out,
                 );
@@ -935,6 +1160,7 @@ fn emit_js_view_range(
                         &imports[def_id as usize],
                         cu,
                         arg_and_fill_bytes,
+                        literal_arg_bytes,
                         work_ops,
                     );
                     let fills_js = emit_use_fills_js(
@@ -949,6 +1175,7 @@ fn emit_js_view_range(
                         hoisted_fills,
                         uses_emitted,
                         arg_and_fill_bytes,
+                        literal_arg_bytes,
                         work_ops,
                     );
                     let call = format!(
@@ -991,7 +1218,10 @@ fn emit_js_view_range(
                     hoisted_fills,
                     uses_emitted,
                     arg_and_fill_bytes,
+                    literal_arg_bytes,
                     el_counter,
+                    sync_stmts,
+                    handler_stmts,
                     work_ops,
                     out,
                 );
@@ -1001,6 +1231,7 @@ fn emit_js_view_range(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn emit_use_args_js(
     plan: &Plan,
     def_id: u32,
@@ -1008,20 +1239,30 @@ fn emit_use_args_js(
     imports: &DefImportsTable,
     cu: &exact_plan::ComponentUsesRow,
     arg_and_fill_bytes: &mut usize,
+    literal_arg_bytes: &mut usize,
     work_ops: &mut usize,
 ) -> String {
     if cu.args.len == 0 {
         return "[]".into();
     }
+    let props_end = plan.pic_defs[def_id as usize].props_end;
     let mut parts = Vec::with_capacity(cu.args.len as usize);
     for ai in cu.args.start..(cu.args.start + cu.args.len) {
         *work_ops += 1;
         let arg = &plan.args[s.args.0 + ai as usize];
-        let js_arg = if let Some(lit) = eval_def_literal_str(plan, def_id, s, imports, arg.expr) {
-            serde_json::to_string(&lit).unwrap_or_else(|_| "\"\"".into())
-        } else {
-            "p[0]".into()
-        };
+        let js_arg =
+            if let Some((lit, is_num)) = eval_def_literal(plan, def_id, s, imports, arg.expr) {
+                let encoded = if is_num {
+                    lit
+                } else {
+                    serde_json::to_string(&lit).unwrap_or_else(|_| "\"\"".into())
+                };
+                *literal_arg_bytes += encoded.len();
+                encoded
+            } else {
+                lower_pic_expr_js(plan, def_id, s, imports, arg.expr, props_end)
+                    .unwrap_or_else(|| "p[0]".into())
+            };
         *arg_and_fill_bytes += js_arg.len() + 2;
         parts.push(js_arg);
     }
@@ -1041,6 +1282,7 @@ fn emit_use_fills_js(
     hoisted_fills: &mut usize,
     uses_emitted: &mut usize,
     arg_and_fill_bytes: &mut usize,
+    literal_arg_bytes: &mut usize,
     work_ops: &mut usize,
 ) -> String {
     let s = slices[def_id as usize];
@@ -1048,7 +1290,6 @@ fn emit_use_fills_js(
     if cu.slot_fills.len == 0 {
         return "null".into();
     }
-    // Locate the `ComponentUse` view entry in `def_id`'s view slice to render its `SlotFill`s.
     let view_len = DefSlices::len(s.view);
     let mut use_view_pos = None;
     for vi in 0..view_len {
@@ -1071,6 +1312,8 @@ fn emit_use_fills_js(
             let sf = &plan.slot_fills[s.slot_fills.0 + r.payload as usize];
             let mut fill_body = String::new();
             let mut el_counter = 0usize;
+            let mut sync_stmts = String::new();
+            let mut handler_stmts = String::new();
             emit_js_view_range(
                 plan,
                 def_id,
@@ -1086,16 +1329,24 @@ fn emit_use_fills_js(
                 hoisted_fills,
                 uses_emitted,
                 arg_and_fill_bytes,
+                literal_arg_bytes,
                 &mut el_counter,
+                &mut sync_stmts,
+                &mut handler_stmts,
                 work_ops,
                 &mut fill_body,
             );
+            if !sync_stmts.is_empty() {
+                fill_body.push_str(&sync_stmts);
+            }
+            if !handler_stmts.is_empty() {
+                fill_body.push_str(&handler_stmts);
+            }
             if el_counter > 0 {
                 fill_body.push_str("return n0;");
             }
             let inline_fn = format!("function(s,f,p,ev,cur){{{fill_body}}}");
             if inline_fn.len() >= hoist_limit {
-                // Hoist large SlotFill to a top-level sibling function (`LLP 1227.003` D4)!
                 let hid = hoisted_fns.len();
                 hoisted_fns.push(format!("function _f{hid}(s,f,p,ev,cur){{{fill_body}}}"));
                 *hoisted_fills += 1;
@@ -1114,61 +1365,8 @@ fn emit_use_fills_js(
     }
 }
 
-/// Scan emitted JS and count nested function closures whose body spans `>= threshold` bytes.
+/// Scan emitted JS and count nested function/`=>` closures whose body spans `>= threshold` bytes.
 /// Guarantees `LLP 1227.003` D4 (`nested_closures_ge_4096_bytes == 0`).
 pub fn count_nested_closures_ge(js: &str, threshold: usize) -> usize {
-    let bytes = js.as_bytes();
-    let mut i = 0usize;
-    let mut brace_depth = 0usize;
-    let mut fn_stack: Vec<(usize, usize)> = Vec::new();
-    let mut violations = 0usize;
-    let mut in_str: Option<u8> = None;
-    let mut escaped = false;
-
-    while i < bytes.len() {
-        let b = bytes[i];
-        if let Some(q) = in_str {
-            if escaped {
-                escaped = false;
-            } else if b == b'\\' {
-                escaped = true;
-            } else if b == q {
-                in_str = None;
-            }
-            i += 1;
-            continue;
-        }
-        if b == b'"' || b == b'\'' || b == b'`' {
-            in_str = Some(b);
-            i += 1;
-            continue;
-        }
-        if bytes[i..].starts_with(b"function")
-            && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
-            && bytes
-                .get(i + 8)
-                .is_none_or(|c| !c.is_ascii_alphanumeric() && *c != b'_')
-        {
-            if brace_depth > 0 {
-                // Record nested closure start and brace depth where its body opens.
-                fn_stack.push((i, brace_depth));
-            }
-            i += 8;
-            continue;
-        }
-        if b == b'{' {
-            brace_depth += 1;
-        } else if b == b'}' {
-            brace_depth = brace_depth.saturating_sub(1);
-            while fn_stack.last().is_some_and(|&(_, d)| d == brace_depth) {
-                let (start, _) = fn_stack.pop().unwrap();
-                let span = (i + 1).saturating_sub(start);
-                if span >= threshold {
-                    violations += 1;
-                }
-            }
-        }
-        i += 1;
-    }
-    violations
+    scan_js_fn_spans(js, threshold).0
 }

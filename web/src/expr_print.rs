@@ -111,6 +111,19 @@ pub(super) fn literal(v: &Value) -> Option<String> {
         } else {
             n.to_string()
         }),
+        Value::Float(n) if n.is_finite() => {
+            let n = if *n == 0.0 { 0.0 } else { *n };
+            Some(if n.is_sign_negative() {
+                format!("({n})")
+            } else {
+                n.to_string()
+            })
+        }
+        Value::Int(i) => Some(if *i < 0 {
+            format!("({i})")
+        } else {
+            i.to_string()
+        }),
         Value::Bool(b) => Some(b.to_string()),
         Value::Option(None) => Some("null".into()),
         Value::Option(Some(v)) if !matches!(**v, Value::Option(_)) => literal(v),
@@ -127,6 +140,8 @@ pub(super) fn optional_result(f: Stdlib) -> bool {
             | Stdlib::ParseNumber
             | Stdlib::CalendarDiff
             | Stdlib::ElementFromPoint
+            | Stdlib::ScalarToUtf16
+            | Stdlib::Utf16ToScalar
     )
 }
 
@@ -286,26 +301,52 @@ pub(super) fn call(
         Stdlib::Range,
         Stdlib::SortBy,
     ];
-    let mut value = match function(f) {
-        Disposition::Lowered(_) if f == Stdlib::ToString && (args[0].js == "v" || scalarless) => {
-            Err("resource text needs a scalar projection".into())
+    // Slate v1 optional stdlib helpers (linked strictly on demand; 0 B unused on apps/hello).
+    let slate_form = match f {
+        Stdlib::Scalars => Some("[...{0}].length"),
+        Stdlib::Utf16Length => Some("{0}.length"),
+        Stdlib::Utf8Bytes => Some("new TextEncoder().encode({0}).length"),
+        Stdlib::ScalarToUtf16 => Some("$s2u16({0},{1})"),
+        Stdlib::Utf16ToScalar => Some("$u162s({0},{1})"),
+        Stdlib::SliceScalars => Some("$sliceScalars({0},{1},{2})"),
+        Stdlib::Clamp => Some("$clamp({0},{1},{2})"),
+        Stdlib::ListLength => Some("{0}.length"),
+        _ => None,
+    };
+    let mut value = if let Some(form) = slate_form {
+        if let Some(helper) = function_helper(f) {
+            *traps |= matches!(helper, Helper::Clamp);
+            helper.require(plan);
         }
-        Disposition::Lowered(form) => {
-            if let Some(helper) = function_helper(f) {
-                *traps |= matches!(helper, Helper::Range);
-                helper.require(plan);
+        let option = optional_result(f);
+        Ok(Entry {
+            option,
+            ..entry(print(form, &args), !option)
+        })
+    } else {
+        match function(f) {
+            Disposition::Lowered(_)
+                if f == Stdlib::ToString && (args[0].js == "v" || scalarless) =>
+            {
+                Err("resource text needs a scalar projection".into())
             }
-            let option = optional_result(f);
-            Ok(Entry {
-                option,
-                ..entry(print(form, &args), !option && !lists.contains(&f))
-            })
+            Disposition::Lowered(form) => {
+                if let Some(helper) = function_helper(f) {
+                    *traps |= matches!(helper, Helper::Range);
+                    helper.require(plan);
+                }
+                let option = optional_result(f);
+                Ok(Entry {
+                    option,
+                    ..entry(print(form, &args), !option && !lists.contains(&f))
+                })
+            }
+            Disposition::Elsewhere(_) if plan.router.is_some() && f != Stdlib::PerformanceNow => {
+                let mut args = args.into_iter().map(|a| a.js).collect();
+                Ok(entry(crate::routes::call(plan, f, &mut args)?, false))
+            }
+            _ => Err(format!("resource standard function:{f:?}")),
         }
-        Disposition::Elsewhere(_) if plan.router.is_some() && f != Stdlib::PerformanceNow => {
-            let mut args = args.into_iter().map(|a| a.js).collect();
-            Ok(entry(crate::routes::call(plan, f, &mut args)?, false))
-        }
-        _ => Err(format!("resource standard function:{f:?}")),
     }?;
     if ordered && super::calls::check(f) == super::calls::CallCheck::StringExtent {
         Helper::CheckedText.require(plan);

@@ -108,6 +108,20 @@ fn transactional_fact(plan: &Plan) -> bool {
                 exact_plan::EventKind::Reachend | exact_plan::EventKind::Navigate
             )
         })
+        // Any reachable action with AbortTurn, Emit, or CollectionWrite requires transactional
+        // turn() rollback wrapping (`LLP 1229.004` D1.1).
+        || plan.actions.iter().any(|a| {
+            exact_runner::vm::instructions(plan.code(a.body)).any(|ins| {
+                ins.is_ok_and(|i| {
+                    matches!(
+                        i.op,
+                        exact_plan::Opcode::AbortTurn
+                            | exact_plan::Opcode::Emit
+                            | exact_plan::Opcode::CollectionWrite
+                    )
+                })
+            })
+        })
 }
 pub(crate) use crate::mutation::guarded;
 #[path = "sources.rs"]

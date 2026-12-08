@@ -36,7 +36,15 @@ fn name(helper: Helper) -> Option<&'static str> {
         | Helper::CheckedJoin
         | Helper::CheckedList
         | Helper::RangeLimit
-        | Helper::Finite => return None,
+        | Helper::Finite
+        | Helper::I53
+        | Helper::FloatToInt
+        | Helper::ScalarToUtf16
+        | Helper::Utf16ToScalar
+        | Helper::SliceScalars
+        | Helper::Clamp
+        | Helper::UnicodeCmp
+        | Helper::JsonIntScan => return None,
     })
 }
 
@@ -61,7 +69,15 @@ fn generated_dataset_expressions_carry_their_helpers() {
                 | Helper::CheckedJoin
                 | Helper::CheckedList
                 | Helper::RangeLimit
-                | Helper::Finite => return None,
+                | Helper::Finite
+                | Helper::I53
+                | Helper::FloatToInt
+                | Helper::ScalarToUtf16
+                | Helper::Utf16ToScalar
+                | Helper::SliceScalars
+                | Helper::Clamp
+                | Helper::UnicodeCmp
+                | Helper::JsonIntScan => return None,
             })
         })
         .collect::<Vec<_>>();

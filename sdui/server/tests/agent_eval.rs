@@ -1100,7 +1100,7 @@ fn pic_transitive_sdui_exports_closure_hash_and_component_frames_fence() {
     assert!(bundle_v1
         .manifest
         .server_actions
-        .contains(&"confirmOrder".to_string()));
+        .contains(&"OrderCard.confirmOrder".to_string()));
     assert!(
         bundle_v1.requires_component_frames,
         "nested PIC island must mark requires_component_frames"

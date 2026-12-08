@@ -141,17 +141,23 @@ fn object(fields: Vec<String>, checked: bool) -> Entry {
     entry(js, false)
 }
 
-pub(super) fn project_record(mut fields: Vec<Entry>, next: Option<&Instruction>) -> Checked<Entry> {
-    let index = next
-        .filter(|op| op.op == Opcode::Field)
-        .map(|op| op.args[0] as usize)
-        .filter(|&index| index < fields.len())
-        .ok_or("data attributes need a direct field read from a constructed record")?;
+pub(super) fn project_record_field(mut fields: Vec<Entry>, index: usize) -> Checked<Entry> {
+    if index >= fields.len() {
+        return Err("data attributes need a direct field read from a constructed record".into());
+    }
     let selected = fields.swap_remove(index);
     if fields.iter().any(|field| field.value.is_none()) {
         return Err("construct only the selected field for a data attribute, or make the other fields constant".into());
     }
     Ok(selected)
+}
+
+pub(super) fn project_record(fields: Vec<Entry>, next: Option<&Instruction>) -> Checked<Entry> {
+    let index = next
+        .filter(|op| op.op == Opcode::Field)
+        .map(|op| op.args[0] as usize)
+        .ok_or("data attributes need a direct field read from a constructed record")?;
+    project_record_field(fields, index)
 }
 
 #[derive(Clone, Default)]
@@ -191,24 +197,32 @@ impl Scope {
             && ops[at + 1].op == Opcode::Return
     }
 
-    pub(super) fn lower_group(
+    pub(super) fn string_span(
         &self,
         plan: &Plan,
-        stack: &mut Vec<Entry>,
-        count: u32,
+        id: u32,
+        pc: usize,
+        next_pc: usize,
+    ) -> Option<Entry> {
+        let mut entry = known(Value::str(plan.str(exact_plan::StrId(id))))?;
+        if matches!(self, Self::Layout) {
+            entry.data_key = Some((pc, next_pc));
+        }
+        Some(entry)
+    }
+
+    pub(super) fn lower_group_entries(
+        &self,
+        plan: &Plan,
+        pairs: Vec<Entry>,
         end: usize,
     ) -> Checked<Entry> {
-        let start = stack
-            .len()
-            .checked_sub(count as usize * 2)
-            .ok_or("dataset word and value arguments")?;
-        let pairs = stack.split_off(start);
         if !matches!(self, Self::Layout) {
             return lower(plan, pairs);
         }
         // Use the bytecode keys left on the expression stack. A string inside
         // a value can have the same spelling as a key.
-        let mut words = Vec::with_capacity(count as usize);
+        let mut words = Vec::with_capacity(pairs.len() / 2);
         let mut end = end;
         for pair in pairs.chunks_exact(2).rev() {
             let key = &pair[0];
@@ -227,6 +241,21 @@ impl Scope {
             data_words: words,
             ..Entry::default()
         })
+    }
+
+    pub(super) fn lower_group(
+        &self,
+        plan: &Plan,
+        stack: &mut Vec<Entry>,
+        count: u32,
+        end: usize,
+    ) -> Checked<Entry> {
+        let start = stack
+            .len()
+            .checked_sub(count as usize * 2)
+            .ok_or("dataset word and value arguments")?;
+        let pairs = stack.split_off(start);
+        self.lower_group_entries(plan, pairs, end)
     }
 }
 

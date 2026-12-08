@@ -48,6 +48,7 @@ pub fn demo_manifest() -> EnvelopeManifest {
             "toggle_unknown".into(),
         ],
         server_action_params: BTreeMap::new(),
+        requires_component_frames: false,
     }
 }
 

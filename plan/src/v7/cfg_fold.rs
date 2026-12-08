@@ -103,18 +103,28 @@ pub enum CfgStmtKind {
     IfSome(CfgExpr, IfSomeKind, CfgBlock, Option<CfgBlock>),
 }
 
-/// One structured expression (`delta == 1` net stack effect) with its source `pc`.
+/// One structured expression (`delta == 1` net stack effect) with its source `(pc, next_pc)`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CfgExpr {
     /// Byte offset of the producing opcode in the original body.
     pub pc: usize,
+    /// Byte offset immediately following the producing opcode (for exact PC-span provenance).
+    pub next_pc: usize,
     /// Expression payload.
     pub kind: CfgExprKind,
 }
 
 impl CfgExpr {
     fn new(pc: usize, kind: CfgExprKind) -> Self {
-        Self { pc, kind }
+        Self {
+            pc,
+            next_pc: pc,
+            kind,
+        }
+    }
+
+    fn with_next(pc: usize, next_pc: usize, kind: CfgExprKind) -> Self {
+        Self { pc, next_pc, kind }
     }
 }
 
@@ -239,6 +249,10 @@ impl SeqState {
 
     fn push(&mut self, pc: usize, kind: CfgExprKind) {
         self.stack.push(CfgExpr::new(pc, kind));
+    }
+
+    fn push_with_next(&mut self, pc: usize, next_pc: usize, kind: CfgExprKind) {
+        self.stack.push(CfgExpr::with_next(pc, next_pc, kind));
     }
 
     fn push_stmt_onto(stack: &mut [CfgExpr], stmts: &mut Vec<CfgStmt>, stmt: CfgStmt) {
@@ -587,7 +601,7 @@ impl Folder<'_> {
                     Opcode::Refresh => st.stmt(pc, CfgStmtKind::Refresh(ResourcesId(a0))),
                     other => {
                         let kind = self.fold_expr_op(other, inst, &mut st)?;
-                        st.push(pc, kind);
+                        st.push_with_next(pc, inst.next_pc, kind);
                     }
                 }
                 idx += 1;
@@ -673,7 +687,12 @@ impl Folder<'_> {
         use CfgExprKind as K;
         let (pc, a0) = (inst.pc, inst.args[0]);
         Ok(match op {
-            Opcode::Number => K::Number(inst.number),
+            Opcode::Number => {
+                if !inst.number.is_finite() {
+                    return Err(ScnfError::MalformedBytecode { pc });
+                }
+                K::Number(inst.number)
+            }
             Opcode::Int => K::Int(inst.number as i64),
             Opcode::Bool => K::Bool(a0 != 0),
             Opcode::Str => K::Str(StrId(a0)),
