@@ -87,9 +87,6 @@ impl RouterCache {
     }
 }
 
-type Children = (Vec<usize>, Vec<usize>);
-type ChildrenIndex = BTreeMap<(Option<u32>, Option<u32>), Children>;
-
 #[derive(Default)]
 pub(crate) struct Facts {
     pub(crate) early_input: OnceCell<std::rc::Rc<crate::control::admission::Admission>>,
@@ -122,7 +119,7 @@ pub(crate) struct Facts {
     pub(crate) binding_graph: Cell<bool>,
     pub(crate) hatch_bindings: OnceCell<Vec<usize>>,
     pub(crate) derive_functions: RefCell<BTreeMap<u32, String>>,
-    children: OnceCell<ChildrenIndex>,
+    view: OnceCell<exact_plan::PlanView>,
     baked_arms: OnceCell<BTreeMap<exact_plan::RegionsId, usize>>,
     route_table: OnceCell<exact_route::Table>,
     route_index: OnceCell<exact_route::PatternIndex>,
@@ -463,29 +460,9 @@ impl<'p> Plan<'p> {
             return (&[], &[]);
         }
         self.facts
-            .children
-            .get_or_init(|| {
-                let mut index = ChildrenIndex::new();
-                for (i, n) in self.nodes.iter().enumerate() {
-                    index
-                        .entry((n.parent.map(|p| p.0), n.arm.map(|a| a.0)))
-                        .or_default()
-                        .0
-                        .push(i);
-                }
-                for (i, r) in self.regions.iter().enumerate() {
-                    index
-                        .entry((r.parent.map(|p| p.0), r.arm.map(|a| a.0)))
-                        .or_default()
-                        .1
-                        .push(i);
-                }
-                index
-            })
-            .get(&(parent.map(|p| p.0), arm.map(|a| a.0)))
-            .map_or((&[][..], &[][..]), |(nodes, regions)| {
-                (nodes.as_slice(), regions.as_slice())
-            })
+            .view
+            .get_or_init(|| exact_plan::PlanView::new(self.plan))
+            .node_and_region_indices(parent, arm)
     }
     pub(crate) fn nodes_at(
         &self,

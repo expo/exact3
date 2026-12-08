@@ -10,8 +10,11 @@ use crate::template::{
     CompiledScreen, ScreenNode, ScreenSession, ScreenTemplate, StyleSpec, TemplateError,
 };
 use exact_kernel::{NodeType, PropId, StyleId};
-use exact_plan::{BindingKind, Code, DerivesId, NodesId, Opcode, Plan, SlotsId, StrId};
-use std::collections::{BTreeMap, BTreeSet};
+use exact_plan::{
+    classify_simple_expr, BindingKind, Code, ComponentUsesId, NodesId, Plan, PlanView, SimpleExpr,
+    ViewChild,
+};
+use std::collections::BTreeSet;
 
 /// Compiled `.contract`-derived `X3RS` server screen bundle (`LLP 1220.000` D3).
 #[derive(Clone, Debug)]
@@ -49,16 +52,14 @@ pub fn compile_plan_to_screen(
 ) -> Result<ContractScreenBundle, TemplateError> {
     let manifest = EnvelopeManifest::from_plan(plan);
     let digest = manifest.envelope_digest();
+    let view = PlanView::new(plan);
 
-    // Arms belonging to `ComponentDef` declarations are Client Islands, not top-level view nodes.
-    let comp_arms: BTreeSet<u32> = plan.component_defs.iter().map(|d| d.arm.0).collect();
-
-    // Index non-component-def nodes and component_uses by parent node index (`None` = root).
-    // Refuse conditional view arms cleanly instead of flattening simultaneous branches (`LLP 1222.002` D2).
-    let mut child_nodes: BTreeMap<Option<u32>, Vec<(u32, ChildRef)>> = BTreeMap::new();
+    // Refuse non-component-def conditional view arms cleanly instead of flattening simultaneous
+    // branches (`LLP 1222.002` D2), while skipping all arms transitively inside a `ComponentDef`
+    // client island (`LLP 1228.002` D4.2).
     for (idx, node) in plan.nodes.iter().enumerate() {
         if let Some(arm) = node.arm {
-            if comp_arms.contains(&arm.0) {
+            if view.arm_component_def(arm).is_some() {
                 continue;
             }
             return Err(TemplateError {
@@ -70,18 +71,10 @@ pub fn compile_plan_to_screen(
                 fix: Some("extract conditional state into a named server slot or Client ComponentDef island".into()),
             });
         }
-        if NodeType::from_wire(node.node_type) == Some(NodeType::Head) {
-            continue;
-        }
-        let parent_key = node.parent.map(|p| p.0);
-        child_nodes
-            .entry(parent_key)
-            .or_default()
-            .push((node.order, ChildRef::Node(idx as u32)));
     }
     for (use_idx, cu) in plan.component_uses.iter().enumerate() {
         if let Some(arm) = cu.arm {
-            if comp_arms.contains(&arm.0) {
+            if view.arm_component_def(arm).is_some() {
                 continue;
             }
             return Err(TemplateError {
@@ -93,26 +86,17 @@ pub fn compile_plan_to_screen(
                 fix: Some("move conditional rendering inside the Client ComponentDef island".into()),
             });
         }
-        let parent_key = cu.parent.map(|p| p.0);
-        child_nodes
-            .entry(parent_key)
-            .or_default()
-            .push((cu.order, ChildRef::ComponentUse(use_idx)));
-    }
-    for kids in child_nodes.values_mut() {
-        kids.sort_by_key(|(order, _)| *order);
     }
 
     let mut used_slots = BTreeSet::new();
     let mut ctx = LowerCtx {
         plan,
-        child_nodes: &child_nodes,
+        view: &view,
         used_slots: &mut used_slots,
     };
 
-    let root_entries = child_nodes.get(&None).cloned().unwrap_or_default();
     let mut roots = Vec::new();
-    for (_, entry) in root_entries {
+    for &entry in view.roots() {
         if let Some(n) = lower_entry(&mut ctx, entry)? {
             roots.push(n);
         }
@@ -138,15 +122,9 @@ pub fn compile_plan_to_screen(
     Ok(ContractScreenBundle { screen, manifest })
 }
 
-#[derive(Clone, Copy)]
-enum ChildRef {
-    Node(u32),
-    ComponentUse(usize),
-}
-
 struct LowerCtx<'a> {
     plan: &'a Plan,
-    child_nodes: &'a BTreeMap<Option<u32>, Vec<(u32, ChildRef)>>,
+    view: &'a PlanView,
     used_slots: &'a mut BTreeSet<String>,
 }
 
@@ -182,11 +160,11 @@ impl LowerCtx<'_> {
 
 fn lower_entry(
     ctx: &mut LowerCtx<'_>,
-    entry: ChildRef,
+    entry: ViewChild,
 ) -> Result<Option<ScreenNode>, TemplateError> {
     match entry {
-        ChildRef::ComponentUse(use_idx) => {
-            let Some(cu) = ctx.plan.component_uses.iter().nth(use_idx) else {
+        ViewChild::ComponentUse(ComponentUsesId(use_idx)) => {
+            let Some(cu) = ctx.plan.component_uses.iter().nth(use_idx as usize) else {
                 return Ok(None);
             };
             let def = ctx.plan.component_def(cu.def);
@@ -211,7 +189,15 @@ fn lower_entry(
                 children: Vec::new(),
             }))
         }
-        ChildRef::Node(node_idx) => lower_node(ctx, node_idx),
+        ViewChild::Node(NodesId(node_idx)) => {
+            if NodeType::from_wire(ctx.plan.node(NodesId(node_idx)).node_type)
+                == Some(NodeType::Head)
+            {
+                return Ok(None);
+            }
+            lower_node(ctx, node_idx)
+        }
+        ViewChild::Region(_) => Ok(None),
     }
 }
 
@@ -264,7 +250,7 @@ fn lower_node(ctx: &mut LowerCtx<'_>, node_idx: u32) -> Result<Option<ScreenNode
         };
         let label = prop_str_literal(ctx.plan, node_idx, PropId::Text)
             .or_else(|| prop_str_literal(ctx.plan, node_idx, PropId::AccessibilityLabel))
-            .or_else(|| first_child_text_literal(ctx.plan, ctx.child_nodes, node_idx))
+            .or_else(|| first_child_text_literal(ctx.plan, ctx.view, node_idx))
             .unwrap_or_else(|| resolved_action.clone());
         let slot = explicit_slot.map(|s| ctx.claim_slot(s));
         return Ok(Some(ScreenNode::Button {
@@ -310,13 +296,9 @@ fn lower_children(
     ctx: &mut LowerCtx<'_>,
     parent_idx: u32,
 ) -> Result<Vec<ScreenNode>, TemplateError> {
-    let entries = ctx
-        .child_nodes
-        .get(&Some(parent_idx))
-        .cloned()
-        .unwrap_or_default();
+    let entries = ctx.view.root_node_children(NodesId(parent_idx));
     let mut out = Vec::with_capacity(entries.len());
-    for (_, entry) in entries {
+    for &entry in entries {
         if let Some(child) = lower_entry(ctx, entry)? {
             out.push(child);
         }
@@ -350,14 +332,9 @@ fn single_handler_action(plan: &Plan, node_idx: u32) -> Result<Option<String>, T
     Ok(found)
 }
 
-fn first_child_text_literal(
-    plan: &Plan,
-    child_nodes: &BTreeMap<Option<u32>, Vec<(u32, ChildRef)>>,
-    parent_idx: u32,
-) -> Option<String> {
-    let entries = child_nodes.get(&Some(parent_idx))?;
-    for (_, entry) in entries {
-        if let ChildRef::Node(cid) = *entry {
+fn first_child_text_literal(plan: &Plan, view: &PlanView, parent_idx: u32) -> Option<String> {
+    for &entry in view.root_node_children(NodesId(parent_idx)) {
+        if let ViewChild::Node(NodesId(cid)) = entry {
             if let Some(s) = prop_str_literal(plan, cid, PropId::Text) {
                 return Some(s);
             }
@@ -400,28 +377,24 @@ fn eval_text_prop(plan: &Plan, node_idx: u32) -> Result<(String, Option<String>)
 }
 
 fn decode_literal_string(plan: &Plan, code: Code) -> Option<String> {
-    let bytes = plan.code(code);
-    if bytes.len() == 6 && bytes[0] == Opcode::Str as u8 && bytes[5] == Opcode::Return as u8 {
-        let idx = u32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]);
-        return Some(plan.str(StrId(idx)).to_owned());
+    match classify_simple_expr(plan, code) {
+        SimpleExpr::Str(s) => Some(s.to_owned()),
+        _ => None,
     }
-    None
 }
 
 fn decode_single_dynamic_symbol(plan: &Plan, code: Code) -> Option<String> {
-    let bytes = plan.code(code);
-    if bytes.len() == 6 && bytes[5] == Opcode::Return as u8 {
-        let idx = u32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]);
-        if bytes[0] == Opcode::LoadSlot as u8 {
-            let name = plan.str(plan.slot(SlotsId(idx)).name);
-            return (!name.is_empty()).then(|| name.to_owned());
+    match classify_simple_expr(plan, code) {
+        SimpleExpr::Slot(id) => {
+            let name = plan.str(plan.slot(id).name);
+            (!name.is_empty()).then(|| name.to_owned())
         }
-        if bytes[0] == Opcode::LoadDerive as u8 {
-            let name = plan.str(plan.derive(DerivesId(idx)).name);
-            return (!name.is_empty()).then(|| name.to_owned());
+        SimpleExpr::Derive(id) => {
+            let name = plan.str(plan.derive(id).name);
+            (!name.is_empty()).then(|| name.to_owned())
         }
+        _ => None,
     }
-    None
 }
 
 fn is_horizontal_container(plan: &Plan, node_idx: u32) -> bool {
@@ -483,11 +456,10 @@ fn extract_style_spec(plan: &Plan, node_idx: u32) -> StyleSpec {
 }
 
 fn decode_literal_number(plan: &Plan, code: Code) -> Option<f64> {
-    let bytes = plan.code(code);
-    if bytes.len() == 10 && bytes[0] == Opcode::Number as u8 && bytes[9] == Opcode::Return as u8 {
-        return Some(f64::from_le_bytes(bytes[1..9].try_into().ok()?));
+    match classify_simple_expr(plan, code) {
+        SimpleExpr::Number(n) => Some(n),
+        _ => None,
     }
-    None
 }
 
 fn spacing_token(px: f64) -> &'static str {

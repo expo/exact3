@@ -74,6 +74,8 @@ pub mod shared;
 pub mod strings;
 pub mod surface_arguments;
 pub mod value;
+pub mod view;
+pub use view::{classify_simple_expr, PlanView, SimpleExpr, ViewChild};
 
 /// Generated from `tables/format.json`.
 #[allow(missing_docs, clippy::all)]

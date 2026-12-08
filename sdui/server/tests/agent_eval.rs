@@ -542,6 +542,97 @@ component Badge
             .code,
         "UNSUPPORTED_CONDITIONAL_ARM"
     );
+
+    // 4d. W1 Seed (LLP 1228.002 S0): a conditional arm nested INSIDE a `ComponentDef`
+    // client island must be skipped cleanly as part of the island subtree rather than
+    // misclassified as `UNSUPPORTED_CONDITIONAL_ARM`.
+    use exact_plan::{
+        asm::Asm, builder::PlanBuilder, ArgsRange, BindingKind, BindingsRow, ComponentUsesRow,
+        DerivesRange, Opcode, RegionKind,
+    };
+    let mut b = PlanBuilder::new(0, 1);
+    let mut unit = Asm::new();
+    unit.simple(Opcode::Unit);
+    let unit = b.code(unit);
+    let mut t_code = Asm::new();
+    t_code.bool(true);
+    let t_code = b.code(t_code);
+    let hello = b.str("Hello");
+    let mut hello_code = Asm::new();
+    hello_code.str(hello);
+    let hello_code = b.code(hello_code);
+    let hello_binding = BindingsRow {
+        kind: BindingKind::Prop,
+        id: exact_kernel::PropId::Text as u16,
+        expr: hello_code,
+        written: true,
+    };
+    // Root view -> text("Hello") + ComponentUse(Island)
+    let root_col = b.node(
+        exact_kernel::NodeType::View as u8,
+        None,
+        None,
+        0,
+        &[],
+        &[],
+        None,
+    );
+    let _root_txt = b.node(
+        exact_kernel::NodeType::Text as u8,
+        Some(root_col),
+        None,
+        0,
+        &[hello_binding],
+        &[],
+        None,
+    );
+    // ComponentDef("Island") owns top-level arm `def_arm`, containing an inner `When` region
+    // whose own child arm `inner_arm` holds a Text node!
+    let (_def_reg, def_arms) = b.region(RegionKind::When, None, None, 0, unit, unit, 2);
+    let def_arm = def_arms[0];
+    let def_id = b.component_def("Island", def_arm, DerivesRange { start: 0, len: 0 });
+    let island_root = b.node(
+        exact_kernel::NodeType::View as u8,
+        None,
+        Some(def_arm),
+        0,
+        &[],
+        &[],
+        None,
+    );
+    let (_inner_reg, inner_arms) = b.region(
+        RegionKind::When,
+        Some(island_root),
+        Some(def_arm),
+        0,
+        t_code,
+        unit,
+        2,
+    );
+    let _inner_txt = b.node(
+        exact_kernel::NodeType::Text as u8,
+        None,
+        Some(inner_arms[0]),
+        0,
+        &[hello_binding],
+        &[],
+        None,
+    );
+    let _use_id = b.component_use(
+        ComponentUsesRow {
+            def: def_id,
+            parent: Some(root_col),
+            arm: None,
+            order: 1,
+            args: ArgsRange::default(),
+        },
+        &[],
+    );
+    let island_plan = b.finish().expect("valid island plan with nested When");
+    let bundle = compile_plan_to_screen(&island_plan, "island-nested", "Island", 1)
+        .expect("nested conditional inside ComponentDef must lower cleanly as a client island");
+    assert_eq!(bundle.manifest.components.len(), 1);
+    assert_eq!(bundle.manifest.components[0].name, "Island");
 }
 
 #[test]
