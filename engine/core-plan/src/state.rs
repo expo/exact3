@@ -97,6 +97,7 @@ struct State {
     settled_guard_resources: BTreeSet<usize>,
     open_modals: Vec<String>,
     commands: Vec<(String, Vec<Value>)>,
+    validate_dialog_commands: bool,
     last_turn_reset: bool,
     timers: Vec<timers::TimerSlot>,
     split_geometry: Option<exact_core_eval::routes::ViewportGeometry>,
@@ -317,6 +318,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
         state.commands = kept;
         matched
+    }
+    /// Refuse `showModal` / `close` commands whose target is absent or not a dialog/popover.
+    pub fn set_validate_dialog_commands(&mut self, enabled: bool) {
+        if let Some(state) = self.state.as_mut() {
+            state.validate_dialog_commands = enabled;
+        }
     }
     /// Whether the most recently committed turn executed a `reset` on `plan.router`
     /// (`LLP 1212.000` D4).

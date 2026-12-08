@@ -11,6 +11,6 @@ quiet = true
 
 gate = false
 
-paths = ["session", "cli", "engine/api", "engine/calls", "engine/carrier", "engine/interim", "apps/caltrain"]
+paths = ["session", "cli", "engine/api", "engine/carrier", "apps/caltrain"]
 
 reason = "App calls in the session, on Caltrain (LLP 1172.005 E20): the state's checks and four of their seeds, and Home through the built exact with the test binary as its carrier process. They are ignored tests, so the session's own row, which notes' paths select, does not run them; it keeps the check that hello and notes start no carrier, and its seed."

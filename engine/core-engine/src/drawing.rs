@@ -868,6 +868,14 @@ where
     fn lifecycle_turns_from_mut(&mut self, from: u64) -> &mut [Turn] {
         self.core.turns_from_mut(from)
     }
+
+    fn apply_posted_viewport(&mut self, viewport: Viewport) -> Verdict {
+        let verdict = self.core.resize_viewport_posted(viewport);
+        if verdict == Verdict::Accepted {
+            self.committed_inputs();
+        }
+        verdict
+    }
 }
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> Draws

@@ -3,7 +3,7 @@ check = "cargo test -p exact-session --release --test style_cost -- --ignored --
 gate = false
 platform = "macos"
 
-paths = ["session/tests/style_cost.rs", "engine/style", "engine/interim", "contract", "apps/notes"]
+paths = ["session/tests/style_cost.rs", "engine/style", "contract", "apps/notes"]
 
 requires = ["command -v sw_vers"]
 

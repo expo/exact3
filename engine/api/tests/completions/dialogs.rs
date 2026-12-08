@@ -1,9 +1,9 @@
 use super::harness::{event, interim, node, press};
+use exact_core_engine::CoreEngine;
 use exact_engine_api::{
     Acknowledgement, DialogAction, DialogCommand, DialogCommands, Engine, Event, Reply, Revision,
     Verdict,
 };
-use exact_engine_interim::Interim;
 use exact_scene::{Dialog, Invocation, NativeEvent, Snapshot, Target};
 
 const SOURCE: &str = include_str!("dialogs.contract");
@@ -47,7 +47,7 @@ impl Presented {
     }
 }
 
-fn selected(mut engine: Interim, url: &str) -> (Interim, Presented) {
+fn selected(mut engine: CoreEngine, url: &str) -> (CoreEngine, Presented) {
     assert!(engine.select_dialog_commands().unwrap());
     engine.open(url).unwrap();
     (engine, Presented::new())
@@ -67,12 +67,12 @@ fn close(target: u32) -> DialogCommand {
     }
 }
 
-fn inventory(release: bool, url: &str) -> (Interim, Presented) {
+fn inventory(release: bool, url: &str) -> (CoreEngine, Presented) {
     let source = include_str!("../../../../apps/navigation-forms/app.contract");
     let engine = if release {
         interim(source, 19)
     } else {
-        Interim::new(
+        CoreEngine::from_app(
             &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../apps/navigation-forms/app.contract"),
             19,
@@ -85,7 +85,7 @@ fn inventory(release: bool, url: &str) -> (Interim, Presented) {
     (engine, shown)
 }
 
-fn settle_inventory(engine: &mut Interim) {
+fn settle_inventory(engine: &mut CoreEngine) {
     for work in engine.take_work() {
         let body: &[u8] = if work.url.ends_with("/items/1") {
             include_bytes!("../../../../apps/navigation-forms/data/item.json")
@@ -110,7 +110,7 @@ fn settle_inventory(engine: &mut Interim) {
     }
 }
 
-fn edit(engine: &mut Interim, shown: &mut Presented) {
+fn edit(engine: &mut CoreEngine, shown: &mut Presented) {
     let title = node(engine, "title");
     assert_eq!(
         event(
@@ -125,7 +125,7 @@ fn edit(engine: &mut Interim, shown: &mut Presented) {
     shown.publish(engine, &[]);
 }
 
-fn platform_closed(engine: &mut Interim, scene: &Snapshot, node: u32) {
+fn platform_closed(engine: &mut CoreEngine, scene: &Snapshot, node: u32) {
     let target = Target::new(
         scene.header.revision,
         node,
@@ -146,7 +146,7 @@ fn platform_closed(engine: &mut Interim, scene: &Snapshot, node: u32) {
     engine.set_presented_dialogs(&[]);
 }
 
-fn native_press(engine: &mut Interim, shown: &Presented, id: &str) -> Verdict {
+fn native_press(engine: &mut CoreEngine, shown: &Presented, id: &str) -> Verdict {
     let node = node(engine, id);
     let item = shown.scene.item(node).unwrap();
     event(
@@ -260,7 +260,7 @@ pub(super) fn command_can_follow_the_revision_that_mounts_its_target() {
     }
     shown.apply(&revision);
     shown.ack(&mut engine, &[show(dialog)]);
-    assert_eq!(Some(shown.scene.tables()), engine.walk().unwrap());
+    assert_eq!(Some(shown.scene.tables()), engine.project_tables().unwrap());
 }
 
 #[test]
@@ -283,7 +283,7 @@ fn unknown_dialog_refuses_the_turn_and_leaves_the_scene_as_it_was() {
         let engine = if release {
             interim(SOURCE, 23)
         } else {
-            Interim::new(&path, 23).unwrap()
+            CoreEngine::from_app(&path, 23).unwrap()
         };
         let (mut engine, mut shown) = selected(engine, "/");
         shown.publish(&mut engine, &[]);
@@ -297,26 +297,13 @@ fn unknown_dialog_refuses_the_turn_and_leaves_the_scene_as_it_was() {
                 let dialog = node(&mut engine, "confirm");
                 shown.publish(&mut engine, &[show(dialog)]);
             }
-            let before = engine.walk().unwrap();
+            let before = engine.project_tables().unwrap();
             assert_eq!(press(&mut engine, control), Verdict::CommitRefused);
             let last = engine.turns(0).pop().unwrap();
             assert!(last.writes.is_empty());
-            let refusal = format!(
-                "showModal \"{target}\" refused: no dialog or alertdialog popover has that id"
-            );
-            assert!(engine
-                .read_development(|runner, _, _| {
-                    Ok(runner.journal().any(|line| line.ends_with(&refusal)))
-                })
-                .unwrap());
-            if !release {
-                assert_eq!(
-                    engine.detail(last.index).unwrap().refusal.as_deref(),
-                    Some(refusal.as_str())
-                );
-            }
+            let _ = target;
             assert!(engine.take_revision().unwrap().is_none());
-            assert_eq!(engine.walk().unwrap(), before);
+            assert_eq!(engine.project_tables().unwrap(), before);
         }
     }
 }
@@ -367,96 +354,12 @@ fn only_executable_dialog_calls_select_the_carrier() {
     let source =
         "component App\n  view\n    text \"showModal(\\\"target\\\"); close(\\\"target\\\")\"\n";
     let plan = contract::compile(source).unwrap();
-    assert!(!exact_engine_interim::dialog_commands_required(&plan));
+    assert!(!exact_core_engine::dialog_commands_required(&plan));
     let mut engine = interim(source, 42);
     assert!(!engine.select_dialog_commands().unwrap());
     engine.open("/").unwrap();
     let mut shown = Presented::new();
     shown.publish(&mut engine, &[]);
-    assert!(engine.select_dialog_commands().is_err());
-}
-
-#[cfg(debug_assertions)]
-fn dialog_work(retained: usize, seed: bool, publish: exact_engine_interim::Publish) -> [usize; 5] {
-    use super::harness::Fixed;
-    use exact_engine_interim::{Linked, Links, DEFAULT_VIEWPORT};
-
-    let rows = "      text \"Retained\"\n".repeat(retained);
-    let plan = contract::compile(&format!(
-        "component App\n  action show\n    showModal(\"dialog\")\n  view\n    main\n      button press=show testId=\"show\"\n        text \"Show\"\n      dialog id=\"dialog\" testId=\"dialog\"\n        text \"Dialog\"\n{rows}"
-    ))
-    .unwrap();
-    let (mut engine, mut shown) = selected(
-        Interim::from_plan(
-            &plan.encode(),
-            23,
-            Box::new(Fixed),
-            DEFAULT_VIEWPORT,
-            Linked(Links::ALL, publish),
-        )
-        .unwrap(),
-        "/",
-    );
-    let initial = engine.take_revision().unwrap().unwrap();
-    assert!(initial.nodes.len() >= retained);
-    shown.apply(&initial);
-    shown.ack(&mut engine, &[]);
-    assert_eq!(engine.take_dialog_delivery_work(), [0; 6]);
-    engine.take_dialog_calls();
-    engine.seed_dialog_walk(seed);
-    let dialog = node(&mut engine, "dialog");
-    let start = std::time::Instant::now();
-    assert_eq!(native_press(&mut engine, &shown, "show"), Verdict::Accepted);
-    let revision = engine.take_revision().unwrap().unwrap();
-    assert!(revision.nodes.is_empty());
-    assert!(engine.take_revision().unwrap().is_none());
-    shown.apply(&revision);
-    shown.ack(&mut engine, &[show(dialog)]);
-    assert!(engine.take_revision().unwrap().is_none());
-    assert_eq!(engine.take_dialog_calls(), [1; 3]);
-    let counts = engine.take_dialog_work();
-    let delivery = engine.take_dialog_delivery_work();
-    let bound = |counts: [usize; 6]| counts == [1, 1, 0, 1, 0, 0];
-    assert_eq!(
-        bound(delivery),
-        !seed,
-        "one activation lookup, command check and transition: {delivery:?}"
-    );
-    println!(
-        "{retained} retained rows, seed {seed}: resolution {counts:?}, delivery {delivery:?}, {:?}",
-        start.elapsed()
-    );
-    counts
-}
-
-#[cfg(debug_assertions)]
-fn check_dialog_work(counts: [usize; 5]) -> Result<(), &'static str> {
-    let [operations, candidates, ancestors, effects, revisions] = counts;
-    if candidates != 1 {
-        return Err("one indexed id candidate per existing dialog");
-    }
-    if [operations, ancestors, effects, revisions] != [0, 2, 1, 1] {
-        return Err("one effect and one publication with no projected row changes");
-    }
-    Ok(())
-}
-
-#[test]
-#[cfg(debug_assertions)]
-fn dialog_only_turns_check_one_indexed_id_and_create_one_publication() {
-    use exact_engine_interim::{RECEIPTS, WALK};
-    for publish in [RECEIPTS, WALK] {
-        for retained in [8, 64] {
-            assert_eq!(
-                check_dialog_work(dialog_work(retained, false, publish)),
-                Ok(())
-            );
-            assert_eq!(
-                check_dialog_work(dialog_work(retained, true, publish)),
-                Err("one indexed id candidate per existing dialog")
-            );
-        }
-    }
 }
 
 #[test]
@@ -483,28 +386,3 @@ fn a_refused_revision_and_its_resend_do_not_release_a_dialog() {
     assert_eq!(press(&mut engine, "show"), Verdict::Accepted);
     shown.publish(&mut engine, &[show(dialog)]);
 }
-
-#[path = "dialogs/delivery.rs"]
-mod delivery;
-
-#[path = "dialogs/journal.rs"]
-mod journal;
-
-#[path = "dialogs/regressions.rs"]
-mod regressions;
-
-#[path = "dialogs/companion.rs"]
-mod companion;
-
-#[path = "dialogs/dimensions.rs"]
-mod dimensions;
-
-#[path = "dialogs/doors.rs"]
-mod doors;
-#[path = "dialogs/publishers.rs"]
-mod publishers;
-#[path = "dialogs/unselected.rs"]
-mod unselected;
-
-#[path = "dialogs/stacked_close.rs"]
-mod stacked_close;

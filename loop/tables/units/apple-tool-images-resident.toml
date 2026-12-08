@@ -7,6 +7,6 @@ prebuilt = ["cache:apple-simulator"]
 gate = false
 platform = "macos"
 
-paths = ["apple", "engine/images", "engine/api/images", "engine/interim", "scene", "apps/apple-images"]
+paths = ["apple", "engine/api/images", "scene", "apps/apple-images"]
 
 reason = "The real image product receives twelve row URLs, compares UIKit pixels and accessibility, reuses and retires views, settles natural dimensions, reads cached-revision time and decoded memory, and refuses leaked views and stale replies on its own simulator. It reads the published simulator catalogue."

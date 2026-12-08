@@ -44,7 +44,7 @@ compares = { session = true, generation = true, owner = true }
 in_turn = "exclusive borrow"
 status = "carried"
 interim = "http"
-evidence = "engine/interim/src/lib.rs: Engine::deliver; apple/src/drive.rs"
+evidence = "engine/core-engine/src/lib.rs: Engine::deliver; apple/src/drive.rs"
 scope = "HTTP success and transport failure compare the session, UI engine generation and live answer owner lease before the engine reads the reply. Journal replay uses the same door and supplies the recorded arrival."
 finding = []
 
@@ -59,7 +59,7 @@ compares = { session = true, generation = true, owner = true }
 in_turn = "exclusive borrow"
 status = "carried"
 interim = "call"
-evidence = "engine/calls/src/source.rs: AppSources; session/src/carried.rs"
+evidence = "engine/core-engine/src/data.rs: Calls::take_calls; session/src/carried.rs"
 scope = "The interim compares session, UI engine generation and the app-call owner lease."
 finding = []
 
@@ -158,7 +158,7 @@ compares = { session = true, generation = true, owner = true }
 in_turn = "queued"
 status = "carried"
 interim = "clock"
-evidence = "engine/interim/src/input.rs: capture_arm, queue_deadline and fire_deadline; apple/inputs/captured.rs: run_wake; apple/swift/Wake.swift: WakeArm"
+evidence = "engine/core-engine/src/clock_arm.rs: capture_arm, queue_deadline and fire_deadline; apple/inputs/captured.rs: run_wake; apple/swift/Wake.swift: WakeArm"
 scope = "The interim captured door compares session, construction generation and stamp, and arm owner, and refuses raw intervals on a live clock that selects captured arms. The selected Apple timer carries the arm from its native source and compares session, construction generation and stamp, and arm owner. Session tools dispatch the trusted seek command."
 finding = []
 
@@ -186,7 +186,7 @@ compares = { session = false, generation = false, owner = false }
 in_turn = "exclusive borrow"
 status = "interface"
 interim = "selected lifecycle"
-evidence = "engine/interim/src/lifecycle.rs: post_session_activity, post_viewport; engine/api/tests/completions/lifecycle.rs: reply_replays_through_the_same_suspension_door, posted_viewport_samples_keep_their_place_among_suspended_inputs"
+evidence = "engine/core-engine/src/lifecycle.rs: post_session_activity, post_viewport; engine/api/tests/completions/lifecycle.rs: reply_replays_through_the_same_suspension_door, posted_viewport_samples_keep_their_place_among_suspended_inputs"
 scope = "A host posts activity and viewport samples to the selected session. Issued replies and wakes stay with the carrier while suspended. Viewport samples wait in input order."
 finding = []
 
@@ -200,7 +200,7 @@ compares = { session = true, generation = true, owner = true }
 in_turn = "exclusive borrow"
 status = "carried"
 interim = "image"
-evidence = "engine/interim/src/images.rs: ImageScene::sizes; apple/images/src/lib.rs"
+evidence = "engine/core-engine/src/image_sizes.rs: image_sizes; apple/images/src/scene_bridge.rs"
 scope = "Scoped image reports compare the issuing publication's construction before checking session, node generation, live node and current source. The Apple carrier still uses the entry without construction identity."
 finding = []
 
@@ -243,7 +243,7 @@ compares = { session = true, generation = true, owner = true }
 in_turn = "queued"
 status = "carried"
 interim = "captured shown and legacy shown"
-evidence = "engine/interim/src/shown_input.rs: queue_shown; engine/host/src/lib.rs: Host::shown; apple/inputs/captured.rs: post_shown; apple/images/src/lib.rs: dispatch_shown"
+evidence = "engine/core-engine/src/submit.rs: queue_shown; engine/host/src/lib.rs: Host::shown; apple/inputs/captured.rs: post_shown; apple/images/src/scene_bridge.rs: dispatch_shown"
 scope = "The interim captured door compares the session and construction before checking the displayed revision and node generations. The selected Apple publisher holds the construction with the snapshot. The core and image companion compare the construction and resolve against the issuing publication and live node. Node generation is not construction generation."
 finding = []
 
@@ -257,7 +257,7 @@ compares = { session = false, generation = false, owner = false }
 in_turn = "queued"
 status = "carried"
 interim = "input"
-evidence = "engine/interim/src/lib.rs: Engine::run; session/src/cli.rs; apple/swift/Navigation.swift: navigationController(_:didShow:); apple/tool/tests/navigation_phase.rs: retired_outlet_did_show_posts_no_back; apple/tool/tests/simulator/fixtures.rs: two-outlets-pop-in-one with mixes-outlets and wrong-pop-outlet"
+evidence = "engine/core-engine/src/lib.rs: Engine::run; session/src/cli.rs; apple/swift/Navigation.swift: navigationController(_:didShow:); apple/tool/tests/navigation_phase.rs: retired_outlet_did_show_posts_no_back; apple/tool/tests/simulator/fixtures.rs: two-outlets-pop-in-one with mixes-outlets and wrong-pop-outlet"
 scope = "Raw input and Back have no captured session, generation or owner and use the current dispatch target. Before posting a UIKit system pop on main, the host compares the navigation controller by object identity with the current publication's outlets. It compares the shown view controller with the current scene stack's previous entry and excludes the top entry."
 finding = ["input-session", "input-generation", "input-owner"]
 
@@ -315,7 +315,7 @@ compares = { session = true, generation = true, owner = true }
 in_turn = "exclusive borrow"
 status = "interface"
 interim = "durable refused on HTTP capability"
-evidence = "engine/api/src/lib.rs: Durable, Reply::Durable; engine/api/src/reply_authority.rs: ReplyEpoch::issue_durable, ReplyEpoch::admit_durable; engine/interim/src/lib.rs: http"
+evidence = "engine/api/src/lib.rs: Durable, Reply::Durable; engine/api/src/reply_authority.rs: ReplyEpoch::issue_durable, ReplyEpoch::admit_durable; engine/core-engine/src/data.rs: deliver"
 scope = "Durable capability class (Kind::Durable(Recovery)) and Reply::Durable are typed at the engine boundary with (session, generation, owner) authority; the interim engine refuses Reply::Durable on one-shot capabilities. Persisted outbox recovery and background-transfer carriers land in M3."
 finding = []
 
@@ -330,7 +330,7 @@ compares = { session = true, generation = true, owner = true }
 in_turn = "exclusive borrow"
 status = "interface"
 interim = "http"
-evidence = "engine/api/src/lib.rs: Engine::deliver; engine/interim/src/lib.rs: http"
+evidence = "engine/api/src/lib.rs: Engine::deliver; engine/core-engine/src/data.rs: deliver"
 scope = "Terminal HTTP replies at the Rust interface compare session, UI engine generation and owner lease. The copied executor has no carrier here. Progress, stream and cancellation are separate entries."
 finding = []
 
@@ -345,7 +345,7 @@ compares = { session = true, generation = true, owner = true }
 in_turn = "exclusive borrow"
 status = "carried"
 interim = "selected draw"
-evidence = "engine/api/src/drawing.rs; engine/interim/src/drawing.rs: draw_reply"
+evidence = "engine/api/src/drawing.rs; engine/core-engine/src/drawing.rs: CoreDrawing::deliver"
 scope = "A draw answer names its session incarnation, node generation and committed input version. A presentation answer names the same incarnation and the issued publication."
 finding = []
 
@@ -417,7 +417,7 @@ compares = { session = true, generation = true, owner = true }
 in_turn = "exclusive borrow"
 status = "interface"
 interim = "http"
-evidence = "engine/api/src/lib.rs: Reply; engine/interim/src/lib.rs: Engine::deliver"
+evidence = "engine/api/src/lib.rs: Reply; engine/core-engine/src/lib.rs: Engine::deliver"
 scope = "The Rust HTTP interface compares session, UI engine generation and owner lease. The web runtime uses its own door for browser resource and mutation replies."
 finding = []
 
@@ -432,7 +432,7 @@ compares = { session = true, generation = true, owner = true }
 in_turn = "queued"
 status = "carried"
 interim = "native activate"
-evidence = "engine/interim/src/shown_input.rs: check_shown, admit_core_shown_native, dispatch_published_shown; engine/interim/src/native.rs: native_event; apple/src/captured_native.rs: exact_session_native; apple/images/src/entries.rs: exact_images_native; apple/tool/tests/native_callbacks.rs: native_callbacks_match_their_publication"
+evidence = "engine/core-engine/src/submit.rs: queue_shown, admit_shown_input, dispatch_published_shown; engine/core-engine/src/input.rs; apple/src/captured_native.rs: exact_session_native; apple/images/src/entries.rs: exact_images_native; apple/tool/tests/native_callbacks.rs: native_callbacks_match_their_publication"
 scope = "UIKit Activate carries the issuing session and construction, a revision no newer than the publisher's held snapshot, and the same eligible node and generation as Press. The image companion also checks its session and live projection. The drawing publisher requires the mounted outer revision for Activate."
 finding = []
 
@@ -447,7 +447,7 @@ compares = { session = true, generation = true, owner = true }
 in_turn = "queued"
 status = "carried"
 interim = "native navigation"
-evidence = "engine/interim/src/shown_input.rs: check_shown, admit_core_shown_native, dispatch_published_shown; engine/interim/src/native.rs: native_event; apple/src/captured_native.rs: exact_session_native; apple/images/src/entries.rs: exact_images_native; apple/tool/tests/native_callbacks.rs: native_callbacks_match_their_publication"
+evidence = "engine/core-engine/src/submit.rs: queue_shown, admit_shown_input, dispatch_published_shown; engine/core-engine/src/input.rs; apple/src/captured_native.rs: exact_session_native; apple/images/src/entries.rs: exact_images_native; apple/tool/tests/native_callbacks.rs: native_callbacks_match_their_publication"
 scope = "UIKit Navigate carries the issuing session and construction, a revision no newer than the publisher's held snapshot, and the live, uncovered node and generation before dispatching Navigate on the nearest handler ancestor or calling host_go. The image companion also checks its session and snapshot."
 finding = []
 
@@ -462,7 +462,7 @@ compares = { session = true, generation = true, owner = true }
 in_turn = "queued"
 status = "carried"
 interim = "native dialog"
-evidence = "engine/interim/src/shown_input.rs: check_shown, admit_core_shown_native, dispatch_published_shown; engine/interim/src/native.rs: native_event, native_decision; apple/src/captured_native.rs: exact_session_native; apple/images/src/entries.rs: exact_images_native; apple/tool/tests/native_callbacks.rs: native_callbacks_match_their_publication"
+evidence = "engine/core-engine/src/submit.rs: queue_shown, admit_shown_input, dispatch_published_shown; engine/core-engine/src/input.rs: native_decision; apple/src/captured_native.rs: exact_session_native; apple/images/src/entries.rs: exact_images_native; apple/tool/tests/native_callbacks.rs: native_callbacks_match_their_publication"
 scope = "UIKit Close and RequestClose carry the presented dialog's issuing session and construction, a revision no newer than the publisher's held snapshot, and the live, uncovered node and generation. The image companion also checks its session and live projection. RequestClose dispatches Cancel. A standing commit with preventDefault or an unsupported command records a denial for that request. UIKit dismisses on a matching permission and clears an attempt that received no decision."
 finding = []
 
@@ -476,7 +476,7 @@ compares = { session = true, generation = true, owner = false }
 in_turn = "exclusive borrow"
 status = "interface"
 interim = "selected native dialog command acknowledgement"
-evidence = "engine/interim/src/native.rs: acknowledge_dialogs; engine/api/tests/completions/dialogs.rs: command_can_follow_the_revision_that_mounts_its_target"
+evidence = "engine/core-engine/src/dialogs.rs: acknowledge_dialogs; engine/api/tests/completions/dialogs.rs: command_can_follow_the_revision_that_mounts_its_target"
 scope = "The acknowledgement checks session, document generation and revision. A command leaves the engine only once after the corresponding scene is applied."
 finding = []
 
@@ -490,7 +490,7 @@ compares = { session = false, generation = false, owner = false }
 in_turn = "exclusive borrow"
 status = "interface"
 interim = "selected native top-layer observation"
-evidence = "engine/interim/src/native.rs: set_presented_dialogs; engine/api/tests/completions/dialogs.rs: close_of_an_open_dialog_is_sent_and_close_of_a_closed_dialog_is_idle"
+evidence = "engine/core-engine/src/dialogs.rs: set_presented_dialogs; engine/api/tests/completions/dialogs.rs: close_of_an_open_dialog_is_sent_and_close_of_a_closed_dialog_is_idle"
 scope = "The presenter reports the open dialogs in the borrowed session after a command or an invoker changes them."
 finding = []
 
@@ -505,7 +505,7 @@ compares = { session = false, generation = true, owner = true }
 in_turn = "unavailable"
 status = "carried"
 interim = "published field policy"
-evidence = "engine/interim/src/input_slots.rs: field_policy; engine/api/tests/completions/native.rs: field_policy_describes_the_shown_binding"
+evidence = "engine/core-engine/src/input.rs: install_field_policy; engine/api/tests/completions/native.rs: field_policy_describes_the_shown_binding"
 scope = "The local read uses the displayed field and generation. Value binding, editability and reader presence travel in that snapshot. The ensuing edit uses the captured shown input row, which checks session and construction as well."
 finding = []
 
@@ -520,7 +520,7 @@ compares = { session = true, generation = true, owner = true }
 in_turn = "queued"
 status = "carried"
 interim = "selected native field submit"
-evidence = "engine/interim/src/shown_input.rs: queue_shown, dispatch_published_shown_with_flags; engine/interim/src/field_submit.rs: run_field_submit; engine/interim/tests/field_input/submit.rs"
+evidence = "engine/core-engine/src/submit.rs: queue_shown, dispatch_published_shown, submit_field; engine/api/tests/completions/native.rs"
 scope = "Submit carries the shown target and runs after earlier text events in the captured queue. Admission checks the construction, the displayed revision and field flag, and the mounted generation and handler. A host installs the receiver from the compiled field handlers. Without installation the door refuses Submit as AppRefused."
 finding = []
 
@@ -535,7 +535,7 @@ compares = { session = true, generation = true, owner = true }
 in_turn = "queued"
 status = "carried"
 interim = "selected hardware key receiver"
-evidence = "engine/interim/src/shown_input.rs: queue_shown, check_shown; engine/interim/src/input_slots.rs: run_reader, live_reader; engine/api/tests/completions/native.rs: native_key_inventory_records_identity_without_the_payload"
+evidence = "engine/core-engine/src/submit.rs: queue_shown, admit_shown_input; engine/core-engine/src/input.rs; engine/api/tests/completions/native.rs: native_key_inventory_records_identity_without_the_payload"
 scope = "Posting refuses keyboard records over 256 UTF-8 bytes. The committed turn records the input kind and target with an empty value. The pending key carries session and construction, a nonzero displayed revision at most the publisher's retained revision, and a live text field at that generation with an authored key handler. Disabled, inert and covered owners do not receive a turn."
 finding = []
 
@@ -550,7 +550,7 @@ compares = { session = true, generation = true, owner = true }
 in_turn = "queued"
 status = "carried"
 interim = "selected pointer hover receiver"
-evidence = "engine/interim/src/shown_input.rs: check_shown; engine/interim/src/input_slots.rs: run_reader, live_reader"
+evidence = "engine/core-engine/src/submit.rs: admit_shown_input; engine/core-engine/src/input.rs"
 scope = "The pending hover transition carries session and construction, a nonzero displayed revision at most the publisher's retained revision, and a live node at that generation with an authored hover handler. Disabled, inert and covered owners do not receive a turn."
 finding = []
 
@@ -565,6 +565,6 @@ compares = { session = true, generation = true, owner = true }
 in_turn = "queued"
 status = "carried"
 interim = "selected gesture commit receiver"
-evidence = "engine/interim/src/shown_input.rs: enqueue_input, check_shown; engine/interim/src/input_slots.rs: install_gesture_receiver, gesture_commit, live_reader; engine/core-engine/src/input.rs"
+evidence = "engine/core-engine/src/submit.rs: queue_shown, admit_shown_input; engine/core-engine/src/input.rs"
 scope = "Posting enforces 0-byte swipe payloads and 256-byte numeric tuple bounds. Delivery checks session, construction, displayed revision, live node generation, authored gesture commit handler, and finite domain payloads before dispatching into the runner. Disabled, inert, covered, and stale targets drop without running."
 finding = []

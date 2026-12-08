@@ -49,6 +49,7 @@ pub use canonical::{CanonicalCore, CanonicalCoreOptions};
 mod development;
 #[cfg(all(exact_native, not(exact_core_no_std)))]
 mod dialogs;
+pub use clock_arm::PostedInputs;
 #[cfg(all(
     feature = "development",
     not(exact_core_no_std),
@@ -721,7 +722,7 @@ where
             if let Event::Clock { by_ms } = event {
                 if let Some(verdict) = self.clock_due(by_ms) {
                     #[cfg(not(exact_core_no_std))]
-                    self.finish_timed_arrival();
+                    self.finish_timed_arrival(false);
                     return verdict;
                 }
             }
@@ -736,7 +737,7 @@ where
                 Event::Press { node } | Event::Text { node, .. } => node,
                 _ => {
                     #[cfg(not(exact_core_no_std))]
-                    self.finish_timed_arrival();
+                    self.finish_timed_arrival(false);
                     return Verdict::Dropped;
                 }
             };
@@ -746,7 +747,7 @@ where
                 .is_none()
             {
                 #[cfg(not(exact_core_no_std))]
-                self.finish_timed_arrival();
+                self.finish_timed_arrival(false);
                 return Verdict::Dropped;
             }
             input.as_mut()
@@ -763,7 +764,7 @@ where
         let mut writes = Vec::new();
         let verdict = self.dispatch(input, &mut writes);
         #[cfg(not(exact_core_no_std))]
-        self.finish_timed_arrival();
+        self.finish_timed_arrival(verdict == Verdict::Accepted);
         if secure {
             input::mask(&mut event, &mut writes);
         }
@@ -909,10 +910,14 @@ where
     }
 
     fn take_revision(&mut self) -> Result<Option<Revision>, String> {
+        #[cfg(all(exact_native, not(exact_core_no_std)))]
+        let dialog_ready = self.has_pending_dialog_commands() && !self.publication.in_flight();
+        #[cfg(not(all(exact_native, not(exact_core_no_std))))]
+        let dialog_ready = false;
         let Some(session) = &mut self.session else {
             return Ok(None);
         };
-        if !self.publication.ready(session.core()) {
+        if !self.publication.ready(session.core()) && !dialog_ready {
             #[cfg(test)]
             if self.seed == Seed::BlockedWalk {
                 let mut numbers = self.numbers.clone();
@@ -1045,7 +1050,7 @@ where
             self.settled_calls.set(0);
         }
         #[cfg(all(exact_native, not(exact_core_no_std)))]
-        self.dialogs.clear_open();
+        self.sync_dialog_open();
         #[cfg(not(exact_core_no_std))]
         self.install_before_open_clock();
         self.url = canonical.clone();
@@ -1304,12 +1309,12 @@ where
             (tables, retired)
         };
         #[cfg(all(exact_native, not(exact_core_no_std)))]
-        self.drain_dialog_commands();
+        self.resolve_dialog_commands(&numbers);
         let next = self.scene.walked(tables)?;
         #[cfg(all(exact_native, not(exact_core_no_std)))]
         let next = match next {
             Some(rev) => Some(rev),
-            None if self.has_pending_dialog_commands() => self.scene.effect_revision().ok(),
+            None if self.has_resolved_dialog_commands() => self.scene.effect_revision().ok(),
             None => None,
         };
         #[cfg(all(exact_native, not(exact_core_no_std)))]

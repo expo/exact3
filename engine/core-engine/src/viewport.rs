@@ -17,7 +17,7 @@ where
         }) {
             return (Verdict::AppRefused, None);
         }
-        let (verdict, arrival) = self.resize_viewport_at::<false>(viewport, None, recorded);
+        let (verdict, arrival) = self.resize_viewport_at::<false, true>(viewport, None, recorded);
         let verdict = if verdict == Verdict::Idle {
             Verdict::Accepted
         } else {
@@ -34,18 +34,32 @@ where
         viewport: Viewport,
         insets: Option<[i32; 4]>,
     ) -> Verdict {
-        self.resize_viewport_at::<WITH_INSETS>(viewport, insets, None)
+        self.resize_viewport_at::<WITH_INSETS, true>(viewport, insets, None)
             .0
     }
 
-    fn resize_viewport_at<const WITH_INSETS: bool>(
+    #[cfg(not(exact_core_no_std))]
+    pub(super) fn resize_viewport_posted(&mut self, viewport: Viewport) -> Verdict {
+        let result = self
+            .resize_viewport_at::<false, false>(viewport, None, None)
+            .0;
+        if result == Verdict::Idle {
+            Verdict::Accepted
+        } else {
+            result
+        }
+    }
+
+    fn resize_viewport_at<const WITH_INSETS: bool, const DRAIN: bool>(
         &mut self,
         viewport: Viewport,
         insets: Option<[i32; 4]>,
         recorded: Option<Arrival>,
     ) -> (Verdict, Option<Arrival>) {
         if !WITH_INSETS {
-            self.drain();
+            if DRAIN {
+                self.drain();
+            }
             self.resize_refused = None;
         }
         let (next, body) = match sample(viewport) {
@@ -73,7 +87,7 @@ where
             return (Verdict::Idle, None);
         }
 
-        if WITH_INSETS {
+        if WITH_INSETS && DRAIN {
             self.drain();
         }
         let mut published = false;
@@ -140,6 +154,8 @@ where
             if viewport_changed || published || width_changed {
                 if DATA && self.viewport_points.is_some() {
                     self.work_events();
+                    #[cfg(not(exact_core_no_std))]
+                    self.retire_clock_arm();
                 }
                 self.publication.changed(width_changed);
             }

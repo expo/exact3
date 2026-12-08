@@ -1,8 +1,8 @@
 use super::harness::*;
+use exact_core_engine::CoreEngine;
 use exact_engine_api::*;
-use exact_engine_interim::{CapturedInputs, Interim};
 
-type CapturedClock = Interim<CapturedInputs<true, false>>;
+type CapturedClock = CoreEngine;
 
 const TIMER: &str = r#"component App
   state identity = 1
@@ -74,15 +74,7 @@ fn a_scroll_and_shown_selection_does_not_install_a_clock() {
     let source = format!(
         "{SOURCE}      scroll overflow=\"auto\" width=64 height=32 testId=\"scroll\"\n        text \"On screen\"\n"
     );
-    let plan = contract::compile(&source).unwrap().encode();
-    let engine = Interim::<CapturedInputs<false, true>>::from_captured_plan::<true>(
-        &plan,
-        7,
-        Box::new(Fixed),
-        exact_engine_interim::DEFAULT_VIEWPORT,
-        exact_engine_interim::Links::ALL,
-    )
-    .unwrap();
+    let engine = captured::<false, true>(&source, 7);
     let mut d = Drive::new(engine);
     refuses_clock(&mut d).unwrap();
     let node = node(&mut d.e, "scroll");
@@ -118,16 +110,8 @@ fn a_selected_wake_and_scroll_keep_their_queue_order() {
     let source = format!(
         "{TIMER}      scroll overflow=\"auto\" width=64 height=32 testId=\"scroll\"\n        text \"On screen\"\n"
     );
-    let bytes = contract::compile(&source).unwrap().encode();
     for wake_first in [false, true] {
-        let engine = Interim::<CapturedInputs<true, true>>::from_captured_plan::<true>(
-            &bytes,
-            7,
-            Box::new(Fixed),
-            exact_engine_interim::DEFAULT_VIEWPORT,
-            exact_engine_interim::Links::ALL,
-        )
-        .unwrap();
+        let engine = captured::<true, true>(&source, 7);
         let mut d = Drive::new(engine);
         let node = node(&mut d.e, "scroll");
         let arm = d.e.armed_deadline().unwrap();
@@ -493,7 +477,7 @@ fn completion_clock_refuses_an_arm_cancelled_by_a_viewport_commit() {
         let mut d = Drive::new(captured::<true, false>(timer, 7));
         let old = d.e.armed_deadline().unwrap();
         let at = old.time.at_ms;
-        let mut wide = exact_engine_interim::DEFAULT_VIEWPORT;
+        let mut wide = DEFAULT_VIEWPORT;
         wide.width = 600.;
         assert_eq!(resize(&mut d.e, wide), Verdict::Accepted);
         assert_eq!(d.e.deadline(), None);
@@ -501,10 +485,7 @@ fn completion_clock_refuses_an_arm_cancelled_by_a_viewport_commit() {
         let turns = d.e.turns(0);
         assert_eq!(wake(&mut d.e, old, at), Verdict::OwnerGone);
         assert_eq!(d.e.turns(0), turns);
-        assert_eq!(
-            resize(&mut d.e, exact_engine_interim::DEFAULT_VIEWPORT),
-            Verdict::Accepted
-        );
+        assert_eq!(resize(&mut d.e, DEFAULT_VIEWPORT), Verdict::Accepted);
         let current = d.e.armed_deadline().unwrap();
         assert_eq!(current.time, old.time);
         assert_eq!(wake(&mut d.e, old, at), Verdict::OwnerGone);

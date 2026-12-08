@@ -167,15 +167,7 @@ impl Recipe {
     }
 
     fn packages(&self) -> &'static [&'static str] {
-        if self.kind.calls() {
-            &[
-                "exact-apple-development",
-                "exact-apple-tool",
-                "exact-engine-calls",
-            ]
-        } else {
-            &["exact-apple-development", "exact-apple-tool"]
-        }
+        &["exact-apple-development", "exact-apple-tool"]
     }
 
     fn key(&self, read: impl Fn(&Path) -> std::io::Result<Vec<u8>>) -> Result<Identity> {

@@ -1,13 +1,10 @@
 use super::harness::*;
+use super::image_scene::{ImageScene, Imaged};
+#[cfg(exact_native)]
+use exact_core_engine::CoreEngine;
 use exact_engine_api::*;
-use exact_engine_images::Imaged;
 use exact_image_api::*;
 use exact_scene_images::{ImageSource, Snapshot};
-
-#[cfg(exact_native)]
-use exact_engine_images::ImageScene;
-#[cfg(exact_native)]
-use exact_engine_interim::{Answering, Interim};
 
 const SOURCE: &str = r#"component App
   state identity = 1
@@ -131,7 +128,6 @@ pub(super) fn completion_image_observations_compare_identity_and_keep_the_sessio
 
 #[test]
 fn apple_image_target_resolves_against_its_own_publication() {
-    use exact_engine_images::ImageScene;
     use exact_scene::Target;
 
     let source = format!(
@@ -284,7 +280,6 @@ fn apple_image_target_resolves_against_its_own_publication() {
 
 #[test]
 fn a_foreign_image_companion_cannot_dispatch_a_current_core_identity() {
-    use exact_engine_images::ImageScene;
     use exact_scene::Target;
 
     fn check(skip_companion_session: bool) -> Result<(), (Verdict, usize, Vec<String>)> {
@@ -338,10 +333,7 @@ const NATIVE_COVER: &str = r#"component App
 "#;
 
 #[cfg(exact_native)]
-fn cover_target<S: Answering>(engine: &mut Interim<S>) -> (ImageScene, exact_scene::Target)
-where
-    Interim<S>: Engine,
-{
+fn cover_target(engine: &mut CoreEngine) -> (ImageScene, exact_scene::Target) {
     engine.open("/").unwrap();
     let mut images = ImageScene::new(7).unwrap();
     let header = images.take(engine).unwrap().unwrap().header;
@@ -380,52 +372,6 @@ fn a_live_companion_target_reflects_its_native_header_cover() {
         &engine,
         exact_scene::Target::new(header.revision, target.node, target.generation)
     ));
-
-    // The legacy target walk omits the live press facts the published bar used.
-    let mut seed = interim(NATIVE_COVER, 7);
-    let (images, target) = cover_target(&mut seed);
-    assert!(images.target(&seed, target));
-}
-
-#[cfg(all(exact_native, exact_canvas_draw, debug_assertions))]
-#[test]
-fn the_native_cover_reads_one_live_handler_projection() {
-    use exact_engine_interim::{Calling, CapturedInputs, Drawing, DEFAULT_VIEWPORT};
-
-    for retained in [8, 64] {
-        let source = format!(
-            "{NATIVE_COVER}        canvas surface=rectangle() width=20 height=10\n{}",
-            "        text \"Retained\"\n".repeat(retained)
-        );
-        let bytes = contract::compile(&source).unwrap().encode();
-        let links = Interim::required_links(&bytes).unwrap();
-        let core = Calling::<CapturedInputs<false, true>>::new(
-            &bytes,
-            7,
-            Box::new(Fixed),
-            DEFAULT_VIEWPORT,
-            links,
-        )
-        .unwrap();
-        let mut engine =
-            Drawing::new(core, DrawSession::new(7).advance(), &["rectangle"], 1.).unwrap();
-        let (images, target) = cover_target(&mut engine);
-        for seeded in [false, true] {
-            let before = engine.draw_visits();
-            let start = std::time::Instant::now();
-            assert!(!images.target(&engine, target));
-            if seeded {
-                std::hint::black_box(engine.native_pressed());
-            }
-            let [_, _, _, _, sites, rows] = engine.draw_visits();
-            let (sites, rows) = (sites - before[4], rows - before[5]);
-            println!(
-                "{retained} retained, seeded {seeded}: {sites} sites, {rows} listener rows, {:?}",
-                start.elapsed()
-            );
-            assert_eq!(sites <= retained + 12 && rows == 2, !seeded);
-        }
-    }
 }
 
 #[test]

@@ -11,11 +11,34 @@ pub(super) enum PostedOrder {
     Replay,
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(super) enum ClockMode {
+    #[default]
+    Default,
+    Plain,
+    Captured,
+    Disabled,
+}
+
+/// Opaque queue carrier for transferring posted inputs across engine wrappers.
+pub struct PostedInputs(Vec<QueuedInput>);
+
+impl PostedInputs {
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
 #[derive(Default)]
 pub(super) struct ClockArm {
     serial: u64,
     active: bool,
     pub(super) selected: bool,
+    pub(super) mode: ClockMode,
     pub(super) uncaptured_live: bool,
     pub(super) before_open: Option<Box<dyn FnMut() -> f64>>,
     last_arrival: Option<f64>,
@@ -72,6 +95,44 @@ where
         self.queue.len()
     }
 
+    /// Whether the posted input queue is empty.
+    pub fn posted_is_empty(&self) -> bool {
+        self.queue.is_empty()
+    }
+
+    /// Drain all currently queued inputs, preserving arrivals and shown capture flags.
+    pub fn take_posted(&mut self) -> Result<PostedInputs, Verdict> {
+        Ok(PostedInputs(self.queue.drain(..).collect()))
+    }
+
+    /// Restore previously taken inputs onto an empty queue.
+    pub fn restore_posted(&mut self, inputs: PostedInputs) -> Result<(), Verdict> {
+        if !self.queue.is_empty() {
+            return Err(Verdict::OutOfOrder);
+        }
+        self.queue.extend(inputs.0);
+        Ok(())
+    }
+
+    /// Configure captured clock/shown input selection explicitly.
+    pub fn set_captured_mode(&mut self, clock: bool, shown: bool) {
+        self.clock_arm.selected = false;
+        self.clock_arm.mode = if clock {
+            ClockMode::Captured
+        } else if shown {
+            ClockMode::Disabled
+        } else {
+            ClockMode::Plain
+        };
+        self.receiver.captured = false;
+    }
+
+    /// Configure legacy seek-only clock mode (no armed deadlines or `post_at`).
+    pub fn set_plain_clock(&mut self) {
+        self.clock_arm.selected = false;
+        self.clock_arm.mode = ClockMode::Plain;
+    }
+
     pub(super) fn clock_selected(&self) -> bool {
         self.clock_arm.selected || self.clock.is_some()
     }
@@ -109,7 +170,14 @@ where
     }
 
     pub(super) fn refuses_raw_clock(&self, event: &Event) -> bool {
-        matches!(event, Event::Clock { .. }) && self.clock_arm.selected && self.clock.is_some()
+        matches!(event, Event::Clock { .. })
+            && match self.clock_arm.mode {
+                ClockMode::Plain => false,
+                ClockMode::Disabled => true,
+                ClockMode::Captured | ClockMode::Default => {
+                    self.clock_arm.selected && self.clock.is_some()
+                }
+            }
     }
 
     pub(super) fn clock_floor(&self) -> f64 {
@@ -132,6 +200,9 @@ where
     }
 
     pub(super) fn capture_arm(&mut self) -> Option<ArmedDeadline> {
+        if matches!(self.clock_arm.mode, ClockMode::Plain | ClockMode::Disabled) {
+            return None;
+        }
         self.clock_arm.selected = true;
         self.internal_arm()
     }
@@ -150,6 +221,9 @@ where
     }
 
     fn check_wake(&self, arm: &ArmedDeadline, end: f64) -> Result<(), Verdict> {
+        if matches!(self.clock_arm.mode, ClockMode::Plain | ClockMode::Disabled) {
+            return Err(Verdict::AppRefused);
+        }
         self.receiver
             .epoch
             .check_construction(self.scene.session(), &arm.construction, |_| true)?;
@@ -243,6 +317,9 @@ where
 
     /// Post a new event with the host's reading on the selected session clock.
     pub fn post_at(&mut self, event: Event, at_ms: f64) -> Verdict {
+        if matches!(self.clock_arm.mode, ClockMode::Plain | ClockMode::Disabled) {
+            return Verdict::AppRefused;
+        }
         self.sync_auth_fence();
         if !at_ms.is_finite() || at_ms < 0. || at_ms > MAX_CLOCK {
             return Verdict::AppRefused;
@@ -272,6 +349,9 @@ where
         input: impl Into<ShownInput>,
         at_ms: f64,
     ) -> Verdict {
+        if matches!(self.clock_arm.mode, ClockMode::Plain | ClockMode::Disabled) {
+            return Verdict::AppRefused;
+        }
         if !at_ms.is_finite() || at_ms < 0. || at_ms > MAX_CLOCK || at_ms < self.clock_floor() {
             return Verdict::AppRefused;
         }
@@ -459,19 +539,23 @@ where
             }
         }
         if let Some(session) = self.session.as_mut() {
-            let by = (live - session.now()).max(0.);
-            if by > 0. {
-                let _ = session.advance(by);
-            }
             session.set_change_key(Some(base.ms()));
         }
         self.clock_arm.turn_sample = Some(live);
         due_verdict
     }
 
-    pub(super) fn finish_timed_arrival(&mut self) {
-        self.clock_arm.turn_sample = None;
+    pub(super) fn finish_timed_arrival(&mut self, committed: bool) {
+        let sample = self.clock_arm.turn_sample.take();
         if let Some(session) = self.session.as_mut() {
+            if committed {
+                if let Some(live) = sample {
+                    let by = (live - session.now()).max(0.);
+                    if by > 0. {
+                        let _ = session.advance(by);
+                    }
+                }
+            }
             session.set_change_key(None);
         }
     }

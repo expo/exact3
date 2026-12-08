@@ -17,7 +17,6 @@ paths = [
   "explore-runner/tests/regression/restored-timer-instance-alias.schedule",
   "explore-runner/tests/regression/restored-timer-instance-alias.control",
     "engine/carrier",
-    "engine/interim",
     "logic/abi",
     "runner/src/runner/canvas2d",
     "runner/src/runner/canvas2d.rs",

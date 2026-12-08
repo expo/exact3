@@ -1319,7 +1319,6 @@ dependencies = [
  "exact-core-link",
  "exact-core-plan",
  "exact-engine-api",
- "exact-engine-interim",
  "exact-kernel",
  "exact-location",
  "exact-model",
@@ -1392,10 +1391,8 @@ dependencies = [
  "exact-core-plan",
  "exact-core-regions",
  "exact-engine-api",
- "exact-engine-calls",
  "exact-engine-cost",
  "exact-engine-host",
- "exact-engine-interim",
  "exact-image-api",
  "exact-js-api",
  "exact-js-ibex",
@@ -1618,10 +1615,8 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "exact-core-engine",
+ "exact-core-link",
  "exact-core-plan",
- "exact-engine-calls",
- "exact-engine-images",
- "exact-engine-interim",
  "exact-image-api",
  "exact-kernel",
  "exact-location",
@@ -1635,20 +1630,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml 0.8.23",
-]
-
-[[package]]
-name = "exact-engine-calls"
-version = "0.1.0"
-dependencies = [
- "caltrain",
- "caltrain-data",
- "contract",
- "exact-engine-api",
- "exact-engine-carrier",
- "exact-engine-interim",
- "exact-plan",
- "exact-runner",
 ]
 
 [[package]]
@@ -1696,49 +1677,6 @@ dependencies = [
  "exact-scene",
  "libc",
  "serde_json",
-]
-
-[[package]]
-name = "exact-engine-images"
-version = "0.1.0"
-dependencies = [
- "exact-engine-api",
- "exact-engine-interim",
- "exact-image-api",
- "exact-kernel",
- "exact-scene",
- "exact-scene-images",
- "serde_json",
-]
-
-[[package]]
-name = "exact-engine-interim"
-version = "0.1.0"
-dependencies = [
- "contract",
- "contract-lower",
- "contract-syntax",
- "exact-canvas-fixture",
- "exact-engine-api",
- "exact-engine-carrier",
- "exact-engine-host",
- "exact-engine-images",
- "exact-engine-slice",
- "exact-forma",
- "exact-image-api",
- "exact-kernel",
- "exact-location",
- "exact-model",
- "exact-painted",
- "exact-plan",
- "exact-route",
- "exact-runner",
- "exact-scene",
- "exact-scene-focus",
- "exact-scene-images",
- "serde_json",
- "tempfile",
- "toml 0.8.23",
 ]
 
 [[package]]

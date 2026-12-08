@@ -5,7 +5,7 @@ prebuilt = ["cache:apple-device"]
 gate = false
 platform = "macos"
 
-paths = ["apple", "engine/images", "engine/api/images", "engine/interim", "scene", "apps/apple-images"]
+paths = ["apple", "engine/api/images", "scene", "apps/apple-images"]
 
 requires = ["xcrun --sdk iphoneos --show-sdk-path"]
 

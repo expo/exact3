@@ -14,10 +14,9 @@ const ACCOUNT: [&str; 4] = [
 
 /// The crates every other plan's hosts link: the runner, the engines, the origin start, the
 /// session and its hosts, the Apple session and its opt-in delivery unit among them.
-const HOSTS: [&str; 12] = [
+const HOSTS: [&str; 11] = [
     "runner",
-    "engine/calls",
-    "engine/interim",
+    "engine/core-engine",
     "engine/origin",
     "engine/origin-start",
     "session",
@@ -96,8 +95,8 @@ fn hosts_of_a_plan_without_an_account_partition_link_no_account_code() {
 
 #[test]
 fn seeded_a_host_that_links_the_account_link_is_seen() {
-    // The seed: the account engine's own crate, as if it linked the account link.
-    let calls = root().join("engine/calls");
+    // The seed: the core engine's own crate, as if it linked the account link.
+    let calls = root().join("engine/core-engine");
     let text = std::fs::read_to_string(calls.join("Cargo.toml")).unwrap();
     let door = root().join("auth/door");
     let text = text

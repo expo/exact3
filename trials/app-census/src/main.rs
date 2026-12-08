@@ -234,7 +234,7 @@ fn survey_mode(app: &Path, apple: bool) -> Value {
     });
     out["session-assumptions"] = json!([
         {"class":"resident identity comes from manifest","location":line("apple/tool/src/build/prebuilt.rs","let manifest = contract::Manifest::read")},
-        {"class":"app sources are selected from the plan","location":line("engine/interim/src/lib.rs","pub fn app_sources")},
+        {"class":"app sources are selected from the plan","location":line("engine/core-plan/src/queries.rs","pub fn app_sources")},
         {"class":"web needs index.html","location":line("session/web/helper.mjs","document:'index.html'")},
         {"class":"web needs sessionHost","location":line("session/web/helper.mjs","const surface=")},
         {"class":"web fetches wait for session replies","location":line("session/web/helper.mjs","self.fetch=")}

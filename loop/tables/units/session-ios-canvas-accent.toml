@@ -6,6 +6,6 @@ gate = false
 daily = true
 platform = "macos"
 package = "exact-session-ios"
-paths = ["apple", "scene", "session/ios", "engine/interim", "apps/caltrain", "toolchain/device"]
+paths = ["apple", "scene", "session/ios", "apps/caltrain", "toolchain/device"]
 requires = ["xcrun --find simctl", "xcrun --sdk iphonesimulator --show-sdk-path"]
 reason = "UIKit Canvas checks scoped current colour, the platform tint, minimum text width, rounded corners and the covered viewport in both publications."

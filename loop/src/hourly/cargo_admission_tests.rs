@@ -318,21 +318,6 @@ fn cargo_output_selectors_used_by_hourly_rows_are_admitted() {
             125,
         ),
         (
-            &["engine-interim-linking-ignored"],
-            r#"cargo build --help --release --config 'profile.release.lto="fat"' --config 'profile.release.opt-level="z"' --config profile.release.strip=false --config profile.release.package.exact-kernel.opt-level=3"#,
-            0,
-        ),
-        (
-            &["engine-interim-linking-ignored"],
-            r#"cd target/linking-control && CARGO_TARGET_DIR="$EXACT_HOURLY_PRIVATE_TARGET" cargo build --help --release --config 'profile.release.lto="fat"'"#,
-            0,
-        ),
-        (
-            &["engine-interim-linking-ignored"],
-            r#"cd target/linking-control && CARGO_TARGET_DIR="$PWD/target" cargo build --help --release --config 'profile.release.lto="fat"'"#,
-            125,
-        ),
-        (
             &["copied/contract.toml#copy[10]"],
             "cargo test --help --locked --config profile.dev.package.exact-forma.opt-level=3",
             0,

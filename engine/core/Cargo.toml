@@ -23,7 +23,6 @@ exact-core-engine = { path = "../core-engine" }
 exact-core-link = { path = "../core-link" }
 exact-core-plan = { path = "../core-plan" }
 exact-engine-api = { path = "../api" }
-exact-engine-interim = { path = "../interim" }
 exact-location = { path = "../../location" }
 exact-plan = { path = "../../plan" }
 exact-scene = { path = "../../scene" }

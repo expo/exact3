@@ -335,6 +335,10 @@ where
                 self.deliver_action(id, kind, payload, writes)
             }
             Event::Back if self.plan.router.is_none() => Verdict::Accepted,
+            #[cfg(all(exact_native, not(exact_core_no_std)))]
+            Event::Back if self.dialogs.selected && self.dialogs.back => {
+                self.dispatch_dialog_back(writes)
+            }
             Event::Back => self.back(writes),
             Event::DismissModal { .. } if self.plan.router.is_none() => Verdict::Accepted,
             Event::DismissModal { modal_root_visit } => {
@@ -365,7 +369,7 @@ where
                 value,
                 ..
             } => {
-                let Some(id) = self.navigable(*target) else {
+                let Some(id) = self.live_native_slot(*target, true) else {
                     return Verdict::Dropped;
                 };
                 let session = self.session.as_ref().expect("displayed document");
@@ -472,8 +476,7 @@ where
                 if !self.key_receiver_installed {
                     return Verdict::AppRefused;
                 }
-                let Some(id) = self.displayed(*target, exact_scene::Snapshot::accepts_target)
-                else {
+                let Some(id) = self.live_native_slot(*target, true) else {
                     return Verdict::Dropped;
                 };
                 let is_field = self.session.as_ref().is_some_and(|s| {
@@ -518,8 +521,7 @@ where
                 if !self.sites.hover {
                     return Verdict::AppRefused;
                 }
-                let Some(id) = self.displayed(*target, exact_scene::Snapshot::accepts_target)
-                else {
+                let Some(id) = self.live_native_slot(*target, true) else {
                     return Verdict::Dropped;
                 };
                 if self
@@ -638,6 +640,8 @@ where
             }
         }
         self.publication.changed(false);
+        #[cfg(all(exact_native, not(exact_core_no_std)))]
+        self.collect_dialog_commands();
         #[cfg(all(
             feature = "development",
             not(exact_core_no_std),
@@ -657,14 +661,8 @@ where
         request: u64,
         writes: &mut Vec<Write>,
     ) -> Verdict {
-        let id = if kind == exact_scene::NativeEvent::Activate {
-            self.displayed(target, |scene, t| {
-                t.revision != 0 && scene.accepts_target(t)
-            })
-        } else {
-            self.navigable(target)
-        };
-        let Some(id) = id else {
+        let Some(id) = self.live_native_slot(target, kind == exact_scene::NativeEvent::Activate)
+        else {
             return Verdict::Dropped;
         };
         let (verdict, allowed) = match kind {
@@ -812,6 +810,8 @@ where
             }
         }
         self.publication.changed(false);
+        #[cfg(all(exact_native, not(exact_core_no_std)))]
+        self.collect_dialog_commands();
         #[cfg(all(
             feature = "development",
             not(exact_core_no_std),

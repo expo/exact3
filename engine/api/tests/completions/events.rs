@@ -341,11 +341,7 @@ pub(super) fn captured_shown_refuses_an_equal_revision_from_another_session_or_c
         input: Box::new(text.clone()),
     };
     assert_eq!(target.e.post(raw), Verdict::WrongSession);
-    let dispatch = |target: &mut Drive<
-        exact_engine_interim::Interim<exact_engine_interim::CapturedInputs<false, true>>,
-    >,
-                    revision,
-                    generation| {
+    let dispatch = |target: &mut Drive<exact_core_engine::CoreEngine>, revision, generation| {
         assert_eq!(
             target
                 .e

@@ -1,4 +1,4 @@
-check = "env RUSTFLAGS='--cfg exact_native' cargo test -p exact-core-engine --lib --test comparison -- --skip oracle:: && env RUSTFLAGS='--cfg exact_native' cargo test -p exact-core-plan --test census && env RUSTFLAGS='--cfg exact_native --cfg exact_canvas_field_events' cargo test -p exact-core-plan -p exact-core-engine --test census --test comparison -- --exact app_and_declared_fixture_plans ledger::host_comparison_matches_its_ledger styles::captured_field_return_requires_the_published_mount_and_commits_its_handler_once styles::captured_focus_and_blur_reach_the_field_and_publish_their_writes styles::composition_holds_the_published_value_until_the_matching_completion oracle::native_field_handlers_and_missing_handlers_match_lean_dispatch generated::absolute::absolutely_positioned_boxes_lay_out_alike_in_both_engines generated::buttons::pressables_without_a_destination_lay_out_alike_in_both_engines generated::columns::automatic_columns_with_gaps_lay_out_alike_in_both_engines && env RUSTFLAGS='--cfg exact_native --cfg exact_canvas_field_events' cargo test --release -p exact-core-engine --test comparison -- --exact styles::captured_field_return_requires_the_published_mount_and_commits_its_handler_once styles::captured_focus_and_blur_reach_the_field_and_publish_their_writes styles::composition_holds_the_published_value_until_the_matching_completion oracle::native_field_handlers_and_missing_handlers_match_lean_dispatch"
+check = "env RUSTFLAGS='--cfg exact_native' cargo test -p exact-core-engine --lib --test selection && env RUSTFLAGS='--cfg exact_native' cargo test -p exact-core-plan --test census && env RUSTFLAGS='--cfg exact_native --cfg exact_canvas_field_events' cargo test -p exact-core-plan -p exact-core-engine --test census --test oracle -- --exact app_and_declared_fixture_plans oracle::native_field_handlers_and_missing_handlers_match_lean_dispatch && env RUSTFLAGS='--cfg exact_native --cfg exact_canvas_field_events' cargo test --release -p exact-core-engine --test oracle -- --exact oracle::native_field_handlers_and_missing_handlers_match_lean_dispatch"
 builds = "Compile the native carrier and applied scene reader together."
 exclusive = ["build-directory"]
 gate = false
@@ -11,7 +11,6 @@ paths = [
     "contract",
     "data/storage.d.ts",
     "engine/api",
-    "engine/calls",
     "engine/core",
     "engine/core-cost/src/classes/grid.rs",
     "engine/core-data",
@@ -28,7 +27,6 @@ paths = [
     "engine/cost/fixtures/rows.contract",
     "engine/cost/src/rows.contract",
     "engine/host",
-    "engine/interim",
     "forma",
     "grants",
     "host/svg-file",

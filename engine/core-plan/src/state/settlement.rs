@@ -731,6 +731,18 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             };
             // Every write, reader, ticket, cancellation and writer count is staged here.
             before_settlement(turn, state)?;
+            if state.validate_dialog_commands {
+                for (name, args) in &commands {
+                    if name == "showModal" || (name == "close" && !args.is_empty()) {
+                        let valid = args.first().and_then(Value::as_str).is_some_and(|id| {
+                            turn.has_dialog_target(id, crate::vocab::PropId::Popover as u16)
+                        });
+                        if !valid {
+                            return Err(CoreFault::InvalidPlan);
+                        }
+                    }
+                }
+            }
             if !self.plan.route_splits.is_empty() {
                 if let Some(geom) = state.split_geometry {
                     let staged_router = self

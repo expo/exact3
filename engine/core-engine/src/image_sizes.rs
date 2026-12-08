@@ -2,7 +2,6 @@
 #![cfg(not(exact_core_no_std))]
 
 use super::*;
-use alloc::collections::BTreeSet;
 use exact_core::scene_delta::TextNode;
 use exact_core_plan::vocab::NodeType;
 use exact_image_api::ImageSize;
@@ -284,16 +283,12 @@ where
             let core = session.core();
             let reader = style_reader.reader();
             let snapshot = self.scene.snapshot();
-            let mut seen = BTreeSet::new();
             for size in sizes {
                 if size.session != scene_session {
                     return Verdict::WrongSession;
                 }
-                if scene_revision == 0 || size.revision != scene_revision {
+                if scene_revision == 0 || size.revision == 0 || size.revision > scene_revision {
                     return Verdict::Dropped;
-                }
-                if !seen.insert(size.node) {
-                    return Verdict::AppRefused;
                 }
                 let dimensions = (!size.source.is_empty()).then_some((size.width, size.height));
                 if dimensions.map_or((size.width, size.height) != (0., 0.), |(w, h)| {

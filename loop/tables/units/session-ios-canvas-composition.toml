@@ -9,7 +9,7 @@ gate = false
 daily = true
 platform = "macos"
 package = "exact-session-ios"
-paths = ["apple", "scene", "session/ios", "engine/interim", "engine/carrier", "toolchain/device"]
+paths = ["apple", "scene", "session/ios", "engine/carrier", "toolchain/device"]
 requires = ["xcrun --find simctl", "xcrun --sdk iphonesimulator --show-sdk-path"]
 
 reason = "UIKit displays an app answer as text and Canvas pixels, applies Image in the same revision, delivers field focus and blur, and names drawer argument refusals. A GPU surface presents its laid-out children."

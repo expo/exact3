@@ -1,20 +1,45 @@
+#[path = "completions/image_scene.rs"]
+mod image_scene;
+
+use exact_core_engine::{CoreEngine, HostInputs};
+use exact_core_plan::StyleColumn;
 use exact_engine_api::*;
-use exact_engine_calls::CapturedAppSources;
-use exact_engine_images::Imaged;
-use exact_engine_interim::{
-    Answering, Calling, CapturedInputs, CapturesShown, Interim, Links, DEFAULT_VIEWPORT,
-};
+use exact_scene::text::{AxisOffer, Measurement, StyledPlatform};
+use image_scene::Imaged;
 
 struct Fixed;
 
-impl Platform for Fixed {
-    fn measure(&self, _: &str, size: f32, _: f32) -> Metrics {
+impl StyledPlatform for Fixed {
+    fn measure(&self, request: &Measurement<'_>) -> Metrics {
+        let size = request.runs.first().map_or(16., |r| r.style.font_size);
+        let width = match request.width {
+            AxisOffer::Definite(w) => size.min(w),
+            AxisOffer::MinContent | AxisOffer::MaxContent => size,
+        };
         Metrics {
-            width: size,
+            width,
             height: size,
             baseline: size,
         }
     }
+}
+
+fn core_for(source: &str, clock: bool, shown: bool) -> CoreEngine {
+    let plan = contract::compile(source).unwrap();
+    let host = HostInputs {
+        viewport: DEFAULT_VIEWPORT,
+        platform: Box::new(Fixed),
+        column: StyleColumn::Web,
+    };
+    let mut engine = CoreEngine::product(
+        plan,
+        7,
+        host,
+        exact_core_link::dynamic_images(StyleColumn::Web),
+    )
+    .unwrap();
+    engine.set_captured_mode(clock, shown);
+    engine
 }
 
 const APP: &str = r#"component App
@@ -83,9 +108,9 @@ fn presented<E: Engine>(engine: &mut E) -> (u64, u32, Node) {
     )
 }
 
-fn check<E: Engine + ShownInputs, S: CapturesShown>(
+fn check<E: Engine + ShownInputs>(
     engine: &mut E,
-    core: impl Fn(&mut E) -> &mut Interim<S>,
+    core: impl Fn(&mut E) -> &mut CoreEngine,
     timed: bool,
     present: impl FnOnce(&mut E) -> (u64, u32, Node),
 ) {
@@ -100,9 +125,9 @@ fn check<E: Engine + ShownInputs, S: CapturesShown>(
     check_turns(engine, Some((revision, generation)), &press, expected);
 }
 
-fn queue_pair<E: Engine + ShownInputs, S: CapturesShown>(
+fn queue_pair<E: Engine + ShownInputs>(
     engine: &mut E,
-    core: impl Fn(&mut E) -> &mut Interim<S>,
+    core: impl Fn(&mut E) -> &mut CoreEngine,
     shown: ShownIdentity,
     (revision, generation): (u64, u32),
     press: &Event,
@@ -127,7 +152,7 @@ fn queue_pair<E: Engine + ShownInputs, S: CapturesShown>(
     }
 }
 
-fn carry<S: Answering>(engine: &mut Interim<S>) {
+fn carry(engine: &mut CoreEngine) {
     assert_eq!(engine.posted_len(), 2);
     let carrier = engine.take_posted().unwrap();
     assert_eq!(carrier.len(), 2);
@@ -164,44 +189,10 @@ fn check_turns(
 
 #[test]
 fn core_and_calling_keep_the_selected_record() {
-    let plan = contract::compile(APP).unwrap().encode();
-    let mut captured = Interim::<CapturedInputs<true, true>>::from_captured_plan::<true>(
-        &plan,
-        7,
-        Box::new(Fixed),
-        DEFAULT_VIEWPORT,
-        Links::ALL,
-    )
-    .unwrap();
+    let mut captured = core_for(APP, true, true);
     check(&mut captured, |engine| engine, true, presented);
-    let mut shown_only = Interim::<CapturedInputs<false, true>>::from_captured_plan::<true>(
-        &plan,
-        7,
-        Box::new(Fixed),
-        DEFAULT_VIEWPORT,
-        Links::ALL,
-    )
-    .unwrap();
+    let mut shown_only = core_for(APP, false, true);
     check(&mut shown_only, |engine| engine, false, presented);
-
-    let mut calling = Calling::<CapturedAppSources<true, true>>::new(
-        &plan,
-        7,
-        Box::new(Fixed),
-        DEFAULT_VIEWPORT,
-        Links::ALL,
-    )
-    .unwrap();
-    check(&mut calling, |engine| engine, true, presented);
-    let mut calling = Calling::<CapturedAppSources<false, true>>::new(
-        &plan,
-        7,
-        Box::new(Fixed),
-        DEFAULT_VIEWPORT,
-        Links::ALL,
-    )
-    .unwrap();
-    check(&mut calling, |engine| engine, false, presented);
 }
 
 #[test]
@@ -210,19 +201,8 @@ fn image_carrier_returns_the_same_posted_input() {
     image_transfer::<true>();
 }
 
-fn image_transfer<const CLOCK: bool>()
-where
-    CapturedInputs<CLOCK, true>: CapturesShown,
-{
-    let plan = contract::compile(APP).unwrap().encode();
-    let mut core = Interim::<CapturedInputs<CLOCK, true>>::from_captured_plan::<true>(
-        &plan,
-        7,
-        Box::new(Fixed),
-        DEFAULT_VIEWPORT,
-        Links::ALL,
-    )
-    .unwrap();
+fn image_transfer<const CLOCK: bool>() {
+    let mut core = core_for(APP, CLOCK, true);
     let (revision, generation, node) = presented(&mut core);
     let mut image = Imaged::new(core, 7).unwrap();
     assert!(image.take_revision().unwrap().is_some());
@@ -240,8 +220,7 @@ where
     assert_eq!(image.run(), Verdict::Accepted);
     assert_eq!(image.run(), Verdict::Accepted);
     assert_eq!(image.run(), Verdict::Idle);
-    let core_target = (!cfg!(exact_native)).then_some((revision, generation));
-    check_turns(&*image, core_target, &press, expected);
+    check_turns(&*image, Some((revision, generation)), &press, expected);
 }
 
 #[cfg(exact_canvas_draw)]
@@ -252,24 +231,13 @@ fn drawing_carrier_returns_the_same_posted_input() {
 }
 
 #[cfg(exact_canvas_draw)]
-fn drawing_transfer<const CLOCK: bool>()
-where
-    CapturedInputs<CLOCK, true>: CapturesShown,
-{
-    use exact_engine_interim::Drawing;
+fn drawing_transfer<const CLOCK: bool>() {
+    use exact_core_engine::CoreDrawing;
     let mut source = APP.to_owned();
     source.push_str("      canvas surface=rectangle(2) width=20 height=10\n");
-    let plan = contract::compile(&source).unwrap().encode();
-    let core = Calling::<CapturedInputs<CLOCK, true>>::new(
-        &plan,
-        7,
-        Box::new(Fixed),
-        DEFAULT_VIEWPORT,
-        Links::ALL,
-    )
-    .unwrap();
+    let core = core_for(&source, CLOCK, true);
     let incarnation = DrawSession::new(7).advance();
-    let mut drawing = Drawing::new(core, incarnation, &["rectangle"], 2.).unwrap();
+    let mut drawing = CoreDrawing::new(core, incarnation, &["rectangle"], 2.).unwrap();
     check(
         &mut drawing,
         |engine| engine,
@@ -302,9 +270,7 @@ where
 
 #[test]
 fn clockless_core_carries_only_the_event() {
-    let plan = contract::compile(APP).unwrap().encode();
-    let mut core =
-        Interim::from_plan(&plan, 7, Box::new(Fixed), DEFAULT_VIEWPORT, Links::ALL).unwrap();
+    let mut core = core_for(APP, false, false);
     let (_, _, node) = presented(&mut core);
     assert_eq!(core.post(Event::Press { node }), Verdict::Queued);
     assert_eq!(core.post(Event::Press { node }), Verdict::Queued);
@@ -318,15 +284,7 @@ fn clockless_core_carries_only_the_event() {
 
 #[test]
 fn a_real_live_clock_is_read_once_at_ingress() {
-    let plan = contract::compile(APP).unwrap().encode();
-    let mut core = Interim::<CapturedInputs<true, false>>::from_captured_plan::<true>(
-        &plan,
-        7,
-        Box::new(Fixed),
-        DEFAULT_VIEWPORT,
-        Links::ALL,
-    )
-    .unwrap();
+    let mut core = core_for(APP, true, false);
     let (_, _, node) = presented(&mut core);
     let origin = std::time::Instant::now();
     let reads = std::rc::Rc::new(std::cell::Cell::new(0));

@@ -883,6 +883,96 @@ impl Turn<'_> {
     pub fn is_live(&self, id: SlotId) -> bool {
         self.session.arena.contains(id) && self.session.staged_text.get(id) != Some(&REMOVED_TEXT)
     }
+    /// Whether any live, staged node carries `id` and is a `<dialog>` or alertdialog popover.
+    pub fn has_dialog_target(&self, target_id: &str, popover_prop: u16) -> bool {
+        use alloc::collections::{BTreeMap, BTreeSet};
+        use scene_delta::{PropertyWrite, StringProperty};
+        let mut ids = BTreeMap::<SlotId, alloc::string::String>::new();
+        let mut dialog_tags = BTreeSet::<SlotId>::new();
+        let mut popovers = BTreeSet::<SlotId>::new();
+        let mut alerts = BTreeSet::<SlotId>::new();
+        let reader = &self.session.scene.reader;
+        for index in 0..reader.len() {
+            let Some(node) = reader.node_at(index) else {
+                continue;
+            };
+            if let Ok(Some(id)) = node.properties.owned(StringProperty::Id) {
+                ids.insert(node.id, id);
+            }
+            if node
+                .properties
+                .string(StringProperty::SemanticTag)
+                .is_some_and(|s| s == "dialog")
+            {
+                dialog_tags.insert(node.id);
+            }
+            if node
+                .properties
+                .string(StringProperty::RoleTokens)
+                .is_some_and(|s| s == "alertdialog")
+            {
+                alerts.insert(node.id);
+            }
+            if node
+                .properties
+                .carried()
+                .is_some_and(|set| set.get(popover_prop).is_some())
+            {
+                popovers.insert(node.id);
+            }
+        }
+        for write in &self.session.scratch.writes {
+            match write {
+                Write::Remove(slot) => {
+                    ids.remove(slot);
+                    dialog_tags.remove(slot);
+                    popovers.remove(slot);
+                    alerts.remove(slot);
+                }
+                Write::Property(slot, PropertyWrite::String(StringProperty::Id, text)) => {
+                    match text.as_ref().and_then(|t| t.try_string().ok()) {
+                        Some(id) => {
+                            ids.insert(*slot, id);
+                        }
+                        None => {
+                            ids.remove(slot);
+                        }
+                    }
+                }
+                Write::Property(slot, PropertyWrite::String(StringProperty::SemanticTag, text)) => {
+                    if text.as_ref().is_some_and(|t| *t == "dialog") {
+                        dialog_tags.insert(*slot);
+                    } else {
+                        dialog_tags.remove(slot);
+                    }
+                }
+                Write::Property(slot, PropertyWrite::String(StringProperty::RoleTokens, text)) => {
+                    if text.as_ref().is_some_and(|t| *t == "alertdialog") {
+                        alerts.insert(*slot);
+                    } else {
+                        alerts.remove(slot);
+                    }
+                }
+                Write::Property(slot, PropertyWrite::Section(change)) => {
+                    if let Some((col, value)) = change.column() {
+                        if col == popover_prop {
+                            if value.is_some() {
+                                popovers.insert(*slot);
+                            } else {
+                                popovers.remove(slot);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        ids.iter().any(|(slot, name)| {
+            name == target_id
+                && (dialog_tags.contains(slot)
+                    || (popovers.contains(slot) && alerts.contains(slot)))
+        })
+    }
     /// Inspect staged semantic-tag, datetime, time-format, and removal writes in this turn.
     pub fn for_each_time_write(
         &self,

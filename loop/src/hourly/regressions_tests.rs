@@ -224,8 +224,7 @@ exclusive = ["build-directory", "cache:held"]
 fn real_rows_opening_fixed_target_products_keep_shared_ownership() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let units = Units::load(root, None).unwrap();
-    let packages =
-        ["exact-apple-tool", "exact-session-ios", "exact-session-verify", "exact-engine-interim"];
+    let packages = ["exact-apple-tool", "exact-session-ios", "exact-session-verify"];
     let reaches_prebuild = |u: &&crate::units::Unit| {
         let words = shlex::split(&u.check).unwrap();
         let words: Vec<_> = words.iter().map(String::as_str).collect();
@@ -1420,35 +1419,6 @@ fn dispatch_named_rows(names: &[&str]) -> Vec<super::Command> {
         println!("{}", serde_json::to_string(command).unwrap());
     }
     commands
-}
-
-#[test]
-#[ignore = "builds the optimized linking row through the real dispatcher"]
-fn dispatch_linking_rows_own_their_outputs() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let paths = [
-        "core-host-stripped",
-        "all-host-stripped",
-        "calls-host-stripped",
-        "hostseam-hello.plan",
-        "hostseam-hello.sites",
-    ];
-    let modified = |name: &str| {
-        root.join("target").join(name).metadata().and_then(|file| file.modified()).ok()
-    };
-    let before = paths.map(modified);
-    let commands = dispatch_named_rows(&["-p exact-engine-interim --test linking"]);
-    let written: Vec<_> = paths
-        .into_iter()
-        .zip(before)
-        .filter_map(|(name, time)| (modified(name) != time).then_some(name))
-        .collect();
-    assert!(written.is_empty(), "linking rows wrote shared files: {written:?}");
-    let [interim] = commands.as_slice() else {
-        panic!("the linking row must run");
-    };
-    assert!(interim.resources.is_empty());
-    assert_eq!(interim.status, "passed");
 }
 
 #[path = "cargo_admission_tests.rs"]

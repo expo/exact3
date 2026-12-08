@@ -6,6 +6,6 @@ gate = false
 daily = true
 platform = "macos"
 package = "exact-apple-tool"
-paths = ["apple/swift", "apple/tool/src/build.rs", "apple/tool/tests/nested_paging.rs", "apple/tool/tests/nested_paging", "apple/tool/tests/dialog_access/Observe.xcodeproj", "session/ios/tests/nested_paging", "scene/src", "engine/interim/src/images.rs"]
+paths = ["apple/swift", "apple/tool/src/build.rs", "apple/tool/tests/nested_paging.rs", "apple/tool/tests/nested_paging", "apple/tool/tests/dialog_access/Observe.xcodeproj", "session/ios/tests/nested_paging", "scene/src"]
 requires = ["xcrun --find simctl", "xcrun --find xcodebuild"]
 reason = "Both UIKit publications exercise offset and touch scrolling, count each page request and check the appended rows in six list placements."

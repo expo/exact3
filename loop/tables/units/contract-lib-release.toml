@@ -7,6 +7,6 @@ gate = false
 
 package = "contract"
 
-paths = ["contract/cli/src/map.rs", "engine/interim/src/build.rs", "apps/hello", "apps/notes", "apps/caltrain", "canvas/types.d.ts", "contract/lib", "contract/reference", "data/storage.d.ts", "diag/fixtures/lower-termination-bound", "forma/tests/fmt/bluesky-clone.forma", "kernel/tables/schema.json", "runner/src/runner/activities.rs", "session/src/observed_tests.rs", "web/src/list_maximum.rs", "web/src/output_tests.rs"]
+paths = ["contract/cli/src/map.rs", "apps/hello", "apps/notes", "apps/caltrain", "canvas/types.d.ts", "contract/lib", "contract/reference", "data/storage.d.ts", "diag/fixtures/lower-termination-bound", "forma/tests/fmt/bluesky-clone.forma", "kernel/tables/schema.json", "runner/src/runner/activities.rs", "session/src/observed_tests.rs", "web/src/list_maximum.rs", "web/src/output_tests.rs"]
 
 reason = "The optimized portable table comparison keeps every mapped node, write, corruption refusal and seeded change blocking."

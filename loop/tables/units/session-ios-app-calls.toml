@@ -6,6 +6,6 @@ unavailable_exit = 77
 gate = false
 platform = "macos"
 package = "exact-session-ios"
-paths = ["apple", "engine/calls", "engine/carrier", "engine/interim", "scene", "session/host", "session/ios", "session/src", "toolchain/device"]
+paths = ["apple", "engine/carrier", "scene", "session/host", "session/ios", "session/src", "toolchain/device"]
 requires = ["xcrun --find simctl"]
 reason = "Checks on one booted simulator cover ordered calls, refusal, lost and malformed responses, UIKit release discovery, replacement, carrier recovery, listener work, public checkpoint replay and late replies with no input."

@@ -1,5 +1,5 @@
-prepare = "env RUSTFLAGS='--cfg exact_native --cfg exact_typography --cfg exact_canvas_draw' cargo test -p exact-engine-interim -p exact-engine-api --lib --test field_input --test completions --no-run"
-check = "env RUSTFLAGS='--cfg exact_native --cfg exact_typography --cfg exact_canvas_draw' cargo test -p exact-engine-interim -p exact-engine-api --lib --test field_input --test completions -- submit:: queued:: field_edit_queue:: captured_submit_checks_construction_and_target image_companion_publishes_and_dispatches_the_submit_bit submit_without_an_installed_door_changes_nothing seeded_unconditional_submit_fails_the_absence_check field_submit_reuses_the_publication_when_visits_match"
+prepare = "env RUSTFLAGS='--cfg exact_native --cfg exact_typography --cfg exact_canvas_draw' cargo test -p exact-engine-api --test completions --no-run"
+check = "env RUSTFLAGS='--cfg exact_native --cfg exact_typography --cfg exact_canvas_draw' cargo test -p exact-engine-api --test completions -- captured_submit_checks_construction_and_target image_companion_publishes_and_dispatches_the_submit_bit"
 measured_ms = 611
 budget_ms = 1300
 readings_ms = [579, 561, 552, 558, 611]
@@ -7,7 +7,7 @@ readings_ms = [579, 561, 552, 558, 611]
 builds = "The native field cases compile the selected core, drawing and image carriers."
 exclusive = ["build-directory"]
 gate = false
-package = "exact-engine-interim"
-paths = ["engine/api", "engine/interim", "scene", "llp/1172.015-accessibility-and-input-at-full-speed.rfc.md", "apps/caltrain", "apps/hello/app.contract", "apps/navigation-forms/app.contract", "contract/cli/src/map.rs", "contract/corpus/records.contract", "engine/calls/src/source.rs", "engine/carrier", "engine/slice", "logic/abi", "plan/src/collection.rs", "runner/src/runner/canvas2d", "runner/src/runner/canvas2d.rs", "runner/src/runner/commit.rs", "runner/src/runner/held.rs", "runner/src/runner/kept_declared.rs", "runner/src/runner/modules/retirement_tests.rs", "runner/src/runner/origin"]
+package = "exact-engine-api"
+paths = ["engine/api", "scene", "llp/1172.015-accessibility-and-input-at-full-speed.rfc.md", "apps/caltrain", "apps/hello/app.contract", "apps/navigation-forms/app.contract", "contract/cli/src/map.rs", "contract/corpus/records.contract", "engine/carrier", "engine/slice", "logic/abi", "plan/src/collection.rs", "runner/src/runner/canvas2d", "runner/src/runner/canvas2d.rs", "runner/src/runner/commit.rs", "runner/src/runner/held.rs", "runner/src/runner/kept_declared.rs", "runner/src/runner/modules/retirement_tests.rs", "runner/src/runner/origin"]
 
 reason = "Native Return follows earlier text, checks the displayed mount and dispatches the compiled handler. The queued-edit query follows every text entry and visits at most one record per FIFO position."

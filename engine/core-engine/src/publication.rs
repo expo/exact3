@@ -26,7 +26,7 @@ pub(super) struct Sites<const SELECT: u32> {
     /// Development only: stacking inputs written into, or copied by a clone of, a
     /// retained map.
     pub(super) stacking_written: crate::stacking::Written,
-    plan: exact_core_plan::PlanRef,
+    pub(super) plan: exact_core_plan::PlanRef,
     #[cfg(feature = "development")]
     unsupported_colours: Vec<(u32, &'static str, String)>,
     pub back_guards: bool,
@@ -166,7 +166,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             dialogs: SELECT & exact_core_plan::PROPERTY_WORDS != 0
                 && crate::native::needs_dialogs(plan),
             #[cfg(exact_native)]
-            submit: _uses.contains_key("handlers.event.submit"),
+            submit: false,
             #[cfg(exact_native)]
             field_policy: [
                 "handlers.event.submit",
@@ -896,8 +896,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             });
         let flags = kind.flags() | if rtl { exact_scene::flag::LAYOUTRTL } else { 0 };
         #[cfg(exact_native)]
-        let flags =
-            crate::submit::native_flags(&self.plan, site, flags, self.field_policy, self.hover);
+        let flags = crate::submit::native_flags(self, site, &row.properties, flags);
         #[cfg(exact_native)]
         let (flags, link_role) = match row
             .properties

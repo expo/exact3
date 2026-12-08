@@ -7,6 +7,8 @@ mod clock;
 mod events;
 #[path = "completions/harness.rs"]
 mod harness;
+#[path = "completions/image_scene.rs"]
+mod image_scene;
 #[path = "completions/images.rs"]
 mod images;
 #[path = "completions/inventory.rs"]

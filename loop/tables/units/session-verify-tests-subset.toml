@@ -14,6 +14,6 @@ gate = false
 
 package = "exact-session-verify"
 
-paths = ["tools/browser/cargo.rs", "session/verify", "contract/cli/tests/fixtures/termination", "cli/tests/support", "apps/hello", "apps/notes", "apps/web-fixture/routes", "apps/caltrain", "apple/src/links.rs", "apple/link_table.rs", "engine/interim/src/links.rs", "engine/interim/src/checked.rs", "session/tests/refused-reply.contract"]
+paths = ["tools/browser/cargo.rs", "session/verify", "contract/cli/tests/fixtures/termination", "cli/tests/support", "apps/hello", "apps/notes", "apps/web-fixture/routes", "apps/caltrain", "apple/src/links.rs", "apple/link_table.rs", "session/tests/refused-reply.contract"]
 
 reason = "The hostless verify's acceptance blocks: the receipts of hello, notes, the routed fixture at depth 2, a list whose edge action removes it and Caltrain over its data crate in process, the same walks over the engine a device host builds with its registry's links, every seed, and `exact verify` through the built binary. The routed fixture at the default bound and to depth 12 on the device host's engine, Caltrain through its built carrier and a release session's walk surviving a panic run hourly."
