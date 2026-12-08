@@ -27,12 +27,6 @@ members = [
     "apps/harness",
     "apps/hello/data",
     "apps/llp",
-    "apps/tui-fire",
-    "apps/tui-git",
-    "apps/tui-kanban",
-    "apps/tui-log",
-    "apps/tui-monitor",
-    "apps/unbridled",
     "apps/vim",
     "auth/door",
     "auth/oauth",
@@ -54,7 +48,6 @@ members = [
     "contract/validate",
     "data",
     "data/actor-api",
-    "data/host",
     "delivery",
     "diag",
     "engine/api",
@@ -140,7 +133,6 @@ members = [
     "num",
     "plan",
     "painted",
-    "process",
     "route",
     "runner",
     "scene",
@@ -208,7 +200,6 @@ members = [
     "sdui/wire",
     "sdui/host",
     "sdui/server",
-    "sdui/tui",
 ]
 # js/test262 is a standalone ibex3 Test262 runner outside the root workspace.
 exclude = [

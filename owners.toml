@@ -472,10 +472,6 @@ path = "fs"
 owner = "runner"
 
 [[owner]]
-path = "process"
-owner = "runner"
-
-[[owner]]
 path = "js/api"
 owner = "runner"
 

@@ -1392,3 +1392,4 @@
 {"command":"prepare: env CARGO_BUILD_JOBS=4 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo build --manifest-path game/Cargo.toml -p exact-game-starter-2d\ncheck: env CARGO_BUILD_JOBS=4 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 bun test game/dev/tests/playtest.test.mjs game/dev/tests/reload.test.mjs game/dev/tests/snapshot.test.mjs game/dev/tests/reload-policy.test.mjs game/dev/tests/loop.test.mjs game/web/tests/gamepad.test.mjs","seconds":0.55,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-operation","seconds":3.62,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-pkg-media -p exact-pkg-photos","seconds":0.878,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test --locked -p exact-data","seconds":1.48,"build_seconds":0.0,"evidence":"apportioned"}
