@@ -24,6 +24,11 @@ pub const CAPABILITIES: exact_gpu_device::Capabilities =
 #[cfg(target_abi = "sim")]
 pub const CAPABILITIES: exact_gpu_device::Capabilities = exact_gpu_device::Capabilities(0);
 
+/// Optional GPU capabilities negotiated at Apple device creation with clean
+/// fallback to [`CAPABILITIES`] when the hardware refuses them (LLP 1226.001 D1, Z3).
+pub const OPTIONAL_CAPABILITIES: exact_gpu_device::Capabilities =
+    exact_gpu_device::Capabilities::TEXTURE_COMPRESSION_ASTC;
+
 /// Window token handed from the host thread to `exact-game-mount` on the frame thread.
 pub enum AppleWindow {
     #[cfg(target_vendor = "apple")]
@@ -168,14 +173,15 @@ impl AppleMetalHost {
     pub(crate) fn new(
         clocks: AppleClocks,
         host: Option<exact_gpu_metal::HostLayer>,
+        capabilities: exact_gpu_device::Capabilities,
         status: Arc<Status>,
         wake: Arc<dyn Fn() + Send + Sync>,
         store: Option<SaveStore>,
     ) -> Self {
         let mut executor =
-            exact_gpu_metal::MetalFrameExecutor::new(SURFACE).with_capabilities(CAPABILITIES);
+            exact_gpu_metal::MetalFrameExecutor::new(SURFACE).with_capabilities(capabilities);
         if let Some(host_layer) = host {
-            executor = executor.with_host(host_layer, CAPABILITIES);
+            executor = executor.with_host(host_layer, capabilities);
         }
         Self {
             executor,

@@ -240,6 +240,10 @@ impl MetalDevice {
                     Capabilities::SHADER_F16,
                     apple || raw.supportsFamily(MTLGPUFamily::Mac2),
                 ),
+                (
+                    Capabilities::TEXTURE_COMPRESSION_ASTC,
+                    raw.supportsFamily(MTLGPUFamily::Apple2),
+                ),
             ] {
                 if available {
                     supported = supported | caps;

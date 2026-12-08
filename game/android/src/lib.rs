@@ -31,7 +31,9 @@ pub use facts::facts_from_holder_pixels;
 #[cfg(any(target_os = "android", target_os = "linux"))]
 pub use host::PlatformClocks;
 pub use host::{AndroidClocks, AndroidFrameHost, AndroidSurfaceOps, ANDROID_FORMAT, OUTPUTS};
-pub use hosted::{chosen, host_facts, posted, FrameReading, Hosted, Readings, Registered};
+pub use hosted::{
+    chosen, host_facts, posted, FrameReading, Hosted, HostedWithAssets, Readings, Registered,
+};
 pub use input::{
     AndroidEvent, AndroidInputAdapter, AndroidKeyAction, AndroidMotionAction, AndroidMotionSample,
     AndroidTouchBatch,
@@ -47,4 +49,7 @@ pub use save::{AtomicSaveWriter, Mounted, SaveSeq};
 #[cfg(target_os = "android")]
 pub use vulkan::WindowOf;
 #[cfg(any(target_os = "android", target_os = "linux"))]
-pub use vulkan::{detach_surface, DetachDevice, Owner, VulkanSurface, CAPABILITIES, SURFACE};
+pub use vulkan::{
+    detach_surface, DetachDevice, Owner, VulkanSurface, CAPABILITIES, OPTIONAL_CAPABILITIES,
+    SURFACE,
+};

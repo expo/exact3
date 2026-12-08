@@ -14,7 +14,7 @@ pub use exact_gpu_device::{Event, Format, Frame, Handle, Reply, Texture};
 pub use placement::place;
 pub use queue::*;
 pub use record::{BoundedText, Record};
-pub use scale::RenderScale;
+pub use scale::{negotiate_capabilities, RenderScale};
 pub use view::ViewFacts;
 
 /// Monotonic nanoseconds for inputs and frames. Absence uses the host's wall clock.

@@ -46,6 +46,7 @@ pub struct Profile {
     pub sampler_anisotropy: bool,
     pub max_sampler_anisotropy: u8,
     pub sample_count_two: bool,
+    pub astc_ldr: bool,
     /// `fullDrawIndexUint32`: without it an index value above 2^24 - 1 is out of range.
     pub full_draw_index: bool,
 }
@@ -113,6 +114,7 @@ impl Profile {
                 1
             },
             full_draw_index: features.core.full_draw_index_uint32 != vk::FALSE,
+            astc_ldr: features.core.texture_compression_astc_ldr != vk::FALSE,
             sample_count_two: (limits.framebuffer_color_sample_counts
                 & limits.framebuffer_depth_sample_counts)
                 .contains(vk::SampleCountFlags::TYPE_2),
@@ -188,7 +190,7 @@ impl Profile {
             (MultiDrawIndirectCount, false),
             (TransientAttachments, false),
             (ShaderF16, false),
-            (TextureCompressionAstc, false),
+            (TextureCompressionAstc, self.astc_ldr),
             (TextureCompressionBc, false),
             (TextureCompressionEtc2, false),
             (TimestampQueries, false),
@@ -281,5 +283,38 @@ mod anisotropy_tests {
         let nan = profile_with(true, f32::NAN);
         assert_eq!(nan.max_sampler_anisotropy, 1);
         assert_eq!(nan.clamp_anisotropy(8), 1);
+    }
+
+    #[test]
+    fn astc_ldr_capability_is_granted_iff_physical_device_supports_it() {
+        let mut features = Features::default();
+        features.core.robust_buffer_access = vk::TRUE;
+        features.core.texture_compression_astc_ldr = vk::FALSE;
+        let without = Profile::select::<crate::presentation_mode::Plain>(
+            vk::API_VERSION_1_3,
+            &features,
+            |_| false,
+            &vk::PhysicalDeviceLimits::default(),
+            None,
+        )
+        .expect("Vulkan 1.3 profile selects without ASTC");
+        assert!(!without.astc_ldr);
+        let err = without
+            .grant(Capabilities::TEXTURE_COMPRESSION_ASTC)
+            .expect_err("absent ASTC LDR must refuse TEXTURE_COMPRESSION_ASTC");
+        assert!(err.contains("TextureCompressionAstc"), "{err}");
+
+        features.core.texture_compression_astc_ldr = vk::TRUE;
+        let with = Profile::select::<crate::presentation_mode::Plain>(
+            vk::API_VERSION_1_3,
+            &features,
+            |_| false,
+            &vk::PhysicalDeviceLimits::default(),
+            None,
+        )
+        .expect("Vulkan 1.3 profile selects with ASTC");
+        assert!(with.astc_ldr);
+        with.grant(Capabilities::BASE_INSTANCE | Capabilities::TEXTURE_COMPRESSION_ASTC)
+            .expect("supported ASTC LDR must grant TEXTURE_COMPRESSION_ASTC");
     }
 }

@@ -206,6 +206,29 @@ fn discover_world_packages(workspace: &Path, app_dir: &Path) -> Result<BTreeMap<
 /// (`frame-pacing`), and the app's sole declared world crate.
 ///
 /// Returns `Ok(None)` when `app.json` declares no worlds (UI-only app).
+
+fn world_requires_assets(package_dir: &Path, package: &str) -> Result<bool> {
+    let manifest = package_dir.join("Cargo.toml");
+    let text = fs::read_to_string(&manifest)
+        .map_err(|e| format!("read {} for {package}: {e}", manifest.display()))?;
+    let doc: toml::Value = text
+        .parse()
+        .map_err(|e| format!("parse {} for {package}: {e}", manifest.display()))?;
+    match doc
+        .get("package")
+        .and_then(|p| p.get("metadata"))
+        .and_then(|m| m.get("exact"))
+        .and_then(|e| e.get("world"))
+        .and_then(|w| w.get("assets"))
+    {
+        None => Ok(false),
+        Some(toml::Value::Boolean(b)) => Ok(*b),
+        Some(other) => Err(format!(
+            "world {package} has invalid [package.metadata.exact.world].assets = {other}; expected boolean"
+        )),
+    }
+}
+
 pub fn generate_world_table(
     workspace: &Path,
     app_dir: &Path,
@@ -277,8 +300,15 @@ panic = "unwind"
         pkg_dir = package_dir.display().to_string(),
     );
 
+    let requires_assets = world_requires_assets(&package_dir, &spec.package)?;
+    let hosted_with_assets_expr = if requires_assets {
+        format!("Some({crate_ident}::hosted_world_with_assets)")
+    } else {
+        "None".to_string()
+    };
+
     let lib_rs = format!(
-        r#"//! Generated per-app Android world table for `{pkg}` (LLP 1225.001 D2).
+        r#"//! Generated per-app Android world table for `{pkg}` (LLP 1225.001 D2, LLP 1226.001 D3).
 #![deny(unsafe_code)]
 #![cfg(target_os = "android")]
 
@@ -299,6 +329,7 @@ impl Library for AppWorld {{
         name: {stem_lit},
         hosted: {crate_ident}::hosted_world,
         bundle_sha256: BUNDLE_SHA256,
+        hosted_with_assets: {hosted_with_assets_expr},
     }}];
 
     fn window(owner: &Owner) -> AndroidWindow {{

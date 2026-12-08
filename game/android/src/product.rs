@@ -11,7 +11,7 @@ use crate::pump::{Lease, Pump};
 #[cfg(debug_assertions)]
 use crate::readings::DevelopmentReadings;
 use crate::save::AtomicSaveWriter;
-use crate::vulkan::{Owner, VulkanSurface, CAPABILITIES};
+use crate::vulkan::{Owner, VulkanSurface, CAPABILITIES, OPTIONAL_CAPABILITIES};
 use exact_android_shell::android::{Boot, NativeWindow, Product};
 use exact_android_shell::FrameHandle;
 use exact_game_host::Refusal;
@@ -61,12 +61,36 @@ fn bundle(boot: &Boot, game: &str) -> Result<Vec<u8>, Refusal> {
     Ok(bytes)
 }
 
+/// The game's optional baked multi-family asset bundle (`<game>.assets`, LLP 1226.001 D3).
+fn asset_bundle(boot: &Boot, game: &str) -> Result<Option<Vec<u8>>, Refusal> {
+    let name = format!("{game}.assets");
+    let path = CString::new(name.clone()).unwrap();
+    let Some(mut asset) = boot.assets().open(&path) else {
+        return Ok(None);
+    };
+    let mut bytes = Vec::new();
+    asset
+        .read_to_end(&mut bytes)
+        .map_err(|e| Refusal(format!("read the asset {name} failed: {e}")))?;
+    Ok(Some(bytes))
+}
+
 fn run<L: Library>(boot: Boot, frame: &mut FrameHandle<NativeWindow>) -> Result<(), Refusal> {
     let game = chosen(L::GAMES, boot.game.as_deref())?;
     let bundle = bundle(&boot, game.name)?;
+    let assets = if game.hosted_with_assets.is_some() {
+        asset_bundle(&boot, game.name)?
+    } else {
+        None
+    };
     let (saves, mounted) = AtomicSaveWriter::open_mount(&boot.files_dir, game.name)?;
-    let mut executor = VulkanFrameExecutor::android(CAPABILITIES, false);
-    let device = executor.recover(None, 1).map_err(Refusal)?;
+    let ((executor, device), granted_caps) =
+        exact_game_host::negotiate_capabilities(CAPABILITIES, OPTIONAL_CAPABILITIES, |caps| {
+            let mut executor = VulkanFrameExecutor::android(caps, false);
+            let device = executor.recover(None, 1)?;
+            Ok((executor, device))
+        })
+        .map_err(Refusal)?;
     let (mut handle, notices) = channel::<DeviceEvent, Lease<Owner>>();
     let mut pump = Pump::new(L::api_level());
     if mounted.kept.is_some() {
@@ -103,9 +127,15 @@ fn run<L: Library>(boot: Boot, frame: &mut FrameHandle<NativeWindow>) -> Result<
     #[cfg(debug_assertions)]
     let readings = DevelopmentReadings::requested(&boot.files_dir, game.name)?;
     #[cfg(debug_assertions)]
-    let make = game.make(Some(&bundle), Some(readings.frames()), readings.prepare());
+    let make = game.make_with_assets(
+        Some(&bundle),
+        assets.as_deref(),
+        granted_caps,
+        Some(readings.frames()),
+        readings.prepare(),
+    );
     #[cfg(not(debug_assertions))]
-    let make = game.make(Some(&bundle), None, |_| {});
+    let make = game.make_with_assets(Some(&bundle), assets.as_deref(), granted_caps, None, |_| {});
     let launch = Launch {
         make,
         args: "{}",

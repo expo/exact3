@@ -117,6 +117,11 @@ pub struct Sides {
     pub fault_sink: Option<Arc<dyn Fn(&str) + Send + Sync>>,
     /// Optional baked shader bundle attached by the generated world table (LLP 1221.000 D4.3).
     pub shaders: Option<&'static [u8]>,
+    /// Optional baked multi-family asset bundle (`EXASBND1`) attached by the generated
+    /// world table for worlds declaring `assets = true` (LLP 1226.001 D3).
+    pub assets: Option<&'static [u8]>,
+    /// Negotiated GPU capabilities granted by the live device before `make` (LLP 1226.001 D1, Z3).
+    pub capabilities: exact_gpu_device::Capabilities,
     /// A behaviour broken on purpose in the world these sides are handed to.
     #[cfg(test)]
     pub(crate) seed: hosted::Seed,
@@ -130,6 +135,8 @@ impl Sides {
             wake,
             fault_sink: None,
             shaders: None,
+            assets: None,
+            capabilities: exact_gpu_device::Capabilities::default(),
             #[cfg(test)]
             seed: hosted::Seed::None,
         }
@@ -178,11 +185,21 @@ macro_rules! __world_row {
             },
         }
     };
+    ($surface:literal => $make:path => $shaders:expr => $assets:expr) => {
+        $crate::WorldRow {
+            surface: $surface,
+            make: |args, kept, at, mut sides| {
+                sides.shaders = ::core::option::Option::Some($shaders);
+                sides.assets = ::core::option::Option::Some($assets);
+                $make(args, kept, at, sides)
+            },
+        }
+    };
 }
 
 #[macro_export]
 macro_rules! world_table {
-    ($($surface:literal => $make:path $(=> $shaders:expr)?),* $(,)?) => {
+    ($($surface:literal => $make:path $(=> $shaders:expr $(=> $assets:expr)?)?),* $(,)?) => {
         /// Mounts the world a surface of the app's world table names; see
         /// `exact_world.h`.
         ///
@@ -204,7 +221,7 @@ macro_rules! world_table {
             wake_release: ::std::option::Option<extern "C" fn(usize)>,
         ) -> *mut $crate::ffi::ExactWorldHandle {
             const SURFACES: &[$crate::WorldRow] = &[
-                $($crate::__world_row!($surface => $make $(=> $shaders)?)),*
+                $($crate::__world_row!($surface => $make $(=> $shaders $(=> $assets)?)?)),*
             ];
             // SAFETY: The caller's guarantees are passed on unchanged.
             unsafe {
@@ -319,6 +336,21 @@ fn run<D, H, M>(
     }
 }
 
+fn bind_caps<M>(
+    make: M,
+    caps: exact_gpu_device::Capabilities,
+) -> impl FnOnce(&str, Option<&[u8]>, WallTime) -> Result<Made<AppleDeviceEvent>, Refusal>
+where
+    M: FnOnce(
+        &str,
+        Option<&[u8]>,
+        WallTime,
+        exact_gpu_device::Capabilities,
+    ) -> Result<Made<AppleDeviceEvent>, Refusal>,
+{
+    move |args, kept, at| make(args, kept, at, caps)
+}
+
 impl WorldSession {
     /// Mounts `HostedWorld<S>` on a frame thread with the headless host. Returns
     /// at once; the first record arrives through the wake.
@@ -345,7 +377,7 @@ impl WorldSession {
             view_facts([390, 844], 1.0),
             sides,
             Kept::Given(kept),
-            move |_args, kept, at| {
+            move |_args, kept, at, _caps| {
                 HostedWorld::make::<G>(args, seed, identity, surface, given, kept, at)
             },
         )
@@ -381,7 +413,7 @@ impl WorldSession {
             view_facts(pixels, scale),
             sides,
             Kept::Given(kept),
-            move |_args, kept, at| {
+            move |_args, kept, at, _caps| {
                 HostedWorld::make::<G>(args, seed, identity, surface, given, kept, at)
             },
         )
@@ -403,7 +435,10 @@ impl WorldSession {
             view_facts(pixels, scale),
             Sides::new(wake),
             Kept::Given(kept),
-            registered.make,
+            {
+                let make = registered.make;
+                move |args, kept, at, _caps| make(args, kept, at)
+            },
         )
     }
 
@@ -442,7 +477,7 @@ impl WorldSession {
             facts,
             sides,
             Kept::Given(kept),
-            make,
+            move |args, kept, at, _caps| make(args, kept, at),
         )
     }
 
@@ -461,7 +496,11 @@ impl WorldSession {
             facts,
             sides,
             Kept::Store(store),
-            move |args, kept, at| make(args, kept, at, given),
+            move |args, kept, at, caps| {
+                let mut given = given;
+                given.capabilities = caps;
+                make(args, kept, at, given)
+            },
         )
     }
 
@@ -476,7 +515,12 @@ impl WorldSession {
         make: M,
     ) -> Result<Self, String>
     where
-        M: FnOnce(&str, Option<&[u8]>, WallTime) -> Result<Made<AppleDeviceEvent>, Refusal>
+        M: FnOnce(
+                &str,
+                Option<&[u8]>,
+                WallTime,
+                exact_gpu_device::Capabilities,
+            ) -> Result<Made<AppleDeviceEvent>, Refusal>
             + Send
             + 'static,
     {
@@ -520,7 +564,7 @@ impl WorldSession {
                     };
                     let host = HeadlessHost::new(clocks, shared.clone(), wake.clone(), store);
                     let launch = Launch {
-                        make,
+                        make: bind_caps(make, exact_gpu_device::Capabilities::default()),
                         args: "",
                         at: clocks.wall(),
                         kept: kept.as_deref(),
@@ -541,16 +585,22 @@ impl WorldSession {
             window => {
                 let (shared, wake) = (shared.clone(), wake.clone());
                 Box::new(move || {
-                    let caps = host::CAPABILITIES;
-                    let (device, host_layer) = match &window {
-                        AppleWindow::Host(layer) => (
-                            exact_gpu_metal::MetalDevice::for_host(layer, caps),
-                            Some(layer.clone()),
-                        ),
-                        _ => (exact_gpu_metal::MetalDevice::new(caps), None),
+                    let host_layer = match &window {
+                        AppleWindow::Host(layer) => Some(layer.clone()),
+                        _ => None,
                     };
-                    let device = match device {
-                        Ok(d) => d,
+                    let opened_device = exact_game_host::negotiate_capabilities(
+                        host::CAPABILITIES,
+                        host::OPTIONAL_CAPABILITIES,
+                        |caps| match &window {
+                            AppleWindow::Host(layer) => {
+                                exact_gpu_metal::MetalDevice::for_host(layer, caps)
+                            }
+                            _ => exact_gpu_metal::MetalDevice::new(caps),
+                        },
+                    );
+                    let (device, granted_caps) = match opened_device {
+                        Ok(pair) => pair,
                         Err(why) => {
                             shared.refuse(Refusal(why.clone()));
                             shared.report_terminal_fault(&why);
@@ -569,12 +619,13 @@ impl WorldSession {
                     let host = AppleMetalHost::new(
                         clocks,
                         host_layer,
+                        granted_caps,
                         shared.clone(),
                         wake.clone(),
                         store,
                     );
                     let launch = Launch {
-                        make,
+                        make: bind_caps(make, granted_caps),
                         args: "",
                         at: clocks.wall(),
                         kept: kept.as_deref(),

@@ -108,6 +108,20 @@ pub struct BakeSpec {
     pub probes: &'static [ProbeStep],
 }
 
+/// Authoritative bake specification for a hosted world carrying pre-baked
+/// assets (LLP 1226.001 D3), allowing closures over baked `AssetBundle` bytes
+/// so `EXGSKEY1` and the shader manifest capture every `ModelAssets` pipeline.
+pub struct AssetBakeSpec<'a> {
+    pub name: &'static str,
+    pub renderer: RendererKind,
+    pub producers: &'a dyn Fn(&mut Renderer, Capabilities) -> Result<(), String>,
+    pub make_world: &'a dyn Fn(Capabilities, bool) -> Result<HostedWorld, Refusal>,
+    pub view: ViewFacts,
+    pub frames: u64,
+    pub period_ns: u64,
+    pub probes: &'static [ProbeStep],
+}
+
 /// One WGSL shader module and every distinct vertex layout combination captured for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CapturedModule {
@@ -222,13 +236,39 @@ pub fn open_spirv_validator_at(path: impl AsRef<Path>) -> Result<SpirvValidator,
 /// Derive a world's authoritative `EXGSKEY1` selection table from its producers
 /// using the exact target capabilities.
 pub fn expected_table(spec: &BakeSpec, target: TargetKind) -> Result<ShaderKeys, String> {
+    let producers = spec.producers;
+    expected_table_inner(
+        spec.name,
+        spec.renderer,
+        &|r, _| {
+            producers(r);
+            Ok(())
+        },
+        target,
+    )
+}
+
+/// Derive a world's authoritative `EXGSKEY1` selection table from an [`AssetBakeSpec`].
+pub fn expected_table_with_assets(
+    spec: &AssetBakeSpec<'_>,
+    target: TargetKind,
+) -> Result<ShaderKeys, String> {
+    expected_table_inner(spec.name, spec.renderer, spec.producers, target)
+}
+
+fn expected_table_inner(
+    name: &str,
+    renderer_kind: RendererKind,
+    producers: &dyn Fn(&mut Renderer, Capabilities) -> Result<(), String>,
+    target: TargetKind,
+) -> Result<ShaderKeys, String> {
     let caps = target.capabilities();
-    let mut renderer = match spec.renderer {
+    let mut renderer = match renderer_kind {
         RendererKind::Standard => Renderer::new(caps, 1, 0),
         RendererKind::ForPost => Renderer::for_post(caps, 1, 0),
     };
     renderer.record_selections()?;
-    (spec.producers)(&mut renderer);
+    producers(&mut renderer, caps)?;
     let key_error = std::cell::RefCell::new(None);
     let table = renderer.shader_table(|text| match shader_key(text) {
         Ok(key) => key,
@@ -241,15 +281,11 @@ pub fn expected_table(spec: &BakeSpec, target: TargetKind) -> Result<ShaderKeys,
         }
     })?;
     if let Some(err) = key_error.into_inner() {
-        return Err(format!(
-            "{}: shader key derivation failed: {err}",
-            spec.name
-        ));
+        return Err(format!("{name}: shader key derivation failed: {err}"));
     }
     if table.0.is_empty() {
         return Err(format!(
-            "{}: expected selection table is empty; register at least one shader producer",
-            spec.name
+            "{name}: expected selection table is empty; register at least one shader producer"
         ));
     }
     Ok(table)
@@ -325,6 +361,32 @@ impl CaptureAccumulator {
 /// Capture every shader module and vertex layout emitted by `spec` under
 /// `target.capabilities()` with `materialize_pipelines()` enabled.
 pub fn capture_shaders(spec: &BakeSpec, target: TargetKind) -> Result<CapturedShaders, String> {
+    let producers = spec.producers;
+    let make_world = spec.make_world;
+    capture_shaders_with_assets(
+        &AssetBakeSpec {
+            name: spec.name,
+            renderer: spec.renderer,
+            producers: &|r, _| {
+                producers(r);
+                Ok(())
+            },
+            make_world: &|caps, eager| make_world(caps, eager),
+            view: spec.view,
+            frames: spec.frames,
+            period_ns: spec.period_ns,
+            probes: spec.probes,
+        },
+        target,
+    )
+}
+
+/// Capture every shader module and vertex layout emitted by an [`AssetBakeSpec`]
+/// under `target.capabilities()` with `materialize_pipelines()` enabled.
+pub fn capture_shaders_with_assets(
+    spec: &AssetBakeSpec<'_>,
+    target: TargetKind,
+) -> Result<CapturedShaders, String> {
     if spec.frames == 0 {
         return Err(format!("{}: BakeSpec::frames must be non-zero", spec.name));
     }
@@ -337,7 +399,7 @@ pub fn capture_shaders(spec: &BakeSpec, target: TargetKind) -> Result<CapturedSh
         }
     }
 
-    let table = expected_table(spec, target)?;
+    let table = expected_table_with_assets(spec, target)?;
     let made = (spec.make_world)(target.capabilities(), true)
         .map_err(|e| format!("{}: construct hosted world failed: {}", spec.name, e.0))?
         .into_made(None, WallTime(0))
@@ -486,6 +548,20 @@ pub fn bake_spec(spec: &BakeSpec, target: TargetKind) -> Result<BakeReport, Stri
     bake_captured(spec.name, &captured, target, &game_target)
 }
 
+/// Bake one asset-backed world's complete shader bundle for `target` (LLP 1226.001 D3).
+pub fn bake_asset_spec(spec: &AssetBakeSpec<'_>, target: TargetKind) -> Result<BakeReport, String> {
+    let captured = capture_shaders_with_assets(spec, target)?;
+    let game_target = match target {
+        TargetKind::Vulkan => GameTarget::Vulkan(open_pinned_spirv_validator()?),
+        TargetKind::MetalMacOs => GameTarget::Metal(MetalTarget::MacOs, MetalMathMode::DefaultFast),
+        TargetKind::MetalIos => GameTarget::Metal(MetalTarget::Ios, MetalMathMode::DefaultFast),
+        TargetKind::MetalIosSimulator => {
+            GameTarget::Metal(MetalTarget::IosSimulator, MetalMathMode::DefaultFast)
+        }
+    };
+    bake_captured(spec.name, &captured, target, &game_target)
+}
+
 /// Bake one world's complete Vulkan shader bundle using an explicitly opened validator.
 pub fn bake_vulkan_spec(spec: &BakeSpec, validator: SpirvValidator) -> Result<BakeReport, String> {
     let captured = capture_shaders(spec, TargetKind::Vulkan)?;
@@ -540,6 +616,21 @@ pub fn verify_bundle(
     target: TargetKind,
 ) -> Result<VerifyReport, String> {
     let expected = capture_shaders(spec, target)?;
+    let validator = match target {
+        TargetKind::Vulkan => Some(open_pinned_spirv_validator()?),
+        TargetKind::MetalMacOs | TargetKind::MetalIos | TargetKind::MetalIosSimulator => None,
+    };
+    verify_bundle_with_captured(spec.name, bundle, &expected, target, validator.as_ref())
+}
+
+/// Verify an asset-backed world's baked bundle against its source-derived table,
+/// layout closure, manifest integrity/target ABI, and (for Vulkan) pinned `spirv-val`.
+pub fn verify_asset_bundle(
+    spec: &AssetBakeSpec<'_>,
+    bundle: &[u8],
+    target: TargetKind,
+) -> Result<VerifyReport, String> {
+    let expected = capture_shaders_with_assets(spec, target)?;
     let validator = match target {
         TargetKind::Vulkan => Some(open_pinned_spirv_validator()?),
         TargetKind::MetalMacOs | TargetKind::MetalIos | TargetKind::MetalIosSimulator => None,

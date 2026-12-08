@@ -19,6 +19,16 @@ use std::{cell::RefCell, rc::Rc, time::Instant};
 /// Makes a game's world from its launch's argument object and baked shader bundle.
 pub type Hosted = fn(&str, Option<&[u8]>) -> Result<HostedWorld, Refusal>;
 
+/// Makes a game's world from its launch's argument object, baked shader bundle,
+/// optional baked multi-family asset bundle (`EXASBND1`), and live negotiated
+/// GPU capabilities (LLP 1226.001 D1/D3, Z3).
+pub type HostedWithAssets = fn(
+    &str,
+    Option<&[u8]>,
+    Option<&[u8]>,
+    exact_gpu_device::Capabilities,
+) -> Result<HostedWorld, Refusal>;
+
 /// A game the library can launch, by the name the launching intent's `game` extra gives.
 #[derive(Clone, Copy)]
 pub struct Registered {
@@ -27,6 +37,9 @@ pub struct Registered {
     /// Optional 64-character hex SHA-256 digest pinning the complete `EXGSKEY1` + manifest
     /// shader bundle before `ShaderKeys::decode` (LLP 1225.000 D3, LLP 1225.001 D2).
     pub bundle_sha256: Option<&'static str>,
+    /// Optional asset- and capability-aware world constructor for worlds that
+    /// package a multi-family `EXASBND1` asset bundle (`assets = true`, LLP 1226.001 D3).
+    pub hosted_with_assets: Option<HostedWithAssets>,
 }
 
 /// The game the launch names; a launch with no name takes the first registered
@@ -61,6 +74,28 @@ impl Registered {
         })
     }
 
+    /// `make`, forwarding an optional baked asset bundle and negotiated device
+    /// capabilities into [`Self::hosted_with_assets`] when configured (LLP 1226.001 D3).
+    pub fn make_with_assets<'a>(
+        &self,
+        bundle: Option<&'a [u8]>,
+        assets: Option<&'a [u8]>,
+        capabilities: exact_gpu_device::Capabilities,
+        readings: Option<Readings>,
+        prepare: impl FnOnce(&mut HostedWorld) + 'a,
+    ) -> impl FnOnce(&str, Option<&[u8]>, WallTime) -> Result<Made<DeviceEvent>, Refusal> + 'a {
+        self.make_with_all(
+            bundle,
+            assets,
+            capabilities,
+            prepare,
+            move |world| match readings {
+                Some(readings) => readings.observe(world),
+                None => world,
+            },
+        )
+    }
+
     /// `make`, with the world the mount runs given by `wrap` of the made one.
     pub fn make_with<'a>(
         &self,
@@ -68,10 +103,31 @@ impl Registered {
         prepare: impl FnOnce(&mut HostedWorld) + 'a,
         wrap: impl FnOnce(Box<dyn World<DeviceEvent>>) -> Box<dyn World<DeviceEvent>> + 'a,
     ) -> impl FnOnce(&str, Option<&[u8]>, WallTime) -> Result<Made<DeviceEvent>, Refusal> + 'a {
+        self.make_with_all(
+            bundle,
+            None,
+            exact_gpu_device::Capabilities::default(),
+            prepare,
+            wrap,
+        )
+    }
+
+    fn make_with_all<'a>(
+        &self,
+        bundle: Option<&'a [u8]>,
+        assets: Option<&'a [u8]>,
+        capabilities: exact_gpu_device::Capabilities,
+        prepare: impl FnOnce(&mut HostedWorld) + 'a,
+        wrap: impl FnOnce(Box<dyn World<DeviceEvent>>) -> Box<dyn World<DeviceEvent>> + 'a,
+    ) -> impl FnOnce(&str, Option<&[u8]>, WallTime) -> Result<Made<DeviceEvent>, Refusal> + 'a {
         let hosted = self.hosted;
+        let hosted_with_assets = self.hosted_with_assets;
         let bundle_sha256 = self.bundle_sha256;
         move |args, kept, now| {
-            let mut world = hosted(args, bundle)?;
+            let mut world = match hosted_with_assets {
+                Some(f) => f(args, bundle, assets, capabilities)?,
+                None => hosted(args, bundle)?,
+            };
             if let Some(hex) = bundle_sha256 {
                 world = world.with_bundle_sha256_hex(hex)?;
             }

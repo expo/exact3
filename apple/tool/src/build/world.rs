@@ -140,23 +140,27 @@ fn crate_name(package: &str) -> Option<String> {
 /// named package's [`ENTRY`], which `exact_apple_world::world_table!` makes
 /// into the archive's `exact_world_mount`.
 fn table_source(worlds: &BTreeMap<String, String>) -> Result<String> {
-    table_source_with_shaders(worlds, &BTreeMap::new())
+    table_source_with_shaders(worlds, &BTreeMap::new(), &BTreeMap::new())
 }
 
 fn table_source_with_shaders(
     worlds: &BTreeMap<String, String>,
     shaders: &BTreeMap<String, String>,
+    assets: &BTreeMap<String, String>,
 ) -> Result<String> {
     let mut rows = String::new();
     for (surface, package) in worlds {
         let krate = crate_name(package).ok_or_else(|| {
             format!("worlds.{surface} names {package}, which is no Rust package name; fix: name the world's Cargo package")
         })?;
-        match shaders.get(surface) {
-            Some(file) => rows.push_str(&format!(
-                "    {surface:?} => {krate}::{ENTRY} => include_bytes!({file:?}),\n"
+        match (shaders.get(surface), assets.get(surface)) {
+            (Some(s), Some(a)) => rows.push_str(&format!(
+                "    {surface:?} => {krate}::{ENTRY} => include_bytes!({s:?}) => include_bytes!({a:?}),\n"
             )),
-            None => rows.push_str(&format!("    {surface:?} => {krate}::{ENTRY},\n")),
+            (Some(s), None) => rows.push_str(&format!(
+                "    {surface:?} => {krate}::{ENTRY} => include_bytes!({s:?}),\n"
+            )),
+            (None, _) => rows.push_str(&format!("    {surface:?} => {krate}::{ENTRY},\n")),
         }
     }
     Ok(format!(
@@ -164,19 +168,23 @@ fn table_source_with_shaders(
     ))
 }
 
-/// Phase 1 (LLP 1225.002 D1/D2): bakes and verifies Metal shader bundles for
-/// every declared world whose policy is `WorldRendererPolicy::Baked`, using
-/// build-owned `world-{index}.shaders` filenames and invoking `1225.000`'s
-/// shared verifier before `include_bytes!`.
+/// Phase 1 (LLP 1225.002 D1/D2, LLP 1226.001 D3): bakes and verifies optional
+/// multi-family asset bundles (`assets = true`) and Metal shader bundles for
+/// every declared world whose policy is `WorldRendererPolicy::Baked`.
 fn bake_and_verify_world_shaders(
     root: &Path,
     worlds: &BTreeMap<String, String>,
     world_dirs: &BTreeMap<String, PathBuf>,
     target: &str,
     crate_dir: &Path,
-) -> Result<(BTreeMap<String, String>, Vec<Vec<u8>>)> {
+) -> Result<(
+    BTreeMap<String, String>,
+    BTreeMap<String, String>,
+    Vec<Vec<u8>>,
+)> {
     let bake_target = world_audit::bake_target_name(target)?;
     let mut baked = BTreeMap::new();
+    let mut baked_assets = BTreeMap::new();
     let mut bundles = Vec::new();
     let game_manifest = root.join("game/Cargo.toml");
 
@@ -197,14 +205,50 @@ fn bake_and_verify_world_shaders(
         } else {
             dir.join("Cargo.toml")
         };
+        let manifest_str = manifest_for_bake.display().to_string();
 
-        // Host bake strictly excludes target-only `--cfg=exact_baked_shaders` and parent CARGO_ENCODED_RUSTFLAGS.
-        let bake_status = Command::new("cargo")
+        let asset_dest = if world_audit::world_requires_assets(dir, package)? {
+            let asset_file = world_audit::asset_bundle_filename(index);
+            let adest = crate_dir.join(&asset_file);
+            let status = Command::new("cargo")
+                .args([
+                    "run",
+                    "--locked",
+                    "--manifest-path",
+                    &manifest_str,
+                    "-p",
+                    package,
+                    "--example",
+                    "bake_shaders",
+                    "--",
+                    "--bake-assets",
+                    &adest.display().to_string(),
+                ])
+                .env_remove("CARGO_ENCODED_RUSTFLAGS")
+                .status()
+                .map_err(|e| {
+                    format!("failed to spawn bake_shaders --bake-assets for {package}: {e}")
+                })?;
+            if !status.success() {
+                return Err(format!("baking multi-family assets for {package} failed").into());
+            }
+            let abytes = fs::read(&adest)
+                .map_err(|e| format!("cannot read asset bundle {}: {e}", adest.display()))?;
+            world_audit::verify_asset_bundle_magic(&abytes, package, &adest)?;
+            bundles.push(abytes);
+            baked_assets.insert(surface.clone(), asset_file);
+            Some(adest)
+        } else {
+            None
+        };
+
+        let mut bake_cmd = Command::new("cargo");
+        bake_cmd
             .args([
                 "run",
                 "--locked",
                 "--manifest-path",
-                &manifest_for_bake.display().to_string(),
+                &manifest_str,
                 "-p",
                 package,
                 "--example",
@@ -216,7 +260,11 @@ fn bake_and_verify_world_shaders(
                 "--meta",
                 &meta.display().to_string(),
             ])
-            .env_remove("CARGO_ENCODED_RUSTFLAGS")
+            .env_remove("CARGO_ENCODED_RUSTFLAGS");
+        if let Some(adest) = &asset_dest {
+            bake_cmd.args(["--assets", &adest.display().to_string()]);
+        }
+        let bake_status = bake_cmd
             .status()
             .map_err(|e| format!("failed to spawn bake_shaders for {package}: {e}"))?;
         if !bake_status.success() {
@@ -225,13 +273,13 @@ fn bake_and_verify_world_shaders(
             );
         }
 
-        // Immediately verify via 1225.000's shared verifier before include_bytes! (LLP 1225.002 D2).
-        let verify_status = Command::new("cargo")
+        let mut verify_cmd = Command::new("cargo");
+        verify_cmd
             .args([
                 "run",
                 "--locked",
                 "--manifest-path",
-                &manifest_for_bake.display().to_string(),
+                &manifest_str,
                 "-p",
                 package,
                 "--example",
@@ -241,7 +289,11 @@ fn bake_and_verify_world_shaders(
                 bake_target,
                 &dest.display().to_string(),
             ])
-            .env_remove("CARGO_ENCODED_RUSTFLAGS")
+            .env_remove("CARGO_ENCODED_RUSTFLAGS");
+        if let Some(adest) = &asset_dest {
+            verify_cmd.args(["--assets", &adest.display().to_string()]);
+        }
+        let verify_status = verify_cmd
             .status()
             .map_err(|e| format!("failed to spawn bake_shaders --verify for {package}: {e}"))?;
         world_audit::require_verifier_success(
@@ -256,7 +308,7 @@ fn bake_and_verify_world_shaders(
         bundles.push(bytes);
         baked.insert(surface.clone(), file);
     }
-    Ok((baked, bundles))
+    Ok((baked, baked_assets, bundles))
 }
 
 /// A path dependency's directory, read from a Cargo manifest's table, with a
@@ -568,12 +620,12 @@ pub(super) fn build_archive(
 ) -> Result<PathBuf> {
     let (manifest, world_dirs) = table_crate_with_dirs(root, app_dir, worlds, out_dir)?;
     let crate_dir = manifest.parent().unwrap();
-    let (baked, verified_bundles) =
+    let (baked, baked_assets, verified_bundles) =
         bake_and_verify_world_shaders(root, worlds, &world_dirs, target, crate_dir)?;
     if !baked.is_empty() {
         fs::write(
             crate_dir.join("lib.rs"),
-            table_source_with_shaders(worlds, &baked)?,
+            table_source_with_shaders(worlds, &baked, &baked_assets)?,
         )
         .map_err(|e| e.to_string())?;
     }

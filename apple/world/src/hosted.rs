@@ -241,6 +241,8 @@ impl<S: WorldSurface> HostedWorld<S> {
             wake,
             fault_sink: None,
             shaders: None,
+            assets: None,
+            capabilities: exact_gpu_device::Capabilities::default(),
             #[cfg(test)]
             seed: tests::Seed::None,
         };

@@ -601,6 +601,7 @@ pub fn hud_json_from_read(read: &Read, note: &str) -> String {
     project_hud_json(read, note, None)
 }
 
+#[allow(clippy::type_complexity)]
 fn project_hud_json(
     read: &Read,
     note: &str,
@@ -875,6 +876,52 @@ pub fn contract_producers(renderer: &mut exact_game_render_core::Renderer) {
     renderer.add(exact_game_3d::Particles3D::new());
 }
 
+/// Decodes `assets` (`EXASBND1`) and selects the catalogue + record family
+/// matching `capabilities` (`Astc4x4` when `TEXTURE_COMPRESSION_ASTC` is granted,
+/// else `Rgba8`, LLP 1226.001 D3).
+#[cfg(not(target_arch = "wasm32"))]
+pub type SelectedAssets = (
+    Vec<u8>,
+    Vec<(u64, Vec<u8>)>,
+    exact_game_asset::model_picture::Encoding,
+);
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn select_asset_family(
+    assets: &[u8],
+    capabilities: exact_gpu_device::Capabilities,
+) -> Result<SelectedAssets, String> {
+    let bundle = exact_game_asset::AssetBundle::decode(assets)
+        .map_err(|e| format!("invalid plant-life asset bundle: {}", e.code()))?;
+    let family = bundle
+        .select(capabilities)
+        .ok_or_else(|| "plant-life asset bundle contains no matching family".to_string())?;
+    let records = bundle
+        .records_for(family)
+        .map_err(|e| format!("incomplete plant-life asset bundle: {}", e.code()))?;
+    Ok((family.catalogue.clone(), records, family.encoding))
+}
+
+/// Unified Plant Life producer registration (LLP 1226.001 D3): registers
+/// catalogue-backed `art::add_to` (`ModelAssets` + `Shadows` + `Particles3D`)
+/// when `assets` is present, falling back to `contract_producers` when absent.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn contract_producers_with_assets(
+    assets: Option<&[u8]>,
+    capabilities: exact_gpu_device::Capabilities,
+    renderer: &mut exact_game_render_core::Renderer,
+) -> Result<(), String> {
+    if let Some(bytes) = assets {
+        let (catalogue, records, _) = select_asset_family(bytes, capabilities)?;
+        crate::host::producers(renderer);
+        crate::art::arrive_all(renderer, &catalogue, &records)?;
+        Ok(())
+    } else {
+        contract_producers(renderer);
+        Ok(())
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn default_look_rows() -> LookRows {
     use crate::tuning::{Daylight, Framing, Night, Tone};
@@ -1002,6 +1049,29 @@ pub fn hosted_with_bundle_for(
     capabilities: exact_gpu_device::Capabilities,
     eager_pipelines: bool,
 ) -> Result<exact_game_hosted::HostedWorld, exact_game_host::Refusal> {
+    hosted_with_assets_for(args, bundle, None, capabilities, eager_pipelines)
+}
+
+/// Construct a real GPU-rendered Plant Life [`exact_game_hosted::HostedWorld`]
+/// with optional baked shader bundle, optional baked multi-family asset bundle
+/// (`EXASBND1`), live negotiated capabilities (`Z3`), and optional eager
+/// pipeline materialization (LLP 1226.001 D3).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn hosted_with_assets_for(
+    args: Args,
+    bundle: Option<&[u8]>,
+    assets: Option<&[u8]>,
+    capabilities: exact_gpu_device::Capabilities,
+    eager_pipelines: bool,
+) -> Result<exact_game_hosted::HostedWorld, exact_game_host::Refusal> {
+    let selected_assets = match assets {
+        Some(bytes) => {
+            let (catalogue, records, _) =
+                select_asset_family(bytes, capabilities).map_err(exact_game_host::Refusal)?;
+            Some((catalogue, records))
+        }
+        None => None,
+    };
     let mut session = exact_game_session::Session::new(0, 0);
     if bundle.is_some() {
         session
@@ -1011,12 +1081,22 @@ pub fn hosted_with_bundle_for(
     session
         .make_with(
             || {
-                Ok(exact_game_session::Origin::of::<ContractWindowed>(
+                let origin = exact_game_session::Origin::of::<ContractWindowed>(
                     crate::IDENTITY,
                     data::encode(&args),
                     crate::SEED,
                     contract_producers,
-                ))
+                );
+                Ok(match selected_assets {
+                    Some((catalogue, records)) => {
+                        origin.drawn_by(std::sync::Arc::new(move |renderer| {
+                            crate::host::producers(renderer);
+                            crate::art::arrive_all(renderer, &catalogue, &records)
+                                .expect("validated plant-life asset bundle arrives");
+                        }))
+                    }
+                    None => origin,
+                })
             },
             move |generation, lifetime| {
                 let mut renderer =
@@ -1068,9 +1148,23 @@ pub fn hosted_world(
     hosted_with_bundle(Args::default(), bundle)
 }
 
+/// Asset- and capability-aware hosted world entry point used by native world
+/// tables when Plant Life's multi-family `EXASBND1` asset bundle is packaged
+/// (LLP 1226.001 D3).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn hosted_world_with_assets(
+    _args: &str,
+    bundle: Option<&[u8]>,
+    assets: Option<&[u8]>,
+    capabilities: exact_gpu_device::Capabilities,
+) -> Result<exact_game_hosted::HostedWorld, exact_game_host::Refusal> {
+    hosted_with_assets_for(Args::default(), bundle, assets, capabilities, false)
+}
+
 /// Entry point exported for `exact-apple-world`'s generated world table: mounts
 /// Plant Life's real 3D `exact-game-hosted` session (`ContractWindowed` +
-/// `exact-game-render-core` + `ApplePlantLifeSurface`, LLP 1221.000 D4.2).
+/// `exact-game-render-core` + `ApplePlantLifeSurface`, LLP 1221.000 D4.2,
+/// LLP 1226.001 D3).
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub fn apple_world(
     _args: &str,
@@ -1078,7 +1172,13 @@ pub fn apple_world(
     at: exact_game_host::WallTime,
     sides: exact_apple_world::Sides,
 ) -> Result<exact_game_host::Made<exact_apple_world::AppleDeviceEvent>, exact_game_host::Refusal> {
-    let hosted = hosted_with_bundle(Args::default(), sides.shaders)?;
+    let hosted = hosted_with_assets_for(
+        Args::default(),
+        sides.shaders,
+        sides.assets,
+        sides.capabilities,
+        false,
+    )?;
     exact_apple_world::RenderedWorld::from_hosted(hosted, sides, kept, at)
 }
 

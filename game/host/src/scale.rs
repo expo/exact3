@@ -101,3 +101,21 @@ impl RenderScale {
         Ok((scaled, pixels))
     }
 }
+
+/// Opens a GPU device by requesting `required | optional` first and falling back
+/// cleanly to `required` when optional capabilities (such as `TEXTURE_COMPRESSION_ASTC`)
+/// are unavailable on the live adapter (LLP 1226.001 D1, LLP 1183.008.011 Z3).
+pub fn negotiate_capabilities<D, E>(
+    required: exact_gpu_device::Capabilities,
+    optional: exact_gpu_device::Capabilities,
+    mut open: impl FnMut(exact_gpu_device::Capabilities) -> Result<D, E>,
+) -> Result<(D, exact_gpu_device::Capabilities), E> {
+    let combined = required | optional;
+    if combined != required {
+        if let Ok(device) = open(combined) {
+            return Ok((device, combined));
+        }
+    }
+    let device = open(required)?;
+    Ok((device, required))
+}

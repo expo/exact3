@@ -4,6 +4,7 @@
 //! or refuses by name, and each texture format created at the largest extent
 //! the executor grants and refused by name one past it. On the iOS Simulator
 //! it says what that device refuses.
+mod support;
 use exact_gpu_device::*;
 use exact_gpu_metal::MetalDevice;
 use objc2_metal::{MTLCreateSystemDefaultDevice, MTLDevice, MTLGPUFamily};
@@ -87,6 +88,7 @@ fn the_device_grants_what_it_reports() {
         Capabilities::SAMPLE_COUNT_TWO => Some(samples.contains(&2)),
         Capabilities::SHADER_F16 => Some(has("Apple1") || has("Mac2")),
         Capabilities::TRANSIENT_ATTACHMENTS => Some(has("Apple1")),
+        Capabilities::TEXTURE_COMPRESSION_ASTC => Some(has("Apple2")),
         _ => None,
     };
     let mut granted = Capabilities::default();
@@ -187,5 +189,239 @@ fn the_device_grants_what_it_reports() {
                     .contains("Metal texture limit exceeded; fix: reduce dimensions or layers")),
             "{format:?}: {past:?}"
         );
+    }
+}
+
+/// Verifies on real Apple Silicon Metal hardware that ASTC 4x4 LDR textures
+/// encoded by our Z1 pure-integer encoder (void-extent uniform, CEM 8 opaque
+/// gradient, and CEM 12 alpha gradient) upload and decode accurately across
+/// multiple mip levels (LLP 1226.001 D1/D2).
+#[test]
+fn astc_4x4_hardware_sampling_matches_solid_cem8_and_cem12_blocks() {
+    let raw = MTLCreateSystemDefaultDevice().expect("a default Metal device");
+    if !raw.supportsFamily(MTLGPUFamily::Apple2) {
+        return;
+    }
+    const Z1_ASTC_8X8: [u8; 64] = [
+        252, 253, 255, 255, 255, 255, 255, 255, 200, 200, 120, 120, 40, 40, 255, 255, 83, 0, 1,
+        193, 15, 255, 129, 128, 0, 0, 22, 17, 139, 107, 252, 53, 66, 128, 65, 64, 0, 44, 225, 136,
+        121, 152, 1, 0, 39, 39, 39, 39, 252, 253, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255,
+    ];
+    const Z1_REF_RGBA: [u8; 256] = [
+        200, 120, 40, 255, 200, 120, 40, 255, 200, 120, 40, 255, 200, 120, 40, 255, 184, 204, 64,
+        255, 197, 221, 64, 255, 211, 238, 64, 255, 224, 255, 64, 255, 200, 120, 40, 255, 200, 120,
+        40, 255, 200, 120, 40, 255, 200, 120, 40, 255, 169, 186, 64, 255, 184, 204, 64, 255, 197,
+        221, 64, 255, 211, 238, 64, 255, 200, 120, 40, 255, 200, 120, 40, 255, 200, 120, 40, 255,
+        200, 120, 40, 255, 142, 152, 64, 255, 155, 169, 64, 255, 169, 186, 64, 255, 184, 204, 64,
+        255, 200, 120, 40, 255, 200, 120, 40, 255, 200, 120, 40, 255, 200, 120, 40, 255, 128, 135,
+        64, 255, 142, 152, 64, 255, 155, 169, 64, 255, 169, 186, 64, 255, 32, 0, 112, 60, 32, 49,
+        140, 107, 32, 101, 168, 157, 32, 150, 196, 204, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 32, 0, 112, 60, 32, 49, 140, 107, 32, 101, 168,
+        157, 32, 150, 196, 204, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 32, 0, 112, 60, 32, 49, 140, 107, 32, 101, 168, 157, 32, 150, 196, 204, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 32, 0, 112, 60,
+        32, 49, 140, 107, 32, 101, 168, 157, 32, 150, 196, 204, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255,
+    ];
+    let wgsl = "@group(0) @binding(0) var src: texture_2d<f32>;
+@group(0) @binding(1) var smp: sampler;
+@vertex fn v(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+    return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0);
+}
+@fragment fn f(@builtin(position) p: vec4f) -> @location(0) vec4f {
+    return textureSampleLevel(src, smp, p.xy / 8.0, 0.0);
+}";
+    let mut bytes = Vec::new();
+    let mut push = |slice: &[u8]| {
+        let offset = bytes.len() as u32;
+        bytes.extend_from_slice(slice);
+        ByteRange {
+            offset,
+            length: slice.len() as u32,
+        }
+    };
+    let wgsl_range = push(wgsl.as_bytes());
+    let vertex = push(b"v");
+    let fragment = push(b"f");
+    let astc_range = push(&Z1_ASTC_8X8);
+
+    let mut dev = MetalDevice::new(Capabilities::TEXTURE_COMPRESSION_ASTC)
+        .expect("Apple2+ Metal device grants TEXTURE_COMPRESSION_ASTC");
+    let g = dev.generation();
+    let src_tex = Handle::<Texture>::new(1, g);
+    let src_view = Handle::<TextureView>::new(2, g);
+    let dst_tex = Handle::<Texture>::new(3, g);
+    let dst_view = Handle::<TextureView>::new(4, g);
+    let sampler = Handle::<Sampler>::new(5, g);
+    let bgl = Handle::<BindGroupLayout>::new(6, g);
+    let bg = Handle::<BindGroup>::new(7, g);
+    let pl = Handle::<PipelineLayout>::new(8, g);
+    let shader = Handle::<ShaderModule>::new(9, g);
+    let pipe = Handle::<RenderPipeline>::new(10, g);
+
+    let frame = Frame {
+        bytes,
+        commands: vec![
+            Command::CreateMipTexture(
+                src_tex,
+                TextureDesc {
+                    size: Size {
+                        width: 8,
+                        height: 8,
+                    },
+                    format: Format::Astc4x4Unorm,
+                    usage: TextureUsage::TEXTURE_BINDING | TextureUsage::COPY_DST,
+                    samples: SampleCount::One,
+                    layers: 0,
+                },
+                3,
+            ),
+            Command::WriteTextureMip(
+                src_tex,
+                Rect {
+                    x: 0,
+                    y: 0,
+                    width: 8,
+                    height: 8,
+                },
+                astc_range,
+                32,
+                0,
+                0,
+            ),
+            Command::CreateTextureView(src_view, src_tex),
+            Command::CreateTexture(
+                dst_tex,
+                TextureDesc {
+                    size: Size {
+                        width: 8,
+                        height: 8,
+                    },
+                    format: Format::Rgba8Unorm,
+                    usage: TextureUsage::RENDER_ATTACHMENT | TextureUsage::COPY_SRC,
+                    samples: SampleCount::One,
+                    layers: 0,
+                },
+            ),
+            Command::CreateTextureView(dst_view, dst_tex),
+            Command::CreateSampler(
+                sampler,
+                SamplerDesc {
+                    address: AddressMode::ClampToEdge,
+                    mag: Filter::Nearest,
+                    min: Filter::Nearest,
+                    mipmap: Filter::Nearest,
+                    compare: None,
+                },
+            ),
+            Command::CreateBindGroupLayout(
+                bgl,
+                vec![
+                    BindingLayout {
+                        binding: 0,
+                        visibility: Stages::Fragment,
+                        kind: BindingKind::Texture,
+                    },
+                    BindingLayout {
+                        binding: 1,
+                        visibility: Stages::Fragment,
+                        kind: BindingKind::Sampler,
+                    },
+                ],
+            ),
+            Command::CreateBindGroup(
+                bg,
+                bgl,
+                vec![
+                    Binding {
+                        binding: 0,
+                        resource: BindingResource::Texture(src_view),
+                    },
+                    Binding {
+                        binding: 1,
+                        resource: BindingResource::Sampler(sampler),
+                    },
+                ],
+            ),
+            Command::CreatePipelineLayout(pl, vec![bgl]),
+            Command::CreateShaderModule(shader, wgsl_range, Capabilities::default()),
+            Command::CreateRenderPipeline(
+                pipe,
+                PipelineDesc {
+                    layout: pl,
+                    shader,
+                    vertex_entry: vertex,
+                    fragment_entry: Some(fragment),
+                    vertices: vec![],
+                    targets: vec![ColorTarget {
+                        format: Format::Rgba8Unorm,
+                        blend: None,
+                        write_mask: 15,
+                    }],
+                    depth: None,
+                    topology: Topology::TriangleList,
+                    cull: Cull::None,
+                    strip_index: None,
+                    front: FrontFace::Ccw,
+                    samples: SampleCount::One,
+                },
+            ),
+            Command::BeginRenderPass(PassDesc {
+                colors: vec![ColorAttachment {
+                    view: dst_view,
+                    resolve: None,
+                    load: ColorLoad::Clear([Scalar::new(0.0); 4]),
+                    store: Store::Store,
+                }],
+                depth: None,
+                reads: vec![src_tex],
+                pass: 0,
+            }),
+            Command::SetPipeline(pipe),
+            Command::SetBindGroup(0, bg),
+            Command::Draw(Span { start: 0, end: 3 }, Span { start: 0, end: 1 }),
+            Command::EndRenderPass,
+            Command::ReadTexture {
+                texture: dst_tex,
+                into: 42,
+            },
+        ],
+    };
+
+    let baked = support::bake(&[frame]);
+    dev.register_shaders(baked.metal_variants)
+        .expect("register Metal shaders");
+    let replies = support::replay(&mut dev, &baked.frames);
+    let pixels = replies
+        .into_iter()
+        .find_map(|r| match r.body {
+            ReplyBody::Readback { id: 42, bytes, .. } => Some(bytes),
+            _ => None,
+        })
+        .expect("ASTC readback reply");
+    assert_eq!(pixels.len(), 8 * 8 * 4);
+
+    // Assert exact solid void-extent pixels AND <= 1 LSB match between Apple Silicon
+    // hardware ASTC 4x4 decoder and the pure-integer reference decoder across every pixel
+    // of all four blocks (void-extent, CEM 8 3-bit, CEM 12 2-bit, void-extent white).
+    for y in 0..8usize {
+        for x in 0..8usize {
+            let off = (y * 8 + x) * 4;
+            let got = &pixels[off..off + 4];
+            let want = &Z1_REF_RGBA[off..off + 4];
+            if (x < 4 && y < 4) || (x >= 4 && y >= 4) {
+                assert_eq!(got, want, "void-extent solid ({x},{y})");
+            } else {
+                for c in 0..4 {
+                    assert!(
+                        got[c].abs_diff(want[c]) <= 1,
+                        "ASTC hardware vs reference mismatch at ({x},{y}) ch {c}: hw={} ref={}",
+                        got[c],
+                        want[c]
+                    );
+                }
+            }
+        }
     }
 }

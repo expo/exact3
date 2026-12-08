@@ -74,6 +74,15 @@ pub(crate) trait HybridTools {
     fn needed(&self, entry_name: &str, library: &[u8]) -> Result<String>;
     fn unstripped_symbols(&self, label: &str, path: &Path) -> Result<String>;
     fn verify_shader_bundle(&self, world: &str, entry_name: &str, bytes: &[u8]) -> Result<()>;
+    fn verify_shader_bundle_with_assets(
+        &self,
+        world: &str,
+        entry_name: &str,
+        bytes: &[u8],
+        _assets: Option<(&str, &[u8])>,
+    ) -> Result<()> {
+        self.verify_shader_bundle(world, entry_name, bytes)
+    }
 }
 
 struct LiveTools<'a> {
@@ -113,8 +122,22 @@ impl HybridTools for LiveTools<'_> {
     }
 
     fn verify_shader_bundle(&self, world: &str, entry_name: &str, bytes: &[u8]) -> Result<()> {
+        self.verify_shader_bundle_with_assets(world, entry_name, bytes, None)
+    }
+
+    fn verify_shader_bundle_with_assets(
+        &self,
+        world: &str,
+        entry_name: &str,
+        bytes: &[u8],
+        assets: Option<(&str, &[u8])>,
+    ) -> Result<()> {
         let path = self.extract(entry_name, bytes)?;
         if world == "plant-life" {
+            let assets_path = match assets {
+                Some((aname, abytes)) => Some(self.extract(aname, abytes)?),
+                None => None,
+            };
             let mut cmd = self.sdk.command(&self.sdk.cargo);
             cmd.current_dir(self.workspace)
                 .args([
@@ -132,6 +155,9 @@ impl HybridTools for LiveTools<'_> {
                     "vulkan",
                 ])
                 .arg(&path);
+            if let Some(apath) = &assets_path {
+                cmd.arg("--assets").arg(apath);
+            }
             run(
                 &mut cmd,
                 "verify plant-life Vulkan shader bundle and SPIR-V modules",
@@ -420,10 +446,15 @@ pub(crate) fn verify_hybrid_with(
     let mut dex_entries: Vec<&[u8]> = Vec::new();
     let mut world_name_bytes: Option<&[u8]> = None;
     let mut shader_entry: Option<(&str, &[u8])> = None;
+    let mut asset_entry: Option<(&str, &[u8])> = None;
     let expected_shader_path = expected
         .world
         .as_ref()
         .map(|w| format!("assets/{w}.shaders"));
+    let expected_asset_path = expected
+        .world
+        .as_ref()
+        .map(|w| format!("assets/{w}.assets"));
 
     for _ in 0..count {
         let central = bytes
@@ -523,6 +554,21 @@ pub(crate) fn verify_hybrid_with(
                     expected_shader_path
                 ));
             }
+            name if expected_asset_path.as_deref() == Some(name) => {
+                if item.method != 0 {
+                    return Err(format!(
+                        "{name} must be stored uncompressed (aapt2 -0 .assets)"
+                    ));
+                }
+                sizes.shaders += len;
+                asset_entry = Some((name, item.data));
+            }
+            name if name.starts_with("assets/") && name.ends_with(".assets") => {
+                return Err(format!(
+                    "unexpected asset bundle entry {name} (expected {:?})",
+                    expected_asset_path
+                ));
+            }
             name => {
                 return Err(format!(
                     "unexpected hybrid APK entry {name}; remove v1 META-INF or unallowlisted assets"
@@ -569,7 +615,10 @@ pub(crate) fn verify_hybrid_with(
         let (shader_name, shader_bytes) = shader_entry
             .ok_or_else(|| format!("world app {world:?} is missing assets/{world}.shaders"))?;
         game::shader_bundle(shader_name, shader_bytes)?;
-        tools.verify_shader_bundle(world, shader_name, shader_bytes)?;
+        if let Some((asset_name, asset_bytes)) = asset_entry {
+            game::asset_bundle(asset_name, asset_bytes)?;
+        }
+        tools.verify_shader_bundle_with_assets(world, shader_name, shader_bytes, asset_entry)?;
         if !has_world_surface_class {
             return Err(format!(
                 "world app {world:?} DEX is missing {WORLD_SURFACE_CLASS}"

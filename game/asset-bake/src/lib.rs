@@ -12,6 +12,7 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::result_large_err)]
 
+pub mod astc;
 mod bake;
 mod disk;
 pub mod facts;

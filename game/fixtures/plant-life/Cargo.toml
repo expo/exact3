@@ -72,3 +72,4 @@ crate-type = ["cdylib"]
 
 [package.metadata.exact.world]
 renderer = "baked"
+assets = true

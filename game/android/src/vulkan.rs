@@ -17,6 +17,10 @@ pub const SURFACE: SurfaceId = SurfaceId(1);
 /// instances from a nonzero first instance.
 pub const CAPABILITIES: Capabilities = Capabilities::BASE_INSTANCE;
 
+/// Optional GPU capabilities negotiated at Android Vulkan device creation with
+/// clean fallback to [`CAPABILITIES`] when unsupported (LLP 1226.001 D1, Z3).
+pub const OPTIONAL_CAPABILITIES: Capabilities = Capabilities::TEXTURE_COMPRESSION_ASTC;
+
 /// What the shell's window carries: the view's window on Android, nothing on Linux.
 #[cfg(target_os = "android")]
 pub type Owner = exact_android_shell::android::NativeWindow;

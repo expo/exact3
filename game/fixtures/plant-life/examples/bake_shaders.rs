@@ -8,44 +8,149 @@ fn main() {
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-fn plant_life_spec() -> exact_game_bake::BakeSpec {
-    use exact_game_bake::{BakeSpec, ProbeStep, RendererKind};
+const CONTRACT_PROBES: &[exact_game_bake::ProbeStep] = &[
+    exact_game_bake::ProbeStep {
+        frame: 1,
+        post: "act",
+    },
+    exact_game_bake::ProbeStep {
+        frame: 2,
+        post: "water",
+    },
+    exact_game_bake::ProbeStep {
+        frame: 3,
+        post: "away 3600",
+    },
+    exact_game_bake::ProbeStep {
+        frame: 4,
+        post: "look 1",
+    },
+    exact_game_bake::ProbeStep {
+        frame: 5,
+        post: "look 2",
+    },
+    exact_game_bake::ProbeStep {
+        frame: 6,
+        post: "look 3",
+    },
+];
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn bake_assets(out: &std::path::Path) {
+    use exact_game_asset::model_picture::Encoding;
+    use exact_game_asset::AssetBundle;
+    use exact_game_asset_bake::model_picture::build_dual_family_bundle;
+
+    let described = exact_game_core::authoring::describe::<
+        exact_game_plant_life::Drawn,
+        exact_game_plant_life::tuning::Tuning,
+    >()
+    .unwrap_or_else(|e| {
+        eprintln!("plant-life authoring describe failed: {e}");
+        std::process::exit(1);
+    });
+    let assets_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+    let no_memo = assets_dir.join(".no-memo");
+    let prepared = exact_game_asset_bake::prepare_dir(
+        &assets_dir,
+        &no_memo,
+        described.assets.clone(),
+        Vec::new(),
+        described.hz,
+        exact_game_asset_bake::Seeds::default(),
+    )
+    .unwrap_or_else(|errs| {
+        for e in errs {
+            eprintln!("plant-life asset bake refused: {e}");
+        }
+        std::process::exit(1);
+    });
+    let bundle = build_dual_family_bundle(&prepared.baked).unwrap_or_else(|e| {
+        eprintln!(
+            "plant-life dual-family asset bundle failed: {}: {}",
+            e.id, e.message
+        );
+        std::process::exit(1);
+    });
+    let wire = bundle.encode().unwrap_or_else(|e| {
+        eprintln!("plant-life asset bundle encode failed: {}", e.code());
+        std::process::exit(1);
+    });
+    let decoded = AssetBundle::decode(&wire).unwrap_or_else(|e| {
+        eprintln!("plant-life asset bundle verify failed: {}", e.code());
+        std::process::exit(1);
+    });
+    if let Some(parent) = out.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).unwrap_or_else(|e| {
+                eprintln!("create {}: {e}", parent.display());
+                std::process::exit(1);
+            });
+        }
+    }
+    let tmp = out.with_extension(format!("assets.tmp.{}", std::process::id()));
+    std::fs::write(&tmp, &wire).unwrap_or_else(|e| {
+        eprintln!("write {}: {e}", tmp.display());
+        std::process::exit(1);
+    });
+    std::fs::rename(&tmp, out).unwrap_or_else(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        eprintln!("rename {} -> {}: {e}", tmp.display(), out.display());
+        std::process::exit(1);
+    });
+    let rgba = decoded.family_metrics(Encoding::Rgba8).unwrap_or_default();
+    let astc = decoded
+        .family_metrics(Encoding::Astc4x4)
+        .unwrap_or_default();
+    println!("bundle_bytes={}", wire.len());
+    println!("rgba8_total_bytes={}", rgba.total_bytes);
+    println!("rgba8_gpu_texture_bytes={}", rgba.gpu_texture_bytes);
+    println!("astc4x4_total_bytes={}", astc.total_bytes);
+    println!("astc4x4_gpu_texture_bytes={}", astc.gpu_texture_bytes);
+    eprintln!(
+        "baked plant-life dual-family assets -> {} ({} bytes; rgba8 gpu={} B, astc4x4 gpu={} B)",
+        out.display(),
+        wire.len(),
+        rgba.gpu_texture_bytes,
+        astc.gpu_texture_bytes
+    );
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn bake_contract(
+    target_name: &str,
+    out: &std::path::Path,
+    meta: Option<&std::path::Path>,
+    assets_path: Option<&std::path::Path>,
+) {
+    use exact_game_bake::{AssetBakeSpec, RendererKind};
     use exact_game_host::ViewFacts;
-    use exact_game_plant_life::contract_hud::{contract_producers, hosted_with_bundle_for};
+    use exact_game_plant_life::contract_hud::{
+        contract_producers_with_assets, hosted_with_assets_for,
+    };
     use exact_game_plant_life::Args;
 
-    const PROBES: &[ProbeStep] = &[
-        ProbeStep {
-            frame: 1,
-            post: "act",
-        },
-        ProbeStep {
-            frame: 2,
-            post: "water",
-        },
-        ProbeStep {
-            frame: 3,
-            post: "away 3600",
-        },
-        ProbeStep {
-            frame: 4,
-            post: "look 1",
-        },
-        ProbeStep {
-            frame: 5,
-            post: "look 2",
-        },
-        ProbeStep {
-            frame: 6,
-            post: "look 3",
-        },
-    ];
-
-    BakeSpec {
+    let target = exact_game_bake::TargetKind::parse(target_name).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(1);
+    });
+    let asset_bytes = assets_path.map(|p| {
+        std::fs::read(p).unwrap_or_else(|e| {
+            eprintln!("read asset bundle {} failed: {e}", p.display());
+            std::process::exit(1);
+        })
+    });
+    let producers = |r: &mut exact_game_render_core::Renderer, caps| {
+        contract_producers_with_assets(asset_bytes.as_deref(), caps, r)
+    };
+    let make_world = |caps, eager| {
+        hosted_with_assets_for(Args::default(), None, asset_bytes.as_deref(), caps, eager)
+    };
+    let spec = AssetBakeSpec {
         name: "plant-life",
         renderer: RendererKind::ForPost,
-        producers: contract_producers,
-        make_world: |caps, eager| hosted_with_bundle_for(Args::default(), None, caps, eager),
+        producers: &producers,
+        make_world: &make_world,
         view: ViewFacts {
             points: [390.0, 844.0],
             scale: 2.0,
@@ -53,17 +158,9 @@ fn plant_life_spec() -> exact_game_bake::BakeSpec {
         },
         frames: 8,
         period_ns: 16_666_667,
-        probes: PROBES,
-    }
-}
-
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-fn bake_contract(target_name: &str, out: &std::path::Path, meta: Option<&std::path::Path>) {
-    let target = exact_game_bake::TargetKind::parse(target_name).unwrap_or_else(|e| {
-        eprintln!("{e}");
-        std::process::exit(1);
-    });
-    let report = exact_game_bake::bake_spec(&plant_life_spec(), target).unwrap_or_else(|e| {
+        probes: CONTRACT_PROBES,
+    };
+    let report = exact_game_bake::bake_asset_spec(&spec, target).unwrap_or_else(|e| {
         eprintln!("plant-life shader bake failed: {e}");
         std::process::exit(1);
     });
@@ -91,7 +188,18 @@ fn bake_contract(target_name: &str, out: &std::path::Path, meta: Option<&std::pa
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-fn verify_contract(target_name: &str, path: &std::path::Path) {
+fn verify_contract(
+    target_name: &str,
+    path: &std::path::Path,
+    assets_path: Option<&std::path::Path>,
+) {
+    use exact_game_bake::{AssetBakeSpec, RendererKind};
+    use exact_game_host::ViewFacts;
+    use exact_game_plant_life::contract_hud::{
+        contract_producers_with_assets, hosted_with_assets_for,
+    };
+    use exact_game_plant_life::Args;
+
     let target = exact_game_bake::TargetKind::parse(target_name).unwrap_or_else(|e| {
         eprintln!("{e}");
         std::process::exit(1);
@@ -100,11 +208,36 @@ fn verify_contract(target_name: &str, path: &std::path::Path) {
         eprintln!("read shader bundle {} failed: {e}", path.display());
         std::process::exit(1);
     });
-    let report =
-        exact_game_bake::verify_bundle(&plant_life_spec(), &bytes, target).unwrap_or_else(|e| {
-            eprintln!("verify shader bundle {} failed: {e}", path.display());
+    let asset_bytes = assets_path.map(|p| {
+        std::fs::read(p).unwrap_or_else(|e| {
+            eprintln!("read asset bundle {} failed: {e}", p.display());
             std::process::exit(1);
-        });
+        })
+    });
+    let producers = |r: &mut exact_game_render_core::Renderer, caps| {
+        contract_producers_with_assets(asset_bytes.as_deref(), caps, r)
+    };
+    let make_world = |caps, eager| {
+        hosted_with_assets_for(Args::default(), None, asset_bytes.as_deref(), caps, eager)
+    };
+    let spec = AssetBakeSpec {
+        name: "plant-life",
+        renderer: RendererKind::ForPost,
+        producers: &producers,
+        make_world: &make_world,
+        view: ViewFacts {
+            points: [390.0, 844.0],
+            scale: 2.0,
+            safe: [0.0; 4],
+        },
+        frames: 8,
+        period_ns: 16_666_667,
+        probes: CONTRACT_PROBES,
+    };
+    let report = exact_game_bake::verify_asset_bundle(&spec, &bytes, target).unwrap_or_else(|e| {
+        eprintln!("verify shader bundle {} failed: {e}", path.display());
+        std::process::exit(1);
+    });
     eprintln!(
         "verified {} shader bundle {} ({}): {} key rows, {} shaders, {} layouts",
         report.world,
@@ -119,47 +252,80 @@ fn verify_contract(target_name: &str, path: &std::path::Path) {
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--bake-assets") {
+        let Some(out_raw) = args.get(2) else {
+            eprintln!("usage: bake_shaders --bake-assets <out.assets>");
+            std::process::exit(2);
+        };
+        bake_assets(std::path::Path::new(out_raw));
+        return;
+    }
     if args.get(1).map(String::as_str) == Some("--contract") {
         let Some(target_name) = args.get(2) else {
-            eprintln!("usage: bake_shaders --contract <target> <out> [--meta <path>]");
+            eprintln!(
+                "usage: bake_shaders --contract <target> <out> [--meta <path>] [--assets <path>]"
+            );
             std::process::exit(2);
         };
         let Some(out_raw) = args.get(3) else {
-            eprintln!("usage: bake_shaders --contract <target> <out> [--meta <path>]");
+            eprintln!(
+                "usage: bake_shaders --contract <target> <out> [--meta <path>] [--assets <path>]"
+            );
             std::process::exit(2);
         };
         let mut meta: Option<std::path::PathBuf> = None;
-        if let Some(flag) = args.get(4).map(String::as_str) {
-            if flag == "--meta" {
-                meta = Some(std::path::PathBuf::from(args.get(5).expect(
-                    "usage: bake_shaders --contract <target> <out> [--meta <path>]",
-                )));
-            } else {
-                eprintln!("unexpected argument `{flag}`");
-                std::process::exit(2);
+        let mut assets: Option<std::path::PathBuf> = None;
+        let mut idx = 4;
+        while idx < args.len() {
+            match args[idx].as_str() {
+                "--meta" => {
+                    meta = Some(std::path::PathBuf::from(args.get(idx + 1).expect(
+                        "usage: bake_shaders --contract <target> <out> [--meta <path>] [--assets <path>]",
+                    )));
+                    idx += 2;
+                }
+                "--assets" => {
+                    assets = Some(std::path::PathBuf::from(args.get(idx + 1).expect(
+                        "usage: bake_shaders --contract <target> <out> [--meta <path>] [--assets <path>]",
+                    )));
+                    idx += 2;
+                }
+                flag => {
+                    eprintln!("unexpected argument `{flag}`");
+                    std::process::exit(2);
+                }
             }
         }
-        bake_contract(target_name, std::path::Path::new(out_raw), meta.as_deref());
+        bake_contract(
+            target_name,
+            std::path::Path::new(out_raw),
+            meta.as_deref(),
+            assets.as_deref(),
+        );
         return;
     }
     if args.get(1).map(String::as_str) == Some("--verify-vulkan") {
         let Some(path) = args.get(2) else {
-            eprintln!("usage: bake_shaders --verify-vulkan <bundle.shaders>");
+            eprintln!("usage: bake_shaders --verify-vulkan <bundle.shaders> [--assets <path>]");
             std::process::exit(2);
         };
-        verify_contract("vulkan", std::path::Path::new(path));
+        let assets = (args.get(3).map(String::as_str) == Some("--assets"))
+            .then(|| std::path::PathBuf::from(args.get(4).expect("missing --assets <path>")));
+        verify_contract("vulkan", std::path::Path::new(path), assets.as_deref());
         return;
     }
     if args.get(1).map(String::as_str) == Some("--verify") {
         let Some(target_name) = args.get(2) else {
-            eprintln!("usage: bake_shaders --verify <target> <bundle.shaders>");
+            eprintln!("usage: bake_shaders --verify <target> <bundle.shaders> [--assets <path>]");
             std::process::exit(2);
         };
         let Some(path) = args.get(3) else {
-            eprintln!("usage: bake_shaders --verify <target> <bundle.shaders>");
+            eprintln!("usage: bake_shaders --verify <target> <bundle.shaders> [--assets <path>]");
             std::process::exit(2);
         };
-        verify_contract(target_name, std::path::Path::new(path));
+        let assets = (args.get(4).map(String::as_str) == Some("--assets"))
+            .then(|| std::path::PathBuf::from(args.get(5).expect("missing --assets <path>")));
+        verify_contract(target_name, std::path::Path::new(path), assets.as_deref());
         return;
     }
     use exact_game_core::{

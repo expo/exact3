@@ -51,10 +51,15 @@ impl<'a> Recording<'a> {
                     self.access
                         .initialize_image(h.index, texture, TRANSFER_WRITE);
                     self.access.flush(encoder, count);
-                    encoder.zero_image(
-                        &texture.raw,
-                        texture.range(0, texture.levels, 0, texture.desc.layers.max(1)),
-                    );
+                    if texture.desc.format.is_compressed() {
+                        self.zero_compressed_image(encoder, texture, belt, count)
+                            .map_err(fail)?;
+                    } else {
+                        encoder.zero_image(
+                            &texture.raw,
+                            texture.range(0, texture.levels, 0, texture.desc.layers.max(1)),
+                        );
+                    }
                 }
                 WriteBuffer { buffer, .. } => {
                     let used = self.write_run(
@@ -326,6 +331,49 @@ impl<'a> Recording<'a> {
         Ok(())
     }
 
+    /// Initializes every mip level and array layer of a block-compressed texture
+    /// using valid block-buffer copies instead of `vkCmdClearColorImage`, which
+    /// Vulkan forbids for compressed formats (LLP 1226.001 D1).
+    fn zero_compressed_image(
+        &mut self,
+        encoder: &ffi::Encoder,
+        texture: &resources::Texture,
+        belt: &mut Belt,
+        count: &mut Counters,
+    ) -> Result<(), ffi::Error> {
+        let block = zero_compressed_block(texture.desc.format);
+        let format = texture.desc.format;
+        let align = (format.bytes_per_block() as usize).max(4);
+        let layers = texture.desc.layers.max(1);
+        for mip in 0..texture.levels {
+            let mw = (texture.desc.size.width >> mip).max(1);
+            let mh = (texture.desc.size.height >> mip).max(1);
+            let row = format.row_bytes(mw) as usize;
+            let len = row * format.block_rows(mh) as usize;
+            let span = self
+                .transfers
+                .reserve(&encoder.cx, belt, len, align, count)?;
+            for dst in self.transfers.write(span).chunks_exact_mut(16) {
+                dst.copy_from_slice(block);
+            }
+            self.transfers.prepare(span, encoder, count);
+            let area = Rect {
+                x: 0,
+                y: 0,
+                width: mw,
+                height: mh,
+            };
+            for layer in 0..layers {
+                encoder.write_image(
+                    self.transfers.buffer(span),
+                    &texture.raw,
+                    copy(texture, span.offset, &area, layer, mip),
+                );
+            }
+        }
+        Ok(())
+    }
+
     fn write_run(
         &mut self,
         encoder: &ffi::Encoder,
@@ -498,5 +546,44 @@ fn records_commands(command: &Command) -> bool {
         | Command::CopyTexture { .. }
         | Command::Present { .. } => true,
         _ => false,
+    }
+}
+
+/// Returns a valid 16-byte transparent-black block for compressed image
+/// zero-initialization via `vkCmdCopyBufferToImage` (LLP 1226.001 D1).
+pub(crate) fn zero_compressed_block(format: Format) -> &'static [u8; 16] {
+    /// Valid 2D LDR ASTC void-extent block decoding to transparent black `[0, 0, 0, 0]`.
+    const ASTC_ZERO_BLOCK: [u8; 16] = [
+        0xFC, 0xFD, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    /// Valid BC7 mode 6 block decoding to transparent black `[0, 0, 0, 0]`.
+    const BC7_ZERO_BLOCK: [u8; 16] = [0xC0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    match format {
+        Format::Bc7RgbaUnorm | Format::Bc7RgbaUnormSrgb => &BC7_ZERO_BLOCK,
+        _ => &ASTC_ZERO_BLOCK,
+    }
+}
+
+#[cfg(test)]
+mod compressed_zero_init_tests {
+    use super::*;
+
+    #[test]
+    fn compressed_formats_select_valid_block_buffer_zero_blocks() {
+        assert!(Format::Astc4x4Unorm.is_compressed());
+        assert!(Format::Astc4x4UnormSrgb.is_compressed());
+        assert!(Format::Astc8x8Unorm.is_compressed());
+        assert!(Format::Bc7RgbaUnorm.is_compressed());
+        assert!(!Format::Rgba8Unorm.is_compressed());
+        assert_eq!(
+            zero_compressed_block(Format::Astc4x4Unorm),
+            &[
+                0xFC, 0xFD, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0, 0, 0, 0, 0
+            ]
+        );
+        assert_eq!(
+            zero_compressed_block(Format::Bc7RgbaUnorm),
+            &[0xC0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        );
     }
 }

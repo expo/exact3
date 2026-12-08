@@ -621,6 +621,7 @@ dependencies = [
  "exact-game-audio",
  "exact-game-core",
  "exact-game-derive",
+ "exact-gpu-device",
 ]
 
 [[package]]

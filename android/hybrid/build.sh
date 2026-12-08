@@ -276,7 +276,11 @@ if [ -n "$world_game" ]; then
         exact-game-plant-life)
             cargo run --offline --manifest-path "$root/game/Cargo.toml" \
                 -p exact-game-plant-life --example bake_shaders -- \
-                --contract vulkan "$stage/assets/$world_game.shaders" --meta "$stage/bake.meta"
+                --bake-assets "$stage/assets/$world_game.assets"
+            cargo run --offline --manifest-path "$root/game/Cargo.toml" \
+                -p exact-game-plant-life --example bake_shaders -- \
+                --contract vulkan "$stage/assets/$world_game.shaders" \
+                --meta "$stage/bake.meta" --assets "$stage/assets/$world_game.assets"
             ;;
         exact-game-drift|exact-game-greybox)
             cargo run --offline --manifest-path "$root/game/Cargo.toml" \
@@ -399,6 +403,7 @@ fi
     --manifest "$stage/AndroidManifest.xml" \
     -A "$stage/assets" \
     -0 .shaders \
+    -0 .assets \
     -0 .name \
     -o "$stage/unsigned.apk"
 
