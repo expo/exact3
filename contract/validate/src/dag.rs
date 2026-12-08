@@ -39,8 +39,10 @@ pub enum EffectObs {
 pub struct BodyObs {
     pub return_val: NodeId,
     pub writes: BTreeMap<u32, NodeId>,
+    pub writes_mask: BTreeMap<u32, NodeId>,
     pub effects: Vec<(NodeId, EffectObs)>,
     pub write_allowlist_ok: bool,
+    pub post_store_load_ok: bool,
     pub instructions: usize,
     pub dag_nodes: usize,
 }
@@ -141,6 +143,40 @@ impl DagArena {
         merged
     }
 
+    pub fn merge_writes_mask(
+        &mut self,
+        cond: NodeId,
+        base: &BTreeMap<u32, NodeId>,
+        tw: &BTreeMap<u32, NodeId>,
+        ew: &BTreeMap<u32, NodeId>,
+    ) -> BTreeMap<u32, NodeId> {
+        let f = self.mk(DagNode::Bool(false));
+        let mut merged = BTreeMap::new();
+        let keys: BTreeSet<u32> = base
+            .keys()
+            .chain(tw.keys())
+            .chain(ew.keys())
+            .copied()
+            .collect();
+        for sid in keys {
+            let tm = tw
+                .get(&sid)
+                .or_else(|| base.get(&sid))
+                .copied()
+                .unwrap_or(f);
+            let em = ew
+                .get(&sid)
+                .or_else(|| base.get(&sid))
+                .copied()
+                .unwrap_or(f);
+            let m = self.mk_ternary(cond, tm, em);
+            if m != f {
+                merged.insert(sid, m);
+            }
+        }
+        merged
+    }
+
     fn unshared_weight(&self, node: &DagNode) -> usize {
         let s = match node {
             DagNode::Some(a) | DagNode::Unary(_, a) | DagNode::Field(a, _) => {
@@ -170,11 +206,20 @@ impl DagArena {
         if !b.write_allowlist_ok {
             return Err("VM body wrote slot outside declared action write allowlist".into());
         }
+        if !b.post_store_load_ok {
+            return Err("VM body executed LoadSlot after StoreSlot on the same slot".into());
+        }
         if a.return_val != b.return_val {
             return Err(format!(
                 "return mismatch: {:?} vs {:?}",
                 self.node(a.return_val),
                 self.node(b.return_val)
+            ));
+        }
+        if a.writes_mask != b.writes_mask {
+            return Err(format!(
+                "write presence mask mismatch: {:?} vs {:?}",
+                a.writes_mask, b.writes_mask
             ));
         }
         if a.writes != b.writes {

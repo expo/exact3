@@ -133,8 +133,10 @@ pub fn validate_plan_with_mode(
         let ast = eval_ast_expr(&mut arena, &ctx, &d.expr).map(|return_val| BodyObs {
             return_val,
             writes: BTreeMap::new(),
+            writes_mask: BTreeMap::new(),
             effects: vec![],
             write_allowlist_ok: true,
+            post_store_load_ok: true,
             instructions: 0,
             dag_nodes: arena.created,
         });
@@ -175,8 +177,10 @@ pub fn validate_plan_with_mode(
             eval_ast_stmts(&mut arena, &mut ctx, &a.body, cond, &mut effects).map(|()| BodyObs {
                 return_val: arena.mk(DagNode::Unit),
                 writes: ctx.slot_vals.clone(),
+                writes_mask: ctx.writes_mask.clone(),
                 effects,
                 write_allowlist_ok: true,
+                post_store_load_ok: true,
                 instructions: 0,
                 dag_nodes: arena.created,
             });
@@ -218,6 +222,7 @@ struct AstCtx<'a> {
     str_params: BTreeSet<u16>,
     locals: BTreeMap<String, NodeId>,
     slot_vals: BTreeMap<u32, NodeId>,
+    writes_mask: BTreeMap<u32, NodeId>,
 }
 
 impl<'a> AstCtx<'a> {
@@ -228,6 +233,7 @@ impl<'a> AstCtx<'a> {
             str_params,
             locals: BTreeMap::new(),
             slot_vals: BTreeMap::new(),
+            writes_mask: BTreeMap::new(),
         }
     }
     fn is_str(&self, arena: &DagArena, id: NodeId) -> bool {
@@ -262,6 +268,7 @@ fn eval_ast_stmts(
                     .ok_or_else(|| format!("unknown slot `{target}`"))?;
                 let v = eval_ast_expr(arena, ctx, expr)?;
                 ctx.slot_vals.insert(sid, v);
+                ctx.writes_mask.insert(sid, arena.mk(DagNode::Bool(true)));
             }
             Stmt::If {
                 cond,
@@ -269,14 +276,21 @@ fn eval_ast_stmts(
                 otherwise,
                 ..
             } => {
-                let (c, before) = (eval_ast_expr(arena, ctx, cond)?, ctx.slot_vals.clone());
+                let (c, before, before_m) = (
+                    eval_ast_expr(arena, ctx, cond)?,
+                    ctx.slot_vals.clone(),
+                    ctx.writes_mask.clone(),
+                );
                 let (tc, nc) = (arena.mk_and(pc, c), arena.mk_not(c));
                 eval_ast_stmts(arena, ctx, then, tc, eff)?;
                 let then_w = std::mem::replace(&mut ctx.slot_vals, before.clone());
+                let then_m = std::mem::replace(&mut ctx.writes_mask, before_m.clone());
                 let ec = arena.mk_and(pc, nc);
                 eval_ast_stmts(arena, ctx, otherwise, ec, eff)?;
                 let else_w = ctx.slot_vals.clone();
+                let else_m = ctx.writes_mask.clone();
                 ctx.slot_vals = arena.merge_writes(c, &before, &then_w, &else_w);
+                ctx.writes_mask = arena.merge_writes_mask(c, &before_m, &then_m, &else_m);
             }
             Stmt::Command { name, args, .. } => {
                 let vs = eval_ast_list(arena, ctx, args)?;
@@ -541,8 +555,10 @@ struct VmState {
     stack: Vec<NodeId>,
     locals: Vec<NodeId>,
     writes: BTreeMap<u32, NodeId>,
+    writes_mask: BTreeMap<u32, NodeId>,
     effects: Vec<(NodeId, EffectObs)>,
     allowlist_ok: bool,
+    post_store_load_ok: bool,
 }
 
 impl VmState {
@@ -584,6 +600,7 @@ fn eval_vm_body(
     };
     let mut st = VmState {
         allowlist_ok: true,
+        post_store_load_ok: true,
         ..VmState::default()
     };
     let t = arena.mk(DagNode::Bool(true));
@@ -591,8 +608,10 @@ fn eval_vm_body(
     Ok(BodyObs {
         return_val: st.stack.pop().unwrap_or_else(|| arena.mk(DagNode::Unit)),
         writes: st.writes,
+        writes_mask: st.writes_mask,
         effects: st.effects,
         write_allowlist_ok: st.allowlist_ok,
+        post_store_load_ok: st.post_store_load_ok,
         instructions: instrs.len(),
         dag_nodes: arena.created,
     })
@@ -615,12 +634,11 @@ fn exec_range(
                 st.push_mk(arena, DagNode::Some(v));
             }
             VmOp::LoadSlot(s) => {
-                let v = st
-                    .writes
-                    .get(s)
-                    .copied()
-                    .unwrap_or_else(|| arena.mk(DagNode::Slot(*s)));
-                st.stack.push(v);
+                // `Opcode::LoadSlot` always reads the pre-turn snapshot (`LLP 1228.001` D4.2).
+                if st.writes_mask.contains_key(s) {
+                    st.post_store_load_ok = false;
+                }
+                st.push_mk(arena, DagNode::Slot(*s));
             }
             VmOp::Field(f) => {
                 let v = st.pop()?;
@@ -654,6 +672,7 @@ fn exec_range(
                 let v = st.pop()?;
                 st.allowlist_ok &= vc.declared.is_empty() || vc.declared.contains(s);
                 st.writes.insert(*s, v);
+                st.writes_mask.insert(*s, arena.mk(DagNode::Bool(true)));
             }
             VmOp::Command(name, argc) => {
                 let vs = st.pop_n(*argc as usize)?;
@@ -725,9 +744,16 @@ fn exec_range(
                     .map(|(&a, &b)| arena.mk_ternary(cond, a, b))
                     .collect();
                 st.writes = arena.merge_writes(cond, &st.writes, &st_t.writes, &st_e.writes);
+                st.writes_mask = arena.merge_writes_mask(
+                    cond,
+                    &st.writes_mask,
+                    &st_t.writes_mask,
+                    &st_e.writes_mask,
+                );
                 st.effects.extend(st_t.effects);
                 st.effects.extend(st_e.effects);
                 st.allowlist_ok &= st_t.allowlist_ok && st_e.allowlist_ok;
+                st.post_store_load_ok &= st_t.post_store_load_ok && st_e.post_store_load_ok;
                 i = join_idx;
                 continue;
             }

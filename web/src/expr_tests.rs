@@ -931,3 +931,48 @@ fn negative_literals_under_sub_and_neg_are_parenthesized() {
         "(-(-0))"
     );
 }
+
+#[test]
+fn str_lits_multi_literal_match_lowers_cleanly_in_expr_and_lowering() {
+    let make_src = |init: &str| {
+        format!(
+            r#"
+component App {{
+  state status: enum<"a", "b", "c"> = "{init}"
+  derive label = match status {{
+    case "a" | "b" => "ab"
+    case "c" => "c"
+  }}
+  view {{
+    text(label, testId="out")
+  }}
+}}
+"#
+        )
+    };
+    let plan = contract::compile(&make_src("a")).expect("compile multi-literal match");
+    let derive_code = plan
+        .derives
+        .iter()
+        .find(|d| plan.str(d.name) == "label")
+        .expect("label derive")
+        .body;
+    let web_plan = crate::plan::Plan::new(&plan);
+    let expr_js = crate::expr::lower(&web_plan, derive_code, &crate::expr::Scope::default())
+        .expect("web/src/expr.rs must lower multi-literal StrLits match");
+    let fast_js = crate::lowering::lower(&web_plan, derive_code)
+        .expect("web/src/lowering.rs must lower multi-literal StrLits match")
+        .value
+        .js();
+    assert!(!expr_js.is_empty() && !fast_js.is_empty());
+
+    // Evaluate end-to-end on CoreEngine across literal 1, literal 2, and miss.
+    for (input, expected) in [("a", "ab"), ("b", "ab"), ("c", "c")] {
+        let got = engine(&make_src(input), &["out".to_string()]);
+        assert_eq!(
+            got.get("out").map(String::as_str),
+            Some(expected),
+            "input={input}"
+        );
+    }
+}

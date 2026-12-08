@@ -114,6 +114,24 @@ pub(crate) fn classify_subject(
     }
 }
 
+fn emit_str_lits_or(l: &mut Lowerer<'_>, asm: &mut Asm, slot: u16, lits: &[String]) {
+    let sid = l.b.str(&lits[0]);
+    asm.load_local(slot);
+    asm.str(sid);
+    asm.simple(Opcode::Eq);
+    if lits.len() == 1 {
+        return;
+    }
+    let else_lbl = asm.label();
+    let done_lbl = asm.label();
+    asm.jump_if_false(else_lbl);
+    asm.bool(true);
+    asm.jump(done_lbl);
+    asm.place(else_lbl);
+    emit_str_lits_or(l, asm, slot, &lits[1..]);
+    asm.place(done_lbl);
+}
+
 /// Emit bytecode leaving a `bool` on top of the stack indicating whether `pattern` matches `kind`.
 /// For `TaggedEnum`/`StringEnum`, `load_subject` emits bytecode pushing the subject value onto the stack.
 pub(crate) fn emit_pattern_cond(
@@ -140,21 +158,23 @@ pub(crate) fn emit_pattern_cond(
                 asm.bool(false);
                 return Ok(());
             }
-            let matched = asm.label();
-            let done = asm.label();
-            for lit in lits {
+            if lits.len() == 1 {
                 load_subject(l, asm, scope, locals)?;
-                let sid = l.b.str(lit);
+                let sid = l.b.str(&lits[0]);
                 asm.str(sid);
                 asm.simple(Opcode::Eq);
-                asm.simple(Opcode::Not);
-                asm.jump_if_false(matched);
+                return Ok(());
             }
-            asm.bool(false);
-            asm.jump(done);
-            asm.place(matched);
-            asm.bool(true);
-            asm.place(done);
+            // Bind the subject once and emit strictly nested 1-to-1 SCNF value diamonds
+            // (`s == l_0 ? true : (s == l_1 ? true : ... : s == l_{n-1})`) so every
+            // `JumpIfFalse` pairs with one `Jump` (`LLP 1228.001` D3.1).
+            load_subject(l, asm, scope, locals)?;
+            asm.bind_local();
+            let slot = *locals;
+            *locals += 1;
+            emit_str_lits_or(l, asm, slot, lits);
+            *locals -= 1;
+            asm.drop_local();
             Ok(())
         }
         MatchPattern::Variant { variant, .. } => match kind {

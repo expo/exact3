@@ -1057,6 +1057,9 @@ check = "cargo test -p exact-session-verify --test s4_protocol_validate_scene"
 seeded = "cargo test -p exact-session-verify --test s4_protocol_validate_scene d5a_"
 interface = "contract/validate/src/lib.rs"
 ceiling = 900
+grow = [
+  [62, "Enforce snapshot LoadSlot, per-slot store-presence mask DAGs, and post-store-load checks in contract/validate (LLP 1228.001 D4)."],
+]
 
 [[piece]]
 path = "sync"

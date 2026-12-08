@@ -466,6 +466,90 @@ component Counter
 }
 
 #[test]
+fn d5a_snapshot_load_slot_and_phantom_store_mask_seeds() {
+    use exact_plan::{asm::Asm, builder::PlanBuilder, Opcode, SlotsId, TypeKind};
+
+    // Seed 1: `VmOp::LoadSlot` MUST read pre-turn snapshot (`Slot(x)`), NEVER `st.writes`.
+    // AST has sequential `x = 1; y = x` (so AST oracle expects `y = 1`), while VM bytecode
+    // emits `StoreSlot(x, 1); LoadSlot(x); StoreSlot(y)` which at runtime writes snapshot `x` to `y`!
+    let seq_src = r#"
+component SeqBug
+  state x = 0
+  state y = 0
+  action run
+    x = 1
+    y = x
+  view
+    text `${y}`
+"#;
+    let seq_file = contract_syntax::parse(seq_src).unwrap();
+    let seq_expanded = contract_syntax::expand(&seq_file).unwrap();
+    let mut b = PlanBuilder::new(0, 1);
+    let num_ty = b.primitive(TypeKind::Number);
+    let mut z = Asm::new();
+    z.number(0.0);
+    let z = b.code(z);
+    let sx = b.slot("x", num_ty, z);
+    let sy = b.slot("y", num_ty, z);
+    let mut buggy_body = Asm::new();
+    buggy_body.number(1.0).store_slot(sx).load_slot(sx).store_slot(sy);
+    let buggy_code = b.code(buggy_body);
+    let act = b.action("run", &[], &[sx, sy], buggy_code);
+    let _ = act;
+    let buggy_plan = b.finish().unwrap();
+    let seq_report = validate_plan(&seq_file, &seq_expanded, &buggy_plan);
+    assert!(
+        seq_report
+            .verdicts
+            .iter()
+            .any(|v| matches!(v, BodyVerdict::Mismatch { body, .. } if body == "action run")),
+        "StoreSlot(x); LoadSlot(x); StoreSlot(y) MUST be rejected as Mismatch (snapshot LoadSlot): {seq_report:?}"
+    );
+
+    // Seed 2: Phantom self-write on untaken branch (`if flag { x = x + 1 } else { StoreSlot(x, LoadSlot(x)) }`)
+    // produces the identical value DAG `ite(flag, x + 1, Slot(x))` as `if flag { x = x + 1 }`,
+    // so ONLY a per-slot store-presence mask DAG catches the phantom store on `!flag`!
+    let cond_src = r#"
+component PhantomStore
+  state x = 0
+  action inc(flag: bool)
+    if flag
+      x = x + 1
+  view
+    text `${x}`
+"#;
+    let cond_file = contract_syntax::parse(cond_src).unwrap();
+    let cond_expanded = contract_syntax::expand(&cond_file).unwrap();
+    let mut b2 = PlanBuilder::new(0, 1);
+    let num_ty2 = b2.primitive(TypeKind::Number);
+    let bool_ty2 = b2.primitive(TypeKind::Bool);
+    let mut z2 = Asm::new();
+    z2.number(0.0);
+    let z2 = b2.code(z2);
+    let sx2 = b2.slot("x", num_ty2, z2);
+    let mut phantom = Asm::new();
+    let else_lbl = phantom.label();
+    let end_lbl = phantom.label();
+    phantom.load_param(0).jump_if_false(else_lbl);
+    phantom.load_slot(sx2).number(1.0).op(Opcode::Add, &[]).store_slot(sx2).jump(end_lbl);
+    phantom.place(else_lbl);
+    phantom.load_slot(sx2).store_slot(sx2);
+    phantom.place(end_lbl);
+    let phantom_code = b2.code(phantom);
+    let _ = b2.action("inc", &[("flag", bool_ty2)], &[sx2], phantom_code);
+    let _ = SlotsId(0);
+    let phantom_plan = b2.finish().unwrap();
+    let phantom_report = validate_plan(&cond_file, &cond_expanded, &phantom_plan);
+    assert!(
+        phantom_report
+            .verdicts
+            .iter()
+            .any(|v| matches!(v, BodyVerdict::Mismatch { body, .. } if body == "action inc")),
+        "phantom self-write on untaken branch MUST be caught by store-presence mask DAG: {phantom_report:?}"
+    );
+}
+
+#[test]
 fn d5b_hostless_snapshot_hit_occlusion_modal_focus_and_quiet_scroll_advisory() {
     // 1. Unoccluded visible button passes 5-point `Snapshot::hit` reachability.
     let clean_src = r#"
