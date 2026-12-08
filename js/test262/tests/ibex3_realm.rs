@@ -12,7 +12,7 @@ use exact_js_test262::ibex3::{compile_with, Ibex3, Realm, Unit};
 use exact_js_test262::run::{judge, State};
 use exact_js_test262::suite::Dir;
 use exact_js_test262::{Called, Engine, Failure, Kind, Limits, Phase, Profile, Program, Refused};
-use exact_js_vm_api::Thrown;
+use exact_js_test262::vm_api::Thrown;
 use std::path::{Path, PathBuf};
 
 /// A suite tree with the sample's harness and one file per `(path, text)`
