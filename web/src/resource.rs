@@ -1369,7 +1369,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         } else {
             String::new()
         };
-        js.push_str(&format!("{{{source}value:{initial},pending:false,failed:false,failure:null,gate:()=>{},decode:v=>{},request:()=>{request}}},",gate.first().map(String::as_str).unwrap_or("true"),decode(plan,r.ty,&sources::selected(plan,fetch.pointer,"v"),extended.then(|| plan.str(r.name)))?));
+        js.push_str(&format!("{{{source}value:{initial},pending:false,failed:false,failure:null,gate:{},decode:v=>{},request:()=>{request}}},",crate::mutation::resource_gate(&gate,&initial),decode(plan,r.ty,&sources::selected(plan,fetch.pointer,"v"),extended.then(|| plan.str(r.name)))?));
         let key = format!("resource {id}");
         if !census.drops(&key) {
             census.record(key, "script");

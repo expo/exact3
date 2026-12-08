@@ -384,7 +384,7 @@ pub(crate) fn script(
             .iter()
             .map(|a| expr(plan, plan.arg(a).expr))
             .collect::<Checked<Vec<_>>>()?;
-        js.push_str(&format!("{{value:{},pending:false,failed:false,failure:null,active:null,gate:()=>{},request:()=>requestFor({source},[{args}]),decode:v=>{},source:{},origin:{}}},",initial,gates.first().map_or("true",String::as_str),crate::admission::auth::seen(plan,row,decode(plan,row.ty,&crate::resource::sources::selected(plan,plan.fetches[source].pointer,"v"),Some(plan.str(row.name)))?),quote(plan.str(row.source)),quote(plan.str(plan.fetches[source].origin))));
+        js.push_str(&format!("{{value:{},pending:false,failed:false,failure:null,active:null,gate:{},request:()=>requestFor({source},[{args}]),decode:v=>{},source:{},origin:{}}},",initial,resource_gate(&gates,&initial),crate::admission::auth::seen(plan,row,decode(plan,row.ty,&crate::resource::sources::selected(plan,plan.fetches[source].pointer,"v"),Some(plan.str(row.name)))?),quote(plan.str(row.source)),quote(plan.str(plan.fetches[source].origin))));
         let key = format!("resource {i}");
         if !census.drops(&key) {
             census.record(key, "script");
@@ -1291,7 +1291,7 @@ pub(crate) fn request(plan: &Plan, f: &exact_plan::FetchesRow) -> Checked<String
 
 #[path = "mutation_gates.rs"]
 mod gates;
-pub(crate) use gates::{can_cycle_gates, guard_gates, guarded};
+pub(crate) use gates::{can_cycle_gates, guard_gates, guarded, keyed_gate, resource_gate};
 
 fn late_checkpoint(template: &str, late: bool) -> Checked<String> {
     let (save, restore) = if late {

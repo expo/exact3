@@ -433,10 +433,17 @@ pub(super) fn subst_outcome_subject<T: SubstitutionValue>(
     o: &OutcomeSubject,
     s: &mut Subst<'_, T>,
 ) -> Box<OutcomeSubject> {
-    let name = s
-        .resource_name(&o.name)
-        .map(str::to_owned)
-        .unwrap_or_else(|| o.name.clone());
+    // A lifted route resource by its lifted name; otherwise the name the
+    // subject itself is renamed to, so a child's own mutation or resource
+    // matched by outcome names the root row its use owns (`saved#2`).
+    let name = match s.resource_name(&o.name) {
+        Some(lifted) => lifted.to_owned(),
+        None => match s.get(&o.name) {
+            Some(Replacement::Name(name)) => name.to_owned(),
+            Some(Replacement::Expr(Expr::Ident(name, _))) => name.clone(),
+            _ => o.name.clone(),
+        },
+    };
     let gate = o.gate.as_deref().map(|g| Box::new(subst_expr(g, s)));
     Box::new(OutcomeSubject {
         name,

@@ -192,8 +192,12 @@ public final class ExactMediaSession: ExactMediaAudioSlice, Sendable {
     #endif
   }
 
-  public func stopAudioRecording() async throws -> RecordingOutput {
+  public func stopAudioRecording(
+    context _: CallContext,
+    args: ExactMedia_StopAudioRecordingArgs
+  ) async throws -> RecordingOutput {
     try ensureAlive()
+    try args.validate()
     #if canImport(AVFoundation) && !os(tvOS)
       let (recorder, startedNs, heldSession) = try lock.withLock {
         st -> (RecorderBox?, UInt64, Bool) in

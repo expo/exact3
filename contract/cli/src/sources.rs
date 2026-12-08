@@ -198,9 +198,12 @@ pub(crate) fn load_partial(
     #[cfg(test)]
     LOADS.with(|loads| loads.set(loads.get() + 1));
     let root_key = path.canonicalize().unwrap_or_else(|_| {
+        let parent = crate::entry_parent(path)
+            .ok()
+            .unwrap_or_else(|| app_root.to_path_buf());
         path.file_name()
-            .map(|name| app_root.join(name))
-            .unwrap_or_else(|| app_root.to_path_buf())
+            .map(|name| parent.join(name))
+            .unwrap_or(parent)
     });
     let mut loader = Loader::new(app_root, path, path.to_path_buf(), src, &root_key);
     let authored = loader.load_source(&root_key, src, 0);

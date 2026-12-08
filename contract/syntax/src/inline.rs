@@ -458,6 +458,7 @@ fn expand_prepared(
         fill: None,
         arms: Vec::new(),
         gates: Vec::new(),
+        binders: Vec::new(),
         tabs: false,
         next_tag: 1,
         region_instances: BTreeMap::new(),
@@ -562,9 +563,12 @@ struct Ctx<'a> {
     /// The region arms enclosing the current site, outermost first.
     arms: Vec<Owner>,
     /// Beside `arms`, what shows each arm, read in the root's scope: an
-    /// `if`'s condition or its negation. `None` for a row, a `match` arm or a
-    /// tab panel, whose showing no root expression states.
+    /// `if`'s condition or its negation, or a view `match` arm's pattern
+    /// ([`vnext::inline_match_arms`]). `None` for a row, an optional `match`
+    /// arm or a tab panel, whose showing no root expression states.
     gates: Vec<Option<Expr>>,
+    /// The names the enclosing view `match` arms bind.
+    binders: Vec<String>,
     /// Whether the current site lies between a navigation root and its
     /// routes, where a `tabpanel` is a tab built when first selected.
     tabs: bool,

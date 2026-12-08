@@ -1,0 +1,25 @@
+check = "cargo test -p exact-module-registry --test betapkg_s2_android -- --ignored"
+builds = "Compiles Android Beta Kotlin slices with K2JVMCompiler and runs Robolectric unit tests and W1 seeds."
+hourly_seconds = 90.0
+
+gate = false
+daily = true
+platform = "macos"
+
+package = "exact-module-registry"
+
+paths = [
+  "modules/android-runtime",
+  "modules/packages/auth-session/android",
+  "modules/packages/background/android",
+  "modules/packages/local-auth/android",
+  "modules/packages/media/android",
+  "modules/packages/notifications/android",
+  "modules/packages/oauth/android",
+  "modules/packages/photos/android",
+  "modules/packages/sign-in/android",
+  "modules/packages/webview/android",
+  "modules/registry/tests/betapkg_s2_android.rs",
+]
+
+reason = "Run the Android Beta Kotlin compilation, Robolectric tests, and W1 mutation seeds in the daily tier."

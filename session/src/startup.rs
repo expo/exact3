@@ -59,7 +59,7 @@ fn prepare(
     mode: CompileMode,
     carriers: &AppCarriers,
 ) -> Result<AppPlan, String> {
-    let entry = app.join("app.contract");
+    let entry = crate::test_driver::entry(app);
     let compiled = match mode {
         CompileMode::Development => contract::compile_path_mapped(&entry),
         CompileMode::Verification => contract::compile_path_for_verification(&entry),

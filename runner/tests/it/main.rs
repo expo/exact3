@@ -9,6 +9,7 @@ mod canvas2d;
 mod change_tasks;
 mod children;
 mod collection_uses;
+mod component_match_arms;
 mod component_owned_scope;
 mod component_requests;
 mod declared_source;

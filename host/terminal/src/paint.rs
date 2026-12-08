@@ -725,6 +725,7 @@ fn paint_field(
     meta: Option<&TerminalNodeMeta>,
 ) {
     let secure = meta.is_some_and(|m| m.secure);
+    let multiline = meta.is_some_and(|m| m.semantic_tag.as_deref() == Some("textarea"));
     let raw_val = ctx
         .override_text
         .get(&node_id)
@@ -750,6 +751,110 @@ fn paint_field(
     };
 
     let clusters: Vec<&str> = display.graphemes(true).collect();
+    let width = rect.w.max(1) as usize;
+
+    if multiline {
+        struct FieldLine {
+            start: usize,
+            end: usize,
+            hard_break: bool,
+        }
+        let widths: Vec<usize> = clusters
+            .iter()
+            .map(|g| {
+                if *g == "\n" || *g == "\r" || *g == "\r\n" {
+                    0
+                } else {
+                    UnicodeWidthStr::width(*g).clamp(1, 2)
+                }
+            })
+            .collect();
+        let mut lines: Vec<FieldLine> = Vec::new();
+        let mut line_start = 0usize;
+        let mut col = 0usize;
+        let mut idx = 0usize;
+        while idx < clusters.len() {
+            let g = clusters[idx];
+            if g == "\n" || g == "\r" || g == "\r\n" {
+                lines.push(FieldLine {
+                    start: line_start,
+                    end: idx,
+                    hard_break: true,
+                });
+                idx += 1;
+                line_start = idx;
+                col = 0;
+                continue;
+            }
+            let w = widths[idx];
+            if col > 0 && col + w > width {
+                lines.push(FieldLine {
+                    start: line_start,
+                    end: idx,
+                    hard_break: false,
+                });
+                line_start = idx;
+                col = 0;
+            }
+            col += w;
+            idx += 1;
+        }
+        lines.push(FieldLine {
+            start: line_start,
+            end: clusters.len(),
+            hard_break: false,
+        });
+
+        let caret_cluster = if focused && !showing_placeholder {
+            ctx.caret.min(clusters.len())
+        } else {
+            0
+        };
+        let mut caret_row = 0usize;
+        let mut caret_col_cells = 0usize;
+        if focused && !showing_placeholder {
+            for (r, line) in lines.iter().enumerate() {
+                if caret_cluster < line.end
+                    || (caret_cluster == line.end && (line.hard_break || r + 1 == lines.len()))
+                {
+                    caret_row = r;
+                    caret_col_cells = widths[line.start..caret_cluster].iter().sum();
+                    break;
+                }
+            }
+        }
+
+        let visible_rows = rect.h.max(1) as usize;
+        let scroll_y = if focused && caret_row >= visible_rows {
+            caret_row + 1 - visible_rows
+        } else {
+            0
+        };
+
+        for (vis_r, line) in lines.iter().skip(scroll_y).take(visible_rows).enumerate() {
+            let y = rect.y + vis_r as i32;
+            let mut cx = rect.x;
+            for i in line.start..line.end {
+                let w = widths[i];
+                if cx + w as i32 > rect.x + rect.w {
+                    break;
+                }
+                out.grid.put(cx, y, clusters[i], w, style, clip);
+                cx += w as i32;
+            }
+        }
+
+        if focused {
+            let cy = rect.y + caret_row.saturating_sub(scroll_y) as i32;
+            let cx =
+                (rect.x + caret_col_cells as i32).clamp(rect.x, (rect.x + rect.w - 1).max(rect.x));
+            if clip.contains(cx, cy) {
+                out.grid.cursor = Some((cx as usize, cy as usize));
+            }
+        }
+        return;
+    }
+
     let widths: Vec<usize> = clusters
         .iter()
         .map(|g| UnicodeWidthStr::width(*g).clamp(1, 2))
@@ -759,7 +864,6 @@ fn paint_field(
     } else {
         0
     };
-    let width = rect.w.max(1) as usize;
     let mut scroll_x = 0usize;
     if focused {
         let mut cells_before: usize = widths[..caret_cluster].iter().sum();

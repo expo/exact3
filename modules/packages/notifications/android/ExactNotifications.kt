@@ -222,6 +222,7 @@ class ExactNotificationsSession(
 
         rwLock.read {
             check(!destroyed) { "ExactNotificationsSession($sessionId) is destroyed" }
+            requireDeliverable(reminder.channelId)
 
             val tapPending = tapPendingIntent(context, requestCode, tapUri?.toString(), tapActivityClass.name) {
                 putExtra("exact.notificationId", reminder.id)
@@ -281,6 +282,31 @@ class ExactNotificationsSession(
                 synchronized(stateMonitor) {
                     deliveredTags.add(tag)
                 }
+            }
+        }
+    }
+
+    /**
+     * Refuses before anything is stored or posted when the OS would drop the reminder: Android
+     * discards a post while the app's notifications are off (on API 33+, until
+     * `POST_NOTIFICATIONS` is granted), when the channel is missing or blocked, or when the
+     * channel's group is blocked, and reports nothing.
+     */
+    private fun requireDeliverable(channelId: String) {
+        check(NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+            "PermissionDenied: notifications are off for this app; request " +
+                "android.permission.POST_NOTIFICATIONS (API 33+) or enable them in Settings"
+        }
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channel = manager.getNotificationChannel(channelId)
+            ?: throw IllegalArgumentException("InvalidChannel: notification channel $channelId does not exist")
+        check(channel.importance != NotificationManager.IMPORTANCE_NONE) {
+            "PermissionDenied: notification channel $channelId is blocked; enable it in Settings"
+        }
+        val groupId = channel.group
+        if (groupId != null) {
+            check(manager.getNotificationChannelGroup(groupId)?.isBlocked != true) {
+                "PermissionDenied: notification channel group $groupId for channel $channelId is blocked; enable it in Settings"
             }
         }
     }

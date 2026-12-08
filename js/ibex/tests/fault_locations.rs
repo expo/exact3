@@ -7,8 +7,7 @@ use exact_js_api::{BytecodeFormat, CompiledModule, EngineConfig, JsEngine, Runti
 use exact_js_ibex::IbexEngine;
 use exact_js_ibex_compile::{compile_module, compile_module_graph};
 use exact_plan::Value as PlanValue;
-use ibex_bc::format::FUNC_META_SIZE;
-use ibex_bc::{FUNC_DEBUG_ENTRY_SIZE, IBC_FLAG_DEBUG_FUNC_FILE, IBC_FLAG_HAS_DEBUG};
+use ibex_bc::{verify_module_header, IBC_FLAG_DEBUG_FUNC_FILE, IBC_FLAG_HAS_DEBUG};
 use ibex_compile::{compile_module_with_exports, CompileOptions};
 
 const LOGIC: &str = r#"function innerBoom(label: string): never {
@@ -185,9 +184,11 @@ fn a_module_without_its_line_table_is_refused_by_the_location_check() {
         .unwrap()
         .bytes
         .to_vec();
-    let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
-    let functions_end = word(48) + word(8) * FUNC_META_SIZE;
-    bytes.truncate(functions_end);
+    let debug = verify_module_header(&bytes)
+        .unwrap()
+        .debug_section_off()
+        .expect("the module has a debug section");
+    bytes.truncate(debug);
     let flags =
         u16::from_le_bytes([bytes[6], bytes[7]]) & !(IBC_FLAG_HAS_DEBUG | IBC_FLAG_DEBUG_FUNC_FILE);
     bytes[6..8].copy_from_slice(&flags.to_le_bytes());
@@ -235,10 +236,24 @@ fn a_graph_frame_naming_the_entry_file_is_refused_by_the_location_check() {
     let flags = u16::from_le_bytes([bytes[6], bytes[7]]);
     assert_eq!(flags & IBC_FLAG_DEBUG_FUNC_FILE, IBC_FLAG_DEBUG_FUNC_FILE);
     let functions = word(&bytes, 8);
-    let index = word(&bytes, 48) + functions * FUNC_META_SIZE + 8;
+    let debug = verify_module_header(&bytes)
+        .unwrap()
+        .debug_section_off()
+        .unwrap();
+    // The debug section is a source string id, the line stream's length (its top bit for
+    // four-byte offsets), one offset into the stream per function and one past the last when
+    // the stream is not empty, then a word per function: its source file + 1, where 0 falls
+    // back to the module's file.
+    let stream = word(&bytes, debug + 4) as u32;
+    let stride = if stream & (1 << 31) != 0 { 4 } else { 2 };
+    let offsets = if stream & !(1 << 31) == 0 {
+        0
+    } else {
+        (functions + 1) * stride
+    };
+    let files = debug + 8 + offsets;
     for function in 0..functions {
-        // Entry `(start, count, source file + 1)`: 0 falls back to the module's file.
-        let at = index + function * FUNC_DEBUG_ENTRY_SIZE + 8;
+        let at = files + function * 4;
         bytes[at..at + 4].copy_from_slice(&0u32.to_le_bytes());
     }
     let module = CompiledModule {

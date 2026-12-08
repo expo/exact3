@@ -63,8 +63,8 @@ class ExactWebViewPartitionedSession(
 
     /**
      * Clears cookies and storage for a persistent `(appId, partitionId)` on sign-out.
-     * Returns once the cookie removal has completed and been flushed to disk; with
-     * `deleteProfile`, the profile is then deleted.
+     * Returns once the cookie removal has completed and been flushed to disk. With
+     * `deleteProfile`, the profile and its data are deleted instead, or nothing changes.
      */
     suspend fun clearPartition(
         callerAppId: String,
@@ -78,15 +78,17 @@ class ExactWebViewPartitionedSession(
         withContext(Dispatchers.Main) {
             checkLive()
             val store = ProfileStore.getInstance()
-            val profile: Profile = store.getProfile(name) ?: return@withContext
-            val cookies = profile.cookieManager
-            suspendCancellableCoroutine { cont ->
-                cookies.removeAllCookies { cont.resume(Unit) }
-            }
-            cookies.flush()
-            profile.webStorage.deleteAllData()
+            if (name !in store.allProfileNames) return@withContext
             if (deleteProfile) {
-                store.deleteProfile(name)
+                // `getProfile` loads the profile, and WebView refuses to delete a loaded one.
+                deleteReleasedPartition(partitionId) { store.deleteProfile(name) }
+                return@withContext
+            }
+            val profile: Profile = store.getProfile(name) ?: return@withContext
+            suspendCancellableCoroutine { cont ->
+                clearProfileBrowsingData(profile) {
+                    if (cont.isActive) cont.resume(Unit)
+                }
             }
         }
     }

@@ -331,6 +331,33 @@ pub fn schema() -> ModuleSchema {
                 doc: "Start audio-only recording without touching camera slice.".into(),
             },
             OperationDecl {
+                name: "stopAudioRecording".into(),
+                slice: "audio".into(),
+                affinity: ExecutionAffinity::Pool,
+                sync_from_owner: false,
+                args: vec![],
+                result: TypeRef::Named {
+                    name: "RecordingOutput".into(),
+                },
+                errors: vec![
+                    "NotRecording".into(),
+                    "DurationExceeded".into(),
+                    "PayloadTooLarge".into(),
+                ],
+                resources: vec![ResourceKey::new(PACKAGE_ID, "microphone")],
+                coordinators: vec!["audio-capture-session".into()],
+                contention: ContentionPolicy::Busy,
+                retain_lease_across_callbacks: false,
+                callbacks: vec![],
+                durable: None,
+                grants: vec![GrantSpec::Capability {
+                    name: "media.microphone".into(),
+                }],
+                requires_user_activation: false,
+                requires_foreground: false,
+                doc: "Stop the session's audio recording and return its metadata.".into(),
+            },
+            OperationDecl {
                 name: "takePhoto".into(),
                 slice: "camera".into(),
                 affinity: ExecutionAffinity::Pool,
@@ -424,7 +451,7 @@ impl L1Reducer for MediaReducer {
         &self,
         state: &ReducerState,
         input: &ReducerInput,
-        _env: &StepEnv,
+        env: &StepEnv,
     ) -> (ReducerState, Vec<ReducerEffect>) {
         let mut next = state.clone();
         match input {
@@ -433,12 +460,58 @@ impl L1Reducer for MediaReducer {
                 operation,
                 ..
             } if operation == "startAudioRecording" => {
-                next.session["recording"] = json!(true);
+                let result = if next.session["recording"] == json!(true) {
+                    Err("AlreadyRecording".to_string())
+                } else {
+                    next.session["recording"] = json!(true);
+                    next.session["startedAtMs"] = json!(env.now_ms);
+                    Ok(Json::Null)
+                };
                 (
                     next,
                     vec![ReducerEffect::Reply {
                         request_id: *request_id,
-                        result: Ok(Json::Null),
+                        result,
+                    }],
+                )
+            }
+            ReducerInput::Call {
+                request_id,
+                operation,
+                ..
+            } if operation == "stopAudioRecording" => {
+                let result = if next.session["recording"] == json!(true) {
+                    let started = next.session["startedAtMs"].as_u64().unwrap_or(env.now_ms);
+                    let duration = env.now_ms.saturating_sub(started);
+                    next.session["recording"] = json!(false);
+                    match env.target {
+                        Target::Web => {
+                            if duration > crate::native::MAX_RECORDING_DURATION_MS {
+                                Err("DurationExceeded".to_string())
+                            } else {
+                                Ok(json!({
+                                    "durationMs": duration,
+                                    "fragmentedMp4": true,
+                                }))
+                            }
+                        }
+                        Target::Android => Ok(json!({
+                            "durationMs": duration.min(crate::native::MAX_RECORDING_DURATION_MS),
+                            "fragmentedMp4": false,
+                        })),
+                        _ => Ok(json!({
+                            "durationMs": duration.min(crate::native::MAX_RECORDING_DURATION_MS),
+                            "fragmentedMp4": true,
+                        })),
+                    }
+                } else {
+                    Err("NotRecording".to_string())
+                };
+                (
+                    next,
+                    vec![ReducerEffect::Reply {
+                        request_id: *request_id,
+                        result,
                     }],
                 )
             }

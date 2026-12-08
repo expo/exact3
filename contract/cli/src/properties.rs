@@ -101,3 +101,100 @@ pub fn tests(src: &str) -> Result<Vec<TestDecl>, CompileError> {
         })
         .collect())
 }
+
+/// The root of a file `exact test <file>` runs standalone (LLP 1191 S4b):
+/// a file that declares a component is a component under test, its first
+/// component the root, mounted with no use to pass it props. `None` for a
+/// file that declares none, a test file run against the app. A root that
+/// takes props is refused: nothing would pass them.
+pub fn standalone_root(src: &str) -> Result<Option<String>, CompileError> {
+    let file = contract_syntax::parse(src)?;
+    let Some(root) = file.components.first() else {
+        return Ok(None);
+    };
+    let Some(first) = root.props.first() else {
+        return Ok(Some(root.name.clone()));
+    };
+    let props: Vec<String> = root.props.iter().map(|p| format!("`{}`", p.name)).collect();
+    Err(CompileError {
+        pass: "analyze",
+        id: "analyze-root-props".into(),
+        message: format!(
+            "`{}` takes props ({}), and a component tested standalone has no use to pass them: start each from a `state` instead, or test it through a component placed first in the file that uses it",
+            root.name,
+            props.join(", ")
+        ),
+        span: first.span,
+        file: None,
+        related: Box::new([]),
+    })
+}
+
+/// The app a file in directory `dir` (canonical) belongs to: the nearest of
+/// `dir` and its ancestors that holds an `app.contract`. A component file
+/// compiled alone inside an app (`exact test components/Card.contract`)
+/// is bounded by, and reads its `use … from "../shared/…"` within, that
+/// app, as it is when the app compiles it; with no app around it, its own
+/// directory bounds it.
+pub(crate) fn enclosing_app(dir: &Path) -> Option<std::path::PathBuf> {
+    let mut found = dir.ancestors().filter(|d| d.join("app.contract").is_file());
+    found.next().map(Path::to_path_buf)
+}
+
+#[cfg(test)]
+mod entry_boundary_tests {
+    struct TempDir(std::path::PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn missing_and_unsaved_nested_entries_keep_their_own_parent_directory() {
+        let dir = std::env::temp_dir().join(format!("exact-entry-boundary-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let _guard = TempDir(dir.clone());
+        let root = dir.canonicalize().unwrap();
+        std::fs::write(
+            root.join("app.contract"),
+            "component App\n  view\n    text \"app\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("Card.contract"),
+            "component Card\n  view\n    text \"wrong root card\"\n",
+        )
+        .unwrap();
+        std::fs::create_dir(root.join("components")).unwrap();
+        std::fs::create_dir(root.join("shared")).unwrap();
+        std::fs::write(
+            root.join("shared/Badge.contract"),
+            "component Badge\n  view\n    text \"badge\"\n",
+        )
+        .unwrap();
+
+        let missing = root.join("components/Card.contract");
+        let app_root = crate::app_root(&missing).unwrap();
+        assert_eq!(app_root, root);
+        // A missing nested entry must not read an unrelated same-named file at the app root.
+        let err = crate::sources::read_entry_source(&app_root, &missing)
+            .err()
+            .expect("missing components/Card.contract must be refused");
+        assert_eq!(err.id, "contract-use-unreadable", "{err:?}");
+
+        // An unsaved nested entry resolves relative imports from components/, bounded by root.
+        let unsaved =
+            "use Badge from \"../shared/Badge.contract\"\ncomponent Card\n  view\n    Badge()\n";
+        let mut refused = crate::sources::Refused::default();
+        let (file, _) = crate::sources::load_partial(&missing, unsaved, &app_root, &mut refused)
+            .expect("unsaved nested entry must resolve ../shared/Badge.contract from components/");
+        assert!(refused.errors.is_empty(), "{:?}", refused.errors);
+        assert!(
+            file.components.iter().any(|c| c.name == "Badge"),
+            "{:?}",
+            file.components
+        );
+    }
+}

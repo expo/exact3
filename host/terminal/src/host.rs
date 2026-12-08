@@ -82,6 +82,12 @@ pub trait CallHandler {
     fn poll_interval_ms(&self) -> u64 {
         50
     }
+
+    /// Optional hot-reloaded terminal plan ready to swap into the running host
+    /// without losing `CallHandler` session state.
+    fn take_hot_reload(&mut self) -> Option<Plan> {
+        None
+    }
 }
 
 impl CallHandler for () {
@@ -171,6 +177,10 @@ pub struct Host<
     const SELECT: u32 = { u32::MAX },
 > {
     engine: CoreEngine<DATA, EDITS, ROUTES, SELECT>,
+    links: Links,
+    engine_id: u64,
+    /// Monotonic counter incremented whenever the plan is hot-reloaded.
+    pub reload_epoch: u64,
     calls: C,
     http: H,
     pub mode: Mode,
@@ -278,6 +288,9 @@ where
         engine.open(url).map_err(|r| format!("{r:?}"))?;
         let mut host = Self {
             engine,
+            links,
+            engine_id: 1,
+            reload_epoch: 0,
             calls,
             http,
             mode,
@@ -309,6 +322,39 @@ where
         let _ = host.push_surface_sample();
         host.settle()?;
         Ok(host)
+    }
+
+    /// Hot-reload a newly compiled terminal [`Plan`] into this running host while
+    /// preserving `calls`, `http`, terminal mode, viewport, and scrollback state.
+    pub fn reload_plan(&mut self, plan: Plan, url: &str) -> Result<(), String> {
+        let viewport = Viewport {
+            width: self.cols.max(1) as f32 * COLUMN,
+            height: self.rows.max(1) as f32 * ROW,
+            font: ROW,
+        };
+        let next_id = self.engine_id.wrapping_add(1).max(1);
+        let mut engine =
+            CoreEngine::open_terminal(plan, next_id, Box::new(CellPlatform), viewport, self.links)?;
+        engine.open(url).map_err(|r| format!("{r:?}"))?;
+
+        self.engine = engine;
+        self.engine_id = next_id;
+        self.reload_epoch = self.reload_epoch.wrapping_add(1);
+        self.snapshot = Snapshot::default();
+        self.companion = TerminalCompanion::default();
+        self.pending_ack = None;
+        self.presented = None;
+        self.shown_at_frame.clear();
+        self.focus = None;
+        self.caret = 0;
+        self.field_text.clear();
+        self.scroll.clear();
+        self.closed = false;
+        self.surface_seq = self.surface_seq.wrapping_add(1);
+        self.generation = self.generation.wrapping_add(1);
+        let _ = self.push_surface_sample();
+        self.settle()?;
+        Ok(())
     }
 
     pub fn size(&self) -> (usize, usize) {
@@ -932,6 +978,13 @@ where
             .is_some_and(|i| i.node.flags & exact_scene::flag::EDITABLE != 0)
     }
 
+    fn is_multiline(&self, node: u32) -> bool {
+        self.companion
+            .nodes
+            .get(&node)
+            .is_some_and(|m| m.semantic_tag.as_deref() == Some("textarea"))
+    }
+
     /// Find node by `testId` in the acknowledged companion snapshot or engine directory.
     pub fn find_by_test_id(&mut self, test_id: &str) -> Option<u32> {
         if let Some((&id, _)) = self
@@ -1073,9 +1126,30 @@ where
 
         // Editable field typing & caret motion.
         if let Some(node) = self.focus.filter(|&f| self.is_editable(f)) {
+            let multiline = self.is_multiline(node);
             let mut text = self.current_field_text(node);
             let mut clusters: Vec<String> = text.graphemes(true).map(str::to_string).collect();
             let pos = self.caret.min(clusters.len());
+            let has_key_handler = self.companion.nodes.get(&node).is_some_and(|m| m.has_key);
+            let insert_newline = multiline
+                && match &key {
+                    Key::Ctrl('j') => true,
+                    Key::Named("Enter") => !has_key_handler,
+                    Key::Chord(c) => c == "Shift+Enter" || c == "Alt+Enter",
+                    _ => false,
+                };
+            if insert_newline {
+                clusters.insert(pos, "\n".to_string());
+                text = clusters.concat();
+                self.caret = pos + 1;
+                self.field_text.insert(node, text.clone());
+                self.engine.post(Event::Text { node, text });
+                self.settle()?;
+                return Ok(After::Continue);
+            }
+            if multiline && key == Key::Named("Enter") && has_key_handler {
+                return Ok(After::Continue);
+            }
             match key {
                 Key::Char(c) => {
                     clusters.insert(pos, c.to_string());
@@ -1117,13 +1191,63 @@ where
                     self.generation = self.generation.wrapping_add(1);
                     return Ok(After::Continue);
                 }
+                Key::Named("ArrowUp") if multiline => {
+                    let line_start = clusters[..pos]
+                        .iter()
+                        .rposition(|g| g == "\n")
+                        .map_or(0, |idx| idx + 1);
+                    if line_start > 0 {
+                        let col = pos - line_start;
+                        let prev_end = line_start - 1;
+                        let prev_start = clusters[..prev_end]
+                            .iter()
+                            .rposition(|g| g == "\n")
+                            .map_or(0, |idx| idx + 1);
+                        let prev_len = prev_end - prev_start;
+                        self.caret = prev_start + col.min(prev_len);
+                        self.generation = self.generation.wrapping_add(1);
+                        return Ok(After::Continue);
+                    }
+                }
+                Key::Named("ArrowDown") if multiline => {
+                    if let Some(rel_nl) = clusters[pos..].iter().position(|g| g == "\n") {
+                        let line_start = clusters[..pos]
+                            .iter()
+                            .rposition(|g| g == "\n")
+                            .map_or(0, |idx| idx + 1);
+                        let col = pos - line_start;
+                        let next_start = pos + rel_nl + 1;
+                        let next_end = clusters[next_start..]
+                            .iter()
+                            .position(|g| g == "\n")
+                            .map_or(clusters.len(), |r| next_start + r);
+                        let next_len = next_end - next_start;
+                        self.caret = next_start + col.min(next_len);
+                        self.generation = self.generation.wrapping_add(1);
+                        return Ok(After::Continue);
+                    }
+                }
                 Key::Named("Home") => {
-                    self.caret = 0;
+                    self.caret = if multiline {
+                        clusters[..pos]
+                            .iter()
+                            .rposition(|g| g == "\n")
+                            .map_or(0, |idx| idx + 1)
+                    } else {
+                        0
+                    };
                     self.generation = self.generation.wrapping_add(1);
                     return Ok(After::Continue);
                 }
                 Key::Named("End") => {
-                    self.caret = clusters.len();
+                    self.caret = if multiline {
+                        clusters[pos..]
+                            .iter()
+                            .position(|g| g == "\n")
+                            .map_or(clusters.len(), |r| pos + r)
+                    } else {
+                        clusters.len()
+                    };
                     self.generation = self.generation.wrapping_add(1);
                     return Ok(After::Continue);
                 }
@@ -1339,7 +1463,11 @@ where
             let mut text = self.current_field_text(node);
             let mut clusters: Vec<String> = text.graphemes(true).map(str::to_string).collect();
             let pos = self.caret.min(clusters.len());
-            let clean = pasted.replace(['\r', '\n'], " ");
+            let clean = if self.is_multiline(node) {
+                pasted.replace("\r\n", "\n").replace('\r', "\n")
+            } else {
+                pasted.replace(['\r', '\n'], " ")
+            };
             let added: Vec<String> = clean.graphemes(true).map(str::to_string).collect();
             let added_len = added.len();
             clusters.splice(pos..pos, added);

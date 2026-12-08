@@ -28,7 +28,7 @@ impl CompileMode {
         refuse: impl FnOnce(contract::CompileError) -> String,
     ) -> Result<exact_engine_interim::Compiled, String> {
         use exact_engine_interim::Compiled;
-        let entry = app.join("app.contract");
+        let entry = entry(app);
         match self {
             Self::Development => Compiled::with_refusal(&entry, refuse),
             Self::Verification => Compiled::verification_with_refusal(&entry, refuse),
@@ -39,6 +39,30 @@ impl CompileMode {
     pub fn engine(self, app: &Path) -> Result<exact_engine_interim::Interim, String> {
         exact_engine_interim::Interim::compiled(&self.compiled(app)?, crate::identity(app))
     }
+}
+
+/// The Contract file a session for `app` compiles: the app directory's
+/// `app.contract`, or the component file `exact test` runs standalone (LLP
+/// 1191 S4b), which the session is given in place of a directory.
+pub(crate) fn entry(app: &Path) -> std::path::PathBuf {
+    match app.is_file() {
+        true => app.to_path_buf(),
+        false => app.join("app.contract"),
+    }
+}
+
+/// A component `root` tested standalone has no app directory, so no data
+/// module to answer the app's own sources: one that asks any is refused.
+pub(crate) fn standalone(root: &str, engine: &exact_engine_interim::Interim) -> Result<(), String> {
+    let asked = engine.own_app_sources();
+    if asked.is_empty() {
+        return Ok(());
+    }
+    let asked = asked.iter().map(|s| format!("`{s}`")).collect::<Vec<_>>();
+    Err(format!(
+        "`{root}` asks {}, which only an app's data module answers, and a component tested standalone has no app: give each source a `url`, or test `{root}` through the app's tests",
+        asked.join(", ")
+    ))
 }
 
 /// Start an isolated replay with the development records selected by its compile mode.

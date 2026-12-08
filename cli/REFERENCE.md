@@ -3495,7 +3495,7 @@ Usage: exact test [file]
 Run the selected test file, or app.test.contract, one fresh session per test. Reports failures, injected replies and the journal checkpoint.
 
 Hosts: none; it takes no host.
-Target: <file>, optional. Contract test file relative to the app.
+Target: <file>, optional. Test file or standalone component file.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, spawns.
 Progress: none. Cancellation: instant.

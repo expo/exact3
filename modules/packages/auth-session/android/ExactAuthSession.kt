@@ -3,7 +3,9 @@
 // Conforms directly to generated `ExactAuthSessionCoreSlice` (`package exact.modules.exact_auth_session`).
 package exact.modules.exact_auth_session
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import androidx.browser.customtabs.CustomTabsIntent
@@ -15,13 +17,30 @@ import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.suspendCancellableCoroutine
 
-/** Opens [uri] in a Custom Tab with sharing off and no history entry. */
-private fun launchCustomTab(context: Context, uri: Uri, ephemeral: Boolean) {
+/** Unwraps [ContextWrapper] layers to see whether [context] delegates to an [Activity]. */
+internal fun hasActivityContext(context: Context): Boolean {
+    var current: Context? = context
+    repeat(32) {
+        if (current is Activity) return true
+        val wrapper = current as? ContextWrapper ?: return false
+        val next = wrapper.baseContext
+        if (next == null || next === current) return false
+        current = next
+    }
+    return false
+}
+
+/**
+ * Opens [uri] in a Custom Tab with sharing off and no history entry. A context that is not backed
+ * by an Activity, such as the application context, has no task to add the tab to, so it starts one.
+ */
+internal fun launchCustomTab(context: Context, uri: Uri, ephemeral: Boolean) {
     val customTabsIntent = CustomTabsIntent.Builder()
         .setShareState(CustomTabsIntent.SHARE_STATE_OFF)
         .setEphemeralBrowsingEnabled(ephemeral)
         .build()
     customTabsIntent.intent.addFlags(Intent.FLAG_ACTIVITY_NO_HISTORY)
+    if (!hasActivityContext(context)) customTabsIntent.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     customTabsIntent.launchUrl(context, uri)
 }
 

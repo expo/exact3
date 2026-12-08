@@ -16,6 +16,7 @@ pub(crate) fn style(key: &str) -> Option<Lower> {
         "style.text_overflow" => Some(Lower::Style(P::TEXT_OVERFLOW)),
         "style.text_decoration_line" => Some(Lower::Style(P::TEXT_DECORATION_LINE)),
         "style.opacity" => Some(Lower::Style(P::OPACITY)),
+        "style.overflow_wrap" => Some(Lower::Metadata),
         _ => None,
     }
 }

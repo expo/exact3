@@ -229,6 +229,16 @@ where
             last_fullscreen = None;
         }
 
+        if let Some(next_plan) = host.calls_mut().take_hot_reload() {
+            if host.reload_plan(next_plan, "/").is_ok() {
+                shown = None;
+                last_fullscreen = None;
+                if let Some(writer) = inline.as_mut() {
+                    writer.on_hot_reload(host.log_node());
+                }
+            }
+        }
+
         if host.calls_mut().poll_changed() {
             let _ = host.bump_seq();
         }

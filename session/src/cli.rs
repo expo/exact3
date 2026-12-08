@@ -62,15 +62,43 @@ fn app(request: &Request) -> Result<PathBuf, Diagnostic> {
 
 /// Runs an authored Contract test in its own hostless session.
 pub fn authored_test(request: &Request) -> Outcome {
-    let app = match app(request) {
-        Ok(app) => app,
-        Err(refused) => return Outcome::refused(vec![refused]),
-    };
     let file = request.target.as_deref().unwrap_or("app.test.contract");
+    let refused = |why: String| {
+        let refusal = explained(ids::SESSION_REFUSED, format!("{file}: {why}"));
+        Outcome::refused(vec![refusal])
+    };
+    let path = request.cwd.join(file);
+    let text = std::fs::read_to_string(&path).map_err(|error| error.to_string());
+    // The file is read and classified before any app is looked for, so a
+    // named file that is missing, does not parse or has a root that takes
+    // props is refused for itself, app or none. A file that declares a
+    // component is run standalone: its first component is the root, and
+    // the session compiles the file itself.
+    let root = match &text {
+        Ok(text) => contract::standalone_root(text).map_err(|error| error.to_string()),
+        Err(why) if request.target.is_some() => Err(why.clone()),
+        Err(_) => Ok(None),
+    };
+    let root = match root {
+        Ok(root) => root,
+        Err(why) => return refused(why),
+    };
+    let app = match &root {
+        Some(_) => path,
+        None => match app(request) {
+            Ok(app) => app,
+            Err(refusal) => return Outcome::refused(vec![refusal]),
+        },
+    };
     let mode = crate::test_driver::CompileMode::Development;
-    let tests = std::fs::read_to_string(app.join(file))
-        .map_err(|error| error.to_string())
-        .and_then(|text| crate::test_driver::parse(&app, &text, mode))
+    let tests = text
+        .and_then(|text| match root {
+            // Refused once, before any test starts a session.
+            Some(root) => (mode.engine(&app))
+                .and_then(|engine| crate::test_driver::standalone(&root, &engine))
+                .and_then(|_| crate::test_driver::parse(&app, &text, mode)),
+            None => crate::test_driver::parse(&app, &text, mode),
+        })
         .and_then(|tests| {
             if tests.is_empty() {
                 Err("declare at least one test".into())
@@ -80,12 +108,7 @@ pub fn authored_test(request: &Request) -> Outcome {
         });
     let tests = match tests {
         Ok(tests) => tests,
-        Err(why) => {
-            return Outcome::refused(vec![explained(
-                ids::SESSION_REFUSED,
-                format!("{file}: {why}"),
-            )])
-        }
+        Err(why) => return refused(why),
     };
     let mut rows = Vec::new();
     let mut findings = Vec::new();

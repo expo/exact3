@@ -107,6 +107,7 @@ grow = [
   [370, "Add Rust-parity Web SDUI decoder validation, KPI/control labels, flex visibility, in-place chart updates, atomic cell-graph rollback, fail-closed verifyServerAction, BigInt epoch-fenced push stall/backoff, streaming 128 KiB widget reads, and UTF-8 emit_module_js fix within Brotli ceilings (LLP 1222.001-1222.002)."],
   [9, "Fix Web SDUI control sink preservation, remount kind-swap rebuild, hidden island fallback subtree skipping, scalar numeric formatting parity, zero-seq header emission, header-stall watchdog arming, and atomic cold-sync delta pre-validation (LLP 1222.001-1222.002)."],
   [58, "Stage and pre-validate finite X3RS streams atomically at Frame::Done in mountRemoteSurface before mutating DOM or pushEpoch (LLP 1222.001)."],
+  [53, "Retire an unmounted component instance on the web target on the one-key and keyed runtimes and conditionally through the account gate wrappers only when a mount entry exists, with CoreEngine parity checks for `if` and `match` arms and byte pins of unauthenticated, keyed, and authenticated pages without a mount entry (LLP 1191 S4b)."],
 ]
 
 [[piece]]
@@ -265,6 +266,7 @@ grow = [
     [43, "Start a paged app in the development session on the paged writer with the paging-aware reader, and check it in session/src/origin_tests/paged.rs (LLP 1198.001 D1)."],
     [28, "Handle vNext typed AST variants in session/verify/src/symmetry.rs (LLP 1223.001 D1)."],
     [45, "Cut session/src/origin.rs over to CoreEngine-backed Collecting with temporary Provenance/Resolved bridges until Wave 5E-3 (Wave 5E-1c, LLP 1190 C10)."],
+    [33, "Run a component file's own tests standalone with `exact test <file>` within its enclosing app, refusing what it cannot run for its own cause, with its end-to-end checks and refusal seeds (LLP 1191 S4b); 34 lines, one of them in main's unused line."],
 ]
 
 [[piece]]
@@ -365,6 +367,7 @@ grow = [
   [8, "Guard iOS/no_std-unused bindings and helpers in core-plan and core-engine for zero -D warnings (LLP 1224.000 D1)."],
   [43, "Add opt-in CoreEngine portable_symbols publication seam, CoreEngine<false> surface no-ops, and exact-core-link plan_uses_images CLI (LLP 1224.000 D2)."],
   [571, "Move engine/origin onto CoreEngine via ActionHook and add CurrentResource, reachstart, measure/frame geometry, and direct port-fact overlay to core (Wave 5E-1c, LLP 1190 C10)."],
+  [1, "Admit style.overflow_wrap as terminal metadata in engine/core-plan (LLP 1211)."],
 ]
 
 [[piece]]
@@ -770,7 +773,8 @@ grow = [
     [182, "Support block-compressed (ASTC 4x4, ASTC 8x8, BC7) mip arrays and model picture pools across render-core, game/asset, and game/3d."],
     [271, "Add opt-in EnvironmentMap/Solids::ibl image-based lighting, Solids::mip_lod_bias texture sharpening, and Solids::translucency/ModelLook::translucency backlit foliage shading."],
     [58, "Add single-source Contract HUD projector, plant-life-contract-web sibling WASM crate, and ordered-map-free lamps index (LLP 1225.003)."],
-    [285, "Add typed UnsentKind in game/mount, transactional pump post handling, and reconcile plant-life-contract-web tracked line count (LLP 1225.004 D1)."],
+    [244, "Sync game ceiling in pieces.toml (+244) for game/fixtures/plant-life-contract-web source lines landed in a5af14fa5 (LLP 1225.003)."],
+    [41, "Add typed UnsentKind in game/mount and transactional pump post handling (LLP 1225.004 D1)."],
 ]
 
 [[piece]]
@@ -1047,6 +1051,7 @@ ceiling = 40000
 grow = [
   [4126, "Add the Beta Slice 2 background, notifications, photos and webview packages beside Slice 1's: native hosts, Swift adapters, Web providers and Android manifest fragments."],
   [390, "Add LLP 1020/1210.000 Tier 2b artifact jail module and seeded tests in modules/packages/webview."],
+  [386, "Generate each slice's exact reachable enums and shapes, deduplicated multi-slice Kotlin/Swift package builds with normalized name-collision refusals and read-only Kotlin callback budgets, @exact/media stopAudioRecording through ModuleDoor, and five Android slice refusals (LLP 1172.008 E3, E7, P9)."],
 ]
 
 [[piece]]
@@ -1220,6 +1225,7 @@ interface = "host/terminal/src/lib.rs"
 ceiling = 4050
 grow = [
   [220, "Add deadline-paced frame loop, live RGBA image refresh, product-scoped Host::boot_product const generics, P9 optional feature gates, and shared IbexModule helper (LLP 1211)."],
+  [261, "Add runtime plan hot-reload (Host::reload_plan, CallHandler::take_hot_reload) and multiline textarea editing/painting with Shift+Enter/Alt+Enter chords in host/terminal (LLP 1211)."],
 ]
 
 [[piece]]

@@ -244,6 +244,7 @@ fn native_media_host_matches_l1_parity_cleans_temp_files_and_isolates_sessions()
     let mut coords_d = HostCoordinatorRegistry::default();
     let mut door_d = make_door(1, Target::Ios, Binding::Double, &["audio", "camera"]);
     let mut l1 = L1SessionHost::new(PACKAGE_ID, "default", Binding::Double, MediaReducer);
+    l1.advance_clock(&mut door_d, &mut coords_d, 100).unwrap();
     l1.call(
         &mut door_d,
         &mut coords_d,
@@ -256,6 +257,24 @@ fn native_media_host_matches_l1_parity_cleans_temp_files_and_isolates_sessions()
         None,
     )
     .unwrap();
+    l1.advance_clock(&mut door_d, &mut coords_d, 600).unwrap();
+    let (stop_ctx, _) = l1
+        .call(
+            &mut door_d,
+            &mut coords_d,
+            "stopAudioRecording",
+            BTreeMap::new(),
+            1,
+            CallOrigin::App,
+            false,
+            true,
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        l1.completed_replies[&stop_ctx.request_id].as_ref().unwrap()["durationMs"],
+        500
+    );
     l1.call(
         &mut door_d,
         &mut coords_d,
@@ -300,8 +319,8 @@ fn native_media_host_matches_l1_parity_cleans_temp_files_and_isolates_sessions()
     let audio_a = host_a.last_audio_path().unwrap().to_path_buf();
     assert!(audio_a.exists());
     assert!(matches!(
-        host_a.stop_audio_recording(MAX_RECORDING_DURATION_MS + 1),
-        Err(MediaError::InvalidConfig(_))
+        host_a.stop_audio_recording(&mut door_a, &mut coords_a, 1, MAX_RECORDING_DURATION_MS + 1),
+        Err(DoorError::Custom { ref code, .. }) if code == "DurationExceeded"
     ));
 
     host_b.set_clock(100);
@@ -323,10 +342,66 @@ fn native_media_host_matches_l1_parity_cleans_temp_files_and_isolates_sessions()
         Err(DoorError::SessionDestroyed { session_id: 10 })
     ));
 
-    let out_b = host_b.stop_audio_recording(600).unwrap();
+    let out_b = host_b
+        .stop_audio_recording(&mut door_b, &mut coords_b, 1, 600)
+        .unwrap();
     assert_eq!(out_b.duration_ms, 500);
     assert_eq!(host_b.destroy(&mut door_b, &mut coords_b), 1);
     assert!(!audio_b.exists());
+
+    // Double-start parity: second start refuses with AlreadyRecording and keeps original timestamp.
+    let mut coords_p = HostCoordinatorRegistry::default();
+    let mut door_p = make_door(12, Target::Android, Binding::Double, &["audio"]);
+    let mut l1_p = L1SessionHost::new(PACKAGE_ID, "default", Binding::Double, MediaReducer);
+    l1_p.call(
+        &mut door_p,
+        &mut coords_p,
+        "startAudioRecording",
+        BTreeMap::new(),
+        1,
+        CallOrigin::App,
+        false,
+        false,
+        None,
+    )
+    .unwrap();
+    l1_p.advance_clock(&mut door_p, &mut coords_p, 100).unwrap();
+    let (dup_ctx, _) = l1_p
+        .call(
+            &mut door_p,
+            &mut coords_p,
+            "startAudioRecording",
+            BTreeMap::new(),
+            1,
+            CallOrigin::App,
+            false,
+            false,
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        l1_p.completed_replies[&dup_ctx.request_id],
+        Err("AlreadyRecording".to_string())
+    );
+    l1_p.advance_clock(&mut door_p, &mut coords_p, 250).unwrap();
+    let (out_ctx, _) = l1_p
+        .call(
+            &mut door_p,
+            &mut coords_p,
+            "stopAudioRecording",
+            BTreeMap::new(),
+            1,
+            CallOrigin::App,
+            false,
+            false,
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        l1_p.completed_replies[&out_ctx.request_id],
+        Ok(json!({ "durationMs": 250, "fragmentedMp4": false }))
+    );
+    door_p.destroy(&mut coords_p);
     let _ = std::fs::remove_dir_all(&root_dir);
 }
 
@@ -594,4 +669,98 @@ fn reducer_default_pcm_capacity_matches_declared_stream_capacity() {
             ..
         }
     ));
+}
+
+fn reply_at(
+    state: &ReducerState,
+    operation: &str,
+    now_ms: u64,
+) -> (ReducerState, Vec<ReducerEffect>) {
+    let env = StepEnv {
+        now_ms,
+        target: Target::Ios,
+        provider: "default".into(),
+        grants: BTreeSet::new(),
+        binding: exact_module_door::Binding::Double,
+    };
+    let call = ReducerInput::Call {
+        request_id: now_ms,
+        operation: operation.into(),
+        args: BTreeMap::new(),
+    };
+    MediaReducer.step(state, &call, &env)
+}
+
+#[test]
+fn stop_audio_recording_returns_the_recording_output_and_refuses_when_idle() {
+    let idle = MediaReducer.initial_state();
+    let (unchanged, refused) = reply_at(&idle, "stopAudioRecording", 5);
+    assert_eq!(unchanged, idle);
+    assert_eq!(
+        refused,
+        [ReducerEffect::Reply {
+            request_id: 5,
+            result: Err("NotRecording".into()),
+        }]
+    );
+    let (recording, _) = reply_at(&idle, "startAudioRecording", 1_000);
+    let (stopped, reply) = reply_at(&recording, "stopAudioRecording", 1_250);
+    assert_eq!(
+        reply,
+        [ReducerEffect::Reply {
+            request_id: 1_250,
+            result: Ok(json!({ "durationMs": 250, "fragmentedMp4": true })),
+        }]
+    );
+    assert_eq!(stopped.session["recording"], json!(false));
+    let (_, again) = reply_at(&stopped, "stopAudioRecording", 1_300);
+    assert!(
+        matches!(&again[..], [ReducerEffect::Reply { result: Err(e), .. }] if e == "NotRecording")
+    );
+}
+
+/// The audio slice reaches `RecordingOutput` through `stopAudioRecording`; the camera
+/// slice reaches neither media type, and no adapter names `AudioCodec`, so no file declares it.
+#[test]
+fn audio_files_declare_recording_output_and_camera_files_declare_no_media_type() {
+    use exact_module_schema::codegen::{generate_kotlin, generate_rust, generate_swift6};
+    let s = schema();
+    let audio = [
+        generate_kotlin(&s, "audio").unwrap(),
+        generate_swift6(&s, "audio", "ExactModules").unwrap(),
+        generate_rust(&s, "audio").unwrap(),
+    ];
+    for file in &audio {
+        let declared = [
+            "data class RecordingOutput(",
+            "public struct RecordingOutput:",
+            "pub struct RecordingOutput {",
+        ];
+        let count: usize = declared
+            .iter()
+            .map(|d| file.content.matches(d).count())
+            .sum();
+        assert_eq!(count, 1, "{}", file.relative_path);
+        assert!(
+            !file.content.contains("AudioCodec"),
+            "{}",
+            file.relative_path
+        );
+    }
+    assert!(audio[0].content.contains(
+        "suspend fun stopAudioRecording(context: CallContext, args: ExactMedia_StopAudioRecordingArgs): RecordingOutput"
+    ));
+    for file in [
+        generate_kotlin(&s, "camera").unwrap(),
+        generate_swift6(&s, "camera", "ExactModules").unwrap(),
+        generate_rust(&s, "camera").unwrap(),
+    ] {
+        for name in ["RecordingOutput", "AudioCodec"] {
+            assert!(
+                !file.content.contains(name),
+                "{} names {name}",
+                file.relative_path
+            );
+        }
+    }
 }

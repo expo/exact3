@@ -179,8 +179,20 @@ pub fn run_matrix() {
         std::fs::write(&path, format!("{header}{text}")).expect("the ledger writes");
         return;
     }
+    let differences = differences(&recorded(), &measured);
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+/// The checked-in ledger.
+pub fn recorded() -> Ledger {
+    let path = replay::repo_root().join("js/ibex/sdk-matrix-ledger.toml");
     let text = std::fs::read_to_string(&path).expect("js/ibex/sdk-matrix-ledger.toml reads");
-    let recorded: Ledger = toml::from_str(&text).expect("the ledger parses");
+    toml::from_str(&text).expect("the ledger parses")
+}
+
+/// Each row whose decided fields differ from the ledger's row at its place, and a row the
+/// run or the ledger lacks.
+pub fn differences(recorded: &Ledger, measured: &Ledger) -> Vec<String> {
     let mut differences = Vec::new();
     for (index, row) in measured.fixture.iter().enumerate() {
         match recorded.fixture.get(index) {
@@ -193,10 +205,12 @@ pub fn run_matrix() {
             )),
         }
     }
-    assert_eq!(
-        recorded.fixture.len(),
-        measured.fixture.len(),
-        "ledger rows"
-    );
-    assert!(differences.is_empty(), "{}", differences.join("\n"));
+    for was in recorded.fixture.iter().skip(measured.fixture.len()) {
+        differences.push(format!(
+            "{}: not run, ledger holds {:?}",
+            was.name,
+            was.decided()
+        ));
+    }
+    differences
 }

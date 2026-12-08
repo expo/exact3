@@ -110,9 +110,15 @@
           "name": "ipc.listen"
         }
       ],
-      "linkUnit": "exact_local_server_ipc"
+      "linkUnit": "exact_local_server_ipc",
+      "targetRefusals": {
+        "android": "Android serves the loopback listener only; local IPC sockets have no Android adapter."
+      }
     },
     "loopback": {
+      "androidPermissions": [
+        "android.permission.INTERNET"
+      ],
       "grants": [
         {
           "kind": "capability",

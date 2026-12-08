@@ -17,19 +17,61 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import exact.runtime.CallContext
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.suspendCancellableCoroutine
+
+/** `CredentialManager.getCredentialAsync`'s shape, so tests can stand in for the provider. */
+internal typealias GetCredential = (
+    Context,
+    GetCredentialRequest,
+    CancellationSignal,
+    Executor,
+    CredentialManagerCallback<GetCredentialResponse, GetCredentialException>,
+) -> Unit
+
+/**
+ * One `signInWithGoogle` in flight: its cancellation signal and continuation travel in a single
+ * request-owned slot, so one request finishing can never clear a subsequent request's state.
+ */
+private class ActiveSignIn(val signal: CancellationSignal) {
+    private val continuation = AtomicReference<CancellableContinuation<GetCredentialResponse>?>(null)
+    private val settled = AtomicBoolean(false)
+    private val destroyedError = AtomicReference<Throwable?>(null)
+
+    fun attach(cont: CancellableContinuation<GetCredentialResponse>) {
+        continuation.set(cont)
+        destroyedError.get()?.let { error ->
+            settle { it.resumeWithException(error) }
+        }
+    }
+
+    fun settle(block: (CancellableContinuation<GetCredentialResponse>) -> Unit) {
+        val cont = continuation.get() ?: return
+        if (settled.compareAndSet(false, true) && cont.isActive) block(cont)
+    }
+
+    fun failDestroyed(error: Throwable) {
+        destroyedError.set(error)
+        signal.cancel()
+        settle { it.resumeWithException(error) }
+    }
+}
 
 /**
  * Session-scoped Android Google Credential Manager adapter conforming to [ExactSignInGoogleSlice].
  */
-class ExactSignInSession(
+class ExactSignInSession internal constructor(
     private val context: Context,
     private val googleServerClientId: String,
+    getCredential: GetCredential?,
 ) : ExactSignInGoogleSlice, AutoCloseable {
+    constructor(context: Context, googleServerClientId: String) : this(context, googleServerClientId, null)
+
     companion object {
         const val PACKAGE_ID: String = "@exact/sign-in"
         const val SLICE_NAME: String = "google"
@@ -43,9 +85,13 @@ class ExactSignInSession(
     }
 
     private val destroyed = AtomicBoolean(false)
-    private val activeCancel = AtomicReference<CancellationSignal?>(null)
+    private val activeRequest = AtomicReference<ActiveSignIn?>(null)
     private val revokedUsers = ConcurrentHashMap.newKeySet<String>()
     private val credentialManager = CredentialManager.create(context)
+    private val getCredential: GetCredential = getCredential
+        ?: { ctx, request, signal, executor, callback ->
+            credentialManager.getCredentialAsync(ctx, request, signal, executor, callback)
+        }
 
     override suspend fun signInWithGoogle(
         context: CallContext,
@@ -63,7 +109,8 @@ class ExactSignInSession(
         val hashedNonce = hashNonceSha256Hex(args.nonce)
 
         val signal = CancellationSignal()
-        check(activeCancel.compareAndSet(null, signal)) { "Busy: google-sheet already active" }
+        val active = ActiveSignIn(signal)
+        check(activeRequest.compareAndSet(null, active)) { "Busy: google-sheet already active" }
         try {
             val option = GetGoogleIdOption.Builder()
                 .setServerClientId(googleServerClientId)
@@ -75,39 +122,36 @@ class ExactSignInSession(
                 .build()
             val response: GetCredentialResponse = suspendCancellableCoroutine { continuation ->
                 continuation.invokeOnCancellation {
+                    activeRequest.compareAndSet(active, null)
                     signal.cancel()
                 }
+                active.attach(continuation)
+                // A provider need not answer a cancelled request, so `destroy()` settles the call
+                // itself; checked after the slot is attached, a destroy is never missed.
                 if (destroyed.get()) {
-                    signal.cancel()
-                    continuation.resumeWithException(IllegalStateException("$PACKAGE_ID session is destroyed"))
+                    active.failDestroyed(IllegalStateException("$PACKAGE_ID session is destroyed"))
                     return@suspendCancellableCoroutine
                 }
                 val executor = ContextCompat.getMainExecutor(this.context)
                 try {
-                    credentialManager.getCredentialAsync(
+                    getCredential(
                         this.context,
                         request,
                         signal,
                         executor,
                         object : CredentialManagerCallback<GetCredentialResponse, GetCredentialException> {
                             override fun onResult(result: GetCredentialResponse) {
-                                if (continuation.isActive) {
-                                    continuation.resume(result)
-                                }
+                                active.settle { it.resume(result) }
                             }
 
                             override fun onError(e: GetCredentialException) {
-                                if (continuation.isActive) {
-                                    continuation.resumeWithException(e)
-                                }
+                                active.settle { it.resumeWithException(e) }
                             }
                         },
                     )
                 } catch (t: Throwable) {
                     signal.cancel()
-                    if (continuation.isActive) {
-                        continuation.resumeWithException(t)
-                    }
+                    active.settle { it.resumeWithException(t) }
                 }
             }
             ensureAlive()
@@ -119,7 +163,7 @@ class ExactSignInSession(
                 userId = googleCred.id,
             )
         } finally {
-            activeCancel.compareAndSet(signal, null)
+            activeRequest.compareAndSet(active, null)
         }
     }
 
@@ -133,7 +177,9 @@ class ExactSignInSession(
         if (!destroyed.compareAndSet(false, true)) {
             return
         }
-        activeCancel.getAndSet(null)?.cancel()
+        activeRequest.getAndSet(null)?.failDestroyed(
+            IllegalStateException("$PACKAGE_ID session is destroyed"),
+        )
         revokedUsers.clear()
     }
 

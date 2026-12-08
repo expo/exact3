@@ -1,13 +1,14 @@
 //! Deterministic per-slice, per-target schema and implementation digests
 //! (LLP 1172.008 E7, E14).
 
+use crate::codegen::reachable_types;
 use crate::{
     ActivationRoot, EnumDecl, ModuleSchema, OperationDecl, ProviderDecl, PublishedValueDecl,
-    ShapeDecl, SliceDecl, StreamDecl, Target, TargetSupport, TypeRef, ViewDecl,
+    ShapeDecl, SliceDecl, StreamDecl, Target, TargetSupport, ViewDecl,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 /// Canonical projection strictly scoped to `(provider, slice, target)`.
 /// Editing another target's support/bindings or another slice leaves this digest identical.
@@ -95,69 +96,10 @@ pub fn target_schema_digest(
         .collect();
     activation_roots.sort_by(|a, b| a.id.cmp(&b.id));
 
-    let mut reached_types = BTreeSet::new();
-    for op in &operations {
-        for a in &op.args {
-            collect_named_types(&a.ty, &mut reached_types);
-        }
-        collect_named_types(&op.result, &mut reached_types);
-        for cb in &op.callbacks {
-            for a in &cb.args {
-                collect_named_types(&a.ty, &mut reached_types);
-            }
-            collect_named_types(&cb.result, &mut reached_types);
-        }
-    }
-    for pv in &published_values {
-        collect_named_types(&pv.ty, &mut reached_types);
-    }
-    for st in &streams {
-        collect_named_types(&st.item, &mut reached_types);
-    }
-    for v in &views {
-        for p in &v.props {
-            collect_named_types(&p.ty, &mut reached_types);
-        }
-        for c in &v.commands {
-            for a in &c.args {
-                collect_named_types(&a.ty, &mut reached_types);
-            }
-        }
-        for e in &v.events {
-            collect_named_types(&e.payload, &mut reached_types);
-        }
-    }
-
-    // Transitively close referenced shapes.
-    let shape_map: BTreeMap<&str, &ShapeDecl> =
-        schema.shapes.iter().map(|s| (s.name.as_str(), s)).collect();
-    loop {
-        let before = reached_types.len();
-        let snapshot: Vec<String> = reached_types.iter().cloned().collect();
-        for name in snapshot {
-            if let Some(shape) = shape_map.get(name.as_str()) {
-                for f in &shape.fields {
-                    collect_named_types(&f.ty, &mut reached_types);
-                }
-            }
-        }
-        if reached_types.len() == before {
-            break;
-        }
-    }
-
-    let mut shapes: Vec<&ShapeDecl> = schema
-        .shapes
-        .iter()
-        .filter(|s| reached_types.contains(&s.name))
-        .collect();
+    let reached = reachable_types(schema, &[slice_name]);
+    let mut shapes = reached.shapes;
     shapes.sort_by(|a, b| a.name.cmp(&b.name));
-
-    let mut enums: Vec<&EnumDecl> = schema
-        .enums
-        .iter()
-        .filter(|e| reached_types.contains(&e.name))
-        .collect();
+    let mut enums = reached.enums;
     enums.sort_by(|a, b| a.name.cmp(&b.name));
 
     let projection = TargetSchemaProjection {
@@ -222,17 +164,6 @@ fn hash_named_section(hasher: &mut Sha256, label: &[u8], files: &BTreeMap<String
         hasher.update(path.as_bytes());
         hasher.update((bytes.len() as u64).to_le_bytes());
         hasher.update(bytes);
-    }
-}
-
-fn collect_named_types(ty: &TypeRef, out: &mut BTreeSet<String>) {
-    match ty {
-        TypeRef::Named { name } => {
-            out.insert(name.clone());
-        }
-        TypeRef::Option { inner } => collect_named_types(inner, out),
-        TypeRef::List { item, .. } => collect_named_types(item, out),
-        _ => {}
     }
 }
 

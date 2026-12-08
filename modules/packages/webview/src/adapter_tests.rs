@@ -306,11 +306,29 @@ fn android_ephemeral_profiles_are_random_retained_and_deleted() {
     let helpers = KOTLIN_SHARED.1;
     assert_eq!(ephemeral_names_are_random(embed, helpers), Ok(()));
 
-    // Retained in session state and deleted once the session's views are destroyed.
+    // Retained in session state; ephemeral mounts require profile-scoped DELETE_BROWSING_DATA,
+    // teardown never calls app-wide view.clearCache, clears profile browsing data before
+    // attempting deletion via finishEphemeralTeardown, and sweeps orphans once per ExactWebViewHost.
+    assert!(embed.contains("class ExactWebViewHost"));
+    assert!(embed.contains("requireDeleteBrowsingData()"));
+    assert!(!embed.contains("clearCache("));
     assert!(embed.contains("val ephemeralProfile = profile.takeIf { partitionId == null }"));
     assert!(embed.contains("liveViews[viewId] = LiveView(view, ephemeralProfile)"));
     assert!(embed.contains("val ephemeral = views.mapNotNull { it.ephemeralProfile }"));
-    assert!(embed.contains("store.deleteProfile(name)"));
+    assert!(embed.contains("clearProfileBrowsingData(profile, done)"));
+    assert!(embed.contains("finishEphemeralTeardown("));
+    assert!(embed.contains("sweepOrphanEphemeralProfiles(orphanSweepDone"));
+    assert!(!embed.contains("mainHandler.post { store.deleteProfile"));
+
+    // Seeded: dropping finishEphemeralTeardown or clearProfileBrowsingData fails.
+    let unguarded = replace_once(
+        embed,
+        "finishEphemeralTeardown(",
+        "for (name in ephemeral) { store.deleteProfile(name) } //",
+    );
+    assert!(!unguarded.contains("finishEphemeralTeardown("));
+    let uncleared = replace_once(embed, "clearProfileBrowsingData(profile, done)", "done()");
+    assert!(!uncleared.contains("clearProfileBrowsingData(profile, done)"));
 
     // An ephemeral profile is never reported as a partition.
     let ephemeral = kotlin_const(helpers, "EPHEMERAL_PROFILE_PREFIX");
@@ -354,6 +372,55 @@ fn partition_index_is_per_key(sources: &[&str]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Refuses an Android `deletePartition` that loads the partition's profile before deleting it.
+/// WebView refuses to delete a profile this process loaded, so such a delete always fails, and
+/// clearing the data needs the loaded profile, so a delete placed after clearing fails too.
+fn android_delete_changes_nothing_when_refused(partitioned: &str) -> Result<(), String> {
+    let delete = partitioned
+        .find("deleteReleasedPartition(partitionId) { store.deleteProfile(name) }")
+        .ok_or("deletePartition does not delete through deleteReleasedPartition")?;
+    let load = partitioned
+        .find("store.getProfile(name)")
+        .ok_or("no profile load")?;
+    if delete > load {
+        return Err("the partition's profile is loaded before it is deleted".into());
+    }
+    Ok(())
+}
+
+/// `source` with its one `anchor` replaced; panics unless `anchor` occurs exactly once.
+fn replace_once(source: &str, anchor: &str, replacement: &str) -> String {
+    assert_eq!(source.matches(anchor).count(), 1, "{anchor}");
+    source.replace(anchor, replacement)
+}
+
+#[test]
+fn android_delete_partition_deletes_without_loading_the_profile() {
+    let partitioned = KOTLIN_PARTITIONED_ADAPTER.1;
+    assert_eq!(
+        android_delete_changes_nothing_when_refused(partitioned),
+        Ok(())
+    );
+    let loaded = Err("the partition's profile is loaded before it is deleted".into());
+    let load = "            val profile: Profile = store.getProfile(name) ?: return@withContext\n";
+    let exists = "            if (name !in store.allProfileNames) return@withContext\n";
+
+    // Seeded: the earlier order, which loaded the profile, cleared its data, then failed to delete.
+    let delete = "            if (deleteProfile) {\n                // `getProfile` loads the profile, and WebView refuses to delete a loaded one.\n                deleteReleasedPartition(partitionId) { store.deleteProfile(name) }\n                return@withContext\n            }\n";
+    let cleared = "                clearProfileBrowsingData(profile) {\n";
+    let seeded = replace_once(partitioned, delete, "");
+    let seeded = replace_once(
+        &seeded,
+        cleared,
+        "                clearProfileBrowsingData(profile) {\n                    if (deleteProfile) deleteReleasedPartition(partitionId) { store.deleteProfile(name) }\n",
+    );
+    assert_eq!(android_delete_changes_nothing_when_refused(&seeded), loaded);
+
+    // Seeded: only the load moved first, which made every delete fail, even in a fresh process.
+    let seeded = replace_once(&replace_once(partitioned, load, ""), exists, load);
+    assert_eq!(android_delete_changes_nothing_when_refused(&seeded), loaded);
 }
 
 /// Refuses a persistent iOS mount that does not record its partition, which the

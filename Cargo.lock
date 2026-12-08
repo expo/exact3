@@ -4500,7 +4500,7 @@ dependencies = [
 [[package]]
 name = "ibex-bc"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?rev=3916be4da2e60118f60c888f629d7153d5dea8c3#3916be4da2e60118f60c888f629d7153d5dea8c3"
+source = "git+https://github.com/expo/ibex3?rev=3f1b406b64de3690a4f0a3890aac05f5a6c769e1#3f1b406b64de3690a4f0a3890aac05f5a6c769e1"
 dependencies = [
  "ibex-value",
 ]
@@ -4508,7 +4508,7 @@ dependencies = [
 [[package]]
 name = "ibex-compile"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?rev=3916be4da2e60118f60c888f629d7153d5dea8c3#3916be4da2e60118f60c888f629d7153d5dea8c3"
+source = "git+https://github.com/expo/ibex3?rev=3f1b406b64de3690a4f0a3890aac05f5a6c769e1#3f1b406b64de3690a4f0a3890aac05f5a6c769e1"
 dependencies = [
  "ibex-bc",
  "ibex-value",
@@ -4523,7 +4523,7 @@ dependencies = [
 [[package]]
 name = "ibex-heap"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?rev=3916be4da2e60118f60c888f629d7153d5dea8c3#3916be4da2e60118f60c888f629d7153d5dea8c3"
+source = "git+https://github.com/expo/ibex3?rev=3f1b406b64de3690a4f0a3890aac05f5a6c769e1#3f1b406b64de3690a4f0a3890aac05f5a6c769e1"
 dependencies = [
  "ibex-value",
  "libc",
@@ -4532,7 +4532,7 @@ dependencies = [
 [[package]]
 name = "ibex-seam"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?rev=3916be4da2e60118f60c888f629d7153d5dea8c3#3916be4da2e60118f60c888f629d7153d5dea8c3"
+source = "git+https://github.com/expo/ibex3?rev=3f1b406b64de3690a4f0a3890aac05f5a6c769e1#3f1b406b64de3690a4f0a3890aac05f5a6c769e1"
 dependencies = [
  "ibex-heap",
  "ibex-value",
@@ -4542,12 +4542,12 @@ dependencies = [
 [[package]]
 name = "ibex-value"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?rev=3916be4da2e60118f60c888f629d7153d5dea8c3#3916be4da2e60118f60c888f629d7153d5dea8c3"
+source = "git+https://github.com/expo/ibex3?rev=3f1b406b64de3690a4f0a3890aac05f5a6c769e1#3f1b406b64de3690a4f0a3890aac05f5a6c769e1"
 
 [[package]]
 name = "ibex-vm"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?rev=3916be4da2e60118f60c888f629d7153d5dea8c3#3916be4da2e60118f60c888f629d7153d5dea8c3"
+source = "git+https://github.com/expo/ibex3?rev=3f1b406b64de3690a4f0a3890aac05f5a6c769e1#3f1b406b64de3690a4f0a3890aac05f5a6c769e1"
 dependencies = [
  "cc",
  "ibex-bc",
@@ -6931,6 +6931,25 @@ name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
+
+[[package]]
+name = "unbridled"
+version = "0.1.0"
+dependencies = [
+ "contract",
+ "exact-core-link",
+ "exact-js-api",
+ "exact-js-ibex",
+ "exact-js-ibex-compile",
+ "exact-js-value",
+ "exact-markdown",
+ "exact-plan",
+ "exact-terminal",
+ "libc",
+ "serde",
+ "serde_json",
+ "ureq",
+]
 
 [[package]]
 name = "unicode-id-start"

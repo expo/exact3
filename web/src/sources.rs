@@ -936,15 +936,14 @@ pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
         .map(|a| crate::expr::expr(plan, plan.arg(a).expr))
         .collect::<Checked<Vec<_>>>()?
         .join(",");
-    let gate = row
+    let gates = row
         .gate
         .iter()
-        .next()
         .map(|a| crate::expr::expr(plan, plan.arg(a).expr))
-        .transpose()?
-        .unwrap_or("true".into());
+        .collect::<Checked<Vec<_>>>()?;
+    let gate = crate::mutation::keyed_gate(&gates);
     Ok(format!(
-        "{{each:{},entries:()=>{entries},members:[],initial:()=>{initial},value:{},pending:false,failed:false,failure:null,gate:p0=>{gate},args:p0=>[{args}],request:args=>requestFor({source},args),decode:v=>{},source:{},origin:{}}}",
+        "{{each:{},entries:()=>{entries},members:[],initial:()=>{initial},value:{},pending:false,failed:false,failure:null,gate:{gate},args:p0=>[{args}],request:args=>requestFor({source},args),decode:v=>{},source:{},origin:{}}}",
         !row.each.is_empty(),
         if row.each.is_empty() {
             initial.as_str()
