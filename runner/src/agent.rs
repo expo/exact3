@@ -1195,6 +1195,12 @@ pub fn typed_json(plan: &Plan, ty: TypesId, v: &Value, out: &mut String) {
         (_, Value::Number(n)) => {
             let _ = write!(out, "{}", num(*n));
         }
+        (_, Value::Int(i)) => {
+            let _ = write!(out, "{i}");
+        }
+        (_, Value::Float(n)) => {
+            let _ = write!(out, "{}", num(if *n == 0.0 { 0.0 } else { *n }));
+        }
         (_, Value::Bool(b)) => out.push_str(if *b { "true" } else { "false" }),
         (_, v @ exact_plan::str_value!()) => quote(v.text(), out),
         (_, Value::Unit) | (_, Value::Option(None)) => out.push_str("null"),
@@ -1238,6 +1244,12 @@ pub fn untyped_json(v: &Value, out: &mut String) {
     match v {
         Value::Number(n) => {
             let _ = write!(out, "{}", num(*n));
+        }
+        Value::Int(i) => {
+            let _ = write!(out, "{i}");
+        }
+        Value::Float(n) => {
+            let _ = write!(out, "{}", num(if *n == 0.0 { 0.0 } else { *n }));
         }
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         v @ exact_plan::str_value!() => quote(v.text(), out),

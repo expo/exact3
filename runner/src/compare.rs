@@ -118,6 +118,8 @@ fn identity(v: &Value) -> (u8, u64) {
     }
     match v {
         Value::Number(n) => (0, n.to_bits()),
+        Value::Int(i) => (8, *i as u64),
+        Value::Float(n) => (9, (if *n == 0.0 { 0.0 } else { *n }).to_bits()),
         Value::Bool(b) => (1, *b as u64),
         Value::Unit => (2, 0),
         Value::Option(None) => (3, 0),

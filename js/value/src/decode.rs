@@ -275,6 +275,25 @@ impl Visit for Node<'_> {
         };
         self.nonnull(|node| match node.0 {
             Some(Shape::Number) => Ok(Value::Number(n)),
+            Some(Shape::Int) => match value {
+                json::Number::PosInt(u) if u <= exact_plan::numeric::I53_MAX as u64 => {
+                    Ok(Value::Int(u as i64))
+                }
+                json::Number::NegInt(i) if exact_plan::numeric::is_i53(i) => Ok(Value::Int(i)),
+                json::Number::Float(f)
+                    if f.is_finite()
+                        && f.fract() == 0.0
+                        && f >= exact_plan::numeric::I53_MIN as f64
+                        && f <= exact_plan::numeric::I53_MAX as f64
+                        && exact_plan::numeric::is_i53(f as i64) =>
+                {
+                    Ok(Value::Int(f as i64))
+                }
+                _ => Err("expected an i53 integer".into()),
+            },
+            Some(Shape::Float) => exact_plan::numeric::canonical_f64(n)
+                .map(Value::Float)
+                .ok_or_else(|| "a non-finite float".into()),
             _ => node.mismatch("a number"),
         })
     }

@@ -116,6 +116,7 @@ grow = [
   [1085, "Delete idref.rs plan.encode() round-trip, add Format-7 PIC memoized static HTML + byte-bounded top-level sibling ES factories (web/src/pic_factories.rs), and W10 scaling gate tests (LLP 1228.002 S3)."],
   [207, "Split web/src/resource.rs and web/src/lib.rs below 1,200 lines and pass explicit CompileOverlays without TLS (P12, LLP 1229.004 D3.3)."],
   [89, "Handle optional Format-7 opcodes, TypeKind::{Int, Float}, and CfgStmtKind/CfgExprKind variants in web lowering and route scanners (LLP 1229.003 D1/D3)."],
+  [20, "Handle Value::{Int, Float} and 8 optional Slate stdlib entries in web address_check, app_data, dataset-format, expr_calls, and expr (LLP 1229.001 D3)."],
 ]
 
 [[piece]]
@@ -382,6 +383,7 @@ grow = [
   [2606, "Add W3 engine/core-frames-api (RootOnlyHost ZST), link-isolated core-eval::frame_ops, PIC-native FrameArena (def_imports, SlotFill code_owner_def, dual ReadDomain, reactive ContextEnv, S4b Slice 2 lifecycle, Mode-1 PIC admission; LLP 1228.002 S2 / LLP 1227.003 D2-D3), and terminal-surface host_facts isolation guard."],
   [51, "Split engine/core-plan files below 1,200 lines and add Compiled::with_refusal_in / Interim::new_in for explicit CompileCtx (P12, LLP 1229.004 D3.3)."],
   [172, "Split baked vs OTA PlanCodec verification, isolate StaticView to root DefSlices, add Mode-1 display-string relocation parity in core-link/core-eval, and handle TypeKind::{Int, Float} in core-data (LLP 1229.003 D2)."],
+  [916, "Delete duplicate core-eval frame_ops.rs (-812 lines), unify PIC execution onto single core-eval kernel with i53/Float/Emit/SessionSlot/stdlib, fix FrameArena with per-OpId optimistic layers, frame-local refreshes, lossless HiddenPaused L1+L2, no_std CollectionPort, and FrameLinks erasure, and add W1 single-engine tests (LLP 1229.001 D3, 1229.002 D3-D5, 1229.003 D3-D4)."],
 ]
 
 [[piece]]
@@ -1282,3 +1284,6 @@ check = "cargo test -p exact-plan"
 seeded = "cargo test -p exact-plan --test llp1229_003_security"
 interface = "plan/src/v7/verify.rs"
 ceiling = 7500
+grow = [
+  [222, "Add shared no_std i53/Float/IEEE-round/strict-UTF16 numeric module and branded CanonicalKey::IntId in plan/src/v7 (LLP 1229.001 D3)."],
+]

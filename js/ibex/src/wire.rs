@@ -88,6 +88,22 @@ fn plan_value_to_js(
             }
             Ok(JsValue::from_f64(*n))
         }
+        (PlanValue::Int(i), None | Some(Shape::Int)) => {
+            if !exact_plan::numeric::is_i53(*i) {
+                return Err(RuntimeFault::BadArguments {
+                    detail: "i53 integer argument out of range".into(),
+                });
+            }
+            Ok(JsValue::from_f64(*i as f64))
+        }
+        (PlanValue::Float(n), None | Some(Shape::Float)) => {
+            let c = exact_plan::numeric::canonical_f64(*n).ok_or_else(|| {
+                RuntimeFault::BadArguments {
+                    detail: "non-finite float argument".into(),
+                }
+            })?;
+            Ok(JsValue::from_f64(c))
+        }
         (PlanValue::Bool(b), None | Some(Shape::Bool)) => Ok(JsValue::from_bool(*b)),
         (PlanValue::HeapStr(_) | PlanValue::InlineStr(_), None | Some(Shape::String)) => {
             let s = val.as_str().expect("string variant");
@@ -331,7 +347,8 @@ impl<'a> PlanBytesReader<'a> {
 
     fn skip_value(&mut self, depth: usize) -> Result<(), RuntimeFault> {
         match self.read_value_tag(depth)? {
-            0 => self.read_number().map(|_| ()),
+            0 | 9 => self.read_number().map(|_| ()),
+            8 => self.take(8).map(|_| ()),
             1 => self.read_u8().map(|_| ()),
             2 => self.read_str().map(|_| ()),
             3 | 4 => Ok(()),
@@ -367,6 +384,25 @@ impl<'a> PlanBytesReader<'a> {
         let tag = self.read_value_tag(depth)?;
         match (tag, shape) {
             (0, None | Some(Shape::Number)) => Ok(JsValue::from_f64(self.read_number()?)),
+            (8, None | Some(Shape::Int)) => {
+                let b = self.take(8)?;
+                let i = i64::from_le_bytes(b.try_into().unwrap());
+                if !exact_plan::numeric::is_i53(i) {
+                    return Err(RuntimeFault::BadArguments {
+                        detail: "i53 integer argument out of range".into(),
+                    });
+                }
+                Ok(JsValue::from_f64(i as f64))
+            }
+            (9, None | Some(Shape::Float)) => {
+                let c =
+                    exact_plan::numeric::canonical_f64(self.read_number()?).ok_or_else(|| {
+                        RuntimeFault::BadArguments {
+                            detail: "non-finite float argument".into(),
+                        }
+                    })?;
+                Ok(JsValue::from_f64(c))
+            }
             (1, None | Some(Shape::Bool)) => Ok(JsValue::from_bool(self.read_u8()? != 0)),
             (2, None | Some(Shape::String)) => ibex_seam::intern_host_string(vm, self.read_str()?)
                 .map_err(|_| RuntimeFault::MemoryLimitExceeded {
@@ -530,7 +566,7 @@ fn encode_reply(
 
 fn min_elem_bytes(shape: Option<&Shape>) -> usize {
     match shape {
-        Some(Shape::Number) => 9,
+        Some(Shape::Number | Shape::Int | Shape::Float) => 9,
         Some(Shape::Bool) => 2,
         Some(Shape::String | Shape::List(_) | Shape::Record(_)) => 5,
         Some(Shape::Unit | Shape::Option(_)) | None => 1,
@@ -755,6 +791,44 @@ fn write_js_value(
                 out.extend(&n.to_le_bytes())
             } else {
                 Err(ReplyDecodeErr::Shape("expected number".into()))
+            }
+        }
+        Some(Shape::Int) => {
+            if let Some(n) = val.as_f64() {
+                if !n.is_finite()
+                    || n.fract() != 0.0
+                    || n < exact_plan::numeric::I53_MIN as f64
+                    || n > exact_plan::numeric::I53_MAX as f64
+                {
+                    return Err(ReplyDecodeErr::Shape(
+                        "expected i53 integer returned from JS".into(),
+                    ));
+                }
+                let i = n as i64;
+                if !exact_plan::numeric::is_i53(i) {
+                    return Err(ReplyDecodeErr::Shape(
+                        "i53 integer returned from JS out of range".into(),
+                    ));
+                }
+                out.check_additional(9)?;
+                out.push(8)?;
+                out.extend(&i.to_le_bytes())
+            } else {
+                Err(ReplyDecodeErr::Shape("expected integer".into()))
+            }
+        }
+        Some(Shape::Float) => {
+            if let Some(n) = val.as_f64() {
+                let Some(c) = exact_plan::numeric::canonical_f64(n) else {
+                    return Err(ReplyDecodeErr::Shape(
+                        "non-finite float returned from JS".into(),
+                    ));
+                };
+                out.check_additional(9)?;
+                out.push(9)?;
+                out.extend(&c.to_le_bytes())
+            } else {
+                Err(ReplyDecodeErr::Shape("expected float".into()))
             }
         }
         Some(Shape::String) => {

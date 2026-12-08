@@ -801,6 +801,8 @@ pub(crate) fn identical(a: &Value, b: &Value) -> bool {
             exact_plan::Items::ptr_eq(a, b)
         }
         (Value::Number(a), Value::Number(b)) => a.to_bits() == b.to_bits(),
+        (Value::Int(a), Value::Int(b)) => a == b,
+        (Value::Float(a), Value::Float(b)) => a.to_bits() == b.to_bits(),
         (Value::Bool(a), Value::Bool(b)) => a == b,
         (Value::Unit, Value::Unit) => true,
         (Value::Option(None), Value::Option(None)) => true,
@@ -834,6 +836,8 @@ fn scalar_kind(shape: &Shape) -> &'static str {
     match scalar {
         Shape::Bool => "boolean",
         Shape::Number => "number",
+        Shape::Int => "integer",
+        Shape::Float => "float",
         Shape::String => "string",
         _ => "declared type",
     }

@@ -727,6 +727,8 @@ impl Val for Value {
     fn kind(&self) -> Kind<'_, Value> {
         match self {
             Value::Number(n) => Kind::Number(*n),
+            Value::Int(i) => Kind::Number(*i as f64),
+            Value::Float(n) => Kind::Number(*n),
             Value::Bool(b) => Kind::Bool(*b),
             exact_plan::str_value!() => Kind::Str,
             Value::Unit => Kind::Unit,

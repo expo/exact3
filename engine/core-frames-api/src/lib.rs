@@ -142,6 +142,18 @@ pub enum FrameStep {
     Row(CanonicalKey),
     /// Projected slot outlet ordinal (`u16`).
     Outlet(u16),
+    /// Route stack entry identity for `entry` state isolation across pushed route visits (`LLP 1229.003` D3.3).
+    RouteEntry(u64),
+}
+
+/// Outcome of a synchronous `Opcode::Emit` re-entry into a parent handler (`LLP 1229.003` D3.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum EmitOutcome {
+    /// Emitting child frame remains active; reload any modified shared/session slots and continue.
+    Continue,
+    /// Parent handler's staged writes marked the emitting child frame `pending_retired` in the active
+    /// `L1Journal`; child must skip all remaining statements and epilogue writes cleanly.
+    PendingRetired,
 }
 
 impl FrameStep {
@@ -163,6 +175,10 @@ impl FrameStep {
             Self::Outlet(ord) => {
                 out.push(0x13);
                 out.extend_from_slice(&ord.to_le_bytes());
+            }
+            Self::RouteEntry(entry_id) => {
+                out.push(0x14);
+                out.extend_from_slice(&entry_id.to_le_bytes());
             }
         }
     }
@@ -264,6 +280,8 @@ pub enum FrameHostError {
     },
     /// Environment key not supplied by host.
     EnvKeyUnsupported(EnvKey),
+    /// Frame slot initializer trapped or produced an invalid value (`LLP 1229.003` D4.2).
+    SlotInitFailed,
 }
 
 /// Zero-cost `W3` host seam separating root-only binaries ([`RootOnlyHost`])

@@ -44,4 +44,5 @@ exact_core_plan::Links {
     theme: None,
     columns: None,
     native: None,
+    frames: None,
 }

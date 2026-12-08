@@ -1,6 +1,7 @@
 //! PIC-native `FrameArena` executing compiled-once Format-7 `ComponentDef`s
-//! with zero `RowOwner` indirection and zero bytecode relocation
-//! (`LLP 1228.002` D1–D2, `LLP 1227.003` D2–D3).
+//! through the single unified `exact_core_eval` kernel with zero `RowOwner`
+//! indirection and zero bytecode relocation (`LLP 1228.002` D1–D2,
+//! `LLP 1227.003` D2–D3, `LLP 1229.003` D3–D4).
 //!
 //! Never referenced by `RootOnlyHost` or `apps/hello_core` (`0` symbols linked
 //! on root-only products, verified in P9 release symbol audit).
@@ -10,21 +11,27 @@ mod store;
 mod turn;
 
 pub use exact_core_frames_api::{
-    ArmOccurrence, CanonicalFramePath, ComponentHost, DefId, Env, FrameHostError, FrameId,
-    FrameLifecycle, FrameSlotKey, FrameStep, MountLifetimeId, ReadDomain, RootOnlyHost, ScopeId,
-    MAX_DEF_DEPTH, MAX_EMIT_DEPTH, MAX_LIVE_FRAMES, MAX_MOUNT_DEPTH,
+    ArmOccurrence, CanonicalFramePath, ComponentHost, DefId, EmitOutcome, Env, FrameHostError,
+    FrameId, FrameLifecycle, FrameSlotKey, FrameStep, MountLifetimeId, ReadDomain, RootOnlyHost,
+    ScopeId, MAX_DEF_DEPTH, MAX_EMIT_DEPTH, MAX_LIVE_FRAMES, MAX_MOUNT_DEPTH,
 };
-pub use store::{CanonicalFrameSnapshot, CanonicalState, ContextCellId};
+pub use store::{
+    CanonicalFrameSnapshot, CanonicalState, ContextCellId, FrameLoadPhase, FrameMutationOutcome,
+    FrameMutationState, FrameResourceState, OptimisticOp,
+};
 pub use turn::{
-    CommitOutcome, InFlightSend, LoadPhase, MountSpec, SendSettlementOutcome,
-    StagedCollectionWrite, StagedSend,
+    CommitOutcome, InFlightSend, LoadPhase, MountSpec, SendSettlementOutcome, StagedSend,
 };
 
 use alloc::collections::BTreeMap;
+use alloc::rc::Rc;
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cell::RefCell;
+use exact_core_eval::{Step, Trap};
 use exact_plan::pic::{build_imports_index, DefSlices};
-use exact_plan::{EnvKey, ImportKind, Plan, PlanError, StrId, TypesId, Value};
+use exact_plan::{Code, EnvKey, ImportKind, Plan, PlanError, StrId, TypesId, Value};
 
 /// Load-time O(1) resolved import arrays for one PIC definition (`LLP 1228.002` D1.2).
 /// Replaces global `RowOwner` indirection completely.
@@ -105,23 +112,35 @@ impl ResolvedDefImports {
     }
 }
 
-/// PIC-native component frame arena implementing [`ComponentHost`] (`LLP 1228.002` D1–D2).
+/// PIC-native component frame arena implementing [`ComponentHost`] (`LLP 1228.002` D1–D2,
+/// `LLP 1229.003` D4.1–D4.2).
 pub struct FrameArena {
     pub(crate) plan: crate::PlanRef,
     pub(crate) slices: Vec<DefSlices>,
     pub(crate) imports: Vec<ResolvedDefImports>,
     pub(crate) frames: Vec<Option<store::MountedFrame>>,
+    pub(crate) free_frame_ids: Vec<u32>,
     pub(crate) path_index: BTreeMap<CanonicalFramePath, FrameId>,
     pub(crate) contexts: store::ContextGraph,
     pub(crate) next_lifetime: u64,
     pub(crate) next_scope: u32,
     pub(crate) next_op_id: u64,
+    pub(crate) next_collection_turn: u64,
+    pub(crate) now_ms: f64,
     pub(crate) host_env: [Value; 4],
+    pub(crate) session_slots: BTreeMap<u32, Value>,
     pub(crate) in_flight_sends: Vec<turn::InFlightSend>,
     pub(crate) held_l1: BTreeMap<FrameId, Vec<turn::HeldL1>>,
     pub(crate) refreshed_targets: Vec<(FrameId, MountLifetimeId, u32)>,
     pub(crate) throttled_loads: BTreeMap<CanonicalFramePath, turn::LoadPhase>,
-    pub(crate) committed_collection_writes: Vec<turn::StagedCollectionWrite>,
+    pub(crate) recorded_commands: Vec<(FrameId, String, Vec<Value>)>,
+    pub(crate) collection_port: Option<Rc<RefCell<dyn crate::CollectionPort>>>,
+    pub(crate) lowered_bodies: BTreeMap<(DefId, u32, u32), Rc<[Step]>>,
+    pub(crate) derive_cache: BTreeMap<(FrameId, ArmOccurrence, u32, bool), Value>,
+    pub(crate) optimistic_refinement_diagnostics: Vec<String>,
+    /// Optional structural retirement targets triggered in `L1Journal` when `(frame, action)` runs
+    /// (models route/branch unmount during synchronous `Opcode::Emit`, `LLP 1229.003` D3.2).
+    pub(crate) action_retires_frames: BTreeMap<(FrameId, u32), Vec<FrameId>>,
 }
 
 impl FrameArena {
@@ -143,24 +162,39 @@ impl FrameArena {
             slices,
             imports,
             frames: vec![Some(root_frame)],
+            free_frame_ids: Vec::new(),
             path_index,
             contexts: store::ContextGraph::default(),
             next_lifetime: 1,
             next_scope: 1,
             next_op_id: 1,
+            next_collection_turn: 0,
+            now_ms: 0.0,
             host_env: [
                 Value::str("desktop"),
                 Value::str("1280x800"),
                 Value::str("en-US"),
                 Value::str("light"),
             ],
+            session_slots: BTreeMap::new(),
             in_flight_sends: Vec::new(),
             held_l1: BTreeMap::new(),
             refreshed_targets: Vec::new(),
             throttled_loads: BTreeMap::new(),
-            committed_collection_writes: Vec::new(),
+            recorded_commands: Vec::new(),
+            collection_port: None,
+            lowered_bodies: BTreeMap::new(),
+            derive_cache: BTreeMap::new(),
+            optimistic_refinement_diagnostics: Vec::new(),
+            action_retires_frames: BTreeMap::new(),
         };
-        arena.initialize_frame_slots(FrameId::ROOT)?;
+        arena
+            .initialize_frame_slots(FrameId::ROOT)
+            .map_err(|_| PlanError::BadReference {
+                table: "slots",
+                row: 0,
+                field: "init",
+            })?;
         Ok(arena)
     }
 
@@ -185,6 +219,63 @@ impl FrameArena {
     /// Set a read-only host environment value exposed through `Opcode::LoadEnv`.
     pub fn set_env(&mut self, key: EnvKey, value: Value) {
         self.host_env[key as usize] = value;
+        self.derive_cache.clear();
+    }
+
+    /// Set the monotonic host clock exposed through `Scope::clock`.
+    pub fn set_now_ms(&mut self, now_ms: f64) {
+        self.now_ms = now_ms;
+    }
+
+    /// Attach or clear the shared `alloc`-only [`crate::CollectionPort`] (`LLP 1229.002` D5.1).
+    pub fn set_collection_port(&mut self, port: Option<Rc<RefCell<dyn crate::CollectionPort>>>) {
+        self.collection_port = port;
+    }
+
+    /// Read a shared `session` slot value (`LLP 1229.003` D3.3).
+    pub fn read_session_slot(&self, slot: u32) -> Option<&Value> {
+        self.session_slots.get(&slot)
+    }
+
+    /// Initialize or update a shared `session` slot value (`LLP 1229.003` D3.3).
+    pub fn set_session_slot(&mut self, slot: u32, value: Value) {
+        self.session_slots.insert(slot, value);
+        self.derive_cache.clear();
+    }
+
+    /// Register child frames marked `pending_retired` in the active `L1Journal` when
+    /// `(frame, local_action)` runs (models route/branch unmount during synchronous `Opcode::Emit`).
+    pub fn set_action_retires_frames(
+        &mut self,
+        frame: FrameId,
+        local_action: u32,
+        targets: Vec<FrameId>,
+    ) {
+        if targets.is_empty() {
+            self.action_retires_frames.remove(&(frame, local_action));
+        } else {
+            self.action_retires_frames
+                .insert((frame, local_action), targets);
+        }
+    }
+
+    /// Attach captured `for` row indices and `if let` bound values on `frame` for `LoadIndex` / `LoadBound`.
+    pub fn set_frame_row_captures(
+        &mut self,
+        frame: FrameId,
+        indices: Vec<i64>,
+        bounds: Vec<Value>,
+    ) -> Result<(), FrameHostError> {
+        let f = self
+            .frames
+            .get_mut(frame.0 as usize)
+            .and_then(|o| o.as_mut())
+            .filter(|m| m.lifecycle != FrameLifecycle::Retired)
+            .ok_or(FrameHostError::InvalidFrame(frame))?;
+        f.captured_indices = indices;
+        f.captured_bounds = bounds;
+        self.derive_cache.clear();
+        Ok(())
     }
 
     /// Look up the [`FrameId`] currently mounted at `path`.
@@ -209,21 +300,72 @@ impl FrameArena {
             .map(|f| f.lifetime)
     }
 
-    /// Return all surviving outer `(FrameId, MountLifetimeId, resource_idx)` refresh triggers recorded so far.
+    /// Return all surviving `(FrameId, MountLifetimeId, resource_idx)` refresh triggers recorded so far.
     #[inline]
     pub fn refreshed_targets(&self) -> &[(FrameId, MountLifetimeId, u32)] {
         &self.refreshed_targets
     }
 
-    /// Return all committed collection writes across turns.
+    /// Return all host commands committed by turns so far.
     #[inline]
-    pub fn committed_collection_writes(&self) -> &[turn::StagedCollectionWrite] {
-        &self.committed_collection_writes
+    pub fn recorded_commands(&self) -> &[(FrameId, String, Vec<Value>)] {
+        &self.recorded_commands
     }
 
-    /// Return the throttled load phase for a virtualized off-screen path (outside `CanonicalState`).
+    /// Return diagnostics recorded when an `Unproved` optimistic patch failed its fold-time guard.
+    #[inline]
+    pub fn optimistic_refinement_diagnostics(&self) -> &[String] {
+        &self.optimistic_refinement_diagnostics
+    }
+
+    /// Return the throttled load phase for a virtualized off-screen path.
     pub fn throttled_load_phase(&self, path: &CanonicalFramePath) -> Option<turn::LoadPhase> {
         self.throttled_loads.get(path).copied()
+    }
+
+    /// Resolve a def-local `ImportKind::SessionSlot` index to its global session slot ordinal.
+    pub(crate) fn resolve_session_slot(&self, def: DefId, import_idx: u32) -> Option<u32> {
+        if def.is_root() {
+            Some(import_idx)
+        } else {
+            self.imports
+                .get(def.0 as usize)?
+                .session_slots
+                .get(import_idx as usize)
+                .copied()
+        }
+    }
+
+    /// Resolve a def-local `ImportKind::Collection` index to its global collection ordinal.
+    pub(crate) fn resolve_collection(&self, def: DefId, import_idx: u32) -> Option<u32> {
+        if def.is_root() {
+            ((import_idx as usize) < self.plan.collections.len()).then_some(import_idx)
+        } else {
+            self.imports
+                .get(def.0 as usize)?
+                .collections
+                .get(import_idx as usize)
+                .copied()
+        }
+    }
+
+    /// Predecode and cache a bytecode body once per `(def, offset, len)` (`LLP 1229.003` D4.2).
+    pub(crate) fn lower_body(&mut self, def: DefId, code: Code) -> Result<Rc<[Step]>, Trap> {
+        let key = (def, code.offset, code.len);
+        if let Some(steps) = self.lowered_bodies.get(&key) {
+            return Ok(steps.clone());
+        }
+        let bytes = self.plan.code_in_def(def.0, code);
+        let lowered: Rc<[Step]> = exact_core_eval::lower(bytes)
+            .map_err(|_| Trap::Malformed { pc: 0 })?
+            .into();
+        self.lowered_bodies.insert(key, lowered.clone());
+        Ok(lowered)
+    }
+
+    /// Clear memoized derive results after any state, context, or optimistic mutation.
+    pub(crate) fn invalidate_derive_cache(&mut self) {
+        self.derive_cache.clear();
     }
 }
 
@@ -329,10 +471,7 @@ pub struct Mode1AdmissionError {
 
 /// Verify Mode-1 PIC OTA admission over full SHA-256 of
 /// `(code_bytes, code_owner_abi, resolved_region_wiring, baked_authority_bindings)`
-/// (`LLP 1228.002` D2.3).
-///
-/// Changing a baked region or `Send` source fails admission; updating a
-/// dynamically read display-text `Str` import passes admission cleanly.
+/// (`LLP 1228.002` D2.3, `LLP 1229.003` D2.4).
 #[cfg(not(exact_core_no_std))]
 pub fn admit_mode1_pic(
     baked: &Plan,

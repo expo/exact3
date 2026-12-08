@@ -120,6 +120,7 @@ pub const DYNAMIC: Links = Links {
     theme: Some(exact_core_plan::THEME),
     columns: Some(&exact_core_plan::TAB_COLUMNS),
     native: Some(const { &exact_core_plan::native_tables::NativeTables::select::<{ u8::MAX }>() }),
+    frames: Some(exact_core_plan::FRAMES),
 };
 
 /// The regions of a delivered list and their resources, found in the plan as it runs: the
@@ -692,9 +693,14 @@ fn emit_for(p: &Plan, terminal_surface: bool, with_images: bool) -> Result<(Stri
     } else {
         format!("exact_core_plan::PlanCodec::admitted::<{admitted_tables:#x}>()")
     };
+    let frames = if p.pic_defs.len() > 1 {
+        "Some(exact_core_plan::FRAMES)"
+    } else {
+        "None"
+    };
     writeln!(
         out,
-        "    product: Some(&exact_core_plan::Product {{ flex: {flex}, grid: {grid}, buttons: {buttons}, bound_edges: &{edges:?} }}),\n    decode: {decode},\n    property_mask: {property_mask},\n    style_column: {style_column},\n    run: {run},\n    layout: {layout},\n    routes: {routes},\n    regions: {regions},\n    clips: {clips},\n    styles: {styles},\n    data: {data},\n    fetches: {fetches},\n    theme: {theme},\n    columns: {columns},\n    native: {native},\n}}"
+        "    product: Some(&exact_core_plan::Product {{ flex: {flex}, grid: {grid}, buttons: {buttons}, bound_edges: &{edges:?} }}),\n    decode: {decode},\n    property_mask: {property_mask},\n    style_column: {style_column},\n    run: {run},\n    layout: {layout},\n    routes: {routes},\n    regions: {regions},\n    clips: {clips},\n    styles: {styles},\n    data: {data},\n    fetches: {fetches},\n    theme: {theme},\n    columns: {columns},\n    native: {native},\n    frames: {frames},\n}}"
     )
     .unwrap();
     Ok((out, uses_data))

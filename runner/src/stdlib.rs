@@ -305,6 +305,64 @@ fn call_value(
         Stdlib::Slice | Stdlib::ReplaceAll | Stdlib::ToLowerCase | Stdlib::ToUpperCase => {
             unreachable!("strings are bounded by call")
         }
+        Stdlib::Scalars => Value::Int(exact_plan::numeric::string_scalars(args.first()?.as_str()?)),
+        Stdlib::Utf16Length => Value::Int(exact_plan::numeric::string_utf16_len(
+            args.first()?.as_str()?,
+        )),
+        Stdlib::Utf8Bytes => Value::Int(exact_plan::numeric::string_utf8_bytes(
+            args.first()?.as_str()?,
+        )),
+        Stdlib::ScalarToUtf16 => {
+            let s = args.first()?.as_str()?;
+            let idx = match args.get(1)? {
+                Value::Int(i) => *i,
+                Value::Number(n) => *n as i64,
+                _ => return None,
+            };
+            Value::Int(exact_plan::numeric::scalar_to_utf16(s, idx))
+        }
+        Stdlib::Utf16ToScalar => {
+            let s = args.first()?.as_str()?;
+            let idx = match args.get(1)? {
+                Value::Int(i) => *i,
+                Value::Number(n) => *n as i64,
+                _ => return None,
+            };
+            Value::Int(exact_plan::numeric::utf16_to_scalar(s, idx))
+        }
+        Stdlib::SliceScalars => {
+            let s = args.first()?.as_str()?;
+            let start = match args.get(1)? {
+                Value::Int(i) => *i,
+                Value::Number(n) => *n as i64,
+                _ => return None,
+            };
+            let end = match args.get(2)? {
+                Value::Int(i) => *i,
+                Value::Number(n) => *n as i64,
+                _ => return None,
+            };
+            Value::str(exact_plan::numeric::slice_scalars(s, start, end))
+        }
+        Stdlib::Clamp => match (args.first()?, args.get(1)?, args.get(2)?) {
+            (Value::Int(v), Value::Int(lo), Value::Int(hi)) if lo <= hi => {
+                Value::Int((*v).clamp(*lo, *hi))
+            }
+            (Value::Float(v), Value::Float(lo), Value::Float(hi)) if lo <= hi => {
+                let c = exact_plan::numeric::canonical_f64((*v).clamp(*lo, *hi))?;
+                Value::Float(c)
+            }
+            (Value::Number(v), Value::Number(lo), Value::Number(hi))
+                if v.is_finite() && lo.is_finite() && hi.is_finite() && lo <= hi =>
+            {
+                Value::Number((*v).clamp(*lo, *hi))
+            }
+            _ => return None,
+        },
+        Stdlib::ListLength => match args.first()? {
+            Value::List(items) => Value::Int(items.len() as i64),
+            _ => return None,
+        },
     })
 }
 

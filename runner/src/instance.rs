@@ -379,7 +379,17 @@ pub fn value_json(value: &Value, out: &mut String) {
         Value::Number(n) if n.is_finite() => {
             exact_num::push_text!(out, "{}", exact_num::Shortest(*n))
         }
-        Value::Number(_) | Value::Unit | Value::Option(None) => out.push_str("null"),
+        Value::Int(i) => {
+            use std::fmt::Write;
+            let _ = write!(out, "{i}");
+        }
+        Value::Float(n) if n.is_finite() => {
+            let v = if *n == 0.0 { 0.0 } else { *n };
+            exact_num::push_text!(out, "{}", exact_num::Shortest(v))
+        }
+        Value::Number(_) | Value::Float(_) | Value::Unit | Value::Option(None) => {
+            out.push_str("null")
+        }
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         v @ exact_plan::str_value!() => crate::agent::quote(v.text(), out),
         Value::Option(Some(v)) => value_json(v, out),

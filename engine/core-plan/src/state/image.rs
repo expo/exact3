@@ -18,11 +18,8 @@ pub(super) struct Image<'a, const DATA: bool> {
     pub(super) sends: Vec<exact_core_data::Send>,
     pub(super) commands: Vec<(String, Vec<Value>)>,
     pub(super) did_reset: bool,
-    #[cfg(not(exact_core_no_std))]
     pub(super) collection_writes: Vec<exact_core_eval::CollectionWriteIntent>,
-    #[cfg(not(exact_core_no_std))]
     pub(super) collection_turn_id: u64,
-    #[cfg(not(exact_core_no_std))]
     pub(super) collection_draw_order: u16,
 }
 
@@ -43,11 +40,8 @@ impl<'a, const DATA: bool> Image<'a, DATA> {
             sends: Vec::new(),
             commands: Vec::new(),
             did_reset: false,
-            #[cfg(not(exact_core_no_std))]
             collection_writes: Vec::new(),
-            #[cfg(not(exact_core_no_std))]
             collection_turn_id: 0,
-            #[cfg(not(exact_core_no_std))]
             collection_draw_order: 0,
         }
     }
@@ -143,7 +137,6 @@ impl<const DATA: bool> Scope for Image<'_, DATA> {
         self.commands.push((plan.str(name).to_owned(), args));
         Ok(())
     }
-    #[cfg(not(exact_core_no_std))]
     fn collection_write(&mut self, site: u16, payload: Value, pc: usize) -> Result<Value, Trap> {
         hooks::eval_collection_write(
             self.allowed.map(|(p, _)| p),
@@ -156,7 +149,6 @@ impl<const DATA: bool> Scope for Image<'_, DATA> {
             pc,
         )
     }
-    #[cfg(not(exact_core_no_std))]
     fn collection_status(&mut self, packed: u16, pc: usize) -> Result<Value, Trap> {
         hooks::eval_collection_status(&self.state.collection_port, packed, pc)
     }

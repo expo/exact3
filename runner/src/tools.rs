@@ -20,6 +20,18 @@ pub fn check(json: &Json, shape: &Shape, path: &str) -> Result<(), String> {
         (Shape::Option(_), Json::Null) => Ok(()),
         (Shape::Option(inner), _) => check(json, inner, path),
         (Shape::Number, Json::Number(n)) if n.as_f64().is_some_and(f64::is_finite) => Ok(()),
+        (Shape::Int, Json::Number(n))
+            if n.as_f64().is_some_and(|v| {
+                v.is_finite()
+                    && v.fract() == 0.0
+                    && v >= exact_plan::numeric::I53_MIN as f64
+                    && v <= exact_plan::numeric::I53_MAX as f64
+                    && exact_plan::numeric::is_i53(v as i64)
+            }) =>
+        {
+            Ok(())
+        }
+        (Shape::Float, Json::Number(n)) if n.as_f64().is_some_and(f64::is_finite) => Ok(()),
         (Shape::Bool, Json::Bool(_)) | (Shape::String, Json::String(_)) => Ok(()),
         (Shape::Unit, Json::Null) => Ok(()),
         (Shape::List(inner), Json::Array(items)) => {
@@ -52,6 +64,8 @@ pub fn check(json: &Json, shape: &Shape, path: &str) -> Result<(), String> {
 fn describe(shape: &Shape) -> &'static str {
     match shape {
         Shape::Number => "a finite number",
+        Shape::Int => "an i53 integer",
+        Shape::Float => "a finite float",
         Shape::Bool => "true or false",
         Shape::String => "a string",
         Shape::Unit => "null",

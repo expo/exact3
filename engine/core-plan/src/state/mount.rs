@@ -93,6 +93,15 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
             }
             Box::new(lt)
         }),
+        frames: if p.pic_defs.len() > 1 {
+            let link = links.frames.ok_or("link the declared component frames")?;
+            Some((
+                link,
+                (link.create)(plan.clone()).map_err(|e| format!("frames: {e:?}"))?,
+            ))
+        } else {
+            None
+        },
         ..State::default()
     };
     if let (true, Some(facts), Some(data)) = (DATA, host_facts, state.data.as_mut()) {

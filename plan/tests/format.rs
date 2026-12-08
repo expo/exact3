@@ -618,7 +618,21 @@ fn values_round_trip_and_conform_to_shapes() {
     assert!(initial.conforms(&plan, res.ty));
 
     // Hostile value bytes are refused, never trusted.
-    assert_eq!(Value::from_bytes(&[9]), Err(PlanError::UnknownValueTag(9)));
+    assert_eq!(
+        Value::from_bytes(&[10]),
+        Err(PlanError::UnknownValueTag(10))
+    );
+    assert_eq!(
+        Value::from_bytes(&Value::int(42).unwrap().to_bytes()).unwrap(),
+        Value::Int(42)
+    );
+    let neg_zero_float = [9u8, 0, 0, 0, 0, 0, 0, 0, 0x80];
+    let decoded_fz = Value::from_bytes(&neg_zero_float).unwrap();
+    assert_eq!(
+        decoded_fz.as_float().unwrap().to_bits(),
+        0.0f64.to_bits(),
+        "Value::Float must canonicalize -0.0 to +0.0 at decode"
+    );
     assert!(
         Value::from_bytes(&[0, 0, 0, 0, 0, 0, 0, 0xf8, 0x7f]).is_err(),
         "NaN is refused"

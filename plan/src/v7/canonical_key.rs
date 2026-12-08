@@ -20,12 +20,19 @@ pub enum CanonicalKey {
     Int(i64),
     /// Exact UTF-8 string key.
     Str(String),
-    /// Entity-branded identifier key (`id<Brand>`).
+    /// Entity-branded string identifier key (`Id<Brand, string>`).
     Id {
         /// Entity brand name.
         brand: String,
         /// Raw identifier text.
         raw: String,
+    },
+    /// Entity-branded integer identifier key (`Id<Brand, int>`, distinct from string IDs).
+    IntId {
+        /// Entity brand name.
+        brand: String,
+        /// Raw checked `i53` identifier value.
+        raw: i64,
     },
     /// Composite tuple key for multi-column or nested row keys.
     Composite(Vec<CanonicalKey>),
@@ -51,6 +58,14 @@ impl CanonicalKey {
             return Ok(Self::Str(String::from(s)));
         }
         match value {
+            Value::Int(i) => {
+                if (MIN_CANONICAL_INT..=MAX_CANONICAL_INT).contains(i) {
+                    Ok(Self::Int(*i))
+                } else {
+                    Err(CanonicalKeyError::NonIntegralFloat)
+                }
+            }
+            Value::Float(_) => Err(CanonicalKeyError::NonIntegralFloat),
             Value::Number(n) => {
                 if !n.is_finite() {
                     return Err(CanonicalKeyError::NonIntegralFloat);
@@ -103,6 +118,45 @@ impl CanonicalKey {
                     item.encode_canonical(out);
                 }
             }
+            Self::IntId { brand, raw } => {
+                out.push(0x05);
+                out.extend_from_slice(&(brand.len() as u32).to_le_bytes());
+                out.extend_from_slice(brand.as_bytes());
+                out.extend_from_slice(&raw.to_le_bytes());
+            }
+        }
+    }
+
+    /// Construct a [`CanonicalKey`] using an optional static entity brand descriptor
+    /// (`Id<Brand, string>` / `Id<Brand, int>`, `LLP 1229.001` D3.2).
+    pub fn from_value_branded(
+        brand: Option<&str>,
+        value: &Value,
+    ) -> Result<Self, CanonicalKeyError> {
+        let Some(brand) = brand.filter(|b| !b.is_empty()) else {
+            return Self::from_value(value);
+        };
+        if let Some(s) = value.as_str() {
+            return Ok(Self::Id {
+                brand: String::from(brand),
+                raw: String::from(s),
+            });
+        }
+        match value {
+            Value::Int(i) if (MIN_CANONICAL_INT..=MAX_CANONICAL_INT).contains(i) => {
+                Ok(Self::IntId {
+                    brand: String::from(brand),
+                    raw: *i,
+                })
+            }
+            Value::Number(_) => match Self::from_value(value)? {
+                Self::Int(i) => Ok(Self::IntId {
+                    brand: String::from(brand),
+                    raw: i,
+                }),
+                _ => Err(CanonicalKeyError::UnsupportedKind),
+            },
+            _ => Err(CanonicalKeyError::UnsupportedKind),
         }
     }
 }

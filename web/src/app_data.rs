@@ -333,6 +333,12 @@ fn push_answer(b: &mut PlanBuilder, asm: &mut Asm, ty: TypesId, value: &Value) {
         Value::Number(n) => {
             asm.number(*n);
         }
+        Value::Int(i) => {
+            asm.int(*i);
+        }
+        Value::Float(n) => {
+            asm.number(if *n == 0.0 { 0.0 } else { *n });
+        }
         Value::Bool(flag) => {
             asm.bool(*flag);
         }

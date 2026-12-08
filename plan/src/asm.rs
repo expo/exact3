@@ -313,7 +313,7 @@ impl Asm {
         self.op(Opcode::Int, &[Arg::F64(n as f64)])
     }
 
-    /// Convert finite float to checked `i53` integer (`0 = trunc`, `1 = round`, `2 = floor`).
+    /// Convert finite float to checked `i53` integer (`0 = trunc`, `1 = floor`, `2 = round half-away-from-zero`).
     pub fn float_to_int(&mut self, mode: u8) -> &mut Self {
         assert!(mode <= 2, "invalid FloatToInt mode");
         self.op(Opcode::FloatToInt, &[Arg::U8(mode)])

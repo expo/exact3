@@ -50,7 +50,6 @@ mod state;
 pub use exact_core::layout_seam::read_border;
 pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use sites::{button_box, needs_clips, Site};
-#[cfg(not(exact_core_no_std))]
 pub use state::hooks::{CollectionEditDelivery, CollectionPort};
 pub use state::{
     boot_linked, boot_product, boot_selected, direct, needs_session, ActionError, Admitted,
@@ -263,7 +262,26 @@ pub struct Links {
     /// Present exactly when a node carries a property as a column.
     pub columns: Option<&'static ColumnLink>,
     pub native: Option<&'static native_tables::NativeTables>,
+    /// Present when the plan carries compiled-once PIC `ComponentDef`s (`def_id >= 1`);
+    /// `None` on root-only plans so `apps/hello` links zero `FrameArena` symbols (`P9`).
+    pub frames: Option<FrameLinks>,
 }
+
+/// Erased product-link constructor for [`frames::FrameArena`] (`LLP 1229.003` D4.2).
+#[derive(Clone, Copy)]
+pub struct FrameLinks {
+    pub create: fn(PlanRef) -> Result<Box<dyn core::any::Any>, exact_plan::PlanError>,
+    pub mounted_count: fn(&dyn core::any::Any) -> usize,
+}
+
+pub const FRAMES: FrameLinks = FrameLinks {
+    create: |plan| Ok(Box::new(frames::FrameArena::new(plan)?)),
+    mounted_count: |a| {
+        use frames::ComponentHost as _;
+        a.downcast_ref::<frames::FrameArena>()
+            .map_or(0, |f| f.mounted_frame_count())
+    },
+};
 mod columns;
 /// A repeated row's or an arm's field, published on its node.
 pub type Repeated<'a> = dyn Fn(

@@ -1,9 +1,12 @@
 //! First-class origin collection port, `Reconcile { op }`-safe L1 commit barrier,
 //! direct slot settlement, and state inspection helpers on [`Session`]
-//! (non-`no_std` builds only; zero cost when unused; `LLP 1228.001` D2).
-#![cfg(not(exact_core_no_std))]
+//! (`alloc`-only across `std` and `no_std` builds; zero cost when unused;
+//! `LLP 1228.001` D2, `LLP 1229.002` D5).
 
 use super::*;
+#[cfg(exact_core_no_std)]
+#[allow(unused_imports)]
+use crate::vocab::no_std_prelude::*;
 use alloc::rc::Rc;
 use core::cell::RefCell;
 use exact_core_eval::CollectionWriteIntent;
@@ -68,8 +71,11 @@ fn hex_key(bytes: &[u8; 16]) -> String {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn eval_collection_write(
-    plan: Option<&Plan>,
+pub(crate) fn eval_collection_write_in_def(
+    plan: &Plan,
+    def_id: u32,
+    resolve_collection: impl Fn(u32) -> Option<u32>,
+    resolve_type: impl Fn(u32) -> Option<exact_plan::TypesId>,
     port: &Option<Rc<RefCell<dyn CollectionPort>>>,
     turn_id: u64,
     draw_order: &mut u16,
@@ -79,14 +85,20 @@ pub(super) fn eval_collection_write(
     pc: usize,
 ) -> Result<Value, Trap> {
     use exact_plan::collection_v7::MAX_COLLECTION_WRITES_PER_TURN;
+    use exact_plan::pic::DefSlices;
     use exact_plan::{CollectionAuthority, CollectionWriteVerb};
-    let Some(plan) = plan else {
+    let s = DefSlices::of(plan, def_id).ok_or(Trap::Malformed { pc })?;
+    if (site as usize) >= DefSlices::len(s.collection_writes) {
+        return Err(Trap::Malformed { pc });
+    }
+    let Some(row) = plan
+        .collection_writes
+        .get(s.collection_writes.0 + site as usize)
+    else {
         return Err(Trap::Malformed { pc });
     };
-    let Some(row) = plan.collection_writes.get(site as usize) else {
-        return Err(Trap::Malformed { pc });
-    };
-    let Some(col) = plan.collections.get(row.collection.0 as usize) else {
+    let col_global = resolve_collection(row.collection.0).ok_or(Trap::Malformed { pc })?;
+    let Some(col) = plan.collections.get(col_global as usize) else {
         return Err(Trap::Malformed { pc });
     };
     if col.authority != CollectionAuthority::Origin {
@@ -97,15 +109,13 @@ pub(super) fn eval_collection_write(
             reason: "at most 8 collection writes may run in one turn".into(),
         });
     }
-    if intents
-        .first()
-        .is_some_and(|w| w.collection != row.collection.0)
-    {
+    if intents.first().is_some_and(|w| w.collection != col_global) {
         return Err(Trap::CollectionRefused {
             reason: "at most one origin collection may be written per turn".into(),
         });
     }
-    check_value(plan, row.arg_type, &payload, false).map_err(|_| Trap::TypeMismatch {
+    let arg_type = resolve_type(row.arg_type.0).ok_or(Trap::Malformed { pc })?;
+    check_value(plan, arg_type, &payload, false).map_err(|_| Trap::TypeMismatch {
         pc,
         op: Opcode::CollectionWrite,
     })?;
@@ -128,7 +138,7 @@ pub(super) fn eval_collection_write(
     };
     intents.push(CollectionWriteIntent {
         write_site: site,
-        collection: row.collection.0,
+        collection: col_global,
         site_group: row.site_group,
         verb: row.verb,
         payload,
@@ -137,7 +147,36 @@ pub(super) fn eval_collection_write(
     Ok(result)
 }
 
-pub(super) fn eval_collection_status(
+#[allow(clippy::too_many_arguments)]
+pub(super) fn eval_collection_write(
+    plan: Option<&Plan>,
+    port: &Option<Rc<RefCell<dyn CollectionPort>>>,
+    turn_id: u64,
+    draw_order: &mut u16,
+    intents: &mut Vec<CollectionWriteIntent>,
+    site: u16,
+    payload: Value,
+    pc: usize,
+) -> Result<Value, Trap> {
+    let Some(plan) = plan else {
+        return Err(Trap::Malformed { pc });
+    };
+    eval_collection_write_in_def(
+        plan,
+        0,
+        Some,
+        |t| Some(exact_plan::TypesId(t)),
+        port,
+        turn_id,
+        draw_order,
+        intents,
+        site,
+        payload,
+        pc,
+    )
+}
+
+pub(crate) fn eval_collection_status(
     port: &Option<Rc<RefCell<dyn CollectionPort>>>,
     packed: u16,
     pc: usize,
@@ -235,6 +274,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
 
     /// Enable account mode (`exactAccount` caching and sealed header handles) on this session.
+    #[cfg(not(exact_core_no_std))]
     pub fn enable_accounts(&mut self) -> Option<String> {
         if !DATA {
             return None;
@@ -247,6 +287,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
 
     /// Return the 32-hex-digit account header seal when account mode is active.
+    #[cfg(not(exact_core_no_std))]
     pub fn account_seal(&self) -> Option<&str> {
         if !DATA {
             return None;

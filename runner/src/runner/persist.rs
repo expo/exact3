@@ -113,6 +113,15 @@ pub fn encode(v: &Value, out: &mut String) {
             "\"-Infinity\""
         }),
         Value::Number(n) => exact_num::push_text!(out, "{}", exact_num::Shortest(*n)),
+        Value::Int(i) => {
+            use std::fmt::Write;
+            let _ = write!(out, "{i}");
+        }
+        Value::Float(n) if n.is_finite() => {
+            let v = if *n == 0.0 { 0.0 } else { *n };
+            exact_num::push_text!(out, "{}", exact_num::Shortest(v))
+        }
+        Value::Float(_) => out.push_str("null"),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         v @ exact_plan::str_value!() => crate::agent::quote(v.text(), out),
         Value::Option(None) | Value::Unit => out.push_str("null"),

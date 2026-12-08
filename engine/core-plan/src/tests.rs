@@ -45,6 +45,7 @@ pub(crate) const DYNAMIC: Links = Links {
     theme: Some(THEME),
     columns: Some(&COLUMNS),
     native: Some(const { &native_tables::NativeTables::select::<{ u8::MAX }>() }),
+    frames: Some(FRAMES),
 };
 
 pub(crate) fn admit(plan: &Plan) -> Result<Admission, String> {

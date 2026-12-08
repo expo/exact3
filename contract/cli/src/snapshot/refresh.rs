@@ -156,6 +156,9 @@ fn mismatch(plan: &Plan, ty: TypesId, value: &Value, at: &str) -> Option<String>
             match value {
                 Value::Number(n) if !n.is_finite() => "a non-finite number",
                 Value::Number(_) => "number",
+                Value::Int(_) => "int",
+                Value::Float(n) if !n.is_finite() => "a non-finite float",
+                Value::Float(_) => "float",
                 Value::Bool(_) => "bool",
                 Value::HeapStr(_) | Value::InlineStr(_) => "string",
                 Value::Unit => "unit",

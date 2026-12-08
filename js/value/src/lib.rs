@@ -21,6 +21,10 @@ pub use decode::{
 pub enum Shape {
     /// `number`.
     Number,
+    /// Checked `i53` integer (`LLP 1229.001` D3.2).
+    Int,
+    /// Finite `+0.0`-canonical IEEE-754 binary64 float (`LLP 1229.001` D3.2).
+    Float,
     /// `bool`.
     Bool,
     /// `string`.
@@ -58,7 +62,9 @@ impl Shape {
             Shape::build(plan, e, depth + 1)
         };
         Ok(match row.kind {
-            TypeKind::Number | TypeKind::Int | TypeKind::Float => Shape::Number,
+            TypeKind::Number => Shape::Number,
+            TypeKind::Int => Shape::Int,
+            TypeKind::Float => Shape::Float,
             TypeKind::Bool => Shape::Bool,
             TypeKind::String => Shape::String,
             TypeKind::Unit => Shape::Unit,
@@ -179,6 +185,25 @@ fn decode_tree<T: Tree>(j: &T, shape: &Shape, project: bool) -> Result<Value, St
             }
             Value::Number(n)
         }
+        (Shape::Int, Kind::Number(n)) => {
+            let n = n.ok_or("an integer out of i53 range")?;
+            if !n.is_finite() || n.fract() != 0.0 {
+                return Err("expected an integer".into());
+            }
+            if n < exact_plan::numeric::I53_MIN as f64 || n > exact_plan::numeric::I53_MAX as f64 {
+                return Err("integer out of i53 range".into());
+            }
+            let i = n as i64;
+            if !exact_plan::numeric::is_i53(i) {
+                return Err("integer out of i53 range".into());
+            }
+            Value::Int(i)
+        }
+        (Shape::Float, Kind::Number(n)) => {
+            let n = n.ok_or("a number out of range")?;
+            let c = exact_plan::numeric::canonical_f64(n).ok_or("a non-finite number")?;
+            Value::Float(c)
+        }
         (Shape::Bool, Kind::Bool(b)) => Value::Bool(b),
         (Shape::String, Kind::String(s)) => Value::str(s),
         (Shape::Unit, Kind::Null) => Value::Unit,
@@ -228,6 +253,8 @@ fn decode_tree<T: Tree>(j: &T, shape: &Shape, project: bool) -> Result<Value, St
 fn describe(shape: &Shape) -> String {
     match shape {
         Shape::Number => "a number".into(),
+        Shape::Int => "an integer".into(),
+        Shape::Float => "a float".into(),
         Shape::Bool => "a bool".into(),
         Shape::String => "a string".into(),
         Shape::Unit => "null".into(),

@@ -232,6 +232,12 @@ impl PlanBuilder {
             Value::Number(n) => {
                 asm.number(*n);
             }
+            Value::Int(i) => {
+                asm.int(*i);
+            }
+            Value::Float(f) => {
+                asm.number(if *f == 0.0 { 0.0 } else { *f });
+            }
             Value::Bool(b) => {
                 asm.bool(*b);
             }

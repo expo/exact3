@@ -27,6 +27,9 @@ impl Args<'_> {
     fn text(&self, i: usize) -> Result<&str, Trap> {
         self.values[i].as_str().ok_or_else(|| self.mismatch())
     }
+    fn int_arg(&self, i: usize) -> Result<i64, Trap> {
+        self.values[i].as_int().ok_or_else(|| self.mismatch())
+    }
     fn number(&self, i: usize) -> Result<f64, Trap> {
         self.values[i].as_number().ok_or_else(|| self.mismatch())
     }
@@ -78,6 +81,8 @@ macro_rules! roster {
 fn text_of(v: &Value) -> Option<Value> {
     Some(match v {
         Value::Number(n) => Value::str(&exact_num::js(*n)),
+        Value::Float(n) => Value::str(&exact_num::js(if *n == 0.0 { 0.0 } else { *n })),
+        Value::Int(i) => Value::str(&i.to_string()),
         Value::Bool(b) => Value::str(if *b { "true" } else { "false" }),
         v if v.is_str() => v.clone(),
         _ => return None,
@@ -131,6 +136,14 @@ roster! {
     FormatDate => format_date,
     FormatNumber => format_number,
     FormatDay => format_day,
+    Scalars => scalars,
+    Utf16Length => utf16_length,
+    Utf8Bytes => utf8_bytes,
+    ScalarToUtf16 => scalar_to_utf16,
+    Utf16ToScalar => utf16_to_scalar,
+    SliceScalars => slice_scalars,
+    Clamp => clamp,
+    ListLength => list_length,
 }
 
 impl Args<'_> {
@@ -425,11 +438,21 @@ impl Args<'_> {
         Ok(Value::Number(n))
     }
     fn floor(&mut self) -> Result<Value, Trap> {
-        #[cfg(not(exact_core_no_std))]
-        let v = self.number(0)?.floor();
-        #[cfg(exact_core_no_std)]
-        let v = libm::floor(self.number(0)?);
-        Ok(Value::Number(v))
+        match self.values[0] {
+            Value::Float(x) => {
+                let c = exact_plan::numeric::canonical_f64(exact_plan::numeric::floor_f64(x))
+                    .ok_or(Trap::NumericFault { pc: self.pc })?;
+                Ok(Value::Float(c))
+            }
+            Value::Number(x) => {
+                #[cfg(not(exact_core_no_std))]
+                let v = x.floor();
+                #[cfg(exact_core_no_std)]
+                let v = libm::floor(x);
+                Ok(Value::Number(v))
+            }
+            _ => Err(self.mismatch()),
+        }
     }
     fn is_empty(&mut self) -> Result<Value, Trap> {
         Ok(Value::Bool(match &self.values[0] {
@@ -448,15 +471,38 @@ impl Args<'_> {
         Ok(Value::Number(n))
     }
     fn round(&mut self) -> Result<Value, Trap> {
-        let n = exact_stdlib::number::js_round(self.number(0)?);
-        Ok(Value::Number(n))
+        match self.values[0] {
+            Value::Float(x) => {
+                let r = exact_plan::numeric::canonical_f64(
+                    exact_plan::numeric::round_half_away_from_zero(x),
+                )
+                .ok_or(Trap::NumericFault { pc: self.pc })?;
+                Ok(Value::Float(r))
+            }
+            Value::Number(x) => Ok(Value::Number(exact_stdlib::number::js_round(x))),
+            _ => Err(self.mismatch()),
+        }
     }
     fn ceil(&mut self) -> Result<Value, Trap> {
-        #[cfg(not(exact_core_no_std))]
-        let v = self.number(0)?.ceil();
-        #[cfg(exact_core_no_std)]
-        let v = libm::ceil(self.number(0)?);
-        Ok(Value::Number(v))
+        match self.values[0] {
+            Value::Float(x) => {
+                #[cfg(not(exact_core_no_std))]
+                let v = x.ceil();
+                #[cfg(exact_core_no_std)]
+                let v = libm::ceil(x);
+                let c = exact_plan::numeric::canonical_f64(v)
+                    .ok_or(Trap::NumericFault { pc: self.pc })?;
+                Ok(Value::Float(c))
+            }
+            Value::Number(x) => {
+                #[cfg(not(exact_core_no_std))]
+                let v = x.ceil();
+                #[cfg(exact_core_no_std)]
+                let v = libm::ceil(x);
+                Ok(Value::Number(v))
+            }
+            _ => Err(self.mismatch()),
+        }
     }
     fn starts_with(&mut self) -> Result<Value, Trap> {
         Ok(Value::Bool(self.text(0)?.starts_with(self.text(1)?)))
@@ -499,5 +545,62 @@ impl Args<'_> {
         Ok(Value::Number(
             lists::sum(self.items(0)?).ok_or_else(|| self.mismatch())?,
         ))
+    }
+    fn scalars(&mut self) -> Result<Value, Trap> {
+        Ok(Value::Int(exact_plan::numeric::string_scalars(
+            self.text(0)?,
+        )))
+    }
+    fn utf16_length(&mut self) -> Result<Value, Trap> {
+        Ok(Value::Int(exact_plan::numeric::string_utf16_len(
+            self.text(0)?,
+        )))
+    }
+    fn utf8_bytes(&mut self) -> Result<Value, Trap> {
+        Ok(Value::Int(exact_plan::numeric::string_utf8_bytes(
+            self.text(0)?,
+        )))
+    }
+    fn scalar_to_utf16(&mut self) -> Result<Value, Trap> {
+        Ok(Value::Int(exact_plan::numeric::scalar_to_utf16(
+            self.text(0)?,
+            self.int_arg(1)?,
+        )))
+    }
+    fn utf16_to_scalar(&mut self) -> Result<Value, Trap> {
+        Ok(Value::Int(exact_plan::numeric::utf16_to_scalar(
+            self.text(0)?,
+            self.int_arg(1)?,
+        )))
+    }
+    fn slice_scalars(&mut self) -> Result<Value, Trap> {
+        let out =
+            exact_plan::numeric::slice_scalars(self.text(0)?, self.int_arg(1)?, self.int_arg(2)?);
+        Ok(Value::str(out))
+    }
+    fn clamp(&mut self) -> Result<Value, Trap> {
+        // Normative semantics (`LLP 1229.001` D4.2): max(lo, min(hi, x))
+        match (&self.values[0], &self.values[1], &self.values[2]) {
+            (Value::Int(x), Value::Int(lo), Value::Int(hi)) => {
+                Ok(Value::Int((*lo).max((*hi).min(*x))))
+            }
+            (Value::Float(x), Value::Float(lo), Value::Float(hi)) => {
+                let r = (*lo).max((*hi).min(*x));
+                let c = exact_plan::numeric::canonical_f64(r)
+                    .ok_or(Trap::NumericFault { pc: self.pc })?;
+                Ok(Value::Float(c))
+            }
+            (Value::Number(x), Value::Number(lo), Value::Number(hi)) => {
+                let m = exact_stdlib::number::js_min(*hi, *x);
+                Ok(Value::Number(exact_stdlib::number::js_max(*lo, m)))
+            }
+            _ => Err(self.mismatch()),
+        }
+    }
+    fn list_length(&mut self) -> Result<Value, Trap> {
+        let len = self.items(0)?.len() as i64;
+        exact_plan::numeric::is_i53(len)
+            .then_some(Value::Int(len))
+            .ok_or(Trap::NumericFault { pc: self.pc })
     }
 }

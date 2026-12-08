@@ -43,6 +43,20 @@ pub fn encode(v: &Value, shape: &Shape) -> Result<Json, String> {
             }
             Json::Number(Number::Float(*n))
         }
+        (Shape::Int, Value::Int(i)) => {
+            if !exact_plan::numeric::is_i53(*i) {
+                return Err("integer out of i53 range".into());
+            }
+            if *i >= 0 {
+                Json::Number(Number::PosInt(*i as u64))
+            } else {
+                Json::Number(Number::NegInt(*i))
+            }
+        }
+        (Shape::Float, Value::Float(n)) => {
+            let c = exact_plan::numeric::canonical_f64(*n).ok_or("a non-finite number")?;
+            Json::Number(Number::Float(c))
+        }
         (Shape::Bool, Value::Bool(b)) => Json::Bool(*b),
         (Shape::String, s @ exact_plan::str_value!()) => Json::String(String::from(s.text())),
         (Shape::Unit, Value::Unit) => Json::Null,

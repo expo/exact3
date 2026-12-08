@@ -52,11 +52,12 @@ pub(crate) fn serialize(pairs: &[Value]) -> Option<String> {
                 text
             }
             (v, None) if v.is_str() => v.as_str().unwrap_or_default().to_string(),
-            (Value::Number(n), None) => {
+            (Value::Number(n), None) | (Value::Float(n), None) => {
                 let mut s = String::new();
                 exact_num::push_js(*n, &mut s);
                 s
             }
+            (Value::Int(i), None) => i.to_string(),
             (Value::Bool(b), None) => (if *b { "true" } else { "false" }).to_string(),
             _ => return None,
         };
@@ -110,8 +111,12 @@ fn typed_json(v: &Value, schema: &Json, out: &mut String) -> Option<()> {
             out.push('}');
         }
         v if v.is_str() => quote(v.as_str()?, out),
-        Value::Number(n) if n.is_finite() => exact_num::push_js(*n, out),
-        Value::Number(_) => out.push_str("null"),
+        Value::Number(n) | Value::Float(n) if n.is_finite() => exact_num::push_js(*n, out),
+        Value::Number(_) | Value::Float(_) => out.push_str("null"),
+        Value::Int(i) => {
+            use exact_num::Piece;
+            (*i).push_to(out);
+        }
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         _ => return None,
     }

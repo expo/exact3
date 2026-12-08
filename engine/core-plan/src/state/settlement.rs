@@ -80,7 +80,6 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 head,
                 did_reset: action_did_reset,
             } = writes(&self.plan, state).map_err(|e| refuse(e, CoreFault::InvalidPlan))?;
-            #[cfg(not(exact_core_no_std))]
             if !state.pending_direct_slots.is_empty() {
                 let mut merged = state.pending_direct_slots.clone();
                 merged.extend(writes);
@@ -795,14 +794,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 data.spent(cap, cause);
             }
         }
-        #[cfg(not(exact_core_no_std))]
         if let Some(port) = &state.collection_port {
             port.borrow_mut().commit_concluded(result.is_err());
         }
         let (prepared, written) = result.map_err(|v| refusal.unwrap_or(ActionError::Core(v)))?;
+        state.pending_direct_slots.clear();
         #[cfg(not(exact_core_no_std))]
         {
-            state.pending_direct_slots.clear();
             if let (Some((resource, value)), Some(data)) = (account_landed, state.data.as_mut()) {
                 data.note_account_answer(resource, &value);
             }

@@ -80,8 +80,8 @@ fn a_product_without_sources_reads_an_unissued_mutation() {
 #[test]
 fn a_product_admits_an_instruction_by_its_bodies_and_names_none() {
     let links = include!("fixtures/body.expr");
-    // The evaluator has a step for subtraction; this product's plan has none.
-    assert!(exact_core_eval::supports("Sub") && !exact_core_eval::supports("CurrentResource"));
+    // The evaluator has a step for subtraction; an unknown opcode name is refused.
+    assert!(exact_core_eval::supports("Sub") && !exact_core_eval::supports("UnknownOp"));
     assert!(exact_plan::Opcode::ALL
         .into_iter()
         .all(|op| (links.opcodes)(&format!("{op:?}"))));

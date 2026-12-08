@@ -48,6 +48,8 @@ pub mod collection_v7;
 pub mod digests;
 mod entry;
 pub mod i18n;
+#[path = "v7/numeric.rs"]
+pub mod numeric;
 pub mod pic;
 #[cfg(not(exact_core_no_std))]
 #[path = "v7/pic_builder.rs"]

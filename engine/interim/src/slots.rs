@@ -265,8 +265,12 @@ pub(super) fn certainly_different(a: &Value, b: &Value) -> bool {
 
 fn certainly_not_null(value: &Value) -> bool {
     match value {
-        Value::Number(n) => n.is_finite(),
-        Value::Bool(_) | exact_plan::str_value!() | Value::List(_) | Value::Record(_) => true,
+        Value::Number(n) | Value::Float(n) => n.is_finite(),
+        Value::Int(_)
+        | Value::Bool(_)
+        | exact_plan::str_value!()
+        | Value::List(_)
+        | Value::Record(_) => true,
         Value::Unit | Value::Option(_) => false,
     }
 }

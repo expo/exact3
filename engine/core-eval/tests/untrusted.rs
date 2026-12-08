@@ -123,8 +123,8 @@ fn failures(lowering: impl Fn(&[u8]) -> Result<Vec<Step>, String>) -> (Vec<Strin
 fn every_table_operand_traps_as_malformed_at_its_position() {
     let (failures, trapped) = failures(lower);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    // Sixteen indexed operands, three values each (includes LLP 1209 Stdlib::Reset / route tables).
-    assert_eq!(trapped, 48);
+    // Seventeen indexed operands, three values each (includes CurrentResource & route tables).
+    assert_eq!(trapped, 51);
 }
 
 /// The accessor this check replaced indexed the strings table directly.

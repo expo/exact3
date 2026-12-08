@@ -420,6 +420,8 @@ fn validate(schema: &Schema) {
                     || matches!(
                         t.as_str(),
                         "number"
+                            | "int"
+                            | "float"
                             | "string"
                             | "bool"
                             | "any"

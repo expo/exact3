@@ -32,8 +32,12 @@ macro_rules! str_value {
 /// (LLP 1017.003 §"The value's text").
 #[derive(Clone)]
 pub enum Value {
-    /// IEEE 754 binary64.
+    /// IEEE 754 binary64 (legacy `number`).
     Number(f64),
+    /// Exact checked 53-bit signed integer (`-(2^53 - 1)..=+(2^53 - 1)`, `LLP 1229.001` D3.2).
+    Int(i64),
+    /// Finite IEEE 754 binary64 with `-0.0` canonicalized to `+0.0` (`LLP 1229.001` D3.2).
+    Float(f64),
     /// A boolean.
     Bool(bool),
     /// UTF-8 text longer than [`InlineStr::CAP`] bytes.
@@ -58,6 +62,11 @@ impl core::fmt::Debug for Value {
                 .debug_tuple("Number")
                 .field(&exact_num::ShortestDebug(*n))
                 .finish(),
+            Value::Int(i) => f.debug_tuple("Int").field(i).finish(),
+            Value::Float(n) => f
+                .debug_tuple("Float")
+                .field(&exact_num::ShortestDebug(*n))
+                .finish(),
             Value::Bool(b) => f.debug_tuple("Bool").field(b).finish(),
             Value::HeapStr(_) | Value::InlineStr(_) => f
                 .debug_tuple("Str")
@@ -80,6 +89,8 @@ impl PartialEq for Value {
             (Value::InlineStr(a), Value::InlineStr(b)) => a == b,
             (Value::HeapStr(a), Value::HeapStr(b)) => a == b,
             (Value::Number(a), Value::Number(b)) => a == b,
+            (Value::Int(a), Value::Int(b)) => a == b,
+            (Value::Float(a), Value::Float(b)) => a == b,
             (Value::Bool(a), Value::Bool(b)) => a == b,
             (Value::Unit, Value::Unit) => true,
             (Value::Option(a), Value::Option(b)) => a == b,
@@ -223,10 +234,40 @@ impl Value {
         Value::List(Items::from(items))
     }
 
-    /// The number, if it is one.
+    /// The number, if it is a legacy `Number` or canonical `Float`.
     pub fn as_number(&self) -> Option<f64> {
         match self {
-            Value::Number(n) => Some(*n),
+            Value::Number(n) | Value::Float(n) => Some(*n),
+            _ => None,
+        }
+    }
+
+    /// Construct a checked Slate `int` (`|n| <= 2^53 - 1`).
+    #[inline]
+    pub fn int(n: i64) -> Option<Value> {
+        crate::numeric::is_i53(n).then_some(Value::Int(n))
+    }
+
+    /// Construct a finite `+0.0`-canonical Slate `float`.
+    #[inline]
+    pub fn float(n: f64) -> Option<Value> {
+        crate::numeric::canonical_f64(n).map(Value::Float)
+    }
+
+    /// The exact `i53` integer, if it is one.
+    #[inline]
+    pub fn as_int(&self) -> Option<i64> {
+        match self {
+            Value::Int(i) => Some(*i),
+            _ => None,
+        }
+    }
+
+    /// The canonical finite float, if it is a `Float`.
+    #[inline]
+    pub fn as_float(&self) -> Option<f64> {
+        match self {
+            Value::Float(f) => Some(*f),
             _ => None,
         }
     }
@@ -265,6 +306,10 @@ impl Value {
         let row = plan.type_(ty);
         match (row.kind, self) {
             (TypeKind::Number, Value::Number(n)) => !finite || n.is_finite(),
+            (TypeKind::Int, Value::Int(i)) => crate::numeric::is_i53(*i),
+            (TypeKind::Float, Value::Float(f)) => {
+                f.is_finite() && (!f.is_sign_negative() || *f != 0.0)
+            }
             (TypeKind::Bool, Value::Bool(_)) => true,
             (TypeKind::String, Value::HeapStr(_) | Value::InlineStr(_)) => {
                 row.fields.is_empty()
@@ -338,6 +383,14 @@ impl Value {
                 for v in fields.iter() {
                     v.encode(w);
                 }
+            }
+            Value::Int(i) => {
+                w.u8(8);
+                w.bytes(&i.to_le_bytes());
+            }
+            Value::Float(f) => {
+                w.u8(9);
+                w.f64(if *f == 0.0 { 0.0 } else { *f });
             }
         }
     }
@@ -425,6 +478,21 @@ impl Value {
                 } else {
                     Value::List(items)
                 });
+            }
+            8 => {
+                let b = r.bytes(8)?;
+                let i = i64::from_le_bytes(b.try_into().unwrap());
+                if !crate::numeric::is_i53(i) {
+                    return Err(PlanError::NonFiniteValue);
+                }
+                Value::Int(i)
+            }
+            9 => {
+                let n = r.f64()?;
+                let Some(c) = crate::numeric::canonical_f64(n) else {
+                    return Err(PlanError::NonFiniteValue);
+                };
+                Value::Float(c)
             }
             tag => return Err(PlanError::UnknownValueTag(tag)),
         };
@@ -568,6 +636,8 @@ impl Objects {
 fn shallow_hash(v: &Value) -> u64 {
     match v {
         Value::Number(n) => mix(1, n.to_bits()),
+        Value::Int(i) => mix(9, *i as u64),
+        Value::Float(n) => mix(10, (if *n == 0.0 { 0.0 } else { *n }).to_bits()),
         Value::Bool(b) => 2 + *b as u64,
         Value::HeapStr(_) | Value::InlineStr(_) => mix(3, v.str_identity().unwrap_or(0)),
         Value::Unit => 4,
@@ -583,6 +653,8 @@ fn shallow_hash(v: &Value) -> u64 {
 fn shallow_eq(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Number(a), Value::Number(b)) => a.to_bits() == b.to_bits(),
+        (Value::Int(a), Value::Int(b)) => a == b,
+        (Value::Float(a), Value::Float(b)) => a.to_bits() == b.to_bits(),
         (Value::Bool(a), Value::Bool(b)) => a == b,
         (Value::HeapStr(_) | Value::InlineStr(_), _) => Value::same_str(a, b),
         (Value::Unit, Value::Unit) | (Value::Option(None), Value::Option(None)) => true,
@@ -627,6 +699,8 @@ mod debug_tests {
         let all = |items: &[Value]| Rc::new(items.iter().map(derived).collect());
         match v {
             Value::Number(n) => Derived::Number(*n),
+            Value::Int(i) => Derived::Number(*i as f64),
+            Value::Float(n) => Derived::Number(*n),
             Value::Bool(b) => Derived::Bool(*b),
             Value::HeapStr(_) | Value::InlineStr(_) => Derived::Str(Rc::from(v.as_str().unwrap())),
             Value::Unit => Derived::Unit,

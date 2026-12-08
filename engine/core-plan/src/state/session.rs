@@ -53,6 +53,22 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub fn keeps_rows(&self) -> Option<bool> {
         Some(self.state.as_ref()?.region.as_ref()?.rows.is_some())
     }
+    /// Return the linked PIC [`crate::frames::FrameArena`] when this session booted a
+    /// component-frame plan (`None` on root-only plans; zero symbols linked when unused, `P9`).
+    pub fn frames(&self) -> Option<&crate::frames::FrameArena> {
+        self.state.as_ref()?.frames.as_ref()?.1.downcast_ref()
+    }
+    /// Return a mutable reference to the linked PIC [`crate::frames::FrameArena`].
+    pub fn frames_mut(&mut self) -> Option<&mut crate::frames::FrameArena> {
+        self.state.as_mut()?.frames.as_mut()?.1.downcast_mut()
+    }
+    /// Number of mounted component frames via the erased link pointer.
+    pub fn mounted_frame_count(&self) -> usize {
+        self.state
+            .as_ref()
+            .and_then(|s| s.frames.as_ref())
+            .map_or(0, |(link, arena)| (link.mounted_count)(arena.as_ref()))
+    }
     /// Anchor a `SubArenaId` (for `<widget>` or `<remote>`) to a parent `SlotId` (`LLP 1210.000` D2.1).
     pub fn anchor_sub_arena(&mut self, parent: SlotId, sub_arena_id: u32) -> bool {
         let Some(state) = self.state.as_mut() else {

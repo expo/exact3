@@ -4451,6 +4451,84 @@
       "returns": "string",
       "_comment": "@ref LLP 1153 D5: the entry's fragment, what its location had after `#` with the fragment percent-encode set applied, `\"\"` when none. It is no part of the screen's identity; a host scrolls to the element it names once the route's content has arrived.",
       "abi": "core"
+    },
+    {
+      "name": "scalars",
+      "params": [
+        "string"
+      ],
+      "returns": "int",
+      "_comment": "@ref LLP 1229.001 D3.1: Unicode scalar value count of a string (O(1) ASCII fast path).",
+      "abi": "optional"
+    },
+    {
+      "name": "utf16Length",
+      "params": [
+        "string"
+      ],
+      "returns": "int",
+      "_comment": "@ref LLP 1229.001 D3.1: UTF-16 code-unit length for host/IME selection boundaries.",
+      "abi": "optional"
+    },
+    {
+      "name": "utf8Bytes",
+      "params": [
+        "string"
+      ],
+      "returns": "int",
+      "_comment": "@ref LLP 1229.001 D3.1: UTF-8 byte length of a string.",
+      "abi": "optional"
+    },
+    {
+      "name": "scalarToUtf16",
+      "params": [
+        "string",
+        "int"
+      ],
+      "returns": "int",
+      "_comment": "@ref LLP 1229.001 D3.1: Convert a Unicode scalar index to a UTF-16 code-unit offset.",
+      "abi": "optional"
+    },
+    {
+      "name": "utf16ToScalar",
+      "params": [
+        "string",
+        "int"
+      ],
+      "returns": "int",
+      "_comment": "@ref LLP 1229.001 D3.1: Convert a UTF-16 code-unit offset to a Unicode scalar index.",
+      "abi": "optional"
+    },
+    {
+      "name": "sliceScalars",
+      "params": [
+        "string",
+        "int",
+        "int"
+      ],
+      "returns": "string",
+      "_comment": "@ref LLP 1229.001 D3.1: Slice a string by Unicode scalar indices [start, end).",
+      "abi": "optional"
+    },
+    {
+      "name": "clamp",
+      "params": [
+        "any",
+        "any",
+        "any"
+      ],
+      "returns": "any",
+      "_comment": "@ref LLP 1229.001 D4.2: max(lo, min(hi, x)) for int, float, or number.",
+      "abi": "optional"
+    },
+    {
+      "name": "listLength",
+      "params": [
+        "any"
+      ],
+      "returns": "int",
+      "_comment": "@ref LLP 1229.001 D3.1: Checked i53 list element count.",
+      "abi": "optional"
     }
   ],
   "_sources": "LLP 1027 D2: the data seam's signatures. One row per data-source name the app's `resource` and `send` declarations use, with the parameter types and the result type every use agrees on (the compiler refuses a disagreement by name). An executor that marshals by shape — the TypeScript module's — reads this table at bind; a Rust crate ignores it. formatVersion 3.",

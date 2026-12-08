@@ -102,14 +102,12 @@ struct State {
     split_geometry: Option<exact_core_eval::routes::ViewportGeometry>,
     split_saved_styles: BTreeMap<SlotId, [Option<exact_core::style_ir::StyleOperand>; 6]>,
     live_times: Option<Box<crate::live_time::LiveTimes>>,
-    #[cfg(not(exact_core_no_std))]
     collection_port: Option<alloc::rc::Rc<core::cell::RefCell<dyn hooks::CollectionPort>>>,
-    #[cfg(not(exact_core_no_std))]
     pending_reconcile: Option<Box<hooks::PendingReconcile>>,
-    #[cfg(not(exact_core_no_std))]
     next_collection_turn: u64,
-    #[cfg(not(exact_core_no_std))]
     pending_direct_slots: Vec<(SlotsId, Value)>,
+    /// Product-linked PIC component frame arena (`None` on root-only plans; `0` symbols linked under P9).
+    frames: Option<(crate::FrameLinks, Box<dyn core::any::Any>)>,
 }
 impl State {
     fn columns<const SELECT: u32>(&self) -> Option<&'static crate::ColumnLink> {
@@ -158,7 +156,6 @@ mod actions;
 mod columns;
 mod data;
 mod guards;
-#[cfg(not(exact_core_no_std))]
 pub mod hooks;
 mod image;
 pub use guards::TabGuardVerdict;

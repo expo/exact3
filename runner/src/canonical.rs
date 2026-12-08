@@ -100,6 +100,14 @@ impl CanonicalEncoder {
                 self.u8(0);
                 self.f64_bits(*n);
             }
+            Value::Int(i) => {
+                self.u8(8);
+                self.u64(*i as u64);
+            }
+            Value::Float(n) => {
+                self.u8(9);
+                self.f64_bits(if *n == 0.0 { 0.0 } else { *n });
+            }
             Value::Bool(b) => {
                 self.u8(1);
                 self.bool(*b);

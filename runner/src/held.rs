@@ -121,7 +121,12 @@ fn sole(value: &Value) -> bool {
         v @ exact_plan::str_value!() => v.str_strong_count() == Some(1),
         Value::List(items) | Value::Record(items) => Items::strong_count(items) == 1,
         Value::Option(Some(inner)) => Rc::strong_count(inner) == 1,
-        Value::Number(_) | Value::Bool(_) | Value::Unit | Value::Option(None) => false,
+        Value::Number(_)
+        | Value::Int(_)
+        | Value::Float(_)
+        | Value::Bool(_)
+        | Value::Unit
+        | Value::Option(None) => false,
     }
 }
 

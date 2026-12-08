@@ -1000,10 +1000,13 @@ fn s4b_slice2_detached_send_hidden_paused_virtual_list_and_mode1_admission() {
     let mut a1 = Asm::new();
     a1.number(777.0).store_slot(SlotsId(0));
     let a1 = modal.push_code(a1);
-    // Action 2: 9 CollectionWrites -> exceeds 8-write cap!
+    // Action 2: 9 CollectionWrites (valid Row records) -> exceeds 8-write cap and rolls back draws!
     let mut a2 = Asm::new();
     for _ in 0..9 {
-        a2.str(StrId(0)).collection_write(0).simple(Opcode::Pop);
+        a2.str(StrId(0))
+            .record(TypesId(3))
+            .collection_write(0)
+            .simple(Opcode::Pop);
     }
     let a2 = modal.push_code(a2);
 
@@ -1033,6 +1036,42 @@ fn s4b_slice2_detached_send_hidden_paused_virtual_list_and_mode1_admission() {
 
     let mut arena = FrameArena::new(plan).unwrap();
 
+    #[derive(Default)]
+    struct TestCollectionPort {
+        next_key: u64,
+        submitted: Vec<(u64, u32, usize)>,
+        rolled_back: Vec<u64>,
+    }
+    impl exact_core_plan::CollectionPort for TestCollectionPort {
+        fn next_add_key(&mut self, turn_id: u64, site_group: u16, draw_order: u16) -> [u8; 16] {
+            self.next_key += 1;
+            let mut out = [0u8; 16];
+            out[0..8].copy_from_slice(&turn_id.to_le_bytes());
+            out[8..10].copy_from_slice(&site_group.to_le_bytes());
+            out[10..12].copy_from_slice(&draw_order.to_le_bytes());
+            out[12..16].copy_from_slice(&(self.next_key as u32).to_le_bytes());
+            out
+        }
+        fn rollback_draws(&mut self, turn_id: u64) {
+            self.rolled_back.push(turn_id);
+        }
+        fn status(&self, _packed: u16) -> Value {
+            Value::Bool(false)
+        }
+        fn submit_edit(
+            &mut self,
+            turn_id: u64,
+            collection: u32,
+            intents: &[exact_core_eval::CollectionWriteIntent],
+        ) -> exact_core_plan::CollectionEditDelivery {
+            self.submitted.push((turn_id, collection, intents.len()));
+            exact_core_plan::CollectionEditDelivery::Committed
+        }
+        fn commit_concluded(&mut self, _refused: bool) {}
+    }
+    let port = std::rc::Rc::new(std::cell::RefCell::new(TestCollectionPort::default()));
+    arena.set_collection_port(Some(port.clone()));
+
     // 1. "Save & close modal": action stages send AND modal unmounts in Step 4 of same turn.
     let modal_path = CanonicalFramePath::root().child(FrameStep::Use { anchor_id: 1 });
     let modal_fid = arena
@@ -1053,7 +1092,8 @@ fn s4b_slice2_detached_send_hidden_paused_virtual_list_and_mode1_admission() {
     assert_eq!(commit.retired, vec![modal_fid]);
     assert_eq!(
         arena.frame_lifecycle(modal_fid),
-        Some(FrameLifecycle::Retired)
+        None,
+        "retired frame storage is reclaimed cleanly"
     );
 
     let op_id = commit.dispatched_sends[0];
@@ -1062,11 +1102,11 @@ fn s4b_slice2_detached_send_hidden_paused_virtual_list_and_mode1_admission() {
         .expect("detached send settles L0");
     assert_eq!(settle, SendSettlementOutcome::DetachedL0SkippedL1);
     assert!(
-        !arena.refreshed_targets().is_empty(),
-        "detached send Phase L0 MUST fire surviving outer refreshes!"
+        arena.refreshed_targets().is_empty(),
+        "frame-local refreshes must NOT falsely fire on FrameId::ROOT after modal retires (LLP 1229.002 D4.1)"
     );
 
-    // 2. `HiddenPaused`: L0 runs on arrival, L1 is held until resume (or dropped on retire).
+    // 2. `HiddenPaused`: L0 runs on arrival, atomic L1+L2 is held until resume (or dropped on retire).
     let tab_a = arena
         .mount_frame(MountSpec {
             path: CanonicalFramePath::root().child(FrameStep::Use { anchor_id: 2 }),
@@ -1078,6 +1118,7 @@ fn s4b_slice2_detached_send_hidden_paused_virtual_list_and_mode1_admission() {
             captured_locals: vec![],
         })
         .unwrap();
+    let tab_a_lt = arena.frame_lifetime(tab_a).unwrap();
     arena
         .set_optimistic_slot(tab_a, ArmOccurrence::NONE, 0, Value::Number(55.0))
         .unwrap();
@@ -1092,11 +1133,12 @@ fn s4b_slice2_detached_send_hidden_paused_virtual_list_and_mode1_admission() {
         .settle_send_reply(c_tab.dispatched_sends[0], Some(1), &[])
         .unwrap();
     assert_eq!(settle_paused, SendSettlementOutcome::CommittedL0HeldL1);
-    assert!(
-        arena.refreshed_targets().len() > before_refreshes,
-        "HiddenPaused MUST execute Phase L0 refreshes immediately on arrival"
+    assert_eq!(
+        arena.refreshed_targets().len(),
+        before_refreshes,
+        "HiddenPaused MUST hold L2 refreshes atomically with L1 until resume (LLP 1229.002 D4.2)"
     );
-    // Slot 0 is still 0.0 (optimistic overlay cleared, L1 held!).
+    // Slot 0 is still 0.0 (optimistic overlay cleared in L0, L1 held!).
     assert_eq!(
         arena
             .read_slot(
@@ -1108,8 +1150,20 @@ fn s4b_slice2_detached_send_hidden_paused_virtual_list_and_mode1_admission() {
             .unwrap(),
         Value::Number(0.0)
     );
-    // Resuming flushes held L1 -> slot 0 becomes 777.0!
+    // Duplicate ticket replay is refused cleanly!
+    assert!(
+        arena
+            .settle_send_reply(c_tab.dispatched_sends[0], Some(1), &[])
+            .is_err(),
+        "duplicate replay of already-consumed transport ticket must fail"
+    );
+    // Resuming flushes held L1+L2 -> slot 0 becomes 777.0 and tab_a's frame-local resource 0 refreshes!
     assert_eq!(arena.resume_frame(tab_a).unwrap(), 1);
+    assert_eq!(
+        arena.refreshed_targets(),
+        &[(tab_a, tab_a_lt, 0)],
+        "frame-local L2 refresh must target owning (tab_a, tab_a_lt, 0) on resume"
+    );
     assert_eq!(
         arena
             .read_slot(
@@ -1145,13 +1199,14 @@ fn s4b_slice2_detached_send_hidden_paused_virtual_list_and_mode1_admission() {
     arena.retire_frame(tab_b);
     assert_eq!(arena.resume_frame(tab_b).unwrap(), 0);
 
-    // 3. 8-write collection cap refused cleanly!
+    // 3. 8-write collection cap refused cleanly and rolls back provisional CollectionPort draws!
     let cap_err = arena.run_action_turn(tab_a, 2, &[], None);
     assert!(
         matches!(cap_err, Err(Trap::CollectionRefused { .. })),
         "9th collection write must be refused, got {cap_err:?}"
     );
-    assert_eq!(arena.committed_collection_writes().len(), 0);
+    assert!(port.borrow().submitted.is_empty());
+    assert_eq!(port.borrow().rolled_back.len(), 1);
 
     // 4. Lazy virtualized list frames: clean off-screen retired, dirty/sending kept,
     // throttled off-screen loads stay `Pending` outside `CanonicalState`.

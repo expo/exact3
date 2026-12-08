@@ -594,7 +594,10 @@ pub fn verify_site_in_def(
                     if !v.is_finite() {
                         return Err(code_err(CodeError::NonFinite { pc }));
                     }
-                    if op == Opcode::Int && (v.fract() != 0.0 || v.abs() > 9_007_199_254_740_991.0)
+                    if op == Opcode::Int
+                        && (crate::numeric::trunc_f64(v) != v
+                            || v < crate::numeric::I53_MIN as f64
+                            || v > crate::numeric::I53_MAX as f64)
                     {
                         return Err(code_err(CodeError::NonFinite { pc }));
                     }

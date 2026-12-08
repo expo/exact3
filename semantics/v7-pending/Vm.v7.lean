@@ -77,6 +77,18 @@ def v7Opcodes : List (String × List Operand) :=
   | .loadEnv key =>
     if key >= 3 then .error .malformed
     else next (env.hostEnv key :: m.stack)
+  | .emit eventIdx arity =>
+    if !m.cbs.isEmpty || m.stack.length != arity then .error .malformed
+    else if m.emitDepth >= 16 then .error .emitDepthExceeded
+    else -- synchronous parent re-entry in shared L1Journal (`LLP 1229.003` D3.2)
+  | .intLit v =>
+    if isI53 v then next (Value.int v :: m.stack) else .error .numericFault
+  | .i53Add | .i53Sub | .i53Mul | .i53Div | .i53Rem | .i53Neg =>
+    -- checked `[-2^53+1, 2^53-1]` arithmetic trapping `.numericFault` on overflow or div/rem by zero
+  | .intToFloat | .floatToInt mode =>
+    -- exact `i53 -> +0.0-canonical f64` and mode 0 (trunc) | 1 (floor) | 2 (half-away-from-zero)
+  | .loadSessionSlot idx | .storeSessionSlot idx =>
+    -- shared session cell read/staged write across component frames (`LLP 1229.003` D3.3)
 
 `decode` clauses:
   | "CollectionWrite" => pure (.collectionWrite a0)

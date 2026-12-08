@@ -1444,6 +1444,7 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "exact-core",
+ "exact-core-frames-api",
  "exact-core-route",
  "exact-motion",
  "exact-num",

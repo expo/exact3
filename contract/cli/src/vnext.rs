@@ -49,6 +49,8 @@ impl EvalScope for PureAssertScope<'_> {
 pub(crate) fn format_value(value: &Value) -> String {
     match value {
         Value::Number(n) => exact_num::js(*n),
+        Value::Int(i) => i.to_string(),
+        Value::Float(n) => exact_num::js(if *n == 0.0 { 0.0 } else { *n }),
         Value::Bool(b) => b.to_string(),
         Value::InlineStr(_) | Value::HeapStr(_) => {
             format!("{:?}", value.as_str().unwrap_or_default())

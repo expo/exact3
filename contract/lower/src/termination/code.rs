@@ -822,6 +822,9 @@ impl Pass<'_> {
             Map | Filter | CalendarDiff | ParseNumber => {
                 self.unknown_call(Form::Unknown, args, input)
             }
+            Scalars | Utf16Length | Utf8Bytes | ScalarToUtf16 | Utf16ToScalar | Clamp
+            | ListLength => Value::measured(ONE, Form::Number, input),
+            SliceScalars => Value::measured(first.size, Form::Text, input),
         };
         let remedy = match f {
             Range => Remedy::Range,

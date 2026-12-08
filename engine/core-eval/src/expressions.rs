@@ -79,10 +79,86 @@ fn arithmetic(
     binary: fn(f64, f64) -> f64,
 ) -> Result<(), Trap> {
     let b = f.pop(s.pc)?;
-    let (Value::Number(a), Value::Number(b)) = (f.pop(s.pc)?, b) else {
+    let a = f.pop(s.pc)?;
+    match (a, b) {
+        (Value::Number(a), Value::Number(b)) => {
+            f.stack.push(Value::Number(binary(a, b)));
+            Ok(())
+        }
+        (Value::Float(a), Value::Float(b)) => {
+            let out = exact_plan::numeric::canonical_f64(binary(a, b))
+                .ok_or(Trap::NumericFault { pc: s.pc })?;
+            f.stack.push(Value::Float(out));
+            Ok(())
+        }
+        _ => Err(s.mismatch(op)),
+    }
+}
+pub fn int_lit(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+    let raw = f64::from_bits(s.operand);
+    let i = exact_plan::numeric::float_to_int(raw, exact_plan::numeric::FLOAT_TO_INT_TRUNC)
+        .filter(|i| (*i as f64) == raw)
+        .ok_or(Trap::NumericFault { pc: s.pc })?;
+    f.stack.push(Value::Int(i));
+    Ok(())
+}
+fn i53_binary(
+    f: &mut Frame<'_>,
+    s: &Step,
+    op: Opcode,
+    func: fn(i64, i64) -> Option<i64>,
+) -> Result<(), Trap> {
+    let b = f.pop(s.pc)?;
+    let (Value::Int(a), Value::Int(b)) = (f.pop(s.pc)?, b) else {
         return Err(s.mismatch(op));
     };
-    f.stack.push(Value::Number(binary(a, b)));
+    let r = func(a, b).ok_or(Trap::NumericFault { pc: s.pc })?;
+    f.stack.push(Value::Int(r));
+    Ok(())
+}
+pub fn i53_add(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+    i53_binary(f, s, Opcode::I53Add, exact_plan::numeric::i53_add)
+}
+pub fn i53_sub(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+    i53_binary(f, s, Opcode::I53Sub, exact_plan::numeric::i53_sub)
+}
+pub fn i53_mul(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+    i53_binary(f, s, Opcode::I53Mul, exact_plan::numeric::i53_mul)
+}
+pub fn i53_div(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+    i53_binary(f, s, Opcode::I53Div, exact_plan::numeric::i53_div)
+}
+pub fn i53_rem(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+    i53_binary(f, s, Opcode::I53Rem, exact_plan::numeric::i53_rem)
+}
+pub fn i53_neg(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+    let Value::Int(a) = f.pop(s.pc)? else {
+        return Err(s.mismatch(Opcode::I53Neg));
+    };
+    let r = exact_plan::numeric::i53_neg(a).ok_or(Trap::NumericFault { pc: s.pc })?;
+    f.stack.push(Value::Int(r));
+    Ok(())
+}
+pub fn int_to_float(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+    let Value::Int(a) = f.pop(s.pc)? else {
+        return Err(s.mismatch(Opcode::IntToFloat));
+    };
+    if !exact_plan::numeric::is_i53(a) {
+        return Err(Trap::NumericFault { pc: s.pc });
+    }
+    f.stack
+        .push(Value::Float(if a == 0 { 0.0 } else { a as f64 }));
+    Ok(())
+}
+pub fn float_to_int(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+    let v = f.pop(s.pc)?;
+    let n = match v {
+        Value::Float(x) | Value::Number(x) => x,
+        _ => return Err(s.mismatch(Opcode::FloatToInt)),
+    };
+    let i = exact_plan::numeric::float_to_int(n, s.operand as u8)
+        .ok_or(Trap::NumericFault { pc: s.pc })?;
+    f.stack.push(Value::Int(i));
     Ok(())
 }
 pub fn add(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
@@ -97,9 +173,19 @@ pub fn div(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
     arithmetic(f, s, Opcode::Div, |a, b| a / b)
 }
 pub fn neg(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
-    let n = f.pop(s.pc)?.as_number().ok_or(s.mismatch(Opcode::Neg))?;
-    f.stack.push(Value::Number(-n));
-    Ok(())
+    match f.pop(s.pc)? {
+        Value::Number(n) => {
+            f.stack.push(Value::Number(-n));
+            Ok(())
+        }
+        Value::Float(n) => {
+            let out =
+                exact_plan::numeric::canonical_f64(-n).ok_or(Trap::NumericFault { pc: s.pc })?;
+            f.stack.push(Value::Float(out));
+            Ok(())
+        }
+        _ => Err(s.mismatch(Opcode::Neg)),
+    }
 }
 pub fn equal(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
     let same_requested = s.operand == 0;
@@ -118,6 +204,9 @@ pub(crate) fn compare(a: &Value, b: &Value, bits: bool) -> Option<bool> {
     Some(match (a, b) {
         (Value::Number(a), Value::Number(b)) if bits => a.to_bits() == b.to_bits(),
         (Value::Number(a), Value::Number(b)) => a == b,
+        (Value::Int(a), Value::Int(b)) => a == b,
+        (Value::Float(a), Value::Float(b)) if bits => a.to_bits() == b.to_bits(),
+        (Value::Float(a), Value::Float(b)) => a == b,
         // One allocation holds the same bits; equality must still read a NaN.
         (Value::List(a), Value::List(b)) | (Value::Record(a), Value::Record(b))
             if bits && exact_plan::Items::ptr_eq(a, b) =>
@@ -187,8 +276,9 @@ fn collect(
     Ok(())
 }
 pub fn record(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
-    let ty = f.plan.types.get(s.operand as usize);
-    let n = ty.ok_or(Trap::Malformed { pc: s.pc })?.fields.len as usize;
+    let n = f
+        .scope
+        .resolve_record_arity(f.plan, s.operand as u32, s.pc)?;
     collect(f, s.pc, n, Value::record)
 }
 pub fn list(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
@@ -246,11 +336,18 @@ fn ordered(
     let right = f.pop(s.pc)?;
     let left = f.pop(s.pc)?;
     let holds = match (&left, &right) {
-        (Value::Number(a), Value::Number(b)) => numbers(a, b),
-        _ => texts(strings::order(
-            left.as_str().ok_or(s.mismatch(op))?,
-            right.as_str().ok_or(s.mismatch(op))?,
-        )),
+        (Value::Number(a), Value::Number(b)) | (Value::Float(a), Value::Float(b)) => numbers(a, b),
+        (Value::Int(a), Value::Int(b)) => texts(a.cmp(b)),
+        _ => {
+            let a = left.as_str().ok_or(s.mismatch(op))?;
+            let b = right.as_str().ok_or(s.mismatch(op))?;
+            if f.scope.unicode_scalar_order() {
+                // Valid UTF-8 byte order IS Unicode scalar value order (`U+E000 < U+10000`).
+                texts(a.cmp(b))
+            } else {
+                texts(strings::order(a, b))
+            }
+        }
     };
     f.stack.push(Value::Bool(holds));
     Ok(())

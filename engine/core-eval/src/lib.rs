@@ -21,7 +21,6 @@ mod bounds;
 mod callback;
 pub mod calls;
 mod expressions;
-pub mod frame_ops;
 mod native_props;
 mod record;
 pub use record::untyped;
@@ -156,6 +155,16 @@ pub enum Trap {
     TurnAborted {
         pc: usize,
     },
+    /// Checked Slate numeric fault (`i53` overflow, division/remainder by zero, non-finite float, or out-of-range `FloatToInt`; `LLP 1229.001` D3.2).
+    NumericFault {
+        pc: usize,
+    },
+    /// Synchronous `Opcode::Emit` chain exceeded `MAX_EMIT_DEPTH` (`LLP 1229.003` D3.2).
+    EmitDepthExceeded {
+        pc: usize,
+    },
+    /// Live or dirty component frames exceeded `MAX_LIVE_FRAMES` (`LLP 1229.003` D4.2).
+    FrameLimitExceeded,
 }
 
 /// Staged origin collection write emitted by [`Opcode::CollectionWrite`] (`LLP 1228.001` D2).
@@ -310,6 +319,11 @@ impl Trap {
             }
             Self::CollectionRefused { reason } => reason.clone(),
             Self::TurnAborted { pc } => format!("turn aborted by guard at byte {pc}"),
+            Self::NumericFault { pc } => format!("numeric fault at byte {pc}"),
+            Self::EmitDepthExceeded { pc } => {
+                format!("synchronous emit depth exceeded at byte {pc}")
+            }
+            Self::FrameLimitExceeded => "component frame limit exceeded".to_owned(),
             e => format!("{e:?}"),
         }
     }
@@ -440,6 +454,89 @@ pub trait Scope {
             capability: "env.load",
         })
     }
+    /// Whether this scope evaluates a PIC `ComponentDef` (`def_id >= 1`) whose operands index
+    /// def-local slices and `def_imports` rather than global root tables (`LLP 1229.003` D4.1).
+    fn is_pic_def(&self) -> bool {
+        false
+    }
+    /// Whether string `<`/`<=`/`>`/`>=` uses Unicode scalar order (`U+E000 < U+10000`, `LLP 1229.001` D3.1).
+    fn unicode_scalar_order(&self) -> bool {
+        false
+    }
+    /// Resolve a string operand (`Opcode::Str`, `Send`, `Command`) against root or PIC `def_imports`.
+    fn resolve_str<'a>(&'a self, plan: &'a Plan, index: u32, pc: usize) -> Result<&'a str, Trap> {
+        plan.strings
+            .get(index as usize)
+            .ok_or(Trap::Malformed { pc })
+    }
+    /// Resolve `Opcode::Record(type_idx)` field arity against root or PIC `def_imports(Type)`.
+    fn resolve_record_arity(&self, plan: &Plan, index: u32, pc: usize) -> Result<usize, Trap> {
+        plan.types
+            .get(index as usize)
+            .map(|t| t.fields.len as usize)
+            .ok_or(Trap::Malformed { pc })
+    }
+    /// Upper bound for `slots` indices in the current def.
+    fn resolve_slot_len(&self, plan: &Plan) -> usize {
+        plan.slots.len()
+    }
+    /// Upper bound for `derives` indices in the current def.
+    fn resolve_derive_len(&self, plan: &Plan) -> usize {
+        plan.derives.len()
+    }
+    /// Upper bound for `resources` indices in the current def.
+    fn resolve_resource_len(&self, plan: &Plan) -> usize {
+        plan.resources.len()
+    }
+    /// Upper bound for `mutations` indices in the current def.
+    fn resolve_mutation_len(&self, plan: &Plan) -> usize {
+        plan.mutations.len()
+    }
+    /// Upper bound for `Str` operand indices in the current def.
+    fn resolve_str_len(&self, plan: &Plan) -> usize {
+        plan.strings.len()
+    }
+    /// Evaluate a derive threading shared [`Fuel`] and recursion `depth` across nested PIC/root derives.
+    fn eval_derive_with_fuel(
+        &mut self,
+        index: u32,
+        _fuel: &mut Fuel,
+        _depth: usize,
+        pc: usize,
+    ) -> Result<Value, Trap> {
+        self.derive(index, pc)
+    }
+    /// Read `Opcode::CurrentResource(index)`.
+    fn current_resource(&mut self, _index: u32, pc: usize) -> Result<Value, Trap> {
+        Err(Trap::Malformed { pc })
+    }
+    /// Read a shared session cell (`Opcode::LoadSessionSlot`, `LLP 1229.003` D3.3).
+    fn load_session_slot(&mut self, _index: u32, pc: usize) -> Result<Value, Trap> {
+        Err(Trap::MissingCapability {
+            pc,
+            capability: "session.slot",
+        })
+    }
+    /// Stage a write to a shared session cell (`Opcode::StoreSessionSlot`, `LLP 1229.003` D3.3).
+    fn store_session_slot(&mut self, _index: u32, _value: Value, pc: usize) -> Result<(), Trap> {
+        Err(Trap::MissingCapability {
+            pc,
+            capability: "session.slot",
+        })
+    }
+    /// Synchronous `Opcode::Emit(event_idx, arity)` parent re-entry (`LLP 1229.003` D3.2).
+    fn emit_event(
+        &mut self,
+        _event_idx: u16,
+        _args: Vec<Value>,
+        _fuel: &mut Fuel,
+        pc: usize,
+    ) -> Result<exact_core_frames_api::EmitOutcome, Trap> {
+        Err(Trap::MissingCapability {
+            pc,
+            capability: "component.emit",
+        })
+    }
     /// Journal a refused intent; the caller keeps it only when its turn commits.
     fn refuse(&mut self, _intent: &str, _message: &str) {}
     /// The cells this scope's reads are recorded in, for a scope that records them; a
@@ -501,10 +598,25 @@ impl Frame<'_> {
 pub fn run(steps: &[Step], plan: &Plan, scope: &mut dyn Scope) -> Result<Value, Trap> {
     evaluate(steps, plan, scope, &mut Fuel::default(), 0, 0)
 }
+
+/// Evaluate `steps` threading caller-owned [`Fuel`] and call `depth` (shared across
+/// nested PIC derives and synchronous `emit` re-entry, `LLP 1229.003` D4.1).
+pub fn run_with_fuel(
+    steps: &[Step],
+    plan: &Plan,
+    scope: &mut dyn Scope,
+    fuel: &mut Fuel,
+    depth: usize,
+    cut: u16,
+) -> Result<Value, Trap> {
+    evaluate(steps, plan, scope, fuel, depth, cut)
+}
+
+/// Shared execution budget threaded across nested derives and `emit` re-entry.
 #[derive(Default)]
-struct Fuel {
-    lists: usize,
-    calls: usize,
+pub struct Fuel {
+    pub lists: usize,
+    pub calls: usize,
 }
 fn evaluate(
     steps: &[Step],
@@ -621,14 +733,13 @@ pub mod op {
         Ok(())
     }
     pub fn string(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
-        let text = f.plan.strings.get(s.operand as usize);
-        f.stack
-            .push(Value::str(text.ok_or(Trap::Malformed { pc: s.pc })?));
+        let text = f.scope.resolve_str(f.plan, s.operand as u32, s.pc)?;
+        f.stack.push(Value::str(text));
         Ok(())
     }
     pub fn load_slot(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
-        let slot = f.index(s, f.plan.slots.len())?;
-        if f.depth != 0 {
+        let slot = f.index(s, f.scope.resolve_slot_len(f.plan))?;
+        if f.depth != 0 && !f.scope.is_pic_def() {
             if let Some(owner) = f.plan.slot(SlotsId(slot)).owner {
                 let region = f.plan.arm(owner).region.0;
                 if !f.scope.cut(Some(region)).is_some_and(|cut| cut >= f.cut) {
@@ -640,8 +751,18 @@ pub mod op {
         Ok(())
     }
     pub fn load_derive(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
-        let derive = f.index(s, f.plan.derives.len())?;
-        let value = if let Some(row) = f.plan.unsettled_body(derive) {
+        let derive = f.index(s, f.scope.resolve_derive_len(f.plan))?;
+        let value = if f.scope.is_pic_def() {
+            if f.depth >= 64 {
+                return Err(Trap::CallDepth { pc: s.pc });
+            }
+            f.fuel.calls += 1;
+            if f.fuel.calls > 65_536 {
+                return Err(Trap::CallLimit { pc: s.pc });
+            }
+            f.scope
+                .eval_derive_with_fuel(derive, f.fuel, f.depth + 1, s.pc)?
+        } else if let Some(row) = f.plan.unsettled_body(derive) {
             let region = row.owner.map(|id| f.plan.arm(id).region.0);
             let cut = f
                 .scope
@@ -667,7 +788,7 @@ pub mod op {
         Ok(())
     }
     fn resource(f: &mut Frame<'_>, s: &Step, part: ResourcePart) -> Result<(), Trap> {
-        let index = f.index(s, f.plan.resources.len())?;
+        let index = f.index(s, f.scope.resolve_resource_len(f.plan))?;
         f.stack.push(f.scope.resource(index, part, s.pc)?);
         Ok(())
     }
@@ -678,7 +799,7 @@ pub mod op {
         resource(f, s, ResourcePart::Pending)
     }
     pub fn failure_resource(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
-        let index = f.index(s, f.plan.resources.len())?;
+        let index = f.index(s, f.scope.resolve_resource_len(f.plan))?;
         f.stack
             .push(f.scope.resource_failure(index as usize, s.pc)?);
         Ok(())
@@ -686,9 +807,14 @@ pub mod op {
     pub fn failed_resource(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         resource(f, s, ResourcePart::Failed)
     }
+    pub fn current_resource(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        let index = f.index(s, f.scope.resolve_resource_len(f.plan))?;
+        f.stack.push(f.scope.current_resource(index, s.pc)?);
+        Ok(())
+    }
     pub fn refresh(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
-        let index = f.index(s, f.plan.resources.len())?;
-        if f.depth != 0 {
+        let index = f.index(s, f.scope.resolve_resource_len(f.plan))?;
+        if f.depth != 0 || !f.callbacks.is_empty() {
             return Err(Trap::Malformed { pc: s.pc });
         }
         f.scope.refresh(index as usize, s.pc)
@@ -700,13 +826,13 @@ pub mod op {
         mutation(f, s, true)
     }
     pub fn failure_mutation(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
-        let index = f.index(s, f.plan.mutations.len())?;
+        let index = f.index(s, f.scope.resolve_mutation_len(f.plan))?;
         f.stack
             .push(f.scope.mutation_failure(index as usize, s.pc)?);
         Ok(())
     }
     fn mutation(f: &mut Frame<'_>, s: &Step, failed: bool) -> Result<(), Trap> {
-        let index = f.index(s, f.plan.mutations.len())?;
+        let index = f.index(s, f.scope.resolve_mutation_len(f.plan))?;
         f.stack
             .push(f.scope.mutation(index as usize, failed, s.pc)?);
         Ok(())
@@ -716,8 +842,9 @@ pub mod op {
         let source = exact_plan::StrId(((s.operand >> 16) & 0xff_ffff) as u32);
         let arity = (s.operand as u16) as usize;
         if f.depth != 0
-            || index >= f.plan.mutations.len()
-            || source.0 as usize >= f.plan.strings.len()
+            || !f.callbacks.is_empty()
+            || index >= f.scope.resolve_mutation_len(f.plan)
+            || source.0 as usize >= f.scope.resolve_str_len(f.plan)
         {
             return Err(Trap::Malformed { pc: s.pc });
         }
@@ -732,7 +859,10 @@ pub mod op {
     pub fn command(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         let name = exact_plan::StrId((s.operand >> 16) as u32);
         let arity = (s.operand & 0xffff) as usize;
-        if f.depth != 0 || name.0 as usize >= f.plan.strings.len() {
+        if f.depth != 0
+            || !f.callbacks.is_empty()
+            || name.0 as usize >= f.scope.resolve_str_len(f.plan)
+        {
             return Err(Trap::Malformed { pc: s.pc });
         }
         let start = f
@@ -744,12 +874,50 @@ pub mod op {
         f.scope.command(name, args, s.pc)
     }
     pub fn store_slot(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
-        let slot = f.index(s, f.plan.slots.len())?;
+        let slot = f.index(s, f.scope.resolve_slot_len(f.plan))?;
+        if !f.callbacks.is_empty() {
+            return Err(Trap::Malformed { pc: s.pc });
+        }
         if f.depth != 0 {
             return Err(Trap::WriteNotDeclared { pc: s.pc, slot });
         }
         let value = f.pop(s.pc)?;
         f.scope.store(SlotsId(slot), value, s.pc)
+    }
+    pub fn load_session_slot(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        let out = f.scope.load_session_slot(s.operand as u32, s.pc)?;
+        f.stack.push(out);
+        Ok(())
+    }
+    pub fn store_session_slot(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        if !f.callbacks.is_empty() || f.depth != 0 {
+            return Err(Trap::Malformed { pc: s.pc });
+        }
+        let value = f.pop(s.pc)?;
+        f.scope.store_session_slot(s.operand as u32, value, s.pc)
+    }
+    /// Synchronous `Opcode::Emit(event_idx, arity)` parent re-entry (`LLP 1229.003` D3.2).
+    pub fn emit(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        if !f.callbacks.is_empty() || f.depth != 0 {
+            return Err(Trap::Malformed { pc: s.pc });
+        }
+        let event_idx = ((s.operand >> 8) & 0xffff) as u16;
+        let arity = (s.operand & 0xff) as usize;
+        let start = f
+            .stack
+            .len()
+            .checked_sub(arity)
+            .ok_or(Trap::StackUnderflow { pc: s.pc })?;
+        if start != 0 {
+            return Err(Trap::Malformed { pc: s.pc });
+        }
+        let args = f.stack.split_off(start);
+        if f.scope.emit_event(event_idx, args, f.fuel, s.pc)?
+            == exact_core_frames_api::EmitOutcome::PendingRetired
+        {
+            f.result = Some(Value::Unit);
+        }
+        Ok(())
     }
     pub fn native_props(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         let count = (s.operand as usize)
@@ -798,19 +966,22 @@ macro_rules! handlers {
     };
 }
 handlers! {
-    Number => number, Str => string, LoadSlot => load_slot,
+    Number => number, Int => int_lit, Str => string, LoadSlot => load_slot,
     LoadDerive => load_derive, StoreSlot => store_slot, Return => finish,
-    LoadResource => load_resource, PendingResource => pending_resource, FailedResource => failed_resource, FailureResource => failure_resource,
+    LoadResource => load_resource, PendingResource => pending_resource, FailedResource => failed_resource, FailureResource => failure_resource, CurrentResource => current_resource,
     Refresh => refresh,
     Command => command,
     Send => send, PendingMutation => pending_mutation, FailedMutation => failed_mutation, FailureMutation => failure_mutation,
     Unit => unit, Bool => boolean, Add => add, Sub => sub, Mul => mul, Div => div, Rem => rem, Neg => neg, Field => field, Concat => concat, Eq => equal, Ne => equal,
+    I53Add => i53_add, I53Sub => i53_sub, I53Mul => i53_mul, I53Div => i53_div, I53Rem => i53_rem, I53Neg => i53_neg,
+    IntToFloat => int_to_float, FloatToInt => float_to_int,
     Lt => less, Le => at_most, Gt => greater, Ge => at_least, Not => not, JumpIfNone => if_none, Pop => pop, Unwrap => unwrap,
     Jump => jump, JumpIfFalse => conditional, LoadItem => item, LoadBound => bound, LoadIndex => index, LoadParam => param,
     BindLocal => bind, LoadLocal => local, DropLocal => drop_local, Map => map, Filter => filter,
     Record => record, List => list, NativeProps => native_props, Some => some, None => none,
     CollectionWrite => collection_write, CollectionStatus => collection_status,
     StoreLocal => store_local, AbortTurn => abort_turn, LoadEnv => load_env,
+    LoadSessionSlot => load_session_slot, StoreSessionSlot => store_session_slot, Emit => emit,
 }
 
 /// Decode one validated wire instruction using the format's operand table.
@@ -860,6 +1031,7 @@ fn resolve(bytes: &[u8]) -> Result<Vec<(Step, &'static str)>, String> {
             }
             Opcode::Send => return Err("send.operand-range".into()),
             Opcode::Command => (args[0] << 16) | (args[1] & 0xffff),
+            Opcode::Emit => ((args[0] & 0xffff) << 8) | (args[1] & 0xff),
             _ => operand,
         };
         steps.push((Step { run, pc, operand }, name));

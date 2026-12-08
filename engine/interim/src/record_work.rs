@@ -54,7 +54,12 @@ impl SharedBytes {
                     }
                 }
             }
-            Value::Number(_) | Value::Bool(_) | Value::Unit | Value::Option(None) => {}
+            Value::Number(_)
+            | Value::Int(_)
+            | Value::Float(_)
+            | Value::Bool(_)
+            | Value::Unit
+            | Value::Option(None) => {}
         }
     }
 

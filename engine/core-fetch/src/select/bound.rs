@@ -86,7 +86,20 @@ impl Numbers for Converted {
     #[inline(always)]
     fn number(reader: &mut Reader<'_, Self>, shape: &Shape) -> Result<Got, CoreFault> {
         let n = reader.number()?;
-        Ok((matches!(shape, Shape::Number) && n.is_finite()).then_some(Value::Number(n)))
+        Ok(match shape {
+            Shape::Number if n.is_finite() => Some(Value::Number(n)),
+            Shape::Int
+                if n.is_finite()
+                    && n.fract() == 0.0
+                    && n >= exact_plan::numeric::I53_MIN as f64
+                    && n <= exact_plan::numeric::I53_MAX as f64
+                    && exact_plan::numeric::is_i53(n as i64) =>
+            {
+                Some(Value::Int(n as i64))
+            }
+            Shape::Float => exact_plan::numeric::canonical_f64(n).map(Value::Float),
+            _ => None,
+        })
     }
 }
 
@@ -105,7 +118,7 @@ impl Numbers for Spelled {
 
 #[inline(always)]
 fn spelled_number<P: Numbers>(reader: &mut Reader<'_, P>, shape: &Shape) -> Result<Got, CoreFault> {
-    if !matches!(shape, Shape::Number) {
+    if !matches!(shape, Shape::Number | Shape::Int | Shape::Float) {
         reader.number()?;
         return Ok(None);
     }
