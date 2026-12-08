@@ -200,6 +200,8 @@ impl FrameArena {
             captured_bounds: Vec::new(),
             resources: BTreeMap::new(),
             mutations: BTreeMap::new(),
+            send_queues: BTreeMap::new(),
+            fenced_sends: Vec::new(),
             active_sends: 0,
         };
         if (id.0 as usize) < self.frames.len() {
@@ -285,13 +287,19 @@ impl FrameArena {
                         }
                     }
                 }
-                // Step 4: fire paired L2 refreshes for surviving owning frame even if L1 trapped!
+                // Step 4: fire paired L2 refreshes for surviving owning frame even if L1 trapped,
+                // and promote any suspended waiting send (`LLP 1229.002` D4.2)!
                 for &(target_frame, target_lt, res_idx) in &next_cb.l2_refreshes {
                     if self.is_frame_alive_with_lifetime(target_frame, target_lt) {
                         self.refreshed_targets
                             .push((target_frame, target_lt, res_idx));
                     }
                 }
+                let _ = self.promote_next_waiting_send(
+                    fid,
+                    next_cb.owner_lifetime,
+                    next_cb.local_mutation,
+                );
                 l1_res?;
                 ran += 1;
             }
@@ -719,7 +727,7 @@ impl FrameArena {
         self.seal_and_commit(journal, unmount_after_flush)
     }
 
-    fn seal_and_commit(
+    pub(crate) fn seal_and_commit(
         &mut self,
         journal: L1Journal,
         unmount_after_flush: Option<FrameId>,

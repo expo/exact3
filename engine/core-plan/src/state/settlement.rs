@@ -20,6 +20,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         before_settlement: impl FnOnce(&mut Turn<'_>, &State) -> Result<(), CoreFault>,
         reply: Option<(exact_core_data::Capability, exact_core_data::Answer)>,
     ) -> Result<Vec<SlotsId>, ActionError> {
+        self.settle_with_collection(context, writes, before_settlement, reply, None)
+    }
+    pub(super) fn settle_with_collection(
+        &mut self,
+        context: &Context<Value>,
+        writes: impl FnOnce(&Plan, &State) -> Result<ActionIntents, ActionError>,
+        before_settlement: impl FnOnce(&mut Turn<'_>, &State) -> Result<(), CoreFault>,
+        reply: Option<(exact_core_data::Capability, exact_core_data::Answer)>,
+        staged_collection: Option<hooks::StagedCollectionEdit>,
+    ) -> Result<Vec<SlotsId>, ActionError> {
         if SELECT & crate::STATEFUL == 0 {
             return Err(ActionError::MissingRouter);
         }
@@ -70,6 +80,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             _ => None,
         };
+        let mut staged_collection = staged_collection;
+        let port_opt = state.collection_port.clone();
         let operation = |turn: &mut Turn<'_>| {
             let ActionIntents {
                 mut writes,
@@ -759,6 +771,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         };
         let baked = self.styles.as_ref().and_then(|s| s.values());
         let publish = |turn: &mut Turn<'_>| turn.with_baked_styles(baked, operation);
+        let mut collection_refused: Option<String> = None;
+        let mut collection_reconcile: Option<u64> = None;
         let result = if let Some(cap) = cap {
             use exact_core::door::{CapabilityClass, Completion};
             self.core.deliver(
@@ -769,6 +783,28 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 },
                 publish,
             )
+        } else if let Some(staged) = staged_collection.as_ref() {
+            self.core.turn_with_commit_gate(publish, |_| {
+                let Some(port) = &port_opt else {
+                    collection_refused = Some("no origin collection port attached".into());
+                    return Err(CoreFault::InvalidPlan);
+                };
+                match port.borrow_mut().submit_edit(
+                    staged.turn_id,
+                    staged.collection,
+                    &staged.writes,
+                ) {
+                    hooks::CollectionEditDelivery::Committed => Ok(()),
+                    hooks::CollectionEditDelivery::Refused { reason } => {
+                        collection_refused = Some(reason);
+                        Err(CoreFault::InvalidPlan)
+                    }
+                    hooks::CollectionEditDelivery::Reconcile { op } => {
+                        collection_reconcile = Some(op);
+                        Err(CoreFault::InvalidPlan)
+                    }
+                }
+            })
         } else {
             self.core.turn(publish)
         };
@@ -794,8 +830,34 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 data.spent(cap, cause);
             }
         }
+        // Within-session `ReconcileBarrier` (`LLP 1229.002` D5.3): keep draws and last committed
+        // snapshot intact; mint a one-shot P14 capability ID for runner delivery.
+        if let Some(op) = collection_reconcile {
+            if let Some(staged) = staged_collection.take() {
+                state.next_reconcile_cap = state.next_reconcile_cap.wrapping_add(1).max(1);
+                let cap_id = state.next_reconcile_cap;
+                state.pending_reconcile = Some(Box::new(hooks::PendingReconcile {
+                    cap_id,
+                    cap_taken: false,
+                    op,
+                    turn_id: staged.turn_id,
+                    context: context.clone(),
+                    intents: staged.fallback_intents,
+                    persist_writes: staged.persist_writes,
+                }));
+                return Ok(Vec::new());
+            }
+        }
+        if result.is_err() {
+            if let (Some(staged), Some(port)) = (&staged_collection, &state.collection_port) {
+                port.borrow_mut().rollback_draws(staged.turn_id);
+            }
+        }
         if let Some(port) = &state.collection_port {
             port.borrow_mut().commit_concluded(result.is_err());
+        }
+        if let Some(reason) = collection_refused {
+            return Err(ActionError::Trap(Trap::CollectionRefused { reason }));
         }
         let (prepared, written) = result.map_err(|v| refusal.unwrap_or(ActionError::Core(v)))?;
         state.pending_direct_slots.clear();
@@ -813,6 +875,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         work_tests::count_install(commit);
         #[cfg(not(test))]
         commit();
+        // Apply same-turn `persist` slot writes strictly AFTER durable store commit (`LLP 1229.002` D5.2)!
+        if let (Some(staged), Some(port)) = (&staged_collection, &state.collection_port) {
+            if !staged.persist_writes.is_empty() {
+                port.borrow_mut()
+                    .apply_post_commit_persist(&staged.persist_writes);
+            }
+        }
         Ok(self.rested(written))
     }
 }

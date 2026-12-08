@@ -397,8 +397,20 @@ fn collection_write_status_reconcile_and_refused_rollback_on_core_engine() {
         engine.slot_by_name("lastKey"),
         Some(&Value::str(&"01".repeat(16)))
     );
-    assert_eq!(engine.take_work().len(), 1, "Committed releases Send once");
+    let first_work = engine.take_work();
+    assert_eq!(first_work.len(), 1, "Committed releases Send once");
     assert_eq!(port.borrow().commits, 1);
+    assert_eq!(
+        engine.deliver(
+            &first_work[0].capability,
+            Reply::Response {
+                status: 200,
+                headers: vec![],
+                body: b"\"ok\"".to_vec(),
+            },
+        ),
+        Verdict::Accepted
+    );
 
     // 2. CollectionStatus reads packed write-site facet cleanly.
     assert_eq!(engine.post(Event::Press { node: inspect }), Verdict::Queued);
@@ -433,17 +445,25 @@ fn collection_write_status_reconcile_and_refused_rollback_on_core_engine() {
         engine.take_work().is_empty(),
         "Reconcile must hold staged Send until resolved"
     );
-    // Overlapping collection write while op 42 awaits reconciliation MUST be refused!
+    // Overlapping turn while op 42 awaits reconciliation is blocked BEFORE drawing any keys (`BlockedByReconcile`)!
     assert_eq!(engine.post(Event::Press { node: save }), Verdict::Queued);
     assert_eq!(engine.run(), Verdict::CommitRefused);
     assert_eq!(
         port.borrow().rolled_back.len(),
-        2,
-        "refused overlapping turn rolls back its Add draw"
+        1,
+        "BlockedByReconcile refuses before evaluating the action or drawing keys"
     );
-    // Late Committed resolves op 42: publishes held L1 slot AND releases held Send EXACTLY ONCE!
+    // Late Applied via runner-minted P14 ReconcileCapability publishes held L1 slot & Send EXACTLY ONCE!
+    let cap42 = engine
+        .take_reconcile_capability()
+        .expect("runner mints one-shot P14 capability for op 42");
+    assert_eq!(cap42.op(), 42);
+    assert!(
+        engine.take_reconcile_capability().is_none(),
+        "one-shot capability cannot be minted twice"
+    );
     assert_eq!(
-        engine.reconcile_collection_edit(77, 42, Ok(())),
+        engine.deliver_reconcile(77, cap42, crate::ReconcileVerdict::Applied),
         Verdict::Accepted
     );
     assert!(!engine.has_pending_reconcile(42));
@@ -458,12 +478,22 @@ fn collection_write_status_reconcile_and_refused_rollback_on_core_engine() {
         "late Committed releases held Send exactly once"
     );
 
-    // 5. Reconcile { op: 43 } -> late Refused: rolls back draws and discards held slots + Send!
+    // 5. Reconcile { op: 43 } -> late Unapplied: rolls back draws and discards held slots + Send!
     assert_eq!(engine.post(Event::Press { node: save }), Verdict::Queued);
     assert_eq!(engine.run(), Verdict::Accepted);
     assert!(engine.has_pending_reconcile(43));
+    let cap43 = engine
+        .take_reconcile_capability()
+        .expect("runner mints one-shot P14 capability for op 43");
+    assert_eq!(cap43.op(), 43);
     assert_eq!(
-        engine.reconcile_collection_edit(78, 43, Err("conflict".into())),
+        engine.deliver_reconcile(
+            78,
+            cap43,
+            crate::ReconcileVerdict::Unapplied {
+                reason: "conflict".into(),
+            }
+        ),
         Verdict::CommitRefused
     );
     assert!(!engine.has_pending_reconcile(43));
@@ -472,7 +502,7 @@ fn collection_write_status_reconcile_and_refused_rollback_on_core_engine() {
         engine.take_work().is_empty(),
         "late Refused discards held Send"
     );
-    assert_eq!(port.borrow().rolled_back.len(), 3);
+    assert_eq!(port.borrow().rolled_back.len(), 2);
 
     // 6. More than 8 collection writes in a single turn traps and rolls back draws cleanly!
     assert_eq!(
@@ -482,7 +512,7 @@ fn collection_write_status_reconcile_and_refused_rollback_on_core_engine() {
     assert_eq!(engine.run(), Verdict::CommitRefused);
     assert_eq!(
         port.borrow().rolled_back.len(),
-        4,
+        3,
         ">8 writes trap rolls back uncommitted Add draws"
     );
 

@@ -3,7 +3,9 @@
 #![cfg(not(exact_core_no_std))]
 
 use super::*;
-use exact_core_plan::{CollectionPort, MAX_CLOCK};
+use exact_core_plan::{
+    CollectionPort, HeldBarrierCompletion, ReconcileCapability, ReconcileVerdict, MAX_CLOCK,
+};
 use exact_plan::Value;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -75,6 +77,13 @@ where
         }
     }
 
+    /// Whether a within-session origin `ReconcileBarrier` is currently active (`LLP 1229.002` D5.3).
+    pub fn is_reconcile_barrier_active(&self) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|s| s.is_reconcile_barrier_active())
+    }
+
     /// Whether an uncertain origin collection edit `op` is holding L1 slot and `Send` publication.
     pub fn has_pending_reconcile(&self, op: u64) -> bool {
         self.session
@@ -82,19 +91,43 @@ where
             .is_some_and(|s| s.has_pending_reconcile(op))
     }
 
-    /// Resolve a held `Reconcile { op }` origin collection edit (`LLP 1228.001` D2.3).
-    pub fn reconcile_collection_edit(
+    /// Take the runner-minted one-shot `P14` [`ReconcileCapability`] for the active barrier (`LLP 1229.002` D5.3).
+    pub fn take_reconcile_capability(&mut self) -> Option<ReconcileCapability> {
+        self.session.as_mut()?.take_reconcile_capability()
+    }
+
+    /// Hold an unrelated transport completion losslessly behind the active `ReconcileBarrier`.
+    pub fn enqueue_barrier_completion(&mut self, completion: HeldBarrierCompletion) -> bool {
+        self.session
+            .as_mut()
+            .is_some_and(|s| s.enqueue_barrier_completion(completion))
+    }
+
+    /// Drain held completions FIFO once BOTH the barrier is clear AND their owning frame is `MountedVisible`.
+    pub fn drain_barrier_completions_for_visible(
+        &mut self,
+        is_visible: impl Fn(exact_core_plan::frames::FrameId) -> bool,
+    ) -> Result<usize, exact_core_plan::ActionError> {
+        let Some(session) = self.session.as_mut() else {
+            return Ok(0);
+        };
+        session.drain_barrier_completions_for_visible(is_visible)
+    }
+
+    /// Resolve a held `ReconcileBarrier` strictly through its runner-minted `P14` [`ReconcileCapability`]
+    /// (`LLP 1229.002` D5.3). Retires forgeable raw `u64` reconciliation.
+    pub fn deliver_reconcile(
         &mut self,
         ticket: Ticket,
-        op: u64,
-        outcome: Result<(), String>,
+        cap: ReconcileCapability,
+        verdict: ReconcileVerdict,
     ) -> Verdict {
         let Some(session) = self.session.as_mut() else {
             return Verdict::Ended;
         };
         let index = self.forgotten + self.turns.len() as u64;
         let webpage_origin = self.webpage_origin.clone();
-        match session.reconcile_collection_edit(op, outcome) {
+        match session.deliver_reconcile(cap, verdict) {
             Ok(changed) => {
                 let routed = ROUTES && self.plan.router.is_some_and(|s| changed.contains(&s));
                 if routed {

@@ -343,3 +343,54 @@ pub fn slice_scalars(s: &str, start: i64, end: i64) -> &str {
     }
     &s[start_byte..end_byte]
 }
+
+/// Exact integer-millisecond next beat strictly after `now_ms` (`LLP 1229.002` D2.4):
+/// `((now_ms / interval_ms) + 1) * interval_ms` (e.g. `beat_after_ms(1000, 500) == Some(1500)`).
+pub const fn beat_after_ms(now_ms: u64, interval_ms: u64) -> Option<u64> {
+    if interval_ms == 0 {
+        return None;
+    }
+    match (now_ms / interval_ms).checked_add(1) {
+        Some(k) => k.checked_mul(interval_ms),
+        None => None,
+    }
+}
+
+/// First beat `nominal + k * period` (`k >= 1`) strictly after `cutoff` (`LLP 1229.002` D2.4).
+/// Uses exact integer arithmetic when `nominal`, `period`, and `cutoff` are non-negative
+/// `i53` integer milliseconds so timers and polls never drift; falls back cleanly for
+/// fractional sub-millisecond periods.
+pub fn beat_after_phase(nominal: f64, period: f64, cutoff: f64) -> f64 {
+    if !nominal.is_finite() || !period.is_finite() || !cutoff.is_finite() || period <= 0.0 {
+        return f64::INFINITY;
+    }
+    let is_u53 = |v: f64| v >= 0.0 && v <= I53_MAX as f64 && trunc_f64(v) == v;
+    if is_u53(nominal) && is_u53(period) && is_u53(cutoff) {
+        let nom = nominal as u64;
+        let per = period as u64;
+        let cut = cutoff as u64;
+        if per == 0 {
+            return f64::INFINITY;
+        }
+        let next = if cut < nom {
+            nom.checked_add(per)
+        } else {
+            ((cut - nom) / per)
+                .checked_add(1)
+                .and_then(|k| k.checked_mul(per))
+                .and_then(|delta| nom.checked_add(delta))
+        };
+        return match next {
+            Some(v) if v <= I53_MAX as u64 => v as f64,
+            _ => f64::INFINITY,
+        };
+    }
+    let mut k = (floor_f64((cutoff - nominal) / period) + 1.0).max(1.0);
+    while k > 1.0 && nominal + (k - 1.0) * period > cutoff {
+        k -= 1.0;
+    }
+    while nominal + k * period <= cutoff {
+        k += 1.0;
+    }
+    nominal + k * period
+}

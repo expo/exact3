@@ -105,7 +105,12 @@ struct State {
     collection_port: Option<alloc::rc::Rc<core::cell::RefCell<dyn hooks::CollectionPort>>>,
     pending_reconcile: Option<Box<hooks::PendingReconcile>>,
     next_collection_turn: u64,
+    next_reconcile_cap: u64,
     pending_direct_slots: Vec<(SlotsId, Value)>,
+    /// Unrelated transport completions held losslessly while a `ReconcileBarrier` is active,
+    /// drained FIFO only when BOTH the barrier is clear AND their owning frame is `MountedVisible`
+    /// (`LLP 1229.002` D5.3).
+    held_barrier_completions: Vec<hooks::HeldBarrierCompletion>,
     /// Product-linked PIC component frame arena (`None` on root-only plans; `0` symbols linked under P9).
     frames: Option<(crate::FrameLinks, Box<dyn core::any::Any>)>,
 }
@@ -370,7 +375,7 @@ struct Prepared {
     effects: Option<Box<PreparedEffects>>,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct ActionIntents {
     writes: Vec<(SlotsId, Value)>,
     journal: Vec<String>,

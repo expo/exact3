@@ -11,6 +11,7 @@ pub(super) use due::Deadlines;
 
 const OUTSTANDING: usize = 64;
 
+#[derive(Clone)]
 pub struct Send {
     pub pc: usize,
     pub index: usize,
@@ -124,7 +125,9 @@ impl MutationChanges {
                 *count = count
                     .checked_add_signed(delta)
                     .ok_or(CoreFault::InvalidPlan)?;
-                if ended.is_some_and(|landed| landed || *count == 0) {
+                // Only refresh on successful remote L0 ok — NEVER refresh on a failed last writer
+                // (`LLP 1229.002` D2.1 Step 4, D2.4).
+                if ended == Some(true) {
                     self.refresh.push(resource);
                 }
             }
@@ -238,18 +241,21 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Data<SENDS, CALL
                 .map(|a| a.1)
                 .ok_or(CoreFault::InvalidPlan)?;
             candidate.active.retain(|(live, _)| *live != cap);
-            candidate.follow |= value.is_ok() && row.then.is_some();
-            if candidate.conclude(
+            // Gate `then`, `value`, and `refreshes` strictly on `conclude() == true` so late
+            // superseded parallel replies are true no-ops (`LLP 1229.002` D2.4).
+            let newest = candidate.conclude(
                 row.mode == MutationMode::Parallel,
                 seq,
                 value.as_ref().err().cloned(),
-            ) {
+            );
+            if newest {
+                candidate.follow |= value.is_ok() && row.then.is_some();
                 result.value = value
                     .as_ref()
                     .ok()
                     .map(|answer| (row.slot, Value::some(answer.clone())));
             }
-            result.adjust_refreshes(self, plan, index, -1, Some(value.is_ok()))?;
+            result.adjust_refreshes(self, plan, index, -1, Some(newest && value.is_ok()))?;
             result.rows.insert(index, candidate);
         }
         if let Some(index) = head {
@@ -313,7 +319,7 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Data<SENDS, CALL
                 work,
                 seq: result.sent,
             };
-            let mut delta = 1;
+            let delta = 1;
             match row.mode {
                 MutationMode::Queue
                     if candidate.follow
@@ -332,13 +338,22 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Data<SENDS, CALL
                 MutationMode::Parallel if candidate.active.len() + staged >= OUTSTANDING => {
                     return Err(CoreFault::BudgetExceeded);
                 }
-                MutationMode::Newest => {
-                    if !candidate.active.is_empty() || staged > 0 {
-                        delta -= 1;
+                MutationMode::Newest
+                    if candidate.follow
+                        || staged > 0
+                        || !candidate.active.is_empty()
+                        || !candidate.waiting.is_empty() =>
+                {
+                    // Coalesce `latest` strictly on the single waiting slot without
+                    // client-side-only cancellation of an in-flight write (`LLP 1229.002` D2.4).
+                    let had_waiting = !candidate.waiting.is_empty();
+                    candidate.waiting.clear();
+                    candidate.waiting.push_back(Rc::new(pending));
+                    if !had_waiting {
+                        result.adjust_refreshes(self, plan, index, delta, None)?;
                     }
-                    result
-                        .drops
-                        .extend(candidate.active.drain(..).map(|(cap, _)| cap));
+                    result.rows.insert(index, candidate);
+                    continue;
                 }
                 _ => {}
             }

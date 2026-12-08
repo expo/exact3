@@ -50,7 +50,10 @@ mod state;
 pub use exact_core::layout_seam::read_border;
 pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use sites::{button_box, needs_clips, Site};
-pub use state::hooks::{CollectionEditDelivery, CollectionPort};
+pub use state::hooks::{
+    evaluate_reopen_verdict, CollectionEditDelivery, CollectionPort, HeldBarrierCompletion,
+    OriginHead, ReconcileCapability, ReconcileVerdict, ReopenOutcome,
+};
 pub use state::{
     boot_linked, boot_product, boot_selected, direct, needs_session, ActionError, Admitted,
     Session, TabGuardVerdict, WindowFeedback, MAX_CLOCK,

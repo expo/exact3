@@ -39,6 +39,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             return Err(ActionError::MissingRouter);
         }
         let state = self.state.as_mut().ok_or(ActionError::MissingRouter)?;
+        // Block ALL mutating turns (including slot-only turns) while a within-session
+        // `ReconcileBarrier` is active (`LLP 1229.002` D5.3); reads still serve from last snapshot!
+        if state.pending_reconcile.is_some() {
+            return Err(ActionError::BlockedByReconcile);
+        }
         state.next_collection_turn = state.next_collection_turn.wrapping_add(1);
         let turn_id = state.next_collection_turn;
         let snapshot = BTreeMap::new();
@@ -76,7 +81,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             did_reset: scope.did_reset,
         };
         if !collection_writes.is_empty() {
-            // Validate slot types and router admission before submitting to the durable store.
+            // Validate slot types and router admission before entering the commit-gated settlement.
             let mut final_writes = BTreeMap::new();
             for (slot_id, value) in &intents.writes {
                 let srow = plan.slot(*slot_id);
@@ -95,43 +100,32 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
                 return Err(ActionError::RouterRefused);
             }
-            if state.pending_reconcile.is_some() {
-                if let Some(port) = &state.collection_port {
-                    port.borrow_mut().rollback_draws(turn_id);
-                }
-                return Err(ActionError::Trap(Trap::CollectionRefused {
-                    reason: "an origin collection edit is awaiting reconciliation".into(),
-                }));
-            }
-            let Some(port) = state.collection_port.clone() else {
+            if state.collection_port.is_none() {
                 return Err(ActionError::Trap(Trap::CollectionRefused {
                     reason: "no origin collection port attached".into(),
                 }));
-            };
-            let collection = collection_writes[0].collection;
-            let delivery = port
-                .borrow_mut()
-                .submit_edit(turn_id, collection, &collection_writes);
-            match delivery {
-                hooks::CollectionEditDelivery::Committed => {
-                    return self.settle(&context, |_, _| Ok(intents), before_settlement);
-                }
-                hooks::CollectionEditDelivery::Refused { reason } => {
-                    let mut p = port.borrow_mut();
-                    p.rollback_draws(turn_id);
-                    p.commit_concluded(true);
-                    return Err(ActionError::Trap(Trap::CollectionRefused { reason }));
-                }
-                hooks::CollectionEditDelivery::Reconcile { op } => {
-                    state.pending_reconcile = Some(Box::new(hooks::PendingReconcile {
-                        op,
-                        turn_id,
-                        context,
-                        intents,
-                    }));
-                    return Ok(Vec::new());
-                }
             }
+            let persist_writes: Vec<(SlotsId, Value)> = intents
+                .writes
+                .iter()
+                .filter(|(slot_id, _)| plan.slot(*slot_id).persist)
+                .cloned()
+                .collect();
+            let collection = collection_writes[0].collection;
+            let fallback_intents = intents.clone();
+            return self.settle_with_collection(
+                &context,
+                |_, _| Ok(intents),
+                before_settlement,
+                None,
+                Some(hooks::StagedCollectionEdit {
+                    turn_id,
+                    collection,
+                    writes: collection_writes,
+                    persist_writes,
+                    fallback_intents,
+                }),
+            );
         }
         self.settle(&context, |_, _| Ok(intents), before_settlement)
     }

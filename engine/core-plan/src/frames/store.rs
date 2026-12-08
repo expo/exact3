@@ -295,6 +295,11 @@ pub(crate) struct MountedFrame {
     pub(crate) resources: BTreeMap<u32, FrameResourceState>,
     /// Frame-owned `send` mutation states keyed by def-local mutation index.
     pub(crate) mutations: BTreeMap<u32, FrameMutationState>,
+    /// Per-mutation waiting send queues (`latest` / `queue(cap=N[, key=k])`, `LLP 1229.002` D1.2).
+    pub(crate) send_queues:
+        BTreeMap<u32, alloc::collections::VecDeque<super::async_work::QueuedSend>>,
+    /// Dependent sends fenced behind an unconfirmed optimistic-only producer `OpId` (`LLP 1229.002` D3.2).
+    pub(crate) fenced_sends: Vec<super::async_work::QueuedSend>,
     /// Count of active in-flight or held sends owned by this frame (keeps virtualized frame alive on scroll).
     pub(crate) active_sends: u32,
 }
@@ -321,6 +326,8 @@ impl MountedFrame {
             captured_bounds: Vec::new(),
             resources: BTreeMap::new(),
             mutations: BTreeMap::new(),
+            send_queues: BTreeMap::new(),
+            fenced_sends: Vec::new(),
             active_sends: 0,
         }
     }

@@ -162,25 +162,11 @@ pub(super) fn due(timers: &[TimerSlot]) -> Option<(f64, usize)> {
         .min_by(|(a, ia), (b, ib)| a.total_cmp(b).then(ia.cmp(ib)))
 }
 
-/// The first beat of a timer's phase (`beat + k * interval`) strictly after `t` and `beat`.
-#[cfg(not(exact_core_no_std))]
-fn floor_f64(x: f64) -> f64 {
-    x.floor()
-}
-#[cfg(exact_core_no_std)]
-fn floor_f64(x: f64) -> f64 {
-    libm::floor(x)
-}
-
+/// The first beat of a timer's phase (`beat + k * interval`) strictly after `t` and `beat`,
+/// unified with `polls.rs` onto integer-millisecond `exact_plan::numeric::beat_after_phase`
+/// (`LLP 1229.002` D2.4).
 pub(super) fn beat_after(beat: f64, interval: f64, t: f64) -> f64 {
-    let mut k = (floor_f64((t - beat) / interval) + 1.0).max(1.0);
-    while k > 1.0 && beat + (k - 1.0) * interval > t {
-        k -= 1.0;
-    }
-    while beat + k * interval <= t {
-        k += 1.0;
-    }
-    beat + k * interval
+    exact_plan::numeric::beat_after_phase(beat, interval, t)
 }
 
 /// Fire one due interval timer in its own turn.

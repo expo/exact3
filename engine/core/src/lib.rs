@@ -368,18 +368,29 @@ impl CoreSession {
         action: impl FnOnce(&mut Turn<'_>) -> Result<T, CoreFault>,
     ) -> Result<T, CoreVerdict> {
         self.door.validate(cap, reply).map_err(CoreVerdict::Door)?;
-        self.run(Some(cap), action)
+        self.run(Some(cap), action, |_| Ok(()))
     }
     pub fn turn<T>(
         &mut self,
         action: impl FnOnce(&mut Turn<'_>) -> Result<T, CoreFault>,
     ) -> Result<T, CoreVerdict> {
-        self.run(None, action)
+        self.run(None, action, |_| Ok(()))
+    }
+    /// Execute a transactional turn whose `commit_gate` runs ONLY AFTER demand settlement,
+    /// layout solving, and scene preparation all succeed, and BEFORE any layout/scene commit
+    /// (`LLP 1229.002` D5.2 — validate-before-`submit_edit`).
+    pub fn turn_with_commit_gate<T>(
+        &mut self,
+        action: impl FnOnce(&mut Turn<'_>) -> Result<T, CoreFault>,
+        commit_gate: impl FnOnce(&T) -> Result<(), CoreFault>,
+    ) -> Result<T, CoreVerdict> {
+        self.run(None, action, commit_gate)
     }
     fn run<T>(
         &mut self,
         cap: Option<CapabilityRecord>,
         action: impl FnOnce(&mut Turn<'_>) -> Result<T, CoreFault>,
+        commit_gate: impl FnOnce(&T) -> Result<(), CoreFault>,
     ) -> Result<T, CoreVerdict> {
         if self.door.writer {
             return Err(CoreVerdict::Door(DoorVerdict::Busy));
@@ -399,7 +410,7 @@ impl CoreSession {
         let stamp = self.protocol.reserve(self.limits)?;
         self.evaluation = demand::DemandTurn::new(Revision(previous.0 + 1), stamp);
         self.door.writer = true;
-        let result = self.run_open(cap, action, stamp, epoch);
+        let result = self.run_open(cap, action, commit_gate, stamp, epoch);
         self.door.writer = false;
         result
     }
@@ -407,6 +418,7 @@ impl CoreSession {
         &mut self,
         cap: Option<CapabilityRecord>,
         action: impl FnOnce(&mut Turn<'_>) -> Result<T, CoreFault>,
+        commit_gate: impl FnOnce(&T) -> Result<(), CoreFault>,
         stamp: DedupStamp,
         epoch: u64,
     ) -> Result<T, CoreVerdict> {
@@ -428,6 +440,7 @@ impl CoreSession {
             self.settle_demand()?;
             self.flush_layout()?;
             changed = self.prepare(mark, epoch, &mut reader, &mut pending)?;
+            commit_gate(&value)?;
             self.finish(cap, None).map_err(|error| match error {
                 CoreVerdict::Door(_) => CoreFault::StaleScope,
                 _ => CoreFault::ResourceExhausted,

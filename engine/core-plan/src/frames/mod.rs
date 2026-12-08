@@ -6,9 +6,14 @@
 //! Never referenced by `RootOnlyHost` or `apps/hello_core` (`0` symbols linked
 //! on root-only products, verified in P9 release symbol audit).
 
+mod async_work;
 mod eval;
 mod store;
 mod turn;
+
+pub use async_work::{
+    DetailedSendSettlement, LoadSettlementOutcome, QueuedSend, SendAdmission, SendQueueMode,
+};
 
 pub use exact_core_frames_api::{
     ArmOccurrence, CanonicalFramePath, ComponentHost, DefId, EmitOutcome, Env, FrameHostError,

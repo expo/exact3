@@ -41,6 +41,8 @@ pub enum ActionFault<A, E, T> {
     MissingRouter,
     /// The route link refuses the router the turn would commit.
     RouterRefused,
+    /// A mutating turn was attempted while a within-session origin `ReconcileBarrier` is active (`LLP 1229.002` D5.3).
+    BlockedByReconcile,
 }
 
 impl<A, E, T> ActionFault<A, E, T> {

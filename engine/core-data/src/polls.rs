@@ -96,18 +96,7 @@ fn build_value(
 }
 
 fn beat_after(nominal: f64, period: f64, cutoff: f64) -> f64 {
-    let mut next = nominal + period;
-    if next <= cutoff {
-        let steps = ((cutoff - nominal) / period) as u64 + 1;
-        next = nominal + (steps as f64) * period;
-        while next - period > cutoff && next - period > nominal {
-            next -= period;
-        }
-        while next <= cutoff {
-            next += period;
-        }
-    }
-    next
+    exact_plan::numeric::beat_after_phase(nominal, period, cutoff)
 }
 
 pub(super) fn from_module(plan: &Plan, resource: usize, ty: TypesId, sub: &str) -> Option<Entry> {

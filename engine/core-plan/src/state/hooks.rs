@@ -11,25 +11,117 @@ use alloc::rc::Rc;
 use core::cell::RefCell;
 use exact_core_eval::CollectionWriteIntent;
 
+/// Observed durable head of an origin collection store (`LLP 1229.002` D5.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OriginHead {
+    /// Monotonic durable store commit sequence number.
+    pub seq: u64,
+    /// Last durable operation identifier committed at `seq`.
+    pub last_op: u64,
+}
+
+/// Outcome of dropping a fenced origin handle and reopening a fresh origin store engine
+/// to inspect post-reconcile truth (`LLP 1229.002` D5.3, `store/collection-api/src/origin.rs:53-58`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReopenOutcome {
+    /// Fresh handle opened cleanly and reported `head`; `empty_strict_batch_ok` is `true` iff
+    /// a confirming empty strict batch succeeded proving durable flush (`LLP 1172.026.006` §6).
+    Confirmed {
+        head: OriginHead,
+        empty_strict_batch_ok: bool,
+    },
+    /// Store reported `RecoveryRequired`; barrier must stay up and retain draws.
+    RecoveryRequired,
+    /// Reopen timed out; barrier must stay up and retain draws.
+    Timeout,
+    /// Transient I/O failure; barrier must stay up and retain draws.
+    IoError,
+}
+
+/// Resolved durable outcome delivered through the runner-minted `P14` [`ReconcileCapability`] door.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReconcileVerdict {
+    /// Reopened store confirmed `H'.seq == H.seq + 1 && H'.last_op == op` with confirming empty strict batch.
+    Applied,
+    /// Reopened store confirmed `H' == H` (the uncertain edit did not commit).
+    Unapplied {
+        /// Diagnostic refusal reason surfaced to callers.
+        reason: String,
+    },
+}
+
+/// Evaluate a reopened origin store head against pre-edit head `pre_head` and uncertain `op`
+/// (`LLP 1229.002` D5.3). Returns `None` whenever the edit remains unresolved (keeping
+/// `ReconcileBarrier` active and retaining provisional draws).
+pub fn evaluate_reopen_verdict(
+    pre_head: OriginHead,
+    op: u64,
+    reopen: ReopenOutcome,
+) -> Option<ReconcileVerdict> {
+    match reopen {
+        ReopenOutcome::Confirmed {
+            head,
+            empty_strict_batch_ok: true,
+        } if head.seq == pre_head.seq.saturating_add(1) && head.last_op == op => {
+            Some(ReconcileVerdict::Applied)
+        }
+        ReopenOutcome::Confirmed { head, .. } if head == pre_head => {
+            Some(ReconcileVerdict::Unapplied {
+                reason: "origin collection edit was not applied on reopen".into(),
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Runner-minted one-shot `P14` capability authorizing delivery of a resolved [`ReconcileVerdict`]
+/// (`LLP 1229.002` D5.3). Non-`Copy`, non-`Clone`, with private fields so raw `u64` op ids cannot
+/// forge reconciliation delivery.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ReconcileCapability {
+    session_nonce: usize,
+    cap_id: u64,
+    op: u64,
+}
+
+impl ReconcileCapability {
+    /// Correlation metadata only: the uncertain origin `op` identifier.
+    #[inline]
+    pub fn op(&self) -> u64 {
+        self.op
+    }
+}
+
+/// Unrelated transport completion held losslessly while a within-session `ReconcileBarrier` is active,
+/// drained FIFO only when BOTH the barrier is clear AND `owner_frame` is `MountedVisible`
+/// (`LLP 1229.002` D5.3).
+#[derive(Debug, Clone)]
+pub struct HeldBarrierCompletion {
+    pub owner_frame: crate::frames::FrameId,
+    pub action: ActionsId,
+    pub args: Vec<Value>,
+}
+
 /// Delivery outcome for a single sealed origin collection edit (`LLP 1228.001` D2.3).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CollectionEditDelivery {
-    /// Durable commit confirmed; publish L1 slot writes and release staged `Send`s once.
+    /// Durable commit confirmed; publish L1 slot writes, apply post-commit `persist`, and release staged `Send`s once.
     Committed,
     /// Durable commit refused; roll back L1 slot writes, discard `Send`s, and reset draw cursors.
     Refused {
         /// Human-readable refusal reason.
         reason: String,
     },
-    /// Uncertain durable outcome; hold L1 slot publication and staged `Send`s until reconciled.
+    /// Uncertain durable outcome; activate within-session `ReconcileBarrier` holding L1 publication
+    /// and staged `Send`s until resolved via [`ReconcileCapability`].
     Reconcile {
-        /// Stable operation identifier for [`Session::reconcile_collection_edit`].
+        /// Stable operation identifier carried as correlation metadata on [`ReconcileCapability`].
         op: u64,
     },
 }
 
 /// First-class host port serving [`Opcode::CollectionWrite`] and [`Opcode::CollectionStatus`]
-/// on [`Session`] without marked-offset interception (`LLP 1228.001` D2).
+/// on [`Session`] and [`crate::frames::FrameArena`] (`LLP 1228.001` D2, `LLP 1229.002` D5).
 pub trait CollectionPort {
     /// Draw 16 deterministic key bytes for an `Add` intent in execution order.
     fn next_add_key(&mut self, turn_id: u64, site_group: u16, draw_order: u16) -> [u8; 16];
@@ -40,7 +132,8 @@ pub trait CollectionPort {
     /// Read a packed [`Opcode::CollectionStatus`] facet (`(is_write_site:1, facet:3, target_id:12)`).
     fn status(&self, packed: u16) -> Value;
 
-    /// Submit one sealed origin edit (`1..=8` intents on one origin collection) before L1 publish.
+    /// Submit one sealed origin edit (`1..=8` intents on one origin collection) AFTER all fallible
+    /// pre-commit checks succeed and BEFORE L1/persist publish.
     fn submit_edit(
         &mut self,
         turn_id: u64,
@@ -50,14 +143,29 @@ pub trait CollectionPort {
 
     /// Invoked once per `settle` commit boundary (`refused == true` when rolled back).
     fn commit_concluded(&mut self, refused: bool);
+
+    /// Apply same-turn `persist` slot writes strictly AFTER `submit_edit` commits (`LLP 1229.002` D5.2).
+    fn apply_post_commit_persist(&mut self, _writes: &[(SlotsId, Value)]) {}
+}
+
+/// Staged origin edit validated inside `CoreSession::turn_with_commit_gate` (`LLP 1229.002` D5.2).
+pub(super) struct StagedCollectionEdit {
+    pub(super) turn_id: u64,
+    pub(super) collection: u32,
+    pub(super) writes: Vec<CollectionWriteIntent>,
+    pub(super) persist_writes: Vec<(SlotsId, Value)>,
+    pub(super) fallback_intents: ActionIntents,
 }
 
 /// Staged L1 turn intents held across an uncertain `Reconcile { op }` barrier until resolved.
 pub(super) struct PendingReconcile {
+    pub(super) cap_id: u64,
+    pub(super) cap_taken: bool,
     pub(super) op: u64,
     pub(super) turn_id: u64,
     pub(super) context: Context<Value>,
     pub(super) intents: ActionIntents,
+    pub(super) persist_writes: Vec<(SlotsId, Value)>,
 }
 
 fn hex_key(bytes: &[u8; 16]) -> String {
@@ -222,6 +330,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
     }
 
+    /// Whether a within-session origin `ReconcileBarrier` is currently active.
+    pub fn is_reconcile_barrier_active(&self) -> bool {
+        self.state
+            .as_ref()
+            .is_some_and(|s| s.pending_reconcile.is_some())
+    }
+
     /// Whether an uncertain origin collection edit `op` is currently holding L1 publication.
     pub fn has_pending_reconcile(&self, op: u64) -> bool {
         self.state
@@ -230,39 +345,92 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .is_some_and(|p| p.op == op)
     }
 
-    /// Resolve a held `Reconcile { op }` origin collection edit (`LLP 1228.001` D2.3).
-    ///
-    /// On `Ok(())` (late `Committed`), publishes the held L1 slot writes and releases
-    /// staged outbound `Send`s exactly once. On `Err(reason)` (late `Refused`), rolls
-    /// back uncommitted `Add` draw cursors, discards held slot writes and `Send`s, and
-    /// returns `Err(ActionError::Trap(Trap::CollectionRefused { reason }))`.
-    pub fn reconcile_collection_edit(
+    /// Mint the one-shot `P14` [`ReconcileCapability`] for the active `ReconcileBarrier`
+    /// (`LLP 1229.002` D5.3). Returns `None` if no barrier is active or the capability was
+    /// already taken.
+    pub fn take_reconcile_capability(&mut self) -> Option<ReconcileCapability> {
+        let session_nonce = self as *const Self as usize;
+        let pending = self.state.as_mut()?.pending_reconcile.as_deref_mut()?;
+        if pending.cap_taken {
+            return None;
+        }
+        pending.cap_taken = true;
+        Some(ReconcileCapability {
+            session_nonce,
+            cap_id: pending.cap_id,
+            op: pending.op,
+        })
+    }
+
+    /// Resolve a held `ReconcileBarrier` strictly via its runner-minted one-shot `P14`
+    /// [`ReconcileCapability`] (`LLP 1229.002` D5.3). Refuses wrong-session or stale
+    /// capabilities without clearing the barrier.
+    pub fn deliver_reconcile(
         &mut self,
-        op: u64,
-        outcome: Result<(), String>,
+        cap: ReconcileCapability,
+        verdict: ReconcileVerdict,
     ) -> Result<Vec<SlotsId>, ActionError> {
+        let session_nonce = self as *const Self as usize;
         let state = self.state.as_mut().ok_or(ActionError::MissingRouter)?;
         let matches = state
             .pending_reconcile
             .as_deref()
-            .is_some_and(|p| p.op == op);
+            .is_some_and(|p| p.cap_id == cap.cap_id && p.op == cap.op)
+            && cap.session_nonce == session_nonce;
         if !matches {
             return Err(ActionError::Trap(Trap::CollectionRefused {
-                reason: format!("no pending collection reconcile for op {op}"),
+                reason: "invalid or mismatched reconcile capability".into(),
             }));
         }
         let pending = *state
             .pending_reconcile
             .take()
             .expect("pending_reconcile checked");
-        match outcome {
-            Ok(()) => {
+        match verdict {
+            ReconcileVerdict::Applied => {
                 let PendingReconcile {
-                    context, intents, ..
+                    context,
+                    intents,
+                    persist_writes,
+                    ..
                 } = pending;
-                self.settle(&context, |_, _| Ok(intents), |_, _| Ok(()))
+                let fallback_writes = intents.writes.clone();
+                let res = self.settle(&context, |_, _| Ok(intents), |_, _| Ok(()));
+                match res {
+                    Ok(changed) => {
+                        if let Some(port) = self
+                            .state
+                            .as_ref()
+                            .and_then(|s| s.collection_port.as_ref())
+                            .cloned()
+                        {
+                            if !persist_writes.is_empty() {
+                                port.borrow_mut().apply_post_commit_persist(&persist_writes);
+                            }
+                        }
+                        Ok(changed)
+                    }
+                    Err(_) => {
+                        // Revalidation disposition (`LLP 1229.002` D5.3): store already committed,
+                        // so apply store-aligned confirmed slot writes + post-commit persist writes
+                        // while dropping invalidated route/focus/send transitions cleanly.
+                        self.set_slots_direct(&fallback_writes);
+                        if let Some(port) = self
+                            .state
+                            .as_ref()
+                            .and_then(|s| s.collection_port.as_ref())
+                            .cloned()
+                        {
+                            if !persist_writes.is_empty() {
+                                port.borrow_mut().apply_post_commit_persist(&persist_writes);
+                            }
+                            port.borrow_mut().commit_concluded(false);
+                        }
+                        Ok(fallback_writes.into_iter().map(|(s, _)| s).collect())
+                    }
+                }
             }
-            Err(reason) => {
+            ReconcileVerdict::Unapplied { reason } => {
                 if let Some(port) = &state.collection_port {
                     let mut p = port.borrow_mut();
                     p.rollback_draws(pending.turn_id);
@@ -271,6 +439,66 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 Err(ActionError::Trap(Trap::CollectionRefused { reason }))
             }
         }
+    }
+
+    /// Hold an unrelated transport completion losslessly while `ReconcileBarrier` is active
+    /// (`LLP 1229.002` D5.3). Returns `true` if held, `false` if the barrier is clear.
+    pub fn enqueue_barrier_completion(&mut self, completion: HeldBarrierCompletion) -> bool {
+        let Some(state) = self.state.as_mut() else {
+            return false;
+        };
+        if state.pending_reconcile.is_none() {
+            return false;
+        }
+        state.held_barrier_completions.push(completion);
+        true
+    }
+
+    /// Number of unrelated completions currently queued behind the reconcile barrier.
+    pub fn held_barrier_completion_count(&self) -> usize {
+        self.state
+            .as_ref()
+            .map_or(0, |s| s.held_barrier_completions.len())
+    }
+
+    /// Drain held completions in FIFO order **only** when BOTH the reconcile barrier is clear
+    /// AND `is_visible(entry.owner_frame)` is `true` (`LLP 1229.002` D5.3). Entries belonging
+    /// to `HiddenPaused` frames remain held until those frames resume.
+    pub fn drain_barrier_completions_for_visible(
+        &mut self,
+        is_visible: impl Fn(crate::frames::FrameId) -> bool,
+    ) -> Result<usize, ActionError> {
+        if self.is_reconcile_barrier_active() {
+            return Ok(0);
+        }
+        let queued = {
+            let Some(state) = self.state.as_mut() else {
+                return Ok(0);
+            };
+            core::mem::take(&mut state.held_barrier_completions)
+        };
+        let mut ran = 0usize;
+        let mut deferred = Vec::new();
+        let mut iter = queued.into_iter();
+        while let Some(entry) = iter.next() {
+            if !is_visible(entry.owner_frame) {
+                deferred.push(entry);
+                continue;
+            }
+            if let Err(err) = self.action(entry.action, &entry.args) {
+                // Retain remaining unprocessed entries on error!
+                deferred.extend(iter);
+                if let Some(state) = self.state.as_mut() {
+                    state.held_barrier_completions = deferred;
+                }
+                return Err(err);
+            }
+            ran += 1;
+        }
+        if let Some(state) = self.state.as_mut() {
+            state.held_barrier_completions = deferred;
+        }
+        Ok(ran)
     }
 
     /// Enable account mode (`exactAccount` caching and sealed header handles) on this session.
