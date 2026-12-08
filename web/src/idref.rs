@@ -355,26 +355,17 @@ fn text_constant(plan: &Plan, site: usize, code: Code) -> Option<String> {
     }
 }
 
-#[derive(PartialEq, serde::Deserialize)]
-pub(crate) struct ComponentCopy {
-    component: String,
-    chain: Vec<serde_json::Value>,
-}
-
-fn component_copies<'a>(plan: &'a Plan<'_>) -> Result<&'a std::rc::Rc<[ComponentCopy]>, String> {
+fn component_copies<'a>(plan: &'a Plan<'_>) -> Result<&'a std::rc::Rc<[u32]>, String> {
     if let Some(copies) = plan.facts.dialog_copies.get() {
         return Ok(copies);
-    }
-    #[derive(serde::Deserialize)]
-    struct Sites {
-        nodes: Vec<ComponentCopy>,
     }
     let map = plan
         .idref_sources
         .ok_or("showModal needs mapped component copies")?;
-    let copies: Sites = serde_json::from_str(&map.json(&plan.encode()))
-        .map_err(|why| format!("showModal needs mapped component copies: {why}"))?;
-    Ok(plan.facts.dialog_copies.get_or_init(|| copies.nodes.into()))
+    Ok(plan
+        .facts
+        .dialog_copies
+        .get_or_init(|| map.node_copy_ids().into()))
 }
 
 pub(crate) fn share_dialog_copies(plan: &Plan, authored: &Plan) -> Result<(), String> {

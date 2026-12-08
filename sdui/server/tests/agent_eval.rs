@@ -873,3 +873,263 @@ fn empirical_llm_regression_patterns_compile_and_repair_in_one_turn() {
         exact_sdui_server::compile_plan_to_screen(&compound_plan, "cmp", "Cmp", 1).unwrap_err();
     assert_eq!(err.code, "UNSUPPORTED_TEXT_EXPR");
 }
+
+#[test]
+fn pic_transitive_sdui_exports_closure_hash_and_component_frames_fence() {
+    use exact_plan::asm::Asm;
+    use exact_plan::pic_builder::{link_pic_plan, PicDefArtifact, PicImport, SduiExportSpec};
+    use exact_plan::{
+        ArgsRange, ArmsRow, BindingKind, BindingsRange, BindingsRow, ComponentDefsId,
+        ComponentEventBindingsRange, ComponentUsesRow, DeriveKind, DerivesRow, HandlersRange,
+        ImportKind, NodesRow, Opcode, Plan, RegionKind, RegionsId, RegionsRow, SlotFillsRange,
+        StrId, TypeKind, TypesId, TypesRow, ViewKind, ViewRow,
+    };
+    use exact_sdui_server::{compile_plan_to_screen, ClientCapabilities, EnvelopeManifest};
+
+    let build_pic_island = |private_text: &str, export_target: bool| -> Plan {
+        let mut base = Plan::default();
+        base.strings.push("");
+        let s_priv = StrId(base.strings.len() as u32);
+        base.strings.push(private_text);
+        let s_title = StrId(base.strings.len() as u32);
+        base.strings.push("title");
+        base.types.push(TypesRow {
+            kind: TypeKind::String,
+            elem: None,
+            fields: Default::default(),
+            name: StrId(0),
+        });
+
+        let mut root = PicDefArtifact::default();
+        root.nodes.push(NodesRow {
+            node_type: exact_kernel::NodeType::View as u8,
+            bindings: BindingsRange { start: 0, len: 0 },
+            handlers: HandlersRange { start: 0, len: 0 },
+            surface: None,
+        });
+        root.component_uses.push(ComponentUsesRow {
+            def: ComponentDefsId(1),
+            args: ArgsRange { start: 0, len: 0 },
+            anchor_id: 1,
+            capture_layout: ArgsRange { start: 0, len: 0 },
+            event_bindings: ComponentEventBindingsRange { start: 0, len: 0 },
+            slot_fills: SlotFillsRange { start: 0, len: 0 },
+        });
+        root.view = vec![
+            ViewRow {
+                kind: ViewKind::Node,
+                payload: 0,
+                subtree_end: 2,
+            },
+            ViewRow {
+                kind: ViewKind::ComponentUse,
+                payload: 0,
+                subtree_end: 2,
+            },
+        ];
+
+        // Def 1 (exported SDUI island "OrderCard", zero-arg root island) contains a `When` arm
+        // mounting private Def 2!
+        let mut exported_def = PicDefArtifact {
+            exported: export_target,
+            sdui_export: export_target.then(|| SduiExportSpec {
+                name: "OrderCard".into(),
+                prop_names: vec![],
+                action_names: vec!["confirmOrder".into()],
+            }),
+            ..Default::default()
+        };
+        exported_def.imports.push(PicImport {
+            kind: ImportKind::Def,
+            canonical_key: "def:2".into(),
+            global_target: 2,
+        });
+        exported_def.canonicalize_imports();
+        let unit_c = {
+            let mut a = Asm::new();
+            a.op(Opcode::Unit, &[]);
+            exported_def.push_code(a)
+        };
+        let true_c = {
+            let mut a = Asm::new();
+            a.bool(true);
+            exported_def.push_code(a)
+        };
+        exported_def.regions.push(RegionsRow {
+            kind: RegionKind::When,
+            subject: true_c,
+            key: unit_c,
+        });
+        exported_def.arms.push(ArmsRow {
+            region: RegionsId(0),
+        });
+        exported_def.component_uses.push(ComponentUsesRow {
+            def: ComponentDefsId(0),
+            args: ArgsRange { start: 0, len: 0 },
+            anchor_id: 7,
+            capture_layout: ArgsRange { start: 0, len: 0 },
+            event_bindings: ComponentEventBindingsRange { start: 0, len: 0 },
+            slot_fills: SlotFillsRange { start: 0, len: 0 },
+        });
+        exported_def.view = vec![
+            ViewRow {
+                kind: ViewKind::Region,
+                payload: 0,
+                subtree_end: 3,
+            },
+            ViewRow {
+                kind: ViewKind::Arm,
+                payload: 0,
+                subtree_end: 3,
+            },
+            ViewRow {
+                kind: ViewKind::ComponentUse,
+                payload: 0,
+                subtree_end: 3,
+            },
+        ];
+
+        // Def 2 (PRIVATE nested child — NOT exported).
+        let mut private_def = PicDefArtifact::default();
+        private_def.imports.push(PicImport {
+            kind: ImportKind::Str,
+            canonical_key: format!("str:{private_text}"),
+            global_target: s_priv.0,
+        });
+        let text_c = {
+            let mut a = Asm::new();
+            a.str(StrId(0));
+            private_def.push_code(a)
+        };
+        private_def.bindings.push(BindingsRow {
+            kind: BindingKind::Prop,
+            id: exact_kernel::PropId::Text as u16,
+            expr: text_c,
+            written: false,
+        });
+        private_def.nodes.push(NodesRow {
+            node_type: exact_kernel::NodeType::Text as u8,
+            bindings: BindingsRange { start: 0, len: 1 },
+            handlers: HandlersRange { start: 0, len: 0 },
+            surface: None,
+        });
+        private_def.view = vec![ViewRow {
+            kind: ViewKind::Node,
+            payload: 0,
+            subtree_end: 1,
+        }];
+
+        // Def 3 (exported SDUI component "ProfileBadge" with explicit `sdui_exports.prop_names`).
+        let mut badge_def = PicDefArtifact {
+            exported: true,
+            sdui_export: Some(SduiExportSpec {
+                name: "ProfileBadge".into(),
+                prop_names: vec!["title".into()],
+                action_names: vec![],
+            }),
+            ..Default::default()
+        };
+        badge_def.imports.push(PicImport {
+            kind: ImportKind::Str,
+            canonical_key: "str:title".into(),
+            global_target: s_title.0,
+        });
+        badge_def.imports.push(PicImport {
+            kind: ImportKind::Type,
+            canonical_key: "ty:str".into(),
+            global_target: 0,
+        });
+        badge_def.canonicalize_imports();
+        let b_unit = {
+            let mut a = Asm::new();
+            a.op(Opcode::Unit, &[]);
+            badge_def.push_code(a)
+        };
+        badge_def.derives.push(DerivesRow {
+            name: StrId(0),
+            ty: TypesId(0),
+            body: b_unit,
+            owner: None,
+            unsettled: true,
+            kind: DeriveKind::Prop,
+        });
+        badge_def.props_end = 1;
+        badge_def.contexts_end = 1;
+        badge_def.slot_params_end = 1;
+        badge_def.ordinary_derives_end = 1;
+        badge_def.nodes.push(NodesRow {
+            node_type: exact_kernel::NodeType::View as u8,
+            bindings: BindingsRange { start: 0, len: 0 },
+            handlers: HandlersRange { start: 0, len: 0 },
+            surface: None,
+        });
+        badge_def.view = vec![ViewRow {
+            kind: ViewKind::Node,
+            payload: 0,
+            subtree_end: 1,
+        }];
+
+        link_pic_plan(base, root, vec![exported_def, private_def, badge_def])
+            .expect("link PIC island plan")
+    };
+
+    let plan_v1 = build_pic_island("private badge v1", true);
+    let plan_v2 = build_pic_island("private badge v2", true);
+
+    let bundle_v1 = compile_plan_to_screen(&plan_v1, "orders", "Orders", 1)
+        .expect("exported PIC island with nested private child under When must compile");
+    assert_eq!(bundle_v1.manifest.components.len(), 2);
+    let order_card = bundle_v1
+        .manifest
+        .components
+        .iter()
+        .find(|c| c.name == "OrderCard")
+        .expect("OrderCard exported");
+    let badge = bundle_v1
+        .manifest
+        .components
+        .iter()
+        .find(|c| c.name == "ProfileBadge")
+        .expect("ProfileBadge exported");
+    assert_eq!(
+        badge.props,
+        vec![("title".to_string(), "string".to_string())],
+        "explicit sdui_exports.prop_names resolves prop names without prefix stripping"
+    );
+    assert!(bundle_v1
+        .manifest
+        .server_actions
+        .contains(&"confirmOrder".to_string()));
+    assert!(
+        bundle_v1.requires_component_frames,
+        "nested PIC island must mark requires_component_frames"
+    );
+
+    bundle_v1
+        .admit_client(ClientCapabilities::from_header("X3RS, COMPONENT_FRAMES"))
+        .expect("client advertising COMPONENT_FRAMES must be admitted");
+    let fence_err = bundle_v1
+        .admit_client(ClientCapabilities::from_header("X3RS"))
+        .unwrap_err();
+    assert_eq!(fence_err.code, "MISSING_COMPONENT_FRAMES");
+
+    let manifest_v2 = EnvelopeManifest::from_plan(&plan_v2);
+    assert_eq!(manifest_v2.components.len(), 2);
+    let order_card_v2 = manifest_v2
+        .components
+        .iter()
+        .find(|c| c.name == "OrderCard")
+        .expect("OrderCard v2");
+    assert_ne!(
+        order_card.schema_hash, order_card_v2.schema_hash,
+        "private nested child edit must change transitive closure schema_hash"
+    );
+    assert_ne!(
+        bundle_v1.manifest.envelope_digest(),
+        manifest_v2.envelope_digest()
+    );
+
+    let plan_private = build_pic_island("hidden", false);
+    let priv_err = compile_plan_to_screen(&plan_private, "orders", "Orders", 1).unwrap_err();
+    assert_eq!(priv_err.code, "UNSUPPORTED_PRIVATE_COMPONENT");
+}

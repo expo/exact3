@@ -176,10 +176,8 @@ impl<'p> ResolvedNode<'_, 'p> {
         if def != call.def {
             return None;
         }
-        let name = plan
-            .str(plan.derive(DerivesId(derive)).name)
-            .rsplit_once("::")?
-            .1;
+        let raw = plan.str(plan.derive(DerivesId(derive)).name);
+        let name = raw.rsplit_once("::").map_or(raw, |(_, p)| p);
         Some((name, plan.arg(ArgsId(call.args.start + prop)).expr))
     }
 

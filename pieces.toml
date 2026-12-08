@@ -113,6 +113,7 @@ grow = [
   [1403, "Port web/src/expr.rs (expr_cfg.rs) and web/src/lowering.rs onto plan::cfg_fold with O(1) local_uses and StoreLocal/AbortTurn JS lowering, isolating transitional non-SCNF fallbacks for 1228.003 S4 deletion (LLP 1228.001 S3)."],
   [178, "Port web/src/ and WebOverlay onto Format-7 pre-order view stream and PlanView accessors (LLP 1228.002 S1)."],
   [5, "Handle Opcode::LoadEnv across web expression/lowering/route tables (LLP 1228.002 S2)."],
+  [1085, "Delete idref.rs plan.encode() round-trip, add Format-7 PIC memoized static HTML + byte-bounded top-level sibling ES factories (web/src/pic_factories.rs), and W10 scaling gate tests (LLP 1228.002 S3)."],
 ]
 
 [[piece]]
@@ -1241,4 +1242,5 @@ grow = [
   [1476, "Prune settled CoreSession outcomes, lower native math and diagram leaves via SDV1 vector+label overlays across C-ABI/JNI/Swift/Kotlin/Java (27/27 parity), and add live behavioral UIKit and Android ExactSduiTreeView reconciliation test suites (LLP 1222.000-1222.002)."],
   [5693, "Add exact-sdui-tui pure-Rust Terminal UI SDUI host, Braille/2D-math/diagram leaves, inline scrollback transcript, HTTP/push client, and runnable showcase client (LLP 1210.000, LLP 1211)."],
   [223, "Polish exact-sdui-tui live demo: decode /api/widget/math-diagram JSON into MathBox/VectorRecord, auto-reconnect PushStream with compact epoch badge, collapse empty degraded island shells, and size row button children intrinsically (LLP 1210.000, LLP 1211)."],
+  [139, "Delete :: prefix stripping in sdui/server, switch EnvelopeManifest and compile_plan_to_screen onto explicit sdui_exports + transitive closure_sha256 + COMPONENT_FRAMES capability fencing (LLP 1228.002 S3)."],
 ]

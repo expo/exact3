@@ -826,6 +826,11 @@ impl PlanBuilder {
         row.owner = owner;
     }
 
+    /// Tag a derive row's explicit semantic kind (`LLP 1228.002` D1).
+    pub fn set_derive_kind(&mut self, id: DerivesId, kind: crate::DeriveKind) {
+        self.plan.derives[id.0 as usize].kind = kind;
+    }
+
     /// A resource: a data source name, argument expressions, its shape, and
     /// an optional compiled initial value. With non-empty arguments, also call
     /// `set_resource_initial_args` before `finish` (LLP 1038 D5).

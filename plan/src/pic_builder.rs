@@ -16,8 +16,9 @@ use crate::{
     CollectionWritesRow, ComponentEventBindingsRow, ComponentUsesRow, ContextProvidersRow,
     DefImportsRange, DefImportsRow, DeriveKind, DerivesId, DerivesRow, EventParamMapsRow,
     HandlersRow, ImportKind, LooksRow, MutationRefreshesRow, MutationsRow, NodesRow, ParamsRow,
-    PicDefsRow, Plan, PlanError, RegionsRow, ResourcesRow, SlotFillsRow, SlotOutletsRow, SlotsRow,
-    TimersRow, ViewRow, WritesRow,
+    PicDefsId, PicDefsRow, Plan, PlanError, RegionsRow, ResourcesRow, SduiExportNamesRange,
+    SduiExportNamesRow, SduiExportsRow, SlotFillsRow, SlotOutletsRow, SlotsRow, StrId, TimersRow,
+    ViewRow, WritesRow,
 };
 use alloc::borrow::Cow;
 use alloc::collections::BTreeMap;
@@ -36,6 +37,18 @@ pub struct PicImport {
     pub global_target: u32,
 }
 
+/// Explicit SDUI export metadata attached to an exported PIC `ComponentDef`
+/// (`LLP 1228.002` D1, replacing `"{name}::"` string conventions).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SduiExportSpec {
+    /// Exported public component name.
+    pub name: String,
+    /// Public prop names in positional order matching `def.derives[0..props_end]`.
+    pub prop_names: Vec<String>,
+    /// Public server/host action names exposed by this exported island.
+    pub action_names: Vec<String>,
+}
+
 /// One position-independent def slice (`def_id == 0` for `Root`, `def_id >= 1` for PIC defs).
 ///
 /// Every table range, `Code`, and `view` entry inside this struct is strictly
@@ -44,6 +57,8 @@ pub struct PicImport {
 pub struct PicDefArtifact {
     /// Whether this def is exported for SDUI / external mounting.
     pub exported: bool,
+    /// Optional explicit SDUI export metadata (populated in `plan.sdui_exports` when `Some`).
+    pub sdui_export: Option<SduiExportSpec>,
     /// Contiguous derive partition boundary: `[0..props_end)` are `DeriveKind::Prop`.
     pub props_end: u32,
     /// Contiguous derive partition boundary: `[props_end..contexts_end)` are `DeriveKind::Context`.
@@ -226,8 +241,44 @@ pub fn link_pic_plan(
             .extend(art.component_event_bindings);
         plan.context_providers.extend(art.context_providers);
 
+        let is_exported = art.exported || art.sdui_export.is_some();
+        if let Some(spec) = art.sdui_export {
+            if di == 0 {
+                return Err(PlanError::BadReference {
+                    table: "sdui_exports",
+                    row: 0,
+                    field: "def",
+                });
+            }
+            let name_id = intern_str(&mut plan.strings, &spec.name);
+            let prop_start = plan.sdui_export_names.len() as u32;
+            for pn in &spec.prop_names {
+                let id = intern_str(&mut plan.strings, pn);
+                plan.sdui_export_names.push(SduiExportNamesRow { name: id });
+            }
+            let prop_len = (plan.sdui_export_names.len() as u32) - prop_start;
+            let action_start = plan.sdui_export_names.len() as u32;
+            for an in &spec.action_names {
+                let id = intern_str(&mut plan.strings, an);
+                plan.sdui_export_names.push(SduiExportNamesRow { name: id });
+            }
+            let action_len = (plan.sdui_export_names.len() as u32) - action_start;
+            plan.sdui_exports.push(SduiExportsRow {
+                def: PicDefsId(di as u32),
+                name: name_id,
+                prop_names: SduiExportNamesRange {
+                    start: prop_start,
+                    len: prop_len,
+                },
+                action_names: SduiExportNamesRange {
+                    start: action_start,
+                    len: action_len,
+                },
+            });
+        }
+
         pic_defs.push(PicDefsRow {
-            exported: art.exported,
+            exported: is_exported,
             imports: DefImportsRange {
                 start: imp_start,
                 len: imp_len,
@@ -276,4 +327,15 @@ pub fn link_pic_plan(
     plan.pic_defs = pic_defs;
     plan.validate()?;
     Ok(plan)
+}
+
+fn intern_str(pool: &mut crate::pool::Strings, value: &str) -> StrId {
+    for i in 0..pool.len() {
+        if pool.get(i) == Some(value) {
+            return StrId(i as u32);
+        }
+    }
+    let id = StrId(pool.len() as u32);
+    pool.push(value);
+    id
 }

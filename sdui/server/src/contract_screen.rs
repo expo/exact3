@@ -5,14 +5,15 @@
 //! [`CompiledScreen`], [`NamedSlotMap`], and [`EnvelopeManifest`] without adding server-side I/O
 //! syntax to `.contract`.
 
-use crate::sdk::EnvelopeManifest;
+use crate::sdk::{ClientCapabilities, EnvelopeManifest};
 use crate::template::{
     CompiledScreen, ScreenNode, ScreenSession, ScreenTemplate, StyleSpec, TemplateError,
 };
 use exact_kernel::{NodeType, PropId, StyleId};
+use exact_plan::pic::{build_imports_index, DefSlices};
 use exact_plan::{
-    classify_simple_expr, BindingKind, Code, ComponentUsesId, NodesId, Plan, PlanView, SimpleExpr,
-    ViewChild,
+    classify_simple_expr, BindingKind, Code, ComponentUsesId, ImportKind, NodesId, Plan, PlanView,
+    SimpleExpr, ViewChild,
 };
 use std::collections::BTreeSet;
 
@@ -21,9 +22,23 @@ use std::collections::BTreeSet;
 pub struct ContractScreenBundle {
     pub screen: CompiledScreen,
     pub manifest: EnvelopeManifest,
+    /// True when the screen mounts PIC `ComponentDef` islands that require client-side
+    /// `COMPONENT_FRAMES` support (`LLP 1227.003` D4.2, `LLP 1228.002` S3).
+    pub requires_component_frames: bool,
 }
 
 impl ContractScreenBundle {
+    /// Enforce client capability fencing before delivering nested PIC islands (`LLP 1227.003` D4.2).
+    pub fn admit_client(&self, caps: ClientCapabilities) -> Result<(), TemplateError> {
+        if self.requires_component_frames && !caps.component_frames {
+            return Err(TemplateError {
+                code: "MISSING_COMPONENT_FRAMES",
+                message: "screen mounts nested PIC ComponentDef islands requiring client capability COMPONENT_FRAMES".into(),
+                fix: Some("advertise COMPONENT_FRAMES in the client capability header or flatten the exported island".into()),
+            });
+        }
+        Ok(())
+    }
     /// Start a sparse auto-diffing [`ScreenSession`] bound to this compiled screen.
     pub fn session(&self) -> ScreenSession {
         ScreenSession::new(self.screen.clone())
@@ -54,10 +69,18 @@ pub fn compile_plan_to_screen(
     let digest = manifest.envelope_digest();
     let view = PlanView::new(plan);
 
+    let root_slices = DefSlices::of(plan, 0);
+    let root_node_count = root_slices
+        .map(|s| DefSlices::len(s.nodes))
+        .unwrap_or(plan.nodes.len());
+    let root_use_count = root_slices
+        .map(|s| DefSlices::len(s.component_uses))
+        .unwrap_or(plan.component_uses.len());
+
     // Refuse non-component-def conditional view arms cleanly instead of flattening simultaneous
     // branches (`LLP 1222.002` D2), while skipping all arms transitively inside a `ComponentDef`
-    // client island (`LLP 1228.002` D4.2).
-    for idx in 0..plan.nodes.len() {
+    // or PIC `pic_defs[d >= 1]` client island (`LLP 1228.002` D4.2, S3).
+    for idx in 0..root_node_count {
         if let Some(arm) = view.node_arm(NodesId(idx as u32)) {
             if view.arm_component_def(arm).is_some() {
                 continue;
@@ -72,7 +95,7 @@ pub fn compile_plan_to_screen(
             });
         }
     }
-    for use_idx in 0..plan.component_uses.len() {
+    for use_idx in 0..root_use_count {
         if let Some(arm) = view.component_use_arm(exact_plan::ComponentUsesId(use_idx as u32)) {
             if view.arm_component_def(arm).is_some() {
                 continue;
@@ -89,10 +112,12 @@ pub fn compile_plan_to_screen(
     }
 
     let mut used_slots = BTreeSet::new();
+    let mut requires_component_frames = false;
     let mut ctx = LowerCtx {
         plan,
         view: &view,
         used_slots: &mut used_slots,
+        requires_component_frames: &mut requires_component_frames,
     };
 
     let mut roots = Vec::new();
@@ -119,13 +144,18 @@ pub fn compile_plan_to_screen(
 
     let tpl = ScreenTemplate::from_root(screen_id, title, digest, root_node);
     let screen = tpl.compile(version)?;
-    Ok(ContractScreenBundle { screen, manifest })
+    Ok(ContractScreenBundle {
+        screen,
+        manifest,
+        requires_component_frames,
+    })
 }
 
 struct LowerCtx<'a> {
     plan: &'a Plan,
     view: &'a PlanView,
     used_slots: &'a mut BTreeSet<String>,
+    requires_component_frames: &'a mut bool,
 }
 
 impl LowerCtx<'_> {
@@ -164,11 +194,38 @@ fn lower_entry(
 ) -> Result<Option<ScreenNode>, TemplateError> {
     match entry {
         ViewChild::ComponentUse(ComponentUsesId(use_idx)) => {
-            let Some(cu) = ctx.plan.component_uses.iter().nth(use_idx as usize) else {
+            let Some(cu) = ctx.plan.component_uses.get(use_idx as usize) else {
                 return Ok(None);
             };
-            let def = ctx.plan.component_def(cu.def);
-            let comp_name = ctx.plan.str(def.name).to_owned();
+            let comp_name = if !ctx.plan.pic_defs.is_empty() {
+                let target_def = cu.def.0;
+                let Some(def_row) = ctx.plan.pic_defs.get(target_def as usize) else {
+                    return Ok(None);
+                };
+                if target_def == 0 || !def_row.exported {
+                    return Err(TemplateError {
+                        code: "UNSUPPORTED_PRIVATE_COMPONENT",
+                        message: format!(
+                            "component use #{use_idx} targets non-exported PIC def #{target_def}"
+                        ),
+                        fix: Some(
+                            "mark the top-level island def as exported in sdui_exports".into(),
+                        ),
+                    });
+                }
+                if pic_def_has_nested_frames(ctx.plan, target_def) {
+                    *ctx.requires_component_frames = true;
+                }
+                ctx.plan
+                    .sdui_exports
+                    .iter()
+                    .find(|e| e.def.0 == target_def)
+                    .map(|e| ctx.plan.str(e.name).to_owned())
+                    .unwrap_or_else(|| format!("Def_{target_def}"))
+            } else {
+                let def = ctx.plan.component_def(cu.def);
+                ctx.plan.str(def.name).to_owned()
+            };
             if !cu.args.is_empty() {
                 return Err(TemplateError {
                     code: "UNSUPPORTED_COMPONENT_ARGS",
@@ -476,4 +533,35 @@ fn spacing_token(px: f64) -> &'static str {
     } else {
         "xl"
     }
+}
+
+/// Returns true iff PIC `root_def` or any transitively reachable private def mounts nested
+/// `ComponentUse` frames, owns frame-local slots, or uses slot outlets/fills (`LLP 1227.003` D4.2).
+fn pic_def_has_nested_frames(plan: &Plan, root_def: u32) -> bool {
+    let imports = build_imports_index(plan).ok();
+    let mut visited = BTreeSet::new();
+    let mut stack = vec![root_def];
+    while let Some(def_id) = stack.pop() {
+        if !visited.insert(def_id) {
+            continue;
+        }
+        let Some(slices) = DefSlices::of(plan, def_id) else {
+            continue;
+        };
+        if DefSlices::len(slices.component_uses) > 0
+            || DefSlices::len(slices.slots) > 0
+            || DefSlices::len(slices.slot_outlets) > 0
+            || DefSlices::len(slices.slot_fills) > 0
+        {
+            return true;
+        }
+        if let Some(im) = imports.as_ref().and_then(|v| v.get(def_id as usize)) {
+            for cu in &plan.component_uses[DefSlices::range(slices.component_uses)] {
+                if let Some(child_def) = im.resolve(plan, ImportKind::Def, cu.def.0) {
+                    stack.push(child_def);
+                }
+            }
+        }
+    }
+    false
 }

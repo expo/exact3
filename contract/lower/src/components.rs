@@ -741,8 +741,9 @@ impl<'a> Lowerer<'a> {
             for (pi, p) in c.props.iter().enumerate() {
                 let id = if read.contains(p.name.as_str()) {
                     let ty = self.ty_id(&self.types.components[ci].props[pi])?;
-                    let id = self.b.derive(&format!("{}::{}", c.name, p.name), ty, unit);
+                    let id = self.b.derive(&p.name, ty, unit);
                     self.b.set_derive_unsettled(id, Some(arm));
+                    self.b.set_derive_kind(id, exact_plan::DeriveKind::Prop);
                     Some(id)
                 } else {
                     None

@@ -48,8 +48,9 @@ pub(crate) mod native_route;
 pub(crate) mod number_rows;
 mod option_color;
 pub(crate) mod output;
-mod paint_edit;
+pub(crate) mod paint_edit;
 mod paint_ranges;
+pub mod pic_factories;
 pub(crate) mod plan;
 mod plan_overlay;
 #[cfg(test)]

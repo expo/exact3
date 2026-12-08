@@ -368,26 +368,55 @@ pub struct PlanView {
 }
 
 impl PlanView {
-    /// Build a downward read-only view index directly from `plan.view` in `O(|view|)`.
+    /// Build a downward read-only view index for `Root` (`def_id == 0`) directly from `plan.view` in `O(|view|)`.
     pub fn new(plan: &Plan) -> Self {
+        Self::for_def(plan, 0)
+    }
+
+    /// Build a downward read-only view index for a specific PIC `def_id` (`0` = Root, `>= 1` = PIC def)
+    /// directly from its 0-based def-relative `view` slice (`LLP 1228.002` D4).
+    pub fn for_def(plan: &Plan, def_id: u32) -> Self {
+        let Some(slices) = crate::pic::DefSlices::of(plan, def_id) else {
+            return Self {
+                children: BTreeMap::new(),
+                node_buckets: BTreeMap::new(),
+                region_arms: Vec::new(),
+                node_parent: Vec::new(),
+                node_arm: Vec::new(),
+                node_order: Vec::new(),
+                region_parent: Vec::new(),
+                region_arm: Vec::new(),
+                region_order: Vec::new(),
+                use_parent: Vec::new(),
+                use_arm: Vec::new(),
+                use_order: Vec::new(),
+                arm_owner_def: Vec::new(),
+            };
+        };
+        let n_nodes = crate::pic::DefSlices::len(slices.nodes);
+        let n_regions = crate::pic::DefSlices::len(slices.regions);
+        let n_arms = crate::pic::DefSlices::len(slices.arms);
+        let n_uses = crate::pic::DefSlices::len(slices.component_uses);
         let mut children: BTreeMap<(Option<u32>, Option<u32>), Vec<ViewChild>> = BTreeMap::new();
         let mut node_buckets: BTreeMap<(Option<u32>, Option<u32>), (Vec<usize>, Vec<usize>)> =
             BTreeMap::new();
-        let mut region_arms = vec![Vec::new(); plan.regions.len()];
-        let mut node_parent = vec![None; plan.nodes.len()];
-        let mut node_arm = vec![None; plan.nodes.len()];
-        let mut node_order = vec![0u32; plan.nodes.len()];
-        let mut region_parent = vec![None; plan.regions.len()];
-        let mut region_arm = vec![None; plan.regions.len()];
-        let mut region_order = vec![0u32; plan.regions.len()];
-        let mut use_parent = vec![None; plan.component_uses.len()];
-        let mut use_arm = vec![None; plan.component_uses.len()];
-        let mut use_order = vec![0u32; plan.component_uses.len()];
-        let mut arm_owner_def = vec![None; plan.arms.len()];
+        let mut region_arms = vec![Vec::new(); n_regions];
+        let mut node_parent = vec![None; n_nodes];
+        let mut node_arm = vec![None; n_nodes];
+        let mut node_order = vec![0u32; n_nodes];
+        let mut region_parent = vec![None; n_regions];
+        let mut region_arm = vec![None; n_regions];
+        let mut region_order = vec![0u32; n_regions];
+        let mut use_parent = vec![None; n_uses];
+        let mut use_arm = vec![None; n_uses];
+        let mut use_order = vec![0u32; n_uses];
+        let mut arm_owner_def = vec![None; n_arms];
 
         let mut def_by_arm = BTreeMap::new();
-        for (di, d) in plan.component_defs.iter().enumerate() {
-            def_by_arm.insert(d.arm.0, ComponentDefsId(di as u32));
+        if def_id == 0 {
+            for (di, d) in plan.component_defs.iter().enumerate() {
+                def_by_arm.insert(d.arm.0, ComponentDefsId(di as u32));
+            }
         }
 
         // Stack entry: (kind, payload, subtree_end, enclosing_arm, enclosing_def, sibling_order)
@@ -402,7 +431,8 @@ impl PlanView {
         let mut stack: Vec<ScanFrame> = Vec::new();
         let mut root_order: u32 = 0;
 
-        for (idx, row) in plan.view.iter().enumerate() {
+        for (idx, view_global) in (slices.view.0..slices.view.1).enumerate() {
+            let row = plan.view.get(view_global).unwrap();
             let i = idx as u32;
             while stack.last().is_some_and(|f| f.subtree_end <= i) {
                 stack.pop();

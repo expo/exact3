@@ -527,6 +527,41 @@ impl SourceMap {
         out
     }
 
+    /// Structural copy equivalence ID for each lowered node (`LLP 1228.002` D4.2).
+    /// Two nodes share an ID iff they have the same component name and call-site chain,
+    /// avoiding any `Plan::encode()` or JSON round-trip in downstream consumers.
+    pub fn node_copy_ids(&self) -> Vec<u32> {
+        let mut chain_ids = Vec::with_capacity(self.sites.instances.len());
+        let mut step_intern = std::collections::HashMap::<(Span, &str, u32), u32>::new();
+        for inst in &self.sites.instances {
+            let cid = inst.parent.zip(inst.span).map_or(0, |(parent, span)| {
+                let key = (
+                    span,
+                    self.sites.instances[parent as usize].component.as_str(),
+                    chain_ids[parent as usize],
+                );
+                let next = step_intern.len() as u32 + 1;
+                *step_intern.entry(key).or_insert(next)
+            });
+            chain_ids.push(cid);
+        }
+        let mut copy_intern = std::collections::HashMap::<(&str, u32), u32>::new();
+        let mut out = Vec::with_capacity(self.sites.nodes.len());
+        for node in &self.sites.nodes {
+            let inst = node.instance as usize;
+            let comp = self.sites.instances[inst].component.as_str();
+            let chain = if node.component_def.is_some() {
+                0
+            } else {
+                chain_ids[inst]
+            };
+            let next = copy_intern.len() as u32;
+            let id = *copy_intern.entry((comp, chain)).or_insert(next);
+            out.push(id);
+        }
+        out
+    }
+
     /// Values, so the caller supplies the encoded bytes *after* baking.
     /// `nodes[site].bare_reason` is the first default-button refusal (LLP 1104
     /// D2). The agent can join it by plan digest and site, as it joins row

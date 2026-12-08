@@ -7,13 +7,34 @@
 
 use crate::template::NamedSlotMap;
 use exact_kernel::NodeType;
-use exact_plan::{Plan, TypeKind, TypesId};
+use exact_plan::pic::{build_imports_index, DefSlices};
+use exact_plan::{ImportKind, Plan, TypeKind, TypesId};
 use exact_sdui_wire::{
     compute_skeleton_id, try_encode_frame, FormulaExpr, Frame, NodeAction, NodeAttr, NodeKind,
     Profile, ScalarValue, WireError, WireNode, ALIGN_NAMES, EMPHASIS_NAMES, SPACING_NAMES,
     SURFACE_NAMES, TONE_NAMES,
 };
 use std::collections::{BTreeMap, BTreeSet};
+
+/// Capability header token required when an SDUI screen mounts nested PIC component frames
+/// (`LLP 1227.003` D4.2, `LLP 1228.002` S3).
+pub const CAPABILITY_COMPONENT_FRAMES: &str = "COMPONENT_FRAMES";
+
+/// Parsed client capabilities negotiated alongside `Accept-Exact-Envelope`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ClientCapabilities {
+    pub component_frames: bool,
+}
+
+impl ClientCapabilities {
+    /// Parse a comma- or whitespace-separated client capability header.
+    pub fn from_header(header: &str) -> Self {
+        let component_frames = header
+            .split(|c: char| c == ',' || c.is_ascii_whitespace())
+            .any(|tok| tok == CAPABILITY_COMPONENT_FRAMES);
+        Self { component_frames }
+    }
+}
 
 /// Signature of a pre-compiled `.contract` Client `ComponentDef` island.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,44 +75,112 @@ impl EnvelopeManifest {
         }
         let forma_tokens: Vec<String> = token_set.into_iter().collect();
 
-        let mut components = Vec::with_capacity(plan.component_defs.len());
-        for def in plan.component_defs.iter() {
-            let name = plan.str(def.name).to_owned();
-            let prefix = format!("{name}::");
-            let mut props = Vec::new();
-            for prop_id in def.props.iter() {
-                let drv = plan.derive(prop_id);
-                let raw_name = plan.str(drv.name);
-                let pname = raw_name
-                    .strip_prefix(&prefix)
-                    .unwrap_or(raw_name)
-                    .to_owned();
-                let pty = plan_type_name(plan, drv.ty);
-                props.push((pname, pty));
+        let mut components = Vec::new();
+        let mut action_set = BTreeSet::new();
+        let mut server_action_params = BTreeMap::new();
+
+        if !plan.pic_defs.is_empty() {
+            let all_imports = build_imports_index(plan).ok();
+            for exp in &plan.sdui_exports {
+                let def_id = exp.def.0;
+                let Some(def_row) = plan.pic_defs.get(def_id as usize) else {
+                    continue;
+                };
+                if !def_row.exported {
+                    continue;
+                }
+                let name = plan.str(exp.name).to_owned();
+                let slices = DefSlices::of(plan, def_id);
+                let imports = all_imports.as_ref().and_then(|v| v.get(def_id as usize));
+                let mut props = Vec::new();
+                for (pi, name_id) in exp.prop_names.iter().enumerate() {
+                    let pname = plan
+                        .str(plan.sdui_export_names[name_id.0 as usize].name)
+                        .to_owned();
+                    let pty = slices
+                        .and_then(|s| {
+                            let idx = s.derives.0 + pi;
+                            (idx < s.derives.1).then(|| plan.derives[idx].ty.0)
+                        })
+                        .and_then(|local_ty| {
+                            imports.and_then(|im| im.resolve(plan, ImportKind::Type, local_ty))
+                        })
+                        .map(|gty| plan_type_name(plan, TypesId(gty)))
+                        .unwrap_or_else(|| "unknown".into());
+                    props.push((pname, pty));
+                }
+                let mut slots = Vec::new();
+                if let Some(s) = slices {
+                    for outlet in &plan.slot_outlets[DefSlices::range(s.slot_outlets)] {
+                        slots.push(format!("slot_{}", outlet.outlet_ordinal));
+                    }
+                }
+                for act_id in exp.action_names.iter() {
+                    let aname = plan.str(plan.sdui_export_names[act_id.0 as usize].name);
+                    if !aname.is_empty() {
+                        action_set.insert(aname.to_owned());
+                    }
+                }
+                let closure = exact_plan::digests::closure_sha256(plan, def_id);
+                let mut hash_buf = Vec::new();
+                hash_buf.extend_from_slice(b"PIC_COMP:");
+                hash_buf.extend_from_slice(name.as_bytes());
+                hash_buf.push(0);
+                hash_buf.extend_from_slice(&closure);
+                for (pn, pt) in &props {
+                    hash_buf.extend_from_slice(pn.as_bytes());
+                    hash_buf.push(b':');
+                    hash_buf.extend_from_slice(pt.as_bytes());
+                    hash_buf.push(b';');
+                }
+                for sl in &slots {
+                    hash_buf.extend_from_slice(b"S:");
+                    hash_buf.extend_from_slice(sl.as_bytes());
+                    hash_buf.push(0);
+                }
+                let schema_hash = compute_skeleton_id(&hash_buf);
+                components.push(ComponentSignature {
+                    name,
+                    props,
+                    slots,
+                    schema_hash,
+                });
             }
-            let mut hash_buf = Vec::new();
-            hash_buf.extend_from_slice(b"COMP:");
-            hash_buf.extend_from_slice(name.as_bytes());
-            hash_buf.push(0);
-            for (pn, pt) in &props {
-                hash_buf.extend_from_slice(pn.as_bytes());
-                hash_buf.push(b':');
-                hash_buf.extend_from_slice(pt.as_bytes());
-                hash_buf.push(b';');
+        } else {
+            for def in plan.component_defs.iter() {
+                let name = plan.str(def.name).to_owned();
+                let mut props = Vec::new();
+                for prop_id in def.props.iter() {
+                    let drv = plan.derive(prop_id);
+                    let pname = plan.str(drv.name).to_owned();
+                    let pty = plan_type_name(plan, drv.ty);
+                    props.push((pname, pty));
+                }
+                let mut hash_buf = Vec::new();
+                hash_buf.extend_from_slice(b"COMP:");
+                hash_buf.extend_from_slice(name.as_bytes());
+                hash_buf.push(0);
+                for (pn, pt) in &props {
+                    hash_buf.extend_from_slice(pn.as_bytes());
+                    hash_buf.push(b':');
+                    hash_buf.extend_from_slice(pt.as_bytes());
+                    hash_buf.push(b';');
+                }
+                let schema_hash = compute_skeleton_id(&hash_buf);
+                components.push(ComponentSignature {
+                    name,
+                    props,
+                    slots: Vec::new(),
+                    schema_hash,
+                });
             }
-            let schema_hash = compute_skeleton_id(&hash_buf);
-            components.push(ComponentSignature {
-                name,
-                props,
-                slots: Vec::new(),
-                schema_hash,
-            });
         }
         components.sort_by(|a, b| a.name.cmp(&b.name));
 
-        let mut action_set = BTreeSet::new();
-        let mut server_action_params = BTreeMap::new();
-        for action in plan.actions.iter() {
+        let root_actions = DefSlices::of(plan, 0)
+            .map(|s| DefSlices::range(s.actions))
+            .unwrap_or(0..plan.actions.len());
+        for action in &plan.actions[root_actions] {
             let name = plan.str(action.name).to_owned();
             if name.is_empty() {
                 continue;

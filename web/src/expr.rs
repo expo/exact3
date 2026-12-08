@@ -492,9 +492,10 @@ pub(crate) fn lower(plan: &Plan, code: Code, scope: &Scope) -> Checked<String> {
 }
 
 pub(crate) fn capture_thunk(plan: &Plan, derive: &exact_plan::DerivesRow) -> bool {
-    derive.unsettled
-        && crate::active::numeric(plan, derive.ty)
-        && plan.str(derive.name).starts_with("@argument:")
+    derive.kind == exact_plan::DeriveKind::SharingThunk
+        || (derive.unsettled
+            && crate::active::numeric(plan, derive.ty)
+            && plan.str(derive.name).starts_with("@argument:"))
 }
 
 /// Continue past refused values while retaining the compiled result shape.

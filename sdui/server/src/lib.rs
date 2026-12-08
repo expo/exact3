@@ -31,7 +31,10 @@ pub use math::{
     compile_tex_to_wire, lower_math_rules_to_vector, parse_tex_to_math_ast, MAX_TEX_INPUT_BYTES,
 };
 pub use push::{PushHub, PushSubscription, MAX_HISTORY, MAX_SUBSCRIBER_QUEUE};
-pub use sdk::{validate_first_party_url, ComponentSignature, EnvelopeManifest, ScreenBuilder};
+pub use sdk::{
+    validate_first_party_url, ClientCapabilities, ComponentSignature, EnvelopeManifest,
+    ScreenBuilder, CAPABILITY_COMPONENT_FRAMES,
+};
 pub use template::{
     CompiledScreen, NamedSlotMap, NodeScope, ScreenNode, ScreenSession, ScreenTemplate, StyleSpec,
     TemplateError,
