@@ -1480,8 +1480,8 @@ dependencies = [
  "exact-core-plan",
  "exact-kernel",
  "exact-layout",
+ "exact-num",
  "exact-plan",
- "exact-runner",
  "serde_json",
 ]
 

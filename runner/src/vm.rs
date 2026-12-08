@@ -469,20 +469,7 @@ pub fn transitive_instructions<'a>(
 /// (LLP 1035.002 D5: a row bound by an expression is `dynamic`). Malformed
 /// code is not a literal.
 pub fn is_literal(plan: &Plan, code: &[u8]) -> bool {
-    transitive_instructions(plan, code).all(|i| {
-        i.is_ok_and(|i| {
-            matches!(
-                i.op,
-                Opcode::Number
-                    | Opcode::Bool
-                    | Opcode::Str
-                    | Opcode::None
-                    | Opcode::Unit
-                    | Opcode::Some
-                    | Opcode::Return
-            ) || i.op == Opcode::LoadDerive && plan.unsettled_body(i.args[0] as u32).is_some()
-        })
-    })
+    exact_plan::is_literal(plan, code)
 }
 
 /// Evaluate `code` in `env`. `allowed_writes` bounds `StoreSlot`; an action

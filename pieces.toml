@@ -382,6 +382,7 @@ grow = [
   [36, "Add dynamic_images links helper in engine/core-link and mount_generation resolution in engine/core-engine/src/image_sizes.rs for Apple image archives (Wave 5E-3b, LLP 1190 C10)."],
   [101, "Add command.scrollIntoView list seek admission/dispatch, static prop.imageSource lookup, and prop.inert publication/input gating in engine/core-plan and engine/core-engine (Wave 5E-3c, LLP 1190 C10)."],
   [-19238, "Retire and delete engine/interim, engine/calls, and engine/images (Wave 5F, LLP 1190 C10)."],
+  [41, "Inline style-binding parser in engine/core-link to decouple core-engine, Apple, Android, and terminal hosts from legacy exact-runner (P9)."],
 ]
 
 [[piece]]

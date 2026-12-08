@@ -132,6 +132,58 @@ impl Plan {
     }
 }
 
+/// Whether `code` is a literal — pushes of values and `Return`, nothing
+/// read — so a binding can be told from an expression without running it
+/// (LLP 1035.002 D5: a row bound by an expression is `dynamic`). Malformed
+/// code is not a literal.
+pub fn is_literal(plan: &Plan, code: &[u8]) -> bool {
+    let mut bodies = alloc::vec![code];
+    let mut seen = alloc::collections::BTreeSet::new();
+    while let Some(body) = bodies.pop() {
+        let mut r = crate::bytes::Reader::new(body);
+        while !r.is_empty() {
+            let Some(op) = r.u8().ok().and_then(Opcode::from_wire) else {
+                return false;
+            };
+            let mut first = 0u64;
+            for (i, operand) in op.operands().iter().enumerate() {
+                let value = match operand {
+                    Operand::U8 | Operand::Enum(_) => r.u8().ok().map(u64::from),
+                    Operand::U16 => r.u16().ok().map(u64::from),
+                    Operand::U32 | Operand::Str | Operand::Idx(_) => r.u32().ok().map(u64::from),
+                    Operand::F64 => r.f64().ok().map(|_| 0),
+                };
+                let Some(value) = value else {
+                    return false;
+                };
+                if i == 0 {
+                    first = value;
+                }
+            }
+            if op == Opcode::LoadDerive {
+                let Some(row) = plan.unsettled_body(first as u32) else {
+                    return false;
+                };
+                if seen.insert(first) {
+                    bodies.push(plan.code(row.body));
+                }
+            } else if !matches!(
+                op,
+                Opcode::Number
+                    | Opcode::Bool
+                    | Opcode::Str
+                    | Opcode::None
+                    | Opcode::Unit
+                    | Opcode::Some
+                    | Opcode::Return
+            ) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{asm::Asm, builder::PlanBuilder, DerivesId, PlanError, TypeKind, Value};

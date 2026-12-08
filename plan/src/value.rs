@@ -779,6 +779,70 @@ mod decode_tests {
     }
 }
 
+/// Format a finite number as JSON, or `null` when non-finite.
+pub fn push_json_number(n: f64, out: &mut String) {
+    use exact_num::Piece;
+    if !n.is_finite() {
+        out.push_str("null");
+    } else if n == n.trunc() && n.abs() < 1e15 {
+        (n as i64).push_to(out);
+    } else {
+        exact_num::Shortest(n).push_to(out);
+    }
+}
+
+/// Append `s` as a JSON string literal.
+pub fn quote_json(s: &str, out: &mut String) {
+    use core::fmt::Write;
+    out.push('"');
+    let mut start = 0;
+    let bytes = s.as_bytes();
+    let mut cursor = 0;
+    while cursor < bytes.len() {
+        let i = cursor;
+        let byte = bytes[i];
+        cursor += 1;
+        if !matches!(byte, b'"' | b'\\' | 0..=0x1f) {
+            continue;
+        }
+        out.push_str(&s[start..i]);
+        match byte {
+            b'"' => out.push_str("\\\""),
+            b'\\' => out.push_str("\\\\"),
+            b'\n' => out.push_str("\\n"),
+            b'\r' => out.push_str("\\r"),
+            b'\t' => out.push_str("\\t"),
+            _ => {
+                let _ = write!(out, "\\u{byte:04x}");
+            }
+        }
+        start = i + 1;
+    }
+    out.push_str(&s[start..]);
+    out.push('"');
+}
+
+/// Format a plan value as JSON with no type to hand: records positional.
+pub fn untyped_json(v: &Value, out: &mut String) {
+    match v {
+        Value::Number(n) => push_json_number(*n, out),
+        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        v @ str_value!() => quote_json(v.text(), out),
+        Value::Unit | Value::Option(None) => out.push_str("null"),
+        Value::Option(Some(inner)) => untyped_json(inner, out),
+        Value::List(items) | Value::Record(items) => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                untyped_json(item, out);
+            }
+            out.push(']');
+        }
+    }
+}
+
 #[test]
 fn a_value_is_sixteen_bytes() {
     assert_eq!(std::mem::size_of::<Value>(), 16);
