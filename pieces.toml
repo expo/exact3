@@ -109,6 +109,7 @@ grow = [
   [58, "Stage and pre-validate finite X3RS streams atomically at Frame::Done in mountRemoteSurface before mutating DOM or pushEpoch (LLP 1222.001)."],
   [207, "Replace in-place &mut Plan web mutations with sparse read-only WebOverlay deltas and W1 immutability tests (LLP 1228.001 D4.1)."],
   [6, "Handle RegionKind::CollectionEach, CollectionWrite, and CollectionStatus in web opcode/region tables (LLP 1228.001 D2)."],
+  [13, "Handle StoreLocal and AbortTurn opcodes in web bytecode readers (LLP 1228.001 S2)."],
 ]
 
 [[piece]]
@@ -366,6 +367,7 @@ grow = [
   [3, "Update engine/core-plan/tests/census/audit.rs to Format-7 packed directory framing (LLP 1228.000 S1)."],
   [26, "Add Mode-1 vs Mode-2 PlanCodec verify hooks (from_aot_linked vs VerifiedPlan::verify) in engine/core-plan/src/codec.rs (LLP 1228.000 S2)."],
   [299, "Delete core-eval run_marked/run_with_locals and add first-class CollectionWrite/CollectionStatus, CollectionPort, Reconcile-safe L1 barrier, RegionKind::CollectionEach admission, and W1 tests (LLP 1228.001 D2)."],
+  [45, "Add StoreLocal and AbortTurn turn-only opcodes in core-eval and W1 end-to-end execution/rollback tests in core-engine (LLP 1228.001 S2)."],
 ]
 
 [[piece]]
@@ -1065,6 +1067,7 @@ interface = "contract/validate/src/lib.rs"
 ceiling = 900
 grow = [
   [62, "Enforce snapshot LoadSlot, per-slot store-presence mask DAGs, and post-store-load checks in contract/validate (LLP 1228.001 D4)."],
+  [274, "Add StoreLocal, AbortTurn rollback gating, CollectionWrite/CollectionStatus DAGs, and W1 tests in contract/validate (LLP 1228.001 S2)."],
 ]
 
 [[piece]]

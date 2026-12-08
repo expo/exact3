@@ -15,12 +15,18 @@ namespace Contract.Vm.V7Pending
 /-- Format-7 appended opcodes in wire order starting at ordinal 54, verified in
 structured ISA lockstep by `plan/tests/isa_lockstep.rs`. -/
 def v7Opcodes : List (String × List Operand) :=
-  [("CollectionWrite", [.u16]), ("CollectionStatus", [.u16])]
+  [("CollectionWrite", [.u16]), ("CollectionStatus", [.u16]),
+   ("StoreLocal", [.u16]), ("AbortTurn", [])]
 
 /-
 `Instr` constructors:
   | collectionWrite (site : Nat)
   | collectionStatus (packed : Nat)
+  | storeLocal (i : Nat)
+  | abortTurn
+
+`Trap` constructor:
+  | turnAborted
 
 `Env` fields:
   collectionKeys : List String := []
@@ -49,14 +55,29 @@ def v7Opcodes : List (String × List Operand) :=
       | Option.some (_, v) => v
       | Option.none => Value.bool false
     next (v :: m.stack)
+  | .storeLocal i =>
+    if !m.cbs.isEmpty then .error .malformed
+    else do
+      let (v, s) ← pop1 m.stack
+      if i < m.locals.length then
+        .ok (.run { m with pc := m.pc + 1, stack := s, locals := m.locals.set i v })
+      else
+        .error .badScope
+  | .abortTurn =>
+    if !m.cbs.isEmpty then .error .malformed
+    else .error .turnAborted
 
 `decode` clauses:
   | "CollectionWrite" => pure (.collectionWrite a0)
   | "CollectionStatus" => pure (.collectionStatus a0)
+  | "StoreLocal" => pure (.storeLocal a0)
+  | "AbortTurn" => pure .abortTurn
 
 `Instr.text` clauses:
   | .collectionWrite s => s!"CollectionWrite {s}"
   | .collectionStatus p => s!"CollectionStatus {p}"
+  | .storeLocal i => s!"StoreLocal {i}"
+  | .abortTurn => "AbortTurn"
 -/
 
 end Contract.Vm.V7Pending

@@ -572,6 +572,12 @@ impl Graph {
                     locals.push(pop(&mut stack)?);
                     continue;
                 }
+                StoreLocal => {
+                    let v = pop(&mut stack)?;
+                    let slot = locals.get_mut(id).ok_or_else(shape)?;
+                    *slot = v;
+                    continue;
+                }
                 DropLocal => {
                     pop(&mut locals)?;
                     continue;
@@ -580,7 +586,7 @@ impl Graph {
                     pop(&mut stack)?;
                     continue;
                 }
-                Return | Refresh => continue,
+                Return | Refresh | AbortTurn => continue,
                 Some | Unwrap | Field | Neg => 1,
                 Not => {
                     carries = !self.carried;

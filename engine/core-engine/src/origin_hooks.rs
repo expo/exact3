@@ -325,3 +325,7 @@ where
 #[cfg(test)]
 #[path = "origin_hooks_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "store_local_tests.rs"]
+mod store_local_tests;

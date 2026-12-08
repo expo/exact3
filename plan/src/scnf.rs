@@ -257,7 +257,7 @@ fn straight_effect(plan: &Plan, inst: &Inst) -> Result<(usize, usize), ScnfError
                 .ok_or(ScnfError::MalformedBytecode { pc: inst.pc })?;
             (stdlib.arity(), 1)
         }
-        Opcode::Pop | Opcode::StoreSlot | Opcode::BindLocal => (1, 0),
+        Opcode::Pop | Opcode::StoreSlot | Opcode::BindLocal | Opcode::StoreLocal => (1, 0),
         Opcode::Command | Opcode::Send => (inst.arg1 as usize, 0),
         Opcode::Refresh | Opcode::DropLocal => (0, 0),
         Opcode::Jump
@@ -265,7 +265,8 @@ fn straight_effect(plan: &Plan, inst: &Inst) -> Result<(usize, usize), ScnfError
         | Opcode::JumpIfNone
         | Opcode::Map
         | Opcode::Filter
-        | Opcode::Return => unreachable!("handled by structured parser"),
+        | Opcode::Return
+        | Opcode::AbortTurn => unreachable!("handled by structured parser"),
     };
     Ok(pair)
 }
@@ -322,6 +323,20 @@ impl State<'_> {
             match inst.op {
                 Opcode::Return => {
                     return Err(ScnfError::UnreachableTail { pc: inst.pc });
+                }
+                Opcode::AbortTurn => {
+                    if stack != min_stack || stack != 0 {
+                        return Err(ScnfError::StatementBranchNonZeroEntry {
+                            pc: inst.pc,
+                            height: stack,
+                        });
+                    }
+                    if idx + 1 < end_idx {
+                        return Err(ScnfError::UnreachableTail {
+                            pc: self.insts[idx + 1].pc,
+                        });
+                    }
+                    return Ok((entry_stack, entry_locals));
                 }
                 Opcode::Jump => {
                     return Err(ScnfError::UnexpectedJump {
@@ -597,7 +612,7 @@ impl State<'_> {
                                 });
                             }
                         }
-                        Opcode::LoadLocal => {
+                        Opcode::LoadLocal | Opcode::StoreLocal => {
                             if inst.arg0 as usize >= locals {
                                 return Err(ScnfError::LocalUnderflow { pc: inst.pc });
                             }

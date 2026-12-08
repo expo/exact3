@@ -820,6 +820,24 @@ pub fn exec<V: Val, H: Host<V>>(
         Opcode::CollectionWrite | Opcode::CollectionStatus => {
             return Err(Trap::Malformed { pc });
         }
+        Opcode::StoreLocal => {
+            if !m.callbacks.is_empty() {
+                return Err(Trap::Malformed { pc });
+            }
+            let v = pop(&mut m.stack, pc)?;
+            let i = a0 as usize;
+            if i < m.locals.len() {
+                m.locals[i] = v;
+            } else {
+                return Err(Trap::BadScope {
+                    pc,
+                    depth: a0 as u16,
+                });
+            }
+        }
+        Opcode::AbortTurn => {
+            return Err(Trap::Malformed { pc });
+        }
     }
     Ok(None)
 }

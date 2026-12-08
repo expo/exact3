@@ -474,10 +474,14 @@ enum VmOp {
     Pop,
     BindLocal,
     LoadLocal(u16),
+    StoreLocal(u16),
     DropLocal,
     Return,
+    AbortTurn,
     Send(u32, String, u16),
     Refresh(u32),
+    CollectionWrite(u16),
+    CollectionStatus(u16),
 }
 
 struct Instr {
@@ -535,14 +539,18 @@ fn decode_bytecode(plan: &Plan, code: Code) -> Result<Vec<Instr>, String> {
             Opcode::Pop => VmOp::Pop,
             Opcode::BindLocal => VmOp::BindLocal,
             Opcode::LoadLocal => VmOp::LoadLocal(dec(r.u16())?),
+            Opcode::StoreLocal => VmOp::StoreLocal(dec(r.u16())?),
             Opcode::DropLocal => VmOp::DropLocal,
             Opcode::Return => VmOp::Return,
+            Opcode::AbortTurn => VmOp::AbortTurn,
             Opcode::Send => VmOp::Send(
                 dec(r.u32())?,
                 plan.str(StrId(dec(r.u32())?)).into(),
                 dec(r.u16())?,
             ),
             Opcode::Refresh => VmOp::Refresh(dec(r.u32())?),
+            Opcode::CollectionWrite => VmOp::CollectionWrite(dec(r.u16())?),
+            Opcode::CollectionStatus => VmOp::CollectionStatus(dec(r.u16())?),
             other => return Err(format!("opcode `{other:?}` outside Stage 2")),
         };
         out.push(Instr { pc, op: decoded });
@@ -550,7 +558,7 @@ fn decode_bytecode(plan: &Plan, code: Code) -> Result<Vec<Instr>, String> {
     Ok(out)
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct VmState {
     stack: Vec<NodeId>,
     locals: Vec<NodeId>,
@@ -559,6 +567,9 @@ struct VmState {
     effects: Vec<(NodeId, EffectObs)>,
     allowlist_ok: bool,
     post_store_load_ok: bool,
+    aborted: bool,
+    aborted_cond: NodeId,
+    collection_seq: u32,
 }
 
 impl VmState {
@@ -598,13 +609,32 @@ fn eval_vm_body(
             .collect(),
         declared,
     };
+    let f = arena.mk(DagNode::Bool(false));
     let mut st = VmState {
+        stack: Vec::new(),
+        locals: Vec::new(),
+        writes: BTreeMap::new(),
+        writes_mask: BTreeMap::new(),
+        effects: Vec::new(),
         allowlist_ok: true,
         post_store_load_ok: true,
-        ..VmState::default()
+        aborted: false,
+        aborted_cond: f,
+        collection_seq: 0,
     };
     let t = arena.mk(DagNode::Bool(true));
     exec_range(arena, &vctx, 0, instrs.len(), t, &mut st)?;
+    if st.aborted_cond != f {
+        let alive = arena.mk_not(st.aborted_cond);
+        st.writes_mask.retain(|_, m| {
+            *m = arena.mk_and(alive, *m);
+            *m != f
+        });
+        st.effects.retain_mut(|(epc, _)| {
+            *epc = arena.mk_and(alive, *epc);
+            *epc != f
+        });
+    }
     Ok(BodyObs {
         return_val: st.stack.pop().unwrap_or_else(|| arena.mk(DagNode::Unit)),
         writes: st.writes,
@@ -662,7 +692,12 @@ fn exec_range(
             }
             VmOp::Un(tag) => {
                 let a = st.pop()?;
-                st.push_mk(arena, DagNode::Unary(*tag, a));
+                if *tag == 1 {
+                    let n = arena.mk_not(a);
+                    st.stack.push(n);
+                } else {
+                    st.push_mk(arena, DagNode::Unary(*tag, a));
+                }
             }
             VmOp::Call(id, arity) => {
                 let args = st.pop_n(*arity)?;
@@ -683,6 +718,17 @@ fn exec_range(
                 st.effects.push((pc, EffectObs::Send(*m, src.clone(), vs)));
             }
             VmOp::Refresh(r) => st.effects.push((pc, EffectObs::Refresh(*r))),
+            VmOp::CollectionWrite(site) => {
+                let payload = st.pop()?;
+                st.effects
+                    .push((pc, EffectObs::CollectionWrite(*site, payload)));
+                let seq = st.collection_seq;
+                st.collection_seq += 1;
+                st.push_mk(arena, DagNode::CollectionWriteResult(*site, seq));
+            }
+            VmOp::CollectionStatus(packed) => {
+                st.push_mk(arena, DagNode::CollectionStatus(*packed));
+            }
             VmOp::Pop => {
                 st.pop()?;
             }
@@ -693,10 +739,22 @@ fn exec_range(
             VmOp::LoadLocal(idx) => st
                 .stack
                 .push(*st.locals.get(*idx as usize).ok_or("bad local")?),
+            VmOp::StoreLocal(idx) => {
+                let v = st.pop()?;
+                *st.locals.get_mut(*idx as usize).ok_or("bad local")? = v;
+            }
             VmOp::DropLocal => {
                 st.locals.pop().ok_or("drop local")?;
             }
             VmOp::Return => break,
+            VmOp::AbortTurn => {
+                st.aborted = true;
+                st.aborted_cond = arena.mk_or(st.aborted_cond, pc);
+                st.writes.clear();
+                st.writes_mask.clear();
+                st.effects.clear();
+                break;
+            }
             VmOp::Jump(target) => {
                 let &tidx = vc.pc_to_idx.get(&(*target as usize)).ok_or("bad jump")?;
                 if tidx <= i {
@@ -734,26 +792,61 @@ fn exec_range(
                 let ec = arena.mk_and(pc, nc);
                 exec_range(arena, vc, i + 1, then_end, tc, &mut st_t)?;
                 exec_range(arena, vc, else_idx, join_idx, ec, &mut st_e)?;
-                if st_t.stack.len() != st_e.stack.len() {
-                    return Err("stack height mismatch".into());
+                st.aborted_cond = arena.mk_or(st_t.aborted_cond, st_e.aborted_cond);
+                st.collection_seq = st_t.collection_seq.max(st_e.collection_seq);
+                if st_t.aborted && st_e.aborted {
+                    st.aborted = true;
+                    st.writes.clear();
+                    st.writes_mask.clear();
+                    st.effects.clear();
+                    break;
+                } else if st_t.aborted {
+                    st.stack = st_e.stack;
+                    st.locals = st_e.locals;
+                    st.writes = st_e.writes;
+                    st.writes_mask = st_e.writes_mask;
+                    st.effects.extend(st_e.effects);
+                    st.allowlist_ok &= st_e.allowlist_ok;
+                    st.post_store_load_ok &= st_e.post_store_load_ok;
+                } else if st_e.aborted {
+                    st.stack = st_t.stack;
+                    st.locals = st_t.locals;
+                    st.writes = st_t.writes;
+                    st.writes_mask = st_t.writes_mask;
+                    st.effects.extend(st_t.effects);
+                    st.allowlist_ok &= st_t.allowlist_ok;
+                    st.post_store_load_ok &= st_t.post_store_load_ok;
+                } else {
+                    if st_t.stack.len() != st_e.stack.len() {
+                        return Err("stack height mismatch".into());
+                    }
+                    if st_t.locals.len() != st_e.locals.len() {
+                        return Err("locals depth mismatch".into());
+                    }
+                    st.stack = st_t
+                        .stack
+                        .iter()
+                        .zip(&st_e.stack)
+                        .map(|(&a, &b)| arena.mk_ternary(cond, a, b))
+                        .collect();
+                    st.locals = st_t
+                        .locals
+                        .iter()
+                        .zip(&st_e.locals)
+                        .map(|(&a, &b)| arena.mk_ternary(cond, a, b))
+                        .collect();
+                    st.writes = arena.merge_writes(cond, &st.writes, &st_t.writes, &st_e.writes);
+                    st.writes_mask = arena.merge_writes_mask(
+                        cond,
+                        &st.writes_mask,
+                        &st_t.writes_mask,
+                        &st_e.writes_mask,
+                    );
+                    st.effects.extend(st_t.effects);
+                    st.effects.extend(st_e.effects);
+                    st.allowlist_ok &= st_t.allowlist_ok && st_e.allowlist_ok;
+                    st.post_store_load_ok &= st_t.post_store_load_ok && st_e.post_store_load_ok;
                 }
-                st.stack = st_t
-                    .stack
-                    .iter()
-                    .zip(&st_e.stack)
-                    .map(|(&a, &b)| arena.mk_ternary(cond, a, b))
-                    .collect();
-                st.writes = arena.merge_writes(cond, &st.writes, &st_t.writes, &st_e.writes);
-                st.writes_mask = arena.merge_writes_mask(
-                    cond,
-                    &st.writes_mask,
-                    &st_t.writes_mask,
-                    &st_e.writes_mask,
-                );
-                st.effects.extend(st_t.effects);
-                st.effects.extend(st_e.effects);
-                st.allowlist_ok &= st_t.allowlist_ok && st_e.allowlist_ok;
-                st.post_store_load_ok &= st_t.post_store_load_ok && st_e.post_store_load_ok;
                 i = join_idx;
                 continue;
             }
@@ -761,4 +854,189 @@ fn exec_range(
         i += 1;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod store_local_tests {
+    use super::*;
+    use exact_plan::asm::Asm;
+    use exact_plan::builder::PlanBuilder;
+    use exact_plan::{Opcode, TypeKind, Value};
+
+    #[derive(Clone, Debug, PartialEq)]
+    enum Val {
+        Bool(bool),
+        Num(f64),
+    }
+
+    fn eval_dag(arena: &DagArena, id: NodeId, slots: &BTreeMap<u32, Val>) -> Val {
+        match arena.node(id) {
+            DagNode::Bool(b) => Val::Bool(*b),
+            DagNode::Number(bits) => Val::Num(f64::from_bits(*bits)),
+            DagNode::Slot(s) => slots[s].clone(),
+            DagNode::Unary(1, x) => match eval_dag(arena, *x, slots) {
+                Val::Bool(b) => Val::Bool(!b),
+                other => panic!("expected bool for Not, got {other:?}"),
+            },
+            DagNode::Binary(0, a, b) => {
+                match (eval_dag(arena, *a, slots), eval_dag(arena, *b, slots)) {
+                    (Val::Num(x), Val::Num(y)) => Val::Num(x + y),
+                    other => panic!("expected nums for Add, got {other:?}"),
+                }
+            }
+            DagNode::Ternary(c, t, e) => match eval_dag(arena, *c, slots) {
+                Val::Bool(true) => eval_dag(arena, *t, slots),
+                Val::Bool(false) => eval_dag(arena, *e, slots),
+                other => panic!("expected bool cond, got {other:?}"),
+            },
+            other => panic!("unexpected node {other:?}"),
+        }
+    }
+
+    #[test]
+    fn vm_dag_validates_store_local_two_if_early_return_and_abort_turn_rollback() {
+        let mut b = PlanBuilder::new(0, 0);
+        let num = b.primitive(TypeKind::Number);
+        let bool_ty = b.primitive(TypeKind::Bool);
+        let zero = b.constant(&Value::Number(0.0));
+        let f = b.constant(&Value::Bool(false));
+        let x = b.slot("x", num, zero);
+        let a = b.slot("a", bool_ty, f);
+        let b_slot = b.slot("b", bool_ty, f);
+
+        // 1. Overlapping two-if with StoreLocal + exact-write-set epilogue.
+        let mut two_if = Asm::new();
+        let skip_a = two_if.label();
+        let skip_b = two_if.label();
+        let skip_store = two_if.label();
+        two_if
+            .load_slot(x)
+            .bind_local()
+            .bool(false)
+            .bind_local()
+            .load_slot(a)
+            .jump_if_false(skip_a)
+            .number(1.0)
+            .store_local(0)
+            .bool(true)
+            .store_local(1)
+            .place(skip_a)
+            .load_slot(b_slot)
+            .jump_if_false(skip_b)
+            .load_local(0)
+            .number(1.0)
+            .simple(Opcode::Add)
+            .store_local(0)
+            .bool(true)
+            .store_local(1)
+            .place(skip_b)
+            .load_local(1)
+            .jump_if_false(skip_store)
+            .load_local(0)
+            .store_slot(x)
+            .place(skip_store)
+            .drop_local()
+            .drop_local();
+        let c_two_if = b.code(two_if);
+
+        // 2. Structured `returned: bool` early return.
+        let mut early = Asm::new();
+        let skip_ret = early.label();
+        let skip_write = early.label();
+        early
+            .bool(false)
+            .bind_local()
+            .load_slot(a)
+            .jump_if_false(skip_ret)
+            .bool(true)
+            .store_local(0)
+            .place(skip_ret)
+            .load_local(0)
+            .simple(Opcode::Not)
+            .jump_if_false(skip_write)
+            .number(42.0)
+            .store_slot(x)
+            .place(skip_write)
+            .drop_local();
+        let c_early = b.code(early);
+
+        // 3. CollectionWrite(0) + StoreSlot(x) followed by `if !a { AbortTurn }`.
+        let mut guarded = Asm::new();
+        let guard_ok = guarded.label();
+        guarded
+            .number(7.0)
+            .collection_write(0)
+            .simple(Opcode::Pop)
+            .number(99.0)
+            .store_slot(x)
+            .load_slot(a)
+            .simple(Opcode::Not)
+            .jump_if_false(guard_ok)
+            .abort_turn()
+            .place(guard_ok);
+        let c_guarded = b.code(guarded);
+
+        let plan = b.finish().expect("plan");
+        let declared: BTreeSet<u32> = [x.0].into_iter().collect();
+
+        // Check two-if across all 4 truth-table rows.
+        let mut arena = DagArena::new(true);
+        let obs1 = eval_vm_body(&mut arena, &plan, c_two_if, &declared).expect("eval two-if");
+        assert!(obs1.write_allowlist_ok && obs1.post_store_load_ok);
+        for (av, bv, expect_wrote, expect_x) in [
+            (false, false, false, 10.0),
+            (false, true, true, 11.0),
+            (true, false, true, 1.0),
+            (true, true, true, 2.0),
+        ] {
+            let env = BTreeMap::from([
+                (x.0, Val::Num(10.0)),
+                (a.0, Val::Bool(av)),
+                (b_slot.0, Val::Bool(bv)),
+            ]);
+            assert_eq!(
+                eval_dag(&arena, obs1.writes_mask[&x.0], &env),
+                Val::Bool(expect_wrote),
+                "writes_mask mismatch for ({av}, {bv})"
+            );
+            if expect_wrote {
+                assert_eq!(
+                    eval_dag(&arena, obs1.writes[&x.0], &env),
+                    Val::Num(expect_x),
+                    "writes[x] mismatch for ({av}, {bv})"
+                );
+            }
+        }
+
+        // Check structured early return.
+        let obs2 = eval_vm_body(&mut arena, &plan, c_early, &declared).expect("eval early");
+        assert!(obs2.write_allowlist_ok && obs2.post_store_load_ok);
+        for (stop, expect_wrote) in [(true, false), (false, true)] {
+            let env = BTreeMap::from([(x.0, Val::Num(10.0)), (a.0, Val::Bool(stop))]);
+            assert_eq!(
+                eval_dag(&arena, obs2.writes_mask[&x.0], &env),
+                Val::Bool(expect_wrote)
+            );
+        }
+
+        // Check AbortTurn rollback gates BOTH prior StoreSlot(x) AND prior CollectionWrite(0)!
+        let obs3 = eval_vm_body(&mut arena, &plan, c_guarded, &declared).expect("eval guarded");
+        assert!(obs3.write_allowlist_ok && obs3.post_store_load_ok);
+        assert_eq!(obs3.effects.len(), 1);
+        let (eff_pc, eff) = &obs3.effects[0];
+        assert!(matches!(eff, EffectObs::CollectionWrite(0, _)));
+        for guard in [false, true] {
+            let env = BTreeMap::from([(x.0, Val::Num(0.0)), (a.0, Val::Bool(guard))]);
+            assert_eq!(
+                eval_dag(&arena, obs3.writes_mask[&x.0], &env),
+                Val::Bool(guard),
+                "AbortTurn must gate prior StoreSlot by guard={guard}"
+            );
+            assert_eq!(
+                eval_dag(&arena, *eff_pc, &env),
+                Val::Bool(guard),
+                "AbortTurn must gate prior CollectionWrite by guard={guard}"
+            );
+        }
+    }
 }

@@ -42,8 +42,10 @@ pub(super) fn stores_live(
         let Some(values) = &mut stack else { continue };
         let id = inst.args[0];
         let (pop, push) = match inst.op {
-            O::Jump | O::JumpIfNone | O::DropLocal | O::Refresh | O::Return => (0, None),
-            O::JumpIfFalse | O::Pop | O::BindLocal | O::StoreSlot => (1, None),
+            O::Jump | O::JumpIfNone | O::DropLocal | O::Refresh | O::Return | O::AbortTurn => {
+                (0, None)
+            }
+            O::JumpIfFalse | O::Pop | O::BindLocal | O::StoreSlot | O::StoreLocal => (1, None),
             O::Command => (inst.args[1], None),
             O::Send => (inst.args[2], None),
             O::Call => {

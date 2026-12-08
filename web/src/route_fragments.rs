@@ -218,7 +218,11 @@ fn fragment_sources(
                 values.truncate(values.len().checked_sub(arity as usize)?);
                 (0, None)
             }
-            O::Jump | O::JumpIfNone | O::Refresh => (0, None),
+            O::Jump | O::JumpIfNone | O::Refresh | O::AbortTurn => (0, None),
+            O::StoreLocal => {
+                values.truncate(values.len().checked_sub(1)?);
+                (0, None)
+            }
             O::CollectionStatus => (0, Some(FragmentSources::default())),
             O::CollectionWrite => (1, Some(FragmentSources::default())),
         };

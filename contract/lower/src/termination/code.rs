@@ -495,6 +495,16 @@ impl Pass<'_> {
                     continue;
                 }
                 Opcode::LoadLocal => *work.locals.get(a as usize)?,
+                Opcode::StoreLocal => {
+                    let v = work.stack.pop()?;
+                    let slot = work.locals.get_mut(a as usize)?;
+                    *slot = v;
+                    continue;
+                }
+                Opcode::AbortTurn => {
+                    state = None;
+                    continue;
+                }
                 Opcode::DropLocal => {
                     work.locals.pop()?;
                     continue;

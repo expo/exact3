@@ -26,6 +26,8 @@ pub enum DagNode {
     List(Vec<NodeId>),
     Record(u32, Vec<NodeId>),
     Field(NodeId, u16),
+    CollectionStatus(u16),
+    CollectionWriteResult(u16, u32),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,6 +35,7 @@ pub enum EffectObs {
     Send(u32, String, Vec<NodeId>),
     Command(String, Vec<NodeId>),
     Refresh(u32),
+    CollectionWrite(u16, NodeId),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,9 +115,20 @@ impl DagArena {
         }
     }
 
+    pub fn mk_or(&mut self, a: NodeId, b: NodeId) -> NodeId {
+        let t = self.mk(DagNode::Bool(true));
+        match (self.node(a), self.node(b)) {
+            (DagNode::Bool(true), _) | (_, DagNode::Bool(true)) => t,
+            (DagNode::Bool(false), _) => b,
+            (_, DagNode::Bool(false)) => a,
+            _ => self.mk_ternary(a, t, b),
+        }
+    }
+
     pub fn mk_not(&mut self, a: NodeId) -> NodeId {
-        match self.node(a) {
-            DagNode::Bool(b) => self.mk(DagNode::Bool(!*b)),
+        match *self.node(a) {
+            DagNode::Bool(b) => self.mk(DagNode::Bool(!b)),
+            DagNode::Unary(1, inner) => inner,
             _ => self.mk(DagNode::Unary(1, a)),
         }
     }

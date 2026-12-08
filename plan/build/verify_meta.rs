@@ -90,7 +90,7 @@ pub(super) fn validate_metadata(schema: &Schema) {
         assert!(
             matches!(
                 op.locals_effect.as_str(),
-                "None" | "Bind" | "Drop" | "Load" | "Callback"
+                "None" | "Bind" | "Drop" | "Load" | "Store" | "Callback"
             ),
             "format: opcode `{}` unknown locals_effect `{}`",
             op.name,
@@ -114,6 +114,7 @@ pub(super) fn validate_metadata(schema: &Schema) {
                     s.as_str(),
                     "JumpIfNonePeek"
                         | "Return"
+                        | "AbortTurn"
                         | "RecordFields"
                         | "ListItems"
                         | "NativeProps"
@@ -194,6 +195,7 @@ pub enum StackEffect {
     Fixed { pop: u8, push: u8 },
     JumpIfNonePeek,
     Return,
+    AbortTurn,
     RecordFields,
     ListItems,
     NativeProps,
@@ -210,6 +212,7 @@ pub enum LocalsEffect {
     Bind,
     Drop,
     Load,
+    Store,
     Callback,
 }
 

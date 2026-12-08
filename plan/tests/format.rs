@@ -1066,10 +1066,13 @@ fn a_plan_without_compiled_values_keeps_every_other_data_range() {
 /// packed `(table_id:8, row_count:24)` table directory, and sparse `(ty, maximum)`
 /// `list_maxima`. Every plan-reading host (`plan/`, `host/web/serve.mjs`) updates
 /// in lockstep; pre-freeze Format-7 compatibility keys by exact `FORMAT_DIGEST`.
+/// LLP 1228.001 D1/D2 appends `CollectionWrite(u16)`, `CollectionStatus(u16)`,
+/// `StoreLocal(u16)`, `AbortTurn`, and sparse Format-7 collection tables (`0 B` on
+/// non-collection plans).
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0xbf1c49fe17c606f8,
+        FORMAT_DIGEST, 0x4e8452a9ebfbcb58,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
 }

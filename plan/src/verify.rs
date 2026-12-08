@@ -649,7 +649,10 @@ pub fn verify_site(
             | Opcode::Filter => {
                 may_trap = true;
             }
-            Opcode::LoadLocal => {
+            Opcode::LoadLocal | Opcode::StoreLocal => {
+                if op == Opcode::StoreLocal {
+                    may_trap = true;
+                }
                 if (ins.args[0] as usize) >= locals {
                     return Err(VerifyError::BadLocal {
                         table: site.table,
@@ -660,6 +663,9 @@ pub fn verify_site(
                         depth: locals,
                     });
                 }
+            }
+            Opcode::AbortTurn => {
+                may_trap = true;
             }
             Opcode::CollectionWrite => {
                 may_trap = true;
@@ -765,6 +771,7 @@ pub fn verify_site(
             StackEffect::CallbackList => {
                 need_stack(stack, 1)?;
             }
+            StackEffect::AbortTurn => {}
             StackEffect::Return => {
                 if locals != 0 {
                     return Err(VerifyError::UnbalancedLocalsAtReturn {
@@ -794,7 +801,10 @@ pub fn verify_site(
 
         // Locals transfer from format.json metadata.
         match op.locals_effect() {
-            LocalsEffect::None | LocalsEffect::Load | LocalsEffect::Callback => {}
+            LocalsEffect::None
+            | LocalsEffect::Load
+            | LocalsEffect::Store
+            | LocalsEffect::Callback => {}
             LocalsEffect::Bind => {
                 locals += 1;
             }
@@ -817,7 +827,7 @@ pub fn verify_site(
 
         // Control-flow edge propagation.
         match op {
-            Opcode::Return => {
+            Opcode::Return | Opcode::AbortTurn => {
                 fallthrough = None;
             }
             Opcode::Jump => {

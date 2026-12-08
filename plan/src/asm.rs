@@ -240,6 +240,16 @@ impl Asm {
         self.simple(Opcode::DropLocal)
     }
 
+    /// Pop 1 value and overwrite initialized local `i` (`Turn`-only, `LLP 1228.001` D1).
+    pub fn store_local(&mut self, i: u16) -> &mut Self {
+        self.op(Opcode::StoreLocal, &[Arg::U16(i)])
+    }
+
+    /// Abort the current turn and roll back all staged L1 effects (`Turn`-only, `LLP 1228.001` D1).
+    pub fn abort_turn(&mut self) -> &mut Self {
+        self.simple(Opcode::AbortTurn)
+    }
+
     /// A new unplaced label.
     pub fn label(&mut self) -> Label {
         self.labels.push(None);

@@ -2708,6 +2708,35 @@
         "Turn",
         "Optimistic"
       ]
+    },
+    {
+      "name": "StoreLocal",
+      "operands": [
+        "u16"
+      ],
+      "_comment": "@ref LLP 1228.001 D1: pops 1 value and overwrites initialized frame-base-relative local `idx`. Turn-only; unconditionally banned in Expr/Optimistic/Init and inside Map/Filter callbacks.",
+      "operand_scopes": [
+        "LocalSlot"
+      ],
+      "stack_effect": {
+        "pop": 1,
+        "push": 0
+      },
+      "locals_effect": "Store",
+      "allowed_kinds": [
+        "Turn"
+      ]
+    },
+    {
+      "name": "AbortTurn",
+      "operands": [],
+      "_comment": "@ref LLP 1228.001 D1: terminates a Turn body immediately as a guard-blocked turn refusal, rolling back all staged L1 StoreSlots, CollectionWriteIntents, and Sends without executing the exit epilogue. Turn-only; banned inside Map/Filter callbacks.",
+      "operand_scopes": [],
+      "stack_effect": "AbortTurn",
+      "locals_effect": "None",
+      "allowed_kinds": [
+        "Turn"
+      ]
     }
   ],
   "_stdlib": "The enumerated roster (LLP 1004 D2/D4): every callable an expression may name, with its parameter types and return type (`any` = one of number, string, bool, list). The compiler checks calls against this table; the runner's VM implements each entry once; entries are added by fixture, never by speculation. LLP 1038 D3: Router and Entry name reserved record shapes; list<Router>, list<Entry>, and list<string> are typed lists.",

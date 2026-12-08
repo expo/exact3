@@ -151,6 +151,10 @@ pub enum Trap {
     CollectionRefused {
         reason: String,
     },
+    /// Turn aborted cleanly by a runtime guard (`Opcode::AbortTurn`, `LLP 1228.001` D1).
+    TurnAborted {
+        pc: usize,
+    },
 }
 
 /// Staged origin collection write emitted by [`Opcode::CollectionWrite`] (`LLP 1228.001` D2).
@@ -304,6 +308,7 @@ impl Trap {
                 format!("{capability} at byte {pc}")
             }
             Self::CollectionRefused { reason } => reason.clone(),
+            Self::TurnAborted { pc } => format!("turn aborted by guard at byte {pc}"),
             e => format!("{e:?}"),
         }
     }
@@ -542,6 +547,47 @@ pub mod op {
         f.stack.push(Value::Number(f64::from_bits(s.operand)));
         Ok(())
     }
+    /// Pure kernel leaf for `Opcode::StoreLocal(idx)` (`LLP 1228.001` D1); stripped when unused.
+    #[inline]
+    pub fn exec_store_local(
+        in_callback: bool,
+        locals: &mut [Value],
+        idx: u16,
+        value: Value,
+        pc: usize,
+    ) -> Result<(), Trap> {
+        if in_callback {
+            return Err(Trap::Malformed { pc });
+        }
+        let slot = locals
+            .get_mut(idx as usize)
+            .ok_or(Trap::BadScope { pc, depth: idx })?;
+        *slot = value;
+        Ok(())
+    }
+    /// Pure kernel leaf for `Opcode::AbortTurn` (`LLP 1228.001` D1); stripped when unused.
+    #[inline]
+    pub fn exec_abort_turn(in_callback: bool, pc: usize) -> Result<(), Trap> {
+        if in_callback {
+            return Err(Trap::Malformed { pc });
+        }
+        Err(Trap::TurnAborted { pc })
+    }
+    /// Pop 1 value and overwrite frame-base-relative local `idx` (`Turn`-only, `LLP 1228.001` D1).
+    pub fn store_local(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        let value = f.pop(s.pc)?;
+        exec_store_local(
+            !f.callbacks.is_empty(),
+            &mut f.locals,
+            s.operand as u16,
+            value,
+            s.pc,
+        )
+    }
+    /// Immediately abort the current turn and roll back all staged L1 effects (`LLP 1228.001` D1).
+    pub fn abort_turn(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        exec_abort_turn(!f.callbacks.is_empty(), s.pc)
+    }
     /// Stage a typed origin collection write (`LLP 1228.001` D2); stripped when unused.
     pub fn collection_write(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         if !f.callbacks.is_empty() {
@@ -748,6 +794,7 @@ handlers! {
     BindLocal => bind, LoadLocal => local, DropLocal => drop_local, Map => map, Filter => filter,
     Record => record, List => list, NativeProps => native_props, Some => some, None => none,
     CollectionWrite => collection_write, CollectionStatus => collection_status,
+    StoreLocal => store_local, AbortTurn => abort_turn,
 }
 
 /// Decode one validated wire instruction using the format's operand table.
