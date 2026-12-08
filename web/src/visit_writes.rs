@@ -526,7 +526,8 @@ impl Graph {
             let id = op.args[0] as usize;
             let mut carries = true;
             let arity = match op.op {
-                Number | Bool | Str | None | Unit | CollectionStatus | LoadEnv => {
+                Number | Int | Bool | Str | None | Unit | CollectionStatus | LoadEnv
+                | LoadSessionSlot => {
                     stack.push(self.clean);
                     continue;
                 }
@@ -590,12 +591,13 @@ impl Graph {
                     continue;
                 }
                 Return | Refresh | AbortTurn => continue,
-                Some | Unwrap | Field | Neg => 1,
+                Some | Unwrap | Field | Neg | I53Neg | IntToFloat | FloatToInt => 1,
                 Not => {
                     carries = !self.carried;
                     1
                 }
-                Add | Sub | Mul | Div | Rem | Concat => 2,
+                Add | Sub | Mul | Div | Rem | I53Add | I53Sub | I53Mul | I53Div | I53Rem
+                | Concat => 2,
                 Eq | Ne | Lt | Le | Gt | Ge => {
                     carries = !self.carried;
                     2
@@ -608,13 +610,17 @@ impl Graph {
                 Record => plan.types[id].fields.len as usize,
                 List => id,
                 NativeProps => id * 2,
-                Command => {
+                Command | Emit => {
                     stack.truncate(
                         stack
                             .len()
                             .checked_sub(op.args[1] as usize)
                             .ok_or_else(shape)?,
                     );
+                    continue;
+                }
+                StoreSessionSlot => {
+                    pop(&mut stack)?;
                     continue;
                 }
                 StoreSlot => {

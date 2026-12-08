@@ -177,16 +177,33 @@ impl AndroidDeliveryHost {
         self.call(|tx| Command::OpenAsset(name.to_string(), tx))?
     }
 
-    /// Reads the active delivery generation's verified plan and constructs an [`App`]
-    /// so Android sessions boot directly from the activated OTA release.
+    /// Reads the active delivery generation's plan, verifies it fail-closed via
+    /// `ota_verify` (`LLP 1229.003` D2.1), and constructs an [`App`].
     pub fn open_app(
         &self,
         plan_asset: &str,
         files_dir: PathBuf,
         cache_dir: PathBuf,
     ) -> Result<Arc<App>, String> {
+        self.open_app_with(
+            plan_asset,
+            files_dir,
+            cache_dir,
+            exact_core_plan::PlanCodec::DYNAMIC,
+        )
+    }
+
+    /// Reads the active delivery generation's plan and verifies it fail-closed through
+    /// `codec.ota_verify` (failing closed if wired to a baked AOT codec).
+    pub fn open_app_with(
+        &self,
+        plan_asset: &str,
+        files_dir: PathBuf,
+        cache_dir: PathBuf,
+        codec: exact_core_plan::PlanCodec,
+    ) -> Result<Arc<App>, String> {
         let plan_bytes = self.open_asset(plan_asset)?;
-        crate::app_create(&plan_bytes, files_dir, cache_dir)
+        crate::app_create_ota_with(&plan_bytes, files_dir, cache_dir, codec)
     }
 
     pub fn mark_first_pixel(&self, now_ms: u64) -> Result<(), String> {

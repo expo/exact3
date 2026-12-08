@@ -497,6 +497,8 @@ fn lower_block(
                 st.writes.push((id.0, (*v).clone()));
             }
             CfgStmtKind::StoreLocal(..) => return Err("StoreLocal lowering".into()),
+            CfgStmtKind::StoreSessionSlot(..) => return Err("StoreSessionSlot lowering".into()),
+            CfgStmtKind::Emit(..) => return Err("Emit lowering".into()),
             CfgStmtKind::Send(..) => return Err("Send lowering".into()),
             CfgStmtKind::Command(..) => return Err("Command lowering".into()),
             CfgStmtKind::Refresh(..) => return Err("Refresh lowering".into()),
@@ -708,6 +710,9 @@ fn lower_expr(
         }
         CfgExprKind::NativeProps(_) => return Err("NativeProps lowering".into()),
         CfgExprKind::IfSome(..) => return Err("JumpIfNone lowering".into()),
+        CfgExprKind::Int(_) => return Err("Int lowering".into()),
+        CfgExprKind::LoadSessionSlot(_) => return Err("LoadSessionSlot lowering".into()),
+        CfgExprKind::FloatToInt(..) => return Err("FloatToInt lowering".into()),
         CfgExprKind::Callback(op, ..) => return Err(format!("{op:?} lowering")),
     };
     Ok(Rc::new(value))

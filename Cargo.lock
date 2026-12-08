@@ -1599,6 +1599,7 @@ dependencies = [
 name = "exact-delivery"
 version = "0.1.0"
 dependencies = [
+ "exact-plan",
  "exact-trust",
  "ring",
  "rustix",

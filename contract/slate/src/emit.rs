@@ -956,6 +956,7 @@ fn emit_view_node(node: &DefViewNode, em: &mut DefEmitter<'_>) {
                     start: p_start,
                     len: p_len,
                 },
+                outlet_multi_mount: false,
             });
             let pos = em.art.view.len();
             em.art.view.push(ViewRow {

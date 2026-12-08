@@ -889,15 +889,34 @@ pub fn lower(bytes: &[u8]) -> Result<Vec<Step>, String> {
 /// A compiler emits the selected roots as a Rust expression. A product
 /// evaluates the resulting slice directly, without linking the resolver.
 pub fn linked_body(bytes: &[u8]) -> Result<String, String> {
+    linked_body_with_display_relocs(bytes, &[])
+}
+
+/// Emit a product-linked body whose display-only `Opcode::Str` instructions at
+/// `reloc_pcs` splice their `StrId` operand dynamically from the OTA wire bytes
+/// (`LLP 1229.003` D2.4).
+pub fn linked_body_with_display_relocs(
+    bytes: &[u8],
+    reloc_pcs: &[usize],
+) -> Result<String, String> {
     use core::fmt::Write;
     let mut source = String::from("&[\n");
     for (step, name) in resolve(bytes)? {
-        writeln!(
-            source,
-            "    exact_core_eval::Step {{ run: exact_core_eval::{name}, pc: {}, operand: {} }},",
-            step.pc, step.operand
-        )
-        .unwrap();
+        if let Some(slot) = reloc_pcs.iter().position(|&pc| pc == step.pc) {
+            writeln!(
+                source,
+                "    exact_core_eval::Step {{ run: exact_core_eval::{name}, pc: {}, operand: u32::from_le_bytes([d{slot}_0, d{slot}_1, d{slot}_2, d{slot}_3]) as u64 }},",
+                step.pc
+            )
+            .unwrap();
+        } else {
+            writeln!(
+                source,
+                "    exact_core_eval::Step {{ run: exact_core_eval::{name}, pc: {}, operand: {} }},",
+                step.pc, step.operand
+            )
+            .unwrap();
+        }
     }
     source.push_str("]\n");
     Ok(source)

@@ -1,17 +1,17 @@
 //! `#![no_std]` structural, effect, stack/locals, callback-purity, and SCNF
-//! verifier generated from `plan/tables/format.json` (`LLP 1228.000` D2 / D3.2).
+//! verifier generated from `plan/tables/format.json` (`LLP 1228.000` D2 / D3.2, `LLP 1229.003` D2).
 //!
 //! Mode-1 / baked products (including `apps/hello`) verify at build time and
-//! construct [`VerifiedPlan::from_aot_linked`] without linking this verifier on
+//! construct [`aot_link::from_build_verified_aot`] without linking this verifier on
 //! device (`0 B` in `apps/hello.so`). Mode-2 OTA products call
 //! [`VerifiedPlan::verify`] on every downloaded plan before activation.
 
 use crate::bytes::Reader;
-use crate::scnf::{check_scnf_bytes, ScnfError};
-use crate::view::{classify_simple_expr, SimpleExpr};
+use crate::pic::{build_imports_index, DefImportsTable, DefSlices};
+use crate::scnf::{check_scnf_bytes_with, ScnfError};
 use crate::{
-    BodyKind, CodeError, CodeSite, EnvKey, ImportKind, LocalsEffect, Opcode, Operand, Plan,
-    PlanError, ResultArity, SlotsId, StackEffect, Stdlib, TypeKind,
+    BodyKind, CodeError, CodeSite, DeriveKind, EnvKey, ImportKind, LocalsEffect, Opcode, Operand,
+    Plan, PlanError, ResultArity, StackEffect, Stdlib, TypeKind,
 };
 use alloc::{collections::BTreeMap, vec, vec::Vec};
 
@@ -303,53 +303,108 @@ pub enum VerifyError {
     },
     /// PIC def-local structural, DAG, isolation, or import verification failure (`LLP 1228.002` D1).
     Pic(PlanError),
+    /// `Emit` executed with non-empty operand stack after popping its arguments (`LLP 1229.003` D3.2).
+    EmitNotStatementBoundary {
+        /// Owning table name.
+        table: &'static str,
+        /// Owning row index.
+        row: u32,
+        /// Owning field name.
+        field: &'static str,
+        /// Byte offset.
+        pc: usize,
+        /// Remaining stack height after popping event arguments.
+        stack: usize,
+    },
+    /// Cyclic `(def, slot / derive / context_default)` initialization dependency (`LLP 1229.003` D3.3).
+    InitCycle {
+        /// Definition id where the cycle occurs.
+        def_id: u32,
+        /// Node kind (`"slot"` or `"derive"`).
+        node_kind: &'static str,
+        /// Def-local row index.
+        index: u32,
+    },
+    /// Slot initializer transitively read a `DeriveKind::SlotParam` binder (`LLP 1229.003` D3.3).
+    InitReadsSlotParam {
+        /// Definition id.
+        def_id: u32,
+        /// Initializing slot index.
+        slot: u32,
+        /// Disallowed slot-parameter derive index.
+        derive: u32,
+        /// Byte offset.
+        pc: usize,
+    },
 }
 
-impl VerifiedPlan {
-    /// Wrap a Mode-1 / build-time-verified plan without linking the on-device
-    /// bytecode verifier (`LLP 1228.000` D3.2: `0 B` of `plan::verify` in `apps/hello`).
+/// Build-link-only constructor module for baked AOT plans (`LLP 1229.003` D2.1).
+///
+/// Obeys `#![forbid(unsafe_code)]`; a blocking gate test refuses any caller outside
+/// generated product `Links` and `engine/core-plan/src/codec.rs`'s AOT boot link.
+pub mod aot_link {
+    use super::VerifiedPlan;
+    use crate::Plan;
+    use alloc::vec::Vec;
+
+    /// Wrap a build-time-verified AOT plan without linking the on-device bytecode
+    /// verifier (`0 B` of `plan::verify` in `apps/hello`). NEVER call on OTA plans!
     #[inline]
-    pub const fn from_aot_linked(plan: Plan) -> Self {
-        Self {
+    pub const fn from_build_verified_aot(plan: Plan) -> VerifiedPlan {
+        VerifiedPlan {
             plan,
             sites: Vec::new(),
         }
     }
+}
 
-    /// Run full generated-contract verification over every `CodeSite` in `plan`.
+impl VerifiedPlan {
+    /// Run full generated-contract verification over every `CodeSite` in `plan`
+    /// (both root-only and Format-7 PIC plans, `LLP 1229.003` D2.2).
     pub fn verify(plan: Plan, mode: VerifyMode) -> Result<Self, VerifyError> {
-        if !plan.pic_defs.is_empty() {
+        let imports = if !plan.pic_defs.is_empty() {
             crate::pic::validate_pic_admitted::<{ crate::table_id::ALL_MASK }, true>(&plan)
                 .map_err(VerifyError::Pic)?;
-            return verify_pic_plan(plan, mode);
-        }
+            build_imports_index(&plan).map_err(VerifyError::Pic)?
+        } else {
+            vec![DefImportsTable::default()]
+        };
         crate::collection_v7::validate_collections(&plan)?;
+        verify_init_dag(&plan)?;
+
         let mut sites = Vec::new();
         let mut cache: BTreeMap<SiteKey, BodySummary> = BTreeMap::new();
         let mut first_err: Option<VerifyError> = None;
-        plan.each_code_site(&mut |site| {
-            if first_err.is_some() {
-                return;
-            }
-            let key = SiteKey::from(site);
-            let summary = if let Some(&cached) = cache.get(&key) {
-                cached
-            } else {
-                match verify_site(&plan, site, mode) {
-                    Ok(summary) => {
-                        cache.insert(key, summary);
-                        summary
-                    }
-                    Err(err) => {
-                        first_err = Some(err);
-                        return;
-                    }
-                }
+
+        for def_id in 0..plan.def_count() {
+            let Some(s) = DefSlices::of(&plan, def_id) else {
+                continue;
             };
-            sites.push(VerifiedSite { site, summary });
-        });
-        if let Some(err) = first_err {
-            return Err(err);
+            let imp = &imports[def_id as usize];
+            plan.each_code_site_in_def(def_id, &s, &mut |site| {
+                if first_err.is_some() {
+                    return;
+                }
+                let key = SiteKey::from_def(def_id, site);
+                let summary = if let Some(&cached) = cache.get(&key) {
+                    cached
+                } else {
+                    match verify_site_in_def(&plan, def_id, &s, imp, site, mode) {
+                        Ok(summary) => {
+                            cache.insert(key, summary);
+                            summary
+                        }
+                        Err(err) => {
+                            first_err = Some(err);
+                            return;
+                        }
+                    }
+                };
+                sites.push(VerifiedSite { site, summary });
+            });
+            if let Some(err) = first_err {
+                return Err(err);
+            }
         }
         Ok(Self { plan, sites })
     }
@@ -367,16 +422,17 @@ impl VerifiedPlan {
     }
 
     /// Derived per-site summaries computed during [`VerifiedPlan::verify`]
-    /// (empty for [`VerifiedPlan::from_aot_linked`]).
+    /// (empty for [`aot_link::from_build_verified_aot`]).
     #[inline]
     pub fn sites(&self) -> &[VerifiedSite] {
         &self.sites
     }
 }
 
-/// Deduplication key preserving full reference-site context (never raw `Code` alone).
+/// Deduplication key preserving full def + reference-site context (never raw `Code` alone).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct SiteKey {
+    def_id: u32,
     offset: u32,
     len: u32,
     kind: BodyKind,
@@ -386,9 +442,10 @@ struct SiteKey {
     writes: Option<(u32, u32)>,
 }
 
-impl From<CodeSite> for SiteKey {
-    fn from(site: CodeSite) -> Self {
+impl SiteKey {
+    fn from_def(def_id: u32, site: CodeSite) -> Self {
         Self {
+            def_id,
             offset: site.code.offset,
             len: site.code.len,
             kind: site.kind,
@@ -415,9 +472,29 @@ struct CallbackFrame {
     exit_state: Option<(usize, usize)>,
 }
 
-/// Verify a single `CodeSite` against `plan` and `mode`.
+/// Verify a single root `CodeSite` against `plan` and `mode`.
 pub fn verify_site(
     plan: &Plan,
+    site: CodeSite,
+    mode: VerifyMode,
+) -> Result<BodySummary, VerifyError> {
+    let s = DefSlices::of(plan, 0).ok_or_else(|| VerifyError::Code {
+        table: site.table,
+        row: site.row,
+        field: site.field,
+        error: CodeError::Empty,
+    })?;
+    let empty_imp = DefImportsTable::default();
+    verify_site_in_def(plan, 0, &s, &empty_imp, site, mode)
+}
+
+/// Unified def-aware Pass-2 bytecode verifier covering both root (`def_id == 0`)
+/// and PIC (`def_id >= 1`) definitions (`LLP 1229.003` D2.2).
+pub fn verify_site_in_def(
+    plan: &Plan,
+    def_id: u32,
+    s: &DefSlices,
+    imp: &DefImportsTable,
     site: CodeSite,
     mode: VerifyMode,
 ) -> Result<BodySummary, VerifyError> {
@@ -427,17 +504,24 @@ pub fn verify_site(
         field: site.field,
         error,
     };
+    let pool = &plan.code[s.code.0..s.code.1];
     let start = site.code.offset as usize;
     let end = start
         .checked_add(site.code.len as usize)
-        .filter(|&e| e <= plan.code.len())
+        .filter(|&e| e <= pool.len())
         .ok_or_else(|| code_err(CodeError::Truncated { pc: 0 }))?;
-    let bytes = &plan.code[start..end];
+    let bytes = &pool[start..end];
     if bytes.is_empty() {
         return Err(code_err(CodeError::Empty));
     }
 
-    // Pass 1: decode instructions, validate framing, and record instruction boundaries.
+    let root_slots_len = plan
+        .pic_defs
+        .first()
+        .map_or(plan.slots.len(), |d| d.slots_end as usize);
+
+    // Pass 1: decode instructions, validate framing + def-local/import operand bounds,
+    // and record instruction boundaries (NEVER pushing `bytes.len()`, closing past-Return jumps).
     let mut r = Reader::new(bytes);
     let mut instrs = Vec::new();
     let mut pcs = Vec::new();
@@ -451,25 +535,78 @@ pub fn verify_site(
         for (slot, operand) in op.operands().iter().enumerate() {
             match operand {
                 Operand::U8 => {
-                    args[slot] =
-                        u32::from(r.u8().map_err(|_| code_err(CodeError::Truncated { pc }))?);
+                    let v = r.u8().map_err(|_| code_err(CodeError::Truncated { pc }))?;
+                    if op == Opcode::FloatToInt && v > 2 {
+                        return Err(code_err(CodeError::BadEnum {
+                            pc,
+                            name: "FloatToIntMode",
+                            value: v,
+                        }));
+                    }
+                    args[slot] = u32::from(v);
                 }
                 Operand::U16 => {
-                    args[slot] =
-                        u32::from(r.u16().map_err(|_| code_err(CodeError::Truncated { pc }))?);
+                    let v = r.u16().map_err(|_| code_err(CodeError::Truncated { pc }))?;
+                    if op == Opcode::CollectionWrite
+                        && (v as usize) >= DefSlices::len(s.collection_writes)
+                    {
+                        return Err(code_err(CodeError::BadIndex {
+                            pc,
+                            table: "collection_writes",
+                            index: u32::from(v),
+                        }));
+                    }
+                    if op == Opcode::Emit {
+                        let events_cap = plan
+                            .pic_defs
+                            .get(def_id as usize)
+                            .map_or(DefSlices::len(s.actions) as u32, |d| d.events_end);
+                        if u32::from(v) >= events_cap {
+                            return Err(code_err(CodeError::BadIndex {
+                                pc,
+                                table: "actions",
+                                index: u32::from(v),
+                            }));
+                        }
+                    }
+                    args[slot] = u32::from(v);
                 }
                 Operand::U32 => {
-                    args[slot] = r.u32().map_err(|_| code_err(CodeError::Truncated { pc }))?;
+                    let v = r.u32().map_err(|_| code_err(CodeError::Truncated { pc }))?;
+                    if matches!(op, Opcode::LoadSessionSlot | Opcode::StoreSessionSlot) {
+                        let cap = if def_id == 0 {
+                            root_slots_len
+                        } else {
+                            imp.count(ImportKind::SessionSlot)
+                        };
+                        if (v as usize) >= cap {
+                            return Err(code_err(CodeError::BadIndex {
+                                pc,
+                                table: "slots",
+                                index: v,
+                            }));
+                        }
+                    }
+                    args[slot] = v;
                 }
                 Operand::F64 => {
                     let v = r.f64().map_err(|_| code_err(CodeError::Truncated { pc }))?;
                     if !v.is_finite() {
                         return Err(code_err(CodeError::NonFinite { pc }));
                     }
+                    if op == Opcode::Int && (v.fract() != 0.0 || v.abs() > 9_007_199_254_740_991.0)
+                    {
+                        return Err(code_err(CodeError::NonFinite { pc }));
+                    }
                 }
                 Operand::Str => {
                     let v = r.u32().map_err(|_| code_err(CodeError::Truncated { pc }))?;
-                    if v as usize >= plan.strings.len() {
+                    let cap = if def_id == 0 {
+                        plan.strings.len()
+                    } else {
+                        imp.count(ImportKind::Str)
+                    };
+                    if (v as usize) >= cap {
                         return Err(code_err(CodeError::BadIndex {
                             pc,
                             table: "strings",
@@ -492,8 +629,21 @@ pub fn verify_site(
                 }
                 Operand::Idx(table) => {
                     let v = r.u32().map_err(|_| code_err(CodeError::Truncated { pc }))?;
-                    let len = table_len(plan, table);
-                    if v as usize >= len {
+                    let cap = match *table {
+                        "slots" => DefSlices::len(s.slots),
+                        "derives" => DefSlices::len(s.derives),
+                        "resources" => DefSlices::len(s.resources),
+                        "mutations" => DefSlices::len(s.mutations),
+                        "types" => {
+                            if def_id == 0 {
+                                plan.types.len()
+                            } else {
+                                imp.count(ImportKind::Type)
+                            }
+                        }
+                        _ => 0,
+                    };
+                    if (v as usize) >= cap {
                         return Err(code_err(CodeError::BadIndex {
                             pc,
                             table,
@@ -509,7 +659,6 @@ pub fn verify_site(
     if instrs.last().map(|i| i.op) != Some(Opcode::Return) {
         return Err(code_err(CodeError::NoReturn));
     }
-    pcs.push(bytes.len());
 
     let resolve_target = |pc: usize, target: u32| -> Result<usize, VerifyError> {
         let t = target as usize;
@@ -520,8 +669,17 @@ pub fn verify_site(
             .map_err(|_| code_err(CodeError::BadJump { pc, target }))
     };
 
+    let resolve_type_idx = |local_ty: u32| -> Option<usize> {
+        if def_id == 0 {
+            Some(local_ty as usize)
+        } else {
+            imp.resolve(plan, ImportKind::Type, local_ty)
+                .map(|g| g as usize)
+        }
+    };
+
     // Pass 2: single forward abstract-interpretation pass over stack, locals, effects, and callbacks.
-    let mut states: Vec<Option<(usize, usize)>> = vec![None; instrs.len() + 1];
+    let mut states: Vec<Option<(usize, usize)>> = vec![None; instrs.len()];
     states[0] = Some((0, 0));
     let mut cbs: Vec<CallbackFrame> = Vec::new();
     let mut fallthrough: Option<(usize, usize)> = None;
@@ -624,6 +782,9 @@ pub fn verify_site(
                     }
                 }
             }
+            Opcode::LoadSessionSlot => {
+                reads_slots = true;
+            }
             Opcode::LoadParam => {
                 if ins.args[0] >= site.param_arity {
                     return Err(VerifyError::BadParamIndex {
@@ -638,17 +799,29 @@ pub fn verify_site(
             }
             Opcode::StoreSlot => {
                 may_trap = true;
-                check_writable(plan, site, ins.pc, SlotsId(ins.args[0]))?;
+                check_writable_in_def(plan, s, site, ins.pc, ins.args[0])?;
+            }
+            Opcode::StoreSessionSlot => {
+                may_trap = true;
+            }
+            Opcode::Emit => {
+                may_trap = true;
             }
             Opcode::Send => {
                 has_send = true;
                 may_trap = true;
-                let slot = plan.mutations[ins.args[0] as usize].slot;
-                check_writable(plan, site, ins.pc, slot)?;
+                let local_slot = plan.mutations[s.mutations.0 + ins.args[0] as usize].slot.0;
+                check_writable_in_def(plan, s, site, ins.pc, local_slot)?;
             }
             Opcode::Command
             | Opcode::Div
             | Opcode::Rem
+            | Opcode::I53Add
+            | Opcode::I53Sub
+            | Opcode::I53Mul
+            | Opcode::I53Div
+            | Opcode::I53Rem
+            | Opcode::FloatToInt
             | Opcode::Unwrap
             | Opcode::Field
             | Opcode::Call
@@ -681,10 +854,15 @@ pub fn verify_site(
             }
             Opcode::CollectionWrite => {
                 may_trap = true;
-                let site_idx = ins.args[0] as usize;
-                let ok = plan.collection_writes.get(site_idx).is_some_and(|w| {
+                let cw = &plan.collection_writes[s.collection_writes.0 + ins.args[0] as usize];
+                let col_global = if def_id == 0 {
+                    Some(cw.collection.0)
+                } else {
+                    imp.resolve(plan, ImportKind::Collection, cw.collection.0)
+                };
+                let ok = col_global.is_some_and(|cid| {
                     plan.collections
-                        .get(w.collection.0 as usize)
+                        .get(cid as usize)
                         .is_some_and(|c| c.authority == crate::CollectionAuthority::Origin)
                 });
                 if !ok {
@@ -699,7 +877,8 @@ pub fn verify_site(
             }
             Opcode::CollectionStatus => {
                 let packed = ins.args[0] as u16;
-                if !crate::collection_v7::check_status_operand(plan, packed) {
+                if !crate::collection_v7::check_status_operand_in_def(plan, def_id, s, imp, packed)
+                {
                     return Err(VerifyError::BadCollectionStatus {
                         table: site.table,
                         row: site.row,
@@ -738,7 +917,14 @@ pub fn verify_site(
                 need_stack(stack, 1)?;
             }
             StackEffect::RecordFields => {
-                let ty = &plan.types[ins.args[0] as usize];
+                let global_ty = resolve_type_idx(ins.args[0]).ok_or_else(|| {
+                    code_err(CodeError::BadIndex {
+                        pc: ins.pc,
+                        table: "types",
+                        index: ins.args[0],
+                    })
+                })?;
+                let ty = &plan.types[global_ty];
                 if ty.kind != TypeKind::Record {
                     return Err(VerifyError::NonRecordType {
                         table: site.table,
@@ -774,6 +960,15 @@ pub fn verify_site(
                 let n = ins.args[1] as usize;
                 need_stack(stack, n)?;
                 stack -= n;
+                if op == Opcode::Emit && stack != 0 {
+                    return Err(VerifyError::EmitNotStatementBoundary {
+                        table: site.table,
+                        row: site.row,
+                        field: site.field,
+                        pc: ins.pc,
+                        stack,
+                    });
+                }
             }
             StackEffect::Op2Pop0 => {
                 let n = ins.args[2] as usize;
@@ -878,7 +1073,6 @@ pub fn verify_site(
                         target: ins.args[0],
                     }));
                 }
-                // Empty-list shortcut jumps straight to end_idx in the enclosing scope.
                 merge_jump(
                     end_idx,
                     (stack, locals),
@@ -913,7 +1107,14 @@ pub fn verify_site(
         });
     }
 
-    let scnf = check_scnf_bytes(plan, bytes);
+    let resolve_record_arity = |local_ty: u32| -> Option<usize> {
+        let g = resolve_type_idx(local_ty)?;
+        plan.types
+            .get(g)
+            .filter(|t| t.kind == TypeKind::Record)
+            .map(|t| t.fields.len as usize)
+    };
+    let scnf = check_scnf_bytes_with(bytes, Some(site.result_arity), &resolve_record_arity);
     let is_scnf = match scnf {
         Ok(_) => true,
         Err(error) => {
@@ -929,14 +1130,22 @@ pub fn verify_site(
         }
     };
 
+    let is_trivial_literal_or_load = instrs.len() == 2
+        && matches!(
+            instrs[0].op,
+            Opcode::Str
+                | Opcode::Number
+                | Opcode::Int
+                | Opcode::Bool
+                | Opcode::LoadSlot
+                | Opcode::LoadDerive
+        );
+
     Ok(BodySummary {
         reads_slots,
         may_trap,
         has_send,
-        is_trivial_literal_or_load: !matches!(
-            classify_simple_expr(plan, site.code),
-            SimpleExpr::Complex
-        ),
+        is_trivial_literal_or_load,
         is_scnf,
         max_stack: max_stack.min(u16::MAX as usize) as u16,
         max_locals: max_locals.min(u16::MAX as usize) as u16,
@@ -1001,19 +1210,20 @@ fn merge_jump(
     }
 }
 
-fn check_writable(
+fn check_writable_in_def(
     plan: &Plan,
+    s: &DefSlices,
     site: CodeSite,
     pc: usize,
-    slot: SlotsId,
+    local_slot: u32,
 ) -> Result<(), VerifyError> {
     if let Some(range) = site.writes {
-        let start = range.start as usize;
+        let start = s.writes.0 + range.start as usize;
         let end = start + range.len as usize;
         if plan
             .writes
             .get(start..end)
-            .is_some_and(|rows| rows.iter().any(|w| w.slot == slot))
+            .is_some_and(|rows| rows.iter().any(|w| w.slot.0 == local_slot))
         {
             return Ok(());
         }
@@ -1023,346 +1233,163 @@ fn check_writable(
         row: site.row,
         field: site.field,
         pc,
-        slot: slot.0,
+        slot: local_slot,
     })
 }
 
-fn table_len(plan: &Plan, table: &str) -> usize {
-    match table {
-        "types" => plan.types.len(),
-        "slots" => plan.slots.len(),
-        "derives" => plan.derives.len(),
-        "resources" => plan.resources.len(),
-        "mutations" => plan.mutations.len(),
-        _ => 0,
-    }
-}
+/// Verify the per-def `(slot / derive / context_default)` initialization graph is a DAG,
+/// no slot `init` transitively reads a self/forward slot through derives or context defaults,
+/// and no slot `init` transitively reads a `DeriveKind::SlotParam` binder (`LLP 1229.003` D3.3).
+fn verify_init_dag(plan: &Plan) -> Result<(), VerifyError> {
+    for def_id in 0..plan.def_count() {
+        let Some(s) = DefSlices::of(plan, def_id) else {
+            continue;
+        };
+        let n_slots = DefSlices::len(s.slots);
+        let n_derives = DefSlices::len(s.derives);
+        if n_slots == 0 && n_derives == 0 {
+            continue;
+        }
+        let total = n_slots + n_derives;
+        let mut edges: Vec<Vec<(usize, usize)>> = vec![Vec::new(); total];
 
-/// Mode-2 / strict verifier for Format-7 PIC plans (`!plan.pic_defs.is_empty()`),
-/// enforcing strict def-local operand isolation, import bounds, stack/locals
-/// balance, callback purity, and body-kind opcode restrictions per `code_owner_def`.
-fn verify_pic_plan(plan: Plan, mode: VerifyMode) -> Result<VerifiedPlan, VerifyError> {
-    let imports = crate::pic::build_imports_index(&plan).map_err(VerifyError::Pic)?;
-    let mut sites = Vec::new();
-    for di in 0..plan.pic_defs.len() {
-        let def_id = di as u32;
-        let s = crate::pic::DefSlices::of(&plan, def_id).expect("valid def");
-        let imp = &imports[di];
-        let mut def_sites: Vec<CodeSite> = Vec::new();
-        for (li, r) in plan.slots[crate::pic::DefSlices::range(s.slots)]
-            .iter()
-            .enumerate()
-        {
-            def_sites.push(CodeSite {
-                code: r.init,
-                kind: if r.owner.is_some() || r.late {
-                    BodyKind::Expr
-                } else {
-                    BodyKind::Init
-                },
-                param_arity: 0,
-                result_arity: ResultArity::One,
-                table: "slots",
-                row: (s.slots.0 + li) as u32,
-                field: "init",
-                owner_slot: if r.owner.is_some() || r.late {
-                    None
-                } else {
-                    Some(li as u32)
-                },
-                writes: None,
-            });
-        }
-        for (li, r) in plan.derives[crate::pic::DefSlices::range(s.derives)]
-            .iter()
-            .enumerate()
-        {
-            def_sites.push(CodeSite {
-                code: r.body,
-                kind: BodyKind::Expr,
-                param_arity: 0,
-                result_arity: ResultArity::One,
-                table: "derives",
-                row: (s.derives.0 + li) as u32,
-                field: "body",
-                owner_slot: None,
-                writes: None,
-            });
-        }
-        for (li, r) in plan.actions[crate::pic::DefSlices::range(s.actions)]
-            .iter()
-            .enumerate()
-        {
-            def_sites.push(CodeSite {
-                code: r.body,
-                kind: BodyKind::Turn,
-                param_arity: r.params.len,
-                result_arity: ResultArity::Zero,
-                table: "actions",
-                row: (s.actions.0 + li) as u32,
-                field: "body",
-                owner_slot: None,
-                writes: Some(r.writes),
-            });
-        }
-        for (li, r) in plan.args[crate::pic::DefSlices::range(s.args)]
-            .iter()
-            .enumerate()
-        {
-            def_sites.push(CodeSite {
-                code: r.expr,
-                kind: BodyKind::Expr,
-                param_arity: 0,
-                result_arity: ResultArity::One,
-                table: "args",
-                row: (s.args.0 + li) as u32,
-                field: "expr",
-                owner_slot: None,
-                writes: None,
-            });
-        }
-        for li in 0..crate::pic::DefSlices::len(s.bindings) {
-            let abs = s.bindings.0 + li;
-            let r = plan.bindings.get(abs).expect("in bounds");
-            def_sites.push(CodeSite {
-                code: r.expr,
-                kind: BodyKind::Expr,
-                param_arity: 0,
-                result_arity: ResultArity::One,
-                table: "bindings",
-                row: abs as u32,
-                field: "expr",
-                owner_slot: None,
-                writes: None,
-            });
-        }
-        for (li, r) in plan.component_event_bindings
-            [crate::pic::DefSlices::range(s.component_event_bindings)]
-        .iter()
-        .enumerate()
-        {
-            if r.has_guard {
-                def_sites.push(CodeSite {
-                    code: r.guard_expr,
-                    kind: BodyKind::Expr,
-                    param_arity: 0,
-                    result_arity: ResultArity::One,
-                    table: "component_event_bindings",
-                    row: (s.component_event_bindings.0 + li) as u32,
-                    field: "guard_expr",
-                    owner_slot: None,
-                    writes: None,
-                });
-            }
-        }
-        for site in def_sites {
-            let summary = verify_site_in_def(&plan, def_id, &s, imp, site, mode)?;
-            sites.push(VerifiedSite { site, summary });
-        }
-    }
-    Ok(VerifiedPlan { plan, sites })
-}
-
-fn verify_site_in_def(
-    plan: &Plan,
-    def_id: u32,
-    s: &crate::pic::DefSlices,
-    imp: &crate::pic::DefImportsTable,
-    site: CodeSite,
-    mode: VerifyMode,
-) -> Result<BodySummary, VerifyError> {
-    let code_err = |error: CodeError| VerifyError::Code {
-        table: site.table,
-        row: site.row,
-        field: site.field,
-        error,
-    };
-    crate::pic::check_code_in_def(plan, def_id, s, imp, site.code).map_err(code_err)?;
-    let bytes = plan.code_in_def(def_id, site.code);
-    // Validate allowed BodyKind, StoreSlot write footprint (def-local), Init forward reads,
-    // Record type import, and SCNF discipline within this def slice.
-    let mut r = Reader::new(bytes);
-    let mut reads_slots = false;
-    let mut may_trap = false;
-    let mut has_send = false;
-    while !r.is_empty() {
-        let pc = r.position();
-        let op = Opcode::from_wire(r.u8().map_err(|_| code_err(CodeError::Truncated { pc }))?)
-            .ok_or_else(|| code_err(CodeError::Truncated { pc }))?;
-        if (op.allowed_kinds() & site.kind.bit()) == 0 {
-            return Err(VerifyError::DisallowedOpcode {
-                table: site.table,
-                row: site.row,
-                field: site.field,
-                pc,
-                op,
-                kind: site.kind,
-            });
-        }
-        let mut args = [0u32; 3];
-        for (slot, operand) in op.operands().iter().enumerate() {
-            args[slot] = match operand {
-                Operand::U8 | Operand::Enum(_) => {
-                    u32::from(r.u8().map_err(|_| code_err(CodeError::Truncated { pc }))?)
-                }
-                Operand::U16 => {
-                    u32::from(r.u16().map_err(|_| code_err(CodeError::Truncated { pc }))?)
-                }
-                Operand::U32 | Operand::Str | Operand::Idx(_) => {
-                    r.u32().map_err(|_| code_err(CodeError::Truncated { pc }))?
-                }
-                Operand::F64 => {
-                    let _ = r.f64().map_err(|_| code_err(CodeError::Truncated { pc }))?;
-                    0
-                }
-            };
-        }
-        match op {
-            Opcode::LoadSlot => {
-                reads_slots = true;
-                if site.kind == BodyKind::Init {
-                    if let Some(self_slot) = site.owner_slot {
-                        if args[0] >= self_slot {
-                            return Err(VerifyError::InitForwardSlot {
-                                slot: self_slot,
-                                read: args[0],
-                                pc,
-                            });
+        let collect = |bytes: &[u8], out: &mut Vec<(usize, usize)>| {
+            let mut r = Reader::new(bytes);
+            while !r.is_empty() {
+                let pc = r.position();
+                let Ok(b) = r.u8() else { break };
+                let Some(op) = Opcode::from_wire(b) else {
+                    break;
+                };
+                for (oi, operand) in op.operands().iter().enumerate() {
+                    let val = match operand {
+                        Operand::U8 | Operand::Enum(_) => r.u8().ok().map(u32::from),
+                        Operand::U16 => r.u16().ok().map(u32::from),
+                        Operand::U32 | Operand::Str | Operand::Idx(_) => r.u32().ok(),
+                        Operand::F64 => r.f64().ok().map(|_| 0),
+                    };
+                    let Some(v) = val else { return };
+                    if oi == 0 {
+                        if op == Opcode::LoadSlot && (v as usize) < n_slots {
+                            out.push((v as usize, pc));
+                        } else if op == Opcode::LoadDerive && (v as usize) < n_derives {
+                            out.push((n_slots + v as usize, pc));
                         }
                     }
                 }
             }
-            Opcode::LoadParam => {
-                if args[0] >= site.param_arity {
-                    return Err(VerifyError::BadParamIndex {
-                        table: site.table,
-                        row: site.row,
-                        field: site.field,
-                        pc,
-                        index: args[0],
-                        arity: site.param_arity,
+        };
+
+        for (li, row) in plan.slots[DefSlices::range(s.slots)].iter().enumerate() {
+            if row.owner.is_none() && !row.late {
+                collect(plan.code_in_def(def_id, row.init), &mut edges[li]);
+            }
+        }
+        for (li, row) in plan.derives[DefSlices::range(s.derives)].iter().enumerate() {
+            collect(plan.code_in_def(def_id, row.body), &mut edges[n_slots + li]);
+        }
+
+        // 1. Check every Init slot: transitive DFS must be acyclic, never reach a SlotParam derive,
+        //    and never reach any slot >= self_slot.
+        let mut color = vec![0u8; total];
+        for (slot_i, slot_row) in plan.slots[DefSlices::range(s.slots)].iter().enumerate() {
+            if slot_row.owner.is_some() || slot_row.late {
+                continue;
+            }
+            color.fill(0);
+            let mut stack: Vec<(usize, usize, usize)> = vec![(slot_i, 0, 0)];
+            color[slot_i] = 1;
+            while let Some((node, edge_i, origin_pc)) = stack.last_mut() {
+                let u = *node;
+                if *edge_i == edges[u].len() {
+                    color[u] = 2;
+                    stack.pop();
+                    continue;
+                }
+                let (v, pc) = edges[u][*edge_i];
+                *edge_i += 1;
+                let use_pc = if u == slot_i { pc } else { *origin_pc };
+                if v >= n_slots {
+                    let d_idx = v - n_slots;
+                    if plan.derives[s.derives.0 + d_idx].kind == DeriveKind::SlotParam {
+                        return Err(VerifyError::InitReadsSlotParam {
+                            def_id,
+                            slot: slot_i as u32,
+                            derive: d_idx as u32,
+                            pc: use_pc,
+                        });
+                    }
+                } else if v >= slot_i {
+                    return Err(VerifyError::InitForwardSlot {
+                        slot: slot_i as u32,
+                        read: v as u32,
+                        pc: use_pc,
                     });
                 }
-            }
-            Opcode::StoreSlot => {
-                may_trap = true;
-                let ok = site.writes.is_some_and(|range| {
-                    let st = s.writes.0 + range.start as usize;
-                    let en = st + range.len as usize;
-                    plan.writes
-                        .get(st..en)
-                        .is_some_and(|rows| rows.iter().any(|w| w.slot.0 == args[0]))
-                });
-                if !ok {
-                    return Err(VerifyError::UndeclaredWrite {
-                        table: site.table,
-                        row: site.row,
-                        field: site.field,
-                        pc,
-                        slot: args[0],
-                    });
+                match color[v] {
+                    0 => {
+                        color[v] = 1;
+                        stack.push((v, 0, use_pc));
+                    }
+                    1 => {
+                        let (node_kind, index) = if v < n_slots {
+                            ("slot", v as u32)
+                        } else {
+                            ("derive", (v - n_slots) as u32)
+                        };
+                        return Err(VerifyError::InitCycle {
+                            def_id,
+                            node_kind,
+                            index,
+                        });
+                    }
+                    _ => {}
                 }
             }
-            Opcode::Send => {
-                has_send = true;
-                may_trap = true;
-                let local_slot = plan.mutations[s.mutations.0 + args[0] as usize].slot.0;
-                let ok = site.writes.is_some_and(|range| {
-                    let st = s.writes.0 + range.start as usize;
-                    let en = st + range.len as usize;
-                    plan.writes
-                        .get(st..en)
-                        .is_some_and(|rows| rows.iter().any(|w| w.slot.0 == local_slot))
-                });
-                if !ok {
-                    return Err(VerifyError::UndeclaredWrite {
-                        table: site.table,
-                        row: site.row,
-                        field: site.field,
-                        pc,
-                        slot: local_slot,
-                    });
+        }
+
+        // 2. Check context-default derives (DeriveKind::Context) for derive/slot cycles too.
+        color.fill(0);
+        for (di, d_row) in plan.derives[DefSlices::range(s.derives)].iter().enumerate() {
+            if d_row.kind != DeriveKind::Context {
+                continue;
+            }
+            let start = n_slots + di;
+            if color[start] != 0 {
+                continue;
+            }
+            let mut stack: Vec<(usize, usize)> = vec![(start, 0)];
+            color[start] = 1;
+            while let Some((u, edge_i)) = stack.last_mut() {
+                let cur = *u;
+                if *edge_i == edges[cur].len() {
+                    color[cur] = 2;
+                    stack.pop();
+                    continue;
+                }
+                let (v, _) = edges[cur][*edge_i];
+                *edge_i += 1;
+                match color[v] {
+                    0 => {
+                        color[v] = 1;
+                        stack.push((v, 0));
+                    }
+                    1 => {
+                        let (node_kind, index) = if v < n_slots {
+                            ("slot", v as u32)
+                        } else {
+                            ("derive", (v - n_slots) as u32)
+                        };
+                        return Err(VerifyError::InitCycle {
+                            def_id,
+                            node_kind,
+                            index,
+                        });
+                    }
+                    _ => {}
                 }
             }
-            Opcode::Record => {
-                let global_ty = if def_id == 0 {
-                    args[0]
-                } else {
-                    imp.resolve(plan, ImportKind::Type, args[0])
-                        .ok_or_else(|| {
-                            code_err(CodeError::BadIndex {
-                                pc,
-                                table: "types",
-                                index: args[0],
-                            })
-                        })?
-                };
-                if plan.types[global_ty as usize].kind != TypeKind::Record {
-                    return Err(VerifyError::NonRecordType {
-                        table: site.table,
-                        row: site.row,
-                        field: site.field,
-                        pc,
-                        ty: args[0],
-                    });
-                }
-            }
-            Opcode::CollectionWrite => {
-                may_trap = true;
-                let cw = &plan.collection_writes[s.collection_writes.0 + args[0] as usize];
-                let col_global = if def_id == 0 {
-                    cw.collection.0
-                } else {
-                    imp.resolve(plan, ImportKind::Collection, cw.collection.0)
-                        .ok_or(VerifyError::BadCollectionWrite {
-                            table: site.table,
-                            row: site.row,
-                            field: site.field,
-                            pc,
-                            site: args[0] as u16,
-                        })?
-                };
-                if plan
-                    .collections
-                    .get(col_global as usize)
-                    .is_none_or(|c| c.authority != crate::CollectionAuthority::Origin)
-                {
-                    return Err(VerifyError::BadCollectionWrite {
-                        table: site.table,
-                        row: site.row,
-                        field: site.field,
-                        pc,
-                        site: args[0] as u16,
-                    });
-                }
-            }
-            Opcode::AbortTurn | Opcode::StoreLocal | Opcode::Div | Opcode::Rem | Opcode::Unwrap => {
-                may_trap = true;
-            }
-            _ => {}
         }
     }
-    let is_scnf = match check_scnf_bytes(plan, bytes) {
-        Ok(_) => true,
-        Err(error) => {
-            if mode == VerifyMode::Strict {
-                return Err(VerifyError::NonScnf {
-                    table: site.table,
-                    row: site.row,
-                    field: site.field,
-                    error,
-                });
-            }
-            false
-        }
-    };
-    Ok(BodySummary {
-        reads_slots,
-        may_trap,
-        has_send,
-        is_trivial_literal_or_load: false,
-        is_scnf,
-        max_stack: 0,
-        max_locals: 0,
-    })
+    Ok(())
 }

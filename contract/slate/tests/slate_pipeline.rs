@@ -679,8 +679,8 @@ export component Badge(label: str):
     let manifest = EnvelopeManifest::from_plan(&plan1);
     assert!(manifest.components.iter().any(|c| c.name == "Badge"));
 
-    let header_sha1 = artifact_sha256(&plan1, 1);
-    let badge_sha1 = artifact_sha256(&plan1, 2);
+    let header_sha1 = artifact_sha256(&plan1, 1).unwrap();
+    let badge_sha1 = artifact_sha256(&plan1, 2).unwrap();
 
     // Edit ONLY `badge.contract`'s private body (keep `export component Badge(label: str)` intact!)
     ws.insert(
@@ -726,8 +726,8 @@ export component Badge(label: str):
     );
 
     // Untouched `Header` def's `artifact_sha256` MUST be 100% invariant (zero ancestor cascade)!
-    let header_sha2 = artifact_sha256(&inc_plan, 1);
-    let badge_sha2 = artifact_sha256(&inc_plan, 2);
+    let header_sha2 = artifact_sha256(&inc_plan, 1).unwrap();
+    let badge_sha2 = artifact_sha256(&inc_plan, 2).unwrap();
     assert_eq!(
         header_sha1, header_sha2,
         "untouched Header def artifact_sha256 must not cascade on Badge leaf edit"

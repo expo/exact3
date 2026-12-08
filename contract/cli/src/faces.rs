@@ -49,6 +49,8 @@ pub fn type_text(plan: &Plan, ty: TypesId) -> String {
     let elem = || row.elem.map_or_else(|| "?".into(), |e| type_text(plan, e));
     match row.kind {
         TypeKind::Number => "number".into(),
+        TypeKind::Int => "int".into(),
+        TypeKind::Float => "float".into(),
         TypeKind::Bool => "bool".into(),
         TypeKind::String => "string".into(),
         TypeKind::Unit => "unit".into(),

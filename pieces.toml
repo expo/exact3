@@ -115,6 +115,7 @@ grow = [
   [5, "Handle Opcode::LoadEnv across web expression/lowering/route tables (LLP 1228.002 S2)."],
   [1085, "Delete idref.rs plan.encode() round-trip, add Format-7 PIC memoized static HTML + byte-bounded top-level sibling ES factories (web/src/pic_factories.rs), and W10 scaling gate tests (LLP 1228.002 S3)."],
   [207, "Split web/src/resource.rs and web/src/lib.rs below 1,200 lines and pass explicit CompileOverlays without TLS (P12, LLP 1229.004 D3.3)."],
+  [89, "Handle optional Format-7 opcodes, TypeKind::{Int, Float}, and CfgStmtKind/CfgExprKind variants in web lowering and route scanners (LLP 1229.003 D1/D3)."],
 ]
 
 [[piece]]
@@ -380,6 +381,7 @@ grow = [
   [137, "Port engine/core-regions, core-plan (with zero-BTreeMap StaticView on hello paths), core-engine, and interim onto Format-7 pre-order view stream (LLP 1228.002 S1)."],
   [2606, "Add W3 engine/core-frames-api (RootOnlyHost ZST), link-isolated core-eval::frame_ops, PIC-native FrameArena (def_imports, SlotFill code_owner_def, dual ReadDomain, reactive ContextEnv, S4b Slice 2 lifecycle, Mode-1 PIC admission; LLP 1228.002 S2 / LLP 1227.003 D2-D3), and terminal-surface host_facts isolation guard."],
   [51, "Split engine/core-plan files below 1,200 lines and add Compiled::with_refusal_in / Interim::new_in for explicit CompileCtx (P12, LLP 1229.004 D3.3)."],
+  [172, "Split baked vs OTA PlanCodec verification, isolate StaticView to root DefSlices, add Mode-1 display-string relocation parity in core-link/core-eval, and handle TypeKind::{Int, Float} in core-data (LLP 1229.003 D2)."],
 ]
 
 [[piece]]
@@ -1128,6 +1130,7 @@ grow = [
   [1, "Gate android/session runtime_vector behind runtime-vector feature on Android so hello pays 0 B (P9, LLP 1210.000)."],
   [46, "Cut over android/session off interim onto CoreEngine with product-selected const-generic boot and Erased engine adapter (Wave 5D-1)."],
   [16, "Pass product-specialized PlanCodec decode entry into Android session app_create_with (LLP 1228.000 D3.1)."],
+  [40, "Route Android OTA delivery app opens through fail-closed app_create_ota_with and PlanCodec::decode_and_verify_ota (LLP 1229.003 D2.1)."],
 ]
 
 [[piece]]
@@ -1179,6 +1182,7 @@ grow = [
   [243, "Add opt-in release fault capture, offline sidecar symbolication, and bounded RUM/game field telemetry (LLP 1209.004 D1, D3)."],
   [558, "Add shared session-scoped HostSession controller, unified DeliveryBootstrap schema, and streaming metadata/blob staging per LLP 1172.014 and LLP 1193."],
   [38, "Parse the embedded bootstrap at launch without the wall clock, share the crash marker through a slot the session does not own, and sample the activation clock after verification, per LLP 1172.014."],
+  [119, "Refuse PROVISIONAL_V7_DIGEST on release delivery channels, fail closed on empty Mode-1 linked_body_digests, and preflight staged Format-7 *.plan assets at activation and recovery (LLP 1229.003 D1.1/D2.4)."],
 ]
 
 [[piece]]
@@ -1262,4 +1266,19 @@ grow = [
   [5693, "Add exact-sdui-tui pure-Rust Terminal UI SDUI host, Braille/2D-math/diagram leaves, inline scrollback transcript, HTTP/push client, and runnable showcase client (LLP 1210.000, LLP 1211)."],
   [223, "Polish exact-sdui-tui live demo: decode /api/widget/math-diagram JSON into MathBox/VectorRecord, auto-reconnect PushStream with compact epoch badge, collapse empty degraded island shells, and size row button children intrinsically (LLP 1210.000, LLP 1211)."],
   [139, "Delete :: prefix stripping in sdui/server, switch EnvelopeManifest and compile_plan_to_screen onto explicit sdui_exports + transitive closure_sha256 + COMPONENT_FRAMES capability fencing (LLP 1228.002 S3)."],
+  [2, "Handle TypeKind::{Int, Float} and Result digest returns in sdui/server/src/sdk.rs (LLP 1229.003 D2.4)."],
 ]
+
+[[piece]]
+path = "plan/src/pic"
+check = "cargo test -p exact-plan --test pic_component_abi"
+seeded = "cargo test -p exact-plan --test llp1229_003_security s1b_crafted_pic_plans_are_refused"
+interface = "plan/src/pic/mod.rs"
+ceiling = 1520
+
+[[piece]]
+path = "plan/src/v7"
+check = "cargo test -p exact-plan"
+seeded = "cargo test -p exact-plan --test llp1229_003_security"
+interface = "plan/src/v7/verify.rs"
+ceiling = 7500

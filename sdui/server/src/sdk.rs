@@ -121,7 +121,8 @@ impl EnvelopeManifest {
                         action_set.insert(aname.to_owned());
                     }
                 }
-                let closure = exact_plan::digests::closure_sha256(plan, def_id);
+                let closure =
+                    exact_plan::digests::closure_sha256(plan, def_id).unwrap_or([0xffu8; 32]);
                 let mut hash_buf = Vec::new();
                 hash_buf.extend_from_slice(b"PIC_COMP:");
                 hash_buf.extend_from_slice(name.as_bytes());
@@ -363,7 +364,8 @@ impl EnvelopeManifest {
 fn plan_type_name(plan: &Plan, ty: TypesId) -> String {
     let row = plan.type_(ty);
     match row.kind {
-        TypeKind::Number => "number".into(),
+        TypeKind::Number | TypeKind::Float => "number".into(),
+        TypeKind::Int => "int".into(),
         TypeKind::Bool => "bool".into(),
         TypeKind::String => "string".into(),
         TypeKind::Unit => "unit".into(),

@@ -6,9 +6,9 @@ use crate::boot::{Launch, LaunchOwner, PriorTermination};
 use crate::directory::Directory;
 use crate::record::{self, BootRecord, Release, SignedStage, Stage, TrustCheckpoint, TrustRecord};
 use crate::{
-    blob_index, check_envelope, verify_blob, verify_head, ActiveRelease, BinaryEnvelope, Blob,
-    BlobDigest, BundleManifest, EmbeddedAssets, EmbeddedBundle, Error, Generation,
-    QuarantinedRelease, ReleaseId, Result, Schema, SignedUpdate,
+    blob_index, check_envelope, preflight_plan_for_envelope, transfer_blob, verify_blob,
+    verify_head, ActiveRelease, BinaryEnvelope, Blob, BlobDigest, BundleManifest, EmbeddedAssets,
+    EmbeddedBundle, Error, Generation, QuarantinedRelease, ReleaseId, Result, Schema, SignedUpdate,
 };
 use exact_trust::{
     sha256_bytes, verify_release, verify_root_chain, FreshnessPolicy, RingEd25519Verifier,
@@ -492,6 +492,17 @@ impl Delivery {
         if !self.inspect_blobs(&manifest)?.is_empty() {
             return Err(Error::MissingBlobs);
         }
+        if self.envelope.plan_format == exact_plan::FORMAT_VERSION {
+            for (name, blob) in manifest.assets.entries() {
+                if name.ends_with(".plan") {
+                    let file = open_blob(&self.root, blob.sha256)?.ok_or(Error::MissingBlobs)?;
+                    let mut plan_bytes =
+                        Vec::with_capacity(usize::try_from(blob.bytes).unwrap_or(0).min(16 << 20));
+                    transfer_blob(file, blob, &mut plan_bytes)?;
+                    preflight_plan_for_envelope(&plan_bytes, &self.envelope)?;
+                }
+            }
+        }
         let repair = before.selection() == ActiveRelease::Staged(id);
         let fallback = if repair {
             None
@@ -937,6 +948,17 @@ impl Delivery {
         }
         if !self.inspect_blobs(&manifest)?.is_empty() {
             return Err(Error::MissingBlobs);
+        }
+        if self.envelope.plan_format == exact_plan::FORMAT_VERSION {
+            for (name, blob) in manifest.assets.entries() {
+                if name.ends_with(".plan") {
+                    let file = open_blob(&self.root, blob.sha256)?.ok_or(Error::MissingBlobs)?;
+                    let mut plan_bytes =
+                        Vec::with_capacity(usize::try_from(blob.bytes).unwrap_or(0).min(16 << 20));
+                    transfer_blob(file, blob, &mut plan_bytes)?;
+                    preflight_plan_for_envelope(&plan_bytes, &self.envelope)?;
+                }
+            }
         }
         #[cfg(test)]
         if let Some(hook) = &self.hooks.after_recovery_blobs {

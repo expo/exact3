@@ -143,6 +143,7 @@ fn fragment_sources(
             | O::FailureResource
             | O::FailureMutation => (0, Some(FragmentSources::raw(true))),
             O::Number
+            | O::Int
             | O::Bool
             | O::None
             | O::Unit
@@ -190,13 +191,20 @@ fn fragment_sources(
             }
             O::Map => (1, Some(FragmentSources::raw(true))),
             O::Field | O::Some | O::Unwrap | O::Filter => (1, None),
-            O::Neg | O::Not => (1, Some(FragmentSources::default())),
+            O::Neg | O::I53Neg | O::IntToFloat | O::FloatToInt | O::Not => {
+                (1, Some(FragmentSources::default()))
+            }
             O::Concat => (2, None),
             O::Add
             | O::Sub
             | O::Mul
             | O::Div
             | O::Rem
+            | O::I53Add
+            | O::I53Sub
+            | O::I53Mul
+            | O::I53Div
+            | O::I53Rem
             | O::Eq
             | O::Ne
             | O::Lt
@@ -209,21 +217,23 @@ fn fragment_sources(
             ),
             O::List => (id as usize, None),
             O::NativeProps => (id as usize * 2, None),
-            O::JumpIfFalse | O::Pop | O::Send | O::Command => {
+            O::JumpIfFalse | O::Pop | O::Send | O::Command | O::Emit => {
                 let arity = match op.op {
                     O::Send => op.args[2],
-                    O::Command => op.args[1],
+                    O::Command | O::Emit => op.args[1],
                     _ => 1,
                 };
                 values.truncate(values.len().checked_sub(arity as usize)?);
                 (0, None)
             }
             O::Jump | O::JumpIfNone | O::Refresh | O::AbortTurn => (0, None),
-            O::StoreLocal => {
+            O::StoreLocal | O::StoreSessionSlot => {
                 values.truncate(values.len().checked_sub(1)?);
                 (0, None)
             }
-            O::CollectionStatus | O::LoadEnv => (0, Some(FragmentSources::default())),
+            O::CollectionStatus | O::LoadEnv | O::LoadSessionSlot => {
+                (0, Some(FragmentSources::default()))
+            }
             O::CollectionWrite => (1, Some(FragmentSources::default())),
         };
         let first = values.len().checked_sub(arity)?;

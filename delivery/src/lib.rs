@@ -47,7 +47,18 @@ mod assets;
 pub type BlobDigest = [u8; 32];
 pub type Result<T> = std::result::Result<T, Error>;
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+/// OTA plan admission mode carried by [`BinaryEnvelope`] (`LLP 1227.001` D4a, `LLP 1229.003` D2.4).
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AdmissionMode {
+    /// Mode-1 exact-body admission over display-relocated normalized bodies (default).
+    #[default]
+    ExactBody,
+    /// Mode-2 on-device `VerifiedPlan::verify` admission.
+    Mode2Verified,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct BinaryEnvelope {
     pub target: String,
     pub runtime_abi: u32,
@@ -56,6 +67,20 @@ pub struct BinaryEnvelope {
     pub linked_capabilities: BTreeSet<String>,
     pub min_schema_version: u32,
     pub embedded_bundle_id: String,
+    /// Pre-release staging/dev opt-in allowing `PROVISIONAL_V7_DIGEST` plans (`LLP 1229.003` D1.1).
+    /// Always `false` in production release channels.
+    #[serde(default)]
+    pub allow_provisional_v7: bool,
+    /// Admission contract for candidate plans (`ExactBody` defaults legacy envelopes fail-closed).
+    #[serde(default)]
+    pub admission_mode: AdmissionMode,
+    /// Mode-1 linked normalized body SHA-256 digests (`LLP 1227.001` D4a, `LLP 1229.003` D2.4).
+    /// Empty set is treated as refuse-all in `ExactBody` mode!
+    #[serde(default)]
+    pub linked_body_digests: BTreeSet<BlobDigest>,
+    /// Optional baked region-link SHA-256 digest checked during Mode-1 preflight.
+    #[serde(default)]
+    pub region_link_digest: Option<BlobDigest>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -399,6 +424,7 @@ impl DeliveryBootstrap {
                     .embedded_bundle_id
                     .clone()
                     .unwrap_or_else(|| format!("{}:{}", self.domain, self.channel)),
+                ..BinaryEnvelope::default()
             },
             embedded_schema,
             embedded_assets,
@@ -494,6 +520,101 @@ fn check_envelope(manifest: &BundleManifest, envelope: &BinaryEnvelope) -> Resul
         ));
     }
     Ok(())
+}
+
+/// Inspect raw Format-7 `plan_bytes` against `envelope`'s channel policy (`LLP 1229.003` D1.1):
+/// refuses `PROVISIONAL_V7_DIGEST` fail-closed unless `envelope.allow_provisional_v7` is set.
+pub fn check_plan_channel_policy(plan_bytes: &[u8], envelope: &BinaryEnvelope) -> Result<()> {
+    if plan_bytes.len() < 16 || &plan_bytes[0..4] != exact_plan::MAGIC {
+        return Err(Error::Envelope("invalid plan magic".into()));
+    }
+    let version = u32::from_le_bytes(plan_bytes[4..8].try_into().unwrap());
+    let digest = u64::from_le_bytes(plan_bytes[8..16].try_into().unwrap());
+    if version == 7 && digest == exact_plan::PROVISIONAL_V7_DIGEST && !envelope.allow_provisional_v7
+    {
+        return Err(Error::Envelope(
+            "provisional pre-freeze Format-7 plan refused by release delivery channel".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Compute the set of Mode-1 normalized display-relocated body SHA-256 digests for `plan`
+/// (`LLP 1229.003` D2.4, shared with `mode1_sha256` and `engine/core-link`).
+pub fn collect_mode1_body_digests(plan: &exact_plan::Plan) -> Result<BTreeSet<BlobDigest>> {
+    let analysis = exact_plan::digests::analyze_display_sinks(plan)
+        .map_err(|e| Error::Envelope(format!("display-sink analysis failed: {e}")))?;
+    let imports = if plan.pic_defs.is_empty() {
+        vec![exact_plan::pic::DefImportsTable::default()]
+    } else {
+        exact_plan::pic::build_imports_index(plan)
+            .map_err(|e| Error::Envelope(format!("invalid PIC imports: {e}")))?
+    };
+    let mut digests = BTreeSet::new();
+    for def_id in 0..plan.def_count() {
+        let s = exact_plan::pic::DefSlices::of(plan, def_id)
+            .ok_or_else(|| Error::Envelope(format!("invalid def_id {def_id}")))?;
+        let imp = &imports[def_id as usize];
+        let mut site_err: Option<Error> = None;
+        plan.each_code_site_in_def(def_id, &s, &mut |site| {
+            if site_err.is_some() || site.code.len == 0 {
+                return;
+            }
+            match exact_plan::digests::normalize_site_for_mode1(
+                plan, def_id, &s, imp, site, &analysis,
+            ) {
+                Ok(reloc) => {
+                    digests.insert(sha256_bytes(&reloc.normalized_bytes));
+                }
+                Err(e) => {
+                    site_err = Some(Error::Envelope(format!(
+                        "mode1 body normalization failed: {e}"
+                    )));
+                }
+            }
+        });
+        if let Some(err) = site_err {
+            return Err(err);
+        }
+    }
+    Ok(digests)
+}
+
+/// Fail-closed Mode-1 / Mode-2 OTA plan preflight against `envelope` (`LLP 1227.001` D4a, `LLP 1229.003` D1.1 / D2.4):
+/// 1. Refuses `PROVISIONAL_V7_DIGEST` unless `envelope.allow_provisional_v7` is set;
+/// 2. Decodes `plan_bytes` via `Plan::decode`;
+/// 3. In `AdmissionMode::ExactBody`, treats empty `envelope.linked_body_digests` as refuse-all
+///    and requires every normalized display-relocated body digest in the candidate plan to be
+///    present in `envelope.linked_body_digests`;
+/// 4. In `AdmissionMode::Mode2Verified`, runs full on-device `VerifiedPlan::verify`.
+pub fn preflight_plan_for_envelope(plan_bytes: &[u8], envelope: &BinaryEnvelope) -> Result<()> {
+    check_plan_channel_policy(plan_bytes, envelope)?;
+    let plan = exact_plan::Plan::decode(plan_bytes)
+        .map_err(|e| Error::Envelope(format!("plan decode refused: {e}")))?;
+    match envelope.admission_mode {
+        AdmissionMode::ExactBody => {
+            if envelope.linked_body_digests.is_empty() {
+                return Err(Error::Envelope(
+                    "Mode-1 exact-body admission refused: empty linked_body_digests".into(),
+                ));
+            }
+            let candidate_digests = collect_mode1_body_digests(&plan)?;
+            for digest in candidate_digests {
+                if !envelope.linked_body_digests.contains(&digest) {
+                    return Err(Error::Envelope(format!(
+                        "Mode-1 exact-body admission refused: unlinked body digest {}",
+                        encode_hex(digest)
+                    )));
+                }
+            }
+            Ok(())
+        }
+        AdmissionMode::Mode2Verified => {
+            exact_plan::VerifiedPlan::verify(plan, exact_plan::VerifyMode::Strict)
+                .map_err(|e| Error::Envelope(format!("Mode-2 plan verification refused: {e:?}")))?;
+            Ok(())
+        }
+    }
 }
 
 pub(crate) fn blob_index<'a>(

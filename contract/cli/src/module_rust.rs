@@ -100,7 +100,8 @@ fn rust_type(plan: &Plan, ty: TypesId) -> Result<String, String> {
     let row = &plan.types[ty.0 as usize];
     let elem = || rust_type(plan, row.elem.ok_or("a type with no element")?);
     Ok(match row.kind {
-        TypeKind::Number => "::core::primitive::f64".into(),
+        TypeKind::Number | TypeKind::Float => "::core::primitive::f64".into(),
+        TypeKind::Int => "::core::primitive::i64".into(),
         TypeKind::Bool => "::core::primitive::bool".into(),
         TypeKind::String => "::std::string::String".into(),
         TypeKind::Option => format!("::core::option::Option<{}>", elem()?),

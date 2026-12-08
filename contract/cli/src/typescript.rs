@@ -43,7 +43,7 @@ pub fn typescript_exporting(
     for (i, row) in plan.types.iter().enumerate() {
         write!(out, "type T{i} = ").unwrap();
         match row.kind {
-            TypeKind::Number => out.push_str("number"),
+            TypeKind::Number | TypeKind::Int | TypeKind::Float => out.push_str("number"),
             TypeKind::Bool => out.push_str("boolean"),
             TypeKind::String => out.push_str(&string_type(plan, row)),
             TypeKind::Unit => out.push_str("null"),
@@ -432,7 +432,7 @@ impl Table for Plan {
     fn node<'a>(&'a self, ty: &'a TypesId) -> Option<Node<'a, TypesId>> {
         let row = &self.types[ty.0 as usize];
         Some(match row.kind {
-            TypeKind::Number => Node::Number,
+            TypeKind::Number | TypeKind::Int | TypeKind::Float => Node::Number,
             TypeKind::Bool => Node::Bool,
             TypeKind::String => Node::String(
                 (row.fields.iter())

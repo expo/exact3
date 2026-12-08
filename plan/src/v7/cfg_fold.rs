@@ -8,7 +8,7 @@
 use alloc::{boxed::Box, vec, vec::Vec};
 
 use crate::asm::Asm;
-use crate::scnf::{decode_insts, resolve_target, Inst, ScnfError};
+use crate::scnf::{decode_insts, resolve_target, Inst, ScnfError, MAX_CFG_DEPTH};
 use crate::{
     Code, DerivesId, MutationsId, Opcode, Plan, ResourcesId, SlotsId, Stdlib, StrId, TypesId,
 };
@@ -83,6 +83,10 @@ pub enum CfgStmtKind {
     StoreLocal(u32, u16, CfgExpr),
     /// `StoreSlot`: `(slot, value)`.
     StoreSlot(SlotsId, CfgExpr),
+    /// `StoreSessionSlot`: `(slot_or_import, value)`.
+    StoreSessionSlot(u32, CfgExpr),
+    /// `Emit`: `(event_idx, args)`.
+    Emit(u16, Vec<CfgExpr>),
     /// `Send`: `(mutation, source, args)`.
     Send(MutationsId, StrId, Vec<CfgExpr>),
     /// `Command`: `(name, args)`.
@@ -119,6 +123,8 @@ impl CfgExpr {
 pub enum CfgExprKind {
     /// Numeric literal.
     Number(f64),
+    /// Exact `i53` integer literal (`LLP 1229.001` D3).
+    Int(i64),
     /// Boolean literal.
     Bool(bool),
     /// String pool literal.
@@ -129,6 +135,8 @@ pub enum CfgExprKind {
     Unit,
     /// Pre-turn state slot load.
     LoadSlot(SlotsId),
+    /// Shared root session slot load (`LLP 1229.003` D3.3).
+    LoadSessionSlot(u32),
     /// Derived value load.
     LoadDerive(DerivesId),
     /// Resource value load.
@@ -161,9 +169,11 @@ pub enum CfgExprKind {
     UnwrappedValue,
     /// Record field projection: `(base, index)`.
     Field(Box<CfgExpr>, u16),
-    /// Unary operator (`Neg` or `Not`).
+    /// Unary operator (`Neg`, `Not`, `I53Neg`, `IntToFloat`).
     Unary(Opcode, Box<CfgExpr>),
-    /// Binary operator (`Add`..`Ge`, `Concat`).
+    /// Checked float-to-int conversion (`0 = trunc`, `1 = round`, `2 = floor`).
+    FloatToInt(u8, Box<CfgExpr>),
+    /// Binary operator (`Add`..`Ge`, `Concat`, `I53Add`..`I53Rem`).
     Binary(Opcode, Box<CfgExpr>, Box<CfgExpr>),
     /// Record literal: `(ty, fields)`.
     Record(TypesId, Vec<CfgExpr>),
@@ -290,7 +300,7 @@ impl SeqState {
     }
 
     fn pop_n(&mut self, n: usize, pc: usize) -> Result<Vec<CfgExpr>, ScnfError> {
-        let mut rev = Vec::with_capacity(n);
+        let mut rev = Vec::with_capacity(n.min(self.height()));
         for _ in 0..n {
             rev.push(self.pop(pc)?);
         }
@@ -349,9 +359,10 @@ impl SeqState {
 }
 
 struct Folder<'a> {
-    plan: &'a Plan,
+    resolve_record_arity: &'a dyn Fn(u32) -> Option<usize>,
     insts: &'a [Inst],
     local_uses: Vec<LocalUse>,
+    active_locals: Vec<ActiveLocal>,
     callback_depth: u32,
 }
 
@@ -371,6 +382,7 @@ impl Folder<'_> {
         resolve_target(self.insts, pc, target, limit)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn check_arms(
         pc: usize,
         cur_h: usize,
@@ -379,7 +391,41 @@ impl Folder<'_> {
         else_l: usize,
         then_has_res: bool,
         else_has_res: bool,
+        then_aborted: bool,
+        else_aborted: bool,
     ) -> Result<bool, ScnfError> {
+        if then_aborted && else_aborted {
+            if cur_h != 0 {
+                return Err(ScnfError::StatementBranchNonZeroEntry { pc, height: cur_h });
+            }
+            return Ok(false);
+        }
+        if then_aborted {
+            if else_l != expected_locals {
+                return Err(ScnfError::ArmLocalMismatch {
+                    pc,
+                    then_locals: expected_locals,
+                    else_locals: else_l,
+                });
+            }
+            if !else_has_res && cur_h != 0 {
+                return Err(ScnfError::StatementBranchNonZeroEntry { pc, height: cur_h });
+            }
+            return Ok(else_has_res);
+        }
+        if else_aborted {
+            if then_l != expected_locals {
+                return Err(ScnfError::ArmLocalMismatch {
+                    pc,
+                    then_locals: then_l,
+                    else_locals: expected_locals,
+                });
+            }
+            if !then_has_res && cur_h != 0 {
+                return Err(ScnfError::StatementBranchNonZeroEntry { pc, height: cur_h });
+            }
+            return Ok(then_has_res);
+        }
         if then_l != expected_locals || else_l != expected_locals {
             return Err(ScnfError::ArmLocalMismatch {
                 pc,
@@ -407,145 +453,166 @@ impl Folder<'_> {
         end_idx: usize,
         outer_depth: usize,
         init_expr: Option<CfgExpr>,
-        entry_locals: &[ActiveLocal],
+        depth: usize,
     ) -> Result<(CfgBlock, usize), ScnfError> {
+        if depth > MAX_CFG_DEPTH {
+            let pc = self.insts.get(start_idx).map_or(0, |i| i.pc);
+            return Err(ScnfError::CfgTooDeep { pc, depth });
+        }
         let mut st = SeqState::new(outer_depth, init_expr);
-        let mut locals = entry_locals.to_vec();
-        let entry_local_len = entry_locals.len();
+        let entry_local_len = self.active_locals.len();
 
         let mut idx = start_idx;
-        while idx < end_idx {
-            let inst = self.insts[idx];
-            let (pc, a0) = (inst.pc, inst.args[0]);
-            match inst.op {
-                Opcode::Return => return Err(ScnfError::UnreachableTail { pc }),
-                Opcode::AbortTurn => {
-                    let h = st.height();
-                    if h != outer_depth || h != 0 {
-                        return Err(ScnfError::StatementBranchNonZeroEntry { pc, height: h });
+        let result = (|| -> Result<(CfgBlock, usize), ScnfError> {
+            while idx < end_idx {
+                let inst = self.insts[idx];
+                let (pc, a0) = (inst.pc, inst.args[0]);
+                match inst.op {
+                    Opcode::Return => return Err(ScnfError::UnreachableTail { pc }),
+                    Opcode::AbortTurn => {
+                        let h = st.height();
+                        if h != outer_depth || h != 0 || self.callback_depth > 0 {
+                            return Err(ScnfError::StatementBranchNonZeroEntry { pc, height: h });
+                        }
+                        if idx + 1 < end_idx {
+                            return Err(ScnfError::UnreachableTail {
+                                pc: self.insts[idx + 1].pc,
+                            });
+                        }
+                        while st.unwind_one() {}
+                        return Ok((
+                            CfgBlock {
+                                stmts: st.stmts,
+                                result: None,
+                                aborted: true,
+                            },
+                            entry_local_len,
+                        ));
                     }
-                    if idx + 1 < end_idx {
-                        return Err(ScnfError::UnreachableTail {
-                            pc: self.insts[idx + 1].pc,
-                        });
-                    }
-                    while st.unwind_one() {}
-                    return Ok((
-                        CfgBlock {
-                            stmts: st.stmts,
-                            result: None,
-                            aborted: true,
-                        },
-                        entry_local_len,
-                    ));
-                }
-                Opcode::Jump => {
-                    return Err(ScnfError::UnexpectedJump {
-                        pc,
-                        target: a0 as usize,
-                    });
-                }
-                Opcode::JumpIfFalse => {
-                    idx = self.fold_if(idx, end_idx, &mut st, &locals)?;
-                    continue;
-                }
-                Opcode::JumpIfNone => {
-                    idx = self.fold_if_some(idx, end_idx, &mut st, &locals)?;
-                    continue;
-                }
-                Opcode::Map | Opcode::Filter => {
-                    idx = self.fold_callback(idx, end_idx, &mut st, &locals)?;
-                    continue;
-                }
-                Opcode::BindLocal => {
-                    let value = st.pop(pc)?;
-                    let slot = locals.len() as u16;
-                    let binding = self.alloc_local(slot);
-                    locals.push(ActiveLocal {
-                        binding,
-                        callback_depth: self.callback_depth,
-                    });
-                    let (os, ost) = (
-                        core::mem::take(&mut st.stack),
-                        core::mem::take(&mut st.stmts),
-                    );
-                    st.open_lets.push(OpenLet {
-                        pc,
-                        binding,
-                        slot,
-                        value,
-                        outer_stack: os,
-                        outer_stmts: ost,
-                    });
-                }
-                Opcode::DropLocal => {
-                    if locals.is_empty() {
-                        return Err(ScnfError::LocalUnderflow { pc });
-                    }
-                    if locals.len() == entry_local_len {
-                        return Err(ScnfError::LocalPrefixViolation {
+                    Opcode::Jump => {
+                        return Err(ScnfError::UnexpectedJump {
                             pc,
-                            depth: locals.len() - 1,
-                            entry_depth: entry_local_len,
+                            target: a0 as usize,
                         });
                     }
-                    locals.pop();
-                    st.close_let(pc, locals.len() as u16);
+                    Opcode::JumpIfFalse => {
+                        idx = self.fold_if(idx, end_idx, &mut st, depth + 1)?;
+                        continue;
+                    }
+                    Opcode::JumpIfNone => {
+                        idx = self.fold_if_some(idx, end_idx, &mut st, depth + 1)?;
+                        continue;
+                    }
+                    Opcode::Map | Opcode::Filter => {
+                        idx = self.fold_callback(idx, end_idx, &mut st, depth + 1)?;
+                        continue;
+                    }
+                    Opcode::BindLocal => {
+                        let value = st.pop(pc)?;
+                        let slot = self.active_locals.len() as u16;
+                        let binding = self.alloc_local(slot);
+                        self.active_locals.push(ActiveLocal {
+                            binding,
+                            callback_depth: self.callback_depth,
+                        });
+                        let (os, ost) = (
+                            core::mem::take(&mut st.stack),
+                            core::mem::take(&mut st.stmts),
+                        );
+                        st.open_lets.push(OpenLet {
+                            pc,
+                            binding,
+                            slot,
+                            value,
+                            outer_stack: os,
+                            outer_stmts: ost,
+                        });
+                    }
+                    Opcode::DropLocal => {
+                        if self.active_locals.is_empty() {
+                            return Err(ScnfError::LocalUnderflow { pc });
+                        }
+                        if self.active_locals.len() == entry_local_len {
+                            return Err(ScnfError::LocalPrefixViolation {
+                                pc,
+                                depth: self.active_locals.len() - 1,
+                                entry_depth: entry_local_len,
+                            });
+                        }
+                        self.active_locals.pop();
+                        st.close_let(pc, self.active_locals.len() as u16);
+                    }
+                    Opcode::StoreLocal => {
+                        let slot = a0 as u16;
+                        let v = st.pop(pc)?;
+                        let &active = self
+                            .active_locals
+                            .get(slot as usize)
+                            .ok_or(ScnfError::LocalUnderflow { pc })?;
+                        let info = &mut self.local_uses[active.binding as usize];
+                        info.writes = info.writes.saturating_add(1);
+                        st.stmt(pc, CfgStmtKind::StoreLocal(active.binding, slot, v));
+                    }
+                    Opcode::Pop => {
+                        let v = st.pop(pc)?;
+                        st.stmt(pc, CfgStmtKind::Pop(v));
+                    }
+                    Opcode::StoreSlot => {
+                        let v = st.pop(pc)?;
+                        st.stmt(pc, CfgStmtKind::StoreSlot(SlotsId(a0), v));
+                    }
+                    Opcode::StoreSessionSlot => {
+                        let v = st.pop(pc)?;
+                        st.stmt(pc, CfgStmtKind::StoreSessionSlot(a0, v));
+                    }
+                    Opcode::Emit => {
+                        let args = st.pop_n(inst.args[1] as usize, pc)?;
+                        let h = st.height();
+                        if h != 0 || self.callback_depth > 0 {
+                            return Err(ScnfError::StatementBranchNonZeroEntry { pc, height: h });
+                        }
+                        st.stmt(pc, CfgStmtKind::Emit(a0 as u16, args));
+                    }
+                    Opcode::Send => {
+                        let args = st.pop_n(inst.args[2] as usize, pc)?;
+                        st.stmt(
+                            pc,
+                            CfgStmtKind::Send(MutationsId(a0), StrId(inst.args[1]), args),
+                        );
+                    }
+                    Opcode::Command => {
+                        let args = st.pop_n(inst.args[1] as usize, pc)?;
+                        st.stmt(pc, CfgStmtKind::Command(StrId(a0), args));
+                    }
+                    Opcode::Refresh => st.stmt(pc, CfgStmtKind::Refresh(ResourcesId(a0))),
+                    other => {
+                        let kind = self.fold_expr_op(other, inst, &mut st)?;
+                        st.push(pc, kind);
+                    }
                 }
-                Opcode::StoreLocal => {
-                    let slot = a0 as u16;
-                    let v = st.pop(pc)?;
-                    let &active = locals
-                        .get(slot as usize)
-                        .ok_or(ScnfError::LocalUnderflow { pc })?;
-                    let info = &mut self.local_uses[active.binding as usize];
-                    info.writes = info.writes.saturating_add(1);
-                    st.stmt(pc, CfgStmtKind::StoreLocal(active.binding, slot, v));
-                }
-                Opcode::Pop => {
-                    let v = st.pop(pc)?;
-                    st.stmt(pc, CfgStmtKind::Pop(v));
-                }
-                Opcode::StoreSlot => {
-                    let v = st.pop(pc)?;
-                    st.stmt(pc, CfgStmtKind::StoreSlot(SlotsId(a0), v));
-                }
-                Opcode::Send => {
-                    let args = st.pop_n(inst.args[2] as usize, pc)?;
-                    st.stmt(
-                        pc,
-                        CfgStmtKind::Send(MutationsId(a0), StrId(inst.args[1]), args),
-                    );
-                }
-                Opcode::Command => {
-                    let args = st.pop_n(inst.args[1] as usize, pc)?;
-                    st.stmt(pc, CfgStmtKind::Command(StrId(a0), args));
-                }
-                Opcode::Refresh => st.stmt(pc, CfgStmtKind::Refresh(ResourcesId(a0))),
-                other => {
-                    let kind = self.fold_expr_op(other, inst, &mut st, &locals)?;
-                    st.push(pc, kind);
-                }
+                idx += 1;
             }
-            idx += 1;
-        }
 
-        while st.unwind_one() {}
-        if st.stack.len() > 1 {
-            return Err(ScnfError::ArmStackMismatch {
-                pc: self.insts[start_idx].pc,
-                then_delta: st.stack.len(),
-                else_delta: 1,
-            });
-        }
-        Ok((
-            CfgBlock {
-                stmts: st.stmts,
-                result: st.stack.pop(),
-                aborted: false,
-            },
-            locals.len(),
-        ))
+            while st.unwind_one() {}
+            if st.stack.len() > 1 {
+                return Err(ScnfError::ArmStackMismatch {
+                    pc: self.insts[start_idx].pc,
+                    then_delta: st.stack.len(),
+                    else_delta: 1,
+                });
+            }
+            let exit_locals = self.active_locals.len();
+            Ok((
+                CfgBlock {
+                    stmts: st.stmts,
+                    result: st.stack.pop(),
+                    aborted: false,
+                },
+                exit_locals,
+            ))
+        })();
+        self.active_locals.truncate(entry_local_len);
+        result
     }
 
     fn fold_callback(
@@ -553,36 +620,37 @@ impl Folder<'_> {
         idx: usize,
         end_idx: usize,
         st: &mut SeqState,
-        locals: &[ActiveLocal],
+        depth: usize,
     ) -> Result<usize, ScnfError> {
         let inst = self.insts[idx];
         let (pc, a0) = (inst.pc, inst.args[0]);
         let list = st.pop(pc)?;
         let cb_end = self.resolve(pc, a0 as usize, end_idx)?;
+        let base_len = self.active_locals.len();
         if cb_end <= idx + 1 {
             return Err(ScnfError::CallbackInvalidExit {
                 pc,
                 stack: 0,
-                locals: locals.len() + 2,
+                locals: base_len + 2,
             });
         }
-        let base_slot = locals.len() as u16;
+        let base_slot = base_len as u16;
         let (item_b, index_b) = (self.alloc_local(base_slot), self.alloc_local(base_slot + 1));
         let cb_depth = self.callback_depth + 1;
-        let mut cb_locals = locals.to_vec();
-        cb_locals.push(ActiveLocal {
+        self.active_locals.push(ActiveLocal {
             binding: item_b,
             callback_depth: cb_depth,
         });
-        cb_locals.push(ActiveLocal {
+        self.active_locals.push(ActiveLocal {
             binding: index_b,
             callback_depth: cb_depth,
         });
         self.callback_depth = cb_depth;
-        let res = self.fold_seq(idx + 1, cb_end, 0, None, &cb_locals);
+        let res = self.fold_seq(idx + 1, cb_end, 0, None, depth);
         self.callback_depth -= 1;
+        self.active_locals.truncate(base_len);
         let (body, cb_l) = res?;
-        if body.aborted || body.result.is_none() || cb_l != locals.len() + 2 {
+        if body.aborted || body.result.is_none() || cb_l != base_len + 2 {
             return Err(ScnfError::CallbackInvalidExit {
                 pc,
                 stack: usize::from(body.result.is_some()),
@@ -601,17 +669,18 @@ impl Folder<'_> {
         op: Opcode,
         inst: Inst,
         st: &mut SeqState,
-        locals: &[ActiveLocal],
     ) -> Result<CfgExprKind, ScnfError> {
         use CfgExprKind as K;
         let (pc, a0) = (inst.pc, inst.args[0]);
         Ok(match op {
             Opcode::Number => K::Number(inst.number),
+            Opcode::Int => K::Int(inst.number as i64),
             Opcode::Bool => K::Bool(a0 != 0),
             Opcode::Str => K::Str(StrId(a0)),
             Opcode::None => K::None,
             Opcode::Unit => K::Unit,
             Opcode::LoadSlot => K::LoadSlot(SlotsId(a0)),
+            Opcode::LoadSessionSlot => K::LoadSessionSlot(a0),
             Opcode::LoadDerive => K::LoadDerive(DerivesId(a0)),
             Opcode::LoadResource => K::LoadResource(ResourcesId(a0)),
             Opcode::LoadParam => K::LoadParam(a0 as u16),
@@ -620,7 +689,8 @@ impl Folder<'_> {
             Opcode::LoadBound => K::LoadBound(a0 as u16),
             Opcode::LoadLocal => {
                 let slot = a0 as u16;
-                let &active = locals
+                let &active = self
+                    .active_locals
                     .get(slot as usize)
                     .ok_or(ScnfError::LocalUnderflow { pc })?;
                 let info = &mut self.local_uses[active.binding as usize];
@@ -645,7 +715,10 @@ impl Folder<'_> {
             Opcode::Some => K::Some(Box::new(st.pop(pc)?)),
             Opcode::Unwrap => K::Unwrap(Box::new(st.pop(pc)?)),
             Opcode::Field => K::Field(Box::new(st.pop(pc)?), a0 as u16),
-            Opcode::Neg | Opcode::Not => K::Unary(op, Box::new(st.pop(pc)?)),
+            Opcode::Neg | Opcode::Not | Opcode::I53Neg | Opcode::IntToFloat => {
+                K::Unary(op, Box::new(st.pop(pc)?))
+            }
+            Opcode::FloatToInt => K::FloatToInt(a0 as u8, Box::new(st.pop(pc)?)),
             Opcode::Add
             | Opcode::Sub
             | Opcode::Mul
@@ -657,17 +730,19 @@ impl Folder<'_> {
             | Opcode::Le
             | Opcode::Gt
             | Opcode::Ge
-            | Opcode::Concat => {
+            | Opcode::Concat
+            | Opcode::I53Add
+            | Opcode::I53Sub
+            | Opcode::I53Mul
+            | Opcode::I53Div
+            | Opcode::I53Rem => {
                 let (rhs, lhs) = (st.pop(pc)?, st.pop(pc)?);
                 K::Binary(op, Box::new(lhs), Box::new(rhs))
             }
             Opcode::Record => {
-                let ty = self
-                    .plan
-                    .types
-                    .get(a0 as usize)
-                    .ok_or(ScnfError::MalformedBytecode { pc })?;
-                K::Record(TypesId(a0), st.pop_n(ty.fields.len as usize, pc)?)
+                let arity =
+                    (self.resolve_record_arity)(a0).ok_or(ScnfError::MalformedBytecode { pc })?;
+                K::Record(TypesId(a0), st.pop_n(arity, pc)?)
             }
             Opcode::List => K::List(st.pop_n(a0 as usize, pc)?),
             Opcode::NativeProps => {
@@ -675,7 +750,7 @@ impl Folder<'_> {
                     .checked_mul(2)
                     .ok_or(ScnfError::MalformedBytecode { pc })?;
                 let mut it = st.pop_n(n, pc)?.into_iter();
-                let mut pairs = Vec::with_capacity(a0 as usize);
+                let mut pairs = Vec::with_capacity((a0 as usize).min(it.len() / 2));
                 while let (Some(k), Some(v)) = (it.next(), it.next()) {
                     pairs.push((k, v));
                 }
@@ -694,12 +769,13 @@ impl Folder<'_> {
         idx: usize,
         end_idx: usize,
         st: &mut SeqState,
-        locals: &[ActiveLocal],
+        depth: usize,
     ) -> Result<usize, ScnfError> {
         let inst = self.insts[idx];
         let pc = inst.pc;
         let cond = st.pop(pc)?;
         let cur_h = st.height();
+        let expected_locals = self.active_locals.len();
         let target_pc = inst.args[0] as usize;
         if target_pc == inst.next_pc {
             return Err(ScnfError::VacuousJump { pc });
@@ -718,16 +794,18 @@ impl Folder<'_> {
             if join_idx <= else_idx {
                 return Err(ScnfError::VacuousJump { pc: prev.pc });
             }
-            let (then_b, then_l) = self.fold_seq(idx + 1, else_idx - 1, cur_h, None, locals)?;
-            let (else_b, else_l) = self.fold_seq(else_idx, join_idx, cur_h, None, locals)?;
+            let (then_b, then_l) = self.fold_seq(idx + 1, else_idx - 1, cur_h, None, depth)?;
+            let (else_b, else_l) = self.fold_seq(else_idx, join_idx, cur_h, None, depth)?;
             if Self::check_arms(
                 pc,
                 cur_h,
-                locals.len(),
+                expected_locals,
                 then_l,
                 else_l,
                 then_b.result.is_some(),
                 else_b.result.is_some(),
+                then_b.aborted,
+                else_b.aborted,
             )? {
                 st.push(
                     pc,
@@ -738,14 +816,16 @@ impl Folder<'_> {
             }
             Ok(join_idx)
         } else {
-            let (then_b, then_l) = self.fold_seq(idx + 1, else_idx, cur_h, None, locals)?;
+            let (then_b, then_l) = self.fold_seq(idx + 1, else_idx, cur_h, None, depth)?;
             let _ = Self::check_arms(
                 pc,
                 cur_h,
-                locals.len(),
+                expected_locals,
                 then_l,
-                locals.len(),
+                expected_locals,
                 then_b.result.is_some(),
+                false,
+                then_b.aborted,
                 false,
             )?;
             st.stmt(pc, CfgStmtKind::If(cond, then_b));
@@ -758,12 +838,13 @@ impl Folder<'_> {
         idx: usize,
         end_idx: usize,
         st: &mut SeqState,
-        locals: &[ActiveLocal],
+        depth: usize,
     ) -> Result<usize, ScnfError> {
         let inst = self.insts[idx];
         let pc = inst.pc;
         let scrutinee = st.pop(pc)?;
         let arm_base = st.height();
+        let expected_locals = self.active_locals.len();
         let none_pc = inst.args[0] as usize;
         if none_pc == inst.next_pc {
             return Err(ScnfError::VacuousJump { pc });
@@ -795,49 +876,73 @@ impl Folder<'_> {
                     && self.insts[after].op == Opcode::BindLocal
                     && self.insts[some_end - 1].op == Opcode::DropLocal
                 {
-                    let slot = locals.len() as u16;
+                    let slot = expected_locals as u16;
                     let binding = self.alloc_local(slot);
-                    let mut inner = locals.to_vec();
-                    inner.push(ActiveLocal {
+                    self.active_locals.push(ActiveLocal {
                         binding,
                         callback_depth: self.callback_depth,
                     });
-                    let (b, l) = self.fold_seq(after + 1, some_end - 1, arm_base, None, &inner)?;
-                    if l != inner.len() {
+                    let res = self.fold_seq(after + 1, some_end - 1, arm_base, None, depth);
+                    self.active_locals.truncate(expected_locals);
+                    let (b, l) = res?;
+                    if !b.aborted && l != expected_locals + 1 {
                         return Err(ScnfError::ArmLocalMismatch {
                             pc,
                             then_locals: l,
-                            else_locals: inner.len(),
+                            else_locals: expected_locals + 1,
                         });
                     }
-                    (IfSomeKind::UnwrapBind { binding, slot }, b, locals.len())
+                    (IfSomeKind::UnwrapBind { binding, slot }, b, expected_locals)
+                } else if after < some_end
+                    && self.insts[after].op == Opcode::BindLocal
+                    && self.insts[some_end - 1].op == Opcode::AbortTurn
+                {
+                    let slot = expected_locals as u16;
+                    let binding = self.alloc_local(slot);
+                    self.active_locals.push(ActiveLocal {
+                        binding,
+                        callback_depth: self.callback_depth,
+                    });
+                    let res = self.fold_seq(after + 1, some_end, arm_base, None, depth);
+                    self.active_locals.truncate(expected_locals);
+                    let (b, l) = res?;
+                    if !b.aborted {
+                        return Err(ScnfError::ArmLocalMismatch {
+                            pc,
+                            then_locals: l,
+                            else_locals: expected_locals,
+                        });
+                    }
+                    (IfSomeKind::UnwrapBind { binding, slot }, b, expected_locals)
                 } else {
                     let init = Some(CfgExpr::new(first_some.pc, CfgExprKind::UnwrappedValue));
-                    let (b, l) = self.fold_seq(after, some_end, arm_base, init, locals)?;
+                    let (b, l) = self.fold_seq(after, some_end, arm_base, init, depth)?;
                     (IfSomeKind::UnwrapValue, b, l)
                 }
             }
             Opcode::Pop => {
-                let (b, l) = self.fold_seq(idx + 2, some_end, arm_base, None, locals)?;
+                let (b, l) = self.fold_seq(idx + 2, some_end, arm_base, None, depth)?;
                 (IfSomeKind::Discard, b, l)
             }
             _ => return Err(ScnfError::InvalidIfSome { pc }),
         };
 
         let (none_b, else_l) = if has_else {
-            let (b, l) = self.fold_seq(none_idx + 1, join_idx, arm_base, None, locals)?;
+            let (b, l) = self.fold_seq(none_idx + 1, join_idx, arm_base, None, depth)?;
             (Some(b), l)
         } else {
-            (None, locals.len())
+            (None, expected_locals)
         };
         if Self::check_arms(
             pc,
             arm_base,
-            locals.len(),
+            expected_locals,
             then_l,
             else_l,
             some_b.result.is_some(),
             none_b.as_ref().is_some_and(|b| b.result.is_some()),
+            some_b.aborted,
+            none_b.as_ref().is_some_and(|b| b.aborted),
         )? {
             st.push(
                 pc,
@@ -863,18 +968,29 @@ pub fn fold(plan: &Plan, code: Code) -> Result<CfgBody, ScnfError> {
 
 /// Fold raw bytecode bytes against `plan` into a structured [`CfgBody`].
 pub fn fold_bytes(plan: &Plan, bytes: &[u8]) -> Result<CfgBody, ScnfError> {
+    fold_bytes_with(bytes, &|ty| {
+        plan.types.get(ty as usize).map(|t| t.fields.len as usize)
+    })
+}
+
+/// Fold raw bytecode bytes with a def-aware `Record` arity resolver (`LLP 1229.003` D2.2).
+pub fn fold_bytes_with(
+    bytes: &[u8],
+    resolve_record_arity: &dyn Fn(u32) -> Option<usize>,
+) -> Result<CfgBody, ScnfError> {
     let insts = decode_insts(bytes)?;
     if insts.last().ok_or(ScnfError::Empty)?.op != Opcode::Return {
         return Err(ScnfError::MissingReturn);
     }
     let mut folder = Folder {
-        plan,
+        resolve_record_arity,
         insts: &insts,
         local_uses: Vec::new(),
+        active_locals: Vec::new(),
         callback_depth: 0,
     };
-    let (block, exit_locals) = folder.fold_seq(0, insts.len() - 1, 0, None, &[])?;
-    if exit_locals != 0 {
+    let (block, exit_locals) = folder.fold_seq(0, insts.len() - 1, 0, None, 0)?;
+    if !block.aborted && exit_locals != 0 {
         return Err(ScnfError::InvalidResultHeight {
             height: usize::from(block.result.is_some()),
             locals: exit_locals,
@@ -921,6 +1037,14 @@ fn emit_stmt(asm: &mut Asm, stmt: &CfgStmt) {
         CfgStmtKind::StoreSlot(slot, v) => {
             emit_expr(asm, v);
             asm.store_slot(*slot);
+        }
+        CfgStmtKind::StoreSessionSlot(idx, v) => {
+            emit_expr(asm, v);
+            asm.store_session_slot(*idx);
+        }
+        CfgStmtKind::Emit(event_idx, args) => {
+            args.iter().for_each(|a| emit_expr(asm, a));
+            asm.emit_event(*event_idx, args.len() as u8);
         }
         CfgStmtKind::Send(m, src, args) => {
             args.iter().for_each(|a| emit_expr(asm, a));
@@ -974,7 +1098,9 @@ fn emit_if_some(
         IfSomeKind::UnwrapBind { .. } => {
             asm.simple(Opcode::Unwrap).bind_local();
             emit_block(asm, some_b);
-            asm.drop_local();
+            if !some_b.aborted {
+                asm.drop_local();
+            }
         }
         IfSomeKind::UnwrapValue => {
             asm.simple(Opcode::Unwrap);
@@ -998,11 +1124,13 @@ fn emit_if_some(
 fn emit_expr(asm: &mut Asm, expr: &CfgExpr) {
     let _ = match &expr.kind {
         CfgExprKind::Number(v) => asm.number(*v),
+        CfgExprKind::Int(v) => asm.int(*v),
         CfgExprKind::Bool(v) => asm.bool(*v),
         CfgExprKind::Str(id) => asm.str(*id),
         CfgExprKind::None => asm.simple(Opcode::None),
         CfgExprKind::Unit => asm.simple(Opcode::Unit),
         CfgExprKind::LoadSlot(s) => asm.load_slot(*s),
+        CfgExprKind::LoadSessionSlot(idx) => asm.load_session_slot(*idx),
         CfgExprKind::LoadDerive(d) => asm.load_derive(*d),
         CfgExprKind::LoadResource(r) => asm.load_resource(*r),
         CfgExprKind::LoadParam(i) => asm.load_param(*i),
@@ -1041,6 +1169,10 @@ fn emit_expr(asm: &mut Asm, expr: &CfgExpr) {
         CfgExprKind::Unary(op, a) => {
             emit_expr(asm, a);
             asm.simple(*op)
+        }
+        CfgExprKind::FloatToInt(mode, a) => {
+            emit_expr(asm, a);
+            asm.float_to_int(*mode)
         }
         CfgExprKind::Binary(op, l, r) => {
             emit_expr(asm, l);

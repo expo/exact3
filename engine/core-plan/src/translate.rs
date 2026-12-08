@@ -285,7 +285,7 @@ pub(super) fn with_support(
     // Translation without a session is the dynamic reader's, and the evaluator's own
     // names say whether a plan needs one, whatever a caller's links claim.
     if crate::needs_session(p, &report.used, exact_core_eval::supports) {
-        return Err("stateful format-6 plan requires a Contract session; use boot".into());
+        return Err("stateful plan requires a Contract session; use boot".into());
     }
     for b in p.bindings.iter() {
         let resource = match linked_literal(p, &b, links) {
@@ -404,11 +404,20 @@ pub(crate) struct StaticView {
 
 impl StaticView {
     pub(crate) fn new(p: &Plan) -> Self {
-        let mut node_parent = vec![None; p.nodes.len()];
-        let mut node_arm = vec![None; p.nodes.len()];
-        let mut node_order = vec![0u32; p.nodes.len()];
-        let mut region_parent = vec![None; p.regions.len()];
-        let mut region_arm = vec![None; p.regions.len()];
+        let root_slices = exact_plan::pic::DefSlices::of(p, 0);
+        let n_nodes =
+            root_slices.map_or(p.nodes.len(), |s| exact_plan::pic::DefSlices::len(s.nodes));
+        let n_regions = root_slices.map_or(p.regions.len(), |s| {
+            exact_plan::pic::DefSlices::len(s.regions)
+        });
+        let view_range = root_slices.map_or(0..p.view.len(), |s| {
+            exact_plan::pic::DefSlices::range(s.view)
+        });
+        let mut node_parent = vec![None; n_nodes];
+        let mut node_arm = vec![None; n_nodes];
+        let mut node_order = vec![0u32; n_nodes];
+        let mut region_parent = vec![None; n_regions];
+        let mut region_arm = vec![None; n_regions];
         let mut stack: Vec<(
             exact_plan::ViewKind,
             u32,
@@ -417,11 +426,22 @@ impl StaticView {
             u32,
         )> = Vec::new();
         let mut root_order: u32 = 0;
-        for (idx, row) in p.view.iter().enumerate() {
+        for (idx, view_global) in view_range.enumerate() {
+            let Some(row) = p.view.get(view_global) else {
+                break;
+            };
             let i = idx as u32;
             while stack.last().is_some_and(|&(_, _, end, _, _)| end <= i) {
                 stack.pop();
             }
+            let inside_isolated = stack.iter().any(|&(k, _, _, _, _)| {
+                matches!(
+                    k,
+                    exact_plan::ViewKind::SlotFill
+                        | exact_plan::ViewKind::SlotOutlet
+                        | exact_plan::ViewKind::ChromeFill
+                )
+            });
             let (parent, arm, order) = match stack.last_mut() {
                 None => {
                     let ord = root_order;
@@ -438,19 +458,23 @@ impl StaticView {
                     }
                 }
             };
-            match row.kind {
-                exact_plan::ViewKind::Node if (row.payload as usize) < node_parent.len() => {
-                    let id = row.payload as usize;
-                    node_parent[id] = parent;
-                    node_arm[id] = arm;
-                    node_order[id] = order;
+            if !inside_isolated {
+                match row.kind {
+                    exact_plan::ViewKind::Node if (row.payload as usize) < node_parent.len() => {
+                        let id = row.payload as usize;
+                        node_parent[id] = parent;
+                        node_arm[id] = arm;
+                        node_order[id] = order;
+                    }
+                    exact_plan::ViewKind::Region
+                        if (row.payload as usize) < region_parent.len() =>
+                    {
+                        let id = row.payload as usize;
+                        region_parent[id] = parent;
+                        region_arm[id] = arm;
+                    }
+                    _ => {}
                 }
-                exact_plan::ViewKind::Region if (row.payload as usize) < region_parent.len() => {
-                    let id = row.payload as usize;
-                    region_parent[id] = parent;
-                    region_arm[id] = arm;
-                }
-                _ => {}
             }
             let next_arm = if row.kind == exact_plan::ViewKind::Arm {
                 Some(exact_plan::ArmsId(row.payload))

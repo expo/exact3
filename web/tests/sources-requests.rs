@@ -400,7 +400,7 @@ fn requests_resource_row_types_and_constant_placeholders_match_engine() {
             ),
             TypeKind::List => ("Answer[]", "`${answer.length}`", json!([{"title":"reply"}])),
             TypeKind::Record => ("Answer", "answer.title", json!({"title":"reply"})),
-            TypeKind::Unit => continue, // The source row table names the missing authored unit field form.
+            TypeKind::Unit | TypeKind::Int | TypeKind::Float => continue, // The source row table names the missing authored unit/int/float field forms.
         };
         let source = original
             .replace("as shape Answer", &format!("as shape {ty}"))

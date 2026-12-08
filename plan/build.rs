@@ -18,6 +18,8 @@ mod collection;
 mod format_digest;
 #[path = "build/rows.rs"]
 mod rows_code;
+#[path = "build/structure.rs"]
+mod structure;
 #[path = "build/verify_meta.rs"]
 mod verify_meta;
 
@@ -42,6 +44,8 @@ struct Schema {
 struct Table {
     name: String,
     scope: String,
+    abi: String,
+    link_group: String,
     fields: Vec<Field>,
 }
 
@@ -68,6 +72,7 @@ struct Opcode {
     stack_effect: serde_json::Value,
     locals_effect: String,
     allowed_kinds: Vec<String>,
+    abi: String,
 }
 
 #[derive(Deserialize)]
@@ -86,6 +91,7 @@ struct StdlibEntry {
     #[serde(default)]
     locale: bool,
     returns: String,
+    abi: String,
 }
 
 #[derive(Clone)]
@@ -296,6 +302,18 @@ fn validate(schema: &Schema) {
         "format: at most 128 tables fit in the Format-7 directory"
     );
     for t in &schema.tables {
+        assert!(
+            matches!(t.abi.as_str(), "core" | "optional"),
+            "format: table `{}` invalid abi `{}`",
+            t.name,
+            t.abi
+        );
+        assert!(
+            matches!(t.link_group.as_str(), "base" | "component"),
+            "format: table `{}` invalid link_group `{}`",
+            t.name,
+            t.link_group
+        );
         let mut names = BTreeSet::new();
         for f in &t.fields {
             assert!(
@@ -330,6 +348,12 @@ fn validate(schema: &Schema) {
     let mut ops = BTreeSet::new();
     for op in &schema.opcodes {
         assert!(
+            matches!(op.abi.as_str(), "core" | "optional"),
+            "format: opcode `{}` invalid abi `{}`",
+            op.name,
+            op.abi
+        );
+        assert!(
             ops.insert(&op.name),
             "format: duplicate opcode `{}`",
             op.name
@@ -358,6 +382,12 @@ fn validate(schema: &Schema) {
     // @ref LLP 1038 D3 — reserved shapes and typed lists in the roster.
     let mut fns = BTreeSet::new();
     for f in &schema.stdlib {
+        assert!(
+            matches!(f.abi.as_str(), "core" | "optional"),
+            "format: stdlib `{}` invalid abi `{}`",
+            f.name,
+            f.abi
+        );
         assert!(fns.insert(&f.name), "format: duplicate stdlib `{}`", f.name);
         let returns = std::iter::once((&f.returns, false));
         for (t, param) in f.params.iter().map(|p| (p, true)).chain(returns) {
@@ -434,6 +464,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build/codec.rs");
     println!("cargo:rerun-if-changed=build/digest.rs");
     println!("cargo:rerun-if-changed=build/rows.rs");
+    println!("cargo:rerun-if-changed=build/structure.rs");
     println!("cargo:rerun-if-changed=build/verify_meta.rs");
     let text = std::fs::read_to_string(SCHEMA_PATH).expect("read tables/format.json");
     let value: serde_json::Value = serde_json::from_str(&text).expect("format.json parses");
@@ -442,7 +473,31 @@ fn main() {
     collection::generate(&schema);
     // Only format declarations define compatibility: discard keys beginning
     // with `_` at every depth before hashing, so prose edits preserve it.
-    let digest = format_digest::digest(value);
+    let full_digest = format_digest::digest(value.clone());
+    let core_abi_digest = format_digest::core_abi_digest(value.clone());
+    let provisional_v7_digest = format_digest::provisional_v7_digest(core_abi_digest);
+    let table_digests: Vec<u64> = value["tables"]
+        .as_array()
+        .expect("format.json tables array")
+        .iter()
+        .map(|t| format_digest::table_digest(t.clone()))
+        .collect();
+    let mut supported_opcodes = [0u64; 4];
+    let mut optional_opcodes = [0u64; 4];
+    for (i, op) in schema.opcodes.iter().enumerate() {
+        supported_opcodes[i / 64] |= 1u64 << (i % 64);
+        if op.abi == "optional" {
+            optional_opcodes[i / 64] |= 1u64 << (i % 64);
+        }
+    }
+    let mut supported_stdlib = [0u64; 4];
+    let mut optional_stdlib = [0u64; 4];
+    for (i, st) in schema.stdlib.iter().enumerate() {
+        supported_stdlib[i / 64] |= 1u64 << (i % 64);
+        if st.abi == "optional" {
+            optional_stdlib[i / 64] |= 1u64 << (i % 64);
+        }
+    }
 
     let mut w = String::new();
     let _ = writeln!(
@@ -455,8 +510,142 @@ fn main() {
         "use crate::{{Bytes, Code, CodeError, IconPathId, PlanError, StrId}};"
     );
     let _ = writeln!(w);
-    let _ = writeln!(w, "/// Compatibility digest of the Format-7 plan format.");
-    let _ = writeln!(w, "pub const FORMAT_DIGEST: u64 = {digest:#018x};");
+    let _ = writeln!(
+        w,
+        "/// Provisional pre-freeze Format-7 flag (`LLP 1229.003` D1.1); flips to `false` at Phase 5 freeze."
+    );
+    let _ = writeln!(w, "pub const PROVISIONAL_V7: bool = true;");
+    let _ = writeln!(
+        w,
+        "/// Immutable core Format-7 ABI digest (excludes `abi == \"optional\"` extensions, `LLP 1229.003` D1.1)."
+    );
+    let _ = writeln!(
+        w,
+        "pub const CORE_ABI_DIGEST: u64 = {core_abi_digest:#018x};"
+    );
+    let _ = writeln!(
+        w,
+        "/// Provisional pre-freeze Format-7 wire digest (`LLP 1229.003` D1.1); refused by release delivery."
+    );
+    let _ = writeln!(
+        w,
+        "pub const PROVISIONAL_V7_DIGEST: u64 = {provisional_v7_digest:#018x};"
+    );
+    let _ = writeln!(
+        w,
+        "/// Full declaration digest over all tables, opcodes, and stdlib entries."
+    );
+    let _ = writeln!(
+        w,
+        "pub const FULL_SCHEMA_DIGEST: u64 = {full_digest:#018x};"
+    );
+    let _ = writeln!(
+        w,
+        "/// Wire compatibility digest written at bytes `8..16` (`PROVISIONAL_V7_DIGEST` until Phase 5 freeze, then `CORE_ABI_DIGEST`)."
+    );
+    let _ = writeln!(
+        w,
+        "pub const FORMAT_DIGEST: u64 = if PROVISIONAL_V7 {{ PROVISIONAL_V7_DIGEST }} else {{ CORE_ABI_DIGEST }};"
+    );
+    let _ = writeln!(
+        w,
+        "/// Header mask bit 6 (`0x40`) gating the optional `EXT_FEATURES` negotiation block (`0 B` when unset, `LLP 1229.003` D1.1)."
+    );
+    let _ = writeln!(w, "pub const HEADER_EXT_FEATURES: u8 = 0x40;");
+    let kernel_json: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string("../kernel/tables/schema.json")
+            .expect("read ../kernel/tables/schema.json"),
+    )
+    .expect("parse ../kernel/tables/schema.json");
+    let kernel_props = kernel_json["props"]
+        .as_array()
+        .expect("kernel schema props array");
+    let core_prop_count: u16 = kernel_props
+        .iter()
+        .map(|p| u16::try_from(p["id"].as_u64().expect("prop id")).expect("u16 prop id"))
+        .max()
+        .map_or(0, |m| m + 1);
+    let core_style_count: u16 = kernel_json["styles"]
+        .as_array()
+        .expect("kernel schema styles array")
+        .iter()
+        .map(|s| u16::try_from(s["bit"].as_u64().expect("style bit")).expect("u16 style bit"))
+        .max()
+        .map_or(0, |m| m + 1);
+    let kernel_prop_id = |name: &str| -> u16 {
+        let p = kernel_props
+            .iter()
+            .find(|p| p["name"].as_str() == Some(name))
+            .unwrap_or_else(|| panic!("missing kernel prop `{name}` in schema.json"));
+        u16::try_from(p["id"].as_u64().expect("prop id")).expect("u16 prop id")
+    };
+    let _ = writeln!(
+        w,
+        "/// Core kernel prop limit (`max_core_prop_id + 1` from `kernel/tables/schema.json`); prop ordinals `>= CORE_PROP_COUNT` negotiate via `EXT_FEATURES` `required_kernel_extensions` bits `0..128` (`LLP 1229.003` D1.1)."
+    );
+    let _ = writeln!(w, "pub const CORE_PROP_COUNT: u16 = {core_prop_count};");
+    let _ = writeln!(
+        w,
+        "/// Core kernel style limit (`max_core_style_bit + 1` from `kernel/tables/schema.json`); style ordinals `>= CORE_STYLE_COUNT` negotiate via `EXT_FEATURES` `required_kernel_extensions` bits `128..256` (`LLP 1229.003` D1.1)."
+    );
+    let _ = writeln!(w, "pub const CORE_STYLE_COUNT: u16 = {core_style_count};");
+    for (const_name, prop_name) in [
+        ("KERNEL_PROP_TEXT", "text"),
+        ("KERNEL_PROP_PLACEHOLDER", "placeholder"),
+        ("KERNEL_PROP_ACCESSIBILITY_LABEL", "accessibilityLabel"),
+        ("KERNEL_PROP_ACCESSIBILITY_HINT", "accessibilityHint"),
+        (
+            "KERNEL_PROP_ACCESSIBILITY_VALUE_TEXT",
+            "accessibilityValueText",
+        ),
+        ("KERNEL_PROP_TITLE", "title"),
+        ("KERNEL_PROP_ID", "id"),
+    ] {
+        let id = kernel_prop_id(prop_name);
+        let _ = writeln!(
+            w,
+            "/// Kernel `PropId` ordinal for `{prop_name}` generated from `kernel/tables/schema.json`."
+        );
+        let _ = writeln!(w, "pub const {const_name}: u16 = {id};");
+    }
+    let _ = writeln!(w, "/// Bitset of opcodes supported by this reader.");
+    let _ = writeln!(
+        w,
+        "pub const SUPPORTED_OPCODES_MASK: [u64; 4] = [{:#018x}, {:#018x}, {:#018x}, {:#018x}];",
+        supported_opcodes[0], supported_opcodes[1], supported_opcodes[2], supported_opcodes[3]
+    );
+    let _ = writeln!(
+        w,
+        "/// Bitset of optional-ABI opcodes requiring `EXT_FEATURES` negotiation."
+    );
+    let _ = writeln!(
+        w,
+        "pub const OPTIONAL_OPCODES_MASK: [u64; 4] = [{:#018x}, {:#018x}, {:#018x}, {:#018x}];",
+        optional_opcodes[0], optional_opcodes[1], optional_opcodes[2], optional_opcodes[3]
+    );
+    let _ = writeln!(w, "/// Bitset of stdlib entries supported by this reader.");
+    let _ = writeln!(
+        w,
+        "pub const SUPPORTED_STDLIB_MASK: [u64; 4] = [{:#018x}, {:#018x}, {:#018x}, {:#018x}];",
+        supported_stdlib[0], supported_stdlib[1], supported_stdlib[2], supported_stdlib[3]
+    );
+    let _ = writeln!(
+        w,
+        "/// Bitset of optional-ABI stdlib entries requiring `EXT_FEATURES` negotiation."
+    );
+    let _ = writeln!(
+        w,
+        "pub const OPTIONAL_STDLIB_MASK: [u64; 4] = [{:#018x}, {:#018x}, {:#018x}, {:#018x}];",
+        optional_stdlib[0], optional_stdlib[1], optional_stdlib[2], optional_stdlib[3]
+    );
+    let _ = writeln!(
+        w,
+        "/// Bitset of optional kernel property/style extensions supported by this reader."
+    );
+    let _ = writeln!(
+        w,
+        "pub const SUPPORTED_KERNEL_EXT_MASK: [u64; 4] = [0, 0, 0, 0];"
+    );
     let _ = writeln!(w, "/// The format version the digest was computed under.");
     let _ = writeln!(
         w,
@@ -798,7 +987,8 @@ fn main() {
     let _ = writeln!(w, "/// Magic at byte 0 of an encoded plan.");
     let _ = writeln!(w, "pub const MAGIC: &[u8; 4] = b\"EXPL\";");
     let _ = writeln!(w);
-    codec::write_table_ids(&mut w, &schema);
+    codec::write_table_ids(&mut w, &schema, &table_digests);
+    verify_meta::write_def_slices(&mut w, &schema);
     let _ = writeln!(w, "impl Plan {{");
     for t in &schema.tables {
         let p = pascal(&t.name);
@@ -858,6 +1048,38 @@ fn main() {
         }
     }
     let _ = writeln!(w, " }}");
+    let _ = writeln!(w, "    /// Call `f` with a mutable reference to every `Code` range a table row names, table by table (`LLP 1229.003` D4.3).");
+    let _ = write!(
+        w,
+        "    pub fn each_code_mut(&mut self, f: &mut dyn FnMut(&mut Code)) {{"
+    );
+    for t in &schema.tables {
+        for fl in t
+            .fields
+            .iter()
+            .filter(|fl| matches!(parse_codec(&fl.codec), Codec::Code))
+        {
+            let mutable = if LENT_TABLES.contains(&t.name.as_str()) {
+                ".to_mut()"
+            } else {
+                ""
+            };
+            if t.name == "component_event_bindings" && fl.name == "guard_expr" {
+                let _ = write!(
+                    w,
+                    " for r in self.{}{mutable}.iter_mut() {{ if r.has_guard {{ f(&mut r.{}); }} }}",
+                    t.name, fl.name
+                );
+            } else {
+                let _ = write!(
+                    w,
+                    " for r in self.{}{mutable}.iter_mut() {{ f(&mut r.{}); }}",
+                    t.name, fl.name
+                );
+            }
+        }
+    }
+    let _ = writeln!(w, " }}");
     verify_meta::write_each_code_site(&mut w, &schema);
     // Every data range a row names: the data pool's only references (no
     // opcode operand addresses it), so a rewrite of the pool remaps these.
@@ -886,14 +1108,143 @@ fn main() {
     }
     let _ = writeln!(w, " }}");
 
-    // encode (Format-7: 24 B prefix, app_id, header_mask, pool_mask, packed directory, rows).
-    let _ = writeln!(w, "    /// Canonical Format-7 encoding: 24-byte prefix, `app_id`, typed `header_mask` and `pool_mask`, strictly ascending packed `(table_id:8, row_count:24)` directory, then fixed-width rows for present tables only. Deterministic for equal plans.");
+    // Compute optional EXT_FEATURES negotiation masks (0 B when unused on core plans, LLP 1229.003 D1.1).
+    w.push_str(
+        r#"    fn compute_ext_features(&self) -> (u128, [u64; 4], [u64; 4], [u64; 4], bool) {
+        self.compute_ext_features_admitted::<{ table_id::ALL_MASK }>()
+    }
+
+    fn compute_ext_features_admitted<const ADMITTED: u128>(&self) -> (u128, [u64; 4], [u64; 4], [u64; 4], bool) {
+        let req_tables = self.populated_tables_mask();
+        let mut req_opcodes = [0u64; 4];
+        let mut req_stdlib = [0u64; 4];
+        let mut req_kernel_ext = [0u64; 4];
+        if (ADMITTED & (1u128 << table_id::BINDINGS)) != 0 {
+            for b in self.bindings.iter() {
+                match b.kind {
+                    BindingKind::Prop if b.id >= CORE_PROP_COUNT => {
+                        let ext = (b.id - CORE_PROP_COUNT) as usize;
+                        if ext < 128 {
+                            req_kernel_ext[ext / 64] |= 1u64 << (ext % 64);
+                        }
+                    }
+                    BindingKind::Style if b.id >= CORE_STYLE_COUNT => {
+                        let ext = 128 + (b.id - CORE_STYLE_COUNT) as usize;
+                        if ext < 256 {
+                            req_kernel_ext[ext / 64] |= 1u64 << (ext % 64);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut scan_body = |bytes: &[u8]| {
+            let mut r = Reader::new(bytes);
+            while !r.is_empty() {
+                let Ok(b) = r.u8() else { break };
+                let Some(op) = Opcode::from_wire(b) else { break };
+                let bit_i = op as usize;
+                if (OPTIONAL_OPCODES_MASK[bit_i / 64] & (1u64 << (bit_i % 64))) != 0 {
+                    req_opcodes[bit_i / 64] |= 1u64 << (bit_i % 64);
+                }
+                for operand in op.operands() {
+                    match operand {
+                        Operand::U8 => { if r.u8().is_err() { return; } }
+                        Operand::U16 => { if r.u16().is_err() { return; } }
+                        Operand::U32 | Operand::Str | Operand::Idx(_) => { if r.u32().is_err() { return; } }
+                        Operand::F64 => { if r.f64().is_err() { return; } }
+                        Operand::Enum(name) => {
+                            let Ok(v) = r.u8() else { return };
+                            if *name == "Stdlib" {
+                                let si = v as usize;
+                                if si < 256 && (OPTIONAL_STDLIB_MASK[si / 64] & (1u64 << (si % 64))) != 0 {
+                                    req_stdlib[si / 64] |= 1u64 << (si % 64);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        if (ADMITTED & (1u128 << table_id::PIC_DEFS)) == 0 || self.pic_defs.is_empty() {
+            let code_len = self.code.len();
+            self.each_code(&mut |c| {
+                let st = c.offset as usize;
+                let en = st.saturating_add(c.len as usize);
+                if en <= code_len {
+                    scan_body(&self.code[st..en]);
+                }
+            });
+        } else {
+            for di in 0..self.pic_defs.len() as u32 {
+                if let Some(s) = DefSlices::of(self, di) {
+                    if s.code.1 <= self.code.len() && s.code.0 <= s.code.1 {
+                        let pool = &self.code[s.code.0..s.code.1];
+                        self.each_code_site_in_def(di, &s, &mut |site| {
+                            let st = site.code.offset as usize;
+                            let en = st.saturating_add(site.code.len as usize);
+                            if en <= pool.len() {
+                                scan_body(&pool[st..en]);
+                            }
+                        });
+                    }
+                }
+            }
+        }
+        let opt_tables = req_tables & table_id::OPTIONAL_MASK;
+        let has_ext = opt_tables != 0
+            || req_opcodes != [0; 4]
+            || req_stdlib != [0; 4]
+            || req_kernel_ext != [0; 4];
+        (req_tables, req_opcodes, req_stdlib, req_kernel_ext, has_ext)
+    }
+
+    fn write_ext_features(
+        w: &mut Writer,
+        req_tables: u128,
+        req_opcodes: [u64; 4],
+        req_stdlib: [u64; 4],
+        req_kernel_ext: [u64; 4],
+    ) {
+        w.u64(req_tables as u64);
+        w.u64((req_tables >> 64) as u64);
+        let write_bitset = |w: &mut Writer, words: [u64; 4]| {
+            let mut len = 4usize;
+            while len > 0 && words[len - 1] == 0 {
+                len -= 1;
+            }
+            w.u8(len as u8);
+            for word in &words[..len] {
+                w.u64(*word);
+            }
+        };
+        write_bitset(w, req_opcodes);
+        write_bitset(w, req_stdlib);
+        write_bitset(w, req_kernel_ext);
+        let opt_tables = req_tables & table_id::OPTIONAL_MASK;
+        w.u8(opt_tables.count_ones() as u8);
+        for tid in 0..table_id::COUNT {
+            if (opt_tables & (1u128 << tid)) != 0 {
+                w.u8(tid as u8);
+                w.u64(table_id::table_digest(tid as u8));
+            }
+        }
+    }
+"#,
+    );
+
+    // encode (Format-7: 24 B prefix, app_id, header_mask, optional EXT_FEATURES, pool_mask, packed directory, rows).
+    let _ = writeln!(w, "    /// Canonical Format-7 encoding: 24-byte prefix, `app_id`, typed `header_mask` (bit 6 `EXT_FEATURES`, 0 B when unused), `pool_mask`, strictly ascending packed `(table_id:8, row_count:24)` directory, then fixed-width rows for present tables only. Deterministic for equal plans.");
     let _ = writeln!(w, "    pub fn encode(&self) -> Vec<u8> {{");
     let _ = writeln!(w, "        let mut w = Writer::default();");
     let _ = writeln!(w, "        w.bytes(MAGIC); w.u32(FORMAT_VERSION); w.u64(FORMAT_DIGEST); w.u64(self.kernel_schema_digest);");
     let _ = writeln!(w, "        w.string(&self.app_id);");
     let opt_headers = &schema.header[1..];
-    let _ = writeln!(w, "        let mut header_mask = 0u8;");
+    let _ = writeln!(w, "        let (req_tables, req_opcodes, req_stdlib, req_kernel_ext, has_ext) = self.compute_ext_features();");
+    let _ = writeln!(
+        w,
+        "        let mut header_mask = if has_ext {{ HEADER_EXT_FEATURES }} else {{ 0u8 }};"
+    );
     for (bit, f) in opt_headers.iter().enumerate() {
         let mask = 1u8 << bit;
         if f.codec == "string" {
@@ -926,6 +1277,7 @@ fn main() {
             );
         }
     }
+    let _ = writeln!(w, "        if has_ext {{ Self::write_ext_features(&mut w, req_tables, req_opcodes, req_stdlib, req_kernel_ext); }}");
     let _ = writeln!(w, "        let pool_mask = (!self.strings.is_empty() as u8) | ((!self.code.is_empty() as u8) << 1) | ((!self.data.is_empty() as u8) << 2);");
     let _ = writeln!(w, "        w.u8(pool_mask);");
     let _ = writeln!(w, "        if !self.strings.is_empty() {{ w.u32(self.strings.len() as u32); for s in &self.strings {{ w.string(s); }} }}");
@@ -977,244 +1329,7 @@ fn main() {
     let _ = writeln!(w, "        w.into_vec()");
     let _ = writeln!(w, "    }}");
 
-    // structure: the canonical bytes without the design's values
-    let _ = writeln!(
-        w,
-        "    /// The plan's structure (LLP 1121 stage 4): its canonical bytes without"
-    );
-    let _ = writeln!(
-        w,
-        "    /// token and role-override values; profile colours stay because hosts"
-    );
-    let _ = writeln!(
-        w,
-        "    /// take them at boot. Strings are sorted and references remapped, so"
-    );
-    let _ = writeln!(
-        w,
-        "    /// values cannot reorder strings the app pass interns after them."
-    );
-    let _ = writeln!(
-        w,
-        "    /// A dev loop compares structures to send value-only edits as batches."
-    );
-    let _ = writeln!(w, "    pub fn structure(&self) -> Vec<u8> {{");
-    let _ = writeln!(
-        w,
-        "        if !self.pic_defs.is_empty() {{ return self.encode(); }}"
-    );
-    let _ = writeln!(
-        w,
-        "        let design = |r: &ThemeRow| !self.str(r.value).contains(\"(--\");"
-    );
-    let _ = writeln!(
-        w,
-        "        let mut values = vec![false; self.strings.len()];"
-    );
-    let _ = writeln!(
-        w,
-        "        for r in &self.theme {{ if design(r) {{ values[r.value.0 as usize] = true; }} }}"
-    );
-    let _ = writeln!(w, "        for r in &self.theme_slices {{ if !self.str(r.value).contains(\"(--\") {{ values[r.value.0 as usize] = true; }} }}");
-    for t in &schema.tables {
-        for f in &t.fields {
-            match parse_codec(&f.codec) {
-                Codec::Str
-                    if !(f.name == "value" && (t.name == "theme" || t.name == "theme_slices")) =>
-                {
-                    let _ = writeln!(
-                        w,
-                        "        for r in self.{}.iter() {{ values[r.{}.0 as usize] = false; }}",
-                        t.name, f.name
-                    );
-                }
-                Codec::OptStr => {
-                    let _ = writeln!(
-                        w,
-                        "        for r in self.{}.iter() {{ if let Some(s) = r.{} {{ values[s.0 as usize] = false; }} }}",
-                        t.name, f.name
-                    );
-                }
-                _ => {}
-            }
-        }
-    }
-    let _ = writeln!(w, "        for r in &self.theme {{ if !design(r) {{ values[r.value.0 as usize] = false; }} }}");
-    // And every string the bytecode names: code that pushes a design value's
-    // text keeps it. Incomplete code keeps every string and its original id.
-    w.push_str(
-        r#"        let mut r = Reader::new(&self.code);
-        let mut whole = true;
-        let mut code_strings = Vec::new();
-        'code: while !r.is_empty() {
-            let Some(op) = r.u8().ok().and_then(Opcode::from_wire) else {
-                whole = false;
-                break;
-            };
-            for operand in op.operands() {
-                let at = r.position();
-                let ok = match operand {
-                    Operand::U8 | Operand::Enum(_) => r.u8().is_ok(),
-                    Operand::U16 => r.u16().is_ok(),
-                    Operand::U32 | Operand::Idx(_) => r.u32().is_ok(),
-                    Operand::F64 => r.f64().is_ok(),
-                    Operand::Str => match r.u32() {
-                        Ok(v) => match values.get_mut(v as usize) {
-                            Some(value) => {
-                                *value = false;
-                                code_strings.push((at, v as usize));
-                                true
-                            }
-                            None => false,
-                        },
-                        Err(_) => false,
-                    },
-                };
-                if !ok {
-                    whole = false;
-                    break 'code;
-                }
-            }
-        }
-"#,
-    );
-    let _ = writeln!(
-        w,
-        "        if !whole {{ values.iter_mut().for_each(|v| *v = false); }}"
-    );
-    let _ = writeln!(w, "        let mut w = Writer::default();");
-    let _ = writeln!(w, "        w.bytes(MAGIC); w.u32(FORMAT_VERSION); w.u64(FORMAT_DIGEST); w.u64(self.kernel_schema_digest);");
-    let _ = writeln!(w, "        w.string(&self.app_id);");
-    let _ = writeln!(w, "        let mut header_mask = 0u8;");
-    for (bit, f) in opt_headers.iter().enumerate() {
-        let mask = 1u8 << bit;
-        if f.codec == "string" {
-            let _ = writeln!(
-                w,
-                "        if !self.{}.is_empty() {{ header_mask |= {mask:#04x}u8; }}",
-                f.name
-            );
-        } else {
-            let _ = writeln!(
-                w,
-                "        if self.{}.is_some() {{ header_mask |= {mask:#04x}u8; }}",
-                f.name
-            );
-        }
-    }
-    let _ = writeln!(w, "        w.u8(header_mask);");
-    for f in opt_headers {
-        if f.codec == "string" {
-            let _ = writeln!(
-                w,
-                "        if !self.{}.is_empty() {{ w.string(&self.{}); }}",
-                f.name, f.name
-            );
-        } else {
-            let _ = writeln!(
-                w,
-                "        if let Some(v) = self.{} {{ w.u32(v.0); }}",
-                f.name
-            );
-        }
-    }
-    let _ = writeln!(w, "        let mut ids = vec![0u32; self.strings.len()];");
-    w.push_str(
-        r#"        let mut strings: Vec<_> = self.strings.iter().enumerate()
-            .filter(|(i, _)| !values[*i]).collect();
-        if whole {
-            strings.sort_unstable_by(|(_, a), (_, b)| a.cmp(b));
-        }
-        for (rank, (id, _)) in strings.iter().enumerate() {
-            ids[*id] = rank as u32;
-        }
-        let mut code = self.code.to_vec();
-        if whole {
-            for (at, id) in code_strings {
-                code[at..at + 4].copy_from_slice(&ids[id].to_le_bytes());
-            }
-        }
-        let pool_mask = (!strings.is_empty() as u8)
-            | ((!code.is_empty() as u8) << 1)
-            | ((!self.data.is_empty() as u8) << 2);
-        w.u8(pool_mask);
-        if !strings.is_empty() {
-            w.u32(strings.len() as u32);
-            for (_, text) in &strings {
-                w.string(text);
-            }
-        }
-        if !code.is_empty() {
-            w.u32(code.len() as u32);
-            w.bytes(&code);
-        }
-        if !self.data.is_empty() {
-            w.u32(self.data.len() as u32);
-            w.bytes(&self.data);
-        }
-"#,
-    );
-    let _ = writeln!(w, "        let mut table_count = 0u8;");
-    for t in &schema.tables {
-        let _ = writeln!(
-            w,
-            "        if !self.{}.is_empty() {{ table_count += 1; }}",
-            t.name
-        );
-    }
-    let _ = writeln!(w, "        w.u8(table_count);");
-    for (i, t) in schema.tables.iter().enumerate() {
-        let _ = writeln!(
-            w,
-            "        if !self.{}.is_empty() {{ w.u32((({i}u32) << 24) | (self.{}.len() as u32)); }}",
-            t.name, t.name
-        );
-    }
-    for t in &schema.tables {
-        let _ = writeln!(w, "        if !self.{}.is_empty() {{", t.name);
-        let _ = writeln!(w, "        for r in self.{}.iter() {{", t.name);
-        for f in &t.fields {
-            // A token's value is the design's, a role override's too (LLP
-            // 1121 stage 5), unless it names a profile's colour.
-            if f.name == "value" && t.name == "theme" {
-                let _ = writeln!(w, "            if self.str(r.value).contains(\"(--\") {{ w.string(self.str(r.value)); }}");
-                continue;
-            }
-            if f.name == "value" && t.name == "theme_slices" {
-                let _ = writeln!(
-                    w,
-                    "            if self.str(r.value).contains(\"(--\") {{ w.string(self.str(r.value)); }}"
-                );
-                continue;
-            }
-            let stmt = match parse_codec(&f.codec) {
-                Codec::U8 => format!("w.u8(r.{});", f.name),
-                Codec::U16 => format!("w.u16(r.{});", f.name),
-                Codec::U32 => format!("w.u32(r.{});", f.name),
-                Codec::I32 => format!("w.i32(r.{});", f.name),
-                Codec::U64 => format!("w.u64(r.{});", f.name),
-                Codec::F64 => format!("w.f64(r.{});", f.name),
-                Codec::Bool => format!("w.u8(r.{} as u8);", f.name),
-                Codec::Str => format!("w.u32(ids[r.{}.0 as usize]);", f.name),
-                Codec::OptStr => format!(
-                    "w.u32(r.{}.map_or(u32::MAX, |v| ids[v.0 as usize]));",
-                    f.name
-                ),
-                Codec::Enum(_) => format!("w.u8(r.{} as u8);", f.name),
-                Codec::Idx(_) => format!("w.u32(r.{}.0);", f.name),
-                Codec::Opt(_) => format!("w.u32(r.{}.map_or(u32::MAX, |v| v.0));", f.name),
-                Codec::Range(_) => format!("w.u32(r.{f}.start); w.u32(r.{f}.len);", f = f.name),
-                Codec::Code | Codec::Bytes => {
-                    format!("w.u32(r.{f}.offset); w.u32(r.{f}.len);", f = f.name)
-                }
-            };
-            let _ = writeln!(w, "            {stmt}");
-        }
-        let _ = writeln!(w, "        }}");
-        let _ = writeln!(w, "        }}");
-    }
-    let _ = writeln!(w, "        w.into_vec()");
-    let _ = writeln!(w, "    }}");
+    structure::write_structure(&mut w, &schema);
 
     codec::write_decode_and_validate(&mut w, &schema, &all_enums);
     let out = Path::new(&std::env::var("OUT_DIR").unwrap()).join("format.rs");

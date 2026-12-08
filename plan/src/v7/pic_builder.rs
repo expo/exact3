@@ -186,6 +186,15 @@ pub fn link_pic_plan(
             field: "count",
         });
     }
+    ensure_empty_base_for_pic_link(&plan)?;
+    let mut string_index: BTreeMap<String, StrId> = BTreeMap::new();
+    for i in 0..plan.strings.len() {
+        if let Some(s) = plan.strings.get(i) {
+            string_index
+                .entry(String::from(s))
+                .or_insert(StrId(i as u32));
+        }
+    }
     let mut code = Vec::new();
     let mut pic_defs = Vec::with_capacity(1 + defs.len());
     let mut def_imports = Vec::new();
@@ -250,16 +259,16 @@ pub fn link_pic_plan(
                     field: "def",
                 });
             }
-            let name_id = intern_str(&mut plan.strings, &spec.name);
+            let name_id = intern_str(&mut plan.strings, &mut string_index, &spec.name);
             let prop_start = plan.sdui_export_names.len() as u32;
             for pn in &spec.prop_names {
-                let id = intern_str(&mut plan.strings, pn);
+                let id = intern_str(&mut plan.strings, &mut string_index, pn);
                 plan.sdui_export_names.push(SduiExportNamesRow { name: id });
             }
             let prop_len = (plan.sdui_export_names.len() as u32) - prop_start;
             let action_start = plan.sdui_export_names.len() as u32;
             for an in &spec.action_names {
-                let id = intern_str(&mut plan.strings, an);
+                let id = intern_str(&mut plan.strings, &mut string_index, an);
                 plan.sdui_export_names.push(SduiExportNamesRow { name: id });
             }
             let action_len = (plan.sdui_export_names.len() as u32) - action_start;
@@ -329,13 +338,66 @@ pub fn link_pic_plan(
     Ok(plan)
 }
 
-fn intern_str(pool: &mut crate::pool::Strings, value: &str) -> StrId {
-    for i in 0..pool.len() {
-        if pool.get(i) == Some(value) {
-            return StrId(i as u32);
+fn ensure_empty_base_for_pic_link(plan: &Plan) -> Result<(), PlanError> {
+    let check = |non_empty: bool, table: &'static str| -> Result<(), PlanError> {
+        if non_empty {
+            return Err(PlanError::BadReference {
+                table,
+                row: 0,
+                field: "non_empty_base",
+            });
         }
+        Ok(())
+    };
+    check(!plan.code.is_empty(), "code")?;
+    check(!plan.pic_defs.is_empty(), "pic_defs")?;
+    check(!plan.def_imports.is_empty(), "def_imports")?;
+    check(!plan.component_defs.is_empty(), "component_defs")?;
+    check(!plan.slots.is_empty(), "slots")?;
+    check(!plan.derives.is_empty(), "derives")?;
+    check(!plan.resources.is_empty(), "resources")?;
+    check(!plan.mutations.is_empty(), "mutations")?;
+    check(!plan.mutation_refreshes.is_empty(), "mutation_refreshes")?;
+    check(!plan.args.is_empty(), "args")?;
+    check(!plan.actions.is_empty(), "actions")?;
+    check(!plan.params.is_empty(), "params")?;
+    check(!plan.writes.is_empty(), "writes")?;
+    check(!plan.timers.is_empty(), "timers")?;
+    check(!plan.regions.is_empty(), "regions")?;
+    check(!plan.arms.is_empty(), "arms")?;
+    check(!plan.nodes.is_empty(), "nodes")?;
+    check(!plan.view.is_empty(), "view")?;
+    check(!plan.bindings.is_empty(), "bindings")?;
+    check(!plan.looks.is_empty(), "looks")?;
+    check(!plan.handlers.is_empty(), "handlers")?;
+    check(!plan.component_uses.is_empty(), "component_uses")?;
+    check(
+        !plan.collection_set_fields.is_empty(),
+        "collection_set_fields",
+    )?;
+    check(!plan.collection_writes.is_empty(), "collection_writes")?;
+    check(!plan.slot_outlets.is_empty(), "slot_outlets")?;
+    check(!plan.slot_fills.is_empty(), "slot_fills")?;
+    check(!plan.chrome_fills.is_empty(), "chrome_fills")?;
+    check(!plan.event_param_maps.is_empty(), "event_param_maps")?;
+    check(
+        !plan.component_event_bindings.is_empty(),
+        "component_event_bindings",
+    )?;
+    check(!plan.context_providers.is_empty(), "context_providers")?;
+    Ok(())
+}
+
+fn intern_str(
+    pool: &mut crate::pool::Strings,
+    index: &mut BTreeMap<String, StrId>,
+    value: &str,
+) -> StrId {
+    if let Some(&id) = index.get(value) {
+        return id;
     }
     let id = StrId(pool.len() as u32);
     pool.push(value);
+    index.insert(String::from(value), id);
     id
 }

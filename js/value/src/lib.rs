@@ -58,7 +58,7 @@ impl Shape {
             Shape::build(plan, e, depth + 1)
         };
         Ok(match row.kind {
-            TypeKind::Number => Shape::Number,
+            TypeKind::Number | TypeKind::Int | TypeKind::Float => Shape::Number,
             TypeKind::Bool => Shape::Bool,
             TypeKind::String => Shape::String,
             TypeKind::Unit => Shape::Unit,

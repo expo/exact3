@@ -27,7 +27,7 @@ pub(crate) fn inspect_selected<const DATA: bool, const SELECT: u32>(
         links.styles,
         links.clips,
     );
-    (links.decode.validate)(p).map_err(|e| format!("invalid format-6 plan: {e}"))?;
+    (links.decode.validate)(p).map_err(|e| format!("invalid plan: {e}"))?;
     if p.kernel_schema_digest != catalog::KERNEL_DIGEST {
         return Err("kernel schema digest differs; recompile the plan".into());
     }

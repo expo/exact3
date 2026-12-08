@@ -457,6 +457,7 @@ fn dry_run_scnf_census_over_corpus_and_apps() {
                         ScnfError::CallbackInvalidExit { .. } => "CallbackInvalidExit",
                         ScnfError::UnreachableTail { .. } => "UnreachableTail",
                         ScnfError::InvalidResultHeight { .. } => "InvalidResultHeight",
+                        ScnfError::CfgTooDeep { .. } => "CfgTooDeep",
                     };
                     *fail_kinds.entry(kind.into()).or_default() += 1;
                     if sample_failures.len() < 20 {

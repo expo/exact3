@@ -245,7 +245,8 @@ pub fn state_schema(plan: &Plan) -> Value {
     fn schema(plan: &Plan, id: TypesId) -> Value {
         let row = plan.type_(id);
         match row.kind {
-            TypeKind::Number => json!({"type":"number"}),
+            TypeKind::Number | TypeKind::Float => json!({"type":"number"}),
+            TypeKind::Int => json!({"type":"integer"}),
             TypeKind::Bool => json!({"type":"boolean"}),
             TypeKind::Unit => json!({"type":"null"}),
             TypeKind::String if row.fields.is_empty() => json!({"type":"string"}),
@@ -359,7 +360,7 @@ pub fn payload_bytes(
 fn typescript(plan: &Plan, id: TypesId) -> String {
     let row = plan.type_(id);
     match row.kind {
-        TypeKind::Number => "number".into(),
+        TypeKind::Number | TypeKind::Int | TypeKind::Float => "number".into(),
         TypeKind::Bool => "boolean".into(),
         TypeKind::Unit => "null".into(),
         TypeKind::String if row.fields.is_empty() => "string".into(),

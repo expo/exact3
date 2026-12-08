@@ -8,12 +8,12 @@
 
 use crate::bytes::Reader;
 use crate::{
-    table_id, Code, CodeError, DeriveKind, EnvKey, ImportKind, Opcode, Operand, PicDefsRow, Plan,
-    PlanError, Stdlib,
+    Code, CodeError, DeriveKind, EnvKey, ImportKind, Opcode, Operand, Plan, PlanError, Stdlib,
 };
+use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 mod validate;
-use core::ops::Range;
+pub use crate::generated::DefSlices;
 pub use validate::validate_view_in_def;
 use validate::{validate_def_rows, validate_pic_uses_and_dag, validate_sdui_exports};
 
@@ -22,156 +22,6 @@ pub const MAX_DEF_DEPTH: usize = 16;
 
 /// Number of [`ImportKind`] variants.
 pub const IMPORT_KIND_COUNT: usize = ImportKind::ALL.len();
-
-/// Resolved slice bounds for one definition (`def_id == 0` is `Root`, `def_id >= 1` is a PIC def).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DefSlices {
-    /// Owning definition id (`0` = `Root`).
-    pub def_id: u32,
-    /// Byte slice inside `plan.code`.
-    pub code: (usize, usize),
-    /// Slice inside `plan.slots`.
-    pub slots: (usize, usize),
-    /// Slice inside `plan.derives`.
-    pub derives: (usize, usize),
-    /// Slice inside `plan.resources`.
-    pub resources: (usize, usize),
-    /// Slice inside `plan.mutations`.
-    pub mutations: (usize, usize),
-    /// Slice inside `plan.mutation_refreshes`.
-    pub mutation_refreshes: (usize, usize),
-    /// Slice inside `plan.args`.
-    pub args: (usize, usize),
-    /// Slice inside `plan.actions`.
-    pub actions: (usize, usize),
-    /// Slice inside `plan.params`.
-    pub params: (usize, usize),
-    /// Slice inside `plan.writes`.
-    pub writes: (usize, usize),
-    /// Slice inside `plan.timers`.
-    pub timers: (usize, usize),
-    /// Slice inside `plan.regions`.
-    pub regions: (usize, usize),
-    /// Slice inside `plan.arms`.
-    pub arms: (usize, usize),
-    /// Slice inside `plan.nodes`.
-    pub nodes: (usize, usize),
-    /// Slice inside `plan.view`.
-    pub view: (usize, usize),
-    /// Slice inside `plan.bindings`.
-    pub bindings: (usize, usize),
-    /// Slice inside `plan.looks`.
-    pub looks: (usize, usize),
-    /// Slice inside `plan.handlers`.
-    pub handlers: (usize, usize),
-    /// Slice inside `plan.component_uses`.
-    pub component_uses: (usize, usize),
-    /// Slice inside `plan.collection_set_fields`.
-    pub collection_set_fields: (usize, usize),
-    /// Slice inside `plan.collection_writes`.
-    pub collection_writes: (usize, usize),
-    /// Slice inside `plan.slot_outlets`.
-    pub slot_outlets: (usize, usize),
-    /// Slice inside `plan.slot_fills`.
-    pub slot_fills: (usize, usize),
-    /// Slice inside `plan.chrome_fills`.
-    pub chrome_fills: (usize, usize),
-    /// Slice inside `plan.event_param_maps`.
-    pub event_param_maps: (usize, usize),
-    /// Slice inside `plan.component_event_bindings`.
-    pub component_event_bindings: (usize, usize),
-    /// Slice inside `plan.context_providers`.
-    pub context_providers: (usize, usize),
-}
-
-impl DefSlices {
-    /// Convert a `(start, end)` pair into a `Range<usize>`.
-    #[inline]
-    pub const fn range(bounds: (usize, usize)) -> Range<usize> {
-        bounds.0..bounds.1
-    }
-
-    /// Length of a `(start, end)` slice.
-    #[inline]
-    pub const fn len(bounds: (usize, usize)) -> usize {
-        bounds.1.saturating_sub(bounds.0)
-    }
-
-    /// Compute the slice bounds of `def_id` in `plan`.
-    pub fn of(plan: &Plan, def_id: u32) -> Option<Self> {
-        if plan.pic_defs.is_empty() {
-            if def_id != 0 {
-                return None;
-            }
-            return Some(Self {
-                def_id: 0,
-                code: (0, plan.code.len()),
-                slots: (0, plan.slots.len()),
-                derives: (0, plan.derives.len()),
-                resources: (0, plan.resources.len()),
-                mutations: (0, plan.mutations.len()),
-                mutation_refreshes: (0, plan.mutation_refreshes.len()),
-                args: (0, plan.args.len()),
-                actions: (0, plan.actions.len()),
-                params: (0, plan.params.len()),
-                writes: (0, plan.writes.len()),
-                timers: (0, plan.timers.len()),
-                regions: (0, plan.regions.len()),
-                arms: (0, plan.arms.len()),
-                nodes: (0, plan.nodes.len()),
-                view: (0, plan.view.len()),
-                bindings: (0, plan.bindings.len()),
-                looks: (0, plan.looks.len()),
-                handlers: (0, plan.handlers.len()),
-                component_uses: (0, plan.component_uses.len()),
-                collection_set_fields: (0, plan.collection_set_fields.len()),
-                collection_writes: (0, plan.collection_writes.len()),
-                slot_outlets: (0, plan.slot_outlets.len()),
-                slot_fills: (0, plan.slot_fills.len()),
-                chrome_fills: (0, plan.chrome_fills.len()),
-                event_param_maps: (0, plan.event_param_maps.len()),
-                component_event_bindings: (0, plan.component_event_bindings.len()),
-                context_providers: (0, plan.context_providers.len()),
-            });
-        }
-        let d = def_id as usize;
-        let cur = plan.pic_defs.get(d)?;
-        let prev = d.checked_sub(1).and_then(|p| plan.pic_defs.get(p));
-        let pair = |f: fn(&PicDefsRow) -> u32| -> (usize, usize) {
-            (prev.map_or(0, f) as usize, f(cur) as usize)
-        };
-        Some(Self {
-            def_id,
-            code: pair(|r| r.code_end),
-            slots: pair(|r| r.slots_end),
-            derives: pair(|r| r.derives_end),
-            resources: pair(|r| r.resources_end),
-            mutations: pair(|r| r.mutations_end),
-            mutation_refreshes: pair(|r| r.mutation_refreshes_end),
-            args: pair(|r| r.args_end),
-            actions: pair(|r| r.actions_end),
-            params: pair(|r| r.params_end),
-            writes: pair(|r| r.writes_end),
-            timers: pair(|r| r.timers_end),
-            regions: pair(|r| r.regions_end),
-            arms: pair(|r| r.arms_end),
-            nodes: pair(|r| r.nodes_end),
-            view: pair(|r| r.view_end),
-            bindings: pair(|r| r.bindings_end),
-            looks: pair(|r| r.looks_end),
-            handlers: pair(|r| r.handlers_end),
-            component_uses: pair(|r| r.component_uses_end),
-            collection_set_fields: pair(|r| r.collection_set_fields_end),
-            collection_writes: pair(|r| r.collection_writes_end),
-            slot_outlets: pair(|r| r.slot_outlets_end),
-            slot_fills: pair(|r| r.slot_fills_end),
-            chrome_fills: pair(|r| r.chrome_fills_end),
-            event_param_maps: pair(|r| r.event_param_maps_end),
-            component_event_bindings: pair(|r| r.component_event_bindings_end),
-            context_providers: pair(|r| r.context_providers_end),
-        })
-    }
-}
 
 /// Kind-partitioned O(1) import lookup table for one PIC definition (`def_id >= 1`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -235,7 +85,7 @@ pub fn build_imports_index(plan: &Plan) -> Result<Vec<DefImportsTable>, PlanErro
             });
         }
         let mut prev_kind: Option<u8> = None;
-        let mut prev_target: Option<u32> = None;
+        let mut seen_targets: BTreeSet<u32> = BTreeSet::new();
         for (offset, row) in plan.def_imports[start..end].iter().enumerate() {
             let k = row.kind as u8;
             let abs = (start + offset) as u32;
@@ -247,17 +97,16 @@ pub fn build_imports_index(plan: &Plan) -> Result<Vec<DefImportsTable>, PlanErro
                         field: "kind",
                     });
                 }
-                if k == pk {
-                    if let Some(pt) = prev_target {
-                        if row.target == pt {
-                            return Err(PlanError::BadReference {
-                                table: "def_imports",
-                                row: abs,
-                                field: "target",
-                            });
-                        }
-                    }
+                if k != pk {
+                    seen_targets.clear();
                 }
+            }
+            if !seen_targets.insert(row.target) {
+                return Err(PlanError::BadReference {
+                    table: "def_imports",
+                    row: abs,
+                    field: "target",
+                });
             }
             if !import_target_valid(plan, row.kind, row.target) {
                 return Err(PlanError::BadReference {
@@ -272,7 +121,6 @@ pub fn build_imports_index(plan: &Plan) -> Result<Vec<DefImportsTable>, PlanErro
             }
             slot.1 += 1;
             prev_kind = Some(k);
-            prev_target = Some(row.target);
         }
         out.push(tbl);
     }
@@ -283,7 +131,7 @@ fn import_target_valid(plan: &Plan, kind: ImportKind, target: u32) -> bool {
     let t = target as usize;
     match kind {
         ImportKind::Str => t < plan.strings.len(),
-        ImportKind::Data => t <= plan.data.len(),
+        ImportKind::Data => t < plan.data.len(),
         ImportKind::Type => t < plan.types.len(),
         ImportKind::Def => t >= 1 && t < plan.pic_defs.len(),
         ImportKind::Collection => t < plan.collections.len(),
@@ -295,6 +143,12 @@ fn import_target_valid(plan: &Plan, kind: ImportKind, target: u32) -> bool {
         ImportKind::ThemeToken => t < plan.theme.len(),
         ImportKind::Icon => t < plan.icons.len(),
         ImportKind::Keyframes => t < plan.keyframes.len(),
+        ImportKind::SessionSlot => {
+            t < plan
+                .pic_defs
+                .first()
+                .map_or(plan.slots.len(), |d| d.slots_end as usize)
+        }
     }
 }
 
@@ -352,7 +206,7 @@ pub(crate) fn validate_pic_admitted<const ADMITTED: u128, const STRICT: bool>(
         });
     }
     plan.validate_root_global_admitted::<ADMITTED, STRICT>()?;
-    validate_slice_monotonicity(plan)?;
+    DefSlices::validate_monotonic(plan)?;
     let imports = build_imports_index(plan)?;
 
     for di in 0..plan.pic_defs.len() {
@@ -366,114 +220,7 @@ pub(crate) fn validate_pic_admitted<const ADMITTED: u128, const STRICT: bool>(
 
     validate_pic_uses_and_dag(plan, &imports)?;
     validate_sdui_exports(plan)?;
-    if (ADMITTED & (1u128 << table_id::TYPES)) != 0 {
-        plan.validate_base_globals_for_pic::<ADMITTED>()?;
-    }
-    Ok(())
-}
-
-fn check_mono(
-    plan: &Plan,
-    field: &'static str,
-    total: usize,
-    get: fn(&PicDefsRow) -> u32,
-) -> Result<(), PlanError> {
-    let mut prev = 0u32;
-    for (i, row) in plan.pic_defs.iter().enumerate() {
-        let cur = get(row);
-        if cur < prev || cur as usize > total {
-            return Err(PlanError::BadReference {
-                table: "pic_defs",
-                row: i as u32,
-                field,
-            });
-        }
-        prev = cur;
-    }
-    if prev as usize != total {
-        return Err(PlanError::BadReference {
-            table: "pic_defs",
-            row: (plan.pic_defs.len() - 1) as u32,
-            field,
-        });
-    }
-    Ok(())
-}
-
-fn validate_slice_monotonicity(plan: &Plan) -> Result<(), PlanError> {
-    check_mono(plan, "code_end", plan.code.len(), |r| r.code_end)?;
-    check_mono(plan, "slots_end", plan.slots.len(), |r| r.slots_end)?;
-    check_mono(plan, "derives_end", plan.derives.len(), |r| r.derives_end)?;
-    check_mono(plan, "resources_end", plan.resources.len(), |r| {
-        r.resources_end
-    })?;
-    check_mono(plan, "mutations_end", plan.mutations.len(), |r| {
-        r.mutations_end
-    })?;
-    check_mono(
-        plan,
-        "mutation_refreshes_end",
-        plan.mutation_refreshes.len(),
-        |r| r.mutation_refreshes_end,
-    )?;
-    check_mono(plan, "args_end", plan.args.len(), |r| r.args_end)?;
-    check_mono(plan, "actions_end", plan.actions.len(), |r| r.actions_end)?;
-    check_mono(plan, "params_end", plan.params.len(), |r| r.params_end)?;
-    check_mono(plan, "writes_end", plan.writes.len(), |r| r.writes_end)?;
-    check_mono(plan, "timers_end", plan.timers.len(), |r| r.timers_end)?;
-    check_mono(plan, "regions_end", plan.regions.len(), |r| r.regions_end)?;
-    check_mono(plan, "arms_end", plan.arms.len(), |r| r.arms_end)?;
-    check_mono(plan, "nodes_end", plan.nodes.len(), |r| r.nodes_end)?;
-    check_mono(plan, "view_end", plan.view.len(), |r| r.view_end)?;
-    check_mono(plan, "bindings_end", plan.bindings.len(), |r| {
-        r.bindings_end
-    })?;
-    check_mono(plan, "looks_end", plan.looks.len(), |r| r.looks_end)?;
-    check_mono(plan, "handlers_end", plan.handlers.len(), |r| {
-        r.handlers_end
-    })?;
-    check_mono(plan, "component_uses_end", plan.component_uses.len(), |r| {
-        r.component_uses_end
-    })?;
-    check_mono(
-        plan,
-        "collection_set_fields_end",
-        plan.collection_set_fields.len(),
-        |r| r.collection_set_fields_end,
-    )?;
-    check_mono(
-        plan,
-        "collection_writes_end",
-        plan.collection_writes.len(),
-        |r| r.collection_writes_end,
-    )?;
-    check_mono(plan, "slot_outlets_end", plan.slot_outlets.len(), |r| {
-        r.slot_outlets_end
-    })?;
-    check_mono(plan, "slot_fills_end", plan.slot_fills.len(), |r| {
-        r.slot_fills_end
-    })?;
-    check_mono(plan, "chrome_fills_end", plan.chrome_fills.len(), |r| {
-        r.chrome_fills_end
-    })?;
-    check_mono(
-        plan,
-        "event_param_maps_end",
-        plan.event_param_maps.len(),
-        |r| r.event_param_maps_end,
-    )?;
-    check_mono(
-        plan,
-        "component_event_bindings_end",
-        plan.component_event_bindings.len(),
-        |r| r.component_event_bindings_end,
-    )?;
-    check_mono(
-        plan,
-        "context_providers_end",
-        plan.context_providers.len(),
-        |r| r.context_providers_end,
-    )?;
+    plan.validate_base_globals_for_pic::<ADMITTED>()?;
     Ok(())
 }
 
@@ -618,8 +365,28 @@ pub(super) fn check_data_ref(
             });
         }
     } else if b.len != 0 {
-        // In PIC defs, non-empty data references index `ImportKind::Data` via `offset`.
-        check_local_idx(b.offset, imp.count(ImportKind::Data), table, row, field)?;
+        // In PIC defs, non-empty data references index `ImportKind::Data` via `offset`
+        // and must stay within `plan.data` for the full slice length (`LLP 1229.003` D2.3).
+        let Some(data_offset) = imp.resolve(plan, ImportKind::Data, b.offset) else {
+            return Err(PlanError::BadReference {
+                table,
+                row: row as u32,
+                field,
+            });
+        };
+        if (data_offset as u64) + (b.len as u64) > plan.data.len() as u64 {
+            return Err(PlanError::BadReference {
+                table,
+                row: row as u32,
+                field,
+            });
+        }
+    } else if b.offset != 0 {
+        return Err(PlanError::BadReference {
+            table,
+            row: row as u32,
+            field,
+        });
     }
     Ok(())
 }
@@ -645,10 +412,11 @@ pub fn check_code_in_def(
     let mut r = Reader::new(bytes);
     let mut last = None;
     let mut boundaries: Vec<usize> = Vec::new();
-    let mut jumps: Vec<(usize, u32)> = Vec::new();
-    let mut bodies: Vec<(usize, usize)> = Vec::new();
+    let mut jumps: Vec<(usize, usize, u32)> = Vec::new();
+    let mut bodies: Vec<(usize, usize, u32)> = Vec::new();
 
     while !r.is_empty() {
+        let inst_idx = boundaries.len();
         let pc = r.position();
         boundaries.push(pc);
         let b = r.u8().map_err(|_| CodeError::Truncated { pc })?;
@@ -656,7 +424,14 @@ pub fn check_code_in_def(
         for operand in op.operands() {
             match operand {
                 Operand::U8 => {
-                    r.u8().map_err(|_| CodeError::Truncated { pc })?;
+                    let v = r.u8().map_err(|_| CodeError::Truncated { pc })?;
+                    if op == Opcode::FloatToInt && v > 2 {
+                        return Err(CodeError::BadEnum {
+                            pc,
+                            name: "FloatToIntMode",
+                            value: v,
+                        });
+                    }
                 }
                 Operand::U16 => {
                     let v = r.u16().map_err(|_| CodeError::Truncated { pc })?;
@@ -669,26 +444,52 @@ pub fn check_code_in_def(
                             index: u32::from(v),
                         });
                     }
+                    if op == Opcode::Emit {
+                        let events_cap = plan
+                            .pic_defs
+                            .get(def_id as usize)
+                            .map_or(DefSlices::len(s.actions) as u32, |d| d.events_end);
+                        if u32::from(v) >= events_cap {
+                            return Err(CodeError::BadIndex {
+                                pc,
+                                table: "actions",
+                                index: u32::from(v),
+                            });
+                        }
+                    }
                 }
                 Operand::U32 => {
                     let v = r.u32().map_err(|_| CodeError::Truncated { pc })?;
-                    if matches!(
-                        op,
-                        Opcode::Jump
-                            | Opcode::JumpIfFalse
-                            | Opcode::JumpIfNone
-                            | Opcode::Map
-                            | Opcode::Filter
-                    ) {
-                        jumps.push((pc, v));
+                    if matches!(op, Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone) {
+                        jumps.push((inst_idx, pc, v));
                     }
                     if matches!(op, Opcode::Map | Opcode::Filter) {
-                        bodies.push((pc, v as usize));
+                        bodies.push((inst_idx, pc, v));
+                    }
+                    if matches!(op, Opcode::LoadSessionSlot | Opcode::StoreSessionSlot) {
+                        let cap = if def_id == 0 {
+                            plan.pic_defs
+                                .first()
+                                .map_or(plan.slots.len(), |d| d.slots_end as usize)
+                        } else {
+                            imp.count(ImportKind::SessionSlot)
+                        };
+                        if (v as usize) >= cap {
+                            return Err(CodeError::BadIndex {
+                                pc,
+                                table: "slots",
+                                index: v,
+                            });
+                        }
                     }
                 }
                 Operand::F64 => {
                     let v = r.f64().map_err(|_| CodeError::Truncated { pc })?;
                     if !v.is_finite() {
+                        return Err(CodeError::NonFinite { pc });
+                    }
+                    if op == Opcode::Int && (v.fract() != 0.0 || v.abs() > 9_007_199_254_740_991.0)
+                    {
                         return Err(CodeError::NonFinite { pc });
                     }
                 }
@@ -749,22 +550,7 @@ pub fn check_code_in_def(
     if last != Some(Opcode::Return) {
         return Err(CodeError::NoReturn);
     }
-    boundaries.push(bytes.len());
-    for &(pc, target) in &jumps {
-        let t = target as usize;
-        if t <= pc || boundaries.binary_search(&t).is_err() {
-            return Err(CodeError::BadJump { pc, target });
-        }
-    }
-    for &(b, bend) in &bodies {
-        for &(pc, target) in &jumps {
-            let t = target as usize;
-            let inside = b < pc && pc < bend;
-            if (inside && t > bend) || (!inside && b < t && t < bend) {
-                return Err(CodeError::BadJump { pc, target });
-            }
-        }
-    }
+    crate::check_jumps_and_callbacks(&boundaries, &jumps, &bodies)?;
     Ok(())
 }
 

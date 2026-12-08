@@ -668,7 +668,7 @@ fn type_schema(plan: &Plan, ty: TypesId, face: Option<&Value>) -> Value {
         }
     }
     match row.kind {
-        TypeKind::Number => {
+        TypeKind::Number | TypeKind::Float => {
             let integer = face
                 .and_then(|f| f.get("type").and_then(Value::as_str))
                 .is_some_and(|t| t == "integer");
@@ -676,6 +676,9 @@ fn type_schema(plan: &Plan, ty: TypesId, face: Option<&Value>) -> Value {
                 "type".into(),
                 Value::String(if integer { "integer" } else { "number" }.into()),
             );
+        }
+        TypeKind::Int => {
+            obj.insert("type".into(), Value::String("integer".into()));
         }
         TypeKind::Bool => {
             obj.insert("type".into(), Value::String("boolean".into()));
@@ -778,7 +781,9 @@ fn contains_untrusted_string(plan: &Plan, ty: TypesId, seen: &mut BTreeSet<u32>)
                 .iter()
                 .any(|f| contains_untrusted_string(plan, f.ty, seen))
         }
-        TypeKind::Number | TypeKind::Bool | TypeKind::Unit => false,
+        TypeKind::Number | TypeKind::Int | TypeKind::Float | TypeKind::Bool | TypeKind::Unit => {
+            false
+        }
     }
 }
 

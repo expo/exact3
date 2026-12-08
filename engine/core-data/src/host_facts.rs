@@ -331,8 +331,19 @@ fn decode_surface(plan: &Plan, ty: TypesId, v: Option<&Json>, depth: usize) -> O
                 depth + 1,
             )?)),
         },
-        TypeKind::Number => match v {
+        TypeKind::Number | TypeKind::Float => match v {
             Json::Number(n) if n.is_finite() => Some(Value::Number(*n)),
+            _ => None,
+        },
+        TypeKind::Int => match v {
+            Json::Number(n)
+                if n.is_finite()
+                    && n.fract() == 0.0
+                    && *n >= -9_007_199_254_740_991.0
+                    && *n <= 9_007_199_254_740_991.0 =>
+            {
+                Some(Value::Number(if *n == 0.0 { 0.0 } else { *n }))
+            }
             _ => None,
         },
         TypeKind::Bool => match v {

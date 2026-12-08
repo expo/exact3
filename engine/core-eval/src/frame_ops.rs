@@ -779,6 +779,22 @@ pub fn lower_pic_body(bytes: &[u8]) -> Result<Vec<FrameStep>, alloc::string::Str
             Opcode::LoadEnv => exec_load_env,
             Opcode::Map => op_map,
             Opcode::Filter => op_filter,
+            Opcode::Emit
+            | Opcode::I53Add
+            | Opcode::I53Sub
+            | Opcode::I53Mul
+            | Opcode::I53Div
+            | Opcode::I53Rem
+            | Opcode::I53Neg
+            | Opcode::IntToFloat
+            | Opcode::FloatToInt
+            | Opcode::LoadSessionSlot
+            | Opcode::StoreSessionSlot
+            | Opcode::Int => {
+                return Err(alloc::format!(
+                    "opcode {op:?} awaits Phase 1b unified core-eval"
+                ));
+            }
         };
         if matches!(
             op,

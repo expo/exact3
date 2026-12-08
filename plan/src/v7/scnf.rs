@@ -8,7 +8,10 @@
 
 use alloc::vec::Vec;
 
-use crate::{bytes::Reader, Code, Opcode, Operand, Plan, Stdlib};
+use crate::{bytes::Reader, Code, Opcode, Operand, Plan, ResultArity, StackEffect, Stdlib};
+
+/// Maximum structured control-flow nesting depth (`LLP 1229.003` D2.2).
+pub const MAX_CFG_DEPTH: usize = 64;
 
 /// Why a bytecode body is not in prefix-preserving SCNF.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,6 +127,13 @@ pub enum ScnfError {
         /// Live locals remaining at `Return`.
         locals: usize,
     },
+    /// Structured CFG nesting exceeded [`MAX_CFG_DEPTH`] (`LLP 1229.003` D2.2).
+    CfgTooDeep {
+        /// Byte offset where nesting exceeded the limit.
+        pc: usize,
+        /// Observed nesting depth.
+        depth: usize,
+    },
 }
 
 /// Summary of an SCNF-verified body.
@@ -228,86 +238,50 @@ fn find_pc(insts: &[Inst], target_pc: usize) -> Option<usize> {
     insts.binary_search_by_key(&target_pc, |i| i.pc).ok()
 }
 
-fn straight_effect(plan: &Plan, inst: &Inst) -> Result<(usize, usize), ScnfError> {
-    let pair = match inst.op {
-        Opcode::Number
-        | Opcode::Bool
-        | Opcode::Str
-        | Opcode::None
-        | Opcode::Unit
-        | Opcode::LoadSlot
-        | Opcode::LoadDerive
-        | Opcode::LoadResource
-        | Opcode::LoadParam
-        | Opcode::LoadItem
-        | Opcode::LoadBound
-        | Opcode::LoadLocal
-        | Opcode::LoadIndex
-        | Opcode::PendingResource
-        | Opcode::PendingMutation
-        | Opcode::FailedResource
-        | Opcode::FailureResource
-        | Opcode::FailedMutation
-        | Opcode::FailureMutation
-        | Opcode::CurrentResource
-        | Opcode::CollectionStatus
-        | Opcode::LoadEnv => (0, 1),
-        Opcode::Some
-        | Opcode::Field
-        | Opcode::Neg
-        | Opcode::Not
-        | Opcode::Unwrap
-        | Opcode::CollectionWrite => (1, 1),
-        Opcode::Add
-        | Opcode::Sub
-        | Opcode::Mul
-        | Opcode::Div
-        | Opcode::Rem
-        | Opcode::Eq
-        | Opcode::Ne
-        | Opcode::Lt
-        | Opcode::Le
-        | Opcode::Gt
-        | Opcode::Ge
-        | Opcode::Concat => (2, 1),
-        Opcode::Record => {
-            let ty = plan
-                .types
-                .get(inst.arg0 as usize)
+fn straight_effect(
+    inst: &Inst,
+    resolve_record_arity: &dyn Fn(u32) -> Option<usize>,
+) -> Result<(usize, usize), ScnfError> {
+    let pair = match inst.op.stack_effect() {
+        StackEffect::Fixed { pop, push } => (usize::from(pop), usize::from(push)),
+        StackEffect::RecordFields => {
+            let n = resolve_record_arity(inst.arg0)
                 .ok_or(ScnfError::MalformedBytecode { pc: inst.pc })?;
-            (ty.fields.len as usize, 1)
+            (n, 1)
         }
-        Opcode::List => (inst.arg0 as usize, 1),
-        Opcode::NativeProps => (
+        StackEffect::ListItems => (inst.arg0 as usize, 1),
+        StackEffect::NativeProps => (
             (inst.arg0 as usize)
                 .checked_mul(2)
                 .ok_or(ScnfError::MalformedBytecode { pc: inst.pc })?,
             1,
         ),
-        Opcode::Call => {
+        StackEffect::CallArity => {
             let stdlib = Stdlib::from_wire(inst.arg0 as u8)
                 .ok_or(ScnfError::MalformedBytecode { pc: inst.pc })?;
             (stdlib.arity(), 1)
         }
-        Opcode::Pop | Opcode::StoreSlot | Opcode::BindLocal | Opcode::StoreLocal => (1, 0),
-        Opcode::Command | Opcode::Send => (inst.arg1 as usize, 0),
-        Opcode::Refresh | Opcode::DropLocal => (0, 0),
-        Opcode::Jump
-        | Opcode::JumpIfFalse
-        | Opcode::JumpIfNone
-        | Opcode::Map
-        | Opcode::Filter
-        | Opcode::Return
-        | Opcode::AbortTurn => unreachable!("handled by structured parser"),
+        StackEffect::Op1Pop0 | StackEffect::Op2Pop0 => (inst.arg1 as usize, 0),
+        StackEffect::JumpIfNonePeek
+        | StackEffect::CallbackList
+        | StackEffect::Return
+        | StackEffect::AbortTurn => unreachable!("handled by structured parser: {:?}", inst.op),
     };
     Ok(pair)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SeqExit {
+    Normal { stack: usize, locals: usize },
+    Aborted,
+}
+
 struct State<'a> {
-    plan: &'a Plan,
+    resolve_record_arity: &'a dyn Fn(u32) -> Option<usize>,
     insts: &'a [Inst],
     max_stack: usize,
     max_locals: usize,
+    in_callback: bool,
 }
 
 impl State<'_> {
@@ -317,24 +291,81 @@ impl State<'_> {
         target_pc: usize,
         limit_idx: usize,
     ) -> Result<usize, ScnfError> {
-        let limit_pc = if limit_idx < self.insts.len() {
-            self.insts[limit_idx].pc
-        } else {
-            self.insts.last().map_or(0, |i| i.next_pc)
-        };
-        if target_pc <= pc || target_pc > limit_pc {
-            return Err(ScnfError::BackwardOrCrossJump {
-                pc,
-                target: target_pc,
-            });
+        resolve_target(self.insts, pc, target_pc, limit_idx)
+    }
+
+    fn join_two_arms(
+        pc: usize,
+        arm_base: usize,
+        entry_locals: usize,
+        then_exit: SeqExit,
+        else_exit: SeqExit,
+    ) -> Result<SeqExit, ScnfError> {
+        match (then_exit, else_exit) {
+            (SeqExit::Aborted, SeqExit::Aborted) => Ok(SeqExit::Aborted),
+            (SeqExit::Aborted, SeqExit::Normal { stack, locals })
+            | (SeqExit::Normal { stack, locals }, SeqExit::Aborted) => {
+                if locals != entry_locals {
+                    return Err(ScnfError::ArmLocalMismatch {
+                        pc,
+                        then_locals: locals,
+                        else_locals: entry_locals,
+                    });
+                }
+                let delta = stack - arm_base;
+                if delta > 1 {
+                    return Err(ScnfError::ArmStackMismatch {
+                        pc,
+                        then_delta: delta,
+                        else_delta: 0,
+                    });
+                }
+                if delta == 0 && arm_base != 0 {
+                    return Err(ScnfError::StatementBranchNonZeroEntry {
+                        pc,
+                        height: arm_base,
+                    });
+                }
+                Ok(SeqExit::Normal { stack, locals })
+            }
+            (
+                SeqExit::Normal {
+                    stack: then_s,
+                    locals: then_l,
+                },
+                SeqExit::Normal {
+                    stack: else_s,
+                    locals: else_l,
+                },
+            ) => {
+                if then_l != entry_locals || else_l != entry_locals {
+                    return Err(ScnfError::ArmLocalMismatch {
+                        pc,
+                        then_locals: then_l,
+                        else_locals: else_l,
+                    });
+                }
+                let then_delta = then_s - arm_base;
+                let else_delta = else_s - arm_base;
+                if then_delta != else_delta || then_delta > 1 {
+                    return Err(ScnfError::ArmStackMismatch {
+                        pc,
+                        then_delta,
+                        else_delta,
+                    });
+                }
+                if then_delta == 0 && arm_base != 0 {
+                    return Err(ScnfError::StatementBranchNonZeroEntry {
+                        pc,
+                        height: arm_base,
+                    });
+                }
+                Ok(SeqExit::Normal {
+                    stack: arm_base + then_delta,
+                    locals: entry_locals,
+                })
+            }
         }
-        if target_pc == limit_pc {
-            return Ok(limit_idx);
-        }
-        find_pc(self.insts, target_pc).ok_or(ScnfError::BackwardOrCrossJump {
-            pc,
-            target: target_pc,
-        })
     }
 
     fn check_seq(
@@ -344,7 +375,12 @@ impl State<'_> {
         entry_stack: usize,
         min_stack: usize,
         entry_locals: usize,
-    ) -> Result<(usize, usize), ScnfError> {
+        depth: usize,
+    ) -> Result<SeqExit, ScnfError> {
+        if depth > MAX_CFG_DEPTH {
+            let pc = self.insts.get(start_idx).map_or(0, |i| i.pc);
+            return Err(ScnfError::CfgTooDeep { pc, depth });
+        }
         let mut stack = entry_stack;
         let mut locals = entry_locals;
         self.max_stack = self.max_stack.max(stack);
@@ -357,7 +393,7 @@ impl State<'_> {
                     return Err(ScnfError::UnreachableTail { pc: inst.pc });
                 }
                 Opcode::AbortTurn => {
-                    if stack != min_stack || stack != 0 {
+                    if stack != min_stack || stack != 0 || self.in_callback {
                         return Err(ScnfError::StatementBranchNonZeroEntry {
                             pc: inst.pc,
                             height: stack,
@@ -368,7 +404,7 @@ impl State<'_> {
                             pc: self.insts[idx + 1].pc,
                         });
                     }
-                    return Ok((entry_stack, entry_locals));
+                    return Ok(SeqExit::Aborted);
                 }
                 Opcode::Jump => {
                     return Err(ScnfError::UnexpectedJump {
@@ -406,64 +442,47 @@ impl State<'_> {
                         if join_idx <= else_idx {
                             return Err(ScnfError::VacuousJump { pc: prev.pc });
                         }
-                        let (then_s, then_l) =
-                            self.check_seq(idx + 1, else_idx - 1, stack, stack, locals)?;
-                        let (else_s, else_l) =
-                            self.check_seq(else_idx, join_idx, stack, stack, locals)?;
-                        if then_l != locals || else_l != locals {
-                            return Err(ScnfError::ArmLocalMismatch {
-                                pc: inst.pc,
-                                then_locals: then_l,
-                                else_locals: else_l,
-                            });
+                        let then_exit =
+                            self.check_seq(idx + 1, else_idx - 1, stack, stack, locals, depth + 1)?;
+                        let else_exit =
+                            self.check_seq(else_idx, join_idx, stack, stack, locals, depth + 1)?;
+                        match Self::join_two_arms(inst.pc, stack, locals, then_exit, else_exit)? {
+                            SeqExit::Aborted => {
+                                if join_idx < end_idx {
+                                    return Err(ScnfError::UnreachableTail {
+                                        pc: self.insts[join_idx].pc,
+                                    });
+                                }
+                                return Ok(SeqExit::Aborted);
+                            }
+                            SeqExit::Normal { stack: s, .. } => {
+                                stack = s;
+                                self.max_stack = self.max_stack.max(stack);
+                                idx = join_idx;
+                            }
                         }
-                        let then_delta = then_s - stack;
-                        let else_delta = else_s - stack;
-                        if then_delta != else_delta || then_delta > 1 {
-                            return Err(ScnfError::ArmStackMismatch {
-                                pc: inst.pc,
-                                then_delta,
-                                else_delta,
-                            });
-                        }
-                        if then_delta == 0 && stack != 0 {
-                            return Err(ScnfError::StatementBranchNonZeroEntry {
-                                pc: inst.pc,
-                                height: stack,
-                            });
-                        }
-                        stack += then_delta;
-                        self.max_stack = self.max_stack.max(stack);
-                        idx = join_idx;
                     } else {
-                        // Statement-only `If`: requires H == 0 and delta == 0.
+                        // Statement-only `If`: requires H == 0 and delta == 0 (or diverging `AbortTurn`).
                         if stack != 0 {
                             return Err(ScnfError::StatementBranchNonZeroEntry {
                                 pc: inst.pc,
                                 height: stack,
                             });
                         }
-                        let (then_s, then_l) =
-                            self.check_seq(idx + 1, else_idx, stack, stack, locals)?;
-                        if then_l != locals {
-                            return Err(ScnfError::ArmLocalMismatch {
-                                pc: inst.pc,
-                                then_locals: then_l,
-                                else_locals: locals,
-                            });
-                        }
-                        if then_s != stack {
-                            return Err(ScnfError::ArmStackMismatch {
-                                pc: inst.pc,
-                                then_delta: then_s - stack,
-                                else_delta: 0,
-                            });
-                        }
+                        let then_exit =
+                            self.check_seq(idx + 1, else_idx, stack, stack, locals, depth + 1)?;
+                        let _ = Self::join_two_arms(
+                            inst.pc,
+                            stack,
+                            locals,
+                            then_exit,
+                            SeqExit::Normal { stack, locals },
+                        )?;
                         idx = else_idx;
                     }
                 }
                 Opcode::JumpIfNone => {
-                    // Peeks top-of-stack Option without popping yet.
+                    // Peeks top-of-stack Option without popping yet; arm prefix floor is H - 1 (`LLP 1229.003` D3.4).
                     if stack < 1 {
                         return Err(ScnfError::StackUnderflow { pc: inst.pc });
                     }
@@ -483,7 +502,6 @@ impl State<'_> {
                     if none_idx <= idx + 1 || none_idx >= end_idx {
                         return Err(ScnfError::InvalidIfSome { pc: inst.pc });
                     }
-                    // None arm must start with `Pop` (discarding the peeked `None`).
                     if self.insts[none_idx].op != Opcode::Pop {
                         return Err(ScnfError::InvalidIfSome { pc: inst.pc });
                     }
@@ -501,82 +519,113 @@ impl State<'_> {
                         }
                         (none_idx - 1, join_idx, true)
                     } else {
-                        // Single-arm statement `if let Some(x) = opt { ... }` (none arm is just `Pop`).
                         (none_idx, none_idx + 1, false)
                     };
 
-                    let (then_s, then_l) = match first_some.op {
+                    let then_exit = match first_some.op {
                         Opcode::Unwrap => {
-                            // Unwrap replaces Option<T> with T (stack remains arm_base + 1).
                             let after_unwrap = idx + 2;
                             if after_unwrap < some_end
                                 && self.insts[after_unwrap].op == Opcode::BindLocal
                                 && self.insts[some_end - 1].op == Opcode::DropLocal
                             {
-                                // IfSomeUnwrap with explicit BindLocal ... DropLocal.
-                                let (s, l) = self.check_seq(
+                                match self.check_seq(
                                     after_unwrap + 1,
                                     some_end - 1,
                                     arm_base,
                                     arm_base,
                                     locals + 1,
-                                )?;
-                                if l != locals + 1 {
-                                    return Err(ScnfError::ArmLocalMismatch {
-                                        pc: inst.pc,
-                                        then_locals: l,
-                                        else_locals: locals + 1,
-                                    });
+                                    depth + 1,
+                                )? {
+                                    SeqExit::Aborted => SeqExit::Aborted,
+                                    SeqExit::Normal {
+                                        stack: s,
+                                        locals: l,
+                                    } => {
+                                        if l != locals + 1 {
+                                            return Err(ScnfError::ArmLocalMismatch {
+                                                pc: inst.pc,
+                                                then_locals: l,
+                                                else_locals: locals + 1,
+                                            });
+                                        }
+                                        SeqExit::Normal { stack: s, locals }
+                                    }
                                 }
-                                (s, locals)
+                            } else if after_unwrap < some_end
+                                && self.insts[after_unwrap].op == Opcode::BindLocal
+                                && self.insts[some_end - 1].op == Opcode::AbortTurn
+                            {
+                                // Diverging `AbortTurn` inside `IfSomeUnwrap` requires no trailing `DropLocal` (`LLP 1229.003` D3.4).
+                                match self.check_seq(
+                                    after_unwrap + 1,
+                                    some_end,
+                                    arm_base,
+                                    arm_base,
+                                    locals + 1,
+                                    depth + 1,
+                                )? {
+                                    SeqExit::Aborted => SeqExit::Aborted,
+                                    SeqExit::Normal { locals: l, .. } => {
+                                        return Err(ScnfError::ArmLocalMismatch {
+                                            pc: inst.pc,
+                                            then_locals: l,
+                                            else_locals: locals,
+                                        });
+                                    }
+                                }
                             } else {
-                                // IfSomeUnwrap keeping unwrapped T on stack (e.g. `opt ?? fallback`).
                                 self.check_seq(
                                     after_unwrap,
                                     some_end,
                                     arm_base + 1,
                                     arm_base,
                                     locals,
+                                    depth + 1,
                                 )?
                             }
                         }
-                        Opcode::Pop => {
-                            // IfSomeDiscard: discards Option<T> on both arms.
-                            self.check_seq(idx + 2, some_end, arm_base, arm_base, locals)?
-                        }
+                        Opcode::Pop => self.check_seq(
+                            idx + 2,
+                            some_end,
+                            arm_base,
+                            arm_base,
+                            locals,
+                            depth + 1,
+                        )?,
                         _ => return Err(ScnfError::InvalidIfSome { pc: inst.pc }),
                     };
 
-                    let (else_s, else_l) = if has_else_body {
-                        self.check_seq(none_idx + 1, join_idx, arm_base, arm_base, locals)?
+                    let else_exit = if has_else_body {
+                        self.check_seq(
+                            none_idx + 1,
+                            join_idx,
+                            arm_base,
+                            arm_base,
+                            locals,
+                            depth + 1,
+                        )?
                     } else {
-                        (arm_base, locals)
+                        SeqExit::Normal {
+                            stack: arm_base,
+                            locals,
+                        }
                     };
-                    if then_l != locals || else_l != locals {
-                        return Err(ScnfError::ArmLocalMismatch {
-                            pc: inst.pc,
-                            then_locals: then_l,
-                            else_locals: else_l,
-                        });
+                    match Self::join_two_arms(inst.pc, arm_base, locals, then_exit, else_exit)? {
+                        SeqExit::Aborted => {
+                            if join_idx < end_idx {
+                                return Err(ScnfError::UnreachableTail {
+                                    pc: self.insts[join_idx].pc,
+                                });
+                            }
+                            return Ok(SeqExit::Aborted);
+                        }
+                        SeqExit::Normal { stack: s, .. } => {
+                            stack = s;
+                            self.max_stack = self.max_stack.max(stack);
+                            idx = join_idx;
+                        }
                     }
-                    let then_delta = then_s - arm_base;
-                    let else_delta = else_s - arm_base;
-                    if then_delta != else_delta || then_delta > 1 {
-                        return Err(ScnfError::ArmStackMismatch {
-                            pc: inst.pc,
-                            then_delta,
-                            else_delta,
-                        });
-                    }
-                    if then_delta == 0 && arm_base != 0 {
-                        return Err(ScnfError::StatementBranchNonZeroEntry {
-                            pc: inst.pc,
-                            height: arm_base,
-                        });
-                    }
-                    stack = arm_base + then_delta;
-                    self.max_stack = self.max_stack.max(stack);
-                    idx = join_idx;
                 }
                 Opcode::Map | Opcode::Filter => {
                     if stack < 1 {
@@ -599,20 +648,39 @@ impl State<'_> {
                     }
                     let cb_end_idx = self.resolve_target(inst.pc, cb_end_pc, end_idx)?;
                     let cb_base_locals = locals + 2;
-                    let (cb_s, cb_l) = self.check_seq(idx + 1, cb_end_idx, 0, 0, cb_base_locals)?;
-                    if cb_s != 1 || cb_l != cb_base_locals {
-                        return Err(ScnfError::CallbackInvalidExit {
-                            pc: inst.pc,
+                    let prev_cb = self.in_callback;
+                    self.in_callback = true;
+                    let cb_exit =
+                        self.check_seq(idx + 1, cb_end_idx, 0, 0, cb_base_locals, depth + 1);
+                    self.in_callback = prev_cb;
+                    match cb_exit? {
+                        SeqExit::Normal {
                             stack: cb_s,
                             locals: cb_l,
-                        });
+                        } if cb_s == 1 && cb_l == cb_base_locals => {}
+                        SeqExit::Normal {
+                            stack: cb_s,
+                            locals: cb_l,
+                        } => {
+                            return Err(ScnfError::CallbackInvalidExit {
+                                pc: inst.pc,
+                                stack: cb_s,
+                                locals: cb_l,
+                            });
+                        }
+                        SeqExit::Aborted => {
+                            return Err(ScnfError::CallbackInvalidExit {
+                                pc: inst.pc,
+                                stack: 0,
+                                locals: cb_base_locals,
+                            });
+                        }
                     }
-                    // Net stack effect: pops list (1), pushes mapped/filtered list (1).
                     self.max_stack = self.max_stack.max(stack);
                     idx = cb_end_idx;
                 }
                 _ => {
-                    let (pop, push) = straight_effect(self.plan, &inst)?;
+                    let (pop, push) = straight_effect(&inst, self.resolve_record_arity)?;
                     if stack < pop {
                         return Err(ScnfError::StackUnderflow { pc: inst.pc });
                     }
@@ -622,6 +690,14 @@ impl State<'_> {
                             pc: inst.pc,
                             height: after_pop,
                             entry_height: min_stack,
+                        });
+                    }
+                    if inst.op == Opcode::Emit
+                        && (after_pop != 0 || min_stack != 0 || self.in_callback)
+                    {
+                        return Err(ScnfError::StatementBranchNonZeroEntry {
+                            pc: inst.pc,
+                            height: after_pop,
                         });
                     }
                     stack = after_pop + push;
@@ -655,7 +731,7 @@ impl State<'_> {
                 }
             }
         }
-        Ok((stack, locals))
+        Ok(SeqExit::Normal { stack, locals })
     }
 }
 
@@ -668,26 +744,58 @@ pub fn check_scnf(plan: &Plan, code: Code) -> Result<ScnfSummary, ScnfError> {
 /// Verify that raw bytecode `bytes` (resolved against `plan`'s types table)
 /// conforms to prefix-preserving SCNF (LLP 1228.001 D3.2).
 pub fn check_scnf_bytes(plan: &Plan, bytes: &[u8]) -> Result<ScnfSummary, ScnfError> {
+    check_scnf_bytes_with(bytes, None, &|ty| {
+        plan.types.get(ty as usize).map(|t| t.fields.len as usize)
+    })
+}
+
+/// Verify raw bytecode `bytes` with an explicit def-aware `Record` arity resolver
+/// and optional expected [`ResultArity`] (`LLP 1229.003` D2.2 / D3.4).
+pub fn check_scnf_bytes_with(
+    bytes: &[u8],
+    expected_result: Option<ResultArity>,
+    resolve_record_arity: &dyn Fn(u32) -> Option<usize>,
+) -> Result<ScnfSummary, ScnfError> {
     let insts = decode_insts(bytes)?;
     let last = insts.last().ok_or(ScnfError::Empty)?;
     if last.op != Opcode::Return {
         return Err(ScnfError::MissingReturn);
     }
     let mut state = State {
-        plan,
+        resolve_record_arity,
         insts: &insts,
         max_stack: 0,
         max_locals: 0,
+        in_callback: false,
     };
-    let (stack, locals) = state.check_seq(0, insts.len() - 1, 0, 0, 0)?;
-    if locals != 0 || stack > 1 {
-        return Err(ScnfError::InvalidResultHeight {
-            height: stack,
-            locals,
-        });
-    }
+    let exit = state.check_seq(0, insts.len() - 1, 0, 0, 0, 0)?;
+    let result_arity = match exit {
+        SeqExit::Aborted => {
+            if expected_result == Some(ResultArity::One) {
+                return Err(ScnfError::InvalidResultHeight {
+                    height: 0,
+                    locals: 0,
+                });
+            }
+            0
+        }
+        SeqExit::Normal { stack, locals } => {
+            let valid = locals == 0
+                && match expected_result {
+                    Some(ResultArity::One) => stack == 1,
+                    Some(ResultArity::Zero) | None => stack <= 1,
+                };
+            if !valid {
+                return Err(ScnfError::InvalidResultHeight {
+                    height: stack,
+                    locals,
+                });
+            }
+            stack
+        }
+    };
     Ok(ScnfSummary {
-        result_arity: stack,
+        result_arity,
         max_stack: state.max_stack,
         max_locals: state.max_locals,
     })

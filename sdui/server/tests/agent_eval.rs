@@ -888,6 +888,7 @@ fn pic_transitive_sdui_exports_closure_hash_and_component_frames_fence() {
 
     let build_pic_island = |private_text: &str, export_target: bool| -> Plan {
         let mut base = Plan::default();
+        base.seed_generic_stacks();
         base.strings.push("");
         let s_priv = StrId(base.strings.len() as u32);
         base.strings.push(private_text);

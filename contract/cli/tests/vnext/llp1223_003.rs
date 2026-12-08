@@ -831,8 +831,8 @@ fn llp1223_real_app_vnext_dogfooding() {
         .encode();
     assert_eq!(
         hello_bytes.len(),
-        442,
-        "apps/hello Plan size moved from 442 B to {} B",
+        250,
+        "apps/hello Plan size moved from 250 B to {} B (Format 7, LLP 1229.003 D1.2)",
         hello_bytes.len()
     );
     let notes_plan = contract::compile_path(&repo_root.join("apps/notes/app.contract"))

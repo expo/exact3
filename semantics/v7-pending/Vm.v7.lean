@@ -17,7 +17,12 @@ structured ISA lockstep by `plan/tests/isa_lockstep.rs`. -/
 def v7Opcodes : List (String × List Operand) :=
   [("CollectionWrite", [.u16]), ("CollectionStatus", [.u16]),
    ("StoreLocal", [.u16]), ("AbortTurn", []),
-   ("LoadEnv", [.enum])]
+   ("LoadEnv", [.enum]), ("Emit", [.u16, .u8]),
+   ("I53Add", []), ("I53Sub", []), ("I53Mul", []),
+   ("I53Div", []), ("I53Rem", []), ("I53Neg", []),
+   ("IntToFloat", []), ("FloatToInt", [.u8]),
+   ("LoadSessionSlot", [.u32]), ("StoreSessionSlot", [.u32]),
+   ("Int", [.f64])]
 
 /-
 `Instr` constructors:
@@ -70,7 +75,7 @@ def v7Opcodes : List (String × List Operand) :=
     if !m.cbs.isEmpty then .error .malformed
     else .error .turnAborted
   | .loadEnv key =>
-    if key >= 4 then .error .malformed
+    if key >= 3 then .error .malformed
     else next (env.hostEnv key :: m.stack)
 
 `decode` clauses:

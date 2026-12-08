@@ -74,6 +74,7 @@ impl Fixture {
                 linked_capabilities: BTreeSet::from(["scanner".into()]),
                 min_schema_version: SCHEMA,
                 embedded_bundle_id: "entry-zero".into(),
+                ..BinaryEnvelope::default()
             },
             embedded: EmbeddedBundle {
                 directory: bundle,

@@ -5,15 +5,16 @@
 
 use crate::bytes::{Reader, Writer};
 use crate::collection::{CollectionPlan, Operation, ORIGIN, SERVED};
+use crate::pic::{build_imports_index, DefImportsTable, DefSlices};
 use crate::verify::VerifyError;
 use crate::{
     Code, CollectionAccountPolicy, CollectionAuthority, CollectionEntitiesRange,
     CollectionEntitiesRow, CollectionFieldPointersRange, CollectionFieldPointersRow,
     CollectionOrderKind, CollectionPagingKind, CollectionSetFieldsRange, CollectionSetFieldsRow,
-    CollectionWriteVerb, CollectionWritesRow, CollectionsRow, FieldsId, Opcode, Operand, Plan,
-    RegionKind, SlotsId, StrId, TypeKind, TypesId,
+    CollectionWriteVerb, CollectionWritesRow, CollectionsRow, FieldsId, ImportKind, Opcode,
+    Operand, Plan, RegionKind, SlotsId, StrId, TypeKind, TypesId,
 };
-use alloc::{borrow::Cow, collections::BTreeMap, string::String, vec::Vec};
+use alloc::{borrow::Cow, collections::BTreeMap, collections::BTreeSet, string::String, vec::Vec};
 
 /// Maximum `CollectionWrite` intents allowed in one turn (`store/collection` origin-edit cap).
 pub const MAX_COLLECTION_WRITES_PER_TURN: usize = 8;
@@ -132,23 +133,43 @@ pub const fn unpack_collection_status(packed: u16) -> Option<CollectionStatusTar
 
 /// Validate a packed [`Opcode::CollectionStatus`] operand against `plan`'s tables.
 pub fn check_status_operand(plan: &Plan, packed: u16) -> bool {
+    let Some(s) = DefSlices::of(plan, 0) else {
+        return false;
+    };
+    let empty_imp = DefImportsTable::default();
+    check_status_operand_in_def(plan, 0, &s, &empty_imp, packed)
+}
+
+/// Validate a packed [`Opcode::CollectionStatus`] operand inside `def_id` (`LLP 1229.003` D2.2).
+pub fn check_status_operand_in_def(
+    plan: &Plan,
+    def_id: u32,
+    s: &DefSlices,
+    imp: &DefImportsTable,
+    packed: u16,
+) -> bool {
     match unpack_collection_status(packed) {
         Some(CollectionStatusTarget::Collection { collection_id, .. }) => {
-            (collection_id as usize) < plan.collections.len()
+            let cap = if def_id == 0 {
+                plan.collections.len()
+            } else {
+                imp.count(ImportKind::Collection)
+            };
+            (collection_id as usize) < cap
         }
-        Some(CollectionStatusTarget::WriteSite { site_group, .. }) => plan
-            .collection_writes
-            .iter()
-            .any(|w| w.site_group == site_group),
+        Some(CollectionStatusTarget::WriteSite { site_group, .. }) => plan.collection_writes
+            [DefSlices::range(s.collection_writes)]
+        .iter()
+        .any(|w| w.site_group == site_group),
         None => false,
     }
 }
 
-/// Compute the durable storage identity digest for a collection (`LLP 1228.001` D2.1).
+/// Compute the durable storage identity digest for a collection (`LLP 1228.001` D2.1, `LLP 1229.003` D2.3).
 ///
-/// Covers strictly durable storage identity: app ID, collection name, row shape
-/// field names + kinds, key field ordinal, and entity brands. NEVER depends on
-/// sort order, pitch, or paging configuration.
+/// Covers strictly durable storage identity: app ID, collection name, full
+/// recursive row shape field names + types, key field ordinal, and entity brands.
+/// NEVER depends on sort order, pitch, or paging configuration.
 pub fn collection_schema_digest(
     app_id: &str,
     name: &str,
@@ -157,19 +178,43 @@ pub fn collection_schema_digest(
     key_field: FieldsId,
     entities: &[(u16, &str)],
 ) -> u64 {
-    // Domain-separated 64-bit FNV-1a over canonical length-prefixed storage identity.
     const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
     const PRIME: u64 = 0x0000_0100_0000_01b3;
-    let feed = |h: &mut u64, bytes: &[u8]| {
+    fn feed(h: &mut u64, bytes: &[u8]) {
         for &b in bytes {
             *h ^= u64::from(b);
             *h = h.wrapping_mul(PRIME);
         }
-    };
-    let feed_str = |h: &mut u64, s: &str| {
+    }
+    fn feed_str(h: &mut u64, s: &str) {
         feed(h, &(s.len() as u32).to_le_bytes());
         feed(h, s.as_bytes());
-    };
+    }
+    fn feed_type_recursive(plan: &Plan, ty_id: TypesId, h: &mut u64, depth: usize) {
+        if depth > 64 {
+            feed(h, &[0xff]);
+            return;
+        }
+        let Some(ty) = plan.types.get(ty_id.0 as usize) else {
+            feed(h, &[0xfe]);
+            return;
+        };
+        feed(h, &[ty.kind as u8]);
+        if let Some(elem) = ty.elem {
+            feed(h, &[1]);
+            feed_type_recursive(plan, elem, h, depth + 1);
+        } else {
+            feed(h, &[0]);
+        }
+        feed(h, &ty.fields.len.to_le_bytes());
+        for fid in ty.fields.iter() {
+            if let Some(field) = plan.fields.get(fid.0 as usize) {
+                feed_str(h, plan.str(field.name));
+                feed_type_recursive(plan, field.ty, h, depth + 1);
+            }
+        }
+    }
+
     let mut h = OFFSET;
     feed(&mut h, b"EXACT.COLLECTION.SCHEMA.V7\0");
     feed_str(&mut h, app_id);
@@ -177,16 +222,7 @@ pub fn collection_schema_digest(
     let ty = plan.type_(row_type);
     let key_ord = key_field.0.saturating_sub(ty.fields.start);
     feed(&mut h, &key_ord.to_le_bytes());
-    feed(&mut h, &ty.fields.len.to_le_bytes());
-    for fid in ty.fields.iter() {
-        let field = plan.field(fid);
-        feed_str(&mut h, plan.str(field.name));
-        let fty = plan.type_(field.ty);
-        feed(&mut h, &[fty.kind as u8]);
-        if let Some(elem) = fty.elem {
-            feed(&mut h, &[plan.type_(elem).kind as u8]);
-        }
-    }
+    feed_type_recursive(plan, row_type, &mut h, 0);
     feed(&mut h, &(entities.len() as u32).to_le_bytes());
     for &(ord, brand) in entities {
         feed(&mut h, &ord.to_le_bytes());
@@ -301,33 +337,137 @@ pub fn validate_collections(plan: &Plan) -> Result<(), VerifyError> {
         }
     }
 
-    for (wi, w) in plan.collection_writes.iter().enumerate() {
-        let bad = |reason: &'static str| VerifyError::BadCollection {
-            index: wi as u32,
-            reason,
+    let imports = if plan.pic_defs.is_empty() {
+        alloc::vec![DefImportsTable::default()]
+    } else {
+        build_imports_index(plan).map_err(VerifyError::Pic)?
+    };
+    for def_id in 0..plan.def_count() {
+        let Some(s) = DefSlices::of(plan, def_id) else {
+            continue;
         };
-        let col = &plan.collections[w.collection.0 as usize];
-        if col.authority != CollectionAuthority::Origin {
-            return Err(bad("collection_writes cannot target a Served collection"));
-        }
-        let row_ty = plan.type_(col.row_type);
-        match w.verb {
-            CollectionWriteVerb::Set => {
-                if w.set_fields.len == 0 {
-                    return Err(bad("Set write must declare at least one set_field"));
-                }
-                let mut prev: Option<u16> = None;
-                for sf in w.set_fields.iter() {
-                    let ord = plan.collection_set_fields[sf.0 as usize].field_ordinal;
-                    if u32::from(ord) >= row_ty.fields.len || prev.is_some_and(|p| ord <= p) {
-                        return Err(bad("set_fields ordinal out of range or unsorted"));
-                    }
-                    prev = Some(ord);
-                }
+        let imp = &imports[def_id as usize];
+        let set_fields_slice =
+            &plan.collection_set_fields[DefSlices::range(s.collection_set_fields)];
+        for (li, w) in plan.collection_writes[DefSlices::range(s.collection_writes)]
+            .iter()
+            .enumerate()
+        {
+            let abs_w = (s.collection_writes.0 + li) as u32;
+            let bad = |reason: &'static str| VerifyError::BadCollection {
+                index: abs_w,
+                reason,
+            };
+            let col_idx = if def_id == 0 {
+                w.collection.0 as usize
+            } else {
+                imp.resolve(plan, ImportKind::Collection, w.collection.0)
+                    .ok_or_else(|| bad("invalid collection import"))? as usize
+            };
+            let Some(col) = plan.collections.get(col_idx) else {
+                return Err(bad("collection index out of bounds"));
+            };
+            if col.authority != CollectionAuthority::Origin {
+                return Err(bad("collection_writes cannot target a Served collection"));
             }
-            CollectionWriteVerb::Add | CollectionWriteVerb::Put | CollectionWriteVerb::Remove => {
-                if w.set_fields.len != 0 {
-                    return Err(bad("non-Set write must not declare set_fields"));
+            let arg_ty_id = if def_id == 0 {
+                w.arg_type
+            } else {
+                TypesId(
+                    imp.resolve(plan, ImportKind::Type, w.arg_type.0)
+                        .ok_or_else(|| bad("invalid arg_type import"))?,
+                )
+            };
+            let row_ty = plan.type_(col.row_type);
+            let key_ord = col.key_field.0.saturating_sub(row_ty.fields.start);
+            match w.verb {
+                CollectionWriteVerb::Set => {
+                    if w.set_fields.len == 0 {
+                        return Err(bad("Set write must declare at least one set_field"));
+                    }
+                    let arg_ty = plan.type_(arg_ty_id);
+                    if arg_ty.kind != TypeKind::Record || arg_ty.fields.len != 1 + w.set_fields.len
+                    {
+                        return Err(bad("Set arg_type must be a record with key + set_fields"));
+                    }
+                    // Row field names must be distinct when matching partial drafts (`collection.rs:1055`).
+                    let mut row_names = BTreeSet::new();
+                    for fid in row_ty.fields.iter() {
+                        if !row_names.insert(plan.str(plan.field(fid).name)) {
+                            return Err(bad("Set target row has duplicate field names"));
+                        }
+                    }
+                    let same_field = |a: FieldsId, b: FieldsId| {
+                        let fa = plan.field(a);
+                        let fb = plan.field(b);
+                        fa.ty == fb.ty && plan.str(fa.name) == plan.str(fb.name)
+                    };
+                    let mut arg_fields = arg_ty.fields.iter();
+                    if !arg_fields
+                        .next()
+                        .is_some_and(|first| same_field(first, col.key_field))
+                    {
+                        return Err(bad("Set draft first field must match primary key"));
+                    }
+                    let mut prev: Option<u16> = None;
+                    for (sf, draft_field) in w.set_fields.iter().zip(arg_fields) {
+                        let ord = set_fields_slice
+                            .get(sf.0 as usize)
+                            .ok_or_else(|| bad("set_field index out of bounds"))?
+                            .field_ordinal;
+                        if u32::from(ord) >= row_ty.fields.len || prev.is_some_and(|p| ord <= p) {
+                            return Err(bad("set_fields ordinal out of range or unsorted"));
+                        }
+                        if u32::from(ord) == key_ord {
+                            return Err(bad("Set cannot update primary key field"));
+                        }
+                        let target_field = FieldsId(row_ty.fields.start + u32::from(ord));
+                        if !same_field(draft_field, target_field) {
+                            return Err(bad("Set draft field name or type mismatches row field"));
+                        }
+                        prev = Some(ord);
+                    }
+                }
+                CollectionWriteVerb::Add | CollectionWriteVerb::Put => {
+                    if w.set_fields.len != 0 {
+                        return Err(bad("non-Set write must not declare set_fields"));
+                    }
+                    let arg_ty = plan.type_(arg_ty_id);
+                    if arg_ty.kind != TypeKind::Record {
+                        return Err(bad("Add/Put arg_type must be a record"));
+                    }
+                    let matches_all = arg_ty.fields.len == row_ty.fields.len
+                        && arg_ty
+                            .fields
+                            .iter()
+                            .zip(row_ty.fields.iter())
+                            .all(|(af, rf)| {
+                                let fa = plan.field(af);
+                                let fr = plan.field(rf);
+                                fa.ty == fr.ty && plan.str(fa.name) == plan.str(fr.name)
+                            });
+                    let matches_without_key = w.verb == CollectionWriteVerb::Add
+                        && arg_ty.fields.len + 1 == row_ty.fields.len
+                        && arg_ty
+                            .fields
+                            .iter()
+                            .zip(row_ty.fields.iter().filter(|&rf| rf != col.key_field))
+                            .all(|(af, rf)| {
+                                let fa = plan.field(af);
+                                let fr = plan.field(rf);
+                                fa.ty == fr.ty && plan.str(fa.name) == plan.str(fr.name)
+                            });
+                    if !matches_all && !matches_without_key {
+                        return Err(bad("Add/Put arg_type must match row record shape"));
+                    }
+                }
+                CollectionWriteVerb::Remove => {
+                    if w.set_fields.len != 0 {
+                        return Err(bad("non-Set write must not declare set_fields"));
+                    }
+                    if arg_ty_id != plan.field(col.key_field).ty {
+                        return Err(bad("Remove arg_type must match primary key type"));
+                    }
                 }
             }
         }
@@ -549,8 +689,10 @@ impl CollectionPlan {
             ));
         }
 
-        // 6. Rewrite action markers into inline `<arg>; CollectionWrite(site); Pop|BindLocal`
-        //    and rewrite synthetic `#collection:*` `LoadSlot`s into `CollectionStatus(packed)`.
+        // 6. Rewrite action markers into inline `<arg>; CollectionWrite(site); Pop|BindLocal`,
+        //    rewrite synthetic `#collection:*` `LoadSlot`s into `CollectionStatus(packed)` across
+        //    ALL 11 code tables via generated `each_code_mut`, and compact dead code ranges
+        //    (`LLP 1229.003` D4.3).
         let mut code_pool = plan.code.into_owned();
         let old_code = code_pool.clone();
         let mut rewrite_unit = |code: Code, markers: &[(u32, u16, Code)]| -> Code {
@@ -573,36 +715,49 @@ impl CollectionPlan {
                 .unwrap_or(&[]);
             action.body = rewrite_unit(action.body, markers);
         }
-        for d in &mut plan.derives {
-            d.body = rewrite_unit(d.body, &[]);
-        }
-        for s in &mut plan.slots {
-            s.init = rewrite_unit(s.init, &[]);
-        }
-        for r in &mut plan.regions {
-            r.subject = rewrite_unit(r.subject, &[]);
-            r.key = rewrite_unit(r.key, &[]);
-        }
-        let mut bindings: Vec<_> = plan.bindings.iter().collect();
-        for b in &mut bindings {
-            b.expr = rewrite_unit(b.expr, &[]);
-        }
-        plan.bindings = crate::Rows::from(bindings);
-        for a in &mut plan.args {
-            a.expr = rewrite_unit(a.expr, &[]);
-        }
-        for sa in &mut plan.surface_args {
-            sa.expr = rewrite_unit(sa.expr, &[]);
-        }
-        for t in &mut plan.timers {
-            if t.gated {
-                t.gate = rewrite_unit(t.gate, &[]);
-            }
-            if t.keyed {
-                t.key = rewrite_unit(t.key, &[]);
-            }
-        }
         plan.code = Cow::Owned(code_pool);
+        // Rewrite status slot reads across all remaining code columns via generated `each_code_mut` (`P15`).
+        let snapshot = plan.code.to_vec();
+        let mut extra_pool = snapshot.clone();
+        plan.each_code_mut(&mut |code: &mut Code| {
+            let st = code.offset as usize;
+            let en = st + code.len as usize;
+            if en > snapshot.len() {
+                return;
+            }
+            let bytes = &snapshot[st..en];
+            if let Some(rewritten) = rewrite_body(bytes, &snapshot, &status_slot_map, &[]) {
+                let offset = extra_pool.len() as u32;
+                extra_pool.extend_from_slice(&rewritten);
+                *code = Code {
+                    offset,
+                    len: rewritten.len() as u32,
+                };
+            }
+        });
+        // Compact dead code ranges so removed original action/arg code leaves zero dead bytes.
+        let mut compacted = Vec::new();
+        let mut dedup: BTreeMap<Vec<u8>, Code> = BTreeMap::new();
+        plan.each_code_mut(&mut |code: &mut Code| {
+            let st = code.offset as usize;
+            let en = st + code.len as usize;
+            if code.len == 0 || en > extra_pool.len() {
+                return;
+            }
+            let slice = &extra_pool[st..en];
+            if let Some(&existing) = dedup.get(slice) {
+                *code = existing;
+            } else {
+                let fresh = Code {
+                    offset: compacted.len() as u32,
+                    len: slice.len() as u32,
+                };
+                compacted.extend_from_slice(slice);
+                dedup.insert(slice.to_vec(), fresh);
+                *code = fresh;
+            }
+        });
+        plan.code = Cow::Owned(compacted);
         Ok(plan)
     }
 }
@@ -679,6 +834,10 @@ fn rewrite_body(
         .map(|&(off, site, arg)| (off as usize, (site, arg)))
         .collect();
 
+    // Compute live local depth at every instruction PC so inlined arg code rebases
+    // `LoadLocal` / `StoreLocal` past the enclosing action's active locals (`LLP 1229.003` D4.3).
+    let local_depth_at = compute_local_depths(bytes)?;
+
     let mut out = Writer::default();
     let mut old_to_new: BTreeMap<usize, usize> = BTreeMap::new();
     let mut patches: Vec<(usize, usize)> = Vec::new();
@@ -694,7 +853,8 @@ fn rewrite_body(
             let marker_tail = r.u8().ok()?;
             let arg_bytes = &full_code_pool
                 [arg_code.offset as usize..(arg_code.offset + arg_code.len) as usize];
-            inline_arg_without_return(arg_bytes, status_slots, &mut out)?;
+            let enclosing_locals = local_depth_at.get(&pc).copied().unwrap_or(0);
+            inline_arg_without_return(arg_bytes, status_slots, enclosing_locals, &mut out)?;
             out.u8(Opcode::CollectionWrite as u8);
             out.u16(site_idx);
             out.u8(marker_tail);
@@ -746,9 +906,68 @@ fn rewrite_body(
     Some(buf)
 }
 
+fn compute_local_depths(bytes: &[u8]) -> Option<BTreeMap<usize, u16>> {
+    let mut depths: BTreeMap<usize, u16> = BTreeMap::new();
+    let mut cb_ends: Vec<(usize, u16)> = Vec::new();
+    let mut current: Option<u16> = Some(0);
+    let mut r = Reader::new(bytes);
+    while !r.is_empty() {
+        let pc = r.position();
+        while cb_ends.last().is_some_and(|&(end_pc, _)| end_pc == pc) {
+            let (_, outer_depth) = cb_ends.pop().unwrap();
+            current = Some(outer_depth);
+        }
+        let d = match (current, depths.get(&pc).copied()) {
+            (Some(c), _) => c,
+            (None, Some(j)) => j,
+            (None, None) => 0,
+        };
+        depths.insert(pc, d);
+        let op = Opcode::from_wire(r.u8().ok()?)?;
+        let mut arg0 = 0u32;
+        for (i, operand) in op.operands().iter().enumerate() {
+            let v = match operand {
+                Operand::U8 | Operand::Enum(_) => u32::from(r.u8().ok()?),
+                Operand::U16 => u32::from(r.u16().ok()?),
+                Operand::U32 | Operand::Str | Operand::Idx(_) => r.u32().ok()?,
+                Operand::F64 => {
+                    let _ = r.f64().ok()?;
+                    0
+                }
+            };
+            if i == 0 {
+                arg0 = v;
+            }
+        }
+        match op {
+            Opcode::BindLocal => current = Some(d.checked_add(1)?),
+            Opcode::DropLocal => current = Some(d.saturating_sub(1)),
+            Opcode::Jump => {
+                depths.entry(arg0 as usize).or_insert(d);
+                current = None;
+            }
+            Opcode::JumpIfFalse | Opcode::JumpIfNone => {
+                depths.entry(arg0 as usize).or_insert(d);
+                current = Some(d);
+            }
+            Opcode::Map | Opcode::Filter => {
+                depths.entry(arg0 as usize).or_insert(d);
+                cb_ends.push((arg0 as usize, d));
+                current = Some(d.checked_add(2)?);
+            }
+            Opcode::Return | Opcode::AbortTurn => {
+                current = None;
+            }
+            _ => current = Some(d),
+        }
+    }
+    Some(depths)
+}
+
 fn inline_arg_without_return(
     arg_bytes: &[u8],
     status_slots: &BTreeMap<u32, u16>,
+    enclosing_locals: u16,
     out: &mut Writer,
 ) -> Option<()> {
     let base = out.len();
@@ -773,6 +992,13 @@ fn inline_arg_without_return(
                 tmp.u8(op_byte);
                 tmp.u32(slot);
             }
+            continue;
+        }
+        if op == Opcode::LoadLocal || op == Opcode::StoreLocal {
+            let local_idx = r.u16().ok()?;
+            let rebased = local_idx.checked_add(enclosing_locals)?;
+            tmp.u8(op_byte);
+            tmp.u16(rebased);
             continue;
         }
         tmp.u8(op_byte);

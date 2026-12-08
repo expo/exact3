@@ -18,14 +18,19 @@ fn scalars(kind: TypeKind) -> &'static [(&'static str, &'static str, &'static st
             ("empty-word", r#""""#, ""),
             ("tone-choice", "tone", "warm"),
         ],
-        // Unit, list and record have no data value. Option lifts the scalar cases.
-        TypeKind::Unit | TypeKind::List | TypeKind::Record | TypeKind::Option => &[],
+        // Unit, list, record, option and Slate int/float have no legacy data-value fixture row.
+        TypeKind::Unit
+        | TypeKind::List
+        | TypeKind::Record
+        | TypeKind::Option
+        | TypeKind::Int
+        | TypeKind::Float => &[],
     }
 }
 
 fn representative(kind: TypeKind) -> Value {
     match kind {
-        TypeKind::Number => Value::Number(1.25),
+        TypeKind::Number | TypeKind::Int | TypeKind::Float => Value::Number(1.25),
         TypeKind::Bool => Value::Bool(false),
         TypeKind::String => Value::str(ESCAPED),
         TypeKind::Unit => Value::Unit,

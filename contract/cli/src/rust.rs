@@ -322,7 +322,8 @@ fn rust_type(plan: &Plan, i: TypesId) -> Result<String, String> {
             .ok_or_else(|| format!("type {} has no element", i.0))
     };
     Ok(match row.kind {
-        TypeKind::Number => "::core::primitive::f64".into(),
+        TypeKind::Number | TypeKind::Float => "::core::primitive::f64".into(),
+        TypeKind::Int => "::core::primitive::i64".into(),
         TypeKind::Bool => "::core::primitive::bool".into(),
         TypeKind::String => "::std::string::String".into(),
         TypeKind::Unit => "()".into(),

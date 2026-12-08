@@ -63,6 +63,39 @@ pub fn app_create(
     app_create_with(bytes, files_dir, cache_dir, Plan::decode)
 }
 
+/// Decode and fail-closed verify an OTA plan via `codec.ota_verify` (`LLP 1229.003` D2.1).
+///
+/// Refuses unverified plans AND fails closed when wired to a baked AOT `PlanCodec::admitted()`
+/// (`ota_verify == None`).
+pub fn app_create_ota_with(
+    bytes: &[u8],
+    files_dir: PathBuf,
+    cache_dir: PathBuf,
+    codec: exact_core_plan::PlanCodec,
+) -> Result<Arc<App>, String> {
+    let verified = codec.decode_and_verify_ota(bytes)?;
+    Ok(Arc::new(App {
+        plan: verified.into_plan(),
+        bytes: bytes.into(),
+        files_dir,
+        cache_dir,
+    }))
+}
+
+/// Decode and fail-closed verify an OTA plan using `PlanCodec::DYNAMIC` (`LLP 1229.003` D2.1).
+pub fn app_create_ota(
+    bytes: &[u8],
+    files_dir: PathBuf,
+    cache_dir: PathBuf,
+) -> Result<Arc<App>, String> {
+    app_create_ota_with(
+        bytes,
+        files_dir,
+        cache_dir,
+        exact_core_plan::PlanCodec::DYNAMIC,
+    )
+}
+
 /// Release the application's reference.
 pub fn app_destroy(app: Arc<App>) {
     drop(app);

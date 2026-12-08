@@ -325,7 +325,7 @@ fn delivery_handle_serves_background_threads_and_reports_closed_after_destroy() 
 
     let tmp = tempfile::tempdir().unwrap();
     let plan = static_text_plan();
-    let app = app_create(&plan, tmp.path().join("files"), tmp.path().join("cache")).unwrap();
+    let app = crate::app_create(&plan, tmp.path().join("files"), tmp.path().join("cache")).unwrap();
     let embedded = tmp.path().join("embedded");
     std::fs::create_dir_all(&embedded).unwrap();
     std::fs::write(embedded.join("app.plan"), &plan).unwrap();
@@ -345,6 +345,7 @@ fn delivery_handle_serves_background_threads_and_reports_closed_after_destroy() 
             linked_capabilities: Default::default(),
             min_schema_version: 1,
             embedded_bundle_id: "android-v1".into(),
+            ..BinaryEnvelope::default()
         },
         embedded_schema: schema,
         embedded_assets: [(

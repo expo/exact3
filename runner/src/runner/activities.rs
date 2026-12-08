@@ -34,7 +34,9 @@ fn decode(plan: &Plan, ty: TypesId, v: &Json, expected: &'static str) -> Result<
 fn decode_value(plan: &Plan, ty: TypesId, v: &Json, excess: &mut Option<String>) -> Option<Value> {
     let row = plan.type_(ty);
     Some(match row.kind {
-        TypeKind::Number => Value::Number(v.as_f64().filter(|n| n.is_finite())?),
+        TypeKind::Number | TypeKind::Int | TypeKind::Float => {
+            Value::Number(v.as_f64().filter(|n| n.is_finite())?)
+        }
         TypeKind::Bool => Value::Bool(v.as_bool()?),
         TypeKind::String => {
             let value = Value::str(v.as_str()?);

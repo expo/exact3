@@ -268,13 +268,14 @@ const STRINGS: &[&str] = &[
 fn generate(plan: &Plan, ty: TypesId, rng: &mut Rng, depth: u32) -> Value {
     let row = plan.type_(ty);
     match row.kind {
-        TypeKind::Number => {
+        TypeKind::Number | TypeKind::Float => {
             if rng.chance(1, 2) {
                 Value::Number(rng.below(20) as f64)
             } else {
                 Value::Number(*rng.pick(NUMBERS))
             }
         }
+        TypeKind::Int => Value::Number(rng.below(20) as f64),
         TypeKind::Bool => Value::Bool(rng.chance(1, 2)),
         TypeKind::String if !row.fields.is_empty() => {
             let members: Vec<_> = row

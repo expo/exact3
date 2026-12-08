@@ -66,6 +66,14 @@ fn scan_stmt(plan: &Plan, stmt: &CfgStmt, f: &mut CfgFlags) {
             }
             args.iter().for_each(|a| scan_expr(plan, a, f));
         }
+        CfgStmtKind::StoreSessionSlot(_, v) => {
+            f.pure_noop_action = false;
+            scan_expr(plan, v, f);
+        }
+        CfgStmtKind::Emit(_, args) => {
+            f.pure_noop_action = false;
+            args.iter().for_each(|a| scan_expr(plan, a, f));
+        }
         CfgStmtKind::Refresh(_) => f.pure_noop_action = false,
         CfgStmtKind::If(c, t) => {
             f.pure_noop_action = false;
@@ -94,12 +102,14 @@ fn scan_stmt(plan: &Plan, stmt: &CfgStmt, f: &mut CfgFlags) {
 fn scan_expr(plan: &Plan, expr: &CfgExpr, f: &mut CfgFlags) {
     match &expr.kind {
         CfgExprKind::Number(_)
+        | CfgExprKind::Int(_)
         | CfgExprKind::Bool(_)
         | CfgExprKind::Str(_)
         | CfgExprKind::Unit
         | CfgExprKind::LoadLocal(..) => {}
         CfgExprKind::None
         | CfgExprKind::LoadSlot(_)
+        | CfgExprKind::LoadSessionSlot(_)
         | CfgExprKind::LoadResource(_)
         | CfgExprKind::LoadParam(_)
         | CfgExprKind::LoadItem(_)
@@ -127,7 +137,7 @@ fn scan_expr(plan: &Plan, expr: &CfgExpr, f: &mut CfgFlags) {
             f.has_refusable = true;
             scan_expr(plan, a, f);
         }
-        CfgExprKind::Unary(_, a) => {
+        CfgExprKind::Unary(_, a) | CfgExprKind::FloatToInt(_, a) => {
             f.pure_noop_action = false;
             scan_expr(plan, a, f);
         }
@@ -334,6 +344,12 @@ impl Emitter<'_, '_, '_> {
             CfgStmtKind::StoreLocal(_, slot, value) => {
                 let v = self.emit_expr(value, unwrapped)?;
                 self.statements.push_str(&format!("l{slot}={};", v.js));
+            }
+            CfgStmtKind::StoreSessionSlot(..) => {
+                return Err("resource StoreSessionSlot lowering".into());
+            }
+            CfgStmtKind::Emit(..) => {
+                return Err("resource Emit lowering".into());
             }
             CfgStmtKind::Pop(value) => {
                 let _ = self.emit_expr(value, unwrapped)?;
@@ -588,6 +604,9 @@ impl Emitter<'_, '_, '_> {
             CfgExprKind::Number(n) => {
                 known(Value::Number(*n)).ok_or_else(|| "resource Number lowering".into())
             }
+            CfgExprKind::Int(_) => Err("resource Int lowering".into()),
+            CfgExprKind::LoadSessionSlot(_) => Err("resource LoadSessionSlot lowering".into()),
+            CfgExprKind::FloatToInt(_, _) => Err("resource FloatToInt lowering".into()),
             CfgExprKind::Bool(b) => {
                 known(Value::Bool(*b)).ok_or_else(|| "resource Bool lowering".into())
             }

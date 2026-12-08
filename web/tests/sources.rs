@@ -23,7 +23,7 @@ fn cases() -> Vec<(&'static str, &'static str, Value, &'static str)> {
         TypeKind::Number => vec![("number", "number", json!(2.5), "r.number.toString()")],
         TypeKind::Bool => vec![("bool", "bool", json!(false), "(r.bool ? \"yes\" : \"no\")")],
         TypeKind::String => vec![("string", "string", json!("text"), "r.string")],
-        TypeKind::Unit => vec![], // Unit has no authored resource-field form.
+        TypeKind::Unit | TypeKind::Int | TypeKind::Float => vec![], // Unit and Slate int/float are handled separately.
         TypeKind::Option => vec![
             ("optional", "option<string>", Value::Null, "(match r.optional { case some(x) => x, case none => \"none\" })"),
             ("record_option", "option<Tag>", json!({"name":"nested"}), "(match r.record_option { case some(x) => x.name, case none => \"none\" })"),

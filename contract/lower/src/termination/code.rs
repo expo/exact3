@@ -529,6 +529,30 @@ impl Pass<'_> {
                 }
                 Opcode::FailureResource => self.opaque(Input::Reply(ResourcesId(a))),
                 Opcode::FailureMutation => self.opaque(Input::Mutation(exact_plan::MutationsId(a))),
+                Opcode::Emit => {
+                    for _ in 0..b {
+                        work.stack.pop()?;
+                    }
+                    continue;
+                }
+                Opcode::StoreSessionSlot => {
+                    work.stack.pop()?;
+                    continue;
+                }
+                Opcode::LoadSessionSlot | Opcode::Int => self.other(),
+                Opcode::I53Neg | Opcode::IntToFloat | Opcode::FloatToInt => {
+                    work.stack.pop()?;
+                    self.other()
+                }
+                Opcode::I53Add
+                | Opcode::I53Sub
+                | Opcode::I53Mul
+                | Opcode::I53Div
+                | Opcode::I53Rem => {
+                    work.stack.pop()?;
+                    work.stack.pop()?;
+                    self.other()
+                }
             };
             work.stack.push(value);
         }

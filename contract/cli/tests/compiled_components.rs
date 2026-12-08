@@ -739,8 +739,8 @@ fn hello_plan_bytes_are_unchanged_and_components_link_is_optional() {
             .expect("compile_path hello")
             .encode()
             .len(),
-        442,
-        "hello compile_path baseline bytes"
+        250,
+        "hello compile_path Format-7 baseline bytes (LLP 1229.003 D1.2)"
     );
     assert_eq!(&c_bytes[8..16], &FORMAT_DIGEST.to_le_bytes());
     assert!(compiled.component_defs.is_empty());

@@ -1469,7 +1469,7 @@ pub fn resource_placeholder(
 pub(super) fn zero(plan: &exact_plan::Plan, ty: exact_plan::TypesId) -> Option<Value> {
     let row = plan.types.get(ty.0 as usize)?;
     Some(match row.kind {
-        TypeKind::Number => Value::Number(0.0),
+        TypeKind::Number | TypeKind::Int | TypeKind::Float => Value::Number(0.0),
         TypeKind::String => Value::str(
             row.fields
                 .iter()

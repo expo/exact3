@@ -817,7 +817,21 @@ pub fn exec<V: Val, H: Host<V>>(
                 None => V::unit(),
             }));
         }
-        Opcode::CollectionWrite | Opcode::CollectionStatus | Opcode::LoadEnv => {
+        Opcode::CollectionWrite
+        | Opcode::CollectionStatus
+        | Opcode::LoadEnv
+        | Opcode::Emit
+        | Opcode::I53Add
+        | Opcode::I53Sub
+        | Opcode::I53Mul
+        | Opcode::I53Div
+        | Opcode::I53Rem
+        | Opcode::I53Neg
+        | Opcode::IntToFloat
+        | Opcode::FloatToInt
+        | Opcode::LoadSessionSlot
+        | Opcode::StoreSessionSlot
+        | Opcode::Int => {
             return Err(Trap::Malformed { pc });
         }
         Opcode::StoreLocal => {

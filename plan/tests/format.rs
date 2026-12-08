@@ -1103,10 +1103,16 @@ fn a_plan_without_compiled_values_keeps_every_other_data_range() {
 /// `def_imports`, `slot_outlets`, `slot_fills`, `chrome_fills`, `event_param_maps`,
 /// `component_event_bindings`, `context_providers`, `sdui_export_names`, `sdui_exports`),
 /// `DeriveKind`, `LoadEnv(EnvKey)`, and table/column/opcode `scope`/`ref_scope`.
+/// LLP 1229.003 D1.1 moves `FORMAT_DIGEST` to `PROVISIONAL_V7_DIGEST` derived from
+/// `CORE_ABI_DIGEST` (excluding `"abi": "optional"` tables/opcodes/stdlib negotiated
+/// via `HEADER_EXT_FEATURES`, 0 B when unused), adds `TypeKind::{Int, Float}`,
+/// `ImportKind::SessionSlot`, `SlotOutletsRow.outlet_multi_mount`, and optional opcodes
+/// `Emit`, `I53*`, `IntToFloat`, `FloatToInt`, `LoadSessionSlot`, `StoreSessionSlot`, `Int`,
+/// while removing `EnvKey::ThemeAxis`.
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0x36cb85c660a4fb5f,
+        FORMAT_DIGEST, 0xd73255e655683672,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
 }

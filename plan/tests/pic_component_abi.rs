@@ -11,14 +11,14 @@ use exact_plan::{
     table_id, ActionsId, ActionsRow, ArgsRange, ArmsRow, BindingKind, BindingsRange, BindingsRow,
     Bytes, CollectionAccountPolicy, CollectionAuthority, CollectionEntitiesRange,
     CollectionFieldPointersRange, CollectionOrderKind, CollectionPagingKind,
-    CollectionSetFieldsRange, CollectionSetFieldsRow, CollectionWriteVerb, CollectionWritesRow,
-    CollectionsId, CollectionsRow, ComponentEventBindingsRange, ComponentUsesId, ComponentUsesRow,
-    DerivesRange, EnvKey, EventKind, FieldsId, FieldsRange, FieldsRow, HandlersRange, HandlersRow,
-    ImportKind, MutationMode, MutationRefreshesRange, MutationsRow, NodesRow, Opcode, ParamsRange,
-    PicDefsId, Plan, PlanError, RegionKind, RegionsId, RegionsRow, ResourcesRow, SlotFillsRange,
-    SlotFillsRow, SlotOutletsRow, SlotsId, SlotsRow, StackMemberKind, StackMembersRange,
-    StackMembersRow, StacksRow, StrId, ThemeRow, ThemeSlicesRange, TypeKind, TypesId, TypesRow,
-    VerifiedPlan, VerifyMode, ViewKind, ViewRow, WritesRange, WritesRow,
+    CollectionSetFieldsRange, CollectionWriteVerb, CollectionWritesRow, CollectionsId,
+    CollectionsRow, ComponentEventBindingsRange, ComponentUsesId, ComponentUsesRow, DerivesRange,
+    EnvKey, EventKind, FieldsId, FieldsRange, FieldsRow, HandlersRange, HandlersRow, ImportKind,
+    MutationMode, MutationRefreshesRange, MutationsRow, NodesRow, Opcode, ParamsRange, PicDefsId,
+    Plan, PlanError, RegionKind, RegionsId, RegionsRow, ResourcesRow, SlotFillsRange, SlotFillsRow,
+    SlotOutletsRow, SlotsId, SlotsRow, StackMemberKind, StackMembersRange, StackMembersRow,
+    StacksRow, StrId, ThemeRow, ThemeSlicesRange, TypeKind, TypesId, TypesRow, VerifiedPlan,
+    VerifyMode, ViewKind, ViewRow, WritesRange, WritesRow,
 };
 
 struct GlobalBuilder {
@@ -227,6 +227,18 @@ fn build_rich_comp_a(
     let s_res_src = g.str("compA_src");
     let s_disp = g.str(display_str);
     let s_send = g.str(send_source);
+    let s_rec_val = g.str("stored_val");
+    let opt_str_ty = {
+        let name = g.str("option<string>");
+        let id = TypesId(g.plan.types.len() as u32);
+        g.plan.types.push(TypesRow {
+            kind: TypeKind::Option,
+            elem: Some(str_ty),
+            fields: FieldsRange::default(),
+            name,
+        });
+        id
+    };
 
     art.imports.extend([
         PicImport {
@@ -260,6 +272,11 @@ fn build_rich_comp_a(
             global_target: s_send.0,
         },
         PicImport {
+            kind: ImportKind::Str,
+            canonical_key: "6_rec_val".into(),
+            global_target: s_rec_val.0,
+        },
+        PicImport {
             kind: ImportKind::Type,
             canonical_key: "0_str".into(),
             global_target: str_ty.0,
@@ -268,6 +285,11 @@ fn build_rich_comp_a(
             kind: ImportKind::Type,
             canonical_key: "1_rec".into(),
             global_target: rec_ty.0,
+        },
+        PicImport {
+            kind: ImportKind::Type,
+            canonical_key: "2_opt_str".into(),
+            global_target: opt_str_ty.0,
         },
         PicImport {
             kind: ImportKind::Def,
@@ -297,25 +319,27 @@ fn build_rich_comp_a(
     let i_res_src = idx[&(ImportKind::Str, "3_res_src".into())];
     let i_disp = idx[&(ImportKind::Str, "4_disp".into())];
     let i_send = idx[&(ImportKind::Str, "5_send".into())];
+    let i_rec_val = idx[&(ImportKind::Str, "6_rec_val".into())];
     let t_str = idx[&(ImportKind::Type, "0_str".into())];
     let t_rec = idx[&(ImportKind::Type, "1_rec".into())];
+    let t_opt_str = idx[&(ImportKind::Type, "2_opt_str".into())];
     let d_child = idx[&(ImportKind::Def, "0_child".into())];
     let c_col = idx[&(ImportKind::Collection, "0_col".into())];
 
-    // Local slot 0 initialized with display string.
+    // Local slot 0 (`option<string>`) initialized to `none`.
     let mut init = Asm::new();
-    init.str(StrId(i_disp));
+    init.simple(Opcode::None);
     let init_code = art.push_code(init);
     art.slots.push(SlotsRow {
         name: StrId(i_slot),
-        ty: TypesId(t_str),
+        ty: TypesId(t_opt_str),
         init: init_code,
         owner: None,
         late: false,
         persist: false,
     });
 
-    // Local mutation 0 on local slot 0.
+    // Local mutation 0 on local slot 0 (`option<string>` <- `string`).
     art.mutations.push(MutationsRow {
         name: StrId(i_act),
         slot: SlotsId(0),
@@ -343,26 +367,25 @@ fn build_rich_comp_a(
         gate: ArgsRange::default(),
     });
 
-    // Local collection write 0 (Add a record of imported type `t_rec`).
-    art.collection_set_fields
-        .push(CollectionSetFieldsRow { field_ordinal: 0 });
+    // Local collection write 0 (Add a record of imported type `t_rec`, empty set_fields).
     art.collection_writes.push(CollectionWritesRow {
         collection: CollectionsId(c_col),
         site_group: 0,
         verb: CollectionWriteVerb::Add,
         arg_type: TypesId(t_rec),
-        set_fields: CollectionSetFieldsRange { start: 0, len: 1 },
+        set_fields: CollectionSetFieldsRange::default(),
     });
 
-    // Local action 0: constructs imported record, performs CollectionWrite(0),
-    // Stores local slot 0 with LoadEnv(Locale), and emits Send(mut 0, i_send, 0).
+    // Local action 0: constructs imported record from non-display `i_rec_val`, performs CollectionWrite(0),
+    // Stores local slot 0 with Some(LoadEnv(Locale)), and emits Send(mut 0, i_send, 0).
     let mut act_asm = Asm::new();
     act_asm
-        .str(StrId(i_disp))
+        .str(StrId(i_rec_val))
         .record(TypesId(t_rec))
         .collection_write(0)
         .simple(Opcode::Pop)
         .load_env(EnvKey::Locale)
+        .simple(Opcode::Some)
         .store_slot(SlotsId(0))
         .send(exact_plan::MutationsId(0), StrId(i_send), 0);
     let act_code = art.push_code(act_asm);
@@ -374,13 +397,13 @@ fn build_rich_comp_a(
         body: act_code,
     });
 
-    // Local binding reading display string + handler calling action 0.
+    // Local display-sink binding (`PropId::Text = KERNEL_PROP_TEXT`) reading display string + handler calling action 0.
     let mut b_asm = Asm::new();
     b_asm.str(StrId(i_disp));
     let b_code = art.push_code(b_asm);
     art.bindings.push(BindingsRow {
         kind: BindingKind::Prop,
-        id: 1,
+        id: exact_plan::KERNEL_PROP_TEXT,
         expr: b_code,
         written: true,
     });
@@ -470,6 +493,51 @@ fn build_root_using(target_defs: &[u32]) -> PicDefArtifact {
     root
 }
 
+fn build_root_using_with_collection(target_defs: &[u32]) -> PicDefArtifact {
+    let mut root = PicDefArtifact::default();
+    let mut empty = Asm::new();
+    empty.list(0);
+    let subj = root.push_code(empty);
+    let mut unit = Asm::new();
+    unit.simple(Opcode::Unit);
+    let key = root.push_code(unit);
+    root.regions.push(RegionsRow {
+        kind: RegionKind::CollectionEach,
+        subject: subj,
+        key,
+    });
+    root.arms.push(ArmsRow {
+        region: RegionsId(0),
+    });
+    root.view.push(ViewRow {
+        kind: ViewKind::Region,
+        payload: 0,
+        subtree_end: 2,
+    });
+    root.view.push(ViewRow {
+        kind: ViewKind::Arm,
+        payload: 0,
+        subtree_end: 2,
+    });
+    for (idx, &d) in target_defs.iter().enumerate() {
+        root.component_uses.push(ComponentUsesRow {
+            def: exact_plan::ComponentDefsId(d),
+            args: ArgsRange::default(),
+            anchor_id: (idx as u32) + 1,
+            capture_layout: ArgsRange::default(),
+            event_bindings: ComponentEventBindingsRange::default(),
+            slot_fills: SlotFillsRange::default(),
+        });
+        let cur = root.view.len() as u32;
+        root.view.push(ViewRow {
+            kind: ViewKind::ComponentUse,
+            payload: idx as u32,
+            subtree_end: cur + 1,
+        });
+    }
+    root
+}
+
 /// W1(a): Full-namespace PIC byte-identity gate (`LLP 1228.002` S2).
 /// Compiling `[CompA]` vs `[ReachableDummyDisplacingEveryNamespace, CompA]` produces
 /// byte-for-byte identical `CompA` local rows, `code` slice, `view` slice, and `artifact_sha256`.
@@ -497,7 +565,7 @@ fn full_namespace_pic_byte_identity_holds_under_global_displacement() {
     let leaf_1 = build_leaf_def(&mut ga, "leaf", str_a);
     let plan_a = link_pic_plan(
         ga.finish_base(),
-        build_root_using(&[1]),
+        build_root_using_with_collection(&[1]),
         vec![comp_a_1, leaf_1],
     )
     .expect("plan A links cleanly");
@@ -547,7 +615,7 @@ fn full_namespace_pic_byte_identity_holds_under_global_displacement() {
     let leaf_2 = build_leaf_def(&mut gb, "leaf", str_b);
     let plan_b = link_pic_plan(
         gb.finish_base(),
-        build_root_using(&[1, 2]),
+        build_root_using_with_collection(&[1, 2]),
         vec![dummy_def, comp_a_2, leaf_2],
     )
     .expect("plan B links cleanly");
@@ -603,13 +671,13 @@ fn full_namespace_pic_byte_identity_holds_under_global_displacement() {
 
     // Off-wire SHA-256 digests match across full global displacement!
     assert_eq!(
-        artifact_sha256(&plan_a, 1),
-        artifact_sha256(&plan_b, 2),
+        artifact_sha256(&plan_a, 1).unwrap(),
+        artifact_sha256(&plan_b, 2).unwrap(),
         "CompA artifact_sha256 must be invariant to global displacement"
     );
     assert_eq!(
-        mode1_sha256(&plan_a, 1),
-        mode1_sha256(&plan_b, 2),
+        mode1_sha256(&plan_a, 1).unwrap(),
+        mode1_sha256(&plan_b, 2).unwrap(),
         "CompA mode1_sha256 must be invariant to global displacement"
     );
 }
@@ -661,7 +729,7 @@ fn leaf_private_body_edit_never_cascades_up_ancestor_artifact_sha256() {
         let leaf = build_leaf_def(&mut g, leaf_text, str_ty);
         link_pic_plan(
             g.finish_base(),
-            build_root_using(&[1]),
+            build_root_using_with_collection(&[1]),
             vec![parent, mid, leaf],
         )
         .unwrap()
@@ -670,25 +738,28 @@ fn leaf_private_body_edit_never_cascades_up_ancestor_artifact_sha256() {
     let p1 = build("Leaf Version 1");
     let p2 = build("Leaf Version 2 — Private Edit");
 
-    assert_eq!(interface_sha256(&p1, 3), interface_sha256(&p2, 3));
+    assert_eq!(
+        interface_sha256(&p1, 3).unwrap(),
+        interface_sha256(&p2, 3).unwrap()
+    );
     assert_ne!(
-        artifact_sha256(&p1, 3),
-        artifact_sha256(&p2, 3),
+        artifact_sha256(&p1, 3).unwrap(),
+        artifact_sha256(&p2, 3).unwrap(),
         "leaf artifact_sha256 must change"
     );
     assert_eq!(
-        artifact_sha256(&p1, 2),
-        artifact_sha256(&p2, 2),
+        artifact_sha256(&p1, 2).unwrap(),
+        artifact_sha256(&p2, 2).unwrap(),
         "mid ancestor artifact_sha256 must NOT cascade on leaf body edit"
     );
     assert_eq!(
-        artifact_sha256(&p1, 1),
-        artifact_sha256(&p2, 1),
+        artifact_sha256(&p1, 1).unwrap(),
+        artifact_sha256(&p2, 1).unwrap(),
         "parent ancestor artifact_sha256 must NOT cascade on leaf body edit"
     );
     assert_ne!(
-        closure_sha256(&p1, 1),
-        closure_sha256(&p2, 1),
+        closure_sha256(&p1, 1).unwrap(),
+        closure_sha256(&p2, 1).unwrap(),
         "transitive SDUI/OTA closure_sha256 must observe private leaf edit"
     );
 }
@@ -717,7 +788,12 @@ fn mode1_sha256_admits_display_str_ota_but_refuses_baked_region_or_send_source_c
             region_kind,
         );
         let leaf = build_leaf_def(&mut g, "leaf", str_ty);
-        link_pic_plan(g.finish_base(), build_root_using(&[1]), vec![comp, leaf]).unwrap()
+        link_pic_plan(
+            g.finish_base(),
+            build_root_using_with_collection(&[1]),
+            vec![comp, leaf],
+        )
+        .unwrap()
     };
 
     let baked = build("Welcome", "saveOrder", RegionKind::When);
@@ -732,27 +808,27 @@ fn mode1_sha256_admits_display_str_ota_but_refuses_baked_region_or_send_source_c
 
     // Content-only display Str update PASSES Mode-1 admission!
     assert_eq!(
-        mode1_sha256(&baked, 1),
-        mode1_sha256(&content_ota, 1),
+        mode1_sha256(&baked, 1).unwrap(),
+        mode1_sha256(&content_ota, 1).unwrap(),
         "dynamic display Str OTA must preserve mode1_sha256"
     );
     assert_ne!(
-        artifact_sha256(&baked, 1),
-        artifact_sha256(&content_ota, 1),
+        artifact_sha256(&baked, 1).unwrap(),
+        artifact_sha256(&content_ota, 1).unwrap(),
         "artifact_sha256 still tracks the display text change"
     );
 
     // Changing baked Send source FAILS Mode-1 admission!
     assert_ne!(
-        mode1_sha256(&baked, 1),
-        mode1_sha256(&bad_send_ota, 1),
+        mode1_sha256(&baked, 1).unwrap(),
+        mode1_sha256(&bad_send_ota, 1).unwrap(),
         "Send authority source change MUST invalidate mode1_sha256"
     );
 
     // Changing baked region wiring FAILS Mode-1 admission!
     assert_ne!(
-        mode1_sha256(&baked, 1),
-        mode1_sha256(&bad_region_ota, 1),
+        mode1_sha256(&baked, 1).unwrap(),
+        mode1_sha256(&bad_region_ota, 1).unwrap(),
         "region wiring change MUST invalidate mode1_sha256"
     );
 }
@@ -919,5 +995,6 @@ fn seeded_cycles_diamond_depth_17_and_cross_def_isolation_are_refused() {
     let _ = SlotOutletsRow {
         outlet_ordinal: 0,
         param_args: ArgsRange::default(),
+        outlet_multi_mount: false,
     };
 }

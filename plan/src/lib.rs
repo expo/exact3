@@ -37,18 +37,26 @@ pub mod asm;
 #[cfg(not(exact_core_no_std))]
 pub mod builder;
 pub mod bytes;
+#[path = "v7/canonical_key.rs"]
 pub mod canonical_key;
+#[path = "v7/cfg_fold.rs"]
 pub mod cfg_fold;
+#[path = "v7/collection_v7.rs"]
 pub mod collection_v7;
 #[cfg(not(exact_core_no_std))]
+#[path = "v7/digests.rs"]
 pub mod digests;
 mod entry;
 pub mod i18n;
 pub mod pic;
 #[cfg(not(exact_core_no_std))]
+#[path = "v7/pic_builder.rs"]
 pub mod pic_builder;
 pub mod pool;
+#[path = "v7/scnf.rs"]
 pub mod scnf;
+#[path = "v7/semantics.rs"]
+mod semantics;
 mod unsettled;
 pub use canonical_key::{CanonicalKey, CanonicalKeyError};
 pub use entry::entry_identifier;
@@ -84,9 +92,11 @@ pub mod shared;
 pub mod strings;
 pub mod surface_arguments;
 pub mod value;
+#[path = "v7/verify.rs"]
 pub mod verify;
+#[path = "v7/view.rs"]
 pub mod view;
-pub use verify::{BodySummary, VerifiedPlan, VerifiedSite, VerifyError, VerifyMode};
+pub use verify::{aot_link, BodySummary, VerifiedPlan, VerifiedSite, VerifyError, VerifyMode};
 pub use view::{
     build_view_from_upward, classify_simple_expr, validate_view, PlanView, SimpleExpr,
     SitePlacement, ViewChild,
@@ -245,6 +255,18 @@ pub enum PlanError {
         expected: u64,
         actual: u64,
     },
+    /// Kernel schema digest did not match the host's expected kernel schema (`LLP 1229.003` D1.1).
+    KernelDigestMismatch {
+        expected: u64,
+        actual: u64,
+    },
+    /// Plan requires an optional opcode, stdlib entry, or kernel extension unsupported by this reader (`LLP 1229.003` D1.1).
+    UnsupportedFeature {
+        kind: &'static str,
+        id: u16,
+    },
+    /// Provisional pre-freeze Format-7 plan refused by a release channel (`LLP 1229.003` D1.1).
+    ProvisionalFormat,
     BadCount(u32),
     BadUtf8,
     TrailingBytes(usize),
@@ -361,6 +383,94 @@ pub enum PlanError {
     },
 }
 
+/// Strict `O(N)` validator verifying forward instruction-aligned jumps and callback nesting (`LLP 1229.003` D2.2).
+///
+/// - `boundaries`: strictly increasing instruction PCs (excluding `bytes.len()`, so jumps past `Return` fail closed).
+/// - `jumps`: `(src_idx, src_pc, target_pc)` for `Jump`/`JumpIfFalse`/`JumpIfNone`.
+/// - `bodies`: `(start_idx, start_pc, end_pc)` for `Map`/`Filter` callbacks in instruction order.
+pub(crate) fn check_jumps_and_callbacks(
+    boundaries: &[usize],
+    jumps: &[(usize, usize, u32)],
+    bodies: &[(usize, usize, u32)],
+) -> Result<(), CodeError> {
+    let n = boundaries.len();
+    let mut resolved_bodies: Vec<(usize, usize, usize)> = Vec::with_capacity(bodies.len());
+    for &(start_idx, pc, end_raw) in bodies {
+        let end_pc = end_raw as usize;
+        if end_pc <= pc {
+            return Err(CodeError::BadJump {
+                pc,
+                target: end_raw,
+            });
+        }
+        let end_idx = boundaries
+            .binary_search(&end_pc)
+            .map_err(|_| CodeError::BadJump {
+                pc,
+                target: end_raw,
+            })?;
+        resolved_bodies.push((start_idx, pc, end_idx));
+    }
+
+    // Assign each instruction index its immediate enclosing callback id in one O(N) pass,
+    // verifying strict callback nesting (no overlapping callbacks).
+    let mut scope: Vec<u32> = vec![u32::MAX; n];
+    let mut cb_end_idx: Vec<usize> = Vec::with_capacity(resolved_bodies.len());
+    let mut cb_stack: Vec<(u32, usize)> = Vec::new();
+    let mut next_body = 0usize;
+    for idx in 0..n {
+        while cb_stack.last().is_some_and(|&(_, end)| end <= idx) {
+            cb_stack.pop();
+        }
+        scope[idx] = cb_stack.last().map_or(u32::MAX, |&(id, _)| id);
+        if next_body < resolved_bodies.len() && resolved_bodies[next_body].0 == idx {
+            let (_, pc, end_idx) = resolved_bodies[next_body];
+            if let Some(&(_, outer_end)) = cb_stack.last() {
+                if end_idx > outer_end {
+                    return Err(CodeError::BadJump {
+                        pc,
+                        target: boundaries[end_idx] as u32,
+                    });
+                }
+            }
+            let cid = cb_end_idx.len() as u32;
+            cb_end_idx.push(end_idx);
+            cb_stack.push((cid, end_idx));
+            next_body += 1;
+        }
+    }
+
+    for &(src_idx, pc, target_raw) in jumps {
+        let target_pc = target_raw as usize;
+        if target_pc <= pc {
+            return Err(CodeError::BadJump {
+                pc,
+                target: target_raw,
+            });
+        }
+        let dst_idx = boundaries
+            .binary_search(&target_pc)
+            .map_err(|_| CodeError::BadJump {
+                pc,
+                target: target_raw,
+            })?;
+        let src_scope = scope[src_idx];
+        let dst_scope = scope[dst_idx];
+        let ok = if src_scope == dst_scope {
+            true
+        } else {
+            src_scope != u32::MAX && dst_idx == cb_end_idx[src_scope as usize]
+        };
+        if !ok {
+            return Err(CodeError::BadJump {
+                pc,
+                target: target_raw,
+            });
+        }
+    }
+    Ok(())
+}
+
 /// How deeply sites may nest: nodes inside nodes and region arms.
 pub const MAX_SITE_DEPTH: usize = 256;
 
@@ -419,552 +529,6 @@ impl Plan {
             "terminal" => Plan::decode_terminal(&bytes),
             _ => Plan::decode(&bytes),
         }
-    }
-
-    /// The declared list maximum, when the type has one.
-    pub fn list_maximum(&self, ty: TypesId) -> Option<core::num::NonZeroU32> {
-        let idx = self
-            .list_maxima
-            .binary_search_by_key(&ty.0, |row| row.ty.0)
-            .ok()?;
-        core::num::NonZeroU32::new(self.list_maxima[idx].maximum)
-    }
-
-    /// The declared maximum exceeded by a list with this length.
-    pub fn list_length_violation(
-        &self,
-        ty: TypesId,
-        length: usize,
-    ) -> Option<core::num::NonZeroU32> {
-        self.list_maximum(ty)
-            .filter(|maximum| length > maximum.get() as usize)
-    }
-
-    fn validate_list_maxima(&self) -> Result<(), PlanError> {
-        let rows = &self.list_maxima;
-        let bad = |row, field| PlanError::BadReference {
-            table: "list_maxima",
-            row,
-            field,
-        };
-        let mut prev: Option<u32> = None;
-        for (i, row) in rows.iter().enumerate() {
-            if let Some(p) = prev {
-                if row.ty.0 <= p {
-                    return Err(bad(i as u32, "ty"));
-                }
-            }
-            prev = Some(row.ty.0);
-            if row.maximum == 0 {
-                return Err(bad(i as u32, "maximum"));
-            }
-            let ty = &self.types[row.ty.0 as usize];
-            if ty.kind != TypeKind::List || ty.elem.is_none() {
-                return Err(bad(i as u32, "maximum"));
-            }
-        }
-        Ok(())
-    }
-
-    /// The rules the row codecs cannot express: region topology and timer
-    /// progress. Called by the generated `validate`, so every loaded or built
-    /// plan has passed it.
-    pub fn validate_semantics(&self) -> Result<(), PlanError> {
-        self.validate_base_semantics()?;
-        self.validate_components()
-    }
-
-    fn validate_base_semantics(&self) -> Result<(), PlanError> {
-        self.validate_base_semantics_admitted::<{ table_id::ALL_MASK }>()
-    }
-
-    fn validate_base_semantics_admitted<const ADMITTED: u128>(&self) -> Result<(), PlanError> {
-        const fn has<const ADMITTED: u128>(id: u8) -> bool {
-            (ADMITTED & (1u128 << id)) != 0
-        }
-        if has::<ADMITTED>(table_id::DERIVES) {
-            self.validate_unsettled()?;
-        }
-        if has::<ADMITTED>(table_id::LIST_MAXIMA) {
-            self.validate_list_maxima()?;
-        }
-        let activity = has::<ADMITTED>(table_id::ACTIVITY_SLOTS) && !self.activity_slots.is_empty();
-        if self.snapshot_entry.is_empty() {
-            if self.snapshot_refresh.is_some() || activity {
-                return Err(PlanError::WrongEntry);
-            }
-        } else if self.snapshot_refresh.is_some() == activity {
-            return Err(PlanError::WrongEntry);
-        }
-        if has::<ADMITTED>(table_id::ACTIVITY_SLOTS) && activity {
-            if self.activity_slots.len() != ACTIVITY_PLACEMENTS.len() {
-                return Err(PlanError::WrongEntry);
-            }
-            let roots = crate::view::direct_root_node_children(self, NodesId(0));
-            for (i, slot) in self.activity_slots.iter().enumerate() {
-                if self.str(slot.name) != ACTIVITY_PLACEMENTS[i]
-                    || roots.get(i) != Some(&slot.root.0)
-                {
-                    return Err(PlanError::WrongEntry);
-                }
-            }
-            if roots.len() != ACTIVITY_PLACEMENTS.len()
-                || !self.slots.iter().any(|s| {
-                    self.str(s.name) == "snapshot_state"
-                        && s.owner.is_none()
-                        && self.type_(s.ty).kind == TypeKind::Record
-                })
-            {
-                return Err(PlanError::WrongEntry);
-            }
-        }
-        // @ref LLP 1038 D2 — declaration order and the one root router slot.
-        if has::<ADMITTED>(table_id::ROUTES) {
-            let mut notfound = false;
-            for (i, route) in self.routes.iter().enumerate() {
-                let bad = |field| PlanError::BadReference {
-                    table: "routes",
-                    row: i as u32,
-                    field,
-                };
-                if route.parent.is_some_and(|parent| parent.0 as usize >= i) {
-                    return Err(bad("parent"));
-                }
-                if route.notfound && notfound {
-                    return Err(bad("notfound"));
-                }
-                notfound |= route.notfound;
-                // @ref LLP 1048.000 D2 — a pages source's arguments are a list.
-                let listed = matches!(
-                    Value::from_bytes(self.bytes(route.pages_args)),
-                    Ok(Value::List(_))
-                );
-                if self.str(route.pages).is_empty() != (route.pages_args.len == 0)
-                    || (route.pages_args.len > 0 && !listed)
-                {
-                    return Err(bad("pages_args"));
-                }
-            }
-        }
-        if has::<ADMITTED>(table_id::SLOTS) {
-            if let Some(id) = self.router {
-                let slot = self.slot(id);
-                if self.type_(slot.ty).kind != TypeKind::Record || slot.owner.is_some() || slot.late
-                {
-                    return Err(PlanError::BadReference {
-                        table: "header",
-                        row: 0,
-                        field: "router",
-                    });
-                }
-            }
-            // A late slot is a root slot: an owned one is its instance's. A
-            // persisted one is an authored root slot of a small setting (LLP
-            // 1116 D5).
-            for (i, slot) in self.slots.iter().enumerate() {
-                let here = Some(SlotsId(i as u32));
-                if slot.late && (slot.owner.is_some() || self.locale == here) {
-                    return Err(PlanError::BadReference {
-                        table: "slots",
-                        row: i as u32,
-                        field: "late",
-                    });
-                }
-                if slot.persist
-                    && (slot.owner.is_some()
-                        || slot.late
-                        || self.locale == here
-                        || self.router == here
-                        || !self.persistable(slot.ty))
-                {
-                    return Err(PlanError::BadReference {
-                        table: "slots",
-                        row: i as u32,
-                        field: "persist",
-                    });
-                }
-            }
-        }
-        if has::<ADMITTED>(table_id::RESOURCES) {
-            // @ref LLP 1048.003 D6 — a placeholder row is another row of the
-            // same type with no placeholder of its own.
-            for (i, resource) in self.resources.iter().enumerate() {
-                let Some(p) = resource.placeholder else {
-                    continue;
-                };
-                let row = &self.resources[p.0 as usize];
-                if p.0 as usize == i || row.ty != resource.ty || row.placeholder.is_some() {
-                    return Err(PlanError::BadReference {
-                        table: "resources",
-                        row: i as u32,
-                        field: "placeholder",
-                    });
-                }
-            }
-            // @ref LLP 1038 D5 — compiled data and its argument list form one cache entry.
-            for (i, resource) in self.resources.iter().enumerate() {
-                // @ref LLP 1027.005 D6 — the identity is the remaining prefix.
-                if u32::from(resource.context) > resource.args.len {
-                    return Err(PlanError::BadReference {
-                        table: "resources",
-                        row: i as u32,
-                        field: "context",
-                    });
-                }
-                let valid = if resource.initial.len == 0 {
-                    resource.initial_args.len == 0
-                } else {
-                    matches!(Value::from_bytes(self.bytes(resource.initial_args)), Ok(Value::List(args)) if args.len() == resource.args.len as usize)
-                };
-                if !valid {
-                    return Err(PlanError::BadReference {
-                        table: "resources",
-                        row: i as u32,
-                        field: "initial_args",
-                    });
-                }
-                // @ref LLP 1017.000 P4c — over a list: its list and key, a list
-                // type, and nothing compiled, placed or kept for it.
-                let list = self.types.get(resource.ty.0 as usize);
-                if resource.each.len != 0
-                    && (resource.each.len != 2
-                        || !list.is_some_and(|t| t.kind == TypeKind::List && t.elem.is_some())
-                        || resource.initial.len != 0
-                        || resource.placeholder.is_some()
-                        || resource.context != 0)
-                {
-                    return Err(PlanError::BadReference {
-                        table: "resources",
-                        row: i as u32,
-                        field: "each",
-                    });
-                }
-            }
-        }
-        if has::<ADMITTED>(table_id::SURFACES) {
-            for (i, surface) in self.surfaces.iter().enumerate() {
-                let expected = if surface.args.len != 0
-                    && self
-                        .str(self.surface_arg(surface.args.iter().next().unwrap()).name)
-                        .is_empty()
-                {
-                    SurfaceArgsMode::Positional
-                } else {
-                    SurfaceArgsMode::Named
-                };
-                if surface.mode != expected {
-                    return Err(PlanError::BadReference {
-                        table: "surfaces",
-                        row: i as u32,
-                        field: "mode",
-                    });
-                }
-                // A surface's argument names are few: a scan, not a tree's code.
-                let mut names: Vec<&str> = Vec::new();
-                let mut positional = false;
-                for id in surface.args.iter() {
-                    let name = self.str(self.surface_arg(id).name);
-                    positional |= name.is_empty();
-                    let repeated = !name.is_empty() && names.contains(&name);
-                    if !name.is_empty() && !repeated {
-                        names.push(name);
-                    }
-                    if repeated || (positional && !names.is_empty()) {
-                        return Err(PlanError::BadReference {
-                            table: "surfaces",
-                            row: i as u32,
-                            field: "args",
-                        });
-                    }
-                }
-            }
-        }
-        if has::<ADMITTED>(table_id::VIEW)
-            || has::<ADMITTED>(table_id::NODES)
-            || has::<ADMITTED>(table_id::REGIONS)
-            || has::<ADMITTED>(table_id::ARMS)
-            || has::<ADMITTED>(table_id::COMPONENT_USES)
-        {
-            crate::view::validate_view(self)?;
-        }
-        if has::<ADMITTED>(table_id::TIMERS) {
-            for (i, t) in self.timers.iter().enumerate() {
-                if t.change
-                    && (!t.keyed
-                        || !t.once
-                        || t.frame
-                        || t.interval_ms != 0
-                        || t.wait != 0
-                        || t.max_ms != 0
-                        || t.tolerance_ms != 0)
-                {
-                    return Err(PlanError::TimerWait { timer: i as u32 });
-                }
-                if (t.tolerance_ms != 0 && (t.wait != 0 || t.frame))
-                    || t.wait > 4
-                    || (t.wait != 0 && t.frame)
-                    || (t.max_ms != 0 && t.wait < 3)
-                {
-                    return Err(PlanError::TimerWait { timer: i as u32 });
-                }
-                if t.frame && (t.interval_ms != 0 || t.once) {
-                    return Err(PlanError::FrameTimer { timer: i as u32 });
-                }
-                if !t.frame && !t.change && t.interval_ms == 0 {
-                    return Err(PlanError::ZeroInterval { timer: i as u32 });
-                }
-            }
-        }
-        if has::<ADMITTED>(table_id::MUTATIONS) {
-            for i in 0..self.mutations.len() {
-                self.validate_mutation_slot(MutationsId(i as u32))?;
-            }
-        }
-        if has::<ADMITTED>(table_id::FACES) {
-            for (i, face) in self.faces.iter().enumerate() {
-                if !is_portable_asset_path(self.str(face.source)) {
-                    return Err(PlanError::FaceSource { face: i as u32 });
-                }
-                if !(1..=1000).contains(&face.weight)
-                    || !(face.weight..=1000).contains(&face.weight_max)
-                {
-                    return Err(PlanError::FaceWeight {
-                        face: i as u32,
-                        weight: face.weight,
-                    });
-                }
-                if face.stretch_min == 0 || face.stretch_max < face.stretch_min {
-                    return Err(PlanError::FaceStretch { face: i as u32 });
-                }
-            }
-        }
-        if has::<ADMITTED>(table_id::FAMILIES) {
-            for (i, family) in self.families.iter().enumerate() {
-                // A family's faces are few: a scan, not a hash table's code.
-                let mut coordinates = Vec::new();
-                for face_id in family.faces.iter() {
-                    let face = self.face(face_id);
-                    let coordinate = (
-                        face.weight,
-                        face.weight_max,
-                        face.stretch_min,
-                        face.stretch_max,
-                        face.italic,
-                    );
-                    if coordinates.contains(&coordinate) {
-                        return Err(PlanError::DuplicateFace {
-                            family: i as u32,
-                            face: face_id.0,
-                            weight: face.weight,
-                            italic: face.italic,
-                        });
-                    }
-                    coordinates.push(coordinate);
-                }
-            }
-        }
-        if self.stacks.len() > u16::MAX as usize + 1 {
-            return Err(PlanError::TooManyStacks(self.stacks.len()));
-        }
-        for (i, stack) in self.stacks.iter().enumerate() {
-            if !(1..=64).contains(&stack.members.len) {
-                return Err(PlanError::StackMembers {
-                    stack: i as u32,
-                    members: stack.members.len,
-                });
-            }
-        }
-        for (i, member) in self.stack_members.iter().enumerate() {
-            let valid = match member.kind {
-                StackMemberKind::Family => member.family.is_some(),
-                _ => member.family.is_none(),
-            };
-            if !valid {
-                return Err(PlanError::StackMember { member: i as u32 });
-            }
-        }
-        let builtins = [
-            StackMemberKind::SystemUi,
-            StackMemberKind::UiSansSerif,
-            StackMemberKind::SansSerif,
-            StackMemberKind::UiSerif,
-            StackMemberKind::Serif,
-            StackMemberKind::UiMonospace,
-            StackMemberKind::Monospace,
-            StackMemberKind::UiRounded,
-        ];
-        if self.stacks.len() < builtins.len()
-            || builtins.iter().enumerate().any(|(i, kind)| {
-                let stack = &self.stacks[i];
-                let member = &self.stack_members[stack.members.start as usize];
-                member.kind != *kind || member.family.is_some()
-            })
-        {
-            return Err(PlanError::GenericStacks);
-        }
-        if has::<ADMITTED>(table_id::LOOKS) {
-            // @ref LLP 1121 D8 — looks by node, then state, one a state a node
-            // (hosts binary-search by node).
-            if let Some(i) = self
-                .looks
-                .windows(2)
-                .position(|pair| (pair[0].node.0, pair[0].state) >= (pair[1].node.0, pair[1].state))
-            {
-                return Err(PlanError::BadReference {
-                    table: "looks",
-                    row: i as u32 + 1,
-                    field: "node",
-                });
-            }
-            // A look is `:hover` (1) or `:focus-visible` (2): `:active` (0) lowers
-            // to the press paint (LLP 1121 D8).
-            if let Some(i) = self.looks.iter().position(|l| !(1..=2).contains(&l.state)) {
-                return Err(PlanError::BadReference {
-                    table: "looks",
-                    row: i as u32,
-                    field: "state",
-                });
-            }
-        }
-        if has::<ADMITTED>(table_id::LOCALES)
-            || has::<ADMITTED>(table_id::TEXTS)
-            || has::<ADMITTED>(table_id::SLOTS)
-        {
-            self.validate_texts()?;
-        }
-        if has::<ADMITTED>(table_id::TYPES) {
-            self.validate_acyclic_types()?;
-        }
-        Ok(())
-    }
-
-    /// Global-only semantic checks reused by PIC plans (`!self.pic_defs.is_empty()`).
-    pub(crate) fn validate_base_globals_for_pic<const ADMITTED: u128>(
-        &self,
-    ) -> Result<(), PlanError> {
-        if (ADMITTED & (1u128 << table_id::LIST_MAXIMA)) != 0 {
-            self.validate_list_maxima()?;
-        }
-        if (ADMITTED & (1u128 << table_id::TYPES)) != 0 {
-            self.validate_acyclic_types()?;
-        }
-        Ok(())
-    }
-
-    /// Whether `region` is a synthetic arm carrier for a component def.
-    pub fn is_component_region(&self, region: RegionsId) -> bool {
-        self.component_defs
-            .iter()
-            .any(|d| self.arm(d.arm).region == region)
-    }
-
-    /// If `derive` is a value-prop placeholder of a compiled component def, return `(def, index)`.
-    pub fn component_prop(&self, derive: u32) -> Option<(ComponentDefsId, u32)> {
-        self.component_defs.iter().enumerate().find_map(|(i, d)| {
-            let k = derive.checked_sub(d.props.start)?;
-            (k < d.props.len).then_some((ComponentDefsId(i as u32), k))
-        })
-    }
-
-    fn validate_components(&self) -> Result<(), PlanError> {
-        let bad = |table, row, field| PlanError::BadReference {
-            table,
-            row: row as u32,
-            field,
-        };
-        for (i, d) in self.component_defs.iter().enumerate() {
-            if d.props
-                .iter()
-                .any(|p| !self.derive(p).unsettled || self.derive(p).owner != Some(d.arm))
-            {
-                return Err(bad("component_defs", i, "props"));
-            }
-        }
-        for (i, u) in self.component_uses.iter().enumerate() {
-            if u.args.len != self.component_def(u.def).props.len {
-                return Err(bad("component_uses", i, "args"));
-            }
-        }
-        Ok(())
-    }
-
-    /// No type reaches itself through an element or a field.
-    fn validate_acyclic_types(&self) -> Result<(), PlanError> {
-        // 0 unvisited, 1 on the path, 2 done; an explicit stack of (type, next edge).
-        let mut state = vec![0u8; self.types.len()];
-        for start in 0..self.types.len() {
-            if state[start] != 0 {
-                continue;
-            }
-            let mut stack = vec![(start, 0usize)];
-            state[start] = 1;
-            while let Some((ty, edge)) = stack.last_mut() {
-                let row = &self.types[*ty];
-                let edges = row.elem.map_or(0, |_| 1) + row.fields.len as usize;
-                if *edge == edges {
-                    state[*ty] = 2;
-                    stack.pop();
-                    continue;
-                }
-                let next = match (row.elem, *edge) {
-                    (Some(elem), 0) => elem.0 as usize,
-                    (elem, e) => {
-                        let field = row.fields.start as usize + e - usize::from(elem.is_some());
-                        self.fields[field].ty.0 as usize
-                    }
-                };
-                *edge += 1;
-                match state[next] {
-                    0 => {
-                        state[next] = 1;
-                        stack.push((next, 0));
-                    }
-                    1 => return Err(PlanError::TypeCycle { ty: next as u32 }),
-                    _ => {}
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Whether a slot of type `ty` may be persisted (LLP 1116 D5): a number,
-    /// string or bool, or an option or list of one.
-    pub fn persistable(&self, ty: TypesId) -> bool {
-        let scalar = |t: TypesId| {
-            matches!(
-                self.type_(t).kind,
-                TypeKind::Number | TypeKind::String | TypeKind::Bool
-            )
-        };
-        let t = self.type_(ty);
-        scalar(ty)
-            || (matches!(t.kind, TypeKind::Option | TypeKind::List) && t.elem.is_some_and(scalar))
-    }
-
-    /// The region whose instance frame holds an owned slot's value: its
-    /// owning arm's region. `None` for a root slot.
-    pub fn owner_region(&self, slot: &SlotsRow) -> Option<RegionsId> {
-        slot.owner.map(|arm| self.arm(arm).region)
-    }
-
-    /// Validate the slot relation a mutation assignment relies on at runtime.
-    pub fn validate_mutation_slot(&self, mutation: MutationsId) -> Result<(), PlanError> {
-        let row = self.mutation(mutation);
-        let slot = self.slot(row.slot);
-        if slot.owner.is_some() {
-            return Err(PlanError::MutationSlotOwned {
-                mutation: mutation.0,
-                slot: row.slot.0,
-            });
-        }
-        let slot_ty = self.type_(slot.ty);
-        if slot_ty.kind != TypeKind::Option || slot_ty.elem != Some(row.ty) {
-            return Err(PlanError::MutationSlotType {
-                mutation: mutation.0,
-                slot: row.slot.0,
-            });
-        }
-        Ok(())
     }
 
     /// This plan without its resources' compiled values (`initial` and

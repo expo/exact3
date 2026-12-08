@@ -61,7 +61,9 @@
           "codec": "str"
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "fields",
@@ -75,7 +77,9 @@
           "codec": "idx:types"
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "faces",
@@ -105,7 +109,9 @@
           "codec": "bool"
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "families",
@@ -119,7 +125,9 @@
           "codec": "range:faces"
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "stacks",
@@ -129,7 +137,9 @@
           "codec": "range:stack_members"
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "stack_members",
@@ -143,7 +153,9 @@
           "codec": "opt:families"
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "slots",
@@ -169,7 +181,7 @@
         {
           "name": "owner",
           "codec": "opt:arms",
-          "_comment": "@ref LLP 1017.000 (child state): the arm whose instance owns this slot \u2014 a `for` row, an `if` or `match` arm. The slot is created, its init evaluated in that arm's frames, when the arm instance is created, and dropped with it. None: a root slot.",
+          "_comment": "@ref LLP 1017.000 (child state): the arm whose instance owns this slot — a `for` row, an `if` or `match` arm. The slot is created, its init evaluated in that arm's frames, when the arm instance is created, and dropped with it. None: a root slot.",
           "ref_scope": "def_local(arms)"
         },
         {
@@ -185,7 +197,9 @@
           "ref_scope": "literal"
         }
       ],
-      "scope": "def_sliced"
+      "scope": "def_sliced",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "derives",
@@ -225,7 +239,9 @@
           "ref_scope": "vocab"
         }
       ],
-      "scope": "def_sliced"
+      "scope": "def_sliced",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "resources",
@@ -274,13 +290,13 @@
         {
           "name": "placeholder",
           "codec": "opt:resources",
-          "_comment": "@ref LLP 1048.003 D6: the row whose value shows while this one's source hasn't answered and nothing is kept for its arguments \u2014 a declared `else source(args)`, compiled as a row of its own (named `<name>#else`, arguments that read no state, the same type, no placeholder of its own). None: a list or an option shows its empty value, and anything else has none.",
+          "_comment": "@ref LLP 1048.003 D6: the row whose value shows while this one's source hasn't answered and nothing is kept for its arguments — a declared `else source(args)`, compiled as a row of its own (named `<name>#else`, arguments that read no state, the same type, no placeholder of its own). None: a list or an option shows its empty value, and anything else has none.",
           "ref_scope": "def_local(resources)"
         },
         {
           "name": "placeholder_value",
           "codec": "bytes",
-          "_comment": "@ref LLP 1054.000.002 D3: a declared `else empty(field=value, \u2026)`, the compiler's constant (a value), shown while nothing is kept and the source has not answered. Empty bytes: none \u2014 an undeclared placeholder is the type's zero, which the runner computes (D1).",
+          "_comment": "@ref LLP 1054.000.002 D3: a declared `else empty(field=value, …)`, the compiler's constant (a value), shown while nothing is kept and the source has not answered. Empty bytes: none — an undeclared placeholder is the type's zero, which the runner computes (D1).",
           "ref_scope": "import(Data)"
         },
         {
@@ -308,7 +324,9 @@
           "ref_scope": "def_local(args)"
         }
       ],
-      "scope": "def_sliced"
+      "scope": "def_sliced",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "mutations",
@@ -337,17 +355,19 @@
         {
           "name": "then",
           "codec": "opt:actions",
-          "_comment": "The action a `mutation \u2026 then action` runs after each answer lands, as its own commit (LLP 1016.001). None: nothing runs.",
+          "_comment": "The action a `mutation … then action` runs after each answer lands, as its own commit (LLP 1016.001). None: nothing runs.",
           "ref_scope": "def_local(actions)"
         },
         {
           "name": "mode",
           "codec": "enum:MutationMode",
-          "_comment": "How its sends overlap. `newest`: a send forgets the one in flight (LLP 1016 \u00a74). `queue` (@ref LLP 1092 D1, D2): one send in flight; a later send waits, with its send-time arguments, until the one before it is answered or let go and its `then` has run. `parallel` (@ref LLP 1161.000 D2-D4): every send is asked when it is made, each its own target at the data seam, and its reply lands whatever else is out.",
+          "_comment": "How its sends overlap. `newest`: a send forgets the one in flight (LLP 1016 §4). `queue` (@ref LLP 1092 D1, D2): one send in flight; a later send waits, with its send-time arguments, until the one before it is answered or let go and its `then` has run. `parallel` (@ref LLP 1161.000 D2-D4): every send is asked when it is made, each its own target at the data seam, and its reply lands whatever else is out.",
           "ref_scope": "vocab"
         }
       ],
-      "scope": "def_sliced"
+      "scope": "def_sliced",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "mutation_refreshes",
@@ -358,7 +378,9 @@
           "ref_scope": "def_local(resources)"
         }
       ],
-      "scope": "def_sliced"
+      "scope": "def_sliced",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "args",
@@ -372,7 +394,9 @@
           "ref_scope": "def_local(code)"
         }
       ],
-      "scope": "def_sliced"
+      "scope": "def_sliced",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "sources",
@@ -390,11 +414,13 @@
           "codec": "idx:types"
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "modules",
-      "_comment": "LLP 1133.002 D13, LLP 1124 D5: the sources that are a native module's names, which the runner routes to the native slot rather than the app's data. `declared` and `extension` are what the wire carries; `request` is `always`, `when-prompt` or `never`; `sync` is the synchronous form's name, or empty; `substitute` is what the agent's runner answers with no implementation bound (LLP 1133.002 \u00a76), a JSON object.",
+      "_comment": "LLP 1133.002 D13, LLP 1124 D5: the sources that are a native module's names, which the runner routes to the native slot rather than the app's data. `declared` and `extension` are what the wire carries; `request` is `always`, `when-prompt` or `never`; `sync` is the synchronous form's name, or empty; `substitute` is what the agent's runner answers with no implementation bound (LLP 1133.002 §6), a JSON object.",
       "fields": [
         {
           "name": "source",
@@ -433,7 +459,9 @@
           "codec": "str"
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "fetch_parts",
@@ -448,7 +476,9 @@
           "codec": "str"
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "fetches",
@@ -491,7 +521,9 @@
           "codec": "str"
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "module_events",
@@ -526,7 +558,9 @@
           "codec": "u32"
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "tools",
@@ -577,7 +611,9 @@
           "codec": "str"
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "source_params",
@@ -587,7 +623,9 @@
           "codec": "idx:types"
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "actions",
@@ -616,7 +654,9 @@
           "ref_scope": "def_local(code)"
         }
       ],
-      "scope": "def_sliced"
+      "scope": "def_sliced",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "params",
@@ -632,7 +672,9 @@
           "ref_scope": "import(Type)"
         }
       ],
-      "scope": "def_sliced"
+      "scope": "def_sliced",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "writes",
@@ -643,7 +685,9 @@
           "ref_scope": "def_local(slots)"
         }
       ],
-      "scope": "def_sliced"
+      "scope": "def_sliced",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "timers",
@@ -725,7 +769,9 @@
           "ref_scope": "def_local(code)"
         }
       ],
-      "scope": "def_sliced"
+      "scope": "def_sliced",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "sequences",
@@ -804,7 +850,9 @@
           "codec": "opt:actions"
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "regions",
@@ -831,7 +879,9 @@
           "ref_scope": "def_local(code)"
         }
       ],
-      "scope": "def_sliced"
+      "scope": "def_sliced",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "arms",
@@ -842,7 +892,9 @@
           "ref_scope": "def_local(regions)"
         }
       ],
-      "scope": "def_sliced"
+      "scope": "def_sliced",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "surface_args",
@@ -859,7 +911,9 @@
           "result_arity": "One"
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "surfaces",
@@ -877,7 +931,9 @@
           "codec": "range:surface_args"
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "nodes",
@@ -903,7 +959,9 @@
           "ref_scope": "root_only"
         }
       ],
-      "scope": "def_sliced"
+      "scope": "def_sliced",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "view",
@@ -925,7 +983,9 @@
           "ref_scope": "def_local(view)"
         }
       ],
-      "scope": "def_sliced"
+      "scope": "def_sliced",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "activity_slots",
@@ -940,7 +1000,9 @@
           "codec": "idx:nodes"
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "bindings",
@@ -970,7 +1032,9 @@
           "ref_scope": "literal"
         }
       ],
-      "scope": "def_sliced"
+      "scope": "def_sliced",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "looks",
@@ -992,7 +1056,9 @@
           "ref_scope": "def_local(bindings)"
         }
       ],
-      "scope": "def_sliced"
+      "scope": "def_sliced",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "handlers",
@@ -1013,7 +1079,9 @@
           "ref_scope": "def_local(args)"
         }
       ],
-      "scope": "def_sliced"
+      "scope": "def_sliced",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "routes",
@@ -1056,7 +1124,7 @@
         {
           "name": "pages",
           "codec": "str",
-          "_comment": "@ref LLP 1048.000 D2, LLP 1048.003 D5: the source that lists a parameterized route's pages \u2014 the values of its one parameter, a list<string> \u2014 for the build to render and the server's sitemap to name. Empty: none."
+          "_comment": "@ref LLP 1048.000 D2, LLP 1048.003 D5: the source that lists a parameterized route's pages — the values of its one parameter, a list<string> — for the build to render and the server's sitemap to name. Empty: none."
         },
         {
           "name": "pages_args",
@@ -1074,7 +1142,9 @@
           "_comment": "@ref LLP 1209 D2/D3: comma-separated static sheet detents (e.g. medium,large); empty when none."
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "keyframes",
@@ -1089,7 +1159,9 @@
           "codec": "str"
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "sounds",
@@ -1116,11 +1188,13 @@
           "codec": "str"
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "profiles",
-      "_comment": "@ref LLP 1100 D3: the app's `@color-profile`s by name: the ICC file (an asset path) and the rendering intent; `color(--name \u2026)` resolves against them, and the platform draws it.",
+      "_comment": "@ref LLP 1100 D3: the app's `@color-profile`s by name: the ICC file (an asset path) and the rendering intent; `color(--name …)` resolves against them, and the platform draws it.",
       "fields": [
         {
           "name": "name",
@@ -1135,7 +1209,9 @@
           "codec": "str"
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "theme",
@@ -1164,7 +1240,9 @@
           "_comment": "@ref LLP 1121 D5, D7: a token that varies by an app axis has one slice per full app tuple, in tuple order (mixed radix over `axes`, the first axis most significant); `value` is the default tuple's. Empty for a token that does not vary."
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "theme_slices",
@@ -1175,7 +1253,9 @@
           "codec": "str"
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "axes",
@@ -1190,7 +1270,9 @@
           "codec": "str"
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "icons",
@@ -1217,11 +1299,13 @@
           "codec": "str"
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "hatches",
-      "_comment": "@ref LLP 1075.003.000.001 \u00a74.3: each hatch word app.json declares, with the platforms whose module handles it as a mask (bit 0 ios, 1 tvos, 2 macos, 3 web, 4 linux, 5 windows, 6 android; a plain list is every bit). A host calls a word only where its bit is set, so a platform taken off a word stops being called with the next bundle.",
+      "_comment": "@ref LLP 1075.003.000.001 §4.3: each hatch word app.json declares, with the platforms whose module handles it as a mask (bit 0 ios, 1 tvos, 2 macos, 3 web, 4 linux, 5 windows, 6 android; a plain list is every bit). A host calls a word only where its bit is set, so a platform taken off a word stops being called with the next bundle.",
       "fields": [
         {
           "name": "word",
@@ -1232,7 +1316,9 @@
           "codec": "u16"
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "views",
@@ -1261,10 +1347,12 @@
         {
           "name": "agent",
           "codec": "str",
-          "_comment": "LLP 1133.012 \u00a79: the interface's agent vocabulary as a JSON object, including a view-only interface with no module names."
+          "_comment": "LLP 1133.012 §9: the interface's agent vocabulary as a JSON object, including a view-only interface with no module names."
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "texts",
@@ -1279,7 +1367,9 @@
           "codec": "str"
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "locales",
@@ -1302,18 +1392,22 @@
           "codec": "range:texts"
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "query_params",
-      "_comment": "The app-wide set of literal searchParam names, sorted and unique. Every route admits these optional strings (LLP 1177.006 \u00a76). Omitted from the Format-7 directory when empty.",
+      "_comment": "The app-wide set of literal searchParam names, sorted and unique. Every route admits these optional strings (LLP 1177.006 §6). Omitted from the Format-7 directory when empty.",
       "fields": [
         {
           "name": "name",
           "codec": "str"
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "list_maxima",
@@ -1328,7 +1422,9 @@
           "codec": "u32"
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "core",
+      "link_group": "base"
     },
     {
       "name": "component_defs",
@@ -1347,7 +1443,9 @@
           "codec": "range:derives"
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "core",
+      "link_group": "component"
     },
     {
       "name": "component_uses",
@@ -1384,7 +1482,9 @@
           "ref_scope": "def_local(slot_fills)"
         }
       ],
-      "scope": "def_sliced"
+      "scope": "def_sliced",
+      "abi": "core",
+      "link_group": "component"
     },
     {
       "name": "route_params",
@@ -1423,7 +1523,9 @@
           "codec": "str"
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "core",
+      "link_group": "component"
     },
     {
       "name": "redirects",
@@ -1446,7 +1548,9 @@
           "codec": "u32"
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "core",
+      "link_group": "component"
     },
     {
       "name": "route_guards",
@@ -1484,7 +1588,9 @@
           "codec": "opt:slots"
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "core",
+      "link_group": "component"
     },
     {
       "name": "route_splits",
@@ -1511,7 +1617,9 @@
           "codec": "u32"
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "core",
+      "link_group": "component"
     },
     {
       "name": "route_windows",
@@ -1526,7 +1634,9 @@
           "codec": "u32"
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "core",
+      "link_group": "component"
     },
     {
       "name": "collection_entities",
@@ -1541,7 +1651,9 @@
           "codec": "str"
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "optional",
+      "link_group": "base"
     },
     {
       "name": "collection_field_pointers",
@@ -1552,7 +1664,9 @@
           "codec": "str"
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "optional",
+      "link_group": "base"
     },
     {
       "name": "collection_set_fields",
@@ -1564,7 +1678,9 @@
           "ref_scope": "vocab"
         }
       ],
-      "scope": "def_sliced"
+      "scope": "def_sliced",
+      "abi": "optional",
+      "link_group": "base"
     },
     {
       "name": "collections",
@@ -1643,7 +1759,9 @@
           "codec": "u16"
         }
       ],
-      "scope": "root_global"
+      "scope": "root_global",
+      "abi": "optional",
+      "link_group": "base"
     },
     {
       "name": "collection_writes",
@@ -1675,7 +1793,9 @@
           "ref_scope": "def_local(collection_set_fields)"
         }
       ],
-      "scope": "def_sliced"
+      "scope": "def_sliced",
+      "abi": "optional",
+      "link_group": "base"
     },
     {
       "name": "def_imports",
@@ -1690,7 +1810,9 @@
           "name": "target",
           "codec": "u32"
         }
-      ]
+      ],
+      "abi": "optional",
+      "link_group": "component"
     },
     {
       "name": "slot_outlets",
@@ -1706,8 +1828,16 @@
           "name": "param_args",
           "codec": "range:args",
           "ref_scope": "def_local(args)"
+        },
+        {
+          "name": "outlet_multi_mount",
+          "codec": "bool",
+          "ref_scope": "literal",
+          "_comment": "LLP 1229.003 D3.3: true when this outlet is mounted inside Each/multiple occurrences; bare #id anchors in targeting SlotFills are refused."
         }
-      ]
+      ],
+      "abi": "optional",
+      "link_group": "component"
     },
     {
       "name": "slot_fills",
@@ -1724,7 +1854,9 @@
           "codec": "range:derives",
           "ref_scope": "def_local(derives)"
         }
-      ]
+      ],
+      "abi": "optional",
+      "link_group": "component"
     },
     {
       "name": "chrome_fills",
@@ -1736,7 +1868,9 @@
           "codec": "u16",
           "ref_scope": "vocab"
         }
-      ]
+      ],
+      "abi": "optional",
+      "link_group": "component"
     },
     {
       "name": "event_param_maps",
@@ -1748,7 +1882,9 @@
           "codec": "u16",
           "ref_scope": "literal"
         }
-      ]
+      ],
+      "abi": "optional",
+      "link_group": "component"
     },
     {
       "name": "component_event_bindings",
@@ -1788,7 +1924,9 @@
           "param_arity_source": "Zero",
           "result_arity": "One"
         }
-      ]
+      ],
+      "abi": "optional",
+      "link_group": "component"
     },
     {
       "name": "context_providers",
@@ -1810,7 +1948,9 @@
           "codec": "idx:derives",
           "ref_scope": "def_local(derives)"
         }
-      ]
+      ],
+      "abi": "optional",
+      "link_group": "component"
     },
     {
       "name": "sdui_export_names",
@@ -1821,7 +1961,9 @@
           "name": "name",
           "codec": "str"
         }
-      ]
+      ],
+      "abi": "optional",
+      "link_group": "component"
     },
     {
       "name": "sdui_exports",
@@ -1844,7 +1986,9 @@
           "name": "action_names",
           "codec": "range:sdui_export_names"
         }
-      ]
+      ],
+      "abi": "optional",
+      "link_group": "component"
     },
     {
       "name": "pic_defs",
@@ -1991,7 +2135,9 @@
           "name": "context_providers_end",
           "codec": "u32"
         }
-      ]
+      ],
+      "abi": "optional",
+      "link_group": "component"
     }
   ],
   "_enums": "Wire ordinal is the 0-based index. An unknown ordinal is a typed decode rejection.",
@@ -2025,7 +2171,9 @@
       "unit",
       "option",
       "list",
-      "record"
+      "record",
+      "int",
+      "float"
     ],
     "RegionKind": [
       "when",
@@ -2192,8 +2340,7 @@
     "EnvKey": [
       "device",
       "viewport",
-      "locale",
-      "theme-axis"
+      "locale"
     ],
     "ImportKind": [
       "str",
@@ -2208,7 +2355,8 @@
       "stack",
       "theme-token",
       "icon",
-      "keyframes"
+      "keyframes",
+      "session-slot"
     ],
     "DeriveKind": [
       "ordinary",
@@ -2247,7 +2395,8 @@
       ],
       "ref_scopes": [
         "literal"
-      ]
+      ],
+      "abi": "core"
     },
     {
       "name": "Bool",
@@ -2270,7 +2419,8 @@
       ],
       "ref_scopes": [
         "literal"
-      ]
+      ],
+      "abi": "core"
     },
     {
       "name": "Str",
@@ -2293,7 +2443,8 @@
       ],
       "ref_scopes": [
         "import(Str)"
-      ]
+      ],
+      "abi": "core"
     },
     {
       "name": "None",
@@ -2310,7 +2461,8 @@
         "Optimistic",
         "Init"
       ],
-      "ref_scopes": []
+      "ref_scopes": [],
+      "abi": "core"
     },
     {
       "name": "Unit",
@@ -2327,7 +2479,8 @@
         "Optimistic",
         "Init"
       ],
-      "ref_scopes": []
+      "ref_scopes": [],
+      "abi": "core"
     },
     {
       "name": "Some",
@@ -2344,7 +2497,8 @@
         "Optimistic",
         "Init"
       ],
-      "ref_scopes": []
+      "ref_scopes": [],
+      "abi": "core"
     },
     {
       "name": "LoadSlot",
@@ -2367,7 +2521,8 @@
       ],
       "ref_scopes": [
         "def_local(slots)"
-      ]
+      ],
+      "abi": "core"
     },
     {
       "name": "LoadDerive",
@@ -2389,7 +2544,8 @@
       ],
       "ref_scopes": [
         "def_local(derives)"
-      ]
+      ],
+      "abi": "core"
     },
     {
       "name": "LoadResource",
@@ -2411,7 +2567,8 @@
       ],
       "ref_scopes": [
         "def_local(resources)"
-      ]
+      ],
+      "abi": "core"
     },
     {
       "name": "LoadParam",
@@ -2433,7 +2590,8 @@
       ],
       "ref_scopes": [
         "literal"
-      ]
+      ],
+      "abi": "core"
     },
     {
       "name": "LoadItem",
@@ -2456,7 +2614,8 @@
       ],
       "ref_scopes": [
         "literal"
-      ]
+      ],
+      "abi": "core"
     },
     {
       "name": "LoadBound",
@@ -2479,7 +2638,8 @@
       ],
       "ref_scopes": [
         "literal"
-      ]
+      ],
+      "abi": "core"
     },
     {
       "name": "Field",
@@ -2502,7 +2662,8 @@
       ],
       "ref_scopes": [
         "vocab"
-      ]
+      ],
+      "abi": "core"
     },
     {
       "name": "Record",
@@ -2522,7 +2683,8 @@
       ],
       "ref_scopes": [
         "import(Type)"
-      ]
+      ],
+      "abi": "core"
     },
     {
       "name": "List",
@@ -2542,7 +2704,8 @@
       ],
       "ref_scopes": [
         "literal"
-      ]
+      ],
+      "abi": "core"
     },
     {
       "name": "Add",
@@ -2559,7 +2722,8 @@
         "Optimistic",
         "Init"
       ],
-      "ref_scopes": []
+      "ref_scopes": [],
+      "abi": "core"
     },
     {
       "name": "Sub",
@@ -2576,7 +2740,8 @@
         "Optimistic",
         "Init"
       ],
-      "ref_scopes": []
+      "ref_scopes": [],
+      "abi": "core"
     },
     {
       "name": "Mul",
@@ -2593,7 +2758,8 @@
         "Optimistic",
         "Init"
       ],
-      "ref_scopes": []
+      "ref_scopes": [],
+      "abi": "core"
     },
     {
       "name": "Div",
@@ -2610,7 +2776,8 @@
         "Optimistic",
         "Init"
       ],
-      "ref_scopes": []
+      "ref_scopes": [],
+      "abi": "core"
     },
     {
       "name": "Rem",
@@ -2627,7 +2794,8 @@
         "Optimistic",
         "Init"
       ],
-      "ref_scopes": []
+      "ref_scopes": [],
+      "abi": "core"
     },
     {
       "name": "Neg",
@@ -2644,7 +2812,8 @@
         "Optimistic",
         "Init"
       ],
-      "ref_scopes": []
+      "ref_scopes": [],
+      "abi": "core"
     },
     {
       "name": "Eq",
@@ -2661,7 +2830,8 @@
         "Optimistic",
         "Init"
       ],
-      "ref_scopes": []
+      "ref_scopes": [],
+      "abi": "core"
     },
     {
       "name": "Ne",
@@ -2678,7 +2848,8 @@
         "Optimistic",
         "Init"
       ],
-      "ref_scopes": []
+      "ref_scopes": [],
+      "abi": "core"
     },
     {
       "name": "Lt",
@@ -2695,7 +2866,8 @@
         "Optimistic",
         "Init"
       ],
-      "ref_scopes": []
+      "ref_scopes": [],
+      "abi": "core"
     },
     {
       "name": "Le",
@@ -2712,7 +2884,8 @@
         "Optimistic",
         "Init"
       ],
-      "ref_scopes": []
+      "ref_scopes": [],
+      "abi": "core"
     },
     {
       "name": "Gt",
@@ -2729,7 +2902,8 @@
         "Optimistic",
         "Init"
       ],
-      "ref_scopes": []
+      "ref_scopes": [],
+      "abi": "core"
     },
     {
       "name": "Ge",
@@ -2746,7 +2920,8 @@
         "Optimistic",
         "Init"
       ],
-      "ref_scopes": []
+      "ref_scopes": [],
+      "abi": "core"
     },
     {
       "name": "Not",
@@ -2763,7 +2938,8 @@
         "Optimistic",
         "Init"
       ],
-      "ref_scopes": []
+      "ref_scopes": [],
+      "abi": "core"
     },
     {
       "name": "Concat",
@@ -2780,7 +2956,8 @@
         "Optimistic",
         "Init"
       ],
-      "ref_scopes": []
+      "ref_scopes": [],
+      "abi": "core"
     },
     {
       "name": "Jump",
@@ -2803,7 +2980,8 @@
       ],
       "ref_scopes": [
         "literal"
-      ]
+      ],
+      "abi": "core"
     },
     {
       "name": "JumpIfFalse",
@@ -2826,7 +3004,8 @@
       ],
       "ref_scopes": [
         "literal"
-      ]
+      ],
+      "abi": "core"
     },
     {
       "name": "JumpIfNone",
@@ -2846,7 +3025,8 @@
       ],
       "ref_scopes": [
         "literal"
-      ]
+      ],
+      "abi": "core"
     },
     {
       "name": "Unwrap",
@@ -2863,7 +3043,8 @@
         "Optimistic",
         "Init"
       ],
-      "ref_scopes": []
+      "ref_scopes": [],
+      "abi": "core"
     },
     {
       "name": "Call",
@@ -2883,7 +3064,8 @@
       ],
       "ref_scopes": [
         "vocab"
-      ]
+      ],
+      "abi": "core"
     },
     {
       "name": "StoreSlot",
@@ -2903,7 +3085,8 @@
       ],
       "ref_scopes": [
         "def_local(slots)"
-      ]
+      ],
+      "abi": "core"
     },
     {
       "name": "Command",
@@ -2923,7 +3106,8 @@
       "ref_scopes": [
         "import(Str)",
         "literal"
-      ]
+      ],
+      "abi": "core"
     },
     {
       "name": "Pop",
@@ -2940,7 +3124,8 @@
         "Optimistic",
         "Init"
       ],
-      "ref_scopes": []
+      "ref_scopes": [],
+      "abi": "core"
     },
     {
       "name": "BindLocal",
@@ -2957,7 +3142,8 @@
         "Optimistic",
         "Init"
       ],
-      "ref_scopes": []
+      "ref_scopes": [],
+      "abi": "core"
     },
     {
       "name": "LoadLocal",
@@ -2980,7 +3166,8 @@
       ],
       "ref_scopes": [
         "literal"
-      ]
+      ],
+      "abi": "core"
     },
     {
       "name": "DropLocal",
@@ -2997,7 +3184,8 @@
         "Optimistic",
         "Init"
       ],
-      "ref_scopes": []
+      "ref_scopes": [],
+      "abi": "core"
     },
     {
       "name": "Return",
@@ -3011,7 +3199,8 @@
         "Optimistic",
         "Init"
       ],
-      "ref_scopes": []
+      "ref_scopes": [],
+      "abi": "core"
     },
     {
       "name": "Send",
@@ -3034,7 +3223,8 @@
         "def_local(mutations)",
         "import(Str)",
         "literal"
-      ]
+      ],
+      "abi": "core"
     },
     {
       "name": "Refresh",
@@ -3054,7 +3244,8 @@
       ],
       "ref_scopes": [
         "def_local(resources)"
-      ]
+      ],
+      "abi": "core"
     },
     {
       "name": "PendingResource",
@@ -3076,7 +3267,8 @@
       ],
       "ref_scopes": [
         "def_local(resources)"
-      ]
+      ],
+      "abi": "core"
     },
     {
       "name": "PendingMutation",
@@ -3098,7 +3290,8 @@
       ],
       "ref_scopes": [
         "def_local(mutations)"
-      ]
+      ],
+      "abi": "core"
     },
     {
       "name": "FailedResource",
@@ -3120,7 +3313,8 @@
       ],
       "ref_scopes": [
         "def_local(resources)"
-      ]
+      ],
+      "abi": "core"
     },
     {
       "name": "NativeProps",
@@ -3140,7 +3334,8 @@
       ],
       "ref_scopes": [
         "literal"
-      ]
+      ],
+      "abi": "core"
     },
     {
       "name": "LoadIndex",
@@ -3164,7 +3359,8 @@
       ],
       "ref_scopes": [
         "literal"
-      ]
+      ],
+      "abi": "core"
     },
     {
       "name": "Map",
@@ -3185,7 +3381,8 @@
       ],
       "ref_scopes": [
         "literal"
-      ]
+      ],
+      "abi": "core"
     },
     {
       "name": "Filter",
@@ -3206,7 +3403,8 @@
       ],
       "ref_scopes": [
         "literal"
-      ]
+      ],
+      "abi": "core"
     },
     {
       "name": "FailureResource",
@@ -3229,7 +3427,8 @@
       ],
       "ref_scopes": [
         "def_local(resources)"
-      ]
+      ],
+      "abi": "core"
     },
     {
       "name": "FailedMutation",
@@ -3251,7 +3450,8 @@
       ],
       "ref_scopes": [
         "def_local(mutations)"
-      ]
+      ],
+      "abi": "core"
     },
     {
       "name": "FailureMutation",
@@ -3273,7 +3473,8 @@
       ],
       "ref_scopes": [
         "def_local(mutations)"
-      ]
+      ],
+      "abi": "core"
     },
     {
       "name": "CurrentResource",
@@ -3296,7 +3497,8 @@
       ],
       "ref_scopes": [
         "def_local(resources)"
-      ]
+      ],
+      "abi": "core"
     },
     {
       "name": "CollectionWrite",
@@ -3317,7 +3519,8 @@
       ],
       "ref_scopes": [
         "def_local(collection_writes)"
-      ]
+      ],
+      "abi": "core"
     },
     {
       "name": "CollectionStatus",
@@ -3340,7 +3543,8 @@
       ],
       "ref_scopes": [
         "vocab"
-      ]
+      ],
+      "abi": "core"
     },
     {
       "name": "StoreLocal",
@@ -3361,7 +3565,8 @@
       ],
       "ref_scopes": [
         "literal"
-      ]
+      ],
+      "abi": "core"
     },
     {
       "name": "AbortTurn",
@@ -3373,14 +3578,15 @@
       "allowed_kinds": [
         "Turn"
       ],
-      "ref_scopes": []
+      "ref_scopes": [],
+      "abi": "core"
     },
     {
       "name": "LoadEnv",
       "operands": [
         "enum:EnvKey"
       ],
-      "_comment": "@ref LLP 1228.002 D1.1: pushes a read-only host environment value (Device, Viewport, Locale, ThemeAxis) with zero global table index, preserving strict PIC def isolation.",
+      "_comment": "@ref LLP 1229.003 D3.3: pushes a read-only host environment value (Device, Viewport, Locale) with zero global table index, preserving strict PIC def isolation.",
       "operand_scopes": [
         "EnvKeyEnum"
       ],
@@ -3396,7 +3602,260 @@
       ],
       "ref_scopes": [
         "vocab"
-      ]
+      ],
+      "abi": "core"
+    },
+    {
+      "name": "Emit",
+      "operands": [
+        "u16",
+        "u8"
+      ],
+      "_comment": "@ref LLP 1229.003 D3.2: statement-boundary component event emit(event_idx, arity) executing synchronously via ComponentHost::emit in the active L1Journal; Turn-only and forbidden inside Map/Filter callbacks.",
+      "operand_scopes": [
+        "DefLocal",
+        "Literal"
+      ],
+      "stack_effect": "Op1Pop0",
+      "locals_effect": "None",
+      "allowed_kinds": [
+        "Turn"
+      ],
+      "ref_scopes": [
+        "def_local(actions)",
+        "literal"
+      ],
+      "abi": "optional"
+    },
+    {
+      "name": "I53Add",
+      "operands": [],
+      "_comment": "@ref LLP 1229.001 D3: checked i53 exact integer addition; traps Overflow outside [-(2^53-1), 2^53-1].",
+      "operand_scopes": [],
+      "stack_effect": {
+        "pop": 2,
+        "push": 1
+      },
+      "locals_effect": "None",
+      "allowed_kinds": [
+        "Expr",
+        "Turn",
+        "Optimistic",
+        "Init"
+      ],
+      "ref_scopes": [],
+      "abi": "optional"
+    },
+    {
+      "name": "I53Sub",
+      "operands": [],
+      "_comment": "@ref LLP 1229.001 D3: checked i53 exact integer subtraction; traps Overflow outside [-(2^53-1), 2^53-1].",
+      "operand_scopes": [],
+      "stack_effect": {
+        "pop": 2,
+        "push": 1
+      },
+      "locals_effect": "None",
+      "allowed_kinds": [
+        "Expr",
+        "Turn",
+        "Optimistic",
+        "Init"
+      ],
+      "ref_scopes": [],
+      "abi": "optional"
+    },
+    {
+      "name": "I53Mul",
+      "operands": [],
+      "_comment": "@ref LLP 1229.001 D3: checked i53 exact integer multiplication; traps Overflow outside [-(2^53-1), 2^53-1].",
+      "operand_scopes": [],
+      "stack_effect": {
+        "pop": 2,
+        "push": 1
+      },
+      "locals_effect": "None",
+      "allowed_kinds": [
+        "Expr",
+        "Turn",
+        "Optimistic",
+        "Init"
+      ],
+      "ref_scopes": [],
+      "abi": "optional"
+    },
+    {
+      "name": "I53Div",
+      "operands": [],
+      "_comment": "@ref LLP 1229.001 D3: checked i53 truncating integer division toward zero; traps DivByZero on 0.",
+      "operand_scopes": [],
+      "stack_effect": {
+        "pop": 2,
+        "push": 1
+      },
+      "locals_effect": "None",
+      "allowed_kinds": [
+        "Expr",
+        "Turn",
+        "Optimistic",
+        "Init"
+      ],
+      "ref_scopes": [],
+      "abi": "optional"
+    },
+    {
+      "name": "I53Rem",
+      "operands": [],
+      "_comment": "@ref LLP 1229.001 D3: checked i53 truncating integer remainder matching dividend sign; traps DivByZero on 0.",
+      "operand_scopes": [],
+      "stack_effect": {
+        "pop": 2,
+        "push": 1
+      },
+      "locals_effect": "None",
+      "allowed_kinds": [
+        "Expr",
+        "Turn",
+        "Optimistic",
+        "Init"
+      ],
+      "ref_scopes": [],
+      "abi": "optional"
+    },
+    {
+      "name": "I53Neg",
+      "operands": [],
+      "_comment": "@ref LLP 1229.001 D3: checked i53 negation; symmetric domain [-(2^53-1), 2^53-1] never overflows.",
+      "operand_scopes": [],
+      "stack_effect": {
+        "pop": 1,
+        "push": 1
+      },
+      "locals_effect": "None",
+      "allowed_kinds": [
+        "Expr",
+        "Turn",
+        "Optimistic",
+        "Init"
+      ],
+      "ref_scopes": [],
+      "abi": "optional"
+    },
+    {
+      "name": "IntToFloat",
+      "operands": [],
+      "_comment": "@ref LLP 1229.001 D3: exact conversion from i53 Value::Int to finite canonical Value::Float.",
+      "operand_scopes": [],
+      "stack_effect": {
+        "pop": 1,
+        "push": 1
+      },
+      "locals_effect": "None",
+      "allowed_kinds": [
+        "Expr",
+        "Turn",
+        "Optimistic",
+        "Init"
+      ],
+      "ref_scopes": [],
+      "abi": "optional"
+    },
+    {
+      "name": "FloatToInt",
+      "operands": [
+        "u8"
+      ],
+      "_comment": "@ref LLP 1229.001 D3: checked conversion from finite Value::Float to i53 Value::Int (mode: 0=trunc, 1=round half-away-from-zero, 2=floor); traps NumericFault outside [-(2^53-1), 2^53-1].",
+      "operand_scopes": [
+        "Literal"
+      ],
+      "stack_effect": {
+        "pop": 1,
+        "push": 1
+      },
+      "locals_effect": "None",
+      "allowed_kinds": [
+        "Expr",
+        "Turn",
+        "Optimistic",
+        "Init"
+      ],
+      "ref_scopes": [
+        "literal"
+      ],
+      "abi": "optional"
+    },
+    {
+      "name": "LoadSessionSlot",
+      "operands": [
+        "u32"
+      ],
+      "_comment": "@ref LLP 1229.003 D3.3: read a shared root session slot (root slot index on def 0; def_imports(SessionSlot) index on def >= 1).",
+      "operand_scopes": [
+        "SessionSlot"
+      ],
+      "stack_effect": {
+        "pop": 0,
+        "push": 1
+      },
+      "locals_effect": "None",
+      "allowed_kinds": [
+        "Expr",
+        "Turn",
+        "Optimistic",
+        "Init"
+      ],
+      "ref_scopes": [
+        "import(SessionSlot)"
+      ],
+      "abi": "optional"
+    },
+    {
+      "name": "StoreSessionSlot",
+      "operands": [
+        "u32"
+      ],
+      "_comment": "@ref LLP 1229.003 D3.3: write a shared root session slot inside a Turn (root slot index on def 0; def_imports(SessionSlot) index on def >= 1).",
+      "operand_scopes": [
+        "SessionSlot"
+      ],
+      "stack_effect": {
+        "pop": 1,
+        "push": 0
+      },
+      "locals_effect": "None",
+      "allowed_kinds": [
+        "Turn"
+      ],
+      "ref_scopes": [
+        "import(SessionSlot)"
+      ],
+      "abi": "optional"
+    },
+    {
+      "name": "Int",
+      "operands": [
+        "f64"
+      ],
+      "_comment": "@ref LLP 1229.001 D3: push an exact i53 Value::Int literal (encoded as exact IEEE-754 binary64 integer in [-(2^53-1), +(2^53-1)]).",
+      "operand_scopes": [
+        "Literal"
+      ],
+      "stack_effect": {
+        "pop": 0,
+        "push": 1
+      },
+      "locals_effect": "None",
+      "allowed_kinds": [
+        "Expr",
+        "Turn",
+        "Optimistic",
+        "Init"
+      ],
+      "ref_scopes": [
+        "literal"
+      ],
+      "abi": "optional"
     }
   ],
   "_stdlib": "The enumerated roster (LLP 1004 D2/D4): every callable an expression may name, with its parameter types and return type (`any` = one of number, string, bool, list). The compiler checks calls against this table; the runner's VM implements each entry once; entries are added by fixture, never by speculation. LLP 1038 D3: Router and Entry name reserved record shapes; list<Router>, list<Entry>, and list<string> are typed lists.",
@@ -3405,7 +3864,8 @@
       "name": "performanceNow",
       "params": [],
       "returns": "number",
-      "_comment": "@ref LLP 1109 D1: the web's `performance.now()`: milliseconds on the runner's monotonic clock since boot (the driver's clock under the agent, from 0), not the date. Renamed from `now()`, which is refused (`type-now-renamed`)."
+      "_comment": "@ref LLP 1109 D1: the web's `performance.now()`: milliseconds on the runner's monotonic clock since boot (the driver's clock under the agent, from 0), not the date. Renamed from `now()`, which is refused (`type-now-renamed`).",
+      "abi": "core"
     },
     {
       "name": "formatTime",
@@ -3416,35 +3876,40 @@
       ],
       "locale": true,
       "returns": "string",
-      "_comment": "@ref LLP 1054.000.003 D1/D7: `h:mm AM` of (epochMs, utcOffset minutes east), as Intl.DateTimeFormat(\"en-US\", { timeZone: <the offset>, timeStyle: \"short\" }) prints it; `2-digit`  is { hour: \"2-digit\", minute: \"2-digit\" }, `hh:mm AM`, which a locale writes with a pattern and day periods of its own. Core: every app links it, as it linked formatClockTime. A parameter spelled as string literals (`\"a\" | \"b\"`) is a string the compiler requires written as one of them. @ref LLP 1054.000.003 D6: `locale` marks the format locale the compiler passes after the parameters, which no call writes: `\"\"` prints these en-US forms, another names a table whose format data the plan carries (the format slot), printed as Intl prints that locale."
+      "_comment": "@ref LLP 1054.000.003 D1/D7: `h:mm AM` of (epochMs, utcOffset minutes east), as Intl.DateTimeFormat(\"en-US\", { timeZone: <the offset>, timeStyle: \"short\" }) prints it; `2-digit`  is { hour: \"2-digit\", minute: \"2-digit\" }, `hh:mm AM`, which a locale writes with a pattern and day periods of its own. Core: every app links it, as it linked formatClockTime. A parameter spelled as string literals (`\"a\" | \"b\"`) is a string the compiler requires written as one of them. @ref LLP 1054.000.003 D6: `locale` marks the format locale the compiler passes after the parameters, which no call writes: `\"\"` prints these en-US forms, another names a table whose format data the plan carries (the format slot), printed as Intl prints that locale.",
+      "abi": "core"
     },
     {
       "name": "length",
       "params": [
         "any"
       ],
-      "returns": "number"
+      "returns": "number",
+      "abi": "core"
     },
     {
       "name": "isEmpty",
       "params": [
         "any"
       ],
-      "returns": "bool"
+      "returns": "bool",
+      "abi": "core"
     },
     {
       "name": "toString",
       "params": [
         "any"
       ],
-      "returns": "string"
+      "returns": "string",
+      "abi": "core"
     },
     {
       "name": "floor",
       "params": [
         "number"
       ],
-      "returns": "number"
+      "returns": "number",
+      "abi": "core"
     },
     {
       "name": "max",
@@ -3452,7 +3917,8 @@
         "number",
         "number"
       ],
-      "returns": "number"
+      "returns": "number",
+      "abi": "core"
     },
     {
       "name": "min",
@@ -3460,7 +3926,8 @@
         "number",
         "number"
       ],
-      "returns": "number"
+      "returns": "number",
+      "abi": "core"
     },
     {
       "name": "open",
@@ -3468,7 +3935,8 @@
         "Router",
         "string"
       ],
-      "returns": "Router"
+      "returns": "Router",
+      "abi": "core"
     },
     {
       "name": "push",
@@ -3476,7 +3944,8 @@
         "Router",
         "string"
       ],
-      "returns": "Router"
+      "returns": "Router",
+      "abi": "core"
     },
     {
       "name": "replace",
@@ -3484,14 +3953,16 @@
         "Router",
         "string"
       ],
-      "returns": "Router"
+      "returns": "Router",
+      "abi": "core"
     },
     {
       "name": "back",
       "params": [
         "Router"
       ],
-      "returns": "Router"
+      "returns": "Router",
+      "abi": "core"
     },
     {
       "name": "select",
@@ -3499,7 +3970,8 @@
         "Router",
         "string"
       ],
-      "returns": "Router"
+      "returns": "Router",
+      "abi": "core"
     },
     {
       "name": "go",
@@ -3507,7 +3979,8 @@
         "Router",
         "string"
       ],
-      "returns": "Router"
+      "returns": "Router",
+      "abi": "core"
     },
     {
       "name": "reset",
@@ -3515,28 +3988,32 @@
         "Router",
         "string"
       ],
-      "returns": "Router"
+      "returns": "Router",
+      "abi": "core"
     },
     {
       "name": "stack",
       "params": [
         "Router"
       ],
-      "returns": "list<Entry>"
+      "returns": "list<Entry>",
+      "abi": "core"
     },
     {
       "name": "top",
       "params": [
         "Router"
       ],
-      "returns": "Entry"
+      "returns": "Entry",
+      "abi": "core"
     },
     {
       "name": "depth",
       "params": [
         "Router"
       ],
-      "returns": "number"
+      "returns": "number",
+      "abi": "core"
     },
     {
       "name": "params",
@@ -3544,7 +4021,8 @@
         "Router",
         "string"
       ],
-      "returns": "list<string>"
+      "returns": "list<string>",
+      "abi": "core"
     },
     {
       "name": "searchParam",
@@ -3552,21 +4030,24 @@
         "Entry",
         "string"
       ],
-      "returns": "string"
+      "returns": "string",
+      "abi": "core"
     },
     {
       "name": "encodeURIComponent",
       "params": [
         "string"
       ],
-      "returns": "string"
+      "returns": "string",
+      "abi": "core"
     },
     {
       "name": "encodeRouteSegment",
       "params": [
         "string"
       ],
-      "returns": "string"
+      "returns": "string",
+      "abi": "core"
     },
     {
       "name": "includes",
@@ -3575,7 +4056,8 @@
         "any"
       ],
       "returns": "bool",
-      "_comment": "The web's `String.prototype.includes(needle)`: a case-sensitive literal substring search; the empty needle matches. @ref LLP 1088 \u00a79.1: over a list of strings, numbers or bools, `Array.prototype.includes(item)` (SameValueZero: NaN is NaN, -0 is 0), one list step per item scanned up to the match. `any` is the type checker's. The web's optional position argument is not taken."
+      "_comment": "The web's `String.prototype.includes(needle)`: a case-sensitive literal substring search; the empty needle matches. @ref LLP 1088 §9.1: over a list of strings, numbers or bools, `Array.prototype.includes(item)` (SameValueZero: NaN is NaN, -0 is 0), one list step per item scanned up to the match. `any` is the type checker's. The web's optional position argument is not taken.",
+      "abi": "core"
     },
     {
       "name": "trim",
@@ -3583,7 +4065,8 @@
         "string"
       ],
       "returns": "string",
-      "_comment": "@ref LLP 1054.000.005 D1: JavaScript's String.prototype.trim \u2014 ECMA-262 WhiteSpace and LineTerminator, not Rust's White_Space."
+      "_comment": "@ref LLP 1054.000.005 D1: JavaScript's String.prototype.trim — ECMA-262 WhiteSpace and LineTerminator, not Rust's White_Space.",
+      "abi": "core"
     },
     {
       "name": "first",
@@ -3591,7 +4074,8 @@
         "any"
       ],
       "returns": "any",
-      "_comment": "@ref LLP 1054.000 C4: a list's first item, `some(x)`, or `none` for an empty list; `any` is `list<T>` in and `option<T>` out (the type checker's)."
+      "_comment": "@ref LLP 1054.000 C4: a list's first item, `some(x)`, or `none` for an empty list; `any` is `list<T>` in and `option<T>` out (the type checker's).",
+      "abi": "core"
     },
     {
       "name": "t",
@@ -3601,7 +4085,8 @@
         "list<string>"
       ],
       "returns": "string",
-      "_comment": "@ref LLP 1060 D2: the text for (locale, key), placeholders filled from name/value pairs. The compiler writes every argument; an author writes `t(\"key\", name=value)`."
+      "_comment": "@ref LLP 1060 D2: the text for (locale, key), placeholders filled from name/value pairs. The compiler writes every argument; an author writes `t(\"key\", name=value)`.",
+      "abi": "core"
     },
     {
       "name": "map",
@@ -3610,7 +4095,8 @@
         "any"
       ],
       "returns": "any",
-      "_comment": "@ref LLP 1017.003 D4: `map(list<T>, (T, number) => U) -> list<U>` (the type checker's). Lowered to the `Map` opcode, never `Call`: the row reserves the name."
+      "_comment": "@ref LLP 1017.003 D4: `map(list<T>, (T, number) => U) -> list<U>` (the type checker's). Lowered to the `Map` opcode, never `Call`: the row reserves the name.",
+      "abi": "core"
     },
     {
       "name": "filter",
@@ -3619,7 +4105,8 @@
         "any"
       ],
       "returns": "any",
-      "_comment": "@ref LLP 1017.003 D4: `filter(list<T>, (T, number) => bool) -> list<T>`. Lowered to the `Filter` opcode, never `Call`."
+      "_comment": "@ref LLP 1017.003 D4: `filter(list<T>, (T, number) => bool) -> list<T>`. Lowered to the `Filter` opcode, never `Call`.",
+      "abi": "core"
     },
     {
       "name": "join",
@@ -3628,7 +4115,8 @@
         "string"
       ],
       "returns": "string",
-      "_comment": "@ref LLP 1017.003 D4: the web's `Array.prototype.join` over a list of strings, numbers or bools, each printed as `toString` prints it."
+      "_comment": "@ref LLP 1017.003 D4: the web's `Array.prototype.join` over a list of strings, numbers or bools, each printed as `toString` prints it.",
+      "abi": "core"
     },
     {
       "name": "formatDate",
@@ -3639,7 +4127,8 @@
       ],
       "locale": true,
       "returns": "string",
-      "_comment": "@ref LLP 1054.000.003 D2/D7/D8: the calendar date of (epochMs, utcOffset), as Intl.DateTimeFormat(\"en-US\") prints it: `medium` is { dateStyle: \"medium\" }, `month-year` is { month: \"long\", year: \"numeric\" }, `month-day`  { month: \"short\", day: \"numeric\" }. @ref LLP 1102 \u00a73.4: `iso` is `YYYY-MM-DD`, the date at that wall time: `Date.prototype.toISOString`'s date part at a whole-minute offset (a fractional offset's wall time is not clipped to a millisecond again, as no style's is); outside years 1\u20139999 it prints `\"\"`, as every style does (D7). A string input is a strict ASCII `YYYY-MM-DD` Gregorian date in years 0001\u20139999, formatted without shifting its calendar day. The offset must still be finite and within \u00b11080 minutes; invalid keys or offsets print `\"\"`. The linked capability `format`. @ref LLP 1054.000.003 D6: `locale` marks the format locale the compiler passes after the parameters, which no call writes: `\"\"` prints these en-US forms, another names a table whose format data the plan carries (the format slot), printed as Intl prints that locale."
+      "_comment": "@ref LLP 1054.000.003 D2/D7/D8: the calendar date of (epochMs, utcOffset), as Intl.DateTimeFormat(\"en-US\") prints it: `medium` is { dateStyle: \"medium\" }, `month-year` is { month: \"long\", year: \"numeric\" }, `month-day`  { month: \"short\", day: \"numeric\" }. @ref LLP 1102 §3.4: `iso` is `YYYY-MM-DD`, the date at that wall time: `Date.prototype.toISOString`'s date part at a whole-minute offset (a fractional offset's wall time is not clipped to a millisecond again, as no style's is); outside years 1–9999 it prints `\"\"`, as every style does (D7). A string input is a strict ASCII `YYYY-MM-DD` Gregorian date in years 0001–9999, formatted without shifting its calendar day. The offset must still be finite and within ±1080 minutes; invalid keys or offsets print `\"\"`. The linked capability `format`. @ref LLP 1054.000.003 D6: `locale` marks the format locale the compiler passes after the parameters, which no call writes: `\"\"` prints these en-US forms, another names a table whose format data the plan carries (the format slot), printed as Intl prints that locale.",
+      "abi": "core"
     },
     {
       "name": "formatNumber",
@@ -3653,7 +4142,8 @@
       ],
       "locale": true,
       "returns": "string",
-      "_comment": "@ref LLP 1054.000.003 D3/D7/D8: `compact` is Intl.NumberFormat(\"en-US\", { notation: \"compact\", roundingMode: \"trunc\", signDisplay: \"negative\" }). @ref LLP 1116 D8: `decimal` is Intl.NumberFormat(\"en-US\") (grouped, at most three fraction digits), `currency` with an ISO 4217 code { style: \"currency\", currency } (`$1,481.47`, `-$5.00`, the code's own fraction digits), `percent` { style: \"percent\" } (`26%`); `decimal` with a whole-number literal from 0 to 100 in the code's place  has exactly that many fraction digits, { minimumFractionDigits, maximumFractionDigits } both that number (`1.0`, `1,0` in de): each rounds the value's shortest decimal digits half away from zero, as ICU does, and signs a negative zero. The code is written only with `currency`, a digit count only with `decimal`, and the compiler fills `\"\"` for a call that omits it. Every style prints `\"\"` for a non-finite value (D7). The linked capability `format`. @ref LLP 1054.000.003 D6: `locale` marks the format locale the compiler passes after the parameters, which no call writes: `\"\"` prints these en-US forms, another names a table whose format data the plan carries (the format slot), printed as Intl prints that locale."
+      "_comment": "@ref LLP 1054.000.003 D3/D7/D8: `compact` is Intl.NumberFormat(\"en-US\", { notation: \"compact\", roundingMode: \"trunc\", signDisplay: \"negative\" }). @ref LLP 1116 D8: `decimal` is Intl.NumberFormat(\"en-US\") (grouped, at most three fraction digits), `currency` with an ISO 4217 code { style: \"currency\", currency } (`$1,481.47`, `-$5.00`, the code's own fraction digits), `percent` { style: \"percent\" } (`26%`); `decimal` with a whole-number literal from 0 to 100 in the code's place  has exactly that many fraction digits, { minimumFractionDigits, maximumFractionDigits } both that number (`1.0`, `1,0` in de): each rounds the value's shortest decimal digits half away from zero, as ICU does, and signs a negative zero. The code is written only with `currency`, a digit count only with `decimal`, and the compiler fills `\"\"` for a call that omits it. Every style prints `\"\"` for a non-finite value (D7). The linked capability `format`. @ref LLP 1054.000.003 D6: `locale` marks the format locale the compiler passes after the parameters, which no call writes: `\"\"` prints these en-US forms, another names a table whose format data the plan carries (the format slot), printed as Intl prints that locale.",
+      "abi": "core"
     },
     {
       "name": "frame",
@@ -3661,7 +4151,8 @@
         "string"
       ],
       "returns": "Geometry",
-      "_comment": "@ref LLP 1051.000 D1/D2: where layout put the first node whose `id` prop is the argument, as last laid out: its border box in its root's space, free of transforms and scrolling. Actions only (the compiler refuses it elsewhere)."
+      "_comment": "@ref LLP 1051.000 D1/D2: where layout put the first node whose `id` prop is the argument, as last laid out: its border box in its root's space, free of transforms and scrolling. Actions only (the compiler refuses it elsewhere).",
+      "abi": "core"
     },
     {
       "name": "measure",
@@ -3669,7 +4160,8 @@
         "string"
       ],
       "returns": "Geometry",
-      "_comment": "@ref LLP 1051.000 D1/D2: the node's border box as if its `height` were `auto`, under the offer it has now. Actions only; the id is a string literal, so the runner answers it before the action runs."
+      "_comment": "@ref LLP 1051.000 D1/D2: the node's border box as if its `height` were `auto`, under the offer it has now. Actions only; the id is a string literal, so the runner answers it before the action runs.",
+      "abi": "core"
     },
     {
       "name": "at",
@@ -3678,7 +4170,8 @@
         "number"
       ],
       "returns": "any",
-      "_comment": "@ref LLP 1006 \u00a73: JavaScript's Array.prototype.at \u2014 `some` of the item at an index truncated toward zero, counted from the end when negative, `none` past either end; `any` is `list<T>` in and `option<T>` out (the type checker's)."
+      "_comment": "@ref LLP 1006 §3: JavaScript's Array.prototype.at — `some` of the item at an index truncated toward zero, counted from the end when negative, `none` past either end; `any` is `list<T>` in and `option<T>` out (the type checker's).",
+      "abi": "core"
     },
     {
       "name": "startsWith",
@@ -3687,7 +4180,8 @@
         "string"
       ],
       "returns": "bool",
-      "_comment": "The web's `String.prototype.startsWith(prefix)`: whether the text begins with the prefix, case-sensitive; the empty prefix matches. The web's optional position argument is not taken."
+      "_comment": "The web's `String.prototype.startsWith(prefix)`: whether the text begins with the prefix, case-sensitive; the empty prefix matches. The web's optional position argument is not taken.",
+      "abi": "core"
     },
     {
       "name": "endsWith",
@@ -3696,7 +4190,8 @@
         "string"
       ],
       "returns": "bool",
-      "_comment": "The web's `String.prototype.endsWith(suffix)`: whether the text ends with the suffix, case-sensitive; the empty suffix matches. The web's optional end-position argument is not taken."
+      "_comment": "The web's `String.prototype.endsWith(suffix)`: whether the text ends with the suffix, case-sensitive; the empty suffix matches. The web's optional end-position argument is not taken.",
+      "abi": "core"
     },
     {
       "name": "slice",
@@ -3709,7 +4204,8 @@
         "Number.MAX_VALUE"
       ],
       "returns": "any",
-      "_comment": "@ref LLP 1088 D2: JavaScript's `String.prototype.slice(start, end?)` over UTF-16 code units (ToIntegerOrInfinity: NaN is 0, fractions truncate, a negative index counts from the end, both clamped); an omitted `end` is `Number.MAX_VALUE`, which clamps as `undefined` does (a plan's constants are finite, so not `Infinity`). The result is made well formed: a lone surrogate half becomes U+FFFD. @ref LLP 1088 \u00a79.1: over a list, `Array.prototype.slice(start, end?)` by the same clamp, one list step per item kept, the result's extent checked as a `List` is; `any` is `string` or `list<T>` in and the same out (the type checker's)."
+      "_comment": "@ref LLP 1088 D2: JavaScript's `String.prototype.slice(start, end?)` over UTF-16 code units (ToIntegerOrInfinity: NaN is 0, fractions truncate, a negative index counts from the end, both clamped); an omitted `end` is `Number.MAX_VALUE`, which clamps as `undefined` does (a plan's constants are finite, so not `Infinity`). The result is made well formed: a lone surrogate half becomes U+FFFD. @ref LLP 1088 §9.1: over a list, `Array.prototype.slice(start, end?)` by the same clamp, one list step per item kept, the result's extent checked as a `List` is; `any` is `string` or `list<T>` in and the same out (the type checker's).",
+      "abi": "core"
     },
     {
       "name": "replaceAll",
@@ -3719,7 +4215,8 @@
         "string"
       ],
       "returns": "string",
-      "_comment": "@ref LLP 1088 D2: JavaScript's `String.prototype.replaceAll(find, with)` with a string `find`: every match, left to right, `GetSubstitution` applied (`$$`, `$&`, `` $` ``, `$'`; `$1` is literal), an empty `find` inserting at every code-unit boundary; the whole result made well formed once, and bounded by `MAX_STRING` UTF-8 bytes as it is built."
+      "_comment": "@ref LLP 1088 D2: JavaScript's `String.prototype.replaceAll(find, with)` with a string `find`: every match, left to right, `GetSubstitution` applied (`$$`, `$&`, `` $` ``, `$'`; `$1` is literal), an empty `find` inserting at every code-unit boundary; the whole result made well formed once, and bounded by `MAX_STRING` UTF-8 bytes as it is built.",
+      "abi": "core"
     },
     {
       "name": "toLowerCase",
@@ -3727,7 +4224,8 @@
         "string"
       ],
       "returns": "string",
-      "_comment": "@ref LLP 1088 D2: JavaScript's `String.prototype.toLowerCase()`: Unicode's default, locale-independent mapping with final sigma. Linked by use: it reaches the kernel's case tables through `text-transform`'s link (capability `text_transform`), bounded by `MAX_STRING`."
+      "_comment": "@ref LLP 1088 D2: JavaScript's `String.prototype.toLowerCase()`: Unicode's default, locale-independent mapping with final sigma. Linked by use: it reaches the kernel's case tables through `text-transform`'s link (capability `text_transform`), bounded by `MAX_STRING`.",
+      "abi": "core"
     },
     {
       "name": "concat",
@@ -3736,7 +4234,8 @@
         "any"
       ],
       "returns": "any",
-      "_comment": "@ref LLP 1088 \u00a79.1: JavaScript's `Array.prototype.concat(other)` of two lists of one item type, `list<T>, list<T> -> list<T>` (the type checker's): one list step per item of the result, taken before it is built, then its extent checked as a `List` is (LLP 1090 D3)."
+      "_comment": "@ref LLP 1088 §9.1: JavaScript's `Array.prototype.concat(other)` of two lists of one item type, `list<T>, list<T> -> list<T>` (the type checker's): one list step per item of the result, taken before it is built, then its extent checked as a `List` is (LLP 1090 D3).",
+      "abi": "core"
     },
     {
       "name": "indexOf",
@@ -3745,7 +4244,8 @@
         "any"
       ],
       "returns": "number",
-      "_comment": "@ref LLP 1088 \u00a79.1 (2026-10-04 note): JavaScript's `String.prototype.indexOf(needle)` \u2014 the first match's position in UTF-16 code units, `-1` for none, 0 for the empty needle \u2014 or, over a list of strings, numbers or bools, `Array.prototype.indexOf(item)` by IsStrictlyEqual (NaN is never found, -0 is 0), one list step per item scanned up to the match. `any` is the type checker's. The web's optional position argument is not taken."
+      "_comment": "@ref LLP 1088 §9.1 (2026-10-04 note): JavaScript's `String.prototype.indexOf(needle)` — the first match's position in UTF-16 code units, `-1` for none, 0 for the empty needle — or, over a list of strings, numbers or bools, `Array.prototype.indexOf(item)` by IsStrictlyEqual (NaN is never found, -0 is 0), one list step per item scanned up to the match. `any` is the type checker's. The web's optional position argument is not taken.",
+      "abi": "core"
     },
     {
       "name": "split",
@@ -3754,7 +4254,8 @@
         "string"
       ],
       "returns": "list<string>",
-      "_comment": "@ref LLP 1088 \u00a79.1 (2026-10-04 note): JavaScript's `String.prototype.split(separator)` with a string separator: the pieces between its matches, left to right; an empty separator splits into UTF-16 code units (each piece made well formed: a lone half is U+FFFD), and `\"\"` into no pieces. One list step per piece, taken before the list is built, then its extent checked as a `List` is (LLP 1090 D3). The web's limit argument and regular expressions are not taken."
+      "_comment": "@ref LLP 1088 §9.1 (2026-10-04 note): JavaScript's `String.prototype.split(separator)` with a string separator: the pieces between its matches, left to right; an empty separator splits into UTF-16 code units (each piece made well formed: a lone half is U+FFFD), and `\"\"` into no pieces. One list step per piece, taken before the list is built, then its extent checked as a `List` is (LLP 1090 D3). The web's limit argument and regular expressions are not taken.",
+      "abi": "core"
     },
     {
       "name": "elementFromPoint",
@@ -3763,7 +4264,8 @@
         "number"
       ],
       "returns": "option<string>",
-      "_comment": "@ref LLP 1094 D10: DOM's `document.elementFromPoint(x, y)?.closest(\"[id]\")?.id` over `frame`'s boxes: the `id` of the front-most laid-out box at the viewport point (every scroll and transform applied; ancestors' overflow clips; `pointer-events: none`, `display: none` and `visibility: hidden` skipped; LLP 1083.000's paint order), or of its nearest ancestor with one; `none` where no box or ancestor has one. Actions only."
+      "_comment": "@ref LLP 1094 D10: DOM's `document.elementFromPoint(x, y)?.closest(\"[id]\")?.id` over `frame`'s boxes: the `id` of the front-most laid-out box at the viewport point (every scroll and transform applied; ancestors' overflow clips; `pointer-events: none`, `display: none` and `visibility: hidden` skipped; LLP 1083.000's paint order), or of its nearest ancestor with one; `none` where no box or ancestor has one. Actions only.",
+      "abi": "core"
     },
     {
       "name": "elementsFromPoint",
@@ -3772,7 +4274,8 @@
         "number"
       ],
       "returns": "list<string>",
-      "_comment": "@ref LLP 1094 D10: action-only point read; own nonempty ids of every hit node, including hit ancestors, front to back, with elementFromPoint's skips and transforms."
+      "_comment": "@ref LLP 1094 D10: action-only point read; own nonempty ids of every hit node, including hit ancestors, front to back, with elementFromPoint's skips and transforms.",
+      "abi": "core"
     },
     {
       "name": "querySelectorAll",
@@ -3780,7 +4283,8 @@
         "string"
       ],
       "returns": "list<string>",
-      "_comment": "@ref LLP 1075.003 \u00a79.1: action-only structural read. Only [data-<declared word>~=\"value\"] is accepted; own ids of mounted, displayed, non-inert matches in tree order."
+      "_comment": "@ref LLP 1075.003 §9.1: action-only structural read. Only [data-<declared word>~=\"value\"] is accepted; own ids of mounted, displayed, non-inert matches in tree order.",
+      "abi": "core"
     },
     {
       "name": "parseNumber",
@@ -3788,7 +4292,8 @@
         "string"
       ],
       "returns": "option<number>",
-      "_comment": "@ref LLP 1102 \u00a73.1: a decimal number in text, `some(n)`, else `none`. Surrounding whitespace is `trim`'s; then an optional sign, digits with an optional fraction or a fraction alone (`.5`; `5.` is 5), and an optional decimal exponent (`1e3`); nothing else (`\"\"`, hex, `Infinity`, `NaN`, `12px` are `none`). The value is the correctly rounded double, as `Number()` reads it; a result past the largest finite is `none`, as is a nonzero numeral that rounds to zero; `-0` is -0."
+      "_comment": "@ref LLP 1102 §3.1: a decimal number in text, `some(n)`, else `none`. Surrounding whitespace is `trim`'s; then an optional sign, digits with an optional fraction or a fraction alone (`.5`; `5.` is 5), and an optional decimal exponent (`1e3`); nothing else (`\"\"`, hex, `Infinity`, `NaN`, `12px` are `none`). The value is the correctly rounded double, as `Number()` reads it; a result past the largest finite is `none`, as is a nonzero numeral that rounds to zero; `-0` is -0.",
+      "abi": "core"
     },
     {
       "name": "ceil",
@@ -3796,7 +4301,8 @@
         "number"
       ],
       "returns": "number",
-      "_comment": "@ref LLP 1102 \u00a73.2: JavaScript's `Math.ceil`, IEEE's ceiling (`ceil(-0.5)` is -0; NaN and the infinities are their own)."
+      "_comment": "@ref LLP 1102 §3.2: JavaScript's `Math.ceil`, IEEE's ceiling (`ceil(-0.5)` is -0; NaN and the infinities are their own).",
+      "abi": "core"
     },
     {
       "name": "round",
@@ -3804,7 +4310,8 @@
         "number"
       ],
       "returns": "number",
-      "_comment": "@ref LLP 1102 \u00a73.2: JavaScript's `Math.round`: the nearest integer, a tie toward +\u221e (`round(-1.5)` is -1, `round(2.5)` is 3), and -0 for a negative input that rounds to zero (`round(-0.4)` is -0); NaN and the infinities are their own. Not Rust's `f64::round`, which breaks a tie away from zero."
+      "_comment": "@ref LLP 1102 §3.2: JavaScript's `Math.round`: the nearest integer, a tie toward +∞ (`round(-1.5)` is -1, `round(2.5)` is 3), and -0 for a negative input that rounds to zero (`round(-0.4)` is -0); NaN and the infinities are their own. Not Rust's `f64::round`, which breaks a tie away from zero.",
+      "abi": "core"
     },
     {
       "name": "calendarDiff",
@@ -3814,7 +4321,8 @@
         "\"years\" | \"months\""
       ],
       "returns": "option<number>",
-      "_comment": "@ref LLP 1102 \u00a70, \u00a73.4: the whole calendar years or months from the first ISO date (`YYYY-MM-DD`, proleptic Gregorian, years 0 through 9999) to the second, counted as an age is: a period completes when the later date's month and day reach the earlier date's (years compare month then day, months compare the day), so a Feb 29 start completes a year on Mar 1 of a common year and a Jan 31 start completes a month on Mar 1, as the web's `Temporal.PlainDate.prototype.until` counts with `largestUnit` `\"years\"` or `\"months\"` (date-fns' `differenceInMonths` differs: it lets a month's last day complete a month). When the second date is earlier, the count from it to the first, negated. `none` when either is not a valid `YYYY-MM-DD` date."
+      "_comment": "@ref LLP 1102 §0, §3.4: the whole calendar years or months from the first ISO date (`YYYY-MM-DD`, proleptic Gregorian, years 0 through 9999) to the second, counted as an age is: a period completes when the later date's month and day reach the earlier date's (years compare month then day, months compare the day), so a Feb 29 start completes a year on Mar 1 of a common year and a Jan 31 start completes a month on Mar 1, as the web's `Temporal.PlainDate.prototype.until` counts with `largestUnit` `\"years\"` or `\"months\"` (date-fns' `differenceInMonths` differs: it lets a month's last day complete a month). When the second date is earlier, the count from it to the first, negated. `none` when either is not a valid `YYYY-MM-DD` date.",
+      "abi": "core"
     },
     {
       "name": "toFixed",
@@ -3823,7 +4331,8 @@
         "0..=100"
       ],
       "returns": "string",
-      "_comment": "@ref LLP 1102 \u00a70, \u00a73.2 (decided (c)): JavaScript's `Number.prototype.toFixed(digits)`, the binary value rounded (`toFixed(1.005, 2)` is `\"1.00\"`, a tie away from zero on the exact value), `-0.001` at 2 is `\"-0.00\"`, a magnitude of `1e21` or more printed as `toString` prints it. One declared difference: a non-finite number prints `\"\"` (LLP 1054.000.003 D7), where JavaScript prints `NaN` or `Infinity`. `digits` is a whole-number literal from 0 to 100, JavaScript's range. A linked `format` entry."
+      "_comment": "@ref LLP 1102 §0, §3.2 (decided (c)): JavaScript's `Number.prototype.toFixed(digits)`, the binary value rounded (`toFixed(1.005, 2)` is `\"1.00\"`, a tie away from zero on the exact value), `-0.001` at 2 is `\"-0.00\"`, a magnitude of `1e21` or more printed as `toString` prints it. One declared difference: a non-finite number prints `\"\"` (LLP 1054.000.003 D7), where JavaScript prints `NaN` or `Infinity`. `digits` is a whole-number literal from 0 to 100, JavaScript's range. A linked `format` entry.",
+      "abi": "core"
     },
     {
       "name": "formatDecimal",
@@ -3832,7 +4341,8 @@
         "0..=20"
       ],
       "returns": "string",
-      "_comment": "@ref LLP 1102 \u00a70, \u00a73.2 (decided (c)): an integer count of a smallest unit as a decimal with `digits` places, exactly (`formatDecimal(1234, 2)` is `\"12.34\"`, `formatDecimal(-5, 2)` is `\"-0.05\"`, `formatDecimal(7, 0)` is `\"7\"`); `-0` prints as `0`. A count that is not an integer, or not finite, prints `\"\"`: money is a count of cents, or `formatDecimal(round(price * 100), 2)` for a price of at most two decimals under a trillion. `digits` is a whole-number literal from 0 to 20. A linked `format` entry."
+      "_comment": "@ref LLP 1102 §0, §3.2 (decided (c)): an integer count of a smallest unit as a decimal with `digits` places, exactly (`formatDecimal(1234, 2)` is `\"12.34\"`, `formatDecimal(-5, 2)` is `\"-0.05\"`, `formatDecimal(7, 0)` is `\"7\"`); `-0` prints as `0`. A count that is not an integer, or not finite, prints `\"\"`: money is a count of cents, or `formatDecimal(round(price * 100), 2)` for a price of at most two decimals under a trillion. `digits` is a whole-number literal from 0 to 20. A linked `format` entry.",
+      "abi": "core"
     },
     {
       "name": "formatDay",
@@ -3844,7 +4354,8 @@
       ],
       "locale": true,
       "returns": "string",
-      "_comment": "@ref LLP 1116.020 D8: a day's label for (thenMs, nowMs, utcOffset), en-US. The days are the offset's calendar days, as `formatDate`'s are (one fixed offset for both instants: a DST change between them is not applied). `day` is `Today`, `Yesterday` or `Tomorrow`, else `formatDate`'s `medium`; `day-time` adds ` at ` and `formatTime`'s `short` (`Today at 4:42 PM`, `Oct 11, 2026 at 4:42 PM`); `list` is Mail's and Notes' list label: `formatTime`'s `short` today, `Yesterday`, the weekday's name two to six days back, else the numeric short date of Intl.DateTimeFormat(\"en-US\", { dateStyle: \"short\" }) (`10/11/26`), a later day's included; `section`  is a chat's day separator: `Today`, `Yesterday` or `Tomorrow`, the weekday's name two to six days either side, else the weekday, month and day (`Thu, Oct 15`, CLDR's MMMEd), with the year when it is not `now`'s (`Sun, May 4, 2025`, yMMMEd), its first letter a capital (`Mercredi`). `\"\"` when either instant is invalid as `formatDate` judges one (LLP 1054.000.003 D7). Pure: the app passes its own `now`. The linked capability `format`. @ref LLP 1054.000.003 D6: `locale` marks the format locale the compiler passes after the parameters, which no call writes: `\"\"` prints these en-US forms, another names a table whose format data the plan carries (the format slot), printed as Intl prints that locale."
+      "_comment": "@ref LLP 1116.020 D8: a day's label for (thenMs, nowMs, utcOffset), en-US. The days are the offset's calendar days, as `formatDate`'s are (one fixed offset for both instants: a DST change between them is not applied). `day` is `Today`, `Yesterday` or `Tomorrow`, else `formatDate`'s `medium`; `day-time` adds ` at ` and `formatTime`'s `short` (`Today at 4:42 PM`, `Oct 11, 2026 at 4:42 PM`); `list` is Mail's and Notes' list label: `formatTime`'s `short` today, `Yesterday`, the weekday's name two to six days back, else the numeric short date of Intl.DateTimeFormat(\"en-US\", { dateStyle: \"short\" }) (`10/11/26`), a later day's included; `section`  is a chat's day separator: `Today`, `Yesterday` or `Tomorrow`, the weekday's name two to six days either side, else the weekday, month and day (`Thu, Oct 15`, CLDR's MMMEd), with the year when it is not `now`'s (`Sun, May 4, 2025`, yMMMEd), its first letter a capital (`Mercredi`). `\"\"` when either instant is invalid as `formatDate` judges one (LLP 1054.000.003 D7). Pure: the app passes its own `now`. The linked capability `format`. @ref LLP 1054.000.003 D6: `locale` marks the format locale the compiler passes after the parameters, which no call writes: `\"\"` prints these en-US forms, another names a table whose format data the plan carries (the format slot), printed as Intl prints that locale.",
+      "abi": "core"
     },
     {
       "name": "sin",
@@ -3852,7 +4363,8 @@
         "number"
       ],
       "returns": "number",
-      "_comment": "@ref LLP 1017.003 \u00a7Refused: JavaScript's `Math.sin` and CSS's `sin()`, of radians. The native runners compute it with `libm` (`exact_motion::math`), the same bits on every target; the web's JS target is `Math.sin`, which ECMA-262 lets differ in the last bits. NaN and the infinities are NaN."
+      "_comment": "@ref LLP 1017.003 §Refused: JavaScript's `Math.sin` and CSS's `sin()`, of radians. The native runners compute it with `libm` (`exact_motion::math`), the same bits on every target; the web's JS target is `Math.sin`, which ECMA-262 lets differ in the last bits. NaN and the infinities are NaN.",
+      "abi": "core"
     },
     {
       "name": "cos",
@@ -3860,7 +4372,8 @@
         "number"
       ],
       "returns": "number",
-      "_comment": "@ref LLP 1017.003 \u00a7Refused: JavaScript's `Math.cos` and CSS's `cos()`, of radians, computed as `sin` is."
+      "_comment": "@ref LLP 1017.003 §Refused: JavaScript's `Math.cos` and CSS's `cos()`, of radians, computed as `sin` is.",
+      "abi": "core"
     },
     {
       "name": "sum",
@@ -3868,7 +4381,8 @@
         "list<number>"
       ],
       "returns": "number",
-      "_comment": "@ref LLP 1017.003 \u00a7Refused: a list of numbers added left to right from +0, exactly `xs.reduce((a, x) => a + x, 0)`: `[]` is 0, `[-0]` is +0, a NaN or opposite infinities make NaN. A step an item on the evaluation's list budget, as `includes` takes (LLP 1088 \u00a79.1). Not `Math.sumPrecise`, which rounds once."
+      "_comment": "@ref LLP 1017.003 §Refused: a list of numbers added left to right from +0, exactly `xs.reduce((a, x) => a + x, 0)`: `[]` is 0, `[-0]` is +0, a NaN or opposite infinities make NaN. A step an item on the evaluation's list budget, as `includes` takes (LLP 1088 §9.1). Not `Math.sumPrecise`, which rounds once.",
+      "abi": "core"
     },
     {
       "name": "sortBy",
@@ -3878,7 +4392,8 @@
         "bool"
       ],
       "returns": "any",
-      "_comment": "@ref LLP 1116.016 \u00a75: `sortBy(list<T>, (T, number) => K, \"asc\" | \"desc\"?) -> list<T>` with `K` a number or a string (the type checker's). Lowered as the list bound once as a local, a `Map` of the key callback over it (one list step an item, the key evaluated once an item), then this call on (the list, its keys, descending): the items in a stable order of their keys, a bottom-up merge sort written out alike in the runner and the JS target. Numbers by `<` with NaN as +0 (so -0, +0 and NaN tie); strings by UTF-16 code units, as `<`; equal keys keep their input order in both directions. The call takes no list step: its n\u00b7\u2308log\u2082 n\u2309 comparisons are the stated cost (LLP 1116.016 D0); the list it builds is measured as `List` measures one."
+      "_comment": "@ref LLP 1116.016 §5: `sortBy(list<T>, (T, number) => K, \"asc\" | \"desc\"?) -> list<T>` with `K` a number or a string (the type checker's). Lowered as the list bound once as a local, a `Map` of the key callback over it (one list step an item, the key evaluated once an item), then this call on (the list, its keys, descending): the items in a stable order of their keys, a bottom-up merge sort written out alike in the runner and the JS target. Numbers by `<` with NaN as +0 (so -0, +0 and NaN tie); strings by UTF-16 code units, as `<`; equal keys keep their input order in both directions. The call takes no list step: its n·⌈log₂ n⌉ comparisons are the stated cost (LLP 1116.016 D0); the list it builds is measured as `List` measures one.",
+      "abi": "core"
     },
     {
       "name": "toUpperCase",
@@ -3886,7 +4401,8 @@
         "string"
       ],
       "returns": "string",
-      "_comment": "@ref LLP 1088 D2: JavaScript's `String.prototype.toUpperCase()`: Unicode's default, locale-independent full mapping, expansions included (`\u00df` is `SS`). Linked by use through the same case tables as `toLowerCase` (capability `text_transform`), bounded by `MAX_STRING`. Displayed text is uppercased by `text-transform`, not by this."
+      "_comment": "@ref LLP 1088 D2: JavaScript's `String.prototype.toUpperCase()`: Unicode's default, locale-independent full mapping, expansions included (`ß` is `SS`). Linked by use through the same case tables as `toLowerCase` (capability `text_transform`), bounded by `MAX_STRING`. Displayed text is uppercased by `text-transform`, not by this.",
+      "abi": "core"
     },
     {
       "name": "range",
@@ -3894,7 +4410,8 @@
         "number"
       ],
       "returns": "list<number>",
-      "_comment": "@ref LLP 1017.003 \u00a7Refused: Exact's own, not the web's: the whole numbers 0 to n - 1 in order, `[]` for 0. `n` is a whole number at least 0 (`-0` is 0); any other, NaN and the infinities included, is a `TypeMismatch` trap, as the arguments do not fit (the compiler refuses such a literal). One list step an item, taken before the list is built (as `concat`), so an `n` past the bound traps `IterationLimit`; the list's extent is checked as a `List` is."
+      "_comment": "@ref LLP 1017.003 §Refused: Exact's own, not the web's: the whole numbers 0 to n - 1 in order, `[]` for 0. `n` is a whole number at least 0 (`-0` is 0); any other, NaN and the infinities included, is a `TypeMismatch` trap, as the arguments do not fit (the compiler refuses such a literal). One list step an item, taken before the list is built (as `concat`), so an `n` past the bound traps `IterationLimit`; the list's extent is checked as a `List` is.",
+      "abi": "core"
     },
     {
       "name": "flat",
@@ -3902,7 +4419,8 @@
         "any"
       ],
       "returns": "any",
-      "_comment": "@ref LLP 1017.003 \u00a7Refused: JavaScript's `Array.prototype.flat()` at its default depth, 1: a list of lists' items in order, `list<list<T>> -> list<T>` (the type checker's; no depth is taken). One list step an outer item and one an item it emits, taken before the list is built, as `concat` takes them; the result's extent is checked as a `List` is."
+      "_comment": "@ref LLP 1017.003 §Refused: JavaScript's `Array.prototype.flat()` at its default depth, 1: a list of lists' items in order, `list<list<T>> -> list<T>` (the type checker's; no depth is taken). One list step an outer item and one an item it emits, taken before the list is built, as `concat` takes them; the result's extent is checked as a `List` is.",
+      "abi": "core"
     },
     {
       "name": "rangeFrame",
@@ -3912,7 +4430,8 @@
         "number"
       ],
       "returns": "Geometry",
-      "_comment": "@ref LLP 1114.007: `Range.getBoundingClientRect()` of a text field's UTF-16 range, read in an action from the field's last presented layout: offsets truncated toward zero; a collapsed range the caret's rectangle, a wider one the union of its line fragments, untrimmed by scrolling or the field's clip. Unavailable for a non-finite or negative offset, a start past the end, an end past the text, a missing or hidden field, active composition, or a host with no reader."
+      "_comment": "@ref LLP 1114.007: `Range.getBoundingClientRect()` of a text field's UTF-16 range, read in an action from the field's last presented layout: offsets truncated toward zero; a collapsed range the caret's rectangle, a wider one the union of its line fragments, untrimmed by scrolling or the field's clip. Unavailable for a non-finite or negative offset, a start past the end, an end past the text, a missing or hidden field, active composition, or a host with no reader.",
+      "abi": "core"
     },
     {
       "name": "sharedFiles",
@@ -3921,7 +4440,8 @@
         "string"
       ],
       "returns": "SharedFiles",
-      "_comment": "@ref LLP 1133.024 D3: the files a received share carried, by the token in the entry's `name` parameter: `{files: Picked[], dropped, pending}`, `pending` those still being copied. A token the host did not set this launch answers no files. The host sets the token by `set_shared`, so a read is not a pure function of its arguments: the runner re-evaluates its readers at every update."
+      "_comment": "@ref LLP 1133.024 D3: the files a received share carried, by the token in the entry's `name` parameter: `{files: Picked[], dropped, pending}`, `pending` those still being copied. A token the host did not set this launch answers no files. The host sets the token by `set_shared`, so a read is not a pure function of its arguments: the runner re-evaluates its readers at every update.",
+      "abi": "core"
     },
     {
       "name": "fragment",
@@ -3929,9 +4449,10 @@
         "Entry"
       ],
       "returns": "string",
-      "_comment": "@ref LLP 1153 D5: the entry's fragment, what its location had after `#` with the fragment percent-encode set applied, `\"\"` when none. It is no part of the screen's identity; a host scrolls to the element it names once the route's content has arrived."
+      "_comment": "@ref LLP 1153 D5: the entry's fragment, what its location had after `#` with the fragment percent-encode set applied, `\"\"` when none. It is no part of the screen's identity; a host scrolls to the element it names once the route's content has arrived.",
+      "abi": "core"
     }
   ],
-  "_sources": "LLP 1027 D2: the data seam's signatures. One row per data-source name the app's `resource` and `send` declarations use, with the parameter types and the result type every use agrees on (the compiler refuses a disagreement by name). An executor that marshals by shape \u2014 the TypeScript module's \u2014 reads this table at bind; a Rust crate ignores it. formatVersion 3.",
-  "_resources": "`reader` (formatVersion 4, LLP 1027 D4): the bake found this resource consulting the store. Its `initial` is then the empty-store answer \u2014 the fresh install's first frame, never a developer's session (the bake's store is empty by construction, LLP 1018 D4) \u2014 and the runner treats it as a placeholder: a kept answer from the device's store beats it, and a data source that is not ready at boot (a TypeScript module before its host loads it) is asked again at `data_ready`. LLP 1038 D5: initial_args is a canonical Value::List of evaluated bake arguments, empty bytes only without a compiled value; initial is reused only for equal arguments. LLP 1027.005 D6: context is the trailing request-context count (0 without `with`), bounded by args.len. The persisted kept entry stores only the identifying prefix; only its admission while the source is unready compares that prefix. Every live request, compiled value, carry and document checkpoint still compares the full arguments."
+  "_sources": "LLP 1027 D2: the data seam's signatures. One row per data-source name the app's `resource` and `send` declarations use, with the parameter types and the result type every use agrees on (the compiler refuses a disagreement by name). An executor that marshals by shape — the TypeScript module's — reads this table at bind; a Rust crate ignores it. formatVersion 3.",
+  "_resources": "`reader` (formatVersion 4, LLP 1027 D4): the bake found this resource consulting the store. Its `initial` is then the empty-store answer — the fresh install's first frame, never a developer's session (the bake's store is empty by construction, LLP 1018 D4) — and the runner treats it as a placeholder: a kept answer from the device's store beats it, and a data source that is not ready at boot (a TypeScript module before its host loads it) is asked again at `data_ready`. LLP 1038 D5: initial_args is a canonical Value::List of evaluated bake arguments, empty bytes only without a compiled value; initial is reused only for equal arguments. LLP 1027.005 D6: context is the trailing request-context count (0 without `with`), bounded by args.len. The persisted kept entry stores only the identifying prefix; only its admission while the source is unready compares that prefix. Every live request, compiled value, carry and document checkpoint still compares the full arguments."
 }

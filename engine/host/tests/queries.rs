@@ -57,7 +57,13 @@ fn unused_query_table_costs_hello_no_plan_bytes() {
     assert!(format!("{:?}", Plan::default()).contains("query_params: []"));
     let plan = contract::compile_path(&root().join("apps/hello/app.contract")).unwrap();
     assert!(hello_bytes(&plan.encode()));
-    assert_eq!(plan.encode().len(), 442);
+    let encoded = plan.encode();
+    assert_eq!(encoded.len(), 250);
+    assert_eq!(
+        encoded[28 + plan.app_id.len()] & exact_plan::HEADER_EXT_FEATURES,
+        0,
+        "apps/hello must emit 0 B EXT_FEATURES overhead"
+    );
     assert!(plan.query_params.is_empty());
     assert!(exact_core_link::admit(&plan).unwrap().missing.is_empty());
     assert!(plan.router.is_none());
@@ -224,7 +230,7 @@ fn seeded_declared_key_dropped_from_canonical_spelling_is_refused() {
     assert!(!same_query_result(&plan, raw, &Ok("/products".into())));
 }
 fn hello_bytes(bytes: &[u8]) -> bool {
-    bytes.len() <= 442
+    bytes.len() <= 250
 }
 #[test]
 fn seeded_unused_query_table_growth_is_refused() {

@@ -217,6 +217,7 @@ fn make_config(embedded_dir: &Path, keys: &Keys, base_now: u64, embedded_plan: &
             linked_capabilities: BTreeSet::new(),
             min_schema_version: 1,
             embedded_bundle_id: "android-v1".to_string(),
+            ..BinaryEnvelope::default()
         },
         embedded_schema: Schema {
             min_read: 1,
@@ -596,4 +597,73 @@ fn android_delivery_host_executes_v2_plan_runs_off_ui_thread_and_rolls_back_via_
     assert_eq!(&recovered_app.plan().encode(), plan_v2);
     boot_and_verify_session_starts(&recovered_app);
     recovered.mark_clean_exit().unwrap();
+}
+
+#[test]
+fn ota_open_refuses_unverified_plan_and_baked_aot_codec_fails_closed() {
+    use exact_android_session::app_create_ota_with;
+    use exact_core_plan::PlanCodec;
+    use exact_plan::asm::Asm;
+    use exact_plan::{ActionsRow, Code, Opcode, ParamsRange, Plan, StrId, WritesRange};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let files = tmp.path().join("files");
+    let cache = tmp.path().join("cache");
+
+    // 1. Crafted plan with stack underflow passes `Plan::decode` but MUST fail `app_create_ota_with`!
+    let mut bad_plan = Plan::default();
+    bad_plan.seed_generic_stacks();
+    bad_plan.strings.push("bad".to_owned());
+    let bad_code = vec![Opcode::Pop as u8, Opcode::Return as u8];
+    let code = Code {
+        offset: bad_plan.code.len() as u32,
+        len: bad_code.len() as u32,
+    };
+    bad_plan.code.to_mut().extend_from_slice(&bad_code);
+    bad_plan.actions.push(ActionsRow {
+        name: StrId(0),
+        params: ParamsRange::default(),
+        writes: WritesRange::default(),
+        body: code,
+    });
+    let bad_bytes = bad_plan.encode();
+    assert!(
+        Plan::decode(&bad_bytes).is_ok(),
+        "sanity: crafted stack-underflow plan decodes structurally"
+    );
+    let err = app_create_ota_with(&bad_bytes, files.clone(), cache.clone(), PlanCodec::DYNAMIC)
+        .err()
+        .expect("OTA loader must refuse plan failing VerifiedPlan::verify");
+    assert!(
+        err.to_string().contains("OTA plan verification failed"),
+        "unexpected error: {err}"
+    );
+
+    // 2. Wiring baked AOT `PlanCodec::admitted()` into `app_create_ota_with` MUST fail closed!
+    let mut good_plan = Plan::default();
+    good_plan.seed_generic_stacks();
+    good_plan.strings.push("good".to_owned());
+    let mut asm = Asm::new();
+    asm.simple(Opcode::Unit);
+    let good_raw = asm.finish();
+    let good_code = Code {
+        offset: good_plan.code.len() as u32,
+        len: good_raw.len() as u32,
+    };
+    good_plan.code.to_mut().extend_from_slice(&good_raw);
+    good_plan.actions.push(ActionsRow {
+        name: StrId(0),
+        params: ParamsRange::default(),
+        writes: WritesRange::default(),
+        body: good_code,
+    });
+    let good_bytes = good_plan.encode();
+    let aot_codec = PlanCodec::admitted::<{ exact_plan::table_id::ALL_MASK }>();
+    let err = app_create_ota_with(&good_bytes, files, cache, aot_codec)
+        .err()
+        .expect("baked AOT PlanCodec without ota_verify must fail closed on OTA path");
+    assert!(
+        err.to_string().contains("has no on-device verifier"),
+        "unexpected error: {err}"
+    );
 }

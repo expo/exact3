@@ -322,6 +322,7 @@ fn slot_fill_resolves_caller_slot0_and_import0_never_callee_mount_parent() {
     callee.slot_outlets.push(SlotOutletsRow {
         outlet_ordinal: 0,
         param_args: ArgsRange { start: 0, len: 1 },
+        outlet_multi_mount: false,
     });
     callee.view.push(ViewRow {
         kind: ViewKind::SlotOutlet,
@@ -624,9 +625,9 @@ fn dual_domain_props_forwarded_event_atomic_rollback_context_and_canonical_state
         body: ch_act,
     });
 
-    // Also test LoadEnv(ThemeAxis) inside a child binding!
+    // Also test LoadEnv(Locale) inside a child binding!
     let mut env_asm = Asm::new();
-    env_asm.load_env(EnvKey::ThemeAxis);
+    env_asm.load_env(EnvKey::Locale);
     let env_code = child.push_code(env_asm);
     child.bindings.push(BindingsRow {
         kind: BindingKind::Prop,
@@ -751,8 +752,8 @@ fn dual_domain_props_forwarded_event_atomic_rollback_context_and_canonical_state
         Some("sunset")
     );
 
-    // 5. `LoadEnv(ThemeAxis)` reads host environment directly with zero global table index!
-    arena.set_env(EnvKey::ThemeAxis, Value::str("dark"));
+    // 5. `LoadEnv(Locale)` reads host environment directly with zero global table index!
+    arena.set_env(EnvKey::Locale, Value::str("en-US"));
     let env_val = arena
         .eval_code_in_env(
             child_env,
@@ -762,7 +763,7 @@ fn dual_domain_props_forwarded_event_atomic_rollback_context_and_canonical_state
             &[],
         )
         .unwrap();
-    assert_eq!(env_val.as_str(), Some("dark"));
+    assert_eq!(env_val.as_str(), Some("en-US"));
 
     // 6. History-independent `CanonicalState`: mounting keyed rows in permuted order
     // produces identical `CanonicalState`!
@@ -812,7 +813,19 @@ fn s4b_slice2_detached_send_hidden_paused_virtual_list_and_mode1_admission() {
     let mut h = Harness::new();
     let num_ty = h.prim(TypeKind::Number, "number");
     let str_ty = h.prim(TypeKind::String, "string");
+    let opt_num_ty = {
+        let name = h.str("option<number>");
+        let id = TypesId(h.plan.types.len() as u32);
+        h.plan.types.push(TypesRow {
+            kind: TypeKind::Option,
+            elem: Some(num_ty),
+            fields: FieldsRange::default(),
+            name,
+        });
+        id
+    };
     let col_id = h.add_origin_collection("notes", str_ty);
+    let row_ty = h.plan.collections[col_id as usize].row_type;
     let s_name = h.str("v");
     let s_save = h.str("saveModal");
     let s_res = h.str("listRes");
@@ -905,6 +918,16 @@ fn s4b_slice2_detached_send_hidden_paused_virtual_list_and_mode1_admission() {
             global_target: str_ty.0,
         },
         PicImport {
+            kind: ImportKind::Type,
+            canonical_key: "2_opt_num".into(),
+            global_target: opt_num_ty.0,
+        },
+        PicImport {
+            kind: ImportKind::Type,
+            canonical_key: "3_row".into(),
+            global_target: row_ty.0,
+        },
+        PicImport {
             kind: ImportKind::Collection,
             canonical_key: "0_col".into(),
             global_target: col_id,
@@ -919,6 +942,17 @@ fn s4b_slice2_detached_send_hidden_paused_virtual_list_and_mode1_admission() {
         name: StrId(0),
         ty: TypesId(0),
         init: m_init,
+        owner: None,
+        late: false,
+        persist: false,
+    });
+    let mut mut_init = Asm::new();
+    mut_init.simple(Opcode::None);
+    let mut_init = modal.push_code(mut_init);
+    modal.slots.push(SlotsRow {
+        name: StrId(1),
+        ty: TypesId(2),
+        init: mut_init,
         owner: None,
         late: false,
         persist: false,
@@ -944,7 +978,7 @@ fn s4b_slice2_detached_send_hidden_paused_virtual_list_and_mode1_admission() {
     });
     modal.mutations.push(MutationsRow {
         name: StrId(1),
-        slot: SlotsId(0),
+        slot: SlotsId(1),
         ty: TypesId(0),
         refreshes: MutationRefreshesRange { start: 0, len: 1 },
         then: None,
@@ -954,7 +988,7 @@ fn s4b_slice2_detached_send_hidden_paused_virtual_list_and_mode1_admission() {
         collection: CollectionsId(0),
         site_group: 0,
         verb: CollectionWriteVerb::Add,
-        arg_type: TypesId(1),
+        arg_type: TypesId(3),
         set_fields: CollectionSetFieldsRange::default(),
     });
 

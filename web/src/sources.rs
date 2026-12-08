@@ -22,7 +22,7 @@ pub(crate) enum Form {
 }
 pub(crate) const fn form(kind: TypeKind) -> Form {
     match kind {
-        TypeKind::Number => Form::Scalar("number"),
+        TypeKind::Number | TypeKind::Int | TypeKind::Float => Form::Scalar("number"),
         TypeKind::Bool => Form::Scalar("boolean"),
         TypeKind::String => Form::Scalar("string"),
         TypeKind::Option => Form::Option,

@@ -299,6 +299,36 @@ impl Asm {
         self.jump_like(op, end)
     }
 
+    /// Emit a component event (`event_idx`, `arity`) synchronously (`LLP 1229.003` D3.2).
+    pub fn emit_event(&mut self, event_idx: u16, arity: u8) -> &mut Self {
+        self.op(Opcode::Emit, &[Arg::U16(event_idx), Arg::U8(arity)])
+    }
+
+    /// Push an exact `i53` integer constant (`LLP 1229.001` D3).
+    pub fn int(&mut self, n: i64) -> &mut Self {
+        assert!(
+            n.abs() <= 9_007_199_254_740_991,
+            "i53 constant out of safe range"
+        );
+        self.op(Opcode::Int, &[Arg::F64(n as f64)])
+    }
+
+    /// Convert finite float to checked `i53` integer (`0 = trunc`, `1 = round`, `2 = floor`).
+    pub fn float_to_int(&mut self, mode: u8) -> &mut Self {
+        assert!(mode <= 2, "invalid FloatToInt mode");
+        self.op(Opcode::FloatToInt, &[Arg::U8(mode)])
+    }
+
+    /// Read a shared root session slot (`def_imports(SessionSlot)` on `def >= 1`).
+    pub fn load_session_slot(&mut self, idx: u32) -> &mut Self {
+        self.op(Opcode::LoadSessionSlot, &[Arg::U32(idx)])
+    }
+
+    /// Write a shared root session slot (`def_imports(SessionSlot)` on `def >= 1`).
+    pub fn store_session_slot(&mut self, idx: u32) -> &mut Self {
+        self.op(Opcode::StoreSessionSlot, &[Arg::U32(idx)])
+    }
+
     /// Emit an operand-free opcode.
     pub fn simple(&mut self, op: Opcode) -> &mut Self {
         self.op(op, &[])

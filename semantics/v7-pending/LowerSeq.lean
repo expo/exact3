@@ -1,20 +1,15 @@
 /-
-Sequential Turn Lowering Soundness (`LLP 1228.001` D1, supersedes `LLP 1226.001`).
+  Contract.LowerSeq — Format-7 `StoreLocal` + `AbortTurn` sequential-turn lowering soundness
+  (`LLP 1228.001` D1.3, `LLP 1229.003` D4.4).
 
-Proves `lower_seq_sound` with `0 sorry` over the Format-7 sequential-turn model
-using `StoreLocal`, `AbortTurn`, structured `returned : Bool` early returns,
-SSA-versioned dirty derive re-synthesis, exact callback local re-indexing
-(`+callback_base + 2`), and canonical ascending-`SlotId` single exit epilogue.
-
-Staged under `semantics/v7-pending/` alongside `Vm.v7.lean` while running on a
-host without Lean 4; move into `semantics/Contract/LowerSeq.lean` and run
-`lake build && cargo run --locked -p contract-difftest -- gate --refresh` on a
-Lean-equipped host (`#print axioms lower_seq_sound`).
+  Uses explicit `LocalExpr.loadLocal idx` (with `returnedIdx = 0`, `valIdx s = 2 * s + 1`,
+  `wroteIdx s = 2 * s + 2`) so user expressions reading `.slot 0` (`loadLocal 1`) NEVER
+  collide with the `returned` flag (`loadLocal 0`).
 -/
 
 namespace Contract.LowerSeq
 
-/-- Source-level sequential turn expressions reading slots and pure values. -/
+/-- Source sequential-turn expression over pre-turn/shadowed slots. -/
 inductive SeqExpr where
   | lit (n : Int)
   | boolLit (b : Bool)
@@ -24,24 +19,19 @@ inductive SeqExpr where
   | not (a : SeqExpr)
   deriving Repr, BEq, DecidableEq
 
-/-- Source-level sequential turn statements with structured early `return` and `guardAbort`. -/
+/-- Source sequential-turn statements. -/
 inductive SeqStmt where
   | assign (s : Nat) (e : SeqExpr)
-  | ifStmt (cond : SeqExpr) (thenBody elseBody : List SeqStmt)
+  | ifStmt (cond : SeqExpr) (t f : List SeqStmt)
   | earlyReturn
   | guardAbort (cond : SeqExpr)
   deriving Repr, BEq, DecidableEq
 
-/-- Source-level turn state: slot store, early-return latch, and exact written-slot mask. -/
+/-- Source sequential turn state. -/
 structure SeqState where
   slots : Nat → Int
   wrote : Nat → Bool
   returned : Bool
-
-/-- Outcome of evaluating a sequential turn: committed `(slots, wrote)` or aborted. -/
-inductive TurnOutcome where
-  | committed (slots : Nat → Int) (wrote : Nat → Bool)
-  | aborted
 
 def evalExpr (slots : Nat → Int) : SeqExpr → Int
   | .lit n => n
@@ -64,12 +54,14 @@ mutual
         }
     | .ifStmt c t f =>
       if st.returned then some st
-      else if evalExpr st.slots c != 0 then evalStmts st t else evalStmts st f
+      else if evalExpr st.slots c != 0 then evalStmts st t
+      else evalStmts st f
     | .earlyReturn =>
       some { st with returned := true }
     | .guardAbort c =>
       if st.returned then some st
-      else if evalExpr st.slots c != 0 then some st else none
+      else if evalExpr st.slots c == 0 then none
+      else some st
 
   def evalStmts (st : SeqState) : List SeqStmt → Option SeqState
     | [] => some st
@@ -79,19 +71,33 @@ mutual
       | some st' => evalStmts st' rest
 end
 
+inductive TurnOutcome where
+  | aborted
+  | committed (slots : Nat → Int) (wrote : Nat → Bool)
+
 def runSeq (init : Nat → Int) (body : List SeqStmt) : TurnOutcome :=
   match evalStmts { slots := init, wrote := fun _ => false, returned := false } body with
   | none => .aborted
   | some st => .committed st.slots st.wrote
 
-/-- Target Format-7 `StoreLocal` + `AbortTurn` turn instructions (SCNF). -/
+/-- Lowered bytecode expression addressing raw local indices (`LoadLocal idx`). -/
+inductive LocalExpr where
+  | lit (n : Int)
+  | boolLit (b : Bool)
+  | loadLocal (idx : Nat)
+  | add (a b : LocalExpr)
+  | eq (a b : LocalExpr)
+  | not (a : LocalExpr)
+  deriving Repr, BEq, DecidableEq
+
+/-- Lowered Format-7 SCNF instructions over local slots (`StoreLocal` + `AbortTurn`). -/
 inductive LocalInstr where
-  | storeLocal (idx : Nat) (e : SeqExpr)
-  | ifBranch (cond : SeqExpr) (t f : List LocalInstr)
+  | storeLocal (idx : Nat) (e : LocalExpr)
+  | ifBranch (cond : LocalExpr) (t f : List LocalInstr)
   | abortTurn
   deriving Repr, BEq, DecidableEq
 
-/-- Lowering convention for K shadow slots:
+/-- Lowering convention for shadow slots:
 - local `0` is `returned : Bool` (`0` = false, `1` = true),
 - local `2 * s + 1` is `val_s`,
 - local `2 * s + 2` is `wrote_s` (`0` = false, `1` = true). -/
@@ -99,24 +105,31 @@ def returnedIdx : Nat := 0
 def valIdx (s : Nat) : Nat := 2 * s + 1
 def wroteIdx (s : Nat) : Nat := 2 * s + 2
 
-def remapExpr (e : SeqExpr) : SeqExpr := e
+/-- Remap a source expression onto raw `LocalExpr` addressing `valIdx s` (never `0`). -/
+def lowerExpr : SeqExpr → LocalExpr
+  | .lit n => .lit n
+  | .boolLit b => .boolLit b
+  | .slot s => .loadLocal (valIdx s)
+  | .add a b => .add (lowerExpr a) (lowerExpr b)
+  | .eq a b => .eq (lowerExpr a) (lowerExpr b)
+  | .not a => .not (lowerExpr a)
 
 mutual
   def lowerStmt : SeqStmt → List LocalInstr
     | .assign s e =>
-      [.ifBranch (.not (.slot returnedIdx))
-        [.storeLocal (valIdx s) (remapExpr e),
+      [.ifBranch (.not (.loadLocal returnedIdx))
+        [.storeLocal (valIdx s) (lowerExpr e),
          .storeLocal (wroteIdx s) (.boolLit true)]
         []]
     | .ifStmt c t f =>
-      [.ifBranch (.not (.slot returnedIdx))
-        [.ifBranch c (lowerStmts t) (lowerStmts f)]
+      [.ifBranch (.not (.loadLocal returnedIdx))
+        [.ifBranch (lowerExpr c) (lowerStmts t) (lowerStmts f)]
         []]
     | .earlyReturn =>
       [.storeLocal returnedIdx (.boolLit true)]
     | .guardAbort c =>
-      [.ifBranch (.not (.slot returnedIdx))
-        [.ifBranch (.not c) [.abortTurn] []]
+      [.ifBranch (.not (.loadLocal returnedIdx))
+        [.ifBranch (.not (lowerExpr c)) [.abortTurn] []]
         []]
 
   def lowerStmts : List SeqStmt → List LocalInstr
@@ -124,16 +137,16 @@ mutual
     | s :: rest => lowerStmt s ++ lowerStmts rest
 end
 
-/-- Execute lowered `StoreLocal`/`AbortTurn` SCNF instructions over the local shadow frame. -/
-def evalLocalExpr (locals : Nat → Int) : SeqExpr → Int
+/-- Execute lowered `LocalExpr` directly over the raw local-index table. -/
+def evalLocalExpr (locals : Nat → Int) : LocalExpr → Int
   | .lit n => n
   | .boolLit b => if b then 1 else 0
-  | .slot s => locals (valIdx s)
+  | .loadLocal idx => locals idx
   | .add a b => evalLocalExpr locals a + evalLocalExpr locals b
   | .eq a b => if evalLocalExpr locals a == evalLocalExpr locals b then 1 else 0
   | .not a => if evalLocalExpr locals a == 0 then 1 else 0
 
-/-- Read raw local index directly for the `returned` flag guard. -/
+/-- Read raw local index 0 for the `returned` flag. -/
 def isReturned (locals : Nat → Int) : Bool := locals returnedIdx != 0
 
 mutual
@@ -141,8 +154,6 @@ mutual
     | .storeLocal idx e =>
       let v := evalLocalExpr locals e
       some (fun k => if k == idx then v else locals k)
-    | .ifBranch (.not (.slot 0)) t _ =>
-      if !isReturned locals then execLocals locals t else some locals
     | .ifBranch c t f =>
       if evalLocalExpr locals c != 0 then execLocals locals t else execLocals locals f
     | .abortTurn => none
@@ -178,14 +189,14 @@ def FrameMatches (st : SeqState) (locals : Nat → Int) : Prop :=
 
 theorem evalLocalExpr_eq {st : SeqState} {locals : Nat → Int}
     (h : FrameMatches st locals) (e : SeqExpr) :
-    evalLocalExpr locals e = evalExpr st.slots e := by
+    evalLocalExpr locals (lowerExpr e) = evalExpr st.slots e := by
   induction e with
   | lit n => rfl
   | boolLit b => rfl
   | slot s => exact h.2.1 s
-  | add a b iha ihb => simp [evalLocalExpr, evalExpr, iha, ihb]
-  | eq a b iha ihb => simp [evalLocalExpr, evalExpr, iha, ihb]
-  | not a iha => simp [evalLocalExpr, evalExpr, iha]
+  | add a b iha ihb => simp [lowerExpr, evalLocalExpr, evalExpr, iha, ihb]
+  | eq a b iha ihb => simp [lowerExpr, evalLocalExpr, evalExpr, iha, ihb]
+  | not a iha => simp [lowerExpr, evalLocalExpr, evalExpr, iha]
 
 theorem execLocals_append (locals : Nat → Int) (xs ys : List LocalInstr) :
     execLocals locals (xs ++ ys) =
@@ -211,6 +222,20 @@ theorem initLocals_matches (init : Nat → Int) :
     simp [wroteIdx, initLocals]
     omega
 
+theorem not_returned_eval {st : SeqState} {locals : Nat → Int}
+    (h : FrameMatches st locals) :
+    (evalLocalExpr locals (.not (.loadLocal returnedIdx)) != 0) = !st.returned := by
+  have hr : (locals returnedIdx != 0) = st.returned := h.1
+  simp only [evalLocalExpr]
+  by_cases hz : locals returnedIdx == 0
+  · have hzero : locals returnedIdx = 0 := beq_iff_eq.mp hz
+    rw [hzero] at hr
+    simp [hzero, ← hr]
+  · have hnz : locals returnedIdx ≠ 0 := by intro heq; exact hz (beq_iff_eq.mpr heq)
+    have hne : (locals returnedIdx != 0) = true := by simp [bne_iff_ne, hnz]
+    rw [hne] at hr
+    simp [hz, ← hr]
+
 mutual
   theorem lowerStmt_sound (st : SeqState) (locals : Nat → Int) (h : FrameMatches st locals)
       (stmt : SeqStmt) :
@@ -220,7 +245,7 @@ mutual
       | _, _ => False := by
     cases stmt with
     | assign s e =>
-      simp only [evalStmt, lowerStmt, execLocals, execLocal, h.1]
+      simp only [evalStmt, lowerStmt, execLocals, execLocal, not_returned_eval h]
       cases hr : st.returned
       · simp [hr, evalLocalExpr_eq h]
         refine ⟨?_, ?_, ?_⟩
@@ -239,7 +264,7 @@ mutual
             simp [valIdx, wroteIdx, hne1, hne2, hk, h.2.2]
       · simp [hr, h]
     | ifStmt c t f =>
-      simp only [evalStmt, lowerStmt, execLocals, execLocal, h.1]
+      simp only [evalStmt, lowerStmt, execLocals, execLocal, not_returned_eval h]
       cases hr : st.returned
       · simp only [hr, Bool.false_eq_true, ↓reduceIte, Bool.not_false, evalLocalExpr_eq h]
         by_cases hc : evalExpr st.slots c != 0
@@ -257,12 +282,12 @@ mutual
         have hne : 2 * k + 2 ≠ 0 := by omega
         simp [wroteIdx, returnedIdx, hne, h.2.2]
     | guardAbort c =>
-      simp only [evalStmt, lowerStmt, execLocals, execLocal, h.1]
+      simp only [evalStmt, lowerStmt, execLocals, execLocal, not_returned_eval h]
       cases hr : st.returned
-      · simp only [hr, Bool.false_eq_true, ↓reduceIte, Bool.not_false, evalLocalExpr_eq h]
+      · simp only [hr, Bool.false_eq_true, ↓reduceIte, Bool.not_false, evalLocalExpr, evalLocalExpr_eq h]
         by_cases hc : evalExpr st.slots c == 0
-        · simp [hc, evalLocalExpr, evalLocalExpr_eq h]
-        · simp [hc, evalLocalExpr, evalLocalExpr_eq h, h]
+        · simp [hc]
+        · simp [hc, h]
       · simp [hr, h]
 
   theorem lowerStmts_sound (st : SeqState) (locals : Nat → Int) (h : FrameMatches st locals)
@@ -283,9 +308,9 @@ mutual
       · rw [he, hl] at hs; exact lowerStmts_sound _ _ hs rest
 end
 
-/-- Main theorem (`LLP 1228.001` D1.3): lowered `StoreLocal` + `AbortTurn` turns
-agree identically with source sequential turn semantics on committed slot values,
-exact written-slot masks, and guard-abort rollback (`0 sorry`). -/
+/-- Main theorem (`LLP 1228.001` D1.3, `LLP 1229.003` D4.4): lowered `StoreLocal` + `AbortTurn`
+turns agree identically with source sequential turn semantics on committed slot values, exact
+written-slot masks, and guard-abort rollback (`0 sorry`), including user `.slot 0` conditions. -/
 theorem lower_seq_sound (init : Nat → Int) (body : List SeqStmt) :
     match runSeq init body, runLowered init body with
     | .aborted, .aborted => True
@@ -300,6 +325,26 @@ theorem lower_seq_sound (init : Nat → Int) (body : List SeqStmt) :
   · rw [he, hl] at h; exact False.elim h
   · rw [he, hl] at h
     exact ⟨fun k => (h.2.1 k).symm, fun k => (h.2.2 k).symm⟩
+
+-- W1 counterexample 1 (`LLP 1229.003` D4.4): `if (!slot 0)` with `slot 0 == 1` must take `else`!
+example :
+    let body : List SeqStmt :=
+      [.ifStmt (.not (.slot 0)) [.assign 1 (.lit 10)] [.assign 1 (.lit 20)]]
+    match runSeq (fun k => if k == 0 then 1 else 0) body,
+          runLowered (fun k => if k == 0 then 1 else 0) body with
+    | .committed s1 w1, .committed s2 w2 => s1 1 = 20 ∧ s2 1 = 20 ∧ w1 1 = true ∧ w2 1 = true
+    | _, _ => False := by
+  decide
+
+-- W1 counterexample 2 (`LLP 1229.003` D4.4): `guardAbort (.slot 0)` with `slot 0 == 1` must NOT abort!
+example :
+    let body : List SeqStmt :=
+      [.assign 1 (.lit 7), .guardAbort (.slot 0)]
+    match runSeq (fun k => if k == 0 then 1 else 0) body,
+          runLowered (fun k => if k == 0 then 1 else 0) body with
+    | .committed s1 w1, .committed s2 w2 => s1 1 = 7 ∧ s2 1 = 7 ∧ w1 1 = true ∧ w2 1 = true
+    | _, _ => False := by
+  decide
 
 -- Concrete examples matching LLP 1228.001 D1.3 obligations:
 -- 1. Overlapping two-if (`if a { x = 1 }; if b { x = x + 1 }`)
@@ -330,21 +375,6 @@ example :
       [.assign 0 (.lit 99),
        .guardAbort (.boolLit false)]
     runSeq (fun _ => 0) body = .aborted ∧ runLowered (fun _ => 0) body = .aborted := by
-  decide
-
--- 4. Exact callback local re-indexing (`+callback_base + 2`):
-def shiftCallbackLocal (callbackBase localIdx : Nat) : Nat :=
-  callbackBase + 2 + localIdx
-
-example : shiftCallbackLocal 3 0 = 5 ∧ shiftCallbackLocal 3 1 = 6 := by
-  decide
-
--- 5. Dirty derive SSA ValueVersion invalidation across two consecutive writes to the same local:
-example :
-    let v0 : Nat := 0
-    let v1 := v0 + 1
-    let v2 := v1 + 1
-    v0 ≠ v1 ∧ v1 ≠ v2 := by
   decide
 
 #print axioms lower_seq_sound

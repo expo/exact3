@@ -18,6 +18,7 @@ use exact_static_web::pic_factories::{
 
 fn base_plan_with_strings(extra_strings: &[&str]) -> Plan {
     let mut plan = Plan::default();
+    plan.seed_generic_stacks();
     let _ = plan.strings.push("");
     for &s in extra_strings {
         let _ = plan.strings.push(s);
@@ -309,7 +310,9 @@ fn w10_control_a_flat_vs_six_level_chained_reuse_and_incremental_byte_identity()
 
     // Incremental private leaf edit on C5: relinking cached C0..C4 + new C5 matches clean build
     // byte-for-byte, and C0..C4 artifact_sha256 digests remain 100% unchanged!
-    let orig_digests: Vec<[u8; 32]> = (1..=6).map(|d| artifact_sha256(&chained_plan, d)).collect();
+    let orig_digests: Vec<[u8; 32]> = (1..=6)
+        .map(|d| artifact_sha256(&chained_plan, d).unwrap())
+        .collect();
 
     let base_inc = base_plan_with_strings(&labels);
     let mut inc_defs = chained_defs;
@@ -348,13 +351,13 @@ fn w10_control_a_flat_vs_six_level_chained_reuse_and_incremental_byte_identity()
     );
     for d in 1..=5 {
         assert_eq!(
-            artifact_sha256(&inc_plan, d),
+            artifact_sha256(&inc_plan, d).unwrap(),
             orig_digests[(d - 1) as usize],
             "private leaf edit must NOT cascade to ancestor def {d}"
         );
     }
     assert_ne!(
-        artifact_sha256(&inc_plan, 6),
+        artifact_sha256(&inc_plan, 6).unwrap(),
         orig_digests[5],
         "edited leaf def 6 must change its own artifact_sha256"
     );
@@ -483,6 +486,7 @@ fn w10_control_c_memoized_200_row_static_html_and_factory_hoisting_laws() {
     shell.slot_outlets.push(SlotOutletsRow {
         outlet_ordinal: 0,
         param_args: ArgsRange { start: 0, len: 0 },
+        outlet_multi_mount: false,
     });
     shell.view.push(ViewRow {
         kind: ViewKind::Node,

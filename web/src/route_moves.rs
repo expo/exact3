@@ -45,8 +45,13 @@ pub(super) fn stores_live(
             O::Jump | O::JumpIfNone | O::DropLocal | O::Refresh | O::Return | O::AbortTurn => {
                 (0, None)
             }
-            O::JumpIfFalse | O::Pop | O::BindLocal | O::StoreSlot | O::StoreLocal => (1, None),
-            O::Command => (inst.args[1], None),
+            O::JumpIfFalse
+            | O::Pop
+            | O::BindLocal
+            | O::StoreSlot
+            | O::StoreLocal
+            | O::StoreSessionSlot => (1, None),
+            O::Command | O::Emit => (inst.args[1], None),
             O::Send => (inst.args[2], None),
             O::Call => {
                 let f = Stdlib::from_wire(id as u8)?;
@@ -68,16 +73,57 @@ pub(super) fn stores_live(
                 )
             }
             O::LoadSlot => (0, Some(if id == router { Live } else { Other })),
-            O::Number | O::Bool | O::Str | O::None | O::Unit | O::LoadDerive | O::LoadResource
-            | O::LoadParam | O::LoadItem | O::LoadIndex | O::LoadBound | O::LoadLocal
-            | O::PendingResource | O::FailedResource | O::CurrentResource | O::FailureResource
-            | O::PendingMutation | O::FailedMutation | O::FailureMutation
+            O::Number
+            | O::Int
+            | O::Bool
+            | O::Str
+            | O::None
+            | O::Unit
+            | O::LoadDerive
+            | O::LoadResource
+            | O::LoadParam
+            | O::LoadItem
+            | O::LoadIndex
+            | O::LoadBound
+            | O::LoadLocal
+            | O::LoadSessionSlot
+            | O::PendingResource
+            | O::FailedResource
+            | O::CurrentResource
+            | O::FailureResource
+            | O::PendingMutation
+            | O::FailedMutation
+            | O::FailureMutation
             | O::CollectionStatus
             | O::LoadEnv => (0, Some(Other)),
-            O::Field | O::Neg | O::Not | O::Some | O::Unwrap | O::Map | O::Filter
+            O::Field
+            | O::Neg
+            | O::I53Neg
+            | O::IntToFloat
+            | O::FloatToInt
+            | O::Not
+            | O::Some
+            | O::Unwrap
+            | O::Map
+            | O::Filter
             | O::CollectionWrite => (1, Some(Other)),
-            O::Add | O::Sub | O::Mul | O::Div | O::Rem | O::Eq | O::Ne | O::Lt | O::Le | O::Gt
-            | O::Ge | O::Concat => (2, Some(Other)),
+            O::Add
+            | O::Sub
+            | O::Mul
+            | O::Div
+            | O::Rem
+            | O::I53Add
+            | O::I53Sub
+            | O::I53Mul
+            | O::I53Div
+            | O::I53Rem
+            | O::Eq
+            | O::Ne
+            | O::Lt
+            | O::Le
+            | O::Gt
+            | O::Ge
+            | O::Concat => (2, Some(Other)),
             O::List => (id, Some(Other)),
             O::NativeProps => (id * 2, Some(Other)),
             O::Record => (

@@ -43,6 +43,7 @@ pub struct ResolvedDefImports {
     pub theme_tokens: Vec<u32>,
     pub icons: Vec<u32>,
     pub keyframes: Vec<u32>,
+    pub session_slots: Vec<u32>,
 }
 
 impl ResolvedDefImports {
@@ -93,6 +94,9 @@ impl ResolvedDefImports {
                 }
                 for row in tbl.slice(plan, ImportKind::Keyframes) {
                     r.keyframes.push(row.target);
+                }
+                for row in tbl.slice(plan, ImportKind::SessionSlot) {
+                    r.session_slots.push(row.target);
                 }
             }
             out.push(r);
@@ -335,8 +339,18 @@ pub fn admit_mode1_pic(
     candidate: &Plan,
     def_id: u32,
 ) -> Result<(), Mode1AdmissionError> {
-    let expected = exact_plan::digests::mode1_sha256(baked, def_id);
-    let actual = exact_plan::digests::mode1_sha256(candidate, def_id);
+    let expected =
+        exact_plan::digests::mode1_sha256(baked, def_id).map_err(|_| Mode1AdmissionError {
+            def_id,
+            expected: [0u8; 32],
+            actual: [0xffu8; 32],
+        })?;
+    let actual =
+        exact_plan::digests::mode1_sha256(candidate, def_id).map_err(|_| Mode1AdmissionError {
+            def_id,
+            expected,
+            actual: [0xffu8; 32],
+        })?;
     if expected != actual {
         return Err(Mode1AdmissionError {
             def_id,

@@ -202,18 +202,19 @@ fn format7_refuses_noncanonical_directory_entries_and_masks() {
     );
     assert!(Plan::decode(&huge).is_err());
 
-    // 8. Reserved header_mask bits (6..=7).
-    for bad_bit in [0x40u8, 0x80u8] {
-        let bytes = raw_v7("", bad_bit, &[], 0, &[], 0, &[], &[]);
-        assert!(matches!(
-            Plan::decode(&bytes),
-            Err(PlanError::BadReference {
-                table: "header",
-                field: "header_mask",
-                ..
-            })
-        ));
-    }
+    // 8. Reserved header_mask bit 7 (bit 6 is HEADER_EXT_FEATURES per LLP 1229.003 D1.1).
+    let bytes = raw_v7("", 0x80u8, &[], 0, &[], 0, &[], &[]);
+    assert!(matches!(
+        Plan::decode(&bytes),
+        Err(PlanError::BadReference {
+            table: "header",
+            field: "header_mask",
+            ..
+        })
+    ));
+    // Empty EXT_FEATURES (bit 6 set with truncated/zero block) is refused.
+    let bad_ext = raw_v7("", 0x40u8, &[], 0, &[], 0, &[], &[]);
+    assert!(Plan::decode(&bad_ext).is_err());
 
     // 9. Set opt header bit with default u32::MAX (router = bit 0).
     let default_opt = raw_v7("", 1 << 0, &u32::MAX.to_le_bytes(), 0, &[], 0, &[], &[]);

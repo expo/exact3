@@ -348,12 +348,37 @@ pub fn validate_view(plan: &Plan) -> Result<(), PlanError> {
     Ok(())
 }
 
+/// Explicit container key inside a def's pre-order `view` stream (`LLP 1229.003` D4.3).
+///
+/// Separates `SlotFill`, `SlotOutlet`, and `ChromeFill` subtrees from `Root` / `Node` / `Arm`
+/// containers so fill/outlet children never leak into `PlanView::roots()`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum ViewContainer {
+    Root,
+    Node(u32, Option<u32>),
+    Arm(u32),
+    SlotFill(u32),
+    SlotOutlet(u32),
+    ChromeFill(u32),
+}
+
+impl ViewContainer {
+    #[inline]
+    fn from_parent_arm(parent: Option<NodesId>, arm: Option<ArmsId>) -> Self {
+        match (parent, arm) {
+            (Some(p), a) => Self::Node(p.0, a.map(|id| id.0)),
+            (None, Some(a)) => Self::Arm(a.0),
+            (None, None) => Self::Root,
+        }
+    }
+}
+
 /// Ordered downward view projection and O(1) parent/arm/region-arms lookup built
 /// in ONE linear `O(|view|)` scan over Format 7's `plan.view`.
 #[derive(Clone, Debug)]
 pub struct PlanView {
-    children: BTreeMap<(Option<u32>, Option<u32>), Vec<ViewChild>>,
-    node_buckets: BTreeMap<(Option<u32>, Option<u32>), (Vec<usize>, Vec<usize>)>,
+    children: BTreeMap<ViewContainer, Vec<ViewChild>>,
+    node_buckets: BTreeMap<ViewContainer, (Vec<usize>, Vec<usize>)>,
     region_arms: Vec<Vec<ArmsId>>,
     node_parent: Vec<Option<NodesId>>,
     node_arm: Vec<Option<ArmsId>>,
@@ -397,9 +422,8 @@ impl PlanView {
         let n_regions = crate::pic::DefSlices::len(slices.regions);
         let n_arms = crate::pic::DefSlices::len(slices.arms);
         let n_uses = crate::pic::DefSlices::len(slices.component_uses);
-        let mut children: BTreeMap<(Option<u32>, Option<u32>), Vec<ViewChild>> = BTreeMap::new();
-        let mut node_buckets: BTreeMap<(Option<u32>, Option<u32>), (Vec<usize>, Vec<usize>)> =
-            BTreeMap::new();
+        let mut children: BTreeMap<ViewContainer, Vec<ViewChild>> = BTreeMap::new();
+        let mut node_buckets: BTreeMap<ViewContainer, (Vec<usize>, Vec<usize>)> = BTreeMap::new();
         let mut region_arms = vec![Vec::new(); n_regions];
         let mut node_parent = vec![None; n_nodes];
         let mut node_arm = vec![None; n_nodes];
@@ -437,29 +461,61 @@ impl PlanView {
             while stack.last().is_some_and(|f| f.subtree_end <= i) {
                 stack.pop();
             }
-            let (parent_node, parent_arm, parent_def, order) = match stack.last_mut() {
+            let (container, parent_node, parent_arm, parent_def, order) = match stack.last_mut() {
                 None => {
                     let ord = root_order;
                     root_order += 1;
-                    (None, None, None, ord)
+                    (Some(ViewContainer::Root), None, None, None, ord)
                 }
                 Some(top) => {
                     let ord = top.next_child_order;
                     top.next_child_order += 1;
                     match top.kind {
                         ViewKind::Node => (
+                            Some(ViewContainer::Node(
+                                top.payload,
+                                top.enclosing_arm.map(|a| a.0),
+                            )),
                             Some(NodesId(top.payload)),
                             top.enclosing_arm,
                             top.enclosing_def,
                             ord,
                         ),
-                        ViewKind::Arm => (None, Some(ArmsId(top.payload)), top.enclosing_def, ord),
-                        _ => (None, top.enclosing_arm, top.enclosing_def, ord),
+                        ViewKind::Arm => (
+                            Some(ViewContainer::Arm(top.payload)),
+                            None,
+                            Some(ArmsId(top.payload)),
+                            top.enclosing_def,
+                            ord,
+                        ),
+                        ViewKind::SlotFill => (
+                            Some(ViewContainer::SlotFill(top.payload)),
+                            None,
+                            top.enclosing_arm,
+                            top.enclosing_def,
+                            ord,
+                        ),
+                        ViewKind::SlotOutlet => (
+                            Some(ViewContainer::SlotOutlet(top.payload)),
+                            None,
+                            top.enclosing_arm,
+                            top.enclosing_def,
+                            ord,
+                        ),
+                        ViewKind::ChromeFill => (
+                            Some(ViewContainer::ChromeFill(top.payload)),
+                            None,
+                            top.enclosing_arm,
+                            top.enclosing_def,
+                            ord,
+                        ),
+                        ViewKind::Region | ViewKind::ComponentUse => {
+                            (None, None, top.enclosing_arm, top.enclosing_def, ord)
+                        }
                     }
                 }
             };
 
-            let key = (parent_node.map(|p| p.0), parent_arm.map(|a| a.0));
             let mut next_arm = parent_arm;
             let mut next_def = parent_def;
 
@@ -470,11 +526,13 @@ impl PlanView {
                         node_parent[id] = parent_node;
                         node_arm[id] = parent_arm;
                         node_order[id] = order;
-                        node_buckets.entry(key).or_default().0.push(id);
-                        children
-                            .entry(key)
-                            .or_default()
-                            .push(ViewChild::Node(NodesId(row.payload)));
+                        if let Some(key) = container {
+                            node_buckets.entry(key).or_default().0.push(id);
+                            children
+                                .entry(key)
+                                .or_default()
+                                .push(ViewChild::Node(NodesId(row.payload)));
+                        }
                     }
                 }
                 ViewKind::Region => {
@@ -483,11 +541,13 @@ impl PlanView {
                         region_parent[id] = parent_node;
                         region_arm[id] = parent_arm;
                         region_order[id] = order;
-                        node_buckets.entry(key).or_default().1.push(id);
-                        children
-                            .entry(key)
-                            .or_default()
-                            .push(ViewChild::Region(RegionsId(row.payload)));
+                        if let Some(key) = container {
+                            node_buckets.entry(key).or_default().1.push(id);
+                            children
+                                .entry(key)
+                                .or_default()
+                                .push(ViewChild::Region(RegionsId(row.payload)));
+                        }
                     }
                 }
                 ViewKind::Arm => {
@@ -513,10 +573,12 @@ impl PlanView {
                         use_parent[id] = parent_node;
                         use_arm[id] = parent_arm;
                         use_order[id] = order;
-                        children
-                            .entry(key)
-                            .or_default()
-                            .push(ViewChild::ComponentUse(ComponentUsesId(row.payload)));
+                        if let Some(key) = container {
+                            children
+                                .entry(key)
+                                .or_default()
+                                .push(ViewChild::ComponentUse(ComponentUsesId(row.payload)));
+                        }
                     }
                 }
                 ViewKind::SlotOutlet | ViewKind::SlotFill | ViewKind::ChromeFill => {}
@@ -562,7 +624,28 @@ impl PlanView {
     /// Ordered direct children attached to `(parent, arm)`.
     pub fn children_at(&self, parent: Option<NodesId>, arm: Option<ArmsId>) -> &[ViewChild] {
         self.children
-            .get(&(parent.map(|p| p.0), arm.map(|a| a.0)))
+            .get(&ViewContainer::from_parent_arm(parent, arm))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// Ordered direct children inside `SlotFill(fill)` (`LLP 1229.003` D4.3).
+    pub fn slot_fill_children(&self, fill: u32) -> &[ViewChild] {
+        self.children
+            .get(&ViewContainer::SlotFill(fill))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// Ordered direct fallback children inside `SlotOutlet(outlet)` (`LLP 1229.003` D4.3).
+    pub fn slot_outlet_children(&self, outlet: u32) -> &[ViewChild] {
+        self.children
+            .get(&ViewContainer::SlotOutlet(outlet))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// Ordered direct children inside `ChromeFill(fill)` (`LLP 1229.003` D4.3).
+    pub fn chrome_fill_children(&self, fill: u32) -> &[ViewChild] {
+        self.children
+            .get(&ViewContainer::ChromeFill(fill))
             .map_or(&[], Vec::as_slice)
     }
 
@@ -578,7 +661,7 @@ impl PlanView {
         arm: Option<ArmsId>,
     ) -> (&[usize], &[usize]) {
         self.node_buckets
-            .get(&(parent.map(|p| p.0), arm.map(|a| a.0)))
+            .get(&ViewContainer::from_parent_arm(parent, arm))
             .map_or((&[][..], &[][..]), |(nodes, regions)| {
                 (nodes.as_slice(), regions.as_slice())
             })
@@ -675,11 +758,18 @@ impl PlanView {
 }
 
 /// Return direct child node ids of `parent` at root scope (`arm == None`)
-/// directly from `plan.view` without allocating a full [`PlanView`].
+/// directly from `Root`'s `view` slice (`DefSlices::of(plan, 0).view`) without
+/// allocating a full [`PlanView`] (`LLP 1229.003` D4.3).
 pub(crate) fn direct_root_node_children(plan: &Plan, parent: NodesId) -> Vec<u32> {
     let mut out = Vec::new();
+    let Some(slices) = crate::pic::DefSlices::of(plan, 0) else {
+        return out;
+    };
     let mut stack: Vec<(ViewKind, u32, u32)> = Vec::new();
-    for (idx, row) in plan.view.iter().enumerate() {
+    for (idx, view_global) in crate::pic::DefSlices::range(slices.view).enumerate() {
+        let Some(row) = plan.view.get(view_global) else {
+            break;
+        };
         let i = idx as u32;
         while stack.last().is_some_and(|&(_, _, end)| end <= i) {
             stack.pop();
@@ -688,7 +778,15 @@ pub(crate) fn direct_root_node_children(plan: &Plan, parent: NodesId) -> Vec<u32
             && stack
                 .last()
                 .is_some_and(|&(k, p, _)| k == ViewKind::Node && p == parent.0)
-            && !stack.iter().any(|&(k, _, _)| k == ViewKind::Arm)
+            && !stack.iter().any(|&(k, _, _)| {
+                matches!(
+                    k,
+                    ViewKind::Arm
+                        | ViewKind::SlotFill
+                        | ViewKind::SlotOutlet
+                        | ViewKind::ChromeFill
+                )
+            })
         {
             out.push(row.payload);
         }

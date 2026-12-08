@@ -245,6 +245,7 @@ fn make_config(
             linked_capabilities: BTreeSet::new(),
             min_schema_version: 1,
             embedded_bundle_id: "apple-v1".to_string(),
+            ..BinaryEnvelope::default()
         },
         embedded_schema: Schema {
             min_read: 1,

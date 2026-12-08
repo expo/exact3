@@ -10,13 +10,16 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 fn before(op: Opcode) -> &'static [u8] {
     use Opcode::*;
     match op {
-        StoreSlot | Some | Field | Concat | Eq | Map | Send | Command => &[Unit as u8, Unit as u8],
+        StoreSlot | Some | Field | Concat | Eq | Map | Send | Command | CollectionWrite
+        | StoreLocal | Emit | StoreSessionSlot | I53Add | I53Sub | I53Mul | I53Div | I53Rem
+        | I53Neg | IntToFloat | FloatToInt => &[Unit as u8, Unit as u8],
         Number | Bool | Str | None | Unit | LoadSlot | LoadDerive | LoadResource | LoadParam
         | LoadItem | LoadBound | Record | List | Add | Sub | Mul | Div | Rem | Neg | Ne | Lt
         | Le | Gt | Ge | Not | Jump | JumpIfFalse | JumpIfNone | Unwrap | Call | Pop
         | BindLocal | LoadLocal | DropLocal | Return | Refresh | PendingResource
         | PendingMutation | FailedResource | NativeProps | LoadIndex | Filter | FailureResource
-        | FailedMutation | FailureMutation | CurrentResource => &[],
+        | FailedMutation | FailureMutation | CurrentResource | CollectionStatus | LoadEnv
+        | AbortTurn | LoadSessionSlot | Int => &[],
     }
 }
 

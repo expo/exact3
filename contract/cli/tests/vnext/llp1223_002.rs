@@ -658,10 +658,14 @@ component App {
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(multi_err.id, "analyze-app-not-root", "{multi_err}");
 
-    // 6. `apps/hello` stays strictly at 442 B (`P9`).
+    // 6. `apps/hello` stays strictly at 250 B on Format 7 (`P9`, `LLP 1229.003` D1.2).
     let hello_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/hello/app.contract");
     let hello_plan = contract::compile_path(&hello_path).expect("compile apps/hello");
-    assert_eq!(hello_plan.encode().len(), 442, "apps/hello must stay 442 B");
+    assert_eq!(
+        hello_plan.encode().len(),
+        250,
+        "apps/hello must stay 250 B on Format 7"
+    );
 }
 
 /// `1223.002/pure-component-state-asserts` (D2):

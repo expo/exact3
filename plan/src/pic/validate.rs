@@ -5,10 +5,12 @@ use super::{
     check_type_ref, DefImportsTable, DefSlices, MAX_DEF_DEPTH,
 };
 use crate::bytes::Reader;
+use crate::semantics::{validate_looks_sorted_in_slice, validate_timer_row};
 use crate::{
-    DeriveKind, EventBindingKind, ImportKind, Opcode, Operand, Plan, PlanError, RegionKind,
-    ViewKind, MAX_SITE_DEPTH,
+    BindingKind, DeriveKind, EventBindingKind, ImportKind, Opcode, Operand, Plan, PlanError,
+    RegionKind, TypesId, ViewKind, KERNEL_PROP_ID, MAX_SITE_DEPTH,
 };
+use alloc::collections::BTreeSet;
 use alloc::{vec, vec::Vec};
 
 pub(super) fn validate_def_rows(
@@ -36,6 +38,17 @@ pub(super) fn validate_def_rows(
     let n_set_fields = DefSlices::len(s.collection_set_fields);
     let def_row = &plan.pic_defs[def_id as usize];
 
+    let resolve_ty = |ty: TypesId| -> TypesId {
+        if def_id == 0 {
+            ty
+        } else {
+            TypesId(
+                imp.resolve(plan, ImportKind::Type, ty.0)
+                    .expect("validated type import"),
+            )
+        }
+    };
+
     for (li, r) in plan.slots[DefSlices::range(s.slots)].iter().enumerate() {
         let abs = s.slots.0 + li;
         check_str_ref(plan, def_id, imp, r.name.0, "slots", abs, "name")?;
@@ -44,6 +57,7 @@ pub(super) fn validate_def_rows(
         if let Some(a) = r.owner {
             check_local_idx(a.0, n_arms, "slots", abs, "owner")?;
         }
+        plan.validate_slot_row_in_def(def_id, li, abs, r, resolve_ty(r.ty))?;
     }
     for (li, r) in plan.derives[DefSlices::range(s.derives)].iter().enumerate() {
         let abs = s.derives.0 + li;
@@ -92,6 +106,7 @@ pub(super) fn validate_def_rows(
         check_local_range(r.each.start, r.each.len, n_args, "resources", abs, "each")?;
         check_local_range(r.gate.start, r.gate.len, n_args, "resources", abs, "gate")?;
     }
+    plan.validate_resources_in_def(def_id, s, imp)?;
     for (li, r) in plan.mutations[DefSlices::range(s.mutations)]
         .iter()
         .enumerate()
@@ -100,6 +115,14 @@ pub(super) fn validate_def_rows(
         check_str_ref(plan, def_id, imp, r.name.0, "mutations", abs, "name")?;
         check_local_idx(r.slot.0, n_slots, "mutations", abs, "slot")?;
         check_type_ref(plan, def_id, imp, r.ty.0, "mutations", abs, "ty")?;
+        let slot_row = &plan.slots[s.slots.0 + r.slot.0 as usize];
+        plan.validate_mutation_slot_resolved(
+            abs as u32,
+            r,
+            slot_row,
+            resolve_ty(slot_row.ty),
+            resolve_ty(r.ty),
+        )?;
         check_local_range(
             r.refreshes.start,
             r.refreshes.len,
@@ -162,6 +185,7 @@ pub(super) fn validate_def_rows(
         check_str_ref(plan, def_id, imp, r.name.0, "timers", abs, "name")?;
         check_code_field(plan, def_id, s, imp, r.gate, "timers", abs, "gate")?;
         check_code_field(plan, def_id, s, imp, r.key, "timers", abs, "key")?;
+        validate_timer_row(r, abs as u32)?;
     }
     for (li, r) in plan.regions[DefSlices::range(s.regions)].iter().enumerate() {
         let abs = s.regions.0 + li;
@@ -224,6 +248,7 @@ pub(super) fn validate_def_rows(
             "bindings",
         )?;
     }
+    validate_looks_sorted_in_slice(&plan.looks[DefSlices::range(s.looks)], s.looks.0)?;
     for (li, r) in plan.handlers[DefSlices::range(s.handlers)]
         .iter()
         .enumerate()
@@ -322,16 +347,25 @@ pub(super) fn validate_def_rows(
             "set_fields",
         )?;
     }
+    let mut seen_outlets: BTreeSet<u16> = BTreeSet::new();
     for (li, r) in plan.slot_outlets[DefSlices::range(s.slot_outlets)]
         .iter()
         .enumerate()
     {
+        let abs = s.slot_outlets.0 + li;
+        if !seen_outlets.insert(r.outlet_ordinal) {
+            return Err(PlanError::BadReference {
+                table: "slot_outlets",
+                row: abs as u32,
+                field: "outlet_ordinal",
+            });
+        }
         check_local_range(
             r.param_args.start,
             r.param_args.len,
             n_args,
             "slot_outlets",
-            s.slot_outlets.0 + li,
+            abs,
             "param_args",
         )?;
     }
@@ -711,6 +745,13 @@ pub fn validate_view_in_def(plan: &Plan, def_id: u32, s: &DefSlices) -> Result<(
             }
         }
 
+        if stack.len() >= MAX_SITE_DEPTH {
+            return Err(PlanError::SiteTooDeep {
+                table: "view",
+                row: (s.view.0 + li) as u32,
+            });
+        }
+
         stack.push(ViewFrame {
             kind: row.kind,
             payload: row.payload,
@@ -842,6 +883,9 @@ pub(super) fn validate_pic_uses_and_dag(
                         field: "param_binders",
                     });
                 }
+                if outlet.outlet_multi_mount {
+                    check_fill_has_no_bare_id(plan, &cs, fill_local.0, abs_fill as u32)?;
+                }
             }
 
             if !adj[caller].contains(&callee) {
@@ -915,6 +959,47 @@ pub(super) fn validate_sdui_exports(plan: &Plan) -> Result<(), PlanError> {
                 row: i as u32,
                 field: "prop_names",
             });
+        }
+    }
+    Ok(())
+}
+
+/// Reject bare `#id` (`PropId::Id = 44`) anchors inside any `SlotFill` targeting a
+/// callee outlet marked `outlet_multi_mount == true` (`LLP 1229.003` D3.3 / S2(f)).
+fn check_fill_has_no_bare_id(
+    plan: &Plan,
+    cs: &DefSlices,
+    fill_local: u32,
+    abs_fill: u32,
+) -> Result<(), PlanError> {
+    let n_view = DefSlices::len(cs.view);
+    for li in 0..n_view {
+        let row = plan.view.get(cs.view.0 + li).expect("in bounds");
+        if row.kind == ViewKind::SlotFill && row.payload == fill_local {
+            let end = row.subtree_end as usize;
+            for child_li in (li + 1)..end {
+                let child = plan.view.get(cs.view.0 + child_li).expect("in bounds");
+                if child.kind == ViewKind::Node {
+                    let node = plan
+                        .nodes
+                        .get(cs.nodes.0 + child.payload as usize)
+                        .expect("in bounds");
+                    for bi in 0..(node.bindings.len as usize) {
+                        let b = plan
+                            .bindings
+                            .get(cs.bindings.0 + node.bindings.start as usize + bi)
+                            .expect("in bounds");
+                        if b.kind == BindingKind::Prop && b.id == KERNEL_PROP_ID {
+                            return Err(PlanError::BadReference {
+                                table: "slot_fills",
+                                row: abs_fill,
+                                field: "outlet_multi_mount",
+                            });
+                        }
+                    }
+                }
+            }
+            break;
         }
     }
     Ok(())

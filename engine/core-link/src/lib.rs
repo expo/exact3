@@ -395,13 +395,59 @@ fn emit_for(p: &Plan, terminal_surface: bool, with_images: bool) -> Result<(Stri
     let session = exact_core_plan::needs_session(p, &admission.used, base_links.opcodes);
     let mut out = String::from("exact_core_plan::Links {\n    body: |wire| match wire {\n");
     if session {
-        let mut bodies = BTreeSet::new();
-        p.each_code(&mut |row| {
-            if row.len > 0 {
-                bodies.insert(p.code(row));
+        // Compute fail-closed whole-plan display-sink whitelist shared with `mode1_sha256` (`LLP 1229.003` D2.4).
+        // A `Str` operand PC is relocatable ONLY if EVERY site sharing that body classifies it display-only.
+        let analysis = exact_plan::digests::analyze_display_sinks(p)
+            .map_err(|e| format!("display-sink analysis failed: {e}"))?;
+        let root_slices =
+            exact_plan::pic::DefSlices::of(p, 0).ok_or_else(|| "missing root slice".to_string())?;
+        let empty_imp = exact_plan::pic::DefImportsTable::default();
+        let mut body_relocs: std::collections::BTreeMap<&[u8], Option<BTreeSet<usize>>> =
+            std::collections::BTreeMap::new();
+        let mut site_err: Option<String> = None;
+        p.each_code_site_in_def(0, &root_slices, &mut |site| {
+            if site_err.is_some() || site.code.len == 0 {
+                return;
+            }
+            let bytes = p.code(site.code);
+            match exact_plan::digests::display_only_str_pcs_for_site(
+                p,
+                0,
+                &root_slices,
+                &empty_imp,
+                site,
+                &analysis,
+            ) {
+                Ok(pcs) => {
+                    body_relocs
+                        .entry(bytes)
+                        .and_modify(|existing| {
+                            if let Some(cur) = existing {
+                                *cur = cur.intersection(&pcs).copied().collect();
+                            }
+                        })
+                        .or_insert(Some(pcs));
+                }
+                Err(e) => site_err = Some(format!("display-sink scan failed: {e}")),
             }
         });
-        for bytes in bodies {
+        if let Some(e) = site_err {
+            return Err(e);
+        }
+        // Emit exact non-relocated arms first, then deduplicated display-relocated pattern arms
+        // so pure display-copy splits & merges both match and render in an old linked product.
+        let mut seen_patterns = BTreeSet::new();
+        let mut exact_arms: Vec<&[u8]> = Vec::new();
+        let mut reloc_arms: Vec<(&[u8], Vec<usize>)> = Vec::new();
+        for (bytes, maybe_pcs) in body_relocs {
+            let pcs: Vec<usize> = maybe_pcs.unwrap_or_default().into_iter().collect();
+            if pcs.is_empty() {
+                exact_arms.push(bytes);
+            } else {
+                reloc_arms.push((bytes, pcs));
+            }
+        }
+        for bytes in exact_arms {
             let code = exact_core_eval::linked_body(bytes)?;
             writeln!(
                 out,
@@ -409,6 +455,35 @@ fn emit_for(p: &Plan, terminal_surface: bool, with_images: bool) -> Result<(Stri
                 code.trim_end()
             )
             .unwrap();
+        }
+        for (bytes, pcs) in reloc_arms {
+            let mut pat = String::from("&[");
+            let mut i = 0usize;
+            let mut slot = 0usize;
+            while i < bytes.len() {
+                if i > 0 {
+                    pat.push_str(", ");
+                }
+                if pcs.binary_search(&i).is_ok() && i + 5 <= bytes.len() {
+                    write!(
+                        pat,
+                        "{}, d{slot}_0, d{slot}_1, d{slot}_2, d{slot}_3",
+                        bytes[i]
+                    )
+                    .unwrap();
+                    i += 5;
+                    slot += 1;
+                } else {
+                    write!(pat, "{}", bytes[i]).unwrap();
+                    i += 1;
+                }
+            }
+            pat.push(']');
+            if !seen_patterns.insert(pat.clone()) {
+                continue;
+            }
+            let code = exact_core_eval::linked_body_with_display_relocs(bytes, &pcs)?;
+            writeln!(out, "        {pat} => Ok(({}).to_vec()),", code.trim_end()).unwrap();
         }
     }
     out.push_str("        _ => Err(\"unlinked Contract body; regenerate the evaluator links\".into()),\n    },\n");

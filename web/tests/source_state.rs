@@ -327,9 +327,11 @@ fn item_resources_generated_scalar_keys_all_reach_the_comparison() {
             exact_plan::TypeKind::Number => ("number", "1", "2"),
             exact_plan::TypeKind::Bool => ("bool", "true", "false"),
             exact_plan::TypeKind::Unit
+            | exact_plan::TypeKind::Int
+            | exact_plan::TypeKind::Float
             | exact_plan::TypeKind::Option
             | exact_plan::TypeKind::List
-            | exact_plan::TypeKind::Record => continue, // Only scalar values are item keys in the runner.
+            | exact_plan::TypeKind::Record => continue, // Only legacy scalar values are item keys in this runner fixture.
         };
         let source = original
             .replace("read(id: string)", &format!("read(id: {ty})"))
