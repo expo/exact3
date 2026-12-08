@@ -215,4 +215,5 @@ Same-worker Rust WebAssembly ↔ TypeScript marshaling over `wasmMemory.buffer` 
 - Requiring `SharedArrayBuffer` or `COOP`/`COEP` cross-origin isolation headers for standard web apps.
 - Running `ibex3` on the Web target, on the UI thread, or on the engine owner thread.
 - Linking `ibex-compile` / Oxc into production mobile runtime binaries.
+- Migrating Exact 3 Rust crates to `.ibx.ts` C11 archives, or admitting `.ibx.ts` native leaves ahead of post-Beta / post-S2 reopening (`LLP 1208.000`).
 - Replacing `LLP 1192`'s door-based explorer schedules with `IBS0` heap snapshots, reviving stopped `js/vm` (`LLP 1189`), or replacing `LLP 1203.002`'s closed Contract `operation` rules.

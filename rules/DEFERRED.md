@@ -68,6 +68,9 @@ Without one of the two, a reviewer refuses the change.
   `store/collection-slice` code: `0338d41869ead72d036025a7b58f351528f6e558`.
 - **Stateful `explore/` JS-heap checkpointing.** `LLP 1192` actor schedules remain on the hostless
   door explorer + `store/faults` (LLP 1208 D3).
+- **Certified `.ibx.ts` native C11 leaves and Rust-to-`.ibx.ts` crate migrations.** First-party Rust
+  crates stay pure Rust, and any `.ibx.ts` native leaf proposal waits until after Beta and
+  `LLP 1208` S2 under a consumer-backed Spec (`LLP 1208.000` D1–D3).
 
 ## Authoring and verification
 
