@@ -1,0 +1,9 @@
+check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-apple-world --test mobile_soak"
+measured_ms = 131
+budget_ms = 400
+readings_ms = [130, 131, 129, 130, 130]
+builds = "Cargo compiles the hostless 300-frame mobile lifecycle soak test in exact-apple-world."
+exclusive = ["build-directory"]
+gate = true
+paths = ["apple/world/tests/mobile_soak.rs", "apple/world/tests/support/mobile_soak.rs", "apple/world/src/rendered.rs", "game/hosted/src/lib.rs"]
+reason = "Run the deterministic 300-frame hostless mobile lifecycle soak (inputs, resizes, safe-area WorldAnchors, pressure RenderScale ramp, Lose/Recover generation rebuild, backpressure, haptics, audio Player handoff, and W1 seeded faults) in the blocking gate."

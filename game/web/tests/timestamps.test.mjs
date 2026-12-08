@@ -11,7 +11,7 @@ import { element, pointer } from './device-harness.mjs';
 const hostSource = await readFile('game/web/host.mjs', 'utf8');
 const workerSource = await readFile('game/web/worker.mjs', 'utf8');
 const refusalSource = await readFile('game/web/refusal.mjs', 'utf8');
-const flags = { LOOKS: false, SOUND: false, ASSETS: false, MARKS: false, EMBED: false, BRIDGE: false };
+const flags = { LOOKS: false, SOUND: false, ASSETS: false, MARKS: false, EMBED: false, BRIDGE: false, GAMEPAD: false };
 
 function makeTarget() {
   const map = new Map();

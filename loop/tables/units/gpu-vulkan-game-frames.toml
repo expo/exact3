@@ -1,0 +1,8 @@
+check = "cargo test --manifest-path game/Cargo.toml -p exact-gpu-census --test frames -- --ignored --nocapture --test-threads=1"
+builds = "Cargo builds exact-gpu-census frames qualification against the Vulkan executor and wgpu reference."
+gate = false
+platform = "linux"
+exclusive = ["build-directory"]
+paths = ["game/tools/gpu-census", "gpu/bake", "gpu/manifest", "gpu/vulkan", "gpu/wgpu", "gpu/device", "game/render-core", "game/2d", "game/3d", "game/post", "game/tiles", "game/core", "game/id-pass", "game/asset-bake", "game/bake", "game/host", "game/hosted"]
+requires = ["vulkaninfo --summary | grep -E 'deviceType *= PHYSICAL_DEVICE_TYPE_(CPU|INTEGRATED_GPU|DISCRETE_GPU)'", '''"${EXACT_SPIRV_VAL:-spirv-val}" --version | grep -q '^SPIRV-Tools v2025[.]1 '''']
+reason = "Qualify planar, spatial, geometry-backed Rgba8Unorm ID-pass, V5 four-quadrant rotation, ASTC 4x4 decode (when adapter-granted), and RenderScale::Medium scenes on the Vulkan executor from baked SPIR-V bundles under LLP 1187 D6."

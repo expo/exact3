@@ -4,7 +4,7 @@ export const deferred = () => { let resolve, reject; const promise = new Promise
 export const turns = async () => { for (let i = 0; i < 96; i++) await Promise.resolve(); };
 export const settled = async promise => { let done = false, error; promise.then(() => { done = true; }, e => { done = true; error = e; }); await turns(); check(done, 'operation must settle without its retired dependency'); if (error) throw error; };
 export const compile = (source, env, name) => new Function('env', `with(env) { ${source.replace(/^import .*;$/gm, '').replaceAll('export ', '').replaceAll('import.meta.url', "'https://example.test/worker.mjs'")}\nreturn ${name}; }`)(env);
-const flags = { LOOKS: false, SOUND: false, ASSETS: false, MARKS: false, BRIDGE: false, EMBED: false };
+const flags = { LOOKS: false, SOUND: false, ASSETS: false, MARKS: false, BRIDGE: false, EMBED: false, GAMEPAD: false };
 const record = (type, data) => ({ type, ...data });
 
 export async function pageHost(source, options = {}) {

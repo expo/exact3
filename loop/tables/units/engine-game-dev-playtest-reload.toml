@@ -1,0 +1,9 @@
+check = "bun test game/dev/tests/playtest.test.mjs game/dev/tests/reload.test.mjs game/web/tests/gamepad.test.mjs"
+measured_ms = 350
+budget_ms = 800
+readings_ms = [345, 350, 339, 335, 345]
+builds = "Runs Bun tests without compiling Rust targets."
+exclusive = ["build-directory"]
+gate = true
+paths = ["game/dev/playtest.mjs", "game/dev/reload.mjs", "game/dev/tests/playtest.test.mjs", "game/dev/tests/reload.test.mjs", "game/web/gamepad.mjs", "game/web/tests/gamepad.test.mjs"]
+reason = "Verify playtest CLI/stdio interop, LLP 1183.009 O8/O10/O11/O16 staged reload verification, and compile-time gated Web Gamepad support in the blocking gate."

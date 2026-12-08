@@ -32,6 +32,11 @@ objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["
 
 [dev-dependencies]
 exact-apple-world = { path = ".", features = ["fixture"] }
+exact-game-2d = { path = "../../game/2d" }
+exact-game-audio = { path = "../../game/audio" }
+exact-game-audio-player = { path = "../../game/player" }
+exact-game-render-core = { path = "../../game/render-core" }
+exact-game-sound = { path = "../../game/sound" }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 exact-game-drift = { path = "../../game/fixtures/drift" }

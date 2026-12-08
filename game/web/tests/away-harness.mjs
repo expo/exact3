@@ -62,7 +62,7 @@ export function session({ worker = source, keeper = store, page = host, saved, n
     pending: () => busy || dead || !!upload, poll: () => dead ? [{ body: { name: 'DeviceLost' } }] : [], settled: () => upload?.promise ?? present.promise, free() {},
   };
   const record = compile(recordSource, { messages: protocolOf(table, away ? ['away'] : []), OffscreenCanvas: Object }, 'record');
-  const flags = { BRIDGE: false, EMBED: false, SOUND: false, ASSETS: assets, MARKS: false };
+  const flags = { BRIDGE: false, EMBED: false, SOUND: false, ASSETS: assets, MARKS: false, GAMEPAD: false };
   const workerEnv = { ...flags, Date: { now: () => now }, onmessage: null, WorkerGlobalScope: undefined, self: {}, record, inspect: null,
     bindEncoder: () => ({ wasm, pointer: 1, device, draw: () => { if (dead) throw Error('device lost'); out(new Uint8Array(32)); busy = !presented; } }),
     navigator: { gpu: { requestAdapter: async () => ({ info: {}, requestDevice: async () => ({ destroy() {} }) }) } },

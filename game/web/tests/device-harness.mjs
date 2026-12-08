@@ -3,7 +3,7 @@ import { pageSeams } from '../pages.mjs';
 import { compile, turns } from './lifecycle-cases.mjs';
 
 export const sources = { host: await readFile('game/web/host.mjs', 'utf8'), worker: await readFile('game/web/worker.mjs', 'utf8') };
-const flags = { LOOKS: false, SOUND: false, ASSETS: false, MARKS: false, EMBED: false };
+const flags = { LOOKS: false, SOUND: false, ASSETS: false, MARKS: false, EMBED: false, GAMEPAD: false };
 
 /** An event target whose listeners a case calls in order, as the page dispatches. */
 function target(extra = {}) {

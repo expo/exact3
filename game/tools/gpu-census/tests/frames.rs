@@ -8,6 +8,8 @@
 
 #[path = "frames/scenes.rs"]
 mod scenes;
+#[path = "frames/shipping.rs"]
+mod shipping;
 
 use exact_game_render_core::{Renderer, ShaderKeys};
 use exact_gpu_bake::{GameShaderLedger, GameTarget, ShaderRequest, bake_game, shader_key};
@@ -83,11 +85,12 @@ fn submit(device: &mut dyn Device, frame: &Frame, id: u64) -> Result<Vec<Vec<u8>
         .filter(|c| matches!(c, Command::ReadTexture { .. }))
         .count();
     device.submit(SubmissionId(id), frame);
-    let (start, mut got) = (Instant::now(), Vec::new());
-    while got.len() < reads {
+    let (start, mut got, mut committed) = (Instant::now(), Vec::new(), false);
+    while got.len() < reads || (reads == 0 && !committed) {
         for reply in device.poll() {
             match reply.body {
                 ReplyBody::Readback { id, bytes, .. } => got.push((id, bytes)),
+                ReplyBody::Committed => committed = true,
                 ReplyBody::Refused(r) => {
                     return Err(format!("command {}: {}", r.command_index, r.reason));
                 }
@@ -341,4 +344,22 @@ fn a_request_outside_the_bundle_is_refused_by_name() {
         refusal.starts_with("sprites [") && refusal.contains("not in the game's shader bundle"),
         "{refusal}"
     );
+}
+
+#[test]
+#[ignore = "qualifies geometry ID-pass, V5 rotations, ASTC 4x4 decode, and RenderScale::Medium on this machine's GPU"]
+fn shipping_d6_frames_on_both_executors() {
+    let target = target();
+    shipping::qualify_id_pass_geometry(&target, submit).unwrap();
+    shipping::qualify_v5_rotation_pixels(&target, submit).unwrap();
+    shipping::qualify_astc_solid_decode(&target, submit).unwrap();
+    shipping::qualify_scaled_render_view(submit).unwrap();
+    #[cfg(target_os = "macos")]
+    shipping::qualify_plant_life_packaged_shipping(submit).unwrap();
+}
+
+#[test]
+#[ignore = "verifies W1 seeded D6 qualification refusals (swapped quadrant, channel order, corrupted scale)"]
+fn seeded_shipping_d6_mutations_are_refused() {
+    shipping::seeded_d6_qualification_refusals().unwrap();
 }

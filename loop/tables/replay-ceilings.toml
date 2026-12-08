@@ -115,6 +115,7 @@ grow = [
   [3, "The browser delivery journey's storage step and fifth seed lengthen its reading to 185.5 s on the critical path."],
   [-186, "After the browser delivery rows, macOS reads 3,766.0 s and Linux 3,997.3 s; the bound is Linux's."],
   [-90, "Each web defect runner runs its own engine's store leg, a defect's candidate runs daily under its hourly runner, three exhaustive sweeps run daily, the zero readings are read again and the cost products and refusal costs run hourly: macOS reads 3,907.4 s and Linux 3,226.8 s; the bound is macOS's."],
+  [11, "LLP 1226.004 adds engine-game-id-pass-tests, engine-game-playtest-tests, engine-game-mobile-soak, engine-game-dev-playtest-reload, and game-android-mobile-soak to the shared macOS replay."],
 ]
 
 [shared_writers]
@@ -259,6 +260,7 @@ grow = [
   [-78, "Linux runs the rows that declare it and exhaustive sweeps run daily: macOS holds 186 shared writers and Linux 54."],
   [1, "The browser delivery journey's preparation builds the delivery test in the shared build directory."],
   [1, "The core cost products row, a P9 ratchet, runs hourly on macOS again."],
+  [5, "LLP 1226.004 adds five macOS-eligible units holding the game build-directory lock (engine-game-id-pass-tests, engine-game-playtest-tests, engine-game-mobile-soak, engine-game-dev-playtest-reload, and game-android-mobile-soak)."],
 ]
 
 [measured_seconds]
