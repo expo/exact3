@@ -66,7 +66,10 @@ pub(crate) fn shape<const LISTS: bool, const ROWS: u32>(
                     .or(Err("regions.style-binding.computed"));
             }
             match crate::rule_of(b, columns) {
-                Some(Lower::ControlType | Lower::Metadata) => Ok(None),
+                Some(Lower::Metadata) => Ok(None),
+                Some(Lower::ControlType) => {
+                    Ok(columns.and_then(|_| crate::theme::dynamic_control_field(p, b)))
+                }
                 Some(Lower::PlaceholderColour) => {
                     if super::literal_value(p, b).is_some() {
                         return Ok(None);
@@ -111,6 +114,19 @@ pub(crate) fn shape<const LISTS: bool, const ROWS: u32>(
                     Ok(Some(Field::String(
                         exact_core::scene_delta::StringProperty::ImageSource,
                     )))
+                }
+                None if ROWS & crate::IMAGES != 0
+                    && b.kind == exact_plan::BindingKind::Style
+                    && matches!(
+                        crate::vocab::StyleId::from_bit(u32::from(b.id)),
+                        Some(
+                            crate::vocab::StyleId::Mode
+                                | crate::vocab::StyleId::Widows
+                                | crate::vocab::StyleId::Orphans
+                        )
+                    ) =>
+                {
+                    Ok(None)
                 }
                 None if LISTS && crate::lists::owned_option(b) => Ok(None),
                 None => Err("regions.arm-bindings"),

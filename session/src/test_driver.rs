@@ -18,7 +18,7 @@ pub enum CompileMode {
 }
 
 impl CompileMode {
-    pub(crate) fn compiled(self, app: &Path) -> Result<exact_engine_interim::Compiled, String> {
+    pub(crate) fn compiled(self, app: &Path) -> Result<exact_core_engine::Compiled, String> {
         self.compiled_with_refusal(app, |error| error.to_string())
     }
 
@@ -26,8 +26,8 @@ impl CompileMode {
         self,
         app: &Path,
         refuse: impl FnOnce(contract::CompileError) -> String,
-    ) -> Result<exact_engine_interim::Compiled, String> {
-        use exact_engine_interim::Compiled;
+    ) -> Result<exact_core_engine::Compiled, String> {
+        use exact_core_engine::Compiled;
         let entry = app.join("app.contract");
         match self {
             Self::Development => Compiled::with_refusal(&entry, refuse),
@@ -36,8 +36,8 @@ impl CompileMode {
     }
 
     /// Start a source-backed engine with this mode's development records.
-    pub fn engine(self, app: &Path) -> Result<exact_engine_interim::Interim, String> {
-        exact_engine_interim::Interim::compiled(&self.compiled(app)?, crate::identity(app))
+    pub fn engine(self, app: &Path) -> Result<exact_core_engine::CoreEngine, String> {
+        exact_core_engine::CoreEngine::compiled(&self.compiled(app)?, crate::identity(app))
     }
 }
 

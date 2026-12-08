@@ -5,16 +5,35 @@ use exact_session::{
     Started,
 };
 
+struct FixedPlatform;
+
+impl exact_scene::text::StyledPlatform for FixedPlatform {
+    fn measure(&self, request: &exact_scene::text::Measurement<'_>) -> exact_engine_api::Metrics {
+        let text: String = request.runs.iter().map(|r| r.text).collect();
+        let size = request.runs.first().map_or(16., |r| r.style.font_size);
+        let width = match request.width {
+            exact_scene::text::AxisOffer::Definite(w) => w,
+            exact_scene::text::AxisOffer::MinContent => 0.,
+            exact_scene::text::AxisOffer::MaxContent => f32::INFINITY,
+        };
+        exact_engine_api::Platform::measure(&crate::harness::Fixed, &text, size, width)
+    }
+}
+
 pub(super) fn replay(take_before_reopen: bool) -> Result<(), String> {
     let plan = contract::compile(SOURCE).unwrap().encode();
     let path = tempfile::tempdir().unwrap();
     let Started::New(worker) = exact_session::embed(path.path(), move || {
-        let mut engine = Interim::from_plan(
-            &plan,
+        let decoded = exact_plan::Plan::decode(&plan).map_err(|e| format!("{e:?}"))?;
+        let mut engine = exact_core_engine::CoreEngine::new_origin(
+            decoded,
             23,
-            Box::new(crate::harness::Fixed),
-            exact_engine_interim::DEFAULT_VIEWPORT,
-            exact_engine_interim::Links::ALL,
+            exact_core_engine::HostInputs {
+                viewport: exact_engine_api::DEFAULT_VIEWPORT,
+                platform: Box::new(FixedPlatform),
+                column: exact_core_plan::StyleColumn::Web,
+            },
+            false,
         )?;
         assert!(engine.select_dialog_commands()?);
         Ok(engine)
@@ -147,12 +166,16 @@ component App
     .encode();
     let path = tempfile::tempdir().unwrap();
     let Started::New(worker) = exact_session::embed(path.path(), move || {
-        let mut engine = Interim::from_plan(
-            &plan,
+        let decoded = exact_plan::Plan::decode(&plan).map_err(|e| format!("{e:?}"))?;
+        let mut engine = exact_core_engine::CoreEngine::new_origin(
+            decoded,
             23,
-            Box::new(crate::harness::Fixed),
-            exact_engine_interim::DEFAULT_VIEWPORT,
-            exact_engine_interim::Links::ALL,
+            exact_core_engine::HostInputs {
+                viewport: exact_engine_api::DEFAULT_VIEWPORT,
+                platform: Box::new(FixedPlatform),
+                column: exact_core_plan::StyleColumn::Web,
+            },
+            false,
         )?;
         assert!(!engine.select_dialog_commands()?);
         Ok(engine)

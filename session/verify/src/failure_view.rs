@@ -1,10 +1,8 @@
-//! Observe a failure load through the runner's committed frames.
-use contract::resolved_use::{ResolvedNode, UseViews};
-use exact_engine_interim::{Answering, Interim};
-use exact_kernel::PropId;
-use exact_plan::{BindingKind, Code, Opcode, Plan, RegionKind};
-use exact_runner::vm::{self, Demand, Env, Outcome, Read, Trap};
-use std::cell::Cell;
+//! Observe a failure load through the engine's committed frames.
+use contract::resolved_use::UseViews;
+use exact_core_engine::CoreEngine;
+use exact_plan::{Code, Opcode, Plan, RegionKind};
+use exact_runner::vm;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -35,114 +33,18 @@ impl Target {
     }
 }
 
-struct Observer<'a, 'p> {
-    node: &'a ResolvedNode<'a, 'p>,
-    target: Target,
-    hit: Cell<bool>,
-    depth: Cell<u8>,
-    remaining: Cell<u32>,
-}
-
-impl Demand for Observer<'_, '_> {
-    fn derive(&self, index: u32, env: &Env<'_>, pc: usize) -> Result<Outcome, Trap> {
-        let depth = self.depth.get();
-        if depth == 64 {
-            return Err(Trap::CallDepth { pc });
-        }
-        let row = env.plan.derives.get(index as usize).ok_or(Trap::Malformed { pc })?;
-        let (code, frames) = if let Some((_, code)) = self.node.argument(index) {
-            (code, self.node.caller_frames(env.frames))
-        } else {
-            (row.body, env.plan.owner_frames(env.frames, row.owner, |f| f.region))
-        };
-        let frames = frames.ok_or(Trap::BadScope { pc, depth: 0 })?;
-        let remaining = self.remaining.get().checked_sub(1).ok_or(Trap::CallLimit { pc })?;
-        self.remaining.set(remaining);
-        self.depth.set(depth + 1);
-        let result = vm::eval(env.plan.code(code), &Env { frames, ..*env }, &[]);
-        self.depth.set(depth);
-        let mut outcome = result?;
-        if !row.unsettled {
-            // The scene reads the settled value. Re-evaluation serves only to trace its loads.
-            outcome.value = env.derives[index as usize].clone().ok_or(Trap::Pending { pc })?;
-        }
-        Ok(outcome)
-    }
-
-    fn read(&self, (op, index): Read, env: &Env<'_>) {
-        let failed = match self.target {
-            Target::Resource(i) => {
-                env.failed_resources.get(i as usize).is_some_and(Option::is_some)
-            }
-            Target::Mutation(i) => {
-                env.failed_mutations.get(i as usize).is_some_and(Option::is_some)
-            }
-        };
-        if failed && self.target.reads(op, index) {
-            self.hit.set(true);
-        }
-    }
-}
-
-pub fn failure_read<S: Answering>(
-    engine: &mut Interim<S>,
+pub fn failure_read(
+    engine: &mut CoreEngine,
     target: Target,
     schema: crate::key::Schema,
 ) -> Result<bool, String> {
     let shown = schema.read(engine)?;
-    engine.read_development(|runner, plan, _| {
-        let views = UseViews::new(plan);
-        for node in shown.visible() {
-            let observed = runner
-                .read_at_site(node, |site, use_id, env| -> Result<bool, String> {
-                    let Some(view) = views.resolve(site, use_id) else { return Ok(false) };
-                    let observer = Observer {
-                        node: &view,
-                        target,
-                        hit: Cell::new(false),
-                        depth: Cell::new(0),
-                        remaining: Cell::new(65_536),
-                    };
-                    let env = Env { demand: Some(&observer), ..*env };
-                    let read = |code: Code, env: &Env<'_>| -> Result<bool, String> {
-                        observer.hit.set(false);
-                        match vm::eval(plan.code(code), env, &[]) {
-                            Ok(_) => Ok(observer.hit.get()),
-                            Err(Trap::CallLimit { .. } | Trap::CallDepth { .. }) => {
-                                Err("a failure view exceeds the verifier's derive-read bound"
-                                    .into())
-                            }
-                            Err(_) => Ok(false),
-                        }
-                    };
-                    for binding in view.bindings() {
-                        if binding.kind == BindingKind::Prop && binding.id == PropId::TestId as u16
-                        {
-                            continue;
-                        }
-                        if read(binding.expr, &env)? {
-                            return Ok(true);
-                        }
-                    }
-                    for arm in view.arms().iter().rev() {
-                        let region = plan.region(plan.arm(arm.id).region);
-                        let Some(frames) = plan.owner_frames(env.frames, region.arm, |f| f.region)
-                        else {
-                            break;
-                        };
-                        if read(region.subject, &Env { frames, ..env })? {
-                            return Ok(true);
-                        }
-                    }
-                    Ok(false)
-                })
-                .transpose()?;
-            if observed == Some(true) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    })
+    let visible = shown.visible();
+    let (resource, mutation) = match target {
+        Target::Resource(index) => (Some(index as usize), None),
+        Target::Mutation(index) => (None, Some(index as usize)),
+    };
+    engine.failure_read(&visible, resource, mutation)
 }
 
 /// A literal test ID under the positive arm of a declared failure guard.

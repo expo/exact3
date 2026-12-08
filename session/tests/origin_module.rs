@@ -93,7 +93,7 @@ fn startup_refuses_files_and_symlinks_to_files_as_session_directories() {
     fs::write(&file, "keep this file").unwrap();
     std::os::unix::fs::symlink(&file, &link).unwrap();
     for dir in [&file, &link] {
-        let refusal = exact_session::start::<exact_engine_interim::Interim, _>(dir, || {
+        let refusal = exact_session::start::<exact_core_engine::CoreEngine, _>(dir, || {
             panic!("startup must refuse the path before preparing the engine")
         });
         assert!(matches!(refusal, Err(why) if why.contains("directory")));

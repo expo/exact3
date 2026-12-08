@@ -288,7 +288,8 @@ fn captured_scroll(arrangement: Arrangement) -> Verdict {
 
 fn back_between_reopens_on_session(plan: Vec<u8>) -> (String, String, String) {
     let dir = tempfile::tempdir().unwrap();
-    let Started::New(worker) = exact_session::embed(dir.path(), move || core(&plan)).unwrap()
+    let Started::New(worker) =
+        exact_session::embed(dir.path(), move || session_engine(&plan)).unwrap()
     else {
         panic!("expected a new session")
     };

@@ -281,6 +281,35 @@ pub(super) fn reproject<const DATA: bool, const ROUTES: bool, const SELECT: u32>
     }
 }
 
+#[cfg(feature = "development")]
+std::thread_local! {
+    static LAST_ROUTER_REFUSAL: core::cell::RefCell<Option<String>> = const { core::cell::RefCell::new(None) };
+}
+
+#[cfg(feature = "development")]
+pub(super) fn take_router_refusal() -> Option<String> {
+    LAST_ROUTER_REFUSAL.with(|slot| slot.borrow_mut().take())
+}
+
+#[cfg(feature = "development")]
+fn clear_router_refusal() {
+    LAST_ROUTER_REFUSAL.with(|slot| *slot.borrow_mut() = None);
+}
+
+#[cfg(feature = "development")]
+fn set_router_refusal(plan: &Plan, router: Option<exact_route::Router>) {
+    let reason = router.and_then(|router| {
+        let top = exact_route::top(&router)?;
+        let url = top.location();
+        let err = exact_engine_host::canonical_url(plan, Some(&url)).err()?;
+        Some(format!(
+            "the location table refuses `{url}` (route `{}`): {err}",
+            top.name
+        ))
+    });
+    LAST_ROUTER_REFUSAL.with(|slot| *slot.borrow_mut() = reason);
+}
+
 /// The router link an engine's session runs: the product's, and beside its check the
 /// location table's check of the visit a written router selects. A turn that writes a URL
 /// the table refuses (a repeated query parameter, a path parameter that encodes a
@@ -290,7 +319,14 @@ pub fn checked(routes: exact_core_plan::RouteLinks) -> exact_core_plan::RouteLin
     exact_core_plan::RouteLinks {
         location: Some(|plan, routes, value| {
             let spelling = routes.spelled(value, |router| spelled(plan, router));
-            spelling.is_some_and(|spelling| spelling.is_some())
+            let ok = spelling.is_some_and(|spelling| spelling.is_some());
+            #[cfg(feature = "development")]
+            if ok {
+                clear_router_refusal();
+            } else {
+                set_router_refusal(plan, routes.router(value));
+            }
+            ok
         }),
         ..routes
     }

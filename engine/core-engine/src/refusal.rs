@@ -10,9 +10,25 @@ pub struct ActionRefusal {
     pub action: Option<ActionsId>,
     pub error: ActionError,
     pub retry: bool,
+    #[cfg(feature = "development")]
+    pub detail: Option<String>,
 }
 
 impl ActionRefusal {
+    pub(super) fn new(action: Option<ActionsId>, error: ActionError, retry: bool) -> Self {
+        #[cfg(feature = "development")]
+        let detail = matches!(error, ActionError::RouterRefused)
+            .then(crate::routing::take_router_refusal)
+            .flatten();
+        Self {
+            action,
+            error,
+            retry,
+            #[cfg(feature = "development")]
+            detail,
+        }
+    }
+
     /// Format the recorded failure only when the host asks to display it.
     pub fn message(&self, plan: &Plan) -> String {
         if self.retry {
@@ -26,12 +42,15 @@ impl ActionRefusal {
                 },
             );
         }
+        #[cfg(feature = "development")]
+        if let Some(detail) = &self.detail {
+            return detail.clone();
+        }
         let detail = match &self.error {
             ActionError::Trap(trap @ Trap::Reader { .. }) => return trap.message(plan),
             ActionError::Trap(trap) => trap.message(plan),
-            ActionError::NonFiniteValue { name } => format!("the value of `{name}` is not finite"),
-            ActionError::NonFiniteDerive { name } => {
-                return format!("derive `{name}` holds a non-finite number")
+            ActionError::NonFiniteValue { name } | ActionError::NonFiniteDerive { name } => {
+                return format!("NonFiniteValue {{ name: {name:?} }}")
             }
             ActionError::SlotType { slot } => format!("the write to `{slot}` has the wrong type"),
             ActionError::ArgumentType { param, .. } => {
@@ -49,6 +68,7 @@ impl ActionRefusal {
 
 pub(super) enum Reason {
     Named(&'static str),
+    Message(String),
     Action(ActionRefusal),
 }
 
@@ -70,11 +90,7 @@ impl Reason {
             ActionError::Core(CoreVerdict::ResourceExhausted | CoreVerdict::Door(_))
         );
         (
-            Self::Action(ActionRefusal {
-                action,
-                error,
-                retry,
-            }),
+            Self::Action(ActionRefusal::new(action, error, retry)),
             if retry {
                 Verdict::Delayed
             } else {
@@ -97,6 +113,7 @@ impl Reason {
         }
         match self {
             Self::Named(key) => key,
+            Self::Message(_) => "reply.refused",
             Self::Action(action) if action.retry => "action.retry",
             Self::Action(action) => match action.error {
                 ActionError::Trap(exact_core_plan::Trap::NonFiniteSourceArgument { .. }) => {

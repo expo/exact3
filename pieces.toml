@@ -363,6 +363,7 @@ grow = [
   [8, "Guard iOS/no_std-unused bindings and helpers in core-plan and core-engine for zero -D warnings (LLP 1224.000 D1)."],
   [43, "Add opt-in CoreEngine portable_symbols publication seam, CoreEngine<false> surface no-ops, and exact-core-link plan_uses_images CLI (LLP 1224.000 D2)."],
   [571, "Move engine/origin onto CoreEngine via ActionHook and add CurrentResource, reachstart, measure/frame geometry, and direct port-fact overlay to core (Wave 5E-1c, LLP 1190 C10)."],
+  [3054, "Cut session, session/verify, trials/app-census, and apple/origin over to CoreEngine with canonical state encoding, dialog presentation, component-use expansion, write-source tracking, and development/verify hooks (Wave 5E-2, LLP 1190 C10)."],
 ]
 
 [[piece]]

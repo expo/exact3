@@ -124,6 +124,7 @@ fn binding_in<const SELECT: u32>(
         }
         (Lower::Paint(_), _) if SELECT & crate::STYLED != 0 => {
             let value = crate::literal_value(plan, binding)?;
+            let value = resolve_theme_literal(plan, links.theme, value);
             match styles?(plan, binding, &value)? {
                 crate::Declaration::Shadows(_) => {
                     Some(Binding::Paint(crate::paint::PaintField::Shadows))
@@ -144,7 +145,9 @@ fn binding_in<const SELECT: u32>(
             let value = match v {
                 Value::Bool(b) => styles::Literal::Bool(b),
                 Value::Number(n) => styles::Literal::Number(n),
-                Value::Str(s) if id == StylePropId::COLOR => {
+                Value::Str(s)
+                    if id == StylePropId::COLOR || links.theme.is_some_and(|t| t.contextual) =>
+                {
                     let named = links.theme.and_then(|t| (t.colour)(plan, plan.str(s)));
                     styles::Literal::Str(named.unwrap_or(plan.str(s)))
                 }
@@ -153,7 +156,15 @@ fn binding_in<const SELECT: u32>(
             if let Some(v) = styles::value_in(id, value, names) {
                 return Some(Binding::Style(id, v));
             }
-            let original = crate::literal_value(plan, binding)?;
+            if id == StylePropId::FONT_FAMILY && links.theme.is_some_and(|t| t.contextual) {
+                if let styles::Literal::Str(s) = value {
+                    if let Some(idx) = crate::theme::font_family_stack(plan, s) {
+                        return Some(Binding::Linked(id, StyleValue::Keyword(idx)));
+                    }
+                }
+            }
+            let original =
+                resolve_theme_literal(plan, links.theme, crate::literal_value(plan, binding)?);
             // What the session's metric column decides: a metric the compiler named, or
             // a base length an author did.
             if let Some(value) = links
@@ -390,6 +401,19 @@ pub(super) fn scene<const SELECT: u32>(
     program
         .compile()
         .map_err(|e| format!("core descriptor: {e:?}"))
+}
+
+fn resolve_theme_literal(
+    plan: &Plan,
+    theme: Option<crate::ThemeLink>,
+    value: exact_plan::Value,
+) -> exact_plan::Value {
+    if let Some(theme) = theme.filter(|t| t.contextual) {
+        if let Some(resolved) = value.as_str().and_then(|name| (theme.colour)(plan, name)) {
+            return exact_plan::Value::str(resolved);
+        }
+    }
+    value
 }
 
 /// Parents precede children, with siblings in declared order on the validated plan.

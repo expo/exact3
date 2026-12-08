@@ -1160,6 +1160,9 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         };
         let (mut engine, mut books, mut seen) =
             ((self.make)()?, Books::new(), Revisions::default());
+        if let Some(generation) = self.engine.scene_generation() {
+            engine.restore_scene_generation(generation);
+        }
         let (mut taken, mut applied) = (None::<exact_engine_api::Acknowledgement>, None);
         let (mut mounts, mut shown) = (Vec::with_capacity(n), BTreeSet::new());
         for i in 0..=n {
@@ -1415,7 +1418,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                     _ => None,
                 });
             self.engine
-                .resize(resized.unwrap_or(exact_engine_interim::DEFAULT_VIEWPORT));
+                .resize(resized.unwrap_or(exact_engine_api::DEFAULT_VIEWPORT));
         }
         let refused = |e: String| Refused::new(Code::Malformed, format!("the scene: {e}"));
         let scene = self.engine.resolved().map_err(refused)?;

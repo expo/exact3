@@ -8,8 +8,8 @@ use crate::api::{Cited, Code, Commit, Handler, How, Input, Issued, Range, Record
 use crate::api::{Refused, Requested, Settled, Stated, Why, Written};
 use crate::state::MountKey;
 use crate::{Provenance, Resolved};
+use exact_core_engine::{Declaration, Detail};
 use exact_engine_api::{Cause, Event, Mounted, Question, Reply, Turn, Verdict};
-use exact_engine_interim::{Declaration, Detail};
 use std::collections::{HashMap, HashSet};
 
 /// What `why` answers today, for a refusal to name.
@@ -525,7 +525,7 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
         &mut self,
         all: &[Recorded],
         subject: &str,
-        excluded: Vec<exact_engine_interim::Exclusion>,
+        excluded: Vec<exact_core_engine::Exclusion>,
     ) -> Result<Why, String> {
         let mut declarations = vec![];
         for e in excluded {

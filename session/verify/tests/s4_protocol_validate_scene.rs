@@ -12,9 +12,9 @@
 //!   covered-route policy, and static quiet-scroll app-authoring advisory.
 
 use contract_validate::{validate_plan, validate_plan_with_mode, BodyVerdict};
+use exact_core_engine::{Compiled, CoreEngine};
 use exact_data_actor_api::{ActorDoor, ActorError, ActorResponsePredicate, DecodeBudget};
 use exact_engine_api::{Answered, Engine, Event, Question};
-use exact_engine_interim::{Compiled, Interim};
 use exact_module_door::lease::{Admission, HostCoordinatorRegistry};
 use exact_module_door::{
     Binding, CallOrigin, DoorError, ModuleDoor, PermissionState, SessionGrants, PROTOCOL_VIOLATION,
@@ -483,10 +483,10 @@ component CleanBtn
     std::fs::create_dir_all(&tmp_clean).unwrap();
     std::fs::write(tmp_clean.join("app.contract"), clean_src).unwrap();
     let compiled = Compiled::new(&tmp_clean.join("app.contract")).unwrap();
-    let mut engine = Interim::compiled(&compiled, 1).unwrap();
+    let mut engine = CoreEngine::compiled(&compiled, 1).unwrap();
     engine.open("/").unwrap();
     engine.resize(exact_engine_api::Viewport { width: 320.0, height: 240.0, font: 16.0 });
-    let read_snapshot = |eng: &mut Interim| -> exact_scene::Snapshot {
+    let read_snapshot = |eng: &mut CoreEngine| -> exact_scene::Snapshot {
         let tables = eng.walk().expect("walk").expect("root");
         let rev = exact_scene::Producer::new(1, 1)
             .expect("producer")
@@ -522,7 +522,7 @@ component OccludedBtn
     std::fs::create_dir_all(&tmp_occ).unwrap();
     std::fs::write(tmp_occ.join("app.contract"), occluded_src).unwrap();
     let compiled_occ = Compiled::new(&tmp_occ.join("app.contract")).unwrap();
-    let mut engine_occ = Interim::compiled(&compiled_occ, 2).unwrap();
+    let mut engine_occ = CoreEngine::compiled(&compiled_occ, 2).unwrap();
     engine_occ.open("/").unwrap();
     engine_occ.resize(exact_engine_api::Viewport { width: 320.0, height: 240.0, font: 16.0 });
     let target_node = match engine_occ.sync(Question::Find { test_id: "target".into() }) {

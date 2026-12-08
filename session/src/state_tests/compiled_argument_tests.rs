@@ -19,7 +19,7 @@ component Badge
 "#;
     std::fs::write(&entry, source).unwrap();
     let made = entry.clone();
-    let make = move || exact_engine_interim::Interim::new(&made, 7);
+    let make = move || exact_core_engine::CoreEngine::from_app(&made, 7);
     let mut state = State::new(
         make().unwrap(),
         Box::new(make),
@@ -58,7 +58,7 @@ component Badge
     let edited = state.checkpoint();
     let after = source.replace("label=\"b\", alpha=0.5", "label=\"c\", alpha=0.75");
     assert_eq!(std::fs::read_to_string(&entry).unwrap(), after);
-    let opacity = |state: &mut State<exact_engine_interim::Interim>, id: &str| {
+    let opacity = |state: &mut State<exact_core_engine::CoreEngine>, id: &str| {
         let Answer::Answered(Answered::Node(node)) = state
             .handle(Op::Sync(Question::Find { test_id: id.into() }))
             .unwrap()
@@ -93,11 +93,11 @@ component Badge
     assert_eq!(opacity(&mut state, "c"), None);
 }
 
-fn badge_state(source: &str) -> (tempfile::TempDir, State<exact_engine_interim::Interim>) {
+fn badge_state(source: &str) -> (tempfile::TempDir, State<exact_core_engine::CoreEngine>) {
     let app = tempfile::tempdir().unwrap();
     let entry = app.path().join("app.contract");
     std::fs::write(&entry, source).unwrap();
-    let make = move || exact_engine_interim::Interim::new(&entry, 1);
+    let make = move || exact_core_engine::CoreEngine::from_app(&entry, 1);
     let mut state = State::new(
         make().unwrap(),
         Box::new(make),
@@ -174,7 +174,7 @@ component App
 "#;
     std::fs::write(&entry, source).unwrap();
     let mounted_entry = entry.clone();
-    let make = move || exact_engine_interim::Interim::new(&mounted_entry, 1);
+    let make = move || exact_core_engine::CoreEngine::from_app(&mounted_entry, 1);
     let mut state = State::new(
         make().unwrap(),
         Box::new(make),
@@ -312,7 +312,7 @@ component App
     )
     .unwrap();
     let path = entry.clone();
-    let make = move || exact_engine_interim::Interim::new(&path, 1);
+    let make = move || exact_core_engine::CoreEngine::from_app(&path, 1);
     let mut state = State::new(
         make().unwrap(),
         Box::new(make),
@@ -471,7 +471,7 @@ component Badge
         std::fs::write(&entry, before).unwrap();
         std::fs::write(&caller, panel).unwrap();
         let path = entry.clone();
-        let make = move || exact_engine_interim::Interim::new(&path, 1);
+        let make = move || exact_core_engine::CoreEngine::from_app(&path, 1);
         let mut state = State::new(
             make().unwrap(),
             Box::new(make),
@@ -585,7 +585,7 @@ component Badge
         source.to_owned()
     };
     std::fs::write(&entry, source).unwrap();
-    let make = move || exact_engine_interim::Interim::new(&entry, 1);
+    let make = move || exact_core_engine::CoreEngine::from_app(&entry, 1);
     let mut state = State::new(
         make().unwrap(),
         Box::new(make),
@@ -672,7 +672,7 @@ component Panel
         )
         .unwrap();
         let mounted_entry = entry.clone();
-        let make = move || exact_engine_interim::Interim::new(&mounted_entry, 1);
+        let make = move || exact_core_engine::CoreEngine::from_app(&mounted_entry, 1);
         let mut state = State::new(
             make().unwrap(),
             Box::new(make),
@@ -781,7 +781,7 @@ component App
             source.push_str("      button \"Action\" testId=\"action\"\n");
         }
         std::fs::write(&entry, source).unwrap();
-        let make = move || exact_engine_interim::Interim::new(&entry, 1);
+        let make = move || exact_core_engine::CoreEngine::from_app(&entry, 1);
         let mut state = State::new(
             make().unwrap(),
             Box::new(make),
@@ -912,7 +912,7 @@ fn deleting_the_first_identical_declaration_stales_its_selection() {
     assert_stale_after_reopen(&mut state, &checkpoint, Stale::Declaration);
 }
 
-fn select_number(state: &mut State<exact_engine_interim::Interim>, node: u32) -> String {
+fn select_number(state: &mut State<exact_core_engine::CoreEngine>, node: u32) -> String {
     use exact_session_host::selection::{Query, Selection, Target};
     let Selection::Mounted(selected) = state.select(Query::Select(Target::Node(node))).unwrap()
     else {
@@ -924,7 +924,7 @@ fn select_number(state: &mut State<exact_engine_interim::Interim>, node: u32) ->
 }
 
 fn assert_stale_after_reopen(
-    state: &mut State<exact_engine_interim::Interim>,
+    state: &mut State<exact_core_engine::CoreEngine>,
     checkpoint: &str,
     reason: exact_session_host::selection::Stale,
 ) {
@@ -964,7 +964,7 @@ component App
     let one = "component Extra\n  view\n    column\n      text \"one\"\n";
     std::fs::write(&extra, one).unwrap();
     let mounted_entry = entry.clone();
-    let make = move || exact_engine_interim::Interim::new(&mounted_entry, 1);
+    let make = move || exact_core_engine::CoreEngine::from_app(&mounted_entry, 1);
     let mut state = State::new(
         make().unwrap(),
         Box::new(make),

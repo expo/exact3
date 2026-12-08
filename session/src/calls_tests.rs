@@ -5,10 +5,9 @@
 use crate::api::{Answer, Called, Op};
 use crate::state::State;
 use crate::test_driver::CompileMode::Development;
+use exact_core_engine::CoreEngine;
 use exact_engine_api::{Answered, Event, Question, Verdict};
-use exact_engine_calls::AppSources;
 use exact_engine_carrier::Adapter;
-use exact_engine_interim::{Calling, Interim};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::Arc;
@@ -37,17 +36,17 @@ fn app(name: &str) -> PathBuf {
         .join("../apps")
         .join(name)
 }
-fn make() -> Result<Calling<AppSources>, String> {
+fn make() -> Result<CoreEngine, String> {
     crate::calling(&app("caltrain"))
 }
-fn caltrain(seed: Option<Seed>) -> State<Calling<AppSources>> {
+fn caltrain(seed: Option<Seed>) -> State<CoreEngine> {
     let mut state = State::new(make().unwrap(), Box::new(make), None, "s".into());
     state.seed = seed;
     state
 }
 
 /// Answer what the state asks, on another thread, until it asks nothing: how many it asked.
-fn answer(state: &mut State<Calling<AppSources>>) -> usize {
+fn answer(state: &mut State<CoreEngine>) -> usize {
     let mut asked = 0;
     loop {
         let calls = state.take_asked();
@@ -78,7 +77,7 @@ fn answer(state: &mut State<Calling<AppSources>>) -> usize {
     }
 }
 
-fn node(state: &mut State<Calling<AppSources>>, test_id: &str) -> Result<u32, String> {
+fn node(state: &mut State<CoreEngine>, test_id: &str) -> Result<u32, String> {
     let find = Op::Sync(Question::Find {
         test_id: test_id.into(),
     });
@@ -87,14 +86,14 @@ fn node(state: &mut State<Calling<AppSources>>, test_id: &str) -> Result<u32, St
         other => Err(format!("{test_id}: {other:?}")),
     }
 }
-fn texts(state: &mut State<Calling<AppSources>>, test_id: &str) -> Result<Vec<String>, String> {
+fn texts(state: &mut State<CoreEngine>, test_id: &str) -> Result<Vec<String>, String> {
     let node = node(state, test_id)?;
     match state.handle(Op::Sync(Question::Text { node })) {
         Ok(Answer::Answered(Answered::Texts(texts))) => Ok(texts),
         other => Err(format!("{test_id}: {other:?}")),
     }
 }
-fn input(state: &mut State<Calling<AppSources>>, event: Event) -> Checked {
+fn input(state: &mut State<CoreEngine>, event: Event) -> Checked {
     let ran = state.handle(Op::Input(event));
     ensure!(
         matches!(ran, Ok(Answer::Verdict(Verdict::Accepted))),
@@ -102,7 +101,7 @@ fn input(state: &mut State<Calling<AppSources>>, event: Event) -> Checked {
     );
     Ok(())
 }
-fn calls(state: &mut State<Calling<AppSources>>) -> Vec<Called> {
+fn calls(state: &mut State<CoreEngine>) -> Vec<Called> {
     match state.handle(Op::Calls) {
         Ok(Answer::Calls(calls)) => calls,
         other => panic!("{other:?}"),
@@ -242,7 +241,7 @@ fn opened(
     app: &Path,
     name: &str,
     carrying: crate::Carrying,
-    calls: fn(&Interim, &Path) -> bool,
+    calls: fn(&CoreEngine, &Path) -> bool,
 ) -> (Answer, Vec<Called>) {
     let dir = std::env::temp_dir().join(format!("exact-calls-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -276,13 +275,13 @@ fn counted() -> (crate::Carrying, Arc<AtomicUsize>) {
     (carrying, asked)
 }
 
-fn by_plan(plain: &Interim, _: &Path) -> bool {
+fn by_plan(plain: &CoreEngine, _: &Path) -> bool {
     !plain.own_app_sources().is_empty()
 }
 
 /// Hello and notes have no app source: their sessions build the engine without calls and
 /// ask for no carrier, though each has a `data` directory.
-fn no_carrier_without_app_sources(tag: &str, calls: fn(&Interim, &Path) -> bool) -> Checked {
+fn no_carrier_without_app_sources(tag: &str, calls: fn(&CoreEngine, &Path) -> bool) -> Checked {
     for name in ["hello", "notes"] {
         let (carrying, asked) = counted();
         let (opened, listed) = opened(&app(name), &format!("{tag}-{name}"), carrying, calls);
@@ -303,14 +302,14 @@ fn an_app_without_app_sources_starts_no_carrier() {
 
 #[test]
 fn seeded_a_carrier_started_for_an_app_with_no_app_source() {
-    let by_crate = |_: &Interim, app: &Path| app.join("data").is_dir();
+    let by_crate = |_: &CoreEngine, app: &Path| app.join("data").is_dir();
     let refused = no_carrier_without_app_sources("crate", by_crate).unwrap_err();
     assert_eq!(refused, "hello asked for a carrier");
 }
 
 /// Caltrain without its data crate: the open passes, and each call fails naming its source
 /// and the fix, through the carrier `exact-session` builds.
-fn unanswered_names_its_source(tag: &str, calls: fn(&Interim, &Path) -> bool) -> Checked {
+fn unanswered_names_its_source(tag: &str, calls: fn(&CoreEngine, &Path) -> bool) -> Checked {
     let pid = std::process::id();
     let copy = std::env::temp_dir().join(format!("exact-caltrain-nodata-{tag}-{pid}"));
     let _ = std::fs::remove_dir_all(&copy);

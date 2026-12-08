@@ -54,6 +54,39 @@ fn bindings(p: &Plan, id: NodesId) -> impl Iterator<Item = BindingsRow> + '_ {
     p.node(id).bindings.iter().map(|b| p.binding(b))
 }
 
+/// Whether a virtualized list uses container insets, a non-block axis, or a window policy
+/// outside the windowed fast path (rendered eagerly on contextual hosts).
+pub(crate) fn fallback_eager(p: &Plan, id: NodesId) -> bool {
+    bindings(p, id).any(|b| {
+        if b.kind == BindingKind::Style
+            && b.id == StyleId::Display as u16
+            && crate::literal_value(p, &b).is_none_or(|v| v.as_str() != Some("block"))
+        {
+            return true;
+        }
+        if b.kind == BindingKind::Style && b.written {
+            let style = StyleId::from_bit(u32::from(b.id))
+                .map(|id| id.name())
+                .unwrap_or("");
+            if (style.starts_with("padding_") || matches!(style, "row_gap" | "column_gap"))
+                && !crate::literal_value(p, &b).is_some_and(|v| {
+                    v.as_number() == Some(0.) || matches!(v.as_str(), Some("0" | "0px" | "normal"))
+                })
+            {
+                return true;
+            }
+        }
+        [
+            PropId::ScrollStart,
+            PropId::ScrollRestoration,
+            PropId::KeepMounted,
+            PropId::EstimatedItemWidth,
+        ]
+        .iter()
+        .any(|&prop| option(&b, prop))
+    })
+}
+
 pub(crate) fn enabled(p: &Plan, id: NodesId) -> bool {
     p.node(id).node_type == NodeType::List as u8
         && bindings(p, id).any(|b| {
@@ -388,35 +421,38 @@ pub(super) fn inspect<const SELECT: u32>(
     {
         count("list.nested-window".into(), 1);
     }
-    for b in bindings(p, id) {
-        if b.kind == BindingKind::Style
-            && b.id == StyleId::Display as u16
-            && crate::literal_value(p, &b).is_none_or(|v| v.as_str() != Some("block"))
-        {
-            count("list.window-axis".into(), 1);
-        }
-        if b.kind == BindingKind::Style && b.written {
-            let style = StyleId::from_bit(u32::from(b.id))
-                .map(|id| id.name())
-                .unwrap_or("");
-            if (style.starts_with("padding_") || matches!(style, "row_gap" | "column_gap"))
-                && !crate::literal_value(p, &b).is_some_and(|v| {
-                    v.as_number() == Some(0.) || matches!(v.as_str(), Some("0" | "0px" | "normal"))
-                })
+    if !crate::theme::contextual(links) {
+        for b in bindings(p, id) {
+            if b.kind == BindingKind::Style
+                && b.id == StyleId::Display as u16
+                && crate::literal_value(p, &b).is_none_or(|v| v.as_str() != Some("block"))
             {
-                count("list.window-insets".into(), 1);
+                count("list.window-axis".into(), 1);
             }
-        }
-        if [
-            PropId::ScrollStart,
-            PropId::ScrollRestoration,
-            PropId::KeepMounted,
-            PropId::EstimatedItemWidth,
-        ]
-        .iter()
-        .any(|&id| option(&b, id))
-        {
-            count("list.window-policy".into(), 1);
+            if b.kind == BindingKind::Style && b.written {
+                let style = StyleId::from_bit(u32::from(b.id))
+                    .map(|id| id.name())
+                    .unwrap_or("");
+                if (style.starts_with("padding_") || matches!(style, "row_gap" | "column_gap"))
+                    && !crate::literal_value(p, &b).is_some_and(|v| {
+                        v.as_number() == Some(0.)
+                            || matches!(v.as_str(), Some("0" | "0px" | "normal"))
+                    })
+                {
+                    count("list.window-insets".into(), 1);
+                }
+            }
+            if [
+                PropId::ScrollStart,
+                PropId::ScrollRestoration,
+                PropId::KeepMounted,
+                PropId::EstimatedItemWidth,
+            ]
+            .iter()
+            .any(|&id| option(&b, id))
+            {
+                count("list.window-policy".into(), 1);
+            }
         }
     }
 }

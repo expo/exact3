@@ -13,29 +13,33 @@ use exact_core::style_ir::{StyleOperand, StylePropId as P, StyleRule, StyleValue
 use exact_core_eval::Trap;
 
 fn defaults(p: &Plan, id: NodesId, column: StyleColumn) -> Vec<(P, Value)> {
-    if column == StyleColumn::Terminal {
-        return Vec::new();
-    }
     let n = p.node(id);
     let Some(parent) = exact_core_regions::template::layout_parent(p, &n) else {
         return Vec::new();
     };
-    if p.node(parent).node_type != NodeType::List as u8
+    if p.node(parent).node_type != NodeType::List as u8 {
+        return Vec::new();
+    }
+    let written = |style| {
+        bindings(p, id).any(|b| b.written && b.kind == BindingKind::Style && b.id == style as u16)
+    };
+    let mut out = Vec::new();
+    if enabled(p, parent) && fallback_eager(p, parent) && !written(StyleId::FlexShrink) {
+        out.push((P::SHRINK, Value::Number(0.0)));
+    }
+    if column == StyleColumn::Terminal
         || !bindings(p, parent).any(|b| {
             option(&b, PropId::ListRows) && crate::literal_value(p, &b) == Some(Value::Bool(true))
         })
         || n.node_type == NodeType::TextInput as u8
         || n.node_type == NodeType::Control as u8 && !crate::sites::button(p, &n)
     {
-        return Vec::new();
+        return out;
     }
     let Some(inset) = crate::vocab::list_row_inset(column) else {
-        return Vec::new();
+        return out;
     };
-    let written = |style| {
-        bindings(p, id).any(|b| b.written && b.kind == BindingKind::Style && b.id == style as u16)
-    };
-    [
+    for (style, prop, v) in [
         (
             StyleId::PaddingLeft,
             P::PAD_LEFT,
@@ -47,16 +51,18 @@ fn defaults(p: &Plan, id: NodesId, column: StyleColumn) -> Vec<(P, Value)> {
             Value::Number(f64::from(inset)),
         ),
         (StyleId::BoxSizing, P::BOX_SIZING, Value::str("border-box")),
-    ]
-    .into_iter()
-    .filter(|(style, _, _)| !written(*style))
-    .map(|(_, prop, v)| (prop, v))
-    .collect()
+    ] {
+        if !written(style) {
+            out.push((prop, v));
+        }
+    }
+    out
 }
 
 pub(crate) fn rules(p: &Plan, id: NodesId, column: StyleColumn, out: &mut Vec<StyleRule>) {
     for (property, value) in defaults(p, id, column) {
         let v = match value {
+            Value::Number(n) if property == P::SHRINK => StyleValue::Factor((n as f32).to_bits()),
             Value::Number(n) => StyleValue::Length((n * 64.) as i32),
             _ => StyleValue::Keyword(1),
         };

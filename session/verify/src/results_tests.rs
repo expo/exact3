@@ -1,6 +1,6 @@
 use super::*;
 use crate::{child::Journal, urls::Projection};
-use exact_engine_interim::{Compiled, Interim};
+use exact_core_engine::{Compiled, CoreEngine};
 use std::time::Instant;
 
 #[path = "../tests/apps/call-data/src/lib.rs"]
@@ -49,7 +49,7 @@ fn arrivals_law(seed: Option<Seed>) -> Result<(), String> {
         let journal = Journal::default();
         let context = walk::Context::new("", &journal, &projection, plan);
         let opts = Options { depth: 1, budget: 1, seed, ..Options::default() };
-        let make = || Interim::compiled(&compiled, crate::SESSION);
+        let make = || CoreEngine::compiled(&compiled, crate::SESSION);
         let start = Instant::now();
         let walk = walk::walk(&make, &mut World::new(None), &["/".into()], &context, &opts)?;
         let w = &walk.results;
@@ -106,12 +106,7 @@ fn app_arrival_law(seed: Option<Seed>) -> Result<(), String> {
         let journal = Journal::default();
         let ctx = walk::Context::new("", &journal, &projection, plan);
         let opts = Options { depth: 1, budget: 1, seed, ..Options::default() };
-        let make = || {
-            exact_engine_interim::Calling::<exact_engine_calls::AppSources>::compiled(
-                &compiled,
-                crate::SESSION,
-            )
-        };
+        let make = || CoreEngine::compiled(&compiled, crate::SESSION);
         let answer = |_: &str, _: &[u8]| {
             Reply::Called(Ok(
                 exact_plan::Value::record(vec![exact_plan::Value::from("Loaded")]).to_bytes()

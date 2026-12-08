@@ -171,6 +171,12 @@ pub(super) struct Publisher {
     shown: RefCell<(Snapshot, Behind)>,
     /// How the deltas behind the shown snapshot are applied to it.
     settle: fn(&mut Behind, &mut Snapshot) -> Result<(), String>,
+    #[cfg(all(
+        feature = "development",
+        not(exact_core_no_std),
+        not(exact_core_product)
+    ))]
+    input_stamp: core::cell::Cell<bool>,
     /// Seed: the next change is refused as an encoding failure.
     #[cfg(test)]
     pub refuse: bool,
@@ -196,12 +202,25 @@ impl Publisher {
             flight: None,
             shown: RefCell::new((Snapshot::default(), Behind::default())),
             settle: Behind::each,
+            #[cfg(all(
+                feature = "development",
+                not(exact_core_no_std),
+                not(exact_core_product)
+            ))]
+            input_stamp: core::cell::Cell::new(false),
             #[cfg(test)]
             refuse: false,
         })
     }
     pub fn session(&self) -> u64 {
         self.session
+    }
+
+    #[cfg(not(exact_core_no_std))]
+    pub(super) fn set_generation(&mut self, generation: u32) {
+        if generation != 0 {
+            self.generation = generation;
+        }
     }
     /// Several deltas behind the shown snapshot are applied as the one change they make.
     pub fn fold_behind(mut self) -> Self {
@@ -301,12 +320,50 @@ impl Publisher {
         )
     }
 
+    #[cfg(all(
+        feature = "development",
+        not(exact_core_no_std),
+        not(exact_core_product)
+    ))]
+    pub(super) fn mark_input_stamp(&self) {
+        self.input_stamp.set(true);
+    }
+
+    #[cfg(all(
+        feature = "development",
+        not(exact_core_no_std),
+        not(exact_core_product)
+    ))]
+    pub(super) fn forget_input_stamp(&mut self) {
+        self.acknowledged = 0;
+        self.input_stamp.set(false);
+    }
+
+    #[cfg(all(
+        feature = "development",
+        not(exact_core_no_std),
+        not(exact_core_product)
+    ))]
+    pub(super) fn canonical_stamp(&self) -> (bool, bool, bool) {
+        (
+            self.acknowledged != 0 && self.acknowledged == self.revision,
+            self.flight.is_some(),
+            self.input_stamp.get(),
+        )
+    }
+
     fn publish(
         &mut self,
         roots: &[u32],
         change: Change<'_>,
         whole: bool,
     ) -> Result<Revision, String> {
+        #[cfg(all(
+            feature = "development",
+            not(exact_core_no_std),
+            not(exact_core_product)
+        ))]
+        self.input_stamp.set(true);
         let revision = (self.revision.checked_add(1))
             .ok_or("revision sequence exhausted; restart the session")?;
         let base = if whole { 0 } else { self.acknowledged };

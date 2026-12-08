@@ -1,6 +1,6 @@
 //! Select the app's carrier when a session needs a new engine.
 use super::*;
-use exact_engine_interim::Compiled;
+use exact_core_engine::Compiled;
 use origin::PreparedCollection;
 
 /// The session for the app directory `app`, keeping its state under `dir`, as
@@ -95,7 +95,7 @@ pub(super) fn start_process_app(
     );
 }
 
-pub(super) fn app_calls(plain: &Interim, _: &Path) -> bool {
+pub(super) fn app_calls(plain: &CoreEngine, _: &Path) -> bool {
     !plain.own_app_sources().is_empty()
 }
 
@@ -105,7 +105,7 @@ pub(super) fn start_chosen(
     app: &Path,
     (hosts, verifier, faults, data, mode): Chosen,
     carrying: Carrying,
-    calls: fn(&Interim, &Path) -> bool,
+    calls: fn(&CoreEngine, &Path) -> bool,
 ) -> Result<Started, String> {
     begin_prepared(Some(app), dir, hosts, move |app| {
         let carriers = carrying.into();
@@ -125,7 +125,7 @@ fn start_process(
     mode: CompileMode,
     carriers: AppCarriers,
     plan: AppPlan,
-    calls: fn(&Interim, &Path) -> bool,
+    calls: fn(&CoreEngine, &Path) -> bool,
 ) {
     let app = begun.app.clone().expect("app session");
     drop(carriers.module);
@@ -149,27 +149,22 @@ fn start_process(
     };
     drop(map);
     let session = identity(&app);
-    let plain = match Interim::compiled(&compiled, session) {
+    let engine = match CoreEngine::compiled(&compiled, session) {
         Ok(engine) => engine,
         Err(e) => return ready.send(Err(e)).unwrap_or(()),
     };
     if let Err(why) = begun.prepare_dir() {
         return drop(ready.send(Err(why)));
     }
-    if !calls(&plain, &app) {
-        drop(compiled);
-        let _ = ready.send(Ok(()));
-        return begun.run(plain, Box::new(move || mode.engine(&app)), None);
-    }
-    drop(plain);
-    let engine = match Calling::<AppSources>::compiled(&compiled, session) {
-        Ok(engine) => engine,
-        Err(e) => return ready.send(Err(e)).unwrap_or(()),
-    };
+    let needs_calls = calls(&engine, &app);
     drop(compiled);
+    if !needs_calls {
+        let _ = ready.send(Ok(()));
+        return begun.run(engine, Box::new(move || mode.engine(&app)), None);
+    }
     let carried = carry((carriers.process)(&app), begun.tell.clone());
     let _ = ready.send(Ok(()));
-    let make = move || Calling::<AppSources>::compiled(&mode.compiled(&app)?, identity(&app));
+    let make = move || mode.engine(&app);
     begun.run(engine, Box::new(make), Some(carried))
 }
 

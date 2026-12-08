@@ -298,7 +298,7 @@ impl PreparedCollection {
     }
 
     fn has_app_sources(&self) -> bool {
-        Interim::has_app_sources(self.compiled.plan.plan())
+        exact_core_plan::has_app_sources(self.compiled.plan.plan())
     }
 }
 
@@ -973,21 +973,10 @@ impl<D: Door> Resolved for Collected<D> {
 }
 
 impl<D: Door> Provenance for Collected<D> {
-    fn detail(&self, turn: u64) -> Option<exact_engine_interim::Detail> {
-        let d = self.engine.engine().detail(turn)?;
-        Some(exact_engine_interim::Detail {
-            target: d.target.clone(),
-            handler: d.handler.clone(),
-            old: d.old.clone(),
-            refusal: d.refusal.clone(),
-        })
+    fn detail(&self, turn: u64) -> Option<exact_core_engine::Detail> {
+        self.engine.engine().detail(turn).cloned()
     }
-    fn declared(&self, kind: exact_engine_interim::Declaration, name: &str) -> Option<String> {
-        let kind = match kind {
-            exact_engine_interim::Declaration::Slot => exact_core_engine::Declaration::Slot,
-            exact_engine_interim::Declaration::Resource => exact_core_engine::Declaration::Resource,
-            exact_engine_interim::Declaration::Action => exact_core_engine::Declaration::Action,
-        };
+    fn declared(&self, kind: exact_core_engine::Declaration, name: &str) -> Option<String> {
         self.engine
             .engine()
             .declared(kind, name)
@@ -1006,30 +995,10 @@ impl<D: Door> Provenance for Collected<D> {
         &self,
         at: &exact_session_host::SourcePosition,
     ) -> Option<exact_session_host::Located> {
-        let (place, sites, nodes) = self
-            .engine
-            .engine()
-            .mounted_at(&at.file, at.line, at.col?)?;
-        Some(exact_session_host::Located {
-            file: place.path,
-            range: place.range,
-            position: place.position,
-            sites,
-            nodes,
-        })
+        crate::provenance::mounted_at(self.engine.engine(), at)
     }
     fn enclosing_callers(&self, use_id: u32) -> Option<Vec<exact_session_host::selection::Place>> {
-        self.engine
-            .engine()
-            .enclosing_callers(use_id)?
-            .map(|(file, [start, end])| {
-                Some(exact_session_host::selection::Place {
-                    file: file.to_str()?.into(),
-                    start,
-                    end,
-                })
-            })
-            .collect()
+        crate::provenance::enclosing_callers(self.engine.engine(), use_id)
     }
     fn development_locations(&self) -> Option<crate::DevelopmentLocations<'_>> {
         self.engine.engine().development_locations()
@@ -1040,7 +1009,7 @@ impl<D: Door> Provenance for Collected<D> {
     fn scene(&self) -> Vec<exact_engine_api::Mounted> {
         self.engine.engine().scene()
     }
-    fn selection_scene(&self) -> Vec<exact_engine_interim::SelectionMount> {
+    fn selection_scene(&self) -> Vec<exact_core_engine::SelectionMount> {
         self.engine.engine().selection_scene()
     }
     fn located(&mut self, kind: u8, id: u64) -> Option<String> {
@@ -1048,20 +1017,8 @@ impl<D: Door> Provenance for Collected<D> {
         self.post_released();
         place.map(|p| p.to_string())
     }
-    fn excluded(&self, test_id: &str) -> Option<Vec<exact_engine_interim::Exclusion>> {
-        self.engine.engine().excluded(test_id).map(|list| {
-            list.into_iter()
-                .map(|e| exact_engine_interim::Exclusion {
-                    site: e.site,
-                    use_id: e.use_id,
-                    caller: e.caller,
-                    region: e.region,
-                    kind: e.kind,
-                    now: e.now,
-                    reads: e.reads,
-                })
-                .collect()
-        })
+    fn excluded(&self, test_id: &str) -> Option<Vec<exact_core_engine::Exclusion>> {
+        self.engine.engine().excluded(test_id)
     }
 }
 

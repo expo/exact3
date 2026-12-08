@@ -69,12 +69,15 @@ fn seeded_multiple_refusals_are_all_counted() {
 #[test]
 fn seeded_link_omission_is_refused_by_name() {
     let p = contract::compile_path(&root().join("apps/notes/app.contract")).unwrap();
-    let mut links = Interim::required_links(&p.encode()).unwrap();
-    links.router = None;
-    let e = Interim::from_plan(&p.encode(), 1, Box::new(Fixed), DEFAULT_VIEWPORT, links)
-        .err()
-        .unwrap();
-    assert!(e.contains("router"));
+    let mut links = exact_core_link::dynamic(exact_core_plan::StyleColumn::Web);
+    links.routes = None;
+    let host = HostInputs {
+        viewport: DEFAULT_VIEWPORT,
+        platform: Box::new(Fixed),
+        column: exact_core_plan::StyleColumn::Web,
+    };
+    let e = CoreEngine::selected(p, 1, host, links).err().unwrap();
+    assert!(e.contains("router") || e.contains("routes"), "{e}");
     println!("seeded omitted router refused: {e}");
 }
 #[test]
@@ -125,7 +128,7 @@ fn a_source_only_fixture_counts_the_missing_manifest() {
             .filter(|(class, _)| {
                 class.starts_with(match stage {
                     "apple" => "manifest unavailable:",
-                    _ => "Cannot read app.json:",
+                    _ => "Cannot read app.json",
                 })
             })
             .map(|(_, finding)| finding["count"].as_u64().unwrap())

@@ -19,17 +19,16 @@ exact-module-doubles = { path = "../../modules/doubles" }
 exact-module-schema = { path = "../../modules/schema" }
 exact-static-web = { path = "../../web" }
 exact-style-api = { path = "../../engine/style/api" }
+exact-core-engine = { path = "../../engine/core-engine", features = ["development", "state-schema"] }
+exact-core-plan = { path = "../../engine/core-plan" }
 exact-diag = { path = "../../diag" }
 exact-engine-api = { path = "../../engine/api" }
-exact-engine-calls = { path = "../../engine/calls" }
 exact-engine-carrier = { path = "../../engine/carrier" }
-exact-engine-interim = { path = "../../engine/interim" }
 exact-kernel = { path = "../../kernel" }
 exact-plan = { path = "../../plan" }
 exact-route = { path = "../../route" }
 exact-runner = { path = "../../runner", features = ["observe"] }
 exact-scene = { path = "../../scene" }
-exact-scene-images = { path = "../../scene/images" }
 exact-session = { path = ".." }
 exact-session-host = { path = "../host" }
 exact-session-verify-api = { path = "api" }
@@ -40,4 +39,5 @@ sha2 = "0.10"
 [dev-dependencies]
 exact-apple-inputs = { path = "../../apple/inputs" }
 exact-apple-session = { path = "../../apple" }
+exact-core-link = { path = "../../engine/core-link" }
 caltrain-data = { path = "../../apps/caltrain/data" }

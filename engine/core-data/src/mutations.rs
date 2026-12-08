@@ -78,6 +78,33 @@ impl Mutation {
         }
         newest
     }
+
+    #[cfg(not(exact_core_no_std))]
+    pub(crate) fn canonical_encode(&self, ticket_map: &mut BTreeMap<u64, u64>, out: &mut Vec<u8>) {
+        out.extend_from_slice(&(self.active.len() as u64).to_le_bytes());
+        for (cap, _) in &self.active {
+            let next = ticket_map.len() as u64;
+            let mapped = *ticket_map.entry(cap.ticket()).or_insert(next);
+            out.extend_from_slice(&mapped.to_le_bytes());
+        }
+        out.extend_from_slice(&(self.waiting.len() as u64).to_le_bytes());
+        for pending in &self.waiting {
+            out.extend_from_slice(&pending.source.0.to_le_bytes());
+            out.push(u8::from(pending.work.is_ok()));
+        }
+        out.push(u8::from(self.follow));
+        out.push(u8::from(self.armed.is_some()));
+        out.push(u8::from(self.deferred));
+        match &self.failure {
+            None => out.push(0),
+            Some(f) => {
+                out.push(1);
+                let bytes = f.0.to_bytes();
+                out.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+                out.extend_from_slice(&bytes);
+            }
+        }
+    }
 }
 
 #[derive(Default)]

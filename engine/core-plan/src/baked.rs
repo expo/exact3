@@ -278,12 +278,41 @@ fn prepare_with<const SELECT: u32>(
                 continue;
             };
             if let Some(typed) = translate::linked_literal(p, &b, links) {
-                table.insert(prop, b.written, crate::literal_value(p, &b)?, typed)?;
+                let raw = crate::literal_value(p, &b)?;
+                if let Some(theme) = links.theme {
+                    let themed = (theme.themed)(
+                        p,
+                        exact_core::scene_delta::Field::Style(prop, b.written),
+                        raw.clone(),
+                    );
+                    if themed != raw {
+                        table.insert(prop, b.written, themed, typed)?;
+                    }
+                }
+                table.insert(prop, b.written, raw, typed)?;
             } else if translate::clears_literal(p, &b, links) {
-                if let Some(s) =
-                    crate::literal_value(p, &b).and_then(|v| v.as_str().map(str::to_owned))
-                {
-                    table.clears.entry((prop, b.written)).or_default().insert(s);
+                if let Some(raw) = crate::literal_value(p, &b) {
+                    if let Some(s) = raw.as_str() {
+                        table
+                            .clears
+                            .entry((prop, b.written))
+                            .or_default()
+                            .insert(s.to_owned());
+                    }
+                    if let Some(theme) = links.theme {
+                        let themed = (theme.themed)(
+                            p,
+                            exact_core::scene_delta::Field::Style(prop, b.written),
+                            raw,
+                        );
+                        if let Some(s) = themed.as_str() {
+                            table
+                                .clears
+                                .entry((prop, b.written))
+                                .or_default()
+                                .insert(s.to_owned());
+                        }
+                    }
                 }
             } else if node.arm.is_some() && crate::literal_value(p, &b).is_none() {
                 let unit = links.styles?;

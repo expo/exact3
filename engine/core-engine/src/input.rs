@@ -58,6 +58,27 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     Self: DataPath,
 {
+    pub(super) fn is_secure_slot(
+        &self,
+        session: &Session<DATA, SELECT>,
+        id: exact_core::SlotId,
+        site: exact_core_plan::Site,
+    ) -> bool {
+        if let Some(dynamic) = session.reader().get(id).and_then(|row| {
+            row.properties.carried().and_then(|set| {
+                match set.get(exact_core_plan::vocab::PropId::Type as u16) {
+                    Some(exact_core::scene_delta::columns::Value::Str(text)) => {
+                        text.try_string().ok()
+                    }
+                    _ => None,
+                }
+            })
+        }) {
+            return secure(Some(&dynamic));
+        }
+        secure(self.sites.control(site))
+    }
+
     /// The event types into a password field.
     pub(super) fn secure(&self, event: &Event) -> bool {
         let node = match event {
@@ -90,8 +111,8 @@ where
             return false;
         };
         let id = self.numbers.resolve(&session.reader(), node);
-        id.and_then(|id| self.sites.site(session.core(), id))
-            .is_some_and(|(_, site)| secure(self.sites.control(site)))
+        id.and_then(|id| self.sites.site(session.core(), id).map(|(_, s)| (id, s)))
+            .is_some_and(|(id, site)| self.is_secure_slot(session, id, site))
     }
 
     /// Each text and input value in the node's subtree, in displayed order. A text node
@@ -105,7 +126,7 @@ where
             .shown_texts(root, |id| match self.sites.site(session.core(), id) {
                 Some((Kind::Text, _)) => session.role(id)?.0.then_some(TextQuery::Text),
                 Some((Kind::Field, site)) => Some(TextQuery::Field {
-                    mask: secure(self.sites.control(site)).then_some(MASKED),
+                    mask: self.is_secure_slot(session, id, site).then_some(MASKED),
                 }),
                 Some((Kind::Progress, _)) => Some(TextQuery::Field { mask: None }),
                 _ => None,
@@ -393,17 +414,30 @@ where
             Err(error) => {
                 self.refused.push((
                     self.forgotten + self.turns.len() as u64,
-                    refusal::Reason::Action(ActionRefusal {
-                        action: session.handler(id, kind),
-                        retry: false,
+                    refusal::Reason::Action(ActionRefusal::new(
+                        session.handler(id, kind),
                         error,
-                    }),
+                        false,
+                    )),
                 ));
                 return Verdict::CommitRefused;
             }
         };
         let mut did_route_change = false;
+        let start_write = writes.len();
+        #[cfg(all(
+            feature = "development",
+            not(exact_core_no_std),
+            not(exact_core_product)
+        ))]
+        let mut write_pcs = Vec::with_capacity(changed.len());
         for slot in changed {
+            #[cfg(all(
+                feature = "development",
+                not(exact_core_no_std),
+                not(exact_core_product)
+            ))]
+            write_pcs.push(session.last_write_pc(slot));
             writes.push(journal::write(
                 &self.plan,
                 slot,
@@ -428,6 +462,12 @@ where
             Self::collect_window_commit(session, self.webpage_origin.as_deref());
         let surface_messages = Self::collect_surface_messages(session);
         self.publication.changed(false);
+        #[cfg(all(
+            feature = "development",
+            not(exact_core_no_std),
+            not(exact_core_product)
+        ))]
+        self.attach_write_sources(&mut writes[start_write..], &write_pcs);
         self.apply_window_commit(did_route_change, did_reset, opened_windows);
         self.surface_messages.extend(surface_messages);
         Verdict::Accepted
@@ -534,17 +574,30 @@ where
             Err(error) => {
                 self.refused.push((
                     self.forgotten + self.turns.len() as u64,
-                    refusal::Reason::Action(ActionRefusal {
-                        action: session.handler(id, kind),
-                        retry: false,
+                    refusal::Reason::Action(ActionRefusal::new(
+                        session.handler(id, kind),
                         error,
-                    }),
+                        false,
+                    )),
                 ));
                 return Verdict::CommitRefused;
             }
         };
         let mut did_route_change = false;
+        let start_write = writes.len();
+        #[cfg(all(
+            feature = "development",
+            not(exact_core_no_std),
+            not(exact_core_product)
+        ))]
+        let mut write_pcs = Vec::with_capacity(changed.len());
         for slot in changed {
+            #[cfg(all(
+                feature = "development",
+                not(exact_core_no_std),
+                not(exact_core_product)
+            ))]
+            write_pcs.push(session.last_write_pc(slot));
             writes.push(journal::write(
                 &self.plan,
                 slot,
@@ -569,6 +622,12 @@ where
             Self::collect_window_commit(session, self.webpage_origin.as_deref());
         let surface_messages = Self::collect_surface_messages(session);
         self.publication.changed(false);
+        #[cfg(all(
+            feature = "development",
+            not(exact_core_no_std),
+            not(exact_core_product)
+        ))]
+        self.attach_write_sources(&mut writes[start_write..], &write_pcs);
         self.apply_window_commit(did_route_change, did_reset, opened_windows);
         self.surface_messages.extend(surface_messages);
         Verdict::Accepted
@@ -854,10 +913,46 @@ where
                 return self.scroll_window(id, motion, at.clamp(0., maximum), writes);
             }
         }
-        let (offset, maximum) = self
-            .numbers
-            .scroll(session.core(), id, apply)
-            .ok_or(Verdict::AppRefused)?;
+        let core = session.core();
+        let port = core.scroll_port(id).ok_or(Verdict::AppRefused)?;
+        let style = core.computed_style(id);
+        let horizontal = style.as_ref().is_some_and(|s| {
+            matches!(s.display, exact_core::style_ir::Display::Flex)
+                && matches!(s.flex_direction, exact_core::style_ir::FlexDirection::Row)
+        });
+        let padding_end =
+            style
+                .as_ref()
+                .map_or(0.0, |s| match s.padding[if horizontal { 1 } else { 2 }] {
+                    exact_core::style_ir::StyleValue::Length(units) => f64::from(units) / 64.0,
+                    _ => 0.0,
+                });
+        let reader = session.reader();
+        let order = reader.child_order(id);
+        let mut extent = 0.0f64;
+        for i in 0..order.len() {
+            if let Some(child) = order.get(i).and_then(|c| core.layout_output(c)) {
+                let edge = if horizontal {
+                    f64::from(child.rect.x + child.rect.width) / 64.0 - f64::from(port.left)
+                } else {
+                    f64::from(child.rect.y + child.rect.height) / 64.0 - f64::from(port.top)
+                };
+                extent = extent.max(edge);
+            }
+        }
+        let client = f64::from(if horizontal { port.width } else { port.height });
+        let computed_max = (extent + padding_end - client).max(0.0);
+        let maximum = if horizontal {
+            computed_max
+        } else {
+            computed_max.max(port.maximum)
+        };
+        let next = apply(self.numbers.scroll_offset(id), maximum);
+        if !next.is_finite() {
+            return Err(Verdict::AppRefused);
+        }
+        let offset = next.clamp(0.0, maximum);
+        self.numbers.remember_offset(id, offset);
         Ok(Some(ScrollPosition { offset, maximum }))
     }
 
@@ -1042,11 +1137,6 @@ where
             _ => Verdict::Dropped,
         }
     }
-}
-
-#[cfg(not(exact_core_no_std))]
-pub(super) fn is_secure_control(control: Option<&str>) -> bool {
-    secure(control)
 }
 
 fn secure(control: Option<&str>) -> bool {

@@ -8,11 +8,10 @@
 //! the shown tree in reading order, each node by depth, kind, flags, role, label and text.
 //! It is not shown to determine the engine's state (a resource's kept answer is not in it),
 //! so merging by it is not sound (LLP 1172.024 V2).
-use exact_engine_interim::{Answering, Interim};
+use exact_core_engine::CoreEngine;
 use exact_plan::Plan;
 use exact_scene as core;
-use exact_scene_images as images;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Outstanding HTTP work by ticket: method, URL, target and body.
 pub type Work = BTreeMap<u64, (String, String, String, Vec<u8>)>;
@@ -57,35 +56,21 @@ impl Schema {
         }
     }
 
-    pub fn read<S: Answering>(self, engine: &mut Interim<S>) -> Result<Snapshot, String> {
-        match self {
-            Self::Core => {
-                let tables = engine.walk()?.ok_or("the app has no root")?;
-                let revision = core::Producer::new(1, 1)?.next(tables)?;
-                let mut shown = core::Snapshot::default();
-                shown.apply(&revision.ok_or("the scene published nothing")?)?;
-                Ok(Snapshot::Core(shown))
-            }
-            Self::Images => engine.image_scene(|kernel, engine| {
-                let facts = engine.scene_facts();
-                let facts = images::Facts {
-                    visits: facts.visits,
-                    routes: facts.routes,
-                    ..Default::default()
-                };
-                let tables = images::walk(kernel, &facts)?;
-                let revision = images::Producer::new(1, 1)?.next(tables)?;
-                let mut shown = images::Snapshot::default();
-                shown.apply(&revision.ok_or("the image scene published nothing")?)?;
-                Ok(Snapshot::Images(shown))
-            })?,
-        }
+    pub fn read(self, engine: &mut CoreEngine) -> Result<Snapshot, String> {
+        let tables = engine.walk()?.ok_or("the app has no root")?;
+        let revision = core::Producer::new(1, 1)?.next(tables)?;
+        let mut shown = core::Snapshot::default();
+        shown.apply(&revision.ok_or("the scene published nothing")?)?;
+        Ok(match self {
+            Self::Core => Snapshot::Core(shown),
+            Self::Images => Snapshot::Images(shown, engine.image_nodes().into_iter().collect()),
+        })
     }
 }
 
 pub enum Snapshot {
     Core(core::Snapshot),
-    Images(images::Snapshot),
+    Images(core::Snapshot, BTreeSet<u32>),
 }
 
 #[derive(Default)]
@@ -109,10 +94,7 @@ struct Reads {
 impl Snapshot {
     pub fn visible(&self) -> Vec<u32> {
         match self {
-            Self::Core(shown) => {
-                shown.reading_order().into_iter().filter(|&n| !shown.inert(n)).collect()
-            }
-            Self::Images(shown) => {
+            Self::Core(shown) | Self::Images(shown, _) => {
                 shown.reading_order().into_iter().filter(|&n| !shown.inert(n)).collect()
             }
         }
@@ -127,72 +109,75 @@ impl Snapshot {
     ) -> Result<Surface, String> {
         let mut surface = Surface::default();
         let at = url.split('#').next().unwrap_or_default();
-        // Both generated schemas expose the same readers over their own typed rows.
-        macro_rules! read {
-            ($shown:ident, $scene:ident, $image_kind:expr) => {{
-                use $scene::{flag, Label, Text};
-                for (entry, shown_url) in $shown.entries() {
-                    #[cfg(test)]
-                    {
-                        surface.reads.entries += 1;
-                    }
-                    let (order, presentation) = (entry.order, entry.presentation);
-                    *text += &format!("entry {order} {presentation} {shown_url} {}\n", entry.route);
-                    if shown_url == at && entry.route != 0 {
-                        surface.route = Some(entry.route);
-                    }
-                }
-                append_state(text);
-                surface.scrolls = scrollable.into_iter().filter(|&n| !$shown.inert(n)).collect();
-                let order = $shown.all_reading_order();
-                #[cfg(test)]
-                let repeat = order.first().copied().filter(|_| REVISIT);
-                let nodes = order.into_iter();
-                #[cfg(test)]
-                let nodes = nodes.chain(repeat);
-                for node in nodes {
-                    #[cfg(test)]
-                    {
-                        surface.reads.nodes += 1;
-                    }
-                    let n = $shown.item(node).ok_or("a node in reading order has no record")?.node;
-                    let mut depth = 0;
-                    let mut at = node;
-                    while let Some(p) = $shown.parent(at) {
-                        (depth, at) = (depth + 1, p);
-                    }
-                    let role = $shown.role(node).map(|r| format!("{r:?}").to_lowercase());
-                    let role = role.unwrap_or_else(|| "absent".into());
-                    let label = $shown.row::<Label>(node).map(|(_, l)| l.as_str());
-                    let shows = $shown.row::<Text>(node).map(|(_, t)| t.as_str());
-                    let inert = $shown.inert(node);
-                    *text += &format!(
-                        "node {depth} {} {} {role} {label:?} {shows:?} {inert}\n",
-                        n.kind, n.flags
-                    );
-                    if Some(n.kind) == $image_kind {
-                        #[cfg(test)]
-                        {
-                            surface.reads.image_boxes += 1;
-                        }
-                        // Its role and label above give the name or decorative mark.
-                        let (x, y, w, h) = (n.x, n.y, n.width, n.height);
-                        *text += &format!("image box {x} {y} {w} {h}\n");
-                    }
-                    if n.flags & (flag::PRESSABLE | flag::EDITABLE) == 0 || inert {
-                        continue;
-                    }
-                    let name = $shown.name(node).unwrap_or_default();
-                    surface.controls.push(Control { node, role, name });
-                    if n.flags & flag::PRESSABLE != 0 && $shown.takes_input(node) {
-                        surface.presses.push(node);
-                    }
-                }
-            }};
+        let (shown, images) = match self {
+            Self::Core(shown) => (shown, None),
+            Self::Images(shown, images) => (shown, Some(images)),
+        };
+        use core::{flag, Authored, Label, Role, Text};
+        for (entry, shown_url) in shown.entries() {
+            #[cfg(test)]
+            {
+                surface.reads.entries += 1;
+            }
+            let (order, presentation) = (entry.order, entry.presentation);
+            *text += &format!("entry {order} {presentation} {shown_url} {}\n", entry.route);
+            if shown_url == at && entry.route != 0 {
+                surface.route = Some(entry.route);
+            }
         }
-        match self {
-            Self::Core(shown) => read!(shown, core, None),
-            Self::Images(shown) => read!(shown, images, Some(images::Kind::Image as u32)),
+        append_state(text);
+        surface.scrolls = scrollable.into_iter().filter(|&n| !shown.inert(n)).collect();
+        let order = shown.all_reading_order();
+        #[cfg(test)]
+        let repeat = order.first().copied().filter(|_| REVISIT);
+        let nodes = order.into_iter();
+        #[cfg(test)]
+        let nodes = nodes.chain(repeat);
+        for node in nodes {
+            #[cfg(test)]
+            {
+                surface.reads.nodes += 1;
+            }
+            let n = shown.item(node).ok_or("a node in reading order has no record")?.node;
+            let mut depth = 0;
+            let mut at = node;
+            while let Some(p) = shown.parent(at) {
+                (depth, at) = (depth + 1, p);
+            }
+            let is_image = images.is_some_and(|set| set.contains(&node));
+            let authored_role = shown.row::<Authored>(node).and_then(|(r, _)| Role::of(r.role));
+            let role = if is_image && authored_role.is_none() {
+                "image".into()
+            } else {
+                shown
+                    .role(node)
+                    .map(|r| format!("{r:?}").to_lowercase())
+                    .unwrap_or_else(|| "absent".into())
+            };
+            let label = shown.row::<Label>(node).map(|(_, l)| l.as_str());
+            let shows = shown.row::<Text>(node).map(|(_, t)| t.as_str());
+            let inert = shown.inert(node);
+            *text += &format!(
+                "node {depth} {} {} {role} {label:?} {shows:?} {inert}\n",
+                n.kind, n.flags
+            );
+            if is_image {
+                #[cfg(test)]
+                {
+                    surface.reads.image_boxes += 1;
+                }
+                // Its role and label above give the name or decorative mark.
+                let (x, y, w, h) = (n.x, n.y, n.width, n.height);
+                *text += &format!("image box {x} {y} {w} {h}\n");
+            }
+            if n.flags & (flag::PRESSABLE | flag::EDITABLE) == 0 || inert {
+                continue;
+            }
+            let name = shown.name(node).unwrap_or_default();
+            surface.controls.push(Control { node, role, name });
+            if n.flags & flag::PRESSABLE != 0 && shown.takes_input(node) {
+                surface.presses.push(node);
+            }
         }
         Ok(surface)
     }

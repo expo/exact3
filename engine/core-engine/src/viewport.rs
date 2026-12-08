@@ -6,21 +6,54 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     Self: DataPath,
 {
+    #[cfg(not(exact_core_no_std))]
+    pub(super) fn resize_recorded_viewport(
+        &mut self,
+        viewport: Viewport,
+        recorded: Option<Arrival>,
+    ) -> (Verdict, Option<Arrival>) {
+        if recorded.is_some_and(|at| {
+            !at.ms().is_finite() || at.ms() < 0. || at.ms() > exact_core_plan::MAX_CLOCK
+        }) {
+            return (Verdict::AppRefused, None);
+        }
+        let (verdict, arrival) = self.resize_viewport_at::<false>(viewport, None, recorded);
+        let verdict = if verdict == Verdict::Idle {
+            Verdict::Accepted
+        } else {
+            verdict
+        };
+        (
+            verdict,
+            (verdict == Verdict::Accepted).then_some(arrival).flatten(),
+        )
+    }
+
     pub(super) fn resize_viewport<const WITH_INSETS: bool>(
         &mut self,
         viewport: Viewport,
         insets: Option<[i32; 4]>,
     ) -> Verdict {
+        self.resize_viewport_at::<WITH_INSETS>(viewport, insets, None)
+            .0
+    }
+
+    fn resize_viewport_at<const WITH_INSETS: bool>(
+        &mut self,
+        viewport: Viewport,
+        insets: Option<[i32; 4]>,
+        recorded: Option<Arrival>,
+    ) -> (Verdict, Option<Arrival>) {
         if !WITH_INSETS {
             self.drain();
             self.resize_refused = None;
         }
         let (next, body) = match sample(viewport) {
             Ok(Some(sample)) => sample,
-            Ok(None) => return Verdict::AppRefused,
+            Ok(None) => return (Verdict::AppRefused, None),
             Err(key) => {
                 self.resize_refused = Some(key);
-                return Verdict::AppRefused;
+                return (Verdict::AppRefused, None);
             }
         };
         let points = [viewport.width, viewport.height];
@@ -36,8 +69,8 @@ where
             .links
             .styles
             .is_some_and(|style| style.insets.is_some());
-        if !viewport_changed && insets.is_none() {
-            return Verdict::Idle;
+        if !viewport_changed && insets.is_none() && recorded.is_none() {
+            return (Verdict::Idle, None);
         }
 
         if WITH_INSETS {
@@ -53,7 +86,10 @@ where
             dev.viewport = viewport;
         }
         #[cfg(not(exact_core_no_std))]
-        let live_now = self.read_live_now();
+        let live_now = match recorded {
+            Some(at) => Some(at.ms()),
+            None => self.read_live_now(),
+        };
         if let Some(session) = &mut self.session {
             #[cfg(not(exact_core_no_std))]
             if let Some(now) = live_now {
@@ -77,13 +113,13 @@ where
             session.set_change_key(None);
             if let Err(error) = resized {
                 let exact_core_plan::ActionError::Core(e) = error else {
-                    return Verdict::AppRefused;
+                    return (Verdict::AppRefused, None);
                 };
                 if let CoreVerdict::Refused(RefusalCause::Fault(CoreFault::LayoutRefused(key))) = e
                 {
                     self.resize_refused = Some(key);
                 }
-                return Verdict::CommitRefused;
+                return (Verdict::CommitRefused, None);
             }
             published = epoch != session.reader().epoch();
             let width_changed = ROUTES
@@ -114,10 +150,17 @@ where
         if let Some(values) = insets {
             self.insets = values;
         }
-        if viewport_changed || published || self.session.is_none() {
-            Verdict::Accepted
+        #[cfg(not(exact_core_no_std))]
+        let arrival = recorded.or_else(|| live_now.and_then(|t| Arrival::try_from(t).ok()));
+        #[cfg(exact_core_no_std)]
+        let arrival = {
+            let _ = recorded;
+            None
+        };
+        if viewport_changed || published || self.session.is_none() || recorded.is_some() {
+            (Verdict::Accepted, arrival)
         } else {
-            Verdict::Idle
+            (Verdict::Idle, None)
         }
     }
 

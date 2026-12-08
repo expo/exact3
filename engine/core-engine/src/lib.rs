@@ -34,7 +34,21 @@ pub use data::{Capability, DataPath};
     not(exact_core_no_std),
     not(exact_core_product)
 ))]
+mod canonical;
+#[cfg(all(
+    feature = "development",
+    not(exact_core_no_std),
+    not(exact_core_product)
+))]
+pub use canonical::{CanonicalCore, CanonicalCoreOptions};
+#[cfg(all(
+    feature = "development",
+    not(exact_core_no_std),
+    not(exact_core_product)
+))]
 mod development;
+#[cfg(all(exact_native, not(exact_core_no_std)))]
+mod dialogs;
 #[cfg(all(
     feature = "development",
     not(exact_core_no_std),
@@ -69,6 +83,8 @@ mod refusal;
 mod reorder;
 #[cfg_attr(exact_core_no_std, path = "stacking_absent.rs")]
 mod stacking;
+#[cfg(not(exact_core_no_std))]
+mod uses;
 mod viewport;
 pub use refusal::ActionRefusal;
 use viewport::{after, layout_refusal, release_room, sample};
@@ -153,6 +169,8 @@ pub struct CoreEngine<
 > {
     /// Shared with the session and the sites: the engine borrows nothing from its caller.
     plan: exact_core_plan::PlanRef,
+    #[cfg(not(exact_core_no_std))]
+    origin: Option<uses::PlanOrigin>,
     viewport: Constraints,
     dual_screen: bool,
     hinge: Option<exact_route::HingeRect>,
@@ -220,6 +238,8 @@ pub struct CoreEngine<
     held: (u64, u64),
     #[cfg(exact_native)]
     native_decision: exact_scene::NativeDecision,
+    #[cfg(all(exact_native, not(exact_core_no_std)))]
+    dialogs: dialogs::DialogState,
     #[cfg(test)]
     seed: Seed,
     /// Where set, each revision built from a delta's rows is compared with the revision the
@@ -339,6 +359,8 @@ where
         Ok(Self {
             plan: shared.clone(),
             #[cfg(not(exact_core_no_std))]
+            origin: None,
+            #[cfg(not(exact_core_no_std))]
             receiver: submit::Receiver::new(epoch.clone()),
             #[cfg(not(exact_core_no_std))]
             development_sites: None,
@@ -397,6 +419,8 @@ where
             held: (0, 0),
             #[cfg(exact_native)]
             native_decision: exact_scene::NativeDecision::default(),
+            #[cfg(all(exact_native, not(exact_core_no_std)))]
+            dialogs: dialogs::DialogState::default(),
             #[cfg(test)]
             seed: Seed::None,
             #[cfg(test)]
@@ -523,71 +547,8 @@ where
     pub fn action_refusal(&self, turn: u64) -> Option<&ActionRefusal> {
         match self.reason(turn)? {
             refusal::Reason::Action(action) => Some(action),
-            refusal::Reason::Named(_) => None,
+            refusal::Reason::Named(_) | refusal::Reason::Message(_) => None,
         }
-    }
-
-    /// Install the delivered plan's development site table; release products omit this call.
-    #[cfg(not(exact_core_no_std))]
-    pub fn development_sites(&mut self, bytes: &[u8]) -> Result<(), String> {
-        let encoded = self.plan.encode();
-        let table = sites::DevelopmentSites::read(bytes, &encoded)?;
-        self.development_sites = Some(table);
-        #[cfg(all(feature = "development", not(exact_core_product)))]
-        self.install_dev_table(bytes, &encoded)?;
-        Ok(())
-    }
-
-    /// Visit each live node's `(slot, host_id, test_id)` when the session or epoch moved past
-    /// `since`, returning the new `(session_id, epoch)`.
-    #[cfg(not(exact_core_no_std))]
-    pub fn test_identifiers(
-        &self,
-        since: Option<(u64, u64)>,
-        mut f: impl FnMut(u32, u32, &str),
-    ) -> Option<(u64, u64)> {
-        let session = self.session.as_ref()?;
-        let reader = session.reader();
-        let state = (self.scene.session(), reader.epoch());
-        if since == Some(state) {
-            return None;
-        }
-        session.for_each_test_identifier(|id, name| {
-            if let Some(number) = reader.number(id) {
-                f(id.slot, number, name);
-            }
-        });
-        Some(state)
-    }
-
-    /// Whether a text edit for this displayed field target is waiting in the input queue.
-    #[cfg(not(exact_core_no_std))]
-    pub fn field_edit_queued(&self, target: Target) -> bool {
-        let live_matches = || {
-            self.session.as_ref().is_none_or(|session| {
-                self.numbers
-                    .resolve(&session.reader(), target.node)
-                    .is_none_or(|id| id.generation == target.generation)
-            })
-        };
-        self.queue.iter().any(|item| match &item.event {
-            Event::Shown {
-                generation, input, ..
-            } => matches!(
-                input.as_ref(),
-                Event::Text { node, .. } if *node == target.node && *generation == target.generation
-            ),
-            Event::Text { node, .. } => *node == target.node && live_matches(),
-            Event::Observed { record, .. } => {
-                record.node == target.node
-                    && record.node_generation == target.generation
-                    && matches!(
-                        exact_scene::Observed::of(record.kind),
-                        Some(exact_scene::Observed::Value | exact_scene::Observed::Composition)
-                    )
-            }
-            _ => false,
-        })
     }
 
     /// The index the next recorded turn takes.
@@ -632,6 +593,7 @@ where
         self.record_dev_detail(index, None, None, write_count);
         #[cfg(not(exact_core_no_std))]
         if matches!(verdict, Verdict::Accepted | Verdict::CommitRefused) {
+            self.clock_arm.commit_arrival(arrival);
             self.retire_clock_arm();
         }
     }
@@ -832,14 +794,29 @@ where
                     .sites
                     .site(session.core(), id)
                     .ok_or(Verdict::AppRefused)?;
+                let decl = self
+                    .origin
+                    .as_ref()
+                    .map_or(site.declaration, |o| o.node(site.declaration).0 .0);
                 self.development_sites
                     .as_mut()
-                    .and_then(|sites| sites.node_site(site.declaration))
+                    .and_then(|sites| sites.node_site(decl))
                     .map(Answered::Site)
                     .ok_or(Verdict::AppRefused)
             }
             #[cfg(exact_core_no_std)]
             Question::Site { .. } => Err(Verdict::AppRefused),
+            #[cfg(all(
+                feature = "development",
+                not(exact_core_no_std),
+                not(exact_core_product)
+            ))]
+            Question::SetToken { name, value } => self.edit_design_token(name, value),
+            #[cfg(not(all(
+                feature = "development",
+                not(exact_core_no_std),
+                not(exact_core_product)
+            )))]
             Question::SetToken { .. } => Err(Verdict::AppRefused),
         }
     }
@@ -876,6 +853,11 @@ where
         } else {
             result
         }
+    }
+
+    #[cfg(not(exact_core_no_std))]
+    fn resize_recorded(&mut self, vp: Viewport, at: Option<Arrival>) -> (Verdict, Option<Arrival>) {
+        self.resize_recorded_viewport(vp, at)
     }
 
     fn acknowledge(&mut self, shown: Acknowledgement) -> Verdict {
@@ -1016,6 +998,8 @@ where
             self.covered_headers.clear();
         }
         self.session = Some(session);
+        #[cfg(all(exact_native, not(exact_core_no_std)))]
+        self.dialogs.clear_open();
         #[cfg(not(exact_core_no_std))]
         self.install_before_open_clock();
         self.url = canonical.clone();
@@ -1273,7 +1257,17 @@ where
             let retired = self.receiver.hold_text(&mut tables, &numbers, session);
             (tables, retired)
         };
+        #[cfg(all(exact_native, not(exact_core_no_std)))]
+        self.drain_dialog_commands();
         let next = self.scene.walked(tables)?;
+        #[cfg(all(exact_native, not(exact_core_no_std)))]
+        let next = match next {
+            Some(rev) => Some(rev),
+            None if self.has_pending_dialog_commands() => self.scene.effect_revision().ok(),
+            None => None,
+        };
+        #[cfg(all(exact_native, not(exact_core_no_std)))]
+        self.bind_dialog_revision(next.as_ref());
         self.numbers = numbers;
         self.last = Some(projection);
         let revision = next.as_ref().map(|r| r.header.revision);

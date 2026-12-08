@@ -2,8 +2,8 @@
 //! payload-bearing `enum`, Notes migration wire parity, and gated `Id<T>`
 //! orbit symmetry (LLP 1196 D2).
 
+use exact_core_engine::{Compiled, CoreEngine};
 use exact_engine_api::{Answered, Engine, Event, Question, Reply, Verdict};
-use exact_engine_interim::{Compiled, Interim};
 use exact_session_verify::api::{Evidence, Fact, Merge, Outcome};
 use exact_session_verify::symmetry::{analyze_file, canonicalize_orbit, OrbitState, OrbitValue};
 use std::path::Path;
@@ -146,14 +146,15 @@ component App
 fn notes_dual_carrier_and_noncanonical_string_wire_parity() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notes/app.contract");
     let compiled = Compiled::new(&root).expect("notes compiles");
-    let find_node =
-        |engine: &mut Interim, id: &str| match engine.sync(Question::Find { test_id: id.into() }) {
-            Ok(Answered::Node(Some(n))) => n,
-            other => panic!("missing {id}: {other:?}"),
-        };
+    let find_node = |engine: &mut CoreEngine, id: &str| match engine
+        .sync(Question::Find { test_id: id.into() })
+    {
+        Ok(Answered::Node(Some(n))) => n,
+        other => panic!("missing {id}: {other:?}"),
+    };
 
     // (i) Dual-carrier parity at /notes/1: reply {"id":1,"title":"Groceries"}, PATCH {"id":"1","title":"Groceries"}.
-    let mut engine = Interim::compiled(&compiled, 1).expect("boot");
+    let mut engine = CoreEngine::compiled(&compiled, 1).expect("boot");
     engine.open("/notes/1").expect("open /notes/1");
     let work = engine.take_work();
     let detail = work
@@ -182,7 +183,7 @@ fn notes_dual_carrier_and_noncanonical_string_wire_parity() {
     // (ii) Noncanonical string `/notes/01`: request URL is `.../notes/01`,
     // `Id<Note, number>(1) != Id<Note, string>("01")` so unedited Save sends NO PATCH,
     // and after typing an edit, PATCH goes to `.../notes/01` with `{"id":"01","title":"Edited"}`.
-    let mut engine01 = Interim::compiled(&compiled, 2).expect("boot 01");
+    let mut engine01 = CoreEngine::compiled(&compiled, 2).expect("boot 01");
     engine01.open("/notes/01").expect("open /notes/01");
     let work01 = engine01.take_work();
     let detail01 = work01
@@ -222,7 +223,7 @@ fn notes_dual_carrier_and_noncanonical_string_wire_parity() {
     assert_eq!(patch01.body.as_slice(), r#"{"id":"01","title":"Edited"}"#.as_bytes());
 
     // (iii) Non-finite numeric ID fails `conforms` admission at the runner seam.
-    let mut engine_bad = Interim::compiled(&compiled, 3).expect("boot bad");
+    let mut engine_bad = CoreEngine::compiled(&compiled, 3).expect("boot bad");
     engine_bad.open("/notes/1").expect("open");
     let detail_bad = engine_bad
         .take_work()
@@ -357,8 +358,8 @@ component App
     std::fs::create_dir_all(&tmp).unwrap();
     std::fs::write(tmp.join("app.contract"), url_escape_src).unwrap();
     let compiled = Compiled::new(&tmp.join("app.contract")).unwrap();
-    let mut e_short = Interim::compiled(&compiled, 10).unwrap();
-    let mut e_long = Interim::compiled(&compiled, 11).unwrap();
+    let mut e_short = CoreEngine::compiled(&compiled, 10).unwrap();
+    let mut e_long = CoreEngine::compiled(&compiled, 11).unwrap();
     e_short.open("/items/1").unwrap();
     e_long.open("/items/123456789").unwrap();
     let c_short = e_short.canonical(Default::default());
@@ -463,7 +464,7 @@ component App
     std::fs::write(tmp_elig.join("app.contract"), eligible_src).unwrap();
     let compiled_elig = Compiled::new(&tmp_elig.join("app.contract")).unwrap();
     let run_with_ids = |id1: &str, id2: &str, sid: u64| {
-        let mut engine = Interim::compiled(&compiled_elig, sid).expect("boot");
+        let mut engine = CoreEngine::compiled(&compiled_elig, sid).expect("boot");
         engine.open("/").expect("open /");
         let req = engine
             .take_work()
@@ -479,13 +480,13 @@ component App
             Verdict::Accepted
         );
         engine.run();
-        let find_node = |eng: &mut Interim, tid: &str| -> exact_engine_api::Node {
+        let find_node = |eng: &mut CoreEngine, tid: &str| -> exact_engine_api::Node {
             match eng.sync(Question::Find { test_id: tid.into() }) {
                 Ok(Answered::Node(Some(id))) => id,
                 other => panic!("missing {tid}: {other:?}"),
             }
         };
-        let status_text = |eng: &mut Interim| -> String {
+        let status_text = |eng: &mut CoreEngine| -> String {
             let status_id = find_node(eng, "status");
             match eng.sync(Question::Text { node: status_id }) {
                 Ok(Answered::Texts(mut ts)) if !ts.is_empty() => ts.remove(0),
@@ -546,7 +547,7 @@ fn notes_dropped_save_guards_are_caught() {
         std::fs::write(tmp.join("app.contract"), mutated).unwrap();
         std::fs::write(tmp.join("app.forma"), &forma).unwrap();
         let compiled = Compiled::new(&tmp.join("app.contract")).expect("mutated notes compiles");
-        let mut engine = Interim::compiled(&compiled, 30).expect("boot");
+        let mut engine = CoreEngine::compiled(&compiled, 30).expect("boot");
         engine.open("/notes/1").expect("open /notes/1");
         let detail = engine
             .take_work()

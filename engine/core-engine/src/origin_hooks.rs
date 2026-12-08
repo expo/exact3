@@ -30,7 +30,7 @@ impl CoreEngine {
         accounts: bool,
     ) -> Result<Self, String> {
         use exact_core_plan::{tabs, IMAGES, TABS};
-        let plan = plan.into_plan();
+        let (plan, origin) = uses::expand(plan.into_plan());
         let base = exact_core_link::dynamic(host.column);
         static ACCOUNT_SOURCES: exact_core_plan::SourceLinks = exact_core_plan::SOURCES
             .with_viewport()
@@ -44,10 +44,18 @@ impl CoreEngine {
             } else {
                 base.data
             },
+            theme: Some(exact_core_plan::FULL_THEME),
             property_mask,
             ..base
         };
-        Self::selected(plan, id, host, links)
+        let mut engine = Self::selected(plan, id, host, links)?;
+        engine.origin = origin;
+        Ok(engine)
+    }
+
+    /// Whether `plan` declares any app source rows needing a call carrier.
+    pub fn has_app_sources(plan: &Plan) -> bool {
+        exact_core_plan::has_app_sources(plan)
     }
 }
 
@@ -66,9 +74,14 @@ where
         self.session.is_some()
     }
 
-    /// The decoded plan this engine runs.
+    /// The decoded plan this engine runs (authored plan when shared components were expanded).
     pub fn plan(&self) -> &Plan {
-        &self.plan
+        self.origin.as_ref().map_or(&self.plan, |o| &o.authored)
+    }
+
+    /// Names of app sources declared on this plan that need a host call carrier.
+    pub fn own_app_sources(&self) -> Vec<String> {
+        exact_core_plan::app_sources(&self.plan)
     }
 
     /// Current committed elapsed session clock in milliseconds.
@@ -322,7 +335,7 @@ where
         let Some(node) = session.reader().number(slot) else {
             return Ok(None);
         };
-        let secure = input::is_secure_control(self.sites.control(site));
+        let secure = self.is_secure_slot(session, slot, site);
         let queued = self.post(Event::Text { node, text });
         let verdict = if queued == Verdict::Queued {
             self.run()
@@ -334,6 +347,218 @@ where
         } else {
             Err(verdict)
         }
+    }
+
+    /// Return all currently mounted scrollable (`List` or `ScrollView`) host node IDs in preorder.
+    pub fn scrollable(&self) -> Vec<u32> {
+        let Some(session) = self.session.as_ref() else {
+            return Vec::new();
+        };
+        let core = session.core();
+        let reader = session.reader();
+        let mut stack: Vec<_> = self.sites.roots.iter().copied().rev().collect();
+        let mut out = Vec::new();
+        while let Some(slot) = stack.pop() {
+            let is_scroll = self
+                .sites
+                .site(core, slot)
+                .filter(|(_, s)| s.declaration != exact_core_plan::lists::VIEW)
+                .is_some_and(|(_, s)| {
+                    let kind = self.plan.node(exact_plan::NodesId(s.declaration)).node_type;
+                    kind == exact_core_plan::vocab::NodeType::List as u8
+                        || kind == exact_core_plan::vocab::NodeType::ScrollView as u8
+                });
+            if is_scroll {
+                if let Some(host_id) = reader.number(slot) {
+                    out.push(host_id);
+                }
+            }
+            let order = reader.child_order(slot);
+            for i in (0..order.len()).rev() {
+                if let Some(child) = order.get(i) {
+                    stack.push(child);
+                }
+            }
+        }
+        out
+    }
+
+    /// Return all currently mounted image (`NodeType::Image`) host node IDs in preorder.
+    pub fn image_nodes(&self) -> Vec<u32> {
+        let Some(session) = self.session.as_ref() else {
+            return Vec::new();
+        };
+        let core = session.core();
+        let reader = session.reader();
+        let mut stack: Vec<_> = self.sites.roots.iter().copied().rev().collect();
+        let mut out = Vec::new();
+        while let Some(slot) = stack.pop() {
+            let is_image = self
+                .sites
+                .site(core, slot)
+                .filter(|(_, s)| s.declaration != exact_core_plan::lists::VIEW)
+                .is_some_and(|(_, s)| {
+                    self.plan.node(exact_plan::NodesId(s.declaration)).node_type
+                        == exact_core_plan::vocab::NodeType::Image as u8
+                });
+            if is_image {
+                if let Some(host_id) = reader.number(slot) {
+                    out.push(host_id);
+                }
+            }
+            let order = reader.child_order(slot);
+            for i in (0..order.len()).rev() {
+                if let Some(child) = order.get(i) {
+                    stack.push(child);
+                }
+            }
+        }
+        out
+    }
+
+    /// Replay a journaled event (preserving admitted observation generation mapping when active).
+    #[doc(hidden)]
+    pub fn replay_journal_event(
+        &mut self,
+        event: Event,
+        arrival: Option<Arrival>,
+        admitted_observation: bool,
+    ) -> Verdict {
+        #[cfg(exact_native)]
+        let (event, original_generation) = {
+            let mut event = event;
+            let generation = match &mut event {
+                Event::Observed { record, .. } if admitted_observation => Some(core::mem::replace(
+                    &mut record.generation,
+                    self.scene.snapshot().header.generation,
+                )),
+                _ => None,
+            };
+            (event, generation)
+        };
+        #[cfg(not(exact_native))]
+        let _ = admitted_observation;
+        let from = self.next_turn_index();
+        let verdict = self.replay_event(event, arrival);
+        #[cfg(exact_native)]
+        if let Some(generation) = original_generation {
+            for turn in self.turns_from_mut(from) {
+                if let Cause::Event(Event::Observed { record, .. }) = &mut turn.cause {
+                    record.generation = generation;
+                }
+            }
+        }
+        #[cfg(not(exact_native))]
+        let _ = from;
+        verdict
+    }
+
+    /// The scene document generation currently bound to this engine's publisher.
+    #[doc(hidden)]
+    pub fn scene_generation(&self) -> u32 {
+        self.generation
+    }
+
+    /// Preserve a session's scene document generation across journal replay before any
+    /// revision is published on the fresh engine.
+    #[doc(hidden)]
+    pub fn restore_scene_generation(&mut self, generation: u32) {
+        if generation == 0 {
+            return;
+        }
+        self.generation = generation;
+        #[cfg(not(exact_native))]
+        self.scene.set_generation(generation);
+        #[cfg(exact_native)]
+        if let Ok(scene) = Scene::new(self.scene.session(), generation) {
+            self.scene = scene;
+        }
+    }
+
+    /// Finalize journal replay, discarding any uncommitted dialog presentation state.
+    #[doc(hidden)]
+    pub fn finish_journal_replay(&mut self) -> bool {
+        #[cfg(exact_native)]
+        {
+            if self.dialogs.discard_replay() {
+                if let Ok(fresh) = self
+                    .receiver
+                    .epoch
+                    .construction(self.scene.session())
+                    .stamp
+                    .scene_generation()
+                {
+                    self.generation = fresh;
+                    if let Ok(scene) = Scene::new(self.scene.session(), fresh) {
+                        self.scene = scene;
+                    }
+                }
+                return true;
+            }
+            return false;
+        }
+        #[cfg(not(exact_native))]
+        false
+    }
+
+    /// Install the delivered plan's development site table; release products omit this call.
+    pub fn development_sites(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let encoded = self.plan().encode();
+        let table = sites::DevelopmentSites::read(bytes, &encoded)?;
+        self.development_sites = Some(table);
+        #[cfg(all(feature = "development", not(exact_core_product)))]
+        self.install_dev_table(bytes, &encoded)?;
+        Ok(())
+    }
+
+    /// Visit each live node's `(slot, host_id, test_id)` when the session or epoch moved past
+    /// `since`, returning the new `(session_id, epoch)`.
+    pub fn test_identifiers(
+        &self,
+        since: Option<(u64, u64)>,
+        mut f: impl FnMut(u32, u32, &str),
+    ) -> Option<(u64, u64)> {
+        let session = self.session.as_ref()?;
+        let reader = session.reader();
+        let state = (self.scene.session(), reader.epoch());
+        if since == Some(state) {
+            return None;
+        }
+        session.for_each_test_identifier(|id, name| {
+            if let Some(number) = reader.number(id) {
+                f(id.slot, number, name);
+            }
+        });
+        Some(state)
+    }
+
+    /// Whether a text edit for this displayed field target is waiting in the input queue.
+    pub fn field_edit_queued(&self, target: Target) -> bool {
+        let live_matches = || {
+            self.session.as_ref().is_none_or(|session| {
+                self.numbers
+                    .resolve(&session.reader(), target.node)
+                    .is_none_or(|id| id.generation == target.generation)
+            })
+        };
+        self.queue.iter().any(|item| match &item.event {
+            Event::Shown {
+                generation, input, ..
+            } => matches!(
+                input.as_ref(),
+                Event::Text { node, .. } if *node == target.node && *generation == target.generation
+            ),
+            Event::Text { node, .. } => *node == target.node && live_matches(),
+            Event::Observed { record, .. } => {
+                record.node == target.node
+                    && record.node_generation == target.generation
+                    && matches!(
+                        exact_scene::Observed::of(record.kind),
+                        Some(exact_scene::Observed::Value | exact_scene::Observed::Composition)
+                    )
+            }
+            _ => false,
+        })
     }
 }
 

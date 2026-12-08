@@ -127,11 +127,11 @@ fn assert_painted_copies(
         [yes_start, yes_start + yes.len()],
         [no_start, no_start + no.len()],
     ];
-    let mut engine = exact_engine_interim::Interim::new(&path, 1).unwrap();
+    let mut engine = exact_core_engine::CoreEngine::from_app(&path, 1).unwrap();
     engine.open("/").unwrap();
     for (id, flag) in [("first", true), ("second", false)] {
         let (node, arm, actual) = engine
-            .read_development(|runner, _, _| {
+            .read_snapshot_runner(|runner, _, _, runner_to_core| {
                 let node = runner
                     .kernel()
                     .node_by_key(runner.kernel().find_by_test_id(id)[0])
@@ -141,7 +141,8 @@ fn assert_painted_copies(
                 let arm = &payload["attribute_rows"][key]["arms"][0];
                 assert_eq!(arm["attribute"], attribute);
                 assert_eq!(arm["winner"][1], 34);
-                Ok((node, arm, winner(runner, node, &plan, &payload, arm)))
+                let core_node = runner_to_core.get(&node).copied().unwrap_or(node);
+                Ok((core_node, arm, winner(runner, node, &plan, &payload, arm)))
             })
             .unwrap();
         let style = json!(engine.style_trace_from(node, row.name(), &table).unwrap());
@@ -244,18 +245,19 @@ fn the_style_reader_checks_the_delivered_selection_envelope() {
     let path = tmp.0.join("app.contract");
     fs::write(&path, "component App\n  state flag = false\n  view\n    column gap=(flag ? 0 : 12) testId=\"subject\"\n").unwrap();
     let (_, mut table, _) = capture(&path);
-    let mut engine = exact_engine_interim::Interim::new(&path, 1).unwrap();
+    let mut engine = exact_core_engine::CoreEngine::from_app(&path, 1).unwrap();
     engine.open("/").unwrap();
     let node = engine
-        .read_development(|runner, _, _| {
-            Ok(runner
+        .read_snapshot_runner(|runner, _, _, runner_to_core| {
+            let id = runner
                 .kernel()
                 .node_by_key(runner.kernel().find_by_test_id("subject")[0])
                 .unwrap()
-                .id)
+                .id;
+            Ok(runner_to_core.get(&id).copied().unwrap_or(id))
         })
         .unwrap();
-    let read = |engine: &mut exact_engine_interim::Interim, bytes: &[u8]| {
+    let read = |engine: &mut exact_core_engine::CoreEngine, bytes: &[u8]| {
         engine.style_trace_from(node, StyleId::RowGap.name(), bytes)
     };
     assert_eq!(
@@ -393,16 +395,17 @@ fn corpus_sites_include_each_authored_literal_and_match_mounted_styles() {
         if urls.is_empty() {
             continue;
         }
-        let mut engine = exact_engine_interim::Interim::new(&path, 1).unwrap();
+        let mut engine = exact_core_engine::CoreEngine::from_app(&path, 1).unwrap();
         let mut found = BTreeSet::new();
         for url in *urls {
             engine
                 .open(url)
                 .unwrap_or_else(|e| panic!("{app} {url}: {e:?}"));
             let mounted = engine
-                .read_development(|runner, _, _| {
+                .read_snapshot_runner(|runner, _, _, runner_to_core| {
                     let mut rows = Vec::new();
                     for (node, _, _) in runner.sites_all() {
+                        let core_node = runner_to_core.get(&node).copied().unwrap_or(node);
                         for row in expected
                             .iter()
                             .map(|&(_, _, _, row)| row)
@@ -414,7 +417,7 @@ fn corpus_sites_include_each_authored_literal_and_match_mounted_styles() {
                             };
                             let selected = winner(runner, node, &plan, &payload, arm);
                             let (site, number) = authored(arm, row, selected);
-                            rows.push((node, site, selected, number));
+                            rows.push((core_node, site, selected, number));
                         }
                     }
                     Ok(rows)

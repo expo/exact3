@@ -4,11 +4,11 @@
 
 pub mod walk;
 
+use exact_core_engine::CoreEngine;
 use exact_engine_api::{
     Answered, CapabilityInfo, Engine, Event, Question, Refusal, Reply, Revision, Ticket, Turn,
     Verdict, Work,
 };
-use exact_engine_interim::Interim;
 use exact_session::api::{Answer, Op};
 use exact_session::client::Client;
 use serde_json::{json, Value};
@@ -21,7 +21,7 @@ pub fn app() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/notes")
 }
 
-pub fn interim() -> exact_engine_interim::Interim {
+pub fn interim() -> exact_core_engine::CoreEngine {
     exact_session::interim(&app()).expect("the notes app compiles")
 }
 
@@ -702,9 +702,9 @@ fn copy(from: &Path, to: &Path) {
     }
 }
 
-/// The interim engine for the notes app, except that it publishes `revision` at its first
+/// The engine for the notes app, except that it publishes `revision` at its first
 /// take and fails, by panicking, when asked for the test id `fail`.
-pub struct Stub(pub Interim, pub Option<Revision>);
+pub struct Stub(pub CoreEngine, pub Option<Revision>);
 
 impl Stub {
     pub fn new(revision: Option<Revision>) -> Result<Stub, String> {
@@ -806,10 +806,10 @@ impl exact_session::Resolved for Stub {
 }
 
 impl exact_session::Provenance for Stub {
-    fn detail(&self, turn: u64) -> Option<exact_engine_interim::Detail> {
+    fn detail(&self, turn: u64) -> Option<exact_core_engine::Detail> {
         self.0.detail(turn).cloned()
     }
-    fn declared(&self, kind: exact_engine_interim::Declaration, name: &str) -> Option<String> {
+    fn declared(&self, kind: exact_core_engine::Declaration, name: &str) -> Option<String> {
         exact_session::Provenance::declared(&self.0, kind, name)
     }
     fn place(&self, source: exact_engine_api::Source) -> Option<String> {
@@ -836,21 +836,21 @@ impl exact_session::Provenance for Stub {
     fn scene(&self) -> Vec<exact_engine_api::Mounted> {
         self.0.scene()
     }
-    fn selection_scene(&self) -> Vec<exact_engine_interim::SelectionMount> {
+    fn selection_scene(&self) -> Vec<exact_core_engine::SelectionMount> {
         self.0.selection_scene()
     }
     fn located(&mut self, kind: u8, id: u64) -> Option<String> {
         self.0.located(kind, id).map(|p| p.to_string())
     }
-    fn excluded(&self, test_id: &str) -> Option<Vec<exact_engine_interim::Exclusion>> {
+    fn excluded(&self, test_id: &str) -> Option<Vec<exact_core_engine::Exclusion>> {
         self.0.excluded(test_id)
     }
 }
 
 impl Engine for Stub {
-    type Capability = <Interim as Engine>::Capability;
+    type Capability = <CoreEngine as Engine>::Capability;
     fn info(capability: &Self::Capability) -> CapabilityInfo {
-        Interim::info(capability)
+        <CoreEngine as Engine>::info(capability)
     }
     fn post(&mut self, event: Event) -> Verdict {
         self.0.post(event)

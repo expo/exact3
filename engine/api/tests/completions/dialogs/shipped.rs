@@ -228,7 +228,8 @@ fn inert_press(mut host: Host) {
 fn journal_field(plan: &[u8], duplicate: bool) -> Result<(), String> {
     let dir = tempfile::tempdir().unwrap();
     let plan = plan.to_owned();
-    let Started::New(worker) = exact_session::embed(dir.path(), move || core(&plan)).unwrap()
+    let Started::New(worker) =
+        exact_session::embed(dir.path(), move || session_engine(&plan)).unwrap()
     else {
         panic!("expected a new session")
     };

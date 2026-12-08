@@ -27,6 +27,8 @@ pub(super) struct Sites<const SELECT: u32> {
     /// retained map.
     pub(super) stacking_written: crate::stacking::Written,
     plan: exact_core_plan::PlanRef,
+    #[cfg(feature = "development")]
+    unsupported_colours: Vec<(u32, &'static str, String)>,
     pub back_guards: bool,
     #[cfg(exact_canvas_images)]
     pub portable_symbols: bool,
@@ -151,6 +153,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             stacking,
             stacking_written: Default::default(),
             plan: shared.clone(),
+            #[cfg(feature = "development")]
+            unsupported_colours: crate::border::unsupported_colours(plan),
             back_guards: false,
             #[cfg(exact_canvas_images)]
             portable_symbols: false,
@@ -216,9 +220,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 (ty == NodeType::Control).then_some(UNNAMED_CONTROL)
             };
             exact_scene::kind_of(ty, control)
-                .or_else(|| {
-                    (plan.surface == "terminal" && ty == NodeType::Image).then_some(Kind::Box)
-                })
+                .or_else(|| matches!(ty, NodeType::Image | NodeType::Head).then_some(Kind::Box))
                 .ok_or(missing)?
         };
         #[cfg(exact_core_no_std)]
@@ -816,6 +818,18 @@ impl<const SELECT: u32> Sites<SELECT> {
         let computed_style = (SELECT & exact_core_plan::STYLED != 0)
             .then(|| core.computed_style(row.id))
             .flatten();
+        #[cfg(feature = "development")]
+        if !self.unsupported_colours.is_empty() {
+            if let Some((_, prop, raw)) = self
+                .unsupported_colours
+                .iter()
+                .find(|(decl, _, _)| *decl == site.declaration)
+            {
+                return Err(format!(
+                    "node {node} has an unsupported colour for {prop} ({raw:?}); add its colour record to the scene"
+                ));
+            }
+        }
         if let Some(style) = computed_style.as_ref() {
             let symbol = cfg!(exact_canvas_images)
                 && row
@@ -1397,6 +1411,8 @@ where
             if self.sites.submit {
                 self.receiver.refused.push(shown.revision);
             }
+            #[cfg(all(exact_native, not(exact_core_no_std)))]
+            self.clear_dialog_flight(shown);
         } else if self.scene.acknowledge(&shown).is_err() {
             return Verdict::OutOfOrder;
         }

@@ -132,6 +132,8 @@ pub trait Book {
         reads: &dyn Fn(usize) -> Option<RootReads<'a>>,
     ) -> Result<Box<dyn Any>, CoreFault>;
     fn install(&mut self, prepared: Box<dyn Any>, now: f64);
+    #[cfg(not(exact_core_no_std))]
+    fn canonical_encode(&self, omit_cached: bool, out: &mut Vec<u8>) -> BTreeMap<u64, u64>;
 }
 
 impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
@@ -571,5 +573,107 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Book
                 .expect("same source work book"),
             now,
         );
+    }
+
+    #[cfg(not(exact_core_no_std))]
+    fn canonical_encode(&self, omit_cached: bool, out: &mut Vec<u8>) -> BTreeMap<u64, u64> {
+        let mut ticket_map = BTreeMap::new();
+        out.extend_from_slice(&(self.resources.len() as u64).to_le_bytes());
+        for row in &self.resources {
+            out.push(u8::from(row.held.closed));
+            out.push(u8::from(row.held.unmounted));
+            if !omit_cached {
+                match &row.held.asked {
+                    None => out.push(0),
+                    Some(args) => {
+                        out.push(1);
+                        let bytes = Value::list(args.clone()).to_bytes();
+                        out.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+                        out.extend_from_slice(&bytes);
+                    }
+                }
+                match &row.held.answered {
+                    None => out.push(0),
+                    Some(args) => {
+                        out.push(1);
+                        let bytes = Value::list(args.clone()).to_bytes();
+                        out.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+                        out.extend_from_slice(&bytes);
+                    }
+                }
+            }
+            match row.held.active {
+                None => out.push(0),
+                Some(cap) => {
+                    out.push(1);
+                    let next = ticket_map.len() as u64;
+                    let mapped = *ticket_map.entry(cap.ticket()).or_insert(next);
+                    out.extend_from_slice(&mapped.to_le_bytes());
+                }
+            }
+            match &row.held.failure {
+                None => out.push(0),
+                Some(msg) => {
+                    out.push(1);
+                    out.extend_from_slice(&(msg.len() as u64).to_le_bytes());
+                    out.extend_from_slice(msg.as_bytes());
+                }
+            }
+            if let Some(family) = row.family() {
+                out.push(1);
+                family
+                    .live
+                    .canonical_encode(omit_cached, &mut ticket_map, out);
+            } else {
+                out.push(0);
+            }
+        }
+        out.extend_from_slice(&(self.mutations.len() as u64).to_le_bytes());
+        for mutation in &self.mutations {
+            mutation.canonical_encode(&mut ticket_map, out);
+        }
+        let mut live_keys: Vec<_> = self.live.keys().copied().collect();
+        live_keys.sort_unstable();
+        for ticket in live_keys {
+            let next = ticket_map.len() as u64;
+            ticket_map.entry(ticket).or_insert(next);
+        }
+        out.extend_from_slice(&(self.pending_failures.len() as u64).to_le_bytes());
+        for (target, _, failure) in &self.pending_failures {
+            match target {
+                Target::Resource(i) => {
+                    out.push(1);
+                    out.extend_from_slice(&(*i as u64).to_le_bytes());
+                }
+                Target::Member { family, id } => {
+                    out.push(2);
+                    out.extend_from_slice(&(*family as u64).to_le_bytes());
+                    out.extend_from_slice(&(*id as u64).to_le_bytes());
+                }
+                Target::Mutation { index, .. } => {
+                    out.push(3);
+                    out.extend_from_slice(&(*index as u64).to_le_bytes());
+                }
+            }
+            let bytes = failure.0.to_bytes();
+            out.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+            out.extend_from_slice(&bytes);
+        }
+        if let Some((at, due)) = self.due() {
+            out.push(1);
+            out.extend_from_slice(&at.to_bits().to_le_bytes());
+            let (tag, idx) = match due {
+                Due::Then(i) => (1u8, i as u64),
+                Due::Queue(i) => (2, i as u64),
+                Due::Timer(i) => (3, i as u64),
+                Due::Poll(i) => (4, i as u64),
+                Due::LiveTime => (5, 0),
+            };
+            out.push(tag);
+            out.extend_from_slice(&idx.to_le_bytes());
+        } else {
+            out.push(0);
+        }
+        ticket_map
     }
 }

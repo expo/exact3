@@ -1,6 +1,6 @@
 use super::*;
 use crate::{world::World, Options};
-use exact_engine_interim::{Compiled, Interim};
+use exact_core_engine::{Compiled, CoreEngine};
 use exact_session_verify_api::Merge;
 use std::time::Instant;
 
@@ -15,7 +15,7 @@ fn cold_open_law(seed: Option<Seed>) -> Result<(), String> {
     for budget in [1, 8] {
         let mut world = World::new(None);
         let options = Options { budget, merge: Merge::Path, seed, ..Options::default() };
-        let make = || Interim::compiled(&compiled, crate::SESSION);
+        let make = || CoreEngine::compiled(&compiled, crate::SESSION);
         let t = Instant::now();
         let w = walk::walk(&make, &mut world, &["/".into()], &context, &options)?;
         let states = w.walked.states;

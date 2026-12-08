@@ -49,6 +49,10 @@ impl Sites {
         self.nodes.insert(id, (row, control));
         Ok(())
     }
+
+    pub fn node(&self, id: SlotId) -> Option<NodesId> {
+        self.nodes.get(&id).map(|(row, _)| *row)
+    }
     pub fn handler(
         &self,
         p: &Plan,

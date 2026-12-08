@@ -356,7 +356,7 @@ where
         Ok(())
     }
 
-    fn current_viewport(&self) -> Viewport {
+    pub(super) fn current_viewport(&self) -> Viewport {
         if let Some(dev) = &self.dev {
             return dev.viewport;
         }
@@ -396,6 +396,19 @@ where
         if declaration == exact_core_plan::lists::VIEW {
             return None;
         }
+        let (orig_declaration, use_id) = match self.origin.as_ref() {
+            Some(origin) => {
+                let (n, u) = origin.node(declaration);
+                (n.0, u)
+            }
+            None => (declaration, None),
+        };
+        #[cfg(debug_assertions)]
+        if !self.plan().component_uses.is_empty() {
+            if let Some(dev) = self.dev.as_ref() {
+                dev.visits.set(dev.visits.get() + 1);
+            }
+        }
         let tokens = self
             .read_style_snapshot(node, |runner, _, runner_node, _| {
                 let style: Json =
@@ -410,18 +423,30 @@ where
             })
             .unwrap_or_default();
         let dev = self.dev.as_mut()?;
-        let source = dev.at_node(declaration)?;
-        let contract_revision = dev
-            .locations
-            .table
-            .contract_revision()
-            .filter(|_| false)
-            .map(str::to_owned);
+        let source = dev.at_node(orig_declaration)?;
+        let instance = use_id.and_then(|u| {
+            let (path, range) = dev.locations.uses.as_ref()?.get(ComponentUsesId(u))?;
+            let path = path.to_path_buf();
+            let source = intern_location(&path, range, &mut dev.files);
+            let file = dev
+                .files
+                .get(source.file as usize)
+                .and_then(|p| p.to_str())
+                .map(str::to_owned);
+            Some(exact_engine_api::ComponentUseSource {
+                use_id: u,
+                file,
+                source,
+            })
+        });
+        let contract_revision = instance
+            .as_ref()
+            .and_then(|_| dev.locations.table.contract_revision().map(str::to_owned));
         Some(Site {
             source,
             tokens,
             contract_revision,
-            instance: None,
+            instance,
         })
     }
 
@@ -489,20 +514,27 @@ where
         } else {
             (None, None)
         };
-        let old = self
-            .plan
-            .slots
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| s.owner.is_none())
-            .filter_map(|(i, s)| {
-                let val = session.slot(SlotsId(i as u32))?;
-                let mut text = String::new();
-                exact_core_plan::untyped(val, &mut text);
-                Some((self.plan.str(s.name).to_string(), text))
-            })
-            .collect();
+        let old = self.dev_snapshot_slots().unwrap_or_default();
         Some((target, handler, old))
+    }
+
+    pub(super) fn dev_snapshot_slots(&self) -> Option<Vec<(String, String)>> {
+        self.dev.as_ref()?;
+        let session = self.session.as_ref()?;
+        Some(
+            self.plan
+                .slots
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| s.owner.is_none())
+                .filter_map(|(i, s)| {
+                    let val = session.slot(SlotsId(i as u32))?;
+                    let mut text = String::new();
+                    exact_core_plan::untyped(val, &mut text);
+                    Some((self.plan.str(s.name).to_string(), text))
+                })
+                .collect(),
+        )
     }
 
     pub(super) fn record_dev_detail(
@@ -517,6 +549,7 @@ where
         }
         let refusal = self.reason(index).map(|reason| match reason {
             refusal::Reason::Named(key) => (*key).to_string(),
+            refusal::Reason::Message(msg) => msg.clone(),
             refusal::Reason::Action(action) => action.message(&self.plan),
         });
         if let Some(dev) = &mut self.dev {
@@ -532,6 +565,28 @@ where
         }
     }
 
+    pub(super) fn attach_write_sources(&mut self, writes: &mut [Write], pcs: &[Option<u64>]) {
+        let Some(dev) = self.dev.as_mut() else {
+            return;
+        };
+        for (write, pc) in writes.iter_mut().zip(pcs.iter()) {
+            let Some(raw) = *pc else {
+                continue;
+            };
+            let action = (raw >> 32) as u32;
+            let offset = raw & 0xffff_ffff;
+            let orig_action = self.origin.as_ref().map_or(action, |o| o.action(action));
+            let key = (u64::from(orig_action) << 32) | offset;
+            if let Some(site) = dev.locations.table.get(1, key) {
+                write.source = Some(intern_location(
+                    Path::new(&site.path),
+                    site.range,
+                    &mut dev.files,
+                ));
+            }
+        }
+    }
+
     pub(super) fn patch_dev_detail(
         &mut self,
         index: u64,
@@ -542,8 +597,9 @@ where
     ) {
         let writes: Vec<String> = self
             .turns
-            .last()
-            .filter(|t| t.index == index)
+            .iter()
+            .rev()
+            .find(|t| t.index == index)
             .map(|t| t.writes.iter().map(|w| w.slot.clone()).collect())
             .unwrap_or_default();
         let Some(dev) = &mut self.dev else {
@@ -585,7 +641,7 @@ where
             .dev
             .as_ref()
             .map_or(Path::new("."), |d| d.directory.as_path());
-        read(&self.plan, app)
+        read(self.plan(), app)
     }
 
     /// Read-only scene table projection of the live session, without mutating publication flight.
@@ -597,6 +653,13 @@ where
         let projection =
             self.sites
                 .project::<EDITS>(&session.style_reader(), &self.entries, &mut numbers)?;
+        #[cfg(debug_assertions)]
+        if let Some(dev) = self.dev.as_ref() {
+            dev.visits
+                .set(dev.visits.get() + projection.tables.items.len());
+        }
+        #[cfg(not(exact_native))]
+        self.scene.mark_input_stamp();
         Ok(Some(projection.tables))
     }
 
@@ -754,7 +817,7 @@ where
 
     /// The plain mount identities for a plan without shared uses.
     pub fn plain_mounts(&self) -> Option<Vec<(u64, Vec<String>)>> {
-        if !self.plan.component_uses.is_empty() {
+        if !self.plan().component_uses.is_empty() {
             return None;
         }
         Some(self.mounts::<false, _>(
@@ -795,13 +858,19 @@ where
             if let Some((_, site)) = self.sites.site(core, id) {
                 if site.declaration != exact_core_plan::lists::VIEW {
                     let node = self.numbers.held(id).or_else(|| reader.number(id));
-                    let site_id = u64::from(site.declaration);
+                    let (site_id, use_id) = match self.origin.as_ref() {
+                        Some(origin) => {
+                            let (orig, u) = origin.node(site.declaration);
+                            (u64::from(orig.0), u)
+                        }
+                        None => (u64::from(site.declaration), None),
+                    };
                     if keep(site_id) {
                         let keys = row_keys_for(core, id);
                         let test_id = row.properties.owned(StringProperty::TestId).ok().flatten();
                         out.push(read(
                             Mounted {
-                                use_id: None,
+                                use_id,
                                 site: site_id,
                                 keys: Some(keys),
                                 node,
@@ -830,7 +899,7 @@ where
     /// its path whose arm is inactive; none when the plan declares no such node.
     pub fn excluded(&self, test_id: &str) -> Option<Vec<Exclusion>> {
         let dev = self.dev.as_ref()?;
-        let plan = &*self.plan;
+        let plan = self.plan();
         let views = UseViews::new(plan);
         let declared: Vec<_> = views
             .nodes()
@@ -895,6 +964,22 @@ where
     }
 
     /// Build a read-only reference [`Runner`] synced to this engine's committed state and
+    /// pass `(runner, plan, core_to_runner, runner_to_core)` to `read`.
+    pub fn read_snapshot_runner<T>(
+        &self,
+        read: impl FnOnce(
+            &Runner<SnapshotSource>,
+            &Plan,
+            &HashMap<Node, Node>,
+            &HashMap<Node, Node>,
+        ) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let runner = self.snapshot_runner()?;
+        let (core_to_runner, runner_to_core) = self.node_bijection(&runner);
+        read(&runner, self.plan(), &core_to_runner, &runner_to_core)
+    }
+
+    /// Build a read-only reference [`Runner`] synced to this engine's committed state and
     /// map `node` (and any returned ancestor node ids) between [`CoreEngine`] and the runner.
     pub fn read_style_snapshot<T>(
         &self,
@@ -911,7 +996,7 @@ where
         let mapped = *core_to_runner
             .get(&node)
             .ok_or_else(|| format!("no node {node} is mounted"))?;
-        read(&runner, &self.plan, mapped, &|view| {
+        read(&runner, self.plan(), mapped, &|view| {
             runner_to_core.get(&view).copied().unwrap_or(view)
         })
     }
@@ -923,6 +1008,12 @@ where
             .ok_or("open a URL before reading development facts")?;
         let mut carried = Carried::default();
         carried.now_ms = session.now();
+        if let (Some(slot), Some((routes, value))) = (self.plan.router, session.route()) {
+            if let Some(router) = routes.router(value) {
+                carried.router =
+                    Some((self.plan.str(self.plan.slot(slot).name).to_owned(), router));
+            }
+        }
         for (i, slot) in self.plan.slots.iter().enumerate() {
             if slot.owner.is_none() {
                 if let Some(value) = session.slot(SlotsId(i as u32)) {
@@ -933,21 +1024,26 @@ where
             }
         }
         let failures: HashMap<String, String> = session.failed_resources().into_iter().collect();
-        let resources = self
-            .plan
-            .resources
-            .iter()
-            .map(|r| {
-                let name = self.plan.str(r.name);
-                if let Some(value) = session.resource_by_name(name) {
-                    ResourceSnap::Ready(value.clone())
-                } else if let Some(msg) = failures.get(name) {
-                    ResourceSnap::Failed(msg.clone())
-                } else {
-                    ResourceSnap::Pending
+        let mut resources = Vec::with_capacity(self.plan().resources.len());
+        for r in &self.plan().resources {
+            let name = self.plan().str(r.name);
+            let source = self.plan().str(r.source);
+            if let Some(msg) = failures.get(name) {
+                resources.push(ResourceSnap::Failed(msg.clone()));
+            } else if let Some(value) = session.resource_settled_value(name) {
+                if r.args.len == 0 {
+                    carried.resources.push((
+                        name.to_owned(),
+                        source.to_owned(),
+                        Vec::new(),
+                        value.clone(),
+                    ));
                 }
-            })
-            .collect();
+                resources.push(ResourceSnap::Ready(value.clone()));
+            } else {
+                resources.push(ResourceSnap::Pending);
+            }
+        }
         let vp = self.current_viewport();
         let viewport = exact_runner::Viewport {
             width: f64::from(vp.width),
@@ -960,8 +1056,10 @@ where
         let kernel =
             exact_kernel::Kernel::new(Box::new(exact_kernel::MonospaceMeasurer::default()));
         let launch = if self.url.is_empty() { "/" } else { &self.url };
+        let mut snap_plan = self.plan().clone();
+        snap_plan.fetches.clear();
         Runner::boot_carrying(
-            (*self.plan).clone(),
+            snap_plan,
             SnapshotSource { resources },
             kernel,
             &carried,
@@ -987,10 +1085,11 @@ where
                 if site.declaration != exact_core_plan::lists::VIEW {
                     if let Some(node) = self.numbers.held(id).or_else(|| reader.number(id)) {
                         let keys = row_keys_for(core, id);
-                        core_entries
-                            .entry((site.declaration, keys))
-                            .or_default()
-                            .push(node);
+                        let orig = self
+                            .origin
+                            .as_ref()
+                            .map_or(site.declaration, |o| o.node(site.declaration).0 .0);
+                        core_entries.entry((orig, keys)).or_default().push(node);
                     }
                 }
             }
@@ -1098,6 +1197,111 @@ fn format_core_key(identity: &str) -> String {
         flag.to_owned()
     } else {
         stripped.to_owned()
+    }
+}
+
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
+    CoreEngine<DATA, EDITS, ROUTES, SELECT>
+where
+    Self: DataPath,
+{
+    /// Replace only the design/theme publication of the running plan while preserving state
+    /// and mounted node identities. Refuses any structural plan change.
+    pub fn replace_design_plan(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let plan = Plan::decode(bytes).map_err(|e| e.to_string())?;
+        let (shared, origin) = uses::expand(exact_core_plan::PlanRef::new(plan));
+        let admitted = Admitted::<DATA, SELECT>::new(shared.clone(), self.links)?;
+        let mut sites = publication::Sites::new(shared.clone(), admitted.used(), self.links)?;
+        sites.roots = core::mem::take(&mut self.sites.roots);
+        sites.back_guards = self.sites.back_guards;
+        #[cfg(exact_canvas_images)]
+        {
+            sites.portable_symbols = self.sites.portable_symbols;
+        }
+        {
+            let session = self.session.as_mut().ok_or("open the app before editing")?;
+            session.replace_design_plan(shared.clone(), self.links, &sites.roots)?;
+        }
+        self.plan = shared;
+        self.origin = origin;
+        self.admitted = admitted;
+        self.sites = sites;
+        self.last = None;
+        self.publication.changed(true);
+        Ok(())
+    }
+
+    pub(super) fn edit_design_token(
+        &mut self,
+        name: String,
+        value: String,
+    ) -> Result<Answered, Verdict> {
+        let Some(dev) = self.dev.as_ref() else {
+            return Err(Verdict::AppRefused);
+        };
+        let entry = dev.directory.join("app.contract");
+        let development = dev.locations.uses.is_some();
+        let publish = |plan: Plan, map: SourceMap| -> Result<(), String> {
+            let bytes = plan.encode();
+            let (table_bytes, uses) = if map.captures_callers() {
+                (
+                    map.development_table_with_uses(&bytes, false)?,
+                    Some(map.component_locations()?),
+                )
+            } else {
+                (map.verification_table(&bytes)?, None)
+            };
+            let table = SourceMap::read_development_table(&table_bytes, &bytes)?;
+            self.replace_design_plan(&bytes)?;
+            if let Some(dev) = self.dev.as_mut() {
+                dev.locations = Rc::new(Locations { table, uses });
+            }
+            Ok(())
+        };
+        let edit = if development {
+            contract::forma_params::edit_design_token(&entry, &name, &value, publish)
+        } else {
+            contract::edit_design_token_for_verification(&entry, &name, &value, publish)
+        }
+        .map_err(|_| Verdict::AppRefused)?;
+        Ok(Answered::Texts(edit.changed_lines()))
+    }
+
+    /// Observe whether any visible host node in `visible` evaluates `FailedResource`/
+    /// `FailureResource` (for `resource`) or `FailedMutation`/`FailureMutation` (for `mutation`)
+    /// while that target is currently failed.
+    pub fn failure_read(
+        &self,
+        visible: &[u32],
+        resource: Option<usize>,
+        mutation: Option<usize>,
+    ) -> Result<bool, String> {
+        let Some(session) = self.session.as_ref() else {
+            return Ok(false);
+        };
+        let reader = session.reader();
+        let mut slots: Vec<_> = visible
+            .iter()
+            .filter_map(|&node| self.numbers.resolve(&reader, node))
+            .collect();
+        if slots.len() < visible.len() {
+            let mut numbers = self.numbers.clone();
+            let _ =
+                self.sites
+                    .project::<EDITS>(&session.style_reader(), &self.entries, &mut numbers);
+            slots = visible
+                .iter()
+                .filter_map(|&node| numbers.resolve(&reader, node))
+                .collect();
+        }
+        session.failure_read_target(&slots, resource, mutation)
+    }
+
+    /// Test-only helper for W1 seeded stamp-relation mutation: clears the acknowledged stamp.
+    #[doc(hidden)]
+    pub fn forget_input_stamp_for_test(&mut self) {
+        #[cfg(not(exact_native))]
+        self.scene.forget_input_stamp();
     }
 }
 

@@ -231,6 +231,11 @@ fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration>
             ColorValue::Fixed(c) => StyleValue::Color(c.0),
             ColorValue::LightDark(l, d) => StyleValue::ColorPair([l.0, d.0]),
             ColorValue::Role(id) if cfg!(not(target_os = "ios")) => StyleValue::ColorRole(id + 1),
+            ColorValue::Wide(_) => match patch.text_color.fallback() {
+                ColorValue::Fixed(c) => StyleValue::Color(c.0),
+                ColorValue::LightDark(l, d) => StyleValue::ColorPair([l.0, d.0]),
+                _ => return None,
+            },
             _ => return None,
         },
         K::PointerEvents => match patch.get(id) {

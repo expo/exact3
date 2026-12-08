@@ -1,16 +1,24 @@
 //! Read-only pipeline trial; counts plan sites, never repairs an app.
-use exact_engine_api::{Engine, Metrics, Platform};
-use exact_engine_interim::{Interim, DEFAULT_VIEWPORT};
+use exact_core_engine::{CoreEngine, HostInputs};
+use exact_engine_api::{Engine, Measurement, Metrics, StyledPlatform, DEFAULT_VIEWPORT};
 use exact_plan::{BindingKind, Code, Opcode, Plan, StrId};
+use exact_scene::text::AxisOffer;
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
 };
 struct Fixed;
-impl Platform for Fixed {
-    fn measure(&self, text: &str, size: f32, width: f32) -> Metrics {
-        let natural = text.chars().count() as f32 * size * 0.5;
+impl StyledPlatform for Fixed {
+    fn measure(&self, request: &Measurement<'_>) -> Metrics {
+        let size = request.runs.first().map_or(16., |r| r.style.font_size);
+        let chars: usize = request.runs.iter().map(|r| r.text.chars().count()).sum();
+        let width = match request.width {
+            AxisOffer::Definite(w) => w,
+            AxisOffer::MinContent => 0.,
+            AxisOffer::MaxContent => f32::INFINITY,
+        };
+        let natural = chars as f32 * size * 0.5;
         let lines = if width.is_finite() && width > 0. {
             (natural / width).ceil().max(1.)
         } else {
@@ -57,7 +65,7 @@ fn survey_mode(app: &Path, apple: bool) -> Value {
             let bytes = plan.encode();
             out["compiler"] = json!({"method":"compile_path_all", "counts":{}, "nodes":plan.nodes.len(), "bytes":bytes.len()});
             if apple || cfg!(test) {
-                let links = Interim::required_links(&bytes).unwrap();
+                let links = exact_runner::RunnerLinks::required(&plan);
                 let mut names = vec![];
                 let exact_runner::RunnerLinks {
                     requests: _,
@@ -72,7 +80,7 @@ fn survey_mode(app: &Path, apple: bool) -> Value {
                     surface_answer: _,
                     grants: _,
                     text_axes: _,
-                } = links.runner;
+                } = links;
                 macro_rules! fields { ($($f:ident),*) => { $(if links.$f.is_some() { names.push(stringify!($f)); })* }; }
                 fields!(
                     requests,
@@ -88,19 +96,17 @@ fn survey_mode(app: &Path, apple: bool) -> Value {
                     grants,
                     text_axes
                 );
+                let host = HostInputs {
+                    viewport: DEFAULT_VIEWPORT,
+                    platform: Box::new(Fixed),
+                    column: exact_core_plan::StyleColumn::Web,
+                };
                 let opened =
-                    Interim::from_plan(&bytes, 1, Box::new(Fixed), DEFAULT_VIEWPORT, links)
-                        .and_then(|mut e| {
-                            e.open("/").map_err(|e| format!("{e:?}"))?;
-                            if exact_apple_tool::selection::native(&plan, "Image") {
-                                exact_engine_images::ImageScene::new(1)?
-                                    .take(&mut e)
-                                    .map(|r| r.map(|r| format!("{:?}", r.header)))
-                            } else {
-                                e.take_revision()
-                                    .map(|r| r.map(|r| format!("{:?}", r.header)))
-                            }
-                        });
+                    CoreEngine::new_origin(plan.clone(), 1, host, false).and_then(|mut e| {
+                        e.open("/").map_err(|e| format!("{e:?}"))?;
+                        e.take_revision()
+                            .map(|r| r.map(|r| format!("{:?}", r.header)))
+                    });
                 let raw_boot = exact_runner::Runner::boot(
                     plan.clone(),
                     (),
@@ -172,17 +178,16 @@ fn survey_mode(app: &Path, apple: bool) -> Value {
     if app == root().join("apps/caltrain") {
         out["copied-data-probe"] = match caltrain::build() {
             Ok(baked) => {
-                let opened = Interim::from_plan(
-                    &baked.encode(),
-                    2,
-                    Box::new(Fixed),
-                    DEFAULT_VIEWPORT,
-                    Interim::required_links(&baked.encode()).unwrap(),
-                )
-                .and_then(|mut e| {
-                    e.open("/").map_err(|e| format!("{e:?}"))?;
-                    e.take_revision().map(|r| r.is_some())
-                });
+                let host = HostInputs {
+                    viewport: DEFAULT_VIEWPORT,
+                    platform: Box::new(Fixed),
+                    column: exact_core_plan::StyleColumn::Web,
+                };
+                let opened =
+                    CoreEngine::new_origin(baked.clone(), 2, host, false).and_then(|mut e| {
+                        e.open("/").map_err(|e| format!("{e:?}"))?;
+                        e.take_revision().map(|r| r.is_some())
+                    });
                 json!({"bake":"copied caltrain::build; not the host build path","bytes":baked.encode().len(),"first_scene":opened})
             }
             Err(e) => json!({"bake_refusal":public(&e.to_string())}),
@@ -570,7 +575,7 @@ fn audit(p: &Plan, map: &contract::SourceMap, app: &Path) -> Value {
             decl_loc(map, p.str(r.name)),
         );
     }
-    let links = Interim::required_links(&p.encode()).unwrap();
+    let links = exact_runner::RunnerLinks::required(p);
     for (name, missing) in [
         ("grants", links.grants.is_some()),
         ("text_axes", links.text_axes.is_some()),

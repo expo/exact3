@@ -811,7 +811,13 @@ fn prepare<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
                 continue;
             }
             let source = if let Some(v) = crate::literal_value(p, &b) {
-                parse(p, &b, &v).and_then(Op::from).map(Source::Fixed)
+                let resolved = v
+                    .as_str()
+                    .and_then(|name| crate::theme::any_token(p, name))
+                    .map(exact_plan::Value::str);
+                parse(p, &b, resolved.as_ref().unwrap_or(&v))
+                    .and_then(Op::from)
+                    .map(Source::Fixed)
             } else if BOUND {
                 choices::<ROWS>(p, &b, parse)
                     .map(|(choices, ops)| {

@@ -108,6 +108,10 @@ struct State {
     pending_direct_slots: Vec<(SlotsId, Value)>,
     #[cfg(not(exact_core_no_std))]
     geometry_frames: BTreeMap<String, [f64; 4]>,
+    #[cfg(not(exact_core_no_std))]
+    running_action: core::cell::Cell<Option<u32>>,
+    #[cfg(not(exact_core_no_std))]
+    last_write_pcs: core::cell::RefCell<Vec<(SlotsId, u64)>>,
 }
 impl State {
     fn columns<const SELECT: u32>(&self) -> Option<&'static crate::ColumnLink> {
@@ -971,37 +975,7 @@ impl<const DATA: bool> Scope for Image<'_, DATA> {
         args: &[Value],
         pc: usize,
     ) -> Result<Value, Trap> {
-        if matches!(op, exact_plan::Stdlib::Frame | exact_plan::Stdlib::Measure) {
-            let Some(id) = args.first().and_then(Value::as_str) else {
-                return Err(Trap::TypeMismatch {
-                    pc,
-                    op: Opcode::Call,
-                });
-            };
-            let answer = match self.state.geometry_frames.get(id) {
-                Some(&[x, y, w, h]) => alloc::vec![
-                    Value::Number(x),
-                    Value::Number(y),
-                    Value::Number(w),
-                    Value::Number(h),
-                    Value::Bool(false),
-                    Value::Bool(false),
-                ],
-                None => alloc::vec![
-                    Value::Number(0.0),
-                    Value::Number(0.0),
-                    Value::Number(0.0),
-                    Value::Number(0.0),
-                    Value::Bool(false),
-                    Value::Bool(true),
-                ],
-            };
-            return Ok(Value::record(answer));
-        }
-        Err(Trap::MissingCapability {
-            pc,
-            capability: "geometry",
-        })
+        hooks::eval_geometry(&self.state.geometry_frames, op, args, pc)
     }
     fn reads(&mut self) -> Option<&mut BTreeSet<usize>> {
         Some(&mut self.reads)
@@ -1117,6 +1091,13 @@ impl<const DATA: bool> Scope for Image<'_, DATA> {
             && self.context.owner_slot(slot.0).is_none()
         {
             return Err(Trap::BadScope { pc, depth: 0 });
+        }
+        #[cfg(not(exact_core_no_std))]
+        if let Some(action) = self.state.running_action.get() {
+            self.state
+                .last_write_pcs
+                .borrow_mut()
+                .push((slot, (u64::from(action) << 32) | pc as u64));
         }
         self.writes.push((slot, value));
         Ok(())

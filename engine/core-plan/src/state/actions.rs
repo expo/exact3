@@ -42,13 +42,18 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             scope.params = params;
             scope.allowed = Some((plan, row.writes));
             #[cfg(not(exact_core_no_std))]
+            {
+                state.last_write_pcs.borrow_mut().clear();
+                state.running_action.set(Some(id.0));
+            }
+            #[cfg(not(exact_core_no_std))]
             let hooked = state
                 .action_hook
                 .as_ref()
                 .filter(|h| h.borrow().markers(id).is_some())
                 .cloned();
             #[cfg(not(exact_core_no_std))]
-            if let Some(hook) = hooked {
+            let eval_result = if let Some(hook) = hooked {
                 let mut slot_values: Vec<Value> = state
                     .graph
                     .slots
@@ -63,7 +68,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
                 let mut extra_writes = Vec::new();
                 let mut extra_journal = Vec::new();
-                hook.borrow_mut()
+                let res = hook
+                    .borrow_mut()
                     .eval_marked(
                         plan,
                         id,
@@ -73,12 +79,21 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         &mut extra_writes,
                         &mut extra_journal,
                     )
-                    .map_err(ActionError::Trap)?;
-                scope.writes.extend(extra_writes);
-                scope.journal.extend(extra_journal);
+                    .map_err(ActionError::Trap);
+                if res.is_ok() {
+                    scope.writes.extend(extra_writes);
+                    scope.journal.extend(extra_journal);
+                }
+                res
             } else {
                 eval(state.run, &state.actions[id.0 as usize], plan, &mut scope)
-                    .map_err(ActionError::Trap)?;
+                    .map(drop)
+                    .map_err(ActionError::Trap)
+            };
+            #[cfg(not(exact_core_no_std))]
+            {
+                state.running_action.set(None);
+                eval_result?;
             }
             #[cfg(exact_core_no_std)]
             eval(state.run, &state.actions[id.0 as usize], plan, &mut scope)

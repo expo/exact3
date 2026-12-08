@@ -1,6 +1,6 @@
 //! S0 acceptance and W1 seeded-failure checks for `Merge::ExactState` (LLP 1196 D1a).
+use exact_core_engine::{CanonicalCoreOptions, Compiled, CoreEngine};
 use exact_engine_api::{Engine, Event, Reply};
-use exact_engine_interim::{Calling, CanonicalInterimOptions, Compiled, Interim};
 use exact_session_verify::api::{Evidence, Fact, Merge, Outcome, Receipt, Walked};
 use exact_session_verify::canonical::{
     scan_rust_statics_in_source, verify_closed_statics_inventory, CanonicalState, ExactStateIndex,
@@ -154,20 +154,16 @@ fn seeded_dropped_stamp_relation_detected_after_forget_input_stamp() {
         "component Toggle\n  state on = false\n  action flip\n    on = not on\n  view\n    column\n      text (on ? \"on\" : \"off\")\n      button \"Flip\" press=flip\n",
     );
     let compiled = Compiled::new(&app.path().join("app.contract")).unwrap();
-    let mut engine = Interim::compiled(&compiled, 1).unwrap();
+    let mut engine = CoreEngine::compiled(&compiled, 1).unwrap();
     engine.open("/").unwrap();
     let _ = engine.walk().unwrap();
-    let before = engine.canonical(CanonicalInterimOptions::default());
-    let before_omitted = engine.canonical(CanonicalInterimOptions {
-        omit_stamp_relation_seed: true,
-        ..Default::default()
-    });
+    let before = engine.canonical(CanonicalCoreOptions::default());
+    let before_omitted = engine
+        .canonical(CanonicalCoreOptions { omit_stamp_relation_seed: true, ..Default::default() });
     engine.forget_input_stamp_for_test();
-    let after = engine.canonical(CanonicalInterimOptions::default());
-    let after_omitted = engine.canonical(CanonicalInterimOptions {
-        omit_stamp_relation_seed: true,
-        ..Default::default()
-    });
+    let after = engine.canonical(CanonicalCoreOptions::default());
+    let after_omitted = engine
+        .canonical(CanonicalCoreOptions { omit_stamp_relation_seed: true, ..Default::default() });
     assert_ne!(before.bytes, after.bytes, "clearing Admission.stamp must change canonical state");
     assert_eq!(
         before_omitted.bytes, after_omitted.bytes,
@@ -206,9 +202,9 @@ fn post_unrelated_walk_replay_yields_byte_identical_canonical_state() {
         "component Cross\n  state n = 0\n  action inc\n    n = n + 1\n  view\n    column\n      text `${n}`\n      button \"Inc\" press=inc\n",
     );
     let compiled = Compiled::new(&app.path().join("app.contract")).unwrap();
-    let mut first = Interim::compiled(&compiled, 1).unwrap();
+    let mut first = CoreEngine::compiled(&compiled, 1).unwrap();
     first.open("/").unwrap();
-    let c1 = first.canonical(CanonicalInterimOptions::default());
+    let c1 = first.canonical(CanonicalCoreOptions::default());
 
     // Run an unrelated walk over Notes to advance cross-session counters (`ROLES_MADE`, etc.).
     let _ = verify(
@@ -219,9 +215,9 @@ fn post_unrelated_walk_replay_yields_byte_identical_canonical_state() {
     )
     .unwrap();
 
-    let mut second = Interim::compiled(&compiled, 1).unwrap();
+    let mut second = CoreEngine::compiled(&compiled, 1).unwrap();
     second.open("/").unwrap();
-    let c2 = second.canonical(CanonicalInterimOptions::default());
+    let c2 = second.canonical(CanonicalCoreOptions::default());
     assert_eq!(
         c1.bytes, c2.bytes,
         "canonical state must be byte-identical after unrelated walks advance global counters"
@@ -261,9 +257,9 @@ fn seeded_forced_hash_collision_preserves_signed_zero_and_replays_reciprocal_suf
 
     // Also confirm ExactStateIndex records collisions explicitly when digests collide.
     let compiled = Compiled::new(&app.path().join("app.contract")).unwrap();
-    let mut e1 = Interim::compiled(&compiled, 1).unwrap();
+    let mut e1 = CoreEngine::compiled(&compiled, 1).unwrap();
     e1.open("/").unwrap();
-    let mut e2 = Interim::compiled(&compiled, 1).unwrap();
+    let mut e2 = CoreEngine::compiled(&compiled, 1).unwrap();
     e2.open("/").unwrap();
     let exact_engine_api::Answered::Node(Some(neg_node)) =
         e2.sync(exact_engine_api::Question::Find { test_id: "negate".into() }).unwrap()
@@ -272,8 +268,8 @@ fn seeded_forced_hash_collision_preserves_signed_zero_and_replays_reciprocal_suf
     };
     assert_eq!(e2.post(Event::Press { node: neg_node }), exact_engine_api::Verdict::Queued);
     assert_eq!(e2.run(), exact_engine_api::Verdict::Accepted);
-    let s1 = CanonicalState::from_interim(e1.canonical(Default::default()), None, true);
-    let s2 = CanonicalState::from_interim(e2.canonical(Default::default()), None, true);
+    let s1 = CanonicalState::from_core(e1.canonical(Default::default()), None, true);
+    let s2 = CanonicalState::from_core(e2.canonical(Default::default()), None, true);
     assert_eq!(s1.digest, [0u8; 32]);
     assert_eq!(s2.digest, [0u8; 32]);
     assert_ne!(s1.bytes, s2.bytes, "+0.0 and -0.0 canonical bytes must differ");
@@ -301,8 +297,8 @@ fn seeded_hidden_cached_resource_refuses_to_merge() {
     );
     let compiled = Compiled::new(&app.path().join("app.contract")).unwrap();
 
-    let run_with = |code: i64| -> Calling<exact_engine_calls::AppSources> {
-        let mut engine = Calling::<exact_engine_calls::AppSources>::compiled(&compiled, 1).unwrap();
+    let run_with = |code: i64| -> CoreEngine {
+        let mut engine = CoreEngine::compiled(&compiled, 1).unwrap();
         engine.open("/").unwrap();
         let mut ans = FixedAnswer(code);
         for call in exact_engine_api::Calls::take_calls(&mut engine) {
@@ -315,13 +311,12 @@ fn seeded_hidden_cached_resource_refuses_to_merge() {
     let e1 = run_with(101);
     let e2 = run_with(202);
     // Visible UI is identical ("hidden"), but cached resource differs.
-    let c1 = e1.canonical(CanonicalInterimOptions::default());
-    let c2 = e2.canonical(CanonicalInterimOptions::default());
+    let c1 = e1.canonical(CanonicalCoreOptions::default());
+    let c2 = e2.canonical(CanonicalCoreOptions::default());
     assert_ne!(c1.bytes, c2.bytes, "hidden cached resource difference must NOT merge");
 
     // Seeded omission blinds the projection (W1 proof that resource projection is load-bearing).
-    let opts_omit =
-        CanonicalInterimOptions { omit_cached_resources_seed: true, ..Default::default() };
+    let opts_omit = CanonicalCoreOptions { omit_cached_resources_seed: true, ..Default::default() };
     let o1 = e1.canonical(opts_omit);
     let o2 = e2.canonical(opts_omit);
     assert_eq!(
@@ -338,11 +333,11 @@ fn seeded_collection_window_offset_refuses_to_merge() {
         "component Scroller\n  state items = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]\n  view\n    list virtualized=true height=64 width=120 estimated-item-height=32 testId=\"list\"\n      for item in items key=item\n        text `${item}`\n",
     );
     let compiled = Compiled::new(&app.path().join("app.contract")).unwrap();
-    let mut e1 = Interim::compiled(&compiled, 1).unwrap();
+    let mut e1 = CoreEngine::compiled(&compiled, 1).unwrap();
     e1.open("/").unwrap();
-    let c1 = e1.canonical(CanonicalInterimOptions::default());
+    let c1 = e1.canonical(CanonicalCoreOptions::default());
 
-    let mut e2 = Interim::compiled(&compiled, 1).unwrap();
+    let mut e2 = CoreEngine::compiled(&compiled, 1).unwrap();
     e2.open("/").unwrap();
     let scroll_node = *e2.scrollable().first().expect("list must be scrollable");
     assert_eq!(
@@ -354,7 +349,7 @@ fn seeded_collection_window_offset_refuses_to_merge() {
         exact_engine_api::Verdict::Queued
     );
     assert_eq!(e2.run(), exact_engine_api::Verdict::Accepted);
-    let c2 = e2.canonical(CanonicalInterimOptions::default());
+    let c2 = e2.canonical(CanonicalCoreOptions::default());
     assert_ne!(
         c1.bytes, c2.bytes,
         "collection scroll/window offset must distinguish canonical states"
@@ -369,15 +364,15 @@ fn seeded_performance_now_absolute_clock_refuses_to_merge() {
         "component Clocked\n  state seen = 0\n  action tick\n    seen = seen\n  task ticker mount\n    every(10, tick)\n  view\n    text `${seen}`\n",
     );
     let compiled = Compiled::new(&app.path().join("app.contract")).unwrap();
-    let mut e1 = Interim::compiled(&compiled, 1).unwrap();
+    let mut e1 = CoreEngine::compiled(&compiled, 1).unwrap();
     e1.open("/").unwrap();
-    let c1 = e1.canonical(CanonicalInterimOptions::default());
+    let c1 = e1.canonical(CanonicalCoreOptions::default());
 
-    let mut e2 = Interim::compiled(&compiled, 1).unwrap();
+    let mut e2 = CoreEngine::compiled(&compiled, 1).unwrap();
     e2.open("/").unwrap();
     assert_eq!(e2.post(Event::Clock { by_ms: Some(10.0) }), exact_engine_api::Verdict::Queued);
     assert_eq!(e2.run(), exact_engine_api::Verdict::Accepted);
-    let c2 = e2.canonical(CanonicalInterimOptions::default());
+    let c2 = e2.canonical(CanonicalCoreOptions::default());
     assert_ne!(
         c1.bytes, c2.bytes,
         "absolute runner clock now_ms must distinguish canonical states"
@@ -394,10 +389,10 @@ fn seeded_non_quiescent_boundary_and_opaque_surface_downgrade_to_tested() {
     let compiled = Compiled::new(&app.path().join("app.contract")).unwrap();
 
     // 1. Non-empty Ledger.queue (posted event not yet run).
-    let mut e_queue = Interim::compiled(&compiled, 1).unwrap();
+    let mut e_queue = CoreEngine::compiled(&compiled, 1).unwrap();
     e_queue.open("/").unwrap();
     assert_eq!(e_queue.post(Event::Back), exact_engine_api::Verdict::Queued);
-    let cq = e_queue.canonical(CanonicalInterimOptions::default());
+    let cq = e_queue.canonical(CanonicalCoreOptions::default());
     assert!(
         cq.boundary_violations.contains(&"Ledger.queue"),
         "expected Ledger.queue boundary violation, got {:?}",
@@ -405,10 +400,10 @@ fn seeded_non_quiescent_boundary_and_opaque_surface_downgrade_to_tested() {
     );
 
     // 2. Host.flight (take_revision without acknowledge).
-    let mut e_flight = Interim::compiled(&compiled, 1).unwrap();
+    let mut e_flight = CoreEngine::compiled(&compiled, 1).unwrap();
     e_flight.open("/").unwrap();
     let _ = e_flight.take_revision().unwrap();
-    let cf = e_flight.canonical(CanonicalInterimOptions::default());
+    let cf = e_flight.canonical(CanonicalCoreOptions::default());
     assert!(
         cf.boundary_violations.contains(&"Host.flight"),
         "expected Host.flight boundary violation, got {:?}",
@@ -468,9 +463,9 @@ fn canonical_projection_obeys_linear_work_law_at_8x_and_refuses_seeded_quadratic
     let measure = |n: usize, quadratic: bool| -> (usize, usize) {
         let app = make_app(n);
         let compiled = Compiled::new(&app.path().join("app.contract")).unwrap();
-        let mut engine = Interim::compiled(&compiled, 1).unwrap();
+        let mut engine = CoreEngine::compiled(&compiled, 1).unwrap();
         engine.open("/").unwrap();
-        let c = engine.canonical(CanonicalInterimOptions {
+        let c = engine.canonical(CanonicalCoreOptions {
             quadratic_rescan_seed: quadratic,
             ..Default::default()
         });
@@ -503,11 +498,11 @@ fn seeded_wide_color_and_nested_list_state_distinguished() {
         "component WideColor\n  state accent = false\n  action toggle\n    accent = not accent\n  view\n    column\n      text \"Hi\" color=(accent ? \"oklch(0.65 0.25 250)\" : \"oklch(0.65 0.25 140)\")\n      button \"Toggle\" testId=\"toggle\" press=toggle\n",
     );
     let compiled = Compiled::new(&app.path().join("app.contract")).unwrap();
-    let mut e1 = Interim::compiled(&compiled, 1).unwrap();
+    let mut e1 = CoreEngine::compiled(&compiled, 1).unwrap();
     e1.open("/").unwrap();
-    let c1 = e1.canonical(CanonicalInterimOptions::default());
+    let c1 = e1.canonical(CanonicalCoreOptions::default());
 
-    let mut e2 = Interim::compiled(&compiled, 1).unwrap();
+    let mut e2 = CoreEngine::compiled(&compiled, 1).unwrap();
     e2.open("/").unwrap();
     let exact_engine_api::Answered::Node(Some(btn)) =
         e2.sync(exact_engine_api::Question::Find { test_id: "toggle".into() }).unwrap()
@@ -516,7 +511,7 @@ fn seeded_wide_color_and_nested_list_state_distinguished() {
     };
     assert_eq!(e2.post(Event::Press { node: btn }), exact_engine_api::Verdict::Queued);
     assert_eq!(e2.run(), exact_engine_api::Verdict::Accepted);
-    let c2 = e2.canonical(CanonicalInterimOptions::default());
+    let c2 = e2.canonical(CanonicalCoreOptions::default());
     assert_ne!(
         c1.bytes, c2.bytes,
         "distinct wide colors (oklch) must produce distinct canonical bytes"

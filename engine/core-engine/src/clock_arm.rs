@@ -27,6 +27,13 @@ impl ClockArm {
         self.active = false;
     }
 
+    pub(super) fn commit_arrival(&mut self, arrival: Option<Arrival>) {
+        if let Some(at) = arrival {
+            let ms = at.ms();
+            self.last_arrival = Some(self.last_arrival.map_or(ms, |l| l.max(ms)));
+        }
+    }
+
     pub(super) fn owner(&self) -> Option<u64> {
         self.active.then_some(self.serial)
     }
@@ -107,9 +114,14 @@ where
 
     pub(super) fn clock_floor(&self) -> f64 {
         let now = self.session.as_ref().map_or(0., Session::now);
-        self.clock_arm
+        let committed = self
+            .clock_arm
             .last_arrival
-            .map_or(now, |last| last.max(now))
+            .map_or(now, |last| last.max(now));
+        self.queue
+            .iter()
+            .filter_map(|item| item.arrival.map(Arrival::ms))
+            .fold(committed, f64::max)
     }
 
     /// Read the live clock, clamped only against the committed session clock.
@@ -159,7 +171,6 @@ where
             return Verdict::QueueFull;
         }
         let arrival = Arrival::try_from(now_ms).ok();
-        self.clock_arm.last_arrival = Some(self.clock_floor().max(now_ms));
         self.queue.push_back(QueuedInput {
             arrival_ms: None,
             event: Event::Clock { by_ms: None },
@@ -207,6 +218,23 @@ where
                 let remaining = (end - session.now()).max(0.);
                 if remaining > 0. {
                     let _ = session.advance(remaining);
+                    let now_ms = session.now();
+                    let firing = ClockFiring {
+                        arm,
+                        now_ms,
+                        step: Some(ClockStep {
+                            scheduled_ms: None,
+                            by_ms: remaining,
+                        }),
+                        live: None,
+                        arrival,
+                    };
+                    self.record_with_arrival(
+                        Cause::ClockFired(Box::new(firing)),
+                        Verdict::Accepted,
+                        Vec::new(),
+                        arrival,
+                    );
                 }
             }
         }
@@ -232,7 +260,6 @@ where
         if self.queue.len() >= QUEUE_BOUND {
             return Verdict::QueueFull;
         }
-        self.clock_arm.last_arrival = Some(at_ms);
         self.push_input(event, false, false, Some(arrival), PostedOrder::Arrival)
     }
 
@@ -251,11 +278,7 @@ where
         let Ok(arrival) = Arrival::try_from(at_ms) else {
             return Verdict::AppRefused;
         };
-        let verdict = self.queue_shown(identity, revision, generation, input.into(), Some(arrival));
-        if verdict == Verdict::Queued {
-            self.clock_arm.last_arrival = Some(at_ms);
-        }
-        verdict
+        self.queue_shown(identity, revision, generation, input.into(), Some(arrival))
     }
 
     /// Replay a journaled event through ordinary dispatch and restore its recorded arrival.
@@ -315,10 +338,7 @@ where
                 None => (floor, PostedOrder::Untimed),
                 Some(s) if s.ms() > MAX_CLOCK => return Ok(Verdict::AppRefused),
                 Some(s) if s.ms() < floor_ms => (floor, PostedOrder::Worker(s.ms())),
-                Some(s) => {
-                    self.clock_arm.last_arrival = Some(s.ms());
-                    (Some(s), PostedOrder::Arrival)
-                }
+                Some(s) => (Some(s), PostedOrder::Arrival),
             }
         } else {
             match stamp {
@@ -346,17 +366,21 @@ where
         let mut arrival_ms = None;
         if arrival.is_none()
             && order == PostedOrder::Arrival
-            && self.clock.is_some()
             && !matches!(event, Event::Clock { .. })
         {
-            if !self.clock_arm.uncaptured_live || self.clock_arm.selected {
-                if let Some(now) = self.read_live_now() {
-                    let stamped = now.max(self.clock_floor());
-                    self.clock_arm.last_arrival = Some(stamped);
-                    arrival = Arrival::try_from(stamped).ok();
+            if self.clock.is_some() {
+                if !self.clock_arm.uncaptured_live || self.clock_arm.selected {
+                    if let Some(now) = self.read_live_now() {
+                        let stamped = now.max(self.clock_floor());
+                        arrival = Arrival::try_from(stamped).ok();
+                    }
+                } else if DATA && self.links.data.is_some_and(|links| links.has_schedule()) {
+                    arrival_ms = self.clock.as_mut().map(|sample| sample());
                 }
-            } else if DATA && self.links.data.is_some_and(|links| links.has_schedule()) {
-                arrival_ms = self.clock.as_mut().map(|sample| sample());
+            } else if self.clock_arm.last_arrival.is_some()
+                || self.queue.iter().any(|item| item.arrival.is_some())
+            {
+                arrival = Arrival::try_from(self.clock_floor()).ok();
             }
         }
         self.queue.push_back(QueuedInput {

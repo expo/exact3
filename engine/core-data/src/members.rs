@@ -160,6 +160,45 @@ impl Live {
         self.stale == 0
     }
 
+    #[cfg(not(exact_core_no_std))]
+    pub(super) fn canonical_encode(
+        &self,
+        omit_cached: bool,
+        ticket_map: &mut BTreeMap<u64, u64>,
+        out: &mut Vec<u8>,
+    ) {
+        out.extend_from_slice(&(self.order.len() as u64).to_le_bytes());
+        for &id in &self.order {
+            let Some(member) = self.by_id.get(id).and_then(Option::as_ref) else {
+                out.push(0);
+                continue;
+            };
+            out.push(1);
+            out.push(u8::from(member.asked.closed));
+            if !omit_cached {
+                let val_bytes = member.value.to_bytes();
+                out.extend_from_slice(&(val_bytes.len() as u64).to_le_bytes());
+                out.extend_from_slice(&val_bytes);
+                if let Some(args) = &member.asked.asked {
+                    out.push(1);
+                    let bytes = Value::list(args.clone()).to_bytes();
+                    out.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+                    out.extend_from_slice(&bytes);
+                } else {
+                    out.push(0);
+                }
+            }
+            if let Some(cap) = member.asked.active {
+                out.push(1);
+                let next = ticket_map.len() as u64;
+                let mapped = *ticket_map.entry(cap.ticket()).or_insert(next);
+                out.extend_from_slice(&mapped.to_le_bytes());
+            } else {
+                out.push(0);
+            }
+        }
+    }
+
     pub(super) fn install_reply(&mut self, land: Land) {
         self.pending = land.pending;
         self.stale = land.stale;

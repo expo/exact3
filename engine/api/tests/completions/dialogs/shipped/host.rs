@@ -22,6 +22,38 @@ pub(super) fn core(plan: &[u8]) -> Result<Core, String> {
     core_with_selection::<false>(plan, true)
 }
 
+pub(super) fn session_engine(plan: &[u8]) -> Result<exact_core_engine::CoreEngine, String> {
+    struct FixedPlatform;
+    impl exact_scene::text::StyledPlatform for FixedPlatform {
+        fn measure(
+            &self,
+            request: &exact_scene::text::Measurement<'_>,
+        ) -> exact_engine_api::Metrics {
+            let text: String = request.runs.iter().map(|r| r.text).collect();
+            let size = request.runs.first().map_or(16., |r| r.style.font_size);
+            let width = match request.width {
+                exact_scene::text::AxisOffer::Definite(w) => w,
+                exact_scene::text::AxisOffer::MinContent => 0.,
+                exact_scene::text::AxisOffer::MaxContent => f32::INFINITY,
+            };
+            exact_engine_api::Platform::measure(&Fixed, &text, size, width)
+        }
+    }
+    let decoded = exact_plan::Plan::decode(plan).map_err(|e| format!("{e:?}"))?;
+    let mut engine = exact_core_engine::CoreEngine::new_origin(
+        decoded,
+        SESSION,
+        exact_core_engine::HostInputs {
+            viewport: exact_engine_api::DEFAULT_VIEWPORT,
+            platform: Box::new(FixedPlatform),
+            column: exact_core_plan::StyleColumn::Web,
+        },
+        false,
+    )?;
+    assert!(engine.select_dialog_commands()?);
+    Ok(engine)
+}
+
 fn core_with_selection<const SCROLL: bool>(plan: &[u8], selected: bool) -> Result<Core, String> {
     let mut engine = Core::from_captured_plan::<SCROLL>(
         plan,

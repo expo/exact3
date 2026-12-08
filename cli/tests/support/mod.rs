@@ -73,10 +73,7 @@ pub fn check(root: &Value, schema: &Value, value: &Value, at: &str, errors: &mut
                 }
             }
             "enum" => {
-                if !rule
-                    .as_array()
-                    .is_some_and(|options| options.contains(value))
-                {
+                if !rule.as_array().is_some_and(|options| options.contains(value)) {
                     errors.push(format!("{at}: {value} is not one of {rule}"));
                 }
             }
@@ -86,11 +83,7 @@ pub fn check(root: &Value, schema: &Value, value: &Value, at: &str, errors: &mut
                 }
             }
             "minimum" => {
-                if value
-                    .as_f64()
-                    .zip(rule.as_f64())
-                    .is_some_and(|(v, m)| v < m)
-                {
+                if value.as_f64().zip(rule.as_f64()).is_some_and(|(v, m)| v < m) {
                     errors.push(format!("{at}: {value} is below {rule}"));
                 }
             }
@@ -101,12 +94,7 @@ pub fn check(root: &Value, schema: &Value, value: &Value, at: &str, errors: &mut
                 }
             }
             "required" => {
-                for name in rule
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                {
+                for name in rule.as_array().into_iter().flatten().filter_map(Value::as_str) {
                     if value.as_object().is_some_and(|o| !o.contains_key(name)) {
                         errors.push(format!("{at}: `{name}` is missing"));
                     }
@@ -152,18 +140,12 @@ pub fn check(root: &Value, schema: &Value, value: &Value, at: &str, errors: &mut
                         e.is_empty()
                     })
                     .count();
-                let ok = if key == "oneOf" {
-                    passing == 1
-                } else {
-                    passing >= 1
-                };
+                let ok = if key == "oneOf" { passing == 1 } else { passing >= 1 };
                 if !ok {
                     errors.push(format!("{at}: {passing} branches of {key} match {value}"));
                 }
             }
-            other => errors.push(format!(
-                "{at}: the checker does not know the keyword `{other}`"
-            )),
+            other => errors.push(format!("{at}: the checker does not know the keyword `{other}`")),
         }
     }
 }
