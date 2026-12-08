@@ -407,6 +407,7 @@ grow = [
   [6, "Name every unit path that does not exist in one load refusal instead of the first."],
   [75, "Require each defects runner to hold exactly its active candidates' resources, caches and widest simulator share, with three seeds, and keep a caller's borrowed Simulator out of every guarded row, checked in a child process that exports one."],
   [77, "Check candidate quiet requirements, share Guard::is_private_workspace_build so private preparations keep EXACT_HOURLY_PRIVATE_TARGET while shared writers require build-directory, and add quiet, missing-cache and private-target W1 tests."],
+  [25, "Allow retiring a top-level pieces.toml row when every tracked file under its directory is deleted in the same change."],
 ]
 
 [[piece]]
@@ -1126,17 +1127,6 @@ check = "cargo test -p exact-session-verify --test s4_protocol_validate_scene"
 seeded = "cargo test -p exact-session-verify --test s4_protocol_validate_scene d5a_"
 interface = "contract/validate/src/lib.rs"
 ceiling = 900
-
-[[piece]]
-path = "sync"
-check = "cargo test -p exact-sync-conformance"
-seeded = "cargo test -p exact-sync-conformance seeded_"
-interface = "sync/reference/src/lib.rs"
-ceiling = 14500
-grow = [
-  [37, "Add per-group FIFO OutboxGroups with account-epoch fencing and logical-ID Unknown reconciliation (LLP 1209.000 D1)."],
-  [11, "Refuse a paged collection's page commit by name in the sync door."],
-]
 
 [[piece]]
 path = "android"

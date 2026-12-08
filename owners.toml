@@ -608,10 +608,6 @@ path = "modules"
 owner = "modules"
 
 [[owner]]
-path = "sync"
-owner = "data"
-
-[[owner]]
 path = "text/typeset"
 owner = "kernel"
 

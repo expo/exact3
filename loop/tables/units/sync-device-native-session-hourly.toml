@@ -1,9 +1,0 @@
-check = "cargo test --release -p exact-sync-device --test collection_contract -- --ignored --exact native::native_session::hourly_native_session_stops_and_power_cuts"
-gate = false
-daily = true
-# 153 processor seconds; the rest of the wall time is the Mac's flushes.
-hourly_seconds = 974
-requires = ["test \"$(uname -s)\" = Darwin || test \"$(uname -s)\" = Linux"]
-package = "exact-sync-device"
-paths = ["sync/api/src", "sync/client/src", "sync/search/tests/session", "store/collection/tests/model/counted.rs"]
-reason = "One session on the native file store is stopped at each of its 136 file-operation and answer boundaries and reopened from every power-cut image the store's explorer emits there: each reopens to a whole image no older than the last strict batch that returned, and the session then finishes its road."

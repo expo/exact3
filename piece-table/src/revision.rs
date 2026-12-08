@@ -1,5 +1,5 @@
 use super::{error, growth_error, rows, Rows};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub struct Revision {
     rows: Rows,
@@ -26,6 +26,16 @@ fn owner<'a>(rows: &'a Rows, path: &str) -> Option<&'a str> {
 
 /// Check a revision's table changes and select the ceilings to compare with source.
 pub fn revision_transition(before: &str, after: &str, message: &str) -> Result<Revision, String> {
+    revision_transition_retiring(before, after, message, &BTreeSet::new())
+}
+
+/// Check table changes while permitting removal of rows whose directories were fully retired.
+pub fn revision_transition_retiring(
+    before: &str,
+    after: &str,
+    message: &str,
+    retired: &BTreeSet<&str>,
+) -> Result<Revision, String> {
     let old = rows(before)?;
     let new = rows(after)?;
     let has_reason = message.lines().any(|line| {
@@ -49,6 +59,8 @@ pub fn revision_transition(before: &str, after: &str, message: &str) -> Result<R
             .filter(|&path| previous.total.is_none() || new[path].total.is_some());
         if let Some(covering) = covering {
             *absorbed.entry(covering).or_default() += previous.total.unwrap_or(0) as u128;
+        } else if retired.contains(path.as_str()) {
+            continue;
         } else {
             let ceiling = if previous.total.is_some() {
                 " with a ceiling"

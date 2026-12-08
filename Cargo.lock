@@ -2486,13 +2486,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "exact-operation-web"
-version = "0.1.0"
-dependencies = [
- "exact-operation",
-]
-
-[[package]]
 name = "exact-origin-start"
 version = "0.1.0"
 dependencies = [
@@ -3838,106 +3831,6 @@ dependencies = [
  "exact-color",
  "exact-num",
  "serde_json",
-]
-
-[[package]]
-name = "exact-sync-api"
-version = "0.1.0"
-
-[[package]]
-name = "exact-sync-client"
-version = "0.1.0"
-dependencies = [
- "exact-sync-api",
- "sha2 0.10.9",
-]
-
-[[package]]
-name = "exact-sync-conformance"
-version = "0.1.0"
-dependencies = [
- "exact-sync-reference",
- "serde_json",
- "sha2 0.10.9",
-]
-
-[[package]]
-name = "exact-sync-device"
-version = "0.1.0"
-dependencies = [
- "exact-collection",
- "exact-collection-api",
- "exact-store-api",
- "exact-store-faults",
- "exact-store-file-host",
- "exact-store-memory",
- "exact-sync-api",
- "exact-sync-client",
- "exact-sync-reference",
- "exact-sync-search",
- "tempfile",
-]
-
-[[package]]
-name = "exact-sync-door"
-version = "0.1.0"
-dependencies = [
- "contract-analyze",
- "contract-lower",
- "contract-syntax",
- "contract-types",
- "exact-collection-api",
- "exact-collection-door",
- "exact-engine-origin",
- "exact-partition-writer",
- "exact-plan",
- "exact-runner",
- "exact-store-api",
- "exact-store-file-host",
- "exact-store-sqlite",
- "exact-sync-api",
- "exact-sync-client",
- "exact-sync-device",
- "exact-sync-reference",
- "exact-sync-writer",
- "tempfile",
-]
-
-[[package]]
-name = "exact-sync-reference"
-version = "0.1.0"
-dependencies = [
- "sha2 0.10.9",
-]
-
-[[package]]
-name = "exact-sync-search"
-version = "0.1.0"
-dependencies = [
- "exact-sync-api",
- "exact-sync-client",
- "exact-sync-reference",
- "sha2 0.10.9",
-]
-
-[[package]]
-name = "exact-sync-transport"
-version = "0.1.0"
-
-[[package]]
-name = "exact-sync-writer"
-version = "0.1.0"
-dependencies = [
- "exact-collection",
- "exact-collection-api",
- "exact-store-api",
- "exact-store-file-host",
- "exact-store-sqlite",
- "exact-sync-api",
- "exact-sync-client",
- "exact-sync-device",
- "exact-sync-reference",
- "tempfile",
 ]
 
 [[package]]

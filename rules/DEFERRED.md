@@ -56,7 +56,7 @@ Without one of the two, a reviewer refuses the change.
   of the power-cut rig. No app links it (D4). Exact's own store at SQLite-comparable binary size
   (~800–880 KB) is accepted without a separate beta size-cut track.
 - **Sync server expansion** (`sync/`), until an in-tree app uses a collection end to end on a phone
-  (D4).
+  (D4). Last commit holding the retired `sync/` code: `93d82574383cf89da8879e1b4608c3a7ebb53dd3`.
 - **Secondary orders and counted prefixes in the collection engine.** `store/collection` holds one
   order per collection and is not a many-index query engine (LLP 1203 D1; D4). Last commit holding
   the retired `store/collection-slice` code: `0338d41869ead72d036025a7b58f351528f6e558`.

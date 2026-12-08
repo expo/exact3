@@ -1,9 +1,0 @@
-prepare = "cargo build -p exact-operation-web --profile web --target wasm32-unknown-unknown"
-check = "bun test store/operation-web/tests/operation.test.mjs"
-gate = false
-package = "exact-operation-web"
-hourly_seconds = 60.0
-paths = ["store/operation", "store/operation-web"]
-builds = "Preparation builds the operation module in the workspace target."
-exclusive = ["build-directory"]
-reason = "Check the operation module's snapshot interface, with stored text supplied on demand, and hold its Brotli size under the ceiling the test states."

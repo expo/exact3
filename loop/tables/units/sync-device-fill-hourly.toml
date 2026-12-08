@@ -1,5 +1,0 @@
-check = "cargo test -p exact-sync-device --test fillcheck"
-gate = false
-hourly_seconds = 5
-package = "exact-sync-device"
-reason = "The largest reply's charge whenever a package under the device port changes: the collection engine's stored layout, the store's batch limit and the reference server's limits are not in the blocking unit's paths."

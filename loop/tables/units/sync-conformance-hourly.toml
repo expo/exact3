@@ -1,6 +1,0 @@
-check = "cargo test --release -p exact-sync-conformance --test conformance -- --ignored --exact control_at_the_default_budget first_count_long the_end_of_the_numbers"
-gate = false
-hourly_seconds = 69
-package = "exact-sync-conformance"
-block_on_dependency_change = true
-reason = "The control server is held to the reference across six million generated calls from each of two seeds, a counted run reports what the generator reached, and one history runs at the end of the 64-bit numbers."

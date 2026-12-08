@@ -125,3 +125,23 @@ fn collapse_requires_the_combined_legacy_limits_and_a_parent() {
     let refusal = check_transition(&before, &after, REASON, &inputs).unwrap_err();
     assert!(refusal.contains("piece[leaf]: 22 source lines exceed ceiling 21"), "{refusal}");
 }
+
+#[test]
+fn retiring_a_top_level_piece_requires_every_file_deleted() {
+    let before = "[[piece]]\npath='retired'\nceiling=50\n[[piece]]\npath='kept'\nceiling=10\n";
+    let after = "[[piece]]\npath='kept'\nceiling=10\n";
+    let mut inputs: Inputs =
+        [("kept/src/lib.rs".into(), Input::fixture("kept/src/lib.rs", Ok(b"".to_vec())))].into();
+    let changed = vec!["retired/src/lib.rs".to_owned()];
+    check_transition_with_changed(before, after, "", &inputs, &changed).unwrap();
+    // Seeded: removing the row without deleting files under retired/ is refused.
+    let refusal = check_transition_with_changed(before, after, "", &inputs, &[]).unwrap_err();
+    assert!(refusal.contains("piece[retired]: retain the row"), "{refusal}");
+    // Seeded: removing the row while a file remains under retired/ is refused.
+    inputs.insert(
+        "retired/src/lib.rs".into(),
+        Input::fixture("retired/src/lib.rs", Ok(b"".to_vec())),
+    );
+    let refusal = check_transition_with_changed(before, after, "", &inputs, &changed).unwrap_err();
+    assert!(refusal.contains("piece[retired]: retain the row"), "{refusal}");
+}
