@@ -1764,7 +1764,6 @@ dependencies = [
  "exact-location",
  "exact-plan",
  "exact-route",
- "exact-runner",
  "exact-scene",
  "libc",
  "serde_json",
@@ -1936,9 +1935,14 @@ name = "exact-fixture-workload"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-core-engine",
+ "exact-core-plan",
+ "exact-data-seam",
+ "exact-engine-api",
+ "exact-engine-carrier",
  "exact-kernel",
  "exact-plan",
- "exact-runner",
+ "exact-scene",
  "serde_json",
  "toml 1.2.1+spec-1.1.0",
 ]
@@ -2517,11 +2521,11 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "exact-core-engine",
+ "exact-core-route",
  "exact-engine-api",
  "exact-engine-slice",
  "exact-kernel",
  "exact-plan",
- "exact-runner",
  "exact-scene",
  "png",
  "serde_json",

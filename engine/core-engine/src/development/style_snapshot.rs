@@ -22,16 +22,23 @@ use std::rc::Rc;
 /// One lexical frame active while evaluating bindings/selections for a mounted node.
 #[derive(Clone, Debug)]
 pub(crate) enum DevFrame {
+    When {
+        region: u32,
+    },
     Row {
+        region: u32,
         item: Value,
         index: usize,
         key: String,
     },
     Bound {
+        region: u32,
         value: Value,
     },
     ComponentUse {
-        args: HashMap<u32, Value>,
+        args: HashMap<u32, Code>,
+        values: HashMap<u32, Value>,
+        slots: HashMap<u32, Value>,
     },
 }
 
@@ -68,16 +75,39 @@ struct DevScope<'a> {
 
 impl DevScope<'_> {
     fn row_or_bound_frames(&self) -> impl Iterator<Item = &DevFrame> {
-        self.frames
-            .iter()
-            .rev()
-            .filter(|f| matches!(f, DevFrame::Row { .. } | DevFrame::Bound { .. }))
+        self.frames.iter().rev().filter(|f| {
+            matches!(
+                f,
+                DevFrame::Row { .. } | DevFrame::Bound { .. } | DevFrame::When { .. }
+            )
+        })
     }
 
-    fn component_arg(&self, derive_id: u32) -> Option<&Value> {
+    fn component_arg(&self, derive_id: u32) -> Option<&exact_plan::Code> {
         for frame in self.frames.iter().rev() {
             if let DevFrame::ComponentUse { args, .. } = frame {
-                if let Some(v) = args.get(&derive_id) {
+                if let Some(code) = args.get(&derive_id) {
+                    return Some(code);
+                }
+            }
+        }
+        None
+    }
+
+    fn component_arg_val(&self, derive_id: u32) -> Option<&Value> {
+        for frame in self.frames.iter().rev() {
+            if let DevFrame::ComponentUse { values, .. } = frame {
+                if let Some(v) = values.get(&derive_id) {
+                    return Some(v);
+                }
+            }
+        }
+        None
+    }
+    fn component_slot_val(&self, slot_id: u32) -> Option<&Value> {
+        for frame in self.frames.iter().rev() {
+            if let DevFrame::ComponentUse { slots, .. } = frame {
+                if let Some(v) = slots.get(&slot_id) {
                     return Some(v);
                 }
             }
@@ -96,6 +126,9 @@ impl Scope for DevScope<'_> {
     }
 
     fn slot(&mut self, slot: SlotsId, pc: usize) -> Result<Value, Trap> {
+        if let Some(v) = self.component_slot_val(slot.0) {
+            return Ok(v.clone());
+        }
         self.state
             .slots
             .get(slot.0 as usize)
@@ -104,7 +137,7 @@ impl Scope for DevScope<'_> {
     }
 
     fn derive(&mut self, index: u32, pc: usize) -> Result<Value, Trap> {
-        if let Some(v) = self.component_arg(index) {
+        if let Some(v) = self.component_arg_val(index) {
             return Ok(v.clone());
         }
         if let Some(Some(v)) = self.state.cached_derives.get(index as usize) {
@@ -181,6 +214,11 @@ impl Scope for DevScope<'_> {
     }
 
     fn executable(&self, id: u32) -> Option<Rc<[Step]>> {
+        if let Some(code) = self.component_arg(id) {
+            if let Ok(steps) = exact_core_eval::lower(self.plan.code(*code)) {
+                return Some(steps.into());
+            }
+        }
         if let Some(row) = self.plan.derives.get(id as usize) {
             if let Ok(steps) = exact_core_eval::lower(self.plan.code(row.body)) {
                 return Some(steps.into());
@@ -190,10 +228,20 @@ impl Scope for DevScope<'_> {
     }
 
     fn cut(&self, region: Option<u32>) -> Option<u16> {
-        if region.is_none() {
-            return Some(0);
+        let mut depth = 0u16;
+        for f in self.row_or_bound_frames() {
+            let f_reg = match f {
+                DevFrame::When { region }
+                | DevFrame::Row { region, .. }
+                | DevFrame::Bound { region, .. } => Some(*region),
+                DevFrame::ComponentUse { .. } => None,
+            };
+            if region.is_some() && region == f_reg {
+                return Some(depth);
+            }
+            depth = depth.checked_add(1)?;
         }
-        Some(self.row_or_bound_frames().count() as u16)
+        region.is_none().then_some(depth)
     }
 
     fn item(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
@@ -220,7 +268,7 @@ impl Scope for DevScope<'_> {
         self.row_or_bound_frames()
             .nth(depth as usize)
             .and_then(|f| match f {
-                DevFrame::Bound { value } => Some(value.clone()),
+                DevFrame::Bound { value, .. } => Some(value.clone()),
                 _ => None,
             })
             .ok_or(Trap::BadScope { pc, depth })
@@ -255,6 +303,11 @@ impl DevStyleSnapshot {
     /// Underlying `exact_kernel::Kernel` for snapshot geometry/SVG inspection.
     pub fn kernel(&self) -> &Kernel {
         &self.kernel
+    }
+
+    /// Consume this snapshot and return its owned `exact_kernel::Kernel`.
+    pub fn into_kernel(self) -> Kernel {
+        self.kernel
     }
 
     /// Authored plan `NodesId` for a snapshot `ViewId`.
@@ -413,17 +466,20 @@ impl<'a> Builder<'a> {
         }
         let mut items: Vec<(u32, Item)> = Vec::new();
         for (i, n) in self.plan.nodes.iter().enumerate() {
-            if n.parent == parent && n.arm == arm {
+            if n.parent == parent && (parent.is_some() || n.arm == arm) {
                 items.push((n.order, Item::Node(NodesId(i as u32))));
             }
         }
         for (i, r) in self.plan.regions.iter().enumerate() {
-            if r.parent == parent && r.arm == arm {
+            if r.parent == parent
+                && (parent.is_some() || r.arm == arm)
+                && !self.plan.is_component_region(RegionsId(i as u32))
+            {
                 items.push((r.order, Item::Region(RegionsId(i as u32))));
             }
         }
         for (i, u) in self.plan.component_uses.iter().enumerate() {
-            if u.parent == parent && u.arm == arm {
+            if u.parent == parent && (parent.is_some() || u.arm == arm) {
                 items.push((u.order, Item::Use(ComponentUsesId(i as u32))));
             }
         }
@@ -442,15 +498,35 @@ impl<'a> Builder<'a> {
                     let u = self.plan.component_use(cid);
                     let def = self.plan.component_def(u.def);
                     let mut args = HashMap::new();
+                    let mut values = HashMap::new();
                     for (arg_idx, arg_id) in u.args.iter().enumerate() {
                         let arg = self.plan.arg(arg_id);
-                        if let Ok(val) = self.eval.eval_in(self.plan, arg.expr, frames) {
-                            if let Some(prop_id) = def.props.iter().nth(arg_idx) {
-                                args.insert(prop_id.0, val);
+                        if let Some(prop_id) = def.props.iter().nth(arg_idx) {
+                            args.insert(prop_id.0, arg.expr);
+                            if let Ok(val) = self.eval.eval_in(self.plan, arg.expr, frames) {
+                                values.insert(prop_id.0, val);
                             }
                         }
                     }
-                    frames.push(DevFrame::ComponentUse { args });
+                    let mut local_slots = HashMap::new();
+                    frames.push(DevFrame::ComponentUse {
+                        args: args.clone(),
+                        values: values.clone(),
+                        slots: HashMap::new(),
+                    });
+                    for (si, s) in self.plan.slots.iter().enumerate() {
+                        if s.owner == Some(def.arm) && s.init.len > 0 {
+                            if let Ok(v) = self.eval.eval_in(self.plan, s.init, frames) {
+                                local_slots.insert(si as u32, v);
+                            }
+                        }
+                    }
+                    frames.pop();
+                    frames.push(DevFrame::ComponentUse {
+                        args,
+                        values,
+                        slots: local_slots,
+                    });
                     let children =
                         self.collect_children(None, Some(def.arm), frames, tuple, Some(cid));
                     out.extend(children);
@@ -482,7 +558,11 @@ impl<'a> Builder<'a> {
                 };
                 if let Some(arm) = r.arms.iter().nth(idx) {
                     self.active_regions.insert((region_id, idx, use_id));
+                    frames.push(DevFrame::When {
+                        region: region_id.0,
+                    });
                     let children = self.collect_children(None, Some(arm), frames, tuple, use_id);
+                    frames.pop();
                     out.extend(children);
                 }
             }
@@ -495,14 +575,21 @@ impl<'a> Builder<'a> {
                 if let Some(arm) = r.arms.iter().nth(idx) {
                     self.active_regions.insert((region_id, idx, use_id));
                     if let Some(val) = bound {
-                        frames.push(DevFrame::Bound { value: val });
+                        frames.push(DevFrame::Bound {
+                            region: region_id.0,
+                            value: val,
+                        });
                         let children =
                             self.collect_children(None, Some(arm), frames, tuple, use_id);
                         frames.pop();
                         out.extend(children);
                     } else {
+                        frames.push(DevFrame::When {
+                            region: region_id.0,
+                        });
                         let children =
                             self.collect_children(None, Some(arm), frames, tuple, use_id);
+                        frames.pop();
                         out.extend(children);
                     }
                 }
@@ -520,6 +607,7 @@ impl<'a> Builder<'a> {
                 for (index, item) in items.iter().enumerate() {
                     let key = if r.key.len > 0 {
                         frames.push(DevFrame::Row {
+                            region: region_id.0,
                             item: item.clone(),
                             index,
                             key: String::new(),
@@ -540,6 +628,7 @@ impl<'a> Builder<'a> {
                         index.to_string()
                     };
                     frames.push(DevFrame::Row {
+                        region: region_id.0,
                         item: item.clone(),
                         index,
                         key,
@@ -645,7 +734,7 @@ impl<'a> Builder<'a> {
         self.row_keys.insert(id, keys);
         self.sites.insert(id, (node_id, frames.clone()));
 
-        let children = self.collect_children(Some(node_id), None, frames, tuple, use_id);
+        let children = self.collect_children(Some(node_id), row.arm, frames, tuple, use_id);
         if !children.is_empty() {
             self.ops.push(Op::SetChildren { id, children });
         }
@@ -701,6 +790,12 @@ where
             } else if let Some(val) = session.resource_settled_value(name) {
                 resources.push(Some(val.clone()));
                 failed_resources.push(None);
+            } else if r.initial.len != 0 {
+                resources.push(Value::from_bytes(authored.bytes(r.initial)).ok());
+                failed_resources.push(None);
+            } else if let Some(val) = self.resource_by_name(name) {
+                resources.push(Some(val.clone()));
+                failed_resources.push(None);
             } else {
                 resources.push(None);
                 failed_resources.push(None);
@@ -721,7 +816,7 @@ where
                     .map(Rc::from)
             })
             .collect();
-        let eval = EvalState {
+        let mut eval = EvalState {
             slots,
             resources,
             failed_resources,
@@ -730,6 +825,29 @@ where
             derives,
             cached_derives: vec![None; authored.derives.len()],
         };
+        // Initialize owned (scoped/arm) slots from their plan initializers so expressions
+        // inside mounted regions/component uses evaluate against real values.
+        for (i, s) in authored.slots.iter().enumerate() {
+            if s.owner.is_some() && s.init.len > 0 {
+                if let Ok(val) = eval.eval_in(&authored, s.init, &[]) {
+                    eval.slots[i] = val;
+                }
+            }
+        }
+        // Also populate local slots inside expanded component uses or regions from
+        // their live session slots if available by name.
+        for (i, slot) in self.plan.slots.iter().enumerate() {
+            if slot.owner.is_some() {
+                if let Some(v) = session.slot(SlotsId(i as u32)) {
+                    let name = self.plan.str(slot.name);
+                    for (ai, aslot) in authored.slots.iter().enumerate() {
+                        if aslot.owner.is_some() && authored.str(aslot.name) == name {
+                            eval.slots[ai] = v.clone();
+                        }
+                    }
+                }
+            }
+        }
 
         let mut builder = Builder {
             plan: &authored,
@@ -827,4 +945,76 @@ where
             eval,
         })
     }
+}
+
+/// Project a static [`Plan`] (at its initial state, with no running `CoreEngine`) into an
+/// `exact_kernel::Kernel` using `exact-core-eval` + `exact-plan-kernel-helpers`.
+pub fn project_static_kernel(plan: &Plan) -> Result<Kernel, String> {
+    let routes = plan
+        .router
+        .is_some()
+        .then(|| Routes::new(plan))
+        .transpose()?;
+    let derives: Vec<Option<Rc<[Step]>>> = plan
+        .derives
+        .iter()
+        .map(|row| {
+            exact_core_eval::lower(plan.code(row.body))
+                .ok()
+                .map(Rc::from)
+        })
+        .collect();
+    let resources: Vec<Option<Value>> = plan
+        .resources
+        .iter()
+        .map(|r| {
+            if r.initial.len != 0 {
+                Value::from_bytes(plan.bytes(r.initial)).ok()
+            } else {
+                None
+            }
+        })
+        .collect();
+    let mut eval = EvalState {
+        slots: vec![Value::Unit; plan.slots.len()],
+        resources,
+        failed_resources: vec![None; plan.resources.len()],
+        routes,
+        now_ms: 0.0,
+        derives,
+        cached_derives: vec![None; plan.derives.len()],
+    };
+    if let (Some(router_slot), Some(r)) = (plan.router, eval.routes.as_ref()) {
+        if let Ok(v) = r.launch("/") {
+            eval.slots[router_slot.0 as usize] = v;
+        }
+    }
+    for (i, s) in plan.slots.iter().enumerate() {
+        if Some(SlotsId(i as u32)) != plan.router && s.init.len > 0 {
+            if let Ok(val) = eval.eval_in(plan, s.init, &[]) {
+                eval.slots[i] = val;
+            }
+        }
+    }
+    let mut builder = Builder {
+        plan,
+        eval: &eval,
+        ops: Vec::new(),
+        next_id: 1,
+        sites: HashMap::new(),
+        tokens: HashMap::new(),
+        tuples: HashMap::new(),
+        active_regions: BTreeSet::new(),
+        row_keys: HashMap::new(),
+        roots: Vec::new(),
+    };
+    builder.build_roots();
+    let mut kernel = Kernel::new(Box::new(exact_kernel::MonospaceMeasurer::default()));
+    if !builder.ops.is_empty() {
+        let root = builder.roots.first().copied().unwrap_or(1);
+        kernel
+            .apply(root, 1, &builder.ops)
+            .map_err(|e| format!("static kernel apply failed: {e:?}"))?;
+    }
+    Ok(kernel)
 }

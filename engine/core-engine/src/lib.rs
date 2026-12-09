@@ -57,7 +57,8 @@ pub use clock_arm::PostedInputs;
     not(exact_core_product)
 ))]
 pub use development::{
-    Compiled, Declaration, Detail, DevStyleSnapshot, Exclusion, Place, SelectionMount,
+    project_static_kernel, Compiled, Declaration, Detail, DevStyleSnapshot, Exclusion, Place,
+    SelectionMount,
 };
 #[cfg(not(exact_core_no_std))]
 pub use exact_core_plan::{
@@ -843,7 +844,24 @@ where
         if self.session.is_some() {
             if routed {
                 let mut writes = Vec::new();
-                let verdict = self.go(&canonical, &mut writes);
+                let root = self.view.sites.roots.first().copied();
+                let handler = root.and_then(|id| {
+                    let s = self.session.as_ref()?;
+                    let reader = s.reader();
+                    reader.ancestor(id, |i| {
+                        s.handler(i, exact_plan::EventKind::Navigate).is_some()
+                    })
+                });
+                let verdict = if let Some(id) = handler {
+                    self.deliver_action(
+                        id,
+                        exact_plan::EventKind::Navigate,
+                        Some(exact_plan::Value::str(canonical.as_str())),
+                        &mut writes,
+                    )
+                } else {
+                    self.go(&canonical, &mut writes)
+                };
                 self.record(Cause::Open(canonical), verdict, writes);
                 if verdict != Verdict::Accepted {
                     return Err(Refusal {

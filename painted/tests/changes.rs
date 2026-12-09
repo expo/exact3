@@ -55,7 +55,11 @@ fn paint_change() -> (Snapshot, Revision, Tables) {
         .unwrap();
     press(&mut r, "change");
     let tables = walk(r.kernel(), &Facts::default()).unwrap();
-    (s, p.publish(r.kernel(), &Facts::default()).unwrap().unwrap(), tables)
+    (
+        s,
+        p.publish(r.kernel(), &Facts::default()).unwrap().unwrap(),
+        tables,
+    )
 }
 #[test]
 fn a_paint_only_change_changes_only_its_table() {
@@ -80,10 +84,9 @@ fn seeded_paint_row_dropped_on_a_change_is_refused() {
 #[test]
 fn seeded_covered_entry_reported_reachable_is_refused() {
     let mut r = boot("apps/notes/app.contract");
-    r.take_router_change();
     reply(&mut r, "list", "notes.json");
     press(&mut r, "row-2");
-    let visits = r.take_router_change().unwrap().visits;
+    let visits = r.visits();
     reply(&mut r, "detail", "note-2.json");
     let s = snapshot(r.kernel(), &visits);
     let mut accessibility = exact_painted::read_accessibility(&s).unwrap();
@@ -210,11 +213,31 @@ fn missing_revision_clips_and_unsupported_colours_refuse_with_a_fix() {
     let read = exact_painted::read(&snapshot(r.kernel(), &[])).unwrap();
     read.require_clips().unwrap();
     assert_eq!(read.display_text(), read.clone().display_text());
-    let r =
-        source("component Wide\n  view\n    box background-color=\"color(display-p3 1 0 0)\"\n");
+    let mut wide_kernel = exact_kernel::Kernel::with_monospace();
+    let mut wide_style = exact_kernel::StyleProps::default();
+    wide_style.background_color =
+        Some(exact_kernel::style::ColorValue::parse_light_dark("color(display-p3 1 0 0)").unwrap());
+    wide_style.mask.set(exact_kernel::StyleId::BackgroundColor);
+    wide_kernel
+        .apply(
+            1,
+            1,
+            &[
+                exact_kernel::Op::CreateView {
+                    id: 1,
+                    node_type: exact_kernel::NodeType::View,
+                },
+                exact_kernel::Op::SetStyle {
+                    id: 1,
+                    patch: Box::new(wide_style),
+                },
+                exact_kernel::Op::AttachRoot { id: 1 },
+            ],
+        )
+        .unwrap();
     let error = Producer::new(1, 1)
         .unwrap()
-        .publish(r.kernel(), &Facts::default())
+        .publish(&wide_kernel, &Facts::default())
         .unwrap_err();
     assert!(error.contains("add its colour record"));
     for text in [

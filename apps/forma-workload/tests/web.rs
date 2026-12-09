@@ -1,11 +1,13 @@
 mod support;
+use exact_core_engine::CoreEngine;
+use exact_engine_api::Engine;
 use exact_kernel::PropId;
-use exact_runner::{Event, Runner};
 use support::*;
 
-fn navigate(r: &mut Runner<Answers>, url: &str) {
-    let root = r.roots()[0];
-    r.dispatch(root, Event::Navigate(url.into())).unwrap();
+fn navigate(e: &mut CoreEngine, url: &str) {
+    e.open(url).unwrap();
+    drain_calls(e);
+    present(e);
 }
 
 #[test]
@@ -61,12 +63,13 @@ fn every_bar_target_exists_on_the_route_open_at_that_step() {
             bar["measures"]["repeat"]["steps"].as_array().unwrap(),
         ] {
             let mut r = boot(plan.clone(), row["entry_url"].as_str().unwrap());
-            view(&r, row["ready"].as_str().unwrap());
+            let s = snap(&r);
+            view(&s, row["ready"].as_str().unwrap());
             for target in row["stateful_regions"].as_array().unwrap() {
-                view(&r, target.as_str().unwrap());
+                view(&s, target.as_str().unwrap());
             }
-            let mut history: Vec<(String, Option<Runner<Answers>>)> = Vec::new();
-            let mut ahead: Vec<(String, Option<Runner<Answers>>)> = Vec::new();
+            let mut history: Vec<(String, Option<CoreEngine>)> = Vec::new();
+            let mut ahead: Vec<(String, Option<CoreEngine>)> = Vec::new();
             let mut url = row["entry_url"].as_str().unwrap().to_owned();
             for step in leg {
                 let resolve = |s: &str| {
@@ -123,22 +126,30 @@ fn every_bar_target_exists_on_the_route_open_at_that_step() {
                         let predicate = step["predicate"].as_str().unwrap();
                         if target.starts_with("live-item-") {
                             let i: f64 = target.trim_start_matches("live-item-").parse().unwrap();
-                            r.advance((i + 1.0) * 1000.0).unwrap();
+                            let need = (i + 1.0) as u64;
+                            let current = r
+                                .slot_by_name("tick")
+                                .and_then(exact_plan::Value::as_number)
+                                .unwrap_or(0.0) as u64;
+                            if need > current {
+                                advance(&mut r, (need - current) as f64 * 1000.0);
+                            }
                         }
-                        view(&r, &target);
+                        let s = snap(&r);
+                        view(&s, &target);
                         if predicate.contains("before live-item-4 appears") {
-                            assert!(r.kernel().find_by_test_id("live-item-4").is_empty());
+                            assert!(s.kernel().find_by_test_id("live-item-4").is_empty());
                         }
                         if let Some(expected) = predicate
                             .strip_prefix("text=")
                             .map(|p| p.split(';').next().unwrap())
                         {
-                            assert_eq!(text(&r, &target), expected, "{} at {url}", row["name"]);
+                            assert_eq!(text(&s, &target), expected, "{} at {url}", row["name"]);
                         }
                         if let Some(expected) = predicate.split("href=").nth(1) {
-                            let id = view(&r, &target);
+                            let id = view(&s, &target);
                             assert_eq!(
-                                r.kernel().node(id).unwrap().props.str(PropId::Href),
+                                s.kernel().node(id).unwrap().props.str(PropId::Href),
                                 Some(expected.split(';').next().unwrap())
                             );
                         }
@@ -148,18 +159,20 @@ fn every_bar_target_exists_on_the_route_open_at_that_step() {
                     }
                     "type" => {
                         let target = step["target"].as_str().unwrap();
-                        let id = view(&r, target);
                         let value = step["value"].as_str().unwrap();
-                        r.dispatch(id, Event::Input(value.into())).unwrap();
+                        type_text(&mut r, target, value);
+                        let s = snap(&r);
+                        let id = view(&s, target);
                         assert_eq!(
-                            r.kernel().node(id).unwrap().props.str(PropId::Value),
+                            s.kernel().node(id).unwrap().props.str(PropId::Value),
                             Some(value)
                         );
                     }
                     "tap" => {
                         let target = step["target"].as_str().unwrap();
-                        let id = view(&r, target);
-                        if let Some(href) = r
+                        let s = snap(&r);
+                        let id = view(&s, target);
+                        if let Some(href) = s
                             .kernel()
                             .node(id)
                             .unwrap()
@@ -172,7 +185,7 @@ fn every_bar_target_exists_on_the_route_open_at_that_step() {
                             url = href;
                             navigate(&mut r, &url);
                         } else {
-                            r.dispatch(id, Event::Press).unwrap();
+                            press(&mut r, target);
                         }
                     }
                     other => panic!("unsupported driver operation {other}"),
@@ -185,21 +198,23 @@ fn every_bar_target_exists_on_the_route_open_at_that_step() {
 #[test]
 fn fresh_navigation_resets_in_its_commit_and_timer_retirement_keeps_progress() {
     let mut r = boot(web_plan(), "/live");
-    assert_eq!(text(&r, "live-count"), "0 updates");
-    r.advance(1000.0).unwrap();
-    assert_eq!(text(&r, "live-count"), "1 update");
-    let id = view(&r, "live-mark");
-    r.dispatch(id, Event::Press).unwrap();
-    assert_eq!(text(&r, "live-mark-state"), "Marked");
-    r.advance(5000.0).unwrap();
-    assert_eq!(text(&r, "live-count"), "5 updates");
+    assert_eq!(text(&snap(&r), "live-count"), "0 updates");
+    advance(&mut r, 1000.0);
+    assert_eq!(text(&snap(&r), "live-count"), "1 update");
+    press(&mut r, "live-mark");
+    assert_eq!(text(&snap(&r), "live-mark-state"), "Marked");
+    advance(&mut r, 4000.0);
+    assert_eq!(text(&snap(&r), "live-count"), "5 updates");
     navigate(&mut r, "/counter");
-    r.advance(10000.0).unwrap();
-    assert_eq!(r.slot("tick"), Some(&exact_runner::Value::Number(5.0)));
+    advance(&mut r, 5000.0);
+    assert_eq!(
+        r.slot_by_name("tick"),
+        Some(&exact_plan::Value::Number(5.0))
+    );
     navigate(&mut r, "/live");
     // Inspect before advancing or settling: no later reset may hide an old entry frame.
-    assert_eq!(text(&r, "live-count"), "0 updates");
-    assert_eq!(text(&r, "live-mark-state"), "Unmarked");
-    r.advance(11000.0).unwrap();
-    assert_eq!(text(&r, "live-count"), "1 update");
+    assert_eq!(text(&snap(&r), "live-count"), "0 updates");
+    assert_eq!(text(&snap(&r), "live-mark-state"), "Unmarked");
+    advance(&mut r, 1000.0);
+    assert_eq!(text(&snap(&r), "live-count"), "1 update");
 }

@@ -409,6 +409,7 @@ grow = [
   [463, "Replace shadow Runner in engine/core-engine/src/development with runner-free DevStyleSnapshot over exact-core-eval + exact-kernel and decouple exact-core-engine, exact-style, and exact-session completely from exact-runner (LLP 1230 Wave 4B)."],
   [38, "Admit baked resource initial values (resources.initial, resources.initial_args, resources.reader) in exact-core-data and exact-core-plan so baked apps like apps/caltrain boot on CoreEngine without issuing boot queries (LLP 1230 Wave 5A)."],
   [6, "Expose DevStyleSnapshot::kernel and DevStyleSnapshot::view_site in engine/core-engine for vector and apple/tool SVG inspection tests without exact-runner (LLP 1230 Wave 7D)."],
+  [198, "Support component prop code/slots, lexical cut depths, and project_static_kernel in DevStyleSnapshot, dispatch root navigate handlers in CoreEngine::open, and decouple painted, apps/forma-workload, and engine/host from exact-runner (LLP 1230 Wave 7D)."],
 ]
 
 [[piece]]

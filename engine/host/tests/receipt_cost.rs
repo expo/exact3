@@ -1,12 +1,25 @@
 #![cfg(target_os = "macos")]
 #[path = "support/receipt_subjects.rs"]
 mod subjects;
+use exact_core_engine::{CoreEngine, HostInputs};
+use exact_engine_api::{
+    Engine, Event, Measurement, Metrics, Reply, StyledPlatform, Verdict, Viewport,
+};
 use exact_kernel::{Kernel, Offer};
-use exact_runner::{Outcome, Response, Runner};
 use exact_scene::{Facts, Producer};
 use std::path::Path;
 // Instruction readings for ordinary layout and receipt publication over the cost subjects.
 use subjects::reference;
+
+#[cfg(target_os = "macos")]
+struct Mono;
+#[cfg(target_os = "macos")]
+impl StyledPlatform for Mono {
+    fn measure(&self, r: &Measurement<'_>) -> Metrics {
+        let size = r.runs.first().map_or(16., |run| run.style.font_size);
+        Metrics::new(40., size * 1.25, size * 0.75)
+    }
+}
 #[cfg(target_os = "macos")]
 fn instructions() -> u64 {
     let mut usage = std::mem::MaybeUninit::<libc::rusage_info_v4>::zeroed();
@@ -62,9 +75,22 @@ fn read_layouts(check: bool) {
             } else {
                 contract::compile(include_str!("../../cost/src/rows.contract")).unwrap()
             };
-            let mut r =
-                Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
-            let requests = r.take_requests();
+            let mut engine = CoreEngine::new(
+                plan,
+                1,
+                HostInputs {
+                    viewport: Viewport {
+                        width: 390.,
+                        height: 844.,
+                        font: 16.,
+                    },
+                    platform: Box::new(Mono),
+                    column: exact_kernel::style::metrics::column(),
+                },
+            )
+            .unwrap();
+            engine.open("/").unwrap();
+            let requests = engine.take_work();
             assert_eq!(requests.len(), 1);
             let body = serde_json::to_vec(
                 &(1..=n)
@@ -72,29 +98,28 @@ fn read_layouts(check: bool) {
                     .collect::<Vec<_>>(),
             )
             .unwrap();
-            r.fulfill(
-                requests[0].ticket,
-                Outcome::Response(Response {
-                    status: 200,
-                    headers: vec![],
-                    body,
-                }),
-            )
-            .unwrap();
-            // A concrete row proves the declared subject mounted its entire reply.
-            assert!(r
-                .kernel()
-                .find_first_by_test_id(&format!("row-{n}"))
-                .is_some());
-            let roots = r.roots();
+            assert_eq!(
+                engine.deliver(
+                    &requests[0].capability,
+                    Reply::Response {
+                        status: 200,
+                        headers: vec![],
+                        body
+                    },
+                ),
+                Verdict::Accepted
+            );
+            let mut kernel = engine.style_snapshot().unwrap().into_kernel();
+            assert!(kernel.find_first_by_test_id(&format!("row-{n}")).is_some());
+            let roots = kernel.roots();
             let mut p = Producer::new(1, 1).unwrap();
             let mut q = reference::Producer::new(1, 1).unwrap();
-            compare(&mut p, &mut q, r.kernel());
+            compare(&mut p, &mut q, &kernel);
             let mut layout = Vec::new();
             for width in [390., 391., 392., 393., 394., 395., 396.] {
                 let before = instructions();
                 for &id in &roots {
-                    r.kernel_mut()
+                    kernel
                         .compute_layout(id, Offer::definite(width, 844.))
                         .unwrap();
                 }
@@ -103,12 +128,12 @@ fn read_layouts(check: bool) {
                     layout.push(count);
                 }
                 if check {
-                    compare(&mut p, &mut q, r.kernel());
+                    compare(&mut p, &mut q, &kernel);
                 }
             }
             if !check {
                 p = Producer::new(1, 1).unwrap();
-                let whole = p.publish(r.kernel(), &Facts::default()).unwrap().unwrap();
+                let whole = p.publish(&kernel, &Facts::default()).unwrap().unwrap();
                 p.acknowledge(&exact_scene::Acknowledgement::new(
                     1,
                     whole.header.revision,
@@ -117,24 +142,26 @@ fn read_layouts(check: bool) {
                 .unwrap();
             }
             let before = instructions();
-            assert!(p.publish(r.kernel(), &Facts::default()).unwrap().is_none());
+            assert!(p.publish(&kernel, &Facts::default()).unwrap().is_none());
             let empty = instructions() - before;
             if check {
-                compare(&mut p, &mut q, r.kernel());
+                compare(&mut p, &mut q, &kernel);
             }
-            let row = r
-                .kernel()
-                .node_by_key(r.kernel().find_first_by_test_id("row-1").unwrap())
+            let row = engine
+                .style_snapshot()
                 .unwrap()
-                .id;
-            r.dispatch(row, exact_runner::runner::Event::Press).unwrap();
-            for root in r.roots() {
-                r.kernel_mut()
+                .find_by_test_id("row-1")
+                .unwrap();
+            assert_eq!(engine.post(Event::Press { node: row }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            let mut kernel = engine.style_snapshot().unwrap().into_kernel();
+            for root in kernel.roots() {
+                kernel
                     .compute_layout(root, Offer::definite(396., 844.))
                     .unwrap();
             }
             if check {
-                let changed = compare(&mut p, &mut q, r.kernel());
+                let changed = compare(&mut p, &mut q, &kernel);
                 println!("PRODUCER {family} {n}: changed {changed} instructions");
             }
             layout.sort_unstable();

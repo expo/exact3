@@ -1,6 +1,13 @@
-use exact_kernel::{Kernel, PropId};
+use exact_core_engine::{CoreEngine, DevStyleSnapshot, HostInputs};
+use exact_core_plan::StyleColumn;
+use exact_data_seam::{DataError, DataSource, Value};
+use exact_engine_api::{
+    Calls, Engine, Event, Measurement, Metrics, StyledPlatform, Verdict, Viewport,
+};
+use exact_engine_carrier::Adapter;
+use exact_kernel::PropId;
 use exact_plan::Plan;
-use exact_runner::{DataError, DataSource, Runner, Value};
+use exact_scene::Acknowledgement;
 use std::path::PathBuf;
 
 pub fn apps() -> PathBuf {
@@ -78,29 +85,137 @@ impl DataSource for Answers {
     }
 }
 
-pub fn boot(plan: Plan, url: &str) -> Runner<Answers> {
+struct Mono;
+impl StyledPlatform for Mono {
+    fn measure(&self, r: &Measurement<'_>) -> Metrics {
+        let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
+        let size = r.runs.first().map_or(16.0, |run| run.style.font_size);
+        let width = match r.width {
+            exact_scene::text::AxisOffer::Definite(w) => w,
+            exact_scene::text::AxisOffer::MinContent => 0.0,
+            exact_scene::text::AxisOffer::MaxContent => f32::INFINITY,
+        };
+        let advance = size * 0.5;
+        let per_line = ((width / advance).floor() as usize).max(1);
+        let (mut widest, mut lines) = (0usize, 0usize);
+        for line in text.split('\n') {
+            let chars = line.chars().count();
+            widest = widest.max(chars.min(per_line));
+            lines += chars.max(1).div_ceil(per_line);
+        }
+        Metrics::new(
+            (advance * widest as f32).min(width),
+            size * 1.25 * lines as f32,
+            size * 0.75,
+        )
+    }
+}
+
+pub fn drain_calls(engine: &mut CoreEngine) {
+    let mut adapter = Adapter(Answers);
+    loop {
+        let calls = engine.take_calls();
+        if calls.is_empty() {
+            break;
+        }
+        for call in calls {
+            let reply = adapter.answer(&call.source, &call.args);
+            let verdict = engine.deliver(&call.capability, reply);
+            assert!(
+                matches!(verdict, Verdict::Accepted | Verdict::Cancelled),
+                "unexpected deliver verdict: {verdict:?}"
+            );
+        }
+        let _ = engine.run();
+    }
+}
+
+pub fn present(engine: &mut CoreEngine) {
+    if let Some(rev) = engine.take_revision().unwrap() {
+        let _ = engine.acknowledge(Acknowledgement {
+            session: rev.header.session,
+            generation: rev.header.generation,
+            revision: rev.header.revision,
+        });
+    }
+}
+
+pub fn boot(plan: Plan, url: &str) -> CoreEngine {
     // Encoding and decoding holds the check to the plan the executor receives.
     let plan = Plan::decode(&plan.encode()).unwrap();
     let plan = contract::bake(plan, Answers).unwrap();
-    Runner::boot(
+    let mut engine = CoreEngine::new(
         plan,
-        Answers,
-        Kernel::with_monospace(),
-        exact_runner::Viewport::sized(1000.0, 800.0),
-        url,
+        1,
+        HostInputs {
+            viewport: Viewport {
+                width: 1000.0,
+                height: 800.0,
+                font: 16.0,
+            },
+            platform: Box::new(Mono),
+            column: StyleColumn::Web,
+        },
     )
-    .unwrap()
+    .unwrap();
+    engine.open(url).unwrap();
+    drain_calls(&mut engine);
+    present(&mut engine);
+    engine
 }
 
-pub fn view(r: &Runner<Answers>, target: &str) -> u32 {
-    let keys = r.kernel().find_by_test_id(target);
+pub fn snap(engine: &CoreEngine) -> DevStyleSnapshot {
+    engine.style_snapshot().unwrap()
+}
+
+#[allow(dead_code)]
+pub fn press(engine: &mut CoreEngine, target: &str) {
+    let node = snap(engine)
+        .find_by_test_id(target)
+        .unwrap_or_else(|| panic!("target {target} not found"));
+    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    drain_calls(engine);
+    present(engine);
+}
+
+#[allow(dead_code)]
+pub fn type_text(engine: &mut CoreEngine, target: &str, value: &str) {
+    let node = snap(engine)
+        .find_by_test_id(target)
+        .unwrap_or_else(|| panic!("target {target} not found"));
+    assert_eq!(
+        engine.post(Event::Text {
+            node,
+            text: value.into(),
+        }),
+        Verdict::Queued
+    );
+    assert_eq!(engine.run(), Verdict::Accepted);
+    drain_calls(engine);
+    present(engine);
+}
+
+#[allow(dead_code)]
+pub fn advance(engine: &mut CoreEngine, by_ms: f64) {
+    assert_eq!(
+        engine.post(Event::Clock { by_ms: Some(by_ms) }),
+        Verdict::Queued
+    );
+    assert_eq!(engine.run(), Verdict::Accepted);
+    drain_calls(engine);
+    present(engine);
+}
+
+pub fn view(s: &DevStyleSnapshot, target: &str) -> u32 {
+    let keys = s.kernel().find_by_test_id(target);
     assert_eq!(keys.len(), 1, "target {target}: {} matches", keys.len());
-    r.kernel().node_by_key(keys[0]).unwrap().id
+    s.kernel().node_by_key(keys[0]).unwrap().id
 }
 
-pub fn text(r: &Runner<Answers>, target: &str) -> String {
-    r.kernel()
-        .node(view(r, target))
+pub fn text(s: &DevStyleSnapshot, target: &str) -> String {
+    s.kernel()
+        .node(view(s, target))
         .unwrap()
         .props
         .str(PropId::Text)
