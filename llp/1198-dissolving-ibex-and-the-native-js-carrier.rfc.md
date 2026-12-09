@@ -2,7 +2,7 @@
 
 **Type:** RFC
 **Status:** Accepted in direction. Steps 1, 2, 3a, 3b, and 5 are implemented; Step 4's macOS arm64 real-SDK matrix and iOS arm64 static-link deltas are recorded in `LLP 1198.000` §5. LLP 1208 D4 supersedes D5 and governs native JavaScript carrier selection.
-**Governs:** `fs/`, `js/api/`, `js/intl/`, `js/intl-collator/`, `js/intl-pack/`, `js/prelude/`, `js/runtime/`, `process/`, `secrets/`, `store/raw-sqlite/`
+**Governs:** `fs/`, `js/api/`, `js/intl/`, `js/intl-collator/`, `js/intl-pack/`, `js/prelude/`, `secrets/`, `store/raw-sqlite/`
 **Systems:** `vendor/ibex/`, `grants/`, `data/`, `data/host/`, `js/`, `store/`, `loader/`, `contract/cli/`, `runner/`, `apple/tool/`, `loop/`
 **Related:** LLP 1198.000 (empirical audit and carrier trial), LLP 1172 (P1, P2, P3, P9, P11, P12, P13, P14, P16), LLP 1172.000, LLP 1172.003, LLP 1172.004, LLP 1172.005 (E4, E7, E8, E11, E12, E13, E14, E17, E19, E20, step 9), LLP 1172.006 (E1, E4, E8, E9, E10, E12, step 13), LLP 1172.009 (E1, E4, E5, E7, E11, E13, E14), LLP 1172.010, LLP 1172.011, LLP 1172.013, LLP 1172.014, LLP 1172.017, LLP 1172.024, LLP 1172.025, LLP 1172.026 (§3.1), LLP 1172.026.004, LLP 1177, LLP 1177.002, LLP 1177.010 (W1–W10), LLP 1177.023, LLP 1185, LLP 1185.002 (D1, D4, §4 Q3), LLP 1027, LLP 1027.001, LLP 1027.002, LLP 1029, LLP 1030.002, LLP 1047.001, LLP 1069.010.000, LLP 1115, LLP 1156.006
 
