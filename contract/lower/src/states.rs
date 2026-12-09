@@ -51,14 +51,14 @@ const HOST_ROWS: [&str; 6] = [
 
 /// The rows `:active` takes, and the press paint's row each lowers to: the
 /// press's colour reaches the subtree, so `color` is one (LLP 1061 D7).
-const ACTIVE_ROWS: [(&str, &[exact_kernel::StyleId]); 4] = [
+const ACTIVE_ROWS: [(&str, &[exact_kernel_style::StyleId]); 4] = [
     (
         "background-color",
-        &[exact_kernel::StyleId::PressBackgroundColor],
+        &[exact_kernel_style::StyleId::PressBackgroundColor],
     ),
-    ("color", &[exact_kernel::StyleId::PressColor]),
-    ("opacity", &[exact_kernel::StyleId::PressOpacityTo]),
-    ("scale", &[exact_kernel::StyleId::PressScale]),
+    ("color", &[exact_kernel_style::StyleId::PressColor]),
+    ("opacity", &[exact_kernel_style::StyleId::PressOpacityTo]),
+    ("scale", &[exact_kernel_style::StyleId::PressScale]),
 ];
 
 /// Nodes whose platform state handling restricts authored parts.
@@ -250,7 +250,7 @@ fn base_of(base: &[Attr], l: &str) -> Result<Option<(Expr, usize)>, LowerError> 
             "border" | "border-top" | "border-right" | "border-bottom" | "border-left"
                 if a.name == "border" || a.name == edge =>
             {
-                use exact_kernel::StyleId::*;
+                use exact_kernel_style::StyleId::*;
                 let colour = [
                     BorderColorTop,
                     BorderColorRight,
@@ -324,7 +324,7 @@ const BASE: &str = "$state-base";
 /// list's ground), which no author's row may.
 pub(crate) fn metric_in(e: &Expr) -> bool {
     match e {
-        Expr::Str(t, _) => exact_kernel::style::metrics::named(t).is_some(),
+        Expr::Str(t, _) => exact_kernel_style::style::metrics::named(t).is_some(),
         Expr::Ternary(_, a, b, _) => metric_in(a) || metric_in(b),
         Expr::Match { some, none, .. } => metric_in(some) || metric_in(none),
         Expr::Let { body, .. } => metric_in(body),
@@ -406,8 +406,8 @@ pub(crate) fn choose(
 }
 
 /// The CSS name of a row a state takes, for a tag's fixed row.
-pub(crate) fn row_name(id: exact_kernel::StyleId) -> Option<&'static str> {
-    use exact_kernel::StyleId::*;
+pub(crate) fn row_name(id: exact_kernel_style::StyleId) -> Option<&'static str> {
+    use exact_kernel_style::StyleId::*;
     Some(match id {
         TextColor => "color",
         BackgroundColor => "background-color",

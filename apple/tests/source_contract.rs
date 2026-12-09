@@ -163,7 +163,7 @@ fn swift_files_are_formatted() {
     );
     let mut unformatted = Vec::new();
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let entries = ["swift", "auth/swift", "account-origin/swift"]
+    let entries = ["swift", "auth/swift", "account-origin/swift", "row-raster"]
         .into_iter()
         .flat_map(|dir| fs::read_dir(root.join(dir)).unwrap());
     for entry in entries {

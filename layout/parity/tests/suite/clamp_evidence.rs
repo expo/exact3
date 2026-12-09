@@ -501,8 +501,8 @@ fn every_recording_comparison_has_a_line_removed_at_its_difference() {
 fn intrinsic_paragraph_width_comes_from_the_kept_lines() {
     use super::Node;
     use exact_kernel::{
-        AxisOffer, MonospaceMeasurer, StyleProps, TextMeasureRequest, TextMeasurer, TextRun,
-        TextStyle, WhiteSpace,
+        AxisOffer, FromStyleRows as _, MonospaceMeasurer, StyleProps, TextMeasureRequest,
+        TextMeasurer, TextRun, TextStyle, WhiteSpace,
     };
     let recorded = |limit| {
         let mut style = StyleProps::default();

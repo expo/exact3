@@ -236,52 +236,24 @@ where
 /// The run style of a measured text before its own rows: the kernel's initial run style,
 /// written out because building it from the style rows links the whole row table.
 #[cfg(not(exact_core_no_std))]
-pub(super) fn measure_style() -> exact_kernel::TextStyle {
-    exact_kernel::TextStyle {
-        font_size: 16.,
-        font_weight: 400,
-        font_style: Default::default(),
-        font_stretch: 100.,
-        font_variations: Default::default(),
-        font_optical_sizing: Default::default(),
-        font_family: 0,
-        line_height: None,
-        letter_spacing: 0.,
-        font_variant_numeric: 0,
-        font_variant_ligatures: 0,
-        font_features: Default::default(),
-        bold_text: false,
-    }
+pub(super) fn measure_style() -> exact_schema::TextStyle {
+    exact_schema::TextStyle::initial()
 }
 
 /// The paragraph of a measured text before its own rows: the kernel's initial paragraph,
 /// with `strut` as its strut.
 #[cfg(not(exact_core_no_std))]
-pub(super) fn measure_paragraph(strut: exact_kernel::TextStyle) -> exact_kernel::text::Paragraph {
-    exact_kernel::text::Paragraph {
-        markup: Default::default(),
-        strut,
-        direction: Default::default(),
-        text_align: exact_kernel::TextAlign::Left,
-        line_clamp: 0,
-        text_overflow: Default::default(),
-        overflow_wrap: Default::default(),
-        white_space: Default::default(),
-        text_wrap_style: Default::default(),
-        text_indent: 0.,
-        hyphens: Default::default(),
-        text_box_trim: Default::default(),
-        text_box_edge: Default::default(),
-    }
+pub(super) fn measure_paragraph(strut: exact_schema::TextStyle) -> exact_schema::Paragraph {
+    exact_schema::Paragraph::initial(strut)
 }
 
 #[cfg(not(exact_core_no_std))]
 pub(super) fn field_white_space(
     field: bool,
-    authored: exact_kernel::WhiteSpace,
-) -> exact_kernel::WhiteSpace {
+    authored: exact_schema::WhiteSpace,
+) -> exact_schema::WhiteSpace {
     if field && !authored.preserves() {
-        exact_kernel::WhiteSpace::PreWrap
+        exact_schema::WhiteSpace::PreWrap
     } else {
         authored
     }
@@ -293,14 +265,17 @@ pub(super) fn field_white_space(
 pub(super) fn measure_points(
     platform: Box<dyn exact_scene::text::StyledPlatform>,
 ) -> exact_core::layout_seam::MeasurePoints {
-    use exact_kernel::{text::Paragraph, AxisOffer, TextMeasureRequest, TextRun, TextStyle};
+    use exact_schema::{
+        AxisOffer, Direction, FontStyle, Hyphens, OverflowWrap, Paragraph, TextAlign,
+        TextMeasureRequest, TextOverflow, TextRun, TextStyle, TextWrapStyle, WhiteSpace,
+    };
     let base = measure_style();
     let plain = measure_paragraph(base);
     alloc::rc::Rc::new(move |r: &exact_core::layout_seam::TextRequest<'_>| {
         let style = TextStyle {
             font_size: r.size,
             font_weight: r.weight,
-            font_style: exact_kernel::FontStyle::from_wire(r.face.slant).unwrap_or_default(),
+            font_style: FontStyle::from_wire(r.face.slant).unwrap_or_default(),
             font_family: r.face.family,
             font_variant_numeric: r.face.numeric,
             line_height: r.leading,
@@ -308,19 +283,19 @@ pub(super) fn measure_points(
             ..base
         };
         let direction = match r.direction {
-            exact_core_plan::Direction::Ltr => exact_kernel::Direction::Ltr,
-            exact_core_plan::Direction::Rtl => exact_kernel::Direction::Rtl,
+            exact_core_plan::Direction::Ltr => Direction::Ltr,
+            exact_core_plan::Direction::Rtl => Direction::Rtl,
         };
         let alignment = r
             .alignment
             .checked_sub(1)
-            .and_then(exact_kernel::TextAlign::from_wire)
-            .unwrap_or(exact_kernel::TextAlign::Start);
+            .and_then(TextAlign::from_wire)
+            .unwrap_or(TextAlign::Start);
         let hyphens = r
             .typography
             .hyphens
             .checked_sub(1)
-            .and_then(exact_kernel::Hyphens::from_wire)
+            .and_then(Hyphens::from_wire)
             .unwrap_or_default();
         let single_run;
         let multi_runs;
@@ -336,8 +311,7 @@ pub(super) fn measure_points(
                     let run_style = TextStyle {
                         font_size: run.size,
                         font_weight: run.weight,
-                        font_style: exact_kernel::FontStyle::from_wire(run.face.slant)
-                            .unwrap_or_default(),
+                        font_style: FontStyle::from_wire(run.face.slant).unwrap_or_default(),
                         font_family: run.face.family,
                         font_variant_numeric: run.face.numeric,
                         line_height: run.leading.or(r.leading),
@@ -360,30 +334,27 @@ pub(super) fn measure_points(
                 text_align: alignment.physical(direction),
                 line_clamp: r.typography.clamp,
                 text_overflow: if r.typography.overflow != 0 {
-                    exact_kernel::TextOverflow::from_wire(r.typography.overflow).unwrap_or_default()
+                    TextOverflow::from_wire(r.typography.overflow).unwrap_or_default()
                 } else if r.text_overflow == 1 {
-                    exact_kernel::TextOverflow::Ellipsis
+                    TextOverflow::Ellipsis
                 } else {
                     plain.text_overflow
                 },
-                overflow_wrap: exact_kernel::OverflowWrap::from_wire(r.typography.overflow_wrap)
+                overflow_wrap: OverflowWrap::from_wire(r.typography.overflow_wrap)
                     .unwrap_or_default(),
-                text_wrap_style: exact_kernel::TextWrapStyle::from_wire(
-                    r.typography.text_wrap_style,
-                )
-                .unwrap_or_default(),
+                text_wrap_style: TextWrapStyle::from_wire(r.typography.text_wrap_style)
+                    .unwrap_or_default(),
                 hyphens,
                 white_space: field_white_space(
                     r.field,
                     if r.typography.whitespace != 0 {
-                        exact_kernel::WhiteSpace::from_wire(r.typography.whitespace)
-                            .unwrap_or_default()
+                        WhiteSpace::from_wire(r.typography.whitespace).unwrap_or_default()
                     } else {
                         match r.white_space {
-                            1 => exact_kernel::WhiteSpace::Nowrap,
-                            2 => exact_kernel::WhiteSpace::Pre,
-                            3 => exact_kernel::WhiteSpace::PreWrap,
-                            4 => exact_kernel::WhiteSpace::PreLine,
+                            1 => WhiteSpace::Nowrap,
+                            2 => WhiteSpace::Pre,
+                            3 => WhiteSpace::PreWrap,
+                            4 => WhiteSpace::PreLine,
                             _ => plain.white_space,
                         }
                     },

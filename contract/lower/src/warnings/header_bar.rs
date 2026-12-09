@@ -49,7 +49,7 @@ fn part(node: &Node) -> Part {
         return Part::Tablist;
     }
     // A heading that presses is still the heading, as the kernel's bar
-    // takes it (`exact_kernel::bars`).
+    // takes it (`exact_kernel_style::bars`).
     if tag == "text" && role == Some("heading") {
         return Part::Heading;
     }
@@ -218,7 +218,7 @@ pub(super) const OR_NO_BAR: &str = "; or, for a site's header, say `appearance=\
 /// with it. With two headings the bar takes nothing and the header is shown
 /// as written: `lower-header-no-bar`'s (LLP 1116.003 D2.2). With none, the
 /// bar has no title and takes the header only when it places all of it
-/// (`exact_kernel::bars`,.
+/// (`exact_kernel_style::bars`,.
 /// An `if` or a `match` first among the route's children is read branch by branch: a
 /// branch's first node is the route's first child while it is taken, and `after` the
 /// route's nodes past that choice.

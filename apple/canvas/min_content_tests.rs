@@ -1,21 +1,18 @@
 use super::*;
-use exact_kernel::{
-    text::{Paragraph, TextRun, TextStyle},
-    AxisOffer, StyleProps,
-};
+use exact_schema::{AxisOffer, Paragraph, TextRun, TextStyle, WhiteSpace};
 
 fn sample(words: usize, repetitions: usize, wraps: bool) -> (f32, usize, std::time::Duration) {
     let text = "aa ".repeat(words);
-    let style = StyleProps::default();
+    let base = TextStyle::initial();
     let source = [TextRun {
         text: text.as_str().into(),
-        style: TextStyle::from_style(&style),
+        style: base,
         edges: Default::default(),
         inline: None,
     }];
-    let mut paragraph = Paragraph::from_style(&style);
+    let mut paragraph = Paragraph::initial(base);
     if !wraps {
-        paragraph.white_space = exact_kernel::WhiteSpace::Nowrap;
+        paragraph.white_space = WhiteSpace::Nowrap;
     }
     let request = Measurement {
         runs: &source,

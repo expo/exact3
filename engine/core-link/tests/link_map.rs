@@ -450,6 +450,18 @@ const FAMILIES: &[Family] = &[
         bound: None,
     },
     Family {
+        path: &["exact_kernel_style"],
+        named: &[],
+        users: &[],
+        bound: None,
+    },
+    Family {
+        path: &["taffy"],
+        named: &[],
+        users: &[],
+        bound: None,
+    },
+    Family {
         path: &["exact_kernel", "generated"],
         named: &[],
         users: &["scroll"],

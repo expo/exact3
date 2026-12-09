@@ -5,8 +5,8 @@ use crate::style_names::press_refusal;
 use crate::{edits, err, media, symbols, tags, vocab, FontUse, LowerError};
 use contract_syntax::{Attr, Expr, Span, TemplatePart, UnOp};
 use contract_types::{Ref, Scope, Shapes, Ty};
-use exact_kernel::style::sides as box_sides;
-use exact_kernel::{PropId, StyleId, StyleProps, StyleValue, StyleValueError};
+use exact_kernel_style::style::sides as box_sides;
+use exact_kernel_style::{PropId, StyleId, StyleProps, StyleValue, StyleValueError};
 use std::{cell::Cell, rc::Rc};
 
 mod prop_syntax;
@@ -131,21 +131,27 @@ fn whole_i64(n: f64) -> bool {
     n.is_finite() && n.fract() == 0.0 && n >= i64::MIN as f64 && n < -(i64::MIN as f64)
 }
 /// A CSS-text row's refusal with the kernel's own reason (LLP 1077).
-fn named(e: &StyleValueError, v: &exact_kernel::StyleValue) -> Option<&'static str> {
-    let exact_kernel::StyleValue::Text(t) = v else {
+fn named(e: &StyleValueError, v: &exact_kernel_style::StyleValue) -> Option<&'static str> {
+    let exact_kernel_style::StyleValue::Text(t) = v else {
         return None;
     };
     match e {
         StyleValueError::BadTextStroke { reason, .. } => (*reason).into(),
-        StyleValueError::BadBoxShadow { .. } => exact_kernel::style::BoxShadows::check(t).err(),
-        StyleValueError::BadTextShadow { .. } => exact_kernel::style::TextShadow::check(t).err(),
-        StyleValueError::BadFontFeatures { .. } => {
-            exact_kernel::style::FontFeatures::check(t).err()
+        StyleValueError::BadBoxShadow { .. } => {
+            exact_kernel_style::style::BoxShadows::check(t).err()
         }
-        StyleValueError::BadCornerShape { .. } => exact_kernel::corner::CornerShape::check(t).err(),
+        StyleValueError::BadTextShadow { .. } => {
+            exact_kernel_style::style::TextShadow::check(t).err()
+        }
+        StyleValueError::BadFontFeatures { .. } => {
+            exact_kernel_style::style::FontFeatures::check(t).err()
+        }
+        StyleValueError::BadCornerShape { .. } => {
+            exact_kernel_style::corner::CornerShape::check(t).err()
+        }
         StyleValueError::BadColor { .. } => exact_color::refusal(t),
         StyleValueError::BadMaskImage { .. } => {
-            exact_kernel::gradient::BackgroundImage::check_mask(t).err()
+            exact_kernel_style::gradient::BackgroundImage::check_mask(t).err()
         }
         _ => None,
     }
@@ -211,7 +217,7 @@ pub(crate) fn four_sided(rows: &[StyleId]) -> bool {
 /// is checked by type — a number or a string (LLP 1017 P1a).
 /// Whether a row can refuse a value chosen by the system's scheme.
 pub(crate) fn scheme_colours(rows: &[StyleId]) -> bool {
-    use exact_kernel::StyleCodec;
+    use exact_kernel_style::StyleCodec;
     rows.iter().any(|row| {
         matches!(
             row.codec(),
@@ -444,7 +450,7 @@ fn style_value(
                         contract_syntax::TemplatePart::Expr(_) => " ",
                     })
                     .collect();
-                if let Some(why) = exact_kernel::gradient::refused_function(&text) {
+                if let Some(why) = exact_kernel_style::gradient::refused_function(&text) {
                     return err(
                         "lower-attr-value",
                         format!("`{}=…`: {why} — no host but the browser paints it, so the native ones would drop it", a.name),
@@ -469,7 +475,7 @@ fn style_value(
             // @ref LLP 1081 D5 — `--exact-*` names are the web host's own,
             // but for the safe area an author reads (LLP 1123 D9).
             let read = ["top", "right", "bottom", "left"]
-                .map(|edge| format!("{}{edge}", exact_kernel::style::env::LOCAL_PREFIX));
+                .map(|edge| format!("{}{edge}", exact_kernel_style::style::env::LOCAL_PREFIX));
             let others = read.iter().fold(v.clone(), |v, name| v.replace(name, ""));
             if others.to_ascii_lowercase().contains("--exact-") {
                 return err(
@@ -552,17 +558,17 @@ fn style_value(
             // (`theme::measure_row`), not the name's own text.
             // A metric's name in a sheet the compiler wrote is its platform's value (LLP 1115.002 D6).
             let why = if crate::theme::measure_named(v).is_some()
-                || (!a.written && exact_kernel::style::metrics::named(v).is_some())
+                || (!a.written && exact_kernel_style::style::metrics::named(v).is_some())
             {
                 None
             } else if rows.contains(&StyleId::BackgroundImage) {
-                exact_kernel::gradient::BackgroundImage::check(v).err()
+                exact_kernel_style::gradient::BackgroundImage::check(v).err()
             } else if rows.contains(&StyleId::MaskImage) {
-                exact_kernel::gradient::BackgroundImage::check_mask(v).err()
+                exact_kernel_style::gradient::BackgroundImage::check_mask(v).err()
             } else if rows.contains(&StyleId::TextShadow) {
-                exact_kernel::style::TextShadow::check(v).err()
+                exact_kernel_style::style::TextShadow::check(v).err()
             } else if rows.contains(&StyleId::CornerShape) {
-                exact_kernel::corner::CornerShape::check(v).err()
+                exact_kernel_style::corner::CornerShape::check(v).err()
             } else {
                 None
             };
@@ -638,10 +644,10 @@ fn style_value(
             );
         }
         // The compiler checks every row's grammar (LLP 1053.000 §2).
-        exact_kernel::style::link_backdrop_filter();
-        exact_kernel::style::link_segments();
-        exact_kernel::style::link_wide_colors();
-        exact_kernel::timeline::link();
+        exact_kernel_style::style::link_backdrop_filter();
+        exact_kernel_style::style::link_segments();
+        exact_kernel_style::style::link_wide_colors();
+        exact_kernel_style::timeline::link();
         let literal = match value {
             expr if numeric_literal(expr).is_some() => {
                 Some(StyleValue::Number(numeric_literal(expr).unwrap()))
@@ -816,9 +822,17 @@ fn style_value(
     let token = crate::theme::names_measures(&a.value)
         || crate::theme::number_tokens()
             && rows.iter().all(|r| {
-                exact_kernel::style::theme::admits(exact_kernel::style::theme::Kind::Number, *r)
+                exact_kernel_style::style::theme::admits(
+                    exact_kernel_style::style::theme::Kind::Number,
+                    *r,
+                )
             });
-    if !metric && !token && !rows.iter().any(|row| exact_kernel::style::takes_text(*row)) {
+    if !metric
+        && !token
+        && !rows
+            .iter()
+            .any(|row| exact_kernel_style::style::takes_text(*row))
+    {
         let offending = computed_string_arm(&a.value, scope, shapes, rows, &[]).or_else(|| {
             (ty.is_string() && !css_wide_branches(&a.value, rows)).then_some(a.value.span())
         });
@@ -1131,12 +1145,12 @@ pub(crate) fn check_prop_value(
         let mut leaves = Vec::new();
         string_leaves(value, &mut leaves);
         for (name, at) in leaves {
-            if name != "none" && exact_kernel::generated::material(name).is_none() {
+            if name != "none" && exact_kernel_style::generated::material(name).is_none() {
                 return err(
                     "lower-attr-value",
                     format!(
                         "`backgroundMaterial=\"{name}\"` is not a material; materials: {}, or `none` for no material",
-                        exact_kernel::generated::MATERIALS.join(", ")
+                        exact_kernel_style::generated::MATERIALS.join(", ")
                     ),
                     if matches!(value, Expr::Str(..)) { span } else { at },
                 );
@@ -1261,7 +1275,7 @@ pub(crate) fn check_glass_group(tag: &tags::Tag, attrs: &[Attr]) -> Result<(), L
     if tag.node_type.scrolls_by_default() || scrolls {
         return refuse("on an element that scrolls: put the group on a child inside the scroll");
     }
-    if tag.node_type == exact_kernel::NodeType::Canvas {
+    if tag.node_type == exact_kernel_style::NodeType::Canvas {
         return refuse("on a `canvas`: put the group on a child of the canvas");
     }
     Ok(())

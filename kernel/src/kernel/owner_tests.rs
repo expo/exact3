@@ -510,6 +510,7 @@ fn an_authored_inset_is_what_its_subtree_reads() {
 #[test]
 #[should_panic(expected = "resolved against the document's environment")]
 fn a_local_inset_read_against_the_documents_environment_stops() {
+    crate::style::env::enable_strict_local_insets();
     let k = page();
     let length = Dimension::parse_calc("var(--exact-safe-area-inset-top)").unwrap();
     let _ = length.at_basis(k.arena.env(), 0.0);

@@ -3,13 +3,13 @@
 //! link, and only the dynamic loader calls it at run time.
 //!
 //! The kernel's row setter reads what a metric column decides from the process's one
-//! switch (`exact_kernel::style::metrics::column`): a metric the compiler names
+//! switch (`exact_kernel_style::style::metrics::column`): a metric the compiler names
 //! (`metrics::of`, `metrics::text`) and a base length (`scale::text`, under the theme
 //! reader). No answer here comes from that read. [`parse`] refuses a value a column
 //! decides; [`metric`], and the parser of a session's links, first write it as a named
 //! column has it ([`in_column`]), and the setter then reads a value no column decides.
 use super::{Declaration, Direction, StyleValue};
-use exact_kernel::style::metrics::Column;
+use exact_kernel_style::style::metrics::Column;
 use exact_plan::{BindingsRow, Plan, Value};
 
 #[path = "box_values.rs"]
@@ -23,7 +23,7 @@ mod paint_values;
 /// A valid row with additional context or precision stays outside the admission domain,
 /// and so does a value a metric column decides: no column is given here.
 pub fn parse(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration> {
-    use exact_kernel::style::{metrics, scale, theme};
+    use exact_kernel_style::style::{metrics, scale, theme};
     // The setter reads a metric's name in the process's column, whoever wrote the row.
     if value.as_str().and_then(metrics::named).is_some() {
         return None;
@@ -46,8 +46,8 @@ pub(super) fn in_column(
     value: &Value,
     column: Column,
 ) -> Option<Value> {
-    use exact_kernel::style::{metrics, scale, theme, StyleValue as K};
-    let id = exact_kernel::StyleId::from_bit(u32::from(b.id))?;
+    use exact_kernel_style::style::{metrics, scale, theme, StyleValue as K};
+    let id = exact_kernel_style::StyleId::from_bit(u32::from(b.id))?;
     let text = value.as_str()?;
     if let Some(row) = metrics::named(text) {
         if b.written {
@@ -85,7 +85,9 @@ pub(super) fn in_column(
 /// The row setter's answer for one declaration, read in whatever column the process
 /// shows: only [`parse`] calls it, for a value no column decides.
 fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration> {
-    use exact_kernel::{style::relative::Unit, ColorValue, RowValue, StyleId as K, StyleProps};
+    use exact_kernel_style::{
+        style::relative::Unit, ColorValue, RowValue, StyleId as K, StyleProps,
+    };
     let id = K::from_bit(u32::from(binding.id))?;
     if matches!(id, K::Width | K::Height) {
         if let Some(word) = value.as_str().map(str::trim) {
@@ -200,8 +202,8 @@ fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration>
             || (box_property.is_some()
                 && lower.contains("-exact-")
                 && !lower.contains("env(-exact-"))
-            || (exact_kernel::style::theme::names(text.trim())
-                && exact_kernel::style::roles::role(text).is_none())
+            || (exact_kernel_style::style::theme::names(text.trim())
+                && exact_kernel_style::style::roles::role(text).is_none())
         {
             return None;
         }
@@ -295,11 +297,11 @@ fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration>
         K::FontFamily => StyleValue::Keyword(patch.font_family),
         K::FontVariantNumeric => StyleValue::Keyword(patch.font_variant_numeric.into()),
         K::LineHeight => match patch.line_height {
-            exact_kernel::LineHeight::Normal => StyleValue::Auto,
-            exact_kernel::LineHeight::Number(n) if n.is_finite() && n >= 0. => {
+            exact_kernel_style::LineHeight::Normal => StyleValue::Auto,
+            exact_kernel_style::LineHeight::Number(n) if n.is_finite() && n >= 0. => {
                 StyleValue::Factor(n.to_bits())
             }
-            exact_kernel::LineHeight::Length(n) => {
+            exact_kernel_style::LineHeight::Length(n) => {
                 let units = f64::from(n) * 64.;
                 if units != f64::from(units as i32) || units < 0. {
                     return None;
@@ -325,8 +327,8 @@ fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration>
         }
         K::TextAlign => StyleValue::Keyword(patch.text_align as u16 + 1),
         K::Direction => StyleValue::Direction(match patch.direction {
-            exact_kernel::Direction::Ltr => Direction::Ltr,
-            exact_kernel::Direction::Rtl => Direction::Rtl,
+            exact_kernel_style::Direction::Ltr => Direction::Ltr,
+            exact_kernel_style::Direction::Rtl => Direction::Rtl,
         }),
         _ => return None,
     };
@@ -337,7 +339,7 @@ fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration>
 /// base length an author names, as that column has it. A product embeds only the
 /// representable answers for its own literals, one for each column that has one.
 pub fn metric(plan: &Plan, b: &BindingsRow, value: &Value, column: Column) -> Option<StyleValue> {
-    super::style_operand(exact_kernel::StyleId::from_bit(u32::from(b.id))?)?;
+    super::style_operand(exact_kernel_style::StyleId::from_bit(u32::from(b.id))?)?;
     let written = in_column(plan, b, value, column)?;
     // Enum variants have compound Rust constructors. The metric product table
     // contains only the scalar operands.
@@ -360,9 +362,9 @@ pub fn metric(plan: &Plan, b: &BindingsRow, value: &Value, column: Column) -> Op
 /// Whether `value` is a CSS-wide keyword that leaves row `id` unset.
 pub(super) fn unsets(id: u16, value: &Value) -> bool {
     value.as_str().is_some_and(|text| {
-        exact_kernel::StyleId::from_bit(u32::from(id)).is_some_and(|style| {
-            exact_kernel::StyleValue::text_unsets(text, style)
-                || (style == exact_kernel::StyleId::FontFamily
+        exact_kernel_style::StyleId::from_bit(u32::from(id)).is_some_and(|style| {
+            exact_kernel_style::StyleValue::text_unsets(text, style)
+                || (style == exact_kernel_style::StyleId::FontFamily
                     && ["revert", "revert-layer"]
                         .iter()
                         .any(|kw| text.trim().eq_ignore_ascii_case(kw)))
@@ -372,12 +374,12 @@ pub(super) fn unsets(id: u16, value: &Value) -> bool {
 
 /// Parse one style binding of `plan` into `patch` without depending on `exact-runner`.
 pub(super) fn set_binding_style(
-    patch: &mut exact_kernel::StyleProps,
+    patch: &mut exact_kernel_style::StyleProps,
     binding: &BindingsRow,
     value: &Value,
     plan: &Plan,
-) -> Result<exact_kernel::StyleId, ()> {
-    use exact_kernel::{style, StyleCodec, StyleId, StyleProps, StyleValue};
+) -> Result<exact_kernel_style::StyleId, ()> {
+    use exact_kernel_style::{style, StyleCodec, StyleId, StyleProps, StyleValue};
     if binding.written
         && value
             .as_str()
@@ -465,8 +467,8 @@ pub(super) fn set_binding_style(
     Ok(style)
 }
 
-fn plan_theme_table(plan: &Plan) -> exact_kernel::style::theme::Table {
-    use exact_kernel::style::{
+fn plan_theme_table(plan: &Plan) -> exact_kernel_style::style::theme::Table {
+    use exact_kernel_style::style::{
         roles,
         theme::{self, typeface, Kind},
     };

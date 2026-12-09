@@ -20,7 +20,7 @@
 
 use crate::arena::NodeArena;
 use crate::generated::{Direction, Display, NodeType, PropId, StyleId, VerticalAlign};
-use crate::style::{cells, Dimension};
+use crate::style::{cells, Dimension, DimensionFloor as _, DimensionTaffy as _};
 use taffy::prelude::{auto, length, zero, Rect};
 
 /// HTML's UA `border-spacing: 2px`: between neighbouring cells, and between

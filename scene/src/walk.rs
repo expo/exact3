@@ -408,7 +408,7 @@ pub(crate) fn record_node<S: Sink>(
     }
     if flags & flag::SCROLLS != 0 && !n.children().is_empty() {
         let env = kernel.env_of(node);
-        let overflow = n.style.to_taffy(n.node_type, &env).overflow;
+        let overflow = exact_kernel::StyleTaffy::to_taffy(n.style, n.node_type, &env).overflow;
         // The kernel's solver default is visible; Clip also clips without scrolling.
         let clips = [overflow.x, overflow.y].map(|v| v != Default::default());
         if clips[0] != clips[1] {

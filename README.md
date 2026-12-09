@@ -1,22 +1,20 @@
 # exact3
 
-**Exact** is a framework for building apps for the web, iOS, macOS, Android, Linux, Windows and watchOS from one source. An app's logic and views are written in Contract, Exact's language, with layout and styling in the vocabulary of CSS. A Rust engine shared by every host runs the app, and each host presents it through the platform's own views and controls: the DOM on the web, UIKit on iOS, AppKit on the Mac. What the author writes is the web's; what the author leaves unsaid (controls, colour, type, motion, gestures, accessibility) comes out as a hand-built app on that platform would have it.
+**Exact** is a framework for building apps for the web, iOS, Android, and later desktop and embedded hosts from one source. App authoring follows the `Contract → .ts → Rust` ladder ([LLP 1208](llp/1208-ibex3-and-the-three-language-data-layer.rfc.md), [LLP 1229](llp/1229-rust-reload-policy.rfc.md)): UI, schemas, queries, and closed synced writes are declared in Contract with CSS layout and styling; ordinary app logic is written in TypeScript (compiled to `.ibc` on `ibex3` on mobile and plain ESM on the web); custom Rust is reserved for deterministic games in `game/`, codecs, and native bindings. Each host presents the shared scene through the platform's own views and controls (the DOM on the web, UIKit on iOS, HWUI and native views on Android).
 
-**exact3** rebuilds Exact's core in a new repository. It keeps the same product: the same hosts, the same Contract, the same scope. What changes is the core, so that the properties of [LLP 1172](llp/1172-exact-at-full-speed.rfc.md) hold from the first commit:
+**exact3** holds the properties of [LLP 1172](llp/1172-exact-at-full-speed.rfc.md) from the start:
 
-- one retained scene in Rust as every presenter's model, applied by the native hosts, rendered by the painted hosts and compiled away on the web;
-- a main thread that never waits on the engine, and a runner with one typed door for every completion and one record per turn;
-- an app built from what it uses, so a feature an app does not use costs it no bytes, launch time or runtime work;
-- every navigable state a URL;
-- source provenance for every fact, and tools designed for agents from the start.
+- one retained scene in Rust (`scene/`) as every presenter's model, applied by native hosts (`apple/`, `android/`), rendered by painted hosts (`painted/`, `host/linux/`, `host/terminal/`), and compiled to zero-default-script documents on the web (`web/`);
+- a main thread that never waits on the engine, with one typed door for every completion and one record per turn;
+- an app built from what it uses (`P9`), so a feature an app does not use costs it no bytes, launch time, or runtime work;
+- every navigable state a URL (`P10`);
+- source provenance for every fact (`P19`), and tools designed for agents from the start.
 
-The current Exact, exact2, is the oracle of behaviour: its Lean semantics, its differential tests, Chrome layout parity and its apps' captured plans judge what exact3 copies or replaces. The plan is [LLP 1177](llp/1177-exact3.rfc.md).
-
-Platforms arrive in this order: the web, iOS, macOS, Android, Windows, Linux, then watchOS and the others.
+Public beta is scoped to **the web, iOS, and Android** around two real apps (`apps/shop` and an authenticated, offline `apps/notes` with TypeScript logic on `ibex3`, a declared collection on Exact's byte store, and 13 locked Beta device packages) plus two in-tree games across the same three platforms ([LLP 1207](llp/1207-refocusing-exact3-around-shipped-apps.rfc.md), [`rules/DEFERRED.md`](rules/DEFERRED.md)). Desktop app hosts (macOS, Windows, Linux, watchOS, tvOS) follow the beta; an ahead-of-schedule Wayland/panel Linux host (`host/linux/`, [LLP 1231](llp/1231-linux-host-on-the-flipper-one-panel.rfc.md)) and terminal host (`host/terminal/`) live in the tree behind `P9` link boundaries.
 
 ## Building
 
-The Rust toolchain is pinned in `rust-toolchain.toml`; the JavaScript tests run on [Bun](https://bun.sh).
+The Rust toolchain is pinned in `rust-toolchain.toml`; JavaScript tests run on [Bun](https://bun.sh).
 
 ```sh
 bun install --frozen-lockfile
@@ -30,34 +28,25 @@ To build Hello from this checkout, run the CLI through Cargo. For your own site,
 cargo run -p exact-cli --bin exact -- --static-web build apps/hello --out target/site/hello
 ```
 
-The gate is one command, `scripts/gate`. M1 brings a toolchain published for each green commit, so that a new machine does not compile Exact to build an app.
+Run the fast verification gate before submitting a branch to the merge queue:
 
-## Status
+```sh
+scripts/gate
+```
 
-M0 is under way. On `main`:
+`scripts/gate` runs the blocking units a change selects within 30 s (`loop/tables/units/`). Longer, cross-platform, and device suites run in `scripts/hourly`.
 
-- the design record (`llp/`) and the rules (`rules/RULES.md`);
-- exact2's kernel, runner, compiler, semantics and web target, copied as the reference, each naming its oracle in `copied/`;
-- the operation table and the diagnostic record (`cli/`, `diag/`), with `exact fix`;
-- the engine's contracts as an executable model, and the explorer that holds it to its laws (`model/`, `explore/`, `explore-engine/`);
-- the location value (`location/`);
-- `exact governs <path>`: the documents, properties and checks that govern a path;
-- the web fixture's bar and the Forma workload, as definitions (`apps/web-fixture`, `apps/forma-workload`);
-- the walking skeleton: hello on the web as a document with no script (`web/`), and on the iOS simulator through a scene record and a 144-line applier (`scene/`, `apple/`);
-- the single-source trial: rules written once and printed to Rust, JavaScript and Lean (`trials/single-source/`).
+## Repository layout
 
-Still to come in M0: hello's launch read on a phone.
-
-| Milestone | What it holds | State |
-|---|---|---|
-| M0 | The loop, the contracts and a walking skeleton: the 30 s gate and the merge queue with its privacy check; the operation table and the diagnostic record; the shell's contracts as executable code, and the hostless explorer against the door; readings of exact2 and the agent benchmark's baseline; trials of the link model, the layout unit and the location value; the copied crates building; the web fixture and the Forma workload defined; M3's budget. It ends with hello running from Contract source to pixels on the web and the iOS simulator, with ratchets on its size, launch and web bytes | In progress. In: the design record and five research texts (LLP 1177.001 to 1177.005); of the copied reference crates, the kernel and its leaf crates (number text, colour, SVG filters, motion, text flow, the patched Taffy), with their tests. To follow: the runner, compiler, semantics and web reference copies, the loop, the command, and the contracts model |
-| M1 | The core, in order: the scene's comparison and a hostless painted reader, the shell, the web runtime, the Apple applier, the resident session. One complete slice comes first, on the web and then iOS; then hello, Caltrain, the web fixture and the Forma workload. A toolchain per green commit | In progress |
-| M2 | The decision point: the shop benchmark's app on the web and iOS, on a phone and in the field, measured against exact2's head on the same day | Not started |
-| M3 | The other platforms, in the order above, with packages, delivery and signing | Not started |
-| M4 | exact2's apps move to exact3, and exact2 goes into maintenance | Not started |
+- **Engine, layout, text, and scene:** `engine/core*` (the single shipping UI engine), `layout/` (CSS block/flex/grid/columns solvers), `text/` (shaping and typesetting), `scene/`, `painted/`, `vector/`, `motion/`.
+- **Authoring and JS runtime:** `contract/` (Contract compiler and CLI), `forma/` (design tokens), `js/` (`ibex3` integration behind `js/api` and static admission in `js/admit`), `sdui/` (opt-in server-driven UI and streamed widgets).
+- **Hosts and packages:** `web/` (`exact-static-web`, zero-script static routes), `apple/` (iOS UIKit applier and tool), `android/` (`android/session`, `android/hybrid`, `android/tool`), `modules/` (13 locked Beta packages and registry), `auth/`, `secrets/`.
+- **Data, delivery, and tooling:** `store/` (native Format 2 and web OPFS byte store + collections), `delivery/`, `toolchain/` (signed prebuilt packs and updates), `cli/`, `diag/`, `session/`, `studio/`, `agent/mcp/`, `loop/`.
+- **GPU and games (separate Cargo workspaces):** `gpu/` (`Metal`, `Vulkan`, and WebGPU command ring over `#![forbid(unsafe_code)]` `gpu/device`) and `game/` (deterministic ECS, 2D/3D/post/physics/audio/playtest/bake; see [LLP 1233](llp/1233-text-2d-gpu-and-game-graphics-architecture.research.md)).
+- **Retiring exact2 reference copies (`copied/`):** `runner/` ([LLP 1230](llp/1230-retiring-exact-runner.rfc.md)), `kernel/` + `vendor/taffy/` + `textflow/`, and `host/web*` are being retired as their remaining compiler, test, and web consumers finish cutting over.
 
 ## Where things are
 
 - [`llp/`](llp/): the design record. [`llp/0000-exact3.explainer.md`](llp/0000-exact3.explainer.md) is the map.
-- [`rules/RULES.md`](rules/RULES.md): the rules that bind every change.
-- [`AGENTS.md`](AGENTS.md): instructions for agents working here.
+- [`rules/RULES.md`](rules/RULES.md) and [`rules/DEFERRED.md`](rules/DEFERRED.md): the rules and beta scope that bind every change.
+- [`AGENTS.md`](AGENTS.md) and [`TESTING.md`](TESTING.md): instructions for agents, the gate/queue workflow, and test guidelines.

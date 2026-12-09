@@ -4,7 +4,7 @@
 
 use crate::{err, LowerError, Lowerer};
 use contract_syntax::{Attr, Expr, Span};
-use exact_kernel::StyleId;
+use exact_kernel_style::StyleId;
 use exact_plan::{BindingKind, BindingsRow};
 
 /// The surface a plan is lowered for. Field appearance is the same on

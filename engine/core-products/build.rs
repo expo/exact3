@@ -57,7 +57,7 @@ fn main() {
                     plan.strings.set(at, "-exact-grouped-card-inset");
                 }
                 for binding in plan.bindings.to_mut().iter_mut() {
-                    if binding.id == exact_kernel::StyleId::MarginLeft as u16
+                    if binding.id == exact_schema::StyleId::MarginLeft as u16
                         && binding.kind == exact_plan::BindingKind::Style
                     {
                         binding.written = false;

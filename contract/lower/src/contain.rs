@@ -3,7 +3,7 @@
 //! relative` lowering adds where a box is one on every host. Split from
 //! `tags.rs`, whose attribute table it reads.
 use crate::tags::{attr, AttrTarget, Tag};
-use exact_kernel::{NodeType, PositionType, StyleId, StyleValue};
+use exact_kernel_style::{NodeType, PositionType, StyleId, StyleValue};
 
 /// The rows that make a box the containing block of its absolutely
 /// positioned descendants on some host, whatever its `position` (LLP 1074

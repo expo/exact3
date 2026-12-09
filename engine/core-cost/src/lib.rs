@@ -51,7 +51,7 @@ fn host() -> HostInputs {
     HostInputs {
         viewport: VIEWPORT,
         platform: Box::new(Font),
-        column: exact_kernel::style::metrics::column(),
+        column: exact_kernel_style::style::metrics::column(),
     }
 }
 /// The core with every link answering at run time, as a delivered plan runs: the

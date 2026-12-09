@@ -58,7 +58,7 @@ macro_rules! companion {
             /// Release any returned revision with `exact_images_revision_release`.
             #[export_name = concat!($prefix, "take")]
             pub unsafe extern "C" fn exact_images_take(raw: *mut c_void) -> *mut c_void {
-                (*raw.cast::<SelectedSession>()).take(None)
+                (*raw.cast::<SelectedSession>()).take(false)
             }
 
             /// # Safety
@@ -67,7 +67,7 @@ macro_rules! companion {
             /// Release any returned revision with `exact_images_revision_release`.
             #[export_name = concat!($prefix, "take_accessible")]
             pub unsafe extern "C" fn exact_images_take_accessible(raw: *mut c_void) -> *mut c_void {
-                (*raw.cast::<SelectedSession>()).take(Some(scene::access::read))
+                (*raw.cast::<SelectedSession>()).take(true)
             }
 
             /// # Safety
@@ -76,7 +76,7 @@ macro_rules! companion {
             #[cfg(feature = "reports")]
             #[export_name = concat!($prefix, "take_paired")]
             pub unsafe extern "C" fn exact_images_take_paired(raw: *mut c_void) -> *mut c_void {
-                (*raw.cast::<SelectedSession>()).take_paired(None)
+                (*raw.cast::<SelectedSession>()).take_paired(false)
             }
 
             /// # Safety
@@ -86,7 +86,7 @@ macro_rules! companion {
             #[cfg(feature = "reports")]
             #[export_name = concat!($prefix, "take_accessible_paired")]
             pub unsafe extern "C" fn exact_images_take_accessible_paired(raw: *mut c_void) -> *mut c_void {
-                (*raw.cast::<SelectedSession>()).take_paired(Some(scene::access::read))
+                (*raw.cast::<SelectedSession>()).take_paired(true)
             }
 
             /// # Safety

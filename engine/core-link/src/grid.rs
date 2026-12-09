@@ -4,7 +4,7 @@ use exact_core_layout::templates::{install, Breadth, Track};
 use exact_plan::Plan;
 
 pub fn tracks(text: &str) -> Option<Vec<Track>> {
-    let tracks = exact_kernel::style::GridTracks::parse(text)?;
+    let tracks = exact_kernel_style::style::GridTracks::parse(text)?;
     if tracks.css() == "none" {
         return Some(Vec::new());
     }

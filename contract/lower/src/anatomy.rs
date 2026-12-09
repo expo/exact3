@@ -17,7 +17,7 @@ pub mod slot;
 use crate::{tags, LowerError, Lowerer};
 use contract_syntax::anatomy::{Anatomy, Mark, PartDecl};
 use contract_syntax::{Attr, Component, Expr, File, Node, Span};
-use exact_kernel::StyleId;
+use exact_kernel_style::StyleId;
 
 /// The row groups a part may take (LLP 1139 D2's table), by name.
 pub const GROUPS: [&str; 5] = ["paint", "text", "shape", "space", "control"];

@@ -57,171 +57,88 @@ fn routed_input_publications_hold_their_byte_ceiling() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-fn checked_router(
-    plan: &exact_plan::Plan,
-) -> Result<Option<Box<dyn exact_runner::runner::router::Routing>>, exact_runner::runner::RunnerError>
-{
-    use exact_plan::{Plan, Stdlib, Value};
-    use exact_route::Router;
-    use exact_runner::runner::router::{routing, RouterChange, Routing};
-    use exact_runner::runner::RunnerError;
-    use exact_runner::share_in::Claims;
-    use std::cell::RefMut;
-
-    struct Checked {
-        inner: Box<dyn Routing>,
-        plan: Plan,
-    }
-    impl Routing for Checked {
-        fn change(&self, value: &Value) -> Result<Option<RouterChange>, RunnerError> {
-            let Some(mut change) = self.inner.change(value)? else {
-                return Ok(None);
-            };
-            let url = change.location();
-            match exact_engine_host::canonical_url(&self.plan, Some(&url)) {
-                Ok(canonical) => change.url = canonical,
-                Err(e) => {
-                    let route = self
-                        .plan
-                        .routes
-                        .iter()
-                        .find(|r| self.plan.str(r.pattern) == change.pattern)
-                        .map_or("no declared route", |r| self.plan.str(r.name));
-                    return Err(RunnerError::Router(format!(
-                        "the location table refuses `{url}` (route `{route}`): {e}"
-                    )));
-                }
-            }
-            Ok(Some(change))
-        }
-        fn slot(&self) -> exact_plan::SlotsId {
-            self.inner.slot()
-        }
-        fn call(&self, plan: &Plan, f: Stdlib, args: &[Value]) -> Option<Value> {
-            self.inner.call(plan, f, args)
-        }
-        fn refuse(&self, intent: &str, message: &str) {
-            self.inner.refuse(intent, message)
-        }
-        fn initial(&self, carried: Option<&Router>, launch: &str) -> Result<Value, RunnerError> {
-            self.inner.initial(carried, launch)
-        }
-        fn read(&self, value: &Value) -> Option<Router> {
-            self.inner.read(value)
-        }
-        fn back_to(&self, value: &Value, source: u64, destination: u64) -> Option<Value> {
-            self.inner.back_to(value, source, destination)
-        }
-        fn root(&self, value: &Value, location: &str) -> Option<Value> {
-            self.inner.root(value, location)
-        }
-        fn commit(&mut self, value: Value, change: Option<RouterChange>) {
-            self.inner.commit(value, change)
-        }
-        fn take_refusals(&self) -> Vec<String> {
-            self.inner.take_refusals()
-        }
-        fn take_change(&mut self) -> Option<RouterChange> {
-            self.inner.take_change()
-        }
-        fn ahead(&self) -> Option<&str> {
-            self.inner.ahead()
-        }
-        fn set_forward(&mut self, forward: bool) {
-            self.inner.set_forward(forward)
-        }
-        fn matches_pattern(&self, location: &str) -> bool {
-            self.inner.matches_pattern(location)
-        }
-        fn one_location(&self) -> bool {
-            self.inner.one_location()
-        }
-        fn share(&self, token: &str, files: Value) -> bool {
-            self.inner.share(token, files)
-        }
-        fn claims(&self, seed: f64) -> RefMut<'_, Claims> {
-            self.inner.claims(seed)
-        }
-        fn fragment_due(&self) -> bool {
-            self.inner.fragment_due()
-        }
-        fn take_fragment(&mut self) -> Option<(u64, String, u64)> {
-            self.inner.take_fragment()
-        }
-        fn activated(&self) -> bool {
-            self.inner.activated()
-        }
-        fn forget_activation(&self) {
-            self.inner.forget_activation()
-        }
-    }
-    let Some(inner) = routing(plan)? else {
-        return Ok(None);
-    };
-    Ok(Some(Box::new(Checked {
-        inner,
-        plan: plan.clone(),
-    })))
-}
-
 fn link_trace(case: &generate::Case) -> serde_json::Value {
-    use exact_kernel::{Kernel, PropId};
+    use exact_core_engine::{CoreEngine, HostInputs};
+    use exact_engine_api::{
+        Answered, Engine, Event, Measurement, Metrics, Platform, Question, StyledPlatform, Verdict,
+        DEFAULT_VIEWPORT,
+    };
+    use exact_kernel::PropId;
+
+    struct MonoPlatform;
+    impl Platform for MonoPlatform {
+        fn measure(&self, text: &str, size: f32, _: f32) -> Metrics {
+            Metrics {
+                width: text.chars().count() as f32 * size * 0.6,
+                height: size,
+                baseline: size * 0.8,
+            }
+        }
+    }
+    impl StyledPlatform for MonoPlatform {
+        fn measure(&self, r: &Measurement<'_>) -> Metrics {
+            let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
+            Platform::measure(self, &text, r.runs[0].style.font_size, f32::INFINITY)
+        }
+    }
+
     let plan =
         contract::compile_path(&generate::root().join(&case.subject).join("app.contract")).unwrap();
-    let links = exact_runner::RunnerLinks {
-        router: Some(checked_router),
-        ..exact_runner::RunnerLinks::ALL
-    };
-    let mut runner = exact_runner::Runner::boot_with_delivery_linked(
-        links,
-        plan,
-        (),
-        Kernel::with_monospace(),
-        None,
-        vec![],
-        Default::default(),
-        Default::default(),
-        &case.entry,
+    let routes = exact_core_route::Routes::new(&plan).unwrap();
+    let mut engine = CoreEngine::new_origin(
+        plan.clone(),
+        1,
+        HostInputs {
+            viewport: DEFAULT_VIEWPORT,
+            platform: Box::new(MonoPlatform),
+            column: exact_kernel::style::metrics::column(),
+        },
+        false,
     )
     .unwrap();
+    engine.open(&case.entry).unwrap();
     let mut frames = vec![];
-    let mut url = String::new();
-    let mut visits = vec![];
     for step in std::iter::once(None).chain(case.steps.iter().map(Some)) {
         let mut verdict = "Accepted";
         if let Some(step) = step {
-            let key = runner
-                .kernel()
-                .find_first_by_test_id(step["id"].as_str().unwrap())
-                .unwrap();
-            let node = runner.kernel().node_by_key(key).unwrap();
+            let test_id = step["id"].as_str().unwrap();
+            let snap = engine.style_snapshot().unwrap();
+            let key = snap.kernel().find_first_by_test_id(test_id).unwrap();
+            let node = snap.kernel().node_by_key(key).unwrap();
             if step["op"] == "link" {
                 let href =
-                    exact_engine_host::canonical_url(runner.plan(), node.props.str(PropId::Href))
-                        .unwrap();
-                runner.host_go(&href).unwrap();
+                    exact_engine_host::canonical_url(&plan, node.props.str(PropId::Href)).unwrap();
+                engine.open(&href).unwrap();
             } else if step["op"] == "navigate" {
-                let id = node.id;
-                verdict = if runner
-                    .dispatch(
-                        id,
-                        exact_runner::Event::Navigate(step["url"].as_str().unwrap().into()),
-                    )
-                    .is_ok()
-                {
-                    "Accepted"
-                } else {
-                    "CommitRefused"
-                };
+                let target = step["url"].as_str().unwrap();
+                if engine.open(target).is_err() {
+                    verdict = "CommitRefused";
+                }
             } else {
-                let id = node.id;
-                runner.dispatch(id, exact_runner::Event::Press).unwrap();
+                let Answered::Node(Some(id)) = engine
+                    .sync(Question::Find {
+                        test_id: test_id.into(),
+                    })
+                    .unwrap()
+                else {
+                    panic!("missing control {test_id}");
+                };
+                assert_eq!(engine.post(Event::Press { node: id }), Verdict::Queued);
+                assert_eq!(engine.run(), Verdict::Accepted);
             }
         }
-        if let Some(change) = runner.take_router_change() {
-            url = change.location();
-            visits = change.visits;
-        }
+        let snap = engine.style_snapshot().unwrap();
+        let router_slot = plan.router.unwrap();
+        let router = routes
+            .router(snap.slot(plan.str(plan.slot(router_slot).name)).unwrap())
+            .unwrap();
+        let url = exact_route::top(&router).unwrap().location();
+        let visits: Vec<(u64, String)> = router
+            .tabs
+            .iter()
+            .flat_map(|t| &t.stack)
+            .map(|e| (e.id, e.url.clone()))
+            .collect();
         fn read(
             node: exact_kernel::NodeRef<'_>,
             plan: &exact_plan::Plan,
@@ -245,10 +162,10 @@ fn link_trace(case: &generate::Case) -> serde_json::Value {
         }
         let mut texts = Default::default();
         let mut links = Default::default();
-        for root in runner.kernel().roots() {
+        for root in snap.kernel().roots() {
             read(
-                runner.kernel().node(root).unwrap(),
-                runner.plan(),
+                snap.kernel().node(root).unwrap(),
+                &plan,
                 &mut texts,
                 &mut links,
             );

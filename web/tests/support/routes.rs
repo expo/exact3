@@ -1,20 +1,55 @@
 use super::generate::{self, Case};
-use exact_kernel::{Kernel, NodeType, PropId, ViewId};
-use exact_plan::{
-    BindingKind, Code, EventKind, NodesId, NodesRow, Opcode, Plan, RegionKind, RegionsId, Stdlib,
-    StrId,
+use exact_core_engine::{Capability, CoreEngine, DevStyleSnapshot, HostInputs, SsrInstanceStep};
+use exact_core_route::Routes;
+use exact_engine_api::{
+    Answered, Engine, Event, Measurement, Metrics, Platform, Question, Reply, StyledPlatform,
+    Verdict, DEFAULT_VIEWPORT,
 };
-use exact_runner::instance::InstanceStep;
-use exact_runner::vm::instructions;
-use exact_runner::{Runner, Value as Vm};
+use exact_kernel::{NodeType, PropId, ViewId};
+use exact_plan::{
+    bytecode::instructions, BindingKind, Code, EventKind, NodesId, NodesRow, Opcode, Plan,
+    RegionKind, RegionsId, Stdlib, StrId, Value as Vm,
+};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
+
+struct MonoPlatform;
+impl Platform for MonoPlatform {
+    fn measure(&self, text: &str, size: f32, _: f32) -> Metrics {
+        Metrics {
+            width: text.chars().count() as f32 * size * 0.6,
+            height: size,
+            baseline: size * 0.8,
+        }
+    }
+}
+impl StyledPlatform for MonoPlatform {
+    fn measure(&self, r: &Measurement<'_>) -> Metrics {
+        let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
+        Platform::measure(self, &text, r.runs[0].style.font_size, f32::INFINITY)
+    }
+}
+
+fn open_engine(plan: &Plan, url: &str) -> Result<CoreEngine, String> {
+    let mut engine = CoreEngine::new_origin(
+        plan.clone(),
+        1,
+        HostInputs {
+            viewport: DEFAULT_VIEWPORT,
+            platform: Box::new(MonoPlatform),
+            column: exact_kernel::style::metrics::column(),
+        },
+        false,
+    )?;
+    engine.open(url).map_err(|e| format!("{e:?}"))?;
+    Ok(engine)
+}
 
 #[derive(Clone)]
 struct BrowserEntry {
     tab: String,
     stack: Vec<(u64, String)>,
-    router: (String, exact_route::Router),
+    router: exact_route::Router,
     kept: BTreeMap<u64, KeptRow>,
 }
 type KeptRow = BTreeMap<usize, String>;
@@ -116,8 +151,6 @@ fn visit_frame(plan: &Plan, slot: usize) -> Option<RegionsId> {
     }
 }
 
-// The fixture exposes its own slot as a text input bound directly to that slot.
-// LLP 1172.007.000 D1 admits one instance per visit and excludes sensitive plans.
 fn kept_controls(plan: &Plan) -> KeptControls {
     if !plan.slots.iter().any(|slot| slot.owner.is_some())
         || plan.nodes.iter().any(|node| sensitive(plan, &node))
@@ -169,26 +202,28 @@ fn tabs_own_editors_follow_plan_eligibility() {
     );
 }
 
-fn own_editors(runner: &Runner<()>, controls: &KeptControls) -> Vec<(u64, usize, ViewId, String)> {
+fn own_editors(
+    snap: &DevStyleSnapshot,
+    controls: &KeptControls,
+) -> Vec<(u64, usize, ViewId, String)> {
     if controls.is_empty() {
         return vec![];
     }
-    runner
-        .sites_all()
+    snap.view_sites_all()
         .into_iter()
         .filter_map(|(view, site, path)| {
             let &(slot, frame) = controls.get(&site)?;
             let visit = path
                 .iter()
                 .find_map(|step| match step {
-                    InstanceStep::Row {
+                    SsrInstanceStep::Row {
                         region,
                         key: Vm::Number(key),
                     } if *region == frame => Some(*key as u64),
                     _ => None,
                 })
                 .expect("a visit-owned editor has a numeric visit key");
-            let value = runner
+            let value = snap
                 .kernel()
                 .node(view)?
                 .props
@@ -200,26 +235,28 @@ fn own_editors(runner: &Runner<()>, controls: &KeptControls) -> Vec<(u64, usize,
 }
 
 fn restore_rows(
-    runner: &mut Runner<()>,
+    engine: &mut CoreEngine,
     controls: &KeptControls,
     rows: impl IntoIterator<Item = (u64, KeptRow)>,
 ) -> Result<(), String> {
-    let editors: BTreeMap<_, _> = own_editors(runner, controls)
+    let snap = engine.style_snapshot()?;
+    let editors: BTreeMap<_, _> = own_editors(&snap, controls)
         .into_iter()
-        .map(|(visit, slot, view, value)| ((visit, slot), (view, value)))
+        .map(|(visit, slot, view, value)| ((visit, slot), (snap.map_back(view), value)))
         .collect();
     for (visit, row) in rows {
         for (slot, value) in row {
-            let (view, current) = editors.get(&(visit, slot)).ok_or_else(|| {
+            let (node, current) = editors.get(&(visit, slot)).ok_or_else(|| {
                 format!("visit {visit} has no mounted editor for kept slot {slot}")
             })?;
             if *current != value {
-                edit(runner, *view, &value)?;
+                edit(engine, *node, &value)?;
             }
         }
     }
     Ok(())
 }
+
 pub fn admission(plan: &exact_plan::Plan, raw: &str) -> Value {
     let address = raw.split_once('#').map_or(raw, |(address, _)| address);
     match exact_engine_host::web_entry_url(plan, address) {
@@ -230,14 +267,18 @@ pub fn admission(plan: &exact_plan::Plan, raw: &str) -> Value {
         }
     }
 }
+
 struct Trace {
-    runner: Runner<()>,
+    engine: CoreEngine,
+    routes: Routes,
+    plan: Plan,
     url: String,
     visits: Vec<(u64, String)>,
     names: BTreeMap<u64, u64>,
     next: u64,
     top: u64,
     requests: Vec<Value>,
+    caps: BTreeMap<u64, Capability>,
     spent: BTreeSet<u64>,
     retired: BTreeSet<u64>,
     deliveries: Vec<Value>,
@@ -248,27 +289,71 @@ struct Trace {
     browser: Vec<BrowserEntry>,
     missing_pushes: Vec<(usize, String)>,
     kept_controls: KeptControls,
+    last_router: Option<exact_route::Router>,
 }
+
 impl Trace {
+    fn current_router(&self) -> exact_route::Router {
+        let slot = self.plan.router.expect("routed plan");
+        let val = self
+            .engine
+            .slot_by_name(self.plan.str(self.plan.slot(slot).name))
+            .expect("router slot");
+        self.routes.router(val).expect("valid router")
+    }
+
+    fn set_router(&mut self, router: &exact_route::Router) -> Result<(), String> {
+        let slot = self.plan.router.expect("routed plan");
+        let val = self.routes.value(router);
+        let verdict = self
+            .engine
+            .apply_origin_writes(0, vec![(slot, val)], vec![], Vec::new);
+        if verdict == Verdict::Accepted {
+            Ok(())
+        } else {
+            Err(format!("router write refused: {verdict:?}"))
+        }
+    }
+
+    fn host_go(&mut self, url: &str) -> Result<(), String> {
+        let current = self.current_router();
+        let (next, refusal) = exact_route::go(&self.routes.table, current, url);
+        if let Some(refusal) = refusal {
+            return Err(format!("host_go refused {url}: {refusal:?}"));
+        }
+        self.set_router(&next)
+    }
+
+    fn host_back_to(&mut self, source: u64, destination: u64) -> Result<(), String> {
+        let mut router = self.current_router();
+        for tab in &mut router.tabs {
+            if tab.name == router.tab {
+                if tab.stack.last().is_some_and(|e| e.id == source) {
+                    if let Some(pos) = tab.stack.iter().position(|e| e.id == destination) {
+                        tab.stack.truncate(pos + 1);
+                        return self.set_router(&router);
+                    }
+                }
+            }
+        }
+        Err(format!("back_to {source}->{destination} refused"))
+    }
+
     fn traverse(&mut self, index: usize, notes: bool) -> Result<Option<u64>, String> {
         let entry = &self.browser[index];
         let (target, url) = entry.stack.last().unwrap();
         if entry.tab != self.browser[self.history_position].tab {
-            press(&mut self.runner, &format!("tab-{}", entry.tab))?;
+            press(&mut self.engine, &format!("tab-{}", entry.tab))?;
         }
-        let (_, router) = self.runner.carry().router.unwrap();
+        let router = self.current_router();
         let selected = exact_route::stack(&router);
         if let Some(visit) = selected
             .iter()
             .find(|v| self.names[&v.id] == *target && v.url == *url)
         {
-            self.runner
-                .host_back_to(selected.last().unwrap().id, visit.id)
-                .map_err(|e| format!("{e:?}"))?;
+            self.host_back_to(selected.last().unwrap().id, visit.id)?;
             return Ok(None);
         }
-        // LLP 1172.007.000 I17 restores an absent id at its recorded URL when the
-        // selected stack matches the entry's ancestors by id and address.
         let redo = !router
             .tabs
             .iter()
@@ -284,22 +369,21 @@ impl Trace {
         let row = entry.kept.get(&target).cloned();
         let attempted = redo && self.push(&url, notes)?;
         if !attempted {
-            self.runner.host_go(&url).map_err(|e| format!("{e:?}"))?;
+            self.host_go(&url)?;
         }
-        // At the already-selected address the engine can keep the same top.
         let pushed = attempted
             && selected.last().is_none_or(|visit| {
                 if visit.url != url {
                     return true;
                 }
-                let after = self.runner.carry().router.unwrap().1;
+                let after = self.current_router();
                 exact_route::top(&after).is_some_and(|top| top.id != visit.id)
             });
         if redo && !pushed {
             self.missing_pushes.push((self.frames.len(), url.clone()));
         }
         if let Some(row) = row {
-            let after = self.runner.carry().router.unwrap().1;
+            let after = self.current_router();
             let top = exact_route::top(&after).unwrap();
             if top.url == url
                 && !router
@@ -308,10 +392,9 @@ impl Trace {
                     .flat_map(|tab| &tab.stack)
                     .any(|v| v.id == top.id)
             {
-                restore_rows(&mut self.runner, &self.kept_controls, [(top.id, row)])?;
+                restore_rows(&mut self.engine, &self.kept_controls, [(top.id, row)])?;
             }
         }
-        // The engine mints its own id. The frame names it with the entry's id.
         Ok(pushed.then_some(target))
     }
 
@@ -320,10 +403,14 @@ impl Trace {
             let Some(id) = url.rsplit('/').next().and_then(|s| s.parse::<f64>().ok()) else {
                 return Ok(false);
             };
-            self.runner
-                .act("open", vec![Vm::Number(id)])
-                .map_err(|e| format!("{e:?}"))?;
-        } else if self.runner.kernel().find_first_by_test_id("push").is_some() {
+            self.engine.act_by_name("open", &[Vm::Number(id)])?;
+        } else if self
+            .engine
+            .style_snapshot()?
+            .kernel()
+            .find_first_by_test_id("push")
+            .is_some()
+        {
             self.move_control("push", url)?;
         } else {
             let control = match url {
@@ -331,47 +418,58 @@ impl Trace {
                 "/collections/a" => "push-collection",
                 _ => return Ok(false),
             };
-            press(&mut self.runner, control)?;
+            press(&mut self.engine, control)?;
         }
         Ok(true)
     }
 
     fn move_control(&mut self, op: &str, url: &str) -> Result<(), String> {
-        self.runner
-            .act("choose", vec![Vm::str(url)])
-            .map_err(|e| format!("{e:?}"))?;
+        self.engine.act_by_name("choose", &[Vm::str(url)])?;
         press(
-            &mut self.runner,
+            &mut self.engine,
             if op == "replace" { "replaceTo" } else { op },
         )
     }
 
     fn frame(&mut self, arrival: Option<usize>, redo: Option<u64>) {
         let mut removed = vec![];
-        if let Some(c) = self.runner.take_router_change() {
-            self.url = c.location();
-            self.top = c.top;
-            let mut minted: Vec<_> = c
-                .visits
+        let router = self.current_router();
+        let changed = self.last_router.as_ref() != Some(&router);
+        if changed {
+            let prev_visits: Vec<u64> = self
+                .last_router
+                .as_ref()
+                .map(|r| r.tabs.iter().flat_map(|t| &t.stack).map(|e| e.id).collect())
+                .unwrap_or_default();
+            let cur_visits: Vec<(u64, String)> = router
+                .tabs
+                .iter()
+                .flat_map(|t| &t.stack)
+                .map(|e| (e.id, e.url.clone()))
+                .collect();
+            let cur_ids: BTreeSet<u64> = cur_visits.iter().map(|(id, _)| *id).collect();
+            let top_entry = exact_route::top(&router).unwrap();
+            self.url = top_entry.location();
+            self.top = top_entry.id;
+            let mut minted: Vec<_> = cur_visits
                 .iter()
                 .map(|(id, _)| *id)
                 .filter(|id| !self.names.contains_key(id))
                 .collect();
             minted.sort_unstable();
             for id in minted {
-                let name = redo.filter(|_| id == c.top).unwrap_or(self.next);
+                let name = redo.filter(|_| id == self.top).unwrap_or(self.next);
                 self.next = self.next.max(name + 1);
                 self.names.insert(id, name);
             }
-            let router = self.runner.carry().router.unwrap();
-            let stack = exact_route::stack(&router.1)
+            let stack = exact_route::stack(&router)
                 .iter()
                 .map(|v| (self.names[&v.id], v.url.clone()))
                 .collect::<Vec<_>>();
             let entry = BrowserEntry {
-                tab: router.1.tab.clone(),
+                tab: router.tab.clone(),
                 stack,
-                router,
+                router: router.clone(),
                 kept: BTreeMap::new(),
             };
             if let Some(index) = arrival {
@@ -400,49 +498,58 @@ impl Trace {
             } else {
                 self.browser[self.history_position] = entry;
             }
-            self.visits = c.visits;
-            removed = c.removed.into_iter().map(|id| self.names[&id]).collect();
+            self.visits = cur_visits;
+            removed = prev_visits
+                .into_iter()
+                .filter(|id| !cur_ids.contains(id))
+                .map(|id| self.names[&id])
+                .collect();
+            self.last_router = Some(router);
         } else if let Some(index) = arrival {
             self.browser[index] = self.browser[self.history_position].clone();
             self.history_position = index;
         }
+        let snap = self.engine.style_snapshot().unwrap();
         let kept = &mut self.browser[self.history_position].kept;
         kept.clear();
-        for (visit, slot, _, value) in own_editors(&self.runner, &self.kept_controls) {
+        for (visit, slot, _, value) in own_editors(&snap, &self.kept_controls) {
             kept.entry(self.names[&visit])
                 .or_default()
                 .insert(slot, value);
         }
-        self.requests.extend(self.runner.take_requests().into_iter().map(|w|json!({"ticket":w.ticket,"method":w.request.method,"url":w.request.url,"headers":w.request.headers,"body":String::from_utf8(w.request.body).unwrap(),"forced":w.forced})));
-        // A retired request's abort is a completion: the host delivers it and the door answers Cancelled.
-        let tickets: Vec<u64> = self
-            .requests
-            .iter()
-            .map(|w| w["ticket"].as_u64().unwrap())
-            .collect();
-        for ticket in tickets {
-            if !self.spent.contains(&ticket)
-                && !self.runner.holds(ticket)
-                && self.retired.insert(ticket)
-            {
-                let aborted = exact_runner::Outcome::Failed {
-                    kind: exact_runner::FailureKind::Refused,
-                    message: "aborted".into(),
-                };
-                self.runner
-                    .fulfill(ticket, aborted)
-                    .expect("a retired ticket's abort is dropped");
+        for w in self.engine.take_work() {
+            let ticket = <CoreEngine as exact_engine_api::Engine>::info(&w.capability).ticket;
+            self.caps.insert(ticket, w.capability);
+            self.requests.push(json!({
+                "ticket": ticket,
+                "method": w.method,
+                "url": w.url,
+                "headers": w.headers,
+                "body": String::from_utf8(w.body).unwrap(),
+                "forced": w.forced,
+            }));
+        }
+        for ticket in self.engine.take_cancelled() {
+            if !self.spent.contains(&ticket) && self.retired.insert(ticket) {
+                if let Some(cap) = self.caps.get(&ticket) {
+                    let _ = self.engine.deliver(
+                        cap,
+                        Reply::Failed {
+                            kind: exact_engine_api::FailureKind::Refused,
+                            message: "aborted".into(),
+                        },
+                    );
+                }
                 self.deliveries
                     .push(json!({"ticket":ticket,"verdict":"Cancelled"}));
             }
         }
         let read = |id: &str, prop| {
-            self.runner
-                .kernel()
+            snap.kernel()
                 .find_by_test_id(id)
                 .into_iter()
-                .filter_map(|key| self.runner.kernel().node_by_key(key))
-                .find(|n| !self.runner.inactive(n.id))
+                .filter_map(|key| snap.kernel().node_by_key(key))
+                .find(|n| !snap.inactive(n.id))
                 .and_then(|n| n.props.str(prop))
                 .unwrap_or("")
                 .to_owned()
@@ -457,7 +564,7 @@ impl Trace {
             "home"
         };
         let tables = exact_scene::walk(
-            self.runner.kernel(),
+            snap.kernel(),
             &exact_scene::Facts {
                 visits: &self.visits,
                 ..Default::default()
@@ -474,21 +581,48 @@ impl Trace {
                     .unwrap(),
             )
             .unwrap();
-        let nodes:Vec<Value>=scene.reading_order().into_iter().map(|id|{let n=self.runner.kernel().node(id).unwrap();
-            json!({"id":n.props.str(PropId::TestId).unwrap_or(""),"text":n.props.str(PropId::Text).unwrap_or(""),"input":scene.item(id).is_some_and(|n|n.node.flags & exact_scene::flag::FOCUSABLE !=0),"press":scene.item(id).is_some_and(|n|n.node.flags & exact_scene::flag::PRESSABLE !=0)})}).collect();
-        let notes =
-            self.runner.plan().resources.len() > 1 && self.runner.plan().mutations.len() == 1;
+        let nodes: Vec<Value> = scene
+            .reading_order()
+            .into_iter()
+            .map(|id| {
+                let n = snap.kernel().node(id).unwrap();
+                json!({
+                    "id": n.props.str(PropId::TestId).unwrap_or(""),
+                    "text": n.props.str(PropId::Text).unwrap_or(""),
+                    "input": scene.item(id).is_some_and(|n| n.node.flags & exact_scene::flag::FOCUSABLE != 0),
+                    "press": scene.item(id).is_some_and(|n| n.node.flags & exact_scene::flag::PRESSABLE != 0)
+                })
+            })
+            .collect();
+        let notes = self.plan.resources.len() > 1 && self.plan.mutations.len() == 1;
         let visits: Vec<_> = self
             .visits
             .iter()
             .map(|(id, url)| (self.names[id], url))
             .collect();
-        self.frames.push(json!({"entry":self.entry,"url":self.url,"visits":visits,"visit":self.names[&self.top],"removed":removed,
-            "painted":nodes.iter().filter_map(|n|n["text"].as_str().filter(|s|!s.is_empty())).collect::<BTreeSet<_>>(),"plain":nodes,"heading":read("heading",PropId::Text),"pending":read("pending",PropId::Text),"failed":read("failed",PropId::Text),"title":self.title,"count":read("count",PropId::Text),"value":read("title",PropId::Value),"visible":visible,
-            "historyPosition":self.history_position,"historyEntries":self.browser.len(),"requests":self.requests,"cancelled":self.retired,"deliveries":self.deliveries}));
-        if self.runner.plan().slots.iter().any(|s| s.owner.is_some()) {
-            self.frames.last_mut().unwrap()["detail"] = self
-                .runner
+        self.frames.push(json!({
+            "entry": self.entry,
+            "url": self.url,
+            "visits": visits,
+            "visit": self.names[&self.top],
+            "removed": removed,
+            "painted": nodes.iter().filter_map(|n| n["text"].as_str().filter(|s| !s.is_empty())).collect::<BTreeSet<_>>(),
+            "plain": nodes,
+            "heading": read("heading", PropId::Text),
+            "pending": read("pending", PropId::Text),
+            "failed": read("failed", PropId::Text),
+            "title": self.title,
+            "count": read("count", PropId::Text),
+            "value": read("title", PropId::Value),
+            "visible": visible,
+            "historyPosition": self.history_position,
+            "historyEntries": self.browser.len(),
+            "requests": self.requests,
+            "cancelled": self.retired,
+            "deliveries": self.deliveries
+        }));
+        if self.plan.slots.iter().any(|s| s.owner.is_some()) {
+            self.frames.last_mut().unwrap()["detail"] = snap
                 .resource("product")
                 .map(|v| {
                     if let Vm::Record(f) = v {
@@ -503,8 +637,7 @@ impl Trace {
             let f = self.frames.last_mut().unwrap();
             f["list"] = json!([read("title-1", PropId::Text), read("title-2", PropId::Text)]);
             f["error"] = json!(read("error", PropId::Text));
-            f["detail"] = self
-                .runner
+            f["detail"] = snap
                 .resource("detail")
                 .map(|v| {
                     if let Vm::Record(f) = v {
@@ -519,6 +652,7 @@ impl Trace {
                 .unwrap_or(json!([0, ""]));
         }
     }
+
     fn step(&mut self, step: &Value, notes: bool) -> Result<(), String> {
         let op = step["op"].as_str().unwrap();
         let (mut arrival, mut redo) = (None, None);
@@ -528,10 +662,14 @@ impl Trace {
                 let ticket = step["ticket"].as_u64().unwrap();
                 let verdict = if self.spent.contains(&ticket) {
                     "Consumed"
-                } else if !self.runner.holds(ticket) {
+                } else if self.retired.contains(&ticket) {
                     "Cancelled"
                 } else {
-                    self.spent.insert(ticket);
+                    let cap = self
+                        .caps
+                        .get(&ticket)
+                        .cloned()
+                        .ok_or("reply names no released ticket")?;
                     let w = self
                         .requests
                         .iter()
@@ -545,66 +683,56 @@ impl Trace {
                     } else {
                         json!({"id":if id=="1"{json!(1)}else if id=="2"{json!(2)}else{json!(id)},"title":format!("Answer {ticket}")})
                     };
-                    self.runner
-                        .fulfill(
-                            ticket,
-                            if step["status"] == 0 {
-                                exact_runner::Outcome::Failed {
-                                    kind: exact_runner::FailureKind::Network,
-                                    message: "scheduled failure".into(),
-                                }
-                            } else {
-                                exact_runner::Outcome::Response(exact_runner::Response {
-                                    status: step["status"].as_u64().unwrap_or(200) as u16,
-                                    headers: vec![],
-                                    body: body.to_string().into_bytes(),
-                                })
-                            },
-                        )
-                        .map_err(|e| format!("{e:?}"))?;
-                    "Accepted"
+                    let reply = if step["status"] == 0 {
+                        Reply::Failed {
+                            kind: exact_engine_api::FailureKind::Network,
+                            message: "scheduled failure".into(),
+                        }
+                    } else {
+                        Reply::Response {
+                            status: step["status"].as_u64().unwrap_or(200) as u16,
+                            headers: vec![],
+                            body: body.to_string().into_bytes(),
+                        }
+                    };
+                    match self.engine.deliver(&cap, reply) {
+                        Verdict::Accepted => {
+                            self.spent.insert(ticket);
+                            "Accepted"
+                        }
+                        Verdict::Cancelled => "Cancelled",
+                        Verdict::Consumed => "Consumed",
+                        other => return Err(format!("reply delivery refused: {other:?}")),
+                    }
                 };
                 self.deliveries
                     .push(json!({"ticket":ticket,"verdict":verdict}));
             }
             "quiet" => {}
             "reload" => {
-                let entry = &self.browser[self.history_position];
-                let carried = exact_runner::Carried {
-                    router: Some(entry.router.clone()),
-                    ..Default::default()
-                };
-                let plan = self.runner.plan().clone();
-                self.entry = admission(&plan, &self.url);
-                self.runner = Runner::boot_carrying(
-                    plan,
-                    (),
-                    Kernel::with_monospace(),
-                    &carried,
-                    Default::default(),
-                    &self.url,
-                )
-                .map_err(|e| format!("{e:?}"))?;
-                // Carried holds root slots and tab-panel slots. The draft is in a
-                // visit row, so replay it through that instance's authored editor.
+                let entry = self.browser[self.history_position].clone();
+                self.entry = admission(&self.plan, &self.url);
+                self.engine = open_engine(&self.plan, &self.url)?;
+                self.set_router(&entry.router)?;
                 let rows = entry
                     .router
-                    .1
                     .tabs
                     .iter()
                     .flat_map(|tab| &tab.stack)
                     .filter_map(|v| Some((v.id, entry.kept.get(&self.names[&v.id])?.clone())));
-                restore_rows(&mut self.runner, &self.kept_controls, rows)?;
-                if !self.runner.route_matches(&self.url) {
+                restore_rows(&mut self.engine, &self.kept_controls, rows)?;
+                if !self.routes.table.matches_pattern(&self.url).is_some() {
                     self.entry["status"] = json!(404);
                 }
                 self.requests.clear();
+                self.caps.clear();
                 self.spent.clear();
                 self.retired.clear();
                 self.deliveries.clear();
+                self.last_router = None;
             }
             "press" => {
-                press(&mut self.runner, step["id"].as_str().unwrap())?;
+                press(&mut self.engine, step["id"].as_str().unwrap())?;
             }
             "back" | "forward" => {
                 arrival = if op == "back" {
@@ -616,35 +744,29 @@ impl Trace {
                     redo = self.traverse(index, notes)?;
                 }
             }
-            "land" => {
-                self.runner.land_then();
-            }
-            "edit" if self.runner.plan().slots.iter().any(|s| s.owner.is_some()) => {
-                if let Some(key) = self.runner.kernel().find_first_by_test_id("title") {
-                    let id = self.runner.kernel().node_by_key(key).unwrap().id;
-                    edit(&mut self.runner, id, step["value"].as_str().unwrap())?;
-                }
+            "land" => {}
+            "edit" if self.plan.slots.iter().any(|s| s.owner.is_some()) => {
+                let _ = self
+                    .engine
+                    .type_from_host("title", step["value"].as_str().unwrap().into());
             }
             "edit" => {
-                self.runner
-                    .act("edit", vec![Vm::str(step["value"].as_str().unwrap())])
-                    .map_err(|e| format!("{e:?}"))?;
+                self.engine
+                    .act_by_name("edit", &[Vm::str(step["value"].as_str().unwrap())])?;
             }
             "increment" | "save" | "refresh" | "cancelPrerequisite" => {
-                self.runner
-                    .act(if op == "refresh" { "refreshItem" } else { op }, vec![])
-                    .map_err(|e| format!("{e:?}"))?;
+                self.engine
+                    .act_by_name(if op == "refresh" { "refreshItem" } else { op }, &[])?;
             }
             "push" | "replace" | "go" | "open" => {
-                let plan = self.runner.plan();
-                if let Ok(url) = exact_engine_host::canonical_url(plan, Some(raw)) {
+                if let Ok(url) = exact_engine_host::canonical_url(&self.plan, Some(raw)) {
                     if op == "push" {
                         if !self.push(&url, notes)? {
                             return Err(format!("fixture has no push control for {url}"));
                         }
                     } else if notes {
                         if op == "open" || op == "go" {
-                            self.runner.host_go(&url).map_err(|e| format!("{e:?}"))?;
+                            self.host_go(&url)?;
                         } else {
                             return Err(format!("notes has no {op} action"));
                         }
@@ -659,23 +781,44 @@ impl Trace {
         Ok(())
     }
 }
-fn edit(runner: &mut Runner<()>, view: ViewId, value: &str) -> Result<(), String> {
-    runner
-        .dispatch(view, exact_runner::Event::Input(value.into()))
-        .map(|_| ())
-        .map_err(|e| format!("{e:?}"))
-}
-fn press(runner: &mut Runner<()>, control: &str) -> Result<(), String> {
-    let key = runner
-        .kernel()
-        .find_first_by_test_id(control)
-        .ok_or_else(|| format!("missing {control} control"))?;
-    let view = runner.kernel().node_by_key(key).unwrap().id;
-    runner
-        .dispatch(view, exact_runner::Event::Press)
-        .map_err(|e| format!("{e:?}"))?;
+
+fn edit(engine: &mut CoreEngine, node: u32, value: &str) -> Result<(), String> {
+    let verdict = engine.post(Event::Text {
+        node,
+        text: value.into(),
+    });
+    if verdict == Verdict::Queued {
+        let ran = engine.run();
+        if ran != Verdict::Accepted {
+            return Err(format!("edit failed: {ran:?}"));
+        }
+    } else if verdict != Verdict::Accepted {
+        return Err(format!("edit failed: {verdict:?}"));
+    }
     Ok(())
 }
+
+fn press(engine: &mut CoreEngine, control: &str) -> Result<(), String> {
+    let Answered::Node(Some(node)) = engine
+        .sync(Question::Find {
+            test_id: control.into(),
+        })
+        .map_err(|v| format!("find {control}: {v:?}"))?
+    else {
+        return Err(format!("missing {control} control"));
+    };
+    let verdict = engine.post(Event::Press { node });
+    if verdict == Verdict::Queued {
+        let ran = engine.run();
+        if ran != Verdict::Accepted {
+            return Err(format!("press {control} failed: {ran:?}"));
+        }
+    } else if verdict != Verdict::Accepted {
+        return Err(format!("press {control} failed: {verdict:?}"));
+    }
+    Ok(())
+}
+
 pub fn subject(subject: &str) -> (exact_plan::Plan, String) {
     let plan =
         contract::compile_path(&generate::root().join(subject).join("app.contract")).unwrap();
@@ -688,10 +831,12 @@ pub fn subject(subject: &str) -> (exact_plan::Plan, String) {
         manifest["name"].as_str().expect("fixture title").to_owned(),
     )
 }
+
 pub fn trace(c: &Case) -> Value {
     let (plan, title) = subject(&c.subject);
     trace_plan(c, plan, title)
 }
+
 pub fn trace_plan(c: &Case, plan: exact_plan::Plan, title: String) -> Value {
     let mut entry = admission(&plan, &c.entry);
     if entry.get("refusal").is_some() {
@@ -699,20 +844,22 @@ pub fn trace_plan(c: &Case, plan: exact_plan::Plan, title: String) -> Value {
     }
     let url = entry["url"].as_str().unwrap().to_owned();
     let kept_controls = kept_controls(&plan);
-    let runner =
-        Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), &url).unwrap();
-    // LLP 1172.011 E3: every URL no pattern matches is answered 404, an authored not-found page included.
-    if !runner.route_matches(&url) {
+    let routes = Routes::new(&plan).unwrap();
+    let engine = open_engine(&plan, &url).unwrap();
+    if routes.table.matches_pattern(&url).is_none() {
         entry["status"] = json!(404);
     }
     let mut t = Trace {
-        runner,
+        engine,
+        routes,
+        plan,
         url,
         top: 0,
         visits: vec![],
         names: BTreeMap::new(),
         next: 0,
         requests: vec![],
+        caps: BTreeMap::new(),
         spent: BTreeSet::new(),
         retired: BTreeSet::new(),
         deliveries: vec![],
@@ -723,6 +870,7 @@ pub fn trace_plan(c: &Case, plan: exact_plan::Plan, title: String) -> Value {
         browser: vec![],
         missing_pushes: vec![],
         kept_controls,
+        last_router: None,
     };
     t.frame(None, None);
     let initial_entry = t.entry.clone();

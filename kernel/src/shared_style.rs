@@ -644,6 +644,7 @@ mod tests {
                         &StyleValue::Text(format!("calc(50% + {i}px)").into()),
                     )
                     .unwrap();
+                use crate::style::StyleTaffy as _;
                 props.to_taffy(crate::NodeType::View, &env)
             })
             .collect();
@@ -988,16 +989,5 @@ mod tests {
         drop((x, y, z, w, c, d));
         shared.trim();
         assert_eq!(shared.len(), 0);
-    }
-}
-
-impl StyleProps {
-    /// Clear the rows in `cleared` to their defaults, written where `authored` (an author's
-    /// explicit clear): what [`crate::Op::ClearStyle`] leaves of a style.
-    pub(crate) fn clear_authored(&mut self, cleared: StyleMask, authored: bool) {
-        self.clear(cleared);
-        if authored {
-            self.written = self.written.union(cleared);
-        }
     }
 }

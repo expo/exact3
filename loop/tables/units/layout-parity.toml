@@ -19,7 +19,7 @@ paths = [
     "text/tables",
     "kernel/src",
     "kernel/tables",
-    "kernel/build.rs",
+    "kernel/style/build.rs",
     "textflow",
     "vendor/taffy",
     "kernel/tests/it/browser_cases.rs",

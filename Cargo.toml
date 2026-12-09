@@ -105,6 +105,7 @@ members = [
     "js/value",
     "kernel",
     "kernel/schema",
+    "kernel/style",
     "location",
     "loader",
     "logic/abi",

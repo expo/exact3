@@ -3,7 +3,7 @@
 
 use crate::{err, tags::AttrTarget, ButtonSite, LowerError, Lowerer};
 use contract_syntax::{Attr, Expr, Node, Span};
-use exact_kernel::StyleId;
+use exact_kernel_style::StyleId;
 
 use crate::tags::rows;
 
