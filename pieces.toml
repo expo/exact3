@@ -426,6 +426,7 @@ grow = [
   [322, "Fast i64 remainder path in core-eval, incremental indexed-row reorder in core-plan, and fixed-size single-line text leaf skip with invalidation and unit tests in core-layout."],
   [5, "Extract engine/core-plan/src/links.rs and engine/core-layout/src/inline_tests.rs, wire Tier-2 line-clamp with block ellipsis, and emit immutable no_std MathTable for generated products using StyleValue::Math (0 B when unused, P9)."],
   [109, "Sample pre-open live_clock on CoreEngine::open and use FRAME_MS for every(frame) timers across init, gate_step, step, and reschedule_live_due, with regression tests."],
+  [9, "Reuse scene/vector_build.rs in engine/core-plan/build.rs so ROLES matches exact_scene::Role under exact_vectors (P11)."],
 ]
 
 [[piece]]
