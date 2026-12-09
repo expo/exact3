@@ -18,7 +18,6 @@ use exact_android_shell::FrameHandle;
 use exact_game_host::{AudioPull, MobileAudioStream, Refusal};
 use exact_game_hosted::DeviceEvent;
 use exact_game_mount::{channel, FrameExecutor, Launch, Mount};
-use exact_gpu_device::Capabilities;
 use exact_gpu_vulkan::{AndroidWindow, SurfacePlatform, VulkanAdapter, VulkanFrameExecutor};
 use std::ffi::CString;
 use std::io::Read;
@@ -95,10 +94,9 @@ fn run<L: Library>(boot: Boot, frame: &mut FrameHandle<NativeWindow>) -> Result<
         None
     };
     let (saves, mounted) = AtomicSaveWriter::open_mount(&boot.files_dir, game.name)?;
-    let supported =
-        VulkanAdapter::select(CAPABILITIES, Some(SurfacePlatform::Android))
-            .map(|a| a.supported_capabilities())
-            .unwrap_or(CAPABILITIES);
+    let supported = VulkanAdapter::select(CAPABILITIES, Some(SurfacePlatform::Android))
+        .map(|a| a.supported_capabilities())
+        .unwrap_or(CAPABILITIES);
     let optional = select_capabilities(supported);
     let ((executor, device), granted_caps) =
         exact_game_host::negotiate_capabilities(CAPABILITIES, optional, |caps| {

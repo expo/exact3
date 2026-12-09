@@ -60,10 +60,36 @@ fn wgsl_shader_is_refused_before_encoding() {
     assert!(
         refused(
             &mut d,
-            &frame(vec![Command::DrawIndexedIndirect(Handle::new(0, 1), 0)])
+            &frame(vec![Command::CreateRenderPipeline(
+                Handle::new(0, 1),
+                PipelineDesc {
+                    layout: Handle::new(0, 1),
+                    shader: Handle::new(0, 1),
+                    vertex_entry: ByteRange {
+                        offset: 0,
+                        length: 0,
+                    },
+                    fragment_entry: None,
+                    vertices: vec![],
+                    targets: vec![
+                        ColorTarget {
+                            format: Format::Rgba8Unorm,
+                            blend: None,
+                            write_mask: 15,
+                        };
+                        9
+                    ],
+                    depth: None,
+                    topology: Topology::TriangleList,
+                    strip_index: None,
+                    samples: SampleCount::One,
+                    cull: Cull::None,
+                    front: FrontFace::Ccw,
+                },
+            )])
         )
         .reason
-        .contains("indexed indirect")
+        .contains("target limit")
     );
     assert!(refused(&mut d, &upload(99)).reason.contains("unknown"));
     replay(&mut d, &[frame(vec![])]);

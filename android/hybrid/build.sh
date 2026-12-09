@@ -310,6 +310,12 @@ if [ -n "$world_game" ]; then
                 --contract vulkan "$stage/assets/$world_game.shaders" \
                 --meta "$stage/bake.meta" --assets "$stage/assets/$world_game.assets"
             ;;
+        exact-game-vector-swarm)
+            cargo run --offline --manifest-path "$root/game/Cargo.toml" \
+                -p exact-game-vector-swarm --example bake_shaders -- \
+                --contract vulkan "$stage/assets/$world_game.shaders" \
+                --meta "$stage/bake.meta"
+            ;;
         exact-game-drift|exact-game-greybox)
             cargo run --offline --manifest-path "$root/game/Cargo.toml" \
                 -p exact-game-android --example bake_shaders -- \

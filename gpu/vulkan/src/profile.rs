@@ -206,7 +206,10 @@ impl Profile {
         use Capability::*;
         let mut caps = Capabilities::BASE_INSTANCE;
         for (cap, supported) in [
-            (IndirectFirstInstance, self.indirect_first_instance),
+            (
+                IndirectFirstInstance,
+                self.indirect_first_instance && self.maintenance5 && self.robustness2,
+            ),
             (TransientAttachments, self.transient_attachments),
             (ShaderF16, self.shader_f16),
             (TextureCompressionAstc, self.texture_compression_astc),
@@ -225,7 +228,10 @@ impl Profile {
     pub(super) fn grant(self, requested: Capabilities) -> Result<(), String> {
         use Capability::*;
         let declared = [
-            (IndirectFirstInstance, self.indirect_first_instance),
+            (
+                IndirectFirstInstance,
+                self.indirect_first_instance && self.maintenance5 && self.robustness2,
+            ),
             (MultiDrawIndirect, false),
             (MultiDrawIndirectCount, false),
             (TransientAttachments, self.transient_attachments),

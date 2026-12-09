@@ -141,7 +141,12 @@ impl HybridTools for LiveTools<'_> {
         assets: Option<(&str, &[u8])>,
     ) -> Result<()> {
         let path = self.extract(entry_name, bytes)?;
-        if world == "plant-life" {
+        if matches!(world, "plant-life" | "vector-swarm") {
+            let pkg = if world == "plant-life" {
+                "exact-game-plant-life"
+            } else {
+                "exact-game-vector-swarm"
+            };
             let assets_path = match assets {
                 Some((aname, abytes)) => Some(self.extract(aname, abytes)?),
                 None => None,
@@ -155,7 +160,7 @@ impl HybridTools for LiveTools<'_> {
                     "--manifest-path",
                     GAME_MANIFEST,
                     "-p",
-                    "exact-game-plant-life",
+                    pkg,
                     "--example",
                     "bake_shaders",
                     "--",
@@ -168,7 +173,7 @@ impl HybridTools for LiveTools<'_> {
             }
             run(
                 &mut cmd,
-                "verify plant-life Vulkan shader bundle and SPIR-V modules",
+                &format!("verify {world} Vulkan shader bundle and SPIR-V modules"),
             )?;
             Ok(())
         } else {

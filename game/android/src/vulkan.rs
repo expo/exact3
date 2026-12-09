@@ -24,6 +24,7 @@ pub const CAPABILITIES: Capabilities = Capabilities::BASE_INSTANCE;
 pub fn select_capabilities(supported: Capabilities) -> Capabilities {
     let mut selected = Capabilities::BASE_INSTANCE;
     for optional in [
+        Capabilities::INDIRECT_FIRST_INSTANCE,
         Capabilities::TRANSIENT_ATTACHMENTS,
         Capabilities::TEXTURE_COMPRESSION_ASTC,
         Capabilities::TEXTURE_COMPRESSION_ETC2,
@@ -263,6 +264,7 @@ mod tests {
             Capabilities::BASE_INSTANCE
         );
         let tile_gpu = Capabilities::BASE_INSTANCE
+            | Capabilities::INDIRECT_FIRST_INSTANCE
             | Capabilities::TRANSIENT_ATTACHMENTS
             | Capabilities::TEXTURE_COMPRESSION_ASTC
             | Capabilities::TEXTURE_COMPRESSION_ETC2;
