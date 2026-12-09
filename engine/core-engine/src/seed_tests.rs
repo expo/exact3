@@ -66,14 +66,17 @@ where
         let mut numbers = before;
         // The comparison's own projection is the check's work, not the engine's.
         let counted = session.core().table_work().read();
-        let projection =
-            self.sites
-                .project::<EDITS>(&session.style_reader(), &self.entries, &mut numbers);
+        let projection = self.view.sites.project::<EDITS>(
+            &session.style_reader(),
+            &self.view.entries,
+            &mut numbers,
+        );
         session.core().table_work().count(|c| *c = counted);
         let projection = match projection {
             Ok(p) => p,
             Err(e) => {
                 return self
+                    .tests
                     .check
                     .as_mut()
                     .unwrap()
@@ -84,7 +87,7 @@ where
         let header = built.map_or_else(Default::default, |r| r.header);
         let compared = publisher::Publisher::compared(header, held, &projection.tables);
         let bytes = |r: Option<&Revision>| r.map(|r| serde_json::to_vec(r).unwrap());
-        let (checked, found) = self.check.as_mut().unwrap();
+        let (checked, found) = self.tests.check.as_mut().unwrap();
         *checked += 1;
         match compared {
             Err(e) => found.push(format!("comparison: {e}")),
@@ -100,10 +103,10 @@ where
                 header.revision
             ));
         }
-        if numbers != self.numbers {
+        if numbers != self.view.numbers {
             found.push(format!(
                 "revision {}: host numbers built from rows {:?}, projected {numbers:?}",
-                header.revision, self.numbers
+                header.revision, self.view.numbers
             ));
         }
     }

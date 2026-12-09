@@ -1370,59 +1370,6 @@ fn remove_rows(sides: &mut exact_scene::Sides, node: u32) {
     exact_scene::each_side(&mut Remove(sides, u64::from(node)));
 }
 
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
-{
-    pub(super) fn settle(&mut self, shown: Acknowledgement, present: bool) -> Verdict {
-        if shown.session != self.scene.session() {
-            return Verdict::WrongSession;
-        }
-        if shown.generation != self.generation {
-            return Verdict::StaleGeneration;
-        }
-        let Some(session) = &mut self.session else {
-            return Verdict::OutOfOrder;
-        };
-        let result = session.settle_receipt(&mut self.publication, shown.revision, present);
-        if result.is_err() {
-            return Verdict::OutOfOrder;
-        }
-        if !present {
-            self.scene.refused();
-            #[cfg(exact_native)]
-            if self.sites.submit {
-                self.receiver.refused.push(shown.revision);
-            }
-            #[cfg(all(exact_native, not(exact_core_no_std)))]
-            self.clear_dialog_flight(shown);
-        } else if self.scene.acknowledge(&shown).is_err() {
-            return Verdict::OutOfOrder;
-        }
-        // The revision builder retires the revision in flight.
-        #[cfg(not(exact_native))]
-        if let Some(session) = &self.session {
-            session
-                .core()
-                .table_work()
-                .count(|c| c.acknowledgement_visits += 1);
-        }
-        // A whole-table producer releases the tables it held as acknowledged.
-        #[cfg(exact_native)]
-        {
-            let released = core::mem::replace(&mut self.held.0, self.held.1);
-            if let Some(session) = &self.session {
-                session
-                    .core()
-                    .table_work()
-                    .count(|c| c.acknowledgement_visits += released);
-            }
-        }
-        Verdict::Accepted
-    }
-}
-
 #[cfg(exact_canvas_images)]
 fn raster_tint(
     sides: &mut exact_scene::Sides,

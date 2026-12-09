@@ -189,7 +189,7 @@ where
     fn shown_identity(&mut self) -> ShownIdentity {
         self.receiver.captured = true;
         ShownIdentity {
-            construction: self.receiver.epoch.construction(self.scene.session()),
+            construction: self.receiver.epoch.construction(self.view.scene.session()),
         }
     }
     fn post_shown(
@@ -215,7 +215,7 @@ where
         check_disabled: bool,
     ) -> Option<exact_core::SlotId> {
         let session = self.session.as_ref()?;
-        let id = session.shown_target(&self.numbers, target.node, target.generation)?;
+        let id = session.shown_target(&self.view.numbers, target.node, target.generation)?;
         if check_disabled {
             let disabled = exact_core_plan::vocab::PropId::Disabled as u16;
             if session
@@ -238,7 +238,7 @@ where
         accepts: impl FnOnce(&Self, exact_scene::Target) -> bool,
     ) -> Verdict {
         if let Err(v) = self.receiver.epoch.check_construction(
-            self.scene.session(),
+            self.view.scene.session(),
             &identity.construction,
             |_| true,
         ) {
@@ -253,7 +253,7 @@ where
         #[cfg(exact_native)]
         match &event {
             Event::Submit { target: submit } => {
-                if !self.sites.submit {
+                if !self.view.sites.submit {
                     return Verdict::AppRefused;
                 }
                 if *submit != target || !accepts(self, target) {
@@ -277,7 +277,7 @@ where
             }
             Event::Native { kind, value, .. } => {
                 if *kind == exact_scene::NativeEvent::Key {
-                    if !self.key_receiver_installed {
+                    if !self.view.key_receiver_installed {
                         return Verdict::AppRefused;
                     }
                     if value.len() > MAX_NATIVE_KEY_BYTES {
@@ -287,7 +287,7 @@ where
                 if matches!(
                     kind,
                     exact_scene::NativeEvent::HoverEnter | exact_scene::NativeEvent::HoverLeave
-                ) && !self.sites.hover
+                ) && !self.view.sites.hover
                 {
                     return Verdict::AppRefused;
                 }
@@ -313,7 +313,7 @@ where
         arrival: Option<Arrival>,
     ) -> Verdict {
         if let Err(v) = self.receiver.epoch.check_construction(
-            self.scene.session(),
+            self.view.scene.session(),
             &identity.construction,
             |_| true,
         ) {
@@ -325,13 +325,13 @@ where
         let (input, secure) = input.into_parts();
         let event = match input {
             #[cfg(exact_native)]
-            Event::Submit { .. } if !self.sites.submit => return Verdict::AppRefused,
+            Event::Submit { .. } if !self.view.sites.submit => return Verdict::AppRefused,
             #[cfg(exact_native)]
             Event::Native {
                 kind: exact_scene::NativeEvent::Key,
                 ref value,
                 ..
-            } if self.key_receiver_installed && value.len() > MAX_NATIVE_KEY_BYTES => {
+            } if self.view.key_receiver_installed && value.len() > MAX_NATIVE_KEY_BYTES => {
                 return Verdict::AppRefused;
             }
             Event::Observed { record, .. } => {
@@ -384,13 +384,13 @@ where
             }
             #[cfg(exact_native)]
             Event::Native { target, kind, .. } if captured => {
-                if kind == exact_scene::NativeEvent::Key && !self.key_receiver_installed {
+                if kind == exact_scene::NativeEvent::Key && !self.view.key_receiver_installed {
                     return Err(Verdict::AppRefused);
                 }
                 if matches!(
                     kind,
                     exact_scene::NativeEvent::HoverEnter | exact_scene::NativeEvent::HoverLeave
-                ) && !self.sites.hover
+                ) && !self.view.sites.hover
                 {
                     return Err(Verdict::AppRefused);
                 }
@@ -453,10 +453,10 @@ where
             if composition
                 && terminal
                 && same == Some(true)
-                && self.scene.snapshot().inert(record.node)
+                && self.view.scene.snapshot().inert(record.node)
             {
                 self.receiver.composing.remove(&record.node);
-                self.publication.changed(true);
+                self.view.status.changed(true);
             }
             return Verdict::Dropped;
         }
@@ -469,6 +469,7 @@ where
                 .entry(record.node)
                 .or_insert_with(|| {
                     let held = self
+                        .view
                         .scene
                         .snapshot()
                         .row::<exact_scene::Text>(record.node)
@@ -478,7 +479,7 @@ where
             return Verdict::Accepted;
         }
         if composition && self.receiver.composing.remove(&record.node).is_some() {
-            self.publication.changed(true);
+            self.view.status.changed(true);
         }
         if phase == Phase::Cancelled {
             return Verdict::Accepted;
@@ -493,7 +494,7 @@ where
     }
     #[cfg(exact_native)]
     fn submit_field(&mut self, revision: u64, generation: u32, target: Target) -> Verdict {
-        if !self.sites.submit {
+        if !self.view.sites.submit {
             return Verdict::AppRefused;
         }
         if revision != target.revision

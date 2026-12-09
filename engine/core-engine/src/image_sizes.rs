@@ -53,9 +53,10 @@ where
         };
         let core = session.core();
         let reader = session.reader();
-        let mut stack: Vec<_> = self.sites.roots.iter().copied().rev().collect();
+        let mut stack: Vec<_> = self.view.sites.roots.iter().copied().rev().collect();
         while let Some(slot) = stack.pop() {
             if self
+                .view
                 .sites
                 .site(core, slot)
                 .is_some_and(|(_, site)| site.node_type == NodeType::Image as u8)
@@ -77,10 +78,12 @@ where
         let Some(session) = &self.session else {
             return Ok(None);
         };
-        let mut numbers = self.numbers.clone();
-        let projection =
-            self.sites
-                .project::<EDITS>(&session.style_reader(), &self.entries, &mut numbers)?;
+        let mut numbers = self.view.numbers.clone();
+        let projection = self.view.sites.project::<EDITS>(
+            &session.style_reader(),
+            &self.view.entries,
+            &mut numbers,
+        )?;
         Ok(Some(projection.tables))
     }
 
@@ -93,19 +96,20 @@ where
         let core = session.core();
         let style_reader = session.style_reader();
         let reader = style_reader.reader();
-        let mut numbers = self.numbers.clone();
-        let _ = self
-            .sites
-            .project::<EDITS>(&style_reader, &self.entries, &mut numbers)?;
+        let mut numbers = self.view.numbers.clone();
+        let _ =
+            self.view
+                .sites
+                .project::<EDITS>(&style_reader, &self.view.entries, &mut numbers)?;
         #[cfg(exact_canvas_images)]
-        let portable = self.sites.portable_symbols;
+        let portable = self.view.sites.portable_symbols;
         #[cfg(not(exact_canvas_images))]
         let portable = false;
         let mut images = Vec::new();
         let mut vectors = Vec::new();
-        let mut stack: Vec<_> = self.sites.roots.iter().copied().rev().collect();
+        let mut stack: Vec<_> = self.view.sites.roots.iter().copied().rev().collect();
         while let Some(slot) = stack.pop() {
-            if let Some((kind, site)) = self.sites.site(core, slot) {
+            if let Some((kind, site)) = self.view.sites.site(core, slot) {
                 if let (Some(node), Some(row)) = (numbers.held(slot), reader.get(slot)) {
                     let size = row.layout.map_or([0.; 2], |l| {
                         [l.rect.width as f32 / 64., l.rect.height as f32 / 64.]
@@ -153,7 +157,7 @@ where
                             &row,
                             paint.as_ref(),
                             &style_reader,
-                            |pid| self.sites.site(core, pid).map(|(_, s)| s),
+                            |pid| self.view.sites.site(core, pid).map(|(_, s)| s),
                         )?;
                         vectors.push(VectorNodeRow {
                             node,
@@ -177,7 +181,7 @@ where
 
     /// Validate and apply a batch of host-reported natural image sizes against the shown scene.
     pub fn image_sizes(&mut self, sizes: &[ImageSize]) -> Verdict {
-        let header = self.scene.snapshot().header;
+        let header = self.view.scene.snapshot().header;
         self.apply_image_sizes(
             header.session,
             header.revision,
@@ -208,7 +212,7 @@ where
         arena: &[u8],
     ) -> Verdict {
         let header = snapshot.header;
-        if header.session != self.scene.session() {
+        if header.session != self.view.scene.session() {
             return Verdict::WrongSession;
         }
         let mut decoded = Vec::with_capacity(sizes.len());
@@ -267,7 +271,7 @@ where
         if sizes.is_empty() {
             return Verdict::Idle;
         }
-        if scene_session != self.scene.session() {
+        if scene_session != self.view.scene.session() {
             return Verdict::WrongSession;
         }
         let mut updates: Vec<(exact_core::SlotId, u32, u32, Option<(f32, f32)>)> = Vec::new();
@@ -276,13 +280,13 @@ where
                 return Verdict::Ended;
             };
             #[cfg(exact_canvas_images)]
-            let portable = self.sites.portable_symbols;
+            let portable = self.view.sites.portable_symbols;
             #[cfg(not(exact_canvas_images))]
             let portable = false;
             let style_reader = session.style_reader();
             let core = session.core();
             let reader = style_reader.reader();
-            let snapshot = self.scene.snapshot();
+            let snapshot = self.view.scene.snapshot();
             for size in sizes {
                 if size.session != scene_session {
                     return Verdict::WrongSession;
@@ -303,7 +307,7 @@ where
                 {
                     return Verdict::Dropped;
                 }
-                let Some(slot) = self.numbers.resolve(&reader, size.node) else {
+                let Some(slot) = self.view.numbers.resolve(&reader, size.node) else {
                     return Verdict::Dropped;
                 };
                 let Some(row) = reader.get(slot) else {
@@ -320,6 +324,7 @@ where
                     return Verdict::Dropped;
                 }
                 let is_image = self
+                    .view
                     .sites
                     .site(core, slot)
                     .is_some_and(|(_, site)| site.node_type == NodeType::Image as u8);
@@ -335,6 +340,7 @@ where
                     return Verdict::Dropped;
                 }
                 let existing = self
+                    .host
                     .image_intrinsics
                     .get(&(size.node, size.generation))
                     .copied()
@@ -356,14 +362,16 @@ where
             }
             match dimensions {
                 Some(dim) => {
-                    self.image_intrinsics.insert((node, generation), Some(dim));
+                    self.host
+                        .image_intrinsics
+                        .insert((node, generation), Some(dim));
                 }
                 None => {
-                    self.image_intrinsics.remove(&(node, generation));
+                    self.host.image_intrinsics.remove(&(node, generation));
                 }
             }
         }
-        self.publication.changed(false);
+        self.view.status.changed(false);
         let natural_size_kind = exact_scene::Observed::Value as u32 + 1;
         let record = exact_scene::Observation {
             session: scene_session,
@@ -392,7 +400,7 @@ where
         let session = self.session.as_ref()?;
         let style_reader = session.style_reader();
         let reader = style_reader.reader();
-        let id = self.numbers.resolve(&reader, node)?;
+        let id = self.view.numbers.resolve(&reader, node)?;
         let row = reader.get(id)?;
         Some(if const { SELECT & exact_core_plan::WINDOWS != 0 } {
             style_reader

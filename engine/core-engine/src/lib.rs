@@ -90,6 +90,7 @@ mod native;
 #[cfg(not(exact_core_no_std))]
 mod origin_hooks;
 mod publication;
+mod publish;
 #[cfg(not(exact_native))]
 mod publisher;
 mod refusal;
@@ -97,10 +98,12 @@ mod refusal;
 mod reorder;
 #[cfg_attr(exact_core_no_std, path = "stacking_absent.rs")]
 mod stacking;
+mod state;
 #[cfg(not(exact_core_no_std))]
 mod uses;
 mod viewport;
 pub use refusal::ActionRefusal;
+use state::*;
 use viewport::{after, layout_refusal, release_room, sample};
 mod routing;
 pub use routing::checked as session_routes;
@@ -188,37 +191,9 @@ pub struct CoreEngine<
 > {
     /// Shared with the session and the sites: the engine borrows nothing from its caller.
     plan: exact_core_plan::PlanRef,
-    #[cfg(not(exact_core_no_std))]
-    origin: Option<uses::PlanOrigin>,
-    viewport: Constraints,
-    dual_screen: bool,
-    hinge: Option<exact_route::HingeRect>,
-    rooted: bool,
-    webpage_origin: Option<String>,
-    window_intents: Vec<WindowIntent>,
-    surface_messages: Vec<SurfaceMessage>,
-    #[cfg(not(exact_core_no_std))]
-    app: Option<alloc::sync::Arc<app::ExactApp>>,
-    #[cfg(not(exact_core_no_std))]
-    seen_auth_epoch: u64,
-    #[cfg(not(exact_core_no_std))]
-    is_primary_window: bool,
-    viewport_points: Option<[f32; 2]>,
-    insets: [i32; 4],
-    host_facts: Option<Box<exact_core_plan::host_facts::HostFacts>>,
-    /// The host's body font, which the session's roots are styled at.
-    body: BodyFont,
     links: Links,
     /// The plan as construction admitted it under `links`, which open boots.
     admitted: Admitted<DATA, SELECT>,
-    measure: exact_core::layout_seam::MeasurePoints,
-    #[cfg(exact_tier2_text)]
-    layout_driver_override:
-        Option<Box<dyn FnMut() -> Box<dyn exact_core::layout_seam::LayoutDriver>>>,
-    #[cfg(exact_tier2_text)]
-    tier2_host_handle: Option<Box<dyn core::any::Any>>,
-    /// The kernel text-style table column the host selected.
-    column: usize,
     session: Option<Session<DATA, SELECT>>,
     /// The release queue of a session a launch booted and the routes table refused.
     closed: Option<LayoutRetirement>,
@@ -226,73 +201,18 @@ pub struct CoreEngine<
     queue: VecDeque<QueuedInput>,
     #[cfg(not(exact_core_no_std))]
     receiver: submit::Receiver,
-    #[cfg(not(exact_core_no_std))]
-    development_sites: Option<sites::DevelopmentSites>,
-    #[cfg(all(
-        feature = "development",
-        not(exact_core_no_std),
-        not(exact_core_product)
-    ))]
-    dev: Option<Box<development::DevState>>,
-    /// The turns kept, oldest first; `forgotten` turns before them are dropped.
-    turns: Vec<Turn>,
-    forgotten: u64,
-    /// Diagnostics by recorded turn index, in commit order.
-    refused: Vec<(u64, refusal::Reason)>,
-    /// The solver's refusal of the last resize, if one refused it.
-    resize_refused: Option<LayoutRefusalKey>,
-    clock: Option<Box<dyn FnMut() -> f64>>,
-    boot_clock: f64,
-    #[cfg(not(exact_core_no_std))]
-    clock_arm: clock_arm::ClockArm,
-    scene: Scene,
     reply_epoch: Option<reply_authority::ReplyEpoch>,
-    generation: u32,
-    sites: publication::Sites<SELECT>,
-    numbers: exact_core::scene_names::NodeNumbers,
-    last: Option<publication::Projection>,
-    entries: routing::Entries,
-    covered: covered::Covered,
-    #[cfg(exact_native)]
-    covered_headers: alloc::collections::BTreeSet<exact_core::SlotId>,
-    publication: exact_core::HostPublication,
-    /// The entries of the scene the producer holds as acknowledged and of the one in
-    /// flight, for the development counters.
-    #[cfg(exact_native)]
-    held: (u64, u64),
-    #[cfg(exact_native)]
-    native_decision: exact_scene::NativeDecision,
-    #[cfg(exact_native)]
-    key_receiver_installed: bool,
-    #[cfg(all(exact_native, not(exact_core_no_std)))]
-    dialogs: dialogs::DialogState,
+    window: WindowState,
+    host: HostConfig,
+    log: TurnLog,
+    timing: ClockState,
+    view: PublicationState<SELECT>,
     #[cfg(not(exact_core_no_std))]
-    image_intrinsics: alloc::collections::BTreeMap<(u32, u32), Option<(f32, f32)>>,
+    calls: CallMetrics,
     #[cfg(not(exact_core_no_std))]
-    platform_dark: bool,
-    #[cfg(not(exact_core_no_std))]
-    call_refusals: alloc::collections::BTreeMap<Ticket, String>,
-    #[cfg(not(exact_core_no_std))]
-    keep_finished: core::cell::Cell<bool>,
-    #[cfg(not(exact_core_no_std))]
-    settled_calls: core::cell::Cell<usize>,
-    #[cfg(not(exact_core_no_std))]
-    ticket_visits: core::cell::Cell<usize>,
+    inspect: InspectionState,
     #[cfg(test)]
-    seed: Seed,
-    /// Where set, each revision built from a delta's rows is compared with the revision the
-    /// whole projection's comparison builds for the same turn, and each difference kept.
-    #[cfg(test)]
-    check: Option<(usize, Vec<String>)>,
-    /// The entries that coverage has been read from.
-    #[cfg(all(test, not(exact_native)))]
-    entries_read: core::cell::Cell<u64>,
-    /// The route declarations that coverage has read.
-    #[cfg(all(test, not(exact_native)))]
-    declarations_read: core::cell::Cell<u64>,
-    /// As `check`, of each scroll's coverage.
-    #[cfg(test)]
-    coverage: core::cell::RefCell<Option<(usize, Vec<String>)>>,
+    tests: TestState,
 }
 
 pub use data::SurfaceMessage;
@@ -355,7 +275,6 @@ where
         links: Links,
     ) -> Result<Self, String> {
         let shared = plan.into_plan();
-        let plan = &*shared;
         let links = Links {
             style_column: Some(host.column),
             ..links
@@ -368,6 +287,30 @@ where
             None
         };
         let links = Links { routes, ..links };
+        let sample = sample(host.viewport)
+            .map_err(LayoutRefusalKey::key)?
+            .ok_or("use a representable viewport and body font")?;
+        Self::build_shell(
+            shared,
+            id,
+            links,
+            |used| {
+                let points = (DATA && used.contains_key("resource.exactViewport"))
+                    .then_some([host.viewport.width, host.viewport.height]);
+                WindowState::new(sample.0, sample.1, points)
+            },
+            HostConfig::new(viewport::measure_points(host.platform), column),
+        )
+    }
+
+    pub(crate) fn build_shell(
+        shared: exact_core_plan::PlanRef,
+        id: u64,
+        links: Links,
+        make_window: impl FnOnce(&alloc::collections::BTreeMap<String, usize>) -> WindowState,
+        host: HostConfig,
+    ) -> Result<Self, String> {
+        let plan = &*shared;
         let admitted = Admitted::<DATA, SELECT>::new(shared.clone(), links)?;
         let used = admitted.used();
         // The location table refuses a routes table it cannot open, as the current engine's
@@ -391,102 +334,31 @@ where
         if ROUTES && choices & exact_core_plan::TABS == 0 && exact_core_plan::tabs(plan) != 0 {
             return Err("routes.tab: regenerate the product links with its tabs".into());
         }
-        let sample = sample(host.viewport)
-            .map_err(LayoutRefusalKey::key)?
-            .ok_or("use a representable viewport and body font")?;
+        let window = make_window(used);
+        let reply_epoch = (DATA && exact_core_plan::uses_data(plan, used)).then_some(epoch.clone());
+        let sites = publication::Sites::new(shared.clone(), used, links)?;
         Ok(Self {
             plan: shared.clone(),
-            #[cfg(not(exact_core_no_std))]
-            origin: None,
-            #[cfg(not(exact_core_no_std))]
-            receiver: submit::Receiver::new(epoch.clone()),
-            #[cfg(not(exact_core_no_std))]
-            development_sites: None,
-            #[cfg(all(
-                feature = "development",
-                not(exact_core_no_std),
-                not(exact_core_product)
-            ))]
-            dev: None,
-            reply_epoch: (DATA && exact_core_plan::uses_data(plan, used)).then_some(epoch),
-            viewport_points: (DATA && used.contains_key("resource.exactViewport"))
-                .then_some([host.viewport.width, host.viewport.height]),
-            viewport: sample.0,
-            dual_screen: false,
-            hinge: None,
-            rooted: false,
-            webpage_origin: None,
-            window_intents: Vec::new(),
-            surface_messages: Vec::new(),
-            #[cfg(not(exact_core_no_std))]
-            app: None,
-            #[cfg(not(exact_core_no_std))]
-            seen_auth_epoch: 0,
-            #[cfg(not(exact_core_no_std))]
-            is_primary_window: true,
-            insets: [0; 4],
-            host_facts: None,
-            body: sample.1,
             links,
-            measure: viewport::measure_points(host.platform),
-            #[cfg(exact_tier2_text)]
-            layout_driver_override: None,
-            #[cfg(exact_tier2_text)]
-            tier2_host_handle: None,
-            column,
+            admitted,
             session: None,
             closed: None,
             url: String::new(),
             queue: VecDeque::new(),
-            turns: Vec::new(),
-            forgotten: 0,
-            refused: Vec::new(),
-            resize_refused: None,
-            clock: None,
-            boot_clock: 0.,
             #[cfg(not(exact_core_no_std))]
-            clock_arm: clock_arm::ClockArm::default(),
-            scene,
-            generation,
-            sites: publication::Sites::new(shared.clone(), used, links)?,
-            admitted,
-            numbers: Default::default(),
-            last: None,
-            entries: Default::default(),
-            covered: Default::default(),
-            #[cfg(exact_native)]
-            covered_headers: Default::default(),
-            publication: Default::default(),
-            #[cfg(exact_native)]
-            held: (0, 0),
-            #[cfg(exact_native)]
-            native_decision: exact_scene::NativeDecision::default(),
-            #[cfg(exact_native)]
-            key_receiver_installed: false,
-            #[cfg(all(exact_native, not(exact_core_no_std)))]
-            dialogs: dialogs::DialogState::default(),
+            receiver: submit::Receiver::new(epoch),
+            reply_epoch,
+            window,
+            host,
+            log: TurnLog::default(),
+            timing: ClockState::default(),
+            view: PublicationState::new(scene, generation, sites),
             #[cfg(not(exact_core_no_std))]
-            image_intrinsics: Default::default(),
+            calls: CallMetrics::default(),
             #[cfg(not(exact_core_no_std))]
-            platform_dark: false,
-            #[cfg(not(exact_core_no_std))]
-            call_refusals: Default::default(),
-            #[cfg(not(exact_core_no_std))]
-            keep_finished: Default::default(),
-            #[cfg(not(exact_core_no_std))]
-            settled_calls: Default::default(),
-            #[cfg(not(exact_core_no_std))]
-            ticket_visits: Default::default(),
+            inspect: InspectionState::default(),
             #[cfg(test)]
-            seed: Seed::None,
-            #[cfg(test)]
-            check: None,
-            #[cfg(all(test, not(exact_native)))]
-            entries_read: Default::default(),
-            #[cfg(all(test, not(exact_native)))]
-            declarations_read: Default::default(),
-            #[cfg(test)]
-            coverage: Default::default(),
+            tests: TestState::default(),
         })
     }
 
@@ -519,7 +391,7 @@ where
                 && self.links.data.is_some_and(|links| links.has_schedule())
                 && !matches!(event, Event::Clock { .. })
             {
-                self.clock.as_mut().map(|sample| sample())
+                self.timing.clock.as_mut().map(|sample| sample())
             } else {
                 None
             };
@@ -536,19 +408,19 @@ where
     /// Configure whether initial `open()` boots via `Router::launch_rooted` (secondary
     /// windows without parent or sibling tab history, `LLP 1212.003` D1).
     pub fn set_rooted(&mut self, rooted: bool) {
-        self.rooted = rooted;
+        self.window.rooted = rooted;
     }
 
     /// Boot a secondary window rooted solely at `url` via `Router::launch_rooted`
     /// (`LLP 1212.003` D1).
     pub fn open_rooted(&mut self, url: &str) -> Result<String, Refusal> {
-        self.rooted = true;
+        self.window.rooted = true;
         self.open(url)
     }
 
     /// Enable dynamic `Entry.backGuarded` computation on route entries (LLP 1212 D3).
     pub fn select_back_guards(&mut self) -> Result<(), String> {
-        self.sites.back_guards = true;
+        self.view.sites.back_guards = true;
         Ok(())
     }
 
@@ -557,7 +429,7 @@ where
     pub fn set_portable_symbols(&mut self, enabled: bool) {
         #[cfg(exact_canvas_images)]
         {
-            self.sites.portable_symbols = enabled;
+            self.view.sites.portable_symbols = enabled;
         }
         #[cfg(not(exact_canvas_images))]
         {
@@ -568,33 +440,22 @@ where
     /// The refusal of the last resize, by the solver's name and with its fix, if it was
     /// refused so: as `open` refuses the same layout at boot.
     pub fn resize_refusal(&self) -> Option<Refusal> {
-        self.resize_refused.map(layout_refusal)
-    }
-
-    fn reason(&self, turn: u64) -> Option<&refusal::Reason> {
-        let index = self
-            .refused
-            .binary_search_by_key(&turn, |(at, _)| *at)
-            .ok()?;
-        Some(&self.refused[index].1)
+        self.log.resize_refusal()
     }
 
     /// The diagnostic key for a recorded action or layout refusal.
     pub fn refusal(&self, turn: u64) -> Option<&'static str> {
-        self.reason(turn).map(refusal::Reason::key::<SELECT>)
+        self.log.refusal::<SELECT>(turn)
     }
 
     /// The mounted handler and its original refusal, for a host to display.
     pub fn action_refusal(&self, turn: u64) -> Option<&ActionRefusal> {
-        match self.reason(turn)? {
-            refusal::Reason::Action(action) => Some(action),
-            refusal::Reason::Named(_) | refusal::Reason::Message(_) => None,
-        }
+        self.log.action_refusal(turn)
     }
 
     /// The index the next recorded turn takes.
     fn recorded(&self) -> u64 {
-        self.forgotten + self.turns.len() as u64
+        self.log.next_index()
     }
 
     fn record(&mut self, cause: Cause, verdict: Verdict, writes: Vec<Write>) {
@@ -617,7 +478,7 @@ where
         ))]
         let write_count = writes.len();
         journal::record_with_arrival(
-            &mut self.turns,
+            &mut self.log.turns,
             index,
             &self.url,
             cause,
@@ -634,7 +495,7 @@ where
         self.record_dev_detail(index, None, None, write_count);
         #[cfg(not(exact_core_no_std))]
         if matches!(verdict, Verdict::Accepted | Verdict::CommitRefused) {
-            self.clock_arm.commit_arrival(arrival);
+            self.timing.arm.commit_arrival(arrival);
             self.retire_clock_arm();
         }
     }
@@ -663,7 +524,7 @@ where
             }
         }
         #[cfg(exact_native)]
-        if self.sites.submit {
+        if self.view.sites.submit {
             if matches!(&event, Event::Submit { .. }) {
                 return Verdict::WrongSession;
             }
@@ -813,11 +674,12 @@ where
             #[cfg(not(exact_core_no_std))]
             Question::Sources => {
                 #[cfg(all(feature = "development", not(exact_core_product)))]
-                if self.dev.is_some() {
+                if self.inspect.dev.is_some() {
                     return Ok(Answered::Texts(self.dev_sources()));
                 }
                 Ok(Answered::Texts(
-                    self.development_sites
+                    self.inspect
+                        .sites
                         .as_ref()
                         .map_or_else(Vec::new, sites::DevelopmentSites::sources),
                 ))
@@ -827,25 +689,29 @@ where
             #[cfg(not(exact_core_no_std))]
             Question::Site { node } => {
                 #[cfg(all(feature = "development", not(exact_core_product)))]
-                if self.dev.is_some() {
+                if self.inspect.dev.is_some() {
                     return self
                         .dev_site(node)
                         .map(Answered::Site)
                         .ok_or(Verdict::AppRefused);
                 }
                 let id = self
+                    .view
                     .numbers
                     .resolve(&session.reader(), node)
                     .ok_or(Verdict::AppRefused)?;
                 let (_, site) = self
+                    .view
                     .sites
                     .site(session.core(), id)
                     .ok_or(Verdict::AppRefused)?;
                 let decl = self
+                    .inspect
                     .origin
                     .as_ref()
                     .map_or(site.declaration, |o| o.node(site.declaration).0 .0);
-                self.development_sites
+                self.inspect
+                    .sites
                     .as_mut()
                     .and_then(|sites| sites.node_site(decl))
                     .map(Answered::Site)
@@ -917,19 +783,19 @@ where
 
     fn take_revision(&mut self) -> Result<Option<Revision>, String> {
         #[cfg(all(exact_native, not(exact_core_no_std)))]
-        let dialog_ready = self.has_pending_dialog_commands() && !self.publication.in_flight();
+        let dialog_ready = self.has_pending_dialog_commands() && !self.view.status.in_flight();
         #[cfg(not(all(exact_native, not(exact_core_no_std))))]
         let dialog_ready = false;
         let Some(session) = &mut self.session else {
             return Ok(None);
         };
-        if !self.publication.ready(session.core()) && !dialog_ready {
+        if !self.view.status.ready(session.core()) && !dialog_ready {
             #[cfg(test)]
-            if self.seed == Seed::BlockedWalk {
-                let mut numbers = self.numbers.clone();
-                let _ = self.sites.project::<EDITS>(
+            if self.tests.seed == Seed::BlockedWalk {
+                let mut numbers = self.view.numbers.clone();
+                let _ = self.view.sites.project::<EDITS>(
                     &session.style_reader(),
-                    &self.entries,
+                    &self.view.entries,
                     &mut numbers,
                 );
             }
@@ -943,10 +809,10 @@ where
             let revision = next.as_ref().map(|r| r.header.revision);
             let session = self.session.as_mut().expect("a booted session");
             session
-                .taken(&mut self.publication, revision)
+                .taken(&mut self.view.status, revision)
                 .map_err(|e| format!("freeze published core epoch: {e:?}"))?;
             if ROUTES {
-                self.covered.forget();
+                self.view.covered.forget();
             }
             // The delta frozen above released its records. Only a plan that mounts rows
             // after boot publishes a revision of many: its product gives back here, in a
@@ -989,26 +855,20 @@ where
             }
             return Ok(self.url.clone());
         }
-        let mut inputs = SessionInputs::with_column(self.scene.session(), self.column)
-            .expect("kernel font column");
-        inputs.measure = Some(self.measure.clone());
-        inputs.body = self.body;
-        inputs.viewport_points = self.viewport_points;
-        inputs.insets = self.insets;
-        #[cfg(exact_tier2_text)]
-        if let Some(make) = self.layout_driver_override.as_mut() {
-            inputs.driver_instance = Some(make());
-        }
-        let launch_rooted = (ROUTES && self.rooted).then_some(exact_core_plan::LAUNCH_ROOTED);
-        let split_geom = routing::viewport_geometry(self.viewport, self.dual_screen, self.hinge);
+        let inputs = self
+            .host
+            .session_inputs(self.view.scene.session(), &self.window);
+        let launch_rooted =
+            (ROUTES && self.window.rooted).then_some(exact_core_plan::LAUNCH_ROOTED);
+        let split_geom = self.window.split_geometry();
         let opened = self.admitted.boot_with_options(
             inputs,
-            self.viewport,
+            self.window.viewport,
             &canonical,
-            self.boot_clock,
+            self.timing.boot_clock,
             launch_rooted,
             split_geom,
-            self.host_facts.as_deref().cloned(),
+            self.host.facts.as_deref().cloned(),
         );
         let mut session = opened.map_err(|detail| {
             let cause = Cause::Open(canonical.clone());
@@ -1027,9 +887,7 @@ where
         let Some((canonical, entries)) = routing::projection::<DATA, ROUTES, SELECT>(
             &self.plan,
             &session,
-            self.viewport,
-            self.dual_screen,
-            self.hinge,
+            self.window.split_geometry(),
         ) else {
             // The refused session's layout is the closing host's to release in steps.
             self.closed = after(self.closed.take(), session.take_layout_retirement());
@@ -1046,18 +904,17 @@ where
         };
         let writes = journal::initial_writes(&self.plan, &session);
         // A product without a router holds no entry, so it has none to replace.
-        self.entries = entries;
+        self.view.entries = entries;
         if ROUTES {
-            self.covered.clear();
+            self.view.covered.clear();
             #[cfg(exact_native)]
-            self.covered_headers.clear();
+            self.view.covered_headers.clear();
         }
         self.session = Some(session);
         #[cfg(not(exact_core_no_std))]
         {
-            self.image_intrinsics.clear();
-            self.call_refusals.clear();
-            self.settled_calls.set(0);
+            self.host.image_intrinsics.clear();
+            self.calls.reset();
         }
         #[cfg(all(exact_native, not(exact_core_no_std)))]
         self.sync_dialog_open();
@@ -1065,7 +922,7 @@ where
         self.install_before_open_clock();
         self.url = canonical.clone();
         self.sync_window_target();
-        self.publication.changed(false);
+        self.view.status.changed(false);
         self.record(Cause::Open(canonical.clone()), Verdict::Accepted, writes);
         Ok(canonical)
     }
@@ -1075,11 +932,7 @@ where
     }
 
     fn turns(&self, from: u64) -> Vec<Turn> {
-        let from = from.saturating_sub(self.forgotten);
-        self.turns
-            .get(usize::try_from(from).unwrap_or(usize::MAX)..)
-            .unwrap_or_default()
-            .to_vec()
+        self.log.since(from)
     }
 
     fn next_turn_index(&self) -> u64 {
@@ -1087,20 +940,19 @@ where
     }
 
     fn forget_turns(&mut self, before: u64) {
-        let kept = self.turns.len().saturating_sub(1) as u64;
-        let drop = before.saturating_sub(self.forgotten).min(kept);
-        self.turns.drain(..drop as usize);
-        self.forgotten += drop;
-        let forgotten = self.forgotten;
-        self.refused.retain(|(at, _)| *at >= forgotten);
+        let forgotten = self.log.forget(before);
         #[cfg(all(
             feature = "development",
             not(exact_core_no_std),
             not(exact_core_product)
         ))]
         self.forget_dev_details(forgotten);
-        release_room(&mut self.turns);
-        release_room(&mut self.refused);
+        #[cfg(not(all(
+            feature = "development",
+            not(exact_core_no_std),
+            not(exact_core_product)
+        )))]
+        let _ = forgotten;
         if let Some(session) = &mut self.session {
             session.forget_outcomes();
         }
@@ -1137,7 +989,7 @@ where
             if self.session.is_none() {
                 return Verdict::Ended;
             }
-            self.clock = Some(clock);
+            self.timing.clock = Some(clock);
             Verdict::Accepted
         }
     }
@@ -1166,318 +1018,6 @@ where
             let _ = (arm, now_ms);
             Verdict::AppRefused
         }
-    }
-}
-
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
-{
-    /// Whether the pending delta alone can build the revision.
-    fn delta_allowed(&self, allowed: bool) -> bool {
-        #[cfg(test)]
-        let allowed = allowed && self.seed != Seed::FullProjection;
-        #[cfg(exact_native)]
-        if self.sites.snap || self.sites.reorder {
-            return false;
-        }
-        allowed && !self.publication.recovering()
-    }
-
-    /// A revision built from the pending delta's rows (in place or structurally, updating
-    /// the kept native chrome and dialogs beside the projection), or from a whole projection
-    /// where only a walk can publish it, then compared against the producer's tables.
-    #[cfg(exact_native)]
-    fn walk_native(&mut self, allowed: bool) -> Result<Option<Revision>, String> {
-        let allowed = self.delta_allowed(allowed);
-        let session = self.session.as_ref().expect("a booted session");
-        // Number a staged copy: a refused publication leaves the host numbers.
-        let mut numbers = self.numbers.clone();
-        let core = &session.style_reader();
-        let change = (allowed && self.last.is_some()).then(|| match EDITS {
-            true => core.pending_change(),
-            false => core
-                .pending_updates()
-                .map(|updated| exact_core::scene_delta::PendingChange {
-                    updated,
-                    ..Default::default()
-                }),
-        });
-        let change = change.flatten();
-        let keyed = |row: &exact_core::scene_delta::TextNode| {
-            let held = numbers.held(row.id);
-            let last = self.last.as_ref();
-            publication::navigates(row)
-                || held.is_some_and(|n| last.is_some_and(|l| l.keyed.holds(n)))
-        };
-        let structural = EDITS
-            && change.as_ref().is_some_and(|c| {
-                !(c.created.is_empty() && c.removed.is_empty() && c.parents.is_empty())
-                    || self.publication.routed()
-                    || (self.sites.back_guards
-                        && !self.entries.rows.is_empty()
-                        && c.updated.iter().any(|r| {
-                            r.properties
-                                .string(exact_core::scene_delta::StringProperty::Id)
-                                .is_some()
-                                || r.properties
-                                    .string(exact_core::scene_delta::StringProperty::NavigationBack)
-                                    .is_some()
-                        }))
-                    || c.updated.iter().any(keyed)
-            });
-        let stacking = match (&change, &self.last) {
-            (Some(c), Some(last)) if structural => {
-                self.sites.structure_keeps_stacking(core, last, c, &numbers)
-            }
-            _ => None,
-        };
-        let projection = match (change, &self.last, stacking) {
-            (Some(change), Some(last), Some(fresh_stacking)) if structural => {
-                let removed_slots = change.removed.clone();
-                match self
-                    .sites
-                    .structure(core, &numbers, last, change, &self.entries.rows)?
-                {
-                    Some(built) => {
-                        let mut next = last.clone();
-                        core.table_work()
-                            .count(|c| c.bytes_copied += publication::extent(&last.tables).1);
-                        built.install(core, &mut numbers, &mut next, &self.entries.pushed)?;
-                        self.sites.update_stacking_inputs(
-                            &mut next,
-                            &removed_slots,
-                            fresh_stacking,
-                        );
-                        next
-                    }
-                    None => self
-                        .sites
-                        .project::<EDITS>(core, &self.entries, &mut numbers)?,
-                }
-            }
-            (Some(change), Some(last), _)
-                if !structural && self.sites.keeps_stacking(core, last, &change.updated) =>
-            {
-                let frame = |row: &_| core.host_frame(row);
-                self.sites.update(
-                    core,
-                    &mut numbers,
-                    last,
-                    change.updated,
-                    frame,
-                    &self.entries,
-                )?
-            }
-            _ => self
-                .sites
-                .project::<EDITS>(core, &self.entries, &mut numbers)?,
-        };
-        #[cfg(exact_native)]
-        if SELECT & exact_core_plan::NATIVE_BAR != 0 && self.sites.navigation {
-            let reader = session.reader();
-            let next_covered: alloc::collections::BTreeSet<exact_core::SlotId> = projection
-                .tables
-                .sides
-                .covered
-                .keys()
-                .filter_map(|&node| numbers.resolve(&reader, node as u32))
-                .collect();
-            if next_covered != self.covered_headers {
-                let leaving: Vec<exact_core::SlotId> = self
-                    .covered_headers
-                    .difference(&next_covered)
-                    .copied()
-                    .collect();
-                let entering: Vec<exact_core::SlotId> = next_covered
-                    .difference(&self.covered_headers)
-                    .copied()
-                    .collect();
-                self.covered_headers = next_covered;
-                if let Some(session) = &mut self.session {
-                    let _ = session.set_covered_headers(&leaving, &entering);
-                }
-                return self.walk_native(allowed);
-            }
-        }
-        let tables = projection.tables.clone();
-        let (entries, bytes) = publication::extent(&tables);
-        core.table_work().count(|c| {
-            c.bytes_copied += 2 * bytes;
-            c.entries_compared += entries + self.held.0;
-        });
-        self.held.1 = entries;
-        #[cfg(exact_native)]
-        let (tables, retired) = {
-            let mut tables = tables;
-            #[cfg(all(test, debug_assertions))]
-            if self.seed == Seed::RevisitComposition {
-                self.receiver.hold_text(&mut tables, &numbers, session);
-            }
-            let retired = self.receiver.hold_text(&mut tables, &numbers, session);
-            (tables, retired)
-        };
-        #[cfg(all(exact_native, not(exact_core_no_std)))]
-        self.resolve_dialog_commands(&numbers);
-        let next = self.scene.walked(tables)?;
-        #[cfg(all(exact_native, not(exact_core_no_std)))]
-        let next = match next {
-            Some(rev) => Some(rev),
-            None if self.has_resolved_dialog_commands() => self.scene.effect_revision().ok(),
-            None => None,
-        };
-        #[cfg(all(exact_native, not(exact_core_no_std)))]
-        self.bind_dialog_revision(next.as_ref());
-        self.numbers = numbers;
-        self.last = Some(projection);
-        let revision = next.as_ref().map(|r| r.header.revision);
-        let session = self.session.as_mut().expect("a booted session");
-        session
-            .taken(&mut self.publication, revision)
-            .map_err(|e| format!("freeze published core epoch: {e:?}"))?;
-        if ROUTES {
-            self.covered.forget();
-        }
-        self.receiver.retire(retired);
-        Ok(next)
-    }
-
-    /// A revision built from the pending delta's rows: from the rows it updates when it only
-    /// updates rows in place, from its records and child lists when it creates, removes or
-    /// moves nodes or the route changes, and from a diff of the whole projection where only
-    /// a walk can publish it.
-    #[cfg(not(exact_native))]
-    fn delta(&mut self, allowed: bool) -> Result<Option<Revision>, String> {
-        let allowed = self.delta_allowed(allowed);
-        let session = self.session.as_ref().expect("a booted session");
-        let core = &session.style_reader();
-        let based = allowed && self.scene.based() && self.last.is_some();
-        let change = based.then(|| match EDITS {
-            true => core.pending_change(),
-            false => core
-                .pending_updates()
-                .map(|updated| exact_core::scene_delta::PendingChange {
-                    updated,
-                    ..Default::default()
-                }),
-        });
-        let change = change.flatten();
-        // A row that has, or is held as having, a key or back action is the structural
-        // builder's, which updates the keyed index: one whose key is cleared included.
-        let keyed = |row: &exact_core::scene_delta::TextNode| {
-            let held = self.numbers.held(row.id);
-            let last = self.last.as_ref();
-            publication::navigates(row)
-                || held.is_some_and(|n| last.is_some_and(|l| l.keyed.holds(n)))
-        };
-        let structural = EDITS
-            && change.as_ref().is_some_and(|c| {
-                !(c.created.is_empty() && c.removed.is_empty() && c.parents.is_empty())
-                    || self.publication.routed()
-                    || (self.sites.back_guards
-                        && !self.entries.rows.is_empty()
-                        && c.updated.iter().any(|r| {
-                            r.properties
-                                .string(exact_core::scene_delta::StringProperty::Id)
-                                .is_some()
-                                || r.properties
-                                    .string(exact_core::scene_delta::StringProperty::NavigationBack)
-                                    .is_some()
-                        }))
-                    || c.updated.iter().any(keyed)
-            });
-        let stacking = match (&change, &self.last) {
-            (Some(c), Some(last)) if structural => {
-                self.sites
-                    .structure_keeps_stacking(core, last, c, &self.numbers)
-            }
-            _ => None,
-        };
-        let (change, last) = match (change, &self.last, stacking) {
-            (Some(change), Some(last), Some(fresh_stacking)) if structural => {
-                let removed_slots = change.removed.clone();
-                let rows = &self.entries.rows;
-                let built = (self.sites).structure(core, &self.numbers, last, change, rows)?;
-                (
-                    None,
-                    built.map(|b| (b, last, removed_slots, fresh_stacking)),
-                )
-            }
-            (change, _, _) => (change, None),
-        };
-        if let Some((mut built, last, removed_slots, fresh_stacking)) = last {
-            {
-                #[allow(unused_mut)]
-                let mut change = built.change();
-                #[cfg(test)]
-                if self.seed == Seed::Unordered {
-                    change.items.reverse();
-                }
-                let next = self.scene.change(&last.tables.roots, change)?;
-                #[cfg(test)]
-                let held =
-                    (self.check.is_some()).then(|| (last.tables.clone(), self.numbers.clone()));
-                let last = self.last.as_mut().expect("the last projection");
-                built.install(core, &mut self.numbers, last)?;
-                self.sites
-                    .update_stacking_inputs(last, &removed_slots, fresh_stacking);
-                #[cfg(test)]
-                if let Some((held, before)) = held {
-                    let updated = self.last.as_ref().unwrap().tables.clone();
-                    self.compare_publication(&held, before, next.as_ref(), &updated);
-                }
-                return Ok(next);
-            }
-        }
-        let updates = change.filter(|_| !structural).map(|c| c.updated);
-        if let (Some(updates), Some(last)) = (updates, &self.last) {
-            #[cfg(test)]
-            let before = self.numbers.clone();
-            let frame = |row: &_| core.host_frame(row);
-            let staged =
-                self.sites
-                    .update_in_place(core, &mut self.numbers, last, updates, frame, EDITS)?;
-            if let Some(mut staged) = staged {
-                #[cfg(test)]
-                match self.seed {
-                    Seed::Unordered => staged.removals.reverse(),
-                    Seed::DropRow => staged.drop_last_row(),
-                    _ => {}
-                }
-                let change = publisher::Change {
-                    items: staged.items.iter().map(|(_, item)| item).collect(),
-                    rows: core::mem::take(&mut staged.rows),
-                    removals: core::mem::take(&mut staged.removals),
-                };
-                let next = self.scene.change(&last.tables.roots, change)?;
-                #[cfg(test)]
-                let held = (self.check.is_some()).then(|| (last.tables.clone(), before.clone()));
-                let last = self.last.as_mut().expect("the last projection");
-                staged.install(last);
-                #[cfg(test)]
-                if let Some((held, before)) = held {
-                    let updated = self.last.as_ref().unwrap().tables.clone();
-                    self.compare_publication(&held, before, next.as_ref(), &updated);
-                }
-                return Ok(next);
-            }
-        }
-        // Number a staged copy: a refused publication leaves the host numbers.
-        let mut numbers = self.numbers.clone();
-        let projection = self
-            .sites
-            .project::<EDITS>(core, &self.entries, &mut numbers)?;
-        let (entries, _) = publication::extent(&projection.tables);
-        let held = self.last.as_ref().map(|l| &l.tables);
-        core.table_work().count(|c| {
-            c.entries_compared += entries + held.map_or(0, |t| publication::extent(t).0);
-            c.whole_projections += u64::from(self.scene.based() && held.is_some());
-        });
-        let next = self.scene.make(held, &projection.tables)?;
-        self.numbers = numbers;
-        self.last = Some(projection);
-        Ok(next)
     }
 }
 

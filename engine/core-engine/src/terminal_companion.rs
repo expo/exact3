@@ -113,7 +113,7 @@ where
             .update_terminal_surface(sample)
             .map_err(|e| format!("terminal surface update failed: {e:?}"))?;
         if changed {
-            self.publication.changed(false);
+            self.view.status.changed(false);
         }
         Ok(changed)
     }
@@ -128,7 +128,7 @@ where
         let was_ready = self
             .session
             .as_ref()
-            .is_some_and(|s| self.publication.ready(s.core()));
+            .is_some_and(|s| self.view.status.ready(s.core()));
         if let Some(rev) = self.take_revision()? {
             let companion = self.extract_terminal_companion(rev.header.revision);
             return Ok(Some((rev, companion)));
@@ -136,14 +136,15 @@ where
         #[cfg(not(exact_native))]
         if was_ready && previous.is_some_and(|prev| self.has_terminal_opacity_change(prev)) {
             let roots = self
+                .view
                 .last
                 .as_ref()
                 .map(|proj| proj.tables.roots.clone())
                 .unwrap_or_default();
-            let rev = self.scene.empty_delta(&roots)?;
+            let rev = self.view.scene.empty_delta(&roots)?;
             let session = self.session.as_mut().expect("a booted session");
             session
-                .taken(&mut self.publication, Some(rev.header.revision))
+                .taken(&mut self.view.status, Some(rev.header.revision))
                 .map_err(|e| format!("freeze published core epoch: {e:?}"))?;
             let companion = self.extract_terminal_companion(rev.header.revision);
             return Ok(Some((rev, companion)));
@@ -164,13 +165,13 @@ where
             return false;
         };
         for row in &updates {
-            let Some(node_num) = self.numbers.held(row.id) else {
+            let Some(node_num) = self.view.numbers.held(row.id) else {
                 continue;
             };
             let Some(prev) = previous.nodes.get(&node_num) else {
                 continue;
             };
-            let Some((_, site)) = self.sites.site(session.core(), row.id) else {
+            let Some((_, site)) = self.view.sites.site(session.core(), row.id) else {
                 continue;
             };
             let frame = reader.host_frame(row);
@@ -209,8 +210,8 @@ where
             return Ok(false);
         };
         let raw_reader = session.reader();
-        let modal_slot = modal_node.and_then(|n| self.numbers.resolve(&raw_reader, n));
-        let mut target_slot = node.and_then(|n| self.numbers.resolve(&raw_reader, n));
+        let modal_slot = modal_node.and_then(|n| self.view.numbers.resolve(&raw_reader, n));
+        let mut target_slot = node.and_then(|n| self.view.numbers.resolve(&raw_reader, n));
         let mut chosen = None;
         while let Some(slot) = target_slot {
             if session.handler(slot, exact_plan::EventKind::Key).is_some() {
@@ -233,7 +234,7 @@ where
                     chosen = Some(ms);
                 }
             } else {
-                for &root in &self.sites.roots {
+                for &root in &self.view.sites.roots {
                     if session.handler(root, exact_plan::EventKind::Key).is_some() {
                         chosen = Some(root);
                         break;
@@ -260,7 +261,7 @@ where
             || session.open_modals().map(<[String]>::to_vec) != modals_before
             || session.queued_terminal_work_count() > work_before;
         if acted {
-            self.publication.changed(false);
+            self.view.status.changed(false);
         }
         Ok(acted)
     }
@@ -272,7 +273,7 @@ where
         };
         let closed = session.close_modal(modal_id);
         if closed {
-            self.publication.changed(false);
+            self.view.status.changed(false);
         }
         closed
     }
@@ -291,7 +292,7 @@ where
         if closed {
             if let Some(node) = dialog_node {
                 let raw_reader = session.reader();
-                if let Some(slot) = self.numbers.resolve(&raw_reader, node) {
+                if let Some(slot) = self.view.numbers.resolve(&raw_reader, node) {
                     if session
                         .handler(slot, exact_plan::EventKind::Cancel)
                         .is_some()
@@ -302,7 +303,7 @@ where
                     }
                 }
             }
-            self.publication.changed(false);
+            self.view.status.changed(false);
         }
         Ok(closed)
     }
@@ -322,6 +323,7 @@ where
         let raw_reader = session.reader();
         let mut nodes = BTreeMap::new();
         let items: Vec<(u32, [f32; 2])> = self
+            .view
             .last
             .as_ref()
             .map(|proj| {
@@ -333,13 +335,13 @@ where
             })
             .unwrap_or_default();
         for (node_num, box_size) in items {
-            let Some(slot_id) = self.numbers.resolve(&raw_reader, node_num) else {
+            let Some(slot_id) = self.view.numbers.resolve(&raw_reader, node_num) else {
                 continue;
             };
             let Some(row) = raw_reader.get(slot_id) else {
                 continue;
             };
-            let site_info = self.sites.site(session.core(), slot_id);
+            let site_info = self.view.sites.site(session.core(), slot_id);
             let mut meta = TerminalNodeMeta {
                 opacity: 1.0,
                 ..Default::default()
@@ -391,7 +393,7 @@ where
                     .as_deref()
                     .is_some_and(|r| r.split_ascii_whitespace().any(|t| t == "log"));
             if let Some((_, site)) = site_info {
-                let ctrl = self.sites.control(site);
+                let ctrl = self.view.sites.control(site);
                 meta.secure = ctrl.is_some_and(|t| t.eq_ignore_ascii_case("password"));
                 let decl = exact_plan::NodesId(site.declaration);
                 for h in self.plan.node(decl).handlers.iter() {

@@ -155,7 +155,7 @@ impl<'p> Notes<'p> {
         let mut host = Host::new(plan);
         host.engine.open("/").expect("Notes opens");
         if config.oracles.contains("revision") {
-            host.engine.check = Some((0, vec![]));
+            host.engine.tests.check = Some((0, vec![]));
         }
         if let Some(defect) = config.defect {
             seed(&mut host.engine, defect);
@@ -225,7 +225,7 @@ impl<'p> Notes<'p> {
             let _ = self.host.engine.sync(Question::Find { test_id: id.into() });
         }
         let image_before = step.turn().then(|| image(&self.host));
-        let depth_before = self.host.engine.entries.rows.len();
+        let depth_before = self.host.engine.view.entries.rows.len();
         let reply = matches!(step, NotesStep::Reply(..) | NotesStep::Fail(_));
         let rows_before = if reply && cfg!(debug_assertions) {
             self.shown_rows()
@@ -325,7 +325,7 @@ impl<'p> Notes<'p> {
                 }
             }
         }
-        if let Some((_, found)) = self.host.engine.check.as_mut() {
+        if let Some((_, found)) = self.host.engine.tests.check.as_mut() {
             let found: Vec<String> = found.drain(..).collect();
             for d in found {
                 self.fail("revision", d);
@@ -351,7 +351,7 @@ impl<'p> Notes<'p> {
         let rows = self.shown_rows().max(rows_before) as u64;
         // Every note column reads the title, which follows the top entry: a push, a pop,
         // an open or a typed character renders each column of the stack at most once.
-        let depth = self.host.engine.entries.rows.len().max(depth_before) as u64;
+        let depth = self.host.engine.view.entries.rows.len().max(depth_before) as u64;
         let (rendered, reconciled) = match step {
             NotesStep::Type(_) | NotesStep::Press(_) | NotesStep::Back => (depth, depth),
             NotesStep::Open(_) => (depth + 1, depth + 1),
@@ -414,7 +414,7 @@ impl<'p> Notes<'p> {
                 over.push(format!("whole_projections {}", work.whole_projections));
             }
             // Each covered note column's title field is rebuilt, its record unchanged.
-            let depth = self.host.engine.entries.rows.len() as u64;
+            let depth = self.host.engine.view.entries.rows.len() as u64;
             if work.sites_projected > c + 2 + depth {
                 over.push(format!(
                     "sites_projected {} > {c} + 2 + {depth}",

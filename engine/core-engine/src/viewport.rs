@@ -60,22 +60,22 @@ where
             if DRAIN {
                 self.drain();
             }
-            self.resize_refused = None;
+            self.log.resize_refused = None;
         }
         let (next, body) = match sample(viewport) {
             Ok(Some(sample)) => sample,
             Ok(None) => return (Verdict::AppRefused, None),
             Err(key) => {
-                self.resize_refused = Some(key);
+                self.log.resize_refused = Some(key);
                 return (Verdict::AppRefused, None);
             }
         };
         let points = [viewport.width, viewport.height];
-        let viewport_changed = next != self.viewport
-            || body != self.body
-            || self.viewport_points.is_some_and(|old| points != old);
+        let viewport_changed = next != self.window.viewport
+            || body != self.window.body
+            || self.window.points.is_some_and(|old| points != old);
         let insets = if WITH_INSETS {
-            insets.filter(|value| *value != self.insets)
+            insets.filter(|value| *value != self.window.insets)
         } else {
             None
         };
@@ -96,7 +96,7 @@ where
             not(exact_core_no_std),
             not(exact_core_product)
         ))]
-        if let Some(dev) = &mut self.dev {
+        if let Some(dev) = &mut self.inspect.dev {
             dev.viewport = viewport;
         }
         #[cfg(not(exact_core_no_std))]
@@ -115,11 +115,11 @@ where
             }
             let epoch = session.reader().epoch();
             let resized = if let Some(values) = insets.filter(|_| linked) {
-                session.resize_sample_using(&self.sites.roots, next, body, points, |turn| {
+                session.resize_sample_using(&self.view.sites.roots, next, body, points, |turn| {
                     turn.set_safe_area(values)
                 })
             } else if viewport_changed {
-                session.resize_sample(&self.sites.roots, next, body, points)
+                session.resize_sample(&self.view.sites.roots, next, body, points)
             } else {
                 Ok(())
             };
@@ -131,40 +131,38 @@ where
                 };
                 if let CoreVerdict::Refused(RefusalCause::Fault(CoreFault::LayoutRefused(key))) = e
                 {
-                    self.resize_refused = Some(key);
+                    self.log.resize_refused = Some(key);
                 }
                 return (Verdict::CommitRefused, None);
             }
             published = epoch != session.reader().epoch();
             let width_changed = ROUTES
-                && (routing::width_class(next) != routing::width_class(self.viewport)
-                    || routing::split_thresholds_crossed(&self.plan, self.viewport, next));
+                && (routing::width_class(next) != routing::width_class(self.window.viewport)
+                    || routing::split_thresholds_crossed(&self.plan, self.window.viewport, next));
             if width_changed {
                 routing::reproject::<DATA, ROUTES, SELECT>(
                     &self.plan,
                     session,
-                    next,
-                    self.dual_screen,
-                    self.hinge,
+                    self.window.split_geometry_at(next),
                     &mut self.url,
-                    &mut self.entries,
-                    &self.covered,
+                    &mut self.view.entries,
+                    &self.view.covered,
                 );
             }
             if viewport_changed || published || width_changed {
-                if DATA && self.viewport_points.is_some() {
+                if DATA && self.window.points.is_some() {
                     self.work_events();
                     #[cfg(not(exact_core_no_std))]
                     self.retire_clock_arm();
                 }
-                self.publication.changed(width_changed);
+                self.view.status.changed(width_changed);
             }
         }
-        self.viewport_points = self.viewport_points.map(|_| points);
-        self.viewport = next;
-        self.body = body;
+        self.window.points = self.window.points.map(|_| points);
+        self.window.viewport = next;
+        self.window.body = body;
         if let Some(values) = insets {
-            self.insets = values;
+            self.window.insets = values;
         }
         #[cfg(not(exact_core_no_std))]
         let arrival = recorded.or_else(|| live_now.and_then(|t| Arrival::try_from(t).ok()));
@@ -183,8 +181,8 @@ where
     /// Whether the plan declares `viewport-fit="cover"`.
     #[cfg(exact_native)]
     pub fn viewport_cover(&self) -> bool {
-        if self.scene.snapshot().header.revision > 0 {
-            let snapshot = self.scene.snapshot();
+        if self.view.scene.snapshot().header.revision > 0 {
+            let snapshot = self.view.scene.snapshot();
             for node in snapshot.all_reading_order() {
                 if let Some((row, _)) = snapshot.row::<exact_scene::ViewportFit>(node) {
                     return row.cover != 0;
@@ -215,7 +213,7 @@ where
     Self: DataPath,
 {
     fn resize_with_insets(&mut self, viewport: Viewport, insets: SafeAreaInsets) -> Verdict {
-        self.resize_refused = None;
+        self.log.resize_refused = None;
         let mut values = [0; 4];
         for (out, points) in
             values
@@ -505,14 +503,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         >,
         host_handle: alloc::boxed::Box<dyn core::any::Any>,
     ) {
-        self.layout_driver_override = Some(factory);
-        self.tier2_host_handle = Some(host_handle);
+        self.host.layout_driver_override = Some(factory);
+        self.host.tier2_handle = Some(host_handle);
     }
 
     /// Borrow the session-local Tier-2 host handle installed by the platform adapter.
     #[cfg(exact_tier2_text)]
     pub fn tier2_host_handle(&self) -> Option<&dyn core::any::Any> {
-        self.tier2_host_handle.as_deref()
+        self.host.tier2_handle.as_deref()
     }
 
     pub fn set_layout_env_revision(&mut self, rev: u64) {

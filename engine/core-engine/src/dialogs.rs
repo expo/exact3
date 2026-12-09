@@ -40,11 +40,11 @@ where
     /// Select native dialog command presentation (`showModal` / `close`) when the plan uses it.
     pub fn select_dialog_commands(&mut self) -> Result<bool, String> {
         let required = exact_core_plan::dialog_commands_required(&self.plan);
-        self.dialogs.selected = required;
+        self.view.dialogs.selected = required;
         if required {
-            self.dialogs.back = exact_core_plan::back_guards_required(&self.plan);
-            if self.dialogs.back {
-                self.sites.back_guards = true;
+            self.view.dialogs.back = exact_core_plan::back_guards_required(&self.plan);
+            if self.view.dialogs.back {
+                self.view.sites.back_guards = true;
             }
             if let Some(session) = self.session.as_mut() {
                 session.set_validate_dialog_commands(true);
@@ -54,8 +54,8 @@ where
     }
 
     pub(super) fn sync_dialog_open(&mut self) {
-        self.dialogs.clear_open();
-        if self.dialogs.selected {
+        self.view.dialogs.clear_open();
+        if self.view.dialogs.selected {
             if let Some(session) = self.session.as_mut() {
                 session.set_validate_dialog_commands(true);
             }
@@ -63,7 +63,7 @@ where
     }
 
     pub(super) fn collect_dialog_commands(&mut self) {
-        if !self.dialogs.selected {
+        if !self.view.dialogs.selected {
             return;
         }
         let Some(session) = self.session.as_mut() else {
@@ -71,14 +71,16 @@ where
         };
         for args in session.drain_named_commands("showModal") {
             if let Some(id) = args.first().and_then(exact_plan::Value::as_str) {
-                self.dialogs
+                self.view
+                    .dialogs
                     .pending_ids
                     .push((DialogAction::ShowModal, id.to_owned()));
             }
         }
         for args in session.drain_named_commands("close") {
             if let Some(id) = args.first().and_then(exact_plan::Value::as_str) {
-                self.dialogs
+                self.view
+                    .dialogs
                     .pending_ids
                     .push((DialogAction::Close, id.to_owned()));
             }
@@ -89,11 +91,11 @@ where
         &mut self,
         numbers: &exact_core::scene_names::NodeNumbers,
     ) {
-        if !self.dialogs.selected {
+        if !self.view.dialogs.selected {
             return;
         }
         self.collect_dialog_commands();
-        let commands = core::mem::take(&mut self.dialogs.pending_ids);
+        let commands = core::mem::take(&mut self.view.dialogs.pending_ids);
         if commands.is_empty() {
             return;
         }
@@ -102,7 +104,7 @@ where
         };
         let reader = session.reader();
         let mut by_id = std::collections::BTreeMap::new();
-        let mut stack: Vec<_> = self.sites.roots.iter().copied().rev().collect();
+        let mut stack: Vec<_> = self.view.sites.roots.iter().copied().rev().collect();
         while let Some(slot) = stack.pop() {
             if let Some(row) = reader.get(slot) {
                 if let Ok(Some(id)) = row.properties.owned(StringProperty::Id) {
@@ -120,28 +122,31 @@ where
         }
         for (action, id) in commands {
             if let Some(&target) = by_id.get(&id) {
-                if action == DialogAction::Close && !self.dialogs.presented.contains(&target) {
+                if action == DialogAction::Close && !self.view.dialogs.presented.contains(&target) {
                     continue;
                 }
-                self.dialogs.pending.push(DialogCommand { target, action });
+                self.view
+                    .dialogs
+                    .pending
+                    .push(DialogCommand { target, action });
             }
         }
     }
 
     /// Resolve and take any queued native dialog commands for a companion publisher.
     pub fn take_companion_dialog_commands(&mut self) -> Vec<DialogCommand> {
-        let numbers = self.numbers.clone();
+        let numbers = self.view.numbers.clone();
         self.resolve_dialog_commands(&numbers);
-        core::mem::take(&mut self.dialogs.pending)
+        core::mem::take(&mut self.view.dialogs.pending)
     }
 
     pub(super) fn has_pending_dialog_commands(&self) -> bool {
-        self.dialogs.selected
-            && (!self.dialogs.pending_ids.is_empty() || !self.dialogs.pending.is_empty())
+        self.view.dialogs.selected
+            && (!self.view.dialogs.pending_ids.is_empty() || !self.view.dialogs.pending.is_empty())
     }
 
     pub(super) fn has_resolved_dialog_commands(&self) -> bool {
-        self.dialogs.selected && !self.dialogs.pending.is_empty()
+        self.view.dialogs.selected && !self.view.dialogs.pending.is_empty()
     }
 
     pub(super) fn dispatch_dialog_back(&mut self, writes: &mut Vec<Write>) -> Verdict {
@@ -160,12 +165,13 @@ where
         let top = exact_route::top(&router)?.id;
         let reader = session.reader();
         let (entry_slot, outlet_slot) = self
+            .view
             .last
             .as_ref()
             .and_then(|p| p.tables.sides.entries.get(&top))
             .and_then(|(entry, _)| {
-                let entry_slot = self.numbers.id(entry.node)?;
-                let outlet_slot = self.numbers.id(entry.outlet)?;
+                let entry_slot = self.view.numbers.id(entry.node)?;
+                let outlet_slot = self.view.numbers.id(entry.outlet)?;
                 Some((entry_slot, outlet_slot))
             })
             .or_else(|| {
@@ -237,25 +243,26 @@ where
     }
 
     pub(super) fn bind_dialog_revision(&mut self, revision: Option<&Revision>) {
-        if !self.dialogs.selected {
+        if !self.view.dialogs.selected {
             return;
         }
         if let Some(rev) = revision {
             let h = rev.header;
             let ack = Acknowledgement::new(h.session, h.revision, h.generation);
-            let commands = core::mem::take(&mut self.dialogs.pending);
-            self.dialogs.in_flight = Some((ack, commands));
+            let commands = core::mem::take(&mut self.view.dialogs.pending);
+            self.view.dialogs.in_flight = Some((ack, commands));
         }
     }
 
     pub(super) fn clear_dialog_flight(&mut self, shown: Acknowledgement) {
         if self
+            .view
             .dialogs
             .in_flight
             .as_ref()
             .is_some_and(|(ack, _)| *ack == shown)
         {
-            self.dialogs.in_flight = None;
+            self.view.dialogs.in_flight = None;
         }
     }
 }
@@ -273,10 +280,10 @@ where
         if verdict != Verdict::Accepted {
             return Err(verdict);
         }
-        let commands = match self.dialogs.in_flight.take() {
+        let commands = match self.view.dialogs.in_flight.take() {
             Some((ack, commands)) if ack == shown => commands,
             Some(other) => {
-                self.dialogs.in_flight = Some(other);
+                self.view.dialogs.in_flight = Some(other);
                 Vec::new()
             }
             None => Vec::new(),
@@ -285,6 +292,6 @@ where
     }
 
     fn set_presented_dialogs(&mut self, open: &[Node]) {
-        self.dialogs.presented = open.to_vec();
+        self.view.dialogs.presented = open.to_vec();
     }
 }

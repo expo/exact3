@@ -327,7 +327,7 @@ impl CoreEngine {
             column: exact_core_plan::StyleColumn::Web,
         };
         let mut engine = Self::new_origin(app.plan.clone(), session, host, false)?;
-        engine.dev = Some(Box::new(DevState::from_compiled(app, DEFAULT_VIEWPORT)));
+        engine.inspect.dev = Some(Box::new(DevState::from_compiled(app, DEFAULT_VIEWPORT)));
         Ok(engine)
     }
 
@@ -339,7 +339,7 @@ impl CoreEngine {
             column: exact_core_plan::StyleColumn::Web,
         };
         let mut engine = Self::new_with_accounts(app.plan.clone(), session, host)?;
-        engine.dev = Some(Box::new(DevState::from_compiled(app, DEFAULT_VIEWPORT)));
+        engine.inspect.dev = Some(Box::new(DevState::from_compiled(app, DEFAULT_VIEWPORT)));
         Ok(engine)
     }
 }
@@ -352,29 +352,29 @@ where
     pub(super) fn install_dev_table(&mut self, bytes: &[u8], plan: &[u8]) -> Result<(), String> {
         let table = SourceMap::read_development_table(bytes, plan)?;
         let viewport = self.current_viewport();
-        self.dev = Some(Box::new(DevState::from_table(table, viewport)));
+        self.inspect.dev = Some(Box::new(DevState::from_table(table, viewport)));
         Ok(())
     }
 
     pub(super) fn current_viewport(&self) -> Viewport {
-        if let Some(dev) = &self.dev {
+        if let Some(dev) = &self.inspect.dev {
             return dev.viewport;
         }
         Viewport {
-            width: self.viewport.width as f32 / 64.,
-            height: self.viewport.height as f32 / 64.,
+            width: self.window.viewport.width as f32 / 64.,
+            height: self.window.viewport.height as f32 / 64.,
             font: DEFAULT_VIEWPORT.font,
         }
     }
 
     pub(super) fn forget_dev_details(&mut self, before: u64) {
-        if let Some(dev) = &mut self.dev {
+        if let Some(dev) = &mut self.inspect.dev {
             dev.details.retain(|&index, _| index >= before);
         }
     }
 
     pub(super) fn dev_sources(&self) -> Vec<String> {
-        let Some(dev) = &self.dev else {
+        let Some(dev) = &self.inspect.dev else {
             return Vec::new();
         };
         dev.files
@@ -390,13 +390,13 @@ where
 
     pub(super) fn dev_site(&mut self, node: Node) -> Option<Site> {
         let session = self.session.as_ref()?;
-        let id = self.numbers.resolve(&session.reader(), node)?;
-        let (_, site) = self.sites.site(session.core(), id)?;
+        let id = self.view.numbers.resolve(&session.reader(), node)?;
+        let (_, site) = self.view.sites.site(session.core(), id)?;
         let declaration = site.declaration;
         if declaration == exact_core_plan::lists::VIEW {
             return None;
         }
-        let (orig_declaration, use_id) = match self.origin.as_ref() {
+        let (orig_declaration, use_id) = match self.inspect.origin.as_ref() {
             Some(origin) => {
                 let (n, u) = origin.node(declaration);
                 (n.0, u)
@@ -405,7 +405,7 @@ where
         };
         #[cfg(debug_assertions)]
         if !self.plan().component_uses.is_empty() {
-            if let Some(dev) = self.dev.as_ref() {
+            if let Some(dev) = self.inspect.dev.as_ref() {
                 dev.visits.set(dev.visits.get() + 1);
             }
         }
@@ -422,7 +422,7 @@ where
                 Ok(tokens)
             })
             .unwrap_or_default();
-        let dev = self.dev.as_mut()?;
+        let dev = self.inspect.dev.as_mut()?;
         let source = dev.at_node(orig_declaration)?;
         let instance = use_id.and_then(|u| {
             let (path, range) = dev.locations.uses.as_ref()?.get(ComponentUsesId(u))?;
@@ -454,7 +454,7 @@ where
         &self,
         event: &Event,
     ) -> Option<(Option<String>, Option<String>, Vec<(String, String)>)> {
-        self.dev.as_ref()?;
+        self.inspect.dev.as_ref()?;
         let session = self.session.as_ref()?;
         let (node, kind) = match event {
             #[cfg(exact_native)]
@@ -493,20 +493,24 @@ where
         };
         let (target, handler) = if node != 0 {
             let reader = session.reader();
-            if let Some(id) = self.numbers.resolve(&reader, node) {
+            if let Some(id) = self.view.numbers.resolve(&reader, node) {
                 let target = reader
                     .get(id)
                     .and_then(|row| row.properties.owned(StringProperty::TestId).ok().flatten());
-                let handler = self.sites.site(session.core(), id).and_then(|(_, site)| {
-                    let plan = &*self.plan;
-                    let row = plan.nodes.get(site.declaration as usize)?;
-                    let h = row
-                        .handlers
-                        .iter()
-                        .map(|h| plan.handler(h))
-                        .find(|h| h.event == kind)?;
-                    Some(plan.str(plan.action(h.action).name).to_string())
-                });
+                let handler = self
+                    .view
+                    .sites
+                    .site(session.core(), id)
+                    .and_then(|(_, site)| {
+                        let plan = &*self.plan;
+                        let row = plan.nodes.get(site.declaration as usize)?;
+                        let h = row
+                            .handlers
+                            .iter()
+                            .map(|h| plan.handler(h))
+                            .find(|h| h.event == kind)?;
+                        Some(plan.str(plan.action(h.action).name).to_string())
+                    });
                 (target, handler)
             } else {
                 (None, None)
@@ -519,7 +523,7 @@ where
     }
 
     pub(super) fn dev_snapshot_slots(&self) -> Option<Vec<(String, String)>> {
-        self.dev.as_ref()?;
+        self.inspect.dev.as_ref()?;
         let session = self.session.as_ref()?;
         Some(
             self.plan
@@ -544,15 +548,15 @@ where
         handler: Option<String>,
         write_count: usize,
     ) {
-        if self.dev.is_none() {
+        if self.inspect.dev.is_none() {
             return;
         }
-        let refusal = self.reason(index).map(|reason| match reason {
+        let refusal = self.log.reason(index).map(|reason| match reason {
             refusal::Reason::Named(key) => (*key).to_string(),
             refusal::Reason::Message(msg) => msg.clone(),
             refusal::Reason::Action(action) => action.message(&self.plan),
         });
-        if let Some(dev) = &mut self.dev {
+        if let Some(dev) = &mut self.inspect.dev {
             dev.details.insert(
                 index,
                 Detail {
@@ -566,7 +570,7 @@ where
     }
 
     pub(super) fn attach_write_sources(&mut self, writes: &mut [Write], pcs: &[Option<u64>]) {
-        let Some(dev) = self.dev.as_mut() else {
+        let Some(dev) = self.inspect.dev.as_mut() else {
             return;
         };
         for (write, pc) in writes.iter_mut().zip(pcs.iter()) {
@@ -575,7 +579,11 @@ where
             };
             let action = (raw >> 32) as u32;
             let offset = raw & 0xffff_ffff;
-            let orig_action = self.origin.as_ref().map_or(action, |o| o.action(action));
+            let orig_action = self
+                .inspect
+                .origin
+                .as_ref()
+                .map_or(action, |o| o.action(action));
             let key = (u64::from(orig_action) << 32) | offset;
             if let Some(site) = dev.locations.table.get(1, key) {
                 write.source = Some(intern_location(
@@ -596,13 +604,14 @@ where
         secure: bool,
     ) {
         let writes: Vec<String> = self
+            .log
             .turns
             .iter()
             .rev()
             .find(|t| t.index == index)
             .map(|t| t.writes.iter().map(|w| w.slot.clone()).collect())
             .unwrap_or_default();
-        let Some(dev) = &mut self.dev else {
+        let Some(dev) = &mut self.inspect.dev else {
             return;
         };
         let Some(detail) = dev.details.get_mut(&index) else {
@@ -639,6 +648,7 @@ where
             return Err("open a URL before reading development facts".into());
         }
         let app = self
+            .inspect
             .dev
             .as_ref()
             .map_or(Path::new("."), |d| d.directory.as_path());
@@ -650,17 +660,19 @@ where
         let Some(session) = &self.session else {
             return Ok(None);
         };
-        let mut numbers = self.numbers.clone();
-        let projection =
-            self.sites
-                .project::<EDITS>(&session.style_reader(), &self.entries, &mut numbers)?;
+        let mut numbers = self.view.numbers.clone();
+        let projection = self.view.sites.project::<EDITS>(
+            &session.style_reader(),
+            &self.view.entries,
+            &mut numbers,
+        )?;
         #[cfg(debug_assertions)]
-        if let Some(dev) = self.dev.as_ref() {
+        if let Some(dev) = self.inspect.dev.as_ref() {
             dev.visits
                 .set(dev.visits.get() + projection.tables.items.len());
         }
         #[cfg(not(exact_native))]
-        self.scene.mark_input_stamp();
+        self.view.scene.mark_input_stamp();
         Ok(Some(projection.tables))
     }
 
@@ -710,12 +722,13 @@ where
 
     /// The detail of turn `turn`; none without the development source map.
     pub fn detail(&self, turn: u64) -> Option<&Detail> {
-        self.dev.as_ref()?.details.get(&turn)
+        self.inspect.dev.as_ref()?.details.get(&turn)
     }
 
     /// Where the slot, resource or action `name` was declared.
     pub fn declared(&self, kind: Declaration, name: &str) -> Option<Place> {
-        self.dev
+        self.inspect
+            .dev
             .as_ref()?
             .declarations
             .get(&(kind, name.to_string()))
@@ -724,7 +737,7 @@ where
 
     /// A source range's start, as a place, read from the file it names.
     pub fn source_place(&self, source: Source) -> Option<Place> {
-        let dev = self.dev.as_ref()?;
+        let dev = self.inspect.dev.as_ref()?;
         let file = dev.files.get(source.file as usize)?;
         let text = std::fs::read_to_string(dev.directory.join(file)).ok()?;
         let before = text.get(..source.start as usize)?;
@@ -740,7 +753,7 @@ where
 
     /// The place of plan node `id` (kind 0) or plan region `id` (kind 2).
     pub fn located(&self, kind: u8, id: u64) -> Option<Place> {
-        let site = self.dev.as_ref()?.locations.table.get(kind, id)?;
+        let site = self.inspect.dev.as_ref()?.locations.table.get(kind, id)?;
         let [line, col, ..] = site.position;
         Some(Place {
             file: site.path.clone(),
@@ -751,7 +764,8 @@ where
 
     /// The public extents of a shared use's enclosing callers when unique.
     pub fn enclosing_callers(&self, id: u32) -> Option<impl Iterator<Item = (&Path, [u32; 2])>> {
-        self.dev
+        self.inspect
+            .dev
             .as_ref()?
             .locations
             .uses
@@ -763,7 +777,7 @@ where
     pub fn development_locations(
         &self,
     ) -> Option<(&DevelopmentTable, Option<&ComponentLocations>)> {
-        let dev = self.dev.as_ref()?;
+        let dev = self.inspect.dev.as_ref()?;
         Some((&dev.locations.table, dev.locations.uses.as_ref()))
     }
 
@@ -783,7 +797,10 @@ where
     /// Read and reset the work counted by development scene and site reads.
     #[cfg(debug_assertions)]
     pub fn take_development_visits(&self) -> usize {
-        self.dev.as_ref().map_or(0, |dev| dev.visits.replace(0))
+        self.inspect
+            .dev
+            .as_ref()
+            .map_or(0, |dev| dev.visits.replace(0))
     }
 
     /// Every node of the current scene, in tree order; none without the source map.
@@ -809,7 +826,13 @@ where
         line: u32,
         col: u32,
     ) -> Option<(DevelopmentLocation, Vec<u64>, Vec<Mounted>)> {
-        let declared = self.dev.as_ref()?.locations.table.nodes_at(file, line, col);
+        let declared = self
+            .inspect
+            .dev
+            .as_ref()?
+            .locations
+            .table
+            .nodes_at(file, line, col);
         let location = declared.first()?.1.clone();
         let sites: Vec<_> = declared.into_iter().map(|(site, _)| site).collect();
         let nodes = self.mounted(&sites);
@@ -832,7 +855,7 @@ where
         keep: impl Fn(u64) -> bool,
         read: impl Fn(Mounted, Option<Node>) -> T,
     ) -> Vec<T> {
-        let Some(dev) = self.dev.as_ref() else {
+        let Some(dev) = self.inspect.dev.as_ref() else {
             return Vec::new();
         };
         let Some(session) = self.session.as_ref() else {
@@ -841,6 +864,7 @@ where
         let core = session.core();
         let reader = session.reader();
         let mut stack: Vec<(exact_core::SlotId, Option<Node>)> = self
+            .view
             .sites
             .roots
             .iter()
@@ -856,10 +880,10 @@ where
             #[cfg(debug_assertions)]
             dev.visits.set(dev.visits.get() + 2);
             let mut next_parent = parent;
-            if let Some((_, site)) = self.sites.site(core, id) {
+            if let Some((_, site)) = self.view.sites.site(core, id) {
                 if site.declaration != exact_core_plan::lists::VIEW {
-                    let node = self.numbers.held(id).or_else(|| reader.number(id));
-                    let (site_id, use_id) = match self.origin.as_ref() {
+                    let node = self.view.numbers.held(id).or_else(|| reader.number(id));
+                    let (site_id, use_id) = match self.inspect.origin.as_ref() {
                         Some(origin) => {
                             let (orig, u) = origin.node(site.declaration);
                             (u64::from(orig.0), u)
@@ -899,7 +923,7 @@ where
     /// For each plan node whose test id is the literal `test_id`, the outermost region on
     /// its path whose arm is inactive; none when the plan declares no such node.
     pub fn excluded(&self, test_id: &str) -> Option<Vec<Exclusion>> {
-        let dev = self.dev.as_ref()?;
+        let dev = self.inspect.dev.as_ref()?;
         let plan = self.plan();
         let views = UseViews::new(plan);
         let declared: Vec<_> = views
@@ -1080,13 +1104,15 @@ where
         let core = session.core();
         let reader = session.reader();
         let mut core_entries: HashMap<(u32, Vec<String>), Vec<Node>> = HashMap::new();
-        let mut stack: Vec<exact_core::SlotId> = self.sites.roots.iter().rev().copied().collect();
+        let mut stack: Vec<exact_core::SlotId> =
+            self.view.sites.roots.iter().rev().copied().collect();
         while let Some(id) = stack.pop() {
-            if let Some((_, site)) = self.sites.site(core, id) {
+            if let Some((_, site)) = self.view.sites.site(core, id) {
                 if site.declaration != exact_core_plan::lists::VIEW {
-                    if let Some(node) = self.numbers.held(id).or_else(|| reader.number(id)) {
+                    if let Some(node) = self.view.numbers.held(id).or_else(|| reader.number(id)) {
                         let keys = row_keys_for(core, id);
                         let orig = self
+                            .inspect
                             .origin
                             .as_ref()
                             .map_or(site.declaration, |o| o.node(site.declaration).0 .0);
@@ -1213,22 +1239,22 @@ where
         let (shared, origin) = uses::expand(exact_core_plan::PlanRef::new(plan));
         let admitted = Admitted::<DATA, SELECT>::new(shared.clone(), self.links)?;
         let mut sites = publication::Sites::new(shared.clone(), admitted.used(), self.links)?;
-        sites.roots = core::mem::take(&mut self.sites.roots);
-        sites.back_guards = self.sites.back_guards;
+        sites.roots = core::mem::take(&mut self.view.sites.roots);
+        sites.back_guards = self.view.sites.back_guards;
         #[cfg(exact_canvas_images)]
         {
-            sites.portable_symbols = self.sites.portable_symbols;
+            sites.portable_symbols = self.view.sites.portable_symbols;
         }
         {
             let session = self.session.as_mut().ok_or("open the app before editing")?;
             session.replace_design_plan(shared.clone(), self.links, &sites.roots)?;
         }
         self.plan = shared;
-        self.origin = origin;
+        self.inspect.origin = origin;
         self.admitted = admitted;
-        self.sites = sites;
-        self.last = None;
-        self.publication.changed(true);
+        self.view.sites = sites;
+        self.view.last = None;
+        self.view.status.changed(true);
         Ok(())
     }
 
@@ -1237,7 +1263,7 @@ where
         name: String,
         value: String,
     ) -> Result<Answered, Verdict> {
-        let Some(dev) = self.dev.as_ref() else {
+        let Some(dev) = self.inspect.dev.as_ref() else {
             return Err(Verdict::AppRefused);
         };
         let entry = dev.directory.join("app.contract");
@@ -1254,7 +1280,7 @@ where
             };
             let table = SourceMap::read_development_table(&table_bytes, &bytes)?;
             self.replace_design_plan(&bytes)?;
-            if let Some(dev) = self.dev.as_mut() {
+            if let Some(dev) = self.inspect.dev.as_mut() {
                 dev.locations = Rc::new(Locations { table, uses });
             }
             Ok(())
@@ -1283,13 +1309,15 @@ where
         let reader = session.reader();
         let mut slots: Vec<_> = visible
             .iter()
-            .filter_map(|&node| self.numbers.resolve(&reader, node))
+            .filter_map(|&node| self.view.numbers.resolve(&reader, node))
             .collect();
         if slots.len() < visible.len() {
-            let mut numbers = self.numbers.clone();
-            let _ =
-                self.sites
-                    .project::<EDITS>(&session.style_reader(), &self.entries, &mut numbers);
+            let mut numbers = self.view.numbers.clone();
+            let _ = self.view.sites.project::<EDITS>(
+                &session.style_reader(),
+                &self.view.entries,
+                &mut numbers,
+            );
             slots = visible
                 .iter()
                 .filter_map(|&node| numbers.resolve(&reader, node))
@@ -1302,7 +1330,7 @@ where
     #[doc(hidden)]
     pub fn forget_input_stamp_for_test(&mut self) {
         #[cfg(not(exact_native))]
-        self.scene.forget_input_stamp();
+        self.view.scene.forget_input_stamp();
     }
 }
 

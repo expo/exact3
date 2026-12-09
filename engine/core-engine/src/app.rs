@@ -339,8 +339,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     for crate::CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
     fn drop(&mut self) {
-        if let Some(app) = self.app.take() {
-            app.unregister_window(self.scene.session());
+        if let Some(app) = self.window.app.take() {
+            app.unregister_window(self.view.scene.session());
         }
     }
 }
@@ -362,30 +362,28 @@ where
     /// normalize to `hinge: None` so no host ever produces a zero-width column.
     pub fn set_fold_geometry(&mut self, dual_screen: bool, hinge_x: u32, hinge_w: u32) {
         let geom = crate::routing::viewport_geometry_with_hinge(
-            self.viewport,
+            self.window.viewport,
             dual_screen,
             hinge_x,
             hinge_w,
         );
-        if self.dual_screen == geom.dual_screen && self.hinge == geom.hinge {
+        if self.window.dual_screen == geom.dual_screen && self.window.hinge == geom.hinge {
             return;
         }
-        self.dual_screen = geom.dual_screen;
-        self.hinge = geom.hinge;
+        self.window.dual_screen = geom.dual_screen;
+        self.window.hinge = geom.hinge;
         if let Some(session) = &mut self.session {
             let _ = session.set_split_geometry(geom);
             if ROUTES {
                 crate::routing::reproject::<DATA, ROUTES, SELECT>(
                     &self.plan,
                     session,
-                    self.viewport,
-                    self.dual_screen,
-                    self.hinge,
+                    self.window.split_geometry(),
                     &mut self.url,
-                    &mut self.entries,
-                    &self.covered,
+                    &mut self.view.entries,
+                    &self.view.covered,
                 );
-                self.publication.changed(true);
+                self.view.status.changed(true);
             }
         }
     }
@@ -393,7 +391,7 @@ where
     /// Compute the settled outlet-local split column rectangles for the current committed
     /// router and viewport/fold geometry (`LLP 1212.003` D1, D3).
     pub fn column_rects(&self) -> Vec<exact_route::ColumnRect> {
-        let geom = crate::routing::viewport_geometry(self.viewport, self.dual_screen, self.hinge);
+        let geom = self.window.split_geometry();
         if !ROUTES || self.plan.route_splits.is_empty() {
             return vec![exact_route::ColumnRect {
                 column: 0,
@@ -451,7 +449,7 @@ where
     /// Configure the optional origin prefix used when deriving `targetContentIdentifier`
     /// (`ExactWebpageOrigin`, `LLP 1212.000` D3).
     pub fn set_webpage_origin(&mut self, origin: Option<String>) {
-        self.webpage_origin = origin;
+        self.window.webpage_origin = origin;
         self.sync_window_target();
     }
 
@@ -462,29 +460,29 @@ where
         is_primary: bool,
         wake: impl Fn() + Send + Sync + 'static,
     ) {
-        if let Some(prev) = self.app.take() {
-            prev.unregister_window(self.scene.session());
+        if let Some(prev) = self.window.app.take() {
+            prev.unregister_window(self.view.scene.session());
         }
-        self.seen_auth_epoch = app.auth_epoch();
-        self.is_primary_window = is_primary;
+        self.window.seen_auth_epoch = app.auth_epoch();
+        self.window.is_primary = is_primary;
         let target = self.target_content_identifier();
-        app.register_window(self.scene.session(), target, wake);
-        self.app = Some(app);
+        app.register_window(self.view.scene.session(), target, wake);
+        self.window.app = Some(app);
     }
 
     /// Drain commit-scoped outbound [`exact_engine_api::WindowIntent`]s (`LLP 1212.000` D3).
     pub fn take_window_intents(&mut self) -> Vec<exact_engine_api::WindowIntent> {
         self.sync_auth_fence();
-        core::mem::take(&mut self.window_intents)
+        core::mem::take(&mut self.window.intents)
     }
 
     /// Pop the next commit-scoped outbound [`exact_engine_api::WindowIntent`] in FIFO order.
     pub fn pop_window_intent(&mut self) -> Option<exact_engine_api::WindowIntent> {
         self.sync_auth_fence();
-        if self.window_intents.is_empty() {
+        if self.window.intents.is_empty() {
             None
         } else {
-            Some(self.window_intents.remove(0))
+            Some(self.window.intents.remove(0))
         }
     }
 
@@ -497,21 +495,21 @@ where
         let session = self.session.as_ref()?;
         let (routes, _) = session.route()?;
         routes
-            .entity_key(&self.url, None, self.webpage_origin.as_deref())
+            .entity_key(&self.url, None, self.window.webpage_origin.as_deref())
             .ok()
             .flatten()
     }
 
     pub(crate) fn sync_window_target(&self) {
-        if let Some(app) = &self.app {
-            app.update_window_target(self.scene.session(), self.target_content_identifier());
+        if let Some(app) = &self.window.app {
+            app.update_window_target(self.view.scene.session(), self.target_content_identifier());
         }
     }
 
     pub(crate) fn broadcast_auth_fence_if_attached(&mut self) {
-        if let Some(app) = &self.app {
-            let next = app.broadcast_fence(self.scene.session(), self.url.clone());
-            self.seen_auth_epoch = next;
+        if let Some(app) = &self.window.app {
+            let next = app.broadcast_fence(self.view.scene.session(), self.url.clone());
+            self.window.seen_auth_epoch = next;
         }
     }
 
@@ -519,34 +517,35 @@ where
     /// input or landing any async reply (`LLP 1212.000` D4, P14). Returns `true` if a
     /// sibling auth-fence was applied.
     pub fn sync_auth_fence(&mut self) -> bool {
-        let Some(app) = self.app.as_ref() else {
+        let Some(app) = self.window.app.as_ref() else {
             return false;
         };
-        if app.auth_epoch() == self.seen_auth_epoch {
+        if app.auth_epoch() == self.window.seen_auth_epoch {
             return false;
         }
         let (epoch, fence_url) = app.fence_snapshot();
-        if epoch == self.seen_auth_epoch {
+        if epoch == self.window.seen_auth_epoch {
             return false;
         }
-        self.seen_auth_epoch = epoch;
+        self.window.seen_auth_epoch = epoch;
         // Drop all pre-fence queued inputs and rotate async reply authority (`P14`).
-        // `self.generation` stays bound to `self.scene`'s immutable consumer generation;
+        // `self.view.generation` stays bound to `self.view.scene`'s immutable consumer generation;
         // `apply_local_fence_reset` mints disjoint VisitIds and fresh mounted node ids.
         self.queue.clear();
         if let Some(reply_epoch) = self.reply_epoch.as_mut() {
             reply_epoch.rotate();
         }
         // Reject any stale pre-fence queued WindowIntents.
-        self.window_intents.retain(|intent| match intent {
+        self.window.intents.retain(|intent| match intent {
             exact_engine_api::WindowIntent::Open { issued_epoch, .. }
             | exact_engine_api::WindowIntent::Close { issued_epoch, .. } => *issued_epoch >= epoch,
         });
         if ROUTES && self.session.is_some() {
             let _ = self.apply_local_fence_reset(&fence_url);
         }
-        if !self.is_primary_window && !self.plan.route_guards.is_empty() {
-            self.window_intents
+        if !self.window.is_primary && !self.plan.route_guards.is_empty() {
+            self.window
+                .intents
                 .push(exact_engine_api::WindowIntent::Close {
                     force: true,
                     issued_epoch: epoch,
@@ -564,9 +563,10 @@ where
         let (routes, value) = session.route()?;
         let router = routes.router(value)?;
         let auth_epoch = self
+            .window
             .app
             .as_ref()
-            .map_or(self.seen_auth_epoch, |app| app.auth_epoch());
+            .map_or(self.window.seen_auth_epoch, |app| app.auth_epoch());
         let snap = NavSnapshot {
             schema_version: NAV_SNAPSHOT_SCHEMA,
             plan_route_digest: NavSnapshot::route_table_digest(&self.plan),
@@ -597,9 +597,10 @@ where
             return Err("nav snapshot route table digest mismatch".into());
         }
         let current_epoch = self
+            .window
             .app
             .as_ref()
-            .map_or(self.seen_auth_epoch, |app| app.auth_epoch());
+            .map_or(self.window.seen_auth_epoch, |app| app.auth_epoch());
         if snap.auth_epoch != current_epoch {
             return Err("nav snapshot auth_epoch mismatch".into());
         }

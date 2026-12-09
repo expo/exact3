@@ -315,6 +315,7 @@ fn a_parent_split_into_many_runs_installs_in_one_pass() {
         let items = live
             .host
             .engine
+            .view
             .last
             .as_ref()
             .map_or(0, |l| l.tables.items.len()) as u64;

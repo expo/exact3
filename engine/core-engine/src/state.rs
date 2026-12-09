@@ -1,0 +1,375 @@
+//! Cohesive owned state groups for [`CoreEngine`].
+//!
+//! Each group owns one concern and exposes focused methods borrowing only its own fields,
+//! preserving zero-indirection layout and compile-time `DATA`/`EDITS`/`ROUTES`/`SELECT`
+//! elimination in `#![no_std]` products.
+
+use super::*;
+
+/// Viewport constraints, split geometry, window identity, and outbound window/surface queues.
+pub(super) struct WindowState {
+    pub(super) viewport: Constraints,
+    pub(super) dual_screen: bool,
+    pub(super) hinge: Option<exact_route::HingeRect>,
+    pub(super) rooted: bool,
+    pub(super) webpage_origin: Option<String>,
+    pub(super) intents: Vec<WindowIntent>,
+    pub(super) surface_messages: Vec<SurfaceMessage>,
+    #[cfg(not(exact_core_no_std))]
+    pub(super) app: Option<alloc::sync::Arc<app::ExactApp>>,
+    #[cfg(not(exact_core_no_std))]
+    pub(super) seen_auth_epoch: u64,
+    #[cfg(not(exact_core_no_std))]
+    pub(super) is_primary: bool,
+    pub(super) points: Option<[f32; 2]>,
+    pub(super) insets: [i32; 4],
+    /// The host's body font, which the session's roots are styled at.
+    pub(super) body: BodyFont,
+}
+
+impl WindowState {
+    pub(super) fn new(viewport: Constraints, body: BodyFont, points: Option<[f32; 2]>) -> Self {
+        Self {
+            viewport,
+            dual_screen: false,
+            hinge: None,
+            rooted: false,
+            webpage_origin: None,
+            intents: Vec::new(),
+            surface_messages: Vec::new(),
+            #[cfg(not(exact_core_no_std))]
+            app: None,
+            #[cfg(not(exact_core_no_std))]
+            seen_auth_epoch: 0,
+            #[cfg(not(exact_core_no_std))]
+            is_primary: true,
+            points,
+            insets: [0; 4],
+            body,
+        }
+    }
+
+    #[cfg(not(exact_core_no_std))]
+    pub(super) fn sibling(&self) -> Self {
+        Self {
+            viewport: self.viewport,
+            dual_screen: self.dual_screen,
+            hinge: self.hinge,
+            rooted: self.rooted,
+            webpage_origin: self.webpage_origin.clone(),
+            intents: Vec::new(),
+            surface_messages: Vec::new(),
+            app: self.app.clone(),
+            seen_auth_epoch: self.seen_auth_epoch,
+            is_primary: self.is_primary,
+            points: self.points,
+            insets: self.insets,
+            body: self.body,
+        }
+    }
+
+    pub(super) fn split_geometry(&self) -> exact_route::ViewportGeometry {
+        routing::viewport_geometry(self.viewport, self.dual_screen, self.hinge)
+    }
+
+    pub(super) fn split_geometry_at(&self, viewport: Constraints) -> exact_route::ViewportGeometry {
+        routing::viewport_geometry(viewport, self.dual_screen, self.hinge)
+    }
+}
+
+/// Host measurement, layout driver hooks, style column, and host-supplied facts.
+pub(super) struct HostConfig {
+    pub(super) facts: Option<Box<exact_core_plan::host_facts::HostFacts>>,
+    pub(super) measure: exact_core::layout_seam::MeasurePoints,
+    #[cfg(exact_tier2_text)]
+    pub(super) layout_driver_override:
+        Option<Box<dyn FnMut() -> Box<dyn exact_core::layout_seam::LayoutDriver>>>,
+    #[cfg(exact_tier2_text)]
+    pub(super) tier2_handle: Option<Box<dyn core::any::Any>>,
+    /// The kernel text-style table column the host selected.
+    pub(super) column: usize,
+    #[cfg(not(exact_core_no_std))]
+    pub(super) image_intrinsics: alloc::collections::BTreeMap<(u32, u32), Option<(f32, f32)>>,
+    #[cfg(not(exact_core_no_std))]
+    pub(super) platform_dark: bool,
+}
+
+impl HostConfig {
+    pub(super) fn new(measure: exact_core::layout_seam::MeasurePoints, column: usize) -> Self {
+        Self {
+            facts: None,
+            measure,
+            #[cfg(exact_tier2_text)]
+            layout_driver_override: None,
+            #[cfg(exact_tier2_text)]
+            tier2_handle: None,
+            column,
+            #[cfg(not(exact_core_no_std))]
+            image_intrinsics: Default::default(),
+            #[cfg(not(exact_core_no_std))]
+            platform_dark: false,
+        }
+    }
+
+    #[cfg(not(exact_core_no_std))]
+    pub(super) fn sibling(&self) -> Self {
+        Self {
+            facts: self.facts.clone(),
+            measure: self.measure.clone(),
+            #[cfg(exact_tier2_text)]
+            layout_driver_override: None,
+            #[cfg(exact_tier2_text)]
+            tier2_handle: None,
+            column: self.column,
+            image_intrinsics: Default::default(),
+            platform_dark: self.platform_dark,
+        }
+    }
+
+    pub(super) fn session_inputs(
+        &mut self,
+        scene_session: u64,
+        window: &WindowState,
+    ) -> SessionInputs {
+        let mut inputs =
+            SessionInputs::with_column(scene_session, self.column).expect("kernel font column");
+        inputs.measure = Some(self.measure.clone());
+        inputs.body = window.body;
+        inputs.viewport_points = window.points;
+        inputs.insets = window.insets;
+        #[cfg(exact_tier2_text)]
+        if let Some(make) = self.layout_driver_override.as_mut() {
+            inputs.driver_instance = Some(make());
+        }
+        inputs
+    }
+}
+
+/// Recorded turn history, forgetting watermark, and refusal diagnostics.
+#[derive(Default)]
+pub(super) struct TurnLog {
+    /// The turns kept, oldest first; `forgotten` turns before them are dropped.
+    pub(super) turns: Vec<Turn>,
+    pub(super) forgotten: u64,
+    /// Diagnostics by recorded turn index, in commit order.
+    pub(super) refused: Vec<(u64, refusal::Reason)>,
+    /// The solver's refusal of the last resize, if one refused it.
+    pub(super) resize_refused: Option<LayoutRefusalKey>,
+}
+
+impl TurnLog {
+    pub(super) fn next_index(&self) -> u64 {
+        self.forgotten + self.turns.len() as u64
+    }
+
+    pub(super) fn since(&self, from: u64) -> Vec<Turn> {
+        let from = from.saturating_sub(self.forgotten);
+        self.turns
+            .get(usize::try_from(from).unwrap_or(usize::MAX)..)
+            .unwrap_or_default()
+            .to_vec()
+    }
+
+    pub(super) fn forget(&mut self, before: u64) -> u64 {
+        let kept = self.turns.len().saturating_sub(1) as u64;
+        let drop = before.saturating_sub(self.forgotten).min(kept);
+        self.turns.drain(..drop as usize);
+        self.forgotten += drop;
+        let forgotten = self.forgotten;
+        self.refused.retain(|(at, _)| *at >= forgotten);
+        release_room(&mut self.turns);
+        release_room(&mut self.refused);
+        forgotten
+    }
+
+    pub(super) fn reason(&self, turn: u64) -> Option<&refusal::Reason> {
+        let index = self
+            .refused
+            .binary_search_by_key(&turn, |(at, _)| *at)
+            .ok()?;
+        Some(&self.refused[index].1)
+    }
+
+    pub(super) fn refusal<const SELECT: u32>(&self, turn: u64) -> Option<&'static str> {
+        self.reason(turn).map(refusal::Reason::key::<SELECT>)
+    }
+
+    pub(super) fn action_refusal(&self, turn: u64) -> Option<&ActionRefusal> {
+        match self.reason(turn)? {
+            refusal::Reason::Action(action) => Some(action),
+            refusal::Reason::Named(_) | refusal::Reason::Message(_) => None,
+        }
+    }
+
+    pub(super) fn resize_refusal(&self) -> Option<Refusal> {
+        self.resize_refused.map(layout_refusal)
+    }
+}
+
+/// Live clock source, boot timestamp, and armed timer deadline state.
+#[derive(Default)]
+pub(super) struct ClockState {
+    pub(super) clock: Option<Box<dyn FnMut() -> f64>>,
+    pub(super) boot_clock: f64,
+    #[cfg(not(exact_core_no_std))]
+    pub(super) arm: clock_arm::ClockArm,
+}
+
+/// Scene publication, node numbering, projection cache, route entries, and native chrome state.
+pub(super) struct PublicationState<const SELECT: u32> {
+    pub(super) scene: Scene,
+    pub(super) generation: u32,
+    pub(super) sites: publication::Sites<SELECT>,
+    pub(super) numbers: exact_core::scene_names::NodeNumbers,
+    pub(super) last: Option<publication::Projection>,
+    pub(super) entries: routing::Entries,
+    pub(super) covered: covered::Covered,
+    #[cfg(exact_native)]
+    pub(super) covered_headers: alloc::collections::BTreeSet<exact_core::SlotId>,
+    pub(super) status: exact_core::HostPublication,
+    /// The entries of the scene the producer holds as acknowledged and of the one in
+    /// flight, for the development counters.
+    #[cfg(exact_native)]
+    pub(super) held: (u64, u64),
+    #[cfg(exact_native)]
+    pub(super) native_decision: exact_scene::NativeDecision,
+    #[cfg(exact_native)]
+    pub(super) key_receiver_installed: bool,
+    #[cfg(all(exact_native, not(exact_core_no_std)))]
+    pub(super) dialogs: dialogs::DialogState,
+}
+
+impl<const SELECT: u32> PublicationState<SELECT> {
+    pub(super) fn new(scene: Scene, generation: u32, sites: publication::Sites<SELECT>) -> Self {
+        Self {
+            scene,
+            generation,
+            sites,
+            numbers: Default::default(),
+            last: None,
+            entries: Default::default(),
+            covered: Default::default(),
+            #[cfg(exact_native)]
+            covered_headers: Default::default(),
+            status: Default::default(),
+            #[cfg(exact_native)]
+            held: (0, 0),
+            #[cfg(exact_native)]
+            native_decision: exact_scene::NativeDecision::default(),
+            #[cfg(exact_native)]
+            key_receiver_installed: false,
+            #[cfg(all(exact_native, not(exact_core_no_std)))]
+            dialogs: dialogs::DialogState::default(),
+        }
+    }
+
+    /// Whether the pending delta alone can build the revision.
+    pub(super) fn delta_allowed(&self, allowed: bool, #[cfg(test)] seed: Seed) -> bool {
+        #[cfg(test)]
+        let allowed = allowed && seed != Seed::FullProjection;
+        #[cfg(exact_native)]
+        if self.sites.snap || self.sites.reorder {
+            return false;
+        }
+        allowed && !self.status.recovering()
+    }
+
+    /// Classify the pending core delta for both native and non-native revision builders.
+    #[allow(clippy::type_complexity)]
+    pub(super) fn pending_projection<const EDITS: bool>(
+        &self,
+        core: &exact_core_plan::paint::Reader<'_>,
+        numbers: &exact_core::scene_names::NodeNumbers,
+        based: bool,
+    ) -> (
+        Option<exact_core::scene_delta::PendingChange>,
+        bool,
+        Option<Vec<(exact_core::SlotId, stacking::Inputs)>>,
+    ) {
+        let change = based
+            .then(|| match EDITS {
+                true => core.pending_change(),
+                false => {
+                    core.pending_updates()
+                        .map(|updated| exact_core::scene_delta::PendingChange {
+                            updated,
+                            ..Default::default()
+                        })
+                }
+            })
+            .flatten();
+        let keyed = |row: &exact_core::scene_delta::TextNode| {
+            let held = numbers.held(row.id);
+            let last = self.last.as_ref();
+            publication::navigates(row)
+                || held.is_some_and(|n| last.is_some_and(|l| l.keyed.holds(n)))
+        };
+        let structural = EDITS
+            && change.as_ref().is_some_and(|c| {
+                !(c.created.is_empty() && c.removed.is_empty() && c.parents.is_empty())
+                    || self.status.routed()
+                    || (self.sites.back_guards
+                        && !self.entries.rows.is_empty()
+                        && c.updated.iter().any(|r| {
+                            r.properties
+                                .string(exact_core::scene_delta::StringProperty::Id)
+                                .is_some()
+                                || r.properties
+                                    .string(exact_core::scene_delta::StringProperty::NavigationBack)
+                                    .is_some()
+                        }))
+                    || c.updated.iter().any(keyed)
+            });
+        let stacking = match (&change, &self.last) {
+            (Some(c), Some(last)) if structural => {
+                self.sites.structure_keeps_stacking(core, last, c, numbers)
+            }
+            _ => None,
+        };
+        (change, structural, stacking)
+    }
+}
+
+/// Non-`no_std` call refusal log and settlement counters.
+#[cfg(not(exact_core_no_std))]
+#[derive(Default)]
+pub(super) struct CallMetrics {
+    pub(super) refusals: alloc::collections::BTreeMap<Ticket, String>,
+    pub(super) keep_finished: core::cell::Cell<bool>,
+    pub(super) settled: core::cell::Cell<usize>,
+    pub(super) ticket_visits: core::cell::Cell<usize>,
+}
+
+#[cfg(not(exact_core_no_std))]
+impl CallMetrics {
+    pub(super) fn reset(&mut self) {
+        self.refusals.clear();
+        self.settled.set(0);
+    }
+}
+
+/// Development and origin-provenance inspection state.
+#[cfg(not(exact_core_no_std))]
+#[derive(Default)]
+pub(super) struct InspectionState {
+    pub(super) origin: Option<uses::PlanOrigin>,
+    pub(super) sites: Option<sites::DevelopmentSites>,
+    #[cfg(all(feature = "development", not(exact_core_product)))]
+    pub(super) dev: Option<Box<development::DevState>>,
+}
+
+/// Test-only seeds and differential/coverage instrumentation.
+#[cfg(test)]
+#[derive(Default)]
+pub(super) struct TestState {
+    pub(super) seed: Seed,
+    pub(super) check: Option<(usize, Vec<String>)>,
+    /// The entries that coverage has been read from.
+    #[cfg(not(exact_native))]
+    pub(super) entries_read: core::cell::Cell<u64>,
+    /// The route declarations that coverage has read.
+    #[cfg(not(exact_native))]
+    pub(super) declarations_read: core::cell::Cell<u64>,
+    /// As `check`, of each scroll's coverage.
+    pub(super) coverage: core::cell::RefCell<Option<(usize, Vec<String>)>>,
+}

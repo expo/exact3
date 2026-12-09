@@ -12,12 +12,13 @@ fn observed_reads(engine: &CoreEngine) -> u64 {
 /// A revision built in place equals a cold projection of the same state.
 fn in_place_equals_rebuild(engine: &mut CoreEngine) {
     let session = engine.session.as_ref().unwrap();
-    let mut numbers = engine.numbers.clone();
+    let mut numbers = engine.view.numbers.clone();
     let cold = engine
+        .view
         .sites
-        .project::<true>(&session.style_reader(), &engine.entries, &mut numbers)
+        .project::<true>(&session.style_reader(), &engine.view.entries, &mut numbers)
         .unwrap();
-    assert_eq!(engine.last.as_ref().unwrap().tables, cold.tables);
+    assert_eq!(engine.view.last.as_ref().unwrap().tables, cold.tables);
 }
 
 fn accept(reads: u64, expected: u64) -> Result<(), String> {
@@ -60,11 +61,11 @@ fn host_work_bounds_cover_cold_blocked_idle_and_recovery() {
         timed(&mut engine, "blocked", 0, |e| {
             assert!(e.take_revision().unwrap().is_none());
         });
-        engine.seed = Seed::BlockedWalk;
+        engine.tests.seed = Seed::BlockedWalk;
         let before = observed_reads(&engine);
         let start = Instant::now();
         assert!(engine.take_revision().unwrap().is_none());
-        engine.seed = Seed::None;
+        engine.tests.seed = Seed::None;
         let seeded = observed_reads(&engine) - before;
         let failure = accept(seeded, 0).unwrap_err();
         assert_eq!(seeded, rows as u64);
@@ -74,7 +75,7 @@ fn host_work_bounds_cover_cold_blocked_idle_and_recovery() {
         );
         timed(&mut engine, "refusal", 0, |e| {
             assert_eq!(
-                e.refuse(Acknowledgement::new(7, 1, e.generation)),
+                e.refuse(Acknowledgement::new(7, 1, e.view.generation)),
                 Verdict::Accepted
             );
         });
@@ -83,7 +84,7 @@ fn host_work_bounds_cover_cold_blocked_idle_and_recovery() {
         });
         timed(&mut engine, "acknowledgement", 0, |e| {
             assert_eq!(
-                e.acknowledge(Acknowledgement::new(7, 2, e.generation)),
+                e.acknowledge(Acknowledgement::new(7, 2, e.view.generation)),
                 Verdict::Accepted
             );
         });
@@ -157,7 +158,7 @@ fn changed_label(position: &str) {
             );
             assert_eq!(host.run(), Verdict::Accepted);
             if seed {
-                host.seed = Seed::FullProjection;
+                host.tests.seed = Seed::FullProjection;
             }
             let before = observed_reads(&host);
             let start = Instant::now();
@@ -245,7 +246,7 @@ fn scroll_reports_do_not_read_the_retained_children() {
             let before = observed_reads(&host);
             let start = Instant::now();
             if seed {
-                host.seed = Seed::ChildWalk;
+                host.tests.seed = Seed::ChildWalk;
             }
             assert_eq!(
                 host.post(Event::Scroll {
@@ -260,7 +261,7 @@ fn scroll_reports_do_not_read_the_retained_children() {
             let Cause::Event(Event::Scroll {
                 position: Some(pos),
                 ..
-            }) = host.turns.last().unwrap().cause
+            }) = host.log.turns.last().unwrap().cause
             else {
                 panic!("missing position")
             };
@@ -318,7 +319,7 @@ fn scrolls_against_one_held_revision_share_one_projection() {
                 assert!(h.apply(&Op::Take).starts_with("taken"));
                 h.apply(&Op::Press(if pending == "push" { "open" } else { "more" }));
             }
-            h.engine.seed = seed;
+            h.engine.tests.seed = seed;
             let verdict = match pending {
                 "push" => "(Queued, Dropped)",
                 _ => "(Queued, Accepted)",
@@ -517,7 +518,7 @@ fn a_moved_row_republishes_only_the_rows_whose_published_frame_changes() {
             };
             assert_eq!(host.post(text), Verdict::Queued);
             assert_eq!(host.run(), Verdict::Accepted);
-            let before = host.last.as_ref().unwrap().tables.items.clone();
+            let before = host.view.last.as_ref().unwrap().tables.items.clone();
             let start = Instant::now();
             if seed {
                 // The adapter's in-place update, given a frame that is new at every call, so
@@ -529,17 +530,22 @@ fn a_moved_row_republishes_only_the_rows_whose_published_frame_changes() {
                     calls.set(calls.get() + 1);
                     [calls.get() as f32; 4]
                 };
-                let mut numbers = host.numbers.clone();
-                let last = host.last.as_ref().unwrap();
-                let next =
-                    host.sites
-                        .update(core, &mut numbers, last, updates, frame, &host.entries);
-                host.last = Some(next.unwrap());
+                let mut numbers = host.view.numbers.clone();
+                let last = host.view.last.as_ref().unwrap();
+                let next = host.view.sites.update(
+                    core,
+                    &mut numbers,
+                    last,
+                    updates,
+                    frame,
+                    &host.view.entries,
+                );
+                host.view.last = Some(next.unwrap());
             } else {
                 host.take_revision().unwrap().unwrap();
             }
             let elapsed = start.elapsed();
-            let last = host.last.as_ref().unwrap();
+            let last = host.view.last.as_ref().unwrap();
             let changed = before
                 .iter()
                 .zip(&last.tables.items)
@@ -611,7 +617,7 @@ fn publication_visits_only_the_compositions_held() {
                     assert_eq!(h.engine.run(), Verdict::Accepted);
                 }
                 if seed {
-                    h.engine.seed = Seed::RevisitComposition;
+                    h.engine.tests.seed = Seed::RevisitComposition;
                 }
                 let before = h.engine.receiver.held_visits;
                 let start = Instant::now();
@@ -901,6 +907,7 @@ fn label_projection_shares_stacking_inputs_until_opacity_changes() {
             engine.open("/").unwrap();
             present(&mut engine);
             let held = engine
+                .view
                 .last
                 .as_ref()
                 .unwrap()
@@ -908,10 +915,13 @@ fn label_projection_shares_stacking_inputs_until_opacity_changes() {
                 .clone()
                 .unwrap();
             assert_eq!(held.len(), retained + 1);
-            assert_eq!(engine.sites.stacking_written.get(), retained as u64 + 1);
-            engine.seed = seed;
-            engine.sites.copy_stacking = copy;
-            let before = engine.sites.stacking_written.get();
+            assert_eq!(
+                engine.view.sites.stacking_written.get(),
+                retained as u64 + 1
+            );
+            engine.tests.seed = seed;
+            engine.view.sites.copy_stacking = copy;
+            let before = engine.view.sites.stacking_written.get();
             let node = find(&mut engine, "edit");
             let start = Instant::now();
             assert_eq!(
@@ -924,13 +934,14 @@ fn label_projection_shares_stacking_inputs_until_opacity_changes() {
             assert_eq!(engine.run(), Verdict::Accepted);
             present(&mut engine);
             let elapsed = start.elapsed();
-            let copied = engine.sites.stacking_written.get() - before;
+            let copied = engine.view.sites.stacking_written.get() - before;
             println!(
                 "{retained} retained, full projection seed {}, copy seed {copy}: {copied} stacking inputs copied in {} ns",
                 seed == Seed::FullProjection,
                 elapsed.as_nanos()
             );
             let next = engine
+                .view
                 .last
                 .as_ref()
                 .unwrap()
@@ -954,6 +965,7 @@ fn label_projection_shares_stacking_inputs_until_opacity_changes() {
             assert_eq!(engine.run(), Verdict::Accepted);
             present(&mut engine);
             let next = engine
+                .view
                 .last
                 .as_ref()
                 .unwrap()
@@ -1002,15 +1014,15 @@ fn a_clean_scroll_reads_the_same_entries_whatever_was_visited() {
             h.apply(&Op::Press("home"));
         }
         while h.apply(&Op::Present).starts_with("taken") {}
-        h.engine.seed = seed;
-        let before = h.engine.entries_read.get();
+        h.engine.tests.seed = seed;
+        let before = h.engine.tests.entries_read.get();
         let said = h.apply(&Op::Scroll("first"));
         assert_eq!(
             said.contains("Dropped"),
             !away || seed == Seed::FlatTabs,
             "{said}"
         );
-        h.engine.entries_read.get() - before
+        h.engine.tests.entries_read.get() - before
     };
     for visits in [1, 8, 64] {
         assert_eq!(run("tab ", true, visits, Seed::None), 1, "{visits} visits");
@@ -1034,16 +1046,16 @@ fn a_clean_scroll_with_no_tab_reads_no_declaration() {
     use crate::failure_tests::{Host, Op};
     let run = |tab: &str, visits: usize, seed: Seed| {
         let mut h = Host::new(&panels(tab, 1));
-        h.engine.seed = seed;
+        h.engine.tests.seed = seed;
         h.engine.open("/").unwrap();
         for _ in 1..visits {
             h.apply(&Op::Press("open"));
         }
         while h.apply(&Op::Present).starts_with("taken") {}
-        let before = h.engine.declarations_read.get();
+        let before = h.engine.tests.declarations_read.get();
         let said = h.apply(&Op::Scroll("first"));
         assert_eq!(said.contains("Dropped"), visits > 1, "{said}");
-        h.engine.declarations_read.get() - before
+        h.engine.tests.declarations_read.get() - before
     };
     for visits in [1, 8, 64] {
         assert_eq!(run("", visits, Seed::None), 0, "{visits} visits");

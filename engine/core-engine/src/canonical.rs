@@ -42,8 +42,8 @@ impl CoreEngine {
         bytes.extend_from_slice(&vp.font.to_bits().to_le_bytes());
         bytes.extend_from_slice(&(self.url.len() as u64).to_le_bytes());
         bytes.extend_from_slice(self.url.as_bytes());
-        bytes.push(u8::from(self.dual_screen));
-        bytes.push(u8::from(self.rooted));
+        bytes.push(u8::from(self.window.dual_screen));
+        bytes.push(u8::from(self.window.rooted));
 
         let (_visit_map, _ticket_map) = match self.session.as_ref() {
             None => {
@@ -60,7 +60,7 @@ impl CoreEngine {
                     quadratic_rescan_seed: options.quadratic_rescan_seed,
                 };
                 session.canonical_encode(
-                    &self.sites.roots,
+                    &self.view.sites.roots,
                     plan_opts,
                     &mut bytes,
                     &mut opaque,
@@ -71,12 +71,12 @@ impl CoreEngine {
         };
 
         if options.include_raw_epoch_seed {
-            bytes.extend_from_slice(&self.generation.to_le_bytes());
+            bytes.extend_from_slice(&self.view.generation.to_le_bytes());
             bytes.extend_from_slice(&self.next_turn_index().to_le_bytes());
         }
 
         #[cfg(not(exact_native))]
-        let (acked, in_flight, input_stamp) = self.scene.canonical_stamp();
+        let (acked, in_flight, input_stamp) = self.view.scene.canonical_stamp();
         #[cfg(exact_native)]
         let (acked, in_flight, input_stamp) = (false, false, false);
 
@@ -93,8 +93,8 @@ impl CoreEngine {
         if !self.queue.is_empty() {
             boundary_violations.push("Ledger.queue");
         }
-        bytes.extend_from_slice(&(self.window_intents.len() as u64).to_le_bytes());
-        bytes.extend_from_slice(&(self.surface_messages.len() as u64).to_le_bytes());
+        bytes.extend_from_slice(&(self.window.intents.len() as u64).to_le_bytes());
+        bytes.extend_from_slice(&(self.window.surface_messages.len() as u64).to_le_bytes());
 
         #[cfg(exact_native)]
         {

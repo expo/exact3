@@ -15,7 +15,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
     fn properties(&self, node: u32) -> Option<exact_core::scene_delta::Properties> {
         let reader = self.session.as_ref()?.reader();
-        let id = self.numbers.id(node).or_else(|| reader.resolve(node))?;
+        let id = self
+            .view
+            .numbers
+            .id(node)
+            .or_else(|| reader.resolve(node))?;
         Some(reader.get(id)?.properties)
     }
 
@@ -87,11 +91,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     pub fn place(&self, node: u32) -> Option<(u32, Option<String>)> {
         let session = self.session.as_ref()?;
         let id = self
+            .view
             .numbers
             .id(node)
             .or_else(|| session.reader().resolve(node))?;
         let core = session.core();
-        let (_, site) = self.sites.site(core, id)?;
+        let (_, site) = self.view.sites.site(core, id)?;
         let key = core
             .repeated_row(id)
             .and_then(|row| match row.fields().first() {
@@ -113,13 +118,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         nodes
             .iter()
             .filter_map(|&node| {
-                let id = self.numbers.id(node)?;
-                let (_, site) = self.sites.site(core, id)?;
+                let id = self.view.numbers.id(node)?;
+                let (_, site) = self.view.sites.site(core, id)?;
                 if site.declaration != exact_core_plan::lists::VIEW {
                     return None;
                 }
                 let parent = reader.get(id)?.layout?.parent?;
-                let list = self.numbers.held(parent)?;
+                let list = self.view.numbers.held(parent)?;
                 let key = match core.repeated_row(id)?.fields().first()? {
                     exact_core::keyed::Scalar::Utf8(key) => key,
                     _ => return None,
