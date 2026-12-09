@@ -120,6 +120,7 @@ grow = [
   [128, "Add --embed, --history, and --element flags with mutual-exclusion validation to exact --static-web build (LLP 1212.002 D4)."],
   [158, "Wire multi-file exact check --json structured holes and edits, exact fix - stdin pipeline, exact fmt --canonical, and end-to-end process tests (LLP 1223.003 D2)."],
   [43, "Add exact tui build/dev subcommand routing in cli/src/tui.rs (LLP 1211.001, LLP 1211.003)."],
+  [54, "Add exact dev-preflight [workspace_root] sibling delegation in cli/src/dev_preflight.rs without linking MCP tooling into exact-cli (P9, LLP 1238.001)."],
 ]
 
 [[piece]]
