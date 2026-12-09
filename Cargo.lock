@@ -931,7 +931,6 @@ dependencies = [
  "exact-schema",
  "exact-session-host",
  "exact-style",
- "exact-style-api",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -954,7 +953,6 @@ dependencies = [
  "exact-core-engine",
  "exact-engine-api",
  "exact-image-api",
- "exact-loader",
  "exact-scene",
  "exact-scene-images",
  "serde_json",
@@ -970,7 +968,6 @@ dependencies = [
  "exact-core-engine",
  "exact-engine-api",
  "exact-image-api",
- "exact-loader",
  "exact-scene",
  "exact-scene-images",
  "serde_json",
@@ -1125,7 +1122,6 @@ dependencies = [
  "exact-core-engine",
  "exact-engine-api",
  "exact-image-api",
- "exact-loader",
  "exact-scene",
  "exact-scene-images",
  "serde_json",
@@ -1140,7 +1136,6 @@ dependencies = [
  "exact-auth-test-idp",
  "exact-collection-api",
  "exact-collection-door",
- "exact-core-engine",
  "exact-engine-api",
  "exact-engine-origin",
  "exact-origin-start",
@@ -1684,7 +1679,6 @@ dependencies = [
  "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-js-ts-build",
- "exact-js-value",
  "exact-origin-start",
  "exact-partition-writer",
  "exact-plan",
@@ -1715,7 +1709,6 @@ dependencies = [
  "exact-core-link",
  "exact-core-plan",
  "exact-engine-api",
- "exact-js-value",
  "exact-location",
  "exact-partition-writer",
  "exact-plan",
@@ -2154,7 +2147,6 @@ name = "exact-layout-grid"
 version = "0.1.0"
 dependencies = [
  "exact-layout",
- "exact-layout-unit",
 ]
 
 [[package]]
@@ -2448,7 +2440,6 @@ dependencies = [
 name = "exact-pkg-auth-session"
 version = "0.1.0"
 dependencies = [
- "exact-grants",
  "exact-module-door",
  "exact-module-doubles",
  "exact-module-schema",
@@ -2461,7 +2452,6 @@ dependencies = [
 name = "exact-pkg-background"
 version = "0.1.0"
 dependencies = [
- "exact-engine-api",
  "exact-grants",
  "exact-module-door",
  "exact-module-doubles",
@@ -2821,7 +2811,6 @@ name = "exact-session-api"
 version = "0.1.0"
 dependencies = [
  "exact-engine-api",
- "exact-scene",
  "exact-session-host",
  "exact-studio-api",
  "exact-style-api",
@@ -3214,7 +3203,6 @@ dependencies = [
  "exact-markdown",
  "exact-plan",
  "exact-scene",
- "exact-style-api",
  "exact-terminal",
  "libc",
  "png",
@@ -3232,7 +3220,6 @@ name = "exact-text"
 version = "0.1.0"
 dependencies = [
  "exact-layout",
- "exact-layout-unit",
  "exact-text-tables",
  "libm",
 ]
@@ -3374,10 +3361,8 @@ dependencies = [
 name = "exact-web-capabilities"
 version = "0.1.0"
 dependencies = [
- "contract",
  "exact-kernel",
  "exact-markdown",
- "exact-plan",
  "exact-runner",
  "exact-web",
 ]

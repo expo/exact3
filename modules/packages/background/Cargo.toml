@@ -6,7 +6,6 @@ license.workspace = true
 publish = false
 
 [dependencies]
-exact-engine-api = { path = "../../../engine/api" }
 exact-grants = { path = "../../../grants" }
 exact-module-door = { path = "../../door" }
 exact-module-doubles = { path = "../../doubles" }

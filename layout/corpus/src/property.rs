@@ -114,7 +114,7 @@ keywords! {
     ColumnSpan { None => "none", All => "all" }
     Display {
         Inline => "inline", None => "none", Block => "block", InlineBlock => "inline-block",
-        Flex => "flex", InlineFlex => "inline-flex", Grid => "grid", InlineGrid => "inline-grid",
+        Flex => "flex", InlineFlex => "inline-flex", Grid => "grid", InlineGrid => "inline-grid", GridLanes => "grid-lanes", InlineGridLanes => "inline-grid-lanes",
         Table => "table", TableRow => "table-row", TableCell => "table-cell", Contents => "contents",
     }
     Position { Static => "static", Relative => "relative", Absolute => "absolute", Fixed => "fixed", Sticky => "sticky" }

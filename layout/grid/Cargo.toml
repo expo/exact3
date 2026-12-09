@@ -6,7 +6,6 @@ license.workspace = true
 publish = false
 
 [dependencies]
-exact-layout-unit = { path = "../unit" }
 exact-layout = { path = "../api" }
 
 [lints.rust]

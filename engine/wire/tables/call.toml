@@ -282,7 +282,7 @@ codec = "One payload copy per write and per read: exactly B payload bytes, indep
 "api::Write" = "# [derive (Clone , Debug , PartialEq , Eq , Serialize , Deserialize)] pub struct Write { pub slot : String , pub value : String , pub source : Option < Source > , }; resolves:[model::Source]"
 "api::export#1" = "pub use exact_location :: Refusal ;; resolves:[]"
 "api::export#2" = "pub use exact_model :: { CapabilityInfo , Class , InstanceKey , Kind , Life , Owner , OwnerId , OwnerKind , Recovery , Source , Ticket , Verdict , } ;; resolves:[]"
-"api::export#3" = "pub use exact_scene :: text :: { Measurement , StyledPlatform } ;; resolves:[]"
+"api::export#3" = '# [cfg (any (feature = "kernel" , exact_core_no_std))] pub use exact_scene :: text :: { Measurement , StyledPlatform } ;; resolves:[]'
 "api::export#4" = "pub use exact_scene :: { Acknowledgement , Metrics , Observation , Revision } ;; resolves:[]"
 "api::export#5" = "pub use exact_scene :: DialogAction ;; resolves:[]"
 "location::Reason" = "# [derive (Clone , Copy , Debug , PartialEq , Eq , serde :: Serialize , serde :: Deserialize)] pub enum Reason { Table , Syntax , Escape , Utf8 , UnknownRoute , UnknownParameter , Duplicate , Missing , Type , Placement , Limit , }; resolves:[]"

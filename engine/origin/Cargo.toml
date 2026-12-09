@@ -23,7 +23,6 @@ exact-location = { path = "../../location" }
 exact-runner = { path = "../../runner" }
 exact-plan = { path = "../../plan" }
 exact-scene = { path = "../../scene", features = ["kernel"] }
-exact-js-value = { path = "../../js/value" }
 exact-style-api = { path = "../style/api" }
 
 [dev-dependencies]

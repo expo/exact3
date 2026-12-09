@@ -275,11 +275,9 @@ dependencies = [
  "exact-apple-world",
  "exact-game-audio",
  "exact-game-core",
- "exact-game-data",
  "exact-game-durable",
  "exact-game-foresight",
  "exact-game-host",
- "exact-game-math",
 ]
 
 [[package]]
@@ -507,7 +505,6 @@ dependencies = [
  "exact-game-audio",
  "exact-game-audio-player",
  "exact-game-core",
- "exact-game-data",
  "exact-game-drift",
  "exact-game-greybox",
  "exact-game-host",
@@ -1319,7 +1316,6 @@ dependencies = [
  "exact-game-asset",
  "exact-game-core",
  "exact-game-plant-life",
- "exact-game-render-core",
  "exact-game-session",
  "exact-game-web",
  "exact-game-web-sound",
@@ -1529,7 +1525,6 @@ dependencies = [
  "exact-game-3d",
  "exact-game-bake",
  "exact-game-core",
- "exact-game-derive",
  "exact-game-foliage",
  "exact-game-mesh-gen",
  "exact-game-native",
@@ -1622,12 +1617,10 @@ dependencies = [
 name = "exact-game-web-sounding"
 version = "0.1.0"
 dependencies = [
- "exact-game-2d",
  "exact-game-audio",
  "exact-game-audio-player",
  "exact-game-core",
  "exact-game-drift",
- "exact-game-render-core",
  "exact-game-web",
  "exact-game-web-sound",
  "exact-game-web-store",

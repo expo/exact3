@@ -14,7 +14,6 @@ reports = []
 exact-image-api = { path = "../../engine/api/images" }
 exact-apple-session = { path = ".." }
 exact-apple-inputs = { path = "../inputs" }
-exact-loader = { path = "../../loader" }
 exact-engine-api = { path = "../../engine/api" }
 exact-scene = { package = "exact-scene-images", path = "../../scene/images" }
 exact-core-scene = { package = "exact-scene", path = "../../scene" }

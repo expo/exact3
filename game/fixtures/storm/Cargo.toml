@@ -7,7 +7,6 @@ license.workspace = true
 
 [dependencies]
 exact-game-core.workspace = true
-exact-game-derive.workspace = true
 exact-game-3d.workspace = true
 exact-game-mesh-gen.workspace = true
 exact-game-post.workspace = true

@@ -13,9 +13,7 @@ exact-game-web = { path = ".." }
 exact-game-web-sound = { path = "../sound" }
 exact-game-audio.workspace = true
 exact-game-core.workspace = true
-exact-game-2d.workspace = true
 exact-game-drift.workspace = true
-exact-game-render-core.workspace = true
 
 [dev-dependencies]
 exact-game-web-store = { path = "../store" }
