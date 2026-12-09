@@ -12,9 +12,28 @@ lto = "fat"
 opt-level = "z"
 strip = false
 
+# Hot engine and layout crates override the size profile to opt-level = 3.
 [profile.release.package.exact-kernel]
 opt-level = 3
 [profile.release.package.exact-runner]
 opt-level = 3
 [profile.release.package.taffy]
+opt-level = 3
+[profile.release.package.exact-core]
+opt-level = 3
+[profile.release.package.exact-core-plan]
+opt-level = 3
+[profile.release.package.exact-core-eval]
+opt-level = 3
+[profile.release.package.exact-core-regions]
+opt-level = 3
+[profile.release.package.exact-core-engine]
+opt-level = 3
+[profile.release.package.exact-core-layout]
+opt-level = 3
+[profile.release.package.exact-layout]
+opt-level = 3
+[profile.release.package.exact-layout-flex]
+opt-level = 3
+[profile.release.package.exact-layout-block]
 opt-level = 3
