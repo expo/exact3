@@ -83,7 +83,7 @@ component App {
 ```
 - `select(value=v, change=set)` holds `option("Label", value="x")`. Tabs: `row(role="tablist")` + `button(role="tab", aria-controls="panel-x", aria-selected=…, press=…)`, panel `column(role="tabpanel", id="panel-x")`; `routes nav`, `tab`, `select(nav, name)`.
 - `min`/`max`/`step` are numbers; `inputmode="decimal"` + negative `min` gives the pad its ± key.
-- Sugar: `T?`, `x?.f`, `x ?? d`, `.find`/`.some`/`.every`, `&&`/`||`/`!`, view `let`, `style=[...]`, `api`, `data`, `assert`, `preview`.
+- Sugar: `T?`, `x?.f`, `x ?? d`, `.find`/`.some`/`.every`, `&&`/`||`/`!`, view `let`, `style=[...]`, `api`, `data x: T from "./f"`, `pages=…`, `assert`, `preview`.
 - Symbols: `"symbol:<role>"` below; `symbol:sf/<name>` is Apple-only.
 - Not in Contract (`vocab <name>`): abs pow sqrt sort reduce contains padStart parseInt.
 

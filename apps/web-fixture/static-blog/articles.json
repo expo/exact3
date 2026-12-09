@@ -1,0 +1,14 @@
+[
+  {
+    "slug": "layout-solvers",
+    "title": "Layout Solvers",
+    "summary": "Deterministic layout across targets",
+    "body": "## Solvers\n\nDeterministic **flex** and `grid` layout."
+  },
+  {
+    "slug": "state-machines",
+    "title": "State Machines",
+    "summary": "Closed typed states",
+    "body": "## States\n\nEvery transition is *explicit*."
+  }
+]

@@ -237,7 +237,7 @@ fn check_child_lifetime(
 
 #[test]
 fn removing_a_sender_leaves_root_replies_live() {
-    let findings: toml::Value = include_str!("../findings.toml").parse().unwrap();
+    let findings: toml::Value = toml::from_str(include_str!("../findings.toml")).unwrap();
     let mut pinned = vec![];
     for row in findings["contract"].as_array().unwrap() {
         let name = row["name"].as_str().unwrap();
@@ -367,7 +367,7 @@ fn same_slot_trace(
 fn original_same_slot_mutation_schedules() {
     use Verdict::{Accepted, Cancelled};
 
-    let findings: toml::Value = include_str!("../findings.toml").parse().unwrap();
+    let findings: toml::Value = toml::from_str(include_str!("../findings.toml")).unwrap();
     for (name, app, pins) in [
         (
             "replacement-mutation-releases-one-live-call",
@@ -776,7 +776,7 @@ component Child
 /// it; the model holds the stream with its owner.
 #[test]
 fn a_stream_under_a_paused_or_hidden_sender() {
-    let findings: toml::Value = include_str!("../findings.toml").parse().unwrap();
+    let findings: toml::Value = toml::from_str(include_str!("../findings.toml")).unwrap();
     for name in [
         "stream-under-paused-sender",
         "hidden-sender-cancels-root-stream",
@@ -1161,7 +1161,7 @@ fn check_spent_reply(retire: bool, model_retires: bool, engine_spends: bool) -> 
 
 #[test]
 fn a_spent_reply_after_its_sender_is_retired() {
-    let findings: toml::Value = include_str!("../findings.toml").parse().unwrap();
+    let findings: toml::Value = toml::from_str(include_str!("../findings.toml")).unwrap();
     let mut rows = findings["contract"].as_array().unwrap().iter();
     let row = rows.find(|row| row["name"].as_str() == Some("spent-reply-after-its-sender-retires"));
     let row = row.unwrap();
@@ -1188,7 +1188,7 @@ fn a_spent_reply_after_its_sender_is_retired() {
 /// the retirement both answer Consumed.
 #[test]
 fn spent_reply_alternatives_are_its_difference() {
-    let findings: toml::Value = include_str!("../findings.toml").parse().unwrap();
+    let findings: toml::Value = toml::from_str(include_str!("../findings.toml")).unwrap();
     let mut rows = findings["contract"].as_array().unwrap().iter();
     let row = rows.find(|row| row["name"].as_str() == Some("spent-reply-after-its-sender-retires"));
     let alternatives = row.unwrap()["alternatives"].as_array().unwrap();

@@ -82,7 +82,7 @@ fn census_accounts_for_every_baseline_blocker() {
 
     let copied = "copied/kernel.toml";
     let mut table: toml::Value =
-        std::fs::read_to_string(root.join(copied)).unwrap().parse().unwrap();
+        toml::from_str(&std::fs::read_to_string(root.join(copied)).unwrap()).unwrap();
     let former_check = table["copy"][2].as_table_mut().unwrap().remove("check").unwrap();
     let mut declarations = Vec::new();
     crate::units::visit("", &table, &mut declarations);

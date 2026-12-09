@@ -202,6 +202,36 @@ component NotFoundPage {
 }
 
 #[test]
+fn in_tree_static_blog_fixture_publishes_zero_js_exact_path_articles() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/web-fixture/static-blog");
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("site");
+    let env = build(&Build {
+        app: fixture,
+        out: out.clone(),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(env.exit_code, 0, "fixture build failed: {:?}", env.findings);
+    assert_eq!(
+        env.result["enumerated_urls"],
+        serde_json::json!(["/articles/layout-solvers", "/articles/state-machines"])
+    );
+    for rel in [
+        "index.html",
+        "articles/layout-solvers/index.html",
+        "articles/state-machines/index.html",
+        "404.html",
+    ] {
+        let html = fs::read_to_string(out.join(rel)).unwrap();
+        assert!(!html.contains("<script"), "{rel} must ship 0 B JS");
+    }
+    let solver = fs::read_to_string(out.join("articles/layout-solvers/index.html")).unwrap();
+    assert!(solver.contains("<title>Layout Solvers</title>"));
+    assert!(solver.contains("font-weight:700"));
+}
+
+#[test]
 fn seeded_previous_build_url_continuity_refuses_dropped_slug_until_redirect_added() {
     let tmp = tempfile::tempdir().unwrap();
     let app = tmp.path().join("app");

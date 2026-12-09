@@ -117,7 +117,7 @@ pub(super) fn world_requires_assets(crate_dir: &Path, package: &str) -> Result<b
             manifest_path.display()
         )
     })?;
-    let doc: toml::Value = text.parse().map_err(|e| {
+    let doc: toml::Value = toml::from_str(&text).map_err(|e| {
         format!(
             "cannot parse world manifest {} for {package}: {e}",
             manifest_path.display()
@@ -183,7 +183,7 @@ pub(super) fn resolve_renderer_policy(
             manifest_path.display()
         )
     })?;
-    let doc: toml::Value = text.parse().map_err(|e| {
+    let doc: toml::Value = toml::from_str(&text).map_err(|e| {
         format!(
             "cannot parse world manifest {} for {package}: {e}",
             manifest_path.display()

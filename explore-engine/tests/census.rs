@@ -555,7 +555,7 @@ fn a_durable_input_recorded_as_a_gap_is_refused() {
 }
 
 fn durable_gap_rows(api: &syn::File, explorer: &syn::File, methods: &Methods) -> Vec<String> {
-    let catalog: toml::Value = include_str!("../findings.toml").parse().unwrap();
+    let catalog: toml::Value = toml::from_str(include_str!("../findings.toml")).unwrap();
     durable_records(&catalog).unwrap();
     let mut changes = compare(methods, MAPPING);
     changes.extend(input_changes(api, explorer));

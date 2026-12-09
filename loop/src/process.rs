@@ -533,7 +533,7 @@ impl BlockingEnvironment {
     pub(crate) fn resolve(root: &Path, deadline: Option<Instant>) -> Result<Self, String> {
         let pinned = if let Some(text) = crate::units::read(root, "rust-toolchain.toml")? {
             let table: toml::Value =
-                text.parse().map_err(|e| format!("rust-toolchain.toml: {e}"))?;
+                toml::from_str(&text).map_err(|e| format!("rust-toolchain.toml: {e}"))?;
             let channel = table
                 .get("toolchain")
                 .and_then(|toolchain| toolchain.get("channel"))
