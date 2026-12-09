@@ -1,9 +1,9 @@
 //! The kernel chooses the value and inheritance source; the compiler supplies its range.
 use exact_core_engine::{CoreEngine, DataPath};
 use exact_engine_api::Node;
-use exact_kernel::{PropId, RowValue, StyleId};
+use exact_kernel::{row_json::row_json, PropId, RowValue, StyleId};
 use exact_plan::Plan;
-use exact_runner::{agent, Runner};
+use exact_runner::Runner;
 use exact_style_api::*;
 use serde_json::Value as Json;
 #[cfg(test)]
@@ -150,7 +150,7 @@ pub fn read_trace<S: exact_runner::DataSource>(
         DefaultOwner::Css
     };
     let mut encoded = String::new();
-    agent::row_json(row, n.computed(row), &mut encoded);
+    row_json(row, n.computed(row), &mut encoded);
     let value: Json = serde_json::from_str(&encoded).map_err(|e| e.to_string())?;
     let px = matches!(
         n.computed(row),

@@ -8,8 +8,8 @@ publish = false
 [features]
 default = []
 ibex-carrier = ["dep:exact-js-ibex", "dep:exact-js-api"]
-development = ["dep:contract", "dep:exact-runner", "dep:serde_json"]
-state-schema = ["development", "exact-runner/state-schema"]
+development = ["dep:contract", "dep:exact-plan-observe", "dep:exact-runner", "dep:serde_json"]
+state-schema = ["development"]
 canvas-draw = ["dep:exact-canvas"]
 
 [dependencies]
@@ -24,6 +24,7 @@ exact-location = { path = "../../location" }
 exact-plan = { path = "../../plan" }
 exact-num = { path = "../../num" }
 contract = { path = "../../contract/cli", default-features = false, optional = true }
+exact-plan-observe = { path = "../../plan/observe", optional = true }
 exact-runner = { path = "../../runner", optional = true }
 serde_json = { version = "1", optional = true }
 exact-canvas = { path = "../../canvas", optional = true }

@@ -1459,6 +1459,7 @@ dependencies = [
  "exact-location",
  "exact-num",
  "exact-plan",
+ "exact-plan-observe",
  "exact-route",
  "exact-runner",
  "exact-scene",

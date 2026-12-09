@@ -53,6 +53,7 @@ pub mod props;
 pub mod ratio;
 pub mod region;
 mod replaced;
+pub mod row_json;
 pub mod rows;
 pub mod segmented;
 pub mod selector;

@@ -7,7 +7,8 @@ use contract::resolved_use::{EnclosingArm, ResolvedNode, UseViews};
 use contract::{ComponentLocations, DevelopmentLocation, DevelopmentTable, SourceMap};
 use exact_core::scene_delta::StringProperty;
 use exact_plan::{ComponentUsesId, EventKind, Opcode, Plan, RegionKind, SlotsId, Value};
-use exact_runner::runner::{persist, Carried};
+use exact_plan_observe as persist;
+use exact_runner::runner::Carried;
 use exact_runner::{
     agent, Answer, DataError, DataSource, Request, Runner, Store, Target as RunnerTarget,
 };
@@ -1350,7 +1351,7 @@ fn subject_reads(
         (BTreeSet::new(), BTreeSet::new(), vec![(code, frames.len())]);
     while let Some((code, depth)) = todo.pop() {
         let Ok(code) =
-            exact_runner::vm::instructions(plan.code(code)).collect::<Result<Vec<_>, _>>()
+            exact_plan::bytecode::instructions(plan.code(code)).collect::<Result<Vec<_>, _>>()
         else {
             continue;
         };
