@@ -119,7 +119,7 @@ fn read_trace(row: &toml::Value, column: &str) -> Trace {
 }
 
 fn findings() -> toml::Value {
-    include_str!("../findings.toml").parse().unwrap()
+    toml::from_str(include_str!("../findings.toml")).unwrap()
 }
 
 #[test]

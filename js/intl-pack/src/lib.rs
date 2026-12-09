@@ -2,7 +2,7 @@
 //! `exact-js-intl-catalogue` (`icu.postcard`) and `exact-js-intl-collator`
 //! (`icu-collator.postcard`; LLP 1198 D4).
 //!
-//! Never linked into app binaries: serializes `icu4x` 2.3 CLDR markers into
+//! Never linked into app binaries: serializes `icu4x` 2.4 CLDR markers into
 //! deterministic, payload-deduplicated `.postcard` assets. Passing `locales: None`
 //! produces the default all-locales asset (all world locales + all CLDR calendars
 //! reachable via `-u-ca-` + IANA time zones); passing `locales: Some(&["en-US"])`
@@ -86,34 +86,35 @@ baked_provider!(
     ExperimentalBaked,
     singletons: [impl_currency_fractions_v1],
     iterable: [
-        impl_percent_essentials_v1,
+        impl_decimal_percent_v1,
         impl_currency_essentials_v1,
         impl_currency_symbols_v1,
+        impl_currency_decimal_symbols_v1,
         impl_currency_patterns_data_v1,
-        impl_long_second_relative_v1,
-        impl_short_second_relative_v1,
-        impl_narrow_second_relative_v1,
-        impl_long_minute_relative_v1,
-        impl_short_minute_relative_v1,
-        impl_narrow_minute_relative_v1,
-        impl_long_hour_relative_v1,
-        impl_short_hour_relative_v1,
-        impl_narrow_hour_relative_v1,
-        impl_long_day_relative_v1,
-        impl_short_day_relative_v1,
-        impl_narrow_day_relative_v1,
-        impl_long_week_relative_v1,
-        impl_short_week_relative_v1,
-        impl_narrow_week_relative_v1,
-        impl_long_month_relative_v1,
-        impl_short_month_relative_v1,
-        impl_narrow_month_relative_v1,
-        impl_long_quarter_relative_v1,
-        impl_short_quarter_relative_v1,
-        impl_narrow_quarter_relative_v1,
-        impl_long_year_relative_v1,
-        impl_short_year_relative_v1,
-        impl_narrow_year_relative_v1,
+        impl_datetime_relative_second_long_v1,
+        impl_datetime_relative_second_short_v1,
+        impl_datetime_relative_second_narrow_v1,
+        impl_datetime_relative_minute_long_v1,
+        impl_datetime_relative_minute_short_v1,
+        impl_datetime_relative_minute_narrow_v1,
+        impl_datetime_relative_hour_long_v1,
+        impl_datetime_relative_hour_short_v1,
+        impl_datetime_relative_hour_narrow_v1,
+        impl_datetime_relative_day_long_v1,
+        impl_datetime_relative_day_short_v1,
+        impl_datetime_relative_day_narrow_v1,
+        impl_datetime_relative_week_long_v1,
+        impl_datetime_relative_week_short_v1,
+        impl_datetime_relative_week_narrow_v1,
+        impl_datetime_relative_month_long_v1,
+        impl_datetime_relative_month_short_v1,
+        impl_datetime_relative_month_narrow_v1,
+        impl_datetime_relative_quarter_long_v1,
+        impl_datetime_relative_quarter_short_v1,
+        impl_datetime_relative_quarter_narrow_v1,
+        impl_datetime_relative_year_long_v1,
+        impl_datetime_relative_year_short_v1,
+        impl_datetime_relative_year_narrow_v1,
     ]
 );
 
@@ -298,6 +299,7 @@ where
     for<'a> <M::DataStruct as yoke::Yokeable<'a>>::Output: Serialize,
     P: DataProvider<M> + IterableDataProvider<M>,
 {
+    builder.register_marker(M::INFO);
     let ids = provider
         .iter_ids()
         .map_err(|e| format!("iter {}: {e}", M::INFO.id.name()))?;
@@ -357,7 +359,7 @@ pub fn pack_base(filter: &PackFilter<'_>) -> Result<Vec<u8>, String> {
 
     // Percent, currency (symbol/narrow/code), and relative time
     let pe = &baked_experimental::ExperimentalBaked;
-    pack_marker::<icu_experimental::dimension::provider::percent::PercentEssentialsV1, _>(
+    pack_marker::<icu_experimental::dimension::provider::percent::DecimalPercentV1, _>(
         &mut b, pe, keep,
     )?;
     pack_marker::<
@@ -367,6 +369,10 @@ pub fn pack_base(filter: &PackFilter<'_>) -> Result<Vec<u8>, String> {
     pack_marker::<icu_experimental::dimension::provider::currency::symbols::CurrencySymbolsV1, _>(
         &mut b, pe, keep,
     )?;
+    pack_marker::<
+        icu_experimental::dimension::provider::currency::symbols::CurrencyDecimalSymbolsV1,
+        _,
+    >(&mut b, pe, keep)?;
     pack_marker::<
         icu_experimental::dimension::provider::currency::patterns::CurrencyPatternsDataV1,
         _,
@@ -378,30 +384,30 @@ pub fn pack_base(filter: &PackFilter<'_>) -> Result<Vec<u8>, String> {
 
     {
         use icu_experimental::relativetime::provider::*;
-        pack_marker::<LongSecondRelativeV1, _>(&mut b, pe, keep)?;
-        pack_marker::<ShortSecondRelativeV1, _>(&mut b, pe, keep)?;
-        pack_marker::<NarrowSecondRelativeV1, _>(&mut b, pe, keep)?;
-        pack_marker::<LongMinuteRelativeV1, _>(&mut b, pe, keep)?;
-        pack_marker::<ShortMinuteRelativeV1, _>(&mut b, pe, keep)?;
-        pack_marker::<NarrowMinuteRelativeV1, _>(&mut b, pe, keep)?;
-        pack_marker::<LongHourRelativeV1, _>(&mut b, pe, keep)?;
-        pack_marker::<ShortHourRelativeV1, _>(&mut b, pe, keep)?;
-        pack_marker::<NarrowHourRelativeV1, _>(&mut b, pe, keep)?;
-        pack_marker::<LongDayRelativeV1, _>(&mut b, pe, keep)?;
-        pack_marker::<ShortDayRelativeV1, _>(&mut b, pe, keep)?;
-        pack_marker::<NarrowDayRelativeV1, _>(&mut b, pe, keep)?;
-        pack_marker::<LongWeekRelativeV1, _>(&mut b, pe, keep)?;
-        pack_marker::<ShortWeekRelativeV1, _>(&mut b, pe, keep)?;
-        pack_marker::<NarrowWeekRelativeV1, _>(&mut b, pe, keep)?;
-        pack_marker::<LongMonthRelativeV1, _>(&mut b, pe, keep)?;
-        pack_marker::<ShortMonthRelativeV1, _>(&mut b, pe, keep)?;
-        pack_marker::<NarrowMonthRelativeV1, _>(&mut b, pe, keep)?;
-        pack_marker::<LongQuarterRelativeV1, _>(&mut b, pe, keep)?;
-        pack_marker::<ShortQuarterRelativeV1, _>(&mut b, pe, keep)?;
-        pack_marker::<NarrowQuarterRelativeV1, _>(&mut b, pe, keep)?;
-        pack_marker::<LongYearRelativeV1, _>(&mut b, pe, keep)?;
-        pack_marker::<ShortYearRelativeV1, _>(&mut b, pe, keep)?;
-        pack_marker::<NarrowYearRelativeV1, _>(&mut b, pe, keep)?;
+        pack_marker::<DatetimeRelativeSecondLongV1, _>(&mut b, pe, keep)?;
+        pack_marker::<DatetimeRelativeSecondShortV1, _>(&mut b, pe, keep)?;
+        pack_marker::<DatetimeRelativeSecondNarrowV1, _>(&mut b, pe, keep)?;
+        pack_marker::<DatetimeRelativeMinuteLongV1, _>(&mut b, pe, keep)?;
+        pack_marker::<DatetimeRelativeMinuteShortV1, _>(&mut b, pe, keep)?;
+        pack_marker::<DatetimeRelativeMinuteNarrowV1, _>(&mut b, pe, keep)?;
+        pack_marker::<DatetimeRelativeHourLongV1, _>(&mut b, pe, keep)?;
+        pack_marker::<DatetimeRelativeHourShortV1, _>(&mut b, pe, keep)?;
+        pack_marker::<DatetimeRelativeHourNarrowV1, _>(&mut b, pe, keep)?;
+        pack_marker::<DatetimeRelativeDayLongV1, _>(&mut b, pe, keep)?;
+        pack_marker::<DatetimeRelativeDayShortV1, _>(&mut b, pe, keep)?;
+        pack_marker::<DatetimeRelativeDayNarrowV1, _>(&mut b, pe, keep)?;
+        pack_marker::<DatetimeRelativeWeekLongV1, _>(&mut b, pe, keep)?;
+        pack_marker::<DatetimeRelativeWeekShortV1, _>(&mut b, pe, keep)?;
+        pack_marker::<DatetimeRelativeWeekNarrowV1, _>(&mut b, pe, keep)?;
+        pack_marker::<DatetimeRelativeMonthLongV1, _>(&mut b, pe, keep)?;
+        pack_marker::<DatetimeRelativeMonthShortV1, _>(&mut b, pe, keep)?;
+        pack_marker::<DatetimeRelativeMonthNarrowV1, _>(&mut b, pe, keep)?;
+        pack_marker::<DatetimeRelativeQuarterLongV1, _>(&mut b, pe, keep)?;
+        pack_marker::<DatetimeRelativeQuarterShortV1, _>(&mut b, pe, keep)?;
+        pack_marker::<DatetimeRelativeQuarterNarrowV1, _>(&mut b, pe, keep)?;
+        pack_marker::<DatetimeRelativeYearLongV1, _>(&mut b, pe, keep)?;
+        pack_marker::<DatetimeRelativeYearShortV1, _>(&mut b, pe, keep)?;
+        pack_marker::<DatetimeRelativeYearNarrowV1, _>(&mut b, pe, keep)?;
     }
 
     // Plurals, List, CaseMap

@@ -352,7 +352,7 @@ fn table_crate_with_dirs(
     let app: toml::Value = if app_manifest.is_file() {
         let text = fs::read_to_string(&app_manifest)
             .map_err(|e| format!("cannot read {}: {e}", app_manifest.display()))?;
-        text.parse()
+        toml::from_str(&text)
             .map_err(|e| format!("cannot parse {}: {e}", app_manifest.display()))?
     } else {
         toml::Value::Table(toml::map::Map::new())
@@ -360,7 +360,7 @@ fn table_crate_with_dirs(
     let game_dir = root.join("game");
     let game_ws: toml::Value = fs::read_to_string(game_dir.join("Cargo.toml"))
         .ok()
-        .and_then(|s| s.parse().ok())
+        .and_then(|s| toml::from_str(&s).ok())
         .unwrap_or_else(|| toml::Value::Table(toml::map::Map::new()));
     let mut dependencies = toml::map::Map::new();
     let mut world_dirs = BTreeMap::new();
@@ -709,7 +709,7 @@ mod tests {
     /// and its source.
     fn written(manifest: &Path) -> (BTreeMap<String, PathBuf>, String) {
         let text = fs::read_to_string(manifest).unwrap();
-        let value: toml::Value = text.parse().unwrap();
+        let value: toml::Value = toml::from_str(&text).unwrap();
         let dependencies = value["dependencies"]
             .as_table()
             .unwrap()
@@ -806,7 +806,7 @@ mod tests {
         )
         .unwrap();
         let manifest = table_crate(&root, &fixture_app, &plant_life_worlds(), &out).unwrap();
-        let value: toml::Value = fs::read_to_string(&manifest).unwrap().parse().unwrap();
+        let value: toml::Value = toml::from_str(&fs::read_to_string(&manifest).unwrap()).unwrap();
         let rebased = PathBuf::from(
             value["patch"]["crates-io"]["exact-game-data"]["path"]
                 .as_str()
@@ -1148,7 +1148,7 @@ mod link_check {
             &out,
         )
         .unwrap();
-        let value: toml::Value = fs::read_to_string(&manifest).unwrap().parse().unwrap();
+        let value: toml::Value = toml::from_str(&fs::read_to_string(&manifest).unwrap()).unwrap();
         let release = &value["profile"]["release"];
         assert_eq!(release["overflow-checks"].as_bool(), Some(true));
         assert_eq!(release["panic"].as_str(), Some("unwind"));

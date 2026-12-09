@@ -31,4 +31,4 @@ exact-auth-test-idp = { path = "../../auth/test-idp" }
 # The Swift harness reads the generated scene header the session header includes.
 exact-scene = { path = "../../scene", features = ["native_headers"] }
 tempfile = "3"
-ureq = { version = "=3.4.0", default-features = false }
+ureq = { version = "=3.5.2", default-features = false }

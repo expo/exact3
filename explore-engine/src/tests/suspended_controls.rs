@@ -395,7 +395,7 @@ fn visibility(
 }
 
 fn record(name: &str) -> toml::Value {
-    let records: toml::Value = include_str!("../../findings.toml").parse().unwrap();
+    let records: toml::Value = toml::from_str(include_str!("../../findings.toml")).unwrap();
     records["contract"]
         .as_array()
         .unwrap()
