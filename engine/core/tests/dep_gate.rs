@@ -56,6 +56,109 @@ fn check_trees(root: &Path, allowed: &[&[&str]], locked: bool) -> Result<(), Str
     }
 }
 
+/// Every shipping Core runtime, link, scene, and host crate carries zero normal
+/// Cargo edges to `taffy` or `exact-kernel` (and zero `exact-runner` edges).
+fn check_no_forbidden_normal_deps(
+    root: &Path,
+    packages: &[&str],
+    forbidden: &[&str],
+) -> Result<(), String> {
+    let mut cargo = Command::new(env!("CARGO"));
+    cargo.current_dir(root).args([
+        "tree",
+        "--offline",
+        "--edges",
+        "normal",
+        "--prefix",
+        "none",
+        "--format",
+        "{p}",
+    ]);
+    for package in packages {
+        cargo.args(["-p", package]);
+    }
+    let output = successful(cargo.output().unwrap());
+    let mut violations = Vec::new();
+    for group in output.trim_end().split("\n\n") {
+        let mut lines = group.lines().map(|l| l.split_whitespace().next().unwrap());
+        let Some(pkg) = lines.next() else {
+            continue;
+        };
+        for dep in lines {
+            if forbidden.contains(&dep) {
+                violations.push(format!("{pkg} -> {dep}"));
+            }
+        }
+    }
+    if violations.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("forbidden normal dependencies: {violations:?}"))
+    }
+}
+
+#[test]
+fn core_products_are_taffy_and_kernel_free() {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let packages = [
+        "exact-core",
+        "exact-core-plan",
+        "exact-core-eval",
+        "exact-core-layout",
+        "exact-core-link",
+        "exact-core-engine",
+        "exact-scene",
+        "exact-scene-images",
+        "exact-engine-api",
+        "exact-apple-session",
+        "exact-apple-inputs",
+        "exact-apple-shown",
+        "exact-apple-images",
+        "exact-apple-images-shown",
+        "exact-apple-vectors",
+        "exact-android",
+        "exact-android-session",
+        "exact-terminal",
+        "exact-linux",
+        "exact-schema",
+        "exact-kernel-style",
+    ];
+    check_no_forbidden_normal_deps(
+        workspace,
+        &packages,
+        &["taffy", "exact-kernel", "exact-runner"],
+    )
+    .unwrap();
+}
+
+#[test]
+fn seeded_taffy_dependency_is_refused() {
+    let seed = tempfile::tempdir().unwrap();
+    fs::write(seed.path().join("lib.rs"), "").unwrap();
+    fs::create_dir(seed.path().join("taffy")).unwrap();
+    fs::write(seed.path().join("taffy/lib.rs"), "").unwrap();
+    fs::write(
+        seed.path().join("taffy/Cargo.toml"),
+        "[package]\nname = \"taffy\"\nversion = \"0.1.0\"\n[lib]\npath = \"lib.rs\"\n",
+    )
+    .unwrap();
+    let manifest = seed.path().join("Cargo.toml");
+    let base = "[package]\nname = \"probe\"\nversion = \"0.1.0\"\n[lib]\npath = \"lib.rs\"\n";
+    fs::write(&manifest, base).unwrap();
+    check_no_forbidden_normal_deps(seed.path(), &["probe"], &["taffy"]).unwrap();
+    fs::write(
+        &manifest,
+        format!("{base}[dependencies]\ntaffy = {{ path = \"taffy\" }}\n"),
+    )
+    .unwrap();
+    let err = check_no_forbidden_normal_deps(seed.path(), &["probe"], &["taffy"]).unwrap_err();
+    assert!(err.contains("probe -> taffy"), "{err}");
+}
+
 #[test]
 fn core_product_closure() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));

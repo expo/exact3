@@ -148,6 +148,7 @@ pub(crate) fn resolve_calc(handle: *const (), basis: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::style::StyleTaffy as _;
     use crate::Dimension;
 
     fn left_handle(style: &taffy::Style) -> *const () {

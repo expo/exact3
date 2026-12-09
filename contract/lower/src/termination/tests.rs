@@ -63,7 +63,7 @@ fn seeded_callback_addition_and_assumed_reply_limit_fail_the_same_plan_check() {
 const WORK_PER_BYTE: usize = 2048;
 
 fn work_size(n: usize, uses: u32) -> (Plan, u64) {
-    use exact_kernel::{NodeType, PropId};
+    use exact_kernel_style::{NodeType, PropId};
     use exact_plan::{asm::Asm, builder::PlanBuilder, BindingKind, BindingsRow, Opcode, Stdlib};
 
     let mut builder = PlanBuilder::new(0, 1);
@@ -145,7 +145,7 @@ fn work_is_linear_in_admitted_plan_size_and_shared_code_is_only_counted_once() {
 }
 
 fn scoped_readings(references: usize, seed: Seed) -> Result<(usize, usize), String> {
-    use exact_kernel::PropId;
+    use exact_kernel_style::PropId;
     use exact_plan::BindingKind;
 
     let mut source = String::from("component App\n  view\n    column\n");
@@ -215,7 +215,7 @@ fn every_shared_context_is_read_and_the_scope_elision_seed_is_refused() {
 }
 
 fn formatting_work(n: usize, seed: Seed) -> Result<(usize, usize), String> {
-    use exact_kernel::{NodeType, PropId};
+    use exact_kernel_style::{NodeType, PropId};
     use exact_plan::{builder::PlanBuilder, BindingKind, NodesId};
 
     let mut source = String::from(

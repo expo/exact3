@@ -7,7 +7,7 @@ impl Lowerer<'_> {
     pub(crate) fn declare_color_profiles(
         &mut self,
         file: &File,
-    ) -> exact_kernel::style::profiled::DeclarationScope {
+    ) -> exact_kernel_style::style::profiled::DeclarationScope {
         let mut declarations = Vec::new();
         for p in &file.color_profiles {
             let mut src = None;
@@ -47,7 +47,7 @@ impl Lowerer<'_> {
                 }),
             }
         }
-        exact_kernel::style::profiled::declarations(
+        exact_kernel_style::style::profiled::declarations(
             declarations.iter().map(|(n, s, i)| (&**n, &**s, &**i)),
         )
     }

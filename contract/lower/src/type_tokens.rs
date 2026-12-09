@@ -1,12 +1,12 @@
 //! Type and family tokens (LLP 1121 D3, D6; stage 6 C). `font="type.body"`
 //! writes only the longhands the token names: one row each, every row
 //! naming the token, and the kernel reads each row's part of its value
-//! (`exact_kernel::style::theme::typeface`). `font-family="family.text"` is
+//! (`exact_kernel_style::style::theme::typeface`). `font-family="family.text"` is
 //! one row naming the token. A token's family is a stack the plan declares,
 //! as a literal `font-family`'s is, and a bound table holds its id.
 use super::*;
 use exact_forma as forma;
-use exact_kernel::style::theme::typeface;
+use exact_kernel_style::style::theme::typeface;
 
 /// The rows a type value writes, in `font`'s order.
 fn longhands(value: &str) -> Option<Vec<StyleId>> {
@@ -51,8 +51,8 @@ impl Lowerer<'_> {
         let mut out = Vec::new();
         for (kind, values, span) in entries {
             let kernel = match kind {
-                forma::Kind::Type => exact_kernel::style::theme::Kind::Type,
-                forma::Kind::Family => exact_kernel::style::theme::Kind::Family,
+                forma::Kind::Type => exact_kernel_style::style::theme::Kind::Type,
+                forma::Kind::Family => exact_kernel_style::style::theme::Kind::Family,
                 _ => {
                     out.push(values[0].clone());
                     continue;
@@ -113,7 +113,7 @@ impl Lowerer<'_> {
         }
         let marked = self.b.constant(&Value::Bool(true));
         bindings.push(crate::prop_row(
-            exact_kernel::PropId::FontShorthand,
+            exact_kernel_style::PropId::FontShorthand,
             marked,
             crate::IMPLIED,
         ));

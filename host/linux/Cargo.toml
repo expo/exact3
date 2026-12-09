@@ -17,9 +17,9 @@ bench = false
 exact-core-engine = { path = "../../engine/core-engine" }
 exact-core-link = { path = "../../engine/core-link" }
 exact-core-plan = { path = "../../engine/core-plan" }
-exact-engine-api = { path = "../../engine/api", features = ["kernel"] }
+exact-engine-api = { path = "../../engine/api" }
 exact-plan = { path = "../../plan" }
-exact-scene = { path = "../../scene", features = ["kernel"] }
+exact-scene = { path = "../../scene" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1.1", features = ["event", "fs", "time"] }

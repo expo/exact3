@@ -5,8 +5,8 @@ edition = "2021"
 publish = false
 [dependencies]
 contract = { path = "../../contract/cli" }
-exact-engine-api = { path = "../api", features = ["kernel"] }
-exact-scene = { path = "../../scene", features = ["kernel"] }
+exact-engine-api = { path = "../api" }
+exact-scene = { path = "../../scene" }
 serde_json = "1"
 toml = "0.8"
 libc = "0.2"

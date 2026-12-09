@@ -41,6 +41,7 @@ pub(super) fn measure(
         let shown = title
             .hyphens
             .shown(crate::text::case::apply(title.text_transform, label, ""));
+        use crate::text::FromStyleRows as _;
         let run = TextRun {
             text: shown,
             style: crate::TextStyle::from_style(&title),

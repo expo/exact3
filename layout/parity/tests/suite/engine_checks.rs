@@ -76,8 +76,8 @@ fn line_origin_reads_the_published_block_coordinate() {
 fn reference_and_candidate_metrics_use_font_size_for_x_height() {
     use exact_kernel::text::Paragraph;
     use exact_kernel::{
-        AxisOffer, LineHeight, MonospaceMeasurer, StyleProps, TextBoxEdge, TextBoxTrim,
-        TextMeasureRequest, TextMeasurer, TextRun,
+        AxisOffer, FromStyleRows as _, LineHeight, MonospaceMeasurer, StyleProps, TextBoxEdge,
+        TextBoxTrim, TextMeasureRequest, TextMeasurer, TextRun,
     };
 
     for (font_size, expected) in [(16., 8.), (20., 10.)] {

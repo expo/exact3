@@ -14,7 +14,7 @@ use crate::tags::{self, Tag};
 use crate::{err, LowerError, Lowerer};
 use contract_syntax::{Attr, File, Node, Span};
 use contract_types::{Scope, Ty};
-use exact_kernel::{NodeType, PropId, StyleId};
+use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::asm::Asm;
 use exact_plan::BindingsRow;
 

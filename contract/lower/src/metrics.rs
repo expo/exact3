@@ -8,7 +8,7 @@
 
 use crate::{err, LowerError};
 use contract_syntax::{Attr, Expr, Span};
-use exact_kernel::style::metrics::named;
+use exact_kernel_style::style::metrics::named;
 
 /// The grouped list's metric `name` as its sheet writes it: the name of a
 /// row of the kernel's `metrics`, which is the only place its value is.

@@ -1,5 +1,5 @@
 use super::{MeasureParagraph, MeasureRun, Measurement, Metrics, StyledMeasure};
-use exact_kernel::OverflowWrap;
+use exact_schema::{OverflowWrap, WhiteSpace};
 use exact_textflow::{Options, Prepared};
 
 pub(super) fn advance(
@@ -34,7 +34,13 @@ pub(super) fn width(
     bytes: &[u8],
     mut shape: impl FnMut(&[MeasureRun], &[u8]) -> f32,
 ) -> f32 {
-    let white_space = exact_kernel::text::white_space_model(request.paragraph.white_space);
+    let white_space = match request.paragraph.white_space {
+        WhiteSpace::Normal => exact_textflow::WhiteSpace::Normal,
+        WhiteSpace::PreWrap => exact_textflow::WhiteSpace::PreWrap,
+        WhiteSpace::Nowrap => exact_textflow::WhiteSpace::Nowrap,
+        WhiteSpace::PreLine => exact_textflow::WhiteSpace::PreLine,
+        WhiteSpace::Pre => exact_textflow::WhiteSpace::Pre,
+    };
     if !white_space.wraps() {
         return f32::INFINITY;
     }

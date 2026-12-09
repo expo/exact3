@@ -8,7 +8,7 @@ use contract_syntax::{Expr, Span, TemplatePart};
 
 mod ink;
 mod tint;
-use exact_kernel::generated::{symbol_role, SYMBOL_ROLES};
+use exact_kernel_style::generated::{symbol_role, SYMBOL_ROLES};
 pub(crate) use ink::symbol_ink;
 pub(crate) use tint::tints;
 
@@ -18,7 +18,7 @@ pub(crate) fn role_by_apple_name(sf: &str) -> Option<&'static str> {
     SYMBOL_ROLES
         .iter()
         .copied()
-        .find(|role| exact_kernel::generated::symbol(role).is_some_and(|s| s.0 == sf))
+        .find(|role| exact_kernel_style::generated::symbol(role).is_some_and(|s| s.0 == sf))
 }
 
 /// The role a literal source names by another spelling (`symbol:gear` is `settings`), or by its
@@ -143,8 +143,8 @@ pub(crate) fn aliases(e: &Expr, platform: &mut Vec<LowerError>) -> Vec<LowerErro
             }
             let token = sf.replace('.', "-");
             // A role by the same name draws everywhere, by its own Apple name.
-            let same =
-                symbol_role(sf).and_then(|r| Some((r, exact_kernel::generated::symbol(r)?.0)));
+            let same = symbol_role(sf)
+                .and_then(|r| Some((r, exact_kernel_style::generated::symbol(r)?.0)));
             let names = targets
                 .iter()
                 .map(|t| t.name.as_str())

@@ -18,7 +18,7 @@ crate-type = ["rlib"]
 contract-analyze = { path = "../analyze" }
 contract-syntax = { path = "../syntax" }
 contract-types = { path = "../types" }
-exact-kernel = { path = "../../kernel" }
+exact-kernel-style = { path = "../../kernel/style" }
 exact-svg-file = { path = "../../host/svg-file" }
 exact-plan = { path = "../../plan" }
 # The route table a warning matches locations against (`lower-replace-root`).
@@ -39,6 +39,7 @@ serde_json = "1.0"
 
 [dev-dependencies]
 # The account framing check counts the encoder's write-site work.
+exact-kernel = { path = "../../kernel" }
 exact-plan = { path = "../../plan", features = ["account-work"] }
 
 [build-dependencies]

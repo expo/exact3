@@ -108,7 +108,7 @@ pub(super) fn stacks(node: &Node) -> bool {
 fn without_box(
     attrs: &[contract_syntax::Attr],
     class: super::ClassRows<'_>,
-    is_box: impl Fn(exact_kernel::StyleMask) -> bool,
+    is_box: impl Fn(exact_kernel_style::StyleMask) -> bool,
     mut fallback: Expr,
 ) -> Expr {
     fn absent(value: &Expr, fallback: &Expr) -> Expr {
@@ -146,9 +146,9 @@ fn without_box(
         .unwrap_or_default();
     // Resolve longhands before testing presence: an inline shorthand can
     // clear a class's corner, and a longhand can replace part of a shorthand.
-    let mut seen = exact_kernel::StyleMask::default();
+    let mut seen = exact_kernel_style::StyleMask::default();
     for a in classed.iter().chain(attrs.iter()).rev() {
-        let mut written = exact_kernel::StyleMask::default();
+        let mut written = exact_kernel_style::StyleMask::default();
         for id in crate::tags::rows(a) {
             if !seen.has(id) && a.written {
                 written.set(id);
@@ -175,13 +175,13 @@ pub(super) fn column(
     let padding = without_box(
         row,
         class,
-        |w| exact_kernel::grouped::authored_row_box(w, false),
+        |w| exact_kernel_style::grouped::authored_row_box(w, false),
         super::mv("lines-padding-block", *span),
     );
     let padding = without_box(
         attrs,
         class,
-        exact_kernel::grouped::authored_subtitle_box,
+        exact_kernel_style::grouped::authored_subtitle_box,
         padding,
     );
     super::lines::subtitle(node, padding)

@@ -9,7 +9,7 @@
 //! `StyleId`s; `kernel/tables/schema.json` declares the rows.
 
 use crate::tags::AttrTarget;
-use exact_kernel::StyleId;
+use exact_kernel_style::StyleId;
 
 macro_rules! styles {
     ($(($name:literal, $source:literal, $target:expr),)*) => {
