@@ -660,7 +660,14 @@ fn product_in(package: &str, example: &str, plan: &[u8]) -> Map {
 
 fn measured_product_in(package: &str, example: &str, plan: &[u8]) -> (Map, u64) {
     let target = std::env::current_exe().unwrap();
-    let target = target.ancestors().nth(3).unwrap().to_path_buf();
+    let dir = target.parent().unwrap();
+    let profile =
+        if dir.ends_with("out") && dir.ancestors().nth(3).is_some_and(|p| p.ends_with("build")) {
+            dir.ancestors().nth(4).unwrap()
+        } else {
+            dir.parent().unwrap()
+        };
+    let target = profile.parent().unwrap().to_path_buf();
     let dir = target.join("link-map");
     std::fs::create_dir_all(&dir).unwrap();
     let map = dir.join(format!("{example}.map"));

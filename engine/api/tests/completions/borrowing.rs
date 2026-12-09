@@ -1,6 +1,109 @@
 use super::inventory::root;
+use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+
+fn wanted_hex(dep: &serde_json::Value) -> String {
+    dep[3]
+        .as_u64()
+        .unwrap()
+        .to_le_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn find_unit(build: &Path, name: &str, wanted: &str) -> PathBuf {
+    let hyphen = name.replace('_', "-");
+    let mut dirs = Vec::new();
+    for cand in [build.join(name), build.join(&hyphen)] {
+        if cand.is_dir() && !dirs.contains(&cand) {
+            dirs.push(cand);
+        }
+    }
+    let search = |pkg_dirs: &[PathBuf]| -> Vec<PathBuf> {
+        let mut hits = Vec::new();
+        for pkg in pkg_dirs {
+            for entry in std::fs::read_dir(pkg).into_iter().flatten().flatten() {
+                let unit = entry.path();
+                if std::fs::read_to_string(unit.join("fingerprint").join(format!("lib-{name}")))
+                    .is_ok_and(|hash| hash.trim() == wanted)
+                {
+                    hits.push(unit);
+                }
+            }
+        }
+        hits
+    };
+    let mut matches = search(&dirs);
+    if matches.is_empty() {
+        let all: Vec<PathBuf> = std::fs::read_dir(build)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_dir())
+            .collect();
+        matches = search(&all);
+    }
+    assert_eq!(
+        matches.len(),
+        1,
+        "resolve {name} from this test's Cargo fingerprint, never file recency"
+    );
+    matches.pop().unwrap()
+}
+
+fn resolve_fine(deps: &Path, names: &[&str]) -> (Vec<(String, PathBuf)>, BTreeSet<PathBuf>) {
+    let unit = deps.parent().unwrap();
+    let build = unit.parent().unwrap().parent().unwrap();
+    let test_fp = unit
+        .join("fingerprint")
+        .join("test-integration-test-completions.json");
+    let test: serde_json::Value = serde_json::from_slice(&std::fs::read(test_fp).unwrap()).unwrap();
+    let mut externs = Vec::new();
+    let mut queue = VecDeque::new();
+    let mut seen = BTreeSet::new();
+    let mut search_dirs = BTreeSet::new();
+    for &name in names {
+        let dep = test["deps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d[1].as_str() == Some(name))
+            .unwrap();
+        let dep_unit = find_unit(build, name, &wanted_hex(dep));
+        let hash = dep_unit.file_name().unwrap().to_str().unwrap();
+        let out = dep_unit.join("out");
+        let rlib = out.join(format!("lib{name}-{hash}.rlib"));
+        assert!(rlib.is_file(), "missing {}", rlib.display());
+        externs.push((name.to_string(), rlib));
+        search_dirs.insert(out);
+        if seen.insert(dep_unit.clone()) {
+            queue.push_back((dep_unit, name.to_string()));
+        }
+    }
+    while let Some((cur, cur_name)) = queue.pop_front() {
+        let fp_path = cur.join("fingerprint").join(format!("lib-{cur_name}.json"));
+        let Ok(bytes) = std::fs::read(&fp_path) else {
+            continue;
+        };
+        let fp: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        for dep in fp["deps"].as_array().into_iter().flatten() {
+            let Some(dep_name) = dep[1].as_str() else {
+                continue;
+            };
+            if dep_name == "build_script_build" {
+                continue;
+            }
+            let dep_unit = find_unit(build, dep_name, &wanted_hex(dep));
+            search_dirs.insert(dep_unit.join("out"));
+            if seen.insert(dep_unit.clone()) {
+                queue.push_back((dep_unit, dep_name.to_string()));
+            }
+        }
+    }
+    (externs, search_dirs)
+}
 
 fn rlib(deps: &Path, name: &str) -> PathBuf {
     let exe = std::env::current_exe().unwrap();
@@ -17,13 +120,7 @@ fn rlib(deps: &Path, name: &str) -> PathBuf {
         .iter()
         .find(|d| d[1].as_str() == Some(name))
         .unwrap();
-    let wanted: String = dependency[3]
-        .as_u64()
-        .unwrap()
-        .to_le_bytes()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let wanted = wanted_hex(dependency);
     let prefix = format!("{}-", name.replace('_', "-"));
     let matches: Vec<_> = std::fs::read_dir(&fingerprints)
         .unwrap()
@@ -81,24 +178,40 @@ pub fn probe(source: &str, name: &str, cfgs: &[String], run: bool) -> Output {
         ])
         .arg(&input)
         .arg("--out-dir")
-        .arg(&directory)
-        .arg("-L")
-        .arg(format!("dependency={}", deps.display()));
+        .arg(&directory);
     if !run {
         command.arg("--emit=metadata");
     }
     for cfg in cfgs {
         command.args(["--cfg", cfg]);
     }
-    for name in [
+    let extern_names = [
         "serde",
         "exact_scene",
         "exact_engine_api",
         "exact_image_api",
-    ] {
+    ];
+    if deps.ends_with("out") {
+        let (externs, search_dirs) = resolve_fine(&deps, &extern_names);
+        for dir in search_dirs {
+            command
+                .arg("-L")
+                .arg(format!("dependency={}", dir.display()));
+        }
+        for (crate_name, path) in externs {
+            command
+                .arg("--extern")
+                .arg(format!("{crate_name}={}", path.display()));
+        }
+    } else {
         command
-            .arg("--extern")
-            .arg(format!("{name}={}", rlib(&deps, name).display()));
+            .arg("-L")
+            .arg(format!("dependency={}", deps.display()));
+        for name in extern_names {
+            command
+                .arg("--extern")
+                .arg(format!("{name}={}", rlib(&deps, name).display()));
+        }
     }
     let compiled = command.output().unwrap();
     assert!(run || cfgs.is_empty());

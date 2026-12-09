@@ -124,13 +124,15 @@ pub fn bundle_in<G: Game>(
 /// Writes `bundle` as `<game>.shaders` beside the examples, where they read it,
 /// through a sibling renamed over it.
 pub fn beside_examples(game: &str, bundle: &[u8]) {
-    let examples = std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("examples");
+    let exe = std::env::current_exe().unwrap();
+    let dir = exe.parent().unwrap();
+    let profile =
+        if dir.ends_with("out") && dir.ancestors().nth(3).is_some_and(|p| p.ends_with("build")) {
+            dir.ancestors().nth(4).unwrap()
+        } else {
+            dir.parent().unwrap()
+        };
+    let examples = profile.join("examples");
     let path = examples.join(format!("{game}.shaders"));
     let part = examples.join(format!("{game}.shaders.{}", std::process::id()));
     std::fs::write(&part, bundle).unwrap();

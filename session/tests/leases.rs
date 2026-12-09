@@ -131,11 +131,15 @@ fn session_outside_the_app_records_its_explicit_app_and_refuses_the_seed() {
     )
     .unwrap();
     let real_app = app.canonicalize().unwrap().display().to_string();
-    let binary = std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .with_file_name("exact");
+    let exe = std::env::current_exe().unwrap();
+    let dir = exe.parent().unwrap();
+    let profile =
+        if dir.ends_with("out") && dir.ancestors().nth(3).is_some_and(|p| p.ends_with("build")) {
+            dir.ancestors().nth(4).unwrap()
+        } else {
+            dir.parent().unwrap()
+        };
+    let binary = profile.join("exact");
     let mut child = Command::new(binary)
         .arg("--session")
         .args([&app, &dir])
