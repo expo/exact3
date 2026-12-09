@@ -95,7 +95,7 @@ fn runner_refusals_are_ordered_standard_calls() {
                 strings: &strings,
                 router: None,
                 lists: None,
-                format: Some(exact_runner::formatting),
+                format: Some(exact_core_eval::formatting),
                 geometry: None,
                 slots: &[],
                 derives: &[],

@@ -963,7 +963,7 @@ pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
 
 /// The viewport resource is answered by the standalone document.
 pub(crate) fn platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> bool {
-    plan.str(row.source) == exact_runner::viewport::SOURCE
+    plan.str(row.source) == exact_plan_analysis::viewport::SOURCE
 }
 pub(crate) fn platforms(plan: &Plan) -> bool {
     plan.resources.iter().any(|r| platform(plan, r))
@@ -1021,7 +1021,7 @@ pub(crate) fn omit_unread_viewport(plan: &mut exact_plan::Plan) {
         .iter()
         .enumerate()
         .map(|(id, row)| {
-            if read.contains(&id) || plan.str(row.source) != exact_runner::viewport::SOURCE {
+            if read.contains(&id) || plan.str(row.source) != exact_plan_analysis::viewport::SOURCE {
                 let index = next;
                 next += 1;
                 Some(index)
@@ -1186,8 +1186,9 @@ component App
             headers: vec![],
             body: format!("{{\"status\":{status},\"verified\":true}}").into_bytes(),
         });
-        let error = exact_runner::runner::decode_source_reply(&compiled, ty, "getReply", answer)
-            .unwrap_err();
+        let error =
+            exact_data_seam::fetches::decode_source_reply(&compiled, ty, "getReply", answer)
+                .unwrap_err();
         assert!(
             matches!(error, exact_runner::DataError::Failed(code, _, _) if code.name() == "shape"),
             "{error:?}"

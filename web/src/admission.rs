@@ -292,7 +292,7 @@ pub(crate) fn account_sources(
     if matches!(contract::web_auth(manifest), Ok(Some(_))) {
         return Ok(());
     }
-    if let Some(name) = exact_runner::runner::account_source(plan) {
+    if let Some(name) = plan.account_call() {
         let range = plan
             .resources
             .iter()

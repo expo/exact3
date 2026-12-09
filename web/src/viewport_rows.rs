@@ -5,7 +5,7 @@ use super::{
     Plan, VIEWPORT_PLACEHOLDER_REFUSAL,
 };
 use exact_plan::TypeKind;
-use exact_runner::viewport_reads::Reads;
+use exact_plan_analysis::viewport_reads::Reads;
 
 // The data bake may stamp host answers as initial values and store readers.
 // Publish the viewport declarations the compiler supplied, then settle them
@@ -17,7 +17,7 @@ pub(crate) fn preserve_viewport_rows<T, E>(
     let declarations: std::collections::BTreeMap<_, _> = plan
         .resources
         .iter()
-        .filter(|row| plan.str(row.source) == exact_runner::viewport::SOURCE)
+        .filter(|row| plan.str(row.source) == exact_plan_analysis::viewport::SOURCE)
         .map(|row| (row.name, (row.initial, row.initial_args, row.reader)))
         .collect();
     let result = specialize(plan)?;
@@ -45,7 +45,7 @@ fn projected_viewport(plan: &Plan, reads: &Reads, gated: bool) -> bool {
 }
 
 fn sampled_fields(reads: &Reads) -> impl Iterator<Item = &'static str> + '_ {
-    exact_runner::viewport::FIELDS
+    exact_plan_analysis::viewport::FIELDS
         .iter()
         .copied()
         .filter(|name| reads.reads(name))
@@ -99,7 +99,7 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
     let projected = projected_viewport(plan, &all, !shared && gated_viewport(plan));
     let isolated = shared.then(|| declaration_reads(plan, row));
     let reads = isolated.as_ref().unwrap_or(&all);
-    let baked = exact_runner::viewport::Viewport::default();
+    let baked = exact_plan_analysis::viewport::Viewport::default();
     for f in plan.type_(row.ty).fields.iter() {
         let name = plan.str(plan.field(f).name);
         let sample = viewport_sample(name).ok_or_else(|| {

@@ -5,7 +5,7 @@ use crate::{
 };
 use exact_kernel::{style::theme, StyleId, StyleProps};
 use exact_plan::{BindingKind, Opcode, StrId, Value};
-use exact_runner::bridge;
+use exact_plan_kernel_helpers::bridge;
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},

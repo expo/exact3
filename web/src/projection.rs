@@ -58,7 +58,7 @@ pub(crate) struct Page {
     pub viewport_activation: bool,
     pub(crate) has_inline_script: bool,
     pub(crate) window_baked: bool,
-    pub viewport_reads: Option<exact_runner::viewport_reads::Reads>,
+    pub viewport_reads: Option<exact_plan_analysis::viewport_reads::Reads>,
     pub root_height: bool,
     pub drag_style: String,
     pub covered: bool,
@@ -507,7 +507,7 @@ pub(crate) fn project_plan<'p>(
 fn painted_viewport_reads(
     plan: &crate::plan::Plan,
     runner: &Runner<()>,
-) -> Result<exact_runner::viewport_reads::Reads, String> {
+) -> Result<exact_plan_analysis::viewport_reads::Reads, String> {
     use exact_runner::instance::InstanceStep;
     use std::collections::BTreeSet;
 
@@ -547,7 +547,7 @@ fn painted_viewport_reads(
         }
     }
     viewport_inputs(plan, &mut codes);
-    Ok(exact_runner::viewport_reads::Reads::of_codes(
+    Ok(exact_plan_analysis::viewport_reads::Reads::of_codes(
         plan, &codes, &handlers,
     ))
 }
@@ -587,8 +587,8 @@ fn viewport_empty_arms(
     active: &mut std::collections::BTreeSet<ArmsId>,
 ) -> Result<(), String> {
     use exact_plan::NodesRow;
-    use exact_runner::viewport::FIELDS;
-    use exact_runner::viewport_reads::Reads;
+    use exact_plan_analysis::viewport::FIELDS;
+    use exact_plan_analysis::viewport_reads::Reads;
     use std::collections::BTreeSet;
 
     let reads_viewport = |code| {
@@ -1325,7 +1325,7 @@ fn emit_checked(
                 })
                 .ok_or_else(|| unsupported("A baked row needs its item key"))?;
             let mut key = String::new();
-            exact_runner::agent::untyped_json(&item, &mut key);
+            exact_plan::value::untyped_json(&item, &mut key);
             let ordinal = occurrences.entry(key.clone()).or_insert(0);
             page.html.push_str(&format!(
                 "<div role=\"listitem\" aria-posinset=\"{}\" aria-setsize=\"{total}\" data-window-item=\"{}:{ordinal}\"",
@@ -1435,7 +1435,7 @@ fn styles(
         let declaration = if let Some(((_, value, _, _), binding)) =
             token.and_then(|token| Some((token, binding()?)))
         {
-            let tuples = (0..exact_runner::bridge::tuples(plan)).collect();
+            let tuples = (0..exact_plan_kernel_helpers::bridge::tuples(plan)).collect();
             crate::mode::leaf(
                 plan,
                 &binding,

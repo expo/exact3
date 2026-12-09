@@ -8,7 +8,7 @@ pub(super) fn text(value: &Value) -> Option<Option<String>> {
     };
     let text = match value {
         exact_plan::str_value!() if !value.text().contains('\0') => value.text().to_owned(),
-        Value::Number(n) => exact_runner::stdlib::format_number(*n),
+        Value::Number(n) => exact_core_eval::format_number(*n),
         Value::Bool(b) => b.to_string(),
         exact_plan::str_value!()
         | Value::Unit

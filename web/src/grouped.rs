@@ -291,7 +291,8 @@ fn fixed_length(plan: &Plan, node: &exact_plan::NodesRow, id: StyleId) -> Option
         styles
     } else {
         let mut styles = exact_kernel::StyleProps::default();
-        exact_runner::bridge::set_binding_style(&mut styles, &binding, &value, plan).ok()?;
+        exact_plan_kernel_helpers::bridge::set_binding_style(&mut styles, &binding, &value, plan)
+            .ok()?;
         styles
     };
     let declaration = crate::projection::styles::declaration(&styles, id, plan).ok()?;

@@ -370,7 +370,7 @@ impl Bake {
                     contents.insert(source.into(), parse(source)?);
                 }
                 let mut key = String::new();
-                exact_runner::instance::value_json(field(item, &reader.key)?, &mut key);
+                exact_data_seam::encoding::value_json(field(item, &reader.key)?, &mut key);
                 let children = contents[source].data(site);
                 rows.push(format!("[{key},{children}]"));
             }

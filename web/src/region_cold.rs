@@ -297,7 +297,7 @@ fn emit(
         }
     } else {
         let mut entry = String::new();
-        exact_runner::instance::value_json(
+        exact_data_seam::encoding::value_json(
             &top(runner.ok_or("Missing cold route settlement")?)?,
             &mut entry,
         );

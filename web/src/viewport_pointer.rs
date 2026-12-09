@@ -15,7 +15,8 @@ pub(crate) fn declared(plan: &exact_plan::Plan) -> bool {
 
 fn field(plan: &exact_plan::Plan, row: &exact_plan::ResourcesRow) -> Option<usize> {
     let ty = plan.type_(row.ty);
-    if plan.str(row.source) != exact_runner::viewport::SOURCE || ty.kind != TypeKind::Record {
+    if plan.str(row.source) != exact_plan_analysis::viewport::SOURCE || ty.kind != TypeKind::Record
+    {
         return None;
     }
     ty.fields
@@ -265,7 +266,9 @@ pub(crate) fn lower(plan: &mut exact_plan::Plan) -> Sheet {
             let render = |value: &Value| {
                 let mut patch = exact_kernel::StyleProps::default();
                 let (applied, names) = exact_kernel::style::theme::recorded(|| {
-                    exact_runner::bridge::set_binding_style(&mut patch, &binding, value, plan)
+                    exact_plan_kernel_helpers::bridge::set_binding_style(
+                        &mut patch, &binding, value, plan,
+                    )
                 });
                 // Compound declarations and themed values keep their original lowering.
                 applied.ok()?;
@@ -465,7 +468,7 @@ pub(crate) struct Subscriber {
 }
 
 pub(crate) fn subscriber(plan: &Plan) -> Option<Subscriber> {
-    use exact_runner::viewport_reads::{Constant, Reads};
+    use exact_plan_analysis::viewport_reads::{Constant, Reads};
 
     if !declared(plan) {
         return None;
