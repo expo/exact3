@@ -1,6 +1,7 @@
-//! One session on the panel (LLP 1231 D2, D4): the engine driven through its doors, the
+//! One session on a display (LLP 1231 D2, D4): the engine driven through its doors, the
 //! revision it published, and what only the host holds while that revision is shown,
-//! which is the focus, each scroller's offset and a field's text as typed.
+//! which is the focus, each scroller's offset and a field's text as typed. A keyboard to
+//! type on is in `typing`, and a pointer and a finger are in `pointer`.
 //!
 //! Input is aimed at the frame that was presented, and a revision is acknowledged only
 //! once its frame has been handed to the display.
@@ -8,7 +9,7 @@
 use crate::answer::{Answer, Mail, Mailbox, Typed};
 use crate::font;
 use crate::frame::{Frame, Picture, Rect};
-use crate::keys::{chord_matches, Key};
+use crate::keys::{chord_matches, Held, Key, Keys};
 use crate::paint::{field_value, paint, Painted, View};
 use crate::remote::{nearest, Direction};
 use exact_core_engine::{Capability, CoreEngine, DataPath, HostInputs, TerminalCompanion};
@@ -21,6 +22,11 @@ use exact_plan::{Plan, Value};
 use exact_scene::{flag, Kind, Snapshot};
 use std::collections::HashMap;
 use std::sync::Arc;
+
+mod pointer;
+mod typing;
+
+pub use pointer::TOUCH_SLOP;
 
 /// The app's own functions, which answer the sources its plan asks as calls.
 pub trait Calls {
@@ -126,6 +132,17 @@ pub struct Host<
     keyboard: Option<Keyboard>,
     /// The field the system's keyboard is up for.
     typing: Option<u32>,
+    /// Which keys the display's keyboard is, and the modifier keys held on it.
+    keys: Keys,
+    modifiers: u8,
+    /// The focus is shown: a key put it there, or moved since a pointer did.
+    ring: bool,
+    /// How far a finger may drift from where it came down and still tap, in pixels.
+    slop: f32,
+    /// The control the pointer's button went down on.
+    pressed: Option<u32>,
+    /// The finger on the display.
+    contact: Option<pointer::Contact>,
 }
 
 impl<C: Calls, H: Http> Host<C, H> {
@@ -194,6 +211,12 @@ where
             given: HashMap::new(),
             keyboard: None,
             typing: None,
+            keys: Keys::Panel,
+            modifiers: 0,
+            ring: true,
+            slop: TOUCH_SLOP,
+            pressed: None,
+            contact: None,
         };
         host.settle()?;
         Ok(host)
@@ -252,7 +275,12 @@ where
         self.engine.url()
     }
 
-    /// Lay the session out again for a panel of `size` pixels.
+    /// The size the session is laid out at, in pixels.
+    pub fn size(&self) -> (u32, u32) {
+        self.size
+    }
+
+    /// Lay the session out again for a display of `size` pixels.
     pub fn resize(&mut self, size: (u32, u32)) -> Result<(), String> {
         self.size = size;
         self.engine.resize(viewport(size));
@@ -408,13 +436,16 @@ where
         }
     }
 
-    /// Paint the session as it stands. The frame takes input once it is presented.
+    /// Paint the session as it stands. The frame takes input once it is presented. The
+    /// focus is shown where a key put it; where a pointer put it, only a field shows it.
     pub fn stage(&self) -> Painted {
+        let field = self.focus.filter(|&focus| self.editable(focus));
         paint(&View {
             snapshot: &self.snapshot,
             companion: &self.companion,
             scroll: &self.scroll,
-            focus: self.focus,
+            focus: self.focus.filter(|_| self.ring).or(field),
+            caret: field.filter(|_| self.keys == Keys::Keyboard),
             typed: &self.typed,
             pictures: &self.given,
             size: self.size,
@@ -466,22 +497,13 @@ where
 
     fn strike(&mut self, key: Key, repeat: bool) -> Result<After, String> {
         if let Some(name) = key.name() {
-            if let Some(button) = self.answers(name) {
+            if let Some(button) = self.answers(name, Held::default()) {
                 if !repeat && self.enabled(button) {
                     self.press(button)?;
                 }
                 return Ok(self.after());
             }
-            self.prevented = false;
-            let dialog = self
-                .companion
-                .open_modals
-                .last()
-                .and_then(|id| self.find(id));
-            self.engine
-                .dispatch_terminal_key(self.focus, dialog, name)?;
-            self.settle()?;
-            if self.prevented || self.closed {
+            if self.heard(name)? {
                 return Ok(self.after());
             }
         }
@@ -491,7 +513,7 @@ where
                 self.settle()?;
             }
             _ if repeat => {}
-            Key::Ok => match self.focus.filter(|&focus| self.enabled(focus)) {
+            Key::Ok => match self.live_focus() {
                 Some(field) if self.editable(field) => self.ask_keyboard(field),
                 Some(focus) => self.press(focus)?,
                 None => {}
@@ -502,6 +524,22 @@ where
             Key::Soft(_) => {}
         }
         Ok(self.after())
+    }
+
+    /// Let the page's `keydown` handlers hear a key, at the focus and up from it, or at
+    /// the open dialog. Says whether one kept the key with `preventDefault()`, or the app
+    /// closed.
+    fn heard(&mut self, name: &str) -> Result<bool, String> {
+        self.prevented = false;
+        let dialog = self
+            .companion
+            .open_modals
+            .last()
+            .and_then(|id| self.find(id));
+        self.engine
+            .dispatch_terminal_key(self.focus, dialog, name)?;
+        self.settle()?;
+        Ok(self.prevented || self.closed)
     }
 
     fn after(&self) -> After {
@@ -577,6 +615,15 @@ where
         keyboard(&title, text, Typed::into(field, self.mailbox.clone()));
     }
 
+    /// The focus, if the presented frame shows it and it is enabled: the control a key
+    /// acts on. A focus behind an open dialog, or one not yet shown, takes no key.
+    fn live_focus(&self) -> Option<u32> {
+        let controls = self.presented.iter().flat_map(|shown| &shown.controls);
+        let shown = |focus: u32| controls.clone().any(|control| control.node == focus);
+        self.focus
+            .filter(|&focus| self.enabled(focus) && shown(focus))
+    }
+
     fn editable(&self, node: u32) -> bool {
         let item = self.snapshot.item(node);
         item.is_some_and(|item| item.node.flags & flag::EDITABLE != 0)
@@ -587,11 +634,13 @@ where
         item.is_some_and(|item| item.node.flags & flag::DISABLED == 0)
     }
 
-    /// The first button presented whose `aria-keyshortcuts` names `key`, enabled or not:
-    /// a disabled one still takes its key. Ok on a focused button is that button's.
-    fn answers(&self, key: &str) -> Option<u32> {
+    /// The first button presented whose `aria-keyshortcuts` names `key` with the
+    /// modifiers `held`, enabled or not: a disabled one still takes its key. Enter and
+    /// Space on a focused button are that button's.
+    fn answers(&self, key: &str, held: Held) -> Option<u32> {
         let shown = self.presented.as_ref()?;
-        if key == "Enter" && self.focus.is_some_and(|focus| self.button(focus)) {
+        let presses = matches!(key, "Enter" | " ") && held.types();
+        if presses && self.focus.is_some_and(|focus| self.button(focus)) {
             return None;
         }
         let declares = |node: &u32| {
@@ -601,7 +650,7 @@ where
                 .unwrap_or("");
             chords
                 .split_ascii_whitespace()
-                .any(|chord| chord_matches(chord, key))
+                .any(|chord| chord_matches(chord, key, held))
         };
         let mut controls = shown.controls.iter().map(|control| control.node);
         controls.find(|node| self.button(*node) && declares(node))
@@ -652,9 +701,10 @@ where
         })
     }
 
-    /// The presented controls the arrows stop at, in paint order, each with its box. A
-    /// control with a key of its own is reached by that key, and is no stop.
-    fn stops(&self) -> Vec<(u32, Rect)> {
+    /// The presented controls the focus stops at, in paint order, each with its box. On
+    /// the panel a control with a key of its own is reached by that key and is no stop
+    /// for the arrows; `keyed` says whether such a control is a stop, as it is for Tab.
+    fn stops(&self, keyed: bool) -> Vec<(u32, Rect)> {
         let Some(shown) = self.presented.as_ref() else {
             return Vec::new();
         };
@@ -662,7 +712,7 @@ where
             let flags = self.snapshot.item(node).map_or(0, |item| item.node.flags);
             let takes =
                 flags & flag::DISABLED == 0 && flags & (flag::FOCUSABLE | flag::EDITABLE) != 0;
-            takes && !self.keyed(node)
+            takes && (keyed || !self.keyed(node))
         };
         let all: Vec<(u32, Rect)> = shown
             .controls
@@ -679,7 +729,7 @@ where
     /// view. From no focus it takes the first stop; from a container, the first stop in
     /// it. With no stop that way the focus stays, and up or down scrolls the page a line.
     fn step(&mut self, direction: Direction) {
-        let stops = self.stops();
+        let stops = self.stops(false);
         let shown = self.presented.as_ref();
         let boxed = |node: u32| {
             let controls = shown
@@ -705,15 +755,19 @@ where
             None => stops.first().map(|&(stop, _)| stop),
         };
         match (next, direction) {
-            (Some(next), _) => {
-                self.focus = Some(next);
-                self.stale = true;
-                self.reveal(next);
-            }
-            (None, Direction::Down) => self.scroll_by(font::LINE as f32),
-            (None, Direction::Up) => self.scroll_by(-(font::LINE as f32)),
+            (Some(next), _) => self.focus_by_key(next),
+            (None, Direction::Down) => self.scroll_by(|_| font::LINE as f32),
+            (None, Direction::Up) => self.scroll_by(|_| -(font::LINE as f32)),
             (None, _) => {}
         }
+    }
+
+    /// A key moved the focus to `node`: it is shown there and scrolled into view.
+    fn focus_by_key(&mut self, node: u32) {
+        self.focus = Some(node);
+        self.ring = true;
+        self.stale = true;
+        self.reveal(node);
     }
 
     /// Scroll each scroller above `node` the least that brings `node` into its port.
@@ -777,20 +831,33 @@ where
         });
     }
 
-    /// Scroll the presented frame's first scroller that can move by `by` pixels.
-    fn scroll_by(&mut self, by: f32) {
-        let scrollers = self
-            .presented
-            .as_ref()
-            .map(|painted| painted.scrollers.clone());
-        for scroller in scrollers.unwrap_or_default() {
-            let Some((_, port, content)) = self.port(scroller.node) else {
-                continue;
-            };
-            let before = self.offset(scroller.node);
-            self.scroll_to(scroller.node, before + by, port, content);
-            if self.offset(scroller.node) != before {
-                return;
+    /// Whether `scroller` can move `by` pixels: it is not at that end of its content.
+    fn room(&self, scroller: u32, by: f32) -> bool {
+        let Some((_, port, content)) = self.port(scroller) else {
+            return false;
+        };
+        let before = self.offset(scroller);
+        (before + by).clamp(0.0, (content - port).max(0.0)) != before
+    }
+
+    /// Move `scroller` by `by` pixels, as far as its content goes.
+    fn scroll_node(&mut self, scroller: u32, by: f32) {
+        if let Some((_, port, content)) = self.port(scroller) {
+            self.scroll_to(scroller, self.offset(scroller) + by, port, content);
+        }
+    }
+
+    /// Scroll the presented frame's first scroller that can move, by the pixels `by`
+    /// gives for its port's height.
+    fn scroll_by(&mut self, by: impl Fn(f32) -> f32) {
+        let shown = self.presented.as_ref();
+        let scrollers: Vec<u32> = shown
+            .map(|painted| painted.scrollers.iter().map(|s| s.node).collect())
+            .unwrap_or_default();
+        for scroller in scrollers {
+            let by = self.port(scroller).map_or(0.0, |(_, port, _)| by(port));
+            if self.room(scroller, by) {
+                return self.scroll_node(scroller, by);
             }
         }
     }

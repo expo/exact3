@@ -1,12 +1,12 @@
-//! A session on a Wayland surface (LLP 1231 D6): frames go to the compositor as shared
-//! memory, keys come from the seat's keyboard, and the loop sleeps until the display,
-//! a key or a timer needs it.
+//! A session on a Wayland surface (LLP 1231 D6, D12): frames go to the compositor as
+//! shared memory, at the density it prefers; keys, the pointer and fingers come from the
+//! seat; and the loop sleeps until the display, an input or a timer needs it.
 //!
 //! The host draws when the compositor asks for a frame and not before, so an app whose
 //! output is slowed or hidden draws at that pace.
 
 use crate::host::{After, Calls, Host, Http};
-use crate::keys::Key;
+use crate::keys::Held;
 use crate::panel;
 use exact_core_engine::{CoreEngine, DataPath};
 use std::io::{Read, Write};
@@ -16,11 +16,32 @@ use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 use wayland_client::globals::{registry_queue_init, GlobalListContents};
 use wayland_client::protocol::{
-    wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_registry, wl_seat, wl_shm, wl_shm_pool,
-    wl_surface,
+    wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_pointer, wl_registry, wl_seat, wl_shm,
+    wl_shm_pool, wl_surface, wl_touch,
 };
 use wayland_client::{delegate_noop, Connection, Dispatch, QueueHandle, WEnum};
+use wayland_protocols::wp::cursor_shape::v1::client::{
+    wp_cursor_shape_device_v1, wp_cursor_shape_manager_v1,
+};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+
+/// The pointer's first button (`BTN_LEFT` in `linux/input-event-codes.h`).
+const BUTTON: u32 = 0x110;
+
+/// What the seat reported, in the order it did, until the loop gives it to the session.
+enum Input {
+    /// The keys held as the keyboard arrived at the surface, or none as it left.
+    Held(Vec<u32>),
+    KeyDown(u32),
+    KeyUp(u32),
+    PointerDown(f32, f32),
+    PointerUp(f32, f32),
+    Wheel(f32, f32, f32),
+    TouchDown(i32, f32, f32),
+    TouchMove(i32, f32, f32),
+    TouchUp(i32),
+    TouchCancel,
+}
 
 /// Two buffers in one pool: one the compositor may still read, one to draw the next into.
 struct Buffers {
@@ -38,9 +59,22 @@ struct Surface {
     configured: bool,
     /// A frame is with the compositor, which has not yet asked for the next.
     waiting: bool,
-    keys: Vec<Key>,
+    /// How many buffer pixels the compositor prefers to each of the surface's, and how
+    /// many the frame it holds has.
+    scale: u32,
+    shown_scale: u32,
+    input: Vec<Input>,
+    /// The seat's devices, each while the seat has one.
+    keyboard: Option<wl_keyboard::WlKeyboard>,
+    mouse: Option<wl_pointer::WlPointer>,
+    touch: Option<wl_touch::WlTouch>,
+    /// Where the pointer is on the surface.
+    pointer: (f32, f32),
+    /// What gives the pointer its image, where the compositor has it.
+    shapes: Option<wp_cursor_shape_manager_v1::WpCursorShapeManagerV1>,
+    cursor: Option<wp_cursor_shape_device_v1::WpCursorShapeDeviceV1>,
     /// The key held down, by its code, and when it next repeats.
-    held: Option<(u32, Key, Instant)>,
+    held: Option<(u32, Instant)>,
     /// The compositor's repeat: how long a key is held before its first, and between each.
     repeat: Option<(Duration, Duration)>,
     closed: bool,
@@ -69,12 +103,15 @@ where
         .map_err(|e| refused("the display gave no globals", &e))?;
     let handle = queue.handle();
     let missing = |e| refused("the compositor lacks a global this host needs", &e);
+    // From version 6 the compositor says the density it prefers for the surface.
     let compositor: wl_compositor::WlCompositor =
-        globals.bind(&handle, 4..=4, ()).map_err(missing)?;
+        globals.bind(&handle, 4..=6, ()).map_err(missing)?;
     let shm: wl_shm::WlShm = globals.bind(&handle, 1..=1, ()).map_err(missing)?;
     let base: xdg_wm_base::XdgWmBase = globals.bind(&handle, 1..=1, ()).map_err(missing)?;
-    // A display with no seat shows the app and sends it no keys.
-    let _seat: Option<wl_seat::WlSeat> = globals.bind(&handle, 1..=5, ()).ok();
+    // A display with no seat shows the app and sends it no input. From version 3 a
+    // device that leaves the seat can be let go.
+    let _seat: Option<wl_seat::WlSeat> = globals.bind(&handle, 3..=5, ()).ok();
+    let shapes = globals.bind(&handle, 1..=1, ()).ok();
     let surface = compositor.create_surface(&handle, ());
     let shell = base.get_xdg_surface(&surface, &handle, ());
     let window = shell.get_toplevel(&handle, ());
@@ -111,7 +148,15 @@ where
         asked: None,
         configured: false,
         waiting: false,
-        keys: Vec::new(),
+        scale: 1,
+        shown_scale: 1,
+        input: Vec::new(),
+        keyboard: None,
+        mouse: None,
+        touch: None,
+        pointer: (0.0, 0.0),
+        shapes,
+        cursor: None,
         held: None,
         repeat: None,
         closed: false,
@@ -119,15 +164,10 @@ where
     let lost = |e: &dyn std::fmt::Display| format!("the Wayland display was lost: {e}");
     loop {
         if state.configured && !state.waiting {
-            if let Some(size) = state
-                .asked
-                .take()
-                .filter(|&size| Some(size) != state.size())
-            {
+            if let Some(size) = state.asked.take().filter(|&size| size != host.size()) {
                 host.resize(size)?;
-                state.buffers = None;
             }
-            if host.stale() {
+            if host.stale() || state.scale != state.shown_scale {
                 state.show(host, &handle)?;
             }
         }
@@ -137,7 +177,7 @@ where
         let timer = host.deadline().map(|at| (at - now).max(0.0));
         let repeat = state
             .held
-            .map(|(_, _, at)| at.saturating_duration_since(Instant::now()).as_secs_f64() * 1000.0);
+            .map(|(_, at)| at.saturating_duration_since(Instant::now()).as_secs_f64() * 1000.0);
         let left = match (timer, repeat) {
             (Some(timer), Some(repeat)) => Some(timer.min(repeat)),
             (timer, repeat) => timer.or(repeat),
@@ -178,32 +218,38 @@ where
         if state.closed {
             return Ok(After::Close);
         }
-        let mut struck: Vec<(Key, bool)> = Vec::new();
-        struck.extend(
-            std::mem::take(&mut state.keys)
-                .into_iter()
-                .map(|key| (key, false)),
-        );
-        if let (Some((_, key, at)), Some((_, every))) = (state.held.as_mut(), state.repeat) {
-            if *at <= Instant::now() {
-                struck.push((*key, true));
+        let mut after = After::Stay;
+        for input in std::mem::take(&mut state.input) {
+            match input {
+                Input::Held(codes) => host.keys_held(&codes),
+                Input::KeyDown(code) => after = host.key_down(code, false)?,
+                Input::KeyUp(code) => host.key_up(code),
+                Input::PointerDown(x, y) => host.pointer_down(x, y)?,
+                Input::PointerUp(x, y) => host.pointer_up(x, y)?,
+                Input::Wheel(x, y, dy) => host.wheel(x, y, dy)?,
+                Input::TouchDown(id, x, y) => host.touch_down(id, x, y),
+                Input::TouchMove(id, x, y) => host.touch_move(id, x, y)?,
+                Input::TouchUp(id) => host.touch_up(id)?,
+                Input::TouchCancel => host.touch_cancel(),
+            }
+            if after != After::Stay {
+                break;
+            }
+        }
+        if let (Some((code, at)), Some((_, every))) = (state.held.as_mut(), state.repeat) {
+            if after == After::Stay && *at <= Instant::now() {
+                after = host.key_down(*code, true)?;
                 *at = Instant::now() + every;
             }
         }
-        for (key, repeated) in struck {
-            let after = match repeated {
-                true => host.repeat(key)?,
-                false => host.key(key)?,
-            };
-            match after {
-                After::Stay => {}
-                // In the background the app keeps running; with no interface to ask, it ends.
-                After::Leave
-                    if panel::socket()
-                        .and_then(|socket| panel::leave(&socket))
-                        .is_ok() => {}
-                after => return Ok(after),
-            }
+        match after {
+            After::Stay => {}
+            // In the background the app keeps running; with no interface to ask, it ends.
+            After::Leave
+                if panel::socket()
+                    .and_then(|socket| panel::leave(&socket))
+                    .is_ok() => {}
+            after => return Ok(after),
         }
         // What arrived from other threads is delivered, then a timer that is due runs.
         host.settle()?;
@@ -234,7 +280,10 @@ impl Surface {
         CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
     {
         let painted = host.stage();
-        let size = (painted.frame.width, painted.frame.height);
+        // A denser display is given each pixel as a square of its own pixels.
+        let dense = (self.scale > 1).then(|| painted.frame.scaled(self.scale));
+        let frame = dense.as_ref().unwrap_or(&painted.frame);
+        let size = (frame.width, frame.height);
         let bytes = (size.0 * size.1 * 4) as usize;
         if self.size() != Some(size) {
             let fd: OwnedFd =
@@ -269,15 +318,12 @@ impl Surface {
         let Some(free) = buffers.each.iter().position(|(_, held)| !held) else {
             return Ok(());
         };
-        let pixels: Vec<u8> = painted
-            .frame
-            .pixels
-            .iter()
-            .flat_map(|p| p.to_le_bytes())
-            .collect();
+        let pixels: Vec<u8> = frame.pixels.iter().flat_map(|p| p.to_le_bytes()).collect();
         let written = buffers.file.write_all_at(&pixels, (free * bytes) as u64);
         written.map_err(|e| format!("the frame could not be written: {e}"))?;
         buffers.each[free].1 = true;
+        self.surface.set_buffer_scale(self.scale as i32);
+        self.shown_scale = self.scale;
         self.surface.attach(Some(&buffers.each[free].0), 0, 0);
         self.surface
             .damage_buffer(0, 0, size.0 as i32, size.1 as i32);
@@ -301,7 +347,23 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Surface {
 }
 
 delegate_noop!(Surface: ignore wl_compositor::WlCompositor);
-delegate_noop!(Surface: ignore wl_surface::WlSurface);
+delegate_noop!(Surface: ignore wp_cursor_shape_manager_v1::WpCursorShapeManagerV1);
+delegate_noop!(Surface: ignore wp_cursor_shape_device_v1::WpCursorShapeDeviceV1);
+
+impl Dispatch<wl_surface::WlSurface, ()> for Surface {
+    fn event(
+        state: &mut Self,
+        _: &wl_surface::WlSurface,
+        event: wl_surface::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_surface::Event::PreferredBufferScale { factor } = event {
+            state.scale = factor.max(1) as u32;
+        }
+    }
+}
 delegate_noop!(Surface: ignore wl_shm::WlShm);
 delegate_noop!(Surface: ignore wl_shm_pool::WlShmPool);
 
@@ -391,20 +453,61 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for Surface {
 
 impl Dispatch<wl_seat::WlSeat, ()> for Surface {
     fn event(
-        _: &mut Self,
+        state: &mut Self,
         seat: &wl_seat::WlSeat,
         event: wl_seat::Event,
         _: &(),
         _: &Connection,
         handle: &QueueHandle<Self>,
     ) {
-        if let wl_seat::Event::Capabilities {
+        let wl_seat::Event::Capabilities {
             capabilities: WEnum::Value(has),
         } = event
-        {
-            if has.contains(wl_seat::Capability::Keyboard) {
-                seat.get_keyboard(handle, ());
+        else {
+            return;
+        };
+        // A seat's devices come and go, and say so each time: one object is held for
+        // each device while the seat has it, so no key or press is heard twice.
+        match (
+            has.contains(wl_seat::Capability::Keyboard),
+            state.keyboard.take(),
+        ) {
+            (true, held) => {
+                state.keyboard = held.or_else(|| Some(seat.get_keyboard(handle, ())));
             }
+            (false, Some(gone)) => {
+                gone.release();
+                state.held = None;
+                state.input.push(Input::Held(Vec::new()));
+            }
+            (false, None) => {}
+        }
+        match (
+            has.contains(wl_seat::Capability::Pointer),
+            state.mouse.take(),
+        ) {
+            (true, None) => {
+                let pointer = seat.get_pointer(handle, ());
+                let shapes = state.shapes.as_ref();
+                state.cursor = shapes.map(|shapes| shapes.get_pointer(&pointer, handle, ()));
+                state.mouse = Some(pointer);
+            }
+            (true, held) => state.mouse = held,
+            (false, Some(gone)) => {
+                if let Some(cursor) = state.cursor.take() {
+                    cursor.destroy();
+                }
+                gone.release();
+            }
+            (false, None) => {}
+        }
+        match (has.contains(wl_seat::Capability::Touch), state.touch.take()) {
+            (true, held) => state.touch = held.or_else(|| Some(seat.get_touch(handle, ()))),
+            (false, Some(gone)) => {
+                gone.release();
+                state.input.push(Input::TouchCancel);
+            }
+            (false, None) => {}
         }
     }
 }
@@ -419,23 +522,23 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Surface {
         _: &QueueHandle<Self>,
     ) {
         // A key is its Linux code, whatever the keymap prints on it: the panel's buttons
-        // are those codes.
+        // are those codes, and a keyboard is read as a US one (D10).
         match event {
             wl_keyboard::Event::Key {
                 key: code,
                 state: WEnum::Value(wl_keyboard::KeyState::Pressed),
                 ..
             } => {
-                let Some(key) = Key::of_code(code) else {
-                    return;
-                };
-                state.keys.push(key);
-                state.held = state
-                    .repeat
-                    .map(|(first, _)| (code, key, Instant::now() + first));
+                state.input.push(Input::KeyDown(code));
+                // A modifier does not repeat, and does not end the repeat of the key held.
+                if Held::bit(code).is_none() {
+                    let first = state.repeat.map(|(first, _)| first);
+                    state.held = first.map(|first| (code, Instant::now() + first));
+                }
             }
             wl_keyboard::Event::Key { key: code, .. } => {
-                if state.held.is_some_and(|(held, _, _)| held == code) {
+                state.input.push(Input::KeyUp(code));
+                if state.held.is_some_and(|(held, _)| held == code) {
                     state.held = None;
                 }
             }
@@ -446,8 +549,84 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Surface {
                     (first, Duration::from_secs_f64(1.0 / f64::from(rate)))
                 });
             }
-            wl_keyboard::Event::Leave { .. } => state.held = None,
+            wl_keyboard::Event::Enter { keys, .. } => {
+                let code =
+                    |bytes: &[u8]| u32::from_ne_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+                state
+                    .input
+                    .push(Input::Held(keys.chunks_exact(4).map(code).collect()));
+            }
+            wl_keyboard::Event::Leave { .. } => {
+                state.held = None;
+                state.input.push(Input::Held(Vec::new()));
+            }
             _ => {}
         }
+    }
+}
+
+impl Dispatch<wl_pointer::WlPointer, ()> for Surface {
+    fn event(
+        state: &mut Self,
+        _: &wl_pointer::WlPointer,
+        event: wl_pointer::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let (x, y) = state.pointer;
+        match event {
+            wl_pointer::Event::Enter {
+                serial,
+                surface_x,
+                surface_y,
+                ..
+            } => {
+                state.pointer = (surface_x as f32, surface_y as f32);
+                // The pointer has no image over a surface until the surface gives it one.
+                if let Some(cursor) = &state.cursor {
+                    cursor.set_shape(serial, wp_cursor_shape_device_v1::Shape::Default);
+                }
+            }
+            wl_pointer::Event::Motion {
+                surface_x,
+                surface_y,
+                ..
+            } => state.pointer = (surface_x as f32, surface_y as f32),
+            wl_pointer::Event::Button {
+                button: BUTTON,
+                state: WEnum::Value(pressed),
+                ..
+            } => state.input.push(match pressed {
+                wl_pointer::ButtonState::Pressed => Input::PointerDown(x, y),
+                _ => Input::PointerUp(x, y),
+            }),
+            // The wheel's turn is a length on the surface, down when positive.
+            wl_pointer::Event::Axis {
+                axis: WEnum::Value(wl_pointer::Axis::VerticalScroll),
+                value,
+                ..
+            } => state.input.push(Input::Wheel(x, y, value as f32)),
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<wl_touch::WlTouch, ()> for Surface {
+    fn event(
+        state: &mut Self,
+        _: &wl_touch::WlTouch,
+        event: wl_touch::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        state.input.push(match event {
+            wl_touch::Event::Down { id, x, y, .. } => Input::TouchDown(id, x as f32, y as f32),
+            wl_touch::Event::Motion { id, x, y, .. } => Input::TouchMove(id, x as f32, y as f32),
+            wl_touch::Event::Up { id, .. } => Input::TouchUp(id),
+            wl_touch::Event::Cancel => Input::TouchCancel,
+            _ => return,
+        });
     }
 }

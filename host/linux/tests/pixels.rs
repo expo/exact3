@@ -143,3 +143,18 @@ fn seeded_a_page_drawn_differently_is_refused() {
         );
     }
 }
+
+/// A denser display is given each pixel as a square of its own (D12): no pixel of the
+/// frame is blended with its neighbour.
+#[test]
+fn a_denser_display_shows_each_pixel_as_a_square() {
+    let frame = painted(&source("round-clip"), (200, 120));
+    let dense = frame.scaled(3);
+    assert_eq!((dense.width, dense.height), (600, 360));
+    for y in 0..360 {
+        for x in 0..600 {
+            assert_eq!(dense.pixel(x, y), frame.pixel(x / 3, y / 3), "at {x}, {y}");
+        }
+    }
+    assert_eq!(frame.scaled(1).pixels, frame.pixels);
+}

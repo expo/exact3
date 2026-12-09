@@ -24,7 +24,8 @@ exact-scene = { path = "../../scene", features = ["kernel"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1.1", features = ["event", "fs", "time"] }
 wayland-client = "0.31"
-wayland-protocols = { version = "0.32", features = ["client"] }
+# `staging` and `unstable` hold the protocol that gives the pointer its image.
+wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
 
 [dev-dependencies]
 contract = { path = "../../contract/cli" }

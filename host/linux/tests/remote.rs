@@ -2,7 +2,7 @@
 //! remote to (`host/painted/src/presenter/remote_tests.rs`): the same pages, the same
 //! keys, the same focus after each.
 mod support;
-use exact_linux::{After, Direction, Host, Key};
+use exact_linux::{After, Direction, Held, Host, Key};
 use support::{key, text};
 
 /// Buttons placed by hand: `x` is right of `a` in its row, `y` is nearer but below the
@@ -288,17 +288,24 @@ fn escape_that_nothing_answers_closes_the_app() {
 
 #[test]
 fn chords_are_arias_spelling_matched_as_the_web_matches_them() {
+    let none = Held::default();
     use exact_linux::keys::chord_matches;
-    assert!(!chord_matches("Control+V", "v"), "no modifier is held");
-    assert!(chord_matches("+", "+"));
-    assert!(chord_matches("Plus", "+"));
-    assert!(chord_matches("F13", "F13"));
-    assert!(chord_matches("F24", "F24"));
-    assert!(!chord_matches("F36", "F36"));
-    assert!(chord_matches("Space", " "));
-    assert!(chord_matches("B", "b"), "the key is compared without case");
-    assert!(!chord_matches("Hyper+K", "k"));
-    assert!(!chord_matches("Volume", "Volume"));
+    assert!(
+        !chord_matches("Control+V", "v", none),
+        "no modifier is held"
+    );
+    assert!(chord_matches("+", "+", none));
+    assert!(chord_matches("Plus", "+", none));
+    assert!(chord_matches("F13", "F13", none));
+    assert!(chord_matches("F24", "F24", none));
+    assert!(!chord_matches("F36", "F36", none));
+    assert!(chord_matches("Space", " ", none));
+    assert!(
+        chord_matches("B", "b", none),
+        "the key is compared without case"
+    );
+    assert!(!chord_matches("Hyper+K", "k", none));
+    assert!(!chord_matches("Volume", "Volume", none));
 }
 
 /// The cases above hold the search to its rules: a search that takes the stop whose

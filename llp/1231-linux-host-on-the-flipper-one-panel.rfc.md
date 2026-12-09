@@ -5,7 +5,7 @@
 **Systems:** the Linux host (`host/linux`, crate `exact-linux`) and its first app (`apps/panel-monitor`)
 **Scope:** `rules/DEFERRED.md` defers Linux app hosts, and that line stays. This is code contributed ahead of the line's removal, for use when it is removed; no beta lane depends on it.
 **Governs:** `host/linux/`, `apps/panel-monitor/`, `loop/tables/units/linux-host.toml`, `loop/tables/units/panel-monitor.toml`
-**Related:** LLP 1172.023 (the painted host; step 9, the desktop window); LLP 1211 (the terminal host, whose engine doors this host uses); LLP 1115.001.003 (D3, D4: a device with no pointer); LLP 1177.010 (W1 to W10); LLP 1207 (D8, scope); P1, P9, P12, P13, P18
+**Related:** LLP 1172.023 (the painted host; step 9, the desktop window); LLP 1211 (the terminal host, whose engine doors this host uses); LLP 1115.001.003 (D3, D4: a device with no pointer); LLP 1015 (exact2's Linux host, whose key map and input cases this host takes); LLP 1177.010 (W1 to W10); LLP 1207 (D8, scope); P1, P9, P11, P12, P13, P18
 
 ## Properties
 
@@ -19,15 +19,20 @@
 | `1231/late-answer` | An app function's answer given later, from another thread, reaches the page, and one dropped without being given fails its call (D8). | `cargo test -p exact-linux --test answers` | holds |
 | `1231/keyboard` | Ok on a field asks the system's keyboard and types what it gives, and the requests are in the system interface's own form (D8). | `cargo test -p exact-linux --test keyboard` | holds |
 | `1231/pictures` | An image shows the picture the app gives for its source, a new one replaces it, and the app is not asked for an image that is gone (D9). | `cargo test -p exact-linux --test pictures` | holds |
+| `1231/typing` | A keyboard's keys type into the focused field, move the focus with Tab, press with Enter and Space, and answer a button's chord with exactly its modifiers, on exact2's keyboard cases (D10). | `cargo test -p exact-linux --test typing` | holds |
+| `1231/pointer` | A click presses the topmost control it went down and came up on, a tap may drift within the slop, a pan scrolls and presses nothing, and the wheel moves the innermost scroller that can move, on exact2's touch cases (D11). | `cargo test -p exact-linux --test pointer` | holds |
+| `1231/scale` | A denser display is given each pixel of the frame as a square of its own pixels (D12). | `cargo test -p exact-linux --test pixels a_denser_display_shows_each_pixel_as_a_square` | holds |
 | `1231/monitor` | The System Monitor runs on the panel from Contract source and the machine's own files (D7). | `cargo test -p panel-monitor` | holds |
 
 ## Summary
 
 The Flipper One is a Linux computer with a 256 by 144 pixel greyscale panel, a D-pad, a Back key and five soft keys, and no pointer. Its system interface hosts each app as an ordinary Wayland client on an output of the app's own, reads the app's frames from that output and sends the app its keys as a keyboard's.
 
-This document adds a Linux host for that panel. One session's scene is painted by the CPU into a frame of whole pixels, shown on a Wayland surface or kept as a frame with no display. The host is small because the panel asks little: no pointer, no antialiasing, one bitmap font, no input method.
+This document adds a Linux host for that panel. One session's scene is painted by the CPU into a frame of whole pixels, shown on a Wayland surface or kept as a frame with no display. The host is small because the panel asks little: no antialiasing, one bitmap font, no input method.
 
-It is the first slice of Linux, not the desktop window of LLP 1172.023 step 9, which stays as that document plans it. The two share the engine's doors and the scene's reader. A desktop window adds what the panel does not need: a pointer, a text stack with shaping, an accessibility tree, text editing and a GPU renderer.
+The host also takes what any Linux display gives beside the panel's buttons: a keyboard to type on (D10), a pointer and a finger (D11), and a display denser than one pixel to a pixel (D12). These are the same for a panel, a kiosk and a window, so one host holds them.
+
+It is the first slice of Linux, not the desktop window of LLP 1172.023 step 9, which stays as that document plans it. The two share the engine's doors and the scene's reader. A desktop window adds what this host does not have: a text stack with shaping, an accessibility tree, text editing with a caret that moves and a selection, and a GPU renderer.
 
 ## 1. What the panel gives an app
 
@@ -63,7 +68,7 @@ These are the system interface's own rules, from its guide to writing an app (`d
   - A held key repeats at the compositor's rate. A repeat is not a press: an arrow keeps moving the focus, and a button, Enter, Back and Escape act once for one hold.
   - Back dismisses an open dialog, else goes back one entry, else reports that the app should leave for the background. Escape that nothing answers dismisses an open dialog, else closes the app.
 - **D5. Text.** One strike of one bitmap font, the public-domain font the panel's interface sets a selected row in, drawn at 16 CSS pixels with an 18 pixel line. Another font size is shown at the nearest whole multiple. The font is a BDF file compiled to a table at build (P18). One line breaker answers layout's measurement and breaks the painter's lines, so a measured line is the painted line.
-- **D6. The surface.** The frame goes to the compositor as shared memory (`wl_shm`, `xdg-shell`), two buffers in one pool. The host draws when the compositor asks for a frame and not before, so an app whose output is slowed or hidden draws at that pace. A key is its Linux key code, whatever the keymap prints on it, since the panel's buttons are those codes. The binary links no C library but the system's.
+- **D6. The surface.** The frame goes to the compositor as shared memory (`wl_shm`, `xdg-shell`), two buffers in one pool. The host draws when the compositor asks for a frame and not before, so an app whose output is slowed or hidden draws at that pace. A key is its Linux key code, whatever the keymap prints on it, since the panel's buttons are those codes. A seat's devices come and go, and the host holds one object for each while the seat has it, so no key or press is heard twice. The binary links no C library but the system's.
 - **D7. The first app.** `apps/panel-monitor` is the panel's System Monitor: a menu and four pages, readings from `/proc` and `/sys` through one Rust function, a timer that reads them each second, two graphs of the last two minutes that the app draws as pictures (D9), and the soft keys' labels as buttons. Its plan is compiled at build, so the binary holds no Contract compiler.
 - **D8. What arrives from outside a turn.**
   - An app function answers a call at once, or keeps the answer and gives it later from any thread. A function that waits for a device, a child process or the network does not hold the panel: it draws and takes keys meanwhile. An answer dropped without being given fails its call (`1231/late-answer`).
@@ -72,17 +77,37 @@ These are the system interface's own rules, from its guide to writing an app (`d
   - The requests an app makes of the system interface (the background, the keyboard) are HTTP's form over the socket in `FLIPCTL_SOCKET`. An app started outside the interface has no socket: Back at its first screen ends it, and a field's keyboard is put away with nothing.
 - **D9. Pictures.** A session boots with the links that admit images. An image reaches the host as a box and the name of its source, and the app gives the picture for a source: pixels as scene colours, drawn over the box with each of the box's pixels taking the picture's nearest, so a picture the size of its box is drawn pixel for pixel. An app that draws (a graph, a spectrum, a camera's frame) wakes the loop when it has a new picture; the session asks for it as it settles, and a source that gives nothing keeps its last (`1231/pictures`).
 
+- **D10. A keyboard to type on.**
+  - A session says which keys its display's keyboard is: the panel's buttons (D4), which is how it boots, or a keyboard. Both arrive as Linux key codes.
+  - A keyboard's key is named by the US key map copied from exact2's Linux host (`host/linux/src/keymap.rs`), with Shift as held. The modifiers are tracked by their own key codes, each side apart, so the names do not depend on the compositor's keymap. The keys held as the keyboard arrives at the app count, and all are let go as it leaves.
+  - A key goes, in order, to: a shown button whose `aria-keyshortcuts` names the chord with exactly the modifiers held; the page's `keydown` handlers; the key's default. A field keeps its typing: while the focus is in one, only Escape or a chord with Control or Meta is a button's. Enter and Space on a focused button are that button's and no other's chord.
+  - The defaults are the web's. Tab moves the focus to the next stop in the page's order and Shift+Tab to the one before, around the ends, and scrolls it into view; a button with a key of its own is a stop here, as it is not for the panel's arrows. A key that types joins the focused field's text at its end, and Backspace takes the last character. Enter and Space press the focused control, once for one hold. Escape dismisses an open dialog and otherwise does nothing: a window does not close on it. The Back key, and Alt with the left arrow, go one step back. The arrows scroll a line, Page Up and Page Down a port less a line, Home and End to the content's ends.
+  - A field that takes each key as it is typed shows a caret at its text's end, and a text longer than the field is moved left to show it. On the panel the system's keyboard types (D8), and a field shows none.
+  - The focus is shown where a key put it. A focus a pointer or a finger placed is not shown until a key is struck, but on a field, which always shows it.
+  - The checks are exact2's keyboard and shortcut cases (`1231/typing`). The same key codes on the panel's keys type nothing, which is the seeded case.
+- **D11. A pointer and a finger.**
+  - Both are aimed at the frame presented, as keys are (D2): the topmost control the frame shows at a point takes them, and behind an open dialog nothing does.
+  - The pointer's button going down moves the focus to the control under it, or from everything when there is none; a disabled control leaves the focus where it is. The control is pressed when the button comes up still on it.
+  - A finger is a tap while it stays within the slop of where it came down, 8 pixels, which is Android's. A tap focuses and presses at its lift, and a drift that leaves the control inside the slop is still that control's tap. Past the slop the finger pans: the innermost scroller under where it came down that can move that way follows the finger from there, and the lift presses nothing.
+  - The wheel moves the innermost scroller under the pointer that can move that way, so a scroller at its end hands the turn to the one around it.
+  - With the panel's keys a press on a field puts the system's keyboard up (D8); with a keyboard to type on, it only takes the focus.
+  - The checks are exact2's touch cases (`1231/pointer`). A slop of none is the seeded case: a drifting tap then presses nothing.
+- **D12. A denser display.** The session is laid out and painted in the surface's own pixels. Where the compositor prefers more buffer pixels to each (`wl_surface.preferred_buffer_scale`), the frame is given with each pixel repeated as a square of that side, so an edge stays hard (`1231/scale`). The pointer's image is asked of the compositor by name (`cursor-shape-v1`).
+
 ## 3. What does not hold yet
 
 Each is a limit of this slice, stated so that no reader assumes otherwise.
 
 - **Run on a device.** The host has not run on a Flipper One, nor under its system interface.
-- **The surface has no check in the gate.** `wayland.rs` is compiled on Linux only. It is type-checked for Linux and has been run by hand under a headless compositor, with keys pressed by Linux key code through a virtual keyboard; no unit runs it.
+- **The surface has no check in the gate.** `wayland.rs` is compiled on Linux only. It is type-checked for Linux and has been run by hand under a headless compositor, with keys pressed by Linux key code through a virtual keyboard, the pointer moved and pressed through a virtual pointer, and the output set to twice the density; no unit runs it. A finger has not been run on a display: that compositor has no virtual touch device.
 - **Pictures from files.** The host decodes no image file: an app gives each picture as pixels. An SVG is laid out and not drawn, and a canvas node is laid out and not drawn.
 - **Paint.** `overflow="hidden"` on a box that does not scroll publishes no clip, and a dashed border is drawn solid: `pixels.rs` lists both pages as awaited, and each must differ until it is fixed. Opacity multiplies each paint's alpha, which is group opacity only where nothing in the group overlaps. Of nested rounded clips only the nearest rounds.
-- **Text.** One font and one weight, ASCII only. A field's Return is not sent: text typed on the system's keyboard reaches the page's `input` handler and no `submit`.
+- **Text.** One font and one weight, ASCII only. A field's Return is not sent: text typed reaches the page's `input` handler and no `submit`.
+- **Typing.** A keyboard is read as a US keyboard whatever keymap the compositor holds, and there is no input method. A field is typed at its end: the caret does not move, and there is no selection and no clipboard. A `keydown` handler is given the key's name and not the modifiers held.
 - **Streams.** A stream is a call answered when there is more, which the page asks again. The answer can now come later; no app here streams yet.
-- **Input.** No horizontal scrolling and no pointer. No `tabindex` reaches the host from the engine: a box with `tabindex=0` is no stop, and a button with `tabindex=-1` would be one but for the rule of D4. A key's release reaches no page: the engine has a door for `keydown` and none for `keyup`. A `keydown` handler cannot tell a repeat from a press.
+- **Input.** No horizontal scrolling. No `tabindex` reaches the host from the engine: a box with `tabindex=0` is no stop, and a button with `tabindex=-1` would be one but for the rule of D4. A key's release reaches no page: the engine has a door for `keydown` and none for `keyup`. A `keydown` handler cannot tell a repeat from a press.
+- **Pointer and touch.** Only the pointer's first button is read, and nothing is told that the pointer is over it. One finger is followed, and a scroller stops where the finger lifts. A control is hit by its box: a box that takes no input does not shield a control painted under it. Where the compositor lacks `cursor-shape-v1` the pointer keeps the image it came with.
+- **Density.** A display is served at a whole multiple; a fraction is left to the compositor to scale.
 - **Controls the engine does not size.** A checkbox, radio, switch, select or range is refused by the engine's admission in every configuration. A page says the panel's own settings rows with a button and its `keydown` handler, which `session.rs` holds (`a_settings_row_changes_its_value_with_left_and_right`).
 - **Building.** A session boots with links that admit any plan, which links the evaluator and the style parser. A product's own links, an HTTP carrier, and packaging as the interface's app bundle are not built.
 - **Work law (W10).** `1231/frame-work` counts the walk at three sizes; no seeded walk that does more is kept.

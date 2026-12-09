@@ -65,7 +65,7 @@ pub fn opaque(rgba: u32) -> u32 {
 
 /// `rgba` with its alpha scaled by `alpha` of 255.
 pub fn faded(rgba: u32, alpha: u32) -> u32 {
-    rgba & !0xff | (rgba & 0xff) * alpha / 255
+    (rgba & !0xff) | ((rgba & 0xff) * alpha / 255)
 }
 
 /// Each corner's horizontal and vertical radius in whole pixels: top left, top right,
@@ -325,6 +325,27 @@ impl Frame {
                 let rgba = picture.pixels[(from * picture.width + across) as usize];
                 self.row(clip, y, x, x + 1, rgba);
             }
+        }
+    }
+
+    /// The frame for a display `scale` times as dense: each pixel repeated `scale` times
+    /// each way, so that a pixel stays a square with hard edges.
+    pub fn scaled(&self, scale: u32) -> Self {
+        let scale = scale.max(1);
+        let mut pixels = Vec::with_capacity(self.pixels.len() * (scale * scale) as usize);
+        for row in self.pixels.chunks(self.width.max(1) as usize) {
+            let wide: Vec<u32> = row
+                .iter()
+                .flat_map(|&pixel| std::iter::repeat_n(pixel, scale as usize))
+                .collect();
+            for _ in 0..scale {
+                pixels.extend_from_slice(&wide);
+            }
+        }
+        Self {
+            width: self.width * scale,
+            height: self.height * scale,
+            pixels,
         }
     }
 

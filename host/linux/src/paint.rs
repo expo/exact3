@@ -61,8 +61,10 @@ pub struct View<'a> {
     pub companion: &'a TerminalCompanion,
     /// Each scroller's offset down its content, in pixels.
     pub scroll: &'a HashMap<u32, f32>,
-    /// The control the keys are on.
+    /// The control the keys are on, where that is shown.
     pub focus: Option<u32>,
+    /// The field that takes each key as it is typed: its caret is drawn.
+    pub caret: Option<u32>,
     /// A field's text as last typed, until the engine publishes it.
     pub typed: &'a HashMap<u32, String>,
     /// The picture the app last gave for each image source.
@@ -324,8 +326,26 @@ fn face(
                 (false, true) => ("*".repeat(value.chars().count()), ink),
                 (false, false) => (value.to_string(), ink),
             };
-            let inside = clip.within(rect.inset([1, 1 + FIELD_PAD, 1, 1 + FIELD_PAD]));
-            frame.text(&shown, rect.x + 1 + FIELD_PAD, middle, 1, inside, colour);
+            let within = rect.inset([1, 1 + FIELD_PAD, 1, 1 + FIELD_PAD]);
+            let inside = clip.within(within);
+            // The caret is at the text's end, which a text too long for the field is
+            // moved left to show.
+            let end = match value.is_empty() {
+                true => 0,
+                false => font::width(&shown) as i32 + 1,
+            };
+            let caret = view.caret == Some(id);
+            let left = within.x - (end + 1 - within.w).max(0) * i32::from(caret);
+            frame.text(&shown, left, middle, 1, inside, colour);
+            if caret {
+                let bar = Rect {
+                    x: left + end,
+                    y: middle + 1,
+                    w: 1,
+                    h: font::LINE as i32 - 2,
+                };
+                frame.fill(bar, SQUARE, inside, ink);
+            }
             SQUARE
         }
         _ => {

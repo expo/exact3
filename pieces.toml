@@ -1203,7 +1203,7 @@ path = "host/linux"
 check = "cargo test -p exact-linux"
 seeded = "cargo test -p exact-linux seeded_"
 interface = "host/linux/src/lib.rs"
-ceiling = 2260
+ceiling = 2890
 
 [[piece]]
 path = "host/terminal"
