@@ -10,7 +10,6 @@ exact-engine-api = { path = "../api" }
 exact-core-engine = { path = "../core-engine", features = ["development"] }
 exact-kernel = { path = "../../kernel" }
 exact-plan = { path = "../../plan" }
-exact-runner = { path = "../../runner" }
 contract = { path = "../../contract/cli" }
 serde_json = "1"
 sha2 = "0.10"

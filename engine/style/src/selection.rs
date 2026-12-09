@@ -1,7 +1,7 @@
 //! The compiler's choice program runs in the node's actual committed frame.
 use super::*;
+use exact_core_engine::DevStyleSnapshot;
 use exact_plan::Code;
-use exact_runner::vm::Strings;
 
 fn code(v: &Json) -> Result<Code, String> {
     let pair: [u32; 2] =
@@ -11,8 +11,9 @@ fn code(v: &Json) -> Result<Code, String> {
         len: pair[1],
     })
 }
-pub(super) fn resolve<S: exact_runner::DataSource>(
-    runner: &Runner<S>,
+
+pub(super) fn resolve(
+    snapshot: &DevStyleSnapshot,
     node: Node,
     key: u64,
     table: &crate::SelectionTable,
@@ -23,22 +24,7 @@ pub(super) fn resolve<S: exact_runner::DataSource>(
     let program = table
         .selection_program()?
         .ok_or("missing development selection program")?;
-    let strings = Strings::new(&program);
-    let eval = |code: Code| {
-        runner
-            .read_at(node, |env| {
-                let mut env = exact_runner::vm::Env {
-                    plan: &program,
-                    strings: &strings,
-                    ..*env
-                };
-                env.demand = None;
-                exact_runner::vm::eval(program.code(code), &env, &[])
-                    .map(|v| v.value)
-                    .map_err(|e| format!("{e:?}"))
-            })
-            .ok_or("no committed frame for declaration selection")?
-    };
+    let eval = |c: Code| snapshot.eval_at(node, &program, c);
     let candidates: Vec<StyleRange> =
         serde_json::from_value(record["candidates"].clone()).map_err(|e| e.to_string())?;
     let chosen = eval(code(&record["winner"])?)?;

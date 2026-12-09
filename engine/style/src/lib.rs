@@ -1,9 +1,8 @@
 //! The kernel chooses the value and inheritance source; the compiler supplies its range.
-use exact_core_engine::{CoreEngine, DataPath};
+use exact_core_engine::{CoreEngine, DataPath, DevStyleSnapshot};
 use exact_engine_api::Node;
 use exact_kernel::{row_json::row_json, PropId, RowValue, StyleId};
 use exact_plan::Plan;
-use exact_runner::Runner;
 use exact_style_api::*;
 use serde_json::Value as Json;
 #[cfg(test)]
@@ -78,13 +77,10 @@ where
                 .map_err(|e| e.to_string())?;
             map.selection_table(&source_plan.encode(), app)
         })?;
-        self.read_style_snapshot(node, |runner, plan, mapped, back| {
-            let table = SelectionTable::read(&bytes, &plan.encode())
-                .map_err(|e| format!("{e}; reopen before reading origins"))?;
-            let mut trace = read_trace(runner, plan, mapped, property, &table)?;
-            remap_trace_nodes(&mut trace, back);
-            Ok(trace)
-        })
+        let snap = self.style_snapshot()?;
+        let table = SelectionTable::read(&bytes, &snap.plan().encode())
+            .map_err(|e| format!("{e}; reopen before reading origins"))?;
+        read_trace(&snap, snap.plan(), node, property, &table)
     }
 
     fn style_trace_from(
@@ -93,28 +89,9 @@ where
         property: &str,
         bytes: &[u8],
     ) -> Result<StyleTrace, String> {
-        self.read_style_snapshot(node, |runner, plan, mapped, back| {
-            let table = SelectionTable::read(bytes, &plan.encode())?;
-            let mut trace = read_trace(runner, plan, mapped, property, &table)?;
-            remap_trace_nodes(&mut trace, back);
-            Ok(trace)
-        })
-    }
-}
-
-fn remap_trace_nodes(trace: &mut [StyleValue], back: &dyn Fn(Node) -> Node) {
-    for value in trace {
-        value.node = back(value.node);
-        remap_origin_nodes(&mut value.origin, back);
-    }
-}
-
-fn remap_origin_nodes(origin: &mut StyleOrigin, back: &dyn Fn(Node) -> Node) {
-    match origin {
-        StyleOrigin::Inherited { node, .. } => *node = back(*node),
-        StyleOrigin::Omitted { default, .. } => remap_origin_nodes(default, back),
-        StyleOrigin::Token { binding, .. } => remap_origin_nodes(binding, back),
-        _ => {}
+        let snap = self.style_snapshot()?;
+        let table = SelectionTable::read(bytes, &snap.plan().encode())?;
+        read_trace(&snap, snap.plan(), node, property, &table)
     }
 }
 
@@ -131,19 +108,18 @@ fn style_range(table: &SelectionTable, kind: u8, id: u64) -> Option<StyleRange> 
         end_col,
     })
 }
-pub fn read_trace<S: exact_runner::DataSource>(
-    runner: &Runner<S>,
+pub fn read_trace(
+    snapshot: &DevStyleSnapshot,
     plan: &Plan,
     node: Node,
     property: &str,
     table: &SelectionTable,
 ) -> Result<StyleTrace, String> {
     let row = style_property(property)?;
-    let n = runner
-        .kernel()
+    let n = snapshot
         .node(node)
         .ok_or_else(|| format!("no node {node} is mounted"))?;
-    let source = n.source_of(row);
+    let source = n.source_of(row).map(|v| snapshot.map_back(v));
     let owner = if n.starts(row) {
         DefaultOwner::Platform
     } else {
@@ -166,10 +142,10 @@ pub fn read_trace<S: exact_runner::DataSource>(
     if row == StyleId::TextColor && value.len() == 7 && value.starts_with('#') {
         value.push_str("ff");
     }
-    let site = runner.site_of(node).map(|(site, _)| site.0);
+    let site = snapshot.site_of(node).map(|site| site.0);
     let key = site.map(|site| ((site as u64) << 32) | row as u64);
     let mut selection = key
-        .map(|key| selection::resolve(runner, node, key, table))
+        .map(|key| selection::resolve(snapshot, node, key, table))
         .transpose()?
         .flatten();
     if source != Some(node) {
@@ -199,11 +175,11 @@ pub fn read_trace<S: exact_runner::DataSource>(
             origin,
         }];
         if let Some(from) = source {
-            trace.extend(read_trace(runner, plan, from, property, table)?);
+            trace.extend(read_trace(snapshot, plan, from, property, table)?);
         }
         return Ok(trace);
     }
-    let token = runner.row_token(node, row);
+    let token = snapshot.row_token(node, row);
     let mut origin = match key {
         Some(key) => {
             if let Some(range) = style_range(table, 3, key) {
@@ -238,7 +214,7 @@ pub fn read_trace<S: exact_runner::DataSource>(
             };
         }
     }
-    if let Some((names, text, _, _)) = token {
+    if let Some((names, text)) = token {
         let name = names.first().cloned().unwrap_or(text);
         if let Some(index) = plan.theme.iter().position(|t| plan.str(t.name) == name) {
             let mut links = vec![];
@@ -249,9 +225,8 @@ pub fn read_trace<S: exact_runner::DataSource>(
             }
             if let Some(selected) = table.token_selection(
                 index,
-                runner.tuple_at(node) as usize,
-                n.color_scheme_dark()
-                    .unwrap_or(runner.viewport().preferences.dark),
+                snapshot.tuple_at(node) as usize,
+                n.color_scheme_dark().unwrap_or(snapshot.viewport_dark()),
             ) {
                 links =
                     serde_json::from_value(selected["links"].clone()).map_err(|e| e.to_string())?;
@@ -270,7 +245,7 @@ pub fn read_trace<S: exact_runner::DataSource>(
                 selection = Some(SelectedDeclaration {
                     candidates,
                     winner: Some(winner),
-                    inputs: runner
+                    inputs: snapshot
                         .modes_of_view(node)
                         .ok_or("missing effective mode")?
                         .into_iter()

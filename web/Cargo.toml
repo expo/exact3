@@ -69,7 +69,7 @@ path = "tests/support/wprops-test.rs"
 
 [dev-dependencies]
 exact-scene = { path = "../scene" }
-exact-core-engine = { path = "../engine/core-engine" }
+exact-core-engine = { path = "../engine/core-engine", features = ["development"] }
 exact-core-link = { path = "../engine/core-link" }
 exact-core-plan = { path = "../engine/core-plan" }
 brotli = "8"

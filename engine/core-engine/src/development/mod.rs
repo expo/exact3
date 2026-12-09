@@ -5,17 +5,15 @@
 use super::*;
 use contract::resolved_use::{EnclosingArm, ResolvedNode, UseViews};
 use contract::{ComponentLocations, DevelopmentLocation, DevelopmentTable, SourceMap};
+mod style_snapshot;
 use exact_core::scene_delta::StringProperty;
-use exact_plan::{ComponentUsesId, EventKind, Opcode, Plan, RegionKind, SlotsId, Value};
+use exact_plan::{ComponentUsesId, EventKind, Opcode, Plan, RegionKind, SlotsId};
 use exact_plan_observe as persist;
-use exact_runner::runner::Carried;
-use exact_runner::{
-    agent, Answer, DataError, DataSource, Request, Runner, Store, Target as RunnerTarget,
-};
 use serde_json::Value as Json;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+pub use style_snapshot::DevStyleSnapshot;
 
 /// One turn's detail, beside the turn of the same index.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -269,51 +267,6 @@ impl exact_scene::text::StyledPlatform for Monospace {
     }
 }
 
-/// Read-only snapshot data source feeding a synced inspection [`Runner`] from a live
-/// [`CoreEngine`] session's committed resource values and failures.
-pub struct SnapshotSource {
-    resources: Vec<ResourceSnap>,
-}
-
-enum ResourceSnap {
-    Ready(Value),
-    Failed(String),
-    Pending,
-}
-
-impl DataSource for SnapshotSource {
-    fn answers_accounts() -> bool {
-        true
-    }
-
-    fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
-        Err(DataError::UnknownSource(source.into()))
-    }
-
-    fn answer_for(
-        &mut self,
-        target: RunnerTarget,
-        _: &mut Store,
-        source: &str,
-        _: &[Value],
-    ) -> Result<Answer, DataError> {
-        if let RunnerTarget::Resource(index) = target {
-            if let Some(state) = self.resources.get(index) {
-                return match state {
-                    ResourceSnap::Ready(value) => Ok(Answer::Now(value.clone())),
-                    ResourceSnap::Failed(message) => Err(DataError::Unavailable(message.clone())),
-                    ResourceSnap::Pending => Ok(Answer::Later(Request::get(&format!(
-                        "https://snapshot.invalid/{source}"
-                    )))),
-                };
-            }
-        }
-        Ok(Answer::Later(Request::get(&format!(
-            "https://snapshot.invalid/{source}"
-        ))))
-    }
-}
-
 impl CoreEngine {
     /// Compile `app` (`app.contract`) and open a development [`CoreEngine`] on it.
     pub fn from_app(app: &Path, session: u64) -> Result<Self, String> {
@@ -411,17 +364,8 @@ where
             }
         }
         let tokens = self
-            .read_style_snapshot(node, |runner, _, runner_node, _| {
-                let style: Json =
-                    serde_json::from_str(&agent::node(runner, runner_node)).unwrap_or_default();
-                let tokens = style["style"]
-                    .as_object()
-                    .into_iter()
-                    .flat_map(|map| map.iter())
-                    .filter_map(|(k, v)| Some((k.clone(), v["token"]["text"].as_str()?.into())))
-                    .collect();
-                Ok(tokens)
-            })
+            .style_snapshot()
+            .map(|snap| snap.node_tokens(node))
             .unwrap_or_default();
         let dev = self.inspect.dev.as_mut()?;
         let source = dev.at_node(orig_declaration)?;
@@ -935,9 +879,9 @@ where
             return None;
         }
         let live = self
-            .snapshot_runner()
+            .style_snapshot()
             .ok()
-            .map_or_else(BTreeSet::new, |runner| runner.active_regions());
+            .map_or_else(BTreeSet::new, |snap| snap.active_regions().clone());
         let mut out = Vec::new();
         let mut files = Vec::new();
         for node in declared {
@@ -987,188 +931,6 @@ where
             }
         }
         Some(out)
-    }
-
-    /// Build a read-only reference [`Runner`] synced to this engine's committed state and
-    /// pass `(runner, plan, core_to_runner, runner_to_core)` to `read`.
-    pub fn read_snapshot_runner<T>(
-        &self,
-        read: impl FnOnce(
-            &Runner<SnapshotSource>,
-            &Plan,
-            &HashMap<Node, Node>,
-            &HashMap<Node, Node>,
-        ) -> Result<T, String>,
-    ) -> Result<T, String> {
-        let runner = self.snapshot_runner()?;
-        let (core_to_runner, runner_to_core) = self.node_bijection(&runner);
-        read(&runner, self.plan(), &core_to_runner, &runner_to_core)
-    }
-
-    /// Build a read-only reference [`Runner`] synced to this engine's committed state and
-    /// map `node` (and any returned ancestor node ids) between [`CoreEngine`] and the runner.
-    pub fn read_style_snapshot<T>(
-        &self,
-        node: Node,
-        read: impl FnOnce(
-            &Runner<SnapshotSource>,
-            &Plan,
-            Node,
-            &dyn Fn(Node) -> Node,
-        ) -> Result<T, String>,
-    ) -> Result<T, String> {
-        let runner = self.snapshot_runner()?;
-        let (core_to_runner, runner_to_core) = self.node_bijection(&runner);
-        let mapped = *core_to_runner
-            .get(&node)
-            .ok_or_else(|| format!("no node {node} is mounted"))?;
-        read(&runner, self.plan(), mapped, &|view| {
-            runner_to_core.get(&view).copied().unwrap_or(view)
-        })
-    }
-
-    fn snapshot_runner(&self) -> Result<Runner<SnapshotSource>, String> {
-        let session = self
-            .session
-            .as_ref()
-            .ok_or("open a URL before reading development facts")?;
-        let mut carried = Carried::default();
-        carried.now_ms = session.now();
-        if let (Some(slot), Some((routes, value))) = (self.plan.router, session.route()) {
-            if let Some(router) = routes.router(value) {
-                carried.router =
-                    Some((self.plan.str(self.plan.slot(slot).name).to_owned(), router));
-            }
-        }
-        for (i, slot) in self.plan.slots.iter().enumerate() {
-            if slot.owner.is_none() {
-                if let Some(value) = session.slot(SlotsId(i as u32)) {
-                    carried
-                        .slots
-                        .push((self.plan.str(slot.name).to_string(), value.clone()));
-                }
-            }
-        }
-        let failures: HashMap<String, String> = session.failed_resources().into_iter().collect();
-        let mut resources = Vec::with_capacity(self.plan().resources.len());
-        for r in &self.plan().resources {
-            let name = self.plan().str(r.name);
-            let source = self.plan().str(r.source);
-            if let Some(msg) = failures.get(name) {
-                resources.push(ResourceSnap::Failed(msg.clone()));
-            } else if let Some(value) = session.resource_settled_value(name) {
-                if r.args.len == 0 {
-                    carried.resources.push((
-                        name.to_owned(),
-                        source.to_owned(),
-                        Vec::new(),
-                        value.clone(),
-                    ));
-                }
-                resources.push(ResourceSnap::Ready(value.clone()));
-            } else {
-                resources.push(ResourceSnap::Pending);
-            }
-        }
-        let vp = self.current_viewport();
-        let viewport = exact_runner::Viewport {
-            width: f64::from(vp.width),
-            height: f64::from(vp.height),
-            device_pixel_ratio: None,
-            keyboard_height: 0.0,
-            preferences: Default::default(),
-            fold: Default::default(),
-        };
-        let kernel =
-            exact_kernel::Kernel::new(Box::new(exact_kernel::MonospaceMeasurer::default()));
-        let launch = if self.url.is_empty() { "/" } else { &self.url };
-        let mut snap_plan = self.plan().clone();
-        snap_plan.fetches.clear();
-        Runner::boot_carrying(
-            snap_plan,
-            SnapshotSource { resources },
-            kernel,
-            &carried,
-            viewport,
-            launch,
-        )
-        .map_err(|e| format!("{e:?}"))
-    }
-
-    fn node_bijection(
-        &self,
-        runner: &Runner<SnapshotSource>,
-    ) -> (HashMap<Node, Node>, HashMap<Node, Node>) {
-        let Some(session) = self.session.as_ref() else {
-            return (HashMap::new(), HashMap::new());
-        };
-        let core = session.core();
-        let reader = session.reader();
-        let mut core_entries: HashMap<(u32, Vec<String>), Vec<Node>> = HashMap::new();
-        let mut stack: Vec<exact_core::SlotId> =
-            self.view.sites.roots.iter().rev().copied().collect();
-        while let Some(id) = stack.pop() {
-            if let Some((_, site)) = self.view.sites.site(core, id) {
-                if site.declaration != exact_core_plan::lists::VIEW {
-                    if let Some(node) = self.view.numbers.held(id).or_else(|| reader.number(id)) {
-                        let keys = row_keys_for(core, id);
-                        let orig = self
-                            .inspect
-                            .origin
-                            .as_ref()
-                            .map_or(site.declaration, |o| o.node(site.declaration).0 .0);
-                        core_entries.entry((orig, keys)).or_default().push(node);
-                    }
-                }
-            }
-            let order = reader.child_order(id);
-            for i in (0..order.len()).rev() {
-                if let Some(child) = order.get(i) {
-                    stack.push(child);
-                }
-            }
-        }
-        let mut runner_entries: HashMap<(u32, Vec<String>), Vec<Node>> = HashMap::new();
-        let mut by_view: HashMap<Node, (u32, Vec<String>)> = HashMap::new();
-        for (view, site, steps) in runner.sites_all() {
-            by_view.entry(view).or_insert_with(|| {
-                let keys = steps
-                    .iter()
-                    .filter_map(|step| match step {
-                        exact_runner::instance::InstanceStep::Row { key, .. } => {
-                            let mut text = String::new();
-                            exact_core_plan::untyped(key, &mut text);
-                            Some(text)
-                        }
-                        exact_runner::instance::InstanceStep::Arm { .. } => None,
-                    })
-                    .collect();
-                (site.0, keys)
-            });
-        }
-        let kernel = runner.kernel();
-        let mut rstack = kernel.roots();
-        rstack.reverse();
-        while let Some(view) = rstack.pop() {
-            let Some(shown) = kernel.node(view) else {
-                continue;
-            };
-            if let Some(key) = by_view.remove(&view) {
-                runner_entries.entry(key).or_default().push(view);
-            }
-            rstack.extend(shown.children().into_iter().rev());
-        }
-        let mut core_to_runner = HashMap::new();
-        let mut runner_to_core = HashMap::new();
-        for (key, core_nodes) in core_entries {
-            if let Some(runner_nodes) = runner_entries.get(&key) {
-                for (c, r) in core_nodes.into_iter().zip(runner_nodes.iter().copied()) {
-                    core_to_runner.insert(c, r);
-                    runner_to_core.insert(r, c);
-                }
-            }
-        }
-        (core_to_runner, runner_to_core)
     }
 }
 
@@ -1394,5 +1156,4 @@ fn subject_reads(
 }
 
 #[cfg(test)]
-#[path = "development_tests.rs"]
 mod tests;
