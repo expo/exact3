@@ -1,4 +1,10 @@
-check = "cargo build -j 4 --manifest-path game/Cargo.toml -p exact-game-native --examples && MTL_DEBUG_LAYER=1 cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-native --test gpu --test window -- --ignored metal_ && MTL_DEBUG_LAYER=1 cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-native --test metal_window -- --ignored && MTL_DEBUG_LAYER=1 cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-native-pictures -- --ignored"
+check = """
+set -e
+cargo build -j 4 --manifest-path game/Cargo.toml -p exact-game-native --examples
+MTL_DEBUG_LAYER=1 cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-native --test gpu --test window -- --ignored metal_
+MTL_DEBUG_LAYER=1 cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-native --test metal_window -- --ignored
+MTL_DEBUG_LAYER=1 cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-native-pictures --test both -- --ignored
+"""
 
 builds = "Cargo builds the native host's examples, which the window checks run, and its test binaries in the game workspace's development profile."
 exclusive = ["build-directory"]

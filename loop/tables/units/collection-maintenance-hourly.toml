@@ -1,4 +1,8 @@
-check = "cargo test --release -p exact-store-file-host --features observe --test native_collection mark_maintenance::hole_mark_after_page -- --exact --ignored --nocapture && cargo test --release -p exact-collection --test acceptance maintenance::sqlite::sqlite_hole_mark_after_page -- --exact --ignored --nocapture"
+check = """
+set -e
+cargo test --release -p exact-store-file-host --features observe --test native_collection mark_maintenance::hole_mark_after_page -- --exact --ignored --nocapture
+cargo test --release -p exact-collection --test acceptance maintenance::sqlite::sqlite_hole_mark_after_page -- --exact --ignored --nocapture
+"""
 gate = false
 daily = true
 package = "exact-store-file-host"
