@@ -239,6 +239,7 @@ impl RouterMetadata {
                     parent: r.parent.map(|p| p.0 as usize),
                     tab: r.tab,
                     notfound: r.notfound,
+                    allowed_values: plan.route_static_pages(r),
                 })
                 .collect(),
         };
@@ -1415,6 +1416,7 @@ mod tests {
                 parent,
                 tab,
                 notfound: false,
+                allowed_values: None,
             })
             .collect(),
         }

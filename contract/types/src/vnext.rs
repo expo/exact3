@@ -133,13 +133,19 @@ pub(crate) fn check_root(
     let independent = sink.errors.len();
     types.components[0] =
         component::check_component(&expanded.root, types, Some(&expanded.owners), sink);
-    // @ref LLP 1048.000 D2 — each route's `pages=` source, in the root's seam.
+    let scope = types.component_scope(&expanded.root, &types.components[0]);
+    // @ref LLP 1048.000 D2, LLP 1235 D1 — each route's `pages=` (pure expression or external source).
     for row in file.routes.iter().flat_map(|r| &r.rows) {
         for field in row.fields.iter().filter(|f| f.name == "pages") {
-            sink.keep_unit(routes::pages_source(row, field, &mut types.components[0]));
+            sink.keep_unit(routes::pages_source(
+                row,
+                field,
+                &mut types.components[0],
+                &scope,
+                &types.shapes,
+            ));
         }
     }
-    let scope = types.component_scope(&expanded.root, &types.components[0]);
     crate::enums::as_written(types, |types| {
         routes::check_route_guards(file, &scope, types, sink)
     });

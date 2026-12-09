@@ -68,7 +68,40 @@ impl<'a> Checker<'a, '_> {
                     seq,
                 }
             }
-            Expr::Ident(name, _) => env.get(name).copied().unwrap_or_default(),
+            Expr::Ident(name, _) => {
+                if let Some(f) = env.get(name) {
+                    return *f;
+                }
+                if let Some((ty, bytes)) = self.types.shapes.static_data.get(name) {
+                    if let Ok(val) = exact_plan::Value::from_bytes(bytes) {
+                        return match val {
+                            exact_plan::Value::Number(n) if n.is_finite() => VarFact {
+                                num: Interval::point(n),
+                                seq: SeqFact::Unknown,
+                            },
+                            v if v.as_str().is_some() => VarFact {
+                                num: Interval::top(),
+                                seq: if v.as_str().unwrap_or("").is_empty() {
+                                    SeqFact::Empty
+                                } else {
+                                    SeqFact::NonEmpty
+                                },
+                            },
+                            exact_plan::Value::List(xs) => VarFact {
+                                num: Interval::top(),
+                                seq: if xs.is_empty() {
+                                    SeqFact::Empty
+                                } else {
+                                    SeqFact::NonEmpty
+                                },
+                            },
+                            _ => VarFact::from_ty(ty),
+                        };
+                    }
+                    return VarFact::from_ty(ty);
+                }
+                VarFact::default()
+            }
             Expr::Unary(UnOp::Neg, inner, _) => VarFact {
                 num: self.eval_fact(inner, env, scope).num.neg(),
                 seq: SeqFact::Unknown,

@@ -71,6 +71,7 @@ mod resolve;
 pub mod resolved_use;
 mod retained;
 pub mod root;
+mod route_pages;
 mod shape_schema;
 pub use retained::{check_path_reusing, retention_build, Check, Kept, Retained, Stop};
 mod properties;
@@ -389,6 +390,7 @@ pub fn compile(src: &str) -> Result<Plan, CompileError> {
     contract_syntax::resolve_clock_timelines(&mut file)?;
     params(&mut file)?;
     vars(&mut file)?;
+    sources::check_text_data_decls(&file)?;
     if let Some(u) = file.uses.first() {
         return Err(CompileError {
             pass: "use",
@@ -405,12 +407,14 @@ pub fn compile(src: &str) -> Result<Plan, CompileError> {
     }
     compile_file(file, None)
 }
+
 /// [`compile`] with full inline component expansion for targets not yet reading `component_defs`.
 pub fn compile_inline(src: &str) -> Result<Plan, CompileError> {
     let mut file = contract_syntax::parse(src)?;
     contract_syntax::resolve_clock_timelines(&mut file)?;
     params(&mut file)?;
     vars(&mut file)?;
+    sources::check_text_data_decls(&file)?;
     check_text_profile(&file)?;
     compile_file_inline(
         &file,
@@ -432,6 +436,7 @@ pub fn compile_warned(src: &str) -> (Result<Plan, CompileError>, Vec<CompileErro
             contract_syntax::resolve_clock_timelines(&mut file)?;
             params(&mut file)?;
             warned.extend(vars(&mut file)?);
+            sources::check_text_data_decls(&file)?;
             check_text_profile(&file)?;
             compile_file_warned(
                 &file,
@@ -454,6 +459,7 @@ pub fn compile_terminal(src: &str) -> Result<Plan, CompileError> {
     contract_syntax::resolve_clock_timelines(&mut file)?;
     params(&mut file)?;
     vars(&mut file)?;
+    sources::check_text_data_decls(&file)?;
     terminal::check(&file).map_err(first)?;
     picker::check_manifest(&file, &Manifest::default())
         .and(orientationlock::check_manifest(&file, &Manifest::default()))

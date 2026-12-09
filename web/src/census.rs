@@ -419,7 +419,7 @@ impl Census {
         for node in plan.nodes.iter() {
             for id in node.bindings.iter() {
                 let key = format!("binding {}", id.0);
-                if !live
+                if (!live || self.mixed)
                     && !self.emitted.contains_key(&key)
                     && !active::depends(plan, plan.binding(id).expr)
                 {

@@ -636,6 +636,7 @@ impl Parser<'_> {
                 TokenKind::Ident(w) if w == "assert" => self.parse_assert_decl()?,
                 TokenKind::Ident(w) if w == "preview" => self.parse_preview_decl()?,
                 TokenKind::Ident(w) if w == "app" => self.parse_app_decl()?,
+                TokenKind::Ident(w) if w == "data" => self.parse_data_decl()?,
                 TokenKind::Ident(w) if w == "decoration" => {
                     file.decorations.push(self.decoration()?)
                 }
@@ -711,7 +712,7 @@ impl Parser<'_> {
                     return self.err(
                         "syntax-expected-declaration",
                         format!(
-                        "expected `routes`, `font`, `sound`, `shape`, `style`, `decoration`, `atom`, `keyframes`, `timeline`, `color-profile`, `theme`, `fn`, `source`, `use`, `component`, or `members`, found {}",
+                        "expected `routes`, `font`, `sound`, `shape`, `data`, `style`, `decoration`, `atom`, `keyframes`, `timeline`, `color-profile`, `theme`, `fn`, `source`, `use`, `component`, or `members`, found {}",
                         describe(other)
                     ),
                     );

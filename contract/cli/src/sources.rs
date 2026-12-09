@@ -18,6 +18,8 @@ pub(crate) use preflight::{
 };
 pub(crate) mod packages;
 mod refused;
+mod static_data;
+pub(crate) use static_data::check_text_data_decls;
 mod tail;
 mod uses;
 pub use tail::GraphBase;
@@ -257,6 +259,9 @@ impl Loader<'_> {
                 .collect::<Vec<_>>()
         };
         if let Err(all) = authored.and_then(|()| self.load_implicit_packages()) {
+            return Err(resolve(&self.sources, all));
+        }
+        if let Err(all) = self.load_static_data() {
             return Err(resolve(&self.sources, all));
         }
         self.check_collection_count(self.units.iter())?;
@@ -658,7 +663,9 @@ pub struct SourceGraph {
 pub(crate) fn graph_base(path: &Path, src: &str, app_root: &Path) -> GraphBase {
     let root_key = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let mut loader = Loader::new(app_root, path, root_key.clone(), src, &root_key);
-    let loaded = loader.load_source(&root_key, src, 0);
+    let loaded = loader
+        .load_source(&root_key, src, 0)
+        .and_then(|()| loader.load_static_data());
     // The components' params (LLP 1121 D15), named as the build names them
     // (an icon param naming another): an icon param's SVG is read too.
     for unit in &mut loader.units {
@@ -1117,6 +1124,19 @@ impl Loader<'_> {
                 .cloned()
                 .collect(),
         );
+        let data_bindings: Arc<HashSet<String>> = Arc::new(
+            self.units
+                .iter()
+                .enumerate()
+                .flat_map(|(u, unit)| {
+                    unit.file.data_decls().iter().flat_map(move |d| {
+                        let declared = d.name.clone();
+                        let unique = unique_of[u].get(&(Kind::Call, d.name.clone())).cloned();
+                        std::iter::once(declared).chain(unique)
+                    })
+                })
+                .collect(),
+        );
         let builtin_types = Arc::new(builtin_types());
         // @ref LLP 1121 D3 — the design's duration and easing tokens are
         // written into each motion row before scoping reads an animation's
@@ -1136,6 +1156,7 @@ impl Loader<'_> {
             scope.foreign_shapes = Arc::clone(&foreign_shapes);
             scope.shapes = Arc::clone(&shapes);
             scope.modules = Arc::clone(&modules);
+            scope.data_bindings = Arc::clone(&data_bindings);
             scope.builtin_types = Arc::clone(&builtin_types);
             let mut aliases: Vec<_> = scope
                 .names

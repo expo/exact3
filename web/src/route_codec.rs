@@ -75,6 +75,7 @@ pub(crate) struct RouteSpec {
     pub presentation: exact_plan::RoutePresentation,
     pub path_params: Vec<ParamSpec>,
     pub query_params: Vec<ParamSpec>,
+    pub static_pages: Option<Vec<String>>,
 }
 
 /// Full per-app codec specification compiled to JavaScript from the validated route IR.
@@ -168,6 +169,7 @@ impl CodecSpec {
                     presentation: r.presentation,
                     path_params,
                     query_params,
+                    static_pages: plan.route_static_pages(r),
                 }
             })
             .collect();
@@ -635,10 +637,14 @@ pub(crate) fn emit_codec(spec: &CodecSpec) -> String {
                     row["idQ"] = json!(id_q);
                 }
             }
+            if let Some(pages) = &r.static_pages {
+                row["pages"] = json!(pages);
+            }
             row
         })
         .collect();
     let has_spelling = rows.iter().any(|row| row.get("spell").is_some());
+    let has_static_pages = spec.routes.iter().any(|r| r.static_pages.is_some());
 
     let mut data = json!({
         "routeRows": rows,
@@ -757,15 +763,20 @@ pub(crate) fn emit_codec(spec: &CodecSpec) -> String {
     }
 
     let notfound_filter = if has_fallback { "!r.notfound&&" } else { "" };
+    let param_match = if has_static_pages {
+        "!!segments[i]&&(!r.pages||r.pages.includes(segments[i]))"
+    } else {
+        "!!segments[i]"
+    };
     if has_typed && has_path_params {
         js.push_str(&format!(
-            "let row=routeRows.find(r=>{notfound_filter}r.parts.length===segments.length&&r.parts.every((p,i)=>!p.startsWith(':')&&p===segments[i]))||routeRows.find(r=>{notfound_filter}r.parts.length===segments.length&&r.parts.every((p,i)=>p.startsWith(':')?!!segments[i]:p===segments[i]));"
+            "let row=routeRows.find(r=>{notfound_filter}r.parts.length===segments.length&&r.parts.every((p,i)=>!p.startsWith(':')&&p===segments[i]))||routeRows.find(r=>{notfound_filter}r.parts.length===segments.length&&r.parts.every((p,i)=>p.startsWith(':')?{param_match}:p===segments[i]));"
         ));
     } else {
         let seg_match = if has_path_params {
-            "p.startsWith(':')?!!segments[i]:p===segments[i]"
+            format!("p.startsWith(':')?{param_match}:p===segments[i]")
         } else {
-            "p===segments[i]"
+            "p===segments[i]".into()
         };
         js.push_str(&format!(
             "let row=routeRows.find(r=>{notfound_filter}r.parts.length===segments.length&&r.parts.every((p,i)=>{seg_match}));"

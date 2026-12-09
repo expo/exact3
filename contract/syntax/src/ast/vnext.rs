@@ -156,6 +156,10 @@ pub struct VNextSyntax {
     pub api_aliases: BTreeMap<(String, String), String>,
     /// Declared `source` return shapes keyed by lowered source name (for `resource` shape inference).
     pub source_shapes: BTreeMap<String, TypeExpr>,
+    /// Build-time typed static data declarations (`data name: T from "./path"`, `LLP 1234`).
+    pub data_decls: Vec<DataDecl>,
+    /// Evaluated static route page slugs keyed by route name (`pages=<pure-expr>`, `LLP 1235`).
+    pub route_static_pages: BTreeMap<String, Vec<String>>,
 }
 
 impl VNextSyntax {
@@ -176,7 +180,46 @@ impl VNextSyntax {
         self.holes.extend(other.holes);
         self.api_aliases.extend(other.api_aliases);
         self.source_shapes.extend(other.source_shapes);
+        self.data_decls.extend(other.data_decls);
+        self.route_static_pages.extend(other.route_static_pages);
     }
+}
+
+/// Admitted static data file format (`LLP 1234` D1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StaticDataFormat {
+    /// Strict RFC 8259 JSON (`.json`), validated against the declared Contract type.
+    Json,
+    /// UTF-8 text (`.md` or `.txt`), bound as `string` (or `string where !isEmpty`).
+    Text,
+}
+
+/// Contents of a static data file loaded by the Contract file driver (`LLP 1234` D2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadedDataFile {
+    /// Format selected by the resolved file extension.
+    pub format: StaticDataFormat,
+    /// Public display path relative to the app or package root (for diagnostics).
+    pub display_path: String,
+    /// Full UTF-8 file contents, loaded under the 16 MiB cap.
+    pub text: std::sync::Arc<str>,
+}
+
+/// Build-time typed static data import (`data name: T from "./path"`, `LLP 1234` D1).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DataDecl {
+    /// Binding name (lives in `Kind::Call`, rescoped across `use` boundaries).
+    pub name: String,
+    /// Declared Contract type (validated against file contents in `contract/types`).
+    pub ty: TypeExpr,
+    /// Relative path specifier written after `from`.
+    pub path: String,
+    /// Declaration span.
+    pub span: Span,
+    /// Span of the path string literal.
+    pub path_span: Span,
+    /// File contents loaded by the driver (`None` in standalone text-only compiles).
+    pub loaded: Option<LoadedDataFile>,
 }
 
 /// Finite string vocabulary with an optional `*` default (`enum Sort = *"featured" | "price-asc"`).
@@ -235,6 +278,11 @@ pub enum RefinementTarget {
         /// Parameter name.
         param: String,
     },
+    /// Top-level build-time `data` binding (`LLP 1234` D3).
+    Data {
+        /// Binding name.
+        name: String,
+    },
 }
 
 impl RefinementTarget {
@@ -251,6 +299,7 @@ impl RefinementTarget {
                 action,
                 param,
             } => format!("{component}.{action}({param})"),
+            Self::Data { name } => format!("data {name}"),
         }
     }
 }
@@ -450,5 +499,18 @@ impl crate::File {
         self.vnext()?
             .prop_defaults
             .get(&(component.to_string(), prop.to_string()))
+    }
+
+    /// Build-time static `data` declarations in this file (`LLP 1234`).
+    pub fn data_decls(&self) -> &[DataDecl] {
+        self.vnext().map_or(&[], |v| &v.data_decls)
+    }
+
+    /// Evaluated static route page slugs for a route name (`LLP 1235`).
+    pub fn route_static_pages(&self, route_name: &str) -> Option<&[String]> {
+        self.vnext()?
+            .route_static_pages
+            .get(route_name)
+            .map(Vec::as_slice)
     }
 }

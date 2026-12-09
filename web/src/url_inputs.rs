@@ -19,15 +19,17 @@ pub(crate) fn admit(
     query_snapshot: bool,
 ) -> Result<(), Box<Diagnostic>> {
     for (site, node) in plan.nodes.iter().enumerate() {
+        let arm = crate::projection::enclosing_arm(plan, NodesId(site as u32));
         for binding in node.bindings.iter() {
-            if let Some(input) = reads(plan, plan.binding(binding).expr, query_snapshot) {
+            if let Some(input) = reads_in(plan, plan.binding(binding).expr, arm, query_snapshot) {
                 return Err(reject(input, Some(site), map, app).into());
             }
         }
     }
     for (index, region) in plan.regions.iter().enumerate() {
+        let arm = crate::projection::enclosing_region_arm(plan, region);
         for code in [region.subject, region.key] {
-            if let Some(input) = reads(plan, code, query_snapshot) {
+            if let Some(input) = reads_in(plan, code, arm, query_snapshot) {
                 let dependent = plan.nodes.iter().position(|node| {
                     node.arm
                         .is_some_and(|arm| plan.arms[arm.0 as usize].region.0 as usize == index)
@@ -55,7 +57,16 @@ fn reject(input: &str, site: Option<usize>, map: &contract::SourceMap, app: &Pat
     d
 }
 
-pub(crate) fn reads(plan: &Plan, code: Code, query_snapshot: bool) -> Option<&'static str> {
+/// Whether `code` (evaluated inside enclosing arm `arm`, if any) reads a URL query or
+/// fragment input. Uses the enclosing region subject when `LoadBound` / `LoadItem` is
+/// followed by `Field` so reading field 2 of a non-`Entry` record (like `article.summary`
+/// in `match currentArticle { case some(a) ... }`) is never mistaken for `Entry.url`!
+pub(crate) fn reads_in(
+    plan: &Plan,
+    code: Code,
+    arm: Option<ArmsId>,
+    query_snapshot: bool,
+) -> Option<&'static str> {
     let mut pending = vec![code];
     let mut visited = BTreeSet::new();
     let entry_types: BTreeSet<u32> = plan
@@ -86,11 +97,13 @@ pub(crate) fn reads(plan: &Plan, code: Code, query_snapshot: bool) -> Option<&'s
         }
         let mut reader = Reader::new(plan.code(code));
         let mut prev_entry = false;
+        let mut prev_non_entry = false;
         // The compiler validates code; operand boundaries come from the plan table.
         while !reader.is_empty() {
             let op =
                 Opcode::from_wire(reader.u8().expect("Validated opcode")).expect("Known opcode");
             let mut next_entry = false;
+            let mut next_non_entry = false;
             for operand in op.operands() {
                 match operand {
                     Operand::U8 | Operand::Enum(_) => {
@@ -102,19 +115,36 @@ pub(crate) fn reads(plan: &Plan, code: Code, query_snapshot: bool) -> Option<&'s
                                 }
                                 Some(Stdlib::Fragment) => return Some("fragment"),
                                 Some(Stdlib::Top) => next_entry = true,
+                                Some(Stdlib::First | Stdlib::At) => {
+                                    // `First`/`At` on a list of non-Entry records yields a non-Entry value.
+                                    next_non_entry = prev_non_entry;
+                                }
                                 _ => {}
                             }
                         }
                     }
                     Operand::U16 => {
                         let value = reader.u16().expect("Validated short operand");
-                        if op == Opcode::Field {
-                            if let Some(&field) = location_fields.get(&value) {
-                                if plan.router.is_some() && prev_entry {
-                                    return Some(field);
+                        match op {
+                            Opcode::LoadBound | Opcode::LoadItem => {
+                                if let Some(is_entry) =
+                                    bound_is_entry(plan, arm, value, &entry_types)
+                                {
+                                    next_entry = is_entry;
+                                    next_non_entry = !is_entry;
                                 }
-                                location_field = true;
                             }
+                            Opcode::Field => {
+                                if let Some(&field) = location_fields.get(&value) {
+                                    if plan.router.is_some() && prev_entry {
+                                        return Some(field);
+                                    }
+                                    if !prev_non_entry {
+                                        location_field = true;
+                                    }
+                                }
+                            }
+                            _ => {}
                         }
                     }
                     Operand::F64 => {
@@ -125,11 +155,18 @@ pub(crate) fn reads(plan: &Plan, code: Code, query_snapshot: bool) -> Option<&'s
                         match op {
                             Opcode::LoadDerive => {
                                 let derive = &plan.derives[value as usize];
-                                pending.push(derive.body);
+                                // Avoid re-traversing `@data_*` constant derives: they only construct
+                                // literal static data and never read URL query/fragment fields.
+                                if !plan.str(derive.name).starts_with("@data_") {
+                                    pending.push(derive.body);
+                                }
                                 next_entry = entry_types.contains(&derive.ty.0);
+                                next_non_entry = !next_entry;
                             }
                             Opcode::LoadSlot => {
                                 next_entry = entry_types.contains(&plan.slots[value as usize].ty.0);
+                                next_non_entry =
+                                    !next_entry && plan.router.is_none_or(|r| r.0 != value);
                             }
                             _ => {}
                         }
@@ -137,6 +174,7 @@ pub(crate) fn reads(plan: &Plan, code: Code, query_snapshot: bool) -> Option<&'s
                 }
             }
             prev_entry = next_entry;
+            prev_non_entry = next_non_entry;
         }
     }
     // Field operands carry positions rather than record identities. In a routed
@@ -144,15 +182,84 @@ pub(crate) fn reads(plan: &Plan, code: Code, query_snapshot: bool) -> Option<&'s
     (plan.router.is_some() && location_field).then_some("query or fragment")
 }
 
+/// Determine whether the region frame at `depth` from `arm` binds an `Entry` value (`Some(true)`)
+/// or a provably non-`Entry` record/scalar (`Some(false)`), or `None` if unknown.
+fn bound_is_entry(
+    plan: &Plan,
+    mut arm: Option<ArmsId>,
+    depth: u16,
+    entry_types: &BTreeSet<u32>,
+) -> Option<bool> {
+    for _ in 0..depth {
+        let region = plan.region(plan.arm(arm?).region);
+        arm = crate::projection::enclosing_region_arm(plan, region);
+    }
+    let region = plan.region(plan.arm(arm?).region);
+    let subject_ty = subject_type(plan, region.subject)?;
+    let row = plan.type_(subject_ty);
+    let elem = match (region.kind, row.elem) {
+        (RegionKind::Match | RegionKind::Each, Some(elem)) => elem,
+        _ => return None,
+    };
+    Some(entry_types.contains(&elem.0))
+}
+
+fn subject_type(plan: &Plan, code: Code) -> Option<exact_plan::TypesId> {
+    let ops: Vec<_> = exact_runner::vm::instructions(plan.code(code))
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
+    let [first, end] = ops.as_slice() else {
+        // Also recognize `articles.find(...)` / `list.filter(...).first()` where a
+        // `Call(First)` operates on a list of non-`Entry` records loaded by `LoadDerive` /
+        // `LoadSlot` / `LoadResource` (e.g. `derive article = articles.find(...)`).
+        if let Some(last) = ops.iter().rev().nth(1) {
+            if last.op == Opcode::Call && last.args[0] == Stdlib::First as u64 {
+                if let Some(first) = ops.first() {
+                    if let Some(list_ty) = match first.op {
+                        Opcode::LoadDerive => Some(plan.derives[first.args[0] as usize].ty),
+                        Opcode::LoadSlot => Some(plan.slots[first.args[0] as usize].ty),
+                        Opcode::LoadResource => Some(plan.resources[first.args[0] as usize].ty),
+                        _ => None,
+                    } {
+                        if let Some(elem) = plan.type_(list_ty).elem {
+                            // `First(List<T>)` produces `Option<T>`. Return `list_ty` since
+                            // `bound_is_entry` inspects `row.elem` for `Match | Each`.
+                            let _ = elem;
+                            return Some(list_ty);
+                        }
+                    }
+                }
+            }
+        }
+        return None;
+    };
+    if end.op != Opcode::Return {
+        return None;
+    }
+    match first.op {
+        Opcode::LoadDerive => Some(plan.derives[first.args[0] as usize].ty),
+        Opcode::LoadSlot => Some(plan.slots[first.args[0] as usize].ty),
+        Opcode::LoadResource => Some(plan.resources[first.args[0] as usize].ty),
+        _ => None,
+    }
+}
+
+pub(crate) fn reads(plan: &Plan, code: Code, query_snapshot: bool) -> Option<&'static str> {
+    reads_in(plan, code, None, query_snapshot)
+}
+
 pub(crate) fn needed(plan: &Plan) -> bool {
-    plan.bindings
-        .iter()
-        .any(|b| reads(plan, b.expr, false).is_some())
-        || plan.regions.iter().any(|r| {
-            [r.subject, r.key]
-                .into_iter()
-                .any(|c| reads(plan, c, false).is_some())
-        })
+    plan.nodes.iter().enumerate().any(|(site, node)| {
+        let arm = crate::projection::enclosing_arm(plan, NodesId(site as u32));
+        node.bindings
+            .iter()
+            .any(|id| reads_in(plan, plan.binding(id).expr, arm, false).is_some())
+    }) || plan.regions.iter().any(|r| {
+        let arm = crate::projection::enclosing_region_arm(plan, r);
+        [r.subject, r.key]
+            .into_iter()
+            .any(|c| reads_in(plan, c, arm, false).is_some())
+    })
 }
 
 /// A cold shared shell cannot expose a href based on its sample URL.

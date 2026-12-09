@@ -66,6 +66,7 @@ pub mod sanitize;
 pub mod sdui;
 mod shapes;
 pub(crate) mod snapshot;
+mod static_pages;
 mod tab_keys;
 pub(crate) mod tokens;
 pub(crate) mod turn_work;
@@ -115,6 +116,7 @@ pub(crate) struct Prepared {
     long_list_hints: BTreeMap<String, list_hint::Hint>,
     warnings: Vec<Diagnostic>,
     receipt: Option<build_record::Receipt>,
+    enumerated_urls: Vec<String>,
     lowering_witness: Option<witness::LoweringWitness>,
 }
 
@@ -218,6 +220,9 @@ fn build_for(
                     }
                     if !prepared.statuses.is_empty() {
                         outcome.result["statuses"] = json!(prepared.statuses);
+                    }
+                    if !prepared.enumerated_urls.is_empty() {
+                        outcome.result["enumerated_urls"] = json!(prepared.enumerated_urls);
                     }
                     if let Some(witness) = prepared.lowering_witness {
                         outcome.result["lowering_witness"] = json!(witness);
@@ -432,7 +437,7 @@ fn prepare_inner(
         )
     })?;
     if let Some(root) = &options.fragment {
-        if !valid_root(root) {
+        if !static_pages::valid_root(root) {
             return Err(refusal(
                 diagnostic::USAGE,
                 "The fragment root must be an element id using letters, digits, _ or -",
@@ -799,6 +804,7 @@ fn prepare_inner(
     plan.router_cache = Some(router_cache.for_publication(router_key));
     let comparing = timed();
     census.plan(&plan);
+    let enumerated_urls = static_pages::enumerated_urls(&plan)?;
     let receipt = recording
         .map(|options| {
             build_record::Receipt::new(
@@ -808,22 +814,12 @@ fn prepare_inner(
                 inputs,
                 &collected.fingerprints,
                 app_data_wasm_sha256.as_deref(),
+                &plan,
+                enumerated_urls.clone(),
             )
         })
         .transpose()?;
-    let exact_paths = match manifest.get("web_host") {
-        None => false,
-        Some(v) if v == "exact-path" => true,
-        Some(v) if v == "patterns" => false,
-        Some(_) => {
-            return Err(refusal(
-                INPUT,
-                "Unknown web_host capability",
-                "Set web_host to patterns or exact-path",
-            )
-            .into());
-        }
-    };
+    let exact_paths = static_pages::parse_exact_paths(manifest)?;
     let routed = routes::enabled(&plan) && snapshot.is_none();
     if routed {
         regions::admit_stack_entry(&plan)?;
@@ -841,7 +837,7 @@ fn prepare_inner(
         (routes::literal_documents(&plan)?, None, Default::default())
     };
     if let Some(table) = &mut route_table {
-        let mut known = head::KnownUrls::new(&routes, &shells);
+        let mut known = head::KnownUrls::new(&plan, &routes, &shells);
         head::cold_documents(&plan, &mut routes, table, &mut known)
             .map_err(|why| refusal(diagnostic::STATIC, why, "Provide a finite cold URL closure"))?;
         head::entry_documents(
@@ -1067,12 +1063,21 @@ fn prepare_inner(
                         .as_ref()
                         .is_some_and(|e| e.history != route_embed::HistoryMode::Document),
                 );
+                let live_page = development_view || activates && base_live;
                 // A later document of a shared publication that the split replaces needs
                 // only its own route's guards; the first, which the continuation is built
                 // from, and each document the split keeps whole need every route's.
                 let arms = (census.shared_region_url && !region_scripts.is_empty())
                     .then(|| regions::own_selection(&plan, &runner))
-                    .flatten();
+                    .flatten()
+                    .or_else(|| {
+                        static_pages::live_route_arms(
+                            &plan,
+                            &runner,
+                            live_page,
+                            options.development,
+                        )
+                    });
                 own_selection = arms.is_some();
                 if let Some(arms) = arms {
                     projection_plan.facts.route_arms = Some(arms);
@@ -1089,7 +1094,7 @@ fn prepare_inner(
                     &routes,
                     census,
                     (
-                        development_view || activates && base_live,
+                        live_page,
                         style_candidate && (development_view || activates && snapshot.is_none()),
                     ),
                 )?;
@@ -1463,18 +1468,10 @@ fn prepare_inner(
         assets: collected.fingerprints,
         inputs_sha256: hash,
         receipt,
+        enumerated_urls,
         app_data_wasm_sha256,
         lowering_witness,
     })
-}
-
-fn valid_root(root: &str) -> bool {
-    root.bytes()
-        .next()
-        .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
-        && root
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 #[cfg(test)]

@@ -33,6 +33,9 @@ pub(crate) struct Receipt {
     inputs: BTreeMap<String, Input>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     app_data_wasm_sha256: Option<String>,
+    /// Sorted concrete URLs enumerated by `pages="@static"` routes (`LLP 1235` D2).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    enumerated_urls: Vec<String>,
 }
 
 type Directory = (u64, u64, i64, i64);
@@ -102,6 +105,7 @@ pub fn why(out: &Path, app: Option<&Path>, toolchain: &str) -> Result<BuildRecor
 }
 
 impl Receipt {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         recording: &Recording<'_>,
         key: &str,
@@ -109,12 +113,21 @@ impl Receipt {
         inputs: BTreeMap<String, Vec<u8>>,
         assets: &crate::assets::Cache,
         app_data_wasm_sha256: Option<&str>,
+        plan: &crate::plan::Plan,
+        enumerated_urls: Vec<String>,
     ) -> Result<Self, Box<Diagnostic>> {
         let previous = recording
             .previous
             .map(|out| read(out, Some(&app), recording.toolchain))
             .transpose()
             .map_err(refusal)?;
+        if let Some(before) = &previous {
+            crate::static_pages::check_url_continuity(
+                plan,
+                &before.enumerated_urls,
+                &enumerated_urls,
+            )?;
+        }
         let mut inputs: BTreeMap<_, _> = inputs
             .into_iter()
             .map(|(file, bytes)| {
@@ -187,6 +200,7 @@ impl Receipt {
             },
             inputs,
             app_data_wasm_sha256: app_data_wasm_sha256.map(str::to_owned),
+            enumerated_urls,
         })
     }
 

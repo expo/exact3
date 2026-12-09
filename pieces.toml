@@ -109,6 +109,7 @@ grow = [
   [58, "Stage and pre-validate finite X3RS streams atomically at Frame::Done in mountRemoteSurface before mutating DOM or pushEpoch (LLP 1222.001)."],
   [53, "Retire an unmounted component instance on the web target on the one-key and keyed runtimes and conditionally through the account gate wrappers only when a mount entry exists, with CoreEngine parity checks for `if` and `match` arms and byte pins of unauthenticated, keyed, and authenticated pages without a mount entry (LLP 1191 S4b)."],
   [95, "Keep Web delivery release blobs in the origin's CacheStorage, written and swept under the state lock, so a release larger than the 5 MiB localStorage quota stages; keep them inline when the cache refuses to open; check every signed expiry after the cache writes and just before the commit; remove uncommitted blobs when a write fails before it and leave a failed sweep after it to the next save; deselect without quarantine a release whose cached blobs are gone, and fetch it again at page boot when the embedded build cannot read the state it migrated (LLP 1172.014)."],
+  [483, "Add LLP 1232 data-driven static route prerendering (web/src/static_pages.rs), closed-domain route_codec pages enforcement, settled per-page static Markdown projection, non-Entry url_inputs discrimination, and --previous web.url-continuity receipt verification."],
 ]
 
 [[piece]]
@@ -412,6 +413,7 @@ grow = [
   [6, "Expose DevStyleSnapshot::kernel and DevStyleSnapshot::view_site in engine/core-engine for vector and apple/tool SVG inspection tests without exact-runner (LLP 1230 Wave 7D)."],
   [198, "Support component prop code/slots, lexical cut depths, and project_static_kernel in DevStyleSnapshot, dispatch root navigate handlers in CoreEngine::open, and decouple painted, apps/forma-workload, and engine/host from exact-runner (LLP 1230 Wave 7D)."],
   [42, "Expose project_static_snapshot with slot overrides and mode-boundary implied TextColor mask in DevStyleSnapshot and remove exact-runner completely from host/web-js (LLP 1230 Wave 5B)."],
+  [22, "Populate Route.allowed_values and check retired-slug literal redirects for closed-domain static pages in engine/core-route/src/lib.rs (LLP 1235 D2)."],
 ]
 
 [[piece]]
@@ -669,6 +671,7 @@ grow = [
   [1, "Add no_std + alloc support for core Hello product (LLP 1190 C8)."],
   [46, "Add encoded-plan launch-set request derivation helper and unit test."],
   [1, "Pass Declared.tab into exact_location from loader/src/launch.rs (LLP 1212 D1)."],
+  [1, "Populate exact_route::Route.allowed_values from plan.route_static_pages in loader/src/launch.rs (LLP 1235 D2)."],
 ]
 
 [[piece]]

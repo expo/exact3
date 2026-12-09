@@ -831,7 +831,13 @@ fn emit_checked(
         .map_err(unsupported)?
         .flatten();
     let constant = if row.is_none() {
-        crate::markup::content(plan, site.0 as usize).map_err(unsupported)?
+        crate::static_pages::project_node_markup(
+            plan,
+            site.0 as usize,
+            node.props.str(PropId::Text).unwrap_or_default(),
+            *live,
+            *row_markup,
+        )?
     } else {
         None
     };

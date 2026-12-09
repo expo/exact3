@@ -212,7 +212,22 @@ impl Table {
             if pattern.len() != parts.len()
                 || !pattern.iter().zip(&parts).all(|(segment, value)| {
                     if segment.starts_with(':') {
-                        !value.is_empty()
+                        if value.is_empty() {
+                            return false;
+                        }
+                        match &route.allowed_values {
+                            Some(allowed) => {
+                                let decoded = decode(value, false);
+                                allowed.iter().any(|candidate| {
+                                    candidate == &decoded
+                                        && encode_route_segment(candidate).ok().is_some_and(|enc| {
+                                            let canon = canonical(&format!("/{enc}"));
+                                            canon.strip_prefix('/').unwrap_or(&canon) == *value
+                                        })
+                                })
+                            }
+                            None => true,
+                        }
                     } else {
                         segment == value
                     }
@@ -246,6 +261,29 @@ impl Table {
         for (i, route) in self.routes.iter().enumerate() {
             if route.notfound {
                 fallback.get_or_insert(i);
+            } else if let Some(allowed) = &route.allowed_values {
+                // Closed static domain (`LLP 1235` D2): expand each allowed parameter
+                // value as a concrete literal path in the trie (`pages=[]` inserts nothing
+                // and matches zero URLs). Canonicalize the concrete path so the trie key
+                // matches `canonical(url)` identically to `match_pattern_index`.
+                let path = canonical(&route.pattern);
+                let template = segments(&path);
+                for value in allowed {
+                    if let Ok(encoded) = encode_route_segment(value) {
+                        let concrete_url: String = core::iter::once("")
+                            .chain(template.iter().map(|seg| {
+                                if seg.starts_with(':') {
+                                    encoded.as_str()
+                                } else {
+                                    *seg
+                                }
+                            }))
+                            .collect::<Vec<_>>()
+                            .join("/");
+                        let concrete_canon = canonical(&concrete_url);
+                        patterns.insert(&segments(&concrete_canon), i, &mut visit);
+                    }
+                }
             } else {
                 let path = canonical(&route.pattern);
                 patterns.insert(&segments(&path), i, &mut visit);
@@ -724,6 +762,7 @@ fn deep_literal_prefix_is_checked_matched_and_dropped_on_a_small_stack() {
                         parent: None,
                         tab: false,
                         notfound: false,
+                        allowed_values: None,
                     })
                     .into(),
             };
@@ -737,4 +776,80 @@ fn deep_literal_prefix_is_checked_matched_and_dropped_on_a_small_stack() {
         .unwrap()
         .join()
         .unwrap();
+}
+
+#[test]
+fn closed_domain_allowed_values_matches_enumerated_and_falls_through_to_notfound() {
+    let table = Table {
+        routes: vec![
+            crate::Route {
+                name: "home".into(),
+                pattern: "/".into(),
+                parent: None,
+                tab: true,
+                notfound: false,
+                allowed_values: None,
+            },
+            crate::Route {
+                name: "article".into(),
+                pattern: "/articles/:slug".into(),
+                parent: Some(0),
+                tab: false,
+                notfound: false,
+                allowed_values: Some(vec!["intro".into(), "guide-v2".into(), "café".into()]),
+            },
+            crate::Route {
+                name: "empty".into(),
+                pattern: "/empty/:slug".into(),
+                parent: Some(0),
+                tab: false,
+                notfound: false,
+                allowed_values: Some(vec![]),
+            },
+            crate::Route {
+                name: "missing".into(),
+                pattern: String::new(),
+                parent: None,
+                tab: false,
+                notfound: true,
+                allowed_values: None,
+            },
+        ],
+    };
+    table.check().unwrap();
+    let index = table.pattern_index(|| {});
+
+    for (url, expected_pattern, expected_name, expected_slug) in [
+        ("/articles/intro", Some(1), "article", Some("intro")),
+        ("/articles/guide-v2", Some(1), "article", Some("guide-v2")),
+        ("/articles/caf%C3%A9", Some(1), "article", Some("café")),
+        ("/articles/café", Some(1), "article", Some("café")),
+        ("/articles/unlisted", None, "missing", None),
+        ("/empty/anything", None, "missing", None),
+        ("/", Some(0), "home", None),
+    ] {
+        assert_eq!(
+            index.lookup(url, || {}),
+            expected_pattern,
+            "PatternIndex mismatch for {url}"
+        );
+        let linear_pattern = table.matches_pattern(url);
+        assert_eq!(
+            linear_pattern.as_ref().map(|m| m.name.as_str()),
+            expected_pattern.map(|i| table.routes[i].name.as_str()),
+            "linear matches_pattern mismatch for {url}"
+        );
+        let full = table.matches(url).expect("fallback must match");
+        assert_eq!(full.name, expected_name, "matches mismatch for {url}");
+        if let Some(slug) = expected_slug {
+            assert_eq!(full.params.get("slug").map(String::as_str), Some(slug));
+        }
+        let (router, refusal) = crate::Router::launch(&table, url);
+        assert!(refusal.is_none(), "launch refused for {url}: {refusal:?}");
+        assert_eq!(
+            crate::top(&router).map(|e| e.name.as_str()),
+            Some(expected_name),
+            "Router::launch mismatch for {url}"
+        );
+    }
 }

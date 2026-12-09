@@ -495,6 +495,7 @@ component NotFound
                 parent: None,
                 tab: true,
                 notfound: false,
+                allowed_values: None,
             },
             Route {
                 name: "notes".into(),
@@ -502,6 +503,7 @@ component NotFound
                 parent: Some(0),
                 tab: false,
                 notfound: false,
+                allowed_values: None,
             },
             Route {
                 name: "note".into(),
@@ -509,6 +511,7 @@ component NotFound
                 parent: Some(1),
                 tab: false,
                 notfound: false,
+                allowed_values: None,
             },
             Route {
                 name: "extra".into(),
@@ -516,6 +519,7 @@ component NotFound
                 parent: Some(1),
                 tab: false,
                 notfound: false,
+                allowed_values: None,
             },
         ],
     };

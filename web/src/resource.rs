@@ -818,7 +818,7 @@ fn nested(
         let mut shell_children = None;
         let content = if let Some(row) = row_markup {
             row
-        } else if let Some(markup) = crate::markup::content(plan, id)? {
+        } else if let Some(markup) = crate::static_pages::live_node_markup(plan, id, census)? {
             format!("children:{}", markup.rows(id))
         } else if let Some(t) = text {
             format!("text:{t}")

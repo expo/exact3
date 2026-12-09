@@ -23,7 +23,7 @@ mod a11y_merge;
 mod alert_parts;
 pub mod anatomy;
 mod asserts;
-pub use asserts::{compile_assert_plan, AssertItem};
+pub use asserts::{compile_assert_plan, compile_route_pages_plan, AssertItem, RoutePagesItem};
 mod atoms;
 mod box_transform;
 mod bundled;
@@ -100,6 +100,7 @@ mod sites;
 mod sounds;
 mod spelling;
 mod states;
+mod static_data;
 mod stmts;
 mod strings;
 mod style_hosts;
@@ -246,6 +247,11 @@ pub(crate) struct Lowerer<'a> {
     pub ty_ids: BTreeMap<String, TypesId>,
     pub slots: Vec<exact_plan::SlotsId>,
     pub derives: Vec<exact_plan::DerivesId>,
+    /// Lazily materialized root constant derives `@data_<name>` (`LLP 1234` D4).
+    pub(crate) static_data_derives: BTreeMap<String, exact_plan::DerivesId>,
+    /// True only while lowering early root `state` initializers (`owner == None && !late`),
+    /// where `data` bindings emit inline bytecode instead of `LoadDerive` (`LLP 1234` D4).
+    pub(crate) in_early_root_slot_init: bool,
     pub resources: Vec<exact_plan::ResourcesId>,
     pub mutations: Vec<exact_plan::MutationsId>,
     /// Each mutation's `option<T>` slot, by mutation index.
@@ -422,6 +428,8 @@ fn lower_with_sites(
         ty_ids: BTreeMap::new(),
         slots: Vec::new(),
         derives: Vec::new(),
+        static_data_derives: BTreeMap::new(),
+        in_early_root_slot_init: false,
         resources: Vec::new(),
         mutations: Vec::new(),
         mutation_slots: Vec::new(),
@@ -629,8 +637,10 @@ fn lower_body<'a>(
     l.sharing.root_scope = scope.clone();
     for (i, s) in root.states.iter().enumerate() {
         if ex.owners[i] == Owner::Root && !(i == 0 && file.routes.is_some()) {
-            let code = l.expr_code(&s.expr, &scope, 0)?;
-            l.b.set_slot_init(l.slots[i], code);
+            l.in_early_root_slot_init = true;
+            let code = l.expr_code(&s.expr, &scope, 0);
+            l.in_early_root_slot_init = false;
+            l.b.set_slot_init(l.slots[i], code?);
         }
     }
     for (i, d) in root.derives.iter().enumerate() {

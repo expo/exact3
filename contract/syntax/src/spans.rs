@@ -168,6 +168,11 @@ impl VisitSpans for VNextSyntax {
         for ty in self.source_shapes.values_mut() {
             ty.visit_spans(visit);
         }
+        for d in &mut self.data_decls {
+            d.ty.visit_spans(visit);
+            d.span.visit_spans(visit);
+            d.path_span.visit_spans(visit);
+        }
     }
 }
 

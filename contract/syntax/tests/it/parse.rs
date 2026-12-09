@@ -372,7 +372,7 @@ fn unknown_declarations_name_atom_among_expected_forms() {
     assert_eq!(
         err.message,
         concat!(
-            "expected `routes`, `font`, `sound`, `shape`, `style`, `decoration`, `atom`, ",
+            "expected `routes`, `font`, `sound`, `shape`, `data`, `style`, `decoration`, `atom`, ",
             "`keyframes`, `timeline`, `color-profile`, `theme`, `fn`, `source`, `use`, ",
             "`component`, or `members`, found `banana`"
         )
