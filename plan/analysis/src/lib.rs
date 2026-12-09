@@ -11,6 +11,8 @@ pub mod page;
 pub mod rows;
 pub mod surface_record;
 pub mod tools;
+pub mod viewport;
+pub mod viewport_reads;
 
 /// Maximum timer fires allowed in one advance step before refusing as a runaway loop.
 pub const TIMER_FIRE_LIMIT: usize = 10_000;

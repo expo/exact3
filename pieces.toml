@@ -581,7 +581,10 @@ check = "cargo test -p exact-plan-analysis --lib"
 seeded = "cargo test -p exact-plan-analysis --lib seeded_oversize_surface_record_message_names_limit"
 interface = "plan/analysis/src/lib.rs"
 ceiling = 800
-grow = [[1600, "Relocate zero-kernel page, delivery, and device static schema modules from runner/src/ into plan/analysis (LLP 1230 Wave 2C)."]]
+grow = [
+  [1600, "Relocate zero-kernel page, delivery, and device static schema modules from runner/src/ into plan/analysis (LLP 1230 Wave 2C)."],
+  [1350, "Relocate zero-kernel viewport and viewport_reads static analysis modules from runner/src/ into plan/analysis (LLP 1230 Wave 2C)."],
+]
 
 [[piece]]
 path = "route"
