@@ -22,7 +22,7 @@ exact-svg-filter = { path = "../svg-filter" }
 exact-svg-parse = { path = "../svg-parse" }
 exact-textflow = { path = "../textflow" }
 icu_properties = "2.3.0"
-smol_str = "0.2.2"
+smol_str = "0.3.7"
 taffy = { version = "0.14", default-features = false, features = ["std", "taffy_tree", "flexbox", "grid", "block_layout", "content_size", "calc"] }
 
 [dev-dependencies]

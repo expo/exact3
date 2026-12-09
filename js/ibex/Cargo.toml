@@ -24,7 +24,7 @@ ibex-value.workspace = true
 ibex-vm = { workspace = true, features = ["web-apis"] }
 
 [target.'cfg(not(unix))'.dependencies]
-getrandom = "0.3"
+getrandom = "0.4"
 
 [dev-dependencies]
 ibex-compile.workspace = true

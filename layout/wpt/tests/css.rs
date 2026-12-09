@@ -1,7 +1,6 @@
 use cssparser::{
     parse_important, AtRuleParser, CowRcStr, DeclarationParser, Delimiter, ParseError, Parser,
-    ParserInput, ParserState, QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser,
-    StyleSheetParser, Token,
+    ParserState, QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser, StyleSheetParser, Token,
 };
 use regex::Regex;
 use scraper::{ElementRef, Selector};
@@ -85,12 +84,12 @@ impl<'i> DeclarationParser<'i> for Declarations {
     type Declaration = RawDeclaration;
     type Error = String;
 
-    fn parse_value<'t>(
+    fn parse_value(
         &mut self,
         name: CowRcStr<'i>,
-        input: &mut Parser<'i, 't>,
+        input: &mut Parser<'i>,
         _: &ParserState,
-    ) -> Result<RawDeclaration, ParseError<'i, String>> {
+    ) -> Result<RawDeclaration, ParseError<String>> {
         let value = input.parse_until_before(Delimiter::Bang, |input| Ok(raw(input)))?;
         let important = !input.is_exhausted();
         if important {
@@ -98,7 +97,7 @@ impl<'i> DeclarationParser<'i> for Declarations {
         }
         Ok(RawDeclaration {
             expanded: values::expand(&name.to_ascii_lowercase(), value.trim_matches(space))
-                .map_err(|reason| input.new_custom_error(reason))?,
+                .map_err(ParseError::custom)?,
             important,
         })
     }
@@ -122,16 +121,16 @@ impl<'i> RuleBodyItemParser<'i, RawDeclaration, String> for Declarations {
     }
 }
 
-fn raw<'i>(input: &mut Parser<'i, '_>) -> &'i str {
+fn raw<'i>(input: &mut Parser<'i>) -> &'i str {
     let start = input.position();
     while input.next_including_whitespace_and_comments().is_ok() {}
     input.slice_from(start)
 }
 
-fn declarations(input: &mut Parser<'_, '_>) -> Result<Vec<RawDeclaration>, String> {
+fn declarations(input: &mut Parser<'_>) -> Result<Vec<RawDeclaration>, String> {
     RuleBodyParser::new(input, &mut Declarations)
         .map(|result| {
-            result.map_err(|(error, source)| match error.kind {
+            result.map_err(|(error, source, _)| match error.kind {
                 cssparser::ParseErrorKind::Custom(reason) => reason,
                 _ => format!(
                     "declaration {}",
@@ -154,34 +153,29 @@ impl<'i> QualifiedRuleParser<'i> for Rules {
     type QualifiedRule = Rule;
     type Error = String;
 
-    fn parse_prelude<'t>(
-        &mut self,
-        input: &mut Parser<'i, 't>,
-    ) -> Result<Selectors, ParseError<'i, String>> {
-        Selectors::parse(raw(input)).map_err(|reason| input.new_custom_error(reason))
+    fn parse_prelude(&mut self, input: &mut Parser<'i>) -> Result<Selectors, ParseError<String>> {
+        Selectors::parse(raw(input)).map_err(ParseError::custom)
     }
 
-    fn parse_block<'t>(
+    fn parse_block(
         &mut self,
         selectors: Selectors,
         _: &ParserState,
-        input: &mut Parser<'i, 't>,
-    ) -> Result<Rule, ParseError<'i, String>> {
+        input: &mut Parser<'i>,
+    ) -> Result<Rule, ParseError<String>> {
         // Finish the block even when declaration collection stops at its first error.
         let source = raw(input);
-        let mut input = ParserInput::new(source);
-        Ok(Rule(selectors, declarations(&mut Parser::new(&mut input))))
+        Ok(Rule(selectors, declarations(&mut Parser::new(source))))
     }
 }
 
 pub fn sheet(source: &str) -> Result<(bool, Vec<Rule>), String> {
-    let mut input = ParserInput::new(source);
-    let mut parser = Parser::new(&mut input);
+    let mut parser = Parser::new(source);
     let mut ahem = false;
     while parser
         .try_parse(|p| match p.next()?.clone() {
             Token::AtKeyword(name) if name.eq_ignore_ascii_case("import") => Ok(()),
-            token => Err(p.new_unexpected_token_error::<()>(token)),
+            _ => Err(ParseError::<()>::unexpected_token()),
         })
         .is_ok()
     {
@@ -195,7 +189,7 @@ pub fn sheet(source: &str) -> Result<(bool, Vec<Rule>), String> {
     }
     let rules = StyleSheetParser::new(&mut parser, &mut Rules)
         .map(|result| {
-            result.map_err(|(error, source)| match error.kind {
+            result.map_err(|(error, source, _)| match error.kind {
                 cssparser::ParseErrorKind::Custom(reason) => reason,
                 _ => format!(
                     "stylesheet rule {}",
@@ -234,8 +228,7 @@ impl Cascade {
             }
         }
         if let Some(style) = element.attr("style") {
-            let mut input = ParserInput::new(style);
-            let inline = declarations(&mut Parser::new(&mut input))?;
+            let inline = declarations(&mut Parser::new(style))?;
             cascade.add(&inline, true, (0, 0, 0));
         }
         Ok(cascade)
