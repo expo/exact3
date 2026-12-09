@@ -576,6 +576,13 @@ interface = "plan/observe/src/lib.rs"
 ceiling = 400
 
 [[piece]]
+path = "plan/analysis"
+check = "cargo test -p exact-plan-analysis --lib"
+seeded = "cargo test -p exact-plan-analysis --lib seeded_oversize_surface_record_message_names_limit"
+interface = "plan/analysis/src/lib.rs"
+ceiling = 800
+
+[[piece]]
 path = "route"
 exception = "copied"
 reason = "Changed in place against its oracle (copied/runner.toml)."

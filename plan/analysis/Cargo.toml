@@ -1,0 +1,14 @@
+[package]
+name = "exact-plan-analysis"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Zero-kernel static plan scanners and capability tables (LLP 1230 D2)"
+
+[dependencies]
+exact-plan = { path = ".." }
+exact-num = { path = "../../num" }
+exact-js-value = { path = "../../js/value" }
+exact-data-seam = { path = "../../data/seam" }
+serde_json = "1.0"
