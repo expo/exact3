@@ -561,6 +561,7 @@ final class SessionView: UIView {
     if let session { exact_session_free(session) }
     session = nil
     closeDeliveryHost(self)
+    closeRowRasterHost(self)
     #if FIELD
       for (id, view) in views { if let field = view as? UITextField { retireField(id, field) } }
       postedRuns = 0
@@ -609,3 +610,7 @@ private func closeDeliveryHost<T: UIView>(_: T) {}
 // non-generic hook in `Links.swift`, which ends the view's open sheet.
 @inline(__always)
 private func closeAuthHost<T: UIView>(_: T) {}
+
+// Off-main list-row raster teardown for an app that does not opt in (LLP 1238.000 D4).
+@inline(__always)
+private func closeRowRasterHost<T: UIView>(_: T) {}

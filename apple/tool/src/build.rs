@@ -90,7 +90,7 @@ pub use publication::outcome;
 use publication::{directory_bytes, launch_link, worlds};
 #[cfg(test)]
 use publication::{plist, plist_for_world};
-pub use swift_hooks::emit_image_loader_hooks;
+pub use swift_hooks::{emit_image_loader_hooks, emit_row_raster_list_links};
 pub mod resident;
 pub mod seed_patches;
 mod vectors;
@@ -854,10 +854,9 @@ fn build_at(
         if image_accessibility_acceptance {
             sources.push(root().join("apple/tool/tests/images/MixedChecks.swift"));
         }
-        let ibex_carrier = app_dir.join("app.ibc").is_file();
-        swift_hooks::attach_optional_bridges(
-            ibex_carrier,
-            gestures,
+        let (ibex_carrier, row_raster) = swift_hooks::attach_optional_bridges(
+            app_dir,
+            (gestures, reports),
             &root(),
             &mut header,
             &mut sources,
@@ -891,6 +890,7 @@ fn build_at(
             accessibility,
             colour_scopes,
             row_recycle: reports,
+            row_raster,
             scroll,
             scroll_touch,
             viewport,
