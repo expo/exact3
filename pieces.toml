@@ -947,6 +947,9 @@ check = "cargo test --manifest-path game/Cargo.toml -p exact-game-web -p exact-g
 seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-web -p exact-game-web-sounding -p exact-game-web-fixture seeded_"
 interface = "game/web/src/lib.rs"
 ceiling = 5097
+grow = [
+    [7, "Allow development web pages to opt out of GPU timestamps via page.timestamps = false or --no-timestamps."],
+]
 
 [[piece]]
 path = "game/hosted"
