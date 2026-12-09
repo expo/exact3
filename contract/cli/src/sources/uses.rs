@@ -530,7 +530,7 @@ impl Loader<'_> {
     ) -> Vec<(PathBuf, std::ops::Range<usize>)> {
         let mut beside = Vec::new();
         for key in unreached(root_key, |key| self.cache.contains_key(key)) {
-            let Ok(text) = std::fs::read_to_string(&key) else {
+            let Some(text) = crate::workspace_policy::read_for_diagnostics(&key) else {
                 continue;
             };
             if left_out.contains(&key) || self.cache.contains_key(&key) {
@@ -595,11 +595,16 @@ impl Loader<'_> {
 /// `root`'s directory is not one of them.
 pub(crate) fn unreached(root: &Path, reached: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
     let dir = root.parent().unwrap_or(Path::new("."));
+    let policy_root = crate::workspace_policy::active_root();
     let mut out: Vec<PathBuf> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .filter_map(|entry| entry.ok()?.path().canonicalize().ok())
-        .filter(|p| p.starts_with(dir) && p.is_file())
+        .filter(|p| {
+            p.starts_with(dir)
+                && policy_root.as_deref().is_none_or(|pr| p.starts_with(pr))
+                && p.is_file()
+        })
         .filter(|p| p.extension().is_some_and(|e| e == "contract"))
         .filter(|p| !p.to_string_lossy().ends_with(".test.contract"))
         .filter(|p| p != root && !reached(p))

@@ -4,6 +4,14 @@ mod presented_stack;
 
 use exact_kernel::{Kernel, NodeType, Op, PropId};
 use exact_scene::*;
+
+struct Mono;
+impl exact_engine_api::StyledPlatform for Mono {
+    fn measure(&self, r: &exact_engine_api::Measurement<'_>) -> exact_engine_api::Metrics {
+        let size = r.runs.first().map_or(16., |run| run.style.font_size);
+        exact_engine_api::Metrics::new(40., size * 1.25, size * 0.75)
+    }
+}
 fn tables(attrs: &str, children: &str) -> Result<Tables, String> {
     route_tables("column", attrs, children)
 }
@@ -18,15 +26,8 @@ component App
 {children}"#
     );
     let plan = contract::compile(&source).map_err(|e| format!("{e:?}"))?;
-    let r = exact_runner::Runner::boot(
-        plan,
-        (),
-        exact_kernel::Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
-    walk(r.kernel(), &Facts::default())
+    let kernel = exact_core_engine::project_static_kernel(&plan).unwrap();
+    walk(&kernel, &Facts::default())
 }
 
 #[test]
@@ -113,23 +114,26 @@ fn gesture_side_table_projects_contract_dsl_raises_view_and_updates_incrementall
           text "Sheet"
 "#;
     let plan = contract::compile(source).expect("compile contract");
-    let mut runner = exact_runner::Runner::boot(
+    let mut engine = exact_core_engine::CoreEngine::new(
         plan,
-        (),
-        exact_kernel::Kernel::with_monospace(),
-        Default::default(),
-        "/",
+        1,
+        exact_core_engine::HostInputs {
+            viewport: exact_engine_api::Viewport { width: 390., height: 844., font: 16. },
+            platform: Box::new(Mono),
+            column: exact_kernel::style::metrics::column(),
+        },
     )
     .unwrap();
-    let sheet_key = runner.kernel().find_by_test_id("sheet")[0];
-    let sheet_id = runner.kernel().node_by_key(sheet_key).unwrap().id;
-    let toggle_key = runner.kernel().find_by_test_id("toggle")[0];
-    let toggle_view = runner.kernel().node_by_key(toggle_key).unwrap().id;
-    let close_key = runner.kernel().find_by_test_id("close")[0];
-    let close_view = runner.kernel().node_by_key(close_key).unwrap().id;
+    use exact_engine_api::Engine as _;
+    engine.open("/").unwrap();
+    let mut kernel = engine.style_snapshot().unwrap().into_kernel();
+    let sheet_key = kernel.find_by_test_id("sheet")[0];
+    let sheet_id = kernel.node_by_key(sheet_key).unwrap().id;
+    let toggle_view = engine.style_snapshot().unwrap().find_by_test_id("toggle").unwrap();
+    let close_view = engine.style_snapshot().unwrap().find_by_test_id("close").unwrap();
 
     let mut producer = Producer::new(1, 1).unwrap();
-    let rev1 = producer.publish(runner.kernel(), &Facts::default()).unwrap().unwrap();
+    let rev1 = producer.publish(&kernel, &Facts::default()).unwrap().unwrap();
     let mut snapshot = Snapshot::default();
     snapshot.apply(&rev1).unwrap();
 
@@ -151,9 +155,54 @@ fn gesture_side_table_projects_contract_dsl_raises_view_and_updates_incrementall
         })
         .unwrap();
 
+    let mut batch = 1u64;
+    let sync = |dst: &mut Kernel, src: &Kernel, batch: &mut u64| {
+        let mut ops = Vec::new();
+        let old_ids: std::collections::BTreeSet<u32> =
+            dst.preorder_where(&dst.roots(), |_, _| true).into_iter().collect();
+        let new_order = src.preorder_where(&src.roots(), |_, _| true);
+        let new_ids: std::collections::BTreeSet<u32> = new_order.iter().copied().collect();
+        for &id in &new_order {
+            let n = src.node(id).unwrap();
+            let existed = old_ids.contains(&id);
+            if !existed {
+                ops.push(Op::CreateView { id, node_type: n.node_type });
+            }
+            if !existed || dst.node(id).is_none_or(|o| o.style != n.style) {
+                ops.push(Op::SetStyle { id, patch: Box::new(n.style.clone()) });
+            }
+            for (prop, val) in n.props.iter() {
+                if !existed || dst.node(id).and_then(|o| o.props.get(prop)) != Some(val) {
+                    ops.push(Op::SetProp { id, prop, value: val.clone() });
+                }
+            }
+        }
+        for &id in &new_order {
+            let children = src.node(id).unwrap().children();
+            if !old_ids.contains(&id) || dst.node(id).is_none_or(|o| o.children() != children) {
+                ops.push(Op::SetChildren { id, children });
+            }
+        }
+        for &id in &old_ids {
+            if !new_ids.contains(&id)
+                && dst.node(id).and_then(|n| n.parent).is_none_or(|p| new_ids.contains(&p))
+            {
+                ops.push(Op::DestroyView { id });
+            }
+        }
+        if !ops.is_empty() {
+            *batch += 1;
+            let root = src.roots().first().copied().unwrap_or(1);
+            dst.apply(root, *batch, &ops).unwrap();
+        }
+    };
+
     // Authored translate update emits an incremental Gesture row delta (two-way state sync!).
-    runner.dispatch(close_view, exact_runner::Event::Press).unwrap();
-    let rev2 = producer.publish(runner.kernel(), &Facts::default()).unwrap().unwrap();
+    engine.post(exact_engine_api::Event::Press { node: close_view });
+    engine.run();
+    let next2 = engine.style_snapshot().unwrap().into_kernel();
+    sync(&mut kernel, &next2, &mut batch);
+    let rev2 = producer.publish(&kernel, &Facts::default()).unwrap().unwrap();
     assert_eq!(rev2.header.whole, 0);
     assert!(!rev2.gestures.is_empty(), "expected incremental Gesture style update");
     snapshot.apply(&rev2).unwrap();
@@ -170,8 +219,11 @@ fn gesture_side_table_projects_contract_dsl_raises_view_and_updates_incrementall
         .unwrap();
 
     // Unmount via kernel commit: incremental Revision 3 cleanly removes the sheet & Gesture row.
-    runner.dispatch(toggle_view, exact_runner::Event::Press).unwrap();
-    let rev3 = producer.publish(runner.kernel(), &Facts::default()).unwrap().unwrap();
+    engine.post(exact_engine_api::Event::Press { node: toggle_view });
+    engine.run();
+    let next3 = engine.style_snapshot().unwrap().into_kernel();
+    sync(&mut kernel, &next3, &mut batch);
+    let rev3 = producer.publish(&kernel, &Facts::default()).unwrap().unwrap();
     assert_eq!(rev3.header.whole, 0);
     snapshot.apply(&rev3).unwrap();
     assert!(snapshot.row::<Gesture>(sheet_id).is_none());

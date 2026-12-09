@@ -1,5 +1,3 @@
-#[cfg(not(exact_core_product))]
-use exact_kernel::{Kernel, PropId};
 use std::{collections::BTreeMap, ffi::c_void, ptr};
 
 #[derive(Default)]
@@ -92,13 +90,14 @@ fn publish<const EXCESS: bool>(
     update(slot, id, value);
 }
 
-#[cfg(not(exact_core_product))]
+#[cfg(all(test, not(exact_core_product)))]
 fn sample<const EXCESS: bool>(
-    kernel: &Kernel,
+    kernel: &exact_kernel::Kernel,
     cursor: &mut Cursor,
     mut count_read: impl FnMut(),
     mut update: impl FnMut(u32, u32, Option<&str>),
 ) {
+    use exact_kernel::PropId;
     let incarnation = kernel.incarnation();
     let epoch = kernel.epoch();
     let same = cursor.incarnation == incarnation;
@@ -161,38 +160,10 @@ pub unsafe extern "C" fn exact_session_identifiers(
     cursor
 }
 
-/// Reads from a kernel whose session is not an interim engine. Inline, so a product
-/// that never calls it holds no code for it.
-///
-/// # Safety
-/// The cursor is null or belongs to this exclusive UIKit session turn.
-#[cfg(not(exact_core_product))]
-#[inline]
-pub unsafe fn read_kernel(
-    kernel: &Kernel,
-    mut cursor: *mut Cursor,
-    context: *mut c_void,
-    receive: Receive,
-) -> *mut Cursor {
-    if cursor.is_null() {
-        cursor = Box::into_raw(Box::default());
-    }
-    sample::<false>(
-        kernel,
-        &mut *cursor,
-        || {},
-        |slot, id, value| {
-            let (bytes, count) = value.map_or((ptr::null(), 0), |s| (s.as_ptr(), s.len()));
-            receive(context, slot, id, bytes, count);
-        },
-    );
-    cursor
-}
-
-#[cfg(all(test, not(exact_core_product)))]
+#[cfg(all(test, not(any(exact_apple_canvas, exact_core_product))))]
 mod tests {
     use super::*;
-    use exact_kernel::{NodeType, Op};
+    use exact_kernel::{Kernel, NodeType, Op, PropId};
 
     fn set(id: u32, prop: PropId, value: &str) -> Op {
         Op::SetProp {

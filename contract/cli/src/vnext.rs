@@ -14,11 +14,22 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::rc::Rc;
 
-/// Pure deterministic `exact-core-eval` scope for compile-time `assert` evaluation
-/// (`LLP 1223.002` D1): traps all state, resource, clock, and host hooks while
-/// permitting `#locale` / `#format` constant slots for localized stdlib calls.
-struct PureAssertScope<'a> {
-    plan: &'a Plan,
+/// Pure deterministic `exact-core-eval` scope for compile-time `assert` and
+/// static `pages=` evaluation (`LLP 1223.002` D1, `LLP 1234` D4, `LLP 1235` D1):
+/// traps all state, resource, clock, and host hooks while permitting `#locale` /
+/// `#format` constant slots and constant `@data_*` derives.
+pub(crate) struct PureAssertScope<'a> {
+    pub(crate) plan: &'a Plan,
+    pub(crate) derive_cache: BTreeMap<u32, Value>,
+}
+
+impl<'a> PureAssertScope<'a> {
+    pub(crate) fn new(plan: &'a Plan) -> Self {
+        Self {
+            plan,
+            derive_cache: BTreeMap::new(),
+        }
+    }
 }
 
 impl EvalScope for PureAssertScope<'_> {
@@ -30,10 +41,27 @@ impl EvalScope for PureAssertScope<'_> {
         if name == "#locale" || name == "#format" {
             let steps = exact_core_eval::lower(self.plan.code(row.init))
                 .map_err(|_| Trap::Malformed { pc })?;
-            let mut inner = PureAssertScope { plan: self.plan };
+            let mut inner = PureAssertScope::new(self.plan);
             return exact_core_eval::run(&steps, self.plan, &mut inner);
         }
         Err(Trap::Malformed { pc })
+    }
+
+    fn derive(&mut self, index: u32, pc: usize) -> Result<Value, Trap> {
+        if let Some(cached) = self.derive_cache.get(&index) {
+            return Ok(cached.clone());
+        }
+        let Some(row) = self.plan.derives.get(index as usize) else {
+            return Err(Trap::Malformed { pc });
+        };
+        if !self.plan.str(row.name).starts_with("@data_") {
+            return Err(Trap::Malformed { pc });
+        }
+        let steps =
+            exact_core_eval::lower(self.plan.code(row.body)).map_err(|_| Trap::Malformed { pc })?;
+        let val = exact_core_eval::run(&steps, self.plan, self)?;
+        self.derive_cache.insert(index, val.clone());
+        Ok(val)
     }
 
     fn executable(&self, _id: u32) -> Option<Rc<[Step]>> {
@@ -75,7 +103,7 @@ fn eval_code(plan: &Plan, code: Code, span: Span) -> Result<Value, CompileError>
             span,
         )
     })?;
-    let mut scope = PureAssertScope { plan };
+    let mut scope = PureAssertScope::new(plan);
     exact_core_eval::run(&steps, plan, &mut scope).map_err(|trap| {
         let id = match trap {
             Trap::IterationLimit { .. }

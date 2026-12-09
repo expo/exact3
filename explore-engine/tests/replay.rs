@@ -1,7 +1,6 @@
 use exact_explore::replay;
-use exact_explore_engine::Harness;
-use exact_explore_runner::Prepared;
-use exact_model::{Call, Command, DoorSubject, PressMode, Schedule, fixtures::Fixture};
+use exact_explore_engine::{Harness, Prepared};
+use exact_model::{Call, Command, DoorSubject, Model, PressMode, Schedule, fixtures::Fixture};
 
 #[test]
 fn counter_press_replays_through_the_boundary() {
@@ -23,17 +22,17 @@ fn counter_press_replays_through_the_boundary() {
     };
     let harness = Harness::new(&prepared).unwrap();
     let mut engine = harness.subject(PressMode::Posted);
-    let mut runner = prepared.subject(PressMode::Posted);
+    let mut model = app.model();
     for command in &schedule.commands {
-        let runner = runner.try_step(command.clone()).unwrap();
+        let expected = model.step(command.clone());
         let engine = engine.step(command.clone());
-        assert_eq!(engine.observation.state, runner.observation.state);
-        assert_eq!(engine.verdict, runner.verdict);
+        assert_eq!(engine.observation.state, expected.observation.state);
+        assert_eq!(engine.verdict, expected.verdict);
     }
     assert_eq!(engine.observe().state[&0], 1);
     assert_eq!(
         replay(&|mode| harness.subject(mode), &schedule).map(|f| f.law),
-        replay(&|mode| prepared.subject(mode), &schedule).map(|f| f.law)
+        replay(&|mode| Model::new(app, 100, mode), &schedule).map(|f| f.law)
     );
 }
 
@@ -43,7 +42,7 @@ fn released_calls_and_timer_arms_reach_their_issuing_engine() {
         let prepared = Prepared::compile(app).unwrap();
         let harness = Harness::new(&prepared).unwrap();
         let mut subject = harness.subject(PressMode::Posted);
-        let mut runner = prepared.subject(PressMode::Posted);
+        let mut model = app.model();
         for command in app.setup().into_iter().chain([Command::Deliver {
             ticket: 1,
             completion: exact_model::Completion {
@@ -51,7 +50,7 @@ fn released_calls_and_timer_arms_reach_their_issuing_engine() {
                 answer: exact_model::Answer::Value(1),
             },
         }]) {
-            let expected = runner.try_step(command.clone()).unwrap();
+            let expected = model.step(command.clone());
             let actual = subject.try_step(command.clone()).unwrap();
             assert_eq!(
                 (actual.verdict, actual.observation.state),

@@ -44,6 +44,8 @@ pub enum SyntaxKind {
     PreviewDecl,
     /// `app ... uses [...]` declaration.
     AppDecl,
+    /// `data name: T from "./path"` build-time static data declaration (`LLP 1234`).
+    DataDecl,
     /// `fragment ...` declaration.
     FragmentDecl,
     /// `query ...` declaration.

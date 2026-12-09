@@ -155,7 +155,11 @@ impl Drawings {
         plan.facts.drawings.enabled() || plan.facts.worlds.enabled()
     }
 
-    pub(crate) fn on_route(&self, plan: &Plan, runner: &exact_runner::Runner<()>) -> bool {
+    pub(crate) fn on_route(
+        &self,
+        plan: &Plan,
+        runner: &exact_core_engine::DevStyleSnapshot,
+    ) -> bool {
         if !self.enabled() {
             return false;
         }

@@ -172,6 +172,11 @@ pub struct Route {
     pub tab: bool,
     /// Absorb a location that no pattern matches.
     pub notfound: bool,
+    /// Optional closed parameter domain (`LLP 1235` D2): `Some(values)` restricts a
+    /// parameterized route's `:param` segment to decoded values in `values` (matching nothing
+    /// when `values` is empty); `None` admits any non-empty segment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed_values: Option<Vec<String>>,
 }
 
 /// The declaration, in match order. Validate once with [`Table::check`].

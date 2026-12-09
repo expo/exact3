@@ -26,13 +26,6 @@ interface = "model/src/protocol.rs"
 ceiling = 1600
 
 [[piece]]
-path = "explore-runner"
-check = "cargo test -p exact-explore-runner"
-seeded = "cargo test -p exact-explore-runner --test conformance catalogue_rows_reproduce_under_their_named_host_and_are_single_deletion_minimal"
-interface = "model/src/protocol.rs"
-ceiling = 1900
-
-[[piece]]
 path = "location"
 check = "cargo test -p exact-location"
 seeded = "cargo test -p exact-location seeded_"
@@ -57,6 +50,7 @@ interface = "agent/mcp/src/lib.rs"
 ceiling = 1600
 grow = [
   [1070, "Add verified approval diffs, isolated commit audits, session budgets, cursor-safe queries, exact://context validation, field redaction, and standalone manifest runner (LLP 1216.000/001/002)."],
+  [591, "Add separated offline DevPreflightSession MCP surface, exact-agent-mcp dev-preflight subcommand, and 6 end-to-end containment/budget/normalization integration tests (LLP 1238.001 D1-D4)."],
 ]
 
 [[piece]]
@@ -109,8 +103,10 @@ grow = [
   [58, "Stage and pre-validate finite X3RS streams atomically at Frame::Done in mountRemoteSurface before mutating DOM or pushEpoch (LLP 1222.001)."],
   [53, "Retire an unmounted component instance on the web target on the one-key and keyed runtimes and conditionally through the account gate wrappers only when a mount entry exists, with CoreEngine parity checks for `if` and `match` arms and byte pins of unauthenticated, keyed, and authenticated pages without a mount entry (LLP 1191 S4b)."],
   [95, "Keep Web delivery release blobs in the origin's CacheStorage, written and swept under the state lock, so a release larger than the 5 MiB localStorage quota stages; keep them inline when the cache refuses to open; check every signed expiry after the cache writes and just before the commit; remove uncommitted blobs when a write fails before it and leave a failed sweep after it to the next save; deselect without quarantine a release whose cached blobs are gone, and fetch it again at page boot when the embedded build cannot read the state it migrated (LLP 1172.014)."],
-  [925, "Relocate static publication server (`web/serve/`) out of `host/web/` and `host/web-js/` onto `web/` (LLP 1234 D1)."],
-  [460, "Admit opt-in embedded game world surfaces (`worlds`, `canvas surface=world()`, `exactSurface`, `postMessage`) in `exact-static-web` at 0 B default cost and migrate `apps/plant-life/web/` off `host/web-js/build.mjs` (LLP 1234 D2)."],
+  [483, "Add LLP 1232 data-driven static route prerendering (web/src/static_pages.rs), closed-domain route_codec pages enforcement, settled per-page static Markdown projection, non-Entry url_inputs discrimination, and --previous web.url-continuity receipt verification."],
+  [120, "Migrate pure-import web/src expression evaluation and helper modules off exact-runner onto exact-core-eval, exact-data-seam, exact-plan-analysis, and exact-plan-kernel-helpers (LLP 1230 Wave 5C-2a)."],
+  [925, "Relocate static publication server (`web/serve/`) out of `host/web/` and `host/web-js/` onto `web/` (LLP 1239 D1)."],
+  [460, "Admit opt-in embedded game world surfaces (`worlds`, `canvas surface=world()`, `exactSurface`, `postMessage`) in `exact-static-web` at 0 B default cost and migrate `apps/plant-life/web/` off `host/web-js/build.mjs` (LLP 1239 D2)."],
 ]
 
 [[piece]]
@@ -155,6 +151,8 @@ grow = [
   [38, "Add opt-in GlyphLines side table and TIER2_HEADERS gated by exact_tier2_text (P9, P15, LLP 1186.003 D4)."],
   [1, "Reconcile scene line ceiling after rebasing GlyphLines onto feature-gated kernel (LLP 1186.003 D4)."],
   [15, "Account for scene/src/walk_stub.rs added in e6c702892 while decoupling scene/images."],
+  [964, "Generate fail-closed Rust, Swift, and Kotlin EXGL v1-v3 codecs from scene/tables/exgl.json and emit Tier-2 image scene headers (P11, P15, LLP 1236.000 D2-D3)."],
+  [5, "Re-export exact_schema::text measurement vocabulary in scene/src/text.rs when kernel feature is absent (LLP 1237.000 D2)."],
 ]
 
 [[piece]]
@@ -259,6 +257,11 @@ grow = [
   [335, "Add exact_snapshot_admits_canvas link-time invariant for Canvas/World builds, fix worlds ordering and worlds+gestures archive bypass in apple/tool, and add --app <name|path> support to exact-apple-tool CLI with unit and seeded tests (including swift-format on ResidentCanvas.swift)."],
   [51, "Emit a unique per-app URL scheme before exact3 in iOS Info.plist and normalize exact3-<slug>:// and bare scheme:// opens in exact-apple-session, origin, and account-origin."],
   [10, "Widen Apple release world_audit.rs WGSL markers with 10 high-specificity binding and helper tokens (LLP 1233.000 D1.6)."],
+  [76, "Extract apple/tool/src/build/scene_headers.rs for Tier-2 image headers and vectors+tier2 refusal, split tier2-stress-lab out of tier2-text, and harden GlyphTextView interaction and control drawing (P9, LLP 1236.000 D3)."],
+  [40, "Add taffy to ledger.rs FORBIDDEN, add scoped copied_engine_findings() gate, and add compile_error guard for exact_core_product + exact_apple_canvas (LLP 1237.000 D1, D3)."],
+  [427, "Add pre-layout parked-ready OriginStartup boot, view-free CoreText single-line measureText fast path, opt-in EXACT_APPLE_ORDER_FILE private staging/verification, and iOS Simulator CoreText parity CI test (LLP 1237.001 D1-D3)."],
+  [1309, "Add opt-in apple/row-raster/ (RowRasterShelf, RowRasterPainter, RowRasterHost with Slice 1/2 image+pressable support), Links.swift companion hooks (apple/tool/src/build/row_raster.rs), P9 zero-symbol link test (row_raster_link.rs), and runtime pixel/budget/E10 CI test (row_raster_runtime.rs) (LLP 1238.000 D1-D4)."],
+  [65, "Add cached AsciiGlyphTable zero-allocation fast-path for non-kerning tabular-nums ASCII text measurement in TextMeasureTypography.swift."],
 ]
 
 [[piece]]
@@ -413,6 +416,11 @@ grow = [
   [38, "Admit baked resource initial values (resources.initial, resources.initial_args, resources.reader) in exact-core-data and exact-core-plan so baked apps like apps/caltrain boot on CoreEngine without issuing boot queries (LLP 1230 Wave 5A)."],
   [6, "Expose DevStyleSnapshot::kernel and DevStyleSnapshot::view_site in engine/core-engine for vector and apple/tool SVG inspection tests without exact-runner (LLP 1230 Wave 7D)."],
   [198, "Support component prop code/slots, lexical cut depths, and project_static_kernel in DevStyleSnapshot, dispatch root navigate handlers in CoreEngine::open, and decouple painted, apps/forma-workload, and engine/host from exact-runner (LLP 1230 Wave 7D)."],
+  [42, "Expose project_static_snapshot with slot overrides and mode-boundary implied TextColor mask in DevStyleSnapshot and remove exact-runner completely from host/web-js (LLP 1230 Wave 5B)."],
+  [22, "Populate Route.allowed_values and check retired-slug literal redirects for closed-domain static pages in engine/core-route/src/lib.rs (LLP 1235 D2)."],
+  [301, "Unify single-chain Tier-2 layout boot with GridLink::configure(driver), dynamic StyleUnit.math, emit-selected per-plan driver_*_tier2 + attach_shaper, env-revision publication flush, shared exact_core_plan::tier2, and exact_scene::exgl integration (P9, P11, P18, LLP 1236.000 D1)."],
+  [485, "Promote DevStyleSnapshot under opt-in ssr feature with full SSR readback, virtualized List projection, icon/atom-face bridging, tracked evaluation, and binding-trap journal for exact-static-web (LLP 1230 Wave 5C-2)."],
+  [189, "Expose CoreEngine::act_by_name, Session resource_snapshot/mutation_snapshot, and live Value/Text syncing in DevStyleSnapshot so exact-web-routes-check cuts completely off exact-runner (LLP 1230 Wave 5C-2d)."],
 ]
 
 [[piece]]
@@ -672,6 +680,7 @@ grow = [
   [1, "Add no_std + alloc support for core Hello product (LLP 1190 C8)."],
   [46, "Add encoded-plan launch-set request derivation helper and unit test."],
   [1, "Pass Declared.tab into exact_location from loader/src/launch.rs (LLP 1212 D1)."],
+  [1, "Populate exact_route::Route.allowed_values from plan.route_static_pages in loader/src/launch.rs (LLP 1235 D2)."],
 ]
 
 [[piece]]
@@ -1018,6 +1027,7 @@ check = "cargo test -p exact-explore-engine"
 seeded = "cargo test -p exact-explore-engine --lib rejects_reply_without_issued_capability"
 interface = "engine/api"
 ceiling = 1100
+grow = [[660, "Absorb explore-runner fixture preparation, catalogue replays, and deterministic model-projection oracle when retiring explore-runner (LLP 1230 Wave 7C)."]]
 
 [[piece]]
 path = "store/collection"
@@ -1106,6 +1116,7 @@ grow = [
   [310, "Add P9 InlineCacheSlot on JobState and bounded 8 MiB plain single-style Rc<PreparedCore> LRU cache in layout/block with default-deny eligibility and rollback tests (LLP 1186.004 S3)."],
   [56, "Wire synchronous FrameStep::Shape resolution, LayoutJob::set_shaper, txn_set_text_style, and arena with_lines accessor for Tier-2 inline layout (LLP 1186.003 D4)."],
   [2002, "Add chunk-shared incremental CSS Grid patching (Sparse row-height shifts and Dense in-place edits), TX Grid boundary cold-patch, FontInstance::generic, and abs-only aspect-ratio flex cards."],
+  [182, "Synthesize CSS Box Alignment 3 §9.1 margin-box baselines for empty grid items in layout/grid and compute side-aware float-run max-content widths across floats, independent BFCs, normal blocks, and inline runs in layout/block (LLP 1236.001 D1)."],
 ]
 
 [[piece]]
@@ -1126,6 +1137,8 @@ grow = [
   [1496, "Generalize fast line paint to multi-run LTR and pure-RTL, accelerate glyphless walk and LineJob scanning, add bounded single-scalar and certified word shaping caches with script-wide cmap coalescing, and add W1 differential checks (LLP 1186.003)."],
   [930, "Add exact-text-android shaper crate and raw JNI bridge, weighted CoreText emphasized faces and reset_session_caches, and no_std exact-text-balance support (P12, W1, LLP 1186.003)."],
   [89, "Resolve portable generic font families and italic faces (including direct metrics lookups) in text/coretext and text/android without adding unsafe blocks (LLP 1186.003)."],
+  [81, "Add no_std CSS normal whitespace collapsing exact-text::whitespace::collapse_normal so engine/core-engine drops its direct exact-textflow dependency (LLP 1233.000 D2.1)."],
+  [78, "Expose AndroidFonts::faces, snap AndroidShaper::fallback font transitions onto UAX #29 grapheme boundaries, and use UTF-16 JNI NewString for supplementary scalars and emoji (P12, LLP 1236.000 D4)."],
 ]
 
 [[piece]]
@@ -1271,7 +1284,8 @@ grow = [
   [118, "Carry request headers and bodies to the Android transport, preload only bare GETs, lay out non-cover plans in the safe area, fail closed on JNI exceptions and oversized frames, and raise a refused boot with its reason (LLP 1207 D5, Q2)."],
   [22, "Name a refused window URL by its scheme alone (after leading C0 controls and spaces, at most 64 characters), never its path, query or the engine refusal's detail."],
   [223, "Wire opt-in tier2-text Android shaper, EXGL v3 delta tail, GlyphTextRenderer Canvas.drawGlyphs rendering, and session env invalidation (P9, P12, LLP 1186.003)."],
-  [10, "Strip exact_core_plan::IMAGES in android/hybrid non-image dynamic boot to restore fail-closed node.Image refusal."],
+  [15, "Fail closed on node.Image in non-product android/hybrid builds without exact_canvas_images after 0780c5f9c enabled IMAGES in exact_core_link::DYNAMIC (P13)."],
+  [223, "Isolate Android Tier-2 behind Tier2Host/Tier2HostStub and generated ExglWire.kt (0 Tier-2 DEX/state in Tier-1), add pre-open createInApp Tier-2 wiring, queried SDK_INT, incremental face-table + MASK_ALL deltas, variable-font axes, monotonic combining-mark pen, and API 29 RELR tags (P9, P12, P15, LLP 1236.000 D4)."],
 ]
 
 [[piece]]

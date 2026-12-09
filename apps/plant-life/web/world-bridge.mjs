@@ -1,4 +1,4 @@
-// Web Contract UI <-> exact3 World Bridge (LLP 1183.011, LLP 1225.003, LLP 1234 D2).
+// Web Contract UI <-> exact3 World Bridge (LLP 1183.011, LLP 1225.003, LLP 1239 D2).
 // Connects `exact-static-web` (`canvas surface=world()`, `exactSurface("world")`,
 // `postMessage(cmd, "world")`) directly to `game/web/embed.mjs` (`mount`) with
 // pass-through single-source Rust `hud_json` and per-mount lifecycle tokens.

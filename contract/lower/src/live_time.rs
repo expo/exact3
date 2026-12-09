@@ -31,13 +31,13 @@ pub(crate) fn check(tag: &str, attrs: &[Attr], span: Span) -> Result<(), LowerEr
             return err("lower-time-instant", INSTANT_REFUSAL, a.span);
         }
         if a.name == "format"
-            && !matches!(&a.value, Expr::Str(v, _) if exact_kernel::time::FORMATS.contains(&v.as_str()))
+            && !matches!(&a.value, Expr::Str(v, _) if exact_kernel_style::time::FORMATS.contains(&v.as_str()))
         {
             return err(
                 "lower-time-format",
                 format!(
                     "`format` is a named presentation: {}",
-                    exact_kernel::time::FORMATS.join(", ")
+                    exact_kernel_style::time::FORMATS.join(", ")
                 ),
                 a.span,
             );

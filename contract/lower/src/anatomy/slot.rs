@@ -14,7 +14,7 @@
 
 use crate::{tags, LowerError};
 use contract_syntax::{Attr, Component, Expr, File, Node, Span};
-use exact_kernel::style::relative;
+use exact_kernel_style::style::relative;
 
 /// The rows of a chain node the deny-list reads, as authored.
 const ROWS: [&str; 10] = [
@@ -119,7 +119,7 @@ fn number(text: &str) -> Option<f64> {
 /// `None` when the text is neither (a keyword, a token's name, a percentage
 /// inside a function, which only layout resolves).
 fn length(text: &str) -> Option<f64> {
-    number(text).or_else(|| exact_kernel::style::scale::fold(text).map(f64::from))
+    number(text).or_else(|| exact_kernel_style::style::scale::fold(text).map(f64::from))
 }
 
 /// Why `value` on chain row `row` (a deny-list row, `font`, `transform`, or
@@ -171,13 +171,13 @@ pub fn denied(row: &str, value: &str) -> Option<String> {
                 None => unread(),
             }
         }
-        "font" => match exact_kernel::style::theme::typeface::parts(v) {
+        "font" => match exact_kernel_style::style::theme::typeface::parts(v) {
             Some(p) => denied("font-size", p.size).or_else(|| denied("line-height", p.leading?)),
             // A text style alone (`font="-apple-system-body"`).
             None if relative::text_style(v).is_some() => None,
             None => unread(),
         },
-        "transform" => match exact_kernel::svg::transform::TransformList::parse(v) {
+        "transform" => match exact_kernel_style::svg::transform::TransformList::parse(v) {
             Some(t) => {
                 let [a, b, c, d, ..] = t.matrix().map(f64::from);
                 let det = a * d - b * c;
@@ -618,7 +618,7 @@ fn line(
             .filter(|(line, _)| *line < crate::theme::packages::LINE)
     };
     let removed = before.and_then(|before| {
-        let bases = exact_kernel::style::scale::named_in(value);
+        let bases = exact_kernel_style::style::scale::named_in(value);
         let words: Vec<String> = crate::theme::scan::words(value)
             .flat_map(|w| std::iter::once(w.to_string()).chain(reach(before, w)))
             .collect();

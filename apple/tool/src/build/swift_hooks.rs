@@ -1,4 +1,8 @@
 use std::fmt::Write;
+#[path = "row_raster.rs"]
+mod row_raster;
+pub(super) use row_raster::attach_optional_bridges;
+pub use row_raster::emit_row_raster_list_links;
 #[path = "window_hooks.rs"]
 mod window_hooks;
 pub(super) use window_hooks::{attach_development_sources, attach_navigation_hosts};
@@ -44,7 +48,10 @@ pub fn emit_image_loader_hooks(source: &mut String) {
 /// C header declarations for the opt-in Tier-2 CoreText glyph renderer (`exact-apple-session --features tier2-text`).
 pub const TIER2_TEXT_C_HEADER: &str = "\
 const void *exact_session_font_ref(void *, uint32_t, uint32_t);\n\
-uint64_t exact_session_tier2_invalidate_env(void *);\n\
+uint64_t exact_session_tier2_invalidate_env(void *);\n";
+
+/// C header declarations for the opt-in Tier-2 Stress Lab & benchmark (`exact-apple-session --features tier2-stress-lab`).
+pub const TIER2_STRESS_LAB_C_HEADER: &str = "\
 const uint8_t *exact_session_tier2_benchmark(void *, size_t *);\n\
 size_t exact_tier2_benchmark_into(uint32_t, uint8_t *, size_t);\n\
 const uint8_t *exact_session_stress_prepare(void *, uint32_t, size_t *);\n\
@@ -89,24 +96,6 @@ impl SwiftHooks {
         self.route_split = !plan.route_splits.is_empty();
         self.route_splits = window_hooks::route_split_specs(plan);
         self.window_split_acceptance = navigation && development && self.route_split;
-    }
-}
-
-/// Appends optional Swift bridge headers and sources for selected capabilities (`P9`).
-pub(super) fn attach_optional_bridges(
-    ibex_carrier: bool,
-    gestures: bool,
-    root: &std::path::Path,
-    header: &mut String,
-    sources: &mut Vec<std::path::PathBuf>,
-) {
-    if ibex_carrier {
-        header.push_str(IBEX_CARRIER_C_HEADER);
-        sources.push(root.join("apple/swift/IbexCarrier.swift"));
-    }
-    if gestures {
-        header.push_str(GESTURE_BRIDGE_C_HEADER);
-        sources.push(root.join("apple/swift/GestureBridge.swift"));
     }
 }
 
@@ -240,6 +229,7 @@ pub(super) struct SwiftHooks {
     pub accessibility: bool,
     pub colour_scopes: bool,
     pub row_recycle: bool,
+    pub row_raster: bool,
     pub scroll: bool,
     pub scroll_touch: bool,
     pub viewport: bool,
@@ -466,7 +456,17 @@ impl SwiftHooks {
         super::world::emit_swift_hooks(out, self.worlds, self.world_surface.as_deref());
         if self.tier2_text {
             out.push_str("  func tier2TextViewType(_ id: UInt32) -> UIView.Type? { (snapshot?.row(id, .glyphlines) as ExactSceneGlyphLines?) != nil ? GlyphTextView.self : nil }\n");
-            out.push_str("  @inline(__always) func isNonInteractiveTextView(_ view: UIView) -> Bool { view is UILabel || view is GlyphTextView }\n");
+            out.push_str("  func isNonInteractiveTextView(_ view: UIView) -> Bool {\n");
+            out.push_str("    if view is UILabel { return true }\n");
+            out.push_str("    guard view is GlyphTextView else { return false }\n");
+            out.push_str("    var cur = view.superview\n");
+            out.push_str("    while let ancestor = cur {\n");
+            out.push_str("      if ancestor is UIControl { return true }\n");
+            out.push_str("      if ancestor === self { return false }\n");
+            out.push_str("      cur = ancestor.superview\n");
+            out.push_str("    }\n");
+            out.push_str("    return false\n");
+            out.push_str("  }\n");
             out.push_str("  func glyphTextFace(_ id: UInt32) { syncGlyphTextFace(id) }\n");
             out.push_str("  func addGlyphTextTouched(_ touched: inout Set<UInt32>, _ revision: Revision) { touched.formUnion(revision.glyph_lines.map(\\.node)) }\n");
             if self.tier2_stress_lab {
@@ -867,6 +867,9 @@ impl SwiftHooks {
                 owners.join(" || ")
             );
         }
+        if self.row_raster {
+            out.push_str(row_raster::ROW_RASTER_HOOKS);
+        }
         // Without delivery the session view's private generic fallbacks compile to nothing.
         if self.delivery != DeliveryHooks::None {
             out.push_str(DELIVERY_HOOKS);
@@ -1187,71 +1190,6 @@ impl SwiftHooks {
     }
 }
 
-pub(super) fn scene_headers(
-    scene_admission: bool,
-    vectors: bool,
-    native_hints: bool,
-    typography: bool,
-    images: bool,
-    tier2_text: bool,
-) -> (&'static str, &'static str) {
-    if tier2_text && !vectors && !images {
-        let index = if scene_admission {
-            3
-        } else if native_hints {
-            2
-        } else if typography {
-            1
-        } else {
-            0
-        };
-        return exact_scene::TIER2_HEADERS[index];
-    }
-    if scene_admission {
-        if vectors {
-            exact_scene_images::VECTORS_ADMISSION_HEADERS
-        } else {
-            exact_scene::ADMISSION_HEADERS[usize::from(images)]
-        }
-    } else if vectors && native_hints {
-        (
-            exact_scene_images::VECTORS_NATIVE_C_HEADER,
-            exact_scene_images::VECTORS_NATIVE_SWIFT,
-        )
-    } else if vectors && typography {
-        (
-            exact_scene_images::VECTORS_TYPOGRAPHY_C_HEADER,
-            exact_scene_images::VECTORS_TYPOGRAPHY_SWIFT,
-        )
-    } else if vectors {
-        (
-            exact_scene_images::VECTORS_C_HEADER,
-            exact_scene_images::VECTORS_SWIFT,
-        )
-    } else if native_hints && images {
-        (
-            exact_scene::NATIVE_IMAGES_C_HEADER,
-            exact_scene::NATIVE_IMAGES_SWIFT,
-        )
-    } else if native_hints {
-        (exact_scene::NATIVE_C_HEADER, exact_scene::NATIVE_SWIFT)
-    } else if typography && images {
-        (
-            exact_scene_images::TYPOGRAPHY_C_HEADER,
-            exact_scene_images::TYPOGRAPHY_SWIFT,
-        )
-    } else if typography {
-        (
-            exact_scene::TYPOGRAPHY_C_HEADER,
-            exact_scene::TYPOGRAPHY_SWIFT,
-        )
-    } else if images {
-        (exact_scene_images::C_HEADER, exact_scene_images::SWIFT)
-    } else {
-        (exact_scene::C_HEADER, exact_scene::SWIFT)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{DeliveryHooks, SwiftHooks, DELIVERY_HOOKS, ORIGIN_DELIVERY_HOOKS};
@@ -1475,6 +1413,29 @@ mod tests {
             super::scene_catalogue(true, false, true, true, true),
             "rust-vectors-native-images"
         );
+    }
+
+    #[test]
+    fn tier2_hooks_keep_standalone_glyph_text_interactive_and_control_labels_non_interactive() {
+        let mut plain = String::new();
+        SwiftHooks::default().emit(&mut plain);
+        assert!(
+            plain.contains(
+                "@inline(__always) func isNonInteractiveTextView(_ view: UIView) -> Bool { view is UILabel }"
+            ),
+            "{plain}"
+        );
+
+        let mut tier2 = String::new();
+        SwiftHooks {
+            tier2_text: true,
+            ..SwiftHooks::default()
+        }
+        .emit(&mut tier2);
+        assert!(tier2.contains("guard view is GlyphTextView else { return false }"));
+        assert!(tier2.contains("if ancestor is UIControl { return true }"));
+        assert!(tier2.contains("if ancestor === self { return false }"));
+        assert!(!tier2.contains("view is UILabel || view is GlyphTextView"));
     }
 
     #[test]

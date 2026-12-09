@@ -13,21 +13,19 @@ use std::path::PathBuf;
 
 const SCHEMA_PATH: &str = "../tables/schema.json";
 const DIGEST_DOMAIN: &[u8] = b"exact-kernel-schema-v1\0";
-const CODEC_PATHS: [&str; 15] = [
-    "../../vendor/taffy/src/style/grid.rs",
-    "../../vendor/taffy/src/style/grid/tracks.rs",
+const CODEC_PATHS: [&str; 13] = [
     "build.rs",
     "build/schema_types.rs",
     "build/tables.rs",
-    "../build.rs",
-    "../build/codec.rs",
-    "../src/style/calc/wire.rs",
-    "../src/style/calc/parse.rs",
-    "../src/style/relative.rs",
-    "../src/style/relative/wire.rs",
-    "../src/style/grid.rs",
-    "../src/style/grid/parse.rs",
-    "../src/wire/codec.rs",
+    "../style/build.rs",
+    "../style/build/codec.rs",
+    "../style/src/style/calc/wire.rs",
+    "../style/src/style/calc/parse.rs",
+    "../style/src/style/relative.rs",
+    "../style/src/style/relative/wire.rs",
+    "../style/src/style/grid.rs",
+    "../style/src/style/grid/parse.rs",
+    "../style/src/wire/codec.rs",
     "../src/wire/ops.rs",
 ];
 

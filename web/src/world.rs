@@ -1,4 +1,4 @@
-//! Embedded game world surfaces (`"worlds"`, `exactSurface`, `postMessage`) on `web/` (LLP 1234 D2).
+//! Embedded game world surfaces (`"worlds"`, `exactSurface`, `postMessage`) on `web/` (LLP 1239 D2).
 //! Emits zero bytes on pages whose manifest declares no `"worlds"` surfaces.
 use crate::{plan::Plan, resource::quote};
 use exact_kernel::NodeType;
@@ -79,7 +79,11 @@ impl Worlds {
         Some(plan.str(surface.name))
     }
 
-    pub(crate) fn on_route(&self, plan: &Plan, runner: &exact_runner::Runner<()>) -> bool {
+    pub(crate) fn on_route(
+        &self,
+        plan: &Plan,
+        runner: &exact_core_engine::DevStyleSnapshot,
+    ) -> bool {
         if !self.enabled() {
             return false;
         }

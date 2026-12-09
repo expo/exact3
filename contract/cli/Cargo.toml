@@ -45,7 +45,10 @@ exact-num = { path = "../../num" }
 exact-plan = { path = "../../plan" }
 exact-plan-analysis = { path = "../../plan/analysis" }
 exact-plan-kernel-helpers = { path = "../../plan/kernel-helpers" }
+exact-route = { path = "../../route" }
 exact-runner = { path = "../../runner" }
+icu_casemap = { version = "2.3", default-features = false, features = ["compiled_data"] }
+icu_normalizer = { version = "2.3", default-features = false, features = ["compiled_data"] }
 # The app manifest, diagnostics and source maps as JSON; plan digests.
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

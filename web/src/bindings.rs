@@ -12,7 +12,7 @@ pub(crate) mod stops;
 pub(crate) mod styles;
 
 pub(crate) fn length(binding: &exact_plan::BindingsRow) -> bool {
-    use crate::projection::styles::{disposition, Disposition, Printer};
+    use crate::projection::styles::{Disposition, Printer, disposition};
     binding.kind == exact_plan::BindingKind::Style
         && exact_kernel::StyleId::from_bit(binding.id.into())
             .is_some_and(|id| disposition(id) == Disposition::Print(Printer::Length))
@@ -217,66 +217,56 @@ pub(crate) const RUNTIME: &str = include_str!("bindings.js");
 // Evaluate a binding proved independent of page inputs. Some plans keep derives
 // in settled slots, so their pure bodies are pulled from the same VM on demand.
 pub(crate) fn constant_value(plan: &Plan, code: Code) -> Option<exact_plan::Value> {
-    use exact_runner::vm;
-    use std::cell::{Cell, RefCell};
+    use exact_core_eval::{Scope, Step, Trap, lower, run};
+    use exact_plan::SlotsId;
 
-    #[derive(Default)]
-    struct Derives {
-        depth: Cell<usize>,
-        values: RefCell<BTreeMap<u32, exact_plan::Value>>,
+    struct Derives<'a> {
+        plan: &'a Plan<'a>,
+        depth: usize,
+        values: BTreeMap<u32, exact_plan::Value>,
     }
-    impl vm::Demand for Derives {
-        fn read(&self, _: vm::Read, _: &vm::Env<'_>) {}
+    impl Scope for Derives<'_> {
+        fn slot(&mut self, _: SlotsId, pc: usize) -> Result<exact_plan::Value, Trap> {
+            Err(Trap::Malformed { pc })
+        }
 
-        fn derive(
-            &self,
-            index: u32,
-            env: &vm::Env<'_>,
-            pc: usize,
-        ) -> Result<vm::Outcome, vm::Trap> {
-            if let Some(value) = self.values.borrow().get(&index).cloned() {
-                return Ok(vm::Outcome {
-                    value,
-                    ..Default::default()
-                });
+        fn derive(&mut self, index: u32, pc: usize) -> Result<exact_plan::Value, Trap> {
+            if let Some(value) = self.values.get(&index).cloned() {
+                return Ok(value);
             }
-            let depth = self.depth.get();
-            if depth >= 64 {
-                return Err(vm::Trap::CallDepth { pc });
+            if self.depth >= 64 {
+                return Err(Trap::CallDepth { pc });
             }
-            self.depth.set(depth + 1);
-            let body = env.plan.derives[index as usize].body;
-            let result = vm::eval(env.plan.code(body), env, &[]);
-            self.depth.set(depth);
-            let result = result?;
-            self.values.borrow_mut().insert(index, result.value.clone());
-            Ok(result)
+            let body = self
+                .plan
+                .derives
+                .get(index as usize)
+                .ok_or(Trap::Malformed { pc })?
+                .body;
+            let steps = lower(self.plan.code(body)).map_err(|_| Trap::Malformed { pc })?;
+            self.depth += 1;
+            let result = run(&steps, self.plan, self);
+            self.depth -= 1;
+            let value = result?;
+            self.values.insert(index, value.clone());
+            Ok(value)
+        }
+
+        fn executable(&self, _: u32) -> Option<std::rc::Rc<[Step]>> {
+            None
+        }
+
+        fn cut(&self, _: Option<u32>) -> Option<u16> {
+            Some(0)
         }
     }
-    let env = vm::Env {
+    let steps = lower(plan.code(code)).ok()?;
+    let mut scope = Derives {
         plan,
-        strings: &vm::intern(plan),
-        demand: Some(&Derives::default()),
-        router: None,
-        lists: None,
-        format: None,
-        geometry: None,
-        slots: &[],
-        derives: &[],
-        resources: (&[][..]).into(),
-        params: &[],
-        frames: &[],
-        now_ms: 0.,
-        pending_resources: (&[][..]).into(),
-        current_resources: (&[][..]).into(),
-        failed_resources: (&[][..]).into(),
-        failed_why: (&[][..]).into(),
-        pending_mutations: &[],
-        failed_mutations: &[],
-        store_dependent_derives: &[],
-        store_dependent_resources: (&[][..]).into(),
+        depth: 0,
+        values: BTreeMap::new(),
     };
-    Some(vm::eval(plan.code(code), &env, &[]).ok()?.value)
+    run(&steps, plan, &mut scope).ok()
 }
 
 pub(crate) fn data_attr_step(plan: &Plan) -> &'static str {
@@ -1035,15 +1025,43 @@ pub(crate) fn dom(
     } else {
         ("", "")
     };
-    let old = format!("const old=new Map();for(const n of parent.children){open}{guard}old.set(old.has(n.dataset.k)?Symbol():n.dataset.k,n);{close}");
-    for (from,to) in [
-        ("const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));",old.as_str()),
-        ("for(const row of rows){let node=",if sheet {"for(const row of rows){if(cursor===modeSheet)cursor=cursor.nextElementSibling;let node="}else{"for(const row of rows){let node="}),
-        ("function patch(parent,rows){","function patch(parent,rows){if(parent._rows===rows)return;parent._rows=rows;"),
-        ("old.delete(row.key);if(!node)",&format!("old.delete(row.key);if(node&&node._row===row){{{placement}continue;}}if(!node)")),
-        ("node._press=row.press;",&format!("{pins}node._row=row;node._press=row.press;")),
-        ("if(row.text!==undefined){if(node.textContent!==String(row.text))node.textContent=String(row.text);}","if(row.text!==undefined){const value=String(row.text);node._text??=node.firstChild;if(node._text){if(node._text.data!==value)node._text.data=value;}else if(node.textContent!==value){node.textContent=value;node._text=node.firstChild;}}"),
-    ] {source=crate::active::events::replace_once(&source,from,to)?;}
+    let old = format!(
+        "const old=new Map();for(const n of parent.children){open}{guard}old.set(old.has(n.dataset.k)?Symbol():n.dataset.k,n);{close}"
+    );
+    for (from, to) in [
+        (
+            "const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));",
+            old.as_str(),
+        ),
+        (
+            "for(const row of rows){let node=",
+            if sheet {
+                "for(const row of rows){if(cursor===modeSheet)cursor=cursor.nextElementSibling;let node="
+            } else {
+                "for(const row of rows){let node="
+            },
+        ),
+        (
+            "function patch(parent,rows){",
+            "function patch(parent,rows){if(parent._rows===rows)return;parent._rows=rows;",
+        ),
+        (
+            "old.delete(row.key);if(!node)",
+            &format!(
+                "old.delete(row.key);if(node&&node._row===row){{{placement}continue;}}if(!node)"
+            ),
+        ),
+        (
+            "node._press=row.press;",
+            &format!("{pins}node._row=row;node._press=row.press;"),
+        ),
+        (
+            "if(row.text!==undefined){if(node.textContent!==String(row.text))node.textContent=String(row.text);}",
+            "if(row.text!==undefined){const value=String(row.text);node._text??=node.firstChild;if(node._text){if(node._text.data!==value)node._text.data=value;}else if(node.textContent!==value){node.textContent=value;node._text=node.firstChild;}}",
+        ),
+    ] {
+        source = crate::active::events::replace_once(&source, from, to)?;
+    }
     Ok(source)
 }
 #[cfg(test)]
@@ -1253,33 +1271,62 @@ pub(crate) fn region_store(flat: bool) -> String {
 }
 fn scoped_runtime(source: &str) -> Result<String, String> {
     let mut runtime = source.to_owned();
-    for (from,to,count) in [
-        ("return old.value;","{scopeKeep(identity,old.scope);return old.value;}",2),
-        ("const value=compute();","const captured=String(id).startsWith('binding:')?{value:compute()}:scopeCapture(identity,compute),value=captured.value;",2),
-        ("{inputs,value}","{inputs,value,scope:captured.scope}",2),
-        ("if(!visible)return old?.value||[];","if(!visible){const covered=members?scopeCovered(identity,old,version,members):old;scopeKeep(identity,covered?.scope);return covered?.value||[];}",1),
-    ]{if runtime.matches(from).count()!=count{return Err(format!("binding scope hook needs {count} copies: {from}"))}runtime=runtime.replace(from,to);}
-    hooks(&runtime, &[
+    for (from, to, count) in [
         (
-            "const identity=id+'|'+key,old=bindingCache.get(identity);",
-            "const identity=id+'|'+key;scopeUse('b',identity);const old=bindingCache.get(identity);",
+            "return old.value;",
+            "{scopeKeep(identity,old.scope);return old.value;}",
+            2,
         ),
         (
-            "const identity=id+'|'+key,old=regionCache.get(identity);",
-            "const identity=id+'|'+key;scopeUse('r',identity);const old=regionCache.get(identity);",
+            "const value=compute();",
+            "const captured=String(id).startsWith('binding:')?{value:compute()}:scopeCapture(identity,compute),value=captured.value;",
+            2,
         ),
+        ("{inputs,value}", "{inputs,value,scope:captured.scope}", 2),
         (
-            "regionCache.set(identity,{inputs,value,scope:captured.scope});",
-            &region_store(false),
+            "if(!visible)return old?.value||[];",
+            "if(!visible){const covered=members?scopeCovered(identity,old,version,members):old;scopeKeep(identity,covered?.scope);return covered?.value||[];}",
+            1,
         ),
-        ("const inputs=version();if(old&&", "const inputs=version();if(old&&!old.invalid&&"),
-    ])
+    ] {
+        if runtime.matches(from).count() != count {
+            return Err(format!("binding scope hook needs {count} copies: {from}"));
+        }
+        runtime = runtime.replace(from, to);
+    }
+    hooks(
+        &runtime,
+        &[
+            (
+                "const identity=id+'|'+key,old=bindingCache.get(identity);",
+                "const identity=id+'|'+key;scopeUse('b',identity);const old=bindingCache.get(identity);",
+            ),
+            (
+                "const identity=id+'|'+key,old=regionCache.get(identity);",
+                "const identity=id+'|'+key;scopeUse('r',identity);const old=regionCache.get(identity);",
+            ),
+            (
+                "regionCache.set(identity,{inputs,value,scope:captured.scope});",
+                &region_store(false),
+            ),
+            (
+                "const inputs=version();if(old&&",
+                "const inputs=version();if(old&&!old.invalid&&",
+            ),
+        ],
+    )
 }
 
-const SCOPE_INSTANCE_HOOKS:&[(&str,&str)]=&[
-    ("routeSeen=new Set()","routeSeen=scopeNew(),acceptedScope=null"),
-    ("routeSeen.add(identity)","routeSeen.locals.add(identity)"),
-    ("routeLocal(slot,key).value=value;","const local=routeLocal(slot,key);if(!cacheEqual(local.value,value)){local.value=value;bindingVersions[slot]++;}"),
+const SCOPE_INSTANCE_HOOKS: &[(&str, &str)] = &[
+    (
+        "routeSeen=new Set()",
+        "routeSeen=scopeNew(),acceptedScope=null",
+    ),
+    ("routeSeen.add(identity)", "routeSeen.locals.add(identity)"),
+    (
+        "routeLocal(slot,key).value=value;",
+        "const local=routeLocal(slot,key);if(!cacheEqual(local.value,value)){local.value=value;bindingVersions[slot]++;}",
+    ),
 ];
 const SCOPE_COMMIT_HOOKS: &[(&str, &str)] = &[
     (
@@ -1314,9 +1361,13 @@ fn membership_reader(source: &str, flat: bool, narrow: bool) -> Result<String, S
         (false, false) => return Ok(source.into()),
     };
     let equal = match (flat, narrow) {
-        (true, true) => "shapeSameInputs(inputs,old.memberInputs.slice(old.memberInputs.length-inputs.length))",
+        (true, true) => {
+            "shapeSameInputs(inputs,old.memberInputs.slice(old.memberInputs.length-inputs.length))"
+        }
         (true, false) => MEMBER_EQUAL_FLAT,
-        _ => "inputs.every((v,i)=>cacheEqual(v,old.memberInputs[old.memberInputs.length-inputs.length+i]))",
+        _ => {
+            "inputs.every((v,i)=>cacheEqual(v,old.memberInputs[old.memberInputs.length-inputs.length+i]))"
+        }
     };
     let accept = if narrow {
         "{cacheMembership(old,inputs);return old;}"

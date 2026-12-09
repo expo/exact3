@@ -1,6 +1,0 @@
-  derive probe_KIND_NAME_pending = pending(NAME)
-  derive probe_KIND_NAME_failed = failed(NAME)
-  derive probe_KIND_NAME_failure_code = match failure(NAME) { case some(f) => f.code, case none => "" }
-  derive probe_KIND_NAME_failure_message = match failure(NAME) { case some(f) => f.message, case none => "" }
-  derive probe_KIND_NAME_failure_reason = match failure(NAME) { case some(f) => f.reason, case none => "" }
-  derive probe_KIND_NAME_current = current(NAME)

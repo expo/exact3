@@ -314,7 +314,7 @@ fn timed(plan: &Plan) -> Timed {
         HostInputs {
             viewport: DEFAULT_VIEWPORT,
             platform: Box::new(TextMetrics),
-            column: exact_kernel::style::metrics::column(),
+            column: exact_kernel_style::style::metrics::column(),
         },
     )
     .expect("select timed engine")
@@ -728,7 +728,7 @@ fn clockless(plan: &Plan, schedule: &Schedule, classify_each_post: bool) -> Trac
         HostInputs {
             viewport: DEFAULT_VIEWPORT,
             platform: Box::new(TextMetrics),
-            column: exact_kernel::style::metrics::column(),
+            column: exact_kernel_style::style::metrics::column(),
         },
     )
     .expect("select clockless engine");

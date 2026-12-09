@@ -59,6 +59,7 @@ mod refinements;
 pub mod routes;
 mod selection;
 mod shadows;
+mod static_data;
 mod surface_arguments;
 use surface_arguments::SurfaceArguments;
 mod tagged_enums;
@@ -261,6 +262,9 @@ pub struct Shapes {
     pub declared: std::collections::BTreeSet<String>,
     /// `fn` name → (parameter types, result type) (LLP 1017 P5).
     pub fns: BTreeMap<String, (Vec<Ty>, Ty)>,
+    /// Validated build-time `data` bindings: name → (resolved type, canonical `Value::to_bytes()`) (`LLP 1234`).
+    /// Stored as `Arc<[u8]>` so `Shapes` / `Checked` remain `Send + Sync` across thread boundaries.
+    pub static_data: BTreeMap<String, (Ty, Arc<[u8]>)>,
     /// Which attribute names set style rows (lowering's table): their
     /// branches may mix a number and a string, one CSS value space.
     pub style_attr: Option<fn(&str) -> bool>,
@@ -808,6 +812,9 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
             }
             Some((_, t)) => t.clone(),
             None => {
+                if let Some((ty, _)) = shapes.static_data.get(name) {
+                    return Ok(ty.clone());
+                }
                 if let Some(collections) = &shapes.collections {
                     if let Some(decl) = collections.collection(name, *span) {
                         if collections.reads.contains(span) {
@@ -1172,6 +1179,7 @@ pub fn check_declarations(
     }
     shapes.collections = collections::declare(file, &shapes)?;
     shapes.refused = collections::unheld_fields(file, &shapes);
+    static_data::declare(file, &mut shapes)?;
     // `fn`s (LLP 1017 P5): signatures first, then each body in a scope of
     // its parameters only — pure by construction — against the declared
     // result; a cycle through calls is refused, since a body is expanded
@@ -1191,6 +1199,13 @@ pub fn check_declarations(
                     "`fn {}` has a shape's name, and `{}(field=…)` builds that shape: pick another",
                     f.name, f.name
                 ),
+                f.span,
+            );
+        }
+        if shapes.static_data.contains_key(&f.name) {
+            return err(
+                "type-duplicate-data",
+                format!("`fn {}` collides with `data {}`", f.name, f.name),
                 f.span,
             );
         }

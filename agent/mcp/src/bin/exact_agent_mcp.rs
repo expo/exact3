@@ -15,6 +15,9 @@ use contract::agent_manifest::{
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("dev-preflight") {
+        return run_dev_preflight(&args[1..]);
+    }
     match run(&args) {
         Ok(json) => {
             let mut stdout = std::io::stdout().lock();
@@ -31,10 +34,35 @@ fn main() -> ExitCode {
     }
 }
 
+fn run_dev_preflight(args: &[String]) -> ExitCode {
+    let [workspace_root] = args else {
+        eprintln!("exact-agent-mcp: expected `dev-preflight <workspace_root>`");
+        return ExitCode::from(2);
+    };
+    if workspace_root.starts_with('-') {
+        eprintln!("exact-agent-mcp: expected <workspace_root> path after `dev-preflight`");
+        return ExitCode::from(2);
+    }
+    let mut session = match exact_agent_mcp::DevPreflightSession::new(workspace_root) {
+        Ok(s) => s,
+        Err(err) => {
+            eprintln!("exact-agent-mcp: cannot open workspace `{workspace_root}`: {err}");
+            return ExitCode::from(2);
+        }
+    };
+    let stdin = std::io::stdin();
+    let stdout = std::io::stdout();
+    if let Err(err) = session.serve_stdio(stdin.lock(), stdout.lock()) {
+        eprintln!("exact-agent-mcp: stdio error: {err}");
+        return ExitCode::from(1);
+    }
+    ExitCode::SUCCESS
+}
+
 fn run(args: &[String]) -> Result<String, String> {
     if args.first().map(String::as_str) != Some("manifest") {
         return Err(
-            "expected `manifest <APP_DIR> [--projection manifest|public|mcp|webmcp|apple|android]`"
+            "expected `manifest <APP_DIR> [--projection manifest|public|mcp|webmcp|apple|android]` or `dev-preflight <workspace_root>`"
                 .into(),
         );
     }

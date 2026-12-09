@@ -308,6 +308,13 @@ extension SessionView {
     #if REPORTS
       resetRenewedViews(touched)
     #endif
+    let (rasterSkipped, rasterRestored) = prepareRowRasterApply(self, snapshot, touched, removed)
+    if !rasterSkipped.isEmpty { touched.subtract(rasterSkipped) }
+    if !rasterRestored.isEmpty {
+      touched.formUnion(rasterRestored)
+      geometry.append(contentsOf: rasterRestored)
+      replaced.append(contentsOf: rasterRestored)
+    }
     #if COLOUR_SCOPES
       var created: [UInt32] = []
       for id in touched {
@@ -568,6 +575,7 @@ extension SessionView {
       observePaintCommit()
     #endif
     syncReorderScene()
+    finishRowRasterApply(self, snapshot)
   }
   func accessibleContent(_ root: UInt32?, forAutomation: Bool = false) -> [Any] {
     #if ACCESSIBILITY
@@ -893,3 +901,9 @@ extension SessionView {
     return target
   }
 }
+@inline(__always)
+private func prepareRowRasterApply<T: UIView>(
+  _: T, _: Snapshot, _: Set<UInt32>, _: [UInt32]
+) -> (Set<UInt32>, [UInt32]) { ([], []) }
+@inline(__always)
+private func finishRowRasterApply<T: UIView>(_: T, _: Snapshot) {}

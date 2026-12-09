@@ -296,8 +296,27 @@ impl Parser<'_> {
             _ => None,
         };
         // @ref LLP 1048.003 D5 — `name=value` policy and route fields, as attributes.
+        // Also accept an UpperCamelCase screen component written AFTER `render=build` / `pages=...`
+        // (e.g. `article "/articles/:slug" render=build pages=... ArticlePage`, `LLP 1235` D1/D5).
         let mut fields = Vec::new();
-        self.attr_line(&mut Vec::new(), &mut fields, true, None)?;
+        let mut positionals = Vec::new();
+        self.attr_line(&mut positionals, &mut fields, false, None)?;
+        let mut component = component;
+        for pos in positionals {
+            if component.is_none() {
+                if let Expr::Ident(ref name, _) = pos {
+                    if name.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
+                        component = Some(name.clone());
+                        continue;
+                    }
+                }
+            }
+            return Err(syntax_err(
+                "syntax-expected",
+                "unexpected positional expression on route line; expected `name=value` attributes or a screen component name",
+                pos.span(),
+            ));
+        }
         let index = rows.len();
         rows.push(RouteDecl {
             name,

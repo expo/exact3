@@ -1,17 +1,15 @@
 #![cfg(exact_vectors)]
-use exact_kernel::{Kernel, Offer};
-use exact_runner::Runner;
+use exact_kernel::Offer;
 use exact_scene_images::*;
 
 fn walk_svg(source: &str) -> Result<Tables, String> {
     let plan = contract::compile(source).unwrap();
-    let mut runner =
-        Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
-    for root in runner.roots() {
-        runner.kernel_mut().compute_layout(root, Offer::definite(390., 844.)).unwrap();
+    let mut kernel = exact_core_engine::project_static_kernel(&plan).unwrap();
+    for root in kernel.roots() {
+        kernel.compute_layout(root, Offer::definite(390., 844.)).unwrap();
     }
     let vector_site = |id| Some(id);
-    walk(runner.kernel(), &Facts { vector_site: Some(&vector_site), ..Facts::default() })
+    walk(&kernel, &Facts { vector_site: Some(&vector_site), ..Facts::default() })
 }
 
 #[test]

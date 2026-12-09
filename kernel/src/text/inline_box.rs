@@ -4,53 +4,8 @@
 //! node where the measurer says the box went.
 
 use crate::arena::NodeArena;
-use crate::generated::VerticalAlign;
 
-/// The text an inline box's run carries: OBJECT REPLACEMENT CHARACTER, as
-/// an `NSTextAttachment` stands in an attributed string.
-pub const INLINE_BOX_TEXT: &str = "\u{fffc}";
-
-/// What a measurer reserves for an image in its paragraph: the image's
-/// margin box, and where it sits against the line's baseline.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct InlineBox {
-    /// The margin box's width.
-    pub width: f32,
-    /// The margin box's height.
-    pub height: f32,
-    /// `vertical-align`'s keyword.
-    pub align: VerticalAlign,
-    /// `vertical-align`'s length: how far the box is raised from where
-    /// `align` puts it.
-    pub shift: f32,
-}
-
-/// The parent font's metrics an alignment reads (CSS Inline 3 §4.2), in
-/// points: its ascent and descent, both positive, and its x-height.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct FontEdges {
-    /// From the baseline up to the text-over edge.
-    pub ascent: f32,
-    /// From the baseline down to the text-under edge.
-    pub descent: f32,
-    /// The x-height above the baseline.
-    pub x_height: f32,
-}
-
-impl InlineBox {
-    /// How far the box's top stands above the baseline, among text in
-    /// `font`. Its descent below the baseline is `height` less this, and
-    /// negative when the box is raised clear of it.
-    pub fn ascent(&self, font: FontEdges) -> f32 {
-        let top = match self.align {
-            VerticalAlign::Baseline => self.height,
-            VerticalAlign::Middle => (self.height + font.x_height) / 2.0,
-            VerticalAlign::TextTop => font.ascent,
-            VerticalAlign::TextBottom => self.height - font.descent,
-        };
-        top + self.shift
-    }
-}
+pub use exact_schema::text::{FontEdges, InlineBox, INLINE_BOX_TEXT};
 
 /// An inline image's geometry: the box its paragraph reserves, and where
 /// the image's own border box stands in it.

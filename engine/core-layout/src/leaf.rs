@@ -386,7 +386,8 @@ impl MeasureLeaf for CoreLeaf {
 
 impl super::CoreLayoutDriver {
     pub(crate) fn keeps_line_lengths(&self, kind: LayoutKind) -> bool {
-        matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
+        !self.is_tier2_text(kind)
+            && matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
             && self.measurer.borrow().uses_default_grid()
     }
 
@@ -574,13 +575,16 @@ impl super::CoreLayoutDriver {
             }
         }
         if let Some((key, style, text)) = rebuild {
-            let (leaf, cell) = self.make_leaf(id, kind, &style, &text);
-            self.job.txn_set_leaf(key, Some(leaf));
-            self.nodes
-                .find_mut(&super::slot_key(id))
-                .unwrap()
-                .first_line = Some(cell);
-            self.releafed.push(id);
+            if !self.is_tier2_text(kind) {
+                self.save_meta(id);
+                let (leaf, cell) = self.make_leaf(id, kind, &style, &text);
+                self.job.txn_set_leaf(key, Some(leaf));
+                self.nodes
+                    .find_mut(&super::slot_key(id))
+                    .unwrap()
+                    .first_line = Some(cell);
+                self.releafed.push(id);
+            }
         }
         Ok(())
     }

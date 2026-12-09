@@ -78,11 +78,11 @@ fn census_accounts_for_every_baseline_blocker() {
     println!("blocking before={} after={current} demoted={demoted}", baseline.len());
     assert!(missing.is_empty(), "baseline commands omitted or changed: {missing:?}");
     // The fixture is every row that blocked before the cut; 63 of them now run hourly.
-    assert_eq!((baseline.len(), demoted), (276, 63), "baseline or demotion count changed");
+    assert_eq!((baseline.len(), demoted), (275, 63), "baseline or demotion count changed");
 
     let copied = "copied/kernel.toml";
     let mut table: toml::Value =
-        std::fs::read_to_string(root.join(copied)).unwrap().parse().unwrap();
+        toml::from_str(&std::fs::read_to_string(root.join(copied)).unwrap()).unwrap();
     let former_check = table["copy"][2].as_table_mut().unwrap().remove("check").unwrap();
     let mut declarations = Vec::new();
     crate::units::visit("", &table, &mut declarations);

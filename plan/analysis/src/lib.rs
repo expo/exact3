@@ -104,6 +104,50 @@ pub fn press_writes_router(plan: &exact_plan::Plan) -> bool {
     })
 }
 
+/// `ty`'s zero (LLP 1054.000.002 D1): `0`, `""`, `false`, `()`, `none`, `[]`,
+/// and a record's fields' zeros in order.
+pub fn type_zero(plan: &exact_plan::Plan, ty: exact_plan::TypesId) -> Option<exact_plan::Value> {
+    use exact_plan::{TypeKind, Value};
+    let row = plan.types.get(ty.0 as usize)?;
+    Some(match row.kind {
+        TypeKind::Number => Value::Number(0.0),
+        TypeKind::String => Value::str(
+            row.fields
+                .iter()
+                .next()
+                .map_or("", |f| plan.str(plan.field(f).name)),
+        ),
+        TypeKind::Bool => Value::Bool(false),
+        TypeKind::Unit => Value::Unit,
+        TypeKind::Option => Value::NONE,
+        TypeKind::List => Value::list(Vec::new()),
+        TypeKind::Record => Value::record(
+            plan.fields
+                .get(row.fields.start as usize..(row.fields.start + row.fields.len) as usize)?
+                .iter()
+                .map(|f| type_zero(plan, f.ty))
+                .collect::<Option<Vec<_>>>()?,
+        ),
+    })
+}
+
+/// The declared stand-in, or the type's zero while an ordinary source waits.
+pub fn resource_placeholder(
+    plan: &exact_plan::Plan,
+    row: &exact_plan::ResourcesRow,
+    resources: &[Option<exact_plan::Value>],
+    placeholder_row: bool,
+) -> Option<exact_plan::Value> {
+    match row.placeholder {
+        Some(p) => resources.get(p.0 as usize).and_then(|v| v.clone()),
+        None if row.placeholder_value.len > 0 => {
+            exact_plan::Value::from_bytes(plan.bytes(row.placeholder_value)).ok()
+        }
+        None if placeholder_row => None,
+        None => type_zero(plan, row.ty),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

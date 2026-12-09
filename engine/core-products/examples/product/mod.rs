@@ -25,7 +25,7 @@ pub(super) fn open<const DATA: bool, const EDITS: bool, const ROUTES: bool, cons
     let host = HostInputs {
         viewport,
         platform: Box::new(Fixed),
-        column: exact_kernel::style::metrics::Column::Web,
+        column: exact_kernel_style::style::metrics::Column::Web,
     };
     let mut engine =
         CoreEngine::<DATA, EDITS, ROUTES, SELECT>::product(plan, 1, host, links).unwrap();

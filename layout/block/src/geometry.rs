@@ -292,6 +292,109 @@ impl Metrics {
     }
 }
 
+impl crate::MeasuredBlockFrame {
+    pub(crate) fn clear_float_run(&mut self, clear: ClearSide, dir: Direction) {
+        let clear_left = clears(clear, true, dir);
+        let clear_right = clears(clear, false, dir);
+        if (clear_left && self.float_run[0] > Z) || (clear_right && self.float_run[1] > Z) {
+            let sum = self.float_run[0] + self.float_run[1];
+            self.intrinsics.max_content = self.intrinsics.max_content.max(sum);
+            if clear_left {
+                self.float_run[0] = Z;
+            }
+            if clear_right {
+                self.float_run[1] = Z;
+            }
+            self.float_run_peak = if self.float_run == [Z; 2] && clear_left && clear_right {
+                Z
+            } else {
+                self.float_run_peak.max(sum)
+            };
+        }
+    }
+
+    pub(crate) fn record_intrinsic_float(
+        &mut self,
+        ctx: &StepContext<'_>,
+        n: NodeKey,
+        v: MinMaxSizes,
+    ) -> Result<U, UnitDiagnostic> {
+        let (contribution, margins) = self.intrinsic_child_contribution(ctx, n, v)?;
+        let style = ctx.tree.style(n);
+        let min_outer = contribution.min_content + margins;
+        let max_outer = contribution.max_content + margins;
+        self.intrinsics.min_content = self.intrinsics.min_content.max(min_outer);
+        let dir = ctx.tree.style(ctx.node).writing.direction;
+        self.clear_float_run(style.clear, dir);
+        let side = usize::from(!left(style.float, dir));
+        self.float_run[side] = self.float_run[side] + max_outer;
+        let sum = self.float_run[0] + self.float_run[1];
+        self.intrinsics.max_content = self.intrinsics.max_content.max(sum);
+        self.float_run_peak = self.float_run_peak.max(sum);
+        Ok(self.float_run_peak)
+    }
+
+    pub(crate) fn intrinsic_child_contribution(
+        &self,
+        ctx: &StepContext<'_>,
+        n: NodeKey,
+        v: MinMaxSizes,
+    ) -> Result<(MinMaxSizes, U), UnitDiagnostic> {
+        let style = ctx.tree.style(n);
+        let calc = ctx.tree.calc_table();
+        let m = sides(style.margin, self.metrics.inner(0), calc)?;
+        // A replaced leaf's answer already includes its CSS sizing.
+        // Resolving the preferred width again loses the cyclic
+        // maximum used in its min-content contribution.
+        let contribution = if style.leaf_sizing.is_replaced() {
+            v
+        } else {
+            let mut space = self.child_space(ctx, n);
+            space.available = [Available::MaxContent; 2];
+            let metrics = Metrics::new(style, &space, calc)?;
+            metrics.inline_contribution(MinMaxSizes {
+                min_content: v.min_content - metrics.edges[0],
+                max_content: v.max_content - metrics.edges[0],
+            })
+        };
+        Ok((contribution, m.left + m.right))
+    }
+
+    pub(crate) fn record_intrinsic_child(
+        &mut self,
+        ctx: &StepContext<'_>,
+        n: NodeKey,
+        v: MinMaxSizes,
+    ) -> Result<(), UnitDiagnostic> {
+        let style = ctx.tree.style(n);
+        if style.float != FloatSide::None {
+            let _ = self.record_intrinsic_float(ctx, n, v)?;
+            return Ok(());
+        }
+        let (contribution, margins) = self.intrinsic_child_contribution(ctx, n, v)?;
+        let min_outer = contribution.min_content + margins;
+        let max_outer = contribution.max_content + margins;
+        self.intrinsics.min_content = self.intrinsics.min_content.max(min_outer);
+        let dir = ctx.tree.style(ctx.node).writing.direction;
+        if separate(style) {
+            self.clear_float_run(style.clear, dir);
+            self.intrinsics.max_content = self
+                .intrinsics
+                .max_content
+                .max(self.float_run[0] + self.float_run[1] + max_outer);
+        } else {
+            self.intrinsics.max_content = self
+                .intrinsics
+                .max_content
+                .max(self.float_run[0] + self.float_run[1])
+                .max(max_outer);
+        }
+        self.float_run = [Z; 2];
+        self.float_run_peak = Z;
+        Ok(())
+    }
+}
+
 pub(crate) fn try_answer_empty_block(
     kind: &QuestionKind,
     ctx: &StepContext<'_>,

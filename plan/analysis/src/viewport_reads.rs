@@ -9,7 +9,7 @@
 //! class when every recorded reading gives the same answer for both, so a
 //! page rendered for one is the page for the other.
 
-use crate::viewport::{Viewport, FIELDS, SOURCE};
+use crate::viewport::{FIELDS, SOURCE, Viewport};
 use exact_plan::bytecode::instructions;
 use exact_plan::{Code, HandlersId, Opcode, Plan, ResourcesId, StrId, TypeKind, Value};
 use std::collections::{BTreeMap, BTreeSet};

@@ -266,7 +266,27 @@ fn every_contract_example_in_the_guides_compiles_and_every_test_parses() {
     let (mut compiled, mut parsed) = (0, 0);
     let mut failures = Vec::new();
     let mut termination = std::collections::BTreeMap::new();
-    for block in blocks() {
+    let all_blocks = blocks();
+    for block in &all_blocks {
+        // Materialize named companion data files (e.g. ```json cities.json) beside
+        // `app.contract` so `data ... from "./cities.json"` recipe examples compile
+        // against their exact documented fixtures.
+        if let Some(file_name) = block
+            .info
+            .strip_prefix("json ")
+            .or_else(|| block.info.strip_prefix("md "))
+            .or_else(|| block.info.strip_prefix("txt "))
+            .map(str::trim)
+            .filter(|name| !name.is_empty() && !name.contains(".."))
+        {
+            let file = dir.join(file_name);
+            if let Some(parent) = file.parent() {
+                std::fs::create_dir_all(parent).unwrap();
+            }
+            std::fs::write(&file, &block.body).unwrap();
+        }
+    }
+    for block in all_blocks {
         // A diagnostic's line is the block's, so the document line is the
         // fence's plus it.
         let at = |line: u32| format!("{}:{}", block.doc.display(), block.line + line as usize);
@@ -386,7 +406,27 @@ fn every_split_app_in_the_guides_compiles_assembled() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("app.contract");
     let mut docs: Vec<(PathBuf, Vec<Block>)> = Vec::new();
-    for block in blocks() {
+    let all_blocks = blocks();
+    for block in &all_blocks {
+        // Materialize named companion data files (e.g. ```json cities.json) beside
+        // `app.contract` so `data ... from "./cities.json"` recipe examples compile
+        // against their exact documented fixtures.
+        if let Some(file_name) = block
+            .info
+            .strip_prefix("json ")
+            .or_else(|| block.info.strip_prefix("md "))
+            .or_else(|| block.info.strip_prefix("txt "))
+            .map(str::trim)
+            .filter(|name| !name.is_empty() && !name.contains(".."))
+        {
+            let file = dir.join(file_name);
+            if let Some(parent) = file.parent() {
+                std::fs::create_dir_all(parent).unwrap();
+            }
+            std::fs::write(&file, &block.body).unwrap();
+        }
+    }
+    for block in all_blocks {
         if block.info != "contract" || block.check.is_none() {
             continue;
         }

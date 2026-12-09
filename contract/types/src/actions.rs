@@ -255,6 +255,13 @@ impl Cx<'_, '_> {
                         }
                         return Ok(());
                     }
+                    if shapes.static_data.contains_key(target.as_str()) {
+                        return err(
+                            "type-assign-const",
+                            format!("`{target}` is a build-time `data` binding and cannot be reassigned"),
+                            *span,
+                        );
+                    }
                     return err(
                         "type-assign-not-state",
                         format!("`{target}` is not a state or a mutation"),

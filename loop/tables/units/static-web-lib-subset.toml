@@ -7,6 +7,6 @@ gate = true
 
 package = "exact-static-web"
 
-paths = ["web", "apps", "contract/corpus", "contract/reference/docs/recipes/corner-overlay.md", "engine", "model", "runner", "bun.lock", "contract", "explore-runner/programs/mutation.contract", "kernel", "location", "package.json", "plan", "route", "toolchain/web-bake", "tools/browser"]
+paths = ["web", "apps", "contract/corpus", "contract/reference/docs/recipes/corner-overlay.md", "engine", "model", "runner", "bun.lock", "contract", "kernel", "location", "package.json", "plan", "route", "toolchain/web-bake", "tools/browser"]
 
 reason = "Small web refusals, retained defect seeds, binding work checks and fixture byte ratchets block. Eight slow groups (token corpus, sensitive fields, node projection, the mode census, standalone actions, provenance, app data and one routed publication) run with the whole suite hourly."

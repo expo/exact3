@@ -5,7 +5,7 @@
 //! returns it beside the plan; the plan's bytes never carry any of it.
 
 use contract_syntax::{Expanded, Instance, Span};
-use exact_kernel::StyleId;
+use exact_kernel_style::StyleId;
 use exact_plan::{BindingKind, BindingsRow};
 
 /// Source information requested by the publication.

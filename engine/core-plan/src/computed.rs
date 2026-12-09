@@ -31,6 +31,7 @@ pub type StyleLink = fn(&Plan, &BindingsRow, &Value) -> Option<Declaration>;
 pub struct StyleUnit {
     pub borders: Option<exact_core::layout_seam::BorderReader>,
     pub grid: Option<GridLink>,
+    pub math: Option<TypographyLink>,
     pub typography: Option<TypographyLink>,
     pub insets: Option<fn(&mut exact_core::CoreSession, [i32; 4])>,
     /// The reader of the named text styles' rows: present exactly when a declaration of
@@ -54,7 +55,7 @@ pub type TypographyLink = fn(
 pub struct GridLink {
     pub configure: fn(
         &Plan,
-        exact_core::layout_seam::LayoutDriverFactory,
+        Box<dyn exact_core::layout_seam::LayoutDriver>,
     ) -> Result<Box<dyn exact_core::layout_seam::LayoutDriver>, String>,
     pub columns: fn(&str) -> Option<usize>,
 }
@@ -63,6 +64,7 @@ pub struct GridLink {
 pub const SCALAR_STYLES: StyleUnit = StyleUnit {
     borders: None,
     grid: None,
+    math: None,
     typography: None,
     insets: None,
     named: None,

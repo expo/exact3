@@ -236,7 +236,7 @@ fn style_prop_reads<'a>(value: &'a Expr, derives: &BTreeMap<&str, &'a Expr>) -> 
 /// Each candidate's style attribute: its component, its rows, and whether it is a shorthand,
 /// whose only admission check is a colour chosen by the system's scheme.
 type StyleRows<'a> =
-    BTreeMap<contract_syntax::Span, (&'a str, &'static [exact_kernel::StyleId], bool)>;
+    BTreeMap<contract_syntax::Span, (&'a str, &'static [exact_kernel_style::StyleId], bool)>;
 
 /// The design's family tokens, folded only when a shared component's font needs them.
 type FamilyTokens<'f> = dyn Fn() -> &'f BTreeMap<String, Vec<String>> + 'f;
@@ -336,7 +336,7 @@ fn literal_inputs<'a>(
             if let AttrTarget::Styles(rows) = target {
                 // Inline lowering resolves the element's family, including a class's
                 // family, before validating literal weights and styles.
-                use exact_kernel::StyleId;
+                use exact_kernel_style::StyleId;
                 if !file.fonts.is_empty()
                     && rows
                         .iter()
@@ -422,8 +422,8 @@ fn expanded_style_refusals<'a>(
     // Lowering declares these with the design, after admission: bind this file's own
     // profiles, axes and tokens, never what an earlier compile on this thread left.
     let file = checked.file;
-    let _profiles =
-        exact_kernel::style::profiled::declarations(file.color_profiles.iter().filter_map(|p| {
+    let _profiles = exact_kernel_style::style::profiled::declarations(
+        file.color_profiles.iter().filter_map(|p| {
             let descriptor = |name: &str| {
                 p.attrs
                     .iter()
@@ -434,7 +434,8 @@ fn expanded_style_refusals<'a>(
             };
             let intent = descriptor("rendering-intent").unwrap_or("relative-colorimetric");
             Some((p.name.as_str(), descriptor("src")?, intent))
-        }));
+        }),
+    );
     crate::theme::bind_axes(file);
     let (_theme, _) = crate::theme::lint_scope_folded(file, folding());
     let root = &checked.expanded.root;

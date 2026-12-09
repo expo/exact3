@@ -1,7 +1,0 @@
-check = "cargo test -p exact-explore-runner"
-
-gate = false
-
-package = "exact-explore-runner"
-
-reason = "Whole suite: 9.319, 8.415 and 8.329 s warm beside an unrelated build; median 8.415 s exceeds eight seconds. The bounded conformance subset blocks."

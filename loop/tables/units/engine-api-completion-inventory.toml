@@ -19,10 +19,10 @@ paths = [
   "runner/src/runner/commit.rs",
   "runner/src/runner/held.rs",
   "llp/1177.008-the-budget-for-the-edges.research.md",
-  "explore-runner/known.toml",
-  "explore-runner/apps/timer.contract",
-  "explore-runner/tests/regression/restored-timer-instance-alias.schedule",
-  "explore-runner/tests/regression/restored-timer-instance-alias.control",
+  "explore-engine/known.toml",
+  "explore-engine/apps/timer.contract",
+  "explore-engine/tests/regression/restored-timer-instance-alias.schedule",
+  "explore-engine/tests/regression/restored-timer-instance-alias.control",
 ]
 
 reason = "The inventory compiles each selected receiver configuration and runs the borrowing and inventory seeds with and without Canvas 2D."

@@ -11,8 +11,7 @@ mod support;
 #[path = "families/tally.rs"]
 mod tally;
 
-use exact_explore_engine::Harness;
-use exact_explore_runner::Prepared;
+use exact_explore_engine::{Harness, Prepared};
 use exact_model::{
     Call, Command, Completion, DoorSubject, Life, OwnerKind, Status, SyncCall, Verdict,
     fixtures::Fixture,

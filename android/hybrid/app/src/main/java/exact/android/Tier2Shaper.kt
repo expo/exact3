@@ -99,13 +99,26 @@ object Tier2Shaper {
             var pen = 0f
             for (i in 0 until count) {
                 val font = shaped.getFont(i)
-                val key = font.file?.absolutePath?.let { "$it#${font.ttcIndex}" } ?: faceKey
+                val key = font.file?.absolutePath?.let { path ->
+                    val axesStr = font.axes?.takeIf { it.isNotEmpty() }?.joinToString(",") { axis ->
+                        "'${axis.tag}' ${axis.styleValue}"
+                    } ?: ""
+                    if (axesStr.isNotEmpty()) "$path#${font.ttcIndex}?$axesStr" else "$path#${font.ttcIndex}"
+                } ?: faceKey
                 gFaces[i] = internFace(key)
                 gIds[i] = shaped.getGlyphId(i)
                 val gx = shaped.getGlyphX(i)
                 val gy = shaped.getGlyphY(i)
+                // For combining marks / diacritics (e.g. Arabic harakat, Devanagari matras,
+                // Thai tone marks), TextRunShaper can report gx[i+1] < gx[i] or equal gx.
+                // Advance monotonically along the high-water pen so every glyph's visual x
+                // (`pen + xOffset`) reproduces `gx` exactly instead of drifting backward.
                 val nextX = if (i + 1 < count) shaped.getGlyphX(i + 1) else totalAdvance
-                val adv = (nextX - gx).coerceAtLeast(0f)
+                val adv = if (i + 1 == count) {
+                    (totalAdvance - pen).coerceAtLeast(0f)
+                } else {
+                    (nextX - pen).coerceAtLeast(0f)
+                }
                 gAdv[i] = adv
                 gXOff[i] = gx - pen
                 gYOff[i] = -gy

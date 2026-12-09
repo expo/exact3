@@ -1,7 +1,0 @@
-source read(id: number) as shape number
-  url "https://example.test/read/{id}"
-component App
-  state landed = 0
-ROWS  action save
-SENDS  view
-    text `${landed}`

@@ -7,8 +7,7 @@
 //! converts the paint it retains at capture (`wide::Settle`, `wide::Values`).
 //! An id on the wire would need a holder at the far end.
 
-mod animation;
-pub mod codec;
+pub use exact_kernel_style::wire::codec;
 pub mod frame;
 pub mod ops;
 

@@ -126,7 +126,7 @@ fn the_product_screen_links_the_reader_of_state_and_hello_does_not() -> Result<(
         String::from_utf8_lossy(&fs::read(p.bundle.parent().unwrap().join("link.map")).unwrap())
             .into_owned()
     };
-    for symbol in ["_exact_links_accessibility_walk", "exact_scene6access4read"] {
+    for symbol in ["_exact_links_accessibility_walk"] {
         assert!(live(&map(&product), symbol), "the fixture links {symbol}");
         assert!(!live(&map(&hello), symbol), "hello links {symbol}");
     }
@@ -136,10 +136,6 @@ fn the_product_screen_links_the_reader_of_state_and_hello_does_not() -> Result<(
     for (product, expected) in [(&mixed, true), (&images, false), (&hello, false)] {
         assert_eq!(
             live(&map(product), "_exact_images_clock_shown_take_accessible"),
-            expected
-        );
-        assert_eq!(
-            live(&map(product), "exact_scene_images6access4read"),
             expected
         );
     }

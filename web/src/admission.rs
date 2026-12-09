@@ -71,7 +71,7 @@ pub(crate) fn authored_data(manifest: &serde_json::Value) -> Result<(), Box<Diag
 
 pub(crate) fn snapshot_data(
     plan: &Plan,
-    runner: &exact_runner::Runner<()>,
+    runner: &exact_core_engine::DevStyleSnapshot,
     route: &str,
     map: &contract::SourceMap,
     app: &Path,

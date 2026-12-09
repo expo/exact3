@@ -99,6 +99,7 @@ fn top(plan: &Plan, url: &str) -> Option<(Option<Entry>, Vec<String>)> {
         parent: d.parent,
         tab: r.tab,
         notfound: d.notfound,
+        allowed_values: plan.route_static_pages(r),
     });
     let table = Table {
         routes: routes.collect(),

@@ -58,14 +58,13 @@ fn write_row(ledger: &mut String, label: &str, counts: &Counts) {
 }
 
 /// The shared fixtures include metadata refusals from catalogues without scene admission.
-/// With it (and images), the web fixture's arms admit `Head` and clear `regions.arm-shape`.
+/// With it, the web fixture's arms admit `Head` and clear `regions.arm-shape`.
 fn with_scene_metadata(stored: &str) -> String {
     const ARM: &str = "regions.arm-shape";
-    let clears_arm = cfg!(exact_canvas_images);
     let metadata = |key| matches!(key, "node.Head" | "prop.headTitle");
     let count = |key, n: &str| {
         let n: usize = n.parse().unwrap();
-        if clears_arm && key == ARM {
+        if key == ARM {
             n - 1
         } else {
             n
@@ -110,7 +109,7 @@ fn with_scene_metadata(stored: &str) -> String {
             .filter(|(key, _)| !metadata(*key))
             .map(|(key, n)| (key.to_owned(), n.parse().unwrap()))
             .collect();
-        if clears_arm && prefix == "plan\tweb-fixture\tapp" {
+        if prefix == "plan\tweb-fixture\tapp" {
             assert_eq!(counts.remove(ARM), Some(1));
         }
         write_row(&mut result, &prefix, &counts);

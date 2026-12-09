@@ -1,6 +1,6 @@
 //! Literal declaration rows and the typed field record (LLP 1114.007).
 use super::*;
-use exact_kernel::PropId;
+use exact_kernel_style::PropId;
 use serde_json::{json, Map, Value};
 
 /// Refuse `decorations` on any field but a plain `textarea`, even when its

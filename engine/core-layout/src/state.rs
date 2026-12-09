@@ -59,6 +59,7 @@ impl CoreLayoutDriver {
             text_edit: _,
             text_runs,
             text_runs_before,
+            late_shaper: _,
             inline: _,
         } = self;
         let mut out = String::new();
@@ -157,5 +158,36 @@ pub(crate) struct Receipts(
 impl Drop for Receipts {
     fn drop(&mut self) {
         self.1.retire_values(core::mem::take(&mut self.0));
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct RootMeta {
+    pub(crate) space: Option<exact_core::layout_seam::Constraints>,
+    /// A root's viewport: the box the solvers place it in, which no slot names.
+    pub(crate) viewport: Option<exact_layout::NodeKey>,
+}
+
+impl super::NodeMeta {
+    pub(crate) fn root(
+        space: Option<exact_core::layout_seam::Constraints>,
+        viewport: Option<exact_layout::NodeKey>,
+    ) -> Option<alloc::boxed::Box<RootMeta>> {
+        (space.is_some() || viewport.is_some())
+            .then(|| alloc::boxed::Box::new(RootMeta { space, viewport }))
+    }
+    pub(crate) fn root_space(&self) -> Option<exact_core::layout_seam::Constraints> {
+        self.root.as_ref().and_then(|root| root.space)
+    }
+    pub(crate) fn viewport(&self) -> Option<exact_layout::NodeKey> {
+        self.root.as_ref().and_then(|root| root.viewport)
+    }
+    pub(crate) fn root_mut(&mut self) -> &mut RootMeta {
+        self.root.get_or_insert_with(|| {
+            alloc::boxed::Box::new(RootMeta {
+                space: None,
+                viewport: None,
+            })
+        })
     }
 }

@@ -34,7 +34,7 @@ use value::{grows, sized};
 
 use crate::{err, swipe_rows, tags, LowerError};
 use contract_syntax::{Attr, Expr, Node, Span, TemplatePart};
-use exact_kernel::StyleId;
+use exact_kernel_style::StyleId;
 
 /// `listStyle`'s names (D2), UIKit's three list appearances.
 pub(crate) const STYLES: &[&str] = &["inset-grouped", "grouped", "plain"];

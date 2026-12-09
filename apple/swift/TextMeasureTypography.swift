@@ -1,4 +1,45 @@
+import CoreText
 import UIKit
+
+// Precomputed single-character advances for non-kerning tabular-nums ASCII measurement.
+// Populated via NSString.size so OpenType tabular figures and optical tracking match
+// `(text as NSString).size(withAttributes: [.font: font])` bit-for-bit.
+// Space is excluded because SF Pro Display kerns `. ` and `, ` at 20 pt and above.
+final class AsciiGlyphTable {
+  private static let bytes: [UInt8] = Array("0123456789.,+-:%$".utf8)
+  let lineHeight: CGFloat
+  let advances: [CGFloat]
+
+  init(_ font: UIFont) {
+    let ctFont = font as CTFont
+    var chars = Self.bytes.map { UniChar($0) }
+    var glyphs = [CGGlyph](repeating: 0, count: chars.count)
+    CTFontGetGlyphsForCharacters(ctFont, &chars, &glyphs, chars.count)
+    let attrs: [NSAttributedString.Key: Any] = [.font: font]
+    let baseHeight = ("0" as NSString).size(withAttributes: attrs).height
+    lineHeight = baseHeight
+    var adv = [CGFloat](repeating: .nan, count: 128)
+    for i in 0..<Self.bytes.count where glyphs[i] != 0 {
+      let code = Int(Self.bytes[i])
+      let sz = (String(UnicodeScalar(code)!) as NSString).size(withAttributes: attrs)
+      if sz.height == baseHeight { adv[code] = sz.width }
+    }
+    advances = adv
+  }
+
+  func measureWidth(_ bytes: UnsafeBufferPointer<UInt8>, start: Int, count: Int) -> CGFloat? {
+    guard count > 0, start >= 0, start + count <= bytes.count else { return nil }
+    var sum: CGFloat = 0
+    for i in start..<(start + count) {
+      let b = bytes[i]
+      guard b < 128 else { return nil }
+      let adv = advances[Int(b)]
+      guard !adv.isNaN else { return nil }
+      sum += adv
+    }
+    return sum
+  }
+}
 
 final class TextMeasurementResources {
   private struct Style: Hashable {
@@ -6,6 +47,7 @@ final class TextMeasurementResources {
     let spacing: Float, direction: UInt32
   }
   private var attributes: [Style: [NSAttributedString.Key: Any]] = [:]
+  private var ascii: [UIFont: AsciiGlyphTable] = [:]
   private var configured: TypographyLabel?
   private var projection: UILabel?
   func measure(
@@ -23,16 +65,39 @@ final class TextMeasurementResources {
     let settings = paragraphSettings(p.clamp, p.overflow, p.whitespace)
     let rtl = p.direction == SceneKernelDirection.rtl.rawValue
     if runs.count == 1 && runs[0].style.spacing == 0 && !rtl {
-      let text = measurementText(runs[0], bytes)
-      if !text.isEmpty && !text.contains("\n") && !text.contains("\t")
-        && isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: p.whitespace)!)
-      {
-        let font = resolveFont(runs[0].style)
-        let s = (text as NSString).size(withAttributes: [.font: font])
-        if (height.map { (s.height / $0).rounded() <= 1 } ?? true)
-          && (!width.isFinite || ceil(s.width) <= CGFloat(width))
+      let run = runs[0]
+      let start = Int(run.text_offset)
+      let len = Int(run.text_count)
+      if len > 0 && start + len <= bytes.count {
+        let font = resolveFont(run.style)
+        var size: CGSize?
+        if run.style.numeric == SceneKernelFontVariantNumeric.tabularnums.rawValue {
+          let tbl =
+            ascii[font]
+            ?? {
+              let built = AsciiGlyphTable(font)
+              if ascii.count == 64 { ascii.removeAll(keepingCapacity: true) }
+              ascii[font] = built
+              return built
+            }()
+          if let sum = tbl.measureWidth(bytes, start: start, count: len) {
+            size = CGSize(width: sum, height: tbl.lineHeight)
+          }
+        }
+        if size == nil {
+          let text = measurementText(run, bytes)
+          if !text.contains("\n") && !text.contains("\t")
+            && isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: p.whitespace)!)
+          {
+            size = (text as NSString).size(withAttributes: [.font: font])
+          }
+        }
+        if let s = size,
+          (height.map { (s.height / $0).rounded() <= 1 } ?? true)
+            && (!width.isFinite || ceil(s.width) <= CGFloat(width))
         {
-          let base = font.ascender + (height.map { ($0 - font.ascender + font.descender) / 2 } ?? 0)
+          let base =
+            font.ascender + (height.map { ($0 - font.ascender + font.descender) / 2 } ?? 0)
           return ExactSceneMetrics(
             width: Float(ceil(s.width)), height: Float(ceil(height ?? s.height)),
             baseline: Float(base))

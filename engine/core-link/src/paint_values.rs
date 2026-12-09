@@ -1,7 +1,7 @@
 //! The binding bridge decides validity and the meaning of a paint literal. A paint
 //! requiring an environment or a colour role has no fixed operand.
 use super::super::paint::{PaintField, PaintOp};
-use exact_kernel::{ColorValue, Dimension, RowValue, StyleId, StyleProps};
+use exact_kernel_style::{ColorValue, Dimension, RowValue, StyleId, StyleProps};
 use exact_plan::{BindingsRow, Plan, Value};
 
 pub(super) fn parse(
@@ -21,14 +21,16 @@ pub(super) fn parse(
     };
     if v.as_str().is_some_and(|s| {
         let s = s.trim().to_ascii_lowercase();
-        (s.contains("-exact-") || s.contains("color(--") || exact_kernel::style::theme::names(&s))
-            && exact_kernel::style::roles::role(&s).is_none()
+        (s.contains("-exact-")
+            || s.contains("color(--")
+            || exact_kernel_style::style::theme::names(&s))
+            && exact_kernel_style::style::roles::role(&s).is_none()
     }) {
         return None;
     }
     super::set_binding_style(&mut patch, b, v, p).ok()?;
     if let Some((unit, n)) = patch.relative.get(k) {
-        if let (PaintField::Corner(i), exact_kernel::style::relative::Unit::Em) = (f, unit) {
+        if let (PaintField::Corner(i), exact_kernel_style::style::relative::Unit::Em) = (f, unit) {
             return (n.is_finite() && n >= 0.).then(|| PaintOp::em(i, n.to_bits()));
         }
         return None;
@@ -49,7 +51,7 @@ pub(super) fn parse(
     }
     if matches!(f, PaintField::Fill | PaintField::Stroke) {
         use super::super::paint::VectorColor;
-        use exact_kernel::svg::Paint as SvgPaint;
+        use exact_kernel_style::svg::Paint as SvgPaint;
         let RowValue::Paint(svg) = patch.get(k) else {
             return None;
         };
@@ -74,7 +76,7 @@ pub(super) fn parse(
         use super::super::paint::AccentColor;
         let accent = match patch.accent_color {
             None => AccentColor::Auto,
-            Some(ColorValue::Role(id)) if exact_kernel::style::roles::is_tint_role(id) => {
+            Some(ColorValue::Role(id)) if exact_kernel_style::style::roles::is_tint_role(id) => {
                 AccentColor::Inherit
             }
             Some(colour) => match colour.fallback() {

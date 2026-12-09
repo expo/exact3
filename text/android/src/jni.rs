@@ -38,7 +38,7 @@ const FN_DELETE_GLOBAL_REF: usize = 22;
 const FN_DELETE_LOCAL_REF: usize = 23;
 const FN_GET_STATIC_METHOD_ID: usize = 113;
 const FN_CALL_STATIC_OBJECT_METHOD_A: usize = 116;
-const FN_NEW_STRING_UTF: usize = 167;
+const FN_NEW_STRING: usize = 163;
 const FN_GET_ARRAY_LENGTH: usize = 171;
 const FN_GET_BYTE_ARRAY_REGION: usize = 200;
 const FN_GET_INT_ARRAY_REGION: usize = 203;
@@ -158,13 +158,23 @@ unsafe fn clear_if_exception(env: JNIEnv) -> bool {
     }
 }
 
+/// Create a Java `String` via JNI `NewString` (UTF-16), avoiding ART's `NewStringUTF`
+/// Modified-UTF-8 rejection of 4-byte supplementary scalars (emoji, SMP scripts).
 unsafe fn new_jstring(env: JNIEnv, s: &str) -> JString {
-    let Ok(cstr) = CString::new(s) else {
-        return ptr::null_mut();
+    let units: Vec<u16> = s.encode_utf16().collect();
+    let f: unsafe extern "C" fn(JNIEnv, *const u16, JSize) -> JString =
+        std::mem::transmute(*(*env).add(FN_NEW_STRING));
+    let ptr = if units.is_empty() {
+        ptr::null()
+    } else {
+        units.as_ptr()
     };
-    let f: unsafe extern "C" fn(JNIEnv, *const c_char) -> JString =
-        std::mem::transmute(*(*env).add(FN_NEW_STRING_UTF));
-    f(env, cstr.as_ptr())
+    let out = f(env, ptr, units.len() as JSize);
+    if clear_if_exception(env) {
+        ptr::null_mut()
+    } else {
+        out
+    }
 }
 
 impl AndroidShaperBridge for JniAndroidShaperBridge {

@@ -3,8 +3,7 @@
 pub mod press;
 
 use exact_explore::{Failure, Law, replay};
-use exact_explore_engine::{Boundary, Harness, Shipping, Subject};
-use exact_explore_runner::CannotTake;
+use exact_explore_engine::{Boundary, CannotTake, Harness, Shipping, Subject};
 use exact_model::{
     Answer, Call, Command, Completion, DoorSubject, Life, Model, Observation, OwnerKind, PressMode,
     Schedule, SyncCall, Verdict, fixtures::Fixture,
@@ -259,7 +258,7 @@ pub fn comparisons() -> Vec<Finding> {
 }
 
 fn rows(key: &str) -> impl Iterator<Item = Finding> {
-    let table: toml::Value = include_str!("../../findings.toml").parse().unwrap();
+    let table: toml::Value = toml::from_str(include_str!("../../findings.toml")).unwrap();
     table
         .get(key)
         .and_then(toml::Value::as_array)

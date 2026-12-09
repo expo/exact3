@@ -5,6 +5,8 @@ use super::{CoreFault, CoreSession};
 pub struct HostPublication {
     dirty: bool,
     route: bool,
+    #[cfg(exact_tier2_text)]
+    force_whole: bool,
     flight: Option<(u64, u64)>,
     recovery: Option<u64>,
     acknowledged: u64,
@@ -14,6 +16,11 @@ impl HostPublication {
         self.dirty = true;
         self.route |= route;
     }
+    #[cfg(exact_tier2_text)]
+    pub fn force_whole_projection(&mut self) {
+        self.dirty = true;
+        self.force_whole = true;
+    }
     pub fn dirty(&self) -> bool {
         self.dirty
     }
@@ -22,6 +29,10 @@ impl HostPublication {
         self.route
     }
     pub fn recovering(&self) -> bool {
+        #[cfg(exact_tier2_text)]
+        if self.force_whole {
+            return true;
+        }
         self.recovery.is_some()
     }
     pub fn in_flight(&self) -> bool {
@@ -46,6 +57,10 @@ impl HostPublication {
         }
         self.dirty = false;
         self.route = false;
+        #[cfg(exact_tier2_text)]
+        {
+            self.force_whole = false;
+        }
         Ok(())
     }
     pub fn settle(

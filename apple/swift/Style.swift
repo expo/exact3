@@ -97,7 +97,7 @@ func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
 extension SessionView {
   #if HOVER
     func acceptsPointerInput(_ view: UIView, _ node: ExactSceneNode) -> Bool {
-      if view is UILabel {
+      if isNonInteractiveTextView(view) {
         return node.flags & SceneFlag.nativeHover != 0
       }
       #if FIELD

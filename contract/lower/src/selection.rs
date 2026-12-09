@@ -4,7 +4,7 @@ use crate::tags::AttrTarget;
 use crate::{expr, LowerError, Lowerer};
 use contract_syntax::{Attr, AuthoredAttribute, Expr, File, Span, UnOp};
 use contract_types::Scope;
-use exact_kernel::StyleId;
+use exact_kernel_style::StyleId;
 use exact_plan::{
     asm::{Arg, Asm},
     builder::PlanBuilder,

@@ -54,6 +54,7 @@ impl LayoutTree {
                             edges: Default::default(),
                             inline: None,
                         };
+                        use crate::text::FromStyleRows as _;
                         let mut paragraph =
                             crate::text::Paragraph::from_style(&crate::StyleProps::default());
                         paragraph.strut = text;

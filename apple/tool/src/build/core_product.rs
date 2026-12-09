@@ -275,10 +275,11 @@ impl Selected {
             return Ok(());
         }
         self.images = images;
-        let emitted = if images {
-            exact_core_link::emit_images(plan)
-        } else {
-            exact_core_link::emit(plan)
+        let emitted = match (self.is_tier2(), images) {
+            (true, true) => exact_core_link::emit_images_tier2(plan),
+            (true, false) => exact_core_link::emit_tier2(plan),
+            (false, true) => exact_core_link::emit_images(plan),
+            (false, false) => exact_core_link::emit(plan),
         };
         self.links = Some(emitted.map_err(|refusal| {
             Failure::finding(
@@ -289,6 +290,9 @@ impl Selected {
         header.clear();
         if self.is_tier2() {
             header.push_str(swift_hooks::TIER2_TEXT_C_HEADER);
+            if self.has_tier2_stress_lab() {
+                header.push_str(swift_hooks::TIER2_STRESS_LAB_C_HEADER);
+            }
         }
         let entries = if router {
             ""
@@ -318,6 +322,7 @@ impl Selected {
                 self.worlds,
                 own == Own::Tier2,
                 self.gestures,
+                self.has_tier2_stress_lab(),
                 &self.links,
             ),
             None => Ok(prebuilt.join(format!(
@@ -411,6 +416,7 @@ fn recipe(
         false,
         tier2,
         false,
+        false,
         links,
     )
 }
@@ -426,6 +432,7 @@ fn recipe_with_options(
     worlds: bool,
     tier2: bool,
     gestures: bool,
+    tier2_stress_lab: bool,
     links: Option<&str>,
 ) -> Vec<String> {
     let (package, _) = package_for(piece).expect("admitted core product piece");
@@ -449,17 +456,22 @@ fn recipe_with_options(
     ]);
     let mut features = Vec::new();
     if tier2 {
-        features.push(if piece == "session" {
-            "tier2-text"
+        let name = if tier2_stress_lab {
+            "tier2-stress-lab"
         } else {
-            "exact-apple-session/tier2-text"
+            "tier2-text"
+        };
+        features.push(if piece == "session" {
+            name.to_owned()
+        } else {
+            format!("exact-apple-session/{name}")
         });
     }
     if gestures {
         features.push(if piece == "session" {
-            "gestures"
+            "gestures".to_owned()
         } else {
-            "exact-apple-session/gestures"
+            "exact-apple-session/gestures".to_owned()
         });
     }
     if !features.is_empty() {
@@ -537,11 +549,20 @@ fn archive(
     worlds: bool,
     tier2: bool,
     gestures: bool,
+    tier2_stress_lab: bool,
     links: &Option<String>,
 ) -> Result<PathBuf> {
     let (_, library) = admit(options.development, selected.0, selected.1)?;
     let (cargo, args) = command_with_options(
-        out, options, selected, images, worlds, tier2, gestures, links,
+        out,
+        options,
+        selected,
+        images,
+        worlds,
+        tier2,
+        gestures,
+        tier2_stress_lab,
+        links,
     )?;
     let messages = catalogue::run_recipe_command(&root(), cargo, "cargo", &args)?;
     artifact_archive(&messages, library)
@@ -555,7 +576,9 @@ pub(super) fn command(
     selected: (&str, &str),
     links: &Option<String>,
 ) -> Result<(std::process::Command, Vec<String>)> {
-    command_with_options(out, options, selected, false, false, false, false, links)
+    command_with_options(
+        out, options, selected, false, false, false, false, false, links,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -567,6 +590,7 @@ fn command_with_options(
     worlds: bool,
     tier2: bool,
     gestures: bool,
+    tier2_stress_lab: bool,
     links: &Option<String>,
 ) -> Result<(std::process::Command, Vec<String>)> {
     admit(options.development, catalogue, piece)?;
@@ -594,6 +618,7 @@ fn command_with_options(
         worlds,
         tier2,
         gestures,
+        tier2_stress_lab,
         generated.as_deref(),
     );
     Ok((
@@ -698,8 +723,77 @@ mod tests {
             tier2.iter().any(|a| a == "exact-apple-session/tier2-text"),
             "{tier2:?}"
         );
+        assert!(
+            !tier2.iter().any(|a| a.contains("tier2-stress-lab")),
+            "auto-promoted Tier-2 recipe must not enable tier2-stress-lab: {tier2:?}"
+        );
         assert!(tier2.iter().any(|a| a.contains(TIER2_TEXT)), "{tier2:?}");
         assert!(!tier2.iter().any(|a| a.contains(NO_STD)), "{tier2:?}");
+
+        let stress = recipe_with_options(
+            "out",
+            "aarch64-apple-ios",
+            false,
+            "rust-typography",
+            "session",
+            false,
+            false,
+            true,
+            false,
+            true,
+            Some("links.rs"),
+        );
+        assert!(
+            stress.iter().any(|a| a == "tier2-stress-lab"),
+            "explicit Tier-2 Stress Lab must enable tier2-stress-lab: {stress:?}"
+        );
+        let stress_shown = recipe_with_options(
+            "out",
+            "aarch64-apple-ios",
+            false,
+            "rust-typography",
+            "shown",
+            false,
+            false,
+            true,
+            false,
+            true,
+            Some("links.rs"),
+        );
+        assert!(
+            stress_shown
+                .iter()
+                .any(|a| a == "exact-apple-session/tier2-stress-lab"),
+            "{stress_shown:?}"
+        );
+    }
+
+    #[test]
+    fn auto_promoted_tier2_omits_stress_lab_while_explicit_tier2_includes_it() {
+        let mut promoted = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        assert!(promoted.promote_tier2());
+        assert!(promoted.is_tier2());
+        assert!(!promoted.has_tier2_stress_lab());
+
+        let explicit = Selected::of(&BuildAction::LinkOwn(Own::Tier2));
+        assert!(explicit.is_tier2());
+        assert!(explicit.has_tier2_stress_lab());
+
+        let plan = contract::compile_path(&root().join("apps/hello/app.contract")).unwrap();
+        let (mut h_promoted, mut r_promoted) = (String::new(), String::new());
+        promoted
+            .register(&plan, false, false, &mut h_promoted, &mut r_promoted)
+            .unwrap();
+        assert!(h_promoted.contains("exact_session_font_ref"));
+        assert!(!h_promoted.contains("exact_session_stress_prepare"));
+
+        let mut explicit = Selected::of(&BuildAction::LinkOwn(Own::Tier2));
+        let (mut h_explicit, mut r_explicit) = (String::new(), String::new());
+        explicit
+            .register(&plan, false, false, &mut h_explicit, &mut r_explicit)
+            .unwrap();
+        assert!(h_explicit.contains("exact_session_font_ref"));
+        assert!(h_explicit.contains("exact_session_stress_prepare"));
     }
 
     /// The reference app links no engine, so neither build of the pair exists for it.
@@ -900,6 +994,7 @@ mod tests {
             true,
             false,
             true,
+            false,
             Some("links.rs"),
         );
         assert!(
@@ -926,6 +1021,7 @@ mod tests {
             true,
             true,
             true,
+            false,
             Some("links.rs"),
         );
         assert!(

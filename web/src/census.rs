@@ -5,6 +5,26 @@ use crate::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+#[cfg(all(test, debug_assertions))]
+#[derive(Default)]
+pub(crate) struct RouterWork {
+    pub(crate) metadata: std::sync::atomic::AtomicUsize,
+    pub(crate) table_checks: std::sync::atomic::AtomicUsize,
+    pub(crate) launch_visits: std::sync::atomic::AtomicUsize,
+}
+
+#[cfg(all(test, debug_assertions))]
+impl RouterWork {
+    pub(crate) fn counts(&self) -> (usize, usize, usize) {
+        use std::sync::atomic::Ordering::Relaxed;
+        (
+            self.metadata.load(Relaxed),
+            self.table_checks.load(Relaxed),
+            self.launch_visits.load(Relaxed),
+        )
+    }
+}
+
 #[cfg(test)]
 #[derive(Default)]
 pub(crate) struct PublicationWork {
@@ -24,7 +44,7 @@ pub(crate) struct PublicationWork {
     pub(crate) rebuild_router: bool,
     pub(crate) rebuild_evaluation_router: bool,
     #[cfg(debug_assertions)]
-    pub(crate) routing: Option<std::sync::Arc<exact_runner::runner::router::RouterWork>>,
+    pub(crate) routing: Option<std::sync::Arc<RouterWork>>,
     pub(crate) copied_route_rows: std::cell::Cell<usize>,
     pub(crate) timer_guard_reads: std::cell::RefCell<std::collections::BTreeMap<String, usize>>,
     pub(crate) activation_bytes: std::cell::Cell<usize>,
@@ -420,7 +440,7 @@ impl Census {
         for node in plan.nodes.iter() {
             for id in node.bindings.iter() {
                 let key = format!("binding {}", id.0);
-                if !live
+                if (!live || self.mixed)
                     && !self.emitted.contains_key(&key)
                     && !active::depends(plan, plan.binding(id).expr)
                 {

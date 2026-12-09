@@ -416,6 +416,7 @@ fn padded_leaves_are_measured_in_content_space_and_line_clamp_holds() {
         edges: Default::default(),
         inline: None,
     }];
+    use exact_kernel::FromStyleRows as _;
     let metrics = MonospaceMeasurer::default().measure(&TextMeasureRequest {
         atoms: Default::default(),
         runs: &runs,

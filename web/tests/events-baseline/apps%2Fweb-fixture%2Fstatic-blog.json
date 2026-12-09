@@ -1,0 +1,8 @@
+{
+  "apps/web-fixture/static-blog": {
+    "404.html": "ed7461f248cd39850b809a66331a8da8d552aa2f1e12d6ba960e644ffe2ce14a",
+    "articles/layout-solvers/index.html": "70354e5fad24f218b59290a27fe126e5d4da0f51f58dfe6167d80c299ce99390",
+    "articles/state-machines/index.html": "4c8b12dea4039a696b5dbe25cbfd161f16d8fc3b9969a55349b168034b8a9944",
+    "index.html": "1885af54474d21761f8cb6cf599367bf6a3447ad87d284be0211888f3ef6fb3a"
+  }
+}

@@ -82,8 +82,7 @@ pub(super) struct HostConfig {
     pub(super) facts: Option<Box<exact_core_plan::host_facts::HostFacts>>,
     pub(super) measure: exact_core::layout_seam::MeasurePoints,
     #[cfg(exact_tier2_text)]
-    pub(super) layout_driver_override:
-        Option<Box<dyn FnMut() -> Box<dyn exact_core::layout_seam::LayoutDriver>>>,
+    pub(super) tier2_driver: Option<viewport::Tier2DriverHook>,
     #[cfg(exact_tier2_text)]
     pub(super) tier2_handle: Option<Box<dyn core::any::Any>>,
     /// The kernel text-style table column the host selected.
@@ -100,7 +99,7 @@ impl HostConfig {
             facts: None,
             measure,
             #[cfg(exact_tier2_text)]
-            layout_driver_override: None,
+            tier2_driver: None,
             #[cfg(exact_tier2_text)]
             tier2_handle: None,
             column,
@@ -117,7 +116,7 @@ impl HostConfig {
             facts: self.facts.clone(),
             measure: self.measure.clone(),
             #[cfg(exact_tier2_text)]
-            layout_driver_override: None,
+            tier2_driver: None,
             #[cfg(exact_tier2_text)]
             tier2_handle: None,
             column: self.column,
@@ -138,8 +137,8 @@ impl HostConfig {
         inputs.viewport_points = window.points;
         inputs.insets = window.insets;
         #[cfg(exact_tier2_text)]
-        if let Some(make) = self.layout_driver_override.as_mut() {
-            inputs.driver_instance = Some(make());
+        if let Some(hook) = self.tier2_driver.as_mut() {
+            hook.apply(&mut inputs);
         }
         inputs
     }

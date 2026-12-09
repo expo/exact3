@@ -489,9 +489,32 @@ pub(crate) fn compile_file_lowered<'a>(
         Ok(analysis) => {
             vnext::eval_asserts(&checked)?;
             crate::assert_scenarios::eval_scenarios(&checked)?;
+            let evaluated_pages = crate::route_pages::eval_route_pages(&checked)?;
+            let cloned_file;
+            let lower_checked = if let Some(map) = evaluated_pages {
+                let mut cloned = file.clone();
+                cloned.names.vnext_mut().route_static_pages = map;
+                cloned_file = cloned;
+                contract_types::Checked {
+                    file: &cloned_file,
+                    types: checked.types.clone(),
+                    expanded: checked.expanded.clone(),
+                }
+            } else {
+                contract_types::Checked {
+                    file: checked.file,
+                    types: checked.types.clone(),
+                    expanded: checked.expanded.clone(),
+                }
+            };
+            let lower_ref = if lower_checked.file as *const File == checked.file as *const File {
+                &checked
+            } else {
+                &lower_checked
+            };
             match (asset_root.zip(manifest), port, inline, finalize_account) {
                 (Some(assets), _, _, finalize) => contract_lower::lower_admitted(
-                    &checked,
+                    lower_ref,
                     assets,
                     capture,
                     profile,
@@ -502,14 +525,14 @@ pub(crate) fn compile_file_lowered<'a>(
                 ),
                 (None, true, _, Some(finalize)) => {
                     contract_lower::lower_with_collection_port_finalizing_account(
-                        &checked, &analysis, asset_root, capture, finalize,
+                        lower_ref, &analysis, asset_root, capture, finalize,
                     )
                 }
                 (None, true, _, None) => contract_lower::lower_with_collection_port_captured(
-                    &checked, &analysis, asset_root, capture,
+                    lower_ref, &analysis, asset_root, capture,
                 ),
                 (None, false, true, _) => contract_lower::lower_all_inline(
-                    &checked,
+                    lower_ref,
                     &analysis,
                     asset_root,
                     capture,
@@ -518,7 +541,7 @@ pub(crate) fn compile_file_lowered<'a>(
                 )
                 .map(|(plan, sites)| (LoweredPlan::Ordinary(plan), sites)),
                 (None, false, false, _) => contract_lower::lower_all(
-                    &checked,
+                    lower_ref,
                     &analysis,
                     asset_root,
                     capture,

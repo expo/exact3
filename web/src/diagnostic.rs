@@ -31,6 +31,12 @@ pub(crate) const INPUT: Id = Id {
     severity: Severity::Error,
     title: "The static build input is invalid",
 };
+pub(crate) const URL_CONTINUITY: Id = Id {
+    name: "web.url-continuity",
+    class: Class::Finding,
+    severity: Severity::Error,
+    title: "A previously published static URL was removed without a redirect",
+};
 pub(crate) const IO: Id = Id {
     name: "web.environment",
     class: Class::Environment,

@@ -459,8 +459,11 @@ impl<'a> Parser<'a> {
                         &self.scratch
                     };
                     self.at += 1;
-                    return std::str::from_utf8(text)
-                        .map_err(|_| self.error_at(self.at, Code::InvalidUnicodeCodePoint));
+                    return std::str::from_utf8(text).map_err(|err| {
+                        let mut error = self.error_at(self.at, Code::InvalidUnicodeCodePoint);
+                        error.column = error.column.saturating_sub(text.len() - err.valid_up_to());
+                        error
+                    });
                 }
                 Some(b'\\') => {
                     self.scratch.extend_from_slice(&self.bytes[start..self.at]);

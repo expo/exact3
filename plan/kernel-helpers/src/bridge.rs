@@ -179,7 +179,7 @@ pub fn atom_face_paint(
     value: PropValue,
     refused: &mut Vec<String>,
 ) -> PropValue {
-    use exact_kernel::gradient::{color_text, ColorText};
+    use exact_kernel::gradient::{ColorText, color_text};
     let (PropId::AtomFaces, PropValue::Str(json)) = (prop, &value) else {
         return value;
     };
@@ -404,6 +404,34 @@ pub fn set_plan_style(
     let _theme = (!plan.theme.is_empty() && matches!(value, exact_plan::str_value!()))
         .then(|| exact_kernel::style::theme::bind(&theme_table(plan)));
     set_style(patch, id, value, plan.stacks.len())
+}
+
+/// Apply named mode pins to the plan's mixed-radix window tuple.
+pub fn window_with(plan: &exact_plan::Plan, window: u32, pins: &[(&str, &str)]) -> Option<u32> {
+    let axes: Vec<(&str, Vec<&str>)> = plan
+        .axes
+        .iter()
+        .map(|a| (plan.str(a.name), plan.str(a.values).split('|').collect()))
+        .collect();
+    let mut digits = vec![0u32; axes.len()];
+    let mut rest = window;
+    for (i, (_, values)) in axes.iter().enumerate().rev() {
+        digits[i] = rest % values.len() as u32;
+        rest /= values.len() as u32;
+    }
+    let mut seen = vec![false; axes.len()];
+    for (axis, value) in pins {
+        let i = axes.iter().position(|(name, _)| name == axis)?;
+        if std::mem::replace(&mut seen[i], true) {
+            return None;
+        }
+        digits[i] = axes[i].1.iter().position(|v| v == value)? as u32;
+    }
+    Some(
+        axes.iter()
+            .zip(&digits)
+            .fold(0, |tuple, ((_, values), d)| tuple * values.len() as u32 + d),
+    )
 }
 
 /// The full app tuple `text`'s pins (`axis=value`, space- or comma-
@@ -675,7 +703,7 @@ pub fn inherited_varying(
     value: &Value,
     node: exact_plan::NodesId,
 ) -> Result<(), BridgeError> {
-    use exact_kernel::style::theme::{typeface, Kind};
+    use exact_kernel::style::theme::{Kind, typeface};
     let Some(row) = StyleId::from_bit(u32::from(b.id)).filter(|r| typeface::admits_type(*r)) else {
         return Ok(());
     };
@@ -872,7 +900,7 @@ pub fn set_style(
                 return Err(BridgeError::StyleKind {
                     style,
                     value: value.clone(),
-                })
+                });
             }
         };
         if index as usize >= stacks {
@@ -903,7 +931,7 @@ pub fn set_style(
             return Err(BridgeError::StyleKind {
                 style,
                 value: value.clone(),
-            })
+            });
         }
     };
     patch

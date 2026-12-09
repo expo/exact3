@@ -1,7 +1,7 @@
 //! The real host adapter must lend every run and paragraph unchanged.
 use exact_engine_api::{Measurement, Metrics, StyledPlatform};
 use exact_engine_host::StyledMeasure;
-use exact_kernel::{AxisOffer, TextMeasurer, TextRun};
+use exact_kernel::{AxisOffer, FromStyleRows as _, TextMeasureRequest, TextMeasurer, TextRun};
 use std::{borrow::Cow, cell::Cell, rc::Rc};
 struct Platform(Cell<bool>);
 impl StyledPlatform for Platform {
@@ -49,7 +49,7 @@ fn ordered_resolved_runs_reach_the_platform() {
     ];
     let mut paragraph = exact_kernel::text::Paragraph::from_style(&Default::default());
     paragraph.strut.font_size = 17.;
-    let request = Measurement {
+    let request = TextMeasureRequest {
         runs: &runs,
         paragraph,
         width: AxisOffer::MinContent,

@@ -177,7 +177,7 @@ fn emit_js_read_field(out: &mut String, name: &str, ty: &str, check_version: boo
 fn main() {
     println!("cargo:rerun-if-changed=tables/actor_v2.toml");
     let text = fs::read_to_string("tables/actor_v2.toml").expect("read tables/actor_v2.toml");
-    let t: Value = text.parse().expect("parse tables/actor_v2.toml");
+    let t: Value = toml::from_str(&text).expect("parse tables/actor_v2.toml");
 
     let proto = &t["protocol"];
     let version = proto["version"].as_integer().unwrap() as u16;

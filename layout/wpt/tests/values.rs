@@ -24,7 +24,9 @@ fn number(value: &str) -> Option<f32> {
 }
 
 fn dimension(value: &str) -> Option<(f32, &'static str)> {
-    for unit in ["rem", "px", "em", "ex", "ch", "%"] {
+    for unit in [
+        "rem", "vmin", "vmax", "px", "em", "ex", "ch", "vw", "vh", "%",
+    ] {
         if let Some(value) = value.strip_suffix(unit) {
             return Some((number(value)?, unit));
         }
@@ -93,12 +95,55 @@ fn calc_terms(value: &str) -> Option<Vec<(f32, &'static str)>> {
     Some(terms)
 }
 
+fn color_channel(value: &str) -> bool {
+    number(value).is_some()
+        || value.strip_suffix('%').and_then(number).is_some()
+        || value
+            .strip_suffix("deg")
+            .or_else(|| value.strip_suffix("rad"))
+            .or_else(|| value.strip_suffix("grad"))
+            .or_else(|| value.strip_suffix("turn"))
+            .and_then(number)
+            .is_some()
+}
+
+fn color_function(value: &str) -> bool {
+    let Some((func, rest)) = value.split_once('(') else {
+        return false;
+    };
+    let Some(body) = rest.strip_suffix(')') else {
+        return false;
+    };
+    if !matches!(func, "rgb" | "rgba" | "hsl" | "hsla") {
+        return false;
+    }
+    let body = body.trim_matches(space);
+    if body.is_empty() {
+        return false;
+    }
+    if body.contains(',') {
+        let Some(parts) = split(body, |c| c == ',') else {
+            return false;
+        };
+        matches!(parts.len(), 3 | 4) && parts.iter().all(|p| color_channel(p))
+    } else {
+        let (channels, alpha) = match body.split_once('/') {
+            Some((c, a)) => (words(c), Some(a.trim_matches(space))),
+            None => (words(body), None),
+        };
+        channels.len() == 3
+            && channels.iter().all(|p| color_channel(p))
+            && alpha.is_none_or(color_channel)
+    }
+}
+
 fn color(value: &str) -> bool {
     matches!(value, "transparent" | "currentcolor")
         || cssparser::color::parse_named_color(value).is_ok()
         || value.strip_prefix('#').is_some_and(|hex| {
             matches!(hex.len(), 3 | 4 | 6 | 8) && hex.bytes().all(|n| n.is_ascii_hexdigit())
         })
+        || color_function(value)
 }
 
 fn border_width(value: &str) -> Option<&str> {
@@ -187,9 +232,21 @@ pub fn physical(name: &str, rtl: bool) -> Option<String> {
     Some(format!("{prefix}{physical}"))
 }
 
+fn valid_grid_ident(name: &str) -> bool {
+    let mut chars = name.chars();
+    !matches!(
+        name,
+        "auto" | "span" | "initial" | "inherit" | "unset" | "revert" | "revert-layer"
+    ) && chars
+        .next()
+        .is_some_and(|ch| ch.is_ascii_alphabetic() || matches!(ch, '_' | '-'))
+        && chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-'))
+}
+
 fn grid_line(value: &str) -> bool {
     let max = exact_layout_grid::MAX_GRID_TRACKS as u32;
     value == "auto"
+        || valid_grid_ident(value)
         || value.strip_prefix("span ").map_or_else(
             || {
                 value
@@ -198,6 +255,30 @@ fn grid_line(value: &str) -> bool {
             },
             |span| span.parse::<u32>().is_ok_and(|n| (1..=max).contains(&n)),
         )
+}
+
+pub fn parse_grid_template_areas(value: &str) -> Option<Vec<String>> {
+    if value == "none" {
+        return Some(Vec::new());
+    }
+    let mut rows = Vec::new();
+    let mut rest = value.trim_matches(space);
+    while !rest.is_empty() {
+        let quote = rest.chars().next()?;
+        if quote != '"' && quote != '\'' {
+            return None;
+        }
+        let tail = &rest[1..];
+        let end = tail.find(quote)?;
+        rows.push(tail[..end].to_owned());
+        rest = tail[end + 1..].trim_matches(space);
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    let refs: Vec<&str> = rows.iter().map(String::as_str).collect();
+    exact_layout_grid::GridLineNames::from_areas(&refs).ok()?;
+    Some(rows)
 }
 
 fn font_family(value: &str) -> bool {
@@ -340,8 +421,44 @@ pub fn expand(name: &str, value: &str) -> Result<Declarations, String> {
             if parts.len() > locations.len() || parts.iter().any(|part| !grid_line(part)) {
                 return Err(bad());
             }
-            for (i, name) in locations.iter().enumerate() {
-                put(name, parts.get(i).unwrap_or(&"auto"));
+            if name == "grid-area" {
+                let row_start = parts[0];
+                let col_start = parts.get(1).copied().unwrap_or_else(|| {
+                    if valid_grid_ident(row_start) {
+                        row_start
+                    } else {
+                        "auto"
+                    }
+                });
+                let row_end = parts.get(2).copied().unwrap_or_else(|| {
+                    if valid_grid_ident(row_start) {
+                        row_start
+                    } else {
+                        "auto"
+                    }
+                });
+                let col_end = parts.get(3).copied().unwrap_or_else(|| {
+                    if valid_grid_ident(col_start) {
+                        col_start
+                    } else {
+                        "auto"
+                    }
+                });
+                put("grid-row-start", row_start);
+                put("grid-column-start", col_start);
+                put("grid-row-end", row_end);
+                put("grid-column-end", col_end);
+            } else {
+                let start = parts[0];
+                let end = parts.get(1).copied().unwrap_or_else(|| {
+                    if valid_grid_ident(start) {
+                        start
+                    } else {
+                        "auto"
+                    }
+                });
+                put(locations[0], start);
+                put(locations[1], end);
             }
         }
         "grid-template" | "grid" => {
@@ -353,6 +470,7 @@ pub fn expand(name: &str, value: &str) -> Result<Declarations, String> {
             };
             put("grid-template-rows", rows);
             put("grid-template-columns", columns);
+            put("grid-template-areas", "none");
             if name == "grid" {
                 put("grid-auto-flow", "row");
                 put("grid-auto-columns", "auto");
@@ -406,6 +524,8 @@ fn pair<'a>(words: &[&'a str]) -> Option<(&'a str, &'a str)> {
 
 const ALIGN: &str = "start end center flex-start flex-end";
 fn alignment(value: &str, position: &str, keywords: &str) -> bool {
+    let normalized = value.strip_prefix("first ").filter(|v| *v == "baseline");
+    let value = normalized.unwrap_or(value);
     let prefixed = value
         .strip_prefix("safe ")
         .or_else(|| value.strip_prefix("unsafe "));
@@ -434,9 +554,10 @@ fn validate(name: &str, value: &str) -> Result<(), String> {
         "direction" => one_of(value, "ltr rtl"),
         "float" => one_of(value, "none left right inline-start inline-end"),
         "clear" => one_of(value, "none left right both inline-start inline-end"),
-        "width" | "height" | "min-width" | "min-height" | "flex-basis" => {
-            length(value, true, false)
+        "width" | "height" | "flex-basis" => {
+            length(value, true, false) || one_of(value, "min-content max-content fit-content")
         }
+        "min-width" | "min-height" => length(value, true, false),
         "max-width" | "max-height" => value == "none" || length(value, false, false),
         "top" | "right" | "bottom" | "left" => length(value, true, true),
         "aspect-ratio" => {
@@ -467,6 +588,7 @@ fn validate(name: &str, value: &str) -> Result<(), String> {
         "justify-items" => alignment(value, "self-start self-end left right", "baseline"),
         "justify-self" => alignment(value, "self-start self-end left right", "auto baseline"),
         "grid-template-rows" | "grid-template-columns" => tracks(value, true),
+        "grid-template-areas" => parse_grid_template_areas(value).is_some(),
         "grid-row-start" | "grid-row-end" | "grid-column-start" | "grid-column-end" => {
             grid_line(value)
         }
@@ -483,6 +605,9 @@ fn validate(name: &str, value: &str) -> Result<(), String> {
         "grid-auto-rows" | "grid-auto-columns" => words.iter().all(|track| single_track(track)),
         "row-gap" | "column-gap" => value == "normal" || length(value, false, false),
         "overflow-x" | "overflow-y" => one_of(value, "visible hidden clip auto"),
+        "scrollbar-gutter" => one_of(value, "auto stable"),
+        "scrollbar-width" => one_of(value, "auto thin none"),
+        "z-index" => value == "auto" || value.parse::<i32>().is_ok(),
         "font-family" => font_family(value),
         "font-weight" => one_of(value, "normal bold 400 700"),
         "font-size" => dim(value, false),
@@ -571,6 +696,16 @@ fn tracks(value: &str, explicit: bool) -> bool {
     if value == "none" {
         return explicit;
     }
+    let stripped;
+    let value = if explicit && value.contains(['[', ']']) {
+        let Ok((sizes, _)) = exact_layout_grid::GridLineNames::split_template(value) else {
+            return false;
+        };
+        stripped = sizes;
+        &stripped
+    } else {
+        value
+    };
     let tracks = words(value);
     let mut auto_repeats = 0;
     let valid = !tracks.is_empty()
@@ -624,6 +759,10 @@ impl Units {
             "ch" if self.ahem => self.em,
             "ex" if self.ahem => self.em * 0.8,
             "ch" | "ex" => return Err("font".into()),
+            "vw" => crate::VIEWPORT[0] / 100.,
+            "vh" => crate::VIEWPORT[1] / 100.,
+            "vmin" => crate::VIEWPORT[0].min(crate::VIEWPORT[1]) / 100.,
+            "vmax" => crate::VIEWPORT[0].max(crate::VIEWPORT[1]) / 100.,
             _ => return Err(format!("unit {unit}")),
         })
     }
@@ -670,17 +809,62 @@ impl Units {
     }
 
     pub fn tracks(self, value: &str) -> Result<String, String> {
+        if value.contains('[') {
+            let mut out = Vec::new();
+            let mut rest = value.trim_matches(space);
+            while let Some(first) = rest.chars().next() {
+                if first == '[' {
+                    let end = rest.find(']').ok_or_else(|| "grid-line".to_owned())?;
+                    out.push(rest[..=end].to_owned());
+                    rest = rest[end + 1..].trim_start_matches(space);
+                    continue;
+                }
+                let mut parens = 0usize;
+                let mut end = rest.len();
+                for (at, ch) in rest.char_indices() {
+                    match ch {
+                        '(' => parens += 1,
+                        ')' => {
+                            parens = parens
+                                .checked_sub(1)
+                                .ok_or_else(|| "grid-line".to_owned())?
+                        }
+                        '[' if parens == 0 => {
+                            end = at;
+                            break;
+                        }
+                        c if parens == 0 && space(c) => {
+                            end = at;
+                            break;
+                        }
+                        _ => (),
+                    }
+                }
+                let token = &rest[..end];
+                out.push(self.track_token(token)?);
+                rest = rest[end..].trim_start_matches(space);
+            }
+            return Ok(out.join(" "));
+        }
         let mut out = Vec::new();
         for track in words(value) {
-            out.push(if let Some((min, max)) = track_function(track, "minmax") {
-                format!("minmax({}, {})", self.translate(min)?, self.translate(max)?)
-            } else if let Some((count, list)) = track_function(track, "repeat") {
-                format!("repeat({count}, {})", self.tracks(list)?)
-            } else {
-                self.translate(track)?
-            });
+            out.push(self.track_token(track)?);
         }
         Ok(out.join(" "))
+    }
+
+    fn track_token(self, track: &str) -> Result<String, String> {
+        if let Some((min, max)) = track_function(track, "minmax") {
+            Ok(format!(
+                "minmax({}, {})",
+                self.translate(min)?,
+                self.translate(max)?
+            ))
+        } else if let Some((count, list)) = track_function(track, "repeat") {
+            Ok(format!("repeat({count}, {})", self.tracks(list)?))
+        } else {
+            self.translate(track)
+        }
     }
 }
 

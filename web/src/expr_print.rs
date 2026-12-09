@@ -1,9 +1,9 @@
-use super::{entry, function, function_helper, known, opcode, Checked, Disposition, Entry, Helper};
+use super::{Checked, Disposition, Entry, Helper, entry, function, function_helper, known, opcode};
 use crate::plan::Plan;
 use crate::resource::{guarded, quote};
 use exact_plan::bytecode::{
-    js_binary_operator, js_number_literal, stdlib_returns_option, Instruction, MAX_VALUE_BYTES,
-    MAX_VALUE_DEPTH, MAX_VALUE_NODES,
+    Instruction, MAX_VALUE_BYTES, MAX_VALUE_DEPTH, MAX_VALUE_NODES, js_binary_operator,
+    js_number_literal, stdlib_returns_option,
 };
 use exact_plan::{Opcode, Stdlib, Value};
 
@@ -124,12 +124,46 @@ pub(super) fn optional_result(f: Stdlib) -> bool {
     stdlib_returns_option(f)
 }
 
-/// Apply the runner's standard function to arguments the build knows.
+/// Apply the evaluator's standard function to arguments the build knows.
 pub(crate) fn fold_function(plan: &Plan, f: Stdlib, args: &[Value]) -> Option<Value> {
     if f.arity() == 0 || f == Stdlib::PerformanceNow {
         return None;
     }
-    exact_runner::stdlib::call(f, args, 0., plan, None, None, None).ok()
+    let handler = exact_core_eval::calls::handler(f)?;
+    struct FoldScope<'a> {
+        args: &'a [Value],
+    }
+    impl exact_core_eval::Scope for FoldScope<'_> {
+        fn slot(
+            &mut self,
+            _: exact_plan::SlotsId,
+            pc: usize,
+        ) -> Result<Value, exact_core_eval::Trap> {
+            Err(exact_core_eval::Trap::Malformed { pc })
+        }
+        fn executable(&self, _: u32) -> Option<std::rc::Rc<[exact_core_eval::Step]>> {
+            None
+        }
+        fn cut(&self, _: Option<u32>) -> Option<u16> {
+            Some(0)
+        }
+        fn param(&self, index: u16, pc: usize) -> Result<Value, exact_core_eval::Trap> {
+            self.args
+                .get(index as usize)
+                .cloned()
+                .ok_or(exact_core_eval::Trap::BadParam { pc, index })
+        }
+    }
+    let mut asm = exact_plan::asm::Asm::new();
+    for i in 0..f.arity() {
+        asm.load_param(i as u16);
+    }
+    asm.call(f);
+    let _ = handler;
+    let bytes = asm.finish();
+    let steps = exact_core_eval::lower(&bytes).ok()?;
+    let mut scope = FoldScope { args };
+    exact_core_eval::run(&steps, plan, &mut scope).ok()
 }
 
 pub(crate) fn event_arguments(

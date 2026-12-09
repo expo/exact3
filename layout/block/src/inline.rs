@@ -24,6 +24,18 @@ pub(crate) struct Paragraph {
     atomic: Option<(NodeKey, usize)>,
     shrink: Option<(NodeKey, usize)>,
     float: Option<Child>,
+    /// Float encountered inside an inline run during an intrinsic query: its
+    /// source offset and node key, accumulated into `inline_floats` rather
+    /// than emitted as an atomic inline box.
+    intrinsic_float: Option<(usize, NodeKey)>,
+    /// Intrinsic floats encountered during this paragraph, in source order:
+    /// `(source_offset, node, contribution)` so `max-content` sums floats on
+    /// the same line with their line text and applies side-aware clearance.
+    inline_floats: Vec<(usize, NodeKey, U)>,
+    /// Pre-paragraph active float run carried in from preceding block-level
+    /// floats, consumed by the first line in `max-content`.
+    leading_float_run: [U; 2],
+    leading_float_peak: U,
     text_cursor: Option<(NodeKey, usize, usize)>,
     fragments: BTreeMap<NodeKey, FragmentId>,
     arena: FragmentArena,
@@ -102,13 +114,18 @@ fn start(f: &mut MeasuredBlockFrame, ctx: &StepContext<'_>, text: Option<NodeKey
     f.inline_run_index = f.inline_run_index.wrapping_add(1);
     f.own_text = false;
     f.phase = Phase::Inline;
-    Paragraph::new(
+    let mut p = Paragraph::new(
         ctx,
         point(f.metrics.start.x, y),
         text,
         f.intrinsic(),
         run_index,
-    )
+    );
+    if f.intrinsic() {
+        p.leading_float_run = core::mem::take(&mut f.float_run);
+        p.leading_float_peak = core::mem::take(&mut f.float_run_peak);
+    }
+    p
 }
 
 pub(crate) fn paragraph(f: &mut MeasuredBlockFrame, ctx: &StepContext<'_>, text: Option<NodeKey>) {
@@ -139,7 +156,7 @@ impl InlinePhase for ClampedParagraph {
     ) -> InlineStep {
         let paragraph = &mut self.0;
         if paragraph.emit.is_none() && paragraph.committed == self.1.get() as usize {
-            return paragraph.finish_pass(frame);
+            return paragraph.finish_pass(frame, ctx);
         }
         paragraph.step(frame, ctx, budget, scan)
     }
@@ -173,6 +190,10 @@ impl Paragraph {
             atomic: None,
             shrink: None,
             float: None,
+            intrinsic_float: None,
+            inline_floats: Vec::new(),
+            leading_float_run: [Z; 2],
+            leading_float_peak: Z,
             text_cursor: None,
             fragments: BTreeMap::new(),
             arena: ctx.arena.clone(),
@@ -300,7 +321,11 @@ impl Paragraph {
                     };
                     placed = follows;
                 }
-                if !is_inline(s) && !placed && s.display != Display::None {
+                let keep_float = f.intrinsic()
+                    && !positioned(s)
+                    && s.float != FloatSide::None
+                    && self.inline_met;
+                if !is_inline(s) && !placed && !keep_float && s.display != Display::None {
                     return Ok(FlowChild::End);
                 }
                 self.inline_met |= is_inline(s);
@@ -327,6 +352,17 @@ impl Paragraph {
             if end < s.len() {
                 self.text_cursor = Some((n, end, style));
             }
+            return Ok(Some(FrameStep::Continue));
+        }
+        if let Some((at, n)) = self.intrinsic_float.take() {
+            let FrameAnswer::Intrinsic(v) = ctx.child.unwrap().unwrap() else {
+                unreachable!()
+            };
+            let (contribution, margins) = f.intrinsic_child_contribution(ctx, n, v)?;
+            let min_outer = contribution.min_content + margins;
+            let max_outer = contribution.max_content + margins;
+            f.intrinsics.min_content = f.intrinsics.min_content.max(min_outer);
+            self.inline_floats.push((at, n, max_outer));
             return Ok(Some(FrameStep::Continue));
         }
         if let Some(mut float) = self.float.take() {
@@ -467,7 +503,11 @@ impl Paragraph {
                 }
                 return Ok(Some(FrameStep::Continue));
             }
-            if s.float != FloatSide::None && !f.intrinsic() {
+            if s.float != FloatSide::None {
+                if f.intrinsic() {
+                    self.intrinsic_float = Some((self.source, n));
+                    return Ok(Some(f.ask_intrinsic(ctx, n)));
+                }
                 // A float is placed no higher than the line holding it
                 // (CSS 2 §9.5.1): one after content waits for its line.
                 if self.source > 0 {
@@ -878,7 +918,18 @@ impl Paragraph {
                         } else {
                             Z
                         };
-                        self.intrinsic_width = self.intrinsic_width.max(indent + width);
+                        if !self.min_pass {
+                            let float_width = self.inline_line_float_width(
+                                ctx,
+                                line.source.start,
+                                line.source.end,
+                                !line.forced,
+                            );
+                            self.intrinsic_width =
+                                self.intrinsic_width.max(indent + width + float_width);
+                        } else {
+                            self.intrinsic_width = self.intrinsic_width.max(indent + width);
+                        }
                     } else {
                         #[cfg(debug_assertions)]
                         {
@@ -932,7 +983,7 @@ impl Paragraph {
                 }
                 InlineStep::Work(FrameStep::Continue)
             }
-            Ready::Ready(None) => self.finish_pass(f),
+            Ready::Ready(None) => self.finish_pass(f, ctx),
         }
     }
 
@@ -967,8 +1018,74 @@ impl Paragraph {
         })
     }
 
-    fn finish_pass(&mut self, f: &mut MeasuredBlockFrame) -> InlineStep {
+    fn inline_line_float_width(
+        &mut self,
+        ctx: &StepContext<'_>,
+        line_start: usize,
+        line_end: usize,
+        include_end: bool,
+    ) -> U {
+        let dir = ctx.tree.style(ctx.node).writing.direction;
+        let mut run = if self.committed <= 1 {
+            core::mem::take(&mut self.leading_float_run)
+        } else {
+            [Z; 2]
+        };
+        let mut peak = if self.committed <= 1 {
+            core::mem::take(&mut self.leading_float_peak)
+        } else {
+            Z
+        };
+        peak = peak.max(run[0] + run[1]);
+        let mut next = 0usize;
+        while let Some(&(at, node, max_outer)) = self.inline_floats.get(next) {
+            let on_line = at >= line_start && (at < line_end || (at == line_end && include_end));
+            if !on_line {
+                if at < line_start {
+                    next += 1;
+                    continue;
+                }
+                break;
+            }
+            let style = ctx.tree.style(node);
+            let clear_left = clears(style.clear, true, dir);
+            let clear_right = clears(style.clear, false, dir);
+            if (clear_left && run[0] > Z) || (clear_right && run[1] > Z) {
+                let sum = run[0] + run[1];
+                if clear_left {
+                    run[0] = Z;
+                }
+                if clear_right {
+                    run[1] = Z;
+                }
+                peak = if run == [Z; 2] && clear_left && clear_right {
+                    Z
+                } else {
+                    peak.max(sum)
+                };
+            }
+            let side = usize::from(!left(style.float, dir));
+            run[side] = run[side] + max_outer;
+            peak = peak.max(run[0] + run[1]);
+            next += 1;
+        }
+        if next > 0 {
+            self.inline_floats.drain(..next);
+        }
+        peak
+    }
+
+    fn finish_pass(&mut self, f: &mut MeasuredBlockFrame, ctx: &StepContext<'_>) -> InlineStep {
         if f.intrinsic() && !self.min_pass {
+            if self.committed == 0 {
+                // Paragraph produced no lines (e.g. only floats or collapsible space):
+                // flush any leading + inline floats without text.
+                let float_width = self.inline_line_float_width(ctx, 0, usize::MAX, true);
+                self.intrinsic_width = self.intrinsic_width.max(float_width);
+            } else if !self.inline_floats.is_empty() {
+                let float_width = self.inline_line_float_width(ctx, 0, usize::MAX, true);
+                self.intrinsic_width = self.intrinsic_width.max(float_width);
+            }
             f.intrinsics.max_content = f.intrinsics.max_content.max(self.intrinsic_width);
             self.min_pass = true;
             self.intrinsic_width = Z;

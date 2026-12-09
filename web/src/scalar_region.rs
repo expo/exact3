@@ -10,7 +10,7 @@ fn reads_frame(op: &exact_plan::bytecode::Instruction) -> bool {
     )
 }
 
-fn visible(runner: &Runner<()>) -> Vec<ViewId> {
+fn visible(runner: &DevStyleSnapshot) -> Vec<ViewId> {
     let mut pending = runner.kernel().roots().to_vec();
     let mut nodes = vec![];
     while let Some(id) = pending.pop() {
@@ -25,7 +25,7 @@ fn visible(runner: &Runner<()>) -> Vec<ViewId> {
 }
 pub(super) fn script(
     plan: &Plan,
-    runner: &Runner<()>,
+    runner: &DevStyleSnapshot,
     has_timers: bool,
     emitted: Option<&BTreeMap<NodesId, bool>>,
     literal_build: bool,
@@ -39,7 +39,7 @@ pub(super) fn script(
     let visible = visible(runner);
     let unique = |site| emitted.is_none_or(|sites| sites.get(&site) == Some(&true));
     for &view in &visible {
-        let site = runner.site_of(view).ok_or("region site")?.0;
+        let site = runner.view_site(view).ok_or("region site")?;
         let node = plan.node(site);
         if projection::nodes::unread_control(plan, site.0 as usize, &node) {
             return Ok(None);
@@ -76,7 +76,7 @@ pub(super) fn script(
         }
     }
     let reads_url = visible.iter().any(|&view| {
-        let site = runner.site_of(view).unwrap().0;
+        let site = runner.view_site(view).unwrap();
         plan.node(site)
             .bindings
             .iter()
@@ -127,7 +127,7 @@ pub(super) fn script(
         reached.extend(active::access(plan, action.body, Opcode::LoadSlot));
     }
     for &view in &visible {
-        let site = runner.site_of(view).unwrap().0;
+        let site = runner.view_site(view).unwrap();
         for id in plan.node(site).bindings.iter() {
             let b = plan.binding(id);
             let reads = active::access(plan, b.expr, Opcode::LoadSlot);
@@ -158,7 +158,7 @@ pub(super) fn script(
     let mut js = String::new();
     let mut urls = Vec::new();
     for view in visible {
-        let site = runner.site_of(view).unwrap().0;
+        let site = runner.view_site(view).unwrap();
         for id in plan.node(site).bindings.iter() {
             let binding = plan.binding(id);
             if crate::url_inputs::reads(plan, binding.expr, false).is_none() {
@@ -280,7 +280,7 @@ pub(super) fn script(
     Ok(Some(format!("{finite}{helpers}{encoder}{maximum}{js}")))
 }
 
-fn native_navigation(plan: &Plan, runner: &Runner<()>) -> Result<bool, String> {
+fn native_navigation(plan: &Plan, runner: &DevStyleSnapshot) -> Result<bool, String> {
     for handler in plan
         .handlers
         .iter()

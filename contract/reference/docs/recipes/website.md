@@ -10,7 +10,7 @@ A route's `render` says when its page is made:
 
 | Policy | Made | Fits |
 |---|---|---|
-| `render=build` | by `web-build` | what the build has: docs, a landing page, a list in app.ts |
+| `render=build` | by `web-build` / `--static-web` | what the build has: docs, a landing page, `data` + `pages=` |
 | `render=request` | by `serve`, per request | a live API's data, at each visit |
 | `render=cached` | by `serve`, kept 60 s | an API's answer every reader may share for a while |
 | `render=client`, the default | in the browser, after its script | one reader's own, behind a sign-in |

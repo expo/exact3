@@ -886,7 +886,7 @@
         {
           "name": "pages",
           "codec": "str",
-          "_comment": "@ref LLP 1048.000 D2, LLP 1048.003 D5: the source that lists a parameterized route's pages \u2014 the values of its one parameter, a list<string> \u2014 for the build to render and the server's sitemap to name. Empty: none."
+          "_comment": "@ref LLP 1048.000 D2, LLP 1048.003 D5, LLP 1235 D2: the source that lists a parameterized route's pages — the values of its one parameter, a list<string> — for the build to render and the server's sitemap to name. Empty: none. `@static` (`exact_plan::STATIC_PAGES`) denotes a build-time statically enumerated closed parameter domain whose evaluated segment strings live directly in `pages_args`."
         },
         {
           "name": "pages_args",

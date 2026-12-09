@@ -159,7 +159,7 @@ pub(crate) fn route_name_guard(plan: &Plan, code: Code) -> Option<bool> {
         .then(|| ops.iter().any(|i| i.op == Opcode::BindLocal))
 }
 
-pub(crate) fn selection(plan: &Plan, runner: &Runner<()>) -> BTreeMap<u32, usize> {
+pub(crate) fn selection(plan: &Plan, runner: &DevStyleSnapshot) -> BTreeMap<u32, usize> {
     let guards = name_guards(plan);
     if guards.indexed.is_empty() && guards.other.is_empty() {
         return BTreeMap::new();
@@ -168,48 +168,43 @@ pub(crate) fn selection(plan: &Plan, runner: &Runner<()>) -> BTreeMap<u32, usize
     #[cfg(test)]
     let name = name.filter(|_| !plan.facts.publication_work.scan_name_guards);
     let indexed = name.as_deref().and_then(|name| guards.by_name.get(name));
-    let select = |env: &vm::Env<'_>| {
-        let mut selected: BTreeMap<_, _> = guards
-            .other
-            .iter()
-            .chain(indexed.into_iter().flatten())
-            .chain(
-                name.is_none()
-                    .then_some(&guards.indexed)
-                    .into_iter()
-                    .flatten(),
-            )
-            .filter_map(|&id| {
-                // These guards only read the root router's current route name.
-                #[cfg(test)]
-                {
-                    let count = &plan.facts.publication_work.name_guard_evaluations;
-                    count.set(count.get() + 1);
-                }
-                let value = vm::eval(plan.code(plan.regions[id as usize].subject), env, &[])
-                    .ok()?
-                    .value;
-                let Value::Bool(value) = value else {
-                    return None;
-                };
-                Some((id, usize::from(!value)))
-            })
-            .collect();
-        if name.is_some() && !guards.indexed.is_empty() {
-            selected.insert(SPARSE_NAME_GUARDS, 0);
-        }
-        #[cfg(test)]
-        {
-            let count = &plan.facts.publication_work.name_guard_selections;
-            count.set(count.get() + selected.len());
-        }
-        selected
-    };
-    runner
-        .kernel()
-        .roots()
-        .first()
-        .and_then(|&view| runner.read_at(view, select))
-        .or_else(|| with_evaluation(plan, runner, None, select).ok())
-        .unwrap_or_default()
+    let mut selected: BTreeMap<_, _> = guards
+        .other
+        .iter()
+        .chain(indexed.into_iter().flatten())
+        .chain(
+            name.is_none()
+                .then_some(&guards.indexed)
+                .into_iter()
+                .flatten(),
+        )
+        .filter_map(|&id| {
+            // These guards only read the root router's current route name.
+            #[cfg(test)]
+            {
+                let count = &plan.facts.publication_work.name_guard_evaluations;
+                count.set(count.get() + 1);
+            }
+            let subject = plan.regions[id as usize].subject;
+            let value = runner
+                .kernel()
+                .roots()
+                .first()
+                .and_then(|&view| runner.eval_at_view(view, subject).ok())
+                .or_else(|| runner.eval_root(subject).ok())?;
+            let Value::Bool(value) = value else {
+                return None;
+            };
+            Some((id, usize::from(!value)))
+        })
+        .collect();
+    if name.is_some() && !guards.indexed.is_empty() {
+        selected.insert(SPARSE_NAME_GUARDS, 0);
+    }
+    #[cfg(test)]
+    {
+        let count = &plan.facts.publication_work.name_guard_selections;
+        count.set(count.get() + selected.len());
+    }
+    selected
 }

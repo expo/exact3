@@ -1,7 +1,7 @@
 //! Authored HTML image hints; values and native dispositions come from the schema.
 use crate::{err, LowerError};
 use contract_syntax::{Attr, Expr, Span};
-use exact_kernel::PropId;
+use exact_kernel_style::PropId;
 
 // The build visits each prop declaration once to emit the H image hint rows.
 // Each lookup compares at most H names. Tag validation on a node with A

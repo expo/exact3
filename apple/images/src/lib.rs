@@ -251,20 +251,20 @@ impl ImageSession {
         Ok(())
     }
 
-    fn take(&mut self, access: Option<scene::Access>) -> *mut c_void {
+    fn take(&mut self, accessible: bool) -> *mut c_void {
         let result = self
             .base
             .engine()
-            .and_then(|e| self.images.take_with_access(&mut e.engine, access));
+            .and_then(|e| self.images.take_with_access(&mut e.engine, accessible));
         self.finish_take(result)
     }
 
     #[cfg(feature = "reports")]
-    fn take_paired(&mut self, access: Option<scene::Access>) -> *mut c_void {
-        let result = self
-            .base
-            .engine()
-            .and_then(|e| self.images.take_paired_with_access(&mut e.engine, access));
+    fn take_paired(&mut self, accessible: bool) -> *mut c_void {
+        let result = self.base.engine().and_then(|e| {
+            self.images
+                .take_paired_with_access(&mut e.engine, accessible)
+        });
         self.finish_take(result)
     }
 

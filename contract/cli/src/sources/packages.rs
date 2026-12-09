@@ -29,8 +29,7 @@ pub(crate) fn packages(sources: &Sources) -> (Vec<Package>, Vec<PathBuf>) {
             if manifest.is_file() && !read.contains(&manifest) {
                 read.push(manifest.clone());
             }
-            let Some(json) = std::fs::read_to_string(&manifest)
-                .ok()
+            let Some(json) = crate::workspace_policy::read_for_diagnostics(&manifest)
                 .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
             else {
                 continue;
@@ -75,8 +74,7 @@ pub(super) fn origin(package: &Package) -> Origin {
 /// relative `use`): its manifest's version, read where it is.
 pub(super) fn named(name: &str, root: &Path) -> Origin {
     let manifest = root.join("package.json");
-    let version = std::fs::read_to_string(&manifest)
-        .ok()
+    let version = crate::workspace_policy::read_for_diagnostics(&manifest)
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
         .and_then(|m| m["version"].as_str().map(str::to_string))
         .unwrap_or_default();

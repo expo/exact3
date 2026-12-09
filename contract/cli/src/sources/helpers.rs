@@ -28,12 +28,12 @@ pub(super) fn declarations(file: &File) -> impl Iterator<Item = (Kind, &str)> {
     (file.components.iter().map(|c| (Kind::Component, &*c.name)))
         .chain(file.shapes.iter().map(|s| (Kind::Call, &*s.name)))
         .chain(file.enums.iter().map(|e| (Kind::Call, &*e.name)))
-        .chain(
-            file.names
-                .vnext()
-                .into_iter()
-                .flat_map(|v| v.enum_vocabs.keys().map(|name| (Kind::Call, name.as_str()))),
-        )
+        .chain(file.names.vnext().into_iter().flat_map(|v| {
+            v.enum_vocabs
+                .keys()
+                .map(|name| (Kind::Call, name.as_str()))
+                .chain(v.data_decls.iter().map(|d| (Kind::Call, d.name.as_str())))
+        }))
         .chain(file.fns.iter().map(|f| (Kind::Call, &*f.name)))
         .chain(file.modules.iter().map(|m| (Kind::Call, &*m.name)))
         .chain(file.styles.iter().map(|s| (Kind::Style, &*s.name)))

@@ -21,12 +21,13 @@ pub(crate) const DYNAMIC: Links = Links {
         | WINDOWS
         | TIMERS,
     style_column: Some(StyleColumn::Web),
-    layout: Some(dynamic_style::math::driver_all),
+    layout: Some(exact_core_layout::driver_all_without_inline),
     body: exact_core_eval::lower,
     run: Some(exact_core_eval::run),
     styles: Some(&StyleUnit {
         borders: Some(exact_core::layout_seam::read_border),
         grid: Some(grid::LINK),
+        math: Some(dynamic_style::math::attach),
         typography: Some(exact_core_layout::with_typography),
         insets: Some(exact_core::layout_seam::enable_insets),
         named: Some(NAMED_STYLES),
@@ -214,6 +215,7 @@ routes nav
     compact "/c" modal-on-compact Compact
     item "/i/:id: uint" ?flag: bool = false & offset: int = 0 & sort: Sort = Top & q: string = "" Item window=reuse
       when ok else redirect home
+    page "/p/:slug" render=build pages=["intro"] Page
   redirect "/old/:id: uint" -> item status=301
 component App
   state ok = true
@@ -243,6 +245,11 @@ component Item
     id: number
   view
     text `${id}`
+component Page
+  props
+    slug: string
+  view
+    text slug
 "#;
     let route_plan = Plan::decode(&contract::compile(route_src).unwrap().encode()).unwrap();
     let route_adm = DYNAMIC.admit(&route_plan).unwrap();
@@ -285,6 +292,12 @@ component App
         "",
         r#"{"takes":[],"default":{"timestamp":0},"poll":{"option":"period","default":5},"samples":{"rate":1000}}"#,
     );
+    poll_builder.set_resource_initial(
+        exact_plan::generated::ResourcesId(0),
+        &exact_plan::Value::Record(vec![exact_plan::Value::Number(0.0)].into()),
+    );
+    poll_builder.set_resource_initial_args(exact_plan::generated::ResourcesId(0), &[]);
+    poll_builder.set_resource_reader(exact_plan::generated::ResourcesId(0), true);
     let poll_plan = poll_builder.finish().unwrap();
     let poll_adm = DYNAMIC.admit(&poll_plan).unwrap();
     assert!(poll_adm.missing.is_empty(), "{:?}", poll_adm.missing);

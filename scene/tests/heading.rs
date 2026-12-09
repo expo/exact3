@@ -1,27 +1,25 @@
 use exact_kernel::{Kernel, Offer};
-use exact_runner::Runner;
 use exact_scene::*;
 
-fn start(level: u32) -> Runner<()> {
+fn start(level: u32) -> Kernel {
     let plan = contract::compile(&format!(
         "component Title\n  view\n    text \"Title\" role=\"heading\" aria-level={level}\n"
     ))
     .unwrap();
-    let mut runner =
-        Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
-    for root in runner.roots() {
-        runner.kernel_mut().compute_layout(root, Offer::definite(390., 844.)).unwrap();
+    let mut kernel = exact_core_engine::project_static_kernel(&plan).unwrap();
+    for root in kernel.roots() {
+        kernel.compute_layout(root, Offer::definite(390., 844.)).unwrap();
     }
-    runner
+    kernel
 }
-fn revision(runner: &Runner<()>) -> Revision {
-    Producer::new(1, 1).unwrap().publish(runner.kernel(), &Facts::default()).unwrap().unwrap()
+fn revision(kernel: &Kernel) -> Revision {
+    Producer::new(1, 1).unwrap().publish(kernel, &Facts::default()).unwrap().unwrap()
 }
-fn agrees(runner: &Runner<()>, revision: &Revision) -> Result<(), String> {
+fn agrees(kernel: &Kernel, revision: &Revision) -> Result<(), String> {
     let mut snapshot = Snapshot::default();
     snapshot.apply(revision)?;
-    for node in runner.kernel().roots() {
-        let n = runner.kernel().node(node).unwrap();
+    for node in kernel.roots() {
+        let n = kernel.node(node).unwrap();
         let heading = snapshot.row::<Heading>(node).ok_or("missing heading level and style")?.0;
         if snapshot.role(node) != Some(Role::Heading)
             || Some(i64::from(heading.level)) != n.props.heading()
@@ -71,13 +69,12 @@ fn authored_direction_resolves_alignment_in_each_text_subtree() {
     let plan = contract::compile(
         "component App\n  view\n    column\n      text \"Platform\"\n      column direction=\"rtl\"\n        text \"RTL\"\n        column direction=\"ltr\"\n          text \"LTR\"\n",
     ).unwrap();
-    let mut runner =
-        Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
-    for root in runner.roots() {
-        runner.kernel_mut().compute_layout(root, Offer::definite(320., 320.)).unwrap();
+    let mut kernel = exact_core_engine::project_static_kernel(&plan).unwrap();
+    for root in kernel.roots() {
+        kernel.compute_layout(root, Offer::definite(320., 320.)).unwrap();
     }
     let mut snapshot = Snapshot::default();
-    snapshot.apply(&revision(&runner)).unwrap();
+    snapshot.apply(&revision(&kernel)).unwrap();
     let text: Vec<_> = snapshot
         .reading_order()
         .into_iter()
@@ -104,17 +101,15 @@ fn implied_link_and_control_boundaries_preserve_platform_defaults() {
 
     let boot = |source: &str| {
         let plan = contract::compile(source).unwrap();
-        let mut runner =
-            Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
-        for root in runner.roots() {
-            runner.kernel_mut().compute_layout(root, Offer::definite(390., 844.)).unwrap();
+        let mut kernel = exact_core_engine::project_static_kernel(&plan).unwrap();
+        for root in kernel.roots() {
+            kernel.compute_layout(root, Offer::definite(390., 844.)).unwrap();
         }
         let mut snapshot = Snapshot::default();
-        snapshot.apply(&revision(&runner)).unwrap();
-        (runner, snapshot)
+        snapshot.apply(&revision(&kernel)).unwrap();
+        (kernel, snapshot)
     };
-    let find_id = |runner: &Runner<()>, test_id: &str| {
-        let k = runner.kernel();
+    let find_id = |k: &Kernel, test_id: &str| {
         k.node_by_key(k.find_first_by_test_id(test_id).unwrap()).unwrap().id
     };
 
