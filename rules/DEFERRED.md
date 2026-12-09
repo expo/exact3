@@ -44,6 +44,11 @@ Without one of the two, a reviewer refuses the change.
   engine (LLP 1207 D2, Q1). Add no new long-term substrate investment to `engine/interim`, which
   stays only until `engine/core` finishes its cutover checklist and deletes `engine/interim`, copied
   `runner/`, `kernel/`, and `vendor/taffy/`.
+- **A second shipping Web host.** `web/` (`exact-static-web`) is the single shipping Web compiler
+  and runtime (`LLP 1239`). Last commit holding the retired copied exact2 web stack (`host/web-js/`,
+  `host/web/`, `host/web-capabilities/`, `markdown/editor/`, and exact2-only `tools/browser/`
+  scripts): `8f99fc310` (shared `web/serve/`, `web/motion/`, `store/collection-host/typed-slab.js`,
+  `modules/web/`, and `tools/browser/` browser/schema/test helpers remain).
 - **Further investment in Thin Hermes** (`js/hermes`, `js/hermes-sys`, `tools/hermes-thin`). Retired
   in favor of `ibex3` behind `js/api` (LLP 1207 D3, LLP 1208).
 - **The earlier custom JavaScript prototype** (`js/vm`, `js/builtins`, LLP 1189) and W3 interim

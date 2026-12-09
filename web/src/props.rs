@@ -229,13 +229,14 @@ pub(crate) const fn disposition(id: PropId) -> Disposition {
         P::MenuPlacement => Inert("desktop menu placement retains the ordinary button on the web"),
         P::RetainFocus => Attribute("data-exact-retain-focus", Printer::Presence, Target::HtmlButton),
         P::HeightDragFor => Inert("the validated target site supplies the drag attachment"),
+        P::TransformDragFor => Attribute("data-transformdragfor", Printer::String, Target::Any),
         P::ReorderFor => Attribute("data-reorderfor", Printer::String, Target::Any),
         P::ReorderGroup => Attribute("data-reordergroup", Printer::String, Target::Any),
         P::ShowsScrollIndicator | P::Selectable | P::Focusable |
         P::ScrollLocked | P::NativeViewModuleName | P::NativeViewProps | P::ScrollTop |
         P::ScrollFollowEnd | P::KeyboardDismissMode |
         P::SwipeIndicator | P::ScrollLeft | P::NavigationPresentation | P::EmojiPicker | P::NavigationSource |
-        P::NavigationDetent | P::TransformDragFor |
+        P::NavigationDetent |
         P::ListItemKey | P::EstimatedItemWidth | P::InitialItemCount |
         P::NavigationSplit | P::ScrollRestoration | P::ScrollStart | P::Poster |
         P::Autoplay | P::Controls | P::Loop | P::Muted | P::Preload |

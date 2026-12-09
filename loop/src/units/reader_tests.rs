@@ -86,7 +86,6 @@ const RETAINED: &[(&str, &[&str])] = &[
         ],
     ),
     ("copied/kernel.toml#gate_subset[0]", &["vendor/taffy"]),
-    ("copied/web.toml#copy[1]", &["kernel/src/bars.rs", "tools/browser/launch.mjs"]),
     ("core-engine-generated", &["apps/caltrain", "engine/cost/fixtures/rows.contract"]),
     (
         "duo-lab-publication",
@@ -275,9 +274,10 @@ fn blocking_rows_retain_their_inputs_from_the_pooled_selection() {
     let parser = "piece-table/src/lib.rs";
     let selection = units.select(&[parser.into()].into(), |_| false, false, None);
     assert!(selection.widened.is_none());
-    assert!(
-        selection.gate.iter().any(|i| units.units[*i].check == "cargo test -p exact-piece-table")
-    );
+    assert!(selection
+        .gate
+        .iter()
+        .any(|i| units.units[*i].check == "cargo test -p exact-piece-table"));
 }
 
 #[test]

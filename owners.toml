@@ -144,18 +144,6 @@ path = "semantics"
 owner = "semantics"
 
 [[owner]]
-path = "host/web-js"
-owner = "web"
-
-[[owner]]
-path = "host/web"
-owner = "web"
-
-[[owner]]
-path = "host/web-capabilities"
-owner = "web"
-
-[[owner]]
 path = "filesystem"
 owner = "web"
 

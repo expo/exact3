@@ -505,7 +505,31 @@ fn cases() -> serde_json::Value {
             .iter()
             .map(|h| format!("{:?}", h.event)),
     );
-    let expected: std::collections::BTreeSet<_> = (0..85)
+    let gestures = include_str!("../../apps/apple-gestures/app.contract");
+    let (_gestures_site, gestures_result) = build_source(gestures);
+    assert_eq!(
+        gestures_result.exit_code, 0,
+        "{:?}",
+        gestures_result.findings
+    );
+    actual.extend(
+        contract::compile(gestures)
+            .unwrap()
+            .handlers
+            .iter()
+            .map(|h| format!("{:?}", h.event)),
+    );
+    let extra_gestures = include_str!("fixtures/gestures-extra.contract");
+    let (_extra_site, extra_result) = build_source(extra_gestures);
+    assert_eq!(extra_result.exit_code, 0, "{:?}", extra_result.findings);
+    actual.extend(
+        contract::compile(extra_gestures)
+            .unwrap()
+            .handlers
+            .iter()
+            .map(|h| format!("{:?}", h.event)),
+    );
+    let expected: std::collections::BTreeSet<_> = (0..=u8::MAX)
         .filter_map(E::from_wire)
         .filter(|kind| matches!(disposition(*kind), Disposition::Lowered(_)))
         .map(|kind| format!("{kind:?}"))

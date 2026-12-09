@@ -2,22 +2,6 @@
 reason = "The test builds its simulator fixture and transport archive in a declared native cache."
 hits = ["target/carrier/host/aarch64-apple-ios-sim/release/libexact_apple_transport.a"]
 
-["host/web-js/compiler-fresh.test.mjs"]
-reason = "The freshness test constructs fixture compiler paths without opening a tool there."
-hits = ["'release/build"]
-
-["host/web-js/declared-source.test.mjs"]
-reason = "The test reads generated admission output inside its temporary publication."
-hits = ["'release/.gen"]
-
-["host/web-js/module.mjs"]
-reason = "Profile paths are freshness and capture inputs; executable launches use Cargo artifacts or immutable captures."
-hits = ["'release/build", "'release/build", "`debug/exact-web-js", "'debug/build"]
-
-["host/web-js/src/main.rs"]
-reason = "The path occurs only in a stale-plan diagnostic, not an executable lookup."
-hits = ["target/debug/contract:"]
-
 ["loop/src/hourly/regressions_tests.rs"]
 reason = "Synthetic isolated-workspace paths exercise refusal and ownership."
 hits = ["target/debug/libleaf.rlib", "target/debug/libleaf.rlib", "target/debug/leaf", "target/debug/libleaf.rlib"]

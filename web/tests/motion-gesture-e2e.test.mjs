@@ -1,12 +1,16 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { engine } from '../src/motion-runtime.js';
 
 function loadRealMotionWasm() {
   const repoRoot = resolve(import.meta.dir, '../..');
+  const prebuilt = resolve(repoRoot, 'target/wasm32-unknown-unknown/release/exact_web_motion.wasm');
+  if (existsSync(prebuilt)) {
+    return new Uint8Array(readFileSync(prebuilt));
+  }
   const built = Bun.spawnSync(
-    ['cargo', 'rustc', '--target', 'wasm32-unknown-unknown', '--lib', '-p', 'exact-web-motion', '--crate-type', 'cdylib',
+    ['cargo', 'rustc', '--release', '--target', 'wasm32-unknown-unknown', '--lib', '-p', 'exact-web-motion', '--crate-type', 'cdylib',
       '--message-format=json-render-diagnostics'],
     { cwd: repoRoot, stdout: 'pipe', stderr: 'inherit' },
   );

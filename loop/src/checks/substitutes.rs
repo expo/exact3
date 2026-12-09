@@ -9,8 +9,6 @@ const RUNTIME_ROOTS: &[&str] =
 /// Copied legacy exact2 files that still mention package specifiers; shrinks to empty
 /// as exact3 retires legacy module dispatch in Wave 1A (LLP 1172.008 §6, §9).
 const LEGACY_SPECIFIER_FILES: &[&str] = &[
-    "host/web-js/build.mjs",
-    "host/web-js/members.js",
     "runner/src/device.rs",
     "runner/src/grants.rs",
     "runner/src/process.rs",

@@ -27,7 +27,15 @@ use std::path::{Path, PathBuf};
 
 /// The places a reader may be, from the repository's root.
 const SCANNED: &[&str] = &[
-    "kernel", "host", "js", "scripts", "contract", "runner", "bake", "plan/src",
+    "kernel",
+    "host",
+    "js",
+    "scripts",
+    "contract",
+    "runner",
+    "bake",
+    "plan/src",
+    "plan/kernel-helpers/src",
 ];
 
 /// The escape's name, assembled so this file holds it only in fixtures.
@@ -44,7 +52,7 @@ const DEFINITION: (&str, &str) = (
 
 /// The file and function whose body holds the one call, and the call's
 /// exact line.
-const CALLER: (&str, &str) = ("runner/src/bridge.rs", "icon_of");
+const CALLER: (&str, &str) = ("plan/kernel-helpers/src/bridge.rs", "icon_of");
 const CALL_LINE: &str = "        s(row.path.raw_for_icon()),";
 
 /// The function a line declares, when it is a `fn` line.
@@ -103,12 +111,7 @@ fn rust_escapes(rel: &str, text: &str) -> ((usize, usize), Vec<String>) {
 }
 
 /// JavaScript lines allowed, by file and whole (trimmed) text, with why.
-const LINES: &[(&str, &str, &str)] = &[
-    ("host/web-js/symbols.js", r#"for (let i = 0; i < 3; i++) { const at = rest.indexOf("|"); if (at < 0) return null; f.push(rest.slice(0, at)); rest = rest.slice(at + 1); }"#, "iconForm, Icon::parse's JavaScript mirror: its four-part split"),
-    ("host/web-js/symbols.js", r#"const [, box, raw] = f, colon = raw.indexOf(":");"#, "iconForm: the rule's marker"),
-    ("host/web-js/symbols.js", r#"if (rule !== "evenodd" || !d.trim() || d.includes(":")) return null;"#, "iconForm: a second colon is no icon"),
-    ("host/web-js/dom.js", "set cssText(t) { this.map.clear(); for (const d of t.split(';')) { const i = d.indexOf(':'); if (i > 0) this.map.set(d.slice(0, i).trim(), d.slice(i + 1).trim()); } }", "the DOM shim's style declarations"),
-];
+const LINES: &[(&str, &str, &str)] = &[];
 
 /// The tracked source files under `dir` (`git ls-files`), never what a build
 /// left on disk: a built web host's `host/web/dist.gen/` is gitignored output
@@ -403,18 +406,18 @@ fn the_scan_catches_each_bypass() {
     // a second helper in the same file with the identical call line fails; a second call
     // inside icon_of counts twice.
     let duplicate = format!("pub fn icon_of<'a>(plan: &Plan, row: &IconsRow) {{\n        s(row.path.{e}()),\n}}\nfn other(plan: &Plan, row: &IconsRow) {{\n        s(row.path.{e}()),\n}}\n");
-    let (counts, other) = rust_escapes("runner/src/bridge.rs", &duplicate);
+    let (counts, other) = rust_escapes("plan/kernel-helpers/src/bridge.rs", &duplicate);
     assert_eq!((counts, other.len()), ((0, 1), 1), "{other:?}");
     assert!(other[0].contains(":5:"), "{other:?}");
     let twice = format!("pub fn icon_of<'a>(plan: &Plan, row: &IconsRow) {{\n        s(row.path.{e}()),\n        s(row.path.{e}()),\n}}\n");
     assert_eq!(
-        rust_escapes("runner/src/bridge.rs", &twice).0,
+        rust_escapes("plan/kernel-helpers/src/bridge.rs", &twice).0,
         (0, 2),
         "two calls: the total check fails them"
     );
     let elsewhere =
         format!("pub fn icon_of_too(row: &IconsRow) {{\n        s(row.path.{e}()),\n}}\n");
-    let (counts, other) = rust_escapes("runner/src/bridge.rs", &elsewhere);
+    let (counts, other) = rust_escapes("plan/kernel-helpers/src/bridge.rs", &elsewhere);
     assert_eq!(
         (counts, other.len()),
         ((0, 0), 2),
@@ -422,7 +425,7 @@ fn the_scan_catches_each_bypass() {
     );
     // the hidden call is not the exact call line, so it fails; the real call line is the one
     // allowed.
-    let (counts, other) = rust_escapes("runner/src/bridge.rs", &braces);
+    let (counts, other) = rust_escapes("plan/kernel-helpers/src/bridge.rs", &braces);
     assert_eq!((counts, other.len()), ((0, 1), 1), "{other:?}");
     assert!(other[0].contains("let raw"), "{other:?}");
     // A second `fn icon_of` (in a block comment, or nested) fails, whatever
@@ -431,13 +434,18 @@ fn the_scan_catches_each_bypass() {
         format!("/*\npub fn icon_of<'a>(plan: &Plan, row: &IconsRow) {{\n*/\npub fn icon_of<'a>(plan: &Plan, row: &IconsRow) {{\n        s(row.path.{e}()),\n}}\n"),
         format!("pub fn icon_of<'a>(plan: &Plan, row: &IconsRow) {{\n    fn icon_of(row: &IconsRow) {{\n        s(row.path.{e}()),\n    }}\n}}\n"),
     ] {
-        let other = rust_escapes("runner/src/bridge.rs", &second).1;
+        let other = rust_escapes("plan/kernel-helpers/src/bridge.rs", &second).1;
         assert!(other.iter().any(|o| o.contains("`fn icon_of` declared 2 times")), "{other:?}");
     }
     // A call line not exactly the one (spaced otherwise) fails.
     let spaced =
         format!("pub fn icon_of<'a>(plan: &Plan, row: &IconsRow) {{\n    s(row.path.{e}()),\n}}\n");
-    assert_eq!(rust_escapes("runner/src/bridge.rs", &spaced).1.len(), 1);
+    assert_eq!(
+        rust_escapes("plan/kernel-helpers/src/bridge.rs", &spaced)
+            .1
+            .len(),
+        1
+    );
     let js = |body: &str| readers("x/a.js", &format!("// handles data-symbol-source\n{body}")).0;
     for bypass in [
         r#"const f = name.split("|");"#,
@@ -458,14 +466,8 @@ fn the_scan_catches_each_bypass() {
     ] {
         assert!(!js(bypass).is_empty(), "missed: {bypass}");
     }
-    // A file that handles no source is not scanned; an allowed line passes.
+    // A file that handles no source is not scanned.
     assert!(readers("x/b.js", "const [host, port] = url.split(':');")
         .0
         .is_empty());
-    let (found, seen) = readers(
-        "host/web-js/dom.js",
-        "// data-symbol\n  set cssText(t) { this.map.clear(); for (const d of t.split(';')) { const i = d.indexOf(':'); if (i > 0) this.map.set(d.slice(0, i).trim(), d.slice(i + 1).trim()); } }\n",
-    );
-    assert!(found.is_empty(), "{found:?}");
-    assert_eq!(seen, vec![3]);
 }

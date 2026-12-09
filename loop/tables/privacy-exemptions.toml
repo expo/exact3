@@ -18,12 +18,6 @@ line_pattern = 'mailto:'
 reason = "Synthetic mail links exercise Markdown editing."
 
 [[exemption]]
-path = "tools/browser/artifact-record.mjs"
-category = "email"
-line_pattern = 'portable filename'
-reason = "The address-shaped text is an image filename example."
-
-[[exemption]]
 path = "apple"
 category = "internal-host"
 line_pattern = 'cli[.]internal'
@@ -52,18 +46,6 @@ path = "grants"
 category = "internal-host"
 line_pattern = '(?:10[.]|172[.]|192[.]168[.]|tailnet[.]ts[.]net|[.]local\b|[.]LOCAL\b)'
 reason = "Synthetic origins exercise local network grant boundaries."
-
-[[exemption]]
-path = "host/web-js/request-origin.test.mjs"
-category = "internal-host"
-line_pattern = '192[.]168[.]'
-reason = "Synthetic request origins exercise local network grants."
-
-[[exemption]]
-path = "host/web"
-category = "internal-host"
-line_pattern = '(?:store[.]local|session[.]internal|!a[.]internal)'
-reason = "Storage capability names and implementation state are identifiers."
 
 [[exemption]]
 path = "kernel"
@@ -100,12 +82,6 @@ path = "loop/src/checks/tests.rs"
 category = "internal-host"
 line_pattern = '(?:cli[.]internal|unit[.]internal[.]example)'
 reason = "Synthetic hosts exercise privacy categories."
-
-[[exemption]]
-path = "host/web-js/module.mjs"
-category = "home-path"
-line_pattern = '\.cache/exact/web-modules'
-reason = "The documented location of the shared module cache names no one's directory."
 
 [[exemption]]
 path = "grants/tests/fixtures/grants.json"

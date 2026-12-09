@@ -1,4 +1,0 @@
-# Corpus cases where the web JS target differs from the copied runner, each by one named law.
-# A declaration names the first differing pair. Scheduled declarations also state every
-# changed line by step and may require a settled observation.
-law = []

@@ -1428,3 +1428,4 @@
 {"command":"bun test ./store/collection-host/typed-slab.test.mjs --timeout 15000","seconds":0.036,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-session-host-engine","seconds":0.525,"build_seconds":0.526,"evidence":"apportioned"}
 {"command":"cargo test -p exact-web-motion --no-fail-fast","seconds":0.147,"build_seconds":0.374,"evidence":"apportioned"}
+{"command":"cargo test -p exact-markdown --no-fail-fast --tests","seconds":0.716,"build_seconds":0.214,"evidence":"apportioned"}

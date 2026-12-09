@@ -1,8 +1,0 @@
-check = "cargo test -p exact-web --test plan_readers -- --ignored --nocapture"
-measured_ms = 1001
-budget_ms = 2100
-readings_ms = [983, 1001, 991, 977, 995]
-
-gate = true
-paths = ["apps", "contract", "host/web/serve.mjs", "host/web/tests/plan-readers.mjs", "host/web/tests/plan_readers.rs", "plan", "tools/browser/artifact-record.mjs"]
-reason = "Every public app plan is decoded by the generated Rust decoder and the copied route reader, with malformed table counts refused by both."

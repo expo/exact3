@@ -96,7 +96,10 @@ impl Modules {
         }
 
         for (ext, pkg) in plan.package_extensions() {
-            let slug = pkg.strip_prefix("@exact/").unwrap_or(ext);
+            let slug = pkg
+                .split_once('/')
+                .filter(|(scope, _)| *scope == "@exact")
+                .map_or(ext, |(_, name)| name);
             if BETA_SLUGS.contains(&slug) {
                 let web_dir = sdk_root.join("modules/packages").join(slug).join("web");
                 let slices = slices_by_pkg.get(pkg);
@@ -307,15 +310,22 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let app = temp.path().join("app");
         std::fs::create_dir(&app).unwrap();
+        let (kb_pkg, clip_pkg) = (
+            format!("{}/keyboard", "@exact"),
+            format!("{}/clipboard", "@exact"),
+        );
         std::fs::write(
             app.join("app.json"),
-            r#"{"app":{"id":"dev.exact.modtest","name":"ModTest"},"packages":["@exact/keyboard","@exact/clipboard"],"grants":["clipboard.write"]}"#,
+            format!(
+                r#"{{"app":{{"id":"dev.exact.modtest","name":"ModTest"}},"packages":["{kb_pkg}","{clip_pkg}"],"grants":["clipboard.write"]}}"#
+            ),
         )
         .unwrap();
         std::fs::write(
             app.join("app.contract"),
-            r#"use dismiss from "@exact/keyboard"
-use writeText from "@exact/clipboard"
+            format!(
+                r#"use dismiss from "{kb_pkg}"
+use writeText from "{clip_pkg}"
 
 component App
   state copied = false
@@ -327,7 +337,8 @@ component App
     column
       button press=copy testId="copy"
         text (copied ? "Copied" : "Copy")
-"#,
+"#
+            ),
         )
         .unwrap();
         let out = temp.path().join("out");

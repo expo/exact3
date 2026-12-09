@@ -7,8 +7,6 @@
 //!   difftest quick [--base <rev>]        before landing a change to contract/, runner/,
 //!                                        plan/ or semantics/: what it touches, in a minute
 //!   difftest random [--seed S] [--count N] [--batch B]
-//!     each of the three with `--js`: also the web JS target against the
-//!     runner (src/js.rs); `--js-only`: the runner and the JS target alone
 //!   difftest numbers [--seed S] [--count N]   number printing alone
 //!   difftest arith [--seed S] [--count N]     the binary64 model's operations
 //!                                             against this machine's f64
@@ -27,19 +25,19 @@
 //! compiler accepts.
 
 use contract_difftest::{
-    check, corpus, expectations, gen, js, leanrun, lowering, script::Case, shrink, work_dir,
-    Outcome, Verdict,
+    check, corpus, expectations, gen, leanrun, lowering, script::Case, shrink, work_dir, Outcome,
+    Verdict,
 };
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 const USAGE: &str = "usage:
   difftest gate [--record | --refresh]
-  difftest corpus [<dir|file>…] [--js|--js-only]
-  difftest explore <dir|file>… [--js|--js-only]
-  difftest verify <file.contract> [--runner-only] [--js] [--walks N] [--steps M] [--walk-seed N] [--confirm N] [--types] [--prove <Module>]
+  difftest corpus [<dir|file>…]
+  difftest explore <dir|file>…
+  difftest verify <file.contract> [--runner-only] [--walks N] [--steps M] [--walk-seed N] [--confirm N] [--types] [--prove <Module>]
   difftest quick [--base <rev>]
-  difftest random [--seed <u64>] [--count <n>] [--batch <n>] [--js|--js-only]
+  difftest random [--seed <u64>] [--count <n>] [--batch <n>]
   difftest numbers [--seed <u64>] [--count <n>]
   difftest arith [--seed <u64>] [--count <n>]
   difftest types [--seed <u64>] [--count <n>]
@@ -96,86 +94,17 @@ fn main() -> ExitCode {
     }
 }
 
-/// Whether the JS target runs too (`--js`), or instead of the semantics
-/// (`--js-only`).
-#[derive(Clone, Copy, PartialEq)]
-enum Js {
-    No,
-    Also,
-    Only,
-}
-
-/// The `--js` flags among `args`, and the other arguments.
-fn js_flag(args: &[String]) -> (Js, Vec<String>) {
-    let js = if args.iter().any(|a| a == "--js-only") {
-        Js::Only
-    } else if args.iter().any(|a| a == "--js") {
-        Js::Also
-    } else {
-        Js::No
-    };
-    let rest = args
-        .iter()
-        .filter(|a| *a != "--js" && *a != "--js-only")
-        .cloned()
-        .collect();
-    (js, rest)
-}
-
-/// The JS target's half of a run: `outcomes` (the semantics', when it ran)
-/// say by case whether Lean agreed with the runner.
-fn run_js(
-    cases: &[Case],
-    outcomes: Option<&[Outcome]>,
-    batch: usize,
-    tag: &str,
-    shrinking: bool,
-    verbose_outside: bool,
-    strict_refusals: bool,
-) -> Result<bool, String> {
-    let compiler = js::build()?;
-    let verdicts = js::check(&compiler, cases, batch, tag)?;
-    let lean: Option<Vec<bool>> = outcomes.map(|o| {
-        o.iter()
-            .map(|o| matches!(o.verdict, Verdict::Agree))
-            .collect()
-    });
-    js::report(
-        &compiler,
-        cases,
-        &verdicts,
-        lean.as_deref(),
-        shrinking,
-        verbose_outside,
-        strict_refusals,
-    )
-}
-
 fn run_corpus(args: &[String]) -> Result<bool, String> {
-    run_corpus_with(
-        args,
-        |cases| {
-            leanrun::build()?;
-            check(cases, 64, "corpus")
-        },
-        run_js,
-    )
+    run_corpus_with(args, |cases| {
+        leanrun::build()?;
+        check(cases, 64, "corpus")
+    })
 }
 
 fn run_corpus_with(
     args: &[String],
     run_lean_fn: impl FnOnce(Vec<Case>) -> Result<Vec<Outcome>, String>,
-    run_js_fn: impl FnOnce(
-        &[Case],
-        Option<&[Outcome]>,
-        usize,
-        &str,
-        bool,
-        bool,
-        bool,
-    ) -> Result<bool, String>,
 ) -> Result<bool, String> {
-    let (js, args) = js_flag(args);
     let dirs: Vec<PathBuf> = if args.is_empty() {
         vec![leanrun::project().join("corpus")]
     } else {
@@ -193,13 +122,7 @@ fn run_corpus_with(
         }
     }
     let cases: Vec<Case> = scripted.into_iter().map(|s| s.case).collect();
-    if js == Js::Only {
-        println!("difftest: {} scripts could not be read", errors.len());
-        return Ok(run_js_fn(&cases, None, 32, "corpus", false, true, true)?
-            && failed.is_empty()
-            && errors.is_empty());
-    }
-    let mut outcomes = run_lean_fn(cases.clone())?;
+    let mut outcomes = run_lean_fn(cases)?;
     // An expectation that failed on the runner is the case's verdict when
     // the two sides agree.
     for o in &mut outcomes {
@@ -209,20 +132,18 @@ fn run_corpus_with(
     }
     println!("difftest: {} scripts could not be read", errors.len());
     let lean = report(&outcomes, true, false)?;
-    let js = js == Js::No || run_js_fn(&cases, Some(&outcomes), 32, "corpus", false, true, true)?;
-    Ok(lean && js && failed.is_empty() && errors.is_empty())
+    Ok(lean && failed.is_empty() && errors.is_empty())
 }
 
 /// Programs written for something else (the apps, the compiler's corpus):
 /// each is explored, its tests ignored; one the compiler refuses (a used
 /// file that is not a root) is skipped.
 fn run_explore(args: &[String]) -> Result<bool, String> {
-    let (js, args) = js_flag(args);
     if args.is_empty() {
         return Err(format!("explore needs files or directories\n{USAGE}"));
     }
     let mut files = Vec::new();
-    for a in &args {
+    for a in args {
         contract_difftest::collect(std::path::Path::new(a), &mut files)?;
     }
     files.sort();
@@ -231,16 +152,9 @@ fn run_explore(args: &[String]) -> Result<bool, String> {
         let src = std::fs::read_to_string(f).map_err(|e| format!("{}: {e}", f.display()))?;
         cases.push(contract_difftest::explore(&f.display().to_string(), &src, Some(f)).case);
     }
-    if js == Js::Only {
-        return run_js(&cases, None, 16, "explore", false, true, false);
-    }
     leanrun::build()?;
-    let outcomes = check(cases.clone(), 16, "explore")?;
-    let lean = report(&outcomes, false, false)?;
-    Ok(
-        (js == Js::No || run_js(&cases, Some(&outcomes), 16, "explore", false, true, false)?)
-            && lean,
-    )
+    let outcomes = check(cases, 16, "explore")?;
+    report(&outcomes, false, false)
 }
 
 /// One app for its author (`contract verify`).
@@ -252,7 +166,6 @@ fn run_verify(args: &[String]) -> Result<bool, String> {
         match a.as_str() {
             "--types" => options.types = true,
             "--runner-only" => options.runner_only = true,
-            "--js" => options.js = true,
             "--walks" | "--steps" | "--confirm" | "--walk-seed" => {
                 let value = it.next().ok_or_else(|| format!("{a} needs a number"))?;
                 let value = if let Some(hex) = value.strip_prefix("0x") {
@@ -289,7 +202,6 @@ fn run_verify(args: &[String]) -> Result<bool, String> {
 }
 
 fn run_random(args: &[String]) -> Result<bool, String> {
-    let (js, args) = js_flag(args);
     let mut seed: u64 = 1;
     let mut count = 100usize;
     let mut batch = 50usize;
@@ -308,13 +220,9 @@ fn run_random(args: &[String]) -> Result<bool, String> {
         .map(|i| gen::case(seed.wrapping_add(i), &size))
         .collect();
     let tag = format!("random-{seed}");
-    if js == Js::Only {
-        return run_js(&cases, None, batch, &tag, true, false, false);
-    }
     leanrun::build()?;
-    let outcomes = check(cases.clone(), batch, &tag)?;
-    let lean = report(&outcomes, false, true)?;
-    Ok((js == Js::No || run_js(&cases, Some(&outcomes), batch, &tag, true, false, false)?) && lean)
+    let outcomes = check(cases, batch, &tag)?;
+    report(&outcomes, false, true)
 }
 
 /// Random programs' bytecode against the Lean VM model and the semantics.
@@ -607,30 +515,6 @@ mod tests {
     }
 
     #[test]
-    fn corpus_js_only_fails_on_failed_expect_and_passes_strict_refusals() {
-        let dir = temp_dir("corpus-js-only");
-        let file = dir.join("fail.contract");
-        std::fs::write(
-            &file,
-            "component App\n  view\n    text \"hello\"\ntest \"mismatch\"\n  expect tree has \"goodbye\"\n",
-        )
-        .unwrap();
-        let mut saw_strict = false;
-        let ok = run_corpus_with(
-            &[file.display().to_string(), "--js-only".into()],
-            |_| unreachable!("--js-only does not invoke Lean"),
-            |_, _, _, _, _, _, strict| {
-                saw_strict = strict;
-                Ok(true)
-            },
-        )
-        .unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
-        assert!(saw_strict);
-        assert!(!ok);
-    }
-
-    #[test]
     fn ordinary_corpus_fails_on_failed_expect_even_when_lean_reports_unsupported() {
         let dir = temp_dir("corpus-unsupported-expect");
         let file = dir.join("fail.contract");
@@ -639,20 +523,16 @@ mod tests {
             "component App\n  view\n    text \"hello\"\ntest \"mismatch\"\n  expect tree has \"goodbye\"\n",
         )
         .unwrap();
-        let ok = run_corpus_with(
-            &[file.display().to_string()],
-            |cases| {
-                Ok(cases
-                    .into_iter()
-                    .map(|case| Outcome {
-                        case,
-                        verdict: Verdict::Unsupported("outside semantics".into()),
-                        observations: None,
-                    })
-                    .collect())
-            },
-            |_, _, _, _, _, _, _| unreachable!("--no-js does not invoke JS"),
-        )
+        let ok = run_corpus_with(&[file.display().to_string()], |cases| {
+            Ok(cases
+                .into_iter()
+                .map(|case| Outcome {
+                    case,
+                    verdict: Verdict::Unsupported("outside semantics".into()),
+                    observations: None,
+                })
+                .collect())
+        })
         .unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         assert!(!ok);

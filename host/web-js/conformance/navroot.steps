@@ -1,6 +1,0 @@
-tap bump-home
-tap open
-refused tap bump-home
-tap bump-detail
-tap back
-tap bump-home
