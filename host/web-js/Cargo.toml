@@ -23,7 +23,9 @@ exact-origin-state = { path = "../../engine/origin-state" }
 exact-plan = { path = "../../plan" }
 exact-plan-analysis = { path = "../../plan/analysis" }
 exact-plan-kernel-helpers = { path = "../../plan/kernel-helpers" }
-exact-runner = { path = "../../runner" }
 exact-web = { path = "../web" }
 exact-web-capabilities = { path = "../web-capabilities" }
 serde_json = "1.0"
+
+[dev-dependencies]
+exact-runner = { path = "../../runner" }
