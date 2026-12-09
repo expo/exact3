@@ -94,6 +94,15 @@ fn check_root_painter_allowlist(meta: &serde_json::Value) -> Result<(), String> 
 
     for &member_id in &workspace_members {
         let member_name = id_to_name.get(member_id).copied().unwrap_or(member_id);
+        if member_name == "exact-core-engine" {
+            if let Some(direct) = normal_edges.get(member_id) {
+                for &dep_id in direct {
+                    if id_to_name.get(dep_id).copied() == Some("exact-textflow") {
+                        return Err("exact-core-engine has a direct normal dependency on exact-textflow".to_string());
+                    }
+                }
+            }
+        }
         if PAINTER_ALLOWLIST.contains(&member_name) {
             continue;
         }
@@ -196,4 +205,20 @@ fn seeded_boundary_violations_are_refused() {
         }
     });
     assert!(check_root_painter_allowlist(&optional_disabled).is_ok());
+
+    // Seed (c): direct normal dependency exact-core-engine -> exact-textflow is refused.
+    let direct_textflow = serde_json::json!({
+        "packages": [
+            {"id": "ce#0.1.0", "name": "exact-core-engine"},
+            {"id": "tf#0.1.0", "name": "exact-textflow"}
+        ],
+        "workspace_members": ["ce#0.1.0", "tf#0.1.0"],
+        "resolve": {
+            "nodes": [
+                {"id": "ce#0.1.0", "deps": [{"pkg": "tf#0.1.0", "dep_kinds": [{"kind": null}]}]},
+                {"id": "tf#0.1.0", "deps": []}
+            ]
+        }
+    });
+    assert!(check_root_painter_allowlist(&direct_textflow).is_err());
 }

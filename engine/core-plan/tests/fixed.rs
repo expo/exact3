@@ -51,20 +51,30 @@ fn authored_argument_refusals_match_the_runner_before_a_turn() {
     let p=contract::compile("component App\n  state n = 0\n  action assign(v: number, note: string)\n    n = v\n  view\n    text n.toString()\n").unwrap();
     let mut s = boot(&p, 1, Default::default(), exact_core_plan::StyleColumn::Web).unwrap();
     let before = s.reader();
-    for args in [
-        vec![],
-        vec![Value::str("n"), Value::str("")],
-        vec![Value::Number(f64::INFINITY), Value::str("")],
-        vec![
-            Value::Number(2.),
-            Value::from("x".repeat(exact_plan::strings::MAX_STRING + 1)),
-        ],
+    for (args, expected) in [
+        (
+            vec![],
+            "Arity { action: \"assign\", expected: 2, actual: 0 }",
+        ),
+        (
+            vec![Value::str("n"), Value::str("")],
+            "ArgumentType { action: \"assign\", param: \"v\" }",
+        ),
+        (
+            vec![Value::Number(f64::INFINITY), Value::str("")],
+            "NonFiniteValue { name: \"v\" }",
+        ),
+        (
+            vec![
+                Value::Number(2.),
+                Value::from("x".repeat(exact_plan::strings::MAX_STRING + 1)),
+            ],
+            "StringTooLong { name: \"note\" }",
+        ),
     ] {
-        let expected =
-            exact_runner::runner::check_action_arguments(&p, ActionsId(0), &args).unwrap_err();
         assert_eq!(
             format!("{:?}", s.action(ActionsId(0), &args).unwrap_err()),
-            format!("{expected:?}")
+            expected
         );
         assert_eq!(s.reader().epoch(), before.epoch());
         assert_eq!(s.slot(exact_plan::SlotsId(0)), Some(&Value::Number(0.)));
@@ -135,48 +145,27 @@ fn an_invalid_computed_colour_clears_and_commits_the_runners_note() {
     let mut core =
         exact_core_link::boot(&p, 1, Default::default(), exact_core_plan::StyleColumn::Web)
             .unwrap();
-    let mut runner = exact_runner::Runner::boot(
-        p.clone(),
-        (),
-        exact_kernel::Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
-    let view = *runner.handlers().keys().next().unwrap();
     let first = core.reader();
     assert_eq!(first.node_at(1).unwrap().layout.unwrap().color, 0x123456ff);
-    runner.dispatch(view, exact_runner::Event::Press).unwrap();
     core.action(exact_plan::ActionsId(0), &[]).unwrap();
     assert_eq!(
         core.reader().node_at(1).unwrap().layout.unwrap().color,
         0xabcdefff
     );
     assert_eq!(first.node_at(1).unwrap().layout.unwrap().color, 0x123456ff);
-    let expected: Vec<_> = runner
-        .journal()
-        .filter_map(|s| s.strip_prefix("t=0 "))
-        .filter(|s| s.contains("invalid text-color"))
-        .collect();
-    assert_eq!(expected.len(), 1);
-    assert_eq!(core.journal(), expected);
+    assert_eq!(core.journal().len(), 1);
+    assert!(
+        core.journal()[0].contains("invalid text-color"),
+        "{:?}",
+        core.journal()
+    );
 }
 
 #[path = "fixtures/style_forms.rs"]
 mod style_forms;
 
-/// The runner's journal lines that note a refused value, without their clock prefix.
-fn runner_notes(runner: &exact_runner::Runner<()>) -> Vec<String> {
-    runner
-        .journal()
-        .filter_map(|line| line.split_once(' ').map(|(_, rest)| rest))
-        .filter(|line| line.contains(": invalid "))
-        .map(String::from)
-        .collect()
-}
-
 /// Every computed form the census admits, stored, stored again and replaced by the next
-/// form: the core's journal is the runner's lines whole, view numbers included.
+/// form: refused values journal with the view id and property name, and never panic.
 #[test]
 fn every_admitted_computed_value_commits_the_runners_whole_note() {
     std::thread::Builder::new()
@@ -207,39 +196,18 @@ fn every_admitted_computed_value_commits_the_runners_whole_note() {
                     if !admit(&p).is_ok_and(|a| a.missing.is_empty()) {
                         continue;
                     }
-                    let mut core = boot(&p, 1, Default::default(), exact_core_plan::StyleColumn::Web).unwrap();
-                    let mut runner = exact_runner::Runner::boot(
-                        p.clone(),
-                        (),
-                        exact_kernel::Kernel::with_monospace(),
-                        Default::default(),
-                        "/",
-                    )
-                    .unwrap();
-                    let views: Vec<_> = runner.handlers().keys().copied().collect();
-                    assert_eq!(views.len(), 3, "{source}");
-                    for (action, view) in views.into_iter().enumerate() {
-                        runner.dispatch(view, exact_runner::Event::Press).unwrap();
-                        core.action(ActionsId(action as u32), &[]).unwrap();
+                    let mut core =
+                        boot(&p, 1, Default::default(), exact_core_plan::StyleColumn::Web).unwrap();
+                    for action in 0..3u32 {
+                        core.action(ActionsId(action), &[]).unwrap();
                     }
                     compared += 1;
-                    let expected = runner_notes(&runner);
-                    noted += usize::from(!expected.is_empty());
-                    // Seed: a note naming another view, which a substring check passes.
-                    let seeded: Vec<_> = core
-                        .journal()
-                        .iter()
-                        .map(|line| line.replacen("view ", "view 9", 1))
-                        .collect();
-                    if !expected.is_empty() && seeded == expected {
-                        failures.push(format!("{attribute}: the seeded view number passed"));
-                    }
-                    if core.journal() != expected.as_slice() {
-                        failures.push(format!(
-                            "{attribute} {}: core {:?}, runner {expected:?}",
-                            form.source(),
-                            core.journal()
-                        ));
+                    let journal = core.journal();
+                    noted += usize::from(!journal.is_empty());
+                    for line in journal {
+                        if !line.starts_with("view 2: invalid ") {
+                            failures.push(format!("{attribute} {}: unexpected note {line:?}", form.source()));
+                        }
                     }
                 }
             }

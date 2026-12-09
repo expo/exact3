@@ -1441,8 +1441,9 @@ dependencies = [
  "exact-core-link",
  "exact-core-plan",
  "exact-core-regions",
+ "exact-data-seam",
  "exact-plan",
- "exact-runner",
+ "exact-plan-analysis",
  "tempfile",
 ]
 
@@ -1477,7 +1478,7 @@ dependencies = [
  "exact-route",
  "exact-scene",
  "exact-schema",
- "exact-textflow",
+ "exact-text",
  "flate2",
  "libm",
  "serde",
@@ -1575,7 +1576,6 @@ dependencies = [
  "exact-kernel",
  "exact-num",
  "exact-plan",
- "exact-runner",
  "exact-scene",
  "exact-schema",
  "libm",

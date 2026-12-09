@@ -17,6 +17,21 @@ pub(crate) type CoreEngine = exact_core_engine::CoreEngine<
 #[cfg(not(exact_core_product))]
 pub(crate) type CoreEngine = exact_core_engine::CoreEngine;
 
+/// Non-product `android/hybrid` builds without `--cfg exact_canvas_images` compile out
+/// `ImageSource`/`ImageStyle` wire projection (`src/lib.rs`), so fail closed (P13) when a
+/// plan contains `node.Image` even though `exact_core_link::DYNAMIC` admits `IMAGES`.
+#[cfg(all(not(exact_core_product), not(exact_canvas_images)))]
+fn refuse_unlinked_images(plan: &exact_plan::Plan) -> Result<(), String> {
+    let image = exact_core_plan::vocab::NodeType::Image as u8;
+    if plan.nodes.iter().any(|n| n.node_type == image) {
+        return Err(
+            "plan uses node.Image, which requires --cfg exact_canvas_images on android/hybrid"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
 pub(crate) fn boot(
     bytes: &[u8],
     session_id: u64,
@@ -24,6 +39,8 @@ pub(crate) fn boot(
     viewport: Viewport,
 ) -> Result<CoreEngine, String> {
     let plan = exact_plan::Plan::decode(bytes).map_err(|e| e.to_string())?;
+    #[cfg(all(not(exact_core_product), not(exact_canvas_images)))]
+    refuse_unlinked_images(&plan)?;
     let host = HostInputs {
         viewport,
         platform,
@@ -47,6 +64,8 @@ pub(crate) fn boot_in_app(
     viewport: Viewport,
     wake: impl Fn() + Send + Sync + 'static,
 ) -> Result<CoreEngine, String> {
+    #[cfg(all(not(exact_core_product), not(exact_canvas_images)))]
+    refuse_unlinked_images(app.plan())?;
     let host = HostInputs {
         viewport,
         platform,

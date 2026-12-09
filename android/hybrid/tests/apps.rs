@@ -305,6 +305,26 @@ fn notes_checks_refuse_their_seeds() {
 fn shop_is_refused_by_name_without_the_image_selection() {
     let err = Phone::boot("shop").err().expect("shop needs image nodes");
     assert!(err.contains("node.Image"), "{err}");
+    let app = exact_android::window::AndroidApp::from_bytes(&plan("shop").unwrap()).unwrap();
+    let err = Session::new_in_app(
+        &app,
+        2,
+        true,
+        false,
+        "/",
+        None,
+        Viewport {
+            width: 393.0,
+            height: 851.0,
+            font: 16.0,
+        },
+        SafeAreaInsets::default(),
+        FixedMeasure,
+        || {},
+    )
+    .err()
+    .expect("multi-window shop needs image nodes");
+    assert!(err.contains("node.Image"), "{err}");
 }
 
 #[test]

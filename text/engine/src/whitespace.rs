@@ -251,3 +251,96 @@ pub fn phase_two(mode: WhiteSpace) -> Trailing {
         _ => Trailing::Remove,
     }
 }
+
+#[inline]
+fn is_collapsible_ws(ch: char) -> bool {
+    matches!(ch, ' ' | '\t' | '\n' | '\r')
+}
+
+#[inline]
+fn is_bidi_control(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200e}' | '\u{200f}' | '\u{61c}'
+    )
+}
+
+fn needs_normal_collapse(text: &str) -> bool {
+    let mut seen_non_bidi = false;
+    let mut prev_was_space = false;
+    for ch in text.chars() {
+        if is_bidi_control(ch) {
+            continue;
+        }
+        if matches!(ch, '\t' | '\n' | '\r') {
+            return true;
+        }
+        if ch == ' ' {
+            if !seen_non_bidi || prev_was_space {
+                return true;
+            }
+            prev_was_space = true;
+        } else {
+            seen_non_bidi = true;
+            prev_was_space = false;
+        }
+    }
+    prev_was_space
+}
+
+/// Collapses ASCII collapsible whitespace (`' '`, `'\t'`, `'\n'`, `'\r'`) under
+/// CSS Text 3 `white-space: normal` single-line rules (`LLP 1233.000` D2).
+///
+/// Normalizes `\r\n` and `\r` to segment breaks, preserves `ItemKind::BidiControl`
+/// characters in place while treating them as transparent to run adjacency,
+/// `U+200B` adjacency, and edge trimming, preserves `U+00A0`, `U+3000`, and
+/// vertical controls (`U+000B`, `U+000C`, `U+0085`, `U+2028`, `U+2029`), and
+/// returns `Cow::Borrowed(text)` without allocating when already normalized.
+pub fn collapse_normal(text: &str) -> alloc::borrow::Cow<'_, str> {
+    if !needs_normal_collapse(text) {
+        return alloc::borrow::Cow::Borrowed(text);
+    }
+    let mut out = alloc::string::String::with_capacity(text.len());
+    let mut prev_non_bidi: Option<char> = None;
+    let mut iter = text.char_indices().peekable();
+    while let Some(&(idx, ch)) = iter.peek() {
+        if !is_collapsible_ws(ch) {
+            out.push(ch);
+            if !is_bidi_control(ch) {
+                prev_non_bidi = Some(ch);
+            }
+            iter.next();
+            continue;
+        }
+        let run_start = idx;
+        let mut run_end = idx;
+        let mut has_break = false;
+        while let Some(&(j, c)) = iter.peek() {
+            if is_collapsible_ws(c) {
+                if matches!(c, '\n' | '\r') {
+                    has_break = true;
+                }
+                run_end = j + c.len_utf8();
+                iter.next();
+            } else if is_bidi_control(c) {
+                run_end = j + c.len_utf8();
+                iter.next();
+            } else {
+                break;
+            }
+        }
+        let next_non_bidi = iter.peek().map(|&(_, c)| c);
+        let at_edge = prev_non_bidi.is_none() || next_non_bidi.is_none();
+        let drop_for_zwsp =
+            has_break && (prev_non_bidi == Some('\u{200b}') || next_non_bidi == Some('\u{200b}'));
+        if !at_edge && !drop_for_zwsp {
+            out.push(' ');
+        }
+        for c in text[run_start..run_end].chars() {
+            if is_bidi_control(c) {
+                out.push(c);
+            }
+        }
+    }
+    alloc::borrow::Cow::Owned(out)
+}

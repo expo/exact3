@@ -1123,6 +1123,7 @@ grow = [
   [1496, "Generalize fast line paint to multi-run LTR and pure-RTL, accelerate glyphless walk and LineJob scanning, add bounded single-scalar and certified word shaping caches with script-wide cmap coalescing, and add W1 differential checks (LLP 1186.003)."],
   [930, "Add exact-text-android shaper crate and raw JNI bridge, weighted CoreText emphasized faces and reset_session_caches, and no_std exact-text-balance support (P12, W1, LLP 1186.003)."],
   [89, "Resolve portable generic font families and italic faces (including direct metrics lookups) in text/coretext and text/android without adding unsafe blocks (LLP 1186.003)."],
+  [81, "Add no_std CSS normal whitespace collapsing exact-text::whitespace::collapse_normal so engine/core-engine drops its direct exact-textflow dependency (LLP 1233.000 D2.1)."],
 ]
 
 [[piece]]
@@ -1268,6 +1269,7 @@ grow = [
   [118, "Carry request headers and bodies to the Android transport, preload only bare GETs, lay out non-cover plans in the safe area, fail closed on JNI exceptions and oversized frames, and raise a refused boot with its reason (LLP 1207 D5, Q2)."],
   [22, "Name a refused window URL by its scheme alone (after leading C0 controls and spaces, at most 64 characters), never its path, query or the engine refusal's detail."],
   [223, "Wire opt-in tier2-text Android shaper, EXGL v3 delta tail, GlyphTextRenderer Canvas.drawGlyphs rendering, and session env invalidation (P9, P12, LLP 1186.003)."],
+  [15, "Fail closed on node.Image in non-product android/hybrid builds without exact_canvas_images after 0780c5f9c enabled IMAGES in exact_core_link::DYNAMIC (P13)."],
 ]
 
 [[piece]]

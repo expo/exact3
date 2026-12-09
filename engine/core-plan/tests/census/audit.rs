@@ -56,7 +56,7 @@ pub fn check(p: &Plan, bytes: &[u8], usage: &Counts, schema: &Value) {
     assert!(r.is_empty());
     let mut vm = Counts::new();
     p.each_code(&mut |c| {
-        for instruction in exact_runner::vm::instructions(p.code(c)) {
+        for instruction in exact_plan::bytecode::instructions(p.code(c)) {
             let i = instruction.unwrap();
             *vm.entry(format!("opcode.{:?}", i.op)).or_default() += 1;
             if i.op == exact_plan::Opcode::Call {
