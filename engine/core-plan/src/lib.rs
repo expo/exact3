@@ -685,12 +685,11 @@ pub fn require_supported<const SELECT: u32>(admission: &Admission) -> Result<(),
 }
 
 pub use style_selection::{
-    grid_literal, grid_literals, needs_paint_order, style_operand, unread_rows, unread_style,
+    grid_literal, grid_literals, measures_typography, needs_paint_order, style_operand,
+    unread_rows, unread_style,
 };
 pub use translate::{linked_literal, names_text_style};
 mod style_selection;
-
-pub use style_selection::measures_typography;
 use style_selection::{binding_name, ordinal};
 pub(crate) use terminal::style as terminal_style;
 
@@ -1484,6 +1483,8 @@ pub(crate) use admission_support::boot_refused;
 pub use admission_support::{needs_data, translate, uses_data};
 
 mod tabs;
+mod tier2;
+pub use tier2::*;
 #[cfg(test)]
 mod tests;
 pub use columns::TAB_COLUMNS;

@@ -1350,7 +1350,10 @@ impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
         #[allow(unused_mut)]
         let mut inputs = id.into();
         #[cfg(exact_tier2_text)]
-        let override_driver = inputs.driver_instance.take();
+        let (override_driver, shaper_hook) =
+            (inputs.driver_instance.take(), inputs.shaper_attach.take());
+        #[cfg(not(exact_tier2_text))]
+        let override_driver: Option<Box<dyn exact_core::layout_seam::LayoutDriver>> = None;
         let points = inputs
             .viewport_points
             .unwrap_or([space.width as f32 / 64., space.height as f32 / 64.]);
@@ -1375,27 +1378,13 @@ impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
         if let Some(enable) = links.styles.and_then(|unit| unit.insets) {
             enable(core, insets);
         }
-        #[cfg(not(exact_tier2_text))]
-        let override_driver: Option<Box<dyn exact_core::layout_seam::LayoutDriver>> = None;
-        let driver = if let Some(driver) = override_driver {
-            Some(driver)
-        } else if let Some(factory) = links.layout {
-            let driver = match links.styles.and_then(|unit| unit.grid) {
-                Some(grid) => (grid.configure)(p, factory)?,
-                None => factory(),
-            };
-            let typography = links.styles.and_then(|unit| unit.typography);
-            Some(
-                match typography
-                    .filter(|_| links.product.is_some() || crate::measures_typography(p))
-                {
-                    Some(attach) => attach(driver)?,
-                    None => driver,
-                },
-            )
-        } else {
-            None
-        };
+        let driver = selection::build_layout_driver(
+            p,
+            links,
+            override_driver,
+            #[cfg(exact_tier2_text)]
+            shaper_hook,
+        )?;
         core.set_layout_driver(driver);
         let (order, marker) = translate::schedule(p, links.regions);
         let stateful = needs_session(p, used, links.opcodes);

@@ -221,23 +221,28 @@ has_tier2=$(cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-
 if [ "$force_tier2" = "1" ]; then
     has_tier2="1"
 fi
-rustflags="--cfg exact_native -C force-unwind-tables=no -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--no-eh-frame-hdr -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--exclude-libs,ALL -C link-arg=-Wl,--version-script=$root/target/android/jni.map -C link-arg=-Wl,-z,max-page-size=16384"
+rustflags="--cfg exact_native -C force-unwind-tables=no -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--no-eh-frame-hdr -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--use-android-relr-tags -C link-arg=-Wl,--exclude-libs,ALL -C link-arg=-Wl,--version-script=$root/target/android/jni.map -C link-arg=-Wl,-z,max-page-size=16384"
 if [ "$has_images" = "1" ]; then
     rustflags="--cfg exact_typography --cfg exact_canvas_images $rustflags"
 fi
+cargo_tier2_flags=""
 if [ "$has_tier2" = "1" ]; then
     rustflags="--cfg exact_tier2_text --cfg exact_typography $rustflags"
+    cargo_tier2_flags="--features tier2-text"
 fi
 if [ "$use_core" = "1" ]; then
     echo "      Emitting incremental core links -> $stage/core-links.rs (has_images=$has_images has_tier2=$has_tier2)..."
-    link_images_flag=""
+    link_extra_flags=""
     if [ "$has_images" = "1" ]; then
-        link_images_flag="--images"
+        link_extra_flags="$link_extra_flags --images"
     fi
-    # The emitter admits the plan in the device's selection (native tables, and typography
-    # and image nodes when the plan has images): a plain host build links no native table
-    # and the product refuses every plan with a native property at boot. Each selection
-    # builds in its own directory, apart from the other host builds' flags.
+    if [ "$has_tier2" = "1" ]; then
+        link_extra_flags="$link_extra_flags --tier2"
+    fi
+    # The emitter admits the plan in the device's selection (native tables, typography,
+    # image nodes, and Tier-2 inline drivers when the plan uses them): a plain host build
+    # links no native table and the product refuses every plan with a native property at
+    # boot. Each selection builds in its own directory, apart from the other host builds' flags.
     link_cfg="--cfg exact_native"
     if [ "$has_images" = "1" ]; then
         link_cfg="$link_cfg --cfg exact_typography --cfg exact_canvas_images"
@@ -249,60 +254,37 @@ if [ "$use_core" = "1" ]; then
     CARGO_TARGET_DIR="$root/target/android/core-link-${has_images}-${has_tier2}" RUSTFLAGS="$link_cfg" \
     cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
         -p exact-core-link --bin exact-core-link -- \
-        "$stage/assets/app.plan" "$stage/core-links.rs" $link_images_flag
+        "$stage/assets/app.plan" "$stage/core-links.rs" $link_extra_flags
     export EXACT_CORE_LINKS="$stage/core-links.rs"
     rustflags="--cfg exact_core_product $rustflags"
 fi
 sysroot=$(rustc --print sysroot 2>/dev/null || true)
 android_lock="$root/target/android/android-target-$pkg.lock"
 if [ "$profile" = "web" ] && [ -n "$sysroot" ] && [ -d "$sysroot/lib/rustlib/src/rust/library/std" ]; then
-    if [ "$has_tier2" = "1" ]; then
-        (
-            export RUSTC_BOOTSTRAP=1
-            export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang"
-            export CC_aarch64_linux_android="$clang"
-            export RUSTFLAGS="$rustflags -Zunstable-options -C panic=immediate-abort"
-            run_locked_cdylib_build "$android_lock" "$stage/unstripped/libexact_android.so" \
-                cargo build --manifest-path "$root/Cargo.toml" --profile "$profile" \
-                --config "profile.${profile}.strip=false" -p exact-android --features tier2-text \
-                --target aarch64-linux-android --message-format=json-render-diagnostics \
-                -Z build-std=std,panic_abort
-        )
-    else
-        (
-            export RUSTC_BOOTSTRAP=1
-            export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang"
-            export CC_aarch64_linux_android="$clang"
-            export RUSTFLAGS="$rustflags -Zunstable-options -C panic=immediate-abort"
-            run_locked_cdylib_build "$android_lock" "$stage/unstripped/libexact_android.so" \
-                cargo build --manifest-path "$root/Cargo.toml" --profile "$profile" \
-                --config "profile.${profile}.strip=false" -p exact-android \
-                --target aarch64-linux-android --message-format=json-render-diagnostics \
-                -Z build-std=std,panic_abort
-        )
-    fi
+    # Subshell prevents POSIX sh function-prefix assignments from leaking RUSTFLAGS into later cargo steps.
+    (
+        # shellcheck disable=SC2086
+        export RUSTC_BOOTSTRAP=1 \
+            CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang" \
+            CC_aarch64_linux_android="$clang" \
+            RUSTFLAGS="$rustflags -Zunstable-options -C panic=immediate-abort"
+        run_locked_cdylib_build "$android_lock" "$stage/unstripped/libexact_android.so" \
+            cargo build --manifest-path "$root/Cargo.toml" --profile "$profile" \
+            --config "profile.${profile}.strip=false" -p exact-android $cargo_tier2_flags \
+            --target aarch64-linux-android --message-format=json-render-diagnostics \
+            -Z build-std=std,panic_abort
+    )
 else
-    if [ "$has_tier2" = "1" ]; then
-        (
-            export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang"
-            export CC_aarch64_linux_android="$clang"
-            export RUSTFLAGS="$rustflags"
-            run_locked_cdylib_build "$android_lock" "$stage/unstripped/libexact_android.so" \
-                cargo build --manifest-path "$root/Cargo.toml" --profile "$profile" \
-                --config "profile.${profile}.strip=false" -p exact-android --features tier2-text \
-                --target aarch64-linux-android --message-format=json-render-diagnostics
-        )
-    else
-        (
-            export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang"
-            export CC_aarch64_linux_android="$clang"
-            export RUSTFLAGS="$rustflags"
-            run_locked_cdylib_build "$android_lock" "$stage/unstripped/libexact_android.so" \
-                cargo build --manifest-path "$root/Cargo.toml" --profile "$profile" \
-                --config "profile.${profile}.strip=false" -p exact-android \
-                --target aarch64-linux-android --message-format=json-render-diagnostics
-        )
-    fi
+    (
+        # shellcheck disable=SC2086
+        export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang" \
+            CC_aarch64_linux_android="$clang" \
+            RUSTFLAGS="$rustflags"
+        run_locked_cdylib_build "$android_lock" "$stage/unstripped/libexact_android.so" \
+            cargo build --manifest-path "$root/Cargo.toml" --profile "$profile" \
+            --config "profile.${profile}.strip=false" -p exact-android $cargo_tier2_flags \
+            --target aarch64-linux-android --message-format=json-render-diagnostics
+    )
 fi
 if [ -x "$strip_bin" ]; then
     "$strip_bin" --strip-all -o "$stage/lib/arm64-v8a/libexact_android.so" "$stage/unstripped/libexact_android.so"
@@ -377,10 +359,21 @@ for f in "$root"/android/hybrid/app/src/main/java/exact/android/*.kt; do
     if [ "$has_images" = "1" ] && [ "$base" = "ExactSymbolStub.kt" ]; then
         continue
     fi
+    if [ "$has_tier2" = "1" ] && [ "$base" = "Tier2HostStub.kt" ]; then
+        continue
+    fi
+    if [ "$has_tier2" != "1" ] && [ "$base" = "Tier2Shaper.kt" ]; then
+        continue
+    fi
     kt_sources="$kt_sources $f"
 done
 if [ "$has_images" = "1" ]; then
     kt_sources="$kt_sources $root/android/hybrid/app/src/main/java/exact/android/symbols/ExactSymbolRenderer.kt"
+fi
+if [ "$has_tier2" = "1" ]; then
+    for tf in "$root"/android/hybrid/app/src/main/java/exact/android/tier2/*.kt; do
+        kt_sources="$kt_sources $tf"
+    done
 fi
 if [ -n "$world_game" ]; then
     javac -source 17 -target 17 -cp "$android_jar" -d "$stage/classes" \

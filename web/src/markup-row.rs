@@ -11,7 +11,12 @@ use std::{
 };
 
 #[derive(Default)]
-pub(crate) struct Readers(BTreeMap<usize, Reader>);
+pub(crate) struct Readers {
+    readers: BTreeMap<usize, Reader>,
+    /// Sites whose Markdown text is non-constant and not a baked row reader; allowed on
+    /// settled `!live` static documents (`LLP 1235` D4), refused if a live document reaches them.
+    deferred_refusals: BTreeMap<usize, exact_diag::Diagnostic>,
+}
 
 struct Reader {
     region: RegionsId,
@@ -50,6 +55,7 @@ impl Readers {
         app: &Path,
     ) -> Result<Self, Box<exact_diag::Diagnostic>> {
         let mut readers = BTreeMap::new();
+        let mut deferred_refusals = BTreeMap::new();
         let mut authored = Authored {
             map,
             files: BTreeMap::new(),
@@ -61,11 +67,25 @@ impl Readers {
             if literal(plan, text.expr) {
                 continue;
             }
-            let reader = inspect(plan, site, text.expr, node.arm, &mut authored)
-                .map_err(|reason| refusal(site, &reason, map, app))?;
-            readers.insert(site, reader);
+            match inspect(plan, site, text.expr, node.arm, &mut authored) {
+                Ok(reader) => {
+                    readers.insert(site, reader);
+                }
+                Err(reason) => {
+                    let diag = *refusal(site, &reason, map, app);
+                    deferred_refusals.insert(site, diag);
+                }
+            }
         }
-        Ok(Self(readers))
+        Ok(Self {
+            readers,
+            deferred_refusals,
+        })
+    }
+
+    /// Return any deferred non-constant Markdown refusal for `site` (called on live documents).
+    pub(crate) fn deferred_refusal(&self, site: usize) -> Option<&exact_diag::Diagnostic> {
+        self.deferred_refusals.get(&site)
     }
 
     pub(crate) fn check_baked(
@@ -74,7 +94,7 @@ impl Readers {
         map: &contract::SourceMap,
         app: &Path,
     ) -> Result<(), Box<exact_diag::Diagnostic>> {
-        for (&site, reader) in &self.0 {
+        for (&site, reader) in &self.readers {
             if answer(plan, reader).is_none() {
                 return Err(refusal(site, "resource answer is not baked", map, app));
             }
@@ -83,7 +103,7 @@ impl Readers {
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.readers.is_empty() && self.deferred_refusals.is_empty()
     }
 }
 
@@ -352,7 +372,7 @@ impl Bake {
             readers,
             ..Self::default()
         };
-        for (&site, reader) in &baked.readers.0 {
+        for (&site, reader) in &baked.readers.readers {
             let (name, list) = answer(plan, reader).ok_or("Row Markdown needs its baked answer")?;
             let value = runner
                 .derive(plan.str(name))
@@ -381,8 +401,12 @@ impl Bake {
         Ok(baked)
     }
 
+    pub(crate) fn deferred_refusal(&self, site: usize) -> Option<&exact_diag::Diagnostic> {
+        self.readers.deferred_refusal(site)
+    }
+
     pub(crate) fn content(&self, site: usize, text: &str) -> Result<Option<&Content>, String> {
-        if !self.readers.0.contains_key(&site) {
+        if !self.readers.readers.contains_key(&site) {
             return Ok(None);
         }
         self.content
@@ -400,7 +424,7 @@ pub(crate) fn source_binding(reader: bool, binding: &BindingsRow) -> bool {
 }
 
 pub(crate) fn children(plan: &Plan, census: &Census, site: usize, scope: &Scope) -> Option<String> {
-    census.row_markup.as_ref()?.readers.0.get(&site)?;
+    census.row_markup.as_ref()?.readers.readers.get(&site)?;
     let item = scope
         .row_item(plan, 0)
         .expect("reader has its checked row frame");

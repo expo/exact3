@@ -824,7 +824,7 @@ mod grant_tests {
 
     #[test]
     fn kept_surfaces_link_storage_without_a_data_reader() {
-        use exact_plan::{asm::Asm, builder::PlanBuilder, TypeKind};
+        use exact_plan::{TypeKind, asm::Asm, builder::PlanBuilder};
 
         for keep in [false, true] {
             let mut builder = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
@@ -869,11 +869,15 @@ mod grant_tests {
         assert!(sql.has(Capability::Sqlite));
         assert_eq!(sql.beyond(fetch).to_string(), "sqlite");
         assert_eq!(Uses::NONE.with_grants(""), Uses::NONE);
-        assert!(Uses::NONE
-            .with_grants("auth.session https://example.test")
-            .has(Capability::AuthSession));
-        assert!(!Uses::NONE
-            .with_grants("auth.callback app:/oauth")
-            .has(Capability::AuthSession));
+        assert!(
+            Uses::NONE
+                .with_grants("auth.session https://example.test")
+                .has(Capability::AuthSession)
+        );
+        assert!(
+            !Uses::NONE
+                .with_grants("auth.callback app:/oauth")
+                .has(Capability::AuthSession)
+        );
     }
 }

@@ -99,7 +99,9 @@ pub(crate) fn image_lookup(
     use crate::support::{Field, Lower};
     match key {
         "node.Image" => Some(Lower::Node(exact_core::layout_seam::LayoutKind::Image)),
-        "node.Head" => Some(Lower::Node(exact_core::layout_seam::LayoutKind::Metadata)),
+        "node.Head" if contextual => {
+            Some(Lower::Node(exact_core::layout_seam::LayoutKind::Metadata))
+        }
         "prop.imageSource" => Some(Lower::Property(Field::String(
             exact_core::scene_delta::StringProperty::ImageSource,
         ))),

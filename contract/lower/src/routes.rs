@@ -335,20 +335,30 @@ impl Lowerer<'_> {
                 }
                 Err(e) => self.errors.push(e),
             }
-            // @ref LLP 1048.000 D2 — the source listing its pages, and its
-            // arguments (values, as types checked).
+            // @ref LLP 1048.000 D2, LLP 1235 D2 — either a pre-evaluated pure static
+            // `pages=<expr>` list (stored as `pages = "@static"`, `pages_args = [slugs...]`)
+            // or an external `pages=source(lit...)` call.
             let pages = row.fields.iter().find(|f| f.name == "pages");
-            if let Some(Expr::Call(source, args, _)) = pages.map(|f| &f.value) {
-                let args: Vec<Value> = args
-                    .iter()
-                    .map(|arg| match arg {
-                        Expr::Number(n, _) => Value::Number(*n),
-                        Expr::Str(s, _) => Value::str(s),
-                        Expr::Bool(b, _) => Value::Bool(*b),
-                        _ => Value::Unit,
-                    })
-                    .collect();
-                self.b.set_route_pages(id, source, &args);
+            if let Some(static_slugs) = file.route_static_pages(&row.name) {
+                let values: Vec<Value> = static_slugs.iter().map(|s| Value::str(s)).collect();
+                self.b
+                    .set_route_pages(id, exact_plan::STATIC_PAGES, &values);
+            } else if let Some(field) = pages {
+                if contract_types::routes::is_external_pages_call(&field.value, &self.types.shapes)
+                {
+                    if let Expr::Call(source, args, _) = &field.value {
+                        let args: Vec<Value> = args
+                            .iter()
+                            .map(|arg| match arg {
+                                Expr::Number(n, _) => Value::Number(*n),
+                                Expr::Str(s, _) => Value::str(s),
+                                Expr::Bool(b, _) => Value::Bool(*b),
+                                _ => Value::Unit,
+                            })
+                            .collect();
+                        self.b.set_route_pages(id, source, &args);
+                    }
+                }
             }
         }
         for rd in &routes.redirects {

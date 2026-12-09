@@ -159,6 +159,7 @@ fn routed_history_table_matches_the_copied_router() {
                 parent: r.parent.map(|p| p.0 as usize),
                 tab: r.tab,
                 notfound: r.notfound,
+                allowed_values: plan.route_static_pages(r),
             })
             .collect(),
     };

@@ -87,6 +87,14 @@ scene_headers!(VECTORS_NATIVE_C_HEADER, VECTORS_NATIVE_SWIFT, "-images-vectors-n
 
 pub const VECTORS_ADMISSION_HEADERS: (&str, &str) = scene_header_pair!("-images-vectors-admission");
 
+#[cfg(feature = "native_headers")]
+pub const TIER2_IMAGES_HEADERS: [(&str, &str); 4] = [
+    scene_header_pair!("-images-tier2"),
+    scene_header_pair!("-images-typography-tier2"),
+    scene_header_pair!("-images-native-tier2"),
+    scene_header_pair!("-images-admission-tier2"),
+];
+
 #[cfg(exact_native)]
 #[path = "presented_stack.rs"]
 mod presented_stack;

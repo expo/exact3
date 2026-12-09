@@ -619,13 +619,12 @@ impl GridFrame {
                         .into_iter()
                         .any(|v| v != LayoutUnit::ZERO)
                     {
-                        if let Some(first) = first_baseline {
-                            self.axes[axis].as_mut().unwrap().include_baseline(
-                                row.start,
-                                first + margin[axis][0],
-                                size - first + margin[axis][1],
-                            );
-                        }
+                        let first = first_baseline.unwrap_or(size);
+                        self.axes[axis].as_mut().unwrap().include_baseline(
+                            row.start,
+                            first + margin[axis][0],
+                            size - first + margin[axis][1],
+                        );
                     }
                 }
                 (size, size)
@@ -826,17 +825,21 @@ impl GridFrame {
         if geometry.align[1] == AlignSelf::Baseline
             && geometry.margin[1].iter().all(Option::is_some)
         {
-            if let Some(baseline) = ctx.arena.with(id, |f| f.baselines.first) {
-                let item = self.item(index);
-                let row = self.range(item, 1).start;
-                let baseline = i64::from(baseline.raw())
-                    + i64::from(geometry.margin[1][0].unwrap_or_default().raw());
-                self.baselines
-                    .shared
-                    .entry(row)
-                    .and_modify(|b| *b = (*b).max(baseline))
-                    .or_insert(baseline);
-            }
+            let writing = self.geometry.as_ref().unwrap().writing;
+            let baseline = ctx.arena.with(id, |f| {
+                f.baselines
+                    .first
+                    .unwrap_or(logical_size(writing, f.size)[1])
+            });
+            let item = self.item(index);
+            let row = self.range(item, 1).start;
+            let baseline = i64::from(baseline.raw())
+                + i64::from(geometry.margin[1][0].unwrap_or_default().raw());
+            self.baselines
+                .shared
+                .entry(row)
+                .and_modify(|b| *b = (*b).max(baseline))
+                .or_insert(baseline);
         }
         if !already_retained {
             ctx.arena.retain(id);
@@ -914,9 +917,8 @@ impl GridFrame {
         if geometry.align[1] == AlignSelf::Baseline
             && geometry.margin[1].iter().all(Option::is_some)
         {
-            if let (Some(baseline), Some(shared)) =
-                (f_baselines.first, self.baselines.shared.get(&row.start))
-            {
+            if let Some(shared) = self.baselines.shared.get(&row.start) {
+                let baseline = f_baselines.first.unwrap_or(size[1]);
                 offset[1] = geometry.origin[1] + shared - i64::from(baseline.raw());
             }
         }

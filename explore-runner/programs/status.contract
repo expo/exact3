@@ -1,9 +1,0 @@
-source read(id: number) as shape number
-  url "https://example.test/read/{id}"
-component App
-  state open = OPEN
-  derive quiet = STATUS
-ROWS  action show
-    open = true
-  view
-    text "ok"

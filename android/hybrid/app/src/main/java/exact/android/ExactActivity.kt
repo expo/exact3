@@ -120,6 +120,10 @@ class ExactActivity : Activity() {
         bootStartMs = SystemClock.uptimeMillis()
 
         darkMode = isNightMode(resources.configuration)
+        scene.tier2.seedConfig(
+            resources.configuration.fontScale,
+            resources.configuration.locales.toLanguageTags(),
+        )
         applyEdgeToEdge(darkMode)
 
         val dm = resources.displayMetrics
@@ -599,18 +603,13 @@ class ExactActivity : Activity() {
                 }
             }
         }
-        canvasView.clearGlyphCaches()
-        owner.execute {
-            val h = sessionHandle
-            if (h != 0L) {
-                try {
-                    if (Native.invalidateTier2Env(h) != 0L) {
-                        resizeSession(h)
-                    }
-                } catch (_: UnsatisfiedLinkError) {
-                    // Tier-1 builds omit Tier-2 JNI symbols (P9).
-                }
-            }
+        scene.tier2.onConfigChanged(
+            newConfig.fontScale,
+            newConfig.locales.toLanguageTags(),
+            owner,
+            { sessionHandle },
+        ) { _ ->
+            drainOwner()
         }
     }
 

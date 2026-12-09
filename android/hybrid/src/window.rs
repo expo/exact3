@@ -70,6 +70,111 @@ impl Session {
         measure: M,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self, String> {
+        Self::new_in_app_with_hook(
+            app,
+            session_id,
+            is_primary,
+            rooted,
+            initial_url,
+            saved_nav,
+            viewport,
+            insets,
+            measure,
+            wake,
+            |_| Ok(()),
+        )
+    }
+
+    /// Boot a multi-window Tier-2 session attached to a shared `AndroidApp` with an explicit
+    /// `AndroidShaperBridge`, installing Tier-2 before `engine.open` (`LLP 1236.000` D4).
+    #[cfg(all(feature = "tier2-text", exact_tier2_text))]
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_in_app_tier2_with_bridge<
+        M: AndroidMeasure,
+        B: exact_text_android::AndroidShaperBridge + 'static,
+    >(
+        app: &AndroidApp,
+        session_id: u64,
+        is_primary: bool,
+        rooted: bool,
+        initial_url: &str,
+        saved_nav: Option<&[u8]>,
+        viewport: Viewport,
+        insets: SafeAreaInsets,
+        measure: M,
+        wake: impl Fn() + Send + Sync + 'static,
+        bridge: B,
+    ) -> Result<Self, String> {
+        Self::new_in_app_with_hook(
+            app,
+            session_id,
+            is_primary,
+            rooted,
+            initial_url,
+            saved_nav,
+            viewport,
+            insets,
+            measure,
+            wake,
+            move |engine| {
+                crate::tier2_text::install_with_bridge(engine, bridge);
+                Ok(())
+            },
+        )
+    }
+
+    /// Boot a multi-window Tier-2 session attached to a shared `AndroidApp` using the live
+    /// Android JNI `Tier2Shaper` bridge, installed before `engine.open` (`LLP 1236.000` D4).
+    #[cfg(all(target_os = "android", feature = "tier2-text", exact_tier2_text))]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) unsafe fn new_in_app_tier2_jni<M: AndroidMeasure>(
+        app: &AndroidApp,
+        session_id: u64,
+        is_primary: bool,
+        rooted: bool,
+        initial_url: &str,
+        saved_nav: Option<&[u8]>,
+        viewport: Viewport,
+        insets: SafeAreaInsets,
+        measure: M,
+        wake: impl Fn() + Send + Sync + 'static,
+        vm: *const *const *const std::ffi::c_void,
+        env: *const *const *const std::ffi::c_void,
+    ) -> Result<Self, String> {
+        Self::new_in_app_with_hook(
+            app,
+            session_id,
+            is_primary,
+            rooted,
+            initial_url,
+            saved_nav,
+            viewport,
+            insets,
+            measure,
+            wake,
+            |engine| {
+                if !crate::tier2_text::install_jni(engine, vm, env) {
+                    return Err("failed to initialize Android Tier-2 JNI shaper bridge".into());
+                }
+                Ok(())
+            },
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn new_in_app_with_hook<M: AndroidMeasure>(
+        app: &AndroidApp,
+        session_id: u64,
+        is_primary: bool,
+        rooted: bool,
+        initial_url: &str,
+        saved_nav: Option<&[u8]>,
+        viewport: Viewport,
+        insets: SafeAreaInsets,
+        measure: M,
+        wake: impl Fn() + Send + Sync + 'static,
+        before_open: impl FnOnce(&mut crate::core_engine::CoreEngine) -> Result<(), String>,
+    ) -> Result<Self, String> {
         let mut engine = crate::core_engine::boot_in_app(
             app.app.clone(),
             session_id,
@@ -80,6 +185,7 @@ impl Session {
             wake,
         )
         .map_err(|r| format!("the session refused the plan: {r}"))?;
+        before_open(&mut engine)?;
         let url = if initial_url.is_empty() {
             "/"
         } else {
@@ -122,6 +228,8 @@ impl Session {
             dark: false,
             pending_theme_refresh: false,
             error: String::new(),
+            #[cfg(all(feature = "tier2-text", exact_tier2_text))]
+            tier2_delta: crate::tier2_text::Tier2DeltaState::default(),
             #[cfg(test)]
             seed_drop_quiet_interval: false,
             #[cfg(test)]

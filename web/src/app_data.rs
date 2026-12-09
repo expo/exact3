@@ -5,7 +5,7 @@ use exact_plan::bytecode::instructions;
 use exact_plan::{
     asm::Asm, builder::PlanBuilder, DerivesId, Opcode, Operand, TypeKind, TypesId, Value,
 };
-use exact_runner::{DataError, DataSource};
+use exact_data_seam::{DataError, DataSource};
 use std::{fs::File, io::Read, path::Path};
 
 #[path = "app_data_rust.rs"]

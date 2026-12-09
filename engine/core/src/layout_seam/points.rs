@@ -2,6 +2,29 @@
 use super::*;
 use alloc::rc::Rc;
 
+/// Resolve a node's host text measurement inputs from its kind and computed style.
+pub fn font_size(kind: LayoutKind, style: &ComputedStyle) -> FontSize {
+    let points = style.text.size(style.font_size);
+    let start = style.text.start;
+    let field = matches!(kind, LayoutKind::Field | LayoutKind::TextArea);
+    let ws = style.white_space().min(4);
+    let to = style.text_overflow().min(1);
+    FontSize {
+        units: style.font_size,
+        point_bits: points.to_bits(),
+        direction: style.direction,
+        alignment: style.text.alignment,
+        flags: u8::from(field) | (ws << 1) | (to << 4),
+        weight: match (style.text.weight, start.weight) {
+            (0, 0) => 400,
+            (0, start) => start,
+            (own, _) => own,
+        },
+        leading_bits: start.line_height(points).map_or(u32::MAX, f32::to_bits),
+        face: style.text.face,
+    }
+}
+
 /// One styled run inside a multi-run Tier-1 `TextRequest` (LLP 1186.005 D1).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TextRunSpan<'a> {

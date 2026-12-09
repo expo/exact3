@@ -31,6 +31,16 @@ scene_headers!(C_HEADER, SWIFT, "");
 /// uses one.
 pub const ACCESSIBILITY_SWIFT: &str =
     include_str!(concat!(env!("OUT_DIR"), "/SceneAccessibility.swift"));
+pub mod exgl {
+    include!(concat!(env!("OUT_DIR"), "/exgl.rs"));
+}
+
+#[cfg(feature = "native_headers")]
+pub const EXGL_SWIFT: &str = include_str!(concat!(env!("OUT_DIR"), "/ExglWire.swift"));
+
+#[cfg(not(exact_core_no_std))]
+pub const EXGL_KOTLIN: &str = include_str!(concat!(env!("OUT_DIR"), "/ExglWire.kt"));
+
 #[cfg(all(feature = "kernel", not(exact_core_no_std)))]
 pub mod access;
 #[cfg(all(feature = "kernel", not(exact_core_no_std)))]

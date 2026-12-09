@@ -96,7 +96,7 @@ Without one of the two, a reviewer refuses the change.
   waiver. A package directory that is a schema and a reducer double with no native code is not a
   package. Last commit holding the 49 retired schema-only stub package directories: `700ac3ab9`.
 
-## Recorded beta waivers (2026-12-04, amended 2026-12-08)
+## Recorded beta waivers (2026-12-04, amended 2026-12-09)
 
 - **Minimal release fault capture and offline sidecar symbolication**
   ([LLP 1209.004](../llp/1209.004-fault-capture-symbolication-and-telemetry.rfc.md) D1): one
@@ -133,6 +133,13 @@ Without one of the two, a reviewer refuses the change.
   delta on non-compute web deliveries, Direct3D 12 compute kept deferred per §Platforms, and
   unlinked raw-WGSL crates `game/upscale` and `game/clusters` kept frozen until migrated to baked
   shader keys).
+- **Build-time typed static data (`data`) and data-driven static route prerendering (`pages=`)**
+  ([LLP 1234](../llp/1234-build-time-typed-static-data-in-contract.rfc.md),
+  [LLP 1235](../llp/1235-data-driven-static-route-prerendering.rfc.md); owner waiver 2026-12-09):
+  adds zero-opcode build-time typed static `.json`/`.md`/`.txt` data bindings in Contract and pure
+  compile-time `pages=` static-web prerendering with closed-domain routing parity and `--previous`
+  URL continuity (`0 B` Plan/web cost when unused, `apps/hello == 442 B`, bit-identical Plan format
+  digests).
 
 ## Named debt carried past M2
 

@@ -317,6 +317,7 @@ impl<'p> Plan<'p> {
                     parent: r.parent.map(|p| p.0 as usize),
                     tab: r.tab,
                     notfound: r.notfound,
+                    allowed_values: self.route_static_pages(r),
                 })
                 .collect(),
         })

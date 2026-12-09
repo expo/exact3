@@ -358,11 +358,6 @@ pub fn value_in(
             .iter()
             .position(|&word| word == s)
             .map(|i| V::Keyword(i as u16)),
-        (P::FONT_STYLE, Literal::Str(s)) => match s {
-            "normal" => Some(V::Keyword(0)),
-            "italic" | "oblique" => Some(V::Keyword(1)),
-            _ => None,
-        },
         (P::FONT_FAMILY, Literal::Str(s)) => match s.trim() {
             "system-ui" => Some(V::Keyword(0)),
             "ui-sans-serif" => Some(V::Keyword(1)),

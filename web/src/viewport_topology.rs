@@ -1,7 +1,7 @@
 //! Browser posture and viewport segments rendered only for selected viewport reads.
 
 use super::{quote, value, viewport_size, Checked, Plan};
-use exact_runner::{
+use exact_plan_analysis::{
     viewport::{Pointer, Viewport},
     viewport_reads::{Constant, Reads},
 };

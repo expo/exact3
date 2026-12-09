@@ -209,6 +209,7 @@ impl Routes {
                     parent: r.parent.map(|id| id.0 as usize),
                     tab: r.tab,
                     notfound: r.notfound,
+                    allowed_values: p.route_static_pages(r),
                 })
                 .collect(),
         };
@@ -481,6 +482,30 @@ impl Routes {
     pub fn resolve_redirect(&self, raw: &str) -> String {
         if self.redirects.is_empty() {
             return raw.to_owned();
+        }
+        // Check literal redirects reclaiming a retired slug from a closed-domain
+        // `pages="@static"` route first (`LLP 1235` D2), since `exact_location::RedirectTable`
+        // treats parameterized patterns as open.
+        let canon = exact_route::canonical(raw);
+        let (path, query) = canon
+            .split_once('?')
+            .map_or((canon.as_str(), ""), |(p, q)| (p, q));
+        for rd in &self.redirects {
+            if !rd.from_pattern.contains(':') && exact_route::canonical(&rd.from_pattern) == path {
+                if let Some(target) = self
+                    .table
+                    .routes
+                    .iter()
+                    .find(|r| !r.notfound && r.name == rd.to_route)
+                {
+                    let mut dest = exact_route::canonical(&target.pattern);
+                    if !query.is_empty() {
+                        dest.push('?');
+                        dest.push_str(query);
+                    }
+                    return dest;
+                }
+            }
         }
         let rows: Vec<exact_route::loc::Declared<'_>> = self
             .table

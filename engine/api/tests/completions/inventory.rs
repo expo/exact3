@@ -69,7 +69,7 @@ pub fn verify(table: &Inventory) -> Vec<String> {
     let paths = receivers::current();
     let configuration = receivers::configuration();
     let known: toml::Value =
-        toml::from_str(&std::fs::read_to_string(root().join("explore-runner/known.toml")).unwrap())
+        toml::from_str(&std::fs::read_to_string(root().join("explore-engine/known.toml")).unwrap())
             .unwrap();
     let mut errors = vec![];
     if table.configuration != expected {
@@ -138,7 +138,7 @@ pub fn verify(table: &Inventory) -> Vec<String> {
         }
         for finding in &row.explorer {
             let regression = root()
-                .join("explore-runner/tests/regression")
+                .join("explore-engine/tests/regression")
                 .join(format!("{finding}.schedule"));
             require(
                 regression.is_file()
@@ -259,7 +259,14 @@ pub fn summary(table: &Inventory) -> String {
         .filter(|r| r.id.starts_with("e-native-"))
         .map(|r| r.finding.len())
         .sum();
-    format!("findings={findings} native={native_findings}; rows={} carried={} interface={} refused={} absent={}; carried compares session={session} generation={generation} owner={owner}; fully compared carried families cover {sites}/2379 sites", table.row.len(), statuses.get("carried").unwrap_or(&0), statuses.get("interface").unwrap_or(&0), statuses.get("refused").unwrap_or(&0), statuses.get("absent").unwrap_or(&0))
+    format!(
+        "findings={findings} native={native_findings}; rows={} carried={} interface={} refused={} absent={}; carried compares session={session} generation={generation} owner={owner}; fully compared carried families cover {sites}/2379 sites",
+        table.row.len(),
+        statuses.get("carried").unwrap_or(&0),
+        statuses.get("interface").unwrap_or(&0),
+        statuses.get("refused").unwrap_or(&0),
+        statuses.get("absent").unwrap_or(&0)
+    )
 }
 
 #[test]
@@ -322,9 +329,11 @@ fn seeded_missing_family_and_renamed_protocol_are_refused() {
     assert!(verify(&missing).iter().any(|e| e.contains("thirteen")));
     let mut mixed = table.clone();
     mixed.row.retain(|r| r.id != "q-stream");
-    assert!(verify(&mixed)
-        .iter()
-        .any(|e| e.contains("missing receiving kind subscription")));
+    assert!(
+        verify(&mixed)
+            .iter()
+            .any(|e| e.contains("missing receiving kind subscription"))
+    );
     let mut renamed = table.clone();
     renamed
         .row
@@ -333,9 +342,11 @@ fn seeded_missing_family_and_renamed_protocol_are_refused() {
         .unwrap()
         .protocol[0]
         .push_str("Renamed");
-    assert!(verify(&renamed)
-        .iter()
-        .any(|e| e.contains("unresolved Rust protocol")));
+    assert!(
+        verify(&renamed)
+            .iter()
+            .any(|e| e.contains("unresolved Rust protocol"))
+    );
     let mut total = table.clone();
     *total.family.get_mut("Q").unwrap() += 1;
     assert!(verify(&total).iter().any(|e| e.contains("2379")));
@@ -404,7 +415,10 @@ fn seeded_missing_native_receiver_is_refused() {
 
 #[test]
 fn completion_summary_counts_rows_status_and_identity_findings() {
-    assert_eq!(summary(&load()), "findings=4 native=0; rows=37 carried=17 interface=8 refused=0 absent=12; carried compares session=15 generation=16 owner=16; fully compared carried families cover 128/2379 sites");
+    assert_eq!(
+        summary(&load()),
+        "findings=4 native=0; rows=37 carried=17 interface=8 refused=0 absent=12; carried compares session=15 generation=16 owner=16; fully compared carried families cover 128/2379 sites"
+    );
 }
 
 #[test]
@@ -418,9 +432,11 @@ fn seeded_duplicate_receiver_and_wrong_configuration_are_refused() {
         .unwrap()
         .protocol
         .push("exact_engine_api::Event::Back".into());
-    assert!(verify(&duplicate)
-        .iter()
-        .any(|e| e.contains("Event::Back") && e.contains("2 rows")));
+    assert!(
+        verify(&duplicate)
+            .iter()
+            .any(|e| e.contains("Event::Back") && e.contains("2 rows"))
+    );
     let mut wrong = table.clone();
     wrong
         .row
@@ -429,19 +445,25 @@ fn seeded_duplicate_receiver_and_wrong_configuration_are_refused() {
         .unwrap()
         .configuration
         .clear();
-    assert!(verify(&wrong)
-        .iter()
-        .any(|e| e.contains("Event::Back") && e.contains("0 rows")));
+    assert!(
+        verify(&wrong)
+            .iter()
+            .any(|e| e.contains("Event::Back") && e.contains("0 rows"))
+    );
     let mut unknown = table.clone();
     unknown.row[0].configuration.push("unbuilt".into());
-    assert!(verify(&unknown)
-        .iter()
-        .any(|e| e.contains("unknown configuration unbuilt")));
+    assert!(
+        verify(&unknown)
+            .iter()
+            .any(|e| e.contains("unknown configuration unbuilt"))
+    );
     let mut missing = table;
     missing.configuration.remove("exact_native");
-    assert!(verify(&missing)
-        .iter()
-        .any(|e| e.contains("actual build flags")));
+    assert!(
+        verify(&missing)
+            .iter()
+            .any(|e| e.contains("actual build flags"))
+    );
 }
 
 #[cfg(exact_canvas_draw)]

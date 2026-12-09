@@ -469,6 +469,7 @@ fn camel_lower(name: &str) -> String {
     c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
 }
 
+mod codegen_exgl;
 mod codegen_kotlin;
 mod codegen_layout;
 mod image_body;
@@ -503,6 +504,7 @@ fn main() {
     }
     let prefix = if images { "../" } else { "" };
     for path in [
+        "codegen_exgl.rs",
         "codegen_kotlin.rs",
         "codegen_layout.rs",
         "image_body.rs",
@@ -510,6 +512,7 @@ fn main() {
         "vector_build.rs",
         "src/revision.rs",
         "src/paint.rs",
+        "tables/exgl.json",
         "tables/scene.json",
         "../kernel/tables/schema.json",
     ] {
@@ -519,6 +522,11 @@ fn main() {
         env::set_current_dir("..").unwrap();
     }
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let exgl_table = read_table("tables/exgl.json");
+    let (exgl_rust, exgl_swift, exgl_kotlin) = codegen_exgl::generate(&exgl_table);
+    fs::write(out.join("exgl.rs"), exgl_rust).unwrap();
+    fs::write(out.join("ExglWire.swift"), exgl_swift).unwrap();
+    fs::write(out.join("ExglWire.kt"), exgl_kotlin).unwrap();
     fs::copy("src/revision.rs", out.join("body-images.rs")).unwrap();
     let paint = image_body::paint(&fs::read_to_string("src/paint.rs").unwrap())
         .expect("image colour projection");
@@ -761,16 +769,14 @@ fn generate_tier2_headers(source: &Value) {
         if catalogue == "native" {
             omit(&mut t, &["tables"], "admission");
         }
-        omit_images(&mut t);
-        generate(&t, &format!("-{catalogue}-tier2"));
+        generate_pair(t, &format!("-{catalogue}-tier2"));
     }
     let mut non_native = base;
     omit(&mut non_native, &["tables"], "admission");
     omit(&mut non_native, &["tables", "records"], "native");
-    omit_images(&mut non_native);
-    generate(&with_typography(&non_native, "typography"), "-typography-tier2");
+    generate_pair(with_typography(&non_native, "typography"), "-typography-tier2");
     non_native["version"] = non_native["core_version"].clone();
-    generate(&non_native, "-tier2");
+    generate_pair(non_native, "-tier2");
 }
 
 fn generate_pair(mut table: Value, suffix: &str) {

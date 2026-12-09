@@ -481,6 +481,9 @@ impl<'a> Layout<'a> {
                 self.ty(ty);
             }
         }
+        for data in file.data_decls() {
+            self.ty(&data.ty);
+        }
         for style in file
             .styles
             .iter()

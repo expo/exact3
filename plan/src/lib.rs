@@ -46,6 +46,12 @@ mod unsettled;
 pub use entry::entry_identifier;
 pub use units::Units;
 pub use unsettled::is_literal;
+/// Sentinel stored in `routes.pages` for build-time statically enumerated routes (`LLP 1235` D2).
+///
+/// The evaluated parameter strings live directly in `routes.pages_args` as a canonical
+/// `Value::List` of strings. `@` cannot appear in an authored source identifier.
+pub const STATIC_PAGES: &str = "@static";
+
 /// ActivityKit's ordered placement identities (LLP 1126.001 WP8).
 pub const ACTIVITY_PLACEMENTS: [&str; 8] = [
     "lockScreen",
@@ -491,12 +497,16 @@ impl Plan {
                 return Err(bad("notfound"));
             }
             notfound |= route.notfound;
-            // @ref LLP 1048.000 D2 — a pages source's arguments are a list.
-            let listed = matches!(
-                Value::from_bytes(self.bytes(route.pages_args)),
-                Ok(Value::List(_))
-            );
-            if self.str(route.pages).is_empty() != (route.pages_args.len == 0)
+            // @ref LLP 1048.000 D2, LLP 1235 D2 — a pages source's arguments are a list;
+            // `@static` holds strictly string parameter segments.
+            let pages_name = self.str(route.pages);
+            let parsed_pages = Value::from_bytes(self.bytes(route.pages_args));
+            let listed = match (&parsed_pages, pages_name == STATIC_PAGES) {
+                (Ok(Value::List(items)), true) => items.iter().all(|v| v.as_str().is_some()),
+                (Ok(Value::List(_)), false) => true,
+                _ => false,
+            };
+            if pages_name.is_empty() != (route.pages_args.len == 0)
                 || (route.pages_args.len > 0 && !listed)
             {
                 return Err(bad("pages_args"));
@@ -1368,6 +1378,23 @@ impl Plan {
     /// (`LLP 1212.001` D2).
     pub fn route_hold_slot(&self) -> Option<SlotsId> {
         self.route_guards.iter().find_map(|g| g.hold_slot)
+    }
+
+    /// Statically enumerated parameter values for a `render=build pages=...` route (`LLP 1235` D2).
+    ///
+    /// Returns `Some(values)` (possibly empty for `pages=[]`) when `route.pages == STATIC_PAGES`,
+    /// or `None` for open routes and external `pages=source(...)` declarations.
+    pub fn route_static_pages(&self, route: &RoutesRow) -> Option<Vec<String>> {
+        if self.str(route.pages) != STATIC_PAGES {
+            return None;
+        }
+        let Ok(Value::List(items)) = Value::from_bytes(self.bytes(route.pages_args)) else {
+            return None;
+        };
+        items
+            .iter()
+            .map(|v| v.as_str().map(alloc::borrow::ToOwned::to_owned))
+            .collect()
     }
 }
 

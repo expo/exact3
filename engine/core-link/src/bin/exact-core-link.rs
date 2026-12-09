@@ -2,7 +2,7 @@ use std::{env, fs, process};
 
 fn main() {
     let args: Vec<String> = env::args().collect();
-    if args.len() == 3 && args[1] == "--has-images" {
+    if args.len() == 3 && matches!(args[1].as_str(), "--has-images" | "--has-tier2") {
         let bytes = fs::read(&args[2]).unwrap_or_else(|e| {
             eprintln!("read {}: {e}", args[2]);
             process::exit(1);
@@ -11,7 +11,12 @@ fn main() {
             eprintln!("decode {}: {e}", args[2]);
             process::exit(1);
         });
-        println!("{}", u8::from(exact_core_link::plan_uses_images(&plan)));
+        let flag = if args[1] == "--has-images" {
+            exact_core_link::plan_uses_images(&plan)
+        } else {
+            exact_core_link::plan_needs_tier2_text(&plan)
+        };
+        println!("{}", u8::from(flag));
         return;
     }
     if args.len() == 3 && args[1] == "--tier2-text" {
@@ -36,7 +41,9 @@ fn main() {
         return;
     }
     if args.len() < 3 {
-        eprintln!("usage: exact-core-link <app.plan> <core-links.rs> [--images] | --has-images <app.plan> | --tier2-text <app.plan>");
+        eprintln!(
+            "usage: exact-core-link <app.plan> <core-links.rs> [--images] [--tier2] | --has-images <app.plan> | --has-tier2 <app.plan> | --tier2-text <app.plan>"
+        );
         process::exit(2);
     }
     let bytes = fs::read(&args[1]).unwrap_or_else(|e| {
@@ -48,10 +55,12 @@ fn main() {
         process::exit(1);
     });
     let images = args.iter().skip(3).any(|a| a == "--images");
-    let emitted = if images {
-        exact_core_link::emit_images(&plan)
-    } else {
-        exact_core_link::emit(&plan)
+    let tier2 = args.iter().skip(3).any(|a| a == "--tier2");
+    let emitted = match (images, tier2) {
+        (true, true) => exact_core_link::emit_images_tier2(&plan),
+        (true, false) => exact_core_link::emit_images(&plan),
+        (false, true) => exact_core_link::emit_tier2(&plan),
+        (false, false) => exact_core_link::emit(&plan),
     };
     match emitted {
         Ok(source) => {

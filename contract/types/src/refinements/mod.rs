@@ -175,6 +175,9 @@ fn target_ty(file: &File, types: &Types, target: &RefinementTarget) -> Option<Ty
                 .position(|p| p.name == *param)?;
             types.components.get(ci)?.actions.get(ai)?.get(pi).cloned()
         }
+        RefinementTarget::Data { name } => {
+            types.shapes.static_data.get(name).map(|(ty, _)| ty.clone())
+        }
     }
 }
 

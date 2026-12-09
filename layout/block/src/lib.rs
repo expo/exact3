@@ -316,6 +316,10 @@ pub(crate) struct MeasuredBlockFrame {
     height: U,
     baselines: Baselines,
     intrinsics: MinMaxSizes,
+    float_run: [U; 2],
+    /// Peak `float_run[0] + float_run[1]` reached across preceding floats that
+    /// were cleared before entering the next line/inline run.
+    float_run_peak: U,
     lines: Option<Box<dyn line_output::PendingLines>>,
     overflow: LayoutRect,
     #[cfg(debug_assertions)]
@@ -467,6 +471,8 @@ impl MeasuredBlockFrame {
             height: Z,
             baselines: Baselines::default(),
             intrinsics: MinMaxSizes::default(),
+            float_run: [Z; 2],
+            float_run_peak: Z,
             lines: None,
             overflow: LayoutRect::default(),
             #[cfg(debug_assertions)]
@@ -1240,38 +1246,9 @@ impl MeasuredBlockFrame {
                 let FrameAnswer::Intrinsic(v) = ctx.child.unwrap().unwrap() else {
                     unreachable!()
                 };
-                let style = ctx.tree.style(n);
-                let calc = ctx.tree.calc_table();
-                let m = match sides(style.margin, self.metrics.inner(0), calc) {
-                    Ok(margin) => margin,
-                    Err(error) => return error.into(),
-                };
-                // A replaced leaf's answer already includes its CSS sizing.
-                // Resolving the preferred width again loses the cyclic
-                // maximum used in its min-content contribution.
-                let contribution = if style.leaf_sizing.is_replaced() {
-                    v
-                } else {
-                    let mut space = self.child_space(ctx, n);
-                    space.available = [Available::MaxContent; 2];
-                    let metrics = match Metrics::new(style, &space, calc) {
-                        Ok(metrics) => metrics,
-                        Err(error) => return error.into(),
-                    };
-                    metrics.inline_contribution(MinMaxSizes {
-                        min_content: v.min_content - metrics.edges[0],
-                        max_content: v.max_content - metrics.edges[0],
-                    })
-                };
-                let margins = m.left + m.right;
-                self.intrinsics.min_content = self
-                    .intrinsics
-                    .min_content
-                    .max(contribution.min_content + margins);
-                self.intrinsics.max_content = self
-                    .intrinsics
-                    .max_content
-                    .max(contribution.max_content + margins);
+                if let Err(error) = self.record_intrinsic_child(ctx, n, v) {
+                    return error.into();
+                }
                 self.phase = Phase::Children
             }
             Phase::AlignContent => {

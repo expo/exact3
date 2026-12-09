@@ -1,0 +1,61 @@
+{
+  "magic_ascii": "EXGL",
+  "magic_bytes": [69, 88, 71, 76],
+  "magic_le": 1279744069,
+  "tail_magic_le": 1279744069,
+  "versions": [1, 2, 3],
+  "min_version": 1,
+  "max_version": 3,
+  "flags": {
+    "rtl": 1
+  },
+  "decorations": {
+    "underline": 1,
+    "line_through": 2
+  },
+  "header": {
+    "base_bytes": 12,
+    "fields": [
+      ["magic", "u8[4]", 1],
+      ["version", "u16", 1],
+      ["flags", "u16", 1],
+      ["line_count", "u32", 1],
+      ["text_len", "u32", 2],
+      ["source_text", "utf8", 2]
+    ]
+  },
+  "line": {
+    "bytes": 24,
+    "fields": [
+      ["origin_x", "f32", 1],
+      ["origin_y", "f32", 1],
+      ["baseline", "f32", 1],
+      ["used", "f32", 1],
+      ["height", "f32", 1],
+      ["run_count", "u32", 1]
+    ]
+  },
+  "run": {
+    "v1_bytes": 12,
+    "v3_bytes": 17,
+    "fields": [
+      ["face_index", "u32", 1],
+      ["size_bits", "u32", 1],
+      ["color_rgba", "u32", 3],
+      ["decorations", "u8", 3],
+      ["glyph_count", "u32", 1]
+    ]
+  },
+  "glyph": {
+    "v1_bytes": 10,
+    "v2_bytes": 22,
+    "fields": [
+      ["gid", "u16", 1],
+      ["x", "f32", 1],
+      ["y", "f32", 1],
+      ["advance", "f32", 2],
+      ["source_start", "u32", 2],
+      ["source_end", "u32", 2]
+    ]
+  }
+}

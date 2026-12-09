@@ -1,7 +1,7 @@
 //! Pure static row-body dependency scanner (`Input` and `RowDependencies`)
 //! shared by the JavaScript list emitter and native row invalidation.
 
-use exact_plan::{bytecode::instructions, Code, Opcode, Plan, RegionsId, Stdlib};
+use exact_plan::{Code, Opcode, Plan, RegionsId, Stdlib, bytecode::instructions};
 use std::collections::BTreeSet;
 
 /// One input a settlement body reads.

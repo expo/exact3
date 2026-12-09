@@ -120,6 +120,15 @@ impl Directory {
         self.file(leaf, libc::O_RDONLY)?.read_to_end(&mut bytes)?;
         Ok(bytes)
     }
+    pub fn read_capped(&self, leaf: &str, limit: usize) -> io::Result<Option<Vec<u8>>> {
+        let file = self.file(leaf, libc::O_RDONLY)?;
+        let mut bytes = Vec::new();
+        file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
+        if bytes.len() > limit {
+            return Ok(None);
+        }
+        Ok(Some(bytes))
+    }
     pub fn names(&self) -> io::Result<Vec<String>> {
         let fd = open(&self.0, ".", libc::O_RDONLY | libc::O_DIRECTORY)?.into_raw_fd();
         // SAFETY: dup creates a new fd; fdopendir assumes its ownership.

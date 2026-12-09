@@ -165,7 +165,8 @@ fn is_candidate(plan: &Plan, url: &str) -> bool {
         return false;
     };
     let row = &plan.routes[selected];
-    row.render == RenderPolicy::Build && !plan.str(row.pattern).contains(':')
+    row.render == RenderPolicy::Build
+        && (!plan.str(row.pattern).contains(':') || plan.route_static_pages(row).is_some())
 }
 
 fn node_location(site: exact_plan::NodesId, map: &contract::SourceMap, app: &Path) -> NodeLocation {
@@ -283,6 +284,7 @@ pub(crate) fn prove(plan: &Plan, map: &contract::SourceMap, app: &Path, url: &st
         };
         let row = plan.node(site);
         let node = runner.kernel().node(id).unwrap();
+        let arm = crate::projection::enclosing_arm(plan, site);
         for binding in row.bindings.iter().map(|b| plan.binding(b)) {
             if let Some(slot) = first_state_slot(plan, binding.expr) {
                 return Proof::Refused(Reason::StateBinding {
@@ -290,7 +292,7 @@ pub(crate) fn prove(plan: &Plan, map: &contract::SourceMap, app: &Path, url: &st
                     slot: authored_name(plan.str(plan.slots[slot as usize].name)),
                 });
             }
-            if let Some(input) = crate::url_inputs::reads(plan, binding.expr, false) {
+            if let Some(input) = crate::url_inputs::reads_in(plan, binding.expr, arm, false) {
                 return Proof::Refused(Reason::UrlInputBinding {
                     location: node_location(site, map, app),
                     input,

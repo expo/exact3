@@ -1,9 +1,12 @@
 //! Primary pointer presentation is a stylesheet; executable reads use the viewport carrier.
 use crate::{plan::Plan, projection::styles};
+use exact_core_eval::{Scope, Step, Trap, lower as lower_eval, run};
 use exact_kernel::{NodeType, PropId, StyleId};
 use exact_plan::asm::Asm;
-use exact_plan::{ArmsId, BindingKind, Code, NodesId, Opcode as Op, RegionKind, TypeKind, Value};
-use exact_runner::{held::Held, vm, Pointer};
+use exact_plan::{
+    ArmsId, BindingKind, Code, NodesId, Opcode as Op, RegionKind, SlotsId, TypeKind, Value,
+};
+use exact_plan_analysis::viewport::Pointer;
 use std::collections::{BTreeMap, BTreeSet};
 
 const POINTERS: [Pointer; 3] = [Pointer::Fine, Pointer::Coarse, Pointer::None];
@@ -90,9 +93,8 @@ impl Sheet {
 
 struct Inputs<'a> {
     plan: &'a exact_plan::Plan,
-    strings: vm::Strings,
     fields: Vec<Option<usize>>,
-    resources: [Vec<Option<Held>>; 3],
+    resources: [Vec<Option<Value>>; 3],
     derives: [Vec<Option<Value>>; 3],
 }
 
@@ -126,13 +128,12 @@ impl<'a> Inputs<'a> {
                     let index = (*index)?;
                     let mut values = vec![Value::Unit; plan.type_(row.ty).fields.len as usize];
                     values[index] = Value::str(pointer.keyword());
-                    Some(Held::new(Value::record(values)))
+                    Some(Value::record(values))
                 })
                 .collect()
         });
         Self {
             plan,
-            strings: vm::intern(plan),
             fields,
             resources,
             derives: std::array::from_fn(|_| Vec::new()),
@@ -140,8 +141,44 @@ impl<'a> Inputs<'a> {
     }
 
     // Only expressions whose external inputs are pointer reads can be run in
-    // this build-time environment. The interpreter owns equality and branches.
+    // this build-time environment. The evaluator owns equality and branches.
     fn read(&self, code: Code) -> Option<Choices> {
+        struct PointerScope<'a> {
+            resources: &'a [Option<Value>],
+            derives: &'a [Option<Value>],
+        }
+        impl Scope for PointerScope<'_> {
+            fn slot(&mut self, _: SlotsId, pc: usize) -> Result<Value, Trap> {
+                Err(Trap::Malformed { pc })
+            }
+            fn derive(&mut self, index: u32, pc: usize) -> Result<Value, Trap> {
+                self.derives
+                    .get(index as usize)
+                    .and_then(|v| v.clone())
+                    .ok_or(Trap::Malformed { pc })
+            }
+            fn resource(
+                &mut self,
+                index: u32,
+                part: exact_core_eval::ResourcePart,
+                pc: usize,
+            ) -> Result<Value, Trap> {
+                match part {
+                    exact_core_eval::ResourcePart::Value => self
+                        .resources
+                        .get(index as usize)
+                        .and_then(|v| v.clone())
+                        .ok_or(Trap::Malformed { pc }),
+                    _ => Err(Trap::Malformed { pc }),
+                }
+            }
+            fn executable(&self, _: u32) -> Option<std::rc::Rc<[Step]>> {
+                None
+            }
+            fn cut(&self, _: Option<u32>) -> Option<u16> {
+                Some(0)
+            }
+        }
         let mut instructions = exact_plan::bytecode::instructions(self.plan.code(code));
         let mut pointer = false;
         while let Some(instruction) = instructions.next() {
@@ -173,31 +210,13 @@ impl<'a> Inputs<'a> {
         if !pointer {
             return None;
         }
+        let steps = lower_eval(self.plan.code(code)).ok()?;
         let evaluate = |index: usize| {
-            let env = vm::Env {
-                demand: None,
-                plan: self.plan,
-                strings: &self.strings,
-                router: None,
-                lists: None,
-                format: None,
-                geometry: None,
-                slots: &[],
+            let mut scope = PointerScope {
+                resources: &self.resources[index],
                 derives: &self.derives[index],
-                resources: self.resources[index].as_slice().into(),
-                params: &[],
-                frames: &[],
-                now_ms: 0.,
-                pending_resources: (&[][..]).into(),
-                current_resources: (&[][..]).into(),
-                failed_resources: (&[][..]).into(),
-                failed_why: (&[][..]).into(),
-                pending_mutations: &[],
-                failed_mutations: &[],
-                store_dependent_derives: &[],
-                store_dependent_resources: (&[][..]).into(),
             };
-            Some(vm::eval(self.plan.code(code), &env, &[]).ok()?.value)
+            run(&steps, self.plan, &mut scope).ok()
         };
         Some([evaluate(0)?, evaluate(1)?, evaluate(2)?])
     }
@@ -500,7 +519,9 @@ pub(crate) fn subscriber(plan: &Plan) -> Option<Subscriber> {
         .collect::<Vec<_>>()
         .join(",");
     Some(Subscriber {
-        install: format!("const platformPointer=[{queries}];function platformPointerValue(){{return platformPointer.find(([,list])=>list.matches)?.[0]??'{fallback}'}}for(const [,list]of platformPointer)list.addEventListener('change',platformChanged);"),
+        install: format!(
+            "const platformPointer=[{queries}];function platformPointerValue(){{return platformPointer.find(([,list])=>list.matches)?.[0]??'{fallback}'}}for(const [,list]of platformPointer)list.addEventListener('change',platformChanged);"
+        ),
         resize: reads.reads("width") || reads.reads("height"),
     })
 }
