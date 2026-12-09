@@ -80,8 +80,14 @@ reason = "Local animation clocks are method calls."
 [[exemption]]
 path = "runner"
 category = "internal-host"
-line_pattern = '(?:play[.]local|purpose[.]lan)'
-reason = "Animation clocks and purpose tokens are identifiers."
+line_pattern = 'play[.]local'
+reason = "Animation clocks are method calls."
+
+[[exemption]]
+path = "plan/analysis"
+category = "internal-host"
+line_pattern = 'purpose[.]lan'
+reason = "Purpose tokens are device-grant identifiers."
 
 [[exemption]]
 path = "data/seam"

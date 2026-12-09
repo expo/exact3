@@ -6,6 +6,9 @@ license.workspace = true
 publish = false
 description = "Zero-kernel static plan scanners and capability tables (LLP 1230 D2)"
 
+[features]
+dev-authority = []
+
 [dependencies]
 exact-plan = { path = ".." }
 exact-num = { path = "../../num" }

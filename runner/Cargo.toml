@@ -19,7 +19,7 @@ crate-type = ["rlib"]
 observe = ["state-schema"]
 state-schema = []
 # Linked ONLY by development binaries and test suites; production binaries omit this feature (LLP 1193 D3).
-dev-authority = []
+dev-authority = ["exact-plan-analysis/dev-authority"]
 
 [dependencies]
 exact-core-eval = { path = "../engine/core-eval" }
