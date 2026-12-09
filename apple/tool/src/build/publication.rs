@@ -351,6 +351,89 @@ pub(super) fn directory_bytes(path: &Path) -> Result<u64> {
     Ok(bytes)
 }
 
+pub(super) struct MarkerExpectations<'a> {
+    pub flavor: &'a str,
+    pub platform: &'a str,
+    pub development: bool,
+    pub reference: bool,
+    pub resident: bool,
+    pub launch_marks: bool,
+    pub notes_checks: bool,
+    pub observed: bool,
+    pub own_observed: bool,
+    pub admits_canvas: bool,
+    pub sites_symbol: &'a str,
+}
+
+pub(super) fn verify_executable_markers(
+    symbols: &str,
+    binary: &[u8],
+    expect: MarkerExpectations<'_>,
+) -> Result<()> {
+    let holds = |text: &str| binary.windows(text.len()).any(|w| w == text.as_bytes());
+    let sites_linked = if expect.development {
+        symbols.contains(expect.sites_symbol)
+    } else {
+        symbols
+            .lines()
+            .any(|line| line.ends_with("_development_sites"))
+    };
+    let markers = [
+        (
+            "exact_host_create",
+            symbols.contains("exact_host_create"),
+            expect.resident,
+        ),
+        (
+            "--open-own-url",
+            holds("--open-own-url"),
+            expect.development,
+        ),
+        ("ownURL", holds("ownURL"), expect.development),
+        (
+            "org.exact.launch",
+            holds("org.exact.launch"),
+            expect.launch_marks,
+        ),
+        (
+            expect.sites_symbol,
+            sites_linked,
+            expect.development && !expect.reference,
+        ),
+        (
+            "accessibility automation entry unavailable",
+            holds("accessibility automation entry unavailable"),
+            expect.notes_checks,
+        ),
+        (
+            "revisionWork",
+            !expect.reference && symbols.contains("revisionWork"),
+            expect.development && !expect.reference,
+        ),
+        (
+            "sceneDidBecomeActive",
+            symbols.contains("sceneDidBecomeActive"),
+            expect.development,
+        ),
+        (
+            "org.exact.skeleton",
+            holds("org.exact.skeleton"),
+            expect.observed,
+        ),
+        (
+            "exact-launch-mark",
+            holds("exact-launch-mark"),
+            expect.own_observed,
+        ),
+        (
+            "exact_snapshot_admits_canvas",
+            symbols.contains("exact_snapshot_admits_canvas"),
+            expect.admits_canvas,
+        ),
+    ];
+    check_executable_markers(expect.flavor, expect.platform, &markers)
+}
+
 pub(super) fn check_executable_markers(
     flavor: &str,
     platform: &str,

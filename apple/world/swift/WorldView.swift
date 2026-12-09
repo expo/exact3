@@ -118,6 +118,7 @@ final class WorldView: UIView {
 
   override init(frame: CGRect) {
     super.init(frame: frame)
+    precondition(exact_snapshot_admits_canvas())
     isMultipleTouchEnabled = true
     isOpaque = true
   }
