@@ -70,9 +70,11 @@ fn manifest_is_slate(dir: &Path) -> bool {
     false
 }
 
-/// Returns `true` when `src` selects Slate v1 AND can compile directly through `contract-slate`'s
-/// Format-7 PIC middle end (no full-stack platform features requiring `sources::Loader` lowering).
-/// If a Slate file fails parsing, returns `true` so Slate syntax diagnostics surface directly.
+/// Returns `true` when `src` selects Slate v1 AND every reachable module in its relative
+/// `use` import graph compiles faithfully through `contract-slate`'s Format-7 PIC middle end
+/// (no full-stack platform features, styles, pure fns, types, asserts, previews, holes, or
+/// unsupported expressions). If a Slate file fails parsing, returns `true` so Slate syntax
+/// diagnostics surface directly (`LLP 1230.001` D1).
 pub(crate) fn should_compile_direct_pic(path: Option<&Path>, src: &str) -> bool {
     let is_slate = match path {
         Some(p) => is_slate_file(p, src),
@@ -81,8 +83,25 @@ pub(crate) fn should_compile_direct_pic(path: Option<&Path>, src: &str) -> bool 
     if !is_slate {
         return false;
     }
+    if let Some(p) = path {
+        let Ok(graph) = load_slate_graph(p, src) else {
+            return false;
+        };
+        if !graph.parse_diags.is_empty() {
+            return true;
+        }
+        for (idx, (_, text)) in graph.files.iter().enumerate() {
+            let Ok(m) = contract_slate::parse_module(ModuleId(idx as u32), text, None) else {
+                return true;
+            };
+            if !crate::slate_desugar::can_compile_direct_pic(Some(p), &m) {
+                return false;
+            }
+        }
+        return true;
+    }
     match contract_slate::parse_module(ModuleId(0), src, None) {
-        Ok(m) => crate::slate_desugar::can_compile_direct_pic(path, &m),
+        Ok(m) => crate::slate_desugar::can_compile_direct_pic(None, &m),
         Err(_) => true,
     }
 }
@@ -104,12 +123,22 @@ pub(crate) fn compile_source(src: &str) -> Result<Plan, CompileError> {
     contract_slate::compile_source(src).map_err(|diags| diag_to_compile_error(&diags[0], src, None))
 }
 
-/// Compile a Contract Slate file by path (loading any relative `use ... from "./..."` modules).
-pub(crate) fn compile_path(
+/// Loaded multi-file Contract Slate module graph with exact `ModuleId -> (PathBuf, String)`
+/// attribution aligned with [`CompilerSession::compile_in_memory`] (`LLP 1230.000` D3).
+pub(crate) struct LoadedSlateGraph {
+    pub(crate) entry_key: String,
+    pub(crate) files: BTreeMap<String, String>,
+    pub(crate) module_table: BTreeMap<ModuleId, (PathBuf, String)>,
+    pub(crate) parse_diags: Vec<(PathBuf, String, SlateDiag)>,
+}
+
+/// Load `path` (`src`) and all transitively imported relative `use ... from "./..."`
+/// Slate files using [`contract_slate::parse_module_recovering`] so syntax diagnostics
+/// across every file are attributed to their exact file and byte offsets.
+pub(crate) fn load_slate_graph(
     path: &Path,
     src: &str,
-    capture: CaptureSites,
-) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
+) -> Result<LoadedSlateGraph, Vec<CompileError>> {
     let base_dir = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -123,24 +152,24 @@ pub(crate) fn compile_path(
     let mut files = BTreeMap::<String, String>::new();
     let mut path_for_key = BTreeMap::<String, PathBuf>::new();
     let mut queue = VecDeque::<(String, PathBuf, String)>::new();
+    let mut parse_diags = Vec::<(PathBuf, String, SlateDiag)>::new();
+
     files.insert(entry_key.clone(), src.to_string());
     path_for_key.insert(entry_key.clone(), path.to_path_buf());
     queue.push_back((entry_key.clone(), path.to_path_buf(), src.to_string()));
 
-    while let Some((key, file_path, text)) = queue.pop_front() {
-        let parsed = contract_slate::parse_module(ModuleId(0), &text, None).map_err(|diags| {
-            diags
-                .iter()
-                .map(|d| diag_to_compile_error(d, &text, Some(&file_path)))
-                .collect::<Vec<_>>()
-        })?;
+    while let Some((_key, file_path, text)) = queue.pop_front() {
+        let (parsed, diags) = contract_slate::parse_module_recovering(ModuleId(0), &text, None);
+        for d in diags {
+            parse_diags.push((file_path.clone(), text.clone(), d));
+        }
         let parent = file_path.parent().unwrap_or(base_dir);
         for u in &parsed.uses {
-            let rel = u.path.trim_start_matches("./");
+            let rel = u.path.strip_prefix("./").unwrap_or(&u.path);
             if files.contains_key(rel) {
                 continue;
             }
-            let target_path = parent.join(&u.path);
+            let target_path = parent.join(rel);
             let target_text = std::fs::read_to_string(&target_path).map_err(|e| {
                 vec![CompileError {
                     pass: "use",
@@ -155,16 +184,61 @@ pub(crate) fn compile_path(
             path_for_key.insert(rel.to_string(), target_path.clone());
             queue.push_back((rel.to_string(), target_path, target_text));
         }
-        let _ = key;
+    }
+
+    let module_table: BTreeMap<ModuleId, (PathBuf, String)> = files
+        .iter()
+        .enumerate()
+        .map(|(idx, (key, text))| {
+            let p = path_for_key
+                .get(key)
+                .cloned()
+                .unwrap_or_else(|| path.to_path_buf());
+            (ModuleId(idx as u32), (p, text.clone()))
+        })
+        .collect();
+
+    Ok(LoadedSlateGraph {
+        entry_key,
+        files,
+        module_table,
+        parse_diags,
+    })
+}
+
+/// Compile a Contract Slate file by path (loading any relative `use ... from "./..."` modules).
+pub(crate) fn compile_path(
+    path: &Path,
+    src: &str,
+    capture: CaptureSites,
+) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
+    let base_dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let graph = load_slate_graph(path, src)?;
+    if !graph.parse_diags.is_empty() {
+        return Err(graph
+            .parse_diags
+            .iter()
+            .map(|(file_path, text, d)| diag_to_compile_error(d, text, Some(file_path)))
+            .collect());
     }
 
     let mut session = CompilerSession::new(DesignInput::default());
     let (plan, _stats) = session
-        .compile_in_memory(&files, &entry_key)
+        .compile_in_memory(&graph.files, &graph.entry_key)
         .map_err(|diags| {
             diags
                 .iter()
-                .map(|d| diag_to_compile_error(d, src, Some(path)))
+                .map(|d| {
+                    let (target_path, target_src) = graph
+                        .module_table
+                        .get(&d.span.module)
+                        .map(|(p, s)| (p.as_path(), s.as_str()))
+                        .unwrap_or((path, src));
+                    diag_to_compile_error(d, target_src, Some(target_path))
+                })
                 .collect::<Vec<_>>()
         })?;
 
@@ -176,7 +250,7 @@ pub(crate) fn compile_path(
             packages: Vec::new(),
             consulted: Vec::new(),
             digests: vec![crate::map::plan_digest(src.as_bytes())],
-            homes: vec![Some(entry_key.clone())],
+            homes: vec![Some(graph.entry_key.clone())],
             texts: vec![std::sync::Arc::<str>::from(src)],
             manifest: crate::Manifest::read(base_dir).ok(),
             manifest_bytes: Vec::new(),
@@ -212,7 +286,7 @@ fn diag_to_compile_error(d: &SlateDiag, src: &str, file: Option<&Path>) -> Compi
     }
 }
 
-fn byte_span_to_legacy(span: contract_slate::hir_api::Span, src: &str) -> Span {
+pub(crate) fn byte_span_to_legacy(span: contract_slate::hir_api::Span, src: &str) -> Span {
     let start = (span.start as usize).min(src.len());
     let end = (span.end as usize).min(src.len()).max(start);
     let prefix = &src[..start];

@@ -2,6 +2,7 @@
 
 use crate::cst::*;
 use contract_hir_api::{ModuleId, Span};
+use std::collections::BTreeSet;
 
 /// Grammatical expression mode enforcing purely lexical `#hex` vs `#id` disambiguation
 /// (`LLP 1229.001` D1.3).
@@ -16,23 +17,27 @@ pub(crate) enum ExprMode {
     AnchorProp,
 }
 
-pub(crate) fn parse_tokens(
+pub(crate) fn parse_tokens_recovering(
     module: ModuleId,
     src: &str,
     tokens: Vec<Token>,
-) -> Result<SlateModule, Vec<SlateDiag>> {
+) -> (SlateModule, Vec<SlateDiag>, BTreeSet<u32>, BTreeSet<u32>) {
     let mut parser = Parser {
         module,
         src,
         tokens,
         pos: 0,
         diags: Vec::new(),
+        ternary_questions: BTreeSet::new(),
+        ternary_colons: BTreeSet::new(),
     };
     let parsed = parser.parse_module();
-    if !parser.diags.is_empty() {
-        return Err(parser.diags);
-    }
-    Ok(parsed)
+    (
+        parsed,
+        parser.diags,
+        parser.ternary_questions,
+        parser.ternary_colons,
+    )
 }
 
 pub(crate) struct Parser<'a> {
@@ -41,6 +46,8 @@ pub(crate) struct Parser<'a> {
     pub(crate) tokens: Vec<Token>,
     pub(crate) pos: usize,
     pub(crate) diags: Vec<SlateDiag>,
+    pub(crate) ternary_questions: BTreeSet<u32>,
+    pub(crate) ternary_colons: BTreeSet<u32>,
 }
 
 impl Parser<'_> {
@@ -124,25 +131,31 @@ impl Parser<'_> {
     }
 
     /// Discard one `/-`-commented item and any indented block beneath it cleanly
-    /// (ensuring `/- text(?)` never leaks hole errors!).
-    pub(crate) fn skip_slashdash(&mut self) {
+    /// (ensuring `/- text(?)` never leaks hole errors!), returning the end byte of
+    /// the last non-synthetic token skipped.
+    pub(crate) fn skip_slashdash(&mut self) -> u32 {
+        let mut last_end = self.peek().span.start;
         while !matches!(
             self.peek().kind,
             TokenKind::Newline | TokenKind::Dedent | TokenKind::Eof
         ) {
-            self.bump();
+            let tok = self.bump();
+            last_end = tok.span.end;
         }
         self.skip_newlines();
         if self.eat(TokenKind::Indent) {
             let mut depth = 1usize;
             while depth > 0 && self.peek().kind != TokenKind::Eof {
-                match self.bump().kind {
+                let tok = self.bump();
+                match tok.kind {
                     TokenKind::Indent => depth += 1,
                     TokenKind::Dedent => depth -= 1,
-                    _ => {}
+                    TokenKind::Newline | TokenKind::Eof => {}
+                    _ => last_end = tok.span.end,
                 }
             }
         }
+        last_end
     }
 
     fn parse_module(&mut self) -> SlateModule {
@@ -164,6 +177,7 @@ impl Parser<'_> {
             previews: Vec::new(),
             tests: Vec::new(),
             properties: Vec::new(),
+            opaque_blocks: Vec::new(),
         };
         loop {
             self.skip_newlines();
@@ -228,14 +242,41 @@ impl Parser<'_> {
                 }
                 "def" => {
                     let span = self.peek().span;
-                    self.diags.push(
-                        SlateDiag::new(
-                            "S014",
-                            "top-level pure functions use `fn`, not `def` (`def` is for effectful component handlers)",
-                            span,
-                        )
-                        .with_fix("replace `def` with `fn`"),
-                    );
+                    // Check whether line has `->` or `=` before newline/EOF (pure fn shape).
+                    let mut looks_pure = false;
+                    let mut k = 1usize;
+                    while !matches!(
+                        self.peek_at(k).kind,
+                        TokenKind::Newline | TokenKind::Eof | TokenKind::Dedent
+                    ) {
+                        if matches!(self.peek_at(k).kind, TokenKind::Arrow | TokenKind::Eq) {
+                            looks_pure = true;
+                            break;
+                        }
+                        k += 1;
+                    }
+                    let mut diag = SlateDiag::new(
+                        "S014",
+                        "top-level pure functions use `fn`, not `def` (`def` is for effectful component handlers)",
+                        span,
+                    )
+                    .with_fix("replace `def` with `fn`");
+                    if looks_pure {
+                        diag = diag.with_machine_fix(
+                            "Replace top-level `def` with `fn`",
+                            span.start,
+                            span.end,
+                            "fn",
+                        );
+                    } else {
+                        diag = diag.with_possible_fix(
+                            "Replace top-level `def` with `fn`",
+                            span.start,
+                            span.end,
+                            "fn",
+                        );
+                    }
+                    self.diags.push(diag);
                     self.skip_slashdash();
                 }
                 "component" => {
@@ -250,19 +291,7 @@ impl Parser<'_> {
                     m.asserts.push(AssertDecl { expr, span });
                 }
                 "preview" => {
-                    let span = self.bump().span;
-                    let name = if self.peek().kind == TokenKind::Str {
-                        self.bump().text
-                    } else {
-                        String::new()
-                    };
-                    self.skip_slashdash();
-                    let end = self.peek().span.start;
-                    m.previews.push(PreviewDecl {
-                        name,
-                        raw_span: Span::new(self.module, span.start, end),
-                        span,
-                    });
+                    m.previews.push(self.parse_preview_decl());
                 }
                 "test" => {
                     let span = self.bump().span;
@@ -271,8 +300,7 @@ impl Parser<'_> {
                     } else {
                         String::new()
                     };
-                    self.skip_slashdash();
-                    let end = self.peek().span.start;
+                    let end = self.skip_slashdash().max(span.end);
                     m.tests.push(TestDecl {
                         name,
                         raw_span: Span::new(self.module, span.start, end),
@@ -285,8 +313,7 @@ impl Parser<'_> {
                 "always" | "never" | "after" => {
                     let span = self.peek().span;
                     let kind = self.bump().text;
-                    self.skip_slashdash();
-                    let end = self.peek().span.start;
+                    let end = self.skip_slashdash().max(span.end);
                     m.properties.push(PropertyDecl {
                         kind,
                         raw_span: Span::new(self.module, span.start, end),
@@ -294,7 +321,9 @@ impl Parser<'_> {
                     });
                 }
                 "font" | "sound" | "keyframes" | "color-profile" | "atom" | "decoration" => {
-                    self.skip_slashdash();
+                    let start = self.peek().span.start;
+                    let end = self.skip_slashdash().max(start);
+                    m.opaque_blocks.push(Span::new(self.module, start, end));
                 }
                 _ => {
                     let tok = self.bump();
@@ -423,7 +452,13 @@ impl Parser<'_> {
                     let tok = self.bump();
                     self.diags.push(
                         SlateDiag::new("S010", "record type fields use `:`, not `=`", tok.span)
-                            .with_fix("replace `=` with `:`"),
+                            .with_fix("replace `=` with `:`")
+                            .with_machine_fix(
+                                "Replace `=` with `:` in record type field",
+                                tok.span.start,
+                                tok.span.end,
+                                ":",
+                            ),
                     );
                 } else {
                     self.expect(TokenKind::Colon, "`:`");
@@ -499,6 +534,23 @@ impl Parser<'_> {
                     self.expect(TokenKind::Gt, "`>`");
                     TypeExpr::Id(brand)
                 }
+            } else if matches!(name.as_str(), "str" | "boolean") {
+                let rep = if name == "str" { "string" } else { "bool" };
+                self.diags.push(
+                    SlateDiag::new(
+                        "S007",
+                        format!("type `{name}` is not valid in Contract Slate; use `{rep}`"),
+                        name_tok.span,
+                    )
+                    .with_fix(format!("replace `{name}` with `{rep}`"))
+                    .with_machine_fix(
+                        format!("Replace `{name}` with `{rep}`"),
+                        name_tok.span.start,
+                        name_tok.span.end,
+                        rep,
+                    ),
+                );
+                TypeExpr::Name(rep.into())
             } else {
                 TypeExpr::Name(name)
             }
@@ -746,11 +798,18 @@ impl Parser<'_> {
                     let sname = self.expect_ident("state name");
                     let mut key = None;
                     if self.eat_kw("key") {
+                        let key_end = self.tokens[self.pos - 1].span.end;
                         if !self.eat(TokenKind::Eq) {
                             let kspan = self.peek().span;
                             self.diags.push(
                                 SlateDiag::new("S016", "`key` requires `=` (`key=\"...\"`)", kspan)
-                                    .with_fix("insert `=` after `key`"),
+                                    .with_fix("insert `=` after `key`")
+                                    .with_machine_fix(
+                                        "Insert `=` after `key`",
+                                        key_end,
+                                        kspan.start,
+                                        "=",
+                                    ),
                             );
                         }
                         if self.peek().kind == TokenKind::Str {
@@ -1041,10 +1100,18 @@ impl Parser<'_> {
                                 ));
                             }
                         } else if self.eat_kw("key") {
+                            let key_end = self.tokens[self.pos - 1].span.end;
                             if !self.eat(TokenKind::Eq) {
+                                let next_span = self.peek().span;
                                 self.diags.push(
-                                    SlateDiag::new("S016", "`key` requires `=`", self.peek().span)
-                                        .with_fix("write `key=...`"),
+                                    SlateDiag::new("S016", "`key` requires `=`", next_span)
+                                        .with_fix("write `key=...`")
+                                        .with_machine_fix(
+                                            "Insert `=` after `key`",
+                                            key_end,
+                                            next_span.start,
+                                            "=",
+                                        ),
                                 );
                             }
                             queue_key = Some(self.parse_expr());

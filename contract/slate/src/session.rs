@@ -153,7 +153,7 @@ impl CompilerSession {
                     &mut clean_plan,
                     &mut str_map,
                     &mut ty_map,
-                );
+                )?;
                 let art = emitted.artifact.clone();
                 (art, emitted)
             };

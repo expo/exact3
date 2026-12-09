@@ -160,6 +160,8 @@ impl Parser<'_> {
                     tokens: toks,
                     pos: 0,
                     diags: Vec::new(),
+                    ternary_questions: std::collections::BTreeSet::new(),
+                    ternary_colons: std::collections::BTreeSet::new(),
                 };
                 let mut parsed = sub_p.parse_expr();
                 sub_p.skip_newlines();

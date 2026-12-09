@@ -708,26 +708,35 @@ pub fn check_path_source(path: &Path, src: &str) -> CheckReport {
         Err(errs) => errs,
     };
 
+    // Populate `files` for every file referenced by diagnostics before harvesting Slate fixes.
+    for err in raw_errors.iter().chain(warnings.iter()) {
+        let fdisp = err
+            .file
+            .as_deref()
+            .map(|p| display_for_target(path, p))
+            .unwrap_or_else(|| display.clone());
+        files.entry(fdisp).or_insert_with(|| {
+            if let Some(p) = err.file.as_deref() {
+                if p == path || p == canonical {
+                    src.to_string()
+                } else {
+                    std::fs::read_to_string(p).unwrap_or_default()
+                }
+            } else {
+                src.to_string()
+            }
+        });
+    }
+
+    let mut slate_fixes = crate::slate_edits::collect_slate_fixes(path, src, &raw_errors, &files);
+
     for err in raw_errors.into_iter().chain(warnings) {
         let fdisp = err
             .file
             .as_deref()
             .map(|p| display_for_target(path, p))
             .unwrap_or_else(|| display.clone());
-        let ftext = files
-            .entry(fdisp.clone())
-            .or_insert_with(|| {
-                if let Some(p) = err.file.as_deref() {
-                    if p == path || p == canonical {
-                        src.to_string()
-                    } else {
-                        std::fs::read_to_string(p).unwrap_or_default()
-                    }
-                } else {
-                    src.to_string()
-                }
-            })
-            .clone();
+        let ftext = files.get(&fdisp).cloned().unwrap_or_default();
 
         let hole = if err.id == "type-hole" {
             typed_holes
@@ -750,7 +759,16 @@ pub fn check_path_source(path: &Path, src: &str) -> CheckReport {
         } else {
             None
         };
-        let mut fixes = if err.id == "contract-use-missing" {
+        let mut fixes = if err.pass == "slate" {
+            let key = (
+                fdisp.clone(),
+                err.id.clone(),
+                err.span.line,
+                err.span.col,
+                err.span.end_col,
+            );
+            slate_fixes.remove(&key).unwrap_or_default()
+        } else if err.id == "contract-use-missing" {
             use_fixes_by_file.remove(&fdisp).unwrap_or_default()
         } else {
             Vec::new()
@@ -858,10 +876,17 @@ pub(crate) fn fixes_for_compile_error(error: &CompileError) -> Vec<DiagnosticFix
     let Some(text) = std::fs::read_to_string(path).ok() else {
         return Vec::new();
     };
-    fixes_for_error(error, &path.to_string_lossy(), &text)
+    let disp = path.to_string_lossy();
+    if error.pass == "slate" {
+        let sf = crate::slate_edits::fixes_for_slate_compile_error(error, &disp, &text);
+        if !sf.is_empty() {
+            return sf;
+        }
+    }
+    fixes_for_error(error, &disp, &text)
 }
 
-fn display_for_target(entry: &Path, candidate: &Path) -> String {
+pub(crate) fn display_for_target(entry: &Path, candidate: &Path) -> String {
     let entry_canon = entry.canonicalize().unwrap_or_else(|_| entry.to_path_buf());
     let cand_canon = candidate
         .canonicalize()

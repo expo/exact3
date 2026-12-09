@@ -264,7 +264,7 @@ component Card:
     slot
 
 component App:
-  state items: list<str> = [\"a\", \"b\"]
+  state items: list<string> = [\"a\", \"b\"]
   view:
     button(a11y-merge=true):
       Card:
@@ -394,7 +394,7 @@ component Form:
     // 3. H011: raw event parameter inside `when` guard refused!
     let param_in_when = "\
 component Form:
-  def submit(raw: str) when raw == \"ok\":
+  def submit(raw: string) when raw == \"ok\":
     return
   view:
     text \"x\"
@@ -407,20 +407,20 @@ component Form:
 
     // 4. H010: cross-component optimistic slot flowing into child prop -> `load` refused!
     let optimistic_load = "\
-source items(q: str) -> List<str>:
+source items(q: string) -> List<string>:
   url = \"/items\"
 
-source save(v: str) -> unit:
+source save(v: string) -> unit:
   url = \"/save\"
   method = \"POST\"
 
-component Child(query: str):
+component Child(query: string):
   load data = items(query)
   view:
     text \"child\"
 
 component App:
-  state q: str = \"\"
+  state q: string = \"\"
   send do_save = save(q):
     optimistic:
       q = \"pending\"
@@ -435,8 +435,8 @@ component App:
 
     // 5. H012: reading a prop after `emit` in the same handler refused!
     let post_emit_prop = "\
-component Child(label: str):
-  state out: str = \"\"
+component Child(label: string):
+  state out: string = \"\"
   def ping:
     emit changed
     out = label
@@ -493,7 +493,7 @@ component App:
     ok_ws.insert(
         "badge.contract".to_string(),
         "\
-export component Badge(label: str):
+export component Badge(label: string):
   view:
     text label
 "
@@ -683,7 +683,7 @@ export component Header:
     ws.insert(
         "badge.contract".to_string(),
         "\
-export component Badge(label: str):
+export component Badge(label: string):
   view:
     text \"v1\"
     text label
@@ -711,7 +711,7 @@ export component Badge(label: str):
     ws.insert(
         "badge.contract".to_string(),
         "\
-export component Badge(label: str):
+export component Badge(label: string):
   view:
     text \"v2-edited\"
     text label

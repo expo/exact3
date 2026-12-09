@@ -10,9 +10,9 @@
 //! - Early `return` sets a structured `returned: bool` local so subsequent statements
 //!   are guarded cleanly while preserving one single canonical commit tail.
 
-use crate::cst::{BinOp, UnOp};
+use crate::cst::{BinOp, SlateDiag, UnOp};
 use crate::def_ir::{BinOperandKind, DefExpr, DefStmt};
-use contract_hir_api::Ty;
+use contract_hir_api::{Span, Ty};
 use exact_plan::asm::Asm;
 use exact_plan::{DerivesId, Opcode, SlotsId, StrId, TypesId};
 use std::collections::{BTreeMap, BTreeSet};
@@ -40,14 +40,15 @@ pub trait CodeSymbols {
     fn record_write(&mut self, slot: u32);
 }
 
-/// Emit a pure expression body (derive, binding, guard, slot init, argument) in `Asm`.
+/// Emit a pure expression body (derive, binding, guard, slot init, argument) in `Asm`,
+/// failing closed with `E003` on unresolved identifiers, fields, or calls (`LLP 1230.001` D1).
 pub fn emit_pure_expr<S: CodeSymbols>(
     expr: &DefExpr,
     syms: &mut S,
     locals: &BTreeMap<String, u16>,
     dirty_slots: &BTreeMap<String, u16>,
     asm: &mut Asm,
-) {
+) -> Result<(), SlateDiag> {
     match expr {
         DefExpr::Int(n) => {
             asm.int(*n);
@@ -86,23 +87,26 @@ pub fn emit_pure_expr<S: CodeSymbols>(
                 // expression inline against the SSA locals so source-order reads see writes!
                 if !dirty_slots.is_empty() {
                     if let Some(dexpr) = syms.derive_expr(name).cloned() {
-                        emit_pure_expr(&dexpr, syms, locals, dirty_slots, asm);
-                        return;
+                        return emit_pure_expr(&dexpr, syms, locals, dirty_slots, asm);
                     }
                 }
                 asm.load_derive(DerivesId(drv));
             } else {
-                asm.simple(Opcode::Unit);
+                return Err(SlateDiag::new(
+                    "E003",
+                    format!("unresolved identifier `{name}` reached direct-PIC SSA emission"),
+                    Span::default(),
+                ));
             }
         }
         DefExpr::Interpolated(parts) => {
             if parts.is_empty() {
                 let sid = syms.intern_str("");
                 asm.str(sid);
-                return;
+                return Ok(());
             }
             for (i, p) in parts.iter().enumerate() {
-                emit_pure_expr(p, syms, locals, dirty_slots, asm);
+                emit_pure_expr(p, syms, locals, dirty_slots, asm)?;
                 if !matches!(p, DefExpr::Str(_)) {
                     asm.call(exact_plan::Stdlib::ToString);
                 }
@@ -112,7 +116,7 @@ pub fn emit_pure_expr<S: CodeSymbols>(
             }
         }
         DefExpr::Unary(op, inner, is_int) => {
-            emit_pure_expr(inner, syms, locals, dirty_slots, asm);
+            emit_pure_expr(inner, syms, locals, dirty_slots, asm)?;
             match op {
                 UnOp::Neg => {
                     if *is_int {
@@ -130,9 +134,9 @@ pub fn emit_pure_expr<S: CodeSymbols>(
             BinOp::And => {
                 let end = asm.label();
                 let fal = asm.label();
-                emit_pure_expr(left, syms, locals, dirty_slots, asm);
+                emit_pure_expr(left, syms, locals, dirty_slots, asm)?;
                 asm.jump_if_false(fal);
-                emit_pure_expr(right, syms, locals, dirty_slots, asm);
+                emit_pure_expr(right, syms, locals, dirty_slots, asm)?;
                 asm.jump(end);
                 asm.place(fal);
                 asm.bool(false);
@@ -141,17 +145,17 @@ pub fn emit_pure_expr<S: CodeSymbols>(
             BinOp::Or => {
                 let end = asm.label();
                 let rhs = asm.label();
-                emit_pure_expr(left, syms, locals, dirty_slots, asm);
+                emit_pure_expr(left, syms, locals, dirty_slots, asm)?;
                 asm.jump_if_false(rhs);
                 asm.bool(true);
                 asm.jump(end);
                 asm.place(rhs);
-                emit_pure_expr(right, syms, locals, dirty_slots, asm);
+                emit_pure_expr(right, syms, locals, dirty_slots, asm)?;
                 asm.place(end);
             }
             _ => {
-                emit_pure_expr(left, syms, locals, dirty_slots, asm);
-                emit_pure_expr(right, syms, locals, dirty_slots, asm);
+                emit_pure_expr(left, syms, locals, dirty_slots, asm)?;
+                emit_pure_expr(right, syms, locals, dirty_slots, asm)?;
                 let is_str =
                     *kind == BinOperandKind::Str || is_string_expr(left) || is_string_expr(right);
                 let is_int = *kind == BinOperandKind::Int;
@@ -218,16 +222,16 @@ pub fn emit_pure_expr<S: CodeSymbols>(
         DefExpr::Ternary(cond, yes, no) => {
             let else_lbl = asm.label();
             let end_lbl = asm.label();
-            emit_pure_expr(cond, syms, locals, dirty_slots, asm);
+            emit_pure_expr(cond, syms, locals, dirty_slots, asm)?;
             asm.jump_if_false(else_lbl);
-            emit_pure_expr(yes, syms, locals, dirty_slots, asm);
+            emit_pure_expr(yes, syms, locals, dirty_slots, asm)?;
             asm.jump(end_lbl);
             asm.place(else_lbl);
-            emit_pure_expr(no, syms, locals, dirty_slots, asm);
+            emit_pure_expr(no, syms, locals, dirty_slots, asm)?;
             asm.place(end_lbl);
         }
         DefExpr::Field(base, field, ordinal) => {
-            emit_pure_expr(base, syms, locals, dirty_slots, asm);
+            emit_pure_expr(base, syms, locals, dirty_slots, asm)?;
             match field.as_str() {
                 "length" => {
                     asm.call(exact_plan::Stdlib::Length);
@@ -242,13 +246,21 @@ pub fn emit_pure_expr<S: CodeSymbols>(
                     asm.call(exact_plan::Stdlib::Utf8Bytes);
                 }
                 _ => {
-                    asm.field(ordinal.unwrap_or(0));
+                    if let Some(ord) = ordinal {
+                        asm.field(*ord);
+                    } else {
+                        return Err(SlateDiag::new(
+                            "E003",
+                            format!("unresolved field `.{field}` reached direct-PIC SSA emission"),
+                            Span::default(),
+                        ));
+                    }
                 }
             }
         }
         DefExpr::Call(name, args) => {
             for a in args {
-                emit_pure_expr(a, syms, locals, dirty_slots, asm);
+                emit_pure_expr(a, syms, locals, dirty_slots, asm)?;
             }
             match name.as_str() {
                 "IntToFloat" => {
@@ -266,26 +278,33 @@ pub fn emit_pure_expr<S: CodeSymbols>(
                 other => {
                     if let Some(f) = exact_plan::Stdlib::from_name(other) {
                         asm.call(f);
-                    } else if args.is_empty() {
-                        asm.simple(Opcode::Unit);
+                    } else {
+                        return Err(SlateDiag::new(
+                            "E003",
+                            format!(
+                                "unsupported call `{other}(...)` reached direct-PIC SSA emission"
+                            ),
+                            Span::default(),
+                        ));
                     }
                 }
             }
         }
         DefExpr::List(items) => {
             for it in items {
-                emit_pure_expr(it, syms, locals, dirty_slots, asm);
+                emit_pure_expr(it, syms, locals, dirty_slots, asm)?;
             }
             asm.list(items.len() as u32);
         }
         DefExpr::Record(fields, ty) => {
             for (_, v) in fields {
-                emit_pure_expr(v, syms, locals, dirty_slots, asm);
+                emit_pure_expr(v, syms, locals, dirty_slots, asm)?;
             }
             let ty_id = syms.intern_ty(ty);
             asm.record(ty_id);
         }
     }
+    Ok(())
 }
 
 fn is_string_expr(e: &DefExpr) -> bool {
@@ -379,7 +398,10 @@ fn expr_reads_written<S: CodeSymbols>(
 /// Emit a sequential `def` handler body using direct `StoreSlot` when statements
 /// have no intra-turn data hazards, or SSA `StoreLocal` slots + structured
 /// `returned: bool` + ONE final `StoreSlot` commit per modified slot (`LLP 1228.001` D1).
-pub fn emit_handler_body<S: CodeSymbols>(stmts: &[DefStmt], syms: &mut S) -> Asm {
+pub fn emit_handler_body<S: CodeSymbols>(
+    stmts: &[DefStmt],
+    syms: &mut S,
+) -> Result<Asm, SlateDiag> {
     let mut asm = Asm::new();
     if is_direct_store_body(stmts, syms) {
         let empty = BTreeMap::new();
@@ -388,18 +410,24 @@ pub fn emit_handler_body<S: CodeSymbols>(stmts: &[DefStmt], syms: &mut S) -> Asm
         for stmt in stmts {
             match stmt {
                 DefStmt::Let(name, expr) => {
-                    emit_pure_expr(expr, syms, &locals, &empty, &mut asm);
+                    emit_pure_expr(expr, syms, &locals, &empty, &mut asm)?;
                     asm.bind_local();
                     locals.insert(name.clone(), n_locals);
                     n_locals += 1;
                 }
                 DefStmt::Assign(target, expr) => {
-                    emit_pure_expr(expr, syms, &locals, &empty, &mut asm);
+                    emit_pure_expr(expr, syms, &locals, &empty, &mut asm)?;
                     if let Some(slot_id) = syms.slot_index(target) {
                         syms.record_write(slot_id);
                         asm.store_slot(SlotsId(slot_id));
                     } else {
-                        asm.simple(Opcode::Pop);
+                        return Err(SlateDiag::new(
+                            "E003",
+                            format!(
+                                "assignment to unknown target `{target}` in direct-PIC handler"
+                            ),
+                            Span::default(),
+                        ));
                     }
                 }
                 _ => unreachable!(),
@@ -409,7 +437,7 @@ pub fn emit_handler_body<S: CodeSymbols>(stmts: &[DefStmt], syms: &mut S) -> Asm
             asm.drop_local();
         }
         asm.simple(Opcode::Unit);
-        return asm;
+        return Ok(asm);
     }
 
     let mut written_slots = BTreeSet::<String>::new();
@@ -458,7 +486,7 @@ pub fn emit_handler_body<S: CodeSymbols>(stmts: &[DefStmt], syms: &mut S) -> Asm
         &mut dirty,
         &mut active_locals,
         &mut asm,
-    );
+    )?;
 
     // Step 2: Single final atomic `StoreSlot` commit per modified slot (`LLP 1228.001` D1)!
     for (_, slot_id, loc) in &slot_order {
@@ -471,7 +499,7 @@ pub fn emit_handler_body<S: CodeSymbols>(stmts: &[DefStmt], syms: &mut S) -> Asm
         asm.drop_local();
     }
     asm.simple(Opcode::Unit);
-    asm
+    Ok(asm)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -484,7 +512,7 @@ fn emit_stmt_seq<S: CodeSymbols>(
     dirty: &mut BTreeMap<String, u16>,
     active_locals: &mut u16,
     asm: &mut Asm,
-) {
+) -> Result<(), SlateDiag> {
     for stmt in stmts {
         let skip_lbl = ret_local.map(|rl| {
             let lbl = asm.label();
@@ -496,21 +524,25 @@ fn emit_stmt_seq<S: CodeSymbols>(
 
         match stmt {
             DefStmt::Let(name, expr) => {
-                emit_pure_expr(expr, syms, user_locals, dirty, asm);
+                emit_pure_expr(expr, syms, user_locals, dirty, asm)?;
                 asm.bind_local();
                 let loc = *active_locals;
                 *active_locals += 1;
                 user_locals.insert(name.clone(), loc);
             }
             DefStmt::Assign(target, expr) => {
-                emit_pure_expr(expr, syms, user_locals, dirty, asm);
+                emit_pure_expr(expr, syms, user_locals, dirty, asm)?;
                 if let Some(&loc) = slot_locals.get(target) {
                     asm.store_local(loc);
                     dirty.insert(target.clone(), loc);
                 } else if let Some(&loc) = user_locals.get(target) {
                     asm.store_local(loc);
                 } else {
-                    asm.simple(Opcode::Pop);
+                    return Err(SlateDiag::new(
+                        "E003",
+                        format!("assignment to unknown target `{target}` in direct-PIC handler"),
+                        Span::default(),
+                    ));
                 }
             }
             DefStmt::If {
@@ -520,7 +552,7 @@ fn emit_stmt_seq<S: CodeSymbols>(
             } => {
                 let else_lbl = asm.label();
                 let end_lbl = asm.label();
-                emit_pure_expr(cond, syms, user_locals, dirty, asm);
+                emit_pure_expr(cond, syms, user_locals, dirty, asm)?;
                 asm.jump_if_false(else_lbl);
 
                 let before_then = *active_locals;
@@ -535,7 +567,7 @@ fn emit_stmt_seq<S: CodeSymbols>(
                     &mut then_dirty,
                     active_locals,
                     asm,
-                );
+                )?;
                 while *active_locals > before_then {
                     asm.drop_local();
                     *active_locals -= 1;
@@ -555,7 +587,7 @@ fn emit_stmt_seq<S: CodeSymbols>(
                     &mut else_dirty,
                     active_locals,
                     asm,
-                );
+                )?;
                 while *active_locals > before_else {
                     asm.drop_local();
                     *active_locals -= 1;
@@ -574,7 +606,7 @@ fn emit_stmt_seq<S: CodeSymbols>(
             } => {
                 let else_lbl = asm.label();
                 let end_lbl = asm.label();
-                emit_pure_expr(expr, syms, user_locals, dirty, asm);
+                emit_pure_expr(expr, syms, user_locals, dirty, asm)?;
                 asm.jump_if_none(else_lbl);
                 asm.bind_local();
                 let bound_loc = *active_locals;
@@ -593,7 +625,7 @@ fn emit_stmt_seq<S: CodeSymbols>(
                     &mut then_dirty,
                     active_locals,
                     asm,
-                );
+                )?;
                 while *active_locals > before_then {
                     asm.drop_local();
                     *active_locals -= 1;
@@ -615,7 +647,7 @@ fn emit_stmt_seq<S: CodeSymbols>(
                     &mut else_dirty,
                     active_locals,
                     asm,
-                );
+                )?;
                 while *active_locals > before_else {
                     asm.drop_local();
                     *active_locals -= 1;
@@ -636,7 +668,7 @@ fn emit_stmt_seq<S: CodeSymbols>(
             DefStmt::Send(slot, args) => {
                 if let Some((mut_id, source)) = syms.send_index(slot) {
                     for a in args {
-                        emit_pure_expr(a, syms, user_locals, dirty, asm);
+                        emit_pure_expr(a, syms, user_locals, dirty, asm)?;
                     }
                     let src_id = syms.intern_str(&source);
                     asm.send(exact_plan::MutationsId(mut_id), src_id, args.len() as u16);
@@ -651,7 +683,7 @@ fn emit_stmt_seq<S: CodeSymbols>(
             DefStmt::Emit(event, args) => {
                 if let Some(ev_idx) = syms.event_index(event) {
                     for a in args {
-                        emit_pure_expr(a, syms, user_locals, dirty, asm);
+                        emit_pure_expr(a, syms, user_locals, dirty, asm)?;
                     }
                     asm.emit_event(ev_idx, args.len() as u8);
                 }
@@ -662,6 +694,7 @@ fn emit_stmt_seq<S: CodeSymbols>(
             asm.place(lbl);
         }
     }
+    Ok(())
 }
 
 fn collect_stmt_effects(stmts: &[DefStmt], written: &mut BTreeSet<String>, has_return: &mut bool) {

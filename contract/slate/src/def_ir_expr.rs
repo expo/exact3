@@ -186,6 +186,16 @@ pub(super) fn flatten_styles(
         }
         // Oldest base first -> child last wins (`LLP 1225.000` D4).
         for d in chain.into_iter().rev() {
+            if !d.when_blocks.is_empty() {
+                diags.push(SlateDiag::new(
+                    "E003",
+                    format!(
+                        "direct-PIC lowering does not support `when` blocks inside `style {}`",
+                        d.name
+                    ),
+                    d.span,
+                ));
+            }
             for (k, v, _) in &d.props {
                 let lowered = resolve_style_val(v, design, env, diags);
                 flat.base.insert(k.clone(), lowered);
@@ -367,7 +377,7 @@ pub(super) fn lower_expr(
                 ord,
             )
         }
-        Expr::Call { callee, args, .. } => match callee.as_ref() {
+        Expr::Call { callee, args, span } => match callee.as_ref() {
             Expr::Ident(n, _) if n == "light-dark" && args.len() == 2 => {
                 let a = lower_expr(&args[0], subst, env, diags);
                 let b = lower_expr(&args[1], subst, env, diags);
@@ -401,12 +411,14 @@ pub(super) fn lower_expr(
                 }
                 DefExpr::Call(field.clone(), all_args)
             }
-            _ => DefExpr::Call(
-                String::new(),
-                args.iter()
-                    .map(|a| lower_expr(a, subst, env, diags))
-                    .collect(),
-            ),
+            _ => {
+                diags.push(SlateDiag::new(
+                    "E003",
+                    "direct-PIC lowering does not support dynamic call targets",
+                    *span,
+                ));
+                DefExpr::Null
+            }
         },
         Expr::Index { base, index, .. } => DefExpr::Call(
             "at".into(),
@@ -439,7 +451,14 @@ pub(super) fn lower_expr(
             }
             acc
         }
-        Expr::Lambda { body, .. } => lower_expr(body, subst, env, diags),
+        Expr::Lambda { span, .. } => {
+            diags.push(SlateDiag::new(
+                "E003",
+                "direct-PIC lowering does not support lambda expressions",
+                *span,
+            ));
+            DefExpr::Null
+        }
         Expr::Record { fields, .. } => {
             let ftys: Vec<(String, Ty)> = fields
                 .iter()

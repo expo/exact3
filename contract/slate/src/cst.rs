@@ -9,6 +9,30 @@
 //! - `Option<&mut CstSink>` gives zero CST allocations on headless release compile.
 
 use contract_hir_api::{ModuleId, Span};
+use std::collections::BTreeSet;
+
+/// Single UTF-8 byte-range replacement within a Slate module (`LLP 1230.000` D3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ByteEdit {
+    pub start: u32,
+    pub end: u32,
+    pub text: String,
+}
+
+/// Applicability class matching `exact_diag::Applicability` (`P13`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlateFixApplicability {
+    MachineApplicable,
+    PossiblyWrong,
+}
+
+/// Structured repair suggestion attached to a [`SlateDiag`] (`LLP 1230.000` D3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SlateFix {
+    pub title: String,
+    pub applicability: SlateFixApplicability,
+    pub edits: Vec<ByteEdit>,
+}
 
 /// Structured diagnostic produced by Slate lexing, parsing, HIR checking, or lowering.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -17,6 +41,7 @@ pub struct SlateDiag {
     pub message: String,
     pub span: Span,
     pub fix: Option<String>,
+    pub fixes: Vec<SlateFix>,
 }
 
 impl SlateDiag {
@@ -26,6 +51,7 @@ impl SlateDiag {
             message: message.into(),
             span,
             fix: None,
+            fixes: Vec::new(),
         }
     }
 
@@ -33,12 +59,85 @@ impl SlateDiag {
         self.fix = Some(fix.into());
         self
     }
+
+    pub fn with_machine_fix(
+        mut self,
+        title: impl Into<String>,
+        start: u32,
+        end: u32,
+        text: impl Into<String>,
+    ) -> Self {
+        self.fixes.push(SlateFix {
+            title: title.into(),
+            applicability: SlateFixApplicability::MachineApplicable,
+            edits: vec![ByteEdit {
+                start,
+                end,
+                text: text.into(),
+            }],
+        });
+        self
+    }
+
+    pub fn with_machine_edits(mut self, title: impl Into<String>, edits: Vec<ByteEdit>) -> Self {
+        self.fixes.push(SlateFix {
+            title: title.into(),
+            applicability: SlateFixApplicability::MachineApplicable,
+            edits,
+        });
+        self
+    }
+
+    pub fn with_possible_fix(
+        mut self,
+        title: impl Into<String>,
+        start: u32,
+        end: u32,
+        text: impl Into<String>,
+    ) -> Self {
+        self.fixes.push(SlateFix {
+            title: title.into(),
+            applicability: SlateFixApplicability::PossiblyWrong,
+            edits: vec![ByteEdit {
+                start,
+                end,
+                text: text.into(),
+            }],
+        });
+        self
+    }
+
+    pub fn with_possible_edits(mut self, title: impl Into<String>, edits: Vec<ByteEdit>) -> Self {
+        self.fixes.push(SlateFix {
+            title: title.into(),
+            applicability: SlateFixApplicability::PossiblyWrong,
+            edits,
+        });
+        self
+    }
 }
 
-/// Optional lossless green-token CST sink (`0` allocations when `None`).
+/// Optional lossless green-token CST sink (`0` allocations when `None`, `LLP 1230.000` D1).
 #[derive(Clone, Debug, Default)]
 pub struct CstSink {
     pub tokens: Vec<(TokenKind, String, Span)>,
+    /// Exact byte start offsets of ternary `?` tokens marked during parsing (`LLP 1230.000` D2).
+    pub ternary_questions: BTreeSet<u32>,
+    /// Exact byte start offsets of ternary `:` tokens marked during parsing (`LLP 1230.000` D2).
+    pub ternary_colons: BTreeSet<u32>,
+}
+
+impl CstSink {
+    /// Reconstruct the exact input source bytes by concatenating all recorded leaf tokens.
+    pub fn reconstruct_text(&self) -> String {
+        let mut out = String::new();
+        for (kind, text, _) in &self.tokens {
+            if !matches!(kind, TokenKind::Indent | TokenKind::Dedent | TokenKind::Eof) {
+                out.push_str(text);
+            }
+        }
+        out
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,10 +184,13 @@ pub enum TokenKind {
     Indent,
     Dedent,
     Newline,
+    TriviaSpace,
+    TriviaComment,
+    TriviaNewline,
     Eof,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Token {
     pub(crate) kind: TokenKind,
     pub(crate) text: String,
@@ -100,7 +202,7 @@ pub(crate) struct Token {
 
 // --- Parsed Slate AST (lossless CST front end -> HIR input) ---
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SlateModule {
     pub module: ModuleId,
     pub uses: Vec<UseDecl>,
@@ -119,9 +221,11 @@ pub struct SlateModule {
     pub previews: Vec<PreviewDecl>,
     pub tests: Vec<TestDecl>,
     pub properties: Vec<PropertyDecl>,
+    /// Raw byte spans of unparsed media/decoration blocks preserved verbatim by `format_slate`.
+    pub opaque_blocks: Vec<Span>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct EnumDecl {
     pub exported: bool,
     pub name: String,
@@ -145,14 +249,14 @@ pub enum RefinementPred {
     MaxLength(u32),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct RoutesDecl {
     pub name: String,
     pub items: Vec<RouteItem>,
     pub span: Span,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum RouteItem {
     Route {
         is_tab: bool,
@@ -177,13 +281,13 @@ pub enum RouteItem {
     },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct RouteTarget {
     pub component: String,
     pub args: Vec<(String, Option<Expr>)>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ApiDecl {
     pub name: String,
     pub url: String,
@@ -194,7 +298,7 @@ pub struct ApiDecl {
     pub span: Span,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TaskDecl {
     pub name: String,
     pub mount: bool,
@@ -204,21 +308,21 @@ pub struct TaskDecl {
     pub span: Span,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TestDecl {
     pub name: String,
     pub raw_span: Span,
     pub span: Span,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PropertyDecl {
     pub kind: String,
     pub raw_span: Span,
     pub span: Span,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct UseDecl {
     pub names: Vec<String>,
     pub aliases: Vec<Option<String>>,
@@ -226,7 +330,7 @@ pub struct UseDecl {
     pub span: Span,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TypeDecl {
     pub exported: bool,
     pub name: String,
@@ -248,7 +352,7 @@ pub enum TypeExpr {
     Event(Vec<TypeExpr>),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SourceDecl {
     pub name: String,
     pub params: Vec<(String, TypeExpr)>,
@@ -263,7 +367,7 @@ pub struct SourceDecl {
     pub span: Span,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct CollectionDecl {
     pub name: String,
     pub row_type: String,
@@ -275,7 +379,7 @@ pub struct CollectionDecl {
     pub span: Span,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct StyleDecl {
     pub exported: bool,
     pub name: String,
@@ -287,7 +391,7 @@ pub struct StyleDecl {
     pub span: Span,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ComponentDecl {
     pub exported: bool,
     pub name: String,
@@ -309,7 +413,7 @@ pub struct ComponentDecl {
     pub span: Span,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PropParam {
     pub name: String,
     pub ty: TypeExpr,
@@ -327,7 +431,7 @@ pub enum StateHome {
     Session,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct StateDecl {
     pub home: StateHome,
     pub name: String,
@@ -338,7 +442,7 @@ pub struct StateDecl {
     pub span: Span,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DeriveDecl {
     pub name: String,
     pub ty: Option<TypeExpr>,
@@ -346,7 +450,7 @@ pub struct DeriveDecl {
     pub span: Span,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct LoadDecl {
     pub name: String,
     pub ty: Option<TypeExpr>,
@@ -368,7 +472,7 @@ pub enum SendPolicyKind {
     Parallel(u8),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SendDecl {
     pub name: String,
     pub params: Vec<(String, TypeExpr)>,
@@ -383,7 +487,7 @@ pub struct SendDecl {
     pub span: Span,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DefDecl {
     pub exported: bool,
     pub is_fn: bool,
@@ -395,7 +499,7 @@ pub struct DefDecl {
     pub span: Span,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct OnDecl {
     pub target: String,
     pub kind: String, // "ok", "err", "sent", "settled", "mount", etc.
@@ -404,7 +508,7 @@ pub struct OnDecl {
     pub span: Span,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FragmentDecl {
     pub name: String,
     pub params: Vec<(String, TypeExpr)>,
@@ -412,20 +516,22 @@ pub struct FragmentDecl {
     pub span: Span,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct AssertDecl {
     pub expr: Expr,
     pub span: Span,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PreviewDecl {
     pub name: String,
-    pub raw_span: Span,
+    pub options: Vec<ViewAttr>,
+    pub provides: Vec<(String, Expr, Span)>,
+    pub body: Vec<ViewNode>,
     pub span: Span,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum MatchPattern {
     Wildcard(Span),
     Str(String, Span),
@@ -447,7 +553,7 @@ pub enum MatchPattern {
     Ident(String, Span),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Stmt {
     Let {
         name: String,
@@ -524,14 +630,14 @@ pub enum Stmt {
     },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ViewAttr {
     pub name: String,
     pub value: Expr,
     pub span: Span,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum ViewNode {
     Element {
         tag: String,
@@ -630,7 +736,7 @@ pub enum UnOp {
     Not,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Expr {
     Int(i64, Span),
     Float(f64, Span),
@@ -742,8 +848,7 @@ impl Expr {
     }
 }
 
-/// Lex and parse one Contract Slate source module.
-/// Lex and parse one Contract Slate source module.
+/// Lex and parse one Contract Slate source module (strict fail-closed).
 pub fn parse_module(
     module: ModuleId,
     source: &str,
@@ -754,5 +859,34 @@ pub fn parse_module(
     if !diags.is_empty() {
         return Err(diags);
     }
-    crate::parser::parse_tokens(module, source, tokens)
+    let (parsed, parse_diags, ternary_questions, ternary_colons) =
+        crate::parser::parse_tokens_recovering(module, source, tokens);
+    if let Some(s) = sink.as_deref_mut() {
+        s.ternary_questions = ternary_questions;
+        s.ternary_colons = ternary_colons;
+    }
+    if !parse_diags.is_empty() {
+        return Err(parse_diags);
+    }
+    Ok(parsed)
+}
+
+/// Lex and parse one Contract Slate source module with error recovery (`LLP 1230.000` D1):
+/// continues past recoverable lexical diagnostics so parser diagnostics and best-effort
+/// AST items are both returned on one pass.
+pub fn parse_module_recovering(
+    module: ModuleId,
+    source: &str,
+    mut sink: Option<&mut CstSink>,
+) -> (SlateModule, Vec<SlateDiag>) {
+    let mut diags = Vec::new();
+    let tokens = crate::lexer::lex(module, source, &mut sink, &mut diags);
+    let (parsed, parse_diags, ternary_questions, ternary_colons) =
+        crate::parser::parse_tokens_recovering(module, source, tokens);
+    if let Some(s) = sink.as_deref_mut() {
+        s.ternary_questions = ternary_questions;
+        s.ternary_colons = ternary_colons;
+    }
+    diags.extend(parse_diags);
+    (parsed, diags)
 }

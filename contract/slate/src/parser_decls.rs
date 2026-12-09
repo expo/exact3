@@ -752,14 +752,18 @@ impl Parser<'_> {
             } else if self.eat_kw("when") {
                 when_gate = Some(self.parse_expr());
             } else if self.eat_kw("key") {
+                let key_end = self.tokens[self.pos - 1].span.end;
                 if !self.eat(TokenKind::Eq) {
+                    let next_span = self.peek().span;
                     self.diags.push(
-                        SlateDiag::new(
-                            "S016",
-                            "expected `=` after `key` (`key=...`)",
-                            self.peek().span,
-                        )
-                        .with_fix("write `key=...`"),
+                        SlateDiag::new("S016", "expected `=` after `key` (`key=...`)", next_span)
+                            .with_fix("write `key=...`")
+                            .with_machine_fix(
+                                "Insert `=` after `key`",
+                                key_end,
+                                next_span.start,
+                                "=",
+                            ),
                     );
                 }
                 key = Some(self.parse_expr());
@@ -809,6 +813,55 @@ impl Parser<'_> {
             stmts,
             span,
         })
+    }
+
+    pub(crate) fn parse_preview_decl(&mut self) -> PreviewDecl {
+        let span = self.bump().span; // `preview`
+        let name = if self.peek().kind == TokenKind::Str {
+            self.bump().text
+        } else {
+            String::new()
+        };
+        let options = if self.peek().kind == TokenKind::LParen {
+            self.parse_view_attr_list(false)
+        } else {
+            Vec::new()
+        };
+        self.expect(TokenKind::Colon, "`:` after preview header");
+        let mut provides = Vec::new();
+        let mut body = Vec::new();
+        if self.expect_indented_block_start("preview body") {
+            while self.peek().kind != TokenKind::Dedent && self.peek().kind != TokenKind::Eof {
+                self.skip_newlines();
+                if self.peek().kind == TokenKind::Dedent {
+                    break;
+                }
+                let before = self.pos;
+                if self.eat(TokenKind::SlashDash) {
+                    self.skip_slashdash();
+                    continue;
+                }
+                if self.peek().kind == TokenKind::Ident
+                    && self.peek().text == "provide"
+                    && self.peek_at(1).kind == TokenKind::Colon
+                {
+                    provides.extend(self.parse_provide_block());
+                } else {
+                    body.push(self.parse_view_node());
+                }
+                if self.pos == before {
+                    self.bump();
+                }
+            }
+            self.eat(TokenKind::Dedent);
+        }
+        PreviewDecl {
+            name,
+            options,
+            provides,
+            body,
+            span,
+        }
     }
 
     pub(crate) fn parse_refinement_pred(&mut self) -> RefinementPred {

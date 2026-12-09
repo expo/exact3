@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 pub mod a11y;
+mod ast_eq;
 pub mod cst;
 pub mod def_ir;
 pub mod emit;
@@ -20,16 +21,20 @@ mod lexer;
 mod parser;
 mod parser_body;
 mod parser_decls;
+mod parser_expr;
 mod parser_interp;
 pub mod props_table;
 pub mod session;
 pub mod ssa;
 
 pub use contract_hir_api as hir_api;
-pub use cst::{parse_module, CstSink, SlateDiag, SlateModule};
+pub use cst::{
+    parse_module, parse_module_recovering, ByteEdit, CstSink, SlateDiag, SlateFix,
+    SlateFixApplicability, SlateModule,
+};
 pub use def_ir::{lower_hir_to_def_ir, DefIrProgram, MAX_FRAGMENT_INLINE_NODES};
 pub use emit::emit_format7_plan;
-pub use fmt::format_slate;
+pub use fmt::{format_slate, verify_formatted_ast, verify_token_equivalence};
 pub use hir::{check_modules, check_no_holes, HirProgram};
 pub use lean_oracle::{eval_hir_handler, print_lean_from_hir, verify_hir_vs_plan_turn};
 pub use session::{BuildStats, CompilerSession};

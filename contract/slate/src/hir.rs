@@ -107,15 +107,30 @@ pub fn check_modules(
     let mut global_sources = BTreeMap::<String, (Vec<Ty>, Ty)>::new();
     let mut global_collections = BTreeMap::<String, Ty>::new();
     let mut global_styles = BTreeMap::<String, StyleDecl>::new();
+    let mut global_module_decls = BTreeMap::<String, Ty>::new();
     let mut total_mount_hooks = 0usize;
 
     for path in &order {
         let m = &modules[path];
         ordered_modules.push(m.clone());
         check_routes(&m.routes, &mut diags);
+        for r in &m.routes {
+            global_module_decls.insert(r.name.clone(), Ty::Unit);
+        }
+        for (tname, _, _) in &m.tokens {
+            global_module_decls.insert(tname.clone(), Ty::Color);
+        }
+        for (tname, _, _) in &m.theme {
+            global_module_decls.insert(tname.clone(), Ty::Color);
+        }
         for t in &m.types {
             if let TypeExpr::Sum(variants) = &t.body {
                 check_sum_variants_homogeneous(&t.name, variants, t.span, &mut diags);
+                for v in variants {
+                    if let SumVariant::Tag { name, .. } = v {
+                        global_module_decls.insert(name.clone(), Ty::Named(t.name.clone()));
+                    }
+                }
                 global_sums.insert(t.name.clone(), variants.clone());
                 global_types.insert(t.name.clone(), Ty::Named(t.name.clone()));
             } else {
@@ -124,6 +139,11 @@ pub fn check_modules(
         }
         for e in &m.enums {
             check_sum_variants_homogeneous(&e.name, &e.variants, e.span, &mut diags);
+            for v in &e.variants {
+                if let SumVariant::Tag { name, .. } = v {
+                    global_module_decls.insert(name.clone(), Ty::Named(e.name.clone()));
+                }
+            }
             global_sums.insert(e.name.clone(), e.variants.clone());
             global_types.insert(e.name.clone(), Ty::Named(e.name.clone()));
         }
@@ -134,9 +154,11 @@ pub fn check_modules(
                 .map(|(_, ty)| resolve_type_expr(ty, &global_types))
                 .collect();
             let ret = resolve_type_expr(&s.ret, &global_types);
+            global_module_decls.insert(s.name.clone(), ret.clone());
             global_sources.insert(s.name.clone(), (params, ret));
         }
         for api in &m.apis {
+            global_module_decls.insert(api.name.clone(), Ty::Unit);
             for s in &api.sources {
                 let params: Vec<Ty> = s
                     .params
@@ -220,6 +242,8 @@ pub fn check_modules(
                 &global_fns,
                 &global_sources,
                 &global_collections,
+                &global_styles,
+                &global_module_decls,
                 design,
                 &mut design_outputs,
                 &mut all_holes,
@@ -254,6 +278,7 @@ pub fn check_modules(
                 &global_collections,
                 &global_comp_ifaces,
                 &global_styles,
+                &global_module_decls,
                 design,
                 &mut design_outputs,
                 &mut all_holes,
@@ -388,6 +413,9 @@ struct CheckCtx<'a> {
     fns: &'a BTreeMap<String, (Vec<Ty>, Ty)>,
     sources: &'a BTreeMap<String, (Vec<Ty>, Ty)>,
     collections: &'a BTreeMap<String, Ty>,
+    styles: &'a BTreeMap<String, StyleDecl>,
+    comp_styles: BTreeSet<String>,
+    module_decls: &'a BTreeMap<String, Ty>,
     in_pure_fn: bool,
     expected_return: Option<Ty>,
     props: BTreeMap<String, (u32, Ty)>,
@@ -470,6 +498,8 @@ fn check_pure_fn(
     global_fns: &BTreeMap<String, (Vec<Ty>, Ty)>,
     global_sources: &BTreeMap<String, (Vec<Ty>, Ty)>,
     global_collections: &BTreeMap<String, Ty>,
+    global_styles: &BTreeMap<String, StyleDecl>,
+    global_module_decls: &BTreeMap<String, Ty>,
     design: &DesignInput,
     design_outputs: &mut DesignOutputs,
     holes: &mut Vec<HirHole>,
@@ -482,6 +512,9 @@ fn check_pure_fn(
         fns: global_fns,
         sources: global_sources,
         collections: global_collections,
+        styles: global_styles,
+        comp_styles: BTreeSet::new(),
+        module_decls: global_module_decls,
         in_pure_fn: true,
         expected_return: expected_ret,
         props: BTreeMap::new(),
@@ -520,18 +553,23 @@ fn check_component(
     global_sources: &BTreeMap<String, (Vec<Ty>, Ty)>,
     global_collections: &BTreeMap<String, Ty>,
     callee_ifaces: &BTreeMap<String, ComponentInterface>,
-    _global_styles: &BTreeMap<String, StyleDecl>,
+    global_styles: &BTreeMap<String, StyleDecl>,
+    global_module_decls: &BTreeMap<String, Ty>,
     design: &DesignInput,
     design_outputs: &mut DesignOutputs,
     holes: &mut Vec<HirHole>,
     diags: &mut Vec<SlateDiag>,
 ) -> HirComponent {
+    let comp_styles: BTreeSet<String> = comp.styles.iter().map(|s| s.name.clone()).collect();
     let mut ctx = CheckCtx {
         types: global_types,
         sums: global_sums,
         fns: global_fns,
         sources: global_sources,
         collections: global_collections,
+        styles: global_styles,
+        comp_styles,
+        module_decls: global_module_decls,
         in_pure_fn: false,
         expected_return: None,
         props: BTreeMap::new(),

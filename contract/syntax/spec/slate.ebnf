@@ -386,7 +386,8 @@ TypedParam    ::= Ident ":" TypeExpr ("where" RefinementPred)?
 (* Previews, Asserts, Tests, Assets, Properties                              *)
 (* ========================================================================= *)
 
-PreviewDecl   ::= "preview" StringLit? ":" NEWLINE INDENT ViewNode+ DEDENT
+PreviewDecl   ::= "preview" StringLit? ("(" ViewAttrList ")")? ":" NEWLINE INDENT (ProvideBlock | ViewNode)+ DEDENT
+ProvideBlock  ::= "provide" ":" NEWLINE INDENT (Ident "=" Expr NEWLINE)+ DEDENT
 AssertDecl    ::= "assert" Expr NEWLINE
 TestDecl      ::= "test" StringLit ":" NEWLINE INDENT TestStep+ DEDENT
 MediaAssetDecl ::= ("font" | "sound" | "keyframes" | "color-profile" | "theme" | "atom" | "decoration") RawBlock

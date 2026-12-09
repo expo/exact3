@@ -72,44 +72,147 @@ impl<'a> CheckCtx<'a> {
         if let Some((_, ret)) = self.fns.get(name) {
             return (ret.clone(), Resolution::Builtin(name.to_string()));
         }
+        if self.comp_styles.contains(name) || self.styles.contains_key(name) {
+            return (Ty::Style, Resolution::Builtin(name.to_string()));
+        }
+        if let Some(ty) = self.module_decls.get(name) {
+            return (ty.clone(), Resolution::Builtin(name.to_string()));
+        }
+        if let Some(ty) = self.types.get(name) {
+            return (ty.clone(), Resolution::Builtin(name.to_string()));
+        }
         if self.design.tokens.contains_key(name) {
             return (Ty::Color, Resolution::Builtin(name.to_string()));
         }
-        if matches!(
-            name,
-            "env"
-                | "props"
-                | "Color"
-                | "light-dark"
-                | "IntToFloat"
-                | "truncToInt"
-                | "roundToInt"
-                | "floorToInt"
-                | "round"
-                | "floor"
-                | "ceil"
-                | "min"
-                | "max"
-                | "abs"
-                | "clamp"
-                | "trim"
-                | "t"
-                | "formatId"
-                | "parseId"
-                | "performanceNow"
-                | "exactTime"
-                | "exactAccount"
-                | "exactSignIn"
-                | "exactSignOut"
-                | "empty"
-                | "isEmpty"
-                | "alpha"
-                | "scalarOrder"
-                | "localeOrder"
-        ) {
+        if name.starts_with("parseId<")
+            || exact_plan::Stdlib::from_name(name).is_some()
+            || matches!(
+                name,
+                "env"
+                    | "props"
+                    | "nav"
+                    | "route"
+                    | "account"
+                    | "Color"
+                    | "light-dark"
+                    | "IntToFloat"
+                    | "truncToInt"
+                    | "roundToInt"
+                    | "floorToInt"
+                    | "round"
+                    | "floor"
+                    | "ceil"
+                    | "min"
+                    | "max"
+                    | "abs"
+                    | "clamp"
+                    | "sin"
+                    | "cos"
+                    | "trim"
+                    | "t"
+                    | "formatId"
+                    | "parseId"
+                    | "toString"
+                    | "toLowerCase"
+                    | "toUpperCase"
+                    | "toFixed"
+                    | "join"
+                    | "slice"
+                    | "includes"
+                    | "startsWith"
+                    | "endsWith"
+                    | "indexOf"
+                    | "lastIndexOf"
+                    | "parseInt"
+                    | "parseFloat"
+                    | "parseNumber"
+                    | "performanceNow"
+                    | "exactTime"
+                    | "exactAccount"
+                    | "exactSignIn"
+                    | "exactSignOut"
+                    | "empty"
+                    | "isEmpty"
+                    | "alpha"
+                    | "scalarOrder"
+                    | "localeOrder"
+                    | "some"
+                    | "none"
+                    | "ok"
+                    | "err"
+            )
+        {
             return (Ty::Unit, Resolution::Builtin(name.to_string()));
         }
         (Ty::Unit, Resolution::Unresolved)
+    }
+
+    fn best_ident_suggestion(&self, needle: &str) -> Option<String> {
+        let mut best_dist = 3usize;
+        let mut best: Option<String> = None;
+        let mut tied = false;
+        let mut consider = |cand: &str| {
+            let d = levenshtein(needle, cand);
+            if d == 0 || d > 2 {
+                return;
+            }
+            if d < best_dist {
+                best_dist = d;
+                best = Some(cand.to_string());
+                tied = false;
+            } else if d == best_dist && best.as_deref() != Some(cand) {
+                tied = true;
+            }
+        };
+        for scope in &self.locals {
+            for k in scope.keys() {
+                consider(k);
+            }
+        }
+        for k in self.props.keys() {
+            consider(k);
+        }
+        for k in self.states.keys() {
+            consider(k);
+        }
+        for k in self.derives.keys() {
+            consider(k);
+        }
+        for k in self.injects.keys() {
+            consider(k);
+        }
+        for k in self.loads.keys() {
+            consider(k);
+        }
+        for k in self.sends.keys() {
+            consider(k);
+        }
+        for k in self.defs.keys() {
+            consider(k);
+        }
+        for k in self.events.keys() {
+            consider(k);
+        }
+        for k in self.fns.keys() {
+            consider(k);
+        }
+        for k in self.collections.keys() {
+            consider(k);
+        }
+        for k in self.styles.keys() {
+            consider(k);
+        }
+        for k in &self.comp_styles {
+            consider(k);
+        }
+        for k in self.module_decls.keys() {
+            consider(k);
+        }
+        if tied {
+            None
+        } else {
+            best
+        }
     }
 
     pub(super) fn is_resolved_collection(&self, name: &str) -> bool {
@@ -338,6 +441,24 @@ impl<'a> CheckCtx<'a> {
                     self.design_outputs.used_tokens.insert(name.clone());
                 }
                 let (mut ty, res) = self.lookup(name);
+                if matches!(res, Resolution::Unresolved) {
+                    let mut diag = SlateDiag::new(
+                        "H030",
+                        format!("unbound identifier `{name}` (`LLP 1230.001` D1)"),
+                        *span,
+                    );
+                    if let Some(suggestion) = self.best_ident_suggestion(name) {
+                        diag = diag
+                            .with_fix(format!("did you mean `{suggestion}`?"))
+                            .with_possible_fix(
+                                format!("Replace `{name}` with `{suggestion}`"),
+                                span.start,
+                                span.end,
+                                suggestion,
+                            );
+                    }
+                    self.diags.push(diag);
+                }
                 if !allow_handle {
                     if let Resolution::Load(_) = res {
                         if let Some(meta) = self.loads.get(name).cloned() {
@@ -407,14 +528,35 @@ impl<'a> CheckCtx<'a> {
                             } else if (lt == Ty::Int && rt == Ty::Float)
                                 || (lt == Ty::Float && rt == Ty::Int)
                             {
-                                self.diags.push(
-                                    SlateDiag::new(
-                                        "H020",
-                                        "cannot compare `int` and `float` implicitly; convert with `IntToFloat(...)` (`LLP 1229.005` D1.2)",
-                                        *span,
-                                    )
-                                    .with_fix("wrap the `int` operand in `IntToFloat(...)`"),
-                                );
+                                let int_sp = if lt == Ty::Int {
+                                    left.span()
+                                } else {
+                                    right.span()
+                                };
+                                let mut diag = SlateDiag::new(
+                                    "H020",
+                                    "cannot compare `int` and `float` implicitly; convert with `IntToFloat(...)` (`LLP 1229.005` D1.2)",
+                                    *span,
+                                )
+                                .with_fix("wrap the `int` operand in `IntToFloat(...)`");
+                                if int_sp.end > int_sp.start {
+                                    diag = diag.with_possible_edits(
+                                        "Wrap `int` operand in `IntToFloat(...)`",
+                                        vec![
+                                            crate::cst::ByteEdit {
+                                                start: int_sp.start,
+                                                end: int_sp.start,
+                                                text: "IntToFloat(".into(),
+                                            },
+                                            crate::cst::ByteEdit {
+                                                start: int_sp.end,
+                                                end: int_sp.end,
+                                                text: ")".into(),
+                                            },
+                                        ],
+                                    );
+                                }
+                                self.diags.push(diag);
                             }
                             Ty::Bool
                         }
@@ -424,14 +566,35 @@ impl<'a> CheckCtx<'a> {
                             if (lt == Ty::Int && rt == Ty::Float)
                                 || (lt == Ty::Float && rt == Ty::Int)
                             {
-                                self.diags.push(
-                                    SlateDiag::new(
-                                        "H020",
-                                        "cannot mix `int` and `float` implicitly; convert with `IntToFloat(...)` (`LLP 1229.001` D3.2)",
-                                        *span,
-                                    )
-                                    .with_fix("wrap the `int` operand in `IntToFloat(...)`"),
-                                );
+                                let int_sp = if lt == Ty::Int {
+                                    left.span()
+                                } else {
+                                    right.span()
+                                };
+                                let mut diag = SlateDiag::new(
+                                    "H020",
+                                    "cannot mix `int` and `float` implicitly; convert with `IntToFloat(...)` (`LLP 1229.001` D3.2)",
+                                    *span,
+                                )
+                                .with_fix("wrap the `int` operand in `IntToFloat(...)`");
+                                if int_sp.end > int_sp.start {
+                                    diag = diag.with_possible_edits(
+                                        "Wrap `int` operand in `IntToFloat(...)`",
+                                        vec![
+                                            crate::cst::ByteEdit {
+                                                start: int_sp.start,
+                                                end: int_sp.start,
+                                                text: "IntToFloat(".into(),
+                                            },
+                                            crate::cst::ByteEdit {
+                                                start: int_sp.end,
+                                                end: int_sp.end,
+                                                text: ")".into(),
+                                            },
+                                        ],
+                                    );
+                                }
+                                self.diags.push(diag);
                                 Ty::Float
                             } else if lt == Ty::Float || rt == Ty::Float {
                                 Ty::Float
@@ -597,14 +760,22 @@ impl<'a> CheckCtx<'a> {
         span: Span,
     ) -> Ty {
         if *bt == Ty::Str && field == "length" {
-            self.diags.push(
-                SlateDiag::new(
-                    "H018",
-                    "bare `string.length` is removed in Slate v1; use `.scalars` (Unicode scalars), `.utf16Length`, or `.utf8Bytes` (`LLP 1229.001` D3.1)",
-                    span,
-                )
-                .with_fix("replace `.length` with `.scalars` (or `.utf16Length` at host/IME seams)"),
-            );
+            let mut diag = SlateDiag::new(
+                "H018",
+                "bare `string.length` is removed in Slate v1; use `.scalars` (Unicode scalars), `.utf16Length`, or `.utf8Bytes` (`LLP 1229.001` D3.1)",
+                span,
+            )
+            .with_fix("replace `.length` with `.scalars` (or `.utf16Length` at host/IME seams)");
+            let field_len = "length".len() as u32;
+            if span.end >= span.start + field_len {
+                diag = diag.with_machine_fix(
+                    "Replace `.length` with `.scalars`",
+                    span.end - field_len,
+                    span.end,
+                    "scalars",
+                );
+            }
+            self.diags.push(diag);
             return Ty::Int;
         }
         if let Ty::Load(inner) = bt {
@@ -957,4 +1128,20 @@ impl<'a> CheckCtx<'a> {
         }
         Ty::Unit
     }
+}
+
+fn levenshtein(a: &str, b: &str) -> usize {
+    let ac: Vec<char> = a.chars().collect();
+    let bc: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=bc.len()).collect();
+    let mut curr = vec![0usize; bc.len() + 1];
+    for (i, &ca) in ac.iter().enumerate() {
+        curr[0] = i + 1;
+        for (j, &cb) in bc.iter().enumerate() {
+            let cost = usize::from(ca != cb);
+            curr[j + 1] = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    prev[bc.len()]
 }

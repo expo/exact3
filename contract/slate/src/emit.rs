@@ -64,7 +64,7 @@ fn emit_root_only_plan(comp: &DefIrComponent) -> Result<Plan, Vec<SlateDiag>> {
         &mut ty_map,
         &mut code_pool,
         false,
-    );
+    )?;
 
     plan.code = Cow::Owned(code_pool);
     plan.slots = root.slots;
@@ -115,7 +115,7 @@ fn emit_pic_multi_component_plan(ir: &DefIrProgram) -> Result<Plan, Vec<SlateDia
         &mut ty_map,
         &mut root_code,
         true,
-    );
+    )?;
     root.code = root_code;
 
     let mut child_defs = Vec::with_capacity(ir.components.len() - 1);
@@ -130,7 +130,7 @@ fn emit_pic_multi_component_plan(ir: &DefIrProgram) -> Result<Plan, Vec<SlateDia
             &mut ty_map,
             &mut def_code,
             true,
-        );
+        )?;
         art.code = def_code;
         child_defs.push(art);
     }
@@ -177,7 +177,7 @@ pub fn emit_cached_pic_def(
     plan: &mut Plan,
     str_map: &mut BTreeMap<String, StrId>,
     ty_map: &mut BTreeMap<Ty, TypesId>,
-) -> EmittedPicDef {
+) -> Result<EmittedPicDef, Vec<SlateDiag>> {
     let mut code = Vec::new();
     let (mut art, intern_log, import_targets) = emit_single_def(
         comp,
@@ -188,13 +188,13 @@ pub fn emit_cached_pic_def(
         ty_map,
         &mut code,
         true,
-    );
+    )?;
     art.code = code;
-    EmittedPicDef {
+    Ok(EmittedPicDef {
         artifact: art,
         intern_log,
         import_targets,
-    }
+    })
 }
 
 /// Replay a cached def's global intern events and refresh its PIC `imports` global targets
@@ -330,9 +330,20 @@ struct DefEmitter<'a> {
     active_params: BTreeMap<String, u16>,
     item_stack: Vec<(String, Option<String>)>,
     pending_writes: Vec<u32>,
+    diags: Vec<SlateDiag>,
 }
 
 impl<'a> DefEmitter<'a> {
+    fn emit_expr(&mut self, expr: &DefExpr) -> Asm {
+        let empty_locals = BTreeMap::new();
+        let empty_dirty = BTreeMap::new();
+        let mut asm = Asm::new();
+        if let Err(d) = emit_pure_expr(expr, self, &empty_locals, &empty_dirty, &mut asm) {
+            self.diags.push(d);
+            return Asm::new();
+        }
+        asm
+    }
     fn push_code_bytes(&mut self, bytes: Vec<u8>) -> Code {
         if let Some(&c) = self.code_dedup.get(&bytes) {
             return c;
@@ -499,7 +510,7 @@ fn emit_single_def(
     ty_map: &mut BTreeMap<Ty, TypesId>,
     code: &mut Vec<u8>,
     is_pic: bool,
-) -> (PicDefArtifact, Vec<InternEvent>, Vec<SymbolicImport>) {
+) -> Result<(PicDefArtifact, Vec<InternEvent>, Vec<SymbolicImport>), Vec<SlateDiag>> {
     let mut em = DefEmitter {
         def_id,
         plan,
@@ -542,6 +553,7 @@ fn emit_single_def(
         active_params: BTreeMap::new(),
         item_stack: Vec::new(),
         pending_writes: Vec::new(),
+        diags: Vec::new(),
     };
 
     // 1. Pre-register state slots.
@@ -550,13 +562,10 @@ fn emit_single_def(
     }
 
     // 2. Emit slots.
-    let empty_locals = BTreeMap::new();
-    let empty_dirty = BTreeMap::new();
     for (st, ty, init_expr) in &comp.states {
         let name = em.ref_str(&st.name);
         let ty_id = em.ref_ty(ty);
-        let mut asm = Asm::new();
-        emit_pure_expr(init_expr, &mut em, &empty_locals, &empty_dirty, &mut asm);
+        let asm = em.emit_expr(init_expr);
         let init = em.push_asm(asm);
         em.art.slots.push(SlotsRow {
             name,
@@ -627,8 +636,7 @@ fn emit_single_def(
         let did = em.art.derives.len() as u32;
         let name = em.ref_str(&drv.name);
         let ty_id = em.ref_ty(ty);
-        let mut asm = Asm::new();
-        emit_pure_expr(expr, &mut em, &empty_locals, &empty_dirty, &mut asm);
+        let asm = em.emit_expr(expr);
         let body = em.push_asm(asm);
         em.art.derives.push(DerivesRow {
             name,
@@ -653,8 +661,7 @@ fn emit_single_def(
             let gname = format!("__guard_disabled_{}", def.name);
             let name = em.ref_str(&gname);
             let ty_id = em.ref_ty(&Ty::Bool);
-            let mut asm = Asm::new();
-            emit_pure_expr(guard, &mut em, &empty_locals, &empty_dirty, &mut asm);
+            let mut asm = em.emit_expr(guard);
             asm.simple(Opcode::Not);
             let body = em.push_asm(asm);
             em.art.derives.push(DerivesRow {
@@ -688,7 +695,13 @@ fn emit_single_def(
         }
         let p_len = em.art.params.len() as u32 - p_start;
         em.pending_writes.clear();
-        let body_asm = emit_handler_body(&def.body, &mut em);
+        let body_asm = match emit_handler_body(&def.body, &mut em) {
+            Ok(a) => a,
+            Err(d) => {
+                em.diags.push(d);
+                Asm::new()
+            }
+        };
         let body = em.push_asm(body_asm);
         let w_start = em.art.writes.len() as u32;
         let writes: Vec<u32> = std::mem::take(&mut em.pending_writes);
@@ -728,12 +741,13 @@ fn emit_single_def(
         em.import_targets = targets;
     }
 
-    (em.art, em.intern_log, em.import_targets)
+    if !em.diags.is_empty() {
+        return Err(em.diags);
+    }
+    Ok((em.art, em.intern_log, em.import_targets))
 }
 
 fn collect_with_style_provider_derives(nodes: &[DefViewNode], em: &mut DefEmitter<'_>) {
-    let empty_locals = BTreeMap::new();
-    let empty_dirty = BTreeMap::new();
     for node in nodes {
         match node {
             DefViewNode::WithStyleContext { styles, body } => {
@@ -743,8 +757,7 @@ fn collect_with_style_provider_derives(nodes: &[DefViewNode], em: &mut DefEmitte
                     if let Some(cid) = inherited_style_context_id(prop_name) {
                         let did = em.art.derives.len() as u32;
                         let dname = em.ref_str(&format!("__with_style_{prop_name}_{did}"));
-                        let mut asm = Asm::new();
-                        emit_pure_expr(expr, em, &empty_locals, &empty_dirty, &mut asm);
+                        let asm = em.emit_expr(expr);
                         let body_code = em.push_asm(asm);
                         em.art.derives.push(DerivesRow {
                             name: dname,
@@ -786,8 +799,6 @@ fn collect_with_style_provider_derives(nodes: &[DefViewNode], em: &mut DefEmitte
 }
 
 fn emit_view_node(node: &DefViewNode, em: &mut DefEmitter<'_>, is_root_elem: bool) {
-    let empty_locals = BTreeMap::new();
-    let empty_dirty = BTreeMap::new();
     match node {
         DefViewNode::Element {
             tag,
@@ -813,8 +824,7 @@ fn emit_view_node(node: &DefViewNode, em: &mut DefEmitter<'_>, is_root_elem: boo
                 });
             }
             if let Some(txt) = inline_text {
-                let mut a = Asm::new();
-                emit_pure_expr(txt, em, &empty_locals, &empty_dirty, &mut a);
+                let a = em.emit_expr(txt);
                 let expr = em.push_asm(a);
                 let positional_prop = match tag.as_str() {
                     "image" | "img" => PropId::ImageSource,
@@ -847,8 +857,7 @@ fn emit_view_node(node: &DefViewNode, em: &mut DefEmitter<'_>, is_root_elem: boo
                             if let Some(&aid) = em.action_indices.get(callee) {
                                 let a_start = em.art.args.len() as u32;
                                 for arg in args {
-                                    let mut a = Asm::new();
-                                    emit_pure_expr(arg, em, &empty_locals, &empty_dirty, &mut a);
+                                    let a = em.emit_expr(arg);
                                     let expr = em.push_asm(a);
                                     em.art.args.push(ArgsRow { expr });
                                 }
@@ -869,8 +878,7 @@ fn emit_view_node(node: &DefViewNode, em: &mut DefEmitter<'_>, is_root_elem: boo
                 }
                 if let Some(pid) = lookup_prop_id(name) {
                     authored_props.insert(pid as u16);
-                    let mut a = Asm::new();
-                    emit_pure_expr(value, em, &empty_locals, &empty_dirty, &mut a);
+                    let a = em.emit_expr(value);
                     let expr = em.push_asm(a);
                     em.art.bindings.push(BindingsRow {
                         kind: BindingKind::Prop,
@@ -880,8 +888,7 @@ fn emit_view_node(node: &DefViewNode, em: &mut DefEmitter<'_>, is_root_elem: boo
                     });
                 } else if let Some(sid) = lookup_style_id(name) {
                     authored_styles.insert(sid as u16);
-                    let mut a = Asm::new();
-                    emit_pure_expr(value, em, &empty_locals, &empty_dirty, &mut a);
+                    let a = em.emit_expr(value);
                     let expr = em.push_asm(a);
                     em.art.bindings.push(BindingsRow {
                         kind: BindingKind::Style,
@@ -1030,8 +1037,7 @@ fn emit_view_node(node: &DefViewNode, em: &mut DefEmitter<'_>, is_root_elem: boo
                 let lb_start = em.art.bindings.len() as u32;
                 for (sname, sval) in props {
                     if let Some(sid) = lookup_style_id(sname) {
-                        let mut a = Asm::new();
-                        emit_pure_expr(sval, em, &empty_locals, &empty_dirty, &mut a);
+                        let a = em.emit_expr(sval);
                         let expr = em.push_asm(a);
                         em.art.bindings.push(BindingsRow {
                             kind: BindingKind::Style,
@@ -1075,8 +1081,7 @@ fn emit_view_node(node: &DefViewNode, em: &mut DefEmitter<'_>, is_root_elem: boo
             let def_ref = em.ref_def(target_def_name);
             let a_start = em.art.args.len() as u32;
             for (_, val) in args {
-                let mut a = Asm::new();
-                emit_pure_expr(val, em, &empty_locals, &empty_dirty, &mut a);
+                let a = em.emit_expr(val);
                 let expr = em.push_asm(a);
                 em.art.args.push(ArgsRow { expr });
             }
@@ -1151,8 +1156,7 @@ fn emit_view_node(node: &DefViewNode, em: &mut DefEmitter<'_>, is_root_elem: boo
             then_children,
             else_children,
         } => {
-            let mut subj_asm = Asm::new();
-            emit_pure_expr(cond, em, &empty_locals, &empty_dirty, &mut subj_asm);
+            let subj_asm = em.emit_expr(cond);
             let subject = em.push_asm(subj_asm);
             let mut unit_asm = Asm::new();
             unit_asm.simple(Opcode::Unit);
@@ -1210,12 +1214,10 @@ fn emit_view_node(node: &DefViewNode, em: &mut DefEmitter<'_>, is_root_elem: boo
             body,
             ..
         } => {
-            let mut list_asm = Asm::new();
-            emit_pure_expr(list, em, &empty_locals, &empty_dirty, &mut list_asm);
+            let list_asm = em.emit_expr(list);
             let subject = em.push_asm(list_asm);
             em.item_stack.push((item.clone(), index.clone()));
-            let mut key_asm = Asm::new();
-            emit_pure_expr(key, em, &empty_locals, &empty_dirty, &mut key_asm);
+            let key_asm = em.emit_expr(key);
             let key_code = em.push_asm(key_asm);
             let rid = em.art.regions.len() as u32;
             em.art.regions.push(RegionsRow {
@@ -1253,8 +1255,7 @@ fn emit_view_node(node: &DefViewNode, em: &mut DefEmitter<'_>, is_root_elem: boo
         } => {
             let p_start = em.art.args.len() as u32;
             for (_, pe) in params {
-                let mut a = Asm::new();
-                emit_pure_expr(pe, em, &empty_locals, &empty_dirty, &mut a);
+                let a = em.emit_expr(pe);
                 let expr = em.push_asm(a);
                 em.art.args.push(ArgsRow { expr });
             }

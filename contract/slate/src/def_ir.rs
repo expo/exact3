@@ -626,7 +626,12 @@ fn lower_view_nodes(
                 let mut flat_attrs = Vec::new();
                 let mut looks = BTreeMap::new();
                 let mut authored_inherited = BTreeMap::<String, DefExpr>::new();
-                for ViewAttr { name, value, .. } in attrs {
+                for ViewAttr {
+                    name,
+                    value,
+                    span: attr_span,
+                } in attrs
+                {
                     if name == "style" {
                         if let Expr::Ident(sname, _) = value {
                             if let Some(st) = ctx.styles.get(sname) {
@@ -648,6 +653,12 @@ fn lower_view_nodes(
                                 continue;
                             }
                         }
+                        ctx.diags.push(SlateDiag::new(
+                            "E003",
+                            "direct-PIC lowering requires `style=` to reference a single declared style name",
+                            *attr_span,
+                        ));
+                        continue;
                     }
                     // Guard-derived `disabled` / `readOnly` (`LLP 1225.000` D3).
                     let val = lower_expr(value, &local_subst, ctx.env, ctx.diags);

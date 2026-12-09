@@ -71,6 +71,7 @@ pub mod root;
 mod shape_schema;
 mod slate_bridge;
 mod slate_desugar;
+mod slate_edits;
 pub use retained::{check_path_reusing, retention_build, Check, Kept, Retained, Stop};
 pub use slate_bridge::format_if_slate;
 mod properties;

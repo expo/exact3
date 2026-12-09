@@ -38,9 +38,15 @@ fn function_line(f: &Function, over: &BTreeMap<&str, &str>) -> String {
     if let Some(text) = words.filter(|t| !t.starts_with('(')) {
         return (*text).to_owned();
     }
-    let row = &f.rows[0];
-    let call = row.call.replace('`', "");
     let signature = f.signature.as_deref().unwrap_or_default();
+    let Some(row) = f.rows.first() else {
+        let mut line = signature.to_owned();
+        if let Some(text) = words {
+            line += &format!("  {text}");
+        }
+        return line;
+    };
+    let call = row.call.replace('`', "");
     let mut result = signature
         .rsplit_once(" -> ")
         .map_or("", |(_, r)| r)
@@ -419,6 +425,15 @@ mod tests {
         let path = dir.join("app.contract");
         let mut failures = Vec::new();
         for body in &blocks {
+            if let Err(diags) =
+                contract_slate::parse_module(contract_slate::hir_api::ModuleId(0), body, None)
+            {
+                failures.extend(
+                    diags
+                        .iter()
+                        .map(|d| format!("slate [{}] {}", d.code, d.message)),
+                );
+            }
             std::fs::write(&path, body).unwrap();
             let (compiled, warnings) = contract::compile_path_all_warned(&path, false);
             if let Err(all) = compiled {
@@ -434,22 +449,28 @@ mod tests {
         assert!(failures.is_empty(), "{failures:#?}");
     }
 
-    /// The lines of a `how` snippet as a whole app: the card shows the lines
+    /// The lines of a Slate v1 `how` snippet as a whole app: the card shows the lines
     /// that teach, and this puts the frame back. A top-level line opening
-    /// `routes`, `shape`, `fn` or `use` stays at the file's level; `state`,
-    /// `action`, `resource`, `mutation`, `task` and `derive` go in the
-    /// component; any other is the view (one root, else a `column`'s children).
+    /// `routes`, `type`, `fn`, `use`, `api`, `source`, `collection`, `style`, `enum`,
+    /// `assert`, or `preview` stays at the file's level; `state`, `def`, `on`, `load`,
+    /// `send`, `task`, `derive`, `provide`, `inject`, `fragment`, or `chrome` go in the
+    /// component; any other is the view (one root, else a `column:`'s children).
     fn framed(code: &str) -> String {
         let (mut file, mut body, mut view) = (String::new(), String::new(), Vec::new());
-        let (mut roots, mut at, mut brace_depth) = (0usize, 0usize, 0i32);
+        let (mut roots, mut at) = (0usize, 0usize);
         for line in code.lines().filter(|l| !l.trim().is_empty()) {
             let trimmed = line.trim_start();
-            if brace_depth == 0 && !line.starts_with(' ') && !trimmed.starts_with('}') {
-                at = match trimmed.split([' ', '(', '{']).next().unwrap_or_default() {
-                    "routes" | "shape" | "fn" | "use" | "api" | "app" | "assert" | "preview"
-                    | "style" | "enum" | "source" => 0,
-                    "state" | "action" | "resource" | "mutation" | "task" | "derive" | "query"
-                    | "fragment" | "chrome" => 1,
+            if !line.starts_with(' ') && !trimmed.starts_with('}') {
+                at = match trimmed
+                    .split([' ', '(', ':', '{'])
+                    .next()
+                    .unwrap_or_default()
+                {
+                    "routes" | "type" | "shape" | "fn" | "use" | "api" | "app" | "assert"
+                    | "preview" | "style" | "enum" | "source" | "collection" => 0,
+                    "state" | "persist" | "session" | "url" | "entry" | "def" | "on" | "load"
+                    | "send" | "action" | "resource" | "mutation" | "task" | "derive" | "query"
+                    | "provide" | "inject" | "fragment" | "chrome" => 1,
                     _ => {
                         roots += 1;
                         2
@@ -461,43 +482,18 @@ mod tests {
                 1 => body += &format!("  {line}\n"),
                 _ => view.push(line),
             }
-            for ch in line.chars() {
-                match ch {
-                    '{' => brace_depth += 1,
-                    '}' => brace_depth = (brace_depth - 1).max(0),
-                    _ => {}
-                }
-            }
         }
-        let uses_braces = code.contains('{');
-        let shown = if uses_braces {
-            match roots {
-                0 => "    text(\"-\")\n".to_owned(),
-                1 => view.iter().map(|l| format!("    {l}\n")).collect(),
-                _ => format!(
-                    "    column {{\n{}    }}\n",
-                    view.iter()
-                        .map(|l| format!("      {l}\n"))
-                        .collect::<String>()
-                ),
-            }
-        } else {
-            match roots {
-                0 => "    text \"-\"\n".to_owned(),
-                1 => view.iter().map(|l| format!("    {l}\n")).collect(),
-                _ => format!(
-                    "    column\n{}",
-                    view.iter()
-                        .map(|l| format!("      {l}\n"))
-                        .collect::<String>()
-                ),
-            }
+        let shown = match roots {
+            0 => "    text \"-\"\n".to_owned(),
+            1 => view.iter().map(|l| format!("    {l}\n")).collect(),
+            _ => format!(
+                "    column:\n{}",
+                view.iter()
+                    .map(|l| format!("      {l}\n"))
+                    .collect::<String>()
+            ),
         };
-        if uses_braces {
-            format!("{file}\ncomponent App {{\n{body}  view {{\n{shown}  }}\n}}\n")
-        } else {
-            format!("{file}\ncomponent App\n{body}  view\n{shown}")
-        }
+        format!("{file}\ncomponent App:\n{body}  view:\n{shown}")
     }
 
     /// Check that the snippet compiles and has only its expected warnings.
@@ -540,6 +536,15 @@ mod tests {
             match h.kind.as_str() {
                 "contract" => {
                     let app = framed(&h.code);
+                    if let Err(diags) = contract_slate::parse_module(
+                        contract_slate::hir_api::ModuleId(0),
+                        &app,
+                        None,
+                    ) {
+                        failures.extend(diags.iter().map(|d| {
+                            format!("`{}` slate [{}] {}\n{app}", h.title, d.code, d.message)
+                        }));
+                    }
                     let list_warnings = usize::from(matches!(
                         h.title.as_str(),
                         "reading and writing data" | "a dated record"

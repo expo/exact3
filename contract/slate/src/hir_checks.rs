@@ -8,7 +8,7 @@
 //! - Table-driven capability closure without substring heuristics (`LLP 1229.001` D4.3).
 
 use crate::cst::{
-    ComponentDecl, DefDecl, Expr, MatchPattern, OnDecl, RouteItem, RoutesDecl, SlateDiag,
+    BinOp, ComponentDecl, DefDecl, Expr, MatchPattern, OnDecl, RouteItem, RoutesDecl, SlateDiag,
     SlateModule, Stmt, SumVariant, TypeExpr, UnOp, ViewNode,
 };
 use crate::props_table::is_inherited_style_prop;
@@ -388,32 +388,105 @@ pub fn check_redundant_send_pending_guard(def: &DefDecl, diags: &mut Vec<SlateDi
     if started.is_empty() {
         return;
     }
+    fn is_redundant_pending(
+        expr: &Expr,
+        started: &BTreeSet<String>,
+    ) -> Option<(String, String, Span)> {
+        if let Expr::Unary {
+            op: UnOp::Not,
+            expr: inner,
+            span,
+        } = expr
+        {
+            if let Expr::Field { base, field, .. } = inner.as_ref() {
+                if matches!(field.as_str(), "pending" | "busy") {
+                    if let Expr::Ident(sname, _) = base.as_ref() {
+                        if started.contains(sname) {
+                            return Some((sname.clone(), field.clone(), *span));
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+    fn emit_h023(
+        diags: &mut Vec<SlateDiag>,
+        sname: &str,
+        field: &str,
+        def_name: &str,
+        span: Span,
+        edit: Option<(u32, u32, &str)>,
+    ) {
+        let mut diag = SlateDiag::new(
+            "H023",
+            format!(
+                "redundant `!{sname}.{field}` in `when` guard of `def {def_name}` which starts `{sname}`; Slate automatically withdraws controls at send capacity (`!{sname}.at_capacity`)"
+            ),
+            span,
+        )
+        .with_fix(format!("remove `!{sname}.{field}` from the `when` guard"));
+        if let Some((start, end, rep)) = edit {
+            diag = diag.with_possible_fix(
+                format!("Remove redundant `!{sname}.{field}` from `when` guard"),
+                start,
+                end,
+                rep,
+            );
+        }
+        diags.push(diag);
+    }
     fn scan(expr: &Expr, started: &BTreeSet<String>, def_name: &str, diags: &mut Vec<SlateDiag>) {
         match expr {
+            Expr::Binary {
+                op: BinOp::And,
+                left,
+                right,
+                ..
+            } => {
+                if let Some((s, f, sp)) = is_redundant_pending(left, started) {
+                    emit_h023(
+                        diags,
+                        &s,
+                        &f,
+                        def_name,
+                        sp,
+                        Some((sp.start, right.span().start, "")),
+                    );
+                } else {
+                    scan(left, started, def_name, diags);
+                }
+                if let Some((s, f, sp)) = is_redundant_pending(right, started) {
+                    emit_h023(
+                        diags,
+                        &s,
+                        &f,
+                        def_name,
+                        sp,
+                        Some((left.span().end, sp.end, "")),
+                    );
+                } else {
+                    scan(right, started, def_name, diags);
+                }
+            }
             Expr::Unary {
                 op: UnOp::Not,
                 expr: inner,
                 span,
             } => {
-                if let Expr::Field { base, field, .. } = inner.as_ref() {
-                    if matches!(field.as_str(), "pending" | "busy") {
-                        if let Expr::Ident(sname, _) = base.as_ref() {
-                            if started.contains(sname) {
-                                diags.push(
-                                    SlateDiag::new(
-                                        "H023",
-                                        format!(
-                                            "redundant `!{sname}.{field}` in `when` guard of `def {def_name}` which starts `{sname}`; Slate automatically withdraws controls at send capacity (`!{sname}.at_capacity`)"
-                                        ),
-                                        *span,
-                                    )
-                                    .with_fix(format!("remove `!{sname}.{field}` from the `when` guard")),
-                                );
-                            }
-                        }
-                    }
+                if let Some((s, f, sp)) = is_redundant_pending(expr, started) {
+                    emit_h023(
+                        diags,
+                        &s,
+                        &f,
+                        def_name,
+                        sp,
+                        Some((sp.start, sp.end, "true")),
+                    );
+                } else {
+                    let _ = span;
+                    scan(inner, started, def_name, diags);
                 }
-                scan(inner, started, def_name, diags);
             }
             Expr::Binary { left, right, .. } | Expr::Coalesce { left, right, .. } => {
                 scan(left, started, def_name, diags);

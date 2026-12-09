@@ -32,6 +32,9 @@ pub(crate) fn can_compile_direct_pic(path: Option<&Path>, m: &SlateModule) -> bo
         || !m.properties.is_empty()
         || !m.tokens.is_empty()
         || !m.enums.is_empty()
+        || !m.styles.is_empty()
+        || !m.pure_fns.is_empty()
+        || !m.types.is_empty()
     {
         return false;
     }
@@ -63,130 +66,24 @@ pub(crate) fn can_compile_direct_pic(path: Option<&Path>, m: &SlateModule) -> bo
         {
             return false;
         }
-        if view_needs_full_stack(&c.view) {
+        if !component_is_direct_pic_supported(c) {
             return false;
         }
     }
     true
 }
 
-fn view_needs_full_stack(nodes: &[ViewNode]) -> bool {
-    for n in nodes {
-        match n {
-            ViewNode::Element {
-                tag,
-                attrs,
-                children,
-                ..
-            } => {
-                let needs_full_attr = attrs
-                    .iter()
-                    .any(|a| matches!(a.name.as_str(), "font" | "box-shadow" | "shadow"));
-                if needs_full_attr
-                    || matches!(
-                        tag.as_str(),
-                        "svg"
-                            | "path"
-                            | "circle"
-                            | "rect"
-                            | "line"
-                            | "canvas"
-                            | "video"
-                            | "audio"
-                            | "list"
-                            | "scroll"
-                            | "remote-surface"
-                            | "widget-surface"
-                            | "link"
-                            | "time"
-                            | "markdown"
-                            | "outlet"
-                            | "table"
-                            | "iframe"
-                            | "picture"
-                            | "dialog"
-                            | "select"
-                            | "textarea"
-                            | "progress"
-                    )
-                    || view_needs_full_stack(children)
-                {
-                    return true;
-                }
-            }
-            ViewNode::ComponentUse { children, .. }
-            | ViewNode::Chrome { body: children, .. }
-            | ViewNode::WithStyle { body: children, .. } => {
-                if view_needs_full_stack(children) {
-                    return true;
-                }
-            }
-            ViewNode::If {
-                then_children,
-                elif_branches,
-                else_children,
-                ..
-            } => {
-                if view_needs_full_stack(then_children)
-                    || elif_branches.iter().any(|(_, b)| view_needs_full_stack(b))
-                    || view_needs_full_stack(else_children)
-                {
-                    return true;
-                }
-            }
-            ViewNode::IfLet {
-                then_children,
-                else_children,
-                ..
-            } => {
-                if view_needs_full_stack(then_children) || view_needs_full_stack(else_children) {
-                    return true;
-                }
-            }
-            ViewNode::Match { arms, .. } => {
-                if arms.iter().any(|(_, b)| view_needs_full_stack(b)) {
-                    return true;
-                }
-            }
-            ViewNode::For { body, empty, .. } => {
-                if view_needs_full_stack(body) || view_needs_full_stack(empty) {
-                    return true;
-                }
-            }
-            ViewNode::SlotOutlet { fallback, .. } => {
-                if view_needs_full_stack(fallback) {
-                    return true;
-                }
-            }
-            ViewNode::SlotFill { body, .. } => {
-                if view_needs_full_stack(body) {
-                    return true;
-                }
-            }
-            ViewNode::Let { .. } | ViewNode::Hole(_) => {}
-        }
-    }
-    false
-}
-
-/// Parse canonical Slate v1 source into a validated `contract_syntax::File` with spans remapped
-/// back to exact authored Slate lines and byte columns.
-pub(crate) fn parse_slate_to_syntax_file(
-    src: &str,
-    source_id: u32,
-    file_path: Option<&Path>,
-) -> Result<File, Vec<CompileError>> {
-    let m = contract_slate::parse_module(ModuleId(source_id), src, None).map_err(|diags| {
-        diags
-            .iter()
-            .map(|d| slate_diag_to_error(d, src, source_id, file_path))
-            .collect::<Vec<_>>()
-    })?;
-
-    // Enforce Slate v1 strict static checks before lowering to `contract_syntax::File`.
+/// Enforce Slate v1 strict per-module static checks (`H010..H026`, `H031`).
+pub(crate) fn run_slate_static_checks(m: &SlateModule) -> Vec<SlateDiag> {
     let mut diags = Vec::new();
     check_routes(&m.routes, &mut diags);
+    for st in &m.styles {
+        check_style_when_blocks(st, &mut diags);
+    }
     for comp in &m.components {
+        for st in &comp.styles {
+            check_style_when_blocks(st, &mut diags);
+        }
         for s in &comp.states {
             check_bounded_list_init(s.ty.as_ref(), &s.init, s.span, &mut diags);
         }
@@ -204,6 +101,26 @@ pub(crate) fn parse_slate_to_syntax_file(
         check_handler_optimistic_reads(comp, &opt_slots, &mut diags);
         walk_with_style_checks(&comp.view, &mut diags);
     }
+    diags
+}
+
+/// Parse canonical Slate v1 source into a validated `contract_syntax::File` with spans remapped
+/// back to exact authored Slate lines and byte columns.
+pub(crate) fn parse_slate_to_syntax_file(
+    src: &str,
+    source_id: u32,
+    file_path: Option<&Path>,
+) -> Result<File, Vec<CompileError>> {
+    let (m, parse_diags) = contract_slate::parse_module_recovering(ModuleId(source_id), src, None);
+    if !parse_diags.is_empty() {
+        return Err(parse_diags
+            .iter()
+            .map(|d| slate_diag_to_error(d, src, source_id, file_path))
+            .collect());
+    }
+
+    // Enforce Slate v1 strict static checks before lowering to `contract_syntax::File`.
+    let diags = run_slate_static_checks(&m);
     if !diags.is_empty() {
         return Err(diags
             .iter()
@@ -414,6 +331,7 @@ impl<'a> Emitter<'a> {
     }
 }
 
+#[derive(Default)]
 struct CompCtx {
     loads: BTreeSet<String>,
     sends: BTreeMap<String, SendDecl>,
@@ -600,9 +518,9 @@ fn desugar_module(m: &SlateModule, orig_src: &str) -> (String, Vec<u32>) {
         emit_component(&mut em, comp, nav_name.as_deref());
     }
 
-    // 11. `preview`, `test`, `properties` (preserving exact blocks cleanly)
+    // 11. `preview` (typed AST), `test`, `properties`
     for p in &m.previews {
-        emit_raw_block_preview(&mut em, orig_src, p.raw_span);
+        emit_preview_decl(&mut em, p);
     }
     for t in &m.tests {
         emit_raw_test_or_prop(&mut em, orig_src, t.raw_span);
@@ -809,12 +727,23 @@ fn emit_style_decl(em: &mut Emitter<'_>, st: &StyleDecl, indent: usize) {
     }
     header.push_str(" {");
     em.push_line(ln, indent, &header);
+
+    // Collect `when env.scheme == "dark"|"light"` literal color folds onto base props (`LLP 1230.001` D2).
+    let scheme_folds = collect_scheme_folds(st);
     for (pk, pv, psp) in &st.props {
-        em.push_line(
-            em.line_of(psp.start),
-            indent + 1,
-            &format!("{pk}={}", emit_expr_plain(pv, true)),
-        );
+        if let Some(folded) = scheme_folds.get(pk) {
+            em.push_line(
+                em.line_of(psp.start),
+                indent + 1,
+                &format!("{pk}=\"{}\"", escape_str(folded)),
+            );
+        } else {
+            em.push_line(
+                em.line_of(psp.start),
+                indent + 1,
+                &format!("{pk}={}", emit_expr_plain(pv, true)),
+            );
+        }
     }
     for (state_name, props) in &st.states {
         let prefix = if state_name == "placeholder" {
@@ -832,16 +761,18 @@ fn emit_style_decl(em: &mut Emitter<'_>, st: &StyleDecl, indent: usize) {
         }
         em.push_line(ln, indent + 1, "}");
     }
-    for (_, props) in &st.when_blocks {
-        em.push_line(ln, indent + 1, "@media (prefers-reduced-motion: reduce) {");
-        for (pk, pv, psp) in props {
-            em.push_line(
-                em.line_of(psp.start),
-                indent + 2,
-                &format!("{pk}={}", emit_expr_plain(pv, true)),
-            );
+    for (cond, props) in &st.when_blocks {
+        if classify_style_when(cond) == StyleWhenKind::ReducedMotion {
+            em.push_line(ln, indent + 1, "@media (prefers-reduced-motion: reduce) {");
+            for (pk, pv, psp) in props {
+                em.push_line(
+                    em.line_of(psp.start),
+                    indent + 2,
+                    &format!("{pk}={}", emit_expr_plain(pv, true)),
+                );
+            }
+            em.push_line(ln, indent + 1, "}");
         }
-        em.push_line(ln, indent + 1, "}");
     }
     em.push_line(ln, indent, "}");
 }
