@@ -252,10 +252,15 @@ extension SessionView: UINavigationControllerDelegate, UIAdaptivePresentationCon
         nav.modalPresentationStyle = .fullScreen
       default:
         nav.modalPresentationStyle = .pageSheet
-        if let sheet = nav.sheetPresentationController {
-          sheet.detents =
-            self.routeDetents[item.entries.first?.route ?? 0] ?? [.medium(), .large()]
-          sheet.prefersGrabberVisible = true
+        if let sheet = nav.sheetPresentationController, registered == nil {
+          let rootEntry = item.entries.first
+          let route = rootEntry?.route ?? 0
+          let detents =
+            self.routeDetents[route]
+            ?? self.declaredRouteDetents(route, visit: rootEntry?.visit ?? 0)
+            ?? [.medium(), .large()]
+          sheet.detents = detents
+          sheet.prefersGrabberVisible = detents.count > 1
         }
       }
       nav.presentationController?.delegate = self
