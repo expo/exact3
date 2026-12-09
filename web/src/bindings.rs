@@ -12,7 +12,7 @@ pub(crate) mod stops;
 pub(crate) mod styles;
 
 pub(crate) fn length(binding: &exact_plan::BindingsRow) -> bool {
-    use crate::projection::styles::{Disposition, Printer, disposition};
+    use crate::projection::styles::{disposition, Disposition, Printer};
     binding.kind == exact_plan::BindingKind::Style
         && exact_kernel::StyleId::from_bit(binding.id.into())
             .is_some_and(|id| disposition(id) == Disposition::Print(Printer::Length))
@@ -217,7 +217,7 @@ pub(crate) const RUNTIME: &str = include_str!("bindings.js");
 // Evaluate a binding proved independent of page inputs. Some plans keep derives
 // in settled slots, so their pure bodies are pulled from the same VM on demand.
 pub(crate) fn constant_value(plan: &Plan, code: Code) -> Option<exact_plan::Value> {
-    use exact_core_eval::{Scope, Step, Trap, lower, run};
+    use exact_core_eval::{lower, run, Scope, Step, Trap};
     use exact_plan::SlotsId;
 
     struct Derives<'a> {

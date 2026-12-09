@@ -1066,12 +1066,21 @@ fn lower_checked(
                         .ok_or("send arguments")?;
                     let args: Vec<_> = stack.split_off(n).into_iter().map(|a| a.js).collect();
                     let name = plan.str(exact_plan::StrId(i.args[1] as u32));
-                    let source = plan
-                        .fetches
-                        .iter()
-                        .position(|f| plan.str(plan.sources[f.source.0 as usize].name) == name)
-                        .ok_or("mutation needs a declared source")?;
-                    statements.push_str(&format!("send({id},{source},[{}]);", args.join(",")));
+                    if let Some((ext, op)) = plan.facts.modules.operation(name) {
+                        statements.push_str(&format!(
+                            "moduleSend({id},{},{},[{}]);",
+                            quote(ext),
+                            quote(op),
+                            args.join(",")
+                        ));
+                    } else {
+                        let source = plan
+                            .fetches
+                            .iter()
+                            .position(|f| plan.str(plan.sources[f.source.0 as usize].name) == name)
+                            .ok_or("mutation needs a declared source")?;
+                        statements.push_str(&format!("send({id},{source},[{}]);", args.join(",")));
+                    }
                     None
                 }
                 Opcode::LoadResource => Some(entry(format!("resources[{id}].value"), false)),

@@ -241,6 +241,7 @@ pub(crate) fn admit(
             live && plan.resources.iter().any(|r| {
                 !crate::resource::sources::platform(plan, r)
                     && !crate::world::resource(plan, r)
+                    && !crate::modules::resource(plan, r)
                     && !plan.fetches.iter().any(|f| {
                         plan.str(plan.sources[f.source.0 as usize].name) == plan.str(r.source)
                     })
@@ -256,7 +257,11 @@ pub(crate) fn admit(
             None,
         ),
         (!plan.sequences.is_empty(), "a sequence clock", None),
-        (!plan.module_events.is_empty(), "a module event", None),
+        (
+            !plan.module_events.is_empty() && !plan.facts.modules.enabled(),
+            "a module event",
+            None,
+        ),
         (
             unsupported_surface.is_some(),
             "a drawing surface",

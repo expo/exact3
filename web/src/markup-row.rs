@@ -2,9 +2,9 @@
 use super::{parse, text_binding, Content};
 use crate::{census::Census, expr::Scope, plan::Plan};
 use contract_syntax::{Component, Expr, File, Node, Span};
+use exact_core_engine::DevStyleSnapshot;
 use exact_plan::bytecode::{instructions, Instruction};
 use exact_plan::{ArmsId, BindingsRow, Code, NodesId, Opcode, RegionKind, RegionsId, Value};
-use exact_core_engine::DevStyleSnapshot;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},

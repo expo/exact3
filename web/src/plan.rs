@@ -97,6 +97,7 @@ pub(crate) struct Facts {
     pub(crate) early_input: OnceCell<std::rc::Rc<crate::control::admission::Admission>>,
     pub(crate) drawings: crate::drawing::Drawings,
     pub(crate) worlds: crate::world::Worlds,
+    pub(crate) modules: crate::modules::Modules,
     pub(crate) development: bool,
     pub(crate) id_declarations: OnceCell<crate::projection::props::idref::Declarations>,
     pub(crate) dialog_copies:
@@ -285,10 +286,7 @@ impl<'p> Plan<'p> {
         }
     }
 
-    pub(crate) fn boot(
-        &self,
-        url: &str,
-    ) -> Result<DevStyleSnapshot, Box<exact_diag::Diagnostic>> {
+    pub(crate) fn boot(&self, url: &str) -> Result<DevStyleSnapshot, Box<exact_diag::Diagnostic>> {
         let fresh = RouterCache::default();
         let cache = self.router_cache.unwrap_or(&fresh);
         #[cfg(test)]

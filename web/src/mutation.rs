@@ -684,6 +684,7 @@ pub(crate) fn script(
         runtime
     };
     js.push_str(&crate::world::runtime(plan));
+    js.push_str(&crate::modules::runtime(plan));
     js.push_str(&runtime);
     if plan.facts.cold_region.is_none() || plan.facts.view_each.get() {
         let each = crate::resource::RUNTIME
@@ -1170,7 +1171,7 @@ pub(crate) fn script(
             && !crate::projection::nodes::controlled(plan)
             && !focus
             && !platform
-            && !plan.facts.worlds.enabled()
+            && !crate::world::active_surface_runtime(plan)
             && !routed
         {
             js.push_str(if development {

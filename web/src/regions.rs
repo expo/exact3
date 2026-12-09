@@ -1,7 +1,7 @@
 //! Cold scalar regions and route templates share the existing emitted session.
 use crate::{active, census::Census, plan::Plan, projection, resource};
-use exact_plan::{Code, Opcode, RegionKind, Stdlib, Value};
 use exact_core_engine::DevStyleSnapshot;
+use exact_plan::{Code, Opcode, RegionKind, Stdlib, Value};
 use std::collections::{BTreeMap, BTreeSet};
 #[path = "region_cold.rs"]
 mod cold;

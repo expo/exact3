@@ -1,6 +1,6 @@
 //! Primary pointer presentation is a stylesheet; executable reads use the viewport carrier.
 use crate::{plan::Plan, projection::styles};
-use exact_core_eval::{Scope, Step, Trap, lower as lower_eval, run};
+use exact_core_eval::{lower as lower_eval, run, Scope, Step, Trap};
 use exact_kernel::{NodeType, PropId, StyleId};
 use exact_plan::asm::Asm;
 use exact_plan::{

@@ -1,6 +1,6 @@
 //! Evaluate a length only after proving that every input is fixed at build time.
 use crate::{bindings::fixed_slot, plan::Plan};
-use exact_core_eval::{Scope, Step, Trap, lower, run};
+use exact_core_eval::{lower, run, Scope, Step, Trap};
 use exact_plan::{Code, Opcode, SlotsId, Stdlib, Value};
 use std::collections::HashSet;
 

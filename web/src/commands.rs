@@ -105,6 +105,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                 "setScheme" => seen.scheme = true,
                 "openWindow" => seen.open_window = true,
                 "postMessage" if plan.facts.worlds.enabled() => seen.post_message = true,
+                _ if plan.facts.modules.has_operation(name) => {}
                 _ => {
                     seen.browser = true;
                     seen.dialog |= name == "showModal";
@@ -218,6 +219,14 @@ pub(crate) fn lower(
             return Err("postMessage needs a command string and a surface target".into());
         };
         return Ok(format!("worldPost({text},{target});"));
+    }
+    if let Some((ext, op)) = plan.facts.modules.operation(name) {
+        return Ok(format!(
+            "moduleCommand({},{},[{}]);",
+            crate::resource::quote(ext),
+            crate::resource::quote(op),
+            args.join(",")
+        ));
     }
     match (name, args) {
         ("focus", [id]) => {

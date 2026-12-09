@@ -1,8 +1,8 @@
 //! The request started by the document is handed to the first accepted turn.
 use crate::{active, mutation, plan::Plan, regions, resource::quote, resource::sources};
+use exact_core_engine::DevStyleSnapshot;
 use exact_plan::launch_set::{Launch as Term, LaunchSet};
 use exact_plan::{RenderPolicy, TypeKind, Value};
-use exact_core_engine::DevStyleSnapshot;
 use std::collections::BTreeSet;
 
 pub(crate) fn attach_launch(startup: bool) -> String {

@@ -95,7 +95,10 @@ impl Worlds {
     }
 }
 
-/// Whether `row` is an `exactSurface("<world>")` resource answered by a declared world.
+/// Emit a combined runtime check for skipping quiet cold-action opening when worlds or modules are active.
+pub(crate) fn active_surface_runtime(plan: &Plan) -> bool {
+    plan.facts.worlds.enabled() || plan.facts.modules.enabled()
+}
 pub(crate) fn resource(plan: &Plan, row: &ResourcesRow) -> bool {
     plan.facts.worlds.enabled()
         && plan.str(row.source) == exact_plan_analysis::surface_record::SOURCE

@@ -107,6 +107,7 @@ grow = [
   [120, "Migrate pure-import web/src expression evaluation and helper modules off exact-runner onto exact-core-eval, exact-data-seam, exact-plan-analysis, and exact-plan-kernel-helpers (LLP 1230 Wave 5C-2a)."],
   [925, "Relocate static publication server (`web/serve/`) out of `host/web/` and `host/web-js/` onto `web/` (LLP 1239 D1)."],
   [460, "Admit opt-in embedded game world surfaces (`worlds`, `canvas surface=world()`, `exactSurface`, `postMessage`) in `exact-static-web` at 0 B default cost and migrate `apps/plant-life/web/` off `host/web-js/build.mjs` (LLP 1239 D2)."],
+  [480, "Add pay-for-use Beta native-module web host binding (`web/src/modules.{rs,js}`) at 0 B default cost and migrate keyboard web-host suite off `host/web-js/` (LLP 1239 D3)."],
 ]
 
 [[piece]]

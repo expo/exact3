@@ -290,6 +290,7 @@ pub(crate) fn project_plan<'p>(
     plan.facts.development = census.development;
     plan.facts.drawings = census.drawings.clone();
     plan.facts.worlds = census.worlds.clone();
+    plan.facts.modules = census.modules.clone();
     plan.facts
         .authored_tab_keys
         .clone_from(&census.authored_tab_keys);
