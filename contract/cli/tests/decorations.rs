@@ -54,8 +54,11 @@ component App
 "##
     );
     let plan = contract::compile(&source).unwrap();
-    let entry = contract::web_linked(&plan, &serde_json::json!({}));
-    assert!(entry.contains("shadows"), "{entry}");
+    let uses = exact_plan_kernel_helpers::uses::uses(&plan);
+    assert!(
+        uses.has(exact_plan_kernel_helpers::uses::Capability::Shadows),
+        "{uses:?}"
+    );
     let mut runner = boot(&source);
     let first = prop(&runner, "editor", PropId::Decorations);
     assert_eq!(

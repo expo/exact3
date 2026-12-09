@@ -115,7 +115,7 @@ mod preload;
 use contract_lower::CaptureSites;
 pub use logic::{
     apple_linked, linux_entry, native_storage_constructor, rust_entry, rust_entry_naming,
-    web_linked, web_rust_mode,
+    web_rust_mode,
 };
 pub use manifest::{
     web_auth, Activity, AuthManifest, CapturedManifest, Configuration, Manifest, Parameter,

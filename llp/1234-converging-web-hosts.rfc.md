@@ -35,7 +35,7 @@ Shipping `exact-cli` and `session/web/` have zero dependencies on `exact-web`, `
 | **Embedded 3D world HUD (`LLP 1225.003`)** | `apps/plant-life/web/build.mjs` spawns `host/web-js/build.mjs`; `world-bridge.mjs` binds `globalThis.exact.{gpu,views,surfaceRecord,pendingPosts,pendingSurfaces}`. | Admit opt-in `"worlds"` surfaces (`canvas surface=world()`, `exactSurface`, `postMessage`) in `web/` and switch `apps/plant-life/web/` to `exact-static-web` (D2). |
 | **13 Beta native packages on Web (`LLP 1209.003`)** | All 13 `modules/packages/*/web/*.mjs` adapters export `implementation(context)`; `betapkg_web_browser.test.mjs` already runs standalone, while `modules/packages/keyboard/web/keyboard-host.test.mjs` imports `host/web-js/{modules,rt}.js`. | Add pay-for-use module-package host binding in `web/` and retarget the keyboard host test (D3). |
 | **Composable gestures & drag-to-reorder (`LLP 1215.001`–`1215.004`)** | `host/web-js/motion/` (`exact-web-js-motion` / `motion.wasm`), `host/web-js/motion.js`, `apps/apple-gestures` parity tests. | Relocate `host/web-js/motion/` to `web/motion/` and wire lazy `motion.wasm` admission into `web/` (D4). |
-| **Semantic & painted test oracles** | `semantics/difftest/src/js.rs` + `js/drive.mjs` (`--js`), `painted/tests/{browser.rs,clips.test.mjs}`. | Retarget `difftest --js` and `painted` checks onto `exact-static-web`, prune exact2 scripts from `tools/browser/`, and delete `host/web*` (D5). |
+| **Semantic & painted test oracles** | `semantics/difftest/src/js.rs` + `js/drive.mjs` (`--js`) remain on `host/web-js`; `painted/tests/{browser.rs,clips.test.mjs}` now targets `exact-static-web` directly. | Retarget `difftest --js` onto `exact-static-web`, prune exact2 scripts from `tools/browser/`, and delete `host/web*` (D5). |
 
 ## 2. Coordination Boundary and Non-Goals
 
@@ -71,8 +71,8 @@ Shipping `exact-cli` and `session/web/` have zero dependencies on `exact-web`, `
 
 ### D5. Wave 5 — Oracle Cutover, `tools/browser/` Prune, and Deletion of `host/web*`
 
-1. Retarget `semantics/difftest --js` (`semantics/difftest/src/js.rs`, `js/drive.mjs`) onto `exact-static-web` publications (recording any intentionally unsupported exact2-only features explicitly in `js-differences.toml`) and update `painted/tests/{browser.rs,clips.test.mjs}` to test `exact-static-web` output.
-2. Remove dead exact2 web codegen (`contract::web_linked` in `contract/cli/src/logic.rs` and its `decorations.rs` string check) and exact2-only browser scripts in `tools/browser/` (`agent-web.mjs`, `test.mjs`, `test.test.mjs`, `app-cli.mjs`, `app-server.mjs`, `web-head.mjs`, legacy `WEB_CRATES` entries in `tools.mjs`), keeping `launch.mjs`, `paths.mjs`, `png.mjs`, `cargo.rs`, `app.schema.json`, and active helpers intact.
+1. Retarget `semantics/difftest --js` (`semantics/difftest/src/js.rs`, `js/drive.mjs`) onto `exact-static-web` publications (recording any intentionally unsupported exact2-only features explicitly in `js-differences.toml`); `painted/tests/{browser.rs,clips.test.mjs}` is already migrated onto `exact-static-web`.
+2. Remove exact2-only browser scripts in `tools/browser/` (`agent-web.mjs`, `test.mjs`, `test.test.mjs`, `app-cli.mjs`, `app-server.mjs`, `web-head.mjs`, legacy `WEB_CRATES` entries in `tools.mjs`), keeping `launch.mjs`, `paths.mjs`, `png.mjs`, `cargo.rs`, `app.schema.json`, and active helpers intact (`contract::web_linked` is already removed).
 3. Delete `host/web-js/`, `host/web/`, and `host/web-capabilities/` (~114k LOC removed), clean up `Cargo.toml`, `Cargo.lock`, `copied/web.toml`, `owners.toml`, `pieces.toml`, `loop/tables/units/`, `loop/tables/tool-path-exceptions.toml`, `loop/src/units/fixtures/blocking-baseline.json`, and `LLP 1172.011` `**Governs:**`, and record the last commit holding them in `rules/DEFERRED.md`.
 
 ## 4. Risks and Mitigations
