@@ -5,7 +5,7 @@ import { rolldown } from "rolldown";
 import matrix from "./matrix.toml";
 
 const directory = import.meta.dir;
-const root = resolve(directory, "../..");
+const root = resolve(directory, "../../..");
 const output = resolve(process.argv[2]);
 await mkdir(output, { recursive: true });
 for (const { name, entry } of matrix.bundle) {

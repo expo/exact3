@@ -10,11 +10,11 @@ fuel = 339
 entropy_draws = 0
 template_eligible = true
 burst_calls = 20
-compile_ms = 396.01
-cold_ms = 14.37
-burst_median_ms = 0.61
-burst_max_ms = 14.7
-fresh_median_ms = 22.03
+compile_ms = 241.62
+cold_ms = 9.06
+burst_median_ms = 0.3
+burst_max_ms = 6.82
+fresh_median_ms = 10.13
 
 [[fixture]]
 name = "zod3"
@@ -25,11 +25,11 @@ fuel = 47
 entropy_draws = 0
 template_eligible = true
 burst_calls = 20
-compile_ms = 29.04
-cold_ms = 4.95
-burst_median_ms = 0.18
-burst_max_ms = 4.9
-fresh_median_ms = 6.56
+compile_ms = 17.26
+cold_ms = 2.21
+burst_median_ms = 0.05
+burst_max_ms = 2.19
+fresh_median_ms = 2.61
 
 [[fixture]]
 name = "effect"
@@ -40,11 +40,11 @@ fuel = 23765
 entropy_draws = 4
 template_eligible = false
 burst_calls = 20
-compile_ms = 5364.34
-cold_ms = 144.56
-burst_median_ms = 71.9
-burst_max_ms = 143.9
-fresh_median_ms = 143.02
+compile_ms = 3692.64
+cold_ms = 83.71
+burst_median_ms = 34.85
+burst_max_ms = 69.82
+fresh_median_ms = 123.66
 
 [[fixture]]
 name = "rpc"
@@ -55,11 +55,11 @@ fuel = 8163
 entropy_draws = 3
 template_eligible = false
 burst_calls = 20
-compile_ms = 628.11
-cold_ms = 51.4
-burst_median_ms = 25.45
-burst_max_ms = 52.22
-fresh_median_ms = 50.67
+compile_ms = 861.79
+cold_ms = 29.93
+burst_median_ms = 12.24
+burst_max_ms = 27.29
+fresh_median_ms = 26.46
 
 [[fixture]]
 name = "rest"
@@ -70,26 +70,26 @@ fuel = 1086
 entropy_draws = 0
 template_eligible = true
 burst_calls = 20
-compile_ms = 10.2
-cold_ms = 2.86
-burst_median_ms = 0.11
-burst_max_ms = 2.83
-fresh_median_ms = 2.94
+compile_ms = 8.78
+cold_ms = 1.5
+burst_median_ms = 0.04
+burst_max_ms = 1.38
+fresh_median_ms = 1.21
 
 [[fixture]]
 name = "realtime"
 status = "pass"
 stop = ""
 pumps = 2
-fuel = 2948
+fuel = 2871
 entropy_draws = 0
 template_eligible = true
 burst_calls = 20
-compile_ms = 135.81
-cold_ms = 12.98
-burst_median_ms = 0.66
-burst_max_ms = 13.04
-fresh_median_ms = 18.1
+compile_ms = 110.51
+cold_ms = 8.31
+burst_median_ms = 0.32
+burst_max_ms = 8.31
+fresh_median_ms = 13.09
 
 [[fixture]]
 name = "convex"
@@ -100,26 +100,26 @@ fuel = 2432
 entropy_draws = 32
 template_eligible = true
 burst_calls = 20
-compile_ms = 29.02
-cold_ms = 4.3
-burst_median_ms = 0.31
-burst_max_ms = 4.26
-fresh_median_ms = 4.72
+compile_ms = 26.43
+cold_ms = 2.56
+burst_median_ms = 0.22
+burst_max_ms = 2.48
+fresh_median_ms = 3.36
 
 [[fixture]]
 name = "graphql"
 status = "pass"
 stop = ""
 pumps = 1
-fuel = 1885
+fuel = 1881
 entropy_draws = 0
 template_eligible = true
 burst_calls = 20
-compile_ms = 33.08
-cold_ms = 5.55
-burst_median_ms = 0.26
-burst_max_ms = 5.57
-fresh_median_ms = 6.36
+compile_ms = 28.56
+cold_ms = 4.17
+burst_median_ms = 0.22
+burst_max_ms = 4.88
+fresh_median_ms = 4.57
 
 [[fixture]]
 name = "protobuf"
@@ -145,11 +145,11 @@ fuel = 42
 entropy_draws = 0
 template_eligible = true
 burst_calls = 20
-compile_ms = 36.97
-cold_ms = 5.18
-burst_median_ms = 0.03
-burst_max_ms = 5.17
-fresh_median_ms = 6.91
+compile_ms = 35.38
+cold_ms = 5.82
+burst_median_ms = 0.04
+burst_max_ms = 4.77
+fresh_median_ms = 4.5
 
 [[fixture]]
 name = "markdown"
@@ -160,11 +160,11 @@ fuel = 259
 entropy_draws = 0
 template_eligible = true
 burst_calls = 20
-compile_ms = 20.06
-cold_ms = 5.9
-burst_median_ms = 0.06
-burst_max_ms = 5.86
-fresh_median_ms = 8.7
+compile_ms = 19.12
+cold_ms = 4.71
+burst_median_ms = 0.05
+burst_max_ms = 4.41
+fresh_median_ms = 6.52
 
 [[fixture]]
 name = "query"
@@ -175,11 +175,11 @@ fuel = 80
 entropy_draws = 0
 template_eligible = true
 burst_calls = 20
-compile_ms = 22.1
-cold_ms = 4.51
-burst_median_ms = 0.04
-burst_max_ms = 4.42
-fresh_median_ms = 5.88
+compile_ms = 22.21
+cold_ms = 3.15
+burst_median_ms = 0.03
+burst_max_ms = 4.64
+fresh_median_ms = 3.63
 
 [[fixture]]
 name = "count"
@@ -190,11 +190,11 @@ fuel = 21
 entropy_draws = 0
 template_eligible = true
 burst_calls = 20
-compile_ms = 2.58
-cold_ms = 1.79
+compile_ms = 2.3
+cold_ms = 0.86
 burst_median_ms = 0.01
-burst_max_ms = 1.77
-fresh_median_ms = 1.67
+burst_max_ms = 1.04
+fresh_median_ms = 0.9
 
 [[fixture]]
 name = "bell"
@@ -205,11 +205,11 @@ fuel = 1040
 entropy_draws = 0
 template_eligible = true
 burst_calls = 20
-compile_ms = 2.69
-cold_ms = 1.83
-burst_median_ms = 0.02
-burst_max_ms = 1.83
-fresh_median_ms = 1.75
+compile_ms = 2.46
+cold_ms = 0.84
+burst_median_ms = 0.01
+burst_max_ms = 0.82
+fresh_median_ms = 0.89
 
 [[fixture]]
 name = "tide"
@@ -220,8 +220,8 @@ fuel = 1047
 entropy_draws = 0
 template_eligible = true
 burst_calls = 20
-compile_ms = 2.74
-cold_ms = 1.91
-burst_median_ms = 0.05
-burst_max_ms = 1.9
-fresh_median_ms = 1.83
+compile_ms = 2.37
+cold_ms = 0.87
+burst_median_ms = 0.03
+burst_max_ms = 0.86
+fresh_median_ms = 0.71
