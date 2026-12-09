@@ -63,7 +63,6 @@ impl Scratch {
             ("exact-engine-host", "engine/host"),
             ("exact-kernel", "kernel"),
             ("exact-plan", "plan"),
-            ("exact-runner", "runner"),
             ("exact-scene", "scene"),
         ];
         if !matches!(focus, Focus::Absent) {
@@ -72,6 +71,10 @@ impl Scratch {
         for (name, path) in deps {
             manifest += &format!("{name} = {{ path = {:?} }}\n", self.root.join(path));
         }
+        manifest += &format!(
+            "exact-core-engine = {{ path = {:?}, features = [\"development\"] }}\n",
+            self.root.join("engine/core-engine")
+        );
         manifest += &format!(
             "[patch.crates-io]\ntaffy = {{ path = {:?} }}\n",
             self.root.join("vendor/taffy")

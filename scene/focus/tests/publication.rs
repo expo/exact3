@@ -1,5 +1,4 @@
 use exact_kernel::{Kernel, Op, PropId, PropValue, StyleId, StyleProps, StyleValue};
-use exact_runner::Runner;
 use exact_scene::{Acknowledgement, Facts, Producer};
 use exact_scene_focus::{
     find, Applied, Arrow, Direction, Key, Publication, Publisher, Query, Snapshot, Target,
@@ -23,7 +22,13 @@ fn ack(p: &Publication) -> Acknowledgement {
     Acknowledgement::new(h.session, h.revision, h.generation)
 }
 
-fn page(controls: usize, tabs: usize, selected: usize, vertical: bool, rank: i64) -> Runner<()> {
+fn page(
+    controls: usize,
+    tabs: usize,
+    selected: usize,
+    vertical: bool,
+    rank: i64,
+) -> fixture::Fixture {
     let mut source = format!(
         "component App\n  view\n    column testId=\"outlet\"\n      column testId=\"page\"\n        button \"Rank\" testId=\"rank\" tabindex={rank}\n        row role=\"toolbar\" testId=\"tools\"\n          button \"Before\" testId=\"before\"\n          row role=\"tablist\" testId=\"tabs\" aria-orientation=\"{}\"\n",
         if vertical { "vertical" } else { "horizontal" },
@@ -99,7 +104,7 @@ fn changes(kernel: &Kernel) -> [Vec<Op>; 6] {
     ]
 }
 
-fn initial(runner: &mut Runner<()>) -> (Publisher, Applied, VisitStack, VisitStack) {
+fn initial(runner: &mut fixture::Fixture) -> (Publisher, Applied, VisitStack, VisitStack) {
     let (home, covered) = selected_state(runner.kernel_mut());
     let mut publisher = Publisher::new(7, 1).unwrap();
     let mut applied = Applied::default();
@@ -345,7 +350,6 @@ fn seeded_rebuilding_rank_view_exceeds_the_update_bound() {
 
 #[test]
 fn an_aborted_action_and_a_refused_apply_keep_the_held_projection() {
-    use exact_runner::runner::Event;
     let mut runner = boot(concat!(
         "component App\n",
         "  state rank = 2\n",
@@ -365,7 +369,7 @@ fn an_aborted_action_and_a_refused_apply_keep_the_held_projection() {
     let id = id(runner.kernel(), "rank");
     let owner = key(runner.kernel(), id);
     let epoch = runner.kernel().epoch();
-    assert!(runner.dispatch(id, Event::Press).is_err());
+    assert_eq!(runner.press("rank"), exact_engine_api::Verdict::CommitRefused);
     assert_eq!(runner.kernel().epoch(), epoch);
     assert!(publisher.publish(runner.kernel(), &facts).unwrap().is_none());
     assert_eq!(applied.node(owner).unwrap().tab_index, 2);

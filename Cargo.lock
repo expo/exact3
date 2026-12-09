@@ -1627,7 +1627,6 @@ dependencies = [
  "exact-grants",
  "exact-kernel",
  "exact-plan",
- "exact-runner",
  "getrandom 0.3.4",
  "libc",
  "p256",
@@ -2851,9 +2850,10 @@ name = "exact-scene-focus"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-core-engine",
+ "exact-engine-api",
  "exact-engine-host",
  "exact-kernel",
- "exact-runner",
  "exact-scene",
  "serde",
  "serde_json",
