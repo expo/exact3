@@ -39,6 +39,30 @@ pub fn is_inherited_style_prop(name: &str) -> bool {
     )
 }
 
+/// Closed set of pure color properties where quoted `"light-dark(...)"` strings are refused
+/// in favor of typed `light-dark(c1, c2)` (`LLP 1229.005` D4.4).
+pub fn is_pure_color_prop(name: &str) -> bool {
+    matches!(
+        name,
+        "color"
+            | "background-color"
+            | "border-color"
+            | "border-top-color"
+            | "border-right-color"
+            | "border-bottom-color"
+            | "border-left-color"
+            | "text-decoration-color"
+            | "outline-color"
+            | "stop-color"
+            | "-exact-tint-color"
+            | "fill"
+            | "stroke"
+            | "accent-color"
+            | "caret-color"
+            | "tint"
+    )
+}
+
 /// True iff `name` is a presentation style prop (admitting `#hex` literals and `NumberUnit`s).
 pub fn is_style_prop(name: &str) -> bool {
     lookup_style_id(name).is_some()

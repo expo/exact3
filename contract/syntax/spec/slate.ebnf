@@ -208,15 +208,25 @@ KeyAttr       ::= "key" "=" StringLit
 DeriveDecl    ::= "derive" Ident (":" TypeExpr)? "="
                   (Expr NEWLINE | NEWLINE INDENT Expr NEWLINE DEDENT)
 
-LoadDecl      ::= "load" Ident "=" SourceRef "(" ArgList? ")" ("when" Expr)? "keep"? NEWLINE
+LoadDecl      ::= "load" Ident (":" TypeExpr)? "=" SourceRef "(" ArgList? ")"
+                  ("for" Ident "in" Expr)?
+                  ("when" Expr)?
+                  ("as" "remote" ("X3RS" | "X3WD"))?
+                  "keep"?
+                  ("else" Expr)?
+                  NEWLINE
 
-SendDecl      ::= "send" Ident "(" TypedParamList? ")" "=" SourceRef "(" ArgList? ")"
+(* Source-bound send MUST use `start s(args)`; unbound polymorphic send MUST use `start s = src(args)` (LLP 1229.005 D5.3). *)
+SendDecl      ::= "send" Ident "(" TypedParamList? ")" (":" TypeExpr)? "=" SourceRef "(" ArgList? ")"
                   SendModifier* (":" NEWLINE INDENT SendClause+ DEDENT | NEWLINE)
+                | "send" Ident ":" TypeExpr SendModifier* (":" NEWLINE INDENT SendClause+ DEDENT | NEWLINE)
 SourceRef     ::= Ident ("." Ident)?
 SendModifier  ::= "exclusive"
                 | "latest"
+                | "parallel" ("(" "cap" "=" IntLit ")")?
                 | "queue" ("(" QueueArg ("," QueueArg)* ")")?
                 | "refreshes" Ident ("," Ident)*
+                | "then" Ident
 QueueArg      ::= "cap" "=" IntLit
                 | "key" "=" Expr
 SendClause    ::= "optimistic" ":" NEWLINE INDENT (Ident "=" Expr NEWLINE)+ DEDENT
@@ -254,6 +264,7 @@ HandlerStmt   ::= "let" Ident (":" TypeExpr)? "=" Expr NEWLINE
                   ("else" ":" NEWLINE INDENT HandlerStmt+ DEDENT)?
                 | "match" Expr ":" NEWLINE INDENT HandlerMatchArm+ DEDENT
                 | "start" Ident "(" ArgList? ")" NEWLINE
+                | "start" Ident "=" SourceRef "(" ArgList? ")" NEWLINE
                 | "emit" Ident "(" ArgList? ")" NEWLINE
                 | "go" UpperIdent ("(" ArgList? ")")? NEWLINE
                 | "replace" UpperIdent ("(" ArgList? ")")? NEWLINE
@@ -299,7 +310,12 @@ PropValue     ::= AnchorValue       (* when prop is aria-describedby|aria-labell
                 | Expr              (* structural, event, a11y, and component props *)
 
 AnchorValue   ::= HashWord | Expr   (* supports HashWord inside `? :` and `??` *)
-StyleValue    ::= HexColor | NumberUnit | StyleKeyword | Expr
+StyleValue    ::= HexColor
+                | "light-dark" "(" StyleValue "," StyleValue ")"
+                | NumberUnit
+                | StyleKeyword
+                | "(" StyleValue ")"
+                | Expr
 
 ViewIf        ::= "if" "let" Ident "=" Expr ":" NEWLINE INDENT ViewNode+ DEDENT
                   ("else" ":" NEWLINE INDENT ViewNode+ DEDENT)?
@@ -307,7 +323,8 @@ ViewIf        ::= "if" "let" Ident "=" Expr ":" NEWLINE INDENT ViewNode+ DEDENT
                   ("elif" Expr ":" NEWLINE INDENT ViewNode+ DEDENT)*
                   ("else" ":" NEWLINE INDENT ViewNode+ DEDENT)?
 
-ViewFor       ::= "for" Ident ("," Ident)? "in" Expr "key" "=" Expr ":"
+(* `key = Expr` is mandatory except when iterating a resolved store `collection` declaration (LLP 1229.005 D5.3). *)
+ViewFor       ::= "for" Ident ("," Ident)? "in" Expr ("key" "=" Expr)? ":"
                   NEWLINE INDENT ViewNode+ DEDENT
                   ("empty" ":" NEWLINE INDENT ViewNode+ DEDENT)?
 

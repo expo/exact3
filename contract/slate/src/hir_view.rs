@@ -69,6 +69,9 @@ pub(super) fn check_view_nodes(
                 let mut has_manual_disabled = false;
                 let mut has_manual_readonly = false;
                 for a in attrs {
+                    if is_pure_color_prop(&a.name) {
+                        check_no_quoted_light_dark(&a.value, &a.name, ctx.diags);
+                    }
                     ctx.infer_expr(&a.value, None);
                     if matches!(a.name.as_str(), "press" | "submit" | "input" | "change") {
                         let target_name = match &a.value {
@@ -138,7 +141,7 @@ pub(super) fn check_view_nodes(
                         .map(|(_, t)| t.clone());
                     let actual_ty = ctx.infer_expr(&a.value, expected_prop_ty.as_ref());
                     if let Some(exp) = &expected_prop_ty {
-                        ctx.check_id_compat(
+                        ctx.check_type_compat(
                             exp,
                             &actual_ty,
                             a.span,
@@ -228,8 +231,24 @@ pub(super) fn check_view_nodes(
                 empty,
                 span,
             } => {
+                if key.is_none() {
+                    let is_collection = match list {
+                        Expr::Ident(name, _) => ctx.is_resolved_collection(name),
+                        _ => false,
+                    };
+                    if !is_collection {
+                        ctx.diags.push(
+                            SlateDiag::new(
+                                "H029",
+                                "`for` loop requires `key=...` unless iterating a declared store `collection` (`LLP 1229.005` D5.3)",
+                                *span,
+                            )
+                            .with_fix("add `key=...` to the `for` header"),
+                        );
+                    }
+                }
                 let list_ty = ctx.infer_expr(list, None);
-                let elem_ty = match list_ty {
+                let elem_ty = match ctx.resolve_alias(&list_ty) {
                     Ty::List(inner) => *inner,
                     _ => Ty::Unit,
                 };
@@ -301,12 +320,12 @@ pub(super) fn check_view_nodes(
                 );
             }
             ViewNode::Match { subject, arms, .. } => {
-                let st = ctx.infer_expr(subject, None);
+                let st = ctx.infer_expr_mode(subject, None, true);
                 let pats: Vec<&MatchPattern> = arms.iter().map(|(p, _)| p).collect();
                 check_match_patterns(&st, &pats, ctx.sums, ctx.diags);
                 for (pat, body) in arms {
                     let mut scope = BTreeMap::new();
-                    bind_pattern_vars(pat, &mut scope);
+                    bind_pattern_vars(pat, &st, ctx.sums, ctx.types, &mut scope);
                     ctx.locals.push(scope);
                     check_view_nodes(
                         body,
@@ -332,6 +351,9 @@ pub(super) fn check_view_nodes(
             ViewNode::WithStyle { attrs, body, .. } => {
                 check_with_style_props(node, ctx.diags);
                 for a in attrs {
+                    if is_pure_color_prop(&a.name) {
+                        check_no_quoted_light_dark(&a.value, &a.name, ctx.diags);
+                    }
                     ctx.infer_expr(&a.value, None);
                 }
                 check_view_nodes(

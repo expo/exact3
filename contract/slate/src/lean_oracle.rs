@@ -227,8 +227,8 @@ fn eval_hir_expr(
     locals: &BTreeMap<String, Value>,
 ) -> Result<Value, String> {
     match expr {
-        Expr::Int(n, _) => Ok(Value::Number(*n as f64)),
-        Expr::Float(f, _) => Ok(Value::Number(if *f == 0.0 { 0.0 } else { *f })),
+        Expr::Int(n, _) => Ok(Value::Int(*n)),
+        Expr::Float(f, _) => Ok(Value::Float(if *f == 0.0 { 0.0 } else { *f })),
         Expr::Bool(b, _) => Ok(Value::Bool(*b)),
         Expr::Str(s, _) | Expr::HexColor(s, _) => Ok(Value::str(s)),
         Expr::Null(_) => Ok(Value::Option(None)),
@@ -247,7 +247,11 @@ fn eval_hir_expr(
         Expr::Unary { op, expr, .. } => {
             let v = eval_hir_expr(expr, slot_idx, derives, slots, locals)?;
             match (op, v) {
+                (UnOp::Neg, Value::Int(n)) => exact_plan::numeric::i53_neg(n)
+                    .map(Value::Int)
+                    .ok_or_else(|| "i53 overflow on neg in HIR oracle".into()),
                 (UnOp::Neg, Value::Number(n)) => Ok(Value::Number(if n == 0.0 { 0.0 } else { -n })),
+                (UnOp::Neg, Value::Float(n)) => Ok(Value::Float(if n == 0.0 { 0.0 } else { -n })),
                 (UnOp::Not, Value::Bool(b)) => Ok(Value::Bool(!b)),
                 _ => Err("bad unary operand in HIR oracle".into()),
             }
@@ -258,17 +262,45 @@ fn eval_hir_expr(
             let l = eval_hir_expr(left, slot_idx, derives, slots, locals)?;
             let r = eval_hir_expr(right, slot_idx, derives, slots, locals)?;
             match (op, l, r) {
+                (BinOp::Add, Value::Int(a), Value::Int(b)) => exact_plan::numeric::i53_add(a, b)
+                    .map(Value::Int)
+                    .ok_or_else(|| "i53 overflow on add".into()),
+                (BinOp::Sub, Value::Int(a), Value::Int(b)) => exact_plan::numeric::i53_sub(a, b)
+                    .map(Value::Int)
+                    .ok_or_else(|| "i53 overflow on sub".into()),
+                (BinOp::Mul, Value::Int(a), Value::Int(b)) => exact_plan::numeric::i53_mul(a, b)
+                    .map(Value::Int)
+                    .ok_or_else(|| "i53 overflow on mul".into()),
+                (BinOp::Div, Value::Int(a), Value::Int(b)) => exact_plan::numeric::i53_div(a, b)
+                    .map(Value::Int)
+                    .ok_or_else(|| "i53 div by zero".into()),
+                (BinOp::Rem, Value::Int(a), Value::Int(b)) => exact_plan::numeric::i53_rem(a, b)
+                    .map(Value::Int)
+                    .ok_or_else(|| "i53 rem by zero".into()),
+                (BinOp::Lt, Value::Int(a), Value::Int(b)) => Ok(Value::Bool(a < b)),
+                (BinOp::Le, Value::Int(a), Value::Int(b)) => Ok(Value::Bool(a <= b)),
+                (BinOp::Gt, Value::Int(a), Value::Int(b)) => Ok(Value::Bool(a > b)),
+                (BinOp::Ge, Value::Int(a), Value::Int(b)) => Ok(Value::Bool(a >= b)),
                 (BinOp::Add, Value::Number(a), Value::Number(b)) => Ok(Value::Number(a + b)),
                 (BinOp::Sub, Value::Number(a), Value::Number(b)) => Ok(Value::Number(a - b)),
                 (BinOp::Mul, Value::Number(a), Value::Number(b)) => Ok(Value::Number(a * b)),
                 (BinOp::Div, Value::Number(a), Value::Number(b)) => Ok(Value::Number(a / b)),
                 (BinOp::Rem, Value::Number(a), Value::Number(b)) => Ok(Value::Number(a % b)),
+                (BinOp::Add, Value::Float(a), Value::Float(b)) => Ok(Value::Float(a + b)),
+                (BinOp::Sub, Value::Float(a), Value::Float(b)) => Ok(Value::Float(a - b)),
+                (BinOp::Mul, Value::Float(a), Value::Float(b)) => Ok(Value::Float(a * b)),
+                (BinOp::Div, Value::Float(a), Value::Float(b)) => Ok(Value::Float(a / b)),
+                (BinOp::Rem, Value::Float(a), Value::Float(b)) => Ok(Value::Float(a % b)),
                 (BinOp::Eq, a, b) => Ok(Value::Bool(a == b)),
                 (BinOp::Ne, a, b) => Ok(Value::Bool(a != b)),
                 (BinOp::Lt, Value::Number(a), Value::Number(b)) => Ok(Value::Bool(a < b)),
                 (BinOp::Le, Value::Number(a), Value::Number(b)) => Ok(Value::Bool(a <= b)),
                 (BinOp::Gt, Value::Number(a), Value::Number(b)) => Ok(Value::Bool(a > b)),
                 (BinOp::Ge, Value::Number(a), Value::Number(b)) => Ok(Value::Bool(a >= b)),
+                (BinOp::Lt, Value::Float(a), Value::Float(b)) => Ok(Value::Bool(a < b)),
+                (BinOp::Le, Value::Float(a), Value::Float(b)) => Ok(Value::Bool(a <= b)),
+                (BinOp::Gt, Value::Float(a), Value::Float(b)) => Ok(Value::Bool(a > b)),
+                (BinOp::Ge, Value::Float(a), Value::Float(b)) => Ok(Value::Bool(a >= b)),
                 (BinOp::And, Value::Bool(a), Value::Bool(b)) => Ok(Value::Bool(a && b)),
                 (BinOp::Or, Value::Bool(a), Value::Bool(b)) => Ok(Value::Bool(a || b)),
                 _ => Err("unsupported binary operands in HIR oracle".into()),
@@ -334,6 +366,11 @@ fn exec_root_bytecode(
             Opcode::Bool => {
                 stack.push(Value::Bool(bytes[pc] != 0));
                 pc += 1;
+            }
+            Opcode::Int => {
+                let n = f64::from_le_bytes(bytes[pc..pc + 8].try_into().unwrap()) as i64;
+                pc += 8;
+                stack.push(Value::Int(n));
             }
             Opcode::Number => {
                 let n = f64::from_le_bytes(bytes[pc..pc + 8].try_into().unwrap());
@@ -406,6 +443,29 @@ fn exec_root_bytecode(
                     stack.push(Value::Number(if n == 0.0 { 0.0 } else { -n }));
                 }
             }
+            Opcode::I53Neg => {
+                if let Some(Value::Int(n)) = stack.pop() {
+                    let r = exact_plan::numeric::i53_neg(n).ok_or("i53 overflow on I53Neg")?;
+                    stack.push(Value::Int(r));
+                }
+            }
+            Opcode::I53Add | Opcode::I53Sub | Opcode::I53Mul | Opcode::I53Div | Opcode::I53Rem => {
+                let b = stack.pop().ok_or("rhs underflow")?;
+                let a = stack.pop().ok_or("lhs underflow")?;
+                let (Value::Int(x), Value::Int(y)) = (a, b) else {
+                    return Err(format!("bad operands for {op:?}"));
+                };
+                let res = match op {
+                    Opcode::I53Add => exact_plan::numeric::i53_add(x, y),
+                    Opcode::I53Sub => exact_plan::numeric::i53_sub(x, y),
+                    Opcode::I53Mul => exact_plan::numeric::i53_mul(x, y),
+                    Opcode::I53Div => exact_plan::numeric::i53_div(x, y),
+                    Opcode::I53Rem => exact_plan::numeric::i53_rem(x, y),
+                    _ => unreachable!(),
+                }
+                .ok_or_else(|| format!("numeric fault on {op:?}"))?;
+                stack.push(Value::Int(res));
+            }
             Opcode::Add
             | Opcode::Sub
             | Opcode::Mul
@@ -427,6 +487,10 @@ fn exec_root_bytecode(
                     (Opcode::Rem, Value::Number(x), Value::Number(y)) => Value::Number(x % y),
                     (Opcode::Eq, x, y) => Value::Bool(x == y),
                     (Opcode::Ne, x, y) => Value::Bool(x != y),
+                    (Opcode::Lt, Value::Int(x), Value::Int(y)) => Value::Bool(x < y),
+                    (Opcode::Le, Value::Int(x), Value::Int(y)) => Value::Bool(x <= y),
+                    (Opcode::Gt, Value::Int(x), Value::Int(y)) => Value::Bool(x > y),
+                    (Opcode::Ge, Value::Int(x), Value::Int(y)) => Value::Bool(x >= y),
                     (Opcode::Lt, Value::Number(x), Value::Number(y)) => Value::Bool(x < y),
                     (Opcode::Le, Value::Number(x), Value::Number(y)) => Value::Bool(x <= y),
                     (Opcode::Gt, Value::Number(x), Value::Number(y)) => Value::Bool(x > y),

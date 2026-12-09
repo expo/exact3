@@ -20,6 +20,7 @@ mod lexer;
 mod parser;
 mod parser_body;
 mod parser_decls;
+mod parser_interp;
 pub mod props_table;
 pub mod session;
 pub mod ssa;

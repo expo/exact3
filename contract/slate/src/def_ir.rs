@@ -8,12 +8,37 @@
 //! compiled-once `DefIrComponent`s, eliminating intra-component `O(b^d)` fragment diamonds!
 
 use crate::cst::{
-    BinOp, DeriveDecl, Expr, FragmentDecl, LoadDecl, OnDecl, SendDecl, SlateDiag, StateDecl, Stmt,
-    StyleDecl, UnOp, ViewAttr, ViewNode,
+    BinOp, DeriveDecl, Expr, FragmentDecl, LoadDecl, MatchPattern, OnDecl, SendDecl, SlateDiag,
+    StateDecl, Stmt, StyleDecl, UnOp, ViewAttr, ViewNode,
 };
 use crate::hir::{check_no_holes, compute_use_anchor, HirProgram};
+use crate::props_table::is_inherited_style_prop;
 use contract_hir_api::{DefId, DesignInput, Ty};
 use std::collections::{BTreeMap, BTreeSet};
+
+/// Operand domain carried on `DefExpr::Binary` so SSA emits checked `I53*`, float ops,
+/// `Concat`, or `StringScalarCompare` accurately (`LLP 1229.005` D1.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BinOperandKind {
+    Int,
+    Float,
+    Str,
+    Other,
+}
+
+/// Fixed Format-7 `context_id` vocabulary for `with style(...)` CSS-inherited properties
+/// (`LLP 1229.005` D4.2).
+pub fn inherited_style_context_id(prop: &str) -> Option<u16> {
+    match prop {
+        "color" => Some(0),
+        "font-family" => Some(1),
+        "font-size" => Some(2),
+        "font-weight" => Some(3),
+        "line-height" => Some(4),
+        "text-align" => Some(5),
+        _ => None,
+    }
+}
 
 /// Hard cap on inlined component-private fragment nodes per component (`LLP 1227.003` D5.1).
 /// Larger reused fragments auto-promote to compiled-once internal `DefIrComponent`s!
@@ -29,12 +54,12 @@ pub enum DefExpr {
     Interpolated(Vec<DefExpr>),
     Null,
     Ident(String),
-    Unary(UnOp, Box<DefExpr>),
-    Binary(BinOp, Box<DefExpr>, Box<DefExpr>),
+    Unary(UnOp, Box<DefExpr>, bool),
+    Binary(BinOp, Box<DefExpr>, Box<DefExpr>, BinOperandKind),
     Ternary(Box<DefExpr>, Box<DefExpr>, Box<DefExpr>),
-    Field(Box<DefExpr>, String),
+    Field(Box<DefExpr>, String, Option<u16>),
     Call(String, Vec<DefExpr>),
-    Record(Vec<(String, DefExpr)>),
+    Record(Vec<(String, DefExpr)>, Ty),
     List(Vec<DefExpr>),
 }
 
@@ -111,6 +136,10 @@ pub enum DefViewNode {
         params: Vec<(String, DefExpr)>,
         fallback: Vec<DefViewNode>,
     },
+    WithStyleContext {
+        styles: Vec<(String, DefExpr)>,
+        body: Vec<DefViewNode>,
+    },
 }
 
 /// One compiled-once `DefIr` component ready for per-def SSA + Format-7 PIC emission.
@@ -128,6 +157,9 @@ pub struct DefIrComponent {
     pub defs: Vec<DefIrHandler>,
     pub ons: Vec<(OnDecl, Vec<DefStmt>)>,
     pub view: Vec<DefViewNode>,
+    /// Inherited style property names provided anywhere in the program via `WithStyleContext`
+    /// (`0` entries when unused -> `0 B` overhead!).
+    pub used_style_contexts: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -178,6 +210,7 @@ pub fn lower_hir_to_def_ir(
 
     let mut diags = Vec::new();
     let mut lowered_components = Vec::with_capacity(hir.components.len());
+    let mut program_style_contexts = BTreeSet::<String>::new();
 
     // Place entry root component at index 0, all reusable child components at 1..
     let mut order = Vec::with_capacity(hir.components.len());
@@ -190,11 +223,45 @@ pub fn lower_hir_to_def_ir(
 
     for &ci in &order {
         let hc = &hir.components[ci];
+        for sd in &hc.decl.sends {
+            if !sd.optimistic.is_empty() {
+                diags.push(SlateDiag::new(
+                    "D003",
+                    format!(
+                        "`optimistic:` clause on `send {}` is deferred to v1.x and cannot be lowered (`LLP 1229.005` D3.3)",
+                        sd.name
+                    ),
+                    sd.span,
+                ));
+            }
+        }
+        for on in &hc.decl.ons {
+            if on.kind == "sent" {
+                diags.push(SlateDiag::new(
+                    "D003",
+                    format!(
+                        "`on {}.sent:` is deferred to v1.x and cannot be lowered (`LLP 1229.005` D3.3)",
+                        on.target
+                    ),
+                    on.span,
+                ));
+            }
+        }
         let mut comp_styles = global_styles.clone();
         for st in &hc.decl.styles {
             comp_styles.insert(st.name.clone(), st.clone());
         }
-        let flat_styles = flatten_styles(&comp_styles, design, &mut diags);
+        let mut comp_env = ExprTypeEnv::new(&global_types);
+        for (p, ty) in hc.decl.props.iter().zip(&hc.prop_types) {
+            comp_env.vars.insert(p.name.clone(), ty.clone());
+        }
+        for (s, ty) in hc.decl.states.iter().zip(&hc.state_types) {
+            comp_env.vars.insert(s.name.clone(), ty.clone());
+        }
+        for (d, ty) in hc.decl.derives.iter().zip(&hc.derive_types) {
+            comp_env.vars.insert(d.name.clone(), ty.clone());
+        }
+        let flat_styles = flatten_styles(&comp_styles, design, &comp_env, &mut diags);
         let frags: BTreeMap<String, FragmentDecl> = hc
             .decl
             .fragments
@@ -211,7 +278,7 @@ pub fn lower_hir_to_def_ir(
                 (
                     s.clone(),
                     ty.clone(),
-                    lower_expr(&s.init, &BTreeMap::new(), &mut diags),
+                    lower_expr(&s.init, &BTreeMap::new(), &comp_env, &mut diags),
                 )
             })
             .collect();
@@ -224,7 +291,7 @@ pub fn lower_hir_to_def_ir(
                 (
                     d.clone(),
                     ty.clone(),
-                    lower_expr(&d.expr, &BTreeMap::new(), &mut diags),
+                    lower_expr(&d.expr, &BTreeMap::new(), &comp_env, &mut diags),
                 )
             })
             .collect();
@@ -232,30 +299,36 @@ pub fn lower_hir_to_def_ir(
             .decl
             .defs
             .iter()
-            .map(|d| DefIrHandler {
-                name: d.name.clone(),
-                params: d
+            .map(|d| {
+                let mut fn_env = comp_env.clone();
+                let params: Vec<(String, Ty)> = d
                     .params
                     .iter()
                     .map(|(pn, pty)| {
-                        (
-                            pn.clone(),
-                            crate::hir::resolve_type_expr(pty, &global_types),
-                        )
+                        let resolved = crate::hir::resolve_type_expr(pty, &global_types);
+                        fn_env.vars.insert(pn.clone(), resolved.clone());
+                        (pn.clone(), resolved)
                     })
-                    .collect(),
-                when_guard: d
-                    .when_guard
-                    .as_ref()
-                    .map(|g| lower_expr(g, &BTreeMap::new(), &mut diags)),
-                body: lower_stmts(&d.body, &mut diags),
+                    .collect();
+                DefIrHandler {
+                    name: d.name.clone(),
+                    params,
+                    when_guard: d
+                        .when_guard
+                        .as_ref()
+                        .map(|g| lower_expr(g, &BTreeMap::new(), &comp_env, &mut diags)),
+                    body: lower_stmts(&d.body, &mut fn_env, &mut diags),
+                }
             })
             .collect();
         let ons = hc
             .decl
             .ons
             .iter()
-            .map(|o| (o.clone(), lower_stmts(&o.body, &mut diags)))
+            .map(|o| {
+                let mut on_env = comp_env.clone();
+                (o.clone(), lower_stmts(&o.body, &mut on_env, &mut diags))
+            })
             .collect();
 
         let mut view_ctx = ViewLowerCtx {
@@ -263,6 +336,8 @@ pub fn lower_hir_to_def_ir(
             frags: &frags,
             styles: &flat_styles,
             guarded_defs: &hc.guarded_defs,
+            env: &comp_env,
+            used_style_contexts: &mut program_style_contexts,
             inlined_nodes: 0,
             use_seq: 0,
             outlet_seq: 0,
@@ -270,6 +345,7 @@ pub fn lower_hir_to_def_ir(
         };
         let view = lower_view_nodes(
             &hc.decl.view,
+            &BTreeMap::new(),
             &BTreeMap::new(),
             &mut BTreeSet::new(),
             &mut view_ctx,
@@ -298,7 +374,15 @@ pub fn lower_hir_to_def_ir(
             defs,
             ons,
             view,
+            used_style_contexts: Vec::new(),
         });
+    }
+
+    let ctx_list: Vec<String> = program_style_contexts.into_iter().collect();
+    if !ctx_list.is_empty() {
+        for c in &mut lowered_components {
+            c.used_style_contexts = ctx_list.clone();
+        }
     }
 
     if !diags.is_empty() {
@@ -310,190 +394,32 @@ pub fn lower_hir_to_def_ir(
     })
 }
 
-fn flatten_styles(
-    styles: &BTreeMap<String, StyleDecl>,
-    design: &DesignInput,
+#[path = "def_ir_expr.rs"]
+mod expr_lower;
+use expr_lower::{flatten_styles, lower_expr, pattern_cond, ExprTypeEnv};
+
+fn lower_stmts(
+    stmts: &[Stmt],
+    env: &mut ExprTypeEnv<'_>,
     diags: &mut Vec<SlateDiag>,
-) -> BTreeMap<String, FlattenedStyle> {
-    let mut out = BTreeMap::new();
-    for (name, decl) in styles {
-        let mut flat = FlattenedStyle::default();
-        let mut chain = Vec::new();
-        let mut cur = Some(name.as_str());
-        let mut seen = BTreeSet::new();
-        while let Some(n) = cur {
-            if !seen.insert(n) {
-                diags.push(SlateDiag::new(
-                    "D001",
-                    format!("cyclic `style extends` chain at `{n}`"),
-                    decl.span,
-                ));
-                break;
-            }
-            if let Some(d) = styles.get(n) {
-                chain.push(d);
-                cur = d.extends.as_deref();
-            } else {
-                break;
-            }
-        }
-        // Oldest base first -> child last wins (`LLP 1225.000` D4).
-        for d in chain.into_iter().rev() {
-            for (k, v, _) in &d.props {
-                let lowered = resolve_style_val(v, design, diags);
-                flat.base.insert(k.clone(), lowered);
-            }
-            for (st_name, block) in &d.states {
-                let code = match st_name.as_str() {
-                    "hover" => 1u8,
-                    "focus" => 2,
-                    "pressed" => 3,
-                    "disabled" => 4,
-                    _ => continue,
-                };
-                let entry = flat.states.entry(code).or_default();
-                for (k, v, _) in block {
-                    entry.insert(k.clone(), resolve_style_val(v, design, diags));
-                }
-            }
-        }
-        out.insert(name.clone(), flat);
-    }
-    out
-}
-
-fn resolve_style_val(v: &Expr, design: &DesignInput, diags: &mut Vec<SlateDiag>) -> DefExpr {
-    if let Expr::Ident(name, _) = v {
-        if let Some(tok) = design.tokens.get(name) {
-            return DefExpr::Str(tok.clone());
-        }
-    }
-    lower_expr(v, &BTreeMap::new(), diags)
-}
-
-fn lower_expr(
-    expr: &Expr,
-    subst: &BTreeMap<String, DefExpr>,
-    diags: &mut Vec<SlateDiag>,
-) -> DefExpr {
-    match expr {
-        Expr::Int(n, _) => DefExpr::Int(*n),
-        Expr::Float(f, _) => {
-            let clean = if *f == 0.0 { 0.0 } else { *f };
-            DefExpr::Float(clean)
-        }
-        Expr::Bool(b, _) => DefExpr::Bool(*b),
-        Expr::Str(s, _) | Expr::HexColor(s, _) | Expr::UnitLit(s, _) | Expr::Anchor(s, _) => {
-            DefExpr::Str(s.clone())
-        }
-        Expr::Interpolated(parts, _) => {
-            DefExpr::Interpolated(parts.iter().map(|p| lower_expr(p, subst, diags)).collect())
-        }
-        Expr::Null(_) => DefExpr::Null,
-        Expr::Ident(n, _) => subst
-            .get(n)
-            .cloned()
-            .unwrap_or_else(|| DefExpr::Ident(n.clone())),
-        Expr::Hole(span) => {
-            diags.push(SlateDiag::new("H001", "hole reached DefIr lowering", *span));
-            DefExpr::Null
-        }
-        Expr::Unary { op, expr, .. } => {
-            DefExpr::Unary(*op, Box::new(lower_expr(expr, subst, diags)))
-        }
-        Expr::Binary {
-            op, left, right, ..
-        } => DefExpr::Binary(
-            *op,
-            Box::new(lower_expr(left, subst, diags)),
-            Box::new(lower_expr(right, subst, diags)),
-        ),
-        Expr::Coalesce { left, right, .. } => {
-            let l = lower_expr(left, subst, diags);
-            let r = lower_expr(right, subst, diags);
-            DefExpr::Ternary(
-                Box::new(DefExpr::Binary(
-                    BinOp::Ne,
-                    Box::new(l.clone()),
-                    Box::new(DefExpr::Null),
-                )),
-                Box::new(l),
-                Box::new(r),
-            )
-        }
-        Expr::Ternary { cond, yes, no, .. } => DefExpr::Ternary(
-            Box::new(lower_expr(cond, subst, diags)),
-            Box::new(lower_expr(yes, subst, diags)),
-            Box::new(lower_expr(no, subst, diags)),
-        ),
-        Expr::Field { base, field, .. } => {
-            DefExpr::Field(Box::new(lower_expr(base, subst, diags)), field.clone())
-        }
-        Expr::Call { callee, args, .. } => match callee.as_ref() {
-            Expr::Ident(n, _) => DefExpr::Call(
-                n.clone(),
-                args.iter().map(|a| lower_expr(a, subst, diags)).collect(),
-            ),
-            Expr::Field { base, field, .. } => {
-                let mut all_args = Vec::with_capacity(args.len() + 1);
-                all_args.push(lower_expr(base, subst, diags));
-                for a in args {
-                    all_args.push(lower_expr(a, subst, diags));
-                }
-                DefExpr::Call(field.clone(), all_args)
-            }
-            _ => DefExpr::Call(
-                String::new(),
-                args.iter().map(|a| lower_expr(a, subst, diags)).collect(),
-            ),
-        },
-        Expr::Index { base, index, .. } => DefExpr::Call(
-            "at".into(),
-            vec![
-                lower_expr(base, subst, diags),
-                lower_expr(index, subst, diags),
-            ],
-        ),
-        Expr::NamedArg { value, .. } => lower_expr(value, subst, diags),
-        Expr::With { base, fields, .. } => {
-            let mut out = vec![("__base".to_string(), lower_expr(base, subst, diags))];
-            for (k, v) in fields {
-                out.push((k.clone(), lower_expr(v, subst, diags)));
-            }
-            DefExpr::Record(out)
-        }
-        Expr::Match { arms, .. } => arms
-            .first()
-            .map(|(_, e)| lower_expr(e, subst, diags))
-            .unwrap_or(DefExpr::Null),
-        Expr::Lambda { body, .. } => lower_expr(body, subst, diags),
-        Expr::Record { fields, .. } => DefExpr::Record(
-            fields
-                .iter()
-                .map(|(k, v)| (k.clone(), lower_expr(v, subst, diags)))
-                .collect(),
-        ),
-        Expr::List { items, .. } => DefExpr::List(
-            items
-                .iter()
-                .map(|it| lower_expr(it, subst, diags))
-                .collect(),
-        ),
-    }
-}
-
-fn lower_stmts(stmts: &[Stmt], diags: &mut Vec<SlateDiag>) -> Vec<DefStmt> {
+) -> Vec<DefStmt> {
     let empty = BTreeMap::new();
     let mut out = Vec::with_capacity(stmts.len());
     for s in stmts {
         match s {
-            Stmt::Let { name, expr, .. } => {
-                out.push(DefStmt::Let(name.clone(), lower_expr(expr, &empty, diags)));
+            Stmt::Let { name, ty, expr, .. } => {
+                let inferred = ty
+                    .as_ref()
+                    .map(|t| crate::hir::resolve_type_expr(t, env.types))
+                    .unwrap_or_else(|| env.infer(expr));
+                let val = lower_expr(expr, &empty, env, diags);
+                env.vars.insert(name.clone(), inferred);
+                out.push(DefStmt::Let(name.clone(), val));
             }
             Stmt::Assign { target, expr, .. } => {
                 out.push(DefStmt::Assign(
                     target.clone(),
-                    lower_expr(expr, &empty, diags),
+                    lower_expr(expr, &empty, env, diags),
                 ));
             }
             Stmt::If {
@@ -503,17 +429,17 @@ fn lower_stmts(stmts: &[Stmt], diags: &mut Vec<SlateDiag>) -> Vec<DefStmt> {
                 else_body,
                 ..
             } => {
-                let mut cur_else = lower_stmts(else_body, diags);
+                let mut cur_else = lower_stmts(else_body, &mut env.clone(), diags);
                 for (ec, eb) in elif_branches.iter().rev() {
                     cur_else = vec![DefStmt::If {
-                        cond: lower_expr(ec, &empty, diags),
-                        then_body: lower_stmts(eb, diags),
+                        cond: lower_expr(ec, &empty, env, diags),
+                        then_body: lower_stmts(eb, &mut env.clone(), diags),
                         else_body: cur_else,
                     }];
                 }
                 out.push(DefStmt::If {
-                    cond: lower_expr(cond, &empty, diags),
-                    then_body: lower_stmts(then_body, diags),
+                    cond: lower_expr(cond, &empty, env, diags),
+                    then_body: lower_stmts(then_body, &mut env.clone(), diags),
                     else_body: cur_else,
                 });
             }
@@ -524,33 +450,54 @@ fn lower_stmts(stmts: &[Stmt], diags: &mut Vec<SlateDiag>) -> Vec<DefStmt> {
                 else_body,
                 ..
             } => {
+                let inner_ty = match env.infer(expr) {
+                    Ty::Option(inner) => *inner,
+                    other => other,
+                };
+                let mut then_env = env.clone();
+                then_env.vars.insert(name.clone(), inner_ty);
                 out.push(DefStmt::IfLet {
                     name: name.clone(),
-                    expr: lower_expr(expr, &empty, diags),
-                    then_body: lower_stmts(then_body, diags),
-                    else_body: lower_stmts(else_body, diags),
+                    expr: lower_expr(expr, &empty, env, diags),
+                    then_body: lower_stmts(then_body, &mut then_env, diags),
+                    else_body: lower_stmts(else_body, &mut env.clone(), diags),
                 });
             }
-            Stmt::Match { arms, .. } => {
-                if let Some((_, body)) = arms.first() {
-                    out.extend(lower_stmts(body, diags));
+            Stmt::Match { subject, arms, .. } => {
+                let scrut = lower_expr(subject, &empty, env, diags);
+                let mut cur_else = Vec::new();
+                for (pat, body) in arms.iter().rev() {
+                    let lowered_body = lower_stmts(body, &mut env.clone(), diags);
+                    cur_else = match pattern_cond(&scrut, pat) {
+                        Some(cond) => vec![DefStmt::If {
+                            cond,
+                            then_body: lowered_body,
+                            else_body: cur_else,
+                        }],
+                        None => lowered_body,
+                    };
                 }
+                out.extend(cur_else);
             }
             Stmt::Return { expr, .. } => {
                 out.push(DefStmt::Return(
-                    expr.as_ref().map(|e| lower_expr(e, &empty, diags)),
+                    expr.as_ref().map(|e| lower_expr(e, &empty, env, diags)),
                 ));
             }
             Stmt::Send { slot, args, .. } => {
                 out.push(DefStmt::Send(
                     slot.clone(),
-                    args.iter().map(|a| lower_expr(a, &empty, diags)).collect(),
+                    args.iter()
+                        .map(|a| lower_expr(a, &empty, env, diags))
+                        .collect(),
                 ));
             }
             Stmt::Emit { event, args, .. } => {
                 out.push(DefStmt::Emit(
                     event.clone(),
-                    args.iter().map(|a| lower_expr(a, &empty, diags)).collect(),
+                    args.iter()
+                        .map(|a| lower_expr(a, &empty, env, diags))
+                        .collect(),
                 ));
             }
             Stmt::Focus { anchor, .. } => out.push(DefStmt::Focus(anchor.clone())),
@@ -570,15 +517,85 @@ struct ViewLowerCtx<'a> {
     frags: &'a BTreeMap<String, FragmentDecl>,
     styles: &'a BTreeMap<String, FlattenedStyle>,
     guarded_defs: &'a BTreeMap<String, bool>,
+    env: &'a ExprTypeEnv<'a>,
+    used_style_contexts: &'a mut BTreeSet<String>,
     inlined_nodes: usize,
     use_seq: u32,
     outlet_seq: u16,
     diags: &'a mut Vec<SlateDiag>,
 }
 
+fn contains_component_or_slot(nodes: &[ViewNode], frags: &BTreeMap<String, FragmentDecl>) -> bool {
+    for n in nodes {
+        match n {
+            ViewNode::ComponentUse { name, children, .. } => {
+                if !frags.contains_key(name) {
+                    return true;
+                }
+                if contains_component_or_slot(children, frags) {
+                    return true;
+                }
+            }
+            ViewNode::SlotOutlet { .. } => return true,
+            ViewNode::Element { children, .. }
+            | ViewNode::Chrome { body: children, .. }
+            | ViewNode::WithStyle { body: children, .. }
+            | ViewNode::SlotFill { body: children, .. } => {
+                if contains_component_or_slot(children, frags) {
+                    return true;
+                }
+            }
+            ViewNode::If {
+                then_children,
+                elif_branches,
+                else_children,
+                ..
+            } => {
+                if contains_component_or_slot(then_children, frags)
+                    || contains_component_or_slot(else_children, frags)
+                    || elif_branches
+                        .iter()
+                        .any(|(_, b)| contains_component_or_slot(b, frags))
+                {
+                    return true;
+                }
+            }
+            ViewNode::IfLet {
+                then_children,
+                else_children,
+                ..
+            } => {
+                if contains_component_or_slot(then_children, frags)
+                    || contains_component_or_slot(else_children, frags)
+                {
+                    return true;
+                }
+            }
+            ViewNode::Match { arms, .. } => {
+                if arms
+                    .iter()
+                    .any(|(_, b)| contains_component_or_slot(b, frags))
+                {
+                    return true;
+                }
+            }
+            ViewNode::For { body, empty, .. } => {
+                if contains_component_or_slot(body, frags)
+                    || contains_component_or_slot(empty, frags)
+                {
+                    return true;
+                }
+            }
+            ViewNode::Let { .. } | ViewNode::Hole(_) => {}
+        }
+    }
+    false
+}
+
 fn lower_view_nodes(
     nodes: &[ViewNode],
     subst: &BTreeMap<String, DefExpr>,
+    active_style: &BTreeMap<String, DefExpr>,
     active_frags: &mut BTreeSet<String>,
     ctx: &mut ViewLowerCtx<'_>,
 ) -> Vec<DefViewNode> {
@@ -588,7 +605,7 @@ fn lower_view_nodes(
     for node in nodes {
         match node {
             ViewNode::Let { name, expr, .. } => {
-                let val = lower_expr(expr, &local_subst, ctx.diags);
+                let val = lower_expr(expr, &local_subst, ctx.env, ctx.diags);
                 local_subst.insert(name.clone(), val);
             }
             ViewNode::Hole(span) => {
@@ -608,11 +625,15 @@ fn lower_view_nodes(
             } => {
                 let mut flat_attrs = Vec::new();
                 let mut looks = BTreeMap::new();
+                let mut authored_inherited = BTreeMap::<String, DefExpr>::new();
                 for ViewAttr { name, value, .. } in attrs {
                     if name == "style" {
                         if let Expr::Ident(sname, _) = value {
                             if let Some(st) = ctx.styles.get(sname) {
                                 for (k, v) in &st.base {
+                                    if is_inherited_style_prop(k) {
+                                        authored_inherited.insert(k.clone(), v.clone());
+                                    }
                                     flat_attrs.push(DefAttr {
                                         name: k.clone(),
                                         value: v.clone(),
@@ -629,7 +650,10 @@ fn lower_view_nodes(
                         }
                     }
                     // Guard-derived `disabled` / `readOnly` (`LLP 1225.000` D3).
-                    let val = lower_expr(value, &local_subst, ctx.diags);
+                    let val = lower_expr(value, &local_subst, ctx.env, ctx.diags);
+                    if is_inherited_style_prop(name) {
+                        authored_inherited.insert(name.clone(), val.clone());
+                    }
                     if matches!(name.as_str(), "press" | "submit" | "input") {
                         if let DefExpr::Ident(hname) = &val {
                             if ctx.guarded_defs.get(hname).copied().unwrap_or(false) {
@@ -650,10 +674,44 @@ fn lower_view_nodes(
                         value: val,
                     });
                 }
+                // Nearest-ancestor-wins `with style(...)` (`LLP 1229.005` D4.2): apply active
+                // inherited props ONLY to root elements that do not explicitly author them;
+                // never override grandchildren when an intermediate element authors the prop!
+                for (prop, val) in active_style {
+                    if !authored_inherited.contains_key(prop) {
+                        flat_attrs.push(DefAttr {
+                            name: prop.clone(),
+                            value: val.clone(),
+                        });
+                    }
+                }
                 let inline_text = inline_content
                     .as_ref()
-                    .map(|e| lower_expr(e, &local_subst, ctx.diags));
-                let lowered_children = lower_view_nodes(children, &local_subst, active_frags, ctx);
+                    .map(|e| lower_expr(e, &local_subst, ctx.env, ctx.diags));
+                let empty_style = BTreeMap::new();
+                let mut lowered_children =
+                    lower_view_nodes(children, &local_subst, &empty_style, active_frags, ctx);
+                // If this element explicitly overrode an inherited prop from an enclosing
+                // `with style(...)` AND its subtree contains a ComponentUse or SlotOutlet,
+                // shadow the context provider so nested components inherit this element's value!
+                if !authored_inherited.is_empty()
+                    && !active_style.is_empty()
+                    && contains_component_or_slot(children, ctx.frags)
+                {
+                    let mut overrides = Vec::new();
+                    for (k, v) in authored_inherited {
+                        if active_style.contains_key(&k) {
+                            ctx.used_style_contexts.insert(k.clone());
+                            overrides.push((k, v));
+                        }
+                    }
+                    if !overrides.is_empty() {
+                        lowered_children = vec![DefViewNode::WithStyleContext {
+                            styles: overrides,
+                            body: lowered_children,
+                        }];
+                    }
+                }
                 out.push(DefViewNode::Element {
                     tag: tag.clone(),
                     anchor: anchor.clone(),
@@ -705,11 +763,14 @@ fn lower_view_nodes(
                             .find(|a| &a.name == pn)
                             .or_else(|| attrs.get(pi))
                         {
-                            f_subst
-                                .insert(pn.clone(), lower_expr(&a.value, &local_subst, ctx.diags));
+                            f_subst.insert(
+                                pn.clone(),
+                                lower_expr(&a.value, &local_subst, ctx.env, ctx.diags),
+                            );
                         }
                     }
-                    let expanded = lower_view_nodes(&frag.view, &f_subst, active_frags, ctx);
+                    let expanded =
+                        lower_view_nodes(&frag.view, &f_subst, active_style, active_frags, ctx);
                     out.extend(expanded);
                     active_frags.remove(name);
                     continue;
@@ -726,7 +787,7 @@ fn lower_view_nodes(
                 let mut args = Vec::new();
                 let mut event_bindings = Vec::new();
                 for a in attrs {
-                    let v = lower_expr(&a.value, &local_subst, ctx.diags);
+                    let v = lower_expr(&a.value, &local_subst, ctx.env, ctx.diags);
                     if let DefExpr::Ident(hname) = &v {
                         if ctx.guarded_defs.contains_key(hname) {
                             event_bindings.push((a.name.clone(), hname.clone()));
@@ -739,13 +800,20 @@ fn lower_view_nodes(
                 for (ord, ch) in children.iter().enumerate() {
                     match ch {
                         ViewNode::SlotFill { body, .. } => {
-                            let lowered = lower_view_nodes(body, &local_subst, active_frags, ctx);
+                            let lowered = lower_view_nodes(
+                                body,
+                                &local_subst,
+                                active_style,
+                                active_frags,
+                                ctx,
+                            );
                             slot_fills.push((ord as u16, lowered));
                         }
                         other => {
                             let lowered = lower_view_nodes(
                                 std::slice::from_ref(other),
                                 &local_subst,
+                                active_style,
                                 active_frags,
                                 ctx,
                             );
@@ -768,17 +836,30 @@ fn lower_view_nodes(
                 else_children,
                 ..
             } => {
-                let mut cur_else = lower_view_nodes(else_children, &local_subst, active_frags, ctx);
+                let mut cur_else =
+                    lower_view_nodes(else_children, &local_subst, active_style, active_frags, ctx);
                 for (ec, eb) in elif_branches.iter().rev() {
                     cur_else = vec![DefViewNode::When {
-                        cond: lower_expr(ec, &local_subst, ctx.diags),
-                        then_children: lower_view_nodes(eb, &local_subst, active_frags, ctx),
+                        cond: lower_expr(ec, &local_subst, ctx.env, ctx.diags),
+                        then_children: lower_view_nodes(
+                            eb,
+                            &local_subst,
+                            active_style,
+                            active_frags,
+                            ctx,
+                        ),
                         else_children: cur_else,
                     }];
                 }
                 out.push(DefViewNode::When {
-                    cond: lower_expr(cond, &local_subst, ctx.diags),
-                    then_children: lower_view_nodes(then_children, &local_subst, active_frags, ctx),
+                    cond: lower_expr(cond, &local_subst, ctx.env, ctx.diags),
+                    then_children: lower_view_nodes(
+                        then_children,
+                        &local_subst,
+                        active_style,
+                        active_frags,
+                        ctx,
+                    ),
                     else_children: cur_else,
                 });
             }
@@ -791,7 +872,7 @@ fn lower_view_nodes(
                 empty,
                 ..
             } => {
-                let list_e = lower_expr(list, &local_subst, ctx.diags);
+                let list_e = lower_expr(list, &local_subst, ctx.env, ctx.diags);
                 let mut body_subst = local_subst.clone();
                 body_subst.insert(item.clone(), DefExpr::Ident(item.clone()));
                 if let Some(idx) = index {
@@ -799,10 +880,12 @@ fn lower_view_nodes(
                 }
                 let key_e = key
                     .as_ref()
-                    .map(|k| lower_expr(k, &body_subst, ctx.diags))
+                    .map(|k| lower_expr(k, &body_subst, ctx.env, ctx.diags))
                     .unwrap_or_else(|| DefExpr::Ident(item.clone()));
-                let body_nodes = lower_view_nodes(body, &body_subst, active_frags, ctx);
-                let empty_nodes = lower_view_nodes(empty, &local_subst, active_frags, ctx);
+                let body_nodes =
+                    lower_view_nodes(body, &body_subst, active_style, active_frags, ctx);
+                let empty_nodes =
+                    lower_view_nodes(empty, &local_subst, active_style, active_frags, ctx);
                 out.push(DefViewNode::Each {
                     item: item.clone(),
                     index: index.clone(),
@@ -819,22 +902,85 @@ fn lower_view_nodes(
                 else_children,
                 ..
             } => {
-                let scrut = lower_expr(expr, &local_subst, ctx.diags);
+                let scrut = lower_expr(expr, &local_subst, ctx.env, ctx.diags);
                 let mut then_subst = local_subst.clone();
                 then_subst.insert(name.clone(), scrut.clone());
                 out.push(DefViewNode::When {
-                    cond: DefExpr::Binary(BinOp::Ne, Box::new(scrut), Box::new(DefExpr::Null)),
-                    then_children: lower_view_nodes(then_children, &then_subst, active_frags, ctx),
-                    else_children: lower_view_nodes(else_children, &local_subst, active_frags, ctx),
+                    cond: DefExpr::Binary(
+                        BinOp::Ne,
+                        Box::new(scrut),
+                        Box::new(DefExpr::Null),
+                        BinOperandKind::Other,
+                    ),
+                    then_children: lower_view_nodes(
+                        then_children,
+                        &then_subst,
+                        active_style,
+                        active_frags,
+                        ctx,
+                    ),
+                    else_children: lower_view_nodes(
+                        else_children,
+                        &local_subst,
+                        active_style,
+                        active_frags,
+                        ctx,
+                    ),
                 });
             }
-            ViewNode::Match { arms, .. } => {
-                if let Some((_, body)) = arms.first() {
-                    out.extend(lower_view_nodes(body, &local_subst, active_frags, ctx));
+            ViewNode::Match { subject, arms, .. } => {
+                let scrut = lower_expr(subject, &local_subst, ctx.env, ctx.diags);
+                let mut cur_else = Vec::new();
+                for (pat, body) in arms.iter().rev() {
+                    let lowered_body =
+                        lower_view_nodes(body, &local_subst, active_style, active_frags, ctx);
+                    cur_else = match pattern_cond(&scrut, pat) {
+                        Some(cond) => vec![DefViewNode::When {
+                            cond,
+                            then_children: lowered_body,
+                            else_children: cur_else,
+                        }],
+                        None => lowered_body,
+                    };
+                }
+                out.extend(cur_else);
+            }
+            ViewNode::WithStyle { attrs, body, .. } => {
+                let mut next_style = active_style.clone();
+                let mut own_entries = Vec::new();
+                for a in attrs {
+                    if is_inherited_style_prop(&a.name) {
+                        let v = lower_expr(&a.value, &local_subst, ctx.env, ctx.diags);
+                        next_style.insert(a.name.clone(), v.clone());
+                        own_entries.push((a.name.clone(), v));
+                    }
+                }
+                let needs_ctx =
+                    !own_entries.is_empty() && contains_component_or_slot(body, ctx.frags);
+                if needs_ctx {
+                    for (k, _) in &own_entries {
+                        ctx.used_style_contexts.insert(k.clone());
+                    }
+                }
+                let lowered_body =
+                    lower_view_nodes(body, &local_subst, &next_style, active_frags, ctx);
+                if needs_ctx {
+                    out.push(DefViewNode::WithStyleContext {
+                        styles: own_entries,
+                        body: lowered_body,
+                    });
+                } else {
+                    out.extend(lowered_body);
                 }
             }
-            ViewNode::Chrome { body, .. } | ViewNode::WithStyle { body, .. } => {
-                out.extend(lower_view_nodes(body, &local_subst, active_frags, ctx));
+            ViewNode::Chrome { body, .. } => {
+                out.extend(lower_view_nodes(
+                    body,
+                    &local_subst,
+                    active_style,
+                    active_frags,
+                    ctx,
+                ));
             }
             ViewNode::SlotOutlet {
                 params, fallback, ..
@@ -843,9 +989,9 @@ fn lower_view_nodes(
                 ctx.outlet_seq += 1;
                 let lowered_params = params
                     .iter()
-                    .map(|(pn, pe)| (pn.clone(), lower_expr(pe, &local_subst, ctx.diags)))
+                    .map(|(pn, pe)| (pn.clone(), lower_expr(pe, &local_subst, ctx.env, ctx.diags)))
                     .collect();
-                let fb = lower_view_nodes(fallback, &local_subst, active_frags, ctx);
+                let fb = lower_view_nodes(fallback, &local_subst, active_style, active_frags, ctx);
                 out.push(DefViewNode::SlotOutlet {
                     ordinal: ord,
                     params: lowered_params,
@@ -853,7 +999,13 @@ fn lower_view_nodes(
                 });
             }
             ViewNode::SlotFill { body, .. } => {
-                out.extend(lower_view_nodes(body, &local_subst, active_frags, ctx));
+                out.extend(lower_view_nodes(
+                    body,
+                    &local_subst,
+                    active_style,
+                    active_frags,
+                    ctx,
+                ));
             }
         }
     }

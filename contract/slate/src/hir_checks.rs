@@ -403,7 +403,7 @@ pub fn check_redundant_send_pending_guard(def: &DefDecl, diags: &mut Vec<SlateDi
                                     SlateDiag::new(
                                         "H023",
                                         format!(
-                                            "redundant `!{sname}.{field}` in `when` guard of `def {def_name}` which starts `{sname}`; Slate automatically withdraws controls at send capacity (`!{sname}.atCapacity`)"
+                                            "redundant `!{sname}.{field}` in `when` guard of `def {def_name}` which starts `{sname}`; Slate automatically withdraws controls at send capacity (`!{sname}.at_capacity`)"
                                         ),
                                         *span,
                                     )
@@ -622,9 +622,19 @@ pub fn check_match_patterns(
     diags: &mut Vec<SlateDiag>,
 ) {
     let valid_load_tags = ["ok", "err", "pending", "refreshing", "stale", "idle"];
+    let valid_send_tags = ["ok", "err", "pending", "idle"];
+    let allowed_outcome_tags: &[&str] = match scrutinee_ty {
+        Ty::Send(_, _) => &valid_send_tags,
+        _ => &valid_load_tags,
+    };
     let valid_variants: Option<BTreeSet<String>> = match scrutinee_ty {
-        Ty::Named(n) if n == "Load" || n == "Send" => {
+        Ty::Load(_) => Some(valid_load_tags.iter().map(|s| (*s).to_string()).collect()),
+        Ty::Send(_, _) => Some(valid_send_tags.iter().map(|s| (*s).to_string()).collect()),
+        Ty::Named(n) if n == "Load" => {
             Some(valid_load_tags.iter().map(|s| (*s).to_string()).collect())
+        }
+        Ty::Named(n) if n == "Send" => {
+            Some(valid_send_tags.iter().map(|s| (*s).to_string()).collect())
         }
         Ty::Named(n) => declared_sums.get(n).map(|vs| {
             vs.iter()
@@ -667,10 +677,12 @@ pub fn check_match_patterns(
                 }
             }
             MatchPattern::Outcome { tag, span, .. } => {
-                if !valid_load_tags.contains(&tag.as_str()) {
+                if !allowed_outcome_tags.contains(&tag.as_str()) {
                     diags.push(SlateDiag::new(
                         "H021",
-                        format!("unknown async outcome arm `{tag}`"),
+                        format!(
+                            "outcome arm `{tag}` is not valid for `{scrutinee_ty:?}` (`LLP 1229.005` D1.2)"
+                        ),
                         *span,
                     ));
                 }
@@ -736,24 +748,85 @@ pub fn check_bounded_list_init(
     }
 }
 
+/// Refuse quoted `"light-dark(...)"` string literals on pure color properties (`LLP 1229.005` D4.4).
+pub fn check_no_quoted_light_dark(expr: &Expr, prop_name: &str, diags: &mut Vec<SlateDiag>) {
+    match expr {
+        Expr::Str(s, span) => {
+            let trimmed = s.trim();
+            if trimmed.starts_with("light-dark(") && trimmed.ends_with(')') {
+                diags.push(
+                    SlateDiag::new(
+                        "H027",
+                        format!(
+                            "quoted `\"{trimmed}\"` on pure color property `{prop_name}` is refused; use typed `{trimmed}` without quotes (`LLP 1229.005` D4.4)"
+                        ),
+                        *span,
+                    )
+                    .with_fix(format!("replace `\"{trimmed}\"` with `{trimmed}`")),
+                );
+            }
+        }
+        Expr::Ternary { yes, no, .. } => {
+            check_no_quoted_light_dark(yes, prop_name, diags);
+            check_no_quoted_light_dark(no, prop_name, diags);
+        }
+        Expr::Coalesce { left, right, .. } => {
+            check_no_quoted_light_dark(left, prop_name, diags);
+            check_no_quoted_light_dark(right, prop_name, diags);
+        }
+        Expr::Match { arms, .. } => {
+            for (_, body) in arms {
+                check_no_quoted_light_dark(body, prop_name, diags);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Refuse mixed string-literal + tagged-variant sum declarations (`LLP 1229.005` D3.3).
+pub fn check_sum_variants_homogeneous(
+    name: &str,
+    variants: &[SumVariant],
+    span: Span,
+    diags: &mut Vec<SlateDiag>,
+) {
+    let has_str = variants
+        .iter()
+        .any(|v| matches!(v, SumVariant::StringLit(_)));
+    let has_tag = variants.iter().any(|v| matches!(v, SumVariant::Tag { .. }));
+    if has_str && has_tag {
+        diags.push(SlateDiag::new(
+            "H029",
+            format!(
+                "sum type `{name}` cannot mix string-literal and tagged-variant cases (`LLP 1229.005` D3.3)"
+            ),
+            span,
+        ));
+    }
+}
+
 /// Table-driven capability closure over resolved `SlateModule` declarations (`LLP 1229.001` D4.3):
-/// derives required capabilities strictly from declared HTTP origins, collections, `persist`,
-/// and resolved `P15` package imports — never substring matching on paths or component names.
+/// derives required capabilities strictly from declared HTTP origins, secret headers, collections,
+/// `persist`, component `task` timers, and resolved `P15` package imports — never substring
+/// matching on paths or component names.
 pub fn derive_module_capabilities(m: &SlateModule) -> BTreeSet<String> {
     let mut caps = BTreeSet::new();
     for s in &m.sources {
         if let Some(origin) = extract_http_origin(&s.url) {
             caps.insert(format!("http(\"{origin}\")"));
         }
+        collect_header_secrets(&s.headers, &mut caps);
     }
     for api in &m.apis {
         if let Some(origin) = extract_http_origin(&api.url) {
             caps.insert(format!("http(\"{origin}\")"));
         }
+        collect_header_secrets(&api.headers, &mut caps);
         for s in &api.sources {
             if let Some(origin) = extract_http_origin(&s.url) {
                 caps.insert(format!("http(\"{origin}\")"));
             }
+            collect_header_secrets(&s.headers, &mut caps);
         }
     }
     for c in &m.collections {
@@ -768,6 +841,13 @@ pub fn derive_module_capabilities(m: &SlateModule) -> BTreeSet<String> {
         if comp.states.iter().any(|s| s.persist) {
             caps.insert("storage.persist".into());
         }
+        if comp.tasks.iter().any(|t| {
+            t.stmts
+                .iter()
+                .any(|(kind, _, _)| matches!(kind.as_str(), "after" | "every"))
+        }) {
+            caps.insert("timer".into());
+        }
     }
     for u in &m.uses {
         // Only `@exact/<pkg>` package imports from the locked `LLP 1209.003` D1 roster grant
@@ -777,6 +857,24 @@ pub fn derive_module_capabilities(m: &SlateModule) -> BTreeSet<String> {
         }
     }
     caps
+}
+
+fn collect_header_secrets(headers: &[(String, String)], caps: &mut BTreeSet<String>) {
+    for (_, val) in headers {
+        let mut rest = val.as_str();
+        while let Some(idx) = rest.find("{secret:") {
+            let after = &rest[idx + "{secret:".len()..];
+            if let Some(end) = after.find('}') {
+                let name = after[..end].trim();
+                if !name.is_empty() {
+                    caps.insert(format!("secret:{name}"));
+                }
+                rest = &after[end + 1..];
+            } else {
+                break;
+            }
+        }
+    }
 }
 
 fn extract_http_origin(url: &str) -> Option<String> {

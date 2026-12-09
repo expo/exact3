@@ -319,7 +319,7 @@ component Counter:
     assert!(lean.contains("bump"), "Lean oracle should print def bump");
 
     let comp = &hir.components[0];
-    let init = vec![Value::Number(1.0), Value::Number(0.0)];
+    let init = vec![Value::Int(1), Value::Int(0)];
 
     // 1. Dirty-derive re-synthesis: count 1 -> 2, snap = doubled = 4!
     verify_hir_vs_plan_turn(comp, &plan, "bump", &init, &[]).expect("bump matches HIR oracle");
@@ -333,12 +333,12 @@ component Counter:
     // 3. AbortTurn rollback: count stays 1!
     verify_hir_vs_plan_turn(comp, &plan, "bail", &init, &[]).expect("bail matches HIR oracle");
 
-    // 4. W1 SEEDED LOWERING BUG: mutate emitted Format-7 `Opcode::Add` byte into `Opcode::Sub`
+    // 4. W1 SEEDED LOWERING BUG: mutate emitted Format-7 `Opcode::I53Add` byte into `Opcode::I53Sub`
     //    and confirm our independent HIR oracle catches it immediately!
     let mut buggy = plan.clone();
     let code = buggy.code.to_mut();
-    let add_op = Opcode::Add as u8;
-    let sub_op = Opcode::Sub as u8;
+    let add_op = Opcode::I53Add as u8;
+    let sub_op = Opcode::I53Sub as u8;
     let mut mutated = false;
     for byte in code.iter_mut() {
         if *byte == add_op {
@@ -347,7 +347,7 @@ component Counter:
             break;
         }
     }
-    assert!(mutated, "expected Opcode::Add in emitted bytecode");
+    assert!(mutated, "expected Opcode::I53Add in emitted bytecode");
     let caught = verify_hir_vs_plan_turn(comp, &buggy, "bump", &init, &[]);
     assert!(
         caught.is_err(),

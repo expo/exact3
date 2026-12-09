@@ -149,6 +149,10 @@ pub enum Ty {
     Record(Vec<(String, Ty)>),
     Named(String),
     Event(Vec<Ty>),
+    /// Typed async `load` handle carrying its payload type `T` (`LLP 1229.005` D1.2).
+    Load(Box<Ty>),
+    /// Typed async `send` handle carrying its parameter types and reply type `R` (`LLP 1229.005` D1.2).
+    Send(Vec<Ty>, Box<Ty>),
     /// Dev-only bidirectional typed hole (`?`), refused at release lowering choke point.
     Hole,
 }
@@ -169,6 +173,8 @@ impl Ty {
             | Self::Option(_)
             | Self::List(_)
             | Self::Event(_)
+            | Self::Load(_)
+            | Self::Send(_, _)
             | Self::Hole => false,
         }
     }
@@ -217,6 +223,18 @@ impl Ty {
                 }
             }
             Self::Hole => h.update([16]),
+            Self::Load(inner) => {
+                h.update([17]);
+                inner.hash_into(h);
+            }
+            Self::Send(params, reply) => {
+                h.update([18]);
+                h.update((params.len() as u32).to_le_bytes());
+                for p in params {
+                    p.hash_into(h);
+                }
+                reply.hash_into(h);
+            }
         }
     }
 }

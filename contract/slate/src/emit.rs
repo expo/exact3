@@ -10,7 +10,9 @@
 //!   `exact_plan::pic_builder::link_pic_plan` with zero bytecode relocation!
 
 use crate::cst::SlateDiag;
-use crate::def_ir::{DefAttr, DefExpr, DefIrComponent, DefIrProgram, DefViewNode};
+use crate::def_ir::{
+    inherited_style_context_id, DefAttr, DefExpr, DefIrComponent, DefIrProgram, DefViewNode,
+};
 use crate::props_table::{lookup_event_kind, lookup_node_type, lookup_prop_id, lookup_style_id};
 use crate::ssa::{emit_handler_body, emit_pure_expr, CodeSymbols};
 use contract_hir_api::{Span, Ty};
@@ -20,11 +22,12 @@ use exact_plan::builder::PlanBuilder;
 use exact_plan::pic_builder::{link_pic_plan, PicDefArtifact, PicImport, SduiExportSpec};
 use exact_plan::{
     ActionsId, ActionsRow, ArgsRange, ArgsRow, ArmsRow, BindingKind, BindingsRange, BindingsRow,
-    Code, ComponentDefsId, ComponentEventBindingsRange, ComponentUsesRow, DeriveKind, DerivesRange,
-    DerivesRow, FieldsRange, HandlersRange, HandlersRow, ImportKind, LooksRow, NodesRow, Opcode,
-    ParamsRange, ParamsRow, Plan, RegionKind, RegionsId, RegionsRow, SlotFillsRange, SlotFillsRow,
-    SlotOutletsRow, SlotsId, SlotsRow, StrId, TypeKind, TypesId, TypesRow, ViewKind, ViewRow,
-    WritesRange, WritesRow,
+    Code, ComponentDefsId, ComponentEventBindingsRange, ComponentEventBindingsRow,
+    ComponentUsesRow, ContextProvidersRow, DeriveKind, DerivesId, DerivesRange, DerivesRow,
+    EventBindingKind, EventParamMapsRange, FieldsRange, HandlersRange, HandlersRow, ImportKind,
+    LooksRow, NodesRow, Opcode, ParamsRange, ParamsRow, Plan, RegionKind, RegionsId, RegionsRow,
+    SlotFillsRange, SlotFillsRow, SlotOutletsRow, SlotsId, SlotsRow, StrId, TypeKind, TypesId,
+    TypesRow, ViewKind, ViewRow, WritesRange, WritesRow,
 };
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -154,6 +157,7 @@ pub enum SymbolicImport {
     Str(String),
     Ty(Ty),
     Def(String),
+    Context(u16),
 }
 
 /// One emitted PIC def together with its deterministic replay metadata.
@@ -218,6 +222,7 @@ pub fn replay_cached_pic_def(
             SymbolicImport::Str(s) => intern_global_str(plan, str_map, s).0,
             SymbolicImport::Ty(t) => intern_global_ty(plan, str_map, ty_map, t).0,
             SymbolicImport::Def(name) => def_index_by_name.get(name).copied().unwrap_or(0),
+            SymbolicImport::Context(cid) => *cid as u32,
         };
     }
     reused
@@ -249,8 +254,10 @@ pub fn intern_global_ty(
         return id;
     }
     let (kind, elem, fields, name_str) = match ty {
-        Ty::Int | Ty::Float => (TypeKind::Number, None, FieldsRange::default(), "number"),
+        Ty::Int => (TypeKind::Int, None, FieldsRange::default(), "int"),
+        Ty::Float => (TypeKind::Float, None, FieldsRange::default(), "float"),
         Ty::Bool => (TypeKind::Bool, None, FieldsRange::default(), "bool"),
+        Ty::Id(s) if s.ends_with(":int") => (TypeKind::Int, None, FieldsRange::default(), "int"),
         Ty::Str | Ty::Color | Ty::Style | Ty::Url | Ty::Id(_) => {
             (TypeKind::String, None, FieldsRange::default(), "string")
         }
@@ -315,7 +322,11 @@ struct DefEmitter<'a> {
     derive_indices: BTreeMap<String, u32>,
     derive_exprs: BTreeMap<String, DefExpr>,
     action_indices: BTreeMap<String, u32>,
+    event_indices: BTreeMap<String, u16>,
     guard_derive_indices: BTreeMap<String, u32>,
+    style_context_derives: Vec<(String, u32)>,
+    with_style_provider_derives: Vec<Vec<(u16, u32)>>,
+    with_style_cursor: usize,
     active_params: BTreeMap<String, u16>,
     item_stack: Vec<(String, Option<String>)>,
     pending_writes: Vec<u32>,
@@ -418,6 +429,14 @@ impl CodeSymbols for DefEmitter<'_> {
         self.ref_str(s)
     }
 
+    fn intern_ty(&mut self, ty: &Ty) -> TypesId {
+        self.ref_ty(ty)
+    }
+
+    fn event_index(&self, name: &str) -> Option<u16> {
+        self.event_indices.get(name).copied()
+    }
+
     fn slot_index(&self, name: &str) -> Option<u32> {
         self.slot_indices.get(name).copied()
     }
@@ -489,6 +508,7 @@ fn emit_single_def(
         def_index_by_name,
         art: PicDefArtifact {
             exported: is_pic && def_id > 0 && comp.exported,
+            events_end: comp.events.len() as u32,
             sdui_export: (is_pic && def_id > 0 && comp.exported).then(|| SduiExportSpec {
                 name: comp.name.clone(),
                 prop_names: comp.props.iter().map(|(pn, _)| pn.clone()).collect(),
@@ -509,7 +529,16 @@ fn emit_single_def(
         derive_indices: BTreeMap::new(),
         derive_exprs: BTreeMap::new(),
         action_indices: BTreeMap::new(),
+        event_indices: comp
+            .events
+            .iter()
+            .enumerate()
+            .map(|(i, (en, _))| (en.clone(), i as u16))
+            .collect(),
         guard_derive_indices: BTreeMap::new(),
+        style_context_derives: Vec::new(),
+        with_style_provider_derives: Vec::new(),
+        with_style_cursor: 0,
         active_params: BTreeMap::new(),
         item_stack: Vec::new(),
         pending_writes: Vec::new(),
@@ -564,6 +593,33 @@ fn emit_single_def(
         em.prop_derive_indices.insert(pn.clone(), did);
     }
     em.art.props_end = em.art.derives.len() as u32;
+    if is_pic && def_id > 0 && !comp.used_style_contexts.is_empty() {
+        let mut none_asm = Asm::new();
+        none_asm.simple(Opcode::None);
+        let none_code = em.push_asm(none_asm);
+        let opt_str_ty = em.ref_ty(&Ty::Option(Box::new(Ty::Str)));
+        for prop_name in &comp.used_style_contexts {
+            if let Some(cid) = inherited_style_context_id(prop_name) {
+                em.add_import(
+                    ImportKind::Context,
+                    format!("ctx:{cid:04}"),
+                    cid as u32,
+                    SymbolicImport::Context(cid),
+                );
+                let did = em.art.derives.len() as u32;
+                let dname = em.ref_str(&format!("__style_ctx_{prop_name}"));
+                em.art.derives.push(DerivesRow {
+                    name: dname,
+                    ty: opt_str_ty,
+                    body: none_code,
+                    owner: None,
+                    unsettled: false,
+                    kind: DeriveKind::Context,
+                });
+                em.style_context_derives.push((prop_name.clone(), did));
+            }
+        }
+    }
     em.art.contexts_end = em.art.derives.len() as u32;
     em.art.slot_params_end = em.art.derives.len() as u32;
 
@@ -585,6 +641,9 @@ fn emit_single_def(
         em.derive_indices.insert(drv.name.clone(), did);
         em.derive_exprs.insert(drv.name.clone(), expr.clone());
     }
+    // Pre-allocate `DeriveKind::Ordinary` value derives for any `WithStyleContext` regions
+    // before freezing `ordinary_derives_end` (`LLP 1229.005` D4.2; `0 B` when unused!).
+    collect_with_style_provider_derives(&comp.view, &mut em);
     em.art.ordinary_derives_end = em.art.derives.len() as u32;
 
     // Emit guard-derived `!guard` derives for `when`-guarded `def` handlers (`LLP 1225.000` D3).
@@ -656,7 +715,7 @@ fn emit_single_def(
 
     // 5. Emit pre-order `view` stream + nodes + regions + component_uses + slot_outlets/fills!
     for node in &comp.view {
-        emit_view_node(node, &mut em);
+        emit_view_node(node, &mut em, true);
     }
 
     // Sort `(imports, import_targets)` stably by `kind` so `build_imports_index` sees
@@ -672,7 +731,61 @@ fn emit_single_def(
     (em.art, em.intern_log, em.import_targets)
 }
 
-fn emit_view_node(node: &DefViewNode, em: &mut DefEmitter<'_>) {
+fn collect_with_style_provider_derives(nodes: &[DefViewNode], em: &mut DefEmitter<'_>) {
+    let empty_locals = BTreeMap::new();
+    let empty_dirty = BTreeMap::new();
+    for node in nodes {
+        match node {
+            DefViewNode::WithStyleContext { styles, body } => {
+                let mut pairs = Vec::with_capacity(styles.len());
+                let str_ty = em.ref_ty(&Ty::Str);
+                for (prop_name, expr) in styles {
+                    if let Some(cid) = inherited_style_context_id(prop_name) {
+                        let did = em.art.derives.len() as u32;
+                        let dname = em.ref_str(&format!("__with_style_{prop_name}_{did}"));
+                        let mut asm = Asm::new();
+                        emit_pure_expr(expr, em, &empty_locals, &empty_dirty, &mut asm);
+                        let body_code = em.push_asm(asm);
+                        em.art.derives.push(DerivesRow {
+                            name: dname,
+                            ty: str_ty,
+                            body: body_code,
+                            owner: None,
+                            unsettled: false,
+                            kind: DeriveKind::Ordinary,
+                        });
+                        pairs.push((cid, did));
+                    }
+                }
+                em.with_style_provider_derives.push(pairs);
+                collect_with_style_provider_derives(body, em);
+            }
+            DefViewNode::Element { children, .. }
+            | DefViewNode::SlotOutlet {
+                fallback: children, ..
+            } => collect_with_style_provider_derives(children, em),
+            DefViewNode::ComponentUse { slot_fills, .. } => {
+                for (_, fill) in slot_fills {
+                    collect_with_style_provider_derives(fill, em);
+                }
+            }
+            DefViewNode::When {
+                then_children,
+                else_children,
+                ..
+            } => {
+                collect_with_style_provider_derives(then_children, em);
+                collect_with_style_provider_derives(else_children, em);
+            }
+            DefViewNode::Each { body, empty, .. } => {
+                collect_with_style_provider_derives(body, em);
+                collect_with_style_provider_derives(empty, em);
+            }
+        }
+    }
+}
+
+fn emit_view_node(node: &DefViewNode, em: &mut DefEmitter<'_>, is_root_elem: bool) {
     let empty_locals = BTreeMap::new();
     let empty_dirty = BTreeMap::new();
     match node {
@@ -877,6 +990,24 @@ fn emit_view_node(node: &DefViewNode, em: &mut DefEmitter<'_>) {
                     });
                 }
             }
+            if is_root_elem && !em.style_context_derives.is_empty() {
+                let ctx_derives = em.style_context_derives.clone();
+                for (prop_name, ctx_did) in ctx_derives {
+                    if let Some(sid) = lookup_style_id(&prop_name) {
+                        if !authored_styles.contains(&(sid as u16)) {
+                            let mut a = Asm::new();
+                            a.load_derive(DerivesId(ctx_did));
+                            let expr = em.push_asm(a);
+                            em.art.bindings.push(BindingsRow {
+                                kind: BindingKind::Style,
+                                id: sid as u16,
+                                expr,
+                                written: false,
+                            });
+                        }
+                    }
+                }
+            }
             let b_len = em.art.bindings.len() as u32 - b_start;
             let h_len = em.art.handlers.len() as u32 - h_start;
 
@@ -930,7 +1061,7 @@ fn emit_view_node(node: &DefViewNode, em: &mut DefEmitter<'_>) {
                 subtree_end: 0,
             });
             for ch in children {
-                emit_view_node(ch, em);
+                emit_view_node(ch, em, false);
             }
             em.art.view[view_pos].subtree_end = em.art.view.len() as u32;
         }
@@ -938,8 +1069,8 @@ fn emit_view_node(node: &DefViewNode, em: &mut DefEmitter<'_>) {
             target_def_name,
             anchor_id,
             args,
+            event_bindings,
             slot_fills,
-            ..
         } => {
             let def_ref = em.ref_def(target_def_name);
             let a_start = em.art.args.len() as u32;
@@ -950,6 +1081,22 @@ fn emit_view_node(node: &DefViewNode, em: &mut DefEmitter<'_>) {
                 em.art.args.push(ArgsRow { expr });
             }
             let a_len = em.art.args.len() as u32 - a_start;
+            let eb_start = em.art.component_event_bindings.len() as u32;
+            for (_, hname) in event_bindings {
+                if let Some(&aid) = em.action_indices.get(hname) {
+                    em.art
+                        .component_event_bindings
+                        .push(ComponentEventBindingsRow {
+                            kind: EventBindingKind::Action,
+                            target_id: aid,
+                            bound_args: ArgsRange { start: 0, len: 0 },
+                            param_map: EventParamMapsRange { start: 0, len: 0 },
+                            has_guard: false,
+                            guard_expr: Code { offset: 0, len: 0 },
+                        });
+                }
+            }
+            let eb_len = em.art.component_event_bindings.len() as u32 - eb_start;
             let sf_start = em.art.slot_fills.len() as u32;
             let mut fill_ids = Vec::with_capacity(slot_fills.len());
             for (ord, _) in slot_fills {
@@ -970,7 +1117,10 @@ fn emit_view_node(node: &DefViewNode, em: &mut DefEmitter<'_>) {
                 },
                 anchor_id: *anchor_id,
                 capture_layout: ArgsRange { start: 0, len: 0 },
-                event_bindings: ComponentEventBindingsRange { start: 0, len: 0 },
+                event_bindings: ComponentEventBindingsRange {
+                    start: eb_start,
+                    len: eb_len,
+                },
                 slot_fills: SlotFillsRange {
                     start: sf_start,
                     len: sf_len,
@@ -990,7 +1140,7 @@ fn emit_view_node(node: &DefViewNode, em: &mut DefEmitter<'_>) {
                     subtree_end: 0,
                 });
                 for ch in fill_body {
-                    emit_view_node(ch, em);
+                    emit_view_node(ch, em, is_root_elem);
                 }
                 em.art.view[fpos].subtree_end = em.art.view.len() as u32;
             }
@@ -1031,7 +1181,7 @@ fn emit_view_node(node: &DefViewNode, em: &mut DefEmitter<'_>) {
                 subtree_end: 0,
             });
             for ch in then_children {
-                emit_view_node(ch, em);
+                emit_view_node(ch, em, is_root_elem);
             }
             em.art.view[a0pos].subtree_end = em.art.view.len() as u32;
 
@@ -1046,7 +1196,7 @@ fn emit_view_node(node: &DefViewNode, em: &mut DefEmitter<'_>) {
                 subtree_end: 0,
             });
             for ch in else_children {
-                emit_view_node(ch, em);
+                emit_view_node(ch, em, is_root_elem);
             }
             em.item_stack.pop();
             em.art.view[a1pos].subtree_end = em.art.view.len() as u32;
@@ -1090,7 +1240,7 @@ fn emit_view_node(node: &DefViewNode, em: &mut DefEmitter<'_>) {
                 subtree_end: 0,
             });
             for ch in body {
-                emit_view_node(ch, em);
+                emit_view_node(ch, em, is_root_elem);
             }
             em.item_stack.pop();
             em.art.view[a0pos].subtree_end = em.art.view.len() as u32;
@@ -1125,9 +1275,52 @@ fn emit_view_node(node: &DefViewNode, em: &mut DefEmitter<'_>) {
                 subtree_end: 0,
             });
             for fb in fallback {
-                emit_view_node(fb, em);
+                emit_view_node(fb, em, is_root_elem);
             }
             em.art.view[pos].subtree_end = em.art.view.len() as u32;
+        }
+        DefViewNode::WithStyleContext { body, .. } => {
+            let mut unit_asm = Asm::new();
+            unit_asm.simple(Opcode::Unit);
+            let unit = em.push_asm(unit_asm);
+            let rid = em.art.regions.len() as u32;
+            em.art.regions.push(RegionsRow {
+                kind: RegionKind::WithContext,
+                subject: unit,
+                key: unit,
+            });
+            let cursor = em.with_style_cursor;
+            em.with_style_cursor += 1;
+            if let Some(pairs) = em.with_style_provider_derives.get(cursor).cloned() {
+                for (cid, did) in pairs {
+                    em.art.context_providers.push(ContextProvidersRow {
+                        region: RegionsId(rid),
+                        context_id: cid,
+                        value_derive: DerivesId(did),
+                    });
+                }
+            }
+            let rpos = em.art.view.len();
+            em.art.view.push(ViewRow {
+                kind: ViewKind::Region,
+                payload: rid,
+                subtree_end: 0,
+            });
+            let arm0 = em.art.arms.len() as u32;
+            em.art.arms.push(ArmsRow {
+                region: RegionsId(rid),
+            });
+            let a0pos = em.art.view.len();
+            em.art.view.push(ViewRow {
+                kind: ViewKind::Arm,
+                payload: arm0,
+                subtree_end: 0,
+            });
+            for ch in body {
+                emit_view_node(ch, em, is_root_elem);
+            }
+            em.art.view[a0pos].subtree_end = em.art.view.len() as u32;
+            em.art.view[rpos].subtree_end = em.art.view.len() as u32;
         }
     }
 }

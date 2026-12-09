@@ -9,10 +9,12 @@ use crate::cst::{
 };
 use crate::hir_checks::{
     check_bounded_list_init, check_handler_optimistic_reads, check_match_patterns,
-    check_on_signature, check_redundant_send_pending_guard, check_routes, check_with_style_props,
+    check_no_quoted_light_dark, check_on_signature, check_redundant_send_pending_guard,
+    check_routes, check_sum_variants_homogeneous, check_with_style_props,
     derive_module_capabilities, topo_components, topo_modules,
 };
 pub use crate::hir_checks::{collect_expr_idents, compute_use_anchor};
+use crate::props_table::is_pure_color_prop;
 use contract_hir_api::{
     ComponentA11ySummary, ComponentInterface, DeclKind, DefId, DesignInput, DesignOutputs,
     FnSummary, GuardPolarity, HirExprId, ModuleId, ModuleInterface, Resolution, Span, Ty,
@@ -102,7 +104,10 @@ pub fn check_modules(
     let mut global_types = BTreeMap::<String, Ty>::new();
     let mut global_sums = BTreeMap::<String, Vec<SumVariant>>::new();
     let mut global_fns = BTreeMap::<String, (Vec<Ty>, Ty)>::new();
+    let mut global_sources = BTreeMap::<String, (Vec<Ty>, Ty)>::new();
+    let mut global_collections = BTreeMap::<String, Ty>::new();
     let mut global_styles = BTreeMap::<String, StyleDecl>::new();
+    let mut total_mount_hooks = 0usize;
 
     for path in &order {
         let m = &modules[path];
@@ -110,6 +115,7 @@ pub fn check_modules(
         check_routes(&m.routes, &mut diags);
         for t in &m.types {
             if let TypeExpr::Sum(variants) = &t.body {
+                check_sum_variants_homogeneous(&t.name, variants, t.span, &mut diags);
                 global_sums.insert(t.name.clone(), variants.clone());
                 global_types.insert(t.name.clone(), Ty::Named(t.name.clone()));
             } else {
@@ -117,10 +123,56 @@ pub fn check_modules(
             }
         }
         for e in &m.enums {
+            check_sum_variants_homogeneous(&e.name, &e.variants, e.span, &mut diags);
             global_sums.insert(e.name.clone(), e.variants.clone());
             global_types.insert(e.name.clone(), Ty::Named(e.name.clone()));
         }
+        for s in &m.sources {
+            let params = s
+                .params
+                .iter()
+                .map(|(_, ty)| resolve_type_expr(ty, &global_types))
+                .collect();
+            let ret = resolve_type_expr(&s.ret, &global_types);
+            global_sources.insert(s.name.clone(), (params, ret));
+        }
+        for api in &m.apis {
+            for s in &api.sources {
+                let params: Vec<Ty> = s
+                    .params
+                    .iter()
+                    .map(|(_, ty)| resolve_type_expr(ty, &global_types))
+                    .collect();
+                let ret = resolve_type_expr(&s.ret, &global_types);
+                global_sources.insert(
+                    format!("{}.{}", api.name, s.name),
+                    (params.clone(), ret.clone()),
+                );
+                global_sources
+                    .entry(s.name.clone())
+                    .or_insert((params, ret));
+            }
+        }
+        for c in &m.collections {
+            let row_ty = global_types
+                .get(&c.row_type)
+                .cloned()
+                .unwrap_or_else(|| Ty::Named(c.row_type.clone()));
+            global_collections.insert(c.name.clone(), Ty::List(Box::new(row_ty)));
+        }
         for st in &m.styles {
+            for (k, v, _) in &st.props {
+                if is_pure_color_prop(k) {
+                    check_no_quoted_light_dark(v, k, &mut diags);
+                }
+            }
+            for (_, props) in &st.states {
+                for (k, v, _) in props {
+                    if is_pure_color_prop(k) {
+                        check_no_quoted_light_dark(v, k, &mut diags);
+                    }
+                }
+            }
             global_styles.insert(st.name.clone(), st.clone());
         }
         let mut iface = ModuleInterface {
@@ -160,18 +212,46 @@ pub fn check_modules(
                     .insert(f.name.clone(), (params, ret, summary));
             }
         }
+        for f in &m.pure_fns {
+            check_pure_fn(
+                f,
+                &global_types,
+                &global_sums,
+                &global_fns,
+                &global_sources,
+                &global_collections,
+                design,
+                &mut design_outputs,
+                &mut all_holes,
+                &mut diags,
+            );
+        }
 
         // Order components within this module bottom-up (callees before callers) so
         // compositional a11y and `prop_flows_to_load` run in a single DAG pass!
         let comp_order = topo_components(&m.components, &mut diags);
         for &ci in &comp_order {
             let comp = &m.components[ci];
+            for on in &comp.ons {
+                if on.target.is_empty() && on.kind == "mount" {
+                    total_mount_hooks += 1;
+                    if total_mount_hooks > 64 {
+                        diags.push(SlateDiag::new(
+                            "H029",
+                            "at most 64 static `on mount:` hooks are permitted per program (`LLP 1229.005` D3.3)",
+                            on.span,
+                        ));
+                    }
+                }
+            }
             let checked = check_component(
                 m.module,
                 comp,
                 &global_types,
                 &global_sums,
                 &global_fns,
+                &global_sources,
+                &global_collections,
                 &global_comp_ifaces,
                 &global_styles,
                 design,
@@ -228,16 +308,12 @@ pub fn check_modules(
         )]);
     }
 
-    // Entry component is the first component declared in the entry module.
+    // Entry component is the top-level root caller declared in the entry module (last in
+    // bottom-up `topo_components` order, so helpers declared above the root never steal `def_id == 0`).
     let entry_mod = &modules[entry_path];
-    let entry_name = entry_mod
-        .components
-        .first()
-        .map(|c| c.name.as_str())
-        .unwrap_or("");
     let entry_component = all_components
         .iter()
-        .position(|c| c.def_id.module == entry_mod.module && c.decl.name == entry_name)
+        .rposition(|c| c.def_id.module == entry_mod.module)
         .unwrap_or(all_components.len() - 1);
 
     Ok(HirProgram {
@@ -271,7 +347,7 @@ pub fn resolve_type_expr(te: &TypeExpr, named: &BTreeMap<String, Ty>) -> Ty {
         TypeExpr::List(inner) | TypeExpr::BoundedList(inner, _) => {
             Ty::List(Box::new(resolve_type_expr(inner, named)))
         }
-        TypeExpr::Id(brand) => Ty::Id(brand.clone()),
+        TypeExpr::Id(brand) => Ty::Id(format!("{brand}:string")),
         TypeExpr::IdCarrier(brand, carrier) => Ty::Id(format!("{brand}:{carrier}")),
         TypeExpr::Record(fields) => Ty::Record(
             fields
@@ -287,16 +363,39 @@ pub fn resolve_type_expr(te: &TypeExpr, named: &BTreeMap<String, Ty>) -> Ty {
     }
 }
 
+#[derive(Clone, Debug)]
+struct LoadMeta {
+    idx: u32,
+    ty: Ty,
+    gated: bool,
+    has_else: bool,
+}
+
+#[derive(Clone, Debug)]
+struct SendMeta {
+    idx: u32,
+    params: Vec<Ty>,
+    param_names: Vec<String>,
+    reply: Ty,
+    source: String,
+    #[allow(dead_code)]
+    is_keyed: bool,
+}
+
 struct CheckCtx<'a> {
     types: &'a BTreeMap<String, Ty>,
     sums: &'a BTreeMap<String, Vec<SumVariant>>,
     fns: &'a BTreeMap<String, (Vec<Ty>, Ty)>,
+    sources: &'a BTreeMap<String, (Vec<Ty>, Ty)>,
+    collections: &'a BTreeMap<String, Ty>,
+    in_pure_fn: bool,
+    expected_return: Option<Ty>,
     props: BTreeMap<String, (u32, Ty)>,
     states: BTreeMap<String, (u32, Ty)>,
     derives: BTreeMap<String, (u32, Ty)>,
     injects: BTreeMap<String, Ty>,
-    loads: BTreeMap<String, u32>,
-    sends: BTreeMap<String, u32>,
+    loads: BTreeMap<String, LoadMeta>,
+    sends: BTreeMap<String, SendMeta>,
     defs: BTreeMap<String, (u32, bool)>,
     events: BTreeMap<String, (u32, Vec<Ty>)>,
     locals: Vec<BTreeMap<String, (u32, Ty)>>,
@@ -308,436 +407,107 @@ struct CheckCtx<'a> {
     design_outputs: &'a mut DesignOutputs,
 }
 
-impl<'a> CheckCtx<'a> {
-    fn record_expr(&mut self, ty: Ty, res: Resolution) -> HirExprId {
-        let id = HirExprId(self.expr_types.len() as u32);
-        self.expr_types.push(ty);
-        self.resolutions.push(res);
-        id
-    }
+#[path = "hir_expr.rs"]
+mod expr_check;
 
-    fn lookup(&self, name: &str) -> (Ty, Resolution) {
-        for scope in self.locals.iter().rev() {
-            if let Some((idx, ty)) = scope.get(name) {
-                return (ty.clone(), Resolution::Local(*idx));
-            }
-        }
-        if let Some((idx, ty)) = self.props.get(name) {
-            return (ty.clone(), Resolution::Prop(*idx));
-        }
-        if let Some((idx, ty)) = self.states.get(name) {
-            return (ty.clone(), Resolution::State(*idx));
-        }
-        if let Some((idx, ty)) = self.derives.get(name) {
-            return (ty.clone(), Resolution::Derive(*idx));
-        }
-        if let Some(ty) = self.injects.get(name) {
-            return (ty.clone(), Resolution::Builtin(name.to_string()));
-        }
-        if let Some(&idx) = self.loads.get(name) {
-            return (Ty::Named("Load".into()), Resolution::Load(idx));
-        }
-        if let Some(&idx) = self.sends.get(name) {
-            return (Ty::Named("Send".into()), Resolution::Send(idx));
-        }
-        if let Some((idx, _)) = self.defs.get(name) {
-            return (Ty::Unit, Resolution::Action(*idx));
-        }
-        if let Some((idx, args)) = self.events.get(name) {
-            return (Ty::Event(args.clone()), Resolution::Event(*idx));
-        }
-        if let Some((_, ret)) = self.fns.get(name) {
-            return (ret.clone(), Resolution::Builtin(name.to_string()));
-        }
-        if self.design.tokens.contains_key(name) {
-            return (Ty::Color, Resolution::Builtin(name.to_string()));
-        }
-        if matches!(
-            name,
-            "env"
-                | "props"
-                | "Color"
-                | "IntToFloat"
-                | "truncToInt"
-                | "roundToInt"
-                | "floorToInt"
-                | "round"
-                | "floor"
-                | "ceil"
-                | "min"
-                | "max"
-                | "abs"
-                | "clamp"
-                | "trim"
-                | "t"
-                | "formatId"
-                | "parseId"
-                | "performanceNow"
-                | "exactTime"
-                | "exactAccount"
-                | "exactSignIn"
-                | "exactSignOut"
-                | "empty"
-                | "isEmpty"
-                | "alpha"
-                | "scalarOrder"
-                | "localeOrder"
-        ) {
-            return (Ty::Unit, Resolution::Builtin(name.to_string()));
-        }
-        (Ty::Unit, Resolution::Unresolved)
-    }
-
-    fn check_id_compat(&mut self, expected: &Ty, actual: &Ty, span: Span, context: &str) {
-        if let Ty::Id(exp_brand) = expected {
-            match actual {
-                Ty::Hole => {}
-                Ty::Id(act_brand) if act_brand == exp_brand || act_brand.is_empty() => {}
-                _ => {
-                    self.diags.push(SlateDiag::new(
-                        "H019",
-                        format!(
-                            "nominal ID mismatch in {context}: expected `Id<{exp_brand}>`, got `{actual:?}` (`LLP 1229.001` D3.2)"
-                        ),
-                        span,
-                    ));
-                }
-            }
-        }
-    }
-
-    fn infer_expr(&mut self, expr: &Expr, expected: Option<&Ty>) -> Ty {
-        match expr {
-            Expr::Int(_, _) => {
-                self.record_expr(Ty::Int, Resolution::Unresolved);
-                Ty::Int
-            }
-            Expr::Float(_, _) => {
-                self.record_expr(Ty::Float, Resolution::Unresolved);
-                Ty::Float
-            }
-            Expr::UnitLit(_, _) => {
-                self.record_expr(Ty::Style, Resolution::Unresolved);
-                Ty::Style
-            }
-            Expr::Bool(_, _) => {
-                self.record_expr(Ty::Bool, Resolution::Unresolved);
-                Ty::Bool
-            }
-            Expr::Str(_, _) | Expr::Anchor(_, _) => {
-                self.record_expr(Ty::Str, Resolution::Unresolved);
-                Ty::Str
-            }
-            Expr::HexColor(_, _) => {
-                self.record_expr(Ty::Color, Resolution::Unresolved);
-                Ty::Color
-            }
-            Expr::Null(_) => {
-                self.record_expr(Ty::Null, Resolution::Unresolved);
-                Ty::Null
-            }
-            Expr::Hole(span) => {
-                let exp = expected.cloned().unwrap_or(Ty::Hole);
-                self.holes.push(HirHole {
-                    span: *span,
-                    expected: exp,
-                });
-                self.record_expr(Ty::Hole, Resolution::Unresolved);
-                Ty::Hole
-            }
-            Expr::Ident(name, span) => {
-                if self.design.tokens.contains_key(name) {
-                    self.design_outputs.used_tokens.insert(name.clone());
-                }
-                let (ty, res) = self.lookup(name);
-                if let Some(exp) = expected {
-                    self.check_id_compat(exp, &ty, *span, &format!("identifier `{name}`"));
-                }
-                self.record_expr(ty.clone(), res);
-                ty
-            }
-            Expr::Interpolated(parts, _) => {
-                for p in parts {
-                    self.infer_expr(p, None);
-                }
-                self.record_expr(Ty::Str, Resolution::Unresolved);
-                Ty::Str
-            }
-            Expr::Unary { op, expr, .. } => {
-                let inner = self.infer_expr(expr, None);
-                let out = match op {
-                    UnOp::Not => Ty::Bool,
-                    UnOp::Neg => {
-                        if inner == Ty::Float {
-                            Ty::Float
-                        } else {
-                            Ty::Int
-                        }
-                    }
-                };
-                self.record_expr(out.clone(), Resolution::Unresolved);
-                out
-            }
-            Expr::Binary {
-                op,
-                left,
-                right,
-                span,
-            } => {
-                let lt = self.infer_expr(left, None);
-                let rt = self.infer_expr(right, None);
-                let out = if lt == Ty::Hole || rt == Ty::Hole {
-                    Ty::Hole
-                } else {
-                    match op {
-                        BinOp::Eq
-                        | BinOp::Ne
-                        | BinOp::Lt
-                        | BinOp::Le
-                        | BinOp::Gt
-                        | BinOp::Ge
-                        | BinOp::And
-                        | BinOp::Or => Ty::Bool,
-                        BinOp::Add if lt == Ty::Str || rt == Ty::Str => Ty::Str,
-                        BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
-                            if (lt == Ty::Int && rt == Ty::Float)
-                                || (lt == Ty::Float && rt == Ty::Int)
-                            {
-                                self.diags.push(
-                                    SlateDiag::new(
-                                        "H020",
-                                        "cannot mix `int` and `float` implicitly; convert with `IntToFloat(...)` (`LLP 1229.001` D3.2)",
-                                        *span,
-                                    )
-                                    .with_fix("wrap the `int` operand in `IntToFloat(...)`"),
-                                );
-                                Ty::Float
-                            } else if lt == Ty::Float || rt == Ty::Float {
-                                Ty::Float
-                            } else {
-                                Ty::Int
-                            }
-                        }
-                    }
-                };
-                self.record_expr(out.clone(), Resolution::Unresolved);
-                out
-            }
-            Expr::Coalesce { left, right, .. } => {
-                let lt = self.infer_expr(left, None);
-                let rt = self.infer_expr(right, expected);
-                let out = match lt {
-                    Ty::Option(inner) => *inner,
-                    Ty::Null => rt,
-                    other => other,
-                };
-                self.record_expr(out.clone(), Resolution::Unresolved);
-                out
-            }
-            Expr::Ternary { cond, yes, no, .. } => {
-                self.infer_expr(cond, Some(&Ty::Bool));
-                let yt = self.infer_expr(yes, expected);
-                let nt = self.infer_expr(no, expected);
-                let out = if yt == Ty::Hole { nt } else { yt };
-                self.record_expr(out.clone(), Resolution::Unresolved);
-                out
-            }
-            Expr::Field {
-                base, field, span, ..
-            } => {
-                // `props.foo` reads declared component prop `foo` directly (`LLP 1229.001` D5.1).
-                if let Expr::Ident(bname, _) = base.as_ref() {
-                    if bname == "props" {
-                        if let Some((idx, ty)) = self.props.get(field) {
-                            let ty = ty.clone();
-                            self.record_expr(ty.clone(), Resolution::Prop(*idx));
-                            return ty;
-                        }
-                    }
-                }
-                let bt = self.infer_expr(base, None);
-                if bt == Ty::Str && field == "length" {
-                    self.diags.push(
-                        SlateDiag::new(
-                            "H018",
-                            "bare `string.length` is removed in Slate v1; use `.scalars` (Unicode scalars), `.utf16Length`, or `.utf8Bytes` (`LLP 1229.001` D3.1)",
-                            *span,
-                        )
-                        .with_fix("replace `.length` with `.scalars` (or `.utf16Length` at host/IME seams)"),
-                    );
-                }
-                let out = match (&bt, field.as_str()) {
-                    (Ty::Str, "scalars" | "utf8Bytes" | "utf16Length" | "length") => Ty::Int,
-                    (Ty::List(_), "length") => Ty::Int,
-                    (Ty::Record(fields), f) => fields
-                        .iter()
-                        .find(|(k, _)| k == f)
-                        .map(|(_, t)| t.clone())
-                        .unwrap_or(Ty::Unit),
-                    (
-                        _,
-                        "idle" | "busy" | "ok" | "failed" | "refreshing" | "loading" | "current"
-                        | "settled" | "pending" | "faulted" | "atCapacity",
-                    ) => Ty::Bool,
-                    _ => Ty::Unit,
-                };
-                self.record_expr(out.clone(), Resolution::Unresolved);
-                out
-            }
-            Expr::Index { base, index, .. } => {
-                let bt = self.infer_expr(base, None);
-                let _ = self.infer_expr(index, Some(&Ty::Int));
-                let out = match bt {
-                    Ty::List(inner) => *inner,
-                    _ => Ty::Unit,
-                };
-                self.record_expr(out.clone(), Resolution::Unresolved);
-                out
-            }
-            Expr::Call { callee, args, span } => {
-                let method_recv = match callee.as_ref() {
-                    Expr::Field { base, field, .. } => {
-                        Some((self.infer_expr(base, None), field.as_str()))
-                    }
-                    _ => {
-                        let _ = self.infer_expr(callee, None);
-                        None
-                    }
-                };
-                let mut arg_tys = Vec::with_capacity(args.len());
-                for a in args {
-                    arg_tys.push(self.infer_expr(a, None));
-                }
-                let out = if let Some((bt, method)) = method_recv {
-                    match method {
-                        "indexOf" | "lastIndexOf" => Ty::Int,
-                        "includes" | "startsWith" | "endsWith" | "isEmpty" | "some" | "every" => {
-                            Ty::Bool
-                        }
-                        "trim" | "toLowerCase" | "toUpperCase" | "toString" | "toFixed"
-                        | "join" | "replace" | "padStart" | "padEnd" => Ty::Str,
-                        "slice" | "concat" | "filter" | "reverse" | "sortBy" => bt,
-                        _ => Ty::Unit,
-                    }
-                } else if let Expr::Ident(cname, _) = callee.as_ref() {
-                    if let Some((param_tys, ret_ty)) = self.fns.get(cname).cloned() {
-                        for (pt, (at, aexpr)) in param_tys.iter().zip(arg_tys.iter().zip(args)) {
-                            self.check_id_compat(pt, at, aexpr.span(), &format!("call `{cname}`"));
-                        }
-                        ret_ty
-                    } else {
-                        match cname.as_str() {
-                            "IntToFloat" | "performanceNow" | "round" | "floor" | "ceil" => {
-                                Ty::Float
-                            }
-                            "truncToInt" | "roundToInt" | "floorToInt" | "indexOf" => Ty::Int,
-                            "Color" | "alpha" => Ty::Color,
-                            "trim" | "t" | "formatId" | "toLowerCase" | "toUpperCase"
-                            | "toString" | "toFixed" | "join" => Ty::Str,
-                            "isEmpty" | "includes" | "startsWith" | "endsWith" => Ty::Bool,
-                            "clamp" | "min" | "max" | "abs" | "slice" => {
-                                arg_tys.first().cloned().unwrap_or(Ty::Int)
-                            }
-                            s if s.starts_with("parseId<") => {
-                                let inner = s.trim_start_matches("parseId<").trim_end_matches('>');
-                                let brand = inner.split(',').next().unwrap_or("").to_string();
-                                Ty::Id(brand)
-                            }
-                            _ => {
-                                let _ = span;
-                                Ty::Unit
-                            }
-                        }
-                    }
-                } else {
-                    Ty::Unit
-                };
-                self.record_expr(out.clone(), Resolution::Unresolved);
-                out
-            }
-            Expr::NamedArg { value, .. } => self.infer_expr(value, expected),
-            Expr::With { base, fields, .. } => {
-                let bt = self.infer_expr(base, expected);
-                for (_, v) in fields {
-                    self.infer_expr(v, None);
-                }
-                self.record_expr(bt.clone(), Resolution::Unresolved);
-                bt
-            }
-            Expr::Match { subject, arms, .. } => {
-                let st = self.infer_expr(subject, None);
-                let pats: Vec<&MatchPattern> = arms.iter().map(|(p, _)| p).collect();
-                check_match_patterns(&st, &pats, self.sums, self.diags);
-                let mut out = Ty::Unit;
-                for (pat, body) in arms {
-                    let mut scope = BTreeMap::new();
-                    bind_pattern_vars(pat, &mut scope);
-                    self.locals.push(scope);
-                    let bt = self.infer_expr(body, expected);
-                    self.locals.pop();
-                    if out == Ty::Unit && bt != Ty::Hole {
-                        out = bt;
-                    }
-                }
-                self.record_expr(out.clone(), Resolution::Unresolved);
-                out
-            }
-            Expr::Lambda { params, body, .. } => {
-                let mut scope = BTreeMap::new();
-                for (i, p) in params.iter().enumerate() {
-                    scope.insert(p.clone(), (i as u32, Ty::Unit));
-                }
-                self.locals.push(scope);
-                let bt = self.infer_expr(body, None);
-                self.locals.pop();
-                self.record_expr(bt.clone(), Resolution::Unresolved);
-                bt
-            }
-            Expr::Record { fields, .. } => {
-                let ftys: Vec<(String, Ty)> = fields
-                    .iter()
-                    .map(|(k, v)| (k.clone(), self.infer_expr(v, None)))
-                    .collect();
-                let ty = Ty::Record(ftys);
-                self.record_expr(ty.clone(), Resolution::Unresolved);
-                ty
-            }
-            Expr::List { items, .. } => {
-                let mut elem = Ty::Unit;
-                for it in items {
-                    let t = self.infer_expr(it, None);
-                    if elem == Ty::Unit && t != Ty::Hole {
-                        elem = t;
-                    }
-                }
-                let ty = Ty::List(Box::new(elem));
-                self.record_expr(ty.clone(), Resolution::Unresolved);
-                ty
-            }
-        }
-    }
-}
-
-fn bind_pattern_vars(pat: &MatchPattern, scope: &mut BTreeMap<String, (u32, Ty)>) {
+fn bind_pattern_vars(
+    pat: &MatchPattern,
+    scrutinee_ty: &Ty,
+    sums: &BTreeMap<String, Vec<SumVariant>>,
+    types: &BTreeMap<String, Ty>,
+    scope: &mut BTreeMap<String, (u32, Ty)>,
+) {
     match pat {
-        MatchPattern::Outcome { binders, .. } => {
-            for b in binders {
+        MatchPattern::Outcome { tag, binders, .. } => {
+            for (bi, b) in binders.iter().enumerate() {
                 let idx = scope.len() as u32;
-                scope.insert(b.clone(), (idx, Ty::Unit));
+                let ty = match (tag.as_str(), bi, scrutinee_ty) {
+                    ("ok" | "refreshing" | "stale", 0, Ty::Load(inner)) => (**inner).clone(),
+                    ("ok", 0, Ty::Send(_, reply)) => (**reply).clone(),
+                    ("err", 0, _) | ("stale", 1, _) => Ty::Named("Failure".into()),
+                    _ => Ty::Unit,
+                };
+                scope.insert(b.clone(), (idx, ty));
             }
         }
-        MatchPattern::Variant { args, .. } => {
-            for a in args {
-                if let MatchPattern::Ident(name, _) = a {
+        MatchPattern::Variant { name, args, .. } => {
+            let field_tys: Vec<Ty> = match scrutinee_ty {
+                Ty::Named(sum_name) => sums
+                    .get(sum_name)
+                    .and_then(|vs| {
+                        vs.iter().find_map(|v| match v {
+                            SumVariant::Tag { name: vn, params } if vn == name => Some(
+                                params
+                                    .iter()
+                                    .map(|(_, pt)| resolve_type_expr(pt, types))
+                                    .collect(),
+                            ),
+                            _ => None,
+                        })
+                    })
+                    .unwrap_or_default(),
+                _ => Vec::new(),
+            };
+            for (ai, a) in args.iter().enumerate() {
+                let fty = field_tys.get(ai).cloned().unwrap_or(Ty::Unit);
+                if let MatchPattern::Ident(bname, _) = a {
                     let idx = scope.len() as u32;
-                    scope.insert(name.clone(), (idx, Ty::Unit));
+                    scope.insert(bname.clone(), (idx, fty));
                 } else {
-                    bind_pattern_vars(a, scope);
+                    bind_pattern_vars(a, &fty, sums, types, scope);
                 }
             }
         }
         _ => {}
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_pure_fn(
+    f: &DefDecl,
+    global_types: &BTreeMap<String, Ty>,
+    global_sums: &BTreeMap<String, Vec<SumVariant>>,
+    global_fns: &BTreeMap<String, (Vec<Ty>, Ty)>,
+    global_sources: &BTreeMap<String, (Vec<Ty>, Ty)>,
+    global_collections: &BTreeMap<String, Ty>,
+    design: &DesignInput,
+    design_outputs: &mut DesignOutputs,
+    holes: &mut Vec<HirHole>,
+    diags: &mut Vec<SlateDiag>,
+) {
+    let expected_ret = f.ret.as_ref().map(|t| resolve_type_expr(t, global_types));
+    let mut ctx = CheckCtx {
+        types: global_types,
+        sums: global_sums,
+        fns: global_fns,
+        sources: global_sources,
+        collections: global_collections,
+        in_pure_fn: true,
+        expected_return: expected_ret,
+        props: BTreeMap::new(),
+        states: BTreeMap::new(),
+        derives: BTreeMap::new(),
+        injects: BTreeMap::new(),
+        loads: BTreeMap::new(),
+        sends: BTreeMap::new(),
+        defs: BTreeMap::new(),
+        events: BTreeMap::new(),
+        locals: Vec::new(),
+        expr_types: Vec::new(),
+        resolutions: Vec::new(),
+        holes,
+        diags,
+        design,
+        design_outputs,
+    };
+    let mut scope = BTreeMap::new();
+    for (i, (pn, pt)) in f.params.iter().enumerate() {
+        scope.insert(pn.clone(), (i as u32, resolve_type_expr(pt, ctx.types)));
+    }
+    ctx.locals.push(scope);
+    let mut saw_emit = false;
+    check_stmts(&f.body, &mut ctx, &mut saw_emit);
+    ctx.locals.pop();
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -747,6 +517,8 @@ fn check_component(
     global_types: &BTreeMap<String, Ty>,
     global_sums: &BTreeMap<String, Vec<SumVariant>>,
     global_fns: &BTreeMap<String, (Vec<Ty>, Ty)>,
+    global_sources: &BTreeMap<String, (Vec<Ty>, Ty)>,
+    global_collections: &BTreeMap<String, Ty>,
     callee_ifaces: &BTreeMap<String, ComponentInterface>,
     _global_styles: &BTreeMap<String, StyleDecl>,
     design: &DesignInput,
@@ -758,6 +530,10 @@ fn check_component(
         types: global_types,
         sums: global_sums,
         fns: global_fns,
+        sources: global_sources,
+        collections: global_collections,
+        in_pure_fn: false,
+        expected_return: None,
         props: BTreeMap::new(),
         states: BTreeMap::new(),
         derives: BTreeMap::new(),
@@ -796,19 +572,122 @@ fn check_component(
     }
 
     let mut state_types = Vec::with_capacity(comp.states.len());
+    let mut seen_persist_keys = BTreeSet::new();
     for (i, st) in comp.states.iter().enumerate() {
         check_bounded_list_init(st.ty.as_ref(), &st.init, st.span, ctx.diags);
+        if st.persist {
+            match st.key.as_deref() {
+                Some(k) if !k.is_empty() => {
+                    if !seen_persist_keys.insert(k.to_string()) {
+                        ctx.diags.push(SlateDiag::new(
+                            "H029",
+                            format!("duplicate `persist` key `\"{k}\"` (`LLP 1229.005` D3.3)"),
+                            st.span,
+                        ));
+                    }
+                }
+                _ => {
+                    ctx.diags.push(
+                        SlateDiag::new(
+                            "H029",
+                            format!(
+                                "`persist {}` requires a non-empty unique `key=\"...\"` (`LLP 1229.005` D3.3)",
+                                st.name
+                            ),
+                            st.span,
+                        )
+                        .with_fix(format!("add `key=\"{}\"`", st.name)),
+                    );
+                }
+            }
+        }
         let declared = st.ty.as_ref().map(|t| resolve_type_expr(t, ctx.types));
         let inferred = ctx.infer_expr(&st.init, declared.as_ref());
+        if let Some(exp) = &declared {
+            ctx.check_type_compat(
+                exp,
+                &inferred,
+                st.init.span(),
+                &format!("state `{}`", st.name),
+            );
+        }
         let ty = declared.unwrap_or(inferred);
         ctx.states.insert(st.name.clone(), (i as u32, ty.clone()));
         state_types.push(ty);
+    }
+
+    // Register loads and sends BEFORE derives so derives can read `load.fresh`, `send.at_capacity`, etc.!
+    for (i, ld) in comp.loads.iter().enumerate() {
+        let base_ty = ld
+            .ty
+            .as_ref()
+            .map(|t| resolve_type_expr(t, ctx.types))
+            .or_else(|| ctx.sources.get(&ld.source).map(|(_, ret)| ret.clone()))
+            .unwrap_or(Ty::Unit);
+        let payload_ty = if ld.for_each.is_some() {
+            Ty::List(Box::new(base_ty))
+        } else {
+            base_ty
+        };
+        ctx.loads.insert(
+            ld.name.clone(),
+            LoadMeta {
+                idx: i as u32,
+                ty: payload_ty,
+                gated: ld.when_gate.is_some(),
+                has_else: ld.fallback.is_some(),
+            },
+        );
+    }
+    let mut optimistic_slots = BTreeSet::new();
+    for (i, sd) in comp.sends.iter().enumerate() {
+        let src_sig = ctx.sources.get(&sd.source).cloned();
+        let params: Vec<Ty> = if !sd.params.is_empty() {
+            sd.params
+                .iter()
+                .map(|(_, pt)| resolve_type_expr(pt, ctx.types))
+                .collect()
+        } else if sd.args.is_empty() {
+            src_sig.as_ref().map(|(p, _)| p.clone()).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let param_names: Vec<String> = sd.params.iter().map(|(pn, _)| pn.clone()).collect();
+        let reply = sd
+            .ty
+            .as_ref()
+            .map(|t| resolve_type_expr(t, ctx.types))
+            .or_else(|| src_sig.map(|(_, r)| r))
+            .unwrap_or(Ty::Unit);
+        ctx.sends.insert(
+            sd.name.clone(),
+            SendMeta {
+                idx: i as u32,
+                params,
+                param_names,
+                reply,
+                source: sd.source.clone(),
+                is_keyed: sd.queue_key.is_some(),
+            },
+        );
+        for (slot, expr, _) in &sd.optimistic {
+            optimistic_slots.insert(slot.clone());
+            ctx.infer_expr(expr, None);
+        }
     }
 
     let mut derive_types = Vec::with_capacity(comp.derives.len());
     for (i, drv) in comp.derives.iter().enumerate() {
         let declared = drv.ty.as_ref().map(|t| resolve_type_expr(t, ctx.types));
         let inferred = ctx.infer_expr(&drv.expr, declared.as_ref());
+        if let Some(exp) = &declared {
+            ctx.check_type_compat(
+                exp,
+                &inferred,
+                drv.expr.span(),
+                &format!("derive `{}`", drv.name),
+            );
+        }
         let ty = declared.unwrap_or(inferred);
         ctx.derives.insert(drv.name.clone(), (i as u32, ty.clone()));
         derive_types.push(ty);
@@ -823,18 +702,6 @@ fn check_component(
         }
         if let Some(k) = &task.key {
             ctx.infer_expr(k, None);
-        }
-    }
-
-    for (i, ld) in comp.loads.iter().enumerate() {
-        ctx.loads.insert(ld.name.clone(), i as u32);
-    }
-    let mut optimistic_slots = BTreeSet::new();
-    for (i, sd) in comp.sends.iter().enumerate() {
-        ctx.sends.insert(sd.name.clone(), i as u32);
-        for (slot, expr, _) in &sd.optimistic {
-            optimistic_slots.insert(slot.clone());
-            ctx.infer_expr(expr, None);
         }
     }
 
@@ -857,6 +724,13 @@ fn check_component(
             ctx.infer_expr(g, Some(&Ty::Bool));
             collect_expr_idents(g, &mut refs);
         }
+        if let Some(fb) = &ld.fallback {
+            let expected_ty = ctx.loads.get(&ld.name).map(|m| m.ty.clone());
+            let fb_ty = ctx.infer_expr(fb, expected_ty.as_ref());
+            if let Some(exp) = &expected_ty {
+                ctx.check_type_compat(exp, &fb_ty, fb.span(), &format!("load `{}` else", ld.name));
+            }
+        }
         for name in &refs {
             if optimistic_slots.contains(name) {
                 ctx.diags.push(SlateDiag::new(
@@ -876,6 +750,21 @@ fn check_component(
         }
     }
 
+    for st in &comp.styles {
+        for (k, v, _) in &st.props {
+            if is_pure_color_prop(k) {
+                check_no_quoted_light_dark(v, k, ctx.diags);
+            }
+        }
+        for (_, props) in &st.states {
+            for (k, v, _) in props {
+                if is_pure_color_prop(k) {
+                    check_no_quoted_light_dark(v, k, ctx.diags);
+                }
+            }
+        }
+    }
+
     // Check `def` handlers: when-guard purity, `!s.pending` refusal, shadowing, post-`emit`,
     // and direct/transitive optimistic-cell reads.
     check_handler_optimistic_reads(comp, &optimistic_slots, ctx.diags);
@@ -883,8 +772,19 @@ fn check_component(
         check_redundant_send_pending_guard(def, ctx.diags);
         check_def_body(def, &mut ctx);
     }
+    let mut seen_ons = BTreeSet::new();
     for on in &comp.ons {
         check_on_signature(on, ctx.diags);
+        if on.kind != "mount" && !seen_ons.insert((on.target.clone(), on.kind.clone())) {
+            ctx.diags.push(SlateDiag::new(
+                "H029",
+                format!(
+                    "duplicate `on {}.{}` handler on the same target (`LLP 1229.005` D3.3)",
+                    on.target, on.kind
+                ),
+                on.span,
+            ));
+        }
         check_on_body(on, &mut ctx);
     }
 
@@ -979,7 +879,30 @@ fn check_on_body(on: &OnDecl, ctx: &mut CheckCtx<'_>) {
                 on.span,
             ));
         }
-        scope.insert(p.clone(), (i as u32, Ty::Unit));
+        let param_ty = match (on.kind.as_str(), i) {
+            ("ok", 0) => ctx
+                .sends
+                .get(&on.target)
+                .map(|m| m.reply.clone())
+                .or_else(|| ctx.loads.get(&on.target).map(|m| m.ty.clone()))
+                .unwrap_or(Ty::Unit),
+            ("err", 0) => Ty::Named("Failure".into()),
+            ("ok" | "err", 1) => ctx
+                .sends
+                .get(&on.target)
+                .map(|m| {
+                    Ty::Record(
+                        m.param_names
+                            .iter()
+                            .cloned()
+                            .zip(m.params.iter().cloned())
+                            .collect(),
+                    )
+                })
+                .unwrap_or(Ty::Unit),
+            _ => Ty::Unit,
+        };
+        scope.insert(p.clone(), (i as u32, param_ty));
     }
     ctx.locals.push(scope);
     let mut saw_emit = false;
@@ -1008,6 +931,9 @@ fn check_stmts(stmts: &[Stmt], ctx: &mut CheckCtx<'_>, saw_emit: &mut bool) {
                 check_no_post_emit_prop_read(expr, *saw_emit, *span, ctx);
                 let expected = ann.as_ref().map(|t| resolve_type_expr(t, ctx.types));
                 let inferred = ctx.infer_expr(expr, expected.as_ref());
+                if let Some(exp) = &expected {
+                    ctx.check_type_compat(exp, &inferred, expr.span(), &format!("let `{name}`"));
+                }
                 let ty = expected.unwrap_or(inferred);
                 let scope = ctx.locals.last_mut().unwrap();
                 let idx = scope.len() as u32;
@@ -1034,7 +960,12 @@ fn check_stmts(stmts: &[Stmt], ctx: &mut CheckCtx<'_>, saw_emit: &mut bool) {
                 check_no_post_emit_prop_read(expr, *saw_emit, *span, ctx);
                 let val_ty = ctx.infer_expr(expr, target_ty.as_ref());
                 if let Some(exp) = &target_ty {
-                    ctx.check_id_compat(exp, &val_ty, *span, &format!("assignment to `{target}`"));
+                    ctx.check_type_compat(
+                        exp,
+                        &val_ty,
+                        *span,
+                        &format!("assignment to `{target}`"),
+                    );
                 }
             }
             Stmt::If {
@@ -1101,13 +1032,13 @@ fn check_stmts(stmts: &[Stmt], ctx: &mut CheckCtx<'_>, saw_emit: &mut bool) {
                 span,
             } => {
                 check_no_post_emit_prop_read(subject, *saw_emit, *span, ctx);
-                let st = ctx.infer_expr(subject, None);
+                let st = ctx.infer_expr_mode(subject, None, true);
                 let pats: Vec<&MatchPattern> = arms.iter().map(|(p, _)| p).collect();
                 check_match_patterns(&st, &pats, ctx.sums, ctx.diags);
                 let mut any_emit = *saw_emit;
                 for (pat, body) in arms {
                     let mut scope = BTreeMap::new();
-                    bind_pattern_vars(pat, &mut scope);
+                    bind_pattern_vars(pat, &st, ctx.sums, ctx.types, &mut scope);
                     ctx.locals.push(scope);
                     let mut b_emit = *saw_emit;
                     check_stmts(body, ctx, &mut b_emit);
@@ -1119,13 +1050,123 @@ fn check_stmts(stmts: &[Stmt], ctx: &mut CheckCtx<'_>, saw_emit: &mut bool) {
             Stmt::Return { expr, span } => {
                 if let Some(e) = expr {
                     check_no_post_emit_prop_read(e, *saw_emit, *span, ctx);
-                    ctx.infer_expr(e, None);
+                    let exp = ctx.expected_return.clone();
+                    let actual = ctx.infer_expr(e, exp.as_ref());
+                    if let Some(er) = &exp {
+                        ctx.check_type_compat(er, &actual, e.span(), "`return`");
+                    }
                 }
             }
-            Stmt::Send { args, span, .. } => {
+            Stmt::Send {
+                slot,
+                source,
+                args,
+                span,
+            } => {
+                let mut arg_tys = Vec::with_capacity(args.len());
                 for a in args {
                     check_no_post_emit_prop_read(a, *saw_emit, *span, ctx);
-                    ctx.infer_expr(a, None);
+                    arg_tys.push(ctx.infer_expr(a, None));
+                }
+                if let Some(meta) = ctx.sends.get(slot).cloned() {
+                    let is_bound = !meta.source.is_empty();
+                    match (is_bound, source) {
+                        (true, Some(_)) => {
+                            ctx.diags.push(
+                                SlateDiag::new(
+                                    "H029",
+                                    format!(
+                                        "source-bound send `{slot}` must be invoked via `start {slot}(...)` without `= source(...)` (`LLP 1229.005` D5.3)"
+                                    ),
+                                    *span,
+                                )
+                                .with_fix(format!("replace with `start {slot}(...)`")),
+                            );
+                        }
+                        (false, None) => {
+                            ctx.diags.push(
+                                SlateDiag::new(
+                                    "H029",
+                                    format!(
+                                        "unbound send `{slot}` must be invoked via `start {slot} = <source>(...)` (`LLP 1229.005` D5.3)"
+                                    ),
+                                    *span,
+                                )
+                                .with_fix(format!("write `start {slot} = <source>(...)`")),
+                            );
+                        }
+                        (true, None) => {
+                            if args.len() != meta.params.len() {
+                                ctx.diags.push(SlateDiag::new(
+                                    "H020",
+                                    format!(
+                                        "`start {slot}(...)` expects {} argument(s), found {} (`LLP 1229.005` D3.2)",
+                                        meta.params.len(),
+                                        args.len()
+                                    ),
+                                    *span,
+                                ));
+                            } else {
+                                for (pt, (at, ae)) in
+                                    meta.params.iter().zip(arg_tys.iter().zip(args))
+                                {
+                                    ctx.check_type_compat(
+                                        pt,
+                                        at,
+                                        ae.span(),
+                                        &format!("`start {slot}`"),
+                                    );
+                                }
+                            }
+                        }
+                        (false, Some(src_name)) => {
+                            if let Some((src_params, src_ret)) = ctx.sources.get(src_name).cloned()
+                            {
+                                if args.len() != src_params.len() {
+                                    ctx.diags.push(SlateDiag::new(
+                                        "H020",
+                                        format!(
+                                            "`start {slot} = {src_name}(...)` expects {} argument(s), found {} (`LLP 1229.005` D3.2)",
+                                            src_params.len(),
+                                            args.len()
+                                        ),
+                                        *span,
+                                    ));
+                                } else {
+                                    for (pt, (at, ae)) in
+                                        src_params.iter().zip(arg_tys.iter().zip(args))
+                                    {
+                                        ctx.check_type_compat(
+                                            pt,
+                                            at,
+                                            ae.span(),
+                                            &format!("`start {slot} = {src_name}`"),
+                                        );
+                                    }
+                                }
+                                ctx.check_type_compat(
+                                    &meta.reply,
+                                    &src_ret,
+                                    *span,
+                                    &format!("`start {slot} = {src_name}` reply type"),
+                                );
+                            } else {
+                                ctx.diags.push(SlateDiag::new(
+                                    "H025",
+                                    format!(
+                                        "unknown source `{src_name}` in `start {slot} = {src_name}(...)` (`LLP 1229.005` D3.2)"
+                                    ),
+                                    *span,
+                                ));
+                            }
+                        }
+                    }
+                } else {
+                    ctx.diags.push(SlateDiag::new(
+                        "H025",
+                        format!("unknown send slot `{slot}` in `start` (`LLP 1229.005` D3.2)"),
+                        *span,
+                    ));
                 }
             }
             Stmt::Emit { args, .. } => {
@@ -1140,14 +1181,25 @@ fn check_stmts(stmts: &[Stmt], ctx: &mut CheckCtx<'_>, saw_emit: &mut bool) {
                     ctx.infer_expr(a, None);
                 }
             }
-            Stmt::Back { .. }
-            | Stmt::Reload { .. }
-            | Stmt::Reset { .. }
-            | Stmt::Focus { .. }
-            | Stmt::Abort { .. } => {}
+            Stmt::Abort { span } => {
+                if ctx.in_pure_fn {
+                    ctx.diags.push(SlateDiag::new(
+                        "H029",
+                        "`abort` is only valid in `def` and `on` handlers, not pure `fn` (`LLP 1229.005` D3.2)",
+                        *span,
+                    ));
+                }
+            }
+            Stmt::Back { .. } | Stmt::Reload { .. } | Stmt::Reset { .. } | Stmt::Focus { .. } => {}
             Stmt::Expr { expr, span } => {
                 check_no_post_emit_prop_read(expr, *saw_emit, *span, ctx);
-                ctx.infer_expr(expr, None);
+                let exp = ctx.expected_return.clone();
+                let actual = ctx.infer_expr(expr, exp.as_ref());
+                if ctx.in_pure_fn {
+                    if let Some(er) = &exp {
+                        ctx.check_type_compat(er, &actual, expr.span(), "`fn` body");
+                    }
+                }
             }
         }
     }

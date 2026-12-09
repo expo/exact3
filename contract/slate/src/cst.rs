@@ -365,7 +365,7 @@ pub enum SendPolicyKind {
     Exclusive,
     Latest,
     Queue(u8),
-    Parallel,
+    Parallel(u8),
 }
 
 #[derive(Clone, Debug)]
@@ -754,5 +754,5 @@ pub fn parse_module(
     if !diags.is_empty() {
         return Err(diags);
     }
-    crate::parser::parse_tokens(module, tokens)
+    crate::parser::parse_tokens(module, source, tokens)
 }

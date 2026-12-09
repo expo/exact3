@@ -2,12 +2,11 @@
 //! (`LLP 1225.000` D1, `LLP 1229.001` D1).
 
 use crate::cst::*;
-use crate::lexer::lex;
 use crate::parser::{ExprMode, Parser};
 use crate::props_table::{is_anchor_prop, is_style_prop, is_valid_hex_color};
 use contract_hir_api::Span;
 
-impl Parser {
+impl Parser<'_> {
     /// Parse an expression after `=`, admitting a single `+2`-indented continuation
     /// expression on the next line (including `match expr:` blocks; `LLP 1229.001` D1.2).
     pub(crate) fn parse_continuation_expr(&mut self, mode: ExprMode) -> Expr {
@@ -600,6 +599,20 @@ impl Parser {
             positional_content = parsed_pos;
             attrs = parsed_attrs;
         }
+        if let Some(anc) = &anchor {
+            if let Some(id_attr) = attrs.iter().find(|a| a.name == "id") {
+                self.diags.push(
+                    SlateDiag::new(
+                        "S019",
+                        format!(
+                            "element `{head}#{anc}` cannot also declare `id=` (`LLP 1229.005` D3.3)"
+                        ),
+                        id_attr.span,
+                    )
+                    .with_fix("remove either `#anchor` or the duplicate `id=` attribute"),
+                );
+            }
+        }
         let inline_content = if self.eat(TokenKind::Eq) {
             Some(self.parse_expr())
         } else if positional_content.is_some() {
@@ -729,6 +742,10 @@ impl Parser {
     }
 
     pub(crate) fn parse_call_args(&mut self) -> Vec<Expr> {
+        self.parse_call_args_in(ExprMode::General)
+    }
+
+    pub(crate) fn parse_call_args_in(&mut self, mode: ExprMode) -> Vec<Expr> {
         let mut args = Vec::new();
         if !self.eat(TokenKind::LParen) {
             return args;
@@ -738,7 +755,7 @@ impl Parser {
                 let nspan = self.peek().span;
                 let name = self.bump().text;
                 self.bump(); // `=`
-                let val = self.parse_expr();
+                let val = self.parse_expr_in(mode);
                 let span = Span::new(self.module, nspan.start, val.span().end);
                 args.push(Expr::NamedArg {
                     name,
@@ -746,7 +763,7 @@ impl Parser {
                     span,
                 });
             } else {
-                args.push(self.parse_expr());
+                args.push(self.parse_expr_in(mode));
             }
             if !self.eat(TokenKind::Comma) {
                 break;
@@ -902,7 +919,7 @@ impl Parser {
             }
             TokenKind::Int => {
                 self.bump();
-                MatchPattern::Int(tok.text.parse().unwrap_or(0), tok.span)
+                MatchPattern::Int(self.parse_safe_int(&tok.text, tok.span), tok.span)
             }
             TokenKind::Ident => {
                 self.bump();
@@ -1218,10 +1235,27 @@ impl Parser {
         (fields, end)
     }
 
+    fn parse_safe_int(&mut self, text: &str, span: Span) -> i64 {
+        const MAX_SAFE_INT: i64 = 9_007_199_254_740_991;
+        match text.parse::<i64>() {
+            Ok(v) if v <= MAX_SAFE_INT => v,
+            _ => {
+                self.diags.push(SlateDiag::new(
+                    "S004",
+                    format!(
+                        "integer literal `{text}` exceeds safe 53-bit integer range (±{MAX_SAFE_INT})"
+                    ),
+                    span,
+                ));
+                0
+            }
+        }
+    }
+
     fn parse_primary(&mut self, mode: ExprMode) -> Expr {
         let tok = self.bump();
         match tok.kind {
-            TokenKind::Int => Expr::Int(tok.text.parse().unwrap_or(0), tok.span),
+            TokenKind::Int => Expr::Int(self.parse_safe_int(&tok.text, tok.span), tok.span),
             TokenKind::Float => Expr::Float(tok.text.parse().unwrap_or(0.0), tok.span),
             TokenKind::UnitLit => Expr::UnitLit(tok.text, tok.span),
             TokenKind::Str => self.split_interpolation(tok.text, tok.span),
@@ -1263,17 +1297,45 @@ impl Parser {
                 "true" => Expr::Bool(true, tok.span),
                 "false" => Expr::Bool(false, tok.span),
                 "null" => Expr::Null(tok.span),
+                "light-dark"
+                    if mode == ExprMode::StyleValue
+                        && self.peek().kind == TokenKind::LParen
+                        && !self.peek().spaced =>
+                {
+                    let args = self.parse_call_args_in(ExprMode::StyleValue);
+                    let end = self.peek().span.start.max(tok.span.end);
+                    Expr::Call {
+                        callee: Box::new(Expr::Ident("light-dark".into(), tok.span)),
+                        args,
+                        span: Span::new(self.module, tok.span.start, end),
+                    }
+                }
+                "light"
+                    if mode == ExprMode::StyleValue
+                        && self.peek().kind == TokenKind::Minus
+                        && !self.peek().spaced
+                        && self.peek_at(1).kind == TokenKind::Ident
+                        && !self.peek_at(1).spaced
+                        && self.peek_at(1).text == "dark"
+                        && self.peek_at(2).kind == TokenKind::LParen
+                        && !self.peek_at(2).spaced =>
+                {
+                    self.bump(); // `-`
+                    let dark_tok = self.bump(); // `dark`
+                    let fn_span = Span::new(self.module, tok.span.start, dark_tok.span.end);
+                    let args = self.parse_call_args_in(ExprMode::StyleValue);
+                    let end = self.peek().span.start.max(fn_span.end);
+                    Expr::Call {
+                        callee: Box::new(Expr::Ident("light-dark".into(), fn_span)),
+                        args,
+                        span: Span::new(self.module, tok.span.start, end),
+                    }
+                }
                 _ => Expr::Ident(tok.text, tok.span),
             },
             TokenKind::LParen => {
-                // Inside parenthesized style props like `opacity=(busy ? 0.6 : 1)`,
-                // switch to General mode so `#bad` inside general exprs is still caught!
-                let inner_mode = if mode == ExprMode::StyleValue {
-                    ExprMode::General
-                } else {
-                    mode
-                };
-                let e = self.parse_expr_in(inner_mode);
+                // Thread `ExprMode` through grouping parentheses (`LLP 1229.005` D4.4).
+                let e = self.parse_expr_in(mode);
                 self.expect(TokenKind::RParen, "`)`");
                 e
             }
@@ -1312,72 +1374,6 @@ impl Parser {
                 ));
                 Expr::Null(tok.span)
             }
-        }
-    }
-
-    fn split_interpolation(&mut self, raw: String, span: Span) -> Expr {
-        if !raw.contains('{') {
-            return Expr::Str(raw.replace("\\{", "{").replace("\\}", "}"), span);
-        }
-        let mut parts = Vec::new();
-        let mut lit = String::new();
-        let bytes = raw.as_bytes();
-        let mut i = 0usize;
-        while i < bytes.len() {
-            if bytes[i] == b'\\'
-                && i + 1 < bytes.len()
-                && (bytes[i + 1] == b'{' || bytes[i + 1] == b'}')
-            {
-                lit.push(bytes[i + 1] as char);
-                i += 2;
-                continue;
-            }
-            if bytes[i] == b'{' {
-                if !lit.is_empty() {
-                    parts.push(Expr::Str(std::mem::take(&mut lit), span));
-                }
-                i += 1;
-                let expr_start = i;
-                let mut depth = 1usize;
-                while i < bytes.len() && depth > 0 {
-                    if bytes[i] == b'{' {
-                        depth += 1;
-                    } else if bytes[i] == b'}' {
-                        depth -= 1;
-                    }
-                    if depth > 0 {
-                        i += 1;
-                    }
-                }
-                let sub_src = &raw[expr_start..i];
-                if i < bytes.len() {
-                    i += 1;
-                }
-                let mut sub_diags = Vec::new();
-                let mut none_sink = None;
-                let toks = lex(self.module, sub_src, &mut none_sink, &mut sub_diags);
-                self.diags.extend(sub_diags);
-                let mut sub_p = Parser {
-                    module: self.module,
-                    tokens: toks,
-                    pos: 0,
-                    diags: Vec::new(),
-                };
-                parts.push(sub_p.parse_expr());
-                self.diags.extend(sub_p.diags);
-                continue;
-            }
-            let ch = raw[i..].chars().next().unwrap();
-            lit.push(ch);
-            i += ch.len_utf8();
-        }
-        if !lit.is_empty() {
-            parts.push(Expr::Str(lit, span));
-        }
-        if parts.len() == 1 && matches!(parts[0], Expr::Str(..)) {
-            parts.into_iter().next().unwrap()
-        } else {
-            Expr::Interpolated(parts, span)
         }
     }
 }

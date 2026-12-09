@@ -1149,7 +1149,7 @@ fn emit_component(em: &mut Emitter<'_>, comp: &ComponentDecl, nav_name: Option<&
         }
         if matches!(sd.policy, SendPolicyKind::Queue(_)) {
             line.push_str(" queue");
-        } else if matches!(sd.policy, SendPolicyKind::Parallel) {
+        } else if matches!(sd.policy, SendPolicyKind::Parallel(_)) {
             line.push_str(" parallel");
         }
         if !sd.refreshes.is_empty() {

@@ -26,7 +26,7 @@ source write(zeta: string, payload: Payload, alpha: int) -> Answer:
   pointer "/data/answer"
 
 component App:
-  state draft = Payload(zeta="nested", values=[1, 1.5, 1000000000000000100], absent=null, present=some("yes"))
+  state draft = Payload(zeta="nested", values=[1.0, 1.5, 1000000000000000100.0], absent=null, present=some("yes"))
   load answer: Answer = read("a/b ?", draft, 1)
   send saved(zeta: string, payload: Payload, alpha: int): Answer = write(zeta, payload, alpha) refreshes answer
   derive busy = saved.pending

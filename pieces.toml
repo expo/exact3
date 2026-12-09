@@ -1099,6 +1099,7 @@ grow = [
   [2505, "Add canonical Slate v1 grammar, table-driven props, formatter, strict semantic checks, and W1 tests (LLP 1229.001 S0-S3)."],
   [350, "Extend Slate v1 parser, AST, and presentation props table for full-stack apps conversion (LLP 1229.001, LLP 1229.004 Wave 4)."],
   [282, "Fix direct-PIC method lowering, direct StoreSlot fast path, Each/When frame binding, fixed tag props/styles, GraphQL source parsing, and ternary formatter spacing (LLP 1229.001, LLP 1229.004 Wave 4b)."],
+  [2481, "Add token-aware interpolation parser, safe-i53 literal and cap checks, sound HIR load/send/record/branch/color/start/capability checking, multi-arm match and WithContext direct-PIC lowering, and token-equivalence formatter oracle (LLP 1229.005 Slice B)."],
 ]
 
 [[piece]]

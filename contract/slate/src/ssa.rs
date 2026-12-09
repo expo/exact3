@@ -11,20 +11,25 @@
 //!   are guarded cleanly while preserving one single canonical commit tail.
 
 use crate::cst::{BinOp, UnOp};
-use crate::def_ir::{DefExpr, DefStmt};
+use crate::def_ir::{BinOperandKind, DefExpr, DefStmt};
+use contract_hir_api::Ty;
 use exact_plan::asm::Asm;
-use exact_plan::{DerivesId, Opcode, SlotsId, StrId};
+use exact_plan::{DerivesId, Opcode, SlotsId, StrId, TypesId};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Symbol/import lookup seam shared between root-only (`def_id == 0`) and PIC (`def_id >= 1`)
 /// bytecode emission.
 pub trait CodeSymbols {
     fn intern_str(&mut self, s: &str) -> StrId;
+    fn intern_ty(&mut self, ty: &Ty) -> TypesId;
     fn slot_index(&self, name: &str) -> Option<u32>;
     fn derive_index(&self, name: &str) -> Option<u32>;
     fn derive_expr(&self, name: &str) -> Option<&DefExpr>;
     fn prop_derive_index(&self, name: &str) -> Option<u32>;
     fn param_index(&self, name: &str) -> Option<u16>;
+    fn event_index(&self, _name: &str) -> Option<u16> {
+        None
+    }
     fn item_depth(&self, _name: &str) -> Option<u16> {
         None
     }
@@ -45,7 +50,7 @@ pub fn emit_pure_expr<S: CodeSymbols>(
 ) {
     match expr {
         DefExpr::Int(n) => {
-            asm.number(*n as f64);
+            asm.int(*n);
         }
         DefExpr::Float(f) => {
             let clean = if *f == 0.0 { 0.0 } else { *f };
@@ -106,18 +111,22 @@ pub fn emit_pure_expr<S: CodeSymbols>(
                 }
             }
         }
-        DefExpr::Unary(op, inner) => {
+        DefExpr::Unary(op, inner, is_int) => {
             emit_pure_expr(inner, syms, locals, dirty_slots, asm);
             match op {
                 UnOp::Neg => {
-                    asm.simple(Opcode::Neg);
+                    if *is_int {
+                        asm.simple(Opcode::I53Neg);
+                    } else {
+                        asm.simple(Opcode::Neg);
+                    }
                 }
                 UnOp::Not => {
                     asm.simple(Opcode::Not);
                 }
             }
         }
-        DefExpr::Binary(op, left, right) => match op {
+        DefExpr::Binary(op, left, right, kind) => match op {
             BinOp::And => {
                 let end = asm.label();
                 let fal = asm.label();
@@ -143,25 +152,30 @@ pub fn emit_pure_expr<S: CodeSymbols>(
             _ => {
                 emit_pure_expr(left, syms, locals, dirty_slots, asm);
                 emit_pure_expr(right, syms, locals, dirty_slots, asm);
+                let is_str =
+                    *kind == BinOperandKind::Str || is_string_expr(left) || is_string_expr(right);
+                let is_int = *kind == BinOperandKind::Int;
                 match op {
                     BinOp::Add => {
-                        if is_string_expr(left) || is_string_expr(right) {
+                        if is_str {
                             asm.simple(Opcode::Concat);
+                        } else if is_int {
+                            asm.simple(Opcode::I53Add);
                         } else {
                             asm.simple(Opcode::Add);
                         }
                     }
                     BinOp::Sub => {
-                        asm.simple(Opcode::Sub);
+                        asm.simple(if is_int { Opcode::I53Sub } else { Opcode::Sub });
                     }
                     BinOp::Mul => {
-                        asm.simple(Opcode::Mul);
+                        asm.simple(if is_int { Opcode::I53Mul } else { Opcode::Mul });
                     }
                     BinOp::Div => {
-                        asm.simple(Opcode::Div);
+                        asm.simple(if is_int { Opcode::I53Div } else { Opcode::Div });
                     }
                     BinOp::Rem => {
-                        asm.simple(Opcode::Rem);
+                        asm.simple(if is_int { Opcode::I53Rem } else { Opcode::Rem });
                     }
                     BinOp::Eq => {
                         asm.simple(Opcode::Eq);
@@ -170,16 +184,32 @@ pub fn emit_pure_expr<S: CodeSymbols>(
                         asm.simple(Opcode::Ne);
                     }
                     BinOp::Lt => {
-                        asm.simple(Opcode::Lt);
+                        if is_str {
+                            asm.string_scalar_compare(0);
+                        } else {
+                            asm.simple(Opcode::Lt);
+                        }
                     }
                     BinOp::Le => {
-                        asm.simple(Opcode::Le);
+                        if is_str {
+                            asm.string_scalar_compare(1);
+                        } else {
+                            asm.simple(Opcode::Le);
+                        }
                     }
                     BinOp::Gt => {
-                        asm.simple(Opcode::Gt);
+                        if is_str {
+                            asm.string_scalar_compare(2);
+                        } else {
+                            asm.simple(Opcode::Gt);
+                        }
                     }
                     BinOp::Ge => {
-                        asm.simple(Opcode::Ge);
+                        if is_str {
+                            asm.string_scalar_compare(3);
+                        } else {
+                            asm.simple(Opcode::Ge);
+                        }
                     }
                     BinOp::And | BinOp::Or => unreachable!(),
                 }
@@ -196,7 +226,7 @@ pub fn emit_pure_expr<S: CodeSymbols>(
             emit_pure_expr(no, syms, locals, dirty_slots, asm);
             asm.place(end_lbl);
         }
-        DefExpr::Field(base, field) => {
+        DefExpr::Field(base, field, ordinal) => {
             emit_pure_expr(base, syms, locals, dirty_slots, asm);
             match field.as_str() {
                 "length" => {
@@ -212,7 +242,7 @@ pub fn emit_pure_expr<S: CodeSymbols>(
                     asm.call(exact_plan::Stdlib::Utf8Bytes);
                 }
                 _ => {
-                    asm.field(0);
+                    asm.field(ordinal.unwrap_or(0));
                 }
             }
         }
@@ -248,13 +278,12 @@ pub fn emit_pure_expr<S: CodeSymbols>(
             }
             asm.list(items.len() as u32);
         }
-        DefExpr::Record(fields) => {
+        DefExpr::Record(fields, ty) => {
             for (_, v) in fields {
                 emit_pure_expr(v, syms, locals, dirty_slots, asm);
             }
-            if fields.is_empty() {
-                asm.simple(Opcode::Unit);
-            }
+            let ty_id = syms.intern_ty(ty);
+            asm.record(ty_id);
         }
     }
 }
@@ -321,10 +350,10 @@ fn expr_reads_written<S: CodeSymbols>(
         DefExpr::Interpolated(parts) | DefExpr::List(parts) => parts
             .iter()
             .any(|p| expr_reads_written(p, written, lets, syms, visiting)),
-        DefExpr::Unary(_, e) | DefExpr::Field(e, _) => {
+        DefExpr::Unary(_, e, _) | DefExpr::Field(e, _, _) => {
             expr_reads_written(e, written, lets, syms, visiting)
         }
-        DefExpr::Binary(_, l, r) => {
+        DefExpr::Binary(_, l, r, _) => {
             expr_reads_written(l, written, lets, syms, visiting)
                 || expr_reads_written(r, written, lets, syms, visiting)
         }
@@ -336,7 +365,7 @@ fn expr_reads_written<S: CodeSymbols>(
         DefExpr::Call(_, args) => args
             .iter()
             .any(|a| expr_reads_written(a, written, lets, syms, visiting)),
-        DefExpr::Record(fields) => fields
+        DefExpr::Record(fields, _) => fields
             .iter()
             .any(|(_, e)| expr_reads_written(e, written, lets, syms, visiting)),
         DefExpr::Int(_)
@@ -619,7 +648,14 @@ fn emit_stmt_seq<S: CodeSymbols>(
                 let cmd = syms.intern_str("focus");
                 asm.command(cmd, 1);
             }
-            DefStmt::Emit(_, _) => {}
+            DefStmt::Emit(event, args) => {
+                if let Some(ev_idx) = syms.event_index(event) {
+                    for a in args {
+                        emit_pure_expr(a, syms, user_locals, dirty, asm);
+                    }
+                    asm.emit_event(ev_idx, args.len() as u8);
+                }
+            }
         }
 
         if let Some(lbl) = skip_lbl {

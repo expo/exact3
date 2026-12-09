@@ -6,7 +6,7 @@ use crate::cst::*;
 use crate::parser::{ExprMode, Parser};
 use contract_hir_api::Span;
 
-impl Parser {
+impl Parser<'_> {
     pub(crate) fn parse_routes_decl(&mut self) -> Option<RoutesDecl> {
         let span = self.bump().span; // `routes`
         let name = self.expect_ident("routes name");

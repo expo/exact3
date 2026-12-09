@@ -18,10 +18,12 @@ pub(crate) enum ExprMode {
 
 pub(crate) fn parse_tokens(
     module: ModuleId,
+    src: &str,
     tokens: Vec<Token>,
 ) -> Result<SlateModule, Vec<SlateDiag>> {
     let mut parser = Parser {
         module,
+        src,
         tokens,
         pos: 0,
         diags: Vec::new(),
@@ -33,14 +35,15 @@ pub(crate) fn parse_tokens(
     Ok(parsed)
 }
 
-pub(crate) struct Parser {
+pub(crate) struct Parser<'a> {
     pub(crate) module: ModuleId,
+    pub(crate) src: &'a str,
     pub(crate) tokens: Vec<Token>,
     pub(crate) pos: usize,
     pub(crate) diags: Vec<SlateDiag>,
 }
 
-impl Parser {
+impl Parser<'_> {
     pub(crate) fn peek(&self) -> &Token {
         &self.tokens[self.pos.min(self.tokens.len() - 1)]
     }
@@ -957,7 +960,52 @@ impl Parser {
             } else if self.eat_kw("latest") {
                 policy = SendPolicyKind::Latest;
             } else if self.eat_kw("parallel") {
-                policy = SendPolicyKind::Parallel;
+                let mut cap = 64u8;
+                if self.eat(TokenKind::LParen) {
+                    while self.peek().kind != TokenKind::RParen
+                        && self.peek().kind != TokenKind::Eof
+                    {
+                        if self.eat_kw("cap") {
+                            self.expect(TokenKind::Eq, "`=` after `cap`");
+                            if self.peek().kind == TokenKind::Int {
+                                let cap_tok = self.bump();
+                                match cap_tok.text.parse::<u32>() {
+                                    Ok(n) if (1..=64).contains(&n) => cap = n as u8,
+                                    _ => {
+                                        self.diags.push(SlateDiag::new(
+                                            "S007",
+                                            format!(
+                                                "parallel `cap={}` must be in 1..=64",
+                                                cap_tok.text
+                                            ),
+                                            cap_tok.span,
+                                        ));
+                                    }
+                                }
+                            } else {
+                                let bad = self.bump();
+                                self.diags.push(SlateDiag::new(
+                                    "S007",
+                                    format!(
+                                        "parallel `cap` expects an integer in 1..=64, found `{}`",
+                                        bad.text
+                                    ),
+                                    bad.span,
+                                ));
+                            }
+                        } else {
+                            let bad = self.bump();
+                            self.diags.push(SlateDiag::new(
+                                "S007",
+                                format!("unexpected option `{}` in `parallel(...)`", bad.text),
+                                bad.span,
+                            ));
+                        }
+                        self.eat(TokenKind::Comma);
+                    }
+                    self.expect(TokenKind::RParen, "`)`");
+                }
+                policy = SendPolicyKind::Parallel(cap);
             } else if self.eat_kw("queue") {
                 let mut cap = 1u8;
                 if self.eat(TokenKind::LParen) {
@@ -967,15 +1015,30 @@ impl Parser {
                         if self.eat_kw("cap") {
                             self.expect(TokenKind::Eq, "`=` after `cap`");
                             if self.peek().kind == TokenKind::Int {
-                                let parsed_cap = self.bump().text.parse::<u8>().unwrap_or(1);
-                                if !(1..=16).contains(&parsed_cap) {
-                                    self.diags.push(SlateDiag::new(
-                                        "S007",
-                                        format!("queue `cap={parsed_cap}` must be in 1..=16"),
-                                        span,
-                                    ));
+                                let cap_tok = self.bump();
+                                match cap_tok.text.parse::<u32>() {
+                                    Ok(n) if (1..=16).contains(&n) => cap = n as u8,
+                                    _ => {
+                                        self.diags.push(SlateDiag::new(
+                                            "S007",
+                                            format!(
+                                                "queue `cap={}` must be in 1..=16",
+                                                cap_tok.text
+                                            ),
+                                            cap_tok.span,
+                                        ));
+                                    }
                                 }
-                                cap = parsed_cap.clamp(1, 16);
+                            } else {
+                                let bad = self.bump();
+                                self.diags.push(SlateDiag::new(
+                                    "S007",
+                                    format!(
+                                        "queue `cap` expects an integer in 1..=16, found `{}`",
+                                        bad.text
+                                    ),
+                                    bad.span,
+                                ));
                             }
                         } else if self.eat_kw("key") {
                             if !self.eat(TokenKind::Eq) {

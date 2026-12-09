@@ -279,6 +279,21 @@ pub(crate) fn lex(
                     i += 1;
                 }
             }
+            if i < len
+                && matches!(bytes[i], b'e' | b'E')
+                && (bytes.get(i + 1).is_some_and(|c| c.is_ascii_digit())
+                    || (bytes.get(i + 1).is_some_and(|c| *c == b'+' || *c == b'-')
+                        && bytes.get(i + 2).is_some_and(|c| c.is_ascii_digit())))
+            {
+                is_float = true;
+                i += 1;
+                if matches!(bytes[i], b'+' | b'-') {
+                    i += 1;
+                }
+                while i < len && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+            }
             let num_end = i;
             let text = src[start..num_end].to_string();
             if !is_float && text.len() > 1 && text.starts_with('0') {
