@@ -587,3 +587,156 @@ component App {
         );
     }
 }
+
+#[test]
+fn seeded_static_data_respects_workspace_policy_and_answers_contract_why() {
+    let dir = TempApp::new("policy-why");
+    let ws = dir.path().join("workspace");
+    let app = ws.join("app");
+    fs::create_dir_all(&app).unwrap();
+    fs::write(
+        ws.join("outside.json"),
+        r#"[{"slug":"x","title":"Outside"}]"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("articles.json"),
+        r#"[{"slug":"intro","title":"Intro"}]"#,
+    )
+    .unwrap();
+    fs::write(app.join("huge.txt"), "x".repeat(2_048)).unwrap();
+
+    let src = r#"shape Article {
+  slug: string
+  title: string
+}
+
+data articles: Article[] from "./articles.json"
+
+routes nav {
+  home "/" render=build HomePage
+  article "/articles/:slug" render=build pages=articles.map(a => a.slug) ArticlePage
+  notfound render=build NotFoundPage
+}
+
+component App {
+  view {
+    column {
+      outlet
+    }
+  }
+}
+
+component HomePage {
+  view {
+    main {
+      for a in articles key=a.slug {
+        text(a.title)
+      }
+    }
+  }
+}
+
+component ArticlePage(slug: string) {
+  derive item = articles.find(a => a.slug == slug)
+  view {
+    text(slug)
+  }
+}
+
+component NotFoundPage {
+  view {
+    text("missing")
+  }
+}
+"#;
+    let app_file = app.join("app.contract");
+    fs::write(&app_file, src).unwrap();
+
+    // 1. `contract why` resolves `data` bindings and includes `data:` in `shape.usedBy`
+    //    and `route:<slot>.<name>.pages` in `data.readBy`.
+    let why_data = contract::why_path_json(&app_file, "articles", None);
+    let data_matches = why_data["matches"].as_array().unwrap();
+    assert_eq!(data_matches.len(), 1, "{why_data}");
+    assert_eq!(data_matches[0]["kind"], "data");
+    assert_eq!(data_matches[0]["path"], "./articles.json");
+    let read_by: Vec<&str> = data_matches[0]["readBy"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert!(
+        read_by.contains(&"route:nav.article.pages")
+            && read_by.iter().any(|r| r.starts_with("HomePage."))
+            && read_by.iter().any(|r| r.starts_with("ArticlePage.")),
+        "expected route pages + component readers in readBy: {read_by:?}"
+    );
+
+    let why_shape = contract::why_path_json(&app_file, "Article", None);
+    let shape_users: Vec<&str> = why_shape["matches"][0]["usedBy"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert!(
+        shape_users.contains(&"data:articles"),
+        "expected data:articles in Article usedBy: {shape_users:?}"
+    );
+
+    // 2. Under an active WorkspacePolicy (`LLP 1238.001`), static `data` obeys the policy's
+    //    per-file byte cap (refusing a 2 KiB file under a 512 B cap) and workspace root boundary.
+    let small_policy = contract::WorkspacePolicy::new(&app, 512, 4_096).unwrap();
+    let big_src = r#"data huge: string from "./huge.txt"
+component App {
+  view { text(huge) }
+}
+"#;
+    let rep = contract::check_path_source_with_policy(&app_file, big_src, &small_policy);
+    assert!(
+        !rep.ok,
+        "2 KiB data file must be refused under 512 B policy"
+    );
+    assert!(
+        rep.diagnostics
+            .iter()
+            .any(|d| d.error.id == "data-file-too-large"),
+        "expected data-file-too-large, got {:?}",
+        rep.diagnostics
+            .iter()
+            .map(|d| (&d.error.id, &d.error.message))
+            .collect::<Vec<_>>()
+    );
+
+    // Valid small data file inside policy root succeeds under the same policy.
+    let ok_rep = contract::check_path_source_with_policy(&app_file, src, &small_policy);
+    assert!(
+        ok_rep.ok,
+        "valid small data file must pass under policy: {:?}",
+        ok_rep.diagnostics
+    );
+
+    // A policy rooted at a subdirectory refuses reading a sibling data file outside policy root.
+    let sub = app.join("sub");
+    fs::create_dir_all(&sub).unwrap();
+    let sub_policy = contract::WorkspacePolicy::new(&sub, 4_096, 16_384).unwrap();
+    let escape_src = r#"shape Article { slug: string; title: string }
+data articles: Article[] from "../articles.json"
+component App {
+  view { text(`${articles.length}`) }
+}
+"#;
+    let sub_file = sub.join("app.contract");
+    fs::write(&sub_file, escape_src).unwrap();
+    let esc_rep = contract::check_path_source_with_policy(&sub_file, escape_src, &sub_policy);
+    assert!(
+        !esc_rep.ok
+            && esc_rep
+                .diagnostics
+                .iter()
+                .any(|d| d.error.id == "data-path-outside-root"),
+        "expected data-path-outside-root for policy escape, got {:?}",
+        esc_rep.diagnostics
+    );
+}

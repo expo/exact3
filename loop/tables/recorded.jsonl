@@ -1424,3 +1424,5 @@
 {"command":"cargo test -p exact-plan-analysis --lib","seconds":0.12,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-plan-kernel-helpers --lib","seconds":0.15,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test --manifest-path game/Cargo.toml -p exact-gpu-census --test selection_parity && cargo test --manifest-path game/Cargo.toml -p exact-game-render-core --test baked_warnings -- --include-ignored","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test --locked -p contract --test it static_data_pages::","seconds":0.343,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test --locked -p exact-static-web --test static_data_pages","seconds":0.641,"build_seconds":0.0,"evidence":"apportioned"}
