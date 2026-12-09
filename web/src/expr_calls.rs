@@ -1,8 +1,8 @@
 //! Refusal effects of the runner's standard calls, over admitted arguments
 //! and linked capabilities. The plan roster supplies the exhaustive domain.
 
-use exact_plan::bytecode::{stdlib_checks_string_extent, stdlib_list_stepped};
 use exact_plan::Stdlib;
+use exact_plan::bytecode::{stdlib_checks_string_extent, stdlib_list_stepped};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CallCheck {
@@ -48,8 +48,29 @@ pub(crate) fn can_refuse(function: Stdlib) -> bool {
 #[cfg(test)]
 #[test]
 fn runner_refusals_are_ordered_standard_calls() {
-    use exact_plan::{asm::Asm, builder::PlanBuilder, Value};
-    use exact_runner::vm::{self, Env, Trap, MAX_LIST_STEPS};
+    use exact_core_eval::{Scope, Step, Trap, lower, run};
+    use exact_plan::{SlotsId, Value, asm::Asm, builder::PlanBuilder};
+
+    struct CallScope<'a> {
+        params: &'a [Value],
+    }
+    impl Scope for CallScope<'_> {
+        fn slot(&mut self, _: SlotsId, pc: usize) -> Result<Value, Trap> {
+            Err(Trap::Malformed { pc })
+        }
+        fn executable(&self, _: u32) -> Option<std::rc::Rc<[Step]>> {
+            None
+        }
+        fn cut(&self, _: Option<u32>) -> Option<u16> {
+            Some(0)
+        }
+        fn param(&self, index: u16, pc: usize) -> Result<Value, Trap> {
+            self.params
+                .get(index as usize)
+                .cloned()
+                .ok_or(Trap::BadParam { pc, index })
+        }
+    }
 
     let mut builder = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
     let programs = Stdlib::ALL.map(|function| {
@@ -61,8 +82,8 @@ fn runner_refusals_are_ordered_standard_calls() {
         (function, builder.code(code))
     });
     let plan = builder.finish().unwrap();
-    let strings = vm::intern(&plan);
-    let large = MAX_LIST_STEPS as usize + 1;
+    const MAX_LIST_STEPS: usize = 65_536;
+    let large = MAX_LIST_STEPS + 1;
     let number = Value::Number(1.);
     let numbers = Value::list(vec![number.clone(); large]);
     let words = Value::list(vec![Value::str("a"); large]);
@@ -71,6 +92,9 @@ fn runner_refusals_are_ordered_standard_calls() {
     let variants = [&numbers, &words, &nested];
     let mut refuses = Vec::new();
     for (function, code) in programs {
+        let Ok(steps) = lower(plan.code(code)) else {
+            continue;
+        };
         for (variant, list) in variants.into_iter().enumerate() {
             let mut args = function
                 .params()
@@ -89,30 +113,8 @@ fn runner_refusals_are_ordered_standard_calls() {
             if function.localized() {
                 args.push(Value::str(""));
             }
-            let env = Env {
-                demand: None,
-                plan: &plan,
-                strings: &strings,
-                router: None,
-                lists: None,
-                format: Some(exact_core_eval::formatting),
-                geometry: None,
-                slots: &[],
-                derives: &[],
-                resources: (&[]).into(),
-                params: &args,
-                frames: &[],
-                now_ms: 0.,
-                pending_resources: (&[]).into(),
-                current_resources: (&[]).into(),
-                failed_resources: (&[]).into(),
-                failed_why: (&[]).into(),
-                pending_mutations: &[],
-                failed_mutations: &[],
-                store_dependent_derives: &[],
-                store_dependent_resources: (&[]).into(),
-            };
-            if matches!(vm::eval(plan.code(code), &env, &[]), Err(error) if !matches!(error, Trap::TypeMismatch { .. } | Trap::MissingCapability { .. }))
+            let mut scope = CallScope { params: &args };
+            if matches!(run(&steps, &plan, &mut scope), Err(error) if !matches!(error, Trap::TypeMismatch { .. } | Trap::MissingCapability { .. }))
             {
                 refuses.push(function);
                 break;

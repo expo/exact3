@@ -1056,7 +1056,7 @@ pub(crate) fn viewport_meta(plan: &Plan, fragment: bool) -> Result<String, (usiz
 
 pub(crate) fn attribute_at(
     plan: &Plan,
-    runner: &exact_runner::Runner<()>,
+    runner: &exact_core_engine::DevStyleSnapshot,
     node: exact_kernel::NodeRef<'_>,
     id: PropId,
     value: &PropValue,
@@ -1066,7 +1066,9 @@ pub(crate) fn attribute_at(
     if id == PropId::Value && matches!(tag, "select" | "textarea") {
         return Ok(String::new());
     }
-    let (site, path) = runner.site_of(node.id).ok_or("property has no plan site")?;
+    let (site, path) = runner
+        .view_site_path(node.id)
+        .ok_or("property has no plan site")?;
     let site = site.0 as usize;
     if let Disposition::AtSite(name, printer) = disposition(id) {
         return Ok(printer
@@ -1111,14 +1113,14 @@ pub(crate) fn attribute_at(
             return Ok(name.into());
         }
         fn find(
-            runner: &exact_runner::Runner<()>,
+            runner: &exact_core_engine::DevStyleSnapshot,
             node: exact_kernel::NodeRef<'_>,
             target: usize,
-            path: &[exact_runner::instance::InstanceStep],
+            path: &[exact_core_engine::SsrInstanceStep],
             found: &mut Vec<exact_kernel::ViewId>,
         ) {
             if runner
-                .site_of(node.id)
+                .view_site_path(node.id)
                 .is_some_and(|(s, p)| s.0 as usize == target && path.starts_with(&p))
             {
                 found.push(node.id);

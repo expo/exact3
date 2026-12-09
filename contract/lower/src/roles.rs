@@ -1,7 +1,7 @@
 //! Literal role results checked against the schema (LLP 1166.002 D3).
 use crate::{err, spelling, LowerError};
 use contract_syntax::Expr;
-use exact_kernel::ARIA_ROLES;
+use exact_kernel_style::ARIA_ROLES;
 
 pub(crate) fn check(value: &Expr) -> Result<(), LowerError> {
     match value {

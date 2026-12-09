@@ -21,12 +21,13 @@ pub(crate) const DYNAMIC: Links = Links {
         | WINDOWS
         | TIMERS,
     style_column: Some(StyleColumn::Web),
-    layout: Some(dynamic_style::math::driver_all),
+    layout: Some(exact_core_layout::driver_all_without_inline),
     body: exact_core_eval::lower,
     run: Some(exact_core_eval::run),
     styles: Some(&StyleUnit {
         borders: Some(exact_core::layout_seam::read_border),
         grid: Some(grid::LINK),
+        math: Some(dynamic_style::math::attach),
         typography: Some(exact_core_layout::with_typography),
         insets: Some(exact_core::layout_seam::enable_insets),
         named: Some(NAMED_STYLES),

@@ -1,8 +1,8 @@
 //! The C boundary carries each resolved run and the paragraph strut.
 use exact_apple_session::PlatformStyledMeasure;
 use exact_engine_api::{Measurement, Metrics, StyledPlatform};
-use exact_kernel::{AxisOffer, TextRun, TextStyle};
 use exact_scene::{MeasureParagraph, MeasureRun};
+use exact_schema::{AxisOffer, Paragraph, TextRun, TextStyle};
 use std::{borrow::Cow, slice};
 unsafe extern "C" fn capture(
     runs: *const MeasureRun,
@@ -36,7 +36,7 @@ unsafe extern "C" fn capture(
 }
 #[test]
 fn every_run_reaches_the_c_callback() {
-    let base = TextStyle::from_style(&Default::default());
+    let base = TextStyle::initial();
     let runs = [
         TextRun {
             text: Cow::Borrowed("small"),
@@ -60,7 +60,7 @@ fn every_run_reaches_the_c_callback() {
             edges: Default::default(),
         },
     ];
-    let mut paragraph = exact_kernel::text::Paragraph::from_style(&Default::default());
+    let mut paragraph = Paragraph::initial(base);
     paragraph.strut.font_size = 17.;
     let request = Measurement {
         runs: &runs,

@@ -90,10 +90,20 @@ pub(crate) struct KnownUrls {
 }
 
 impl KnownUrls {
-    pub(crate) fn new(documents: &[(String, String)], shells: &BTreeSet<String>) -> Self {
+    pub(crate) fn new(
+        plan: &Plan,
+        documents: &[(String, String)],
+        shells: &BTreeSet<String>,
+    ) -> Self {
+        let static_enumerated = crate::static_pages::enumerated_urls(plan)
+            .unwrap_or_default()
+            .into_iter()
+            .collect::<BTreeSet<_>>();
         let literal_count = documents
             .iter()
-            .filter(|(_, file)| file != "404.html" && !shells.contains(file))
+            .filter(|(url, file)| {
+                file != "404.html" && !shells.contains(file) && !static_enumerated.contains(url)
+            })
             .count();
         Self {
             seen: documents.iter().map(|(url, _)| url.clone()).collect(),
@@ -320,7 +330,7 @@ fn seeded_cold_entry_declarations_refuse_invalid_urls_and_growth() {
     let entries = serde_json::json!(["/away"]);
     let mut docs = vec![("/".into(), "index.html".into())];
     let mut table = b"[]".to_vec();
-    let mut known = KnownUrls::new(&docs, &BTreeSet::new());
+    let mut known = KnownUrls::new(&plan, &docs, &BTreeSet::new());
     entry_documents(&plan, Some(&entries), &mut docs, &mut table, &mut known).unwrap();
     assert_eq!(docs.len(), 2);
     for value in [
@@ -340,6 +350,6 @@ fn seeded_cold_entry_declarations_refuse_invalid_urls_and_growth() {
     let mut full = (0..64)
         .map(|i| (format!("/entry-{i}"), format!("{i}.html")))
         .collect::<Vec<_>>();
-    let mut known = KnownUrls::new(&full, &BTreeSet::new());
+    let mut known = KnownUrls::new(&plan, &full, &BTreeSet::new());
     assert!(entry_documents(&plan, Some(&entries), &mut full, &mut table, &mut known).is_err());
 }

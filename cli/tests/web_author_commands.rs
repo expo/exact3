@@ -3,6 +3,8 @@
 mod static_web;
 
 fn check(command: &str) -> Option<Result<(), String>> {
+    // Strip shell redirection (`> file`, `2>&1`, `| ...`) before validating CLI argv.
+    let command = command.split(['>', '|']).next().unwrap_or(command);
     let words: Vec<_> = command.split_whitespace().collect();
     let exact = match words.as_slice() {
         ["exact", args @ ..]
@@ -92,6 +94,10 @@ fn seeded_web_build_spellings_are_refused() {
         (
             "exact --static-web buidl APP --out DIRECTORY",
             "Expected build",
+        ),
+        (
+            "exact --static-web build APP --out dist --bogus > dist.json",
+            "Unexpected argument",
         ),
     ] {
         assert!(check(command).unwrap().unwrap_err().contains(expected));

@@ -105,6 +105,7 @@ fn check_link_attrs(file: &File, scope: &Scope, types: &Types, sink: &mut Sink) 
                 parent: None,
                 tab: false,
                 notfound: false,
+                allowed_values: None,
             })
             .collect(),
     });

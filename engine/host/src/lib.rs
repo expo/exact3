@@ -836,7 +836,15 @@ pub struct StyledMeasure(pub Rc<dyn StyledPlatform>);
 #[cfg(not(exact_core_no_std))]
 impl TextMeasurer for StyledMeasure {
     fn measure(&mut self, request: &TextMeasureRequest<'_>) -> TextMetrics {
-        let m = self.0.measure(request);
+        let plain = exact_scene::text::Measurement {
+            runs: request.runs,
+            paragraph: request.paragraph,
+            width: request.width,
+            height: request.height,
+            exclusions: &[],
+            atoms: request.atoms,
+        };
+        let m = self.0.measure(&plain);
         TextMetrics {
             width: m.width,
             height: m.height,

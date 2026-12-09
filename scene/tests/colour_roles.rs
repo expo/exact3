@@ -1,15 +1,13 @@
 use exact_kernel::{generated::COLOR_ROLES, Kernel, Offer, Op, StyleId, StyleProps, StyleValue};
 use exact_plan::Plan;
-use exact_runner::Runner;
 use exact_scene_images::*;
 
-fn settled(plan: Plan) -> Runner<()> {
-    let mut runner =
-        Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
-    for root in runner.roots() {
-        runner.kernel_mut().compute_layout(root, Offer::definite(390., 844.)).unwrap();
+fn settled(plan: Plan) -> Kernel {
+    let mut kernel = exact_core_engine::project_static_kernel(&plan).unwrap();
+    for root in kernel.roots() {
+        kernel.compute_layout(root, Offer::definite(390., 844.)).unwrap();
     }
-    runner
+    kernel
 }
 
 fn published(kernel: &Kernel) -> Result<Revision, String> {
@@ -21,7 +19,7 @@ fn carries_background_role(value: &str) -> Result<(), String> {
         "component App\n  view\n    view width=40 height=20 background-color=\"{value}\"\n"
     ))
     .map_err(|e| e.to_string())?;
-    let r = published(settled(plan).kernel())?;
+    let r = published(&settled(plan))?;
     let expected =
         ColourRoles { node: r.nodes[0].node, background: ColourRole::Fill, ..Default::default() };
     if r.colour_roles != [expected] {
@@ -43,8 +41,8 @@ fn every_compiler_colour_role_crosses_the_scene_boundary() {
             "component App\n  view\n    box width=40 height=20 background-color=\"{css}\"\n"
         ))
         .unwrap();
-        let runner = settled(plan);
-        let revision = published(runner.kernel()).unwrap();
+        let kernel = settled(plan);
+        let revision = published(&kernel).unwrap();
         let row = &revision.colour_roles[0];
         assert_eq!(row.background as usize, id + 1, "{css}");
         assert_eq!(row.background.name(), role.name);
@@ -72,8 +70,8 @@ fn every_colour_field_keeps_its_role_and_used_border_shading() {
         "      image \"symbol:home\" width=16 height=16 color=\"-exact-symbol\"\n",
     ))
     .unwrap();
-    let runner = settled(plan);
-    let revision = published(runner.kernel()).unwrap();
+    let kernel = settled(plan);
+    let revision = published(&kernel).unwrap();
     let mut snapshot = Snapshot::default();
     snapshot.apply(&revision).unwrap();
     let [panel, text, image, symbol] = snapshot.reading_order()[..] else {
@@ -107,8 +105,8 @@ fn paint(id: u32, value: &str) -> Op {
 #[test]
 fn role_changes_removal_refusal_and_abort_keep_a_coherent_scene() {
     let plan = contract::compile("component App\n  view\n    box width=40 height=20\n").unwrap();
-    let mut runner = settled(plan);
-    let kernel = runner.kernel_mut();
+    let mut kernel = settled(plan);
+    let kernel = &mut kernel;
     let node = kernel.roots()[0];
     let facts = Facts::default();
     let mut producer = Producer::new(1, 1).unwrap();
@@ -171,8 +169,8 @@ fn literal_colour_keeps_its_pair_and_omits_the_extension() {
         "      text \"ColourRoles -exact-fill\"\n",
     ))
     .unwrap();
-    let runner = settled(plan);
-    let revision = published(runner.kernel()).unwrap();
+    let kernel = settled(plan);
+    let revision = published(&kernel).unwrap();
     let paint = &revision.paints[0];
     assert_eq!((paint.background_light, paint.background_dark), (0xabcdefff, 0x102030ff));
     assert!(revision.colour_roles.is_empty());

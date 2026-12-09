@@ -473,6 +473,7 @@ impl NodeArena {
         }
         // Chromium's modal dialog UA ceiling: calc(100% - 2em - 6px),
         // measured independently of the Neutral sheet's authored width.
+        use crate::style::DimensionFloor as _;
         let ceiling = Dimension::Calc(100., -2. * em - 6.).floor_lpa(self.env());
         if !own.has(StyleId::MaxWidth) {
             s.max_size.width = ceiling;

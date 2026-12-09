@@ -14,7 +14,10 @@ pub(crate) fn can_defer(plan: &Plan) -> bool {
 /// whole a document with a keyed stack view or one that needs the router, and every
 /// document when a route-frame marker is guarded; those need every route's arms. Every
 /// timer stands in for the cold ones, so no timer guard is evaluated twice.
-pub(crate) fn own_selection(plan: &Plan, runner: &Runner<()>) -> Option<BTreeMap<u32, usize>> {
+pub(crate) fn own_selection(
+    plan: &Plan,
+    runner: &DevStyleSnapshot,
+) -> Option<BTreeMap<u32, usize>> {
     #[cfg(test)]
     if plan.facts.publication_work.restrict_kept_documents {
         return Some(selection(plan, runner));

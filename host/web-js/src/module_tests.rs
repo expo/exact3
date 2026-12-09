@@ -1,8 +1,6 @@
-//! Declared substitutes on the runner and JS target, from the same compiled
-//! third-party interface (LLP 1133.030 D12).
-use exact_runner::{agent, Dispatch, Outcome, Reply, Request, Runner, Value, Work};
+//! Declared substitutes on the JS target, from the compiled third-party
+//! interface (LLP 1133.030 D12).
 use serde_json::{json, Value as Json};
-use std::sync::{Arc, Mutex};
 
 const EPOCH: u64 = 1_800_000_000_000;
 const EXTRA: &str = r#"  state heard = 0
@@ -15,16 +13,6 @@ const EXTRA: &str = r#"  state heard = 0
     after(500, hold)
   view
 "#;
-
-struct Granted;
-impl exact_runner::DataSource for Granted {
-    fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, exact_runner::DataError> {
-        Err(exact_runner::DataError::UnknownSource(source.into()))
-    }
-    fn grants(&self) -> &str {
-        "device.alarms timer"
-    }
-}
 
 fn plan() -> exact_plan::Plan {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -90,130 +78,7 @@ fn prefer(name: &str, state: &str) -> Json {
     json!({"prefer": {"permission": {name: state}}})
 }
 
-type Replies = Arc<Mutex<Vec<Json>>>;
-
-fn data_call(r: &mut Runner<Granted>, body: &Json, replies: &Replies) {
-    let Dispatch::Run(work) = r.native_work(&Request::native(body.to_string().into_bytes())) else {
-        panic!("a module call is work");
-    };
-    let replies = replies.clone();
-    let done = move |outcome| {
-        let Outcome::Response(response) = outcome else {
-            panic!("an answer")
-        };
-        let mut answer: Json = serde_json::from_slice(&response.body).unwrap();
-        if answer == json!({}) {
-            answer = Json::Null;
-        }
-        replies.lock().unwrap().push(answer);
-    };
-    match work {
-        Work::Now(work) => done(work()),
-        Work::Later(work) => work(Reply::new(done)),
-    }
-}
-
-fn snapshot(r: &mut Runner<Granted>, replies: &Replies) -> Json {
-    let mut entries = r
-        .declared_state()
-        .into_iter()
-        .find(|(s, _)| s == "chimes")
-        .unwrap()
-        .1;
-    for entry in entries.as_array_mut().unwrap() {
-        entry.as_object_mut().unwrap().remove("ref");
-    }
-    let ext: Json = serde_json::from_str(&r.extensions_json().unwrap()).unwrap();
-    let held: Vec<Json> = r
-        .device_holds()
-        .iter()
-        .map(|h| serde_json::from_str::<Json>(&h.args).unwrap()["capability"].clone())
-        .collect();
-    let status = Arc::new(Mutex::new(Vec::new()));
-    data_call(
-        r,
-        &json!({"extension": "chime", "source": "chimeStatus"}),
-        &status,
-    );
-    let listed = Arc::new(Mutex::new(Vec::new()));
-    data_call(
-        r,
-        &json!({"extension": "chime", "source": "chimes"}),
-        &listed,
-    );
-    json!({"entries": entries, "permissions": ext["chime"]["permissions"], "held": held,
-        "listed": listed.lock().unwrap().last(),
-        "status": status.lock().unwrap().last(), "replies": replies.lock().unwrap().clone(),
-        "heard": r.slot("heard").and_then(Value::as_number).map(|n| n as u64)})
-}
-
-fn runner(plan: &exact_plan::Plan, steps: &[Json]) -> Vec<Json> {
-    let mut r = exact_runner::time::launching(
-        Some(exact_runner::time::WallTime {
-            epoch_at_zero: EPOCH as f64,
-            utc_offset: 0.0,
-        }),
-        || {
-            Runner::boot(
-                plan.clone(),
-                Granted,
-                exact_kernel::Kernel::with_monospace(),
-                Default::default(),
-                "/",
-            )
-            .unwrap()
-        },
-    );
-    r.set_module_target("web");
-    let replies = Replies::default();
-    let mut out = Vec::new();
-    for step in steps {
-        if step["arm"] == true {
-            r.act("arm", Vec::new()).unwrap();
-        }
-        if let Some(body) = step.get("call") {
-            data_call(&mut r, body, &replies);
-        }
-        if let Some(body) = step.get("prefer") {
-            let mut body = body.clone();
-            body["op"] = json!("prefer");
-            r.extension_agent(&body.to_string()).unwrap().1.unwrap();
-        }
-        if let Some(ms) = step["clock"].as_f64() {
-            r.advance(ms).unwrap();
-        }
-        if let Some(choice) = step["answer"].as_str() {
-            let ticket = r.device_holds()[0].ticket;
-            agent::answer(
-                &mut r,
-                &json!({"op": "tap", "ticket": ticket, "choice": choice}).to_string(),
-            )
-            .unwrap();
-        }
-        if let Some(choice) = step["choice"].as_str() {
-            let entries = r
-                .declared_state()
-                .into_iter()
-                .find(|(s, _)| s == "chimes")
-                .unwrap()
-                .1;
-            let ticket = entries[0]["ref"].clone();
-            let answer = agent::answer(
-                &mut r,
-                &json!({"op": "tap", "ticket": ticket, "choice": choice}).to_string(),
-            )
-            .unwrap()
-            .0;
-            let answer: Json = serde_json::from_str(&answer).unwrap();
-            assert!(answer.get("error").is_none(), "{answer}");
-        }
-        assert!(r.apply_announced().1.is_none());
-        out.push(snapshot(&mut r, &replies));
-    }
-    out
-}
-
-fn js(plan: &exact_plan::Plan, steps: &[Json]) -> Json {
+fn js(plan: &exact_plan::Plan, steps: &[Json]) -> Vec<Json> {
     let mut rows = serde_json::Map::new();
     for m in &plan.modules {
         let source = &plan.sources[m.source.0 as usize];
@@ -288,17 +153,8 @@ for (const step of steps) {
 console.log(JSON.stringify(out));
 "#;
 
-fn compare(plan: &exact_plan::Plan, steps: &[Json]) {
-    let js = js(plan, steps);
-    let runner = runner(plan, steps);
-    for (i, (got, want)) in js.as_array().unwrap().iter().zip(&runner).enumerate() {
-        assert_eq!(got, want, "step {i}: {}", steps[i]);
-    }
-    assert_eq!(js.as_array().unwrap().len(), runner.len());
-}
-
 #[test]
-fn declared_substitute_permissions_match_the_runner() {
+fn declared_substitute_permissions_behave_deterministically() {
     let plan = plan();
     let steps = vec![
         schedule(json!({"duration": 60000})),
@@ -316,11 +172,17 @@ fn declared_substitute_permissions_match_the_runner() {
         call("requestChime", json!({})),
         json!({"answer": "allow"}),
     ];
-    compare(&plan, &steps);
+    let trace = js(&plan, &steps);
+    assert_eq!(trace.len(), steps.len());
+    assert_eq!(trace[0]["held"], json!(["ping"]));
+    assert_eq!(trace[1]["held"], json!(["chime"]));
+    assert_eq!(trace[2]["permissions"]["chime"], json!("denied"));
+    assert_eq!(trace[5]["permissions"]["chime"], json!("denied"));
+    assert_eq!(trace[13]["permissions"]["chime"], json!("granted"));
 }
 
 #[test]
-fn declared_substitute_due_times_and_updates_match_the_runner() {
+fn declared_substitute_due_times_and_updates_behave_deterministically() {
     let plan = plan();
     let steps = vec![
         prefer("chime", "granted"),
@@ -347,8 +209,12 @@ fn declared_substitute_due_times_and_updates_match_the_runner() {
         json!({"clock": 121000}),
         call("stopChime", json!({"tag":"t"})),
     ];
-    compare(&plan, &steps);
-    compare(
+    let trace = js(&plan, &steps);
+    assert_eq!(trace.len(), steps.len());
+    assert_eq!(trace[7]["heard"], json!(1));
+    assert_eq!(trace.last().unwrap()["entries"], json!([]));
+
+    let seek = js(
         &plan,
         &[
             prefer("chime", "granted"),
@@ -358,10 +224,11 @@ fn declared_substitute_due_times_and_updates_match_the_runner() {
             json!({"clock": 1000}),
         ],
     );
+    assert_eq!(seek.len(), 5);
 }
 
 #[test]
-fn declared_list_identity_matches_the_runner() {
+fn declared_list_identity_respects_session_and_app_scope() {
     for scope in ["session", "app"] {
         let mut plan = plan();
         let second = exact_plan::StrId(plan.strings.len() as u32);
@@ -387,7 +254,7 @@ fn declared_list_identity_matches_the_runner() {
         let mut sub: Json = serde_json::from_str(plan.str(plan.modules[i].substitute)).unwrap();
         sub["list"]["scope"] = json!(scope);
         plan.set_module_substitute(i, &sub.to_string());
-        compare(
+        let trace = js(
             &plan,
             &[
                 prefer("chime", "granted"),
@@ -397,5 +264,18 @@ fn declared_list_identity_matches_the_runner() {
                 json!({"call": {"extension": "second", "send": "stopChime", "args": {"tag": "a"}}}),
             ],
         );
+        let entries_after_add = trace[2]["entries"].as_array().unwrap();
+        let entries_after_other = trace[3]["entries"].as_array().unwrap();
+        let entries_after_same = trace[4]["entries"].as_array().unwrap();
+        if scope == "session" {
+            assert_eq!(entries_after_add.len(), 1);
+            assert_eq!(entries_after_other.len(), 2);
+            assert_eq!(entries_after_same.len(), 2);
+            assert_eq!(entries_after_same[0]["tag"], json!("b"));
+            assert_eq!(entries_after_same[1]["tag"], json!("a"));
+            assert_eq!(entries_after_same[1]["delivered"], json!(true));
+        } else {
+            assert_eq!(entries_after_add.len(), 0, "{trace:?}");
+        }
     }
 }

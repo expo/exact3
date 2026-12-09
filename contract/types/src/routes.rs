@@ -5,6 +5,10 @@ use super::*;
 #[path = "routes_guards.rs"]
 mod guards;
 pub(super) use guards::check_route_guards;
+#[path = "routes_pages.rs"]
+mod pages;
+pub use pages::is_external_pages_call;
+pub(super) use pages::pages_source;
 
 /// The router's table of the routes the author declared, unchecked: what a
 /// location is matched against at run time (`Table::matches`), so what a
@@ -21,6 +25,7 @@ pub fn table(routes: &contract_syntax::RoutesDecl) -> exact_route::Table {
                 parent: r.parent,
                 tab: r.tab,
                 notfound: r.notfound,
+                allowed_values: None,
             })
             .collect(),
     }
@@ -621,12 +626,23 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
                 rd.span,
             );
         }
-        if routes
-            .rows
-            .iter()
-            .filter(|r| !r.notfound)
-            .any(|r| intersects(&segs_of(&r.pattern), &rsegs))
-        {
+        // A literal redirect may reclaim a retired slug from a closed-domain static
+        // `pages=` route (`LLP 1235` D2: e.g. `redirect "/docs/intro" -> home` after
+        // removing `"intro"` from `doc "/docs/:slug" render=build pages=slugs`);
+        // `contract/cli/src/route_pages.rs` still rejects any overlap with an active
+        // enumerated slug!
+        let overlaps_route = routes.rows.iter().filter(|r| !r.notfound).any(|r| {
+            if !intersects(&segs_of(&r.pattern), &rsegs) {
+                return false;
+            }
+            let is_literal_redirect = !rsegs.iter().any(|s| s.starts_with(':'));
+            let is_static_pages_route = r
+                .fields
+                .iter()
+                .any(|f| f.name == "pages" && !is_external_pages_call(&f.value, shapes));
+            !(is_literal_redirect && is_static_pages_route)
+        });
+        if overlaps_route {
             return err(
                 "route-redirect",
                 format!(
@@ -676,6 +692,7 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
             parent: None,
             tab: false,
             notfound: true,
+            allowed_values: None,
         });
     }
     for s in &file.shapes {
@@ -1220,63 +1237,6 @@ pub fn expand_path(
         }
     }
     Ok(Expr::Template(parts, span))
-}
-
-/// A route's `pages=` (LLP 1048.000 D2, LLP 1048.003 D5): a source call over
-/// values that lists the values of the route's one parameter, `list<string>`.
-/// The build asks it once, and the server for its sitemap. Its signature
-/// joins the seam's.
-pub(super) fn pages_source(
-    row: &contract_syntax::RouteDecl,
-    field: &contract_syntax::Attr,
-    ct: &mut ComponentTypes,
-) -> Result<(), TypeError> {
-    let params = row
-        .pattern
-        .split('/')
-        .filter(|s| s.starts_with(':'))
-        .count();
-    if params != 1 {
-        return err(
-            "type-route-pages",
-            format!(
-                "`pages=` lists the values of one parameter; route `{}` has {params}",
-                row.name
-            ),
-            field.span,
-        );
-    }
-    let Expr::Call(source, args, _) = &field.value else {
-        return err(
-            "type-route-pages",
-            format!(
-                "`pages=` is a source call, `pages=source(…)` (route `{}`)",
-                row.name
-            ),
-            field.span,
-        );
-    };
-    let mut params = Vec::with_capacity(args.len());
-    for arg in args {
-        params.push(match arg {
-            Expr::Number(..) => Ty::Number,
-            Expr::Str(..) => Ty::String,
-            Expr::Bool(..) => Ty::Bool,
-            other => {
-                return err(
-                    "type-route-pages",
-                    format!(
-                        "`pages=`'s arguments are values, asked once (route `{}`)",
-                        row.name
-                    ),
-                    other.span(),
-                )
-            }
-        });
-    }
-    crate::account::other(source, field.span)?;
-    let list = Ty::List(Box::new(Ty::String));
-    record_source(ct, source, params, list, field.span)
 }
 
 /// Every query read in the app's executable expressions, before route selection.

@@ -222,6 +222,7 @@ pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
             let env = crate::kernel::owner::env_for(arena, slot, &style);
             let (down, across) = (crate::style::cells::ROW, crate::style::cells::COLUMN);
             let pad = |authored: &Dimension, cell: f32, edge: Edge| {
+                use crate::style::DimensionFloor as _;
                 let clearance = cleared[edge as usize];
                 let spaced = authored.spaced(&env, cell);
                 match clearance > 0.0 && credited(authored, edge, &env) {

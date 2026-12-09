@@ -23,7 +23,7 @@ mod a11y_merge;
 mod alert_parts;
 pub mod anatomy;
 mod asserts;
-pub use asserts::{compile_assert_plan, AssertItem};
+pub use asserts::{compile_assert_plan, compile_route_pages_plan, AssertItem, RoutePagesItem};
 mod atoms;
 mod box_transform;
 mod bundled;
@@ -100,6 +100,7 @@ mod sites;
 mod sounds;
 mod spelling;
 mod states;
+mod static_data;
 mod stmts;
 mod strings;
 mod style_hosts;
@@ -193,7 +194,7 @@ pub use warnings::{warnings, MAX_WARNINGS};
 
 use contract_syntax::{Attr, Expr, File, FnDecl, Node, Owner, Span};
 use contract_types::{Checked, Ref, Scope, Ty, Types};
-use exact_kernel::{NodeType, StyleId};
+use exact_kernel_style::{NodeType, StyleId};
 use exact_plan::asm::Asm;
 use exact_plan::builder::PlanBuilder;
 use exact_plan::{
@@ -221,7 +222,7 @@ pub(crate) fn style_row(id: StyleId, expr: Code, written: bool) -> BindingsRow {
 }
 
 /// A prop row, `written` as a style row is.
-pub(crate) fn prop_row(id: exact_kernel::PropId, expr: Code, written: bool) -> BindingsRow {
+pub(crate) fn prop_row(id: exact_kernel_style::PropId, expr: Code, written: bool) -> BindingsRow {
     let (kind, id) = (BindingKind::Prop, id as u16);
     BindingsRow {
         kind,
@@ -246,6 +247,11 @@ pub(crate) struct Lowerer<'a> {
     pub ty_ids: BTreeMap<String, TypesId>,
     pub slots: Vec<exact_plan::SlotsId>,
     pub derives: Vec<exact_plan::DerivesId>,
+    /// Lazily materialized root constant derives `@data_<name>` (`LLP 1234` D4).
+    pub(crate) static_data_derives: BTreeMap<String, exact_plan::DerivesId>,
+    /// True only while lowering early root `state` initializers (`owner == None && !late`),
+    /// where `data` bindings emit inline bytecode instead of `LoadDerive` (`LLP 1234` D4).
+    pub(crate) in_early_root_slot_init: bool,
     pub resources: Vec<exact_plan::ResourcesId>,
     pub mutations: Vec<exact_plan::MutationsId>,
     /// Each mutation's `option<T>` slot, by mutation index.
@@ -405,7 +411,7 @@ fn lower_with_sites(
         .collect();
     let mut l = Lowerer {
         authored_choices: (capture == CaptureSites::Selection).then(|| selection::Authored::new(file)),
-        b: PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, compiler_identity()),
+        b: PlanBuilder::new(exact_kernel_style::SCHEMA_DIGEST, compiler_identity()),
         theme: Vec::new(),
         inherited_dials: Vec::new(),
         sites: capture.is_mapped().then(|| Sites::declared(file, ex, capture)),
@@ -422,6 +428,8 @@ fn lower_with_sites(
         ty_ids: BTreeMap::new(),
         slots: Vec::new(),
         derives: Vec::new(),
+        static_data_derives: BTreeMap::new(),
+        in_early_root_slot_init: false,
         resources: Vec::new(),
         mutations: Vec::new(),
         mutation_slots: Vec::new(),
@@ -629,8 +637,10 @@ fn lower_body<'a>(
     l.sharing.root_scope = scope.clone();
     for (i, s) in root.states.iter().enumerate() {
         if ex.owners[i] == Owner::Root && !(i == 0 && file.routes.is_some()) {
-            let code = l.expr_code(&s.expr, &scope, 0)?;
-            l.b.set_slot_init(l.slots[i], code);
+            l.in_early_root_slot_init = true;
+            let code = l.expr_code(&s.expr, &scope, 0);
+            l.in_early_root_slot_init = false;
+            l.b.set_slot_init(l.slots[i], code?);
         }
     }
     for (i, d) in root.derives.iter().enumerate() {
@@ -1176,7 +1186,11 @@ impl<'a> Lowerer<'a> {
                 };
                 let (code, _) =
                     self.typed_code(&Expr::Str(sentinel.into(), a.span), scope, locals)?;
-                bindings.push(prop_row(exact_kernel::PropId::Target, code, a.written));
+                bindings.push(prop_row(
+                    exact_kernel_style::PropId::Target,
+                    code,
+                    a.written,
+                ));
                 return Ok(());
             }
             _ => {}
@@ -1200,7 +1214,7 @@ impl<'a> Lowerer<'a> {
         // HTML's global `title` on any element but `head`: advisory text, the platform's
         // tooltip; `head`'s is the document's.
         if a.name == "title" && tag != "head" {
-            target = tags::AttrTarget::Prop(exact_kernel::PropId::Title);
+            target = tags::AttrTarget::Prop(exact_kernel_style::PropId::Title);
         }
         // @ref LLP 1024 D1 — `load` and `message` are a module's too.
         let module = native::is_module_tag(tag) && a.name != "sandbox";
@@ -1435,7 +1449,7 @@ impl<'a> Lowerer<'a> {
                 let (mut asm, mut depth) = (Asm::new(), locals);
                 let mut ty = expr::compile(self, &mut asm, value, scope, &mut depth)?;
                 // @ref LLP 1125 D8 — `midiinputs=[…]` as the prop carries it, joined by newlines.
-                if prop == exact_kernel::PropId::MidiInputs
+                if prop == exact_kernel_style::PropId::MidiInputs
                     && matches!(&ty, Ty::List(t) | Ty::BoundedList(t, _) if matches!(**t, Ty::String | Ty::Unknown))
                 {
                     asm.str(self.b.str("\n"));

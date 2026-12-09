@@ -132,6 +132,7 @@ fn seeded_raw_router_entry_is_refused_by_the_comparison() {
                 parent: None,
                 tab: false,
                 notfound: false,
+                allowed_values: None,
             },
             exact_route::Route {
                 name: "note".into(),
@@ -139,6 +140,7 @@ fn seeded_raw_router_entry_is_refused_by_the_comparison() {
                 parent: Some(0),
                 tab: false,
                 notfound: false,
+                allowed_values: None,
             },
         ],
     };

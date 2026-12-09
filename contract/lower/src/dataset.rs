@@ -10,7 +10,7 @@
 use crate::{err, LowerError, Lowerer};
 use contract_syntax::{Attr, Expr, File, Node, Span};
 use contract_types::{Scope, Ty};
-use exact_kernel::PropId;
+use exact_kernel_style::PropId;
 use exact_plan::asm::Asm;
 use exact_plan::BindingsRow;
 
@@ -465,7 +465,8 @@ mod tests {
         let plan = lower_src(ok_src).expect("valid gesture DSL must lower");
         let has_dataset = (0..plan.bindings.len()).any(|i| {
             let b = plan.binding(exact_plan::BindingsId(i as u32));
-            b.kind == exact_plan::BindingKind::Prop && b.id == exact_kernel::PropId::Dataset as u16
+            b.kind == exact_plan::BindingKind::Prop
+                && b.id == exact_kernel_style::PropId::Dataset as u16
         });
         assert!(
             has_dataset,

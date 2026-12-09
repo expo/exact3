@@ -1,13 +1,11 @@
+use crate::{Boundary, HostPolicy, Prepared, Subject};
 use contract_syntax::{File, Node, parse};
 use exact_core_engine::{CoreEngine, HostInputs, Lifecycle};
 use exact_engine_api::{
     DEFAULT_VIEWPORT, Measurement, Metrics, Platform, SessionLifecycle, StyledPlatform,
 };
-use exact_explore_runner::{HostPolicy, Prepared};
 use exact_model::{PressMode, fixtures::Fixture};
 use exact_plan::Plan;
-
-use crate::{Boundary, Subject};
 
 type ClockOnly = CoreEngine;
 pub type Shipping = Lifecycle<ClockOnly>;
@@ -40,7 +38,7 @@ fn open_clock(plan: &[u8], session: u64) -> CoreEngine {
         HostInputs {
             viewport: DEFAULT_VIEWPORT,
             platform: Box::new(TextMetrics),
-            column: exact_kernel::style::metrics::column(),
+            column: exact_kernel_style::style::metrics::column(),
         },
     )
     .expect("construct fixture")

@@ -6,7 +6,7 @@
 use crate::tags::Tag;
 use crate::{err, LowerError, Lowerer};
 use contract_syntax::{Expr, Span};
-use exact_kernel::{NodeType, PropId, StyleId};
+use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{BindingKind, BindingsRow, Value};
 
 /// HTML's `input type` is ASCII-case-insensitive. Keep the prop every host
@@ -825,13 +825,13 @@ impl Lowerer<'_> {
                     Some(names) => {
                         if let Some(bad) = names
                             .iter()
-                            .find(|n| exact_kernel::generated::button_style(n).is_none())
+                            .find(|n| exact_kernel_style::generated::button_style(n).is_none())
                         {
                             return refuse(
                                 "lower-button-style",
                                 format!(
                                     "`buttonStyle=\"{bad}\"` is not a button style; styles: {}",
-                                    exact_kernel::generated::BUTTON_STYLES.join(", ")
+                                    exact_kernel_style::generated::BUTTON_STYLES.join(", ")
                                 ),
                             );
                         }
@@ -1146,7 +1146,7 @@ fn face_counts(
                             s.strip_prefix("symbol:").is_some_and(|r| {
                                 r.strip_prefix("sf/").map_or_else(
                                     || {
-                                        exact_kernel::generated::symbol_role(r).is_some()
+                                        exact_kernel_style::generated::symbol_role(r).is_some()
                                             || r.starts_with("icon|")
                                             || crate::icons::named(r).is_some()
                                     },

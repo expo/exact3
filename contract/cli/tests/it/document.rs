@@ -407,7 +407,7 @@ fn a_parameterized_route_lists_its_pages_with_a_source() {
         (
             "  tab home \"/\"\n    post \"/post/:post\" render=build pages=\"all\"\n",
             "type-route-pages",
-            "`pages=` is a source call",
+            "must have type `string[]`, given `string`",
         ),
         (
             "  tab home \"/\"\n    post \"/post/:post\" render=build pages=posts(nav)\n",

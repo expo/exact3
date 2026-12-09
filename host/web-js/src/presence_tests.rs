@@ -25,8 +25,11 @@ const COMPUTED: [&str; 5] = ["bogus", "260ms  ease", "d 1s,  200ms ease", "  ", 
 /// (`bridge::unsets`), and parsed.
 fn runner_holds(v: &str) -> bool {
     let mut p = exact_kernel::StyleProps::default();
-    !exact_runner::bridge::unsets(StyleId::LayoutTransition as u16, &exact_plan::Value::str(v))
-        && p.set_dynamic(
+    !exact_plan_kernel_helpers::bridge::unsets(
+        StyleId::LayoutTransition as u16,
+        &exact_plan::Value::str(v),
+    ) && p
+        .set_dynamic(
             StyleId::LayoutTransition,
             &exact_kernel::StyleValue::Text(v.into()),
         )
@@ -222,7 +225,7 @@ fn exit_plan() -> exact_plan::Plan {
 
 fn native_exit(plan: &exact_plan::Plan, value: &str, press: bool) -> (bool, Option<String>) {
     let mut style = exact_kernel::StyleProps::default();
-    if exact_runner::bridge::unsets(
+    if exact_plan_kernel_helpers::bridge::unsets(
         StyleId::ExitAnimation as u16,
         &exact_plan::Value::str(value),
     ) || style
@@ -234,7 +237,8 @@ fn native_exit(plan: &exact_plan::Plan, value: &str, press: bool) -> (bool, Opti
     {
         return (false, None);
     }
-    let _ = exact_runner::bridge::keyframes(plan).resolve(&mut style.rare.exit_animation);
+    let _ =
+        exact_plan_kernel_helpers::bridge::keyframes(plan).resolve(&mut style.rare.exit_animation);
     if press {
         style
             .set_dynamic(StyleId::PressScale, &exact_kernel::StyleValue::Number(0.97))

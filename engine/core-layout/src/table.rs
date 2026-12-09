@@ -109,6 +109,12 @@ pub(crate) fn register_grid_and_table(reg: &mut SolverRegistry) {
     reg.table = table_solver_factory;
 }
 
+/// Register the inline-capable grid solver together with an inline-capable HTML table solver.
+pub(crate) fn register_inline_grid_and_table(reg: &mut SolverRegistry) {
+    exact_layout_grid::register_grid(reg);
+    reg.table = inline_table_solver_factory;
+}
+
 fn measured_grid_frame(
     node: NodeKey,
     kind: &QuestionKind,
@@ -118,12 +124,34 @@ fn measured_grid_frame(
     (reg.grid)(node, kind)
 }
 
+fn inline_grid_frame(
+    node: NodeKey,
+    kind: &QuestionKind,
+) -> Result<Box<dyn SolverFrame>, LayoutRefusal> {
+    let mut reg = SolverRegistry::new(exact_layout_block::block_factory);
+    exact_layout_grid::register_grid(&mut reg);
+    (reg.grid)(node, kind)
+}
+
 fn table_solver_factory(
     _node: NodeKey,
     kind: &QuestionKind,
 ) -> Result<Box<dyn SolverFrame>, LayoutRefusal> {
     Ok(Box::new(TableFrame {
         kind: kind.clone(),
+        grid: measured_grid_frame,
+        inner: None,
+        measuring: false,
+    }))
+}
+
+fn inline_table_solver_factory(
+    _node: NodeKey,
+    kind: &QuestionKind,
+) -> Result<Box<dyn SolverFrame>, LayoutRefusal> {
+    Ok(Box::new(TableFrame {
+        kind: kind.clone(),
+        grid: inline_grid_frame,
         inner: None,
         measuring: false,
     }))
@@ -133,6 +161,7 @@ fn table_solver_factory(
 /// matching `item_is_table` in `kernel/src/style/table.rs`.
 struct TableFrame {
     kind: QuestionKind,
+    grid: SolverFactory,
     inner: Option<Box<dyn SolverFrame>>,
     measuring: bool,
 }
@@ -165,7 +194,7 @@ impl SolverFrame for TableFrame {
             } else {
                 self.kind.clone()
             };
-            match measured_grid_frame(ctx.node, &first) {
+            match (self.grid)(ctx.node, &first) {
                 Ok(frame) => self.inner = Some(frame),
                 Err(refusal) => return FrameStep::Refuse(refusal),
             }
@@ -182,7 +211,7 @@ impl SolverFrame for TableFrame {
                     }
                 }
                 self.measuring = false;
-                match measured_grid_frame(ctx.node, &final_kind) {
+                match (self.grid)(ctx.node, &final_kind) {
                     Ok(frame) => {
                         self.inner = Some(frame);
                         return FrameStep::Continue;

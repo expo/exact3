@@ -1,0 +1,589 @@
+//! W1 seeded-failure and end-to-end tests for LLP 1234 (build-time typed static `data`)
+//! and LLP 1235 (pure compile-time `pages=<expr>`).
+
+use exact_kernel::Kernel;
+use exact_plan::Opcode;
+use exact_runner::Runner;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+struct TempApp(PathBuf);
+
+impl TempApp {
+    fn new(tag: &str) -> Self {
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let id = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "exact-llp1234-1235-{tag}-{}-{id}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+
+    fn write(&self, rel: &str, content: &str) -> PathBuf {
+        let p = self.0.join(rel);
+        if let Some(parent) = p.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(&p, content).unwrap();
+        p
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempApp {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn seeded_static_data_validation_errors_report_exact_json_pointers() {
+    let cases: &[(&str, &str, &str, &str, &str)] = &[
+        (
+            "missing-field",
+            r#"shape Item { id: string; price: number }
+data items: Item[] from "./items.json"
+component App { view { text(`${items.length}`) } }"#,
+            r#"[{"id": "a"}]"#,
+            "data-missing-field",
+            "/0/price",
+        ),
+        (
+            "wrong-scalar-type",
+            r#"shape Item { id: string; price: number }
+data items: Item[] from "./items.json"
+component App { view { text(`${items.length}`) } }"#,
+            r#"[{"id": "a", "price": "42"}]"#,
+            "data-type-mismatch",
+            "/0/price",
+        ),
+        (
+            "non-finite-number",
+            r#"data n: number from "./items.json"
+component App { view { text(`${n}`) } }"#,
+            r#"1e400"#,
+            "data-type-mismatch",
+            "/",
+        ),
+        (
+            "invalid-enum-value",
+            r#"enum Kind = *"open" | "closed"
+shape Item { status: Kind }
+data items: Item[] from "./items.json"
+component App { view { text(`${items.length}`) } }"#,
+            r#"[{"status": "archived"}]"#,
+            "data-enum-value",
+            "/0/status",
+        ),
+        (
+            "duplicate-key",
+            r#"shape Item { id: string }
+data item: Item from "./items.json"
+component App { view { text(item.id) } }"#,
+            r#"{"id": "first", "id": "second"}"#,
+            "data-duplicate-key",
+            "/id",
+        ),
+        (
+            "unknown-field",
+            r#"shape Item { id: string }
+data item: Item from "./items.json"
+component App { view { text(item.id) } }"#,
+            r#"{"id": "a", "extra": 1}"#,
+            "data-unknown-field",
+            "/extra",
+        ),
+        (
+            "list-maximum-overflow",
+            r#"data tags: string[2] from "./items.json"
+component App { view { text(`${tags.length}`) } }"#,
+            r#"["a", "b", "c"]"#,
+            "data-list-maximum",
+            "/",
+        ),
+        (
+            "range-refinement-violated",
+            r#"shape Item { score: number where 0..100 }
+data items: Item[] from "./items.json"
+component App { view { text(`${items.length}`) } }"#,
+            r#"[{"score": 150}]"#,
+            "data-refinement-violated",
+            "/0/score",
+        ),
+        (
+            "non-empty-refinement-violated",
+            r#"shape Item { title: string where !isEmpty }
+data items: Item[] from "./items.json"
+component App { view { text(`${items.length}`) } }"#,
+            r#"[{"title": ""}]"#,
+            "data-refinement-violated",
+            "/0/title",
+        ),
+    ];
+
+    for (tag, src, json, expected_id, expected_ptr) in cases {
+        let app = TempApp::new(tag);
+        let entry = app.write("app.contract", src);
+        app.write("items.json", json);
+        let err = contract::compile_path(&entry).expect_err(&format!("{tag} must fail"));
+        assert_eq!(err.id, *expected_id, "{tag}: {err}");
+        assert!(
+            err.message.contains(expected_ptr),
+            "{tag}: expected pointer {expected_ptr} in: {}",
+            err.message
+        );
+    }
+}
+
+#[test]
+fn seeded_static_data_path_security_and_text_types() {
+    // 1. In-memory compile without path refuses with data-unresolved-path.
+    let mem_err = contract::compile(
+        r#"data doc: string from "./guide.md"
+component App { view { text(doc) } }"#,
+    )
+    .unwrap_err();
+    assert_eq!(mem_err.id, "data-unresolved-path", "{mem_err}");
+
+    // 2. Escape outside app root (`../outside.json`).
+    let outer = TempApp::new("outer");
+    outer.write("outside.json", r#"{"x": 1}"#);
+    let inner_entry = outer.write(
+        "app/app.contract",
+        r#"shape S { x: number }
+data s: S from "../outside.json"
+component App { view { text(`${s.x}`) } }"#,
+    );
+    let err = contract::compile_path(&inner_entry).unwrap_err();
+    assert_eq!(err.id, "data-path-outside-root", "{err}");
+
+    // 3. Symlink pointing outside app root.
+    #[cfg(unix)]
+    {
+        let sym_outer = TempApp::new("sym-outer");
+        let outside = sym_outer.write("secret.json", r#"{"x": 1}"#);
+        let app_dir = sym_outer.path().join("app");
+        fs::create_dir_all(&app_dir).unwrap();
+        std::os::unix::fs::symlink(&outside, app_dir.join("link.json")).unwrap();
+        let entry = sym_outer.write(
+            "app/app.contract",
+            r#"shape S { x: number }
+data s: S from "./link.json"
+component App { view { text(`${s.x}`) } }"#,
+        );
+        let err = contract::compile_path(&entry).unwrap_err();
+        assert_eq!(err.id, "data-path-outside-root", "{err}");
+    }
+
+    // 4. Absolute path refused.
+    let abs_app = TempApp::new("abs");
+    let abs_entry = abs_app.write(
+        "app.contract",
+        r#"data doc: string from "/etc/passwd"
+component App { view { text(doc) } }"#,
+    );
+    assert_eq!(
+        contract::compile_path(&abs_entry).unwrap_err().id,
+        "data-path-invalid"
+    );
+
+    // 5. Unsupported extension (.ts / .bin).
+    let ext_app = TempApp::new("ext");
+    ext_app.write("helper.ts", "export const x = 1;");
+    let ext_entry = ext_app.write(
+        "app.contract",
+        r#"data h: string from "./helper.ts"
+component App { view { text(h) } }"#,
+    );
+    assert_eq!(
+        contract::compile_path(&ext_entry).unwrap_err().id,
+        "data-unsupported-format"
+    );
+
+    // 6. Markdown bound to non-string type refused.
+    let md_app = TempApp::new("md-type");
+    md_app.write("guide.md", "# Hello");
+    let md_entry = md_app.write(
+        "app.contract",
+        r#"data guide: number from "./guide.md"
+component App { view { text(`${guide}`) } }"#,
+    );
+    assert_eq!(
+        contract::compile_path(&md_entry).unwrap_err().id,
+        "data-text-type"
+    );
+
+    // 7. Reassignment to `data` binding refused with `type-assign-const`.
+    let ro_app = TempApp::new("const");
+    ro_app.write("guide.md", "Hello");
+    let ro_entry = ro_app.write(
+        "app.contract",
+        r#"data guide: string from "./guide.md"
+component App {
+  action overwrite { guide = "nope" }
+  view { button("x", press=overwrite) }
+}"#,
+    );
+    assert_eq!(
+        contract::compile_path(&ro_entry).unwrap_err().id,
+        "type-assign-const"
+    );
+}
+
+#[test]
+fn seeded_static_data_root_state_init_never_uses_late_or_load_derive() {
+    let app = TempApp::new("root-state");
+    app.write(
+        "products.json",
+        r#"[
+  {"id": "p1", "name": "Mug", "price": 12},
+  {"id": "p2", "name": "Kettle", "price": 48}
+]"#,
+    );
+    let entry = app.write(
+        "app.contract",
+        r#"shape Product {
+  id: string
+  name: string
+  price: number
+}
+data products: Product[] from "./products.json"
+assert products.length === 2
+
+component App {
+  state items = products
+  state firstId = products.at(0)?.id ?? "" persist
+  derive count = items.length
+  view {
+    column {
+      text(`${count}`, testId="count")
+      text(firstId, testId="first")
+    }
+  }
+}"#,
+    );
+
+    let plan = contract::compile_path(&entry).expect("compile root state using static data");
+    // Dead-data elimination: `products` is only read inside early root state initializers
+    // and compile-time `assert`, so ZERO `@data_products` derive row is emitted!
+    assert!(
+        !plan
+            .derives
+            .iter()
+            .any(|d| plan.str(d.name).starts_with("@data_")),
+        "expected dead-data elimination when only early root state reads data"
+    );
+    // Neither authored root slot is promoted to `slot.late`.
+    for slot in &plan.slots {
+        assert!(
+            !slot.late,
+            "root slot `{}` must never be promoted to late",
+            plan.str(slot.name)
+        );
+        let ops: Vec<_> = exact_runner::vm::instructions(plan.code(slot.init))
+            .map(Result::unwrap)
+            .collect();
+        assert!(
+            !ops.iter().any(|op| op.op == Opcode::LoadDerive),
+            "early root slot `{}` init must not emit LoadDerive",
+            plan.str(slot.name)
+        );
+    }
+
+    // Boot in Runner and verify root derive `count` sees initialized `items` immediately (2, not Unit!).
+    let runner = Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
+    let k = runner.kernel();
+    let count_node = k.node_by_key(k.find_by_test_id("count")[0]).unwrap();
+    assert_eq!(count_node.props.str(exact_kernel::PropId::Text), Some("2"));
+    let first_node = k.node_by_key(k.find_by_test_id("first")[0]).unwrap();
+    assert_eq!(first_node.props.str(exact_kernel::PropId::Text), Some("p1"));
+}
+
+#[test]
+fn seeded_static_data_multifile_use_source_graph_and_1000_record_sharing() {
+    let app = TempApp::new("scale-1000");
+    let records: Vec<String> = (0..1000)
+        .map(|i| {
+            format!(
+                r#"{{"id":"t-{i}","title":"Ticket {i}","open":{},"score":{}}}"#,
+                if i % 2 == 0 { "true" } else { "false" },
+                i % 100
+            )
+        })
+        .collect();
+    app.write("tickets.json", &format!("[{}]", records.join(",")));
+    app.write("unused.md", "Unused prose that should emit zero bytes.");
+    app.write(
+        "catalog.contract",
+        r#"shape Ticket {
+  id: string
+  title: string
+  open: bool
+  score: number
+}
+data tickets: Ticket[] from "./tickets.json"
+data unusedNote: string from "./unused.md"
+"#,
+    );
+    let entry = app.write(
+        "app.contract",
+        r#"use { Ticket, tickets } from "./catalog.contract"
+
+component App {
+  derive total = tickets.length
+  derive openCount = tickets.filter(t => t.open).length
+  derive highScore = tickets.filter(t => t.score >= 90).length
+  view {
+    column {
+      text(`${total}`, testId="total")
+      text(`${openCount}`, testId="open")
+      text(`${highScore}`, testId="high")
+    }
+  }
+}"#,
+    );
+
+    // SourceGraph must include `tickets.json` for watcher / cache invalidation.
+    let graph = contract::source_graph(&entry);
+    assert!(graph.errors.is_empty(), "{:?}", graph.errors);
+    assert!(
+        graph
+            .sources
+            .iter()
+            .any(|s| s.path.file_name().and_then(|n| n.to_str()) == Some("tickets.json")),
+        "SourceGraph must include tickets.json: {:?}",
+        graph.sources
+    );
+
+    // Compile 1,000-record dataset referenced across 3 derives without hitting MAX_FN_STEPS
+    // and materializing exactly ONE `@data_*` derive (unusedNote emits 0 derives).
+    let plan = contract::compile_path(&entry).expect("compile 1000-record app");
+    let data_derives: Vec<&str> = plan
+        .derives
+        .iter()
+        .map(|d| plan.str(d.name))
+        .filter(|name| name.starts_with("@data_"))
+        .collect();
+    assert_eq!(
+        data_derives.len(),
+        1,
+        "expected exactly 1 shared @data_ derive, got {data_derives:?}"
+    );
+
+    let runner = Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
+    let k = runner.kernel();
+    assert_eq!(
+        k.node_by_key(k.find_by_test_id("total")[0])
+            .unwrap()
+            .props
+            .str(exact_kernel::PropId::Text),
+        Some("1000")
+    );
+    assert_eq!(
+        k.node_by_key(k.find_by_test_id("open")[0])
+            .unwrap()
+            .props
+            .str(exact_kernel::PropId::Text),
+        Some("500")
+    );
+    assert_eq!(
+        k.node_by_key(k.find_by_test_id("high")[0])
+            .unwrap()
+            .props
+            .str(exact_kernel::PropId::Text),
+        Some("100")
+    );
+}
+
+#[test]
+fn seeded_static_data_cst_and_fmt_roundtrip_and_contextual_keyword() {
+    let src = r#"shape Item {
+  data: string
+}
+
+data items: Item[] from "./items.json"
+
+component App {
+  state data = "ok"
+  view {
+    text(data)
+  }
+}
+"#;
+    let cst = contract_syntax::parse_cst(src);
+    assert_eq!(cst.text(), src);
+    let formatted = contract_syntax::fmt::format(src).expect("fmt data decl");
+    assert_eq!(
+        contract_syntax::fmt::format(&formatted).expect("fmt idempotent"),
+        formatted
+    );
+    let parsed = contract_syntax::parse(&formatted).expect("reparse formatted");
+    assert_eq!(parsed.data_decls().len(), 1);
+    assert_eq!(parsed.data_decls()[0].name, "items");
+    assert_eq!(parsed.data_decls()[0].path, "./items.json");
+}
+
+#[test]
+fn seeded_pure_pages_validation_refuses_impure_invalid_duplicate_collision_and_type_mismatch() {
+    // 1. Impure reference to state / nav.
+    let err = contract::compile(
+        r#"routes nav {
+  home "/" render=build
+  article "/articles/:slug" render=build pages=items
+}
+component App {
+  state items = ["a"]
+  view { text(top(nav).url) }
+}"#,
+    )
+    .unwrap_err();
+    assert_eq!(err.id, "type-route-pages-impure", "{err}");
+
+    // 2. Non-string[] type.
+    let err = contract::compile(
+        r#"routes nav {
+  home "/" render=build
+  article "/articles/:slug" render=build pages=[1, 2]
+}
+component App { view { text(top(nav).url) } }"#,
+    )
+    .unwrap_err();
+    assert_eq!(err.id, "type-route-pages", "{err}");
+
+    // 3. Invalid segments: empty, slash, dot-dot, query.
+    for bad in ["\"\"", "\"a/b\"", "\"..\"", "\"a?b\""] {
+        let src = format!(
+            "routes nav {{\n  home \"/\" render=build\n  article \"/articles/:slug\" render=build pages=[{bad}]\n}}\ncomponent App {{ view {{ text(top(nav).url) }} }}\n"
+        );
+        let err = contract::compile(&src).unwrap_err();
+        assert_eq!(err.id, "route-pages-invalid-segment", "{bad}: {err}");
+    }
+
+    // 4. Case-folded duplicate ("Guide" vs "guide").
+    let err = contract::compile(
+        r#"routes nav {
+  home "/" render=build
+  article "/articles/:slug" render=build pages=["Guide", "guide"]
+}
+component App { view { text(top(nav).url) } }"#,
+    )
+    .unwrap_err();
+    assert_eq!(err.id, "route-pages-duplicate", "{err}");
+
+    // 5. Collision with literal route.
+    let err = contract::compile(
+        r#"routes nav {
+  home "/" render=build
+  featured "/articles/featured" render=build
+  article "/articles/:slug" render=build pages=["intro", "featured"]
+}
+component App { view { text(top(nav).url) } }"#,
+    )
+    .unwrap_err();
+    assert_eq!(err.id, "route-pages-collision", "{err}");
+
+    // 6. Typed param `:id: uint` mismatch.
+    let err = contract::compile(
+        r#"routes nav {
+  home "/" render=build
+  item "/items/:id: uint" render=build pages=["1", "abc"]
+}
+component App { view { text(top(nav).url) } }"#,
+    )
+    .unwrap_err();
+    assert_eq!(err.id, "route-pages-param-type", "{err}");
+
+    // 7. Empty `pages=[]` compiles cleanly, sets `@static` + empty list, and matches zero URLs.
+    let plan = contract::compile(
+        r#"routes nav {
+  home "/" render=build
+  article "/articles/:slug" render=build pages=[]
+  notfound render=build
+}
+component App { view { text(top(nav).name, testId="route") } }"#,
+    )
+    .expect("pages=[] must compile");
+    let article_row = plan
+        .routes
+        .iter()
+        .find(|r| plan.str(r.name) == "article")
+        .unwrap();
+    assert_eq!(plan.str(article_row.pages), exact_plan::STATIC_PAGES);
+    assert_eq!(plan.route_static_pages(article_row), Some(vec![]));
+    assert!(plan.sources.is_empty());
+
+    // Runner closes domain on `pages=[]`: `/articles/anything` falls through to `notfound`!
+    let runner = Runner::boot(
+        plan,
+        (),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/articles/anything",
+    )
+    .unwrap();
+    let k = runner.kernel();
+    assert_eq!(
+        k.node_by_key(k.find_by_test_id("route")[0])
+            .unwrap()
+            .props
+            .str(exact_kernel::PropId::Text),
+        Some("notfound")
+    );
+}
+
+#[test]
+fn seeded_pure_pages_non_empty_closed_domain_parity_in_runner_and_core_route() {
+    let plan = contract::compile(
+        r#"routes nav {
+  home "/" render=build
+  article "/articles/:slug" render=build pages=["intro", "guide"]
+  notfound render=build
+}
+component App {
+  view {
+    text(`${top(nav).name}:${top(nav).params.slug}`, testId="out")
+  }
+}"#,
+    )
+    .expect("compile static pages");
+
+    let core_routes = exact_core_eval::routes::Routes::new(&plan).expect("core routes");
+    assert_eq!(
+        core_routes.table.matches("/articles/intro").unwrap().name,
+        "article"
+    );
+    assert_eq!(
+        core_routes.table.matches("/articles/missing").unwrap().name,
+        "notfound"
+    );
+
+    for (url, expected) in [
+        ("/articles/intro", "article:intro"),
+        ("/articles/guide", "article:guide"),
+        ("/articles/missing", "notfound:"),
+    ] {
+        let runner = Runner::boot(
+            plan.clone(),
+            (),
+            Kernel::with_monospace(),
+            Default::default(),
+            url,
+        )
+        .unwrap();
+        let k = runner.kernel();
+        assert_eq!(
+            k.node_by_key(k.find_by_test_id("out")[0])
+                .unwrap()
+                .props
+                .str(exact_kernel::PropId::Text),
+            Some(expected),
+            "Runner mismatch for {url}"
+        );
+    }
+}

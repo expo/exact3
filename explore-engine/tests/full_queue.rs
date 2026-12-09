@@ -2,8 +2,7 @@
 #[path = "search/press.rs"]
 mod press;
 
-use exact_explore_engine::{Harness, Subject};
-use exact_explore_runner::Prepared;
+use exact_explore_engine::{Harness, Prepared, Subject};
 use exact_model::{
     Call, Command, DoorSubject, Model, PressMode, Response, SyncCall,
     Verdict::{self, Accepted, Idle, QueueFull, Queued, Suspended},

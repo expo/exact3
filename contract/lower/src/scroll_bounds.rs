@@ -5,7 +5,7 @@
 use crate::values::{flex_basis_bounds, flex_longhands, numeric_literal};
 use crate::{err, LowerError};
 use contract_syntax::{Attr, Expr, Span};
-use exact_kernel::StyleId;
+use exact_kernel_style::StyleId;
 
 /// Refuses a `scroll` that nothing bounds and whose parent stacks it, so it
 /// would grow with its content and never scroll.

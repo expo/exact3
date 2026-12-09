@@ -999,32 +999,21 @@ pub fn text_styles(plan: &exact_plan::Plan) -> bool {
         })
     })
 }
-/// One authored plan site that promotes a build from Tier 1 (`0 B` `exact-text`)
-/// to Tier 2 (`exact-text` + native shaper + glyph-line renderer; `LLP 1186.003` D1).
-pub use exact_core_link::{format_tier2_promotion_diagnostic, Tier2Promotion};
+pub use exact_core_plan::{format_tier2_promotion_diagnostic, tier2_carried_style, Tier2Promotion};
 
-/// Build-time per-feature predicate (`P18`, `LLP 1186.003` D1) naming every authored
-/// plan node and property that promotes a build from Tier 1 (`0 B` `exact-text`) to
-/// Tier 2 (`exact-text` + `CoreTextShaper` + `GlyphTextView`).
+/// Build-time per-feature predicate (`P18`, `LLP 1186.003` D1, `LLP 1236.000` D3) naming
+/// every authored plan node and property (outside SVG vector sites) that promotes an Apple
+/// build from Tier 1 (`0 B` `exact-text`) to Tier 2 (`exact-text` + `CoreTextShaper` +
+/// `GlyphTextView`).
 pub fn tier2_text_promotions(plan: &exact_plan::Plan) -> Vec<Tier2Promotion> {
     let vectors = vector_sites(plan);
-    exact_core_link::tier2::promotions_skipping(plan, Some(&vectors))
+    exact_core_plan::tier2_text_promotions(plan, &vectors)
 }
 
-/// Whether the authored plan promotes to Tier-2 inline text (`LLP 1186.003` D1).
+/// Whether the authored plan promotes to Tier-2 inline text outside SVG vector sites
+/// (`LLP 1186.003` D1, `LLP 1236.000` D3).
 pub fn needs_tier2_text(plan: &exact_plan::Plan) -> bool {
     !tier2_text_promotions(plan).is_empty()
-}
-
-/// Styles additionally carried natively by the Tier-2 inline text stack.
-pub fn tier2_carried_style(id: u32) -> bool {
-    use exact_schema::StyleId as S;
-    id == S::TextWrapStyle as u32
-        || id == S::FontFamily as u32
-        || id == S::OverflowWrap as u32
-        || id == S::WrapFlow as u32
-        || id == S::ShapeOutside as u32
-        || id == S::ShapeMargin as u32
 }
 
 /// Every unsupported authored style is refused before a platform revision is applied.

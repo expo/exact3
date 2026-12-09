@@ -3,7 +3,7 @@ use super::{codes, handlers, top};
 use super::{literal, Document};
 use crate::{active, census::Census, plan::Plan, projection, resource};
 use exact_plan::Opcode;
-use exact_runner::Runner;
+use exact_core_engine::DevStyleSnapshot;
 use std::collections::BTreeSet;
 use std::{cell::OnceCell, collections::BTreeMap};
 
@@ -200,7 +200,7 @@ const OPEN_URL: &str = "let d;try{d=routeURL(location.pathname+location.search,t
 
 pub(super) fn dynamic(
     plan: &Plan,
-    runner: Option<&Runner<()>>,
+    runner: Option<&DevStyleSnapshot>,
     dynamic_url: bool,
     timers: &[usize],
     census: &Census,
@@ -234,7 +234,7 @@ pub(super) fn dynamic(
 /// The cold script, and whether it resolves a route href with only a local route row.
 fn emit(
     plan: &Plan,
-    runner: Option<&Runner<()>>,
+    runner: Option<&DevStyleSnapshot>,
     dynamic_url: bool,
     timers: &[usize],
     census: &Census,

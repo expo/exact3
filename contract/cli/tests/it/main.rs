@@ -225,6 +225,7 @@ mod stack_depth;
 mod stack_split;
 mod state_looks;
 mod state_parts;
+mod static_data_pages;
 mod status_bar;
 mod strings;
 mod style_hosts;

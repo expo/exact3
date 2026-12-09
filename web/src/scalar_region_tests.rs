@@ -75,10 +75,9 @@ component App
     let site = |test_id| {
         let key = runner.kernel().find_by_test_id(test_id)[0];
         runner
-            .site_of(runner.kernel().node_by_key(key).unwrap().id)
+            .view_site(runner.kernel().node_by_key(key).unwrap().id)
             .unwrap()
             .0
-             .0
     };
     fs::write(
         output,

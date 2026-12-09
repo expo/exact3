@@ -1,25 +1,41 @@
-use exact_kernel::{Kernel, Offer};
-use exact_runner::{runner::Event, Runner};
+use exact_core_engine::{CoreEngine, HostInputs};
+use exact_engine_api::{Engine, Event, Measurement, Metrics, StyledPlatform, Verdict, Viewport};
+use exact_kernel::Offer;
 use exact_scene::{walk, Facts, Heading, Role};
 use std::path::Path;
 
-fn check(plan: exact_plan::Plan) -> Result<(), String> {
-    let mut runner =
-        Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/nowhere")
-            .map_err(|e| format!("{e:?}"))?;
-    for root in runner.roots() {
-        runner.kernel_mut().compute_layout(root, Offer::definite(390., 844.)).unwrap();
+struct Mono;
+impl StyledPlatform for Mono {
+    fn measure(&self, r: &Measurement<'_>) -> Metrics {
+        let size = r.runs.first().map_or(16., |run| run.style.font_size);
+        Metrics::new(40., size * 1.25, size * 0.75)
     }
-    let tables = walk(runner.kernel(), &Facts::default())?;
+}
+
+fn check(plan: exact_plan::Plan) -> Result<(), String> {
+    let mut engine = CoreEngine::new(
+        plan,
+        1,
+        HostInputs {
+            viewport: Viewport { width: 390., height: 844., font: 16. },
+            platform: Box::new(Mono),
+            column: exact_kernel::style::metrics::column(),
+        },
+    )?;
+    engine.open("/nowhere").map_err(|e| format!("{e:?}"))?;
+    let mut kernel = engine.style_snapshot()?.into_kernel();
+    for root in kernel.roots() {
+        kernel.compute_layout(root, Offer::definite(390., 844.)).unwrap();
+    }
+    let tables = walk(&kernel, &Facts::default())?;
     let mut snapshot = exact_scene::Snapshot::default();
     let revision = exact_scene::Producer::new(1, 1).unwrap().next(tables).unwrap().unwrap();
     snapshot.apply(&revision)?;
     let find = |id: &str| {
-        runner
-            .kernel()
+        kernel
             .find_by_test_id(id)
             .first()
-            .and_then(|key| runner.kernel().node_by_key(*key))
+            .and_then(|key| kernel.node_by_key(*key))
             .map(|n| n.id)
             .ok_or_else(|| format!("missing {id}"))
     };
@@ -37,11 +53,14 @@ fn check(plan: exact_plan::Plan) -> Result<(), String> {
     if texts != ["Page not found", "There is no page at /nowhere.", "Home"] {
         return Err(format!("not-found page differs: {texts:?}"));
     }
-    let home = find("not-found-home")?;
-    runner.dispatch(home, Event::Press).map_err(|e| format!("Home press: {e:?}"))?;
-    if runner.take_router_change().is_none_or(|change| change.location() != "/")
-        || !runner.kernel().find_by_test_id("not-found").is_empty()
-    {
+    let home = engine
+        .style_snapshot()?
+        .find_by_test_id("not-found-home")
+        .ok_or_else(|| "missing not-found-home".to_string())?;
+    assert_eq!(engine.post(Event::Press { node: home }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    let after = engine.style_snapshot()?.into_kernel();
+    if engine.url() != "/" || !after.find_by_test_id("not-found").is_empty() {
         return Err("Home press must navigate to the notes root".into());
     }
     Ok(())

@@ -18,7 +18,7 @@ pub(crate) struct Overflow<'a>(Vec<Case<'a>>);
 /// A literal `overflow`'s x and y values: `"hidden auto"` is x hidden and y
 /// auto, one value is both axes'.
 fn axes(text: &str) -> (&str, &str) {
-    let v = exact_kernel::style::sides::values(text);
+    let v = exact_kernel_style::style::sides::values(text);
     let x = v.first().copied().unwrap_or(text);
     (x, v.get(1).copied().unwrap_or(x))
 }

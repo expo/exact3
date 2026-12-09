@@ -26,54 +26,11 @@ fn compile(body: &str) -> Plan {
     p
 }
 
-/// The current engine's canonical bytes of a booted plan.
-fn current(p: &Plan) -> Vec<u8> {
-    exact_runner::Runner::boot(
-        p.clone(),
-        (),
-        exact_kernel::Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap()
-    .canonical(Default::default())
-    .bytes
-}
-
-/// Where a number is retained with no check that it is finite: each place, as a view
-/// over the expression `E`.
-const RETAINED: [(&str, &str); 6] = [
-    ("a match binding", "      match some(E)\n        case some(v)\n          text `held ${v}`\n        case none\n          text \"none\"\n"),
-    ("a list in a match binding", "      match some([E])\n        case some(v)\n          text `held ${v.length}`\n        case none\n          text \"none\"\n"),
-    ("a record in a match binding", "      match some(Pair(n=E))\n        case some(v)\n          text `held ${v.n}`\n        case none\n          text \"none\"\n"),
-    ("a row's item", "      for n, i in [E, 1] key=i\n        text `row ${n}`\n"),
-    ("a record in a row's item", "      for n, i in [Pair(n=E)] key=i\n        text `row ${n.n}`\n"),
-    ("a number property", "      view volume=(E)\n        text \"x\"\n"),
-];
-
-/// The reading that settles whether a NaN's bits are kept: on the current engine a
-/// retained NaN and its negation differ in the sign bit of the canonical bytes.
-#[test]
-fn the_current_engine_keeps_the_sign_a_nan_was_computed_with() {
-    for (place, view) in RETAINED {
-        let plain = nans(&current(&compile(&view.replace('E', "max(z % z, 0)"))));
-        let negated = nans(&current(&compile(&view.replace('E', "-max(z % z, 0)"))));
-        assert!(
-            !plain.is_empty(),
-            "{place}: the current engine keeps the number"
-        );
-        assert_eq!(plain.len(), negated.len(), "{place}");
-        for (a, b) in plain.iter().zip(&negated) {
-            assert_eq!(a ^ b, 1 << 63, "{place}: {a:016x} and {b:016x}");
-        }
-    }
-}
-
 /// The bytes the core gives a host hold the one NaN, whatever sign the NaN was computed
 /// with: a number property is the place a published revision carries a number's bits.
 #[test]
 fn a_revision_carries_the_one_nan() {
-    let view = RETAINED[5].1;
+    let view = "      view volume=(E)\n        text \"x\"\n";
     for expression in [
         "max(z % z, 0)",
         "-max(z % z, 0)",
@@ -85,8 +42,6 @@ fn a_revision_carries_the_one_nan() {
         let mut s = boot(&p, 1, Default::default(), exact_core_plan::StyleColumn::Web).unwrap();
         let bytes = s.take_revision().unwrap().delta.encode().unwrap();
         assert_eq!(nans(&bytes), [ONE_NAN], "{expression}");
-        // The one difference from the current engine: its NaN, of either sign, agrees.
-        assert!(!nans(&current(&p)).is_empty(), "{expression}");
     }
 }
 

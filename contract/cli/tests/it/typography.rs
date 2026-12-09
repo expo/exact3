@@ -75,6 +75,7 @@ fn text_indent_is_a_length_that_inherits_and_reaches_the_paragraph() {
     let rows = StyleMask::of(exact_kernel::StyleId::TextIndent);
     assert_eq!(node("em").computed_style(rows).text_indent, 32.0);
     assert_eq!(node("hang").computed_style(rows).text_indent, -12.0);
+    use exact_kernel::FromStyleRows as _;
     let p = exact_kernel::text::Paragraph::from_style(&node("em").computed_style(StyleMask::ALL));
     assert_eq!(p.text_indent, 32.0);
     for value in ["\"10%\"", "\"2em hanging\"", "\"1em each-line\""] {

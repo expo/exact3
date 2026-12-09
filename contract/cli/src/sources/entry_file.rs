@@ -32,8 +32,12 @@ impl ValidatedEntry<'_> {
             .expect("entry checked inside its root");
         let text = match held_contract_text(&key).or_else(|| held_contract_text(path)) {
             Some(text) => text,
-            None => read_relative(directory, relative)
-                .map_err(|error| entry_error(path, "contract-use-unreadable", error.to_string()))?,
+            None => if crate::workspace_policy::active_root().is_some() {
+                crate::workspace_policy::read_bounded_under(root, &key, false)
+            } else {
+                read_relative(directory, relative)
+            }
+            .map_err(|error| entry_error(path, "contract-use-unreadable", error.to_string()))?,
         };
         Ok(EntrySource { key, text })
     }

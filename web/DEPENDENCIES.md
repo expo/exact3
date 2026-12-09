@@ -66,7 +66,7 @@ digest v0.10.7
 displaydoc v0.2.7
 dtoa v1.0.11
 dtoa-short v0.3.5
-form_urlencoded v1.2.2
+form_urlencoded v1.2.3
 generic-array v0.14.7
 icu_collections v2.3.0
 icu_locale v2.3.0
@@ -93,7 +93,7 @@ quote v1.0.47
 serde v1.0.229
 serde_core v1.0.229
 serde_derive v1.0.229
-serde_json v1.0.151
+serde_json v1.0.157
 serde_spanned v1.1.3
 sha2 v0.10.9
 slotmap v1.1.1
@@ -112,7 +112,7 @@ triomphe v0.1.16
 typenum v1.20.1
 unicode-ident v1.0.24
 unicode-linebreak v0.1.5
-url v2.5.8
+url v2.5.9
 utf8_iter v1.0.4
 version_check v0.9.5
 winnow v1.0.5

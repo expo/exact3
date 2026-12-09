@@ -4,7 +4,7 @@
 use super::mirror::Mirror;
 use contract_difftest::{observe::quote, observe::value, script::Case, script::Event};
 use exact_plan::{DerivesId, Plan, SlotsId};
-use exact_runner::DataSource;
+use exact_data_seam::DataSource;
 
 /// A corruption of what the core hands the subject, for the seeds.
 #[derive(Clone, Copy, Default)]
@@ -284,7 +284,7 @@ fn land(
     oracle: &mut Option<contract_difftest::oracle::Oracle>,
     ran: &mut Vec<String>,
 ) -> Result<(), String> {
-    for _ in 0..exact_runner::TIMER_FIRE_LIMIT {
+    for _ in 0..exact_plan_analysis::TIMER_FIRE_LIMIT {
         let Some((_, due)) = session.due().filter(|(at, _)| *at <= session.now()) else {
             return Ok(());
         };

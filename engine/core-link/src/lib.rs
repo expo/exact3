@@ -46,6 +46,8 @@ pub fn emit_collection(plan: &exact_plan::collection::CollectionPlan) -> String 
     }
     links
 }
+/// Shared Tier-2 promotion predicate re-exported from `exact-core-plan` (`LLP 1236.000` D1/D4).
+pub use exact_core_plan::{needs_tier2_text, tier2_carried_style, tier2_text_promotions};
 /// The current engine's rule for a binding written as a literal: a field's value policy.
 pub use exact_plan::is_literal;
 /// Look up an interned CSS math / environment dimension by its `StyleValue::Math` id.
@@ -71,12 +73,13 @@ pub const DYNAMIC: Links = Links {
         | exact_core_plan::TIMERS
         | exact_core_plan::IMAGES,
     style_column: None,
-    layout: Some(style::math::driver_all),
+    layout: Some(exact_core_layout::driver_all_without_inline),
     body: exact_core_eval::lower,
     run: Some(exact_core_eval::run),
     styles: Some(&StyleUnit {
         borders: Some(exact_core_plan::read_border),
         grid: Some(grid::LINK),
+        math: Some(style::math::attach),
         typography: Some(exact_core_layout::with_typography),
         insets: Some(exact_core::layout_seam::enable_insets),
         named: Some(exact_core_plan::NAMED_STYLES),
@@ -157,12 +160,13 @@ fn parse_in<const COLUMN: usize>(
 
 /// The dynamic loader's links for a session in `column`: every value a metric column
 /// decides is read in that one, at boot and at each later mount, and nothing reads the
-/// process's switch (`exact_kernel::style::metrics::set_column`).
+/// process's switch (`exact_kernel_style::style::metrics::set_column`).
 pub const fn dynamic(column: StyleColumn) -> Links {
     const fn unit<const COLUMN: usize>() -> StyleUnit {
         StyleUnit {
             borders: Some(exact_core_plan::read_border),
             grid: Some(grid::LINK),
+            math: Some(style::math::attach),
             typography: Some(exact_core_layout::with_typography),
             insets: Some(exact_core::layout_seam::enable_insets),
             named: Some(exact_core_plan::NAMED_STYLES),
@@ -198,6 +202,7 @@ pub const fn dynamic_images(column: StyleColumn) -> Links {
         StyleUnit {
             borders: Some(exact_core_plan::read_border),
             grid: Some(grid::LINK),
+            math: Some(style::math::attach),
             typography: Some(exact_core_layout::with_typography),
             insets: Some(exact_core::layout_seam::enable_insets),
             named: Some(exact_core_plan::NAMED_STYLES),
@@ -235,6 +240,7 @@ pub const fn dynamic_images(column: StyleColumn) -> Links {
 const TERMINAL_STYLES: StyleUnit = StyleUnit {
     borders: Some(exact_core_plan::read_border),
     grid: Some(grid::TERMINAL_LINK),
+    math: Some(style::math::attach),
     typography: Some(exact_core_layout::terminal::with_typography),
     insets: Some(exact_core::layout_seam::enable_insets),
     named: Some(exact_core_plan::NAMED_STYLES),
@@ -256,7 +262,7 @@ const TERMINAL_DATA: exact_core_plan::SourceLinks = exact_core_plan::SOURCES
 /// terminal code (P9).
 pub const fn terminal() -> Links {
     Links {
-        layout: Some(style::math::driver_terminal),
+        layout: Some(exact_core_layout::driver_terminal),
         styles: Some(&TERMINAL_STYLES),
         data: Some(&TERMINAL_DATA),
         ..dynamic(StyleColumn::Terminal)
@@ -266,7 +272,7 @@ pub const fn terminal() -> Links {
 /// The column a call that builds no session is in: the one the process shows, read once
 /// as the call's input.
 fn hostless() -> Links {
-    dynamic(exact_kernel::style::metrics::column())
+    dynamic(exact_kernel_style::style::metrics::column())
 }
 
 /// Inspect table rows and referenced bodies, without issuing work or booting.
@@ -301,7 +307,7 @@ pub fn boot_at(
     now: f64,
     column: StyleColumn,
 ) -> Result<Session, String> {
-    let index = exact_kernel::style::relative::column_index(column);
+    let index = exact_kernel_style::style::relative::column_index(column);
     let inputs = exact_core::layout_seam::SessionInputs::with_column(session_id, index)
         .ok_or("the column names no text style column")?;
     exact_core_plan::boot_selected(plan, inputs, space, location, now, dynamic(column))
@@ -313,32 +319,48 @@ pub fn boot_at(
 pub fn layout_link(p: &Plan) -> &'static str {
     let (flex, grid) = exact_core_plan::solvers::<{ exact_core_plan::GUARD_CALLS }>(p);
     let buttons = p.nodes.iter().any(|n| exact_core_plan::button_box(p, &n));
-    driver(p, flex, grid, buttons)
+    driver(p, flex, grid, buttons, false)
 }
 
 /// Of the flex solver's drivers the plan takes one whose frames lay a column out again from
 /// the layout it kept only where a container of it may be a column.
-fn driver(p: &Plan, flex: bool, grid: bool, buttons: bool) -> &'static str {
-    if flex && exact_core_plan::needs_layout(p) && !exact_core_plan::flex_columns(p) {
-        return match (grid, buttons) {
-            (true, true) => "Some(exact_core_layout::driver_grid_rows_buttons_without_inline)",
-            (true, false) => "Some(exact_core_layout::driver_grid_rows_without_inline)",
-            (false, true) => "Some(exact_core_layout::driver_rows_buttons_without_inline)",
-            (false, false) => "Some(exact_core_layout::driver_rows_without_inline)",
+fn driver(p: &Plan, flex: bool, grid: bool, buttons: bool, tier2: bool) -> &'static str {
+    if !exact_core_plan::needs_layout(p) {
+        return "None";
+    }
+    if flex && !exact_core_plan::flex_columns(p) {
+        return match (tier2, grid, buttons) {
+            (false, true, true) => {
+                "Some(exact_core_layout::driver_grid_rows_buttons_without_inline)"
+            }
+            (false, true, false) => "Some(exact_core_layout::driver_grid_rows_without_inline)",
+            (false, false, true) => "Some(exact_core_layout::driver_rows_buttons_without_inline)",
+            (false, false, false) => "Some(exact_core_layout::driver_rows_without_inline)",
+            (true, true, true) => "Some(exact_core_layout::driver_grid_rows_buttons_tier2)",
+            (true, true, false) => "Some(exact_core_layout::driver_grid_rows_tier2)",
+            (true, false, true) => "Some(exact_core_layout::driver_rows_buttons_tier2)",
+            (true, false, false) => "Some(exact_core_layout::driver_rows_tier2)",
         };
     }
-    match (exact_core_plan::needs_layout(p), grid, flex, buttons) {
-        (false, ..) => "None",
-        (true, true, true, true) => "Some(exact_core_layout::driver_all_without_inline)",
-        (true, true, true, false) => "Some(exact_core_layout::driver_grid_flex_without_inline)",
-        (true, true, false, true) => "Some(exact_core_layout::driver_grid_buttons_without_inline)",
-        (true, true, false, false) => "Some(exact_core_layout::driver_grid_without_inline)",
-        (true, false, true, true) => "Some(exact_core_layout::driver_flex_buttons_without_inline)",
-        (true, false, true, false) => "Some(exact_core_layout::driver_flex_without_inline)",
-        (true, false, false, true) => {
+    match (tier2, grid, flex, buttons) {
+        (false, true, true, true) => "Some(exact_core_layout::driver_all_without_inline)",
+        (false, true, true, false) => "Some(exact_core_layout::driver_grid_flex_without_inline)",
+        (false, true, false, true) => "Some(exact_core_layout::driver_grid_buttons_without_inline)",
+        (false, true, false, false) => "Some(exact_core_layout::driver_grid_without_inline)",
+        (false, false, true, true) => "Some(exact_core_layout::driver_flex_buttons_without_inline)",
+        (false, false, true, false) => "Some(exact_core_layout::driver_flex_without_inline)",
+        (false, false, false, true) => {
             "Some(exact_core_layout::driver_block_buttons_without_inline)"
         }
-        (true, false, false, false) => "Some(exact_core_layout::driver_block_without_inline)",
+        (false, false, false, false) => "Some(exact_core_layout::driver_block_without_inline)",
+        (true, true, true, true) => "Some(exact_core_layout::driver_all_tier2)",
+        (true, true, true, false) => "Some(exact_core_layout::driver_grid_flex_tier2)",
+        (true, true, false, true) => "Some(exact_core_layout::driver_grid_buttons_tier2)",
+        (true, true, false, false) => "Some(exact_core_layout::driver_grid_tier2)",
+        (true, false, true, true) => "Some(exact_core_layout::driver_flex_buttons_tier2)",
+        (true, false, true, false) => "Some(exact_core_layout::driver_flex_tier2)",
+        (true, false, false, true) => "Some(exact_core_layout::driver_block_buttons_tier2)",
+        (true, false, false, false) => "Some(exact_core_layout::driver_block_tier2)",
     }
 }
 
@@ -348,18 +370,29 @@ fn driver(p: &Plan, flex: bool, grid: bool, buttons: bool) -> &'static str {
 pub fn plan_uses_images(p: &Plan) -> bool {
     p.nodes
         .iter()
-        .any(|n| n.node_type == exact_kernel::generated::NodeType::Image as u8)
+        .any(|n| n.node_type == exact_kernel_style::generated::NodeType::Image as u8)
 }
 
 pub fn emit(p: &Plan) -> Result<String, String> {
-    emit_for(p, false, exact_core_plan::IMAGE_NODES).map(|(src, _)| src)
+    emit_for(p, false, exact_core_plan::IMAGE_NODES, false).map(|(src, _)| src)
 }
 
 /// Emit product-scoped runtime links for a host whose scene catalogue carries
 /// image nodes and sources (`exact_canvas_images`), even when the build tool
 /// itself is compiled without that cfg.
 pub fn emit_images(p: &Plan) -> Result<String, String> {
-    emit_for(p, false, true).map(|(src, _)| src)
+    emit_for(p, false, true, false).map(|(src, _)| src)
+}
+
+/// Emit product-scoped Tier-2 runtime links selecting `driver_*_tier2` for `p`'s exact
+/// solver set (`LLP 1236.000` D1, `P9`, `P18`).
+pub fn emit_tier2(p: &Plan) -> Result<String, String> {
+    emit_for(p, false, exact_core_plan::IMAGE_NODES, true).map(|(src, _)| src)
+}
+
+/// Emit product-scoped Tier-2 runtime links with image nodes enabled (`LLP 1236.000` D1).
+pub fn emit_images_tier2(p: &Plan) -> Result<String, String> {
+    emit_for(p, false, true, true).map(|(src, _)| src)
 }
 
 /// Emit product-scoped terminal [`Links`] for `p` (LLP 1211): selects
@@ -367,13 +400,13 @@ pub fn emit_images(p: &Plan) -> Result<String, String> {
 /// evaluators, styles, regions, clips, and sources `p` actually uses so shipped TUI
 /// binaries omit `exact-core-link` and the runtime style parser (P9).
 pub fn emit_terminal(p: &Plan) -> Result<String, String> {
-    emit_for(p, true, false).map(|(src, _)| src)
+    emit_for(p, true, false, false).map(|(src, _)| src)
 }
 
 /// Emit a self-contained Rust module defining `LINKS`, `DATA`, `EDITS`, `ROUTES`,
 /// `SELECT`, `TerminalHost`, and `boot` for a product-linked terminal binary.
 pub fn emit_terminal_module(p: &Plan) -> Result<String, String> {
-    let (links, uses_data) = emit_for(p, true, false)?;
+    let (links, uses_data) = emit_for(p, true, false, false)?;
     let mut out = String::new();
     writeln!(
         out,
@@ -406,14 +439,19 @@ pub fn emit_terminal_module(p: &Plan) -> Result<String, String> {
     Ok(out)
 }
 
-fn emit_for(p: &Plan, terminal_surface: bool, with_images: bool) -> Result<(String, bool), String> {
+fn emit_for(
+    p: &Plan,
+    terminal_surface: bool,
+    with_images: bool,
+    tier2: bool,
+) -> Result<(String, bool), String> {
     // Admitted as a product carries it: a literal a column decides by its answer for each
     // column, and no other value a column decides. The column is the building process's
     // (or `StyleColumn::Terminal` for terminal products).
     let mut base_links = if terminal_surface {
         terminal()
     } else {
-        DYNAMIC.in_column(exact_kernel::style::metrics::column())
+        DYNAMIC.in_column(exact_kernel_style::style::metrics::column())
     };
     if with_images {
         base_links.property_mask |= exact_core_plan::IMAGES;
@@ -461,7 +499,7 @@ fn emit_for(p: &Plan, terminal_surface: bool, with_images: bool) -> Result<(Stri
     let layout = if terminal_surface {
         "Some(exact_core_layout::driver_terminal)"
     } else {
-        driver(p, flex, grid, buttons)
+        driver(p, flex, grid, buttons, tier2)
     };
     let routes = if p.router.is_some() {
         "Some(exact_core_plan::ROUTES)"
@@ -712,7 +750,7 @@ fn style_entries(
         named |= exact_core_plan::names_text_style(p, &b, base_links);
         if b.kind != exact_plan::BindingKind::Style {
             styled |= b.kind == exact_plan::BindingKind::Prop
-                && b.id == exact_kernel::PropId::FontShorthand as u16;
+                && b.id == exact_kernel_style::PropId::FontShorthand as u16;
             continue;
         }
         if let Some((_, word)) = exact_core_plan::grid_literal(p, &b) {
@@ -828,14 +866,14 @@ fn style_entries(
                 b.id, b.written
             ));
         };
-        let id = exact_kernel::StyleId::from_bit(u32::from(b.id))?;
+        let id = exact_kernel_style::StyleId::from_bit(u32::from(b.id))?;
         if exact_core_plan::unread_style(id) {
             continue;
         }
         styled = true;
         borders |= style_operand(id).is_some_and(|p| p.border_style_side().is_some());
-        let paint =
-            paint::field(id.name()).is_some() || id == exact_kernel::StyleId::PlaceholderColor;
+        let paint = paint::field(id.name()).is_some()
+            || id == exact_kernel_style::StyleId::PlaceholderColor;
         // A literal a metric column decides has an answer for each column that gives it
         // one, and none from the column this process shows.
         if let Some(v) = exact_core_plan::literal_value(p, &b) {
@@ -859,7 +897,7 @@ fn style_entries(
             baked = true;
             continue;
         }
-        if paint || id == exact_kernel::StyleId::BoxShadow {
+        if paint || id == exact_kernel_style::StyleId::BoxShadow {
             if let Some(v) = exact_core_plan::literal_value(p, &b) {
                 let declaration = parse_fn(p, &b, &v)?;
                 paints |= paint && !matches!(declaration, Declaration::EmptyShadow);
@@ -906,9 +944,22 @@ fn style_entries(
     } else {
         ""
     };
+    let typography_fn = if exact_core_plan::measures_typography(p) {
+        if terminal_surface {
+            Some("exact_core_layout::terminal::with_typography")
+        } else {
+            Some("exact_core_layout::with_typography")
+        }
+    } else {
+        None
+    };
     if arms.is_empty() && metrics.is_empty() {
+        let typo = match typography_fn {
+            Some(f) => format!("typography: Some({f}), "),
+            None => String::new(),
+        };
         return Some(format!(
-            "Some(&exact_core_plan::StyleUnit {{ borders: {borders}, {named}..exact_core_plan::SCALAR_STYLES }})"
+            "Some(&exact_core_plan::StyleUnit {{ borders: {borders}, {named}{typo}..exact_core_plan::SCALAR_STYLES }})"
         ));
     }
     let named = if named.is_empty() {
@@ -994,7 +1045,7 @@ fn style_entries(
         }
         write!(
             out,
-            "_ => None, }} }}; exact_core_plan::GridLink {{ columns: |word| TRACKS(word).map(|t| t.len()), configure: |p, factory| {{ let rows = exact_core_plan::grid_literals(p).map(|(id, word)| Ok((id, TRACKS(word).ok_or(\"unlinked grid-template-columns value\")?.to_vec()))).collect::<Result<_, String>>()?; {install}(factory, rows) }} }} }})"
+            "_ => None, }} }}; exact_core_plan::GridLink {{ columns: |word| TRACKS(word).map(|t| t.len()), configure: |p, driver| {{ let rows = exact_core_plan::grid_literals(p).map(|(id, word)| Ok((id, TRACKS(word).ok_or(\"unlinked grid-template-columns value\")?.to_vec()))).collect::<Result<_, String>>()?; {install}(driver, rows) }} }} }})"
         )
         .unwrap();
     }
@@ -1003,16 +1054,15 @@ fn style_entries(
     } else {
         "None"
     };
-    let typography = if exact_core_plan::measures_typography(p) {
-        if terminal_surface {
-            "Some(exact_core_layout::terminal::with_typography)"
-        } else {
-            "Some(exact_core_layout::with_typography)"
-        }
-    } else {
-        "None"
+    let typography = match typography_fn {
+        Some(f) => format!("Some({f})"),
+        None => "None".to_owned(),
     };
-    write!(out, ", insets: {insets}, typography: {typography} }})").unwrap();
+    write!(
+        out,
+        ", math: None, insets: {insets}, typography: {typography} }})"
+    )
+    .unwrap();
     Some(out)
 }
 

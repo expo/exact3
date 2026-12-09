@@ -1,7 +1,8 @@
 //! Resolved measurement facts, shared by the scene and the engine interface.
-#[cfg(all(feature = "kernel", not(exact_core_no_std)))]
-pub use exact_kernel::{
-    AxisOffer, TextMeasureRequest as Measurement, TextStyle as ResolvedStyle, WhiteSpace,
+#[cfg(not(exact_core_no_std))]
+pub use exact_schema::{
+    AxisOffer, Markup, MarkupAtoms, Paragraph, TextMeasureRequest as Measurement, TextRun,
+    TextStyle as ResolvedStyle, WhiteSpace,
 };
 
 #[cfg(exact_core_no_std)]
@@ -39,8 +40,7 @@ pub struct Measurement<'a> {
     pub width: AxisOffer,
 }
 
-/// A platform that measures the kernel's ordered, resolved runs and paragraph.
-#[cfg(any(feature = "kernel", exact_core_no_std))]
+/// A platform that measures ordered, resolved runs and paragraph.
 pub trait StyledPlatform {
     fn measure(&self, request: &Measurement<'_>) -> crate::Metrics;
 }

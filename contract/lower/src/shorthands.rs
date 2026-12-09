@@ -1,7 +1,7 @@
 //! CSS shorthands project literal choices into existing longhand bindings.
 use super::*;
 use contract_syntax::TemplatePart;
-use exact_kernel::style::sides as box_sides;
+use exact_kernel_style::style::sides as box_sides;
 
 /// The shorthand's longhands, in component order.
 pub(crate) fn rows(name: &str) -> &'static [StyleId] {
@@ -91,7 +91,7 @@ pub(crate) fn component(value: &Expr, name: &str, index: usize) -> Result<Expr, 
             else {
                 let part = border(name, text, *span)?[index % 3].clone();
                 // A named width (`-exact-hairline`) stays its name: the kernel resolves it.
-                out = if index.is_multiple_of(3) && exact_kernel::style::relative::named_length(&part).is_none() {
+                out = if index.is_multiple_of(3) && exact_kernel_style::style::relative::named_length(&part).is_none() {
                     let pt = part.ends_with("pt");
                     let value: f64 = part.strip_suffix("px").or_else(|| part.strip_suffix("pt")).unwrap_or(&part).parse().unwrap();
                     Expr::Number(value * if pt { 4.0 / 3.0 } else { 1.0 }, *span)
@@ -139,7 +139,7 @@ fn timeline(name: &str, text: &str, span: Span) -> Result<Vec<String>, LowerErro
         return refuse("an empty value");
     };
     let is_axis =
-        |w: &str| exact_kernel::TimelineAxis::from_name(&w.to_ascii_lowercase()).is_some();
+        |w: &str| exact_kernel_style::TimelineAxis::from_name(&w.to_ascii_lowercase()).is_some();
     let axes: Vec<usize> = (0..rest.len()).filter(|&i| is_axis(rest[i])).collect();
     let axis = match axes[..] {
         [] => "block".to_string(),
@@ -178,12 +178,12 @@ fn vertical_align(text: &str, span: Span) -> Result<[Expr; 2], LowerError> {
             span,
         );
     }
-    let mut probe = exact_kernel::StyleProps::default();
+    let mut probe = exact_kernel_style::StyleProps::default();
     if word.contains('%')
         || probe
             .set_dynamic(
                 StyleId::BaselineShift,
-                &exact_kernel::StyleValue::Text(word.as_str().into()),
+                &exact_kernel_style::StyleValue::Text(word.as_str().into()),
             )
             .is_err()
     {
@@ -241,7 +241,7 @@ fn border(name: &str, text: &str, span: Span) -> Result<[String; 3], LowerError>
             return err("lower-css-shorthand", format!("CSS line style `{word}` in `{name}` is not implemented by native painters; supported styles are {supported}"), span);
         } else if matches!(lower.as_str(), "thin" | "medium" | "thick")
             // @ref LLP 1115.000 D10.3 — one device pixel, by name.
-            || exact_kernel::style::relative::named_length(word).is_some()
+            || exact_kernel_style::style::relative::named_length(word).is_some()
             || word
                 .strip_suffix("px")
                 .or_else(|| word.strip_suffix("pt"))
@@ -265,11 +265,11 @@ fn border(name: &str, text: &str, span: Span) -> Result<[String; 3], LowerError>
                 );
             }
         } else {
-            let mut probe = exact_kernel::StyleProps::default();
+            let mut probe = exact_kernel_style::StyleProps::default();
             if probe
                 .set_dynamic(
                     StyleId::BorderColorTop,
-                    &exact_kernel::StyleValue::Text(word.into()),
+                    &exact_kernel_style::StyleValue::Text(word.into()),
                 )
                 .is_err()
             {
@@ -281,7 +281,7 @@ fn border(name: &str, text: &str, span: Span) -> Result<[String; 3], LowerError>
                 // A dotted word no token has, in a colour row's words (LLP
                 // 1121 stage 12 B3); a base name or a length
                 // token is a length, which the refusal below names.
-                use exact_kernel::style::{scale, theme};
+                use exact_kernel_style::style::{scale, theme};
                 let length = scale::is_base(word)
                     || crate::theme::measure_named(word) == Some(exact_forma::Kind::Length);
                 if crate::theme::scan::dotted_name(word)
@@ -400,7 +400,7 @@ fn columns_longhand(name: &str, text: &str, span: Span) -> Result<Expr, LowerErr
 /// gives them as the shorthand resets them, beating an inherited value. The
 /// family stays what it was.
 fn font(text: &str, span: Span) -> Result<[Expr; 2], LowerError> {
-    use exact_kernel::{style::relative::text_style, TEXT_STYLES};
+    use exact_kernel_style::{style::relative::text_style, TEXT_STYLES};
     if let Some(keyword) = font_clear(text) {
         return Ok([
             Expr::Str(keyword.into(), span),
@@ -601,7 +601,7 @@ impl Lowerer<'_> {
         if a.name == "font" {
             let marked = self.b.constant(&Value::Bool(true));
             bindings.push(crate::prop_row(
-                exact_kernel::PropId::FontShorthand,
+                exact_kernel_style::PropId::FontShorthand,
                 marked,
                 crate::IMPLIED,
             ));
@@ -683,7 +683,7 @@ pub(crate) fn check_text_box(
         }
     }
     let text = |tag: &str| {
-        crate::tags::tag(tag).is_some_and(|t| t.node_type == exact_kernel::NodeType::Text)
+        crate::tags::tag(tag).is_some_and(|t| t.node_type == exact_kernel_style::NodeType::Text)
     };
     let Some(trim) = trim.filter(|_| text(tag)) else {
         return Ok(());

@@ -7,7 +7,8 @@ use exact_plan::{
     Opcode::{Command, Return, Str},
     StrId,
 };
-use exact_runner::{bridge, Runner};
+use exact_core_engine::DevStyleSnapshot;
+use exact_plan_kernel_helpers::bridge;
 
 pub(crate) fn enabled(plan: &Plan) -> bool {
     crate::commands::selected(plan).window
@@ -17,7 +18,7 @@ pub(crate) fn argument(plan: &Plan) -> &'static str {
     select(enabled(plan), "mode")
 }
 
-pub(crate) fn initial(plan: &Plan, runner: &Runner<()>) -> String {
+pub(crate) fn initial(plan: &Plan, runner: &DevStyleSnapshot) -> String {
     if !enabled(plan) {
         return String::new();
     }
@@ -88,7 +89,7 @@ pub(crate) fn setter(plan: &Plan, axis: &str, value: &str) -> String {
 
 fn literal_tuple(plan: &Plan, axis: &str, value: &str) -> Option<u32> {
     (plan.axes.len() == 1)
-        .then(|| exact_runner::runner::window_with(plan, 0, &[(axis, value)]))
+        .then(|| exact_plan_kernel_helpers::bridge::window_with(plan, 0, &[(axis, value)]))
         .flatten()
 }
 

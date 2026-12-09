@@ -1,28 +1,15 @@
 use super::*;
 
 fn refuses_policy(node: &str) {
-    use exact_kernel::Kernel;
-    use exact_runner::{DataError, DataSource, Runner};
-    struct NoData;
-    impl DataSource for NoData {
-        fn query(
-            &mut self,
-            name: &str,
-            _: &[exact_plan::Value],
-        ) -> Result<exact_plan::Value, DataError> {
-            Err(DataError::UnknownSource(name.into()))
-        }
-    }
     let plan =
         contract::compile(&format!("component Policy\n  view\n    box\n      {node}\n")).unwrap();
-    let r = Runner::boot(plan, NoData, Kernel::with_monospace(), Default::default(), "/").unwrap();
-    let k = r.kernel();
+    let k = exact_core_engine::project_static_kernel(&plan).unwrap();
     let child = k.node(k.roots()[0]).unwrap().children()[0];
     assert!(k.paint_order().iter().any(|(id, p)| *id == child && p.policy));
     let mut sink = Pack::<{ !(1 << Table::PaintOrder as u32) }>(Revision::default());
-    let refusal = crate::paint::record(k, &k.node(child).unwrap(), &mut sink, false).unwrap_err();
+    let refusal = crate::paint::record(&k, &k.node(child).unwrap(), &mut sink, false).unwrap_err();
     assert!(refusal.contains("PaintOrder") && refusal.contains("producer"), "{refusal}");
-    assert!(Revision::after(k, 1, 0).unwrap_err().contains("PaintOrder"));
+    assert!(Revision::after(&k, 1, 0).unwrap_err().contains("PaintOrder"));
 }
 
 #[test]

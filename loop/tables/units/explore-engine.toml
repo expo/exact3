@@ -4,6 +4,6 @@ gate = false
 
 package = "exact-explore-engine"
 
-paths = ["engine/api/src", "explore-runner/known.toml", "explore-runner/tests/regression", "explore-runner/tests/streams"]
+paths = ["engine/api/src"]
 
-reason = "The ten compiled counterparts run through the shipping host boundary and the copied runner. Bounded search and complete differential replay exceed the blocking budget."
+reason = "The ten compiled counterparts run through the shipping host boundary and the fixture oracle. Bounded search and complete differential replay exceed the blocking budget."

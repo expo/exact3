@@ -1,13 +1,12 @@
 //! Evaluate a length only after proving that every input is fixed at build time.
 use crate::{bindings::fixed_slot, plan::Plan};
-use exact_plan::{Code, Opcode, Stdlib, Value};
-use exact_runner::vm::{self, Env, Strings};
+use exact_core_eval::{Scope, Step, Trap, lower, run};
+use exact_plan::{Code, Opcode, SlotsId, Stdlib, Value};
 use std::collections::HashSet;
 
 pub(super) fn evaluate(plan: &Plan, code: Code) -> Option<Value> {
     Constants {
         plan,
-        strings: Strings::new(plan),
         slots: vec![Value::Unit; plan.slots.len()],
         derives: vec![None; plan.derives.len()],
         evaluating: HashSet::new(),
@@ -17,10 +16,38 @@ pub(super) fn evaluate(plan: &Plan, code: Code) -> Option<Value> {
 
 struct Constants<'a> {
     plan: &'a Plan<'a>,
-    strings: Strings,
     slots: Vec<Value>,
     derives: Vec<Option<Value>>,
     evaluating: HashSet<Code>,
+}
+
+struct ConstantScope<'a> {
+    slots: &'a [Value],
+    derives: &'a [Option<Value>],
+}
+
+impl Scope for ConstantScope<'_> {
+    fn slot(&mut self, slot: SlotsId, pc: usize) -> Result<Value, Trap> {
+        self.slots
+            .get(slot.0 as usize)
+            .cloned()
+            .ok_or(Trap::Malformed { pc })
+    }
+
+    fn derive(&mut self, index: u32, pc: usize) -> Result<Value, Trap> {
+        self.derives
+            .get(index as usize)
+            .and_then(|v| v.clone())
+            .ok_or(Trap::Malformed { pc })
+    }
+
+    fn executable(&self, _id: u32) -> Option<std::rc::Rc<[Step]>> {
+        None
+    }
+
+    fn cut(&self, _region: Option<u32>) -> Option<u16> {
+        Some(0)
+    }
 }
 
 impl Constants<'_> {
@@ -53,32 +80,12 @@ impl Constants<'_> {
             }
         }
         self.evaluating.remove(&code);
-        let env = Env {
-            demand: None,
-            plan,
-            strings: &self.strings,
-            router: None,
-            lists: None,
-            format: None,
-            geometry: None,
+        let steps = lower(plan.code(code)).ok()?;
+        let mut scope = ConstantScope {
             slots: &self.slots,
             derives: &self.derives,
-            resources: (&[][..]).into(),
-            params: &[],
-            frames: &[],
-            now_ms: 0.,
-            pending_resources: (&[][..]).into(),
-            current_resources: (&[][..]).into(),
-            failed_resources: (&[][..]).into(),
-            failed_why: (&[][..]).into(),
-            pending_mutations: &[],
-            failed_mutations: &[],
-            store_dependent_derives: &[],
-            store_dependent_resources: (&[][..]).into(),
         };
-        vm::eval(plan.code(code), &env, &[])
-            .ok()
-            .map(|out| out.value)
+        run(&steps, plan, &mut scope).ok()
     }
 }
 

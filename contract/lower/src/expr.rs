@@ -282,11 +282,15 @@ fn emit(
                 )
             }
             None => {
-                return err(
-                    "lower-unknown-name",
-                    format!("unknown name `{name}`"),
-                    *span,
-                )
+                if l.types.shapes.static_data.contains_key(name) {
+                    l.emit_static_data_ref(asm, name, *span)?
+                } else {
+                    return err(
+                        "lower-unknown-name",
+                        format!("unknown name `{name}`"),
+                        *span,
+                    );
+                }
             }
         },
         Expr::Member(obj, field, span) => {

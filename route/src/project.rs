@@ -558,6 +558,7 @@ mod tests {
                     parent: None,
                     tab: true,
                     notfound: false,
+                    allowed_values: None,
                 },
                 Route {
                     name: "note".into(),
@@ -565,6 +566,7 @@ mod tests {
                     parent: Some(0),
                     tab: false,
                     notfound: false,
+                    allowed_values: None,
                 },
                 Route {
                     name: "newNote".into(),
@@ -572,6 +574,7 @@ mod tests {
                     parent: Some(0),
                     tab: false,
                     notfound: false,
+                    allowed_values: None,
                 },
                 Route {
                     name: "settings".into(),
@@ -579,6 +582,7 @@ mod tests {
                     parent: None,
                     tab: true,
                     notfound: false,
+                    allowed_values: None,
                 },
             ],
         }
@@ -797,6 +801,7 @@ mod tests {
                     parent: None,
                     tab: true,
                     notfound: false,
+                    allowed_values: None,
                 },
                 Route {
                     name: "folder".into(),
@@ -804,6 +809,7 @@ mod tests {
                     parent: Some(0),
                     tab: false,
                     notfound: false,
+                    allowed_values: None,
                 },
                 Route {
                     name: "note".into(),
@@ -811,6 +817,7 @@ mod tests {
                     parent: Some(1),
                     tab: false,
                     notfound: false,
+                    allowed_values: None,
                 },
                 Route {
                     name: "compose".into(),
@@ -818,6 +825,7 @@ mod tests {
                     parent: Some(0),
                     tab: false,
                     notfound: false,
+                    allowed_values: None,
                 },
             ],
         };

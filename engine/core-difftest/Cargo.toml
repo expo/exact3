@@ -14,8 +14,9 @@ exact-core-regions = { path = "../core-regions" }
 exact-core-eval = { path = "../core-eval" }
 exact-core-plan = { path = "../core-plan" }
 exact-core-link = { path = "../core-link" }
+exact-data-seam = { path = "../../data/seam" }
 exact-plan = { path = "../../plan" }
-exact-runner = { path = "../../runner" }
+exact-plan-analysis = { path = "../../plan/analysis" }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_native)', 'cfg(exact_canvas_field_events)', 'cfg(exact_typography)'] }

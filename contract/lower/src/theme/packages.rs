@@ -16,7 +16,7 @@ use super::Origin;
 use crate::LowerError;
 use contract_syntax::{DesignSource, Span};
 use exact_forma as forma;
-use exact_kernel::style::roles;
+use exact_kernel_style::style::roles;
 
 /// Where package lines start: below a param's (`params::LINE`).
 pub(crate) const LINE: u32 = 1 << 28;
@@ -461,7 +461,7 @@ impl crate::Lowerer<'_> {
             let unknown = |name: &str| {
                 name.starts_with(&format!("{ns}."))
                     && !declared.iter().any(|d| d == name)
-                    && !exact_kernel::style::scale::is_base(name)
+                    && !exact_kernel_style::style::scale::is_base(name)
             };
             let message = |name: &str| {
                 format!("`{name}` is under the library package `{package}`'s namespace, which defines no `{name}`: a library's names are its API, so a renamed or removed one fails the build (LLP 1139 D8)")

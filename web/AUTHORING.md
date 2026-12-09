@@ -61,10 +61,9 @@ component App
 ```
 
 ## Routes with parameters
+A route with a parameter without static `pages=` publishes one HTML shell for the entire pattern. For a matching address such as `/entries/one`, use `routes.json` to find the shell and serve it with HTTP status 200. The browser uses the requested address to render the route.
 
-A route with a parameter publishes one HTML shell for the entire pattern. For a matching address such as `/entries/one`, use `routes.json` to find the shell and serve it with HTTP status 200. The browser uses the requested address to render the route.
-
-The build refuses `pages=` and any route pattern or view it does not support. Use literal paths with `render=build` when your host only serves files at exact paths. Set `"web_host": "exact-path"` in `app.json` to have the build refuse routes with parameters.
+To prerender a finite set of pages with 0 B script (compatible with `"web_host": "exact-path"`), load typed static `.json`/`.md`/`.txt` files via top-level `data items: Item[] from "./items.json"` and declare `render=build pages=<expr>` (`string[]`) on a single-parameter route. Unenumerated slugs fall through to `404.html`, and `--previous` builds require a `redirect` before removing a published slug. External `pages=source(...)` calls and open parameterized routes under `"web_host": "exact-path"` are refused.
 
 ```contract
 routes nav
@@ -149,7 +148,8 @@ The tables show how Contract elements and styles map to the web. Some properties
 | `circle`, `clipPath`, `defs`, `ellipse`, `filter`, `foreignObject`, `g`, `line`, `linearGradient`, `marker`, `mask`, `path` | SVG element of the same name |
 | `pattern`, `polygon`, `polyline`, `radialGradient`, `rect`, `stop`, `svg`, `symbol`, `tspan`, `use` | SVG element of the same name |
 | `link` | `<a>` |
-| `blockquote`, `box`, `column`, `list`, `p`, `row`, `scroll`, `text`, `view` | `<div>` |
+| `blockquote`, `box`, `column`, `list`, `p`, `row`, `scroll`, `text`, `view`, `widget-surface` | `<div>` |
+| `remote-surface` | `<exact-slot>` |
 | `image` | `<img>` |
 | `input type="checkbox"`, `input type="range"` | `<input>` |
 

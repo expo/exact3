@@ -4,8 +4,10 @@
 //! author meant.
 
 use contract_syntax::Expr;
-use exact_kernel::style::roles;
-use exact_kernel::{ColorRole, StyleId, StyleProps, StyleValue, StyleValueError, COLOR_ROLES};
+use exact_kernel_style::style::roles;
+use exact_kernel_style::{
+    ColorRole, StyleId, StyleProps, StyleValue, StyleValueError, COLOR_ROLES,
+};
 use std::ops::Range;
 
 /// Where the roles are listed, for the end of a message.
@@ -225,7 +227,7 @@ pub(crate) fn value_edit(
 
 /// The forms a `font-size` takes, for a CSS math function it does not
 /// (`min(1.25rem, 24px)`): its one `min()` is a text style held to a pixel cap
-/// (`exact_kernel::style::relative`, `Unit::TextStyleAtMost`).
+/// (`exact_kernel_style::style::relative`, `Unit::TextStyleAtMost`).
 fn font_size_edit(text: &str) -> Option<String> {
     let t = text.trim().to_ascii_lowercase();
     ["min(", "max(", "clamp(", "calc("]

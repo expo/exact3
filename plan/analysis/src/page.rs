@@ -192,11 +192,7 @@ impl Page {
 
     /// `"visible"` or `"hidden"`, the web's words.
     pub fn visibility_state(self) -> &'static str {
-        if self.hidden {
-            "hidden"
-        } else {
-            "visible"
-        }
+        if self.hidden { "hidden" } else { "visible" }
     }
 
     /// Fill a declared field; unknown names are refused.

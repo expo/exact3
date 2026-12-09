@@ -137,6 +137,18 @@ pub(crate) fn content(plan: &Plan, site: usize) -> Result<Option<Content>, Strin
     parse(&source).map(Some)
 }
 
+/// Parse settled Markdown text directly on a non-live (`!live`) static document (`LLP 1235` D4).
+pub(crate) fn settled_content(
+    plan: &Plan,
+    site: usize,
+    settled_text: &str,
+) -> Result<Option<Content>, String> {
+    let Some(_) = text_binding(plan, NodesId(site as u32))? else {
+        return Ok(None);
+    };
+    parse(settled_text).map(Some)
+}
+
 fn text_binding(plan: &Plan, site: NodesId) -> Result<Option<exact_plan::BindingsRow>, String> {
     let binding = |prop| {
         plan.node(site)

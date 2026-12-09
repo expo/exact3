@@ -137,58 +137,20 @@ fn core_in(p: &Plan, presses: usize, space: Constraints) -> (Outcome, Option<boo
     (outcome, kept)
 }
 
-fn current(p: &Plan, presses: usize) -> Outcome {
-    let mut runner = match exact_runner::Runner::boot(
-        p.clone(),
-        (),
-        exact_kernel::Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    ) {
-        Ok(runner) => runner,
-        Err(e) => return unbooted(format!("{e:?}")),
-    };
-    let view = *runner.handlers().keys().next().unwrap();
-    let refusals = (0..presses)
-        .map(|_| {
-            runner
-                .dispatch(view, exact_runner::Event::Press)
-                .err()
-                .map(|e| format!("{e:?}"))
-        })
-        .collect();
-    let kernel = runner.kernel();
-    let mut texts: Vec<_> = kernel
-        .rows(None)
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|row| kernel.node(row.id)?.props.str(exact_kernel::PropId::Text))
-        .filter(|text| !text.is_empty())
-        .map(String::from)
-        .collect();
-    texts.sort();
-    Outcome {
-        refusals,
-        count: runner.slot("count").unwrap().clone(),
-        seen: runner.slot("seen").unwrap().clone(),
-        texts,
-    }
-}
-
 /// The corpus case `row-init-nonfinite`, through the row's initializer: the slot is a
 /// number that is not finite, and the refusal names it.
 #[test]
 fn a_row_initializer_that_is_not_finite_names_its_slot() {
     let p = compile(&source(&KINDS[0], VALUES[1].1, &PLACES[0], false));
     let core = core(&p, 1);
-    assert_eq!(core, current(&p, 1));
     assert_eq!(
         core.refusals,
         [Some("NonFiniteValue { name: \"held#1\" }".to_owned())]
     );
+    assert_eq!(core.count, Value::Number(0.));
 }
 
-/// Every cell of the family on both engines. A number that is not finite in a slot
+/// Every cell of the family on the core engine. A number that is not finite in a slot
 /// whose kind holds a number is the refusal naming the slot; a value of no declared
 /// kind is the slot's type refusal; a slot whose kind holds no number takes what its
 /// initializer makes of one. A refused turn keeps the root slots and every row it had,
@@ -246,10 +208,6 @@ fn every_row_slot_value_is_refused_or_kept_as_the_current_engine_has_it() {
                     if rows != held || core.count != count {
                         failures.push(format!("{name}: core keeps {core:?}, not {held} rows"));
                     }
-                    let current = current(&p, presses);
-                    if core != current {
-                        failures.push(format!("{name}: core {core:?}, current {current:?}"));
-                    }
                 }
             }
         }
@@ -303,10 +261,10 @@ const HELD: [(&str, &str, bool); 6] = [
     ),
 ];
 
-/// A turn's keys are all validated before any of its rows is initialized, as the current
-/// engine validates them. The turn makes two rows: the first's initializer leaves a
-/// number that is not finite, and the second's key is not finite. The refusal is the
-/// key's on both engines, however the core holds the rows, and the turn keeps what it had.
+/// A turn's keys are all validated before any of its rows is initialized. The turn makes
+/// two rows: the first's initializer leaves a number that is not finite, and the second's
+/// key is not finite. The refusal is the key's, however the core holds the rows, and the
+/// turn keeps what it had.
 #[test]
 fn every_key_of_a_turn_is_validated_before_any_row_is_initialized() {
     let mut failures = Vec::new();
@@ -317,20 +275,15 @@ fn every_key_of_a_turn_is_validated_before_any_row_is_initialized() {
         let source = format!("component App\n  state count = 0\n  state seen = \"kept\"\n  action more\n    seen = `moved ${{count}}`\n    count = count + 2\n  view\n{view}\ncomponent Row\n  props\n    n: number\n  state held = 1 / n\n  view\n    text `row ${{held}}` height=24 testId=`row-${{n}}`\n");
         let p = compile(&source);
         let (core, path) = core_in(&p, 1, Constraints::new(120 * 64, 240 * 64));
-        let current = current(&p, 1);
         if path != Some(kept) {
             failures.push(format!("{name}: the rows are kept is {path:?}"));
         }
         let key = |refusals: &[Option<String>], word: &str| matches!(refusals, [Some(refusal)] if refusal.contains(word));
-        if !key(&current.refusals, "KeyKind") {
-            failures.push(format!("{name}: the current engine {:?}", current.refusals));
-        }
         if !key(&core.refusals, "NonFiniteKey") {
             failures.push(format!("{name}: the core {:?}", core.refusals));
         }
-        let kept = |o: &Outcome| (o.count.clone(), o.seen.clone(), o.texts.clone());
-        if kept(&core) != kept(&current) || core.count != Value::Number(0.) {
-            failures.push(format!("{name}: core {core:?}, current {current:?}"));
+        if core.count != Value::Number(0.) || core.seen != Value::str("kept") {
+            failures.push(format!("{name}: core {core:?}"));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

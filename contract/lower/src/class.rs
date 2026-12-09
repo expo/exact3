@@ -6,7 +6,7 @@ use crate::tags::{self, AttrTarget};
 use crate::{err, LowerError, Lowerer};
 use contract_syntax::state::state_of;
 use contract_syntax::{Attr, Expr, Node, Span};
-use exact_kernel::StyleId;
+use exact_kernel_style::StyleId;
 
 impl Lowerer<'_> {
     /// Validate and index every non-parameterized `style` declaration in `file`.
@@ -40,7 +40,7 @@ impl Lowerer<'_> {
                     Some(tags::AttrTarget::Prop(p)) if p.styleable() => {} // LLP 1069.011 D12, 1081 Q3
                     // A list's projection, chosen when the view compiles from its class's rows
                     // with its own; `grouped::style` keeps it to a `list` after the expansion.
-                    Some(tags::AttrTarget::Prop(exact_kernel::PropId::ListStyle)) => {}
+                    Some(tags::AttrTarget::Prop(exact_kernel_style::PropId::ListStyle)) => {}
                     Some(_) => self.errors.push(LowerError {
                         id: "lower-style-attr",
                         message: format!(

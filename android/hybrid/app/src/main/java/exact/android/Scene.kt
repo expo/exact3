@@ -46,7 +46,6 @@ const val MASK_SCROLL = 1 shl 4
 const val MASK_CHILDREN = 1 shl 5
 const val MASK_TEXT_STR = 1 shl 6
 const val MASK_META_STR = 1 shl 7
-const val GLYPH_TAIL_MAGIC = 0x4C475845 // "EXGL" little-endian
 
 const val ENTRIES_TAIL_MAGIC = 0x454E5452
 
@@ -142,9 +141,6 @@ class SceneNode(var id: Int) {
     var cachedLayoutWidthPx: Int = -1
     var singleLineState: Int = 0 // 0=unknown, 1=single-line drawText, 2=needs StaticLayout
     var singleLineWidthPx: Float = 0f
-    // Optional Tier-2 EXGL v3 wire & decoded glyph document (`LLP 1186` Q6).
-    var glyphLinesWire: String = ""
-    var cachedGlyphDoc: GlyphTextRenderer.DecodedDocument? = null
 
     // Cached BitmapShader for rounded image nodes.
     var cachedShader: BitmapShader? = null
@@ -178,7 +174,6 @@ class SceneNode(var id: Int) {
         isReorderHandle = false; reorderHandleDisabled = false; reorderRowNode = 0; reorderListNode = 0
         scrollY = 0f; renderDirty = true
         cachedLayout = null; cachedLayoutWidthPx = -1; singleLineState = 0; singleLineWidthPx = 0f
-        glyphLinesWire = ""; cachedGlyphDoc = null
         cachedShader = null; cachedShaderBmp = null; cachedShaderW = -1f; cachedShaderH = -1f; cachedShaderFit = -1
     }
 
@@ -223,7 +218,7 @@ class SceneState {
     val reorderHandles = ArrayList<ReorderHandleMeta>(32)
     val entries = ArrayList<SceneEntry>(8)
     val entryByNode = HashMap<Int, SceneEntry>(8)
-    val glyphFaces = HashMap<Int, String>(16)
+    internal val tier2 = Tier2Host()
     var editableChanged: Boolean = true
     var gesturesChanged: Boolean = true
     var entriesChanged: Boolean = true
@@ -278,9 +273,11 @@ class SceneState {
             gestureAncestors.clear()
             reorderLists.clear()
             reorderHandles.clear()
+            tier2.clear()
         } else {
             for (id in removedIds) {
                 val old = nodes.remove(id)
+                tier2.removeNode(id)
                 if (editableIds.remove(id)) editableChanged = true
                 if (scrollableIds.remove(id)) scrollableTopologyChanged = true
                 if (gestureNodeIds.remove(id)) gesturesChanged = true
@@ -696,48 +693,7 @@ class SceneState {
             }
         }
         entriesChanged = true
-        if (buf.remaining() >= 8) {
-            val pos = buf.position()
-            val magic = buf.int
-            if (magic == GLYPH_TAIL_MAGIC) {
-                val faceCount = buf.int
-                for (i in 0 until faceCount) {
-                    if (buf.remaining() < 8) break
-                    val faceIdx = buf.int
-                    val key = readUtf8(buf)
-                    glyphFaces[faceIdx] = key
-                }
-                if (buf.remaining() >= 4) {
-                    val updateCount = buf.int
-                    for (i in 0 until updateCount) {
-                        if (buf.remaining() < 8) break
-                        val nid = buf.int
-                        val wire = readUtf8(buf)
-                        val node = nodes[nid]
-                        if (node != null && node.glyphLinesWire != wire) {
-                            node.glyphLinesWire = wire
-                            node.cachedGlyphDoc = null
-                            node.renderDirty = true
-                            markEnclosingRowDirty(nid)
-                        }
-                    }
-                }
-                if (buf.remaining() >= 4) {
-                    val removedCount = buf.int
-                    for (i in 0 until removedCount) {
-                        if (buf.remaining() < 4) break
-                        val nid = buf.int
-                        nodes[nid]?.let {
-                            it.glyphLinesWire = ""
-                            it.cachedGlyphDoc = null
-                            it.renderDirty = true
-                        }
-                    }
-                }
-            } else {
-                buf.position(pos)
-            }
-        }
+        tier2.applyTail(buf, this) { nid -> markEnclosingRowDirty(nid) }
     }
 
     private fun rebuildGestureAncestors() {

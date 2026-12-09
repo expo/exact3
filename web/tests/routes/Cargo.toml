@@ -13,6 +13,9 @@ path = "check.rs"
 proc-macro2 = { version = "1", features = ["span-locations"] }
 syn = "2"
 exact-route = { path = "../../../route" }
+exact-core-engine = { path = "../../../engine/core-engine", features = ["ssr"] }
+exact-core-route = { path = "../../../engine/core-route" }
+exact-engine-api = { path = "../../../engine/api", features = ["kernel"] }
 contract = { path = "../../../contract/cli" }
 exact-static-web = { path = "../.." }
 exact-engine-host = { path = "../../../engine/host" }
@@ -20,7 +23,6 @@ exact-op = { path = "../../../cli/op" }
 exact-location = { path = "../../../location" }
 exact-kernel = { path = "../../../kernel" }
 exact-plan = { path = "../../../plan" }
-exact-runner = { path = "../../../runner" }
 exact-scene = { path = "../../../scene" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

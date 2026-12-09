@@ -1,5 +1,0 @@
-  mutation savedINDEX as shape number MODE then followINDEX
-  action followINDEX
-    landed = (landed * 10 + INDEX + 1) / DIVISOR
-  action assignINDEX
-    savedINDEX = some(99)

@@ -18,24 +18,7 @@ use crate::style::ColorValue;
 /// Box styles a standard cell cannot preserve (LLP 1084 D7, LLP 1115 D1).
 /// A row's minimum height remains UIKit's; a column's alignment is authored.
 /// Lowering uses the same rule before adding the subtitle sheet.
-pub fn authored_row_box(written: StyleMask, column: bool) -> bool {
-    [
-        StyleId::Height,
-        StyleId::BackgroundColor,
-        StyleId::BorderRadiusTopLeft,
-        StyleId::BorderRadiusTopRight,
-        StyleId::BorderRadiusBottomLeft,
-        StyleId::BorderRadiusBottomRight,
-    ]
-    .iter()
-    .any(|&id| written.has(id))
-        || column && (written.has(StyleId::AlignItems) || written.has(StyleId::JustifyContent))
-}
-
-/// A nested subtitle column's minimum height also needs its own views.
-pub fn authored_subtitle_box(written: StyleMask) -> bool {
-    authored_row_box(written, true) || written.has(StyleId::MinHeight)
-}
+pub use exact_schema::bars::{authored_row_box, authored_subtitle_box};
 
 mod separator;
 #[cfg(test)]
@@ -724,6 +707,7 @@ pub(crate) fn apply_margins(arena: &NodeArena, slot: u32, s: &mut taffy::style::
         // Its widest, the card less its insets, moves with its inset.
         if let crate::style::Dimension::Calc(percent, points) = arena.style(slot).max_width {
             if !written.has(StyleId::MaxWidth) {
+                use crate::style::DimensionFloor as _;
                 s.max_size.width = crate::style::Dimension::Calc(percent, points - by)
                     .floor_lpa(&arena.env_of(slot));
             }

@@ -11,7 +11,7 @@ use exact_plan::{
     ArmsId, BindingKind, BindingsRow, Code, NodesId, NodesRow, Opcode, RegionKind, RegionsId,
     Stdlib, StrId, TypeKind, TypesId, Value,
 };
-use exact_runner::Runner;
+use exact_core_engine::DevStyleSnapshot;
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -34,7 +34,7 @@ pub(crate) fn attach(result: &mut serde_json::Value, hints: &BTreeMap<String, Hi
 
 pub(crate) fn collect(
     plan: &Plan,
-    runner: &Runner<()>,
+    runner: &DevStyleSnapshot,
     map: &contract::SourceMap,
     app: &Path,
     file: &str,

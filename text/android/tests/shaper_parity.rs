@@ -234,7 +234,7 @@ fn android_shaper_prepares_and_lays_out_multilingual_bidi_bold_and_thai() {
             ..Default::default()
         };
         let items = Items::plain(text);
-        let prepared = Prepared::new(&items, &styles, settings, &mut shaper).unwrap();
+        let prepared = Prepared::new(&items, &styles, settings.clone(), &mut shaper).unwrap();
         let lines = prepared.layout(&mut shaper, None);
         assert!(
             lines.len() >= 2,
@@ -279,6 +279,85 @@ fn android_shaper_prepares_and_lays_out_multilingual_bidi_bold_and_thai() {
         after_first + 1,
         "reset_session_caches must invalidate cached words"
     );
+}
+
+#[test]
+fn fallback_snaps_mid_grapheme_host_transitions_to_grapheme_boundaries() {
+    // Reproduces real Android `TextRunShaper` + `PositionedGlyphs` linear cluster offsets
+    // on Devanagari conjuncts and combining marks (`क` + virama + `ष` + matra + emoji),
+    // where a face transition lands inside a multi-scalar grapheme cluster.
+    struct SplitGraphemeBridge;
+    impl AndroidShaperBridge for SplitGraphemeBridge {
+        fn shape_run(&mut self, req: &HostShapeRequest<'_>) -> HostShapedRun {
+            let mut glyphs = Vec::new();
+            let ulen = req.target_utf16_len.max(1);
+            // Emit one glyph per UTF-16 code unit, switching face right in the middle
+            // of a Devanagari conjunct / combining-mark grapheme cluster.
+            for u in 0..ulen {
+                let face = if u < 2 {
+                    "/system/fonts/Roboto-Regular.ttf#0"
+                } else {
+                    "/system/fonts/NotoSansDevanagari-Regular.ttf#0"
+                };
+                glyphs.push(HostGlyph {
+                    id: 100 + u as u32,
+                    face_key: face.into(),
+                    advance: 8.0,
+                    x_offset: 0.0,
+                    y_offset: 0.0,
+                    utf16_index: (req.target_utf16_start + u) as u32,
+                });
+            }
+            HostShapedRun {
+                total_advance: glyphs.len() as f32 * 8.0,
+                glyphs,
+            }
+        }
+        fn font_metrics(&mut self, _face_key: &str, size: f32, _weight: u16) -> FontMetrics {
+            FontMetrics {
+                ascent: size * 0.85,
+                descent: size * 0.25,
+                line_gap: 0.0,
+                x_height: size * 0.5,
+                alphabetic_baseline: 0.0,
+                ideographic_baseline: -size * 0.25,
+                hanging_baseline: size * 0.85,
+            }
+        }
+        fn word_boundaries(&mut self, _text: &str, _lang_tag: &str) -> Option<Vec<usize>> {
+            None
+        }
+        fn provider_version(&self) -> String {
+            "split-grapheme-test".into()
+        }
+    }
+
+    let mut shaper = AndroidShaper::new(SplitGraphemeBridge);
+    let styles = [TextStyle {
+        font: FontStyle {
+            font: FontId(0),
+            size: 16.0,
+            weight: 400,
+            features: FeatureSetId(0),
+        },
+        ..Default::default()
+    }];
+    let settings = Settings {
+        width: LayoutUnit::from_f64(240.0, Rounding::Trunc).unwrap(),
+        direction: Direction::Ltr,
+        ..Default::default()
+    };
+    for sample in [
+        "देवनागरी लिपि में संयुक्त अक्षर और मात्राएँ",
+        "e\u{0301}xact 🚀🎨📱",
+        "Mixed BiDi: Hello مرحبا שלום 世界 — 12365 🚀🎨📱",
+    ] {
+        let items = Items::plain(sample);
+        let prepared = Prepared::new(&items, &styles, settings.clone(), &mut shaper)
+            .expect("fallback must never split an extended grapheme cluster");
+        let lines = prepared.layout(&mut shaper, None);
+        assert!(!lines.is_empty());
+    }
 }
 
 #[test]

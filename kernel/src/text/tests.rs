@@ -1,4 +1,5 @@
 use super::*;
+use crate::generated::{FontStyle, TextAlign, TextOverflow};
 
 fn style(font_size: f32) -> TextStyle {
     TextStyle {

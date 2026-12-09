@@ -6,9 +6,13 @@
 
 #![forbid(unsafe_code)]
 
+/// Offline developer workspace preflight MCP session (`LLP 1238.001`).
+pub mod dev_preflight;
 mod invoke;
 mod query;
 mod tools;
+
+pub use dev_preflight::DevPreflightSession;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
@@ -931,7 +935,7 @@ fn validate_handoff_route(
     Ok(())
 }
 
-fn drain_to_newline<R: BufRead>(reader: &mut R) -> io::Result<()> {
+pub(crate) fn drain_to_newline<R: BufRead>(reader: &mut R) -> io::Result<()> {
     let mut chunk = [0u8; 4096];
     loop {
         let available = reader.fill_buf()?;
@@ -948,7 +952,16 @@ fn drain_to_newline<R: BufRead>(reader: &mut R) -> io::Result<()> {
     }
 }
 
-fn jsonrpc_error(id: Value, code: i32, message: &str) -> String {
+pub(crate) fn jsonrpc_result(id: Value, result: Value) -> String {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "result": result
+    })
+    .to_string()
+}
+
+pub(crate) fn jsonrpc_error(id: Value, code: i32, message: &str) -> String {
     json!({
         "jsonrpc": "2.0",
         "id": id,

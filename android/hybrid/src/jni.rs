@@ -10,6 +10,8 @@ use std::ptr;
 
 mod raw;
 use raw::{find_class, new_byte_array, read_byte_array, throw_refusal};
+#[cfg(all(feature = "tier2-text", exact_tier2_text))]
+pub(crate) mod tier2;
 
 type JBoolean = u8;
 type JByte = i8;
@@ -1307,7 +1309,31 @@ pub unsafe extern "C" fn Java_exact_android_Native_createInApp(
         bottom: inset_bottom,
         left: inset_left,
     };
-    match Session::new_in_app(
+    let wake_fn = move || {
+        if let Some(ref w) = wake_box {
+            w.wake();
+        }
+    };
+    #[cfg(all(feature = "tier2-text", exact_tier2_text))]
+    let booted = {
+        let vm = measure.vm;
+        Session::new_in_app_tier2_jni(
+            app,
+            session_id as u64,
+            is_primary != 0,
+            rooted != 0,
+            &url,
+            (!nav.is_empty()).then_some(nav.as_slice()),
+            viewport,
+            insets,
+            measure,
+            wake_fn,
+            vm,
+            env,
+        )
+    };
+    #[cfg(not(all(feature = "tier2-text", exact_tier2_text)))]
+    let booted = Session::new_in_app(
         app,
         session_id as u64,
         is_primary != 0,
@@ -1317,12 +1343,9 @@ pub unsafe extern "C" fn Java_exact_android_Native_createInApp(
         viewport,
         insets,
         measure,
-        move || {
-            if let Some(ref w) = wake_box {
-                w.wake();
-            }
-        },
-    ) {
+        wake_fn,
+    );
+    match booted {
         Ok(session) => Box::into_raw(Box::new(session)) as JLong,
         Err(refusal) => {
             throw_refusal(env, &refusal.to_string());
@@ -1456,18 +1479,4 @@ pub unsafe extern "C" fn Java_exact_android_Native_setFoldGeometry(
         hinge_x_dp.max(0) as u32,
         hinge_w_dp.max(0) as u32,
     );
-}
-
-#[cfg(all(feature = "tier2-text", exact_tier2_text))]
-#[no_mangle]
-pub unsafe extern "C" fn Java_exact_android_Native_invalidateTier2Env(
-    _env: JNIEnv,
-    _class: JClass,
-    handle: JLong,
-) -> JLong {
-    if handle == 0 {
-        return 0;
-    }
-    let session = &mut *(handle as *mut Session);
-    session.invalidate_tier2_env() as JLong
 }

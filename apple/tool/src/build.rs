@@ -83,13 +83,14 @@ use paths::{list_fixtures, source_paths};
 pub mod prebuilt;
 mod publication;
 pub use publication::build_app_with_launch_audit;
+mod scene_headers;
 mod swift_hooks;
 pub use paths::build_scroll_only_automation_seed;
 pub use publication::outcome;
 use publication::{directory_bytes, launch_link, worlds};
 #[cfg(test)]
 use publication::{plist, plist_for_world};
-pub use swift_hooks::emit_image_loader_hooks;
+pub use swift_hooks::{emit_image_loader_hooks, emit_row_raster_list_links};
 pub mod resident;
 pub mod seed_patches;
 mod vectors;
@@ -464,6 +465,7 @@ fn build_at(
     };
     if let Some(((plan, map), bytes, vector_data)) = compiled {
         vectors = vector_data.is_some();
+        scene_headers::check_tier2_vectors(own.is_tier2(), vectors)?;
         sdui = crate::selection::sdui(&plan);
         if let Some(bytes) = vector_data {
             fs::write(bundle.join("vectors.bin"), bytes).map_err(|e| e.to_string())?;
@@ -852,10 +854,9 @@ fn build_at(
         if image_accessibility_acceptance {
             sources.push(root().join("apple/tool/tests/images/MixedChecks.swift"));
         }
-        let ibex_carrier = app_dir.join("app.ibc").is_file();
-        swift_hooks::attach_optional_bridges(
-            ibex_carrier,
-            gestures,
+        let (ibex_carrier, row_raster) = swift_hooks::attach_optional_bridges(
+            app_dir,
+            (gestures, reports),
             &root(),
             &mut header,
             &mut sources,
@@ -889,6 +890,7 @@ fn build_at(
             accessibility,
             colour_scopes,
             row_recycle: reports,
+            row_raster,
             scroll,
             scroll_touch,
             viewport,
@@ -988,7 +990,7 @@ fn build_at(
         if app == "notes" {
             fs::write(bundle.join("fixtures.json"), "[]").map_err(|e| e.to_string())?;
         }
-        let (scene_h, scene_swift) = swift_hooks::scene_headers(
+        let (scene_h, scene_swift) = scene_headers::scene_headers(
             scene_admission,
             vectors,
             native_hints,
@@ -998,6 +1000,11 @@ fn build_at(
         );
         fs::write(out.join("Scene.h"), scene_h).map_err(|e| e.to_string())?;
         fs::write(out.join("Scene.swift"), scene_swift).map_err(|e| e.to_string())?;
+        if own.is_tier2() {
+            fs::write(out.join("ExglWire.swift"), exact_scene::EXGL_SWIFT)
+                .map_err(|e| e.to_string())?;
+            sources.push(out.join("ExglWire.swift"));
+        }
         sources.extend([
             out.join("Scene.swift"),
             root().join("apple/swift/Applier.swift"),
@@ -1390,24 +1397,17 @@ fn build_at(
         // Small selector stubs share that stub's binding.
         args.extend(strings(&["-Xlinker", "-objc_stubs_small"]));
     }
-    args.extend(strings(&[
-        "-Xlinker",
-        "-dead_strip",
-        "-Xlinker",
-        "-no_adhoc_codesign",
-        "-Xlinker",
-        "-map",
-        "-Xlinker",
-    ]));
     // The linker's default UUID hashes the output, so it keeps the bytes reproducible;
     // dyld refuses to launch an executable without LC_UUID, on a phone and in the simulator.
-    args.push(out.join("link.map").display().to_string());
-    args.extend(["-o".into(), executable.display().to_string()]);
+    let staged_order_file = crate::order_file::append_link_tail(&out, &executable, &mut args)?;
     #[cfg(test)]
     if let BuildAction::OriginLinkSeed { edit, .. } = &action {
         edit(&mut args)?;
     }
     run_swift(&args, &out)?;
+    if let Some(staged) = staged_order_file {
+        staged.verify_link_map(&out.join("link.map"))?;
+    }
     if let BuildAction::RecordSwift { selection, .. } = action {
         *selection = prebuilt::swift_flag_selection(&args);
     }

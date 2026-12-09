@@ -1,6 +1,6 @@
 //! Only box values that the solver input can represent exactly enter a closed choice.
 use exact_core::style_ir::{literal, CalcExpr, StylePropId as P, StyleValue as V};
-use exact_kernel::{Dimension, RowValue, StyleId, StyleProps};
+use exact_kernel_style::{Dimension, RowValue, StyleId, StyleProps};
 
 pub(super) fn supports(p: P) -> bool {
     p.limit().is_some()
@@ -55,7 +55,7 @@ pub(super) fn lower(
     original: &exact_plan::Value,
 ) -> Option<V> {
     if let Some((unit, n)) = patch.relative.get(k) {
-        return (unit == exact_kernel::style::relative::Unit::Em
+        return (unit == exact_kernel_style::style::relative::Unit::Em
             && p.font_relative_length()
             && n.is_finite())
         .then(|| V::Em(n.to_bits()));

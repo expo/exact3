@@ -12,7 +12,7 @@ development = ["exact-core-engine/development"]
 state-schema = ["development", "exact-core-engine/state-schema"]
 
 [dependencies]
-exact-engine-api = { path = "../api", features = ["kernel"] }
+exact-engine-api = { path = "../api" }
 exact-collection-door = { path = "../api/collections" }
 exact-collection-api = { path = "../../store/collection-api" }
 exact-core-engine = { path = "../core-engine" }
@@ -23,7 +23,7 @@ exact-data-seam = { path = "../../data/seam" }
 exact-location = { path = "../../location" }
 exact-origin-state = { path = "../origin-state" }
 exact-plan = { path = "../../plan" }
-exact-scene = { path = "../../scene", features = ["kernel"] }
+exact-scene = { path = "../../scene" }
 exact-style-api = { path = "../style/api" }
 
 [dev-dependencies]

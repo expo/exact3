@@ -290,7 +290,7 @@ extension SessionView {
   }
 
   @inline(__always)
-  private func dispatchPress(
+  func dispatchPress(
     _ node: UInt32?, generation: UInt32 = 0, snapshot: Snapshot? = nil,
     captured: ExactSceneTarget? = nil, shown: CapturedPress? = nil
   ) {
@@ -323,7 +323,7 @@ extension SessionView {
   }
 
   #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
-    private typealias CapturedPress = ShownTarget
+    typealias CapturedPress = ShownTarget
 
     func deliverPress(_ shown: ShownTarget) {
       guard let session else { return }
@@ -335,7 +335,7 @@ extension SessionView {
       if queued { runPosted(shown: true) }
     }
   #else
-    private typealias CapturedPress = Never
+    typealias CapturedPress = Never
   #endif
 
   func runPosted(shown: Bool = false) {

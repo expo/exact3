@@ -13,7 +13,7 @@
 //! Each process interns what it parses itself, so no wide colour id
 //! crosses.
 
-use exact_kernel::style::theme::{typeface, Kind};
+use exact_kernel::style::theme::{Kind, typeface};
 use exact_plan::Plan;
 use sha2::{Digest, Sha256};
 

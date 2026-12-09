@@ -251,11 +251,9 @@ impl Navigation {
             let title = shape
                 .and_then(|s| s.heading)
                 .and_then(|h| sides.texts.get(&u64::from(h)))
-                .filter(|(_, text)| !text.trim().is_empty())
-                .map_or_else(String::new, |(_, s)| {
-                    exact_textflow::collapse(&[s], exact_textflow::WhiteSpace::Normal)
-                        .map_or_else(|| s.clone(), |c| c.runs.concat())
-                });
+                .map(|(_, s)| exact_text::whitespace::collapse_normal(s))
+                .filter(|collapsed| !collapsed.is_empty())
+                .map_or_else(String::new, |collapsed| collapsed.into_owned());
             if header != 0 && bar != Bar::Hidden as u32 {
                 side(sides, exact_scene::Covered::new(header, 1));
             }

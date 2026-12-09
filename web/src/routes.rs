@@ -43,6 +43,9 @@ use locations::{declared_rows, location_table};
 pub(crate) use locations::{location_params, location_rows, CheckedLocations, LocationLookup};
 
 pub(crate) fn address(plan: &Plan, raw: &str) -> Result<String, String> {
+    if let Some(override_result) = crate::static_pages::closed_domain_address_override(plan, raw) {
+        return override_result;
+    }
     if plan.route_params.is_empty()
         && plan.redirects.is_empty()
         && !plan.routes.iter().any(|r| r.tab)
@@ -320,13 +323,14 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
                 && !plan.handlers.is_empty()
             || crate::admission::clock::enabled(plan)
             || crate::window_mode::enabled(plan)
-            || plan
-                .routes
-                .iter()
-                .any(|r| plan.str(r.pattern).contains(':'))
+            || plan.routes.iter().any(|r| {
+                plan.str(r.pattern).contains(':')
+                    && !crate::static_pages::is_static_pages_route(plan, r)
+            })
             || !plan.query_params.is_empty()
             || crate::url_inputs::needed(plan)
-            || scalar_session(plan))
+            || scalar_session(plan)
+            || crate::static_pages::is_scalar_session(plan))
 }
 type DocumentResult =
     Result<(Vec<(String, String)>, Vec<u8>, BTreeSet<String>), Box<exact_diag::Diagnostic>>;
@@ -367,6 +371,10 @@ pub(crate) fn literal_documents(
                 .into());
             }
             routes.push((missing, "404.html".into()));
+            continue;
+        }
+        if crate::static_pages::is_static_pages_route(plan, route) {
+            crate::static_pages::push_static_documents(plan, route, &mut routes, None)?;
             continue;
         }
         if route.render != exact_plan::RenderPolicy::Build
@@ -413,13 +421,16 @@ pub(crate) fn documents(plan: &Plan, exact_paths: bool) -> DocumentResult {
     let mut shells = BTreeSet::new();
     for (i, r) in plan.routes.iter().enumerate() {
         let pattern = plan.str(r.pattern);
+        if crate::static_pages::is_static_pages_route(plan, r) {
+            crate::static_pages::push_static_documents(plan, r, &mut documents, Some(&mut rows))?;
+            continue;
+        }
         if !plan.str(r.pages).is_empty() {
-            return Err(refusal(
-                STATIC,
-                format!("Route {pattern} needs page enumeration"),
-                "Use one shell document per route pattern",
-            )
-            .into());
+            return Err(crate::static_pages::refuse_external_pages(
+                pattern,
+                "needs page enumeration",
+                "Use a pure compile-time `pages=` expression or one shell document per route pattern",
+            ));
         }
         if r.notfound {
             if r.render != exact_plan::RenderPolicy::Build && !joined(plan) {
@@ -478,19 +489,9 @@ pub(crate) fn documents(plan: &Plan, exact_paths: bool) -> DocumentResult {
             .collect::<Vec<_>>()
             .join("/");
         if !parameter && pattern != "/" {
-            let escaped = pattern
-                .bytes()
-                .map(|b| {
-                    if b == b'/' {
-                        "/".into()
-                    } else {
-                        format!("%{b:02X}")
-                    }
-                })
-                .collect::<String>();
-            rows.push(
-                json!({"pattern":escaped,"document":document,"status":308,"redirect":pattern}),
-            );
+            rows.push(crate::static_pages::literal_escape_redirect_row(
+                pattern, &document,
+            ));
         }
         documents.push((sample, document.clone()));
         rows.push(json!({"pattern":pattern,"document":document}));
@@ -685,6 +686,7 @@ pub(crate) fn varies(plan: &Plan, sample: &str) -> bool {
 pub(crate) fn stateful(plan: &Plan) -> bool {
     (input(plan) && enabled(plan) || crate::resource::sources::platforms(plan))
         || scalar_session(plan)
+        || crate::static_pages::is_scalar_session(plan)
         || crate::admission::clock::enabled(plan)
         || joined(plan)
         || plan.facts.drawings.enabled()
@@ -789,7 +791,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         #[cfg(test)]
         census.observe_routes(&mut selected);
         crate::control::admission::hand(plan, &selected);
-        if scalar_session(plan) {
+        if scalar_session(plan) || crate::static_pages::is_scalar_session(plan) {
             selected.facts.transactional.get_or_init(|| true);
         }
         selected.facts.development = census.development;

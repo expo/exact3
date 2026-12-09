@@ -3,8 +3,7 @@
 pub mod press;
 
 use exact_explore::{Failure, Law, replay};
-use exact_explore_engine::{Boundary, Harness, Shipping, Subject};
-use exact_explore_runner::CannotTake;
+use exact_explore_engine::{Boundary, CannotTake, Harness, Shipping, Subject};
 use exact_model::{
     Answer, Call, Command, Completion, DoorSubject, Life, Model, Observation, OwnerKind, PressMode,
     Schedule, SyncCall, Verdict, fixtures::Fixture,

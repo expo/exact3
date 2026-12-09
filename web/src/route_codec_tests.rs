@@ -419,6 +419,7 @@ fn rich_codec_spec() -> CodecSpec {
                     identity: false,
                     default_value: String::new(),
                 }],
+                static_pages: None,
             },
             RouteSpec {
                 name: "item".into(),
@@ -459,6 +460,7 @@ fn rich_codec_spec() -> CodecSpec {
                         default_value: String::new(),
                     },
                 ],
+                static_pages: None,
             },
             RouteSpec {
                 name: "admin".into(),
@@ -481,6 +483,7 @@ fn rich_codec_spec() -> CodecSpec {
                     identity: false,
                     default_value: String::new(),
                 }],
+                static_pages: None,
             },
             RouteSpec {
                 name: "login".into(),
@@ -491,6 +494,7 @@ fn rich_codec_spec() -> CodecSpec {
                 presentation: exact_plan::RoutePresentation::Push,
                 path_params: vec![],
                 query_params: vec![],
+                static_pages: None,
             },
         ],
         shared_queries: vec![],

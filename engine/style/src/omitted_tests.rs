@@ -23,7 +23,7 @@ fn encoded(nodes: usize, dials: usize) -> (Vec<u8>, Vec<u8>, u64) {
     fs::write(app.path().join("app.forma"), design).unwrap();
     let (plan, map) = contract::compile_path_mapped(&app.path().join("app.contract")).unwrap();
     let bytes = map.selection_table(&plan.encode(), app.path()).unwrap();
-    let key = ((nodes as u64 + 1) << 32) | exact_kernel::StyleId::TextColor as u64;
+    let key = ((nodes as u64 + 1) << 32) | exact_kernel_style::StyleId::TextColor as u64;
     (bytes, plan.encode(), key)
 }
 fn table(nodes: usize, dials: usize) -> (SelectionTable, u64) {

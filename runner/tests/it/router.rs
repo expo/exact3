@@ -32,6 +32,7 @@ fn table() -> Table {
             parent,
             tab,
             notfound: false,
+            allowed_values: None,
         })
         .collect(),
     }
@@ -213,6 +214,7 @@ fn a_table_of_one_location_says_so() {
         parent: None,
         tab: false,
         notfound,
+        allowed_values: None,
     };
     let one = |routes: Vec<Route>| boot(fixture::plan(&Table { routes }), "/").route_one_location();
     assert!(one(vec![route("home", "/", false)]));
@@ -257,6 +259,7 @@ fn launch_fallback_is_journaled_and_notfound_preserves_the_location() {
         parent: None,
         tab: false,
         notfound: true,
+        allowed_values: None,
     });
     let mut r = boot(fixture::plan(&table), "/absent?q=1");
     assert_eq!(r.take_router_change().unwrap().url, "/absent?q=1");
@@ -713,6 +716,7 @@ fn carry_rebuilds_when_tab_names_or_order_change() {
         parent: None,
         tab: true,
         notfound: false,
+        allowed_values: None,
     });
     let mut reordered = t.clone();
     let new_index = [2, 3, 4, 0, 1];

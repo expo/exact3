@@ -87,7 +87,10 @@ pub(crate) fn select(plan: &Plan) -> Selection {
     Selection { enabled, authored }
 }
 
-pub(crate) fn applies(plan: &Plan, runner: &exact_runner::Runner<()>) -> Result<Selection, String> {
+pub(crate) fn applies(
+    plan: &Plan,
+    runner: &exact_core_engine::DevStyleSnapshot,
+) -> Result<Selection, String> {
     let mut selected = Plan::new(plan);
     selected.facts.route_arms = Some(crate::regions::selection(plan, runner));
     Ok(select(&selected))

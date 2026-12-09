@@ -4,7 +4,7 @@ use exact_core::layout_seam::LayoutDriver;
 use exact_core_layout::math::{
     AuthoredPercentage, CalcExpression, CalcFunction, CalcId, CalcOperator, CalcValue, LengthValue,
 };
-use exact_kernel::style::{
+use exact_kernel_style::style::{
     calc::{EnvTerm, Node, Unit},
     Dimension, Env,
 };
@@ -13,7 +13,7 @@ use std::sync::{LazyLock, Mutex, Once};
 static SEGMENTS_LINKED: Once = Once::new();
 
 pub(super) fn link_segments() {
-    SEGMENTS_LINKED.call_once(exact_kernel::style::link_segments);
+    SEGMENTS_LINKED.call_once(exact_kernel_style::style::link_segments);
 }
 
 static TABLE: LazyLock<Mutex<Vec<Dimension>>> = LazyLock::new(|| Mutex::new(Vec::new()));
@@ -33,15 +33,19 @@ pub fn dimension(id: u32) -> Option<Dimension> {
     table.get(id.checked_sub(1)? as usize).cloned()
 }
 
+pub fn attach(driver: Box<dyn LayoutDriver>) -> Result<Box<dyn LayoutDriver>, String> {
+    exact_core_layout::with_math(driver, resolve)
+}
+
+#[allow(dead_code)]
 pub fn driver_all() -> Box<dyn LayoutDriver> {
-    exact_core_layout::with_math(exact_core_layout::driver_all_without_inline(), resolve)
+    attach(exact_core_layout::driver_all_without_inline())
         .expect("CoreLayoutDriver accepts math resolver")
 }
 
 #[allow(dead_code)]
 pub fn driver_terminal() -> Box<dyn LayoutDriver> {
-    exact_core_layout::with_math(exact_core_layout::driver_terminal(), resolve)
-        .expect("CoreLayoutDriver accepts math resolver")
+    attach(exact_core_layout::driver_terminal()).expect("CoreLayoutDriver accepts math resolver")
 }
 
 fn resolve(

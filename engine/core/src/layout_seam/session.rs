@@ -96,6 +96,11 @@ impl LayoutLinks {
     }
 }
 
+/// Late-binding Tier-2 shaper attachment hook passed into layout driver construction.
+#[cfg(exact_tier2_text)]
+pub type ShaperAttachHook =
+    Box<dyn FnOnce(Box<dyn LayoutDriver>) -> Result<Box<dyn LayoutDriver>, alloc::string::String>>;
+
 /// Inputs consumed when booting a fresh layout session.
 pub struct SessionInputs {
     /// Host dimensions before rounding the layout constraints.
@@ -108,6 +113,8 @@ pub struct SessionInputs {
     pub driver: Option<LayoutDriverFactory>,
     #[cfg(exact_tier2_text)]
     pub driver_instance: Option<Box<dyn LayoutDriver>>,
+    #[cfg(exact_tier2_text)]
+    pub shaper_attach: Option<ShaperAttachHook>,
 }
 impl From<u64> for SessionInputs {
     fn from(id: u64) -> Self {
@@ -121,6 +128,8 @@ impl From<u64> for SessionInputs {
             driver: None,
             #[cfg(exact_tier2_text)]
             driver_instance: None,
+            #[cfg(exact_tier2_text)]
+            shaper_attach: None,
         }
     }
 }
@@ -136,6 +145,8 @@ impl SessionInputs {
             driver: None,
             #[cfg(exact_tier2_text)]
             driver_instance: None,
+            #[cfg(exact_tier2_text)]
+            shaper_attach: None,
         })
     }
     /// A session with every link: the border reader and the named styles' reader.
@@ -253,10 +264,16 @@ impl CoreSession {
         driver.glyph_lines_styled(id, deco)
     }
     /// Advance the layout driver's host environment revision (Dynamic Type / Bold
-    /// Text / locale / registered fonts) so cached paragraphs re-shape on next flush.
+    /// Text / locale / registered fonts) and immediately re-shape & flush settled
+    /// layout so subsequent scene publication sees the updated glyph lines even at
+    /// an unchanged viewport (`LLP 1236.000` D4).
     pub fn set_layout_env_revision(&mut self, rev: u64) {
         if let Some(driver) = self.layout_links.driver.as_deref_mut() {
             driver.set_env_revision(rev);
+            let _ = self.turn(|turn| {
+                turn.session.layout.needs_flush = true;
+                Ok(())
+            });
         }
     }
     /// Exact shrink-wrap width (in 1/64 px) for a Tier-2 text slot (`LLP 1186.004` D4).

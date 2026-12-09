@@ -220,8 +220,12 @@ impl<'a> From<&'a str> for StyleTarget<'a> {
     }
 }
 
-fn literal(property: &str, rows: &[exact_kernel::StyleId], value: &str) -> Result<String, Refusal> {
-    use exact_kernel::StyleCodec::*;
+fn literal(
+    property: &str,
+    rows: &[exact_kernel_style::StyleId],
+    value: &str,
+) -> Result<String, Refusal> {
+    use exact_kernel_style::StyleCodec::*;
     if value.trim().eq_ignore_ascii_case("unset") {
         return Err(Refusal::Type(format!(
             "Use --remove to delete the authored `{property}` attribute."
@@ -234,7 +238,7 @@ fn literal(property: &str, rows: &[exact_kernel::StyleId], value: &str) -> Resul
         matches!(
             row.codec(),
             Dimension | F32 | ColorValue | KeywordColor | Paint | BoxShadow | TextShadow
-        ) && exact_kernel::style::takes_text(*row)
+        ) && exact_kernel_style::style::takes_text(*row)
     });
     if numeric {
         if let Ok(n) = value.parse::<f64>() {
@@ -285,8 +289,8 @@ pub(crate) fn valid_offer(property: &str, value: &StyleChange) -> bool {
     }
 }
 
-fn style_text(text: &str, rows: &[exact_kernel::StyleId]) -> bool {
-    use exact_kernel::{style::roles, StyleCodec, StyleProps, StyleValue};
+fn style_text(text: &str, rows: &[exact_kernel_style::StyleId]) -> bool {
+    use exact_kernel_style::{style::roles, StyleCodec, StyleProps, StyleValue};
     if rows.iter().any(|row| {
         matches!(
             row.codec(),
@@ -312,7 +316,7 @@ fn style_text(text: &str, rows: &[exact_kernel::StyleId]) -> bool {
     let mut check = check;
     check(text)
         || (rows.len() > 1
-            && exact_kernel::style::sides::values(text)
+            && exact_kernel_style::style::sides::values(text)
                 .into_iter()
                 .all(check))
 }

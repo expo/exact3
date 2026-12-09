@@ -1212,4 +1212,49 @@ impl Parser<'_> {
         });
         Ok(())
     }
+
+    /// Parse top-level build-time typed static data import (`LLP 1234` D1):
+    /// `data <name>: <Type> [where <pred>] from "<relative-path>"`
+    pub(super) fn parse_data_decl(&mut self) -> R<()> {
+        let dm = self.mark();
+        let span = self.expect_word("data")?;
+        let name = self.named_ident(span)?;
+        self.expect_punct(":")?;
+        let ty = self.type_expr()?;
+        self.parse_optional_refinement(crate::ast::vnext::RefinementTarget::Data {
+            name: name.clone(),
+        })?;
+        self.expect_word("from")?;
+        let path_span = self.peek().span;
+        let path = match self.peek_kind().clone() {
+            TokenKind::Str(s) => {
+                self.next();
+                s
+            }
+            other => {
+                return self.err(
+                    "syntax-expected-path",
+                    format!(
+                        "expected a relative file path in quotes after `from`, found {}",
+                        describe(&other)
+                    ),
+                );
+            }
+        };
+        self.newline()?;
+        self.finish(dm, crate::cst::SyntaxKind::DataDecl);
+        let vn = self.names.vnext_mut();
+        if let Some(first) = vn.data_decls.iter().find(|d| d.name == name) {
+            return duplicate("data", &name, span, first.span);
+        }
+        vn.data_decls.push(crate::ast::vnext::DataDecl {
+            name,
+            ty,
+            path,
+            span,
+            path_span,
+            loaded: None,
+        });
+        Ok(())
+    }
 }

@@ -7,6 +7,7 @@ pub mod activation;
 pub mod bridge;
 pub mod decorations;
 pub mod design;
+pub mod head;
 pub mod uses;
 
 /// Whether any node of `plan` binds `prop`.

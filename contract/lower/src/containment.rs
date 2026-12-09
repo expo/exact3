@@ -2,7 +2,7 @@
 //! (`content-visibility` and `contain-intrinsic-height`).
 use crate::{err, values, LowerError};
 use contract_syntax::{Expr, Span};
-use exact_kernel::{StyleId, StyleProps, StyleValue};
+use exact_kernel_style::{StyleId, StyleProps, StyleValue};
 
 const WS: [char; 5] = ['\t', '\n', '\u{c}', '\r', ' '];
 
@@ -306,7 +306,7 @@ fn parse_px_length(text: &str) -> Result<String, String> {
                                 .into(),
                         );
                     }
-                    exact_kernel::style::link_segments();
+                    exact_kernel_style::style::link_segments();
                     let mut probe = StyleProps::default();
                     if probe
                         .set_dynamic(
@@ -325,7 +325,7 @@ fn parse_px_length(text: &str) -> Result<String, String> {
 }
 
 fn is_other_length(text: &str) -> bool {
-    exact_kernel::style::link_segments();
+    exact_kernel_style::style::link_segments();
     let mut probe = StyleProps::default();
     probe
         .set_dynamic(StyleId::ColumnWidth, &StyleValue::Text(text.into()))

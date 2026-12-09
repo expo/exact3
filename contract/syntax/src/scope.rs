@@ -119,6 +119,9 @@ pub struct Scope {
     /// (LLP 1133.001): a resource or a `send` naming one in scope takes its
     /// name, where a data source's name is left as written.
     pub modules: Arc<HashSet<String>>,
+    /// The program-unique names that are build-time `data` bindings (`LLP 1234`):
+    /// value identifiers that live in `Kind::Call` and are rescoped across `use`.
+    pub data_bindings: Arc<HashSet<String>>,
 }
 
 impl Scope {
@@ -325,13 +328,13 @@ fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), S
         r.params(&mut source.params)?;
         r.ty(&mut source.shape)?;
     }
-    for shape in shapes {
+    for shape in &mut *shapes {
         r.scope.rename(Kind::Call, &mut shape.name, shape.span)?;
         for field in &mut shape.fields {
             r.ty(&mut field.ty)?;
         }
     }
-    for decl in enums {
+    for decl in &mut *enums {
         r.scope.rename(Kind::Call, &mut decl.name, decl.span)?;
         for variant in &mut decl.variants {
             for field in &mut variant.fields {
@@ -368,7 +371,7 @@ fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), S
     for t in timelines {
         r.scope.rename(Kind::Timeline, &mut t.name, t.span)?;
     }
-    for f in fns {
+    for f in &mut *fns {
         r.scope.rename(Kind::Call, &mut f.name, f.span)?;
         r.params(&mut f.params)?;
         r.ty(&mut f.ret)?;
@@ -382,10 +385,19 @@ fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), S
                 r.scope.rename(Kind::Component, comp, row.span)?;
             }
             for field in &mut row.fields {
-                // `pages=source(args)` names a data source, as a resource
-                // does; only its arguments are Contract.
+                // `pages=source(args)` names an external data source ONLY when `source`
+                // is not declared or imported in this file's `Kind::Call` scope and not
+                // a roster function (`LLP 1235` D1). A `fn` in another file that this file
+                // did not `use` never captures an external data source name (`scope_review.rs`).
                 match (&*field.name, &mut field.value) {
-                    ("pages", Expr::Call(source, args, _)) => {
+                    ("pages", Expr::Call(source, args, _))
+                        if !r.scope.names.contains_key(&(Kind::Call, source.clone()))
+                            && !r.scope.roster.is_some_and(|f| f(source))
+                            && !(r.seen.is_some()
+                                && (fns.iter().any(|f| f.name == *source)
+                                    || shapes.iter().any(|s| s.name == *source)
+                                    || enums.iter().any(|e| e.name == *source))) =>
+                    {
                         r.source(source);
                         r.exprs(args)?;
                     }
@@ -657,7 +669,16 @@ impl Rewriter<'_> {
                         *component = to.to_owned();
                     }
                 }
+                crate::ast::vnext::RefinementTarget::Data { name } => {
+                    if let Some(to) = self.scope.get(Kind::Call, name) {
+                        *name = to.to_owned();
+                    }
+                }
             }
+        }
+        for d in &mut vn.data_decls {
+            self.scope.rename(Kind::Call, &mut d.name, d.span)?;
+            self.ty(&mut d.ty)?;
         }
         for a in &mut vn.asserts {
             self.expr(&mut a.lhs)?;
@@ -1321,6 +1342,22 @@ impl Rewriter<'_> {
 
     fn expr(&mut self, e: &mut Expr) -> R {
         match e {
+            Expr::Ident(name, span) => {
+                if !self.local(name) {
+                    if let Some(to) = self.scope.get(Kind::Call, name) {
+                        if self.scope.data_bindings.contains(to) && to != name {
+                            *name = to.to_owned();
+                        }
+                    } else if let Some(elsewhere) = self.scope.elsewhere(Kind::Call, name) {
+                        if self.scope.data_bindings.contains(&elsewhere.declared)
+                            || self.scope.data_bindings.contains(name.as_str())
+                        {
+                            self.scope.resolve(Kind::Call, name, *span)?;
+                        }
+                    }
+                }
+                Ok(())
+            }
             Expr::Call(name, args, span) => {
                 if let Some(seen) = self.seen.as_deref_mut() {
                     seen.called.insert(name.clone());

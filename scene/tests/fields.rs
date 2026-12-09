@@ -1,13 +1,11 @@
 #![cfg(exact_native)]
-use exact_kernel::Kernel;
-use exact_runner::Runner;
 use exact_scene::*;
 fn tables(attributes: &str) -> Result<Tables, String> {
     let source =
         format!("component App\n  view\n    input aria-label=\"Field\" value=\"\" {attributes}\n");
     let plan = contract::compile(&source).unwrap();
-    let runner = Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
-    walk(runner.kernel(), &Facts::default())
+    let kernel = exact_core_engine::project_static_kernel(&plan).unwrap();
+    walk(&kernel, &Facts::default())
 }
 #[test]
 fn fields_carry_every_trait_and_refuse_tokens_without_a_platform_meaning() {
@@ -54,8 +52,7 @@ fn publication_projects_field_policy_flags() {
             "component App\n  view\n    column\n      input aria-label=\"Field\"\n      for row in range({rows}) key=row\n        text `${{row}}`\n"
         );
         let plan = contract::compile(&source).unwrap();
-        let runner =
-            Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
+        let kernel = exact_core_engine::project_static_kernel(&plan).unwrap();
         let policy = |_: &exact_kernel::NodeRef<'_>, flags| {
             if flags & flag::EDITABLE == 0 {
                 return 0;
@@ -64,7 +61,7 @@ fn publication_projects_field_policy_flags() {
         };
         let facts = Facts { input_flags: Some(&policy), ..Facts::default() };
         let mut producer = Producer::new(1, 1).unwrap();
-        producer.publish(runner.kernel(), &facts).unwrap().unwrap();
+        producer.publish(&kernel, &facts).unwrap().unwrap();
         let shown = producer.snapshot().tables();
         assert!(shown.items.len() > rows);
         let count = |flag| shown.items.iter().filter(|item| item.node.flags & flag != 0).count();
