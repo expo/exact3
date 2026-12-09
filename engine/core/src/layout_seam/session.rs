@@ -2,6 +2,32 @@ use super::*;
 use crate::{demand::ViewQuery, journal::Write, CoreSession, Turn};
 use alloc::{boxed::Box, collections::LinkedList, rc::Rc};
 
+impl CoreSession {
+    /// Apply a viewport to every root in one layout turn.
+    pub fn resize_roots(
+        &mut self,
+        roots: &[crate::SlotId],
+        space: Constraints,
+    ) -> Result<(), crate::CoreVerdict> {
+        let body = self.layout.body;
+        self.resize_session(roots, space, body)
+    }
+    /// Apply a viewport and a body font to every root in one layout turn.
+    pub fn resize_session(
+        &mut self,
+        roots: &[crate::SlotId],
+        space: Constraints,
+        body: BodyFont,
+    ) -> Result<(), crate::CoreVerdict> {
+        self.turn(|turn| {
+            turn.set_body_font(roots, body)?;
+            roots
+                .iter()
+                .try_for_each(|&id| turn.constrain_root(id, space))
+        })
+    }
+}
+
 enum HostText {
     Platform(points::PlatformText),
     Custom(Box<dyn TextMeasurer>),

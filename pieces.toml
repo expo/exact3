@@ -150,6 +150,7 @@ grow = [
   [2, "Fail closed on unreachable exact_canvas_images without exact_typography in scene/src/lib.rs (LLP 1224.000 D1)."],
   [10, "Feature-gate exact-kernel out of exact-scene behind optional kernel feature (P9)."],
   [38, "Add opt-in GlyphLines side table and TIER2_HEADERS gated by exact_tier2_text (P9, P15, LLP 1186.003 D4)."],
+  [1, "Reconcile scene line ceiling after rebasing GlyphLines onto feature-gated kernel (LLP 1186.003 D4)."],
 ]
 
 [[piece]]
@@ -246,6 +247,7 @@ grow = [
   [241, "Cut apple/tool, apple/ledger.toml, and apple/tool/tests off engine/interim and engine/images with plan-bytecode RequiredLinks, list-seek registry checks, and CoreImageScene LifecyclePublisher (Wave 5E-3c, LLP 1190 C10)."],
   [116, "Present an Apple route modal only from a ready presenter, record a modal group only once UIKit takes it, reorder a presented chain from its first group out of order, and retry a waiting group when its presenter's transition ends or its view enters a window (ModalPresent.swift ModalChain)."],
   [582, "Add opt-in Apple Tier-2 CoreText shaper FFI, CTFontDrawGlyphs GlyphTextView, Links.swift hooks, and exact-apple-tool tier2 build target (P9, P12, LLP 1186.003 D4)."],
+  [1166, "Add opt-in on-device Tier-2 Stress Lab, head-to-head benchmark UI, and finalize_bundle split under exact_tier2_text (P9, P12, LLP 1186.003 D4)."],
 ]
 
 [[piece]]

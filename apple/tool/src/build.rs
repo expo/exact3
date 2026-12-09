@@ -1469,27 +1469,14 @@ fn build_at(
         ),
     ];
     publication::check_executable_markers(flavor, platform, &markers)?;
-    run("xcrun", &["strip".into(), executable.display().to_string()])?;
     let plist = own.named(publication::plist_for_app(
         &identifier,
         images,
         !app_worlds.is_empty(),
         multiple_scenes,
     ));
-    fs::write(bundle.join("Info.plist"), plist).map_err(|e| e.to_string())?;
-    if simulator {
-        run(
-            "/usr/bin/codesign",
-            &[
-                "--force".into(),
-                "--sign".into(),
-                "-".into(),
-                bundle.display().to_string(),
-            ],
-        )?;
-    }
-    Ok(Some(publication::record_product(
-        &out, bundle, executable, identifier,
+    Ok(Some(publication::finalize_bundle(
+        &out, bundle, executable, identifier, &plist, simulator,
     )?))
 }
 

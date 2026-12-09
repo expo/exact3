@@ -381,3 +381,28 @@ pub(super) fn check_executable_markers(
     }
     Ok(())
 }
+
+/// Strip the linked executable, write `Info.plist`, ad-hoc sign simulator bundles, and record the product.
+pub(super) fn finalize_bundle(
+    out: &Path,
+    bundle: PathBuf,
+    executable: PathBuf,
+    identifier: String,
+    plist: &str,
+    simulator: bool,
+) -> Result<Product> {
+    crate::run("xcrun", &["strip".into(), executable.display().to_string()])?;
+    fs::write(bundle.join("Info.plist"), plist).map_err(|e| e.to_string())?;
+    if simulator {
+        crate::run(
+            "/usr/bin/codesign",
+            &[
+                "--force".into(),
+                "--sign".into(),
+                "-".into(),
+                bundle.display().to_string(),
+            ],
+        )?;
+    }
+    record_product(out, bundle, executable, identifier)
+}

@@ -485,45 +485,11 @@ where
         })
     }
 
-    /// Install a per-session Tier-2 layout driver factory and opaque host handle
-    /// (for example the session's font catalogue) used when opening this engine.
-    #[cfg(exact_tier2_text)]
-    pub fn set_tier2_layout_factory(
-        &mut self,
-        factory: Box<dyn FnMut() -> Box<dyn exact_core::layout_seam::LayoutDriver>>,
-        host_handle: Box<dyn core::any::Any>,
-    ) {
-        self.layout_driver_override = Some(factory);
-        self.tier2_host_handle = Some(host_handle);
-    }
-
-    /// Borrow the session-local Tier-2 host handle installed by the platform adapter.
-    #[cfg(exact_tier2_text)]
-    pub fn tier2_host_handle(&self) -> Option<&dyn core::any::Any> {
-        self.tier2_host_handle.as_deref()
-    }
-
     /// Boot under `styles`, admitted with them as a product built with them is.
     #[cfg(test)]
     fn restyle(&mut self, styles: &'static exact_core_plan::StyleUnit) {
         self.links.styles = Some(styles);
         self.admitted = Admitted::new(self.plan.clone(), self.links).expect("the plan is admitted");
-    }
-
-    /// The work counted at the loops that can grow with a table: zero in a release build
-    /// and before boot.
-    pub fn table_work(&self) -> Option<exact_core::table_work::TableCounters> {
-        Some(self.session.as_ref()?.core().table_work().read())
-    }
-
-    /// The session's development work counters: zero in a release build and before boot.
-    pub fn work(&self) -> Option<Counters> {
-        let core = self.session.as_ref()?.core();
-        Some((
-            core.counters(),
-            core.layout_counters(),
-            core.demand_counters(),
-        ))
     }
 
     fn enqueue(&mut self, event: Event, secure: bool, _captured: bool) -> Verdict {
