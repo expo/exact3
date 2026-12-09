@@ -218,7 +218,7 @@ export async function servePublication(args = process.argv.slice(2)) {
     const urls = [`http://127.0.0.1:${server.address().port}/`];
     if (!loopback) {
       const priv = (a) => /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a);
-      urls.push(...Object.values(networkInterfaces()).flat().filter((a) => a && !a.internal && a.family === 'IPv4').map((a) => a.address).sort((a, b) => priv(b) - priv(a)).map((a) => `http://${a}:${server.address().port}/`));
+      urls.push(...Object.values(networkInterfaces()).flat().filter((iface) => iface && !iface['internal'] && iface.family === 'IPv4').map((iface) => iface.address).sort((a, b) => priv(b) - priv(a)).map((addr) => `http://${addr}:${server.address().port}/`));
     }
     console.log(urls.join('\n') + `\n  (serving from ${dist}; ctrl-c to stop)`);
   });
