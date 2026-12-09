@@ -437,6 +437,28 @@ if [ "$allow_cleartext" = "1" ]; then
     python3 -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); s=p.read_text(); p.write_text(s.replace("android:extractNativeLibs=\"false\"", "android:extractNativeLibs=\"false\"\n        android:usesCleartextTraffic=\"true\"", 1))' "$stage/AndroidManifest.xml"
 fi
 
+if [ "$has_images" = "1" ] && [ -d "$app_dir/assets" ] && [ ! -L "$app_dir/assets" ]; then
+    python3 - "$app_dir/assets" "$stage/assets/app_assets" <<'PYEOF'
+import os, shutil, sys
+src_root, dst_root = sys.argv[1], sys.argv[2]
+ALLOWED_EXT = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".heif"}
+for dirpath, dirnames, filenames in os.walk(src_root, followlinks=False):
+    dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and not os.path.islink(os.path.join(dirpath, d)))
+    for fn in sorted(filenames):
+        if fn.startswith("."):
+            continue
+        full = os.path.join(dirpath, fn)
+        if os.path.islink(full) or not os.path.isfile(full):
+            continue
+        if os.path.splitext(fn)[1].lower() not in ALLOWED_EXT:
+            continue
+        rel = os.path.relpath(full, src_root)
+        dest = os.path.join(dst_root, rel)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        shutil.copyfile(full, dest)
+PYEOF
+fi
+
 "$build_tools/aapt2" link \
     -I "$android_jar" \
     --manifest "$stage/AndroidManifest.xml" \

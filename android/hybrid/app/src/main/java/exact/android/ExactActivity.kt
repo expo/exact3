@@ -247,7 +247,7 @@ class ExactActivity : Activity() {
             }
         }
 
-        images = ImageStore(::rewriteOrigin) {
+        images = ImageStore(assets, ::rewriteOrigin) {
             canvasView.postOnAnimation(flushImagesRunnable)
         }
 

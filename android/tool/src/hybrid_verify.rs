@@ -3,9 +3,9 @@
 //!
 //! Stage 1 audits private unstripped `.so` copies via demangled `llvm-nm` (`no_driver` plus zero
 //! `naga::`/`4naga`/`libnaga` symbols on embedded world libraries). Stage 2 validates the staged
-//! signed APK before atomic publication: ZIP32 layout (`4..=16` allowlisted entries), stored
-//! uncompressed 16 KiB `PT_LOAD`-aligned ELF64 AArch64 libraries, platform-only `NEEDED` libs,
-//! zero WGSL payload bytes, `EXGSKEY1`+`EXVKMNF1` shader bundle framing + manifest/SPIR-V decode,
+//! signed APK before atomic publication: ZIP32 layout (at most 16 non-image entries plus up to
+//! 496 allowlisted `assets/app_assets/` bundled image assets, `4..=512` total), stored uncompressed
+//! 16 KiB `PT_LOAD`-aligned ELF64 AArch64 libraries, platform-only `NEEDED` libs, zero WGSL payload
 //! `extractNativeLibs=false`, release-not-debuggable, no default cleartext traffic, cryptographic
 //! `apksigner verify`, and `ExactWorldSurface` DEX P9 zero-world isolation.
 
@@ -26,6 +26,14 @@ const SURFACE_LIB: &str = "lib/arm64-v8a/libexact_surface.so";
 const HYBRID_PLAN: &str = "assets/app.plan";
 const HYBRID_ADMISSION: &str = "assets/app.plan.admission.json";
 const WORLD_NAME_ASSET: &str = "assets/world.name";
+const BUNDLED_ASSET_PREFIX: &str = "assets/app_assets/";
+/// Maximum non-image entries (manifest, resources, dex, libraries, plan, world/shader assets).
+const HYBRID_MAX_CORE_ENTRIES: usize = 16;
+/// Maximum total ZIP entries in a hybrid APK (core entries plus bounded bundled image assets).
+const HYBRID_MAX_ENTRIES: usize = 512;
+const BUNDLED_IMAGE_EXTS: [&str; 8] = [
+    ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".heif",
+];
 /// A local-dev origin rewrite (`build.sh --origin`), admitted only with `--allow-cleartext`.
 const ORIGIN_ASSET: &str = "assets/exact-origin.txt";
 const WORLD_SURFACE_CLASS: &str = "dev.exact.shell.ExactWorldSurface";
@@ -398,6 +406,23 @@ fn is_dex_entry(name: &str) -> bool {
         .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
 }
 
+fn is_bundled_image_asset(name: &str) -> bool {
+    let Some(rel) = name.strip_prefix(BUNDLED_ASSET_PREFIX) else {
+        return false;
+    };
+    if rel.is_empty()
+        || rel.starts_with('/')
+        || rel.contains('\\')
+        || rel
+            .split('/')
+            .any(|seg| seg.is_empty() || seg == "." || seg == ".." || seg.starts_with('.'))
+    {
+        return false;
+    }
+    let lower = rel.to_ascii_lowercase();
+    BUNDLED_IMAGE_EXTS.iter().any(|ext| lower.ends_with(ext))
+}
+
 /// Verify a hybrid or embedded-world APK end to end using live SDK tools.
 pub fn verify_hybrid_apk(options: &HybridVerifyOptions) -> Result<HybridSizes> {
     let workspace = crate::workspace()?;
@@ -442,12 +467,14 @@ pub(crate) fn verify_hybrid_with(
 
     // Stage 2: staged signed APK ZIP/ELF/DEX/shader/manifest/signature verification.
     let invalid = "hybrid APK ZIP directory is malformed; rebuild the APK";
-    let (directory, mut index, count) = directory_in_range(bytes, 4, 16).ok_or(invalid)?;
+    let (directory, mut index, count) =
+        directory_in_range(bytes, 4, HYBRID_MAX_ENTRIES).ok_or(invalid)?;
     let block = signature(bytes, index)
         .ok_or("hybrid APK signature block is missing or malformed; sign with apksigner")?;
     let payload_end = index - block;
 
     let mut seen = HashSet::with_capacity(count);
+    let mut core_entries = 0usize;
     let mut sizes = HybridSizes {
         apk: bytes.len() as u64,
         signature: block as u64,
@@ -581,11 +608,24 @@ pub(crate) fn verify_hybrid_with(
                     expected_asset_path
                 ));
             }
+            name if is_bundled_image_asset(name) => {
+                if item.data.is_empty() || item.uncompressed_len == 0 {
+                    return Err(format!("bundled image asset {name} is empty"));
+                }
+                sizes.resources += len;
+                continue;
+            }
             name => {
                 return Err(format!(
                     "unexpected hybrid APK entry {name}; remove v1 META-INF or unallowlisted assets"
                 ));
             }
+        }
+        core_entries += 1;
+        if core_entries > HYBRID_MAX_CORE_ENTRIES {
+            return Err(format!(
+                "hybrid APK has more than {HYBRID_MAX_CORE_ENTRIES} non-image entries; rebuild the APK"
+            ));
         }
     }
     if index != directory {
