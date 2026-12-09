@@ -28,6 +28,18 @@ pub(crate) struct Sdk {
 
 impl Sdk {
     pub fn resolve(workspace: &Path, needs_rust_src: bool) -> Result<Self> {
+        Self::resolve_with_platform(workspace, needs_rust_src, false)
+    }
+
+    pub fn resolve_allow_newer_platform(workspace: &Path, needs_rust_src: bool) -> Result<Self> {
+        Self::resolve_with_platform(workspace, needs_rust_src, true)
+    }
+
+    fn resolve_with_platform(
+        workspace: &Path,
+        needs_rust_src: bool,
+        allow_newer_platform: bool,
+    ) -> Result<Self> {
         let sdk = env::var_os("ANDROID_HOME")
             .or_else(|| env::var_os("ANDROID_SDK_ROOT"))
             .map(PathBuf::from)
@@ -47,12 +59,7 @@ impl Sdk {
                 sdk.display()
             )
         })?;
-        let jar = sdk.join(format!("platforms/android-{TARGET_SDK}/android.jar"));
-        if !jar.is_file() {
-            return Err(format!(
-                "Android SDK platform {TARGET_SDK} is missing; run sdkmanager 'platforms;android-{TARGET_SDK}'"
-            ));
-        }
+        let jar = resolve_platform_jar(&sdk, allow_newer_platform)?;
         let tools = sdk.join("build-tools").join(BUILD_TOOLS);
         let build_tools = format!("run sdkmanager 'build-tools;{BUILD_TOOLS}'");
         let ndk = format!("run sdkmanager 'ndk;{NDK}'");
@@ -98,6 +105,54 @@ impl Sdk {
         command.env("PATH", &self.child_path);
         command
     }
+}
+
+pub(super) fn resolve_platform_jar(sdk: &Path, allow_newer: bool) -> Result<PathBuf> {
+    let exact = sdk.join(format!("platforms/android-{TARGET_SDK}/android.jar"));
+    if exact.is_file() {
+        return Ok(exact);
+    }
+    let missing = || {
+        format!(
+            "Android SDK platform {TARGET_SDK} is missing; run sdkmanager 'platforms;android-{TARGET_SDK}'"
+        )
+    };
+    if !allow_newer {
+        return Err(missing());
+    }
+    let mut best: Option<(Vec<u32>, String, PathBuf)> = None;
+    if let Ok(entries) = fs::read_dir(sdk.join("platforms")) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(name_str) = name.to_str() else {
+                continue;
+            };
+            let Some(rest) = name_str.strip_prefix("android-") else {
+                continue;
+            };
+            let Some(mut parts) = rest
+                .split('.')
+                .map(|p| p.parse::<u32>().ok())
+                .collect::<Option<Vec<u32>>>()
+                .filter(|p| !p.is_empty() && p[0] >= TARGET_SDK)
+            else {
+                continue;
+            };
+            while parts.len() > 1 && parts.last() == Some(&0) {
+                parts.pop();
+            }
+            let candidate = entry.path().join("android.jar");
+            let key = (parts, name_str.to_owned());
+            if candidate.is_file()
+                && best.as_ref().is_none_or(|(p, n, _)| {
+                    (key.0.as_slice(), key.1.as_str()) > (p.as_slice(), n.as_str())
+                })
+            {
+                best = Some((key.0, key.1, candidate));
+            }
+        }
+    }
+    best.map(|(_, _, path)| path).ok_or_else(missing)
 }
 
 fn can_execute(path: &Path) -> bool {

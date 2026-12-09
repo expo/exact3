@@ -401,7 +401,7 @@ fn is_dex_entry(name: &str) -> bool {
 /// Verify a hybrid or embedded-world APK end to end using live SDK tools.
 pub fn verify_hybrid_apk(options: &HybridVerifyOptions) -> Result<HybridSizes> {
     let workspace = crate::workspace()?;
-    let sdk = Sdk::resolve(&workspace, false)?;
+    let sdk = Sdk::resolve_allow_newer_platform(&workspace, false)?;
     let bytes = fs::read(&options.apk)
         .map_err(|e| format!("read staged APK {}: {e}", options.apk.display()))?;
     let scratch = tempfile::tempdir().map_err(|e| format!("create verify scratch dir: {e}"))?;

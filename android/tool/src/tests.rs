@@ -248,8 +248,9 @@ fn android_piece_ceilings_are_independent() {
         // embedded HUD JNI bridge, transactional PostInbox/handleLock, controller decoding/HapticInbox and each contact's farthest pending move grow
         // android/shell (LLP 1221.000 D4.3, LLP 1225.004 D1/D4, LLP 1226.002 D3, LLP 1183.014 N6).
         // Expanded WGSL marker refusal in hybrid_verify adds +10 to android/tool (LLP 1233.000 D1.6).
+        // Hybrid SDK 37+ platform fallback in sdk.rs adds +50 to android/tool.
         ("android", 2852, false),
-        ("android/tool", 3295, false),
+        ("android/tool", 3345, false),
         ("android/hello", 85, true),
         ("android/shell", 4661, false),
     ] {
@@ -485,4 +486,43 @@ fn receiver<'a>(manifest: &'a str, class: &str) -> Result<&'a str> {
     let start = application[..name].rfind("<receiver").ok_or_else(missing)?;
     let end = start + application[start..].find("/>").ok_or_else(missing)?;
     Ok(&application[start..end])
+}
+
+#[test]
+fn sdk_platform_jar_prefers_target_sdk_and_falls_back_to_highest_newer_platform() {
+    let scratch = tempfile::tempdir().unwrap();
+    let sdk = scratch.path();
+    let make = |dir: &str| {
+        let jar = sdk.join("platforms").join(dir).join("android.jar");
+        std::fs::create_dir_all(jar.parent().unwrap()).unwrap();
+        std::fs::write(&jar, b"").unwrap();
+        jar
+    };
+    // Only older platform installed -> refused in both strict and fallback modes.
+    make("android-35");
+    for allow_newer in [false, true] {
+        let err = crate::sdk::resolve_platform_jar(sdk, allow_newer).unwrap_err();
+        assert!(err.contains("Android SDK platform 36 is missing"), "{err}");
+    }
+
+    // SDK 37.0 and 37.2 installed without 36:
+    // - Strict pin (Hello/Game builds) still refuses missing TARGET_SDK.
+    // - Hybrid verification fallback picks highest valid >= 36, ignoring non-numeric and dirs missing android.jar.
+    make("android-37.0");
+    let jar_37_2 = make("android-37.2");
+    make("android-Baklava");
+    std::fs::create_dir_all(sdk.join("platforms/android-38")).unwrap();
+    assert!(crate::sdk::resolve_platform_jar(sdk, false).is_err());
+    assert_eq!(
+        crate::sdk::resolve_platform_jar(sdk, true).unwrap(),
+        jar_37_2
+    );
+
+    // Exact TARGET_SDK (36) preferred whenever present in both modes.
+    let jar_36 = make("android-36");
+    assert_eq!(
+        crate::sdk::resolve_platform_jar(sdk, false).unwrap(),
+        jar_36
+    );
+    assert_eq!(crate::sdk::resolve_platform_jar(sdk, true).unwrap(), jar_36);
 }

@@ -286,3 +286,125 @@ fn declarative_modal_and_reset_routes_publish_and_toggle_inert_entries() {
         "reset restores home route"
     );
 }
+
+#[test]
+fn hybrid_build_script_handles_relative_out_paths_and_isolates_rustflags() {
+    use std::process::Command;
+
+    let script = include_str!("../build.sh");
+    // 1. Verify relative --out canonicalization via real /bin/sh (including spaces and symlinks).
+    let canon_snippet = script
+        .lines()
+        .skip_while(|l| !l.starts_with("out_dir=$(dirname"))
+        .take(5)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        canon_snippet.contains("cd -P --"),
+        "expected physical canonicalization in build.sh:\n{canon_snippet}"
+    );
+    let tmp = std::env::temp_dir().join(format!("exact-hybrid-out-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let spaced = tmp.join("work dir");
+    std::fs::create_dir_all(&spaced).unwrap();
+    let probe = format!(
+        "set -eu\nroot={:?}\nout_apk=\"rel/sub/app.apk\"\n{canon_snippet}\nmkdir -p \"$stage/classes\"\nprintf x > \"$stage/classes/A.class\"\n(cd \"$stage/classes\" && zip -q -r \"$stage/app-classes.jar\" .)\ntest -f \"$stage/app-classes.jar\"\nprintf '%s' \"$out_apk\"\nrm -rf \"$stage\"\n",
+        tmp.to_str().unwrap()
+    );
+    let out = Command::new("/bin/sh")
+        .arg("-c")
+        .arg(&probe)
+        .current_dir(&spaced)
+        .output()
+        .expect("run /bin/sh relative --out check");
+    let _ = std::fs::remove_dir_all(&tmp);
+    assert!(
+        out.status.success(),
+        "relative --out staging failed in spaced cwd: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let resolved = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        resolved.starts_with('/') && resolved.ends_with("/work dir/rel/sub/app.apk"),
+        "expected absolute canonical out_apk, got: {resolved}"
+    );
+
+    // 2. Verify every run_locked_cdylib_build block in build.sh runs in a subshell so exported
+    //    Android RUSTFLAGS do not leak into subsequent host cargo invocations under POSIX /bin/sh.
+    let lines: Vec<&str> = script.lines().collect();
+    let mut blocks = 0usize;
+    for (idx, line) in lines.iter().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("run_locked_cdylib_build ") {
+            blocks += 1;
+            let open = (0..idx)
+                .rev()
+                .find(|&i| lines[i].trim() == "(")
+                .expect("run_locked_cdylib_build must sit inside a (...) subshell");
+            let close = (idx + 1..lines.len())
+                .find(|&i| lines[i].trim() == ")")
+                .expect("subshell around run_locked_cdylib_build must close");
+            let body: String = lines[open..=close]
+                .iter()
+                .map(|l| {
+                    if l.trim().starts_with("run_locked_cdylib_build ") {
+                        "        run_locked_cdylib_build"
+                    } else if l.trim().starts_with("cargo build")
+                        || l.trim().starts_with("--")
+                        || l.trim().starts_with("-p ")
+                        || l.trim().starts_with("-Z ")
+                    {
+                        ""
+                    } else {
+                        *l
+                    }
+                })
+                .filter(|l| !l.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let leak_probe = format!(
+                "set -eu\nroot=/tmp\npkg=org.exact.app\nclang=fake-clang\nrustflags='-C link-arg=-Wl,--gc-sections'\nrun_locked_cdylib_build() {{ :; }}\n{body}\nprintf '%s' \"${{RUSTFLAGS:-}}\"\n"
+            );
+            let out = Command::new("/bin/sh")
+                .arg("-c")
+                .arg(&leak_probe)
+                .output()
+                .expect("run /bin/sh RUSTFLAGS leak probe");
+            assert!(
+                out.status.success(),
+                "leak probe failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert!(
+                out.stdout.is_empty(),
+                "Android RUSTFLAGS leaked out of subshell block #{blocks}: {:?}",
+                String::from_utf8_lossy(&out.stdout)
+            );
+            // W1 seeded check: removing the subshell parens leaks RUSTFLAGS into the parent shell.
+            let unisolated: String = body
+                .lines()
+                .filter(|l| {
+                    let t = l.trim();
+                    t != "(" && t != ")"
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            let seeded = format!(
+                "set -eu\nroot=/tmp\npkg=org.exact.app\nclang=fake-clang\nrustflags='-C link-arg=-Wl,--gc-sections'\nrun_locked_cdylib_build() {{ :; }}\n{unisolated}\nprintf '%s' \"${{RUSTFLAGS:-}}\"\n"
+            );
+            let seeded_out = Command::new("/bin/sh")
+                .arg("-c")
+                .arg(&seeded)
+                .output()
+                .expect("run seeded leak probe");
+            assert!(
+                !seeded_out.stdout.is_empty(),
+                "seeded unisolated export must visibly leak RUSTFLAGS"
+            );
+        }
+    }
+    assert_eq!(
+        blocks, 3,
+        "expected 3 isolated run_locked_cdylib_build subshell blocks in android/hybrid/build.sh"
+    );
+}
