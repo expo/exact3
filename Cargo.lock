@@ -1571,7 +1571,6 @@ dependencies = [
  "exact-kernel",
  "exact-num",
  "exact-plan",
- "exact-runner",
  "exact-scene",
  "exact-schema",
  "libm",

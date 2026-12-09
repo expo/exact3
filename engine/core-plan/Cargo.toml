@@ -31,7 +31,6 @@ serde_json = "1"
 [dev-dependencies]
 exact-core-fetch = { path = "../core-fetch" }
 exact-core-layout = { path = "../core-layout" }
-exact-runner = { path = "../../runner" }
 exact-core-link = { path = "../core-link" }
 exact-kernel = { path = "../../kernel" }
 contract = { path = "../../contract/cli" }
