@@ -1,0 +1,16 @@
+[package]
+name = "exact-origin-state"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Engine-independent origin collection state machine, fold/window/paging algorithms, and launch time context (LLP 1172.026.006, LLP 1230 D3)"
+publish = false
+
+[lib]
+name = "exact_origin_state"
+crate-type = ["rlib"]
+
+[dependencies]
+exact-core-eval = { path = "../core-eval" }
+exact-num = { path = "../../num" }
+exact-plan = { path = "../../plan" }

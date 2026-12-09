@@ -21,7 +21,7 @@ contract-types = { path = "../../contract/types" }
 exact-engine-api = { path = "../api" }
 exact-engine-origin = { path = "../origin" }
 exact-plan = { path = "../../plan" }
-exact-runner = { path = "../../runner" }
+exact-origin-state = { path = "../origin-state" }
 exact-store-memory = { path = "../../store/memory" }
 exact-store-file-host = { path = "../../store/file-host", features = ["observe", "powercut-native"] }
 exact-store-faults = { path = "../../store/faults" }

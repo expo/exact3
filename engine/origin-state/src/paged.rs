@@ -66,9 +66,11 @@ pub enum PageWindow {
 }
 
 /// The defect a paging check is seeded with (tests only).
-#[cfg(test)]
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+#[allow(missing_docs)]
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
-pub(crate) enum PageSeed {
+pub enum PageSeed {
     #[default]
     None,
     /// A page that edits the window shows it by folding the whole window again.
@@ -117,9 +119,9 @@ impl OriginState {
     /// writer holds the directory, so a head at the one shown is a page the store already
     /// held (a retry's answer, after a relaunch) or one a window read while it was out.
     fn page_fits(&self, head: Head) -> Result<(), &'static str> {
-        #[cfg(test)]
+        #[cfg(debug_assertions)]
         let strict = self.page_seed == PageSeed::StrictHead;
-        #[cfg(not(test))]
+        #[cfg(not(debug_assertions))]
         let strict = false;
         if self.ask != Ask::Replacing {
             Err("no page of the source's rows is out")
@@ -168,9 +170,9 @@ impl OriginState {
             PageWindow::Delta => writes.push(self.page_list()),
             _ => {}
         }
-        #[cfg(test)]
+        #[cfg(debug_assertions)]
         let strands = self.page_seed == PageSeed::Strands;
-        #[cfg(not(test))]
+        #[cfg(not(debug_assertions))]
         let strands = false;
         if more {
             // The next page is asked only now: `pending` stays set.
@@ -203,7 +205,7 @@ impl OriginState {
     /// one shared slice that no publication changes in place, so the list holds a new
     /// reference to each row shown, counted as copied, as every window publication is.
     fn page_list(&mut self) -> (SlotsId, Value) {
-        #[cfg(test)]
+        #[cfg(debug_assertions)]
         if self.page_seed == PageSeed::Refold {
             return self.refold();
         }
@@ -319,7 +321,7 @@ impl OriginState {
             };
             match at {
                 Place::At(slot) => {
-                    if !crate::compare::equivalent(&self.base.rows[slot], row) {
+                    if !exact_core_eval::equivalent(&self.base.rows[slot], row) {
                         self.base.rows[slot] = row.clone();
                         self.presented.rows[slot] = row.clone();
                         changed += 1;
@@ -380,7 +382,3 @@ impl OriginState {
         self.paged = Some(paged);
     }
 }
-
-#[cfg(test)]
-#[path = "paged_tests.rs"]
-mod tests;

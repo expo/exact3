@@ -17,5 +17,5 @@ exact-style-api = { path = "../../style/api" }
 
 [dev-dependencies]
 exact-core-plan = { path = "../../core-plan" }
-exact-runner = { path = "../../../runner" }
+exact-origin-state = { path = "../../origin-state" }
 tempfile = "3"

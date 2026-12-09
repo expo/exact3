@@ -6,9 +6,9 @@ use exact_collection_door::Write;
 use exact_collection_door::*;
 use exact_engine_api::ScrollMotion;
 use exact_engine_api::*;
+use exact_origin_state::Draws;
 use exact_plan::collection::{CollectionPlan, Declaration, Operation, WriteSite};
 use exact_plan::{asm::Asm, builder::PlanBuilder, ActionsId, Opcode, Value};
-use exact_runner::runner::Draws;
 use support::*;
 
 /// Notes with a named add that marks itself sent, an action that disarms the view's trap,
@@ -1012,7 +1012,7 @@ fn a_set_in_the_window(
     let counts = world.engine.counts();
     assert_eq!(world.press("save-renamed"), Verdict::Accepted);
     let after = world.engine.counts();
-    let moved = |c: &exact_runner::runner::OriginCounts| (c.entering, c.changed, c.leaving);
+    let moved = |c: &exact_origin_state::OriginCounts| (c.entering, c.changed, c.leaving);
     if (after.captures, moved(&after)) != (counts.captures + 1, moved(&counts)) {
         return Err(format!(
             "a set that changes nothing moved (entering, changed, leaving) from {:?} to {:?}",

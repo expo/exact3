@@ -744,68 +744,7 @@ fn names_segment(s: &str) -> bool {
     s.as_bytes().windows(NAME.len()).any(|w| w == NAME)
 }
 
-/// A plan and every code unit it can run: what a scan of its calls and commands walks
-/// whole. An ordinary plan's units are the ranges its tables name; a
-/// [`exact_plan::collection::CollectionPlan`]'s are those, then each write site's argument, which no table
-/// names. Only an origin collection's path reads a plan through it; it lives here, not
-/// in the plan crate every product compiles, and its methods are inline.
-pub trait Units {
-    /// The plan whose tables the scan reads.
-    fn plan(&self) -> &exact_plan::Plan;
-    /// Call `f` with every code unit, each a validated body.
-    fn each_unit(&self, f: &mut dyn FnMut(exact_plan::Code));
-    /// Whether the plan's resources need account classification: an admitted
-    /// collection plan's is computed once, at its first check.
-    #[inline]
-    fn needs_account_classification(&self) -> bool {
-        self.plan().needs_account_classification()
-    }
-}
-
-impl Units for exact_plan::Plan {
-    #[inline]
-    fn plan(&self) -> &exact_plan::Plan {
-        self
-    }
-    #[inline]
-    fn each_unit(&self, f: &mut dyn FnMut(exact_plan::Code)) {
-        self.each_code(f)
-    }
-}
-
-impl Units for exact_plan::collection::CollectionPlan {
-    #[inline]
-    fn plan(&self) -> &exact_plan::Plan {
-        exact_plan::collection::CollectionPlan::plan(self)
-    }
-    /// The ranges the inner plan's tables name, then each site's argument.
-    #[inline]
-    fn each_unit(&self, f: &mut dyn FnMut(exact_plan::Code)) {
-        exact_plan::collection::CollectionPlan::plan(self).each_code(f);
-        for site in &self.declaration().sites {
-            f(site.argument);
-        }
-    }
-    #[inline]
-    fn needs_account_classification(&self) -> bool {
-        exact_plan::collection::CollectionPlan::needs_account_classification(self)
-    }
-}
-
-impl<T: Units + ?Sized> Units for &T {
-    #[inline]
-    fn plan(&self) -> &exact_plan::Plan {
-        (**self).plan()
-    }
-    #[inline]
-    fn each_unit(&self, f: &mut dyn FnMut(exact_plan::Code)) {
-        (**self).each_unit(f)
-    }
-    #[inline]
-    fn needs_account_classification(&self) -> bool {
-        (**self).needs_account_classification()
-    }
-}
+pub use exact_plan::units::Units;
 
 /// [`uses`] of the plan, and what each code unit it runs calls ([`Units`]): a
 /// collection plan's write arguments too. Only the origin path reads a plan this way; an

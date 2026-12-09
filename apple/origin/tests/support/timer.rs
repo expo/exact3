@@ -195,7 +195,7 @@ fn a_timer_armed_by_the_boot_is_due_from_where_the_boot_starts() {
 /// A host that supplied the launch clock (1,000 ms at host 50,000): when the timer is due,
 /// its deadline in host time, and whether the wake at that deadline fires it.
 fn supplied_clock(seed: Option<Seed>) -> (Option<f64>, Option<f64>, Option<Value>) {
-    use exact_runner::time::{launching_with, Launch};
+    use exact_origin_state::time::{launching_with, Launch};
     let (raw, _directory) = seeded(&timed(AFTER_250), seed);
     host_clock!(now, 50_000., 50_000.);
     unsafe {
@@ -237,13 +237,13 @@ fn a_supplied_launch_clock_converts_deadlines_and_wakes_by_one_zero() {
 /// A supplied launch clock 1 ms below the clock range, opened 2 ms later, is refused by
 /// name: the boot does not restart at zero under a live clock that keeps the offset.
 fn past_the_range(seed: Option<Seed>) -> (bool, String, Option<f64>) {
-    use exact_runner::time::{launching_with, Launch};
+    use exact_origin_state::time::{launching_with, Launch};
     let (raw, _directory) = seeded(&timed(AFTER_250), seed);
     host_clock!(now, 50_000., 50_002.);
     unsafe {
         assert!(exact_origin_view_live_clock(raw, now));
         let launch = Launch {
-            clock: Some(exact_runner::MAX_CLOCK_MS - 1.),
+            clock: Some(exact_origin_state::MAX_CLOCK_MS - 1.),
             ..Launch::NONE
         };
         let root = b"/";

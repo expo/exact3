@@ -36,10 +36,12 @@ use alloc::{borrow::Cow, collections::BTreeMap, string::String, vec, vec::Vec};
 pub mod asm;
 #[cfg(not(exact_core_no_std))]
 pub mod builder;
+pub mod bytecode;
 pub mod bytes;
 mod entry;
 pub mod i18n;
 pub mod pool;
+pub mod units;
 mod unsettled;
 pub use entry::entry_identifier;
 pub use unsettled::is_literal;

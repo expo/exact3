@@ -11,7 +11,7 @@ use exact_collection_door::{
     OperationId, OriginHead, OriginRefusal, Write,
 };
 use exact_engine_origin::{field_number, port_write};
-use exact_runner::runner::{Field::Text, Point};
+use exact_origin_state::{Field::Text, Point};
 use exact_store_api::Refusal;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};

@@ -33,7 +33,7 @@ fn head(seq: u64) -> Head {
 
 /// The window at `seq` of rows 1 to `n`, answering the live read.
 fn window(r: &mut Runner<Collected>, seq: u64, n: u32) {
-    let (read, _) = collection(r).reading.expect("a read is live");
+    let (read, _) = collection(r).live_read().expect("a read is live");
     let rows = (1..=n)
         .map(|k| Value::record(vec![Value::Number(k.into()), Value::str(&format!("P{k}"))]))
         .collect();
@@ -100,7 +100,7 @@ fn check(seed: Seeded) -> Result<(), String> {
         return Err("current over rows the store may have replaced".into());
     }
     assert!(
-        collection(&mut r).reading.is_none(),
+        collection(&mut r).live_read().is_none(),
         "no window of unknown rows"
     );
     // The first window's read is out when the rows are released, and its window arrives
@@ -165,11 +165,11 @@ fn retaken(no_retake: bool) -> Result<(), String> {
     r.origin_answer(OriginAnswer::Served(Err(recovery())))
         .unwrap();
     assert!(
-        collection(&mut r).reading.is_none(),
+        collection(&mut r).live_read().is_none(),
         "nothing is read at rest"
     );
     collection(&mut r).set_viewport(480.0);
-    if collection(&mut r).reading.is_none() {
+    if collection(&mut r).live_read().is_none() {
         return Err("no read owed after a give-up".into());
     }
     window(&mut r, 2, 3);
@@ -209,7 +209,7 @@ fn failure(r: &Runner<Collected>) -> Option<&Value> {
 #[test]
 fn a_read_after_a_refused_replace_keeps_the_replace_failure() {
     let mut r = opened(Seeded::None);
-    let (read, _) = collection(&mut r).reading.expect("the first read");
+    let (read, _) = collection(&mut r).live_read().expect("the first read");
     let gave_up = Err(PortRefusal {
         code: "collection-window",
         message: "the store refused the read".into(),
@@ -299,7 +299,7 @@ fn ordered_window(
         .replace("order (id)", order);
     for n in [8, 64] {
         let mut r = collecting_from(&source, |_, _| None, Draws::Live(Box::new(|| [7; 16])));
-        collection(&mut r).window_links = Some(links);
+        collection(&mut r).set_window_links(Some(links));
         r.origin_answer(OriginAnswer::Opened(Ok(head(1)))).unwrap();
         let rows = |order: Vec<u32>| {
             order
@@ -320,7 +320,7 @@ fn ordered_window(
         };
         let offer = |r: &mut Runner<Collected>, rows| {
             let state = collection(r);
-            let (read, _) = state.reading.expect("a read is live");
+            let (read, _) = state.live_read().expect("a read is live");
             let answer = OriginAnswer::Window {
                 read,
                 rows: Ok((head(1), rows)),
@@ -329,7 +329,7 @@ fn ordered_window(
             r.origin_answer(answer).unwrap();
             Ok::<_, &'static str>(())
         };
-        let window = collection(&mut r).window;
+        let window = collection(&mut r).window_slot();
         let mut duplicates = order.clone();
         duplicates[1] = duplicates[0];
         assert!(offer(&mut r, rows(duplicates)).is_err());
@@ -340,7 +340,7 @@ fn ordered_window(
         let first = r.slots[window.0 as usize].clone();
         assert_eq!(first, Value::list(rows(order.clone())));
 
-        collection(&mut r).demand_read();
+        collection(&mut r).force_demand_read();
         let mut next = order;
         if reverse {
             next.rotate_left(1);
@@ -381,16 +381,13 @@ fn ordered_window(
 #[test]
 fn a_composite_window_publishes_all_rows_with_the_same_first_key() {
     ordered_window("order (group, id)", true, false, &WindowLinks::EXTENDED).unwrap();
-    const DOUBLE_VALIDATION: WindowLinks = WindowLinks {
-        validate: |state, rows| {
-            let validate = WindowLinks::EXTENDED.validate;
-            validate(state, rows)?;
-            validate(state, rows)
-        },
-        ..WindowLinks::EXTENDED
-    };
     assert_eq!(
-        ordered_window("order (group, id)", true, false, &DOUBLE_VALIDATION),
+        ordered_window(
+            "order (group, id)",
+            true,
+            false,
+            &WindowLinks::DOUBLE_VALIDATION
+        ),
         Err("a window must validate each incoming row once")
     );
 }
@@ -400,16 +397,8 @@ fn a_served_window_publishes_rows_in_reply_order() {
     for composite in [false, true] {
         ordered_window("order served", composite, true, &WindowLinks::EXTENDED).unwrap();
     }
-    const DOUBLE_DIFF: WindowLinks = WindowLinks {
-        base: |state, rows| {
-            let base = WindowLinks::EXTENDED.base;
-            drop(base(state, rows));
-            base(state, rows)
-        },
-        ..WindowLinks::EXTENDED
-    };
     assert_eq!(
-        ordered_window("order served", true, true, &DOUBLE_DIFF),
+        ordered_window("order served", true, true, &WindowLinks::DOUBLE_DIFF),
         Err("a window must diff each old and incoming row once")
     );
 }

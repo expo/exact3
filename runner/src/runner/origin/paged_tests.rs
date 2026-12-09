@@ -56,11 +56,11 @@ fn opened(
         Draws::Live(Box::new(|| [7; 16])),
     );
     let state = collection(&mut r);
-    state.page_links = Some(&PageLinks::PAGED);
+    state.set_page_links(Some(&PageLinks::PAGED));
     if served {
-        state.window_links = Some(&WindowLinks::EXTENDED);
+        state.set_window_links(Some(&WindowLinks::EXTENDED));
     }
-    state.limit = limit;
+    state.set_limit(limit);
     state.page_seed = seed;
     r.origin_answer(OriginAnswer::Opened(Ok(head(seq))))
         .unwrap();
@@ -69,7 +69,7 @@ fn opened(
 }
 
 fn window(r: &mut Runner<Collected>, seq: u64, shown: Vec<Value>) {
-    let (read, _) = collection(r).reading.expect("a read is live");
+    let (read, _) = collection(r).live_read().expect("a read is live");
     let rows = Ok((head(seq), shown));
     r.origin_answer(OriginAnswer::Window { read, rows })
         .unwrap();
@@ -89,17 +89,17 @@ fn page(r: &mut Runner<Collected>, seq: u64, more: bool, rows: Vec<Value>) -> Re
 }
 
 fn flag(r: &mut Runner<Collected>, slot: fn(&Declaration) -> SlotsId) -> bool {
-    let slot = slot(&collection(r).declaration);
+    let slot = slot(collection(r).declaration());
     r.slots[slot.0 as usize] == Value::Bool(true)
 }
 
 fn failed(r: &mut Runner<Collected>) -> bool {
-    let slot = collection(r).declaration.failure;
+    let slot = collection(r).declaration().failure;
     !matches!(r.slots[slot.0 as usize], Value::Option(None))
 }
 
 fn shown(r: &mut Runner<Collected>) -> Vec<u32> {
-    let slot = collection(r).window;
+    let slot = collection(r).window_slot();
     let Value::List(items) = &r.slots[slot.0 as usize] else {
         panic!("a list");
     };
@@ -114,7 +114,7 @@ fn shown(r: &mut Runner<Collected>) -> Vec<u32> {
 /// The load settled with no read: not pending, current, no failure, nothing asked.
 fn settled(r: &mut Runner<Collected>, reads: usize, when: &str) -> Result<(), String> {
     let state = collection(r);
-    let (live, counted) = (state.reading.is_some(), state.counts().reads);
+    let (live, counted) = (state.live_read().is_some(), state.counts().reads);
     match (flag(r, |d| d.pending), flag(r, |d| d.current), failed(r)) {
         (false, true, false) if !live && counted == reads => Ok(()),
         other => Err(format!(
@@ -134,7 +134,7 @@ fn head_shown(seed: PageSeed) -> Result<(), String> {
         // (b) A relaunch over page one of a load: page one again, then page two.
         let mut r = opened(served, 16, 1, rows(1..=3), seed);
         page(&mut r, 1, true, rows(1..=3))?;
-        if !flag(&mut r, |d| d.pending) || collection(&mut r).ask != Ask::Out {
+        if !flag(&mut r, |d| d.pending) || !collection(&mut r).ask_is_out() {
             return Err("page one's retry did not ask page two".into());
         }
         page(&mut r, 2, false, rows(4..=5))?;
@@ -143,7 +143,7 @@ fn head_shown(seed: PageSeed) -> Result<(), String> {
         // (c) A window read while the page is out shows it before its answer.
         let mut r = opened(served, 16, 1, rows(1..=3), seed);
         r.origin_answer(OriginAnswer::Sourced).unwrap();
-        collection(&mut r).demand_read();
+        collection(&mut r).force_demand_read();
         window(&mut r, 2, rows(1..=5));
         let answer = OriginAnswer::Paged {
             head: head(2),
@@ -182,8 +182,8 @@ fn current_stands(seed: PageSeed) -> Result<(), String> {
         Draws::Live(Box::new(|| [7; 16])),
     );
     let state = collection(&mut r);
-    state.page_links = Some(&PageLinks::PAGED);
-    state.window_links = Some(&WindowLinks::EXTENDED);
+    state.set_page_links(Some(&PageLinks::PAGED));
+    state.set_window_links(Some(&WindowLinks::EXTENDED));
     state.page_seed = seed;
     r.origin_answer(OriginAnswer::Opened(Ok(head(0)))).unwrap();
     r.origin_answer(OriginAnswer::Sourced).unwrap();
@@ -237,7 +237,7 @@ fn reload_reads(seed: PageSeed) -> Result<(), String> {
     }
     r.origin_answer(OriginAnswer::Sourced).unwrap();
     r.origin_answer(OriginAnswer::Served(Ok(head(3)))).unwrap();
-    if collection(&mut r).reading.is_none() {
+    if collection(&mut r).live_read().is_none() {
         return Err("the reload's final page asked no read".into());
     }
     if flag(&mut r, |d| d.current) {
@@ -266,7 +266,7 @@ fn one_page(served: bool, limit: usize, page_rows: Vec<Value>, seed: PageSeed) -
     let before = collection(&mut r).counts();
     page(&mut r, 2, true, page_rows).unwrap();
     let after = collection(&mut r).counts();
-    assert!(collection(&mut r).reading.is_none(), "no read");
+    assert!(collection(&mut r).live_read().is_none(), "no read");
     OriginCounts {
         reads: after.reads - before.reads,
         copied: after.copied - before.copied,

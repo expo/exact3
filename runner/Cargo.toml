@@ -22,6 +22,7 @@ state-schema = []
 dev-authority = []
 
 [dependencies]
+exact-core-eval = { path = "../engine/core-eval" }
 exact-data-seam = { path = "../data/seam" }
 exact-grants = { path = "../grants" }
 exact-js-value = { path = "../js/value" }
@@ -30,6 +31,7 @@ exact-kernel = { path = "../kernel" }
 exact-model = { path = "../model" }
 exact-motion = { path = "../motion" }
 exact-num = { path = "../num" }
+exact-origin-state = { path = "../engine/origin-state" }
 exact-stdlib = { path = "../engine/stdlib" }
 exact-plan = { path = "../plan" }
 exact-route = { path = "../route" }

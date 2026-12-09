@@ -19,8 +19,9 @@ exact-core-engine = { path = "../core-engine" }
 exact-core-eval = { path = "../core-eval" }
 exact-core-fetch = { path = "../core-fetch" }
 exact-core-plan = { path = "../core-plan" }
+exact-data-seam = { path = "../../data/seam" }
 exact-location = { path = "../../location" }
-exact-runner = { path = "../../runner" }
+exact-origin-state = { path = "../origin-state" }
 exact-plan = { path = "../../plan" }
 exact-scene = { path = "../../scene", features = ["kernel"] }
 exact-style-api = { path = "../style/api" }

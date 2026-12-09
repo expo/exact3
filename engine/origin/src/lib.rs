@@ -23,21 +23,22 @@ use exact_collection_door::{
 };
 use exact_core_engine::{Capability as CoreCapability, CoreEngine, HostInputs};
 use exact_core_plan::{Links, StyleColumn};
+use exact_data_seam::{FailureKind as RunnerFailure, Outcome, Response};
 use exact_engine_api::reply_authority::{ReplyEpoch, ReplyStamp};
 use exact_engine_api::*;
+use exact_origin_state::{
+    DrawRefusal, Field, Head, Op, OriginAnswer, OriginCounts, OriginState, OriginWork, Point,
+    PortRefusal, ProjectedOrderLinks, RecordedDraw, WindowLinks, RECOVERY,
+};
 use exact_plan::collection::{Admission, CollectionPlan, Declaration, SERVED};
 use exact_plan::{Code, Opcode, Plan, SlotsId, SlotsRow, TypeKind, TypesId, TypesRow, Value};
-use exact_runner::runner::{
-    DrawRefusal, Draws, Field, Head, Op, OriginAnswer, OriginCounts, OriginState, OriginWork,
-    Point, PortRefusal, ProjectedOrderLinks, RecordedDraw, WindowLinks, RECOVERY,
-};
-use exact_runner::{FailureKind as RunnerFailure, Outcome, Response};
 use std::cell::{Ref, RefCell, RefMut};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
 pub use catalog::{catalog, descriptor, shape_id};
-pub use exact_runner::runner::notebook_write_stamps;
+pub use exact_origin_state::Draws;
+pub use exact_plan::collection::notebook_write_stamps;
 pub use links::{
     development_plan, reads_elapsed_clock, reads_wall_clock, ClockEntries, CollectionLinks,
     SelectedCollection,
@@ -196,7 +197,7 @@ struct Pending {
     key_index: usize,
     window_links: Option<&'static WindowLinks>,
     projected: Option<(usize, bool, &'static ProjectedOrderLinks)>,
-    paging: Option<&'static exact_runner::runner::PageLinks>,
+    paging: Option<&'static exact_origin_state::PageLinks>,
     capture: hook::CaptureFn,
     sets: BTreeMap<usize, Vec<u32>>,
     epoch: u64,
@@ -490,9 +491,9 @@ impl Collecting {
     }
 
     /// Current wall-clock host facts (`epoch_at_zero`, `utc_offset`).
-    pub fn wall_time(&self) -> exact_runner::time::WallTime {
+    pub fn wall_time(&self) -> exact_origin_state::time::WallTime {
         let (epoch_at_zero, utc_offset) = self.engine.wall_time();
-        exact_runner::time::WallTime {
+        exact_origin_state::time::WallTime {
             epoch_at_zero,
             utc_offset,
         }
@@ -893,16 +894,16 @@ impl Collecting {
 
     fn open_selected(&mut self, url: &str) -> Result<String, Refusal> {
         if !self.engine.is_open() {
-            let start = exact_runner::time::launch_clock();
-            let start = if start.is_finite() && (0.0..=exact_runner::MAX_CLOCK_MS).contains(&start)
-            {
-                start
-            } else {
-                0.0
-            };
+            let start = exact_origin_state::time::launch_clock();
+            let start =
+                if start.is_finite() && (0.0..=exact_origin_state::MAX_CLOCK_MS).contains(&start) {
+                    start
+                } else {
+                    0.0
+                };
             self.engine.set_boot_clock(start);
-            let wall = exact_runner::time::launch_time();
-            let place = exact_runner::time::launch_place();
+            let wall = exact_origin_state::time::launch_time();
+            let place = exact_origin_state::time::launch_place();
             if wall != Default::default() || place.is_some() {
                 self.engine.update_host_facts(|facts| {
                     facts.epoch_at_zero = wall.epoch_at_zero;

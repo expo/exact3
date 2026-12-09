@@ -21,8 +21,8 @@ exact-collection-door = { path = "../../engine/api/collections" }
 exact-engine-api = { path = "../../engine/api", features = ["kernel"] }
 exact-engine-origin = { path = "../../engine/origin" }
 exact-origin-start = { path = "../../engine/origin-start" }
+exact-origin-state = { path = "../../engine/origin-state" }
 exact-plan = { path = "../../plan" }
-exact-runner = { path = "../../runner" }
 exact-store-file-host = { path = "../../store/file-host" }
 exact-partition-writer = { path = "../../engine/partition-writer" }
 exact-store-api = { path = "../../store/api" }

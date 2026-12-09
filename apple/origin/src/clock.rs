@@ -1,8 +1,8 @@
 //! Clock open entries selected from the product's plan.
 use exact_engine_api::{Engine, Verdict};
 use exact_engine_origin::Collecting;
-use exact_runner::time::{extending_launch, Launch, WallTime};
-use exact_runner::MAX_CLOCK_MS;
+use exact_origin_state::time::{extending_launch, Launch, WallTime};
+use exact_origin_state::MAX_CLOCK_MS;
 #[cfg(any(test, not(feature = "timer")))]
 use std::time::Instant;
 use std::time::{SystemTime, UNIX_EPOCH};

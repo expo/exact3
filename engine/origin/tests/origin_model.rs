@@ -24,7 +24,7 @@ use exact_collection_door::Write;
 use exact_collection_door::*;
 use exact_engine_api::*;
 use exact_engine_origin::{field_number, CollectionCapability};
-use exact_runner::runner::Draws;
+use exact_origin_state::Draws;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;

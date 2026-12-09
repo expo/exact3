@@ -17,9 +17,9 @@ exact-collection-api = { path = "../../store/collection-api" }
 exact-engine-api = { path = "../../engine/api" }
 exact-engine-origin = { path = "../../engine/origin" }
 exact-origin-start = { path = "../../engine/origin-start" }
+exact-origin-state = { path = "../../engine/origin-state" }
 exact-partition-writer = { path = "../../engine/partition-writer" }
 exact-plan = { path = "../../plan" }
-exact-runner = { path = "../../runner" }
 exact-secrets = { path = "../../secrets" }
 exact-store-api = { path = "../../store/api" }
 exact-store-file-host = { path = "../../store/file-host" }
@@ -29,6 +29,7 @@ url = "2"
 [dev-dependencies]
 contract = { path = "../../contract/cli" }
 exact-auth-test-idp = { path = "../test-idp" }
+exact-data-seam = { path = "../../data/seam" }
 serde_json = "1"
 tempfile = "3"
 ureq = { version = "=3.4.0", default-features = false }

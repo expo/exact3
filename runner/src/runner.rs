@@ -660,7 +660,16 @@ pub struct Runner<D: DataSource> {
 /// timer); older ones are dropped, and `logs` reports where its window starts.
 pub const JOURNAL_RING: usize = 4096;
 /// Largest accepted clock value: JavaScript's exact integer domain in ms.
-pub const MAX_CLOCK_MS: f64 = 9_007_199_254_740_991.0;
+pub use exact_origin_state::MAX_CLOCK_MS;
+
+impl From<exact_origin_state::time::TimeError> for RunnerError {
+    fn from(error: exact_origin_state::time::TimeError) -> Self {
+        match error {
+            exact_origin_state::time::TimeError::InvalidTime => RunnerError::InvalidTime,
+            exact_origin_state::time::TimeError::InvalidPlace => RunnerError::InvalidPlace,
+        }
+    }
+}
 
 /// Maximum timer commits one call to [`Runner::advance_timed`] may perform.
 pub const TIMER_FIRE_LIMIT: usize = 4096;

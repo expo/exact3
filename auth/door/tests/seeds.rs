@@ -430,7 +430,7 @@ fn sealed_not_planted(carried: Option<String>, planted: &str) -> Result<(), Stri
 #[test]
 fn seeded_a_source_that_reads_the_runner_store_sends_its_value() {
     let planted = "planted-0123456789abcdef";
-    let store = exact_runner::Store::new(
+    let store = exact_data_seam::Store::new(
         &format!("secret.keep {SECRET}"),
         [(SECRET.to_owned(), planted.as_bytes().to_vec())],
     );

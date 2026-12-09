@@ -27,7 +27,7 @@ fn input(n: usize) -> Vec<u8> {
 
 fn origin() -> Origin {
     let mut next = 0u8;
-    let draws = exact_runner::runner::Draws::Live(Box::new(move || {
+    let draws = exact_origin_state::Draws::Live(Box::new(move || {
         next = next.wrapping_add(1);
         [next; 16]
     }));

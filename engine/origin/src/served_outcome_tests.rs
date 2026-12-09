@@ -9,8 +9,8 @@ use super::development_tests::{compiled_from, mapped_at, present};
 use super::served::Seed;
 use super::served_tests::PRODUCTS;
 use super::*;
-use exact_runner::failure::FailureCode;
-use exact_runner::DataError;
+use exact_data_seam::failure::FailureCode;
+use exact_data_seam::DataError;
 
 fn origin() -> Origin {
     Origin {
@@ -256,7 +256,7 @@ fn failure_codes_and_reasons_equal_the_ordinary_roads() {
                 Ok(outcome) => outcome,
                 Err(why) => panic!("{name}: {why}"),
             };
-            match exact_runner::runner::decode_source_reply(plan, ty, "products", outcome) {
+            match exact_data_seam::decode_source_reply(plan, ty, "products", outcome) {
                 Err(DataError::Failed(code, _, reason)) => (code.name().to_owned(), reason),
                 other => panic!("{name}: the ordinary road refuses it: {other:?}"),
             }
@@ -785,7 +785,7 @@ fn flat_non_key_kind_refusal_keeps_the_ordinary_data_error() {
         let ty = plan.sources[fetch.source.0 as usize].ty;
         let outcome = http(ok(body)).unwrap();
         let Err(DataError::Failed(code, message, reason)) =
-            exact_runner::runner::decode_reply_of(plan, fetch, ty, "products", outcome)
+            exact_data_seam::decode_reply_of(plan, fetch, ty, "products", outcome)
         else {
             panic!("the ordinary road refuses the reply");
         };

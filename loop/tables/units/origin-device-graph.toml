@@ -22,7 +22,6 @@ paths = [
     "engine/origin/tests/device_graph.rs",
     "engine/origin-start/Cargo.toml",
     "engine/partition-writer/Cargo.toml",
-    "runner/Cargo.toml",
     "scene/Cargo.toml",
 ]
 

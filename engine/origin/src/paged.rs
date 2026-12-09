@@ -14,16 +14,16 @@
 use super::*;
 use exact_collection_door::{PageAck, PageCommit, PageRefused};
 use exact_core_fetch::{PageFailure, PageReply};
+use exact_data_seam::failure::FailureCode;
 use exact_plan::collection::Paging;
-use exact_runner::failure::FailureCode;
 use served::{Decoded, Served};
 use std::collections::HashSet;
 
 /// The entries a paged served collection links.
 pub struct PagingLinks {
     pub(crate) read: PagedPlan,
-    pub(crate) runner: &'static exact_runner::runner::PageLinks,
-    pub(crate) open: fn(&Paging, &exact_runner::Request, &'static PagingLinks) -> PageSlot,
+    pub(crate) runner: &'static exact_origin_state::PageLinks,
+    pub(crate) open: fn(&Paging, &exact_data_seam::Request, &'static PagingLinks) -> PageSlot,
     pub(crate) reply: fn(&mut Served, Reply) -> Result<Vec<Row>, PortRefusal>,
     /// The page decoder: by field names, or, for a product that maps fields, at their
     /// pointers.
@@ -63,7 +63,7 @@ impl PagingLinks {
     /// The product entry for a paged served collection.
     pub const PAGED: Self = Self {
         read: CollectionPlan::decode_paged,
-        runner: &exact_runner::runner::PageLinks::PAGED,
+        runner: &exact_origin_state::PageLinks::PAGED,
         open: PageLoop::open,
         reply: page_rows,
         decode: |plan, row, ty, _, paging, reply| {
@@ -164,7 +164,7 @@ pub struct PageLoop {
     paging: Paging,
     /// The first request: every next page is asked with its method and headers, and stays
     /// on its origin.
-    first: exact_runner::Request,
+    first: exact_data_seam::Request,
     /// The URL of the page asked last.
     current: String,
     /// The page asked, released or committing, from 1.
@@ -192,7 +192,7 @@ pub struct PageLoop {
 impl PageLoop {
     fn open(
         paging: &Paging,
-        first: &exact_runner::Request,
+        first: &exact_data_seam::Request,
         links: &'static PagingLinks,
     ) -> PageSlot {
         // A `Link` names a place as it resolves it: the first URL is held in that form, so
@@ -248,7 +248,7 @@ fn failure(served: &Served, reason: &str, what: &str) -> PortRefusal {
 
 /// The reply's successful HTTP response, or the refusal the ordinary declared source
 /// gives any other outcome.
-fn response(served: &Served, reply: Reply) -> Result<exact_runner::Response, PortRefusal> {
+fn response(served: &Served, reply: Reply) -> Result<exact_data_seam::Response, PortRefusal> {
     let outcome = http(reply).map_err(|why| refusal(FailureCode::Error.name(), &why, ""))?;
     match outcome {
         Outcome::Response(response) if (200..300).contains(&response.status) => Ok(response),
@@ -261,11 +261,10 @@ fn response(served: &Served, reply: Reply) -> Result<exact_runner::Response, Por
 fn ordinary(served: &Served, outcome: Outcome) -> PortRefusal {
     let plan = &served.decoding;
     let fetch = &plan.fetches[served.row.0 as usize];
-    let decoded =
-        exact_runner::runner::decode_reply_of(plan, fetch, served.ty, &served.source, outcome);
+    let decoded = exact_data_seam::decode_reply_of(plan, fetch, served.ty, &served.source, outcome);
     decoded.map_or_else(
         |why| match why {
-            exact_runner::DataError::Failed(code, message, reason) => PortRefusal {
+            exact_data_seam::DataError::Failed(code, message, reason) => PortRefusal {
                 code: code.name(),
                 message,
                 reason,
@@ -404,7 +403,7 @@ fn release(served: &mut Served, rows: Vec<Row>) -> CollectionOp {
             page.counts.requests += 1;
             page.counts.minted();
             page.current = url.clone();
-            served.request = Some(exact_runner::Request {
+            served.request = Some(exact_data_seam::Request {
                 url,
                 ..page.first.clone()
             });
@@ -498,7 +497,7 @@ fn settle(served: &mut Served) {
     page.current = url.clone();
     page.counts.requests += 1;
     page.counts.minted();
-    served.request = Some(exact_runner::Request {
+    served.request = Some(exact_data_seam::Request {
         url,
         ..page.first.clone()
     });

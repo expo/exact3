@@ -122,6 +122,7 @@ paths = [
     "engine/cost/Cargo.toml",
     "engine/js-carrier/Cargo.toml",
     "engine/origin-start/Cargo.toml",
+    "engine/origin-state/Cargo.toml",
     "engine/partition-writer/Cargo.toml",
     "engine/slice/Cargo.toml",
     "engine/stdlib/Cargo.toml",

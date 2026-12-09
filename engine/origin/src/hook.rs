@@ -2,8 +2,8 @@
 use exact_core_engine::ActionHook;
 use exact_core_eval::{ResourcePart, Scope, Step, Trap};
 use exact_engine_api::Ticket;
+use exact_origin_state::OriginState;
 use exact_plan::{ActionsId, Plan, SlotsId, StrId, Value};
-use exact_runner::runner::OriginState;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 

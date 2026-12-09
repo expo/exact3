@@ -8,7 +8,7 @@
 //!
 //! The projected fold is a separate link target.
 use super::{ProjectedOrderLinks, RowKey, MAX_WINDOW};
-use crate::compare::{equivalent, same};
+use exact_core_eval::{equivalent, same};
 use exact_plan::{Items, Value};
 use std::cell::RefCell;
 use std::cmp::Ordering;

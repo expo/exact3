@@ -346,7 +346,7 @@ fn compare_reply_status<D: DataSource>(status: &ReplyStatus, runner: &Runner<D>)
 impl<D: DataSource> Runner<D> {
     #[inline(always)]
     pub(crate) fn projection_reads(&self) -> Option<&ProjectionReads> {
-        self.origin()?.projection_reads.as_deref()
+        self.origin()?.projection_reads_ref::<ProjectionReads>()
     }
 
     /// The selected reply inputs, for a plan with a resource or mutation whose status a
@@ -542,8 +542,7 @@ impl<D: DataSource> Runner<D> {
     #[doc(hidden)]
     pub fn origin_reply_changed(&mut self) -> bool {
         let state = self.origin_mut().expect("an origin collects this reply");
-        state.refused_publication = false;
-        !state.owed.is_empty()
+        state.clear_refused_publication()
     }
 }
 

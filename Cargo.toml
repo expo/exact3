@@ -162,6 +162,7 @@ members = [
     "engine/origin/development",
     "engine/partition-writer",
     "engine/origin-start",
+    "engine/origin-state",
     "store/collection-host",
     "store/conformance",
     "store/faults",

@@ -292,7 +292,7 @@ fn shares_rows(
     // Nothing changed between the runs: every row is one object in both, "a" too, which
     // a set changed.
     for (a, b) in run.rows.iter().zip(&folded.rows) {
-        if !crate::compare::same(a, b) {
+        if !exact_core_eval::same(a, b) {
             return Err(format!("{} is two objects", s.key_of(a)));
         }
     }

@@ -550,6 +550,10 @@ path = "engine/js-carrier"
 owner = "engine"
 
 [[owner]]
+path = "engine/origin-state"
+owner = "engine"
+
+[[owner]]
 path = "loop/tests/defects_census"
 owner = "loop"
 

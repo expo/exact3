@@ -16,24 +16,9 @@
 //! [`shared`] matches two lists by [`same`]: what a new answer kept of the
 //! previous one, so the work of a live insert follows what changed.
 
-use exact_plan::{Items, Value};
+pub use exact_core_eval::same;
+use exact_plan::Value;
 use std::rc::Rc;
-
-/// Whether `a` and `b` are the same object: equal scalars (numbers by bits),
-/// or one shared allocation.
-pub fn same(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Number(a), Value::Number(b)) => a.to_bits() == b.to_bits(),
-        (Value::Bool(a), Value::Bool(b)) => a == b,
-        (Value::Unit, Value::Unit) | (Value::Option(None), Value::Option(None)) => true,
-        (exact_plan::str_value!(), _) => Value::same_str(a, b),
-        (Value::List(a), Value::List(b)) | (Value::Record(a), Value::Record(b)) => {
-            Items::ptr_eq(a, b)
-        }
-        (Value::Option(Some(a)), Value::Option(Some(b))) => Rc::ptr_eq(a, b),
-        _ => false,
-    }
-}
 
 /// Where a new list's items are the same objects as an old list's: a common
 /// prefix and suffix, and between them, for each new item, the old position

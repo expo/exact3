@@ -66,7 +66,7 @@ impl<D: DataSource> Runner<D> {
         };
         if let Err(error) = time.validate() {
             self.log(format!("time refused: {error:?}"));
-            return Err(error);
+            return Err(error.into());
         }
         // A clock that drifts by less than a second is the same fact.
         if (time.epoch_at_zero - self.time.epoch_at_zero).abs() < 1000.0
@@ -125,7 +125,7 @@ impl<D: DataSource> Runner<D> {
         };
         if let Err(error) = place.validate() {
             self.log(format!("place refused: {error:?}"));
-            return Err(error);
+            return Err(error.into());
         }
         self.replace_fact(
             |r| &mut r.place,

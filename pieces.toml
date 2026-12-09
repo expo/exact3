@@ -401,6 +401,7 @@ grow = [
   [839, "Add terminal plan reload state carry, live ticket drain, and queued-work keydown detection across core-data, core-plan, and core-engine (LLP 1211.003)."],
   [126, "Extend EXGL v3 with per-run color and paint-only text-decoration forwarding, map portable generic font families and italic, and wire flex intrinsic size keywords in engine/core and engine/core-layout (LLP 1186.003)."],
   [262, "Share Tier-2 promotion predicate in engine/core-link (P11), wire Contract multi-run inline paragraphs and intrinsic sizing keywords through CoreSession/CoreLayoutDriver/CoreEngine, and fix implied start.weight resolution (LLP 1186.003, LLP 1186.005)."],
+  [13, "Relocate pure no_std Value::same helper from runner/src/compare.rs into engine/core-eval and re-export Draws in engine/origin (LLP 1230 D1, D3)."],
 ]
 
 [[piece]]
@@ -1311,3 +1312,10 @@ check = "cargo test --manifest-path game/Cargo.toml -p exact-game-storm"
 seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-storm seeded_"
 interface = "game/fixtures/storm/src/lib.rs"
 ceiling = 1600
+
+[[piece]]
+path = "engine/origin-state"
+check = "cargo test -p exact-origin-state"
+seeded = "cargo test -p exact-origin-state seeded_"
+interface = "engine/origin-state/src/lib.rs"
+ceiling = 3200
