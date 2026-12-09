@@ -43,10 +43,6 @@ fn main() {
             "notes",
             contract::compile_path(std::path::Path::new(notes)).unwrap(),
         ),
-        (
-            "notes",
-            contract::compile_path(std::path::Path::new(notes)).unwrap(),
-        ),
     ];
     for (name, plan) in plans {
         fs::write(output.join(format!("{name}.plan")), plan.encode()).unwrap();

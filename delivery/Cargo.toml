@@ -21,9 +21,9 @@ tempfile = "3"
 ring = { version = "0.17", features = ["wasm32_unknown_unknown_js"] }
 
 [dev-dependencies]
-oxc_allocator = "=0.154.0"
-oxc_parser = "=0.154.0"
-oxc_span = "=0.154.0"
+oxc_allocator.workspace = true
+oxc_parser.workspace = true
+oxc_span.workspace = true
 ring = "0.17"
 
 [target.'cfg(unix)'.dependencies]

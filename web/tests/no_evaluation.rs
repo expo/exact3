@@ -187,7 +187,11 @@ fn script_evaluations(name: &str, text: &str, module: bool) -> Result<Vec<String
             }
             AstKind::ComputedMemberExpression(member) => {
                 is_global(&member.object)
-                    && matches!(&member.expression, Expression::StringLiteral(s) if EVALUATORS.contains(&s.value.as_str()))
+                    && matches!(
+                        &member.expression,
+                        Expression::StringLiteral(s)
+                            if s.value.as_str().is_some_and(|v| EVALUATORS.contains(&v))
+                    )
             }
             _ => false,
         };

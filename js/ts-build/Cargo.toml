@@ -10,11 +10,11 @@ description = "Native TypeScript type-checking, bundling, and origin-aware admis
 exact-js-admit = { path = "../admit" }
 exact-js-ibex-compile = { path = "../ibex-compile" }
 exact-js-prelude = { path = "../prelude" }
-oxc_allocator = "=0.154.0"
-oxc_ast = "=0.154.0"
-oxc_ast_visit = "=0.154.0"
-oxc_parser = "=0.154.0"
-oxc_span = "=0.154.0"
+oxc_allocator.workspace = true
+oxc_ast.workspace = true
+oxc_ast_visit.workspace = true
+oxc_parser.workspace = true
+oxc_span.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

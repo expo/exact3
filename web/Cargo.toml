@@ -29,11 +29,11 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 base64 = "0.22"
-oxc_allocator = "=0.154.0"
-oxc_ast = "=0.154.0"
-oxc_parser = "=0.154.0"
-oxc_semantic = "=0.154.0"
-oxc_span = "=0.154.0"
+oxc_allocator.workspace = true
+oxc_ast.workspace = true
+oxc_parser.workspace = true
+oxc_semantic.workspace = true
+oxc_span.workspace = true
 brotlic = "0.8.4"
 cssparser = { version = "0.37.0", default-features = false }
 exact-session-host = { path = "../session/host" }

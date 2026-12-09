@@ -159,12 +159,12 @@ pub fn entry_source(
         }
         let literal = match var.declarations.as_slice() {
             [d] if var.kind.is_const() => match &d.init {
-                Some(Expression::StringLiteral(s)) => Some(s.value.as_str()),
+                Some(Expression::StringLiteral(s)) => s.value.as_str(),
                 Some(Expression::TemplateLiteral(t)) if t.expressions.is_empty() => t
                     .quasis
                     .first()
                     .and_then(|q| q.value.cooked.as_ref())
-                    .map(|s| s.as_str()),
+                    .and_then(|s| s.as_str()),
                 _ => None,
             },
             _ => None,

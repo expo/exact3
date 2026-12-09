@@ -804,12 +804,12 @@ mod tests {
         const IMPORTS: [(&str, &str); 8] = [
             ("readText", "clipboard"),
             ("startAudioRecording", "media"),
-            ("playPattern", "haptics"),
-            ("getCurrentPosition", "location"),
-            ("listEvents", "calendar"),
+            ("getInfo", "device"),
+            ("dismiss", "keyboard"),
+            ("pickMedia", "photos"),
             ("authenticate", "local-auth"),
             ("scheduleLocal", "notifications"),
-            ("status", "tracking-consent"),
+            ("deletePartition", "webview"),
         ];
         let root = crate::root::sdk_root()
             .join("apps/hello")
@@ -849,7 +849,7 @@ mod tests {
             let registry = crate::resolve::pinned_declarations();
             loader
                 .declaration_files
-                .read_at(&registry, &registry.join("alarms.json"))
+                .read_at(&registry, &registry.join("background.json"))
                 .unwrap();
             assert_eq!(
                 bound(loader.declaration_files.opens, named),

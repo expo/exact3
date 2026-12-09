@@ -240,6 +240,12 @@ ibex-standalone = { git = "https://github.com/expo/ibex3", rev = "84731040bbac56
 ibex-ts = { git = "https://github.com/expo/ibex3", rev = "84731040bbac56eac715c5e366b5ca2acb3912d1" }
 ibex-value = { git = "https://github.com/expo/ibex3", rev = "84731040bbac56eac715c5e366b5ca2acb3912d1" }
 ibex-vm = { git = "https://github.com/expo/ibex3", rev = "84731040bbac56eac715c5e366b5ca2acb3912d1" }
+oxc_allocator = "=0.158.0"
+oxc_ast = "=0.158.0"
+oxc_ast_visit = "=0.158.0"
+oxc_parser = "=0.158.0"
+oxc_semantic = "=0.158.0"
+oxc_span = "=0.158.0"
 
 # Taffy 0.14.0 with this repository's patches, listed in
 # vendor/taffy/EXACT-PATCHES.md.

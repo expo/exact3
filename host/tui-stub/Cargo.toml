@@ -78,10 +78,10 @@ serde_json = { version = "1", optional = true }
 contract = { path = "../../contract/cli", optional = true }
 ibex-compile = { workspace = true, optional = true }
 sha2 = { version = "0.10", optional = true }
-oxc_allocator = { version = "0.158", optional = true }
-oxc_ast = { version = "0.158", optional = true }
-oxc_parser = { version = "0.158", optional = true }
-oxc_span = { version = "0.158", optional = true }
+oxc_allocator = { workspace = true, optional = true }
+oxc_ast = { workspace = true, optional = true }
+oxc_parser = { workspace = true, optional = true }
+oxc_span = { workspace = true, optional = true }
 
 [dev-dependencies]
 exact-terminal = { path = "../terminal", features = ["dynamic-links", "vt", "markdown", "png-images", "kernel-override"] }

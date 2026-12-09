@@ -235,16 +235,17 @@ impl<'a> Visit<'a> for IntlVisitor {
             return;
         }
         if let Expression::StringLiteral(lit) = it.expression.get_inner_expression() {
-            let prop = lit.value.as_str();
-            if is_intl_member_method(prop)
-                || (prop == "Intl"
-                    && matches!(
-                        it.object.get_inner_expression(),
-                        Expression::Identifier(id) if id.name == "globalThis"
-                    ))
-            {
-                self.found = true;
-                return;
+            if let Some(prop) = lit.value.as_str() {
+                if is_intl_member_method(prop)
+                    || (prop == "Intl"
+                        && matches!(
+                            it.object.get_inner_expression(),
+                            Expression::Identifier(id) if id.name == "globalThis"
+                        ))
+                {
+                    self.found = true;
+                    return;
+                }
             }
         }
         oxc_ast_visit::walk::walk_computed_member_expression(self, it);

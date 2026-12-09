@@ -361,10 +361,19 @@ struct ImportedNames {
 struct Imports(Vec<(String, ImportedNames)>);
 
 #[cfg(feature = "ts-imports")]
+fn literal_string(literal: &oxc_ast::ast::StringLiteral<'_>) -> String {
+    literal
+        .value
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| literal.value.display().to_string())
+}
+
+#[cfg(feature = "ts-imports")]
 impl Imports {
-    fn namespace(&mut self, source: &str) {
+    fn namespace(&mut self, source: String) {
         self.0.push((
-            source.into(),
+            source,
             ImportedNames {
                 all: true,
                 ..Default::default()
@@ -377,7 +386,7 @@ impl Imports {
 impl<'a> Visit<'a> for Imports {
     fn visit_import_expression(&mut self, node: &ImportExpression<'a>) {
         if let Expression::StringLiteral(source) = &node.source {
-            self.namespace(source.value.as_str());
+            self.namespace(literal_string(source));
         }
         walk::walk_import_expression(self, node);
     }
@@ -403,7 +412,7 @@ impl<'a> Visit<'a> for Imports {
             || !bindings.names.is_empty()
             || node.specifiers.as_ref().is_none_or(|rows| rows.is_empty())
         {
-            self.0.push((node.source.value.to_string(), bindings));
+            self.0.push((literal_string(&node.source), bindings));
         }
     }
 
@@ -419,7 +428,7 @@ impl<'a> Visit<'a> for Imports {
             .collect();
         if !names.is_empty() || node.specifiers.is_empty() {
             self.0.push((
-                node.source.value.to_string(),
+                literal_string(&node.source),
                 ImportedNames { all: false, names },
             ));
         }
@@ -427,7 +436,7 @@ impl<'a> Visit<'a> for Imports {
 
     fn visit_export_all_declaration(&mut self, node: &ExportAllDeclaration<'a>) {
         if !node.export_kind.is_type() {
-            self.namespace(node.source.value.as_str());
+            self.namespace(literal_string(&node.source));
         }
     }
 }
