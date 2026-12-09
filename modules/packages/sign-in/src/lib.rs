@@ -245,9 +245,14 @@ pub fn schema() -> ModuleSchema {
                     target: Target::Android,
                     supported: true,
                     min_os: None,
-                    refusal_reason: None,
+                    refusal_reason: Some(
+                        "Sign in with Apple is not offered on Android; Android serves the google slice.".into(),
+                    ),
                     binding: Some("GoogleCredentialManager".into()),
-                    predicates: vec![],
+                    predicates: vec![SupportPredicate {
+                        field: SLICE_PREDICATE.into(),
+                        allowed_values: vec!["google".into()],
+                    }],
                     receipt_class: ReceiptClass::Attended,
                 },
                 TargetSupport {

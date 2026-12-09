@@ -695,24 +695,23 @@ fn app_ordering(claim: &Value, coverage: &str) -> Result<(), String> {
 }
 
 fn assert_retired_call_refused(app: &Path) {
+    use exact_core_engine::{Compiled, CoreEngine};
     use exact_engine_api::{Calls, Engine, Verdict};
-    use exact_engine_calls::AppSources;
-    use exact_engine_interim::{Calling, Compiled};
     use exact_session_verify::{Answers, Process};
 
     let compiled = Compiled::new(&app.join("app.contract")).unwrap();
     let start = exact_session::built_carrier()(app).unwrap();
     let mut carrier = Process::start(start()).unwrap();
     let open = |url| {
-        let mut engine = Calling::<AppSources>::compiled(&compiled, 1).unwrap();
+        let mut engine = CoreEngine::compiled(&compiled, 1).unwrap();
         engine.open(url).unwrap();
         let [call]: [_; 1] = engine.take_calls().try_into().unwrap();
         (engine, call)
     };
     let (_older, retired) = open("/");
     let (mut restored, current) = open("/next");
-    let old = Calling::<AppSources>::info(&retired.capability);
-    let new = Calling::<AppSources>::info(&current.capability);
+    let old = <CoreEngine as Engine>::info(&retired.capability);
+    let new = <CoreEngine as Engine>::info(&current.capability);
     assert_eq!((old.session, old.ticket), (new.session, new.ticket));
     assert_ne!(old.generation, new.generation);
     assert_ne!(retired.args, current.args);

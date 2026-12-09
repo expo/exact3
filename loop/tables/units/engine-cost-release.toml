@@ -7,6 +7,6 @@ gate = false
 
 package = "exact-engine-cost"
 
-paths = ["engine/cost", "contract", "engine/api", "engine/interim", "engine/host", "runner", "kernel", "scene", "apps/notes"]
+paths = ["engine/cost", "contract", "engine/api", "engine/host", "runner", "kernel", "scene", "apps/notes"]
 
 reason = "Release retired instructions: calibrated counter, 26 original interim action/publication N=10/100 ceilings and independent acknowledgement laws, widened shapes and seeded refusals. Measured tests run single threaded."

@@ -42,6 +42,8 @@ mod animation_states;
 mod animation_ticks;
 #[path = "cascades.rs"]
 mod cascades;
+#[path = "cinematic_hooks.rs"]
+mod cinematic_hooks;
 #[path = "cluster_bounds.rs"]
 mod cluster_bounds;
 #[path = "cluster_measure.rs"]

@@ -184,7 +184,7 @@ pub(super) fn boot(plan: Plan, source: Receiver) -> Runner<Receiver> {
 /// Deliver `outcome` for `ticket`, which an unmounted instance asked: the
 /// runner no longer holds it, drops it with its journal line and commits
 /// nothing. What it did instead, if it did otherwise.
-fn refused_as_stale<D: DataSource>(
+pub(super) fn refused_as_stale<D: DataSource>(
     r: &mut Runner<D>,
     ticket: u64,
     outcome: Outcome,
@@ -637,7 +637,7 @@ fn many(k: usize) -> String {
 
 /// Seed: the plan with every instance's row gated, and mounted, on the
 /// first instance's arm: a lifting that gates each row on the wrong `if`.
-fn gated_on_the_first(mut plan: Plan) -> Plan {
+pub(super) fn gated_on_the_first(mut plan: Plan) -> Plan {
     let first = plan.resources[0].gate;
     assert_eq!(first.len, 2, "the seed's anchor: a gate and a mount entry");
     for row in &mut plan.resources {

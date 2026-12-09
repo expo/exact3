@@ -652,6 +652,25 @@ impl<'a> Checker<'a, '_> {
         }
     }
 
+    #[inline(never)]
+    fn check_when_node(
+        &mut self,
+        cond: &Expr,
+        then: &[Node],
+        otherwise: &[Node],
+        env: &FactEnv,
+        scope: &Scope,
+        c: &Component,
+    ) {
+        self.check_expr(cond, env, scope, Some(c));
+        let then_env = self.narrow_true(cond, env, scope);
+        self.check_nodes(then, &then_env, scope, c);
+        if !otherwise.is_empty() {
+            let else_env = self.narrow_false(cond, env, scope);
+            self.check_nodes(otherwise, &else_env, scope, c);
+        }
+    }
+
     fn check_nodes(&mut self, nodes: &[Node], env: &FactEnv, scope: &Scope, c: &Component) {
         for n in nodes {
             match n {
@@ -692,15 +711,7 @@ impl<'a> Checker<'a, '_> {
                     then,
                     otherwise,
                     ..
-                } => {
-                    self.check_expr(cond, env, scope, Some(c));
-                    let then_env = self.narrow_true(cond, env, scope);
-                    self.check_nodes(then, &then_env, scope, c);
-                    if !otherwise.is_empty() {
-                        let else_env = self.narrow_false(cond, env, scope);
-                        self.check_nodes(otherwise, &else_env, scope, c);
-                    }
-                }
+                } => self.check_when_node(cond, then, otherwise, env, scope, c),
                 Node::Let {
                     name, value, body, ..
                 } => {

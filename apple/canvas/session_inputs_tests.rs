@@ -1,6 +1,5 @@
 use super::*;
 use exact_engine_api::{Answered, DrawSession, Platform, Question};
-use exact_engine_interim::{Calling, Links};
 use exact_scene::{Metrics, Snapshot, Target};
 
 struct Fixed;
@@ -56,7 +55,7 @@ fn canvas_text_then_return(take_between_runs: bool) -> (bool, String, u64) {
     )
     .unwrap()
     .encode();
-    let core = Calling::<InputSource>::from_plan_inputs::<true>(
+    let core = crate::core_engine(
         &plan,
         7,
         Box::new(Fixed),
@@ -65,10 +64,9 @@ fn canvas_text_then_return(take_between_runs: bool) -> (bool, String, u64) {
             height: 700.,
             font: 17.,
         },
-        Links::ALL,
     )
     .unwrap();
-    let mut engine = Drawing::new(core, DrawSession::new(7).advance(), &["tile"], 1.).unwrap();
+    let mut engine = CoreDrawing::new(core, DrawSession::new(7).advance(), &["tile"], 1.).unwrap();
     engine.install_field_policy();
     engine.install_field_submit();
     engine.install_key_receiver();

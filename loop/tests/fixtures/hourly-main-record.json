@@ -1,6 +1,7 @@
 {
   "awaited": [],
   "awaited_count": 0,
+  "browser_limit": 4,
   "commands": [
     {
       "budget_judged": false,
@@ -24,7 +25,8 @@
       "processor_seconds": 0.0,
       "readings_ms": [],
       "resources": [
-        "fixture"
+        "fixture",
+        "early-target"
       ],
       "seconds": 0.0,
       "shared_resources": [],
@@ -67,6 +69,7 @@
   "skipped_count": 0,
   "status": "complete",
   "test_threads": 1,
+  "tier": "hourly",
   "tree": "",
   "workers": 1
 }

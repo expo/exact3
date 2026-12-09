@@ -8,6 +8,7 @@ exit "$result"
 builds = "The route check crate publishes the generated fixtures used by the comparison."
 exclusive = ["build-directory"]
 gate = false
+daily = true
 paths = ["web/src", "web/tests/routes/model", "web/tests/routes/check.rs", "web/tests/routes/Cargo.toml", "web/tests/routes/generate.rs", "web/tests/routes/history-app.json", "web/tests/saves-hostless.mjs", "web/tests/support/differential.mjs"]
 requires = ["command -v bun"]
-reason = "The length-three emitted comparison, length-four model, model round trips, and all delivery-order walks in both profiles run hourly."
+reason = "The length-three emitted comparison, length-four model, model round trips, and all delivery-order walks in both profiles run daily."

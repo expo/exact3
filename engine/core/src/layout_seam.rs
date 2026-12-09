@@ -6,7 +6,7 @@ pub use insets::enable as enable_insets;
 pub mod eligibility;
 mod points;
 use points::{points, GridLines};
-pub use points::{Collapsed, MeasurePoints, PointFrame, TextRequest};
+pub use points::{Collapsed, MeasurePoints, OwnedTextRun, PointFrame, TextRequest, TextRunSpan};
 mod session;
 pub use driver::{
     DriverStats, LayoutDelta, LayoutDriver, LayoutDriverFactory, LayoutFlush, LayoutRefusalKey,
@@ -121,6 +121,7 @@ const _: () = assert!(core::mem::size_of::<FontSize>() <= 24);
 pub struct MeasureFont<'a> {
     pub size: FontSize,
     pub typography: Option<&'a TypographyRows>,
+    pub runs: Option<&'a [OwnedTextRun]>,
 }
 /// Resolve a node's host text measurement inputs from its kind and computed style.
 pub fn font_size(kind: LayoutKind, style: &ComputedStyle) -> FontSize {
@@ -534,6 +535,22 @@ impl Shared {
     fn get(&self) -> Ref<'_, ComputedStyle> {
         Ref::map(self.0.get(), |alone| &alone.0[0])
     }
+    #[inline]
+    fn ptr_key(&self) -> usize {
+        core::ptr::from_ref(&*self.get()) as usize
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct MountKey {
+    site: usize,
+    parent_style: usize,
+    kind: LayoutKind,
+    is_last: bool,
+}
+#[derive(Clone)]
+struct KeptStyle {
+    style: Shared,
+    memo: Option<MountKey>,
 }
 impl PartialEq for Shared {
     fn eq(&self, other: &Self) -> bool {
@@ -649,7 +666,7 @@ pub struct LayoutSeam {
     /// the next search starts: the boxes of a list are styled alike in runs, and a row's
     /// boxes in one order.
     pool: Pool<Alone>,
-    styles: Vec<Shared>,
+    styles: Vec<KeptStyle>,
     oldest: u8,
     last: u8,
     pub(crate) rows: PagedColumn<LayoutRow>,
@@ -657,24 +674,33 @@ pub struct LayoutSeam {
     counters: LayoutCounters,
 }
 impl LayoutSeam {
+    #[inline]
+    fn clear_mount_memo(&mut self) {
+        for kept in &mut self.styles {
+            kept.memo = None;
+        }
+    }
     pub(crate) fn begin(&mut self, driver: &mut Option<Box<dyn LayoutDriver>>) {
         #[cfg(debug_assertions)]
         {
             self.counters = LayoutCounters::default();
             self.token_work.0.set(0);
         }
+        self.clear_mount_memo();
         self.needs_flush = false;
         if let Some(d) = driver.as_mut() {
             d.begin();
         }
     }
     pub(crate) fn commit(&mut self, driver: &mut Option<Box<dyn LayoutDriver>>) {
+        self.clear_mount_memo();
         self.needs_flush = false;
         if let Some(d) = driver.as_mut() {
             while !d.commit() {}
         }
     }
     pub(crate) async fn commit_async(&mut self, driver: &mut Option<Box<dyn LayoutDriver>>) {
+        self.clear_mount_memo();
         self.needs_flush = false;
         if let Some(d) = driver.as_mut() {
             while !d.commit() {
@@ -683,6 +709,7 @@ impl LayoutSeam {
         }
     }
     pub(crate) fn rollback(&mut self, driver: &mut Option<Box<dyn LayoutDriver>>) {
+        self.clear_mount_memo();
         self.needs_flush = false;
         if let Some(d) = driver.as_mut() {
             let replayed = loop {
@@ -699,6 +726,7 @@ impl LayoutSeam {
         }
     }
     pub(crate) async fn rollback_async(&mut self, driver: &mut Option<Box<dyn LayoutDriver>>) {
+        self.clear_mount_memo();
         self.needs_flush = false;
         if let Some(d) = driver.as_mut() {
             let replayed = loop {
@@ -771,16 +799,24 @@ impl LayoutSeam {
     /// its first: either refused is the turn's refusal. The journal keeps what a new one
     /// replaced.
     #[inline]
-    fn shared(&mut self, style: ComputedStyle, j: &mut TxnJournal) -> Result<Shared, CoreFault> {
+    fn shared(
+        &mut self,
+        style: ComputedStyle,
+        memo: Option<MountKey>,
+        j: &mut TxnJournal,
+    ) -> Result<Shared, CoreFault> {
         let mut at = usize::from(self.last);
         for _ in 0..self.styles.len() {
             if at >= self.styles.len() {
                 at = 0;
             }
-            let held = &self.styles[at];
-            if *held.get() == style {
+            let held = &mut self.styles[at];
+            if *held.style.get() == style {
+                if memo.is_some() {
+                    held.memo = memo;
+                }
                 self.last = at as u8;
-                return Ok(held.clone());
+                return Ok(held.style.clone());
             }
             at += 1;
         }
@@ -789,15 +825,19 @@ impl LayoutSeam {
             self.styles.try_reserve_exact(KEPT)?;
         }
         let shared = Shared(self.pool.put(Alone::new(style)?)?);
+        let entry = KeptStyle {
+            style: shared.clone(),
+            memo,
+        };
         let full = self.styles.len() == KEPT;
         let (at, replaced) = match self.styles.get_mut(usize::from(self.oldest)) {
             Some(place) if full => {
                 let at = self.oldest;
                 self.oldest = (at + 1) % KEPT as u8;
-                (at, Some(core::mem::replace(place, shared.clone())))
+                (at, Some(core::mem::replace(place, entry).style))
             }
             _ => {
-                self.styles.extend(Some(shared.clone()));
+                self.styles.extend(Some(entry));
                 ((self.styles.len() - 1) as u8, None)
             }
         };
@@ -809,11 +849,15 @@ impl LayoutSeam {
     pub(crate) fn rollback_style(&mut self, at: u8, replaced: Option<Shared>) {
         match (replaced, self.styles.get_mut(usize::from(at))) {
             (Some(old), Some(place)) => {
-                *place = old;
+                *place = KeptStyle {
+                    style: old,
+                    memo: None,
+                };
                 self.oldest = at;
             }
             _ => self.styles.truncate(usize::from(at)),
         }
+        self.clear_mount_memo();
     }
     pub(crate) fn require_container(&self, id: SlotId) -> Result<(), CoreFault> {
         if self.row(id)?.kind.is_leaf() {
@@ -860,8 +904,11 @@ impl LayoutSeam {
             }
             prev = parent.last;
             if let Some(prev) = prev {
-                self.edit(prev, j)?.next = Some(id);
-                self.last(prev, false, j, driver)?;
+                let row = self.edit(prev, j)?;
+                row.next = Some(id);
+                if row.site.last(&mut row.state, false)? {
+                    self.restyle(prev, j, driver)?;
+                }
             }
             let parent = self.edit(p, j)?;
             parent.first = parent.first.or(Some(id));
@@ -873,21 +920,57 @@ impl LayoutSeam {
             self.counters.restyle_visits += 1;
         }
         let inline = InlineStyle::default();
-        let style = site.compute(
-            &state,
-            &inline,
-            parent.and_then(|p| self.style(p)).as_deref(),
-            self.column(),
+        let mount_key = self.insets.is_none().then(|| MountKey {
+            site: site.ptr_key(),
+            parent_style: parent
+                .and_then(|p| self.rows.get(p))
+                .map_or(0, |r| r.style.ptr_key()),
             kind,
-            self.body,
-            &self.token_work,
-            self.insets.as_ref().map(|insets| insets.values),
-        )?;
-        let (named, inherits) = (style.named, style.inherits);
-        if let Some(insets) = &mut self.insets {
-            insets.mark(id, None, Some(&style), j)?;
-        }
-        let style = self.shared(style, j)?;
+            is_last: parent.is_some(),
+        });
+        let memo_hit = mount_key.and_then(|key| {
+            let mut at = usize::from(self.last);
+            for _ in 0..self.styles.len() {
+                if at >= self.styles.len() {
+                    at = 0;
+                }
+                if self.styles[at].memo == Some(key) {
+                    self.last = at as u8;
+                    return Some(self.styles[at].style.clone());
+                }
+                at += 1;
+            }
+            None
+        });
+        let (style, named, inherits) = if let Some(hit) = memo_hit {
+            let (named, inherits) = {
+                let s = hit.get();
+                (s.named, s.inherits)
+            };
+            (hit, named, inherits)
+        } else {
+            let parent_style = parent.and_then(|p| self.style(p));
+            let style = site.compute(
+                &state,
+                &inline,
+                parent_style.as_deref(),
+                self.column(),
+                kind,
+                self.body,
+                &self.token_work,
+                self.insets.as_ref().map(|insets| insets.values),
+            )?;
+            let cacheable = mount_key.filter(|_| {
+                !style.has_tokens() && parent_style.as_deref().is_none_or(|p| !p.has_tokens())
+            });
+            drop(parent_style);
+            let (named, inherits) = (style.named, style.inherits);
+            if let Some(insets) = &mut self.insets {
+                insets.mark(id, None, Some(&style), j)?;
+            }
+            let style = self.shared(style, cacheable, j)?;
+            (style, named, inherits)
+        };
         let root_space = parent.is_none().then_some(space);
         if let Some(d) = driver.as_mut() {
             let style = style.get();
@@ -1018,6 +1101,7 @@ impl LayoutSeam {
             }
             (style.named, style.inherits)
         };
+        self.clear_mount_memo();
         self.subscribe(id, inherits, 0, j)?;
         self.depends(id, named, false, j)?;
         if let Some(p) = parent {
@@ -1076,6 +1160,7 @@ impl LayoutSeam {
             let style = row.style.get();
             (style.named, style.inherits)
         };
+        self.clear_mount_memo();
         self.subscribe(id, inherits, 0, j)?;
         self.depends(id, named, false, j)?;
         if let Some(p) = parent {
@@ -1177,6 +1262,7 @@ impl LayoutSeam {
         }
         j.before_body(self.body)?;
         self.body = body;
+        self.clear_mount_memo();
         for &root in roots {
             self.restyle(root, j, driver)?;
         }
@@ -1194,6 +1280,7 @@ impl LayoutSeam {
     /// session is linked once, as it is made.
     pub(crate) fn link(&mut self, column: named::FontColumn, styles: Option<named::NamedStyles>) {
         self.column = column.index() as u8;
+        self.clear_mount_memo();
         if let Some(styles) = styles {
             self.named.get_or_insert_with(|| styles.hold());
         }
@@ -1247,10 +1334,10 @@ impl LayoutSeam {
         j: &mut TxnJournal,
         driver: &mut Option<Box<dyn LayoutDriver>>,
     ) -> Result<(), CoreFault> {
-        let mut todo = Vec::new();
-        todo.try_reserve(1)?;
-        todo.push(id);
-        while let Some(id) = todo.pop() {
+        self.clear_mount_memo();
+        let mut next = Some(id);
+        let mut todo: Vec<SlotId> = Vec::new();
+        while let Some(id) = next.take().or_else(|| todo.pop()) {
             #[cfg(debug_assertions)]
             {
                 self.counters.restyle_visits += 1;
@@ -1278,14 +1365,16 @@ impl LayoutSeam {
                     relayout,
                 )
             };
-            self.enqueue_readers(&row.subscribers, changes, &mut todo)?;
+            if changes != 0 {
+                self.enqueue_readers(&row.subscribers, changes, &mut todo)?;
+            }
             if let Some(insets) = &mut self.insets {
                 let old = self.rows.get(id).ok_or(CoreFault::StaleSlot)?.style.get();
                 insets.mark(id, Some(&old), Some(&new), j)?;
             }
             self.subscribe(id, was.0, new.inherits, j)?;
             self.depends(id, was.1, new.named, j)?;
-            let new = self.shared(new, j)?;
+            let new = self.shared(new, None, j)?;
             self.edit(id, j)?.style = new;
             if relayout {
                 if let Some(d) = driver.as_mut() {
@@ -1366,13 +1455,7 @@ impl LayoutSeam {
         let stats = {
             let rows = &mut self.rows;
             let mut emit = |delta: LayoutDelta| Self::apply_delta(rows, j, delta);
-            let mut work = driver.flush(&links.text, &mut emit);
-            let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
-            loop {
-                if let core::task::Poll::Ready(result) = work.as_mut().poll(&mut cx) {
-                    break result?;
-                }
-            }
+            driver.flush_sync(&links.text, &mut emit)?
         };
         self.record_flush_stats(stats);
         Ok(())
@@ -1400,29 +1483,3 @@ impl LayoutSeam {
 
 #[cfg(test)]
 pub(crate) mod tests;
-
-impl crate::CoreSession {
-    /// Apply a viewport to every root in one layout turn.
-    pub fn resize_roots(
-        &mut self,
-        roots: &[crate::SlotId],
-        space: Constraints,
-    ) -> Result<(), crate::CoreVerdict> {
-        let body = self.layout.body;
-        self.resize_session(roots, space, body)
-    }
-    /// Apply a viewport and a body font to every root in one layout turn.
-    pub fn resize_session(
-        &mut self,
-        roots: &[crate::SlotId],
-        space: Constraints,
-        body: BodyFont,
-    ) -> Result<(), crate::CoreVerdict> {
-        self.turn(|turn| {
-            turn.set_body_font(roots, body)?;
-            roots
-                .iter()
-                .try_for_each(|&id| turn.constrain_root(id, space))
-        })
-    }
-}

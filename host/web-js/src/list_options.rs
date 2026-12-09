@@ -8,6 +8,30 @@ use exact_runner::instance::Input;
 use std::fmt::Write as _;
 
 impl Em<'_> {
+    /// Whether node `i` is a virtualized list: a literal, as the JS target takes no dynamic one.
+    pub(super) fn virtualized(&self, i: u32) -> Result<bool, String> {
+        let plan = self.plan;
+        let mut virtualized = false;
+        for b in plan
+            .node(NodesId(i))
+            .bindings
+            .iter()
+            .map(|b| plan.binding(b))
+        {
+            if b.kind == BindingKind::Prop && b.id == PropId::Virtualized as u16 {
+                match super::style::literal(plan, plan.code(b.expr)) {
+                    Some(exact_plan::Value::Bool(v)) => virtualized = v,
+                    _ => {
+                        return Err(format!(
+                            "node {i}: a dynamic `virtualized` is not in the JS target"
+                        ))
+                    }
+                }
+            }
+        }
+        Ok(virtualized)
+    }
+
     /// Node `i`'s `scrollFollowEnd` on an ordinary scroller, `constant` or
     /// bound: follow.js's (LLP 1070.000 §15). A virtualized list's is list.js's.
     pub(super) fn end_follow(&mut self, i: u32, e: &str, constant: Option<&String>) {

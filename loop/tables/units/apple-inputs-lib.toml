@@ -9,6 +9,6 @@ gate = true
 
 package = "exact-apple-inputs"
 
-paths = ["apple/transport/carrier.rs", "apps/apple-list", "apple/link_table.rs", "apple/src", "contract", "engine/api", "engine/cost", "engine/host", "engine/interim", "kernel", "runner", "scene"]
+paths = ["apple/transport/carrier.rs", "apps/apple-list", "apple/link_table.rs", "apple/src", "contract", "engine/api", "engine/cost", "engine/host", "kernel", "runner", "scene"]
 
 reason = "The input catalogue's entries: a list's scroll report, the lent clock, the deadline and the wake, over the list fixture's plan. The catalogue carries the transport carrier by path."

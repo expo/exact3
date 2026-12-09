@@ -7,8 +7,12 @@ publish = false
 build = "../build.rs"
 [lib]
 path = "../src/images.rs"
+[features]
+default = ["kernel"]
+kernel = []
 [dependencies]
 exact-kernel = { path = "../../kernel" }
+exact-schema = { path = "../../kernel/schema" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 [build-dependencies]

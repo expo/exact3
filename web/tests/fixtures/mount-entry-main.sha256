@@ -1,0 +1,8 @@
+# Published-site digests for source_state.rs ROOT_ONLY, ROOT_ONLY with a root `for` resource (keyed),
+# and web/tests/auth-cookie (auth), in release (false) and development (true).
+e4a464ba8355bf8549fb0e112e30a55d91cc0c4a7b8f2455e0eace15bd1d1266  root-false
+abee9fbf61b6ea63daf7b3bc8b59d2adc3ba8b431f554b456e7d72ac27bb758e  root-true
+16845218bf78b09f7429402bae4db0815dd4fd02f59b22c4da090afd82ac5d37  keyed-false
+0c2c92b7b6f624816b59b1035660cd4bf0fe988215d28994b5ffe2bfc816dda4  keyed-true
+91ee1a8fa7d3a0d3bc4eda4a1fbb34f82f9912a3980efbf27b9a08ae1c713b70  auth-false
+048d05a9e2466d833462809488d259c1ed181e964e64a32d921c6cf3cdd9bef8  auth-true

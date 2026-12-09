@@ -198,13 +198,13 @@ pub fn without_launch_time<T>(boot: impl FnOnce() -> T) -> T {
 }
 
 /// The date a boot under [`launching`] reads first.
-pub(crate) fn launch_time() -> WallTime {
+pub fn launch_time() -> WallTime {
     LAUNCH.with(|l| l.borrow().time).unwrap_or_default()
 }
 
 /// Where a fresh runner's clock starts: the live clock's reading a boot under
 /// [`launching_with`] was told, else zero.
-pub(crate) fn launch_clock() -> f64 {
+pub fn launch_clock() -> f64 {
     LAUNCH.with(|l| l.borrow().clock).unwrap_or(0.0)
 }
 
@@ -231,7 +231,7 @@ pub(crate) fn launch_rooted() -> bool {
 }
 
 /// Where the viewer is, when a boot under [`launching_with`] was told.
-pub(crate) fn launch_place() -> Option<Place> {
+pub fn launch_place() -> Option<Place> {
     LAUNCH.with(|l| l.borrow().place.clone())
 }
 

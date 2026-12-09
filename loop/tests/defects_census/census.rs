@@ -65,6 +65,8 @@ struct Unit {
     awaited: Option<toml::Value>,
     unavailable_exit: Option<i32>,
     #[serde(default)]
+    daily: bool,
+    #[serde(default)]
     requires: Vec<String>,
     #[serde(default)]
     paths: Vec<String>,
@@ -427,6 +429,10 @@ fn check_defects(
                 Some(runner) if runner.awaited.is_some() => findings.push(format!(
                     "{at}: hourly unit {hourly} runs active rows; remove its awaited"
                 )),
+                // An active defect is witnessed each hour by its runner, which runs the whole
+                // candidate unit, so the unit's own row may run daily.
+                Some(runner) if runner.daily => findings
+                    .push(format!("{at}: hourly unit {hourly} runs active rows; remove its daily")),
                 Some(runner) => {
                     let code = units.get(defect.unit.as_str()).and_then(|u| u.unavailable_exit);
                     if code.is_some() && runner.unavailable_exit != code {

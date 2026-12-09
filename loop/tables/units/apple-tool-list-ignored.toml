@@ -11,7 +11,7 @@ platform = "macos"
 
 package = "exact-apple-tool"
 
-paths = ["apple", "scene", "engine/interim", "apps/apple-list"]
+paths = ["apple", "scene", "apps/apple-list"]
 
 requires = ["xcrun --find simctl"]
 

@@ -244,11 +244,13 @@ fn android_piece_ceilings_are_independent() {
     let pieces = table["piece"].as_array().unwrap();
     for (path, bound, un_grown) in [
         // Opt-in delivery, gesture commits, runtime vector bounds, and product-specialized PlanCodec wiring grow android (LLP 1172.014, LLP 1215.003, LLP 1210.000, LLP 1228.000); module
-        // manifests and the game package grow the tool's (LLP 1183.014 N13); embedded HUD JNI bridge grows android/shell (LLP 1221.000 D4.3).
-        ("android", 2821, false),
-        ("android/tool", 2745, false),
+        // manifests, the game package held in the natural orientation, and the verifier's local-dev origin asset, the world table, opt-in world asset bundles and the platform's sound library grow the tool's (LLP 1183.014 N7, N13, LLP 1224.000 D3, LLP 1225.001 D2, LLP 1226.001 D3);
+        // embedded HUD JNI bridge, transactional PostInbox/handleLock, controller decoding/HapticInbox and each contact's farthest pending move grow
+        // android/shell (LLP 1221.000 D4.3, LLP 1225.004 D1/D4, LLP 1226.002 D3, LLP 1183.014 N6).
+        ("android", 2861, false),
+        ("android/tool", 3283, false),
         ("android/hello", 85, true),
-        ("android/shell", 3963, false),
+        ("android/shell", 4661, false),
     ] {
         let row = pieces
             .iter()

@@ -61,13 +61,13 @@ fn provider(world: &World) -> std::cell::Ref<'_, TestIdp> {
 
 /// The subjects each bearer resource shows.
 fn profiles(host: &mut Host<'_>, n: usize) -> Vec<String> {
-    let runner = host.engine().runner().unwrap();
+    let engine = host.engine();
     let name = |i: usize| match i {
         0 => "profile".to_owned(),
         i => format!("profile{i}"),
     };
     (0..n)
-        .map(|i| match runner.shown_resource(&name(i)) {
+        .map(|i| match engine.resource(&name(i)) {
             Some(Value::Record(fields)) => fields[0].as_str().unwrap_or_default().to_owned(),
             _ => String::new(),
         })
@@ -79,11 +79,7 @@ const UNREACHED: &str = "the request did not reach its server";
 
 /// The resources the engine shows failed, and what each failure says.
 fn failed(host: &mut Host<'_>) -> Vec<(String, String)> {
-    let runner = host.engine().runner().unwrap();
-    let failed = runner.failed_resources().into_iter();
-    failed
-        .map(|(name, why)| (name.into(), why.into()))
-        .collect()
+    host.engine().failed_resources()
 }
 
 /// Alice signed in, her bearer requests held unsent.

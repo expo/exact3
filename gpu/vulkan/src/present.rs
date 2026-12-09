@@ -127,6 +127,7 @@ struct Slot {
 
 struct Image {
     raw: vk::Image,
+    view: Option<ffi::Owned<vk::ImageView>>,
     finished: ffi::Owned<vk::Semaphore>,
     fence: Option<ffi::Owned<vk::Fence>>,
     fence_pending: bool,
@@ -141,6 +142,8 @@ struct Swapchain {
     last: u64,
     readable: bool,
     format: Format,
+    extent: Size,
+    rotation: ffi::PresentRotation,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -164,11 +167,14 @@ pub(super) struct Surface {
 #[derive(Clone, Copy)]
 pub(super) struct Picture {
     pub image: vk::Image,
+    pub view: Option<vk::ImageView>,
     pub index: u32,
     pub wait: vk::Semaphore,
     pub signal: vk::Semaphore,
     pub command: u32,
     pub format: Format,
+    pub extent: Size,
+    pub rotation: ffi::PresentRotation,
     pub readback: Option<(ReadbackId, Size, Format)>,
 }
 
@@ -213,9 +219,15 @@ impl Swapchain {
         let (chain, handles) = surface.chain(cx, config, old)?;
         let parts = (|| {
             let mut images = Vec::new();
+            let vk_format = config.vk_format();
             for raw in handles {
+                let view = config
+                    .color_attachable()
+                    .then(|| cx.color_view(raw, vk_format))
+                    .transpose()?;
                 images.push(Image {
                     raw,
+                    view,
                     finished: cx.binary()?,
                     fence: cx.present_fences().then(|| cx.fence()).transpose()?,
                     fence_pending: false,
@@ -241,6 +253,8 @@ impl Swapchain {
                 last: 0,
                 readable: config.readable(),
                 format: config.format(),
+                extent: config.extent(),
+                rotation: config.rotation(),
             }),
             Err(e) => {
                 chain.destroy(Release::Evidence);
@@ -679,14 +693,17 @@ impl<M: Mode> GraphicsQueue<M> {
         });
         Ok(Picture {
             image: image.raw,
+            view: image.view.as_ref().map(|v| v.raw),
             index,
             wait: chain.slots[slot].semaphore.raw,
             signal: image.finished.raw,
             command,
             format: chain.format,
+            extent: chain.extent,
+            rotation: chain.rotation,
             readback: read
                 .filter(|_| chain.readable)
-                .map(|id| (id, s.size, chain.format)),
+                .map(|id| (id, chain.extent, chain.format)),
         })
     }
 

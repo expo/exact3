@@ -10,24 +10,28 @@ mod publications;
 
 pub use exact_game_host;
 pub use exact_game_session::DeviceEvent;
-#[cfg(feature = "dev-observer")]
-pub use observer::TickSample;
 #[cfg(all(debug_assertions, feature = "dev-observer"))]
 pub use observer::WorkCounters;
+#[cfg(feature = "dev-observer")]
+pub use observer::{FrameTimingLog, FrameTimingSample, TickSample, MAX_TIMING_SAMPLES};
 pub use publications::Field;
 
 use exact_game_host::{
-    Event, Failed, Format, Frame, FrameAnswer, FrameClock, HostTime, Input, InputQueue, Level,
-    Made, Message, Next, Origin, RecordAnswer, Refusal, RegisterBundle, Reply, ViewFacts, WallTime,
-    World,
+    AudioPull, Event, Failed, Format, Frame, FrameAnswer, FrameClock, HostTime, Input, InputQueue,
+    Level, Made, Message, Next, Origin, RecordAnswer, Refusal, RegisterBundle, RenderScale, Reply,
+    ViewFacts, WallTime, World, WorldHaptic, MAX_PENDING_HAPTICS, PAUSE_HIDDEN, PAUSE_INTERRUPTED,
 };
 use exact_game_render_core::{ShaderKeys, TARGET_FORMAT};
 use exact_game_session::{
-    CAP, Clock, Session,
-    core::{Inbound, InputEvent, InputKind, Insets, Player, Sim, Tick, ViewId, data},
+    core::{data, Inbound, InputEvent, InputKind, Insets, Player, Sim, Tick, ViewId},
+    Clock, Pad, Session, CAP,
 };
 use exact_gpu_device::{Command, Lifecycle, PresentTarget, Presentation, ReplyBody, Scalar, Size};
-use std::{cell::Cell, num::NonZeroU32};
+use std::{
+    cell::Cell,
+    collections::{BTreeSet, VecDeque},
+    num::NonZeroU32,
+};
 
 /// The one view a mount serves.
 pub const VIEW: ViewId = ViewId(0);
@@ -50,8 +54,22 @@ pub type Post = fn(Origin, &str) -> Result<Inbound, Refusal>;
 /// delivered on the first resumed tick.
 pub type Absence = fn(u64) -> Inbound;
 
-/// Optional host-supplied surface record producer reading the simulation.
-type RecordFn = Box<dyn FnMut(&Sim) -> Option<String> + Send>;
+/// Optional host-supplied surface record producer reading the simulation or session.
+type RecordFn = Box<dyn FnMut(&mut Session) -> Result<Option<String>, exact_game_session::Refusal>>;
+
+/// Opt-in game-registered pressure observer receiving `(memory, thermal, render_scale)`
+/// without linking `exact-game-post` or `exact-game-3d` into `exact-game-hosted` (`P9`).
+type PressureHook = Box<dyn FnMut(Level, Level, RenderScale)>;
+
+const HOSTED_RATE_CEILING_HZ: u32 = 120;
+
+/// Opt-in game-registered haptic cue producer drained after ticks advance (`LLP 1226.002 D3`).
+type HapticsFn = Box<dyn FnMut(&mut Session) -> Vec<WorldHaptic>>;
+/// Opt-in host-installed sink receiving drained haptic cues (`LLP 1226.002 D3`, 0 B when unused).
+type HapticSink = Box<dyn FnMut(&[WorldHaptic])>;
+/// Opt-in frame-thread sound batch sink (`LLP 1226.002 D4`, `LLP 1183 D10`): encodes
+/// `exact_game_audio::Batch` packets for `Player` without mixing PCM on the frame thread.
+type SoundSink = Box<dyn FnMut(&mut Session)>;
 
 /// A made session, bridged to a mount. Only the frame thread calls it.
 pub struct HostedWorld {
@@ -61,7 +79,11 @@ pub struct HostedWorld {
     shaders: Option<u32>,
     target_format: Format,
     bundle: Option<Vec<u8>>,
+    expected_bundle_sha256: Option<[u8; 32]>,
     facts: Option<ViewFacts>,
+    render_scale: RenderScale,
+    applied_render_scale: RenderScale,
+    internal_pixels: Option<[u32; 2]>,
     clock: Clock,
     hz: NonZeroU32,
     max_hz: NonZeroU32,
@@ -75,6 +97,13 @@ pub struct HostedWorld {
     post: Option<Post>,
     absence: Option<Absence>,
     record_fn: Option<RecordFn>,
+    pressure_hook: Option<PressureHook>,
+    haptics_fn: Option<HapticsFn>,
+    haptic_sink: Option<HapticSink>,
+    sound_sink: Option<SoundSink>,
+    audio_output: Option<std::sync::Arc<dyn AudioPull>>,
+    pending_haptics: VecDeque<WorldHaptic>,
+    joined_pads: BTreeSet<u32>,
     record_seq: u64,
     least_origin: Origin,
     publications: publications::Publications,
@@ -103,10 +132,14 @@ impl HostedWorld {
             shaders: None,
             target_format: TARGET_FORMAT,
             bundle,
+            expected_bundle_sha256: None,
             facts: None,
+            render_scale: RenderScale::Full,
+            applied_render_scale: RenderScale::Full,
+            internal_pixels: None,
             clock: Clock::live(hz.get(), CAP),
             hz,
-            max_hz: NonZeroU32::new(120).unwrap(),
+            max_hz: NonZeroU32::new(HOSTED_RATE_CEILING_HZ).unwrap(),
             owed: true,
             detached: false,
             focused: true,
@@ -117,12 +150,32 @@ impl HostedWorld {
             post: None,
             absence: None,
             record_fn: None,
+            pressure_hook: None,
+            haptics_fn: None,
+            haptic_sink: None,
+            sound_sink: None,
+            audio_output: None,
+            pending_haptics: VecDeque::new(),
+            joined_pads: BTreeSet::new(),
             record_seq: 0,
             least_origin: Origin::App,
             publications: publications::Publications::default(),
             #[cfg(feature = "dev-observer")]
             dev: Default::default(),
         })
+    }
+
+    /// Require the complete shader bundle (`EXGSKEY1` table + manifest) to match
+    /// `expected` before decoding `EXGSKEY1` or registering its manifest (LLP 1225.000 D3).
+    pub fn with_bundle_sha256(mut self, expected: [u8; 32]) -> Self {
+        self.expected_bundle_sha256 = Some(expected);
+        self
+    }
+
+    /// Require the complete shader bundle to match a 64-character hex SHA-256
+    /// digest before decoding `EXGSKEY1` or registering its manifest (LLP 1225.000 D3).
+    pub fn with_bundle_sha256_hex(self, hex: &str) -> Result<Self, Refusal> {
+        Ok(self.with_bundle_sha256(decode_sha256_hex(hex)?))
     }
 
     /// Commands are enabled by the game's registration. Silent mounts leave this unset.
@@ -140,9 +193,20 @@ impl HostedWorld {
 
     /// Supply a custom bounded JSON surface record producer (e.g. a Contract HUD
     /// snapshot read directly from the simulation, LLP 1221.000 D4.3).
-    pub fn with_record(
+    pub fn with_record(mut self, mut record: impl FnMut(&Sim) -> Option<String> + 'static) -> Self {
+        self.record_fn = Some(Box::new(move |session: &mut Session| {
+            session.read(|sim| record(sim))
+        }));
+        self
+    }
+
+    /// Supply a session-aware surface record producer that can drain unread
+    /// outbound cues (e.g. derived toast/refusal notes) beside reading `&Sim`
+    /// without mutating saved simulation state (LLP 1225.003 D1).
+    pub fn with_session_record(
         mut self,
-        record: impl FnMut(&Sim) -> Option<String> + Send + 'static,
+        record: impl FnMut(&mut Session) -> Result<Option<String>, exact_game_session::Refusal>
+            + 'static,
     ) -> Self {
         self.record_fn = Some(Box::new(record));
         self
@@ -167,6 +231,124 @@ impl HostedWorld {
     /// The last accepted host facts, in upright coordinates.
     pub fn view_facts(&self) -> Option<ViewFacts> {
         self.facts
+    }
+
+    /// Current quantized internal render scale (LLP 1226.000 D1).
+    pub fn render_scale(&self) -> RenderScale {
+        self.render_scale
+    }
+
+    /// Sets the quantized internal session render scale without altering the
+    /// physical surface extent returned by [`World::view`]. No-op when unchanged (P1).
+    pub fn set_render_scale(&mut self, scale: RenderScale) {
+        if self.render_scale != scale {
+            self.render_scale = scale;
+            self.owed = true;
+        }
+    }
+
+    /// Installs an opt-in pressure observer called on [`World::pressure`] after
+    /// updating `max_hz` and internal [`RenderScale`] (`LLP 1226.002 D2`, `P9`).
+    pub fn with_pressure_hook(
+        mut self,
+        hook: impl FnMut(Level, Level, RenderScale) + 'static,
+    ) -> Self {
+        self.pressure_hook = Some(Box::new(hook));
+        self
+    }
+
+    /// Installs an opt-in haptic cue producer polled after ticks advance (`LLP 1226.002 D3`).
+    pub fn with_haptics(
+        mut self,
+        produce: impl FnMut(&mut Session) -> Vec<WorldHaptic> + 'static,
+    ) -> Self {
+        self.haptics_fn = Some(Box::new(produce));
+        self
+    }
+
+    /// Installs an opt-in host haptic sink receiving drained cues (`LLP 1226.002 D3`).
+    /// When installed, drained cues flush directly to the sink (bounded at
+    /// [`MAX_PENDING_HAPTICS`]); otherwise they remain queued for [`Self::take_haptics`].
+    pub fn set_haptic_sink(&mut self, sink: impl FnMut(&[WorldHaptic]) + 'static) {
+        self.haptic_sink = Some(Box::new(sink));
+        self.flush_haptics();
+    }
+
+    /// Installs an opt-in frame-thread sound batch sink invoked after ticks advance
+    /// (`LLP 1226.002 D4`, `P9`: 0 bytes of audio crates linked when unused).
+    pub fn with_sound_sink(mut self, sink: impl FnMut(&mut Session) + 'static) -> Self {
+        self.sound_sink = Some(Box::new(sink));
+        self
+    }
+
+    /// Replaces or installs the opt-in frame-thread sound batch sink on a live world.
+    pub fn set_sound_sink(&mut self, sink: impl FnMut(&mut Session) + 'static) {
+        self.sound_sink = Some(Box::new(sink));
+    }
+
+    /// Attaches an opt-in OS audio output pull handle (`LLP 1227 D1`, `P9`: zero
+    /// audio crate dependencies linked by `exact-game-hosted`).
+    pub fn with_audio_output(mut self, audio: std::sync::Arc<dyn AudioPull>) -> Self {
+        self.audio_output = Some(audio);
+        self
+    }
+
+    /// Returns the attached OS audio output handle, if this world produces audio.
+    pub fn audio_output(&self) -> Option<std::sync::Arc<dyn AudioPull>> {
+        self.audio_output.clone()
+    }
+
+    /// Pushes one haptic cue into the bounded FIFO queue (capped at [`MAX_PENDING_HAPTICS`]).
+    pub fn push_haptic(&mut self, cue: WorldHaptic) {
+        if self.pending_haptics.len() < MAX_PENDING_HAPTICS {
+            self.pending_haptics.push_back(cue);
+        }
+    }
+
+    /// Drains all pending haptic cues in FIFO order.
+    pub fn take_haptics(&mut self) -> Vec<WorldHaptic> {
+        self.pending_haptics.drain(..).collect()
+    }
+
+    fn flush_haptics(&mut self) {
+        if let Some(produce) = self.haptics_fn.as_mut() {
+            let cues = produce(&mut self.session);
+            for cue in cues {
+                if self.pending_haptics.len() < MAX_PENDING_HAPTICS {
+                    self.pending_haptics.push_back(cue);
+                }
+            }
+        }
+        if !self.pending_haptics.is_empty() {
+            if let Some(sink) = self.haptic_sink.as_mut() {
+                let batch: Vec<WorldHaptic> = self.pending_haptics.drain(..).collect();
+                sink(&batch);
+            }
+        }
+    }
+
+    /// Last applied internal session render target extent in pixels (`<= surface_pixels`).
+    pub fn internal_pixels(&self) -> Option<[u32; 2]> {
+        self.internal_pixels
+    }
+
+    fn apply_internal_scale(&mut self, facts: ViewFacts) -> Result<(), Refusal> {
+        let (scaled, internal_px) = self.render_scale.scale_view_facts(facts)?;
+        let safe = Insets {
+            top: scaled.safe[0],
+            right: scaled.safe[1],
+            bottom: scaled.safe[2],
+            left: scaled.safe[3],
+        };
+        let session_px = self
+            .session
+            .resize_with_safe_area(VIEW, scaled.points, scaled.scale, safe)
+            .map_err(session_refusal)?;
+        self.applied_render_scale = self.render_scale;
+        self.internal_pixels = Some(session_px);
+        debug_assert_eq!(session_px, internal_px);
+        self.owed = true;
+        Ok(())
     }
 
     /// Wall nanoseconds credited to the most recent return, after its first tick.
@@ -235,6 +417,7 @@ impl HostedWorld {
 
     fn deliver_inputs(
         session: &mut Session,
+        joined_pads: &mut BTreeSet<u32>,
         mut focused: bool,
         mut least_origin: Origin,
         post: Option<Post>,
@@ -242,6 +425,39 @@ impl HostedWorld {
     ) -> Result<(bool, Origin), Refusal> {
         for (_, message) in batch {
             match message {
+                Message::Device {
+                    event: DeviceEvent::Pad(index, Pad::Joined(player)),
+                    ..
+                } => {
+                    if joined_pads.insert(*index) {
+                        session
+                            .device(DeviceEvent::Pad(*index, Pad::Joined(*player)))
+                            .map_err(session_refusal)?;
+                    }
+                }
+                Message::Device {
+                    event: DeviceEvent::Pad(index, Pad::Left),
+                    ..
+                } => {
+                    if joined_pads.remove(index) {
+                        session
+                            .device(DeviceEvent::Pad(*index, Pad::Left))
+                            .map_err(session_refusal)?;
+                    }
+                }
+                Message::Device {
+                    event: DeviceEvent::Pad(index, pad_event),
+                    released: false,
+                } if focused => {
+                    if joined_pads.insert(*index) {
+                        session
+                            .device(DeviceEvent::Pad(*index, Pad::Joined(Player(0))))
+                            .map_err(session_refusal)?;
+                    }
+                    session
+                        .device(DeviceEvent::Pad(*index, *pad_event))
+                        .map_err(session_refusal)?;
+                }
                 Message::Device {
                     event,
                     released: false,
@@ -292,6 +508,30 @@ fn next_tick(session: &Session) -> Result<Tick, Refusal> {
         .ok_or_else(|| refusal("remount the failed session"))
 }
 
+fn decode_sha256_hex(hex: &str) -> Result<[u8; 32], Refusal> {
+    let bytes = hex.trim().as_bytes();
+    if bytes.len() != 64 {
+        return Err(refusal(
+            "expected a 64-character hex SHA-256 digest for shader bundle pin",
+        ));
+    }
+    let nibble = |b: u8| -> Result<u8, Refusal> {
+        match b {
+            b'0'..=b'9' => Ok(b - b'0'),
+            b'a'..=b'f' => Ok(b - b'a' + 10),
+            b'A'..=b'F' => Ok(b - b'A' + 10),
+            _ => Err(refusal(
+                "invalid hex character in shader bundle SHA-256 pin",
+            )),
+        }
+    };
+    let mut out = [0u8; 32];
+    for (i, slot) in out.iter_mut().enumerate() {
+        *slot = (nibble(bytes[i * 2])? << 4) | nibble(bytes[i * 2 + 1])?;
+    }
+    Ok(out)
+}
+
 fn refusal(message: &str) -> Refusal {
     Refusal(message.into())
 }
@@ -328,6 +568,20 @@ impl World<DeviceEvent> for HostedWorld {
         if self.shaders == Some(generation) {
             return Ok(());
         }
+        // Enforce complete-bundle digest pinning before decoding `EXGSKEY1` or
+        // handing the manifest to the device, including across recovery (LLP 1225.000 D3).
+        if let Some(expected) = self.expected_bundle_sha256 {
+            let Some(bundle) = &self.bundle else {
+                return Err(refusal(
+                    "shader bundle SHA-256 is pinned, but no shader bundle was supplied",
+                ));
+            };
+            if exact_gpu_manifest::sha256(bundle) != expected {
+                return Err(refusal(
+                    "shader bundle SHA-256 mismatch; rebake or load the matching bundle",
+                ));
+            }
+        }
         // Check the table while the first renderer still holds no device objects.
         // On recovery rebuild keeps the same keys; only the new device needs the manifest.
         if let Some(bundle) = &self.bundle {
@@ -363,7 +617,7 @@ impl World<DeviceEvent> for HostedWorld {
             return Err(refusal("bind the device before attaching a view"));
         }
         let pixels = facts.pixels()?;
-        if self.facts == Some(facts) {
+        if self.facts == Some(facts) && self.applied_render_scale == self.render_scale {
             return Ok(pixels);
         }
         let attach = self.facts.is_none();
@@ -380,23 +634,27 @@ impl World<DeviceEvent> for HostedWorld {
                 Event::Resize(size, scale)
             })
             .map_err(Refusal)?;
+        let (scaled, internal_px) = self.render_scale.scale_view_facts(facts)?;
         let safe = Insets {
-            top: facts.safe[0],
-            right: facts.safe[1],
-            bottom: facts.safe[2],
-            left: facts.safe[3],
+            top: scaled.safe[0],
+            right: scaled.safe[1],
+            bottom: scaled.safe[2],
+            left: scaled.safe[3],
         };
-        if attach {
+        let session_px = if attach {
             self.session
-                .attach_with_safe_area(VIEW, facts.points, facts.scale, safe)
-                .map_err(session_refusal)?;
+                .attach_with_safe_area(VIEW, scaled.points, scaled.scale, safe)
+                .map_err(session_refusal)?
         } else {
             self.session
-                .resize_with_safe_area(VIEW, facts.points, facts.scale, safe)
-                .map_err(session_refusal)?;
-        }
+                .resize_with_safe_area(VIEW, scaled.points, scaled.scale, safe)
+                .map_err(session_refusal)?
+        };
+        debug_assert_eq!(session_px, internal_px);
         self.lifecycle = lifecycle;
         self.facts = Some(facts);
+        self.applied_render_scale = self.render_scale;
+        self.internal_pixels = Some(session_px);
         self.owed = true;
         Ok(pixels)
     }
@@ -406,12 +664,10 @@ impl World<DeviceEvent> for HostedWorld {
         let state = self.lifecycle.state();
         match &input {
             Input::Device {
-                event: DeviceEvent::Pad(index, _),
+                event: DeviceEvent::Pad(_, Pad::Axis(_, value)),
                 ..
-            } => {
-                return Err(Refusal(format!(
-                    "unsupported controller {index}; use touch, pointer or keys"
-                )));
+            } if !value.is_finite() => {
+                return Err(refusal("supply finite gamepad axis values"));
             }
             Input::Device {
                 event: DeviceEvent::Focus(_),
@@ -457,6 +713,8 @@ impl World<DeviceEvent> for HostedWorld {
     }
 
     fn frame(&mut self, c: FrameClock, out: &mut Frame) -> Result<FrameAnswer, Failed> {
+        #[cfg(feature = "dev-observer")]
+        let frame_started = std::time::Instant::now();
         self.healthy()?;
         let mut answer = FrameAnswer {
             next: Next::Rest,
@@ -489,6 +747,7 @@ impl World<DeviceEvent> for HostedWorld {
             self.clock.due(c.target.0)
         };
         let session = &mut self.session;
+        let joined_pads = &mut self.joined_pads;
         let post = self.post;
         let absence = self.absence;
         let focus = &mut self.focused;
@@ -499,9 +758,11 @@ impl World<DeviceEvent> for HostedWorld {
         let dev = &mut self.dev;
         // A tick that pauses the game ends the reading: later ticks' inputs wait.
         let pausing = Cell::new(false);
+        #[cfg(feature = "dev-observer")]
+        let ticks_executed = Cell::new(0u32);
         let tick = |_, batch: &[_]| {
             let (focus_after, origin_after) =
-                Self::deliver_inputs(session, *focus, *origin, post, batch)?;
+                Self::deliver_inputs(session, joined_pads, *focus, *origin, post, batch)?;
             if let Some(duration) = *returning {
                 let message = match absence {
                     Some(translate) => translate(duration),
@@ -533,7 +794,10 @@ impl World<DeviceEvent> for HostedWorld {
                     session.discard_confirmed().map_err(session_refusal)?;
                 }
                 #[cfg(feature = "dev-observer")]
-                dev.observe(session, duration_ns)?;
+                {
+                    ticks_executed.set(ticks_executed.get().saturating_add(1));
+                    dev.observe(session, duration_ns)?;
+                }
             }
             pausing.set(session.sim().is_some_and(Sim::is_paused));
             Ok(())
@@ -542,6 +806,10 @@ impl World<DeviceEvent> for HostedWorld {
             .queue
             .run_until(c.began, self.hz, ticks as u8, tick, || pausing.get())?;
         answer.occupancy = self.queue.occupancy();
+        self.flush_haptics();
+        if let Some(sink) = self.sound_sink.as_mut() {
+            sink(&mut self.session);
+        }
         #[cfg(all(debug_assertions, feature = "dev-observer"))]
         self.dev.report(ticks, &mut answer.occupancy);
 
@@ -549,6 +817,15 @@ impl World<DeviceEvent> for HostedWorld {
             inputs: answer.inputs,
             why: session_refusal(why),
         };
+        if self.render_scale != self.applied_render_scale {
+            if let Some(facts) = self.facts {
+                self.apply_internal_scale(facts).map_err(|why| Failed {
+                    inputs: answer.inputs,
+                    why,
+                })?;
+            }
+        }
+        let session = &mut self.session;
         let wants = session.wants_frame(VIEW).map_err(frame_refusal)?;
         if self.owed || wants {
             let (mut frame, _) = session.frame(VIEW, phase).map_err(frame_refusal)?;
@@ -579,16 +856,19 @@ impl World<DeviceEvent> for HostedWorld {
         } else {
             Next::Frame
         };
+        #[cfg(feature = "dev-observer")]
+        self.dev.record_frame(
+            frame_started.elapsed().as_nanos() as u64,
+            ticks_executed.get(),
+            self.render_scale,
+        );
         Ok(answer)
     }
 
     fn record(&mut self, out: &mut String) -> Result<RecordAnswer, Refusal> {
         self.healthy()?;
         if let Some(record_fn) = self.record_fn.as_mut() {
-            let next = self
-                .session
-                .read(|sim| record_fn(sim))
-                .map_err(session_refusal)?;
+            let next = record_fn(&mut self.session).map_err(session_refusal)?;
             return if let Some(json) = next {
                 if json.len() > exact_game_host::MAX_RECORD_BYTES {
                     return Err(refusal("surface record exceeds MAX_RECORD_BYTES"));
@@ -622,6 +902,13 @@ impl World<DeviceEvent> for HostedWorld {
             self.away.get_or_insert(at);
         }
         let state = lifecycle.state();
+        if let Some(audio) = &self.audio_output {
+            audio.set_pause_bit(
+                PAUSE_HIDDEN,
+                state.hidden || state.lost || event == Event::Detach,
+            );
+            audio.set_pause_bit(PAUSE_INTERRUPTED, state.interrupted);
+        }
         if matches!(event, Event::Show | Event::Restore) && !state.hidden && !state.interrupted {
             if let Some(since) = self.away.take() {
                 let elapsed = at.0.saturating_sub(since.0);
@@ -642,20 +929,36 @@ impl World<DeviceEvent> for HostedWorld {
     }
 
     fn pressure(&mut self, memory: Level, thermal: Level) {
-        self.max_hz = NonZeroU32::new(match memory.max(thermal) {
-            Level::Nominal | Level::Fair => 120,
-            Level::Serious => 30,
-            Level::Critical => 15,
-        })
-        .unwrap();
+        #[cfg(feature = "dev-observer")]
+        {
+            self.dev.memory_pressure = memory;
+            self.dev.thermal_pressure = thermal;
+        }
+        self.max_hz = exact_game_host::pressure_max_hz(
+            memory,
+            thermal,
+            NonZeroU32::new(HOSTED_RATE_CEILING_HZ).unwrap(),
+        );
+        let scale = RenderScale::from_thermal(thermal);
+        self.set_render_scale(scale);
+        if let Some(hook) = self.pressure_hook.as_mut() {
+            hook(memory, thermal, scale);
+        }
     }
 
     fn replies(&mut self, replies: &[Reply]) {
-        self.owed |= replies.iter().any(|r| {
+        let skipped = replies.iter().any(|r| {
             Some(r.generation) == self.shaders
-                && (r.body.presentation_outcome() == Some(Presentation::PresentSkipped)
-                    || matches!(r.body, ReplyBody::Fault { .. }))
+                && r.body.presentation_outcome() == Some(Presentation::PresentSkipped)
         });
+        #[cfg(feature = "dev-observer")]
+        if skipped {
+            self.dev.last_present_skipped = true;
+        }
+        self.owed |= skipped
+            || replies.iter().any(|r| {
+                Some(r.generation) == self.shaders && matches!(r.body, ReplyBody::Fault { .. })
+            });
     }
 
     fn save(&mut self, at: WallTime) -> Result<Vec<u8>, Refusal> {

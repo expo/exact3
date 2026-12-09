@@ -12,14 +12,14 @@ path = "src/main.rs"
 [dependencies]
 exact-vector = { path = "../../vector" }
 exact-canvas = { path = "../../canvas" }
-exact-kernel = { path = "../../kernel" }
+exact-schema = { path = "../../kernel/schema" }
 libc = "0.2"
 exact-scene-images = { path = "../../scene/images" }
 exact-engine-api = { path = "../../engine/api" }
 exact-engine-carrier = { path = "../../engine/carrier" }
-exact-engine-interim = { path = "../../engine/interim" }
+exact-core-plan = { path = "../../engine/core-plan" }
 exact-core-link = { path = "../../engine/core-link" }
-exact-engine-origin = { path = "../../engine/interim/origin" }
+exact-engine-origin = { path = "../../engine/origin" }
 contract = { path = "../../contract/cli" }
 exact-op = { path = "../../cli/op" }
 exact-session-host = { path = "../../session/host" }
@@ -32,12 +32,15 @@ serde_json = "1"
 sha2 = "0.10"
 toml = "0.8"
 [dev-dependencies]
+exact-kernel = { path = "../../kernel" }
 exact-collection-api = { path = "../../store/collection-api" }
 exact-collection-door = { path = "../../engine/api/collections" }
 exact-partition-writer = { path = "../../engine/partition-writer" }
 exact-store-file-host = { path = "../../store/file-host" }
 exact-image-api = { path = "../../engine/api/images" }
-exact-engine-images = { path = "../../engine/images" }
+exact-core-engine = { path = "../../engine/core-engine" }
+exact-core-layout = { path = "../../engine/core-layout" }
+exact-runner = { path = "../../runner" }
 exact-apple-session = { path = ".." }
 exact-apple-images = { path = "../images" }
 exact-apple-images-shown = { path = "../images-shown" }

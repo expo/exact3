@@ -19,12 +19,12 @@ fn static_publication_preserves_manifest_admission_issues() {
             declaration["name"].as_str().unwrap().into()
         };
         let clipboard = package("clipboard");
-        let contacts = package("contacts");
+        let device = package("device");
         let source = root.join("contract/cli/tests/fixtures/standard_modules/clipboard.contract");
         fs::copy(source, app.join("app.contract")).unwrap();
         let manifest = serde_json::json!({
             "app": {"id": "example.static-admission", "name": "Static"},
-            "packages": [clipboard, contacts]
+            "packages": [clipboard, device]
         });
         fs::write(app.join("app.json"), manifest.to_string()).unwrap();
         for development in [false, true] {
@@ -37,7 +37,7 @@ fn static_publication_preserves_manifest_admission_issues() {
             });
             for (id, pointer, remedy) in [
                 ("manifest-grant-missing", "/grants/-", "clipboard.read"),
-                ("manifest-package-unused", "/packages/1", contacts.as_str()),
+                ("manifest-package-unused", "/packages/1", device.as_str()),
             ] {
                 let error = envelope
                     .findings

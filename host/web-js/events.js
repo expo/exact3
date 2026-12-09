@@ -15,10 +15,10 @@ import {
   contextAt,
   liveById,
 } from './navigation.js';
-import { Owner, onEnd, Media, inflight, Sounds, say } from './rt.js';
+import { Owner, onEnd, Media, inflight, Sounds, say, commit, Writes, Finishes } from './rt.js';
 import { arrive } from './clock.js';
 import { Editor, input } from './pieces.js';
-import { Ids, Views } from './tree.js';
+import { Ids, Views, TextFieldType } from './tree.js';
 // `Propagating`: the pointer's down or up a handler is running for, which only its `stopPropagation()` reaches (its
 // default is the browser's); `KeyEvent`: the key, focus, wheel, beforeunload or clipboard event whose handler is
 // running (`on`), whose `preventDefault()` and `stopPropagation()` commands run before its commit returns (rt.js
@@ -132,6 +132,62 @@ export const onValue = (e, kind, f, l) => {
     if (radio) settleRadios(e, r => r.$checked);
   });
 };
+/** Show `value` in place of the field's text. A focused field keeps the person's selection in UTF-16 offsets: an
+ * offset before the changed span stays, one inside it is clamped to the span's new end, and one after it moves by the
+ * change. A field that cannot report a selection (email) takes the value whole. */
+export function replaceFieldText(el, value) {
+  const markup = el.exactMarkup ?? el.$markup;
+  if (markup) return markup.setValue(value);
+  const old = el.value;
+  if (el.ownerDocument?.activeElement !== el || (el.localName !== 'textarea' && !(el.localName === 'input' && el.type !== 'email' && TextFieldType.test(el.type)))) {
+    el.value = value;
+    return;
+  }
+  const start = el.selectionStart, end = el.selectionEnd, direction = el.selectionDirection;
+  const limit = Math.min(old.length, value.length);
+  let prefix = 0, suffix = 0;
+  while (prefix < limit && old[prefix] === value[prefix]) prefix++;
+  while (suffix < limit - prefix && old[old.length - suffix - 1] === value[value.length - suffix - 1]) suffix++;
+  const oldEnd = old.length - suffix, newEnd = value.length - suffix;
+  const carry = p => (p <= prefix ? p : p < oldEnd ? Math.min(p, newEnd) : newEnd + p - oldEnd);
+  el.setRangeText(value.slice(prefix, newEnd), prefix, oldEnd, 'preserve');
+  el.setSelectionRange(carry(start), carry(end), direction);
+}
+/** A text field's `input` action (field.rs): when the action's writes reach the text the field shows (tree.js
+ * `fieldValue`), the field shows the accepted text once the commit stands, with the selection carried through it, even
+ * where the action left that text as it was (a filter that refused the key). Writes that reach no text of the field's
+ * (a draft beside a committed value) leave what the person typed. */
+export function filterInput(e, action) {
+  return (...args) =>
+    commit(() => {
+      const first = Writes.length;
+      action(...args);
+      const field = e.$field;
+      if (!field || first === Writes.length) return;
+      const assigned = new Set();
+      for (let i = first; i < Writes.length; i++) assigned.add(Writes[i][0]);
+      // The binding's sources, through derives; a resource answers later, in a commit of its own.
+      const seen = new Set(),
+        pending = [field.binding];
+      while (pending.length) {
+        const n = pending.pop();
+        if (assigned.has(n)) {
+          field.replace = replaceFieldText;
+          Finishes.push(ok => {
+            try {
+              if (ok && !field.binding.gone) field.show();
+            } finally {
+              field.replace = undefined;
+            }
+          });
+          return;
+        }
+        if (seen.has(n) || n.resource) continue;
+        seen.add(n);
+        for (const s of n.src) pending.push(s);
+      }
+    }, 'action');
+}
 export const onBeforeInput = (e, kind, f, l) =>
   l(kind, ev => {
     const outer = KeyEvent;

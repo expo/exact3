@@ -1,5 +1,5 @@
 //! The plan's child sites, in the order the runner mounts them.
-use exact_plan::Plan;
+use exact_plan::{NodesId, Plan, PlanView, RegionsId};
 
 #[derive(Clone, Copy, Debug)]
 pub enum Site {
@@ -10,6 +10,7 @@ pub enum Site {
 /// The plan's child sites, grouped as the runner groups them.
 pub struct Sites {
     pub root: u32,
+    pub view: PlanView,
     by_node: Vec<Vec<Site>>,
     by_arm: Vec<Vec<Site>>,
 }
@@ -17,14 +18,16 @@ pub struct Sites {
 impl Sites {
     pub fn new(plan: &Plan) -> Result<Sites, String> {
         exact_web::link::check_component_uses(plan)?;
+        let view = PlanView::new(plan);
         let mut by_node: Vec<Vec<(u32, u8, u32, Site)>> = vec![Vec::new(); plan.nodes.len()];
         let mut by_arm: Vec<Vec<(u32, u8, u32, Site)>> = vec![Vec::new(); plan.arms.len()];
         let mut root = None;
-        for (i, n) in plan.nodes.iter().enumerate() {
-            let e = (n.order, 0, i as u32, Site::Node(i as u32));
+        for i in 0..plan.nodes.len() {
+            let nid = NodesId(i as u32);
+            let e = (view.node_order(nid), 0, i as u32, Site::Node(i as u32));
             // A site's group is (parent, arm): an arm's roots have no parent;
             // a deeper site names its parent node and its enclosing arm.
-            match (n.parent, n.arm) {
+            match (view.node_parent(nid), view.node_arm(nid)) {
                 (Some(p), _) => by_node[p.0 as usize].push(e),
                 (None, Some(a)) => by_arm[a.0 as usize].push(e),
                 (None, None) => {
@@ -34,9 +37,10 @@ impl Sites {
                 }
             }
         }
-        for (i, r) in plan.regions.iter().enumerate() {
-            let e = (r.order, 1, i as u32, Site::Region(i as u32));
-            match (r.parent, r.arm) {
+        for i in 0..plan.regions.len() {
+            let rid = RegionsId(i as u32);
+            let e = (view.region_order(rid), 1, i as u32, Site::Region(i as u32));
+            match (view.region_parent(rid), view.region_arm(rid)) {
                 (Some(p), _) => by_node[p.0 as usize].push(e),
                 (None, Some(a)) => by_arm[a.0 as usize].push(e),
                 (None, None) => return Err("a region at the root".into()),
@@ -52,6 +56,7 @@ impl Sites {
         };
         Ok(Sites {
             root: root.ok_or("no root")?,
+            view,
             by_node: sort(by_node),
             by_arm: sort(by_arm),
         })

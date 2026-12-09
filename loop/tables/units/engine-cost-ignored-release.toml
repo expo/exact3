@@ -7,6 +7,6 @@ platform = "macos"
 
 package = "exact-engine-cost"
 
-paths = ["engine/cost", "contract", "engine/api", "engine/interim", "engine/host", "runner", "kernel", "scene", "apps/notes"]
+paths = ["engine/cost", "contract", "engine/api", "engine/host", "runner", "kernel", "scene", "apps/notes"]
 
 reason = "Release N=10/100/1000/10000 action, lookup, publication, acknowledgement and decoder laws on interim; awaited failures stay failing; per-size phase-work references refuse growth and accept shrinkage."

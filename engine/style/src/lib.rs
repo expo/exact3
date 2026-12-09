@@ -1,7 +1,6 @@
 //! The kernel chooses the value and inheritance source; the compiler supplies its range.
 use exact_core_engine::{CoreEngine, DataPath};
 use exact_engine_api::Node;
-use exact_engine_interim::{Answering, Interim};
 use exact_kernel::{PropId, RowValue, StyleId};
 use exact_plan::Plan;
 use exact_runner::{agent, Runner};
@@ -119,29 +118,6 @@ fn remap_origin_nodes(origin: &mut StyleOrigin, back: &dyn Fn(Node) -> Node) {
     }
 }
 
-impl<S: Answering> StyleRead for Interim<S> {
-    fn style_trace(&mut self, node: Node, property: &str) -> Result<StyleTrace, String> {
-        self.read_development(|runner, plan, app| {
-            let (source_plan, map) = contract::compile_path_mapped(&app.join("app.contract"))
-                .map_err(|e| e.to_string())?;
-            let bytes = map.selection_table(&source_plan.encode(), app)?;
-            let table = SelectionTable::read(&bytes, &plan.encode())
-                .map_err(|e| format!("{e}; reopen before reading origins"))?;
-            read_trace(runner, plan, node, property, &table)
-        })
-    }
-    fn style_trace_from(
-        &mut self,
-        node: Node,
-        property: &str,
-        bytes: &[u8],
-    ) -> Result<StyleTrace, String> {
-        self.read_development(|runner, plan, _| {
-            let table = SelectionTable::read(bytes, &plan.encode())?;
-            read_trace(runner, plan, node, property, &table)
-        })
-    }
-}
 fn style_range(table: &SelectionTable, kind: u8, id: u64) -> Option<StyleRange> {
     let site = table.get(kind, id)?;
     let [line, col, end_line, end_col] = site.position;

@@ -24,6 +24,9 @@ impl HostPublication {
     pub fn recovering(&self) -> bool {
         self.recovery.is_some()
     }
+    pub fn in_flight(&self) -> bool {
+        self.flight.is_some()
+    }
     pub fn ready(&mut self, core: &CoreSession) -> bool {
         if self.flight.is_some() || !self.dirty {
             return false;

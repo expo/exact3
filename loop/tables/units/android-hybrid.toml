@@ -1,12 +1,12 @@
 check = "cargo test -p exact-android"
-measured_ms = 250
-budget_ms = 800
-readings_ms = [250, 240, 245, 248, 242]
+measured_ms = 932
+budget_ms = 1900
+readings_ms = [841, 863, 575, 484, 932]
 
 gate = true
 
 package = "exact-android"
 
-paths = ["android/hybrid"]
+paths = ["android/hybrid", "apps/notes", "apps/shop"]
 
 reason = "The Android hybrid host crate checks session lifecycle, layout, scene deltas, and scroll feedback on the host."

@@ -9,10 +9,8 @@ use crate::scene_checks::{check_pointer_reachability, OccludedControl};
 use crate::symmetry::{canonicalize_orbit, OrbitState, OrbitValue, SymmetryReport};
 use crate::world::{CallReleases, Released, World};
 use crate::{requests, results, urls, Options};
+use exact_core_engine::{CanonicalCore, CanonicalCoreOptions, CoreEngine};
 use exact_engine_api::{Deadline, Deadlines, Engine, Event, ScrollMotion, Verdict};
-use exact_engine_interim::{
-    Answering, Calling, CanonicalInterim, CanonicalInterimOptions, Interim,
-};
 use exact_session::{Carries, Provenance, Resolved};
 use exact_session_verify_api::{Merge, Walked};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -30,12 +28,12 @@ pub trait Inspect {
         target: requests::Target,
         schema: key::Schema,
     ) -> Result<bool, String>;
-    fn canonical(&self, options: CanonicalInterimOptions) -> CanonicalInterim;
+    fn canonical(&self, options: CanonicalCoreOptions) -> CanonicalCore;
 }
 
-impl Inspect for Interim {
+impl Inspect for CoreEngine {
     fn scrollable(&self) -> Vec<u32> {
-        Interim::scrollable(self)
+        CoreEngine::scrollable(self)
     }
     fn deadline(&self) -> Option<Deadline> {
         Deadlines::deadline(self)
@@ -50,30 +48,8 @@ impl Inspect for Interim {
     ) -> Result<bool, String> {
         requests::failure_read(self, target, schema)
     }
-    fn canonical(&self, options: CanonicalInterimOptions) -> CanonicalInterim {
-        Interim::canonical(self, options)
-    }
-}
-
-impl<S: Answering> Inspect for Calling<S> {
-    fn scrollable(&self) -> Vec<u32> {
-        Calling::scrollable(self)
-    }
-    fn deadline(&self) -> Option<Deadline> {
-        Deadlines::deadline(self)
-    }
-    fn scene(&mut self, schema: key::Schema) -> Result<key::Snapshot, String> {
-        schema.read(self)
-    }
-    fn failure_read(
-        &mut self,
-        target: requests::Target,
-        schema: key::Schema,
-    ) -> Result<bool, String> {
-        requests::failure_read(self, target, schema)
-    }
-    fn canonical(&self, options: CanonicalInterimOptions) -> CanonicalInterim {
-        Interim::canonical(self, options)
+    fn canonical(&self, options: CanonicalCoreOptions) -> CanonicalCore {
+        CoreEngine::canonical(self, options)
     }
 }
 
@@ -174,8 +150,8 @@ struct Found {
     results: results::Checks,
 }
 
-fn interim_options(seed: Option<crate::Seed>) -> CanonicalInterimOptions {
-    CanonicalInterimOptions {
+fn canonical_options(seed: Option<crate::Seed>) -> CanonicalCoreOptions {
+    CanonicalCoreOptions {
         include_raw_epoch_seed: seed == Some(crate::Seed::ExactRawEpoch),
         omit_stamp_relation_seed: seed == Some(crate::Seed::ExactOmitStampRelation),
         omit_first_slot_seed: seed == Some(crate::Seed::ExactLossySlot),
@@ -299,8 +275,8 @@ impl Found {
         let step = |p: &[Input], w: &mut World| -> Result<(Option<String>, u64, Vec<u8>), String> {
             match run(make, w, p, ctx, true)? {
                 Ok(fork) => {
-                    let c = CanonicalState::from_interim(
-                        fork.engine.canonical(interim_options(options.seed)),
+                    let c = CanonicalState::from_core(
+                        fork.engine.canonical(canonical_options(options.seed)),
                         w.state_key().as_deref(),
                         false,
                     );
@@ -346,8 +322,8 @@ impl Found {
         }
         if options.merge == Merge::ExactState {
             let force_collision = options.seed == Some(crate::Seed::ExactForceHashCollision);
-            let mut canon = CanonicalState::from_interim(
-                engine.canonical(interim_options(options.seed)),
+            let mut canon = CanonicalState::from_core(
+                engine.canonical(canonical_options(options.seed)),
                 world.state_key().as_deref(),
                 force_collision,
             );
@@ -593,7 +569,7 @@ where
         Ok(done) => done,
         Err(why) => return Ok(Err(why)),
     };
-    let _ = engine.resize(exact_engine_interim::DEFAULT_VIEWPORT);
+    let _ = engine.resize(exact_engine_api::DEFAULT_VIEWPORT);
     let (observed, writes, action, occluded) =
         observe_full(&mut engine, released.key(), world.state_key().as_deref(), ctx)?;
     Ok(Ok(Fork { observed, writes, action, occluded, engine, released, declined_last }))

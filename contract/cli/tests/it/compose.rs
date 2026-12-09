@@ -733,3 +733,179 @@ fn enum_match_assignments_check_each_arms_scope() {
         assert_eq!(error.id, "type-assign");
     }
 }
+
+#[test]
+fn enum_comparisons_check_literals_in_either_position() {
+    let source = r#"fn testTool(tool: enum<"move", "pen", "text">, tools: enum<"move", "pen", "text">[], label: string): bool = EXPR
+component App
+  view
+    text (testTool("pen", ["text"], "brush") ? "yes" : "no")
+component Other
+  view
+    text "unused"
+"#;
+    for expr in [
+        r#"tool == "text""#,
+        r#""text" == tool"#,
+        r#"tool != "text""#,
+        r#""text" != tool"#,
+        r#"tools.includes("text")"#,
+        r#"some(tool) != some("text")"#,
+        r#"some("text") == some(tool)"#,
+        r#"tools == ["text"]"#,
+        r#"[tool, "pen"] == ["text", "pen"]"#,
+        r#"some(["text", "pen"]) != some([tool, "pen"])"#,
+        r#"["text"] != tools"#,
+        r#"[tool, "pen"].includes("text")"#,
+        r#"["pen", tool].indexOf("text") >= 0"#,
+        r#"tools.indexOf("text") >= 0"#,
+        r#"["pen", "text"].includes(tool)"#,
+        r#"[label, "text"].indexOf(tool) >= 0"#,
+        r#"match some(tool) { case some(value) => value == "text", case none => false }"#,
+    ] {
+        contract::compile(&source.replace("EXPR", expr)).unwrap();
+        let typo = expr.replace(r#""text""#, r#""txet""#);
+        let invalid = source.replace("EXPR", &typo);
+        let error = contract::compile(&invalid).unwrap_err();
+        assert_eq!(error.id, "type-enum-comparison");
+        assert_eq!(
+            error.span.col,
+            invalid.find(r#""txet""#).unwrap() as u32 + 1
+        );
+        assert!(
+            error.message.contains(r#""txet" is not a declared member"#),
+            "{expr}: {error}"
+        );
+        assert!(
+            error.message.contains(r#"enum<"move", "pen", "text">"#),
+            "{error}"
+        );
+        assert!(error.message.contains(r#"did you mean "text"?"#), "{error}");
+    }
+    for expr in [
+        "label == tool",
+        r#"tool == (label == "" ? "txet" : "text")"#,
+        r#"tools.includes(label == "" ? "txet" : "text")"#,
+        r#"tool == match some(label) { case some(v) => "txet", case none => "text" }"#,
+        "some(tool) == some(label)",
+        "tool != (label + label)",
+        "tools.includes(label)",
+        "[label].indexOf(tool) >= 0",
+        r#"tool.includes("ex")"#,
+        r#"tool.indexOf("ex") >= 0"#,
+    ] {
+        contract::compile(&source.replace("EXPR", expr)).unwrap();
+    }
+    let child = r#"component App
+  state tool: enum<"move", "pen"> = "move"
+  view
+    Choice(tool=tool, label="brush", other=tool)
+component Choice
+  props
+    tool: enum<"move", "pen">
+    label: string
+    other: string
+  view
+    text (tool == label or other == "brush" or [label].includes(tool) ? "yes" : "no")
+"#;
+    contract::compile(child).unwrap();
+    let typo = child.replace("tool == label", r#"tool == "pne""#);
+    let error = contract::compile(&typo).unwrap_err();
+    assert!(error.message.contains(r#"did you mean "pen"?"#), "{error}");
+    let alias = child
+        .replace(
+            "  view\n    text",
+            "  derive alias = other\n  view\n    text",
+        )
+        .replace("other ==", "alias ==");
+    contract::compile(&alias).unwrap();
+
+    let action = r#"component App
+  state leaving: enum<"nowhere", "copy", "save"> = "nowhere"
+  action leave
+    if leaving == "cpoy"
+      leaving = "save"
+  view
+    button "Leave" press=leave
+component Other
+  view
+    text "unused"
+"#;
+    let error = contract::compile(action).unwrap_err();
+    assert!(error.message.contains(r#"did you mean "copy"?"#), "{error}");
+}
+
+/// A literal searched for in a list of values of different enums is judged
+/// against all their members together, whatever the items' order, and is
+/// refused only when no item's enum declares it.
+#[test]
+fn includes_judges_a_literal_against_every_items_enum() {
+    let source = |expr: &str, other: &str| {
+        format!("component App\n  state a: enum<\"pen\"> = \"pen\"\n  state b: enum<\"move\"> = \"move\"\n  view\n    text ({expr} ? \"yes\" : \"no\")\n{other}")
+    };
+    for other in ["", "component Other\n  view\n    text \"unused\"\n"] {
+        for expr in [
+            r#"[a, b].includes("move")"#,
+            r#"[b, a].includes("move")"#,
+            r#"[a, b].includes("pen")"#,
+            r#"[b, a].indexOf("pen") >= 0"#,
+        ] {
+            contract::compile(&source(expr, other)).unwrap_or_else(|e| panic!("{expr}: {e}"));
+        }
+        for (expr, typo, meant) in [
+            (r#"[a, b].includes("mvoe")"#, r#""mvoe""#, "move"),
+            (r#"[b, a].includes("mvoe")"#, r#""mvoe""#, "move"),
+            (r#"[a, b].indexOf("pne") >= 0"#, r#""pne""#, "pen"),
+        ] {
+            let invalid = source(expr, other);
+            let error = contract::compile(&invalid).unwrap_err();
+            assert_eq!(error.id, "type-enum-comparison", "{expr}: {error}");
+            let at = invalid.find(typo).unwrap();
+            let line_start = invalid[..at].rfind('\n').map_or(0, |n| n + 1);
+            assert_eq!(
+                error.span.col as usize,
+                at - line_start + 1,
+                "{expr}: {error}"
+            );
+            assert!(
+                error.message.contains(&format!("did you mean {meant:?}?")),
+                "{expr}: {error}"
+            );
+        }
+    }
+}
+
+/// An enum comparison outside every component body, in a route's guard or
+/// an `assert` scenario's `expect`, is judged where it is written, in a file
+/// of one component as in a file of several.
+#[test]
+fn guards_and_expectations_judge_enum_literals_as_written() {
+    let guard = |value: &str| {
+        format!("routes nav\n  home \"/\" Home\n    secret \"/secret\" Secret\n      when tool == \"{value}\" else redirect login\n  login \"/login\" Login\ncomponent App\n  state tool: enum<\"move\", \"pen\"> = \"pen\"\n  view\n    column\n      outlet\ncomponent Home\n  view\n    text \"Home\"\ncomponent Secret\n  view\n    text \"Secret\"\ncomponent Login\n  view\n    text \"Login\"\n")
+    };
+    contract::compile(&guard("pen")).unwrap_or_else(|e| panic!("{e}"));
+    let invalid = guard("pne");
+    let error = contract::compile(&invalid).unwrap_err();
+    assert_eq!(error.id, "type-enum-comparison", "{error}");
+    assert_eq!(error.span.line as usize, 4, "{error}");
+    assert_eq!(
+        error.span.col as usize,
+        "      when tool == ".len() + 1,
+        "{error}"
+    );
+    assert!(
+        error.message.contains(r#""pne" is not a declared member"#),
+        "{error}"
+    );
+    assert!(error.message.contains(r#"did you mean "pen"?"#), "{error}");
+
+    let expectation = |value: &str, other: &str| {
+        format!("component App\n  state drag: enum<\"idle\", \"move\"> = \"idle\"\n  action go\n    drag = \"move\"\n  view\n    button \"Go\" press=go\n{other}assert App()\n  do go\n  expect drag == \"{value}\"\n")
+    };
+    for other in ["", "component Other\n  view\n    text \"unused\"\n"] {
+        contract::compile(&expectation("move", other)).unwrap_or_else(|e| panic!("{e}"));
+        let error = contract::compile(&expectation("moev", other)).unwrap_err();
+        assert_eq!(error.id, "type-enum-comparison", "{other:?}: {error}");
+        assert!(error.message.contains(r#"did you mean "move"?"#), "{error}");
+    }
+}

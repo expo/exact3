@@ -151,6 +151,8 @@ impl Stage {
         self.driver.set_kind(self.texts[5], kind).unwrap();
         let width = viewport(400 + turn as i32);
         self.driver.constrain_root(page, width).unwrap();
+        self.driver.set_insets([0, 0, 0, 0]).unwrap();
+        self.driver.set_covered(self.texts[5], false).unwrap();
     }
 
     /// The canonical tree of each box that is a root, by its slot.

@@ -19,6 +19,7 @@ pub(crate) mod no_std_prelude {
 #[allow(unused_imports)]
 use no_std_prelude::*;
 mod geometry;
+mod lanes;
 mod named_lines;
 mod placement;
 mod position;
@@ -36,6 +37,7 @@ pub use placement::MAX_GRID_TRACKS;
 use placement::{Item, Placement};
 use position::Positioned;
 use repeat::RepeatPlan;
+use simple_inline::support::ChildFragments;
 use sizing::{AxisSizing, Progress};
 use style::{as_self, resolve_alignment, ContentAlign};
 use tracks::{unit, Contribution};
@@ -89,28 +91,6 @@ enum Pending {
 }
 
 #[derive(Default)]
-struct ChildFragments {
-    arena: Option<FragmentArena>,
-    retained: Vec<FragmentId>,
-    root: Option<FragmentId>,
-}
-
-impl Drop for ChildFragments {
-    fn drop(&mut self) {
-        if let Some(arena) = &self.arena {
-            // A frame that ends before its release phase: the arena takes its
-            // references, one a step.
-            let held = arena.clone();
-            let retained = core::mem::take(&mut self.retained).into_iter();
-            arena.retire_values(retained.map(move |id| held.release(id)));
-            if let Some(id) = self.root.take() {
-                arena.release(id);
-            }
-        }
-    }
-}
-
-#[derive(Default)]
 struct GridBaselines {
     first: Option<((usize, usize), LayoutUnit)>,
     last: Option<((usize, usize), LayoutUnit)>,
@@ -155,6 +135,7 @@ pub struct GridFrame {
     overflow: LayoutRect,
     scroll_content: Option<ScrollContent>,
     measured_block: bool,
+    lanes: Option<Box<lanes::LanesFrame>>,
 }
 
 /// The maps a frame keeps an entry of for each item or occupied cell go to the arena
@@ -223,6 +204,7 @@ impl GridFrame {
             overflow: LayoutRect::default(),
             scroll_content: None,
             measured_block: true,
+            lanes: None,
         }
     }
 
@@ -344,7 +326,7 @@ impl GridFrame {
         self.axes[axis] = Some(sizing);
         if axis == 0 {
             self.inline_cursor = 0;
-        } else if !self.row_measured.is_empty() {
+        } else if retry.is_none() && !self.row_measured.is_empty() {
             if let Some(arena) = &self.refs.arena {
                 let held = arena.clone();
                 let ids: Vec<FragmentId> = core::mem::take(&mut self.row_measured)
@@ -372,7 +354,9 @@ impl GridFrame {
     fn child_question(ctx: &StepContext<'_>, node: NodeKey, kind: QuestionKind) -> FrameStep {
         let solver = match ctx.tree.style(node).display {
             Display::Flex | Display::InlineFlex => Solver::Flex,
-            Display::Grid | Display::InlineGrid => Solver::Grid,
+            Display::Grid | Display::InlineGrid | Display::GridLanes | Display::InlineGridLanes => {
+                Solver::Grid
+            }
             Display::Table => Solver::Table,
             _ => Solver::Block,
         };
@@ -491,12 +475,22 @@ impl GridFrame {
     ) -> Result<Option<FrameStep>, UnitDiagnostic> {
         let item = self.item(index);
         let range = self.range(item, axis);
-        let sizing = self.axes[axis].as_mut().unwrap();
-        if !sizing.needs_contribution(&range) {
+        let need = self.axes[axis].as_ref().unwrap().contribution_need(&range);
+        if need == sizing::ContributionNeed::None {
             return Ok(None);
         }
         if axis == 1 {
             let geometry = self.item_geometry(ctx, item, true)?;
+            if let Some(saved) = self.row_measured.get(index).and_then(Option::as_ref) {
+                if self.try_reuse_row_measured(ctx, saved, &geometry) {
+                    let id = saved.id;
+                    self.record_contribution(ctx, 1, index, FrameAnswer::Layout(id), None)?;
+                    return Ok(None);
+                }
+                if let Some(old) = self.row_measured[index].take() {
+                    ctx.arena.release(old.id);
+                }
+            }
             return Ok(Some(self.ask_in_flow(ctx, index, geometry, true, None)));
         }
         let parent = self.geometry.as_ref().unwrap();
@@ -517,9 +511,32 @@ impl GridFrame {
                     }
                     _ => contribution.initial,
                 };
-                sizing.contribution(range, part);
+                self.axes[axis].as_mut().unwrap().contribution(range, part);
                 return Ok(None);
             }
+        }
+        let calc = ctx.tree.calc_table();
+        let specified = resolve_length(child.size[0], None, calc)?;
+        let authored_min = resolve_length(child.min_size[0], None, calc)?;
+        let can_skip_intrinsic = child.writing == parent.writing
+            && child.aspect_ratio.is_none()
+            && child.leaf_sizing == LeafSizing::Intrinsic
+            && !ctx.tree.has_measured_leaf(item.node)
+            && ctx.tree.hints(item.node).intrinsic_depends_on_block == 0
+            && child.flex_item_keywords == FlexItemKeywords::default()
+            && (specified.is_some()
+                || (need == sizing::ContributionNeed::MinOnly
+                    && (authored_min.is_some()
+                        || !matches!(child.overflow[0], Overflow::Visible | Overflow::Clip))));
+        if can_skip_intrinsic {
+            self.record_contribution(
+                ctx,
+                0,
+                index,
+                FrameAnswer::Intrinsic(MinMaxSizes::default()),
+                None,
+            )?;
+            return Ok(None);
         }
         let kind = QuestionKind::Intrinsic(IntrinsicInput {
             writing: child.writing,
@@ -1432,7 +1449,22 @@ impl SolverFrame for GridFrame {
         simple_inline::try_answer_cold_grid(kind, ctx, cold, budget)
     }
 
+    fn finished_children(&self, kept: CompletedChildren<'_>) {
+        if self.lanes.as_ref().is_some_and(|lf| lf.can_bookmark()) {
+            kept.keep();
+        }
+    }
+
     fn step(&mut self, ctx: &mut StepContext<'_>, budget: &mut Budget) -> FrameStep {
+        if self.lanes.is_some()
+            || (matches!(self.phase, Phase::Initialize)
+                && ctx.tree.style(ctx.node).display.is_grid_lanes())
+        {
+            let lf = self.lanes.get_or_insert_with(|| {
+                Box::new(lanes::LanesFrame::new(self.kind.clone(), self.children_of))
+            });
+            return lf.step(ctx, budget);
+        }
         #[cfg(debug_assertions)]
         let before = self.scroll_content.map_or(0, ScrollContent::visits);
         let step = self.advance(ctx, budget);

@@ -99,6 +99,9 @@ impl ComputedStyle {
 
     pub(super) fn finish_typography(&mut self, parent: Option<&Self>) -> Result<(), CoreFault> {
         let Some(parent) = parent else { return Ok(()) };
+        if parent.tokens.is_empty() {
+            return Ok(());
+        }
         for p in [
             P::LETTER_SPACING,
             P::WHITE_SPACE,

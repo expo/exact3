@@ -379,3 +379,91 @@ fn an_exit_appended_to_a_clock_member_starts_at_its_own_frame() {
         "an exit never joins the clock: {end}"
     );
 }
+
+/// A pending curve that a hold takes over or a cancelled path drops leaves no
+/// pending entry: the node is at rest at once, not only after the next frame
+/// drains what it waited for.
+#[test]
+fn a_pending_curve_taken_over_or_cancelled_leaves_the_node_at_rest() {
+    use exact_motion::{PathCommand, PathValue};
+
+    let still = |e: &mut Engine| {
+        e.set_transitions(NODE, Transitions(Vec::new())).unwrap();
+    };
+    // A hold takes over a pending curve and is cancelled.
+    let mut e = engine(1.0, linear());
+    observe(&mut e, 1.0);
+    assert!(!e.at_rest(NODE));
+    let hold = e
+        .begin_hold(NODE, Property::Opacity, 0.01, Some(Value::scalar(1.0)))
+        .unwrap()
+        .unwrap();
+    assert!(e.end_hold(hold.token, 0.02, HoldEnd::Cancel).unwrap());
+    still(&mut e);
+    assert!(e.at_rest(NODE), "a hold takeover leaves no pending curve");
+
+    // A transform hold takes over pending translate and scale curves.
+    let mut e = engine(1.0, linear());
+    for (property, from, to) in [
+        (Property::Translate, Value::ZERO, Value::new(10.0, 0.0)),
+        (Property::Scale, Value::scalar(1.0), Value::scalar(2.0)),
+    ] {
+        for value in [from, to] {
+            e.observe(Change {
+                node: NODE,
+                property,
+                value,
+                velocity: None,
+            })
+            .unwrap();
+        }
+    }
+    let pair = e
+        .begin_transform_hold(
+            NODE,
+            0.01,
+            Some([Value::new(10.0, 0.0), Value::scalar(2.0)]),
+        )
+        .unwrap()
+        .unwrap();
+    for hold in [pair.translate(), pair.scale()] {
+        assert!(e.end_hold(hold.token, 0.02, HoldEnd::Cancel).unwrap());
+    }
+    // The opacity the engine began with is a settled value, not a curve.
+    still(&mut e);
+    assert!(e.at_rest(NODE), "a transform hold leaves no pending curve");
+
+    // A pending path transition cancelled to no path leaves the node at rest.
+    let cmd = |verb: u8, x: f64, y: f64| PathCommand {
+        verb,
+        args: [x, y, 0.0, 0.0, 0.0, 0.0, 0.0],
+    };
+    let line = |x: f64| PathValue(vec![cmd(b'M', 0.0, 0.0), cmd(b'L', x, 0.0)]);
+    let mut e = engine(1.0, linear());
+    e.observe_path(NODE, Some(line(10.0)));
+    e.observe_path(NODE, Some(line(20.0)));
+    assert!(e.curve_start(NODE, Property::D).is_none(), "pending");
+    assert!(!e.at_rest(NODE));
+    e.observe_path(NODE, None);
+    still(&mut e);
+    assert!(e.at_rest(NODE), "a cancelled path leaves no pending curve");
+
+    // Cancelled to a shape it cannot reach, it holds what an engine that
+    // never ran the curve holds.
+    let triangle = PathValue(vec![
+        cmd(b'M', 0.0, 0.0),
+        cmd(b'L', 10.0, 0.0),
+        cmd(b'L', 5.0, 5.0),
+    ]);
+    let mut cancelled = engine(1.0, linear());
+    let mut direct = engine(1.0, linear());
+    cancelled.observe_path(NODE, Some(line(10.0)));
+    direct.observe_path(NODE, Some(line(10.0)));
+    cancelled.observe_path(NODE, Some(line(20.0)));
+    cancelled.observe_path(NODE, Some(triangle.clone()));
+    direct.observe_path(NODE, Some(triangle));
+    for e in [&mut cancelled, &mut direct] {
+        e.frame();
+    }
+    assert_eq!(format!("{cancelled:?}"), format!("{direct:?}"));
+}

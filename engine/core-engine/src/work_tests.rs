@@ -653,6 +653,7 @@ fn refused_revisions_live_and_end_with_their_construction() {
     let source = "component App\n  state count = 0\n  action send\n    count = count + 1\n  view\n    column\n      input submit=send aria-label=\"Name\" testId=\"owner\"\n      button \"Go\" press=send testId=\"go\"\n      text count.toString()\n";
     let plan = contract::compile(source).unwrap();
     let mut h = Host::new(&plan);
+    h.engine.install_field_submit();
     h.apply(&Op::Open("/"));
     h.apply(&Op::Present);
     let identity = h.engine.shown_identity();
@@ -680,6 +681,7 @@ fn refused_revisions_live_and_end_with_their_construction() {
         font: 16.,
     };
     let mut remounted = CoreEngine::new(&plan, 8, test_host(viewport)).unwrap();
+    remounted.install_field_submit();
     remounted.open("/").unwrap();
     assert!(remounted.receiver.refused.is_empty());
     assert_eq!(

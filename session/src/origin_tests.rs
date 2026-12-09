@@ -197,8 +197,7 @@ impl<D: Door> Hostless<D> {
 
     /// The presented window, as (key, title) pairs.
     fn window(&self) -> Vec<(String, String)> {
-        let runner = self.engine.collecting().runner().expect("open");
-        let Some(exact_plan::Value::List(rows)) = runner.slot("notes") else {
+        let Some(exact_plan::Value::List(rows)) = self.engine.collecting().slot("notes") else {
             panic!("the window is a list");
         };
         (rows.iter())

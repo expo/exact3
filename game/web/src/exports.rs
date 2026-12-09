@@ -17,15 +17,15 @@ macro_rules! calls {
 #[macro_export]
 macro_rules! export {
     ($game:ty) => {
-        $crate::export!(@ $game, make, load);
+        $crate::export!(@ $game, make, load, adopt_staged);
     };
     ($game:ty, supplied) => {
-        $crate::export!(@ $game, make_supplied, load_supplied);
+        $crate::export!(@ $game, make_supplied, load_supplied, adopt_staged_supplied);
         $crate::calls! {
             content(s) -> u32 = s.supply();
         }
     };
-    (@ $game:ty, $make:ident, $load:ident) => {
+    (@ $game:ty, $make:ident, $load:ident, $adopt:ident) => {
         use $crate::Session as WebSession;
         $crate::calls! {
             make(s) -> u32 = s.$make::<$game>();
@@ -70,6 +70,16 @@ macro_rules! export {
         pub unsafe extern "C" fn session_free(s: *mut WebSession) {
             // The host owns this live Box exclusively; a poisoned world must never drop.
             if !unsafe { &*s }.panicked() { drop(unsafe { Box::from_raw(s) }); }
+        }
+        #[cfg(all(target_arch = "wasm32", debug_assertions))]
+        $crate::calls! {
+            adopt_staged(s, allow_restart: u32) -> u32 = s.$adopt::<$game>(allow_restart);
+            probe_fork(s) -> u32 = s.probe_fork();
+            forked_save(s) -> u32 = s.forked_save();
+            commit_staged(s) -> u32 = s.commit_staged();
+            save_with_content(s) -> u32 = s.save_with_content();
+            reconcile_actions(s) -> u32 = s.reconcile_actions();
+            holding_actions(s) -> u32 = s.holding_actions();
         }
         $crate::proof_exports!($game);
     };

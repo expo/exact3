@@ -1,6 +1,7 @@
 check = "python3 -B store/file-host/powercut/run.py --daily --native"
 
 gate = false
+daily = true
 hourly_seconds = 240.0
 unavailable_exit = 77
 

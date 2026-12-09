@@ -5,6 +5,7 @@ builds = "The script can compile generated app or oracle products through Cargo.
 exclusive = ["build-directory", "browser"]
 
 gate = false
+platform = "linux"
 
 paths = ["web", "apps/web-fixture/sources", "apps/web-fixture/requests", "apps/web-fixture/src3-items", "apps/web-fixture/src3-constructors", "engine", "runner", "plan"]
 

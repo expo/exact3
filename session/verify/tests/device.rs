@@ -5,10 +5,8 @@
 //! the other panics on, or accepts, is seen.
 use exact_apple_inputs as _;
 use exact_apple_session as _;
-use exact_engine_api::{Metrics, Platform};
-use exact_engine_interim::{
-    checked_router, Interim, Linked, RouterSelection, SelectedRouter, DEFAULT_VIEWPORT,
-};
+use exact_core_engine::{CoreEngine, HostInputs};
+use exact_engine_api::{Metrics, DEFAULT_VIEWPORT};
 use exact_session_verify::api::{Evidence, Fact, Outcome, Receipt};
 use exact_session_verify::{verify, Built, Options};
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -56,33 +54,12 @@ unsafe impl GlobalAlloc for CheckRegistryLayout {
     }
 }
 
-include!("../../../apple/link_table.rs");
-macro_rules! registry {
-    ($($name:ident => $field:ident [$($selection:tt)*]),*) => {
-        extern "C" {
-            fn exact_links_create() -> *mut c_void;
-            $(
-                #[link_name = concat!("exact_links_", stringify!($name))]
-                fn $name(raw: *mut c_void);
-            )*
-        }
-        /// What the generated registry selects for `plan`: create, then one export for each
-        /// link the plan requires.
-        fn selected(plan: &[u8]) -> Result<Linked, String> {
-            let required = Interim::required_links(plan)?;
-            // The exports take the selection they create, once, before construction.
-            unsafe {
-                let raw = exact_links_create();
-                $(if apple_links!(@required required, $field [$($selection)*]) { $name(raw) })*
-                Ok(take_links(raw))
-            }
-        }
-    };
+extern "C" {
+    fn exact_links_create() -> *mut c_void;
 }
-apple_links!(registry);
 
-unsafe fn take_links(raw: *mut c_void) -> Linked {
-    Registry::take(raw).linked
+unsafe fn take_registry(raw: *mut c_void) {
+    drop(Registry::take(raw));
 }
 
 #[test]
@@ -91,7 +68,7 @@ fn device_registry_is_freed_with_its_allocation_layout() {
     let freed = REGISTRY_ALLOCATION.with(|record| unsafe {
         let raw = exact_links_create();
         record.set(Some(RegistryAllocation { raw: raw.cast(), allocated, freed: None }));
-        take_links(raw);
+        take_registry(raw);
         record.take().unwrap().freed
     });
     assert_eq!(freed, Some(allocated), "the device walk frees the captured registry");
@@ -99,40 +76,57 @@ fn device_registry_is_freed_with_its_allocation_layout() {
 
 /// Every character one half of the font size wide, on one line.
 struct Fixed;
-impl Platform for Fixed {
-    fn measure(&self, text: &str, size: f32, width: f32) -> Metrics {
-        let w = text.chars().count() as f32 * size * 0.5;
-        Metrics { width: w.min(width), height: size, baseline: size * 0.8 }
+impl exact_scene::text::StyledPlatform for Fixed {
+    fn measure(&self, request: &exact_scene::text::Measurement<'_>) -> Metrics {
+        let size = request.runs.first().map_or(16., |r| r.style.font_size);
+        let chars: usize = request.runs.iter().map(|r| r.text.chars().count()).sum();
+        let offer = match request.width {
+            exact_scene::text::AxisOffer::Definite(w) => w,
+            exact_scene::text::AxisOffer::MinContent => 0.,
+            exact_scene::text::AxisOffer::MaxContent => f32::INFINITY,
+        };
+        let w = chars as f32 * size * 0.5;
+        Metrics { width: w.min(offer), height: size, baseline: size * 0.8 }
     }
 }
 
-fn built(plan: &[u8], session: u64, linked: Linked) -> Result<Interim, String> {
-    let platform = Box::new(Fixed);
-    match Interim::required_inputs(plan)? {
-        true => {
-            Interim::from_plan_inputs::<true>(plan, session, platform, DEFAULT_VIEWPORT, linked)
-        }
-        false => {
-            Interim::from_plan_inputs::<false>(plan, session, platform, DEFAULT_VIEWPORT, linked)
-        }
-    }
+/// The engine the Apple host builds, with its selected links and platform measurer.
+fn device(plan: &[u8], session: u64) -> Result<CoreEngine, String> {
+    let decoded = exact_plan::Plan::decode(plan).map_err(|e| format!("{e:?}"))?;
+    CoreEngine::new_origin(
+        decoded,
+        session,
+        HostInputs {
+            viewport: DEFAULT_VIEWPORT,
+            platform: Box::new(Fixed),
+            column: exact_core_plan::StyleColumn::Web,
+        },
+        false,
+    )
 }
 
-/// The engine the Apple host builds, with its registry's selection.
-fn device(plan: &[u8], session: u64) -> Result<Interim, String> {
-    built(plan, session, selected(plan)?)
-}
-
-/// The seed: a host whose selection gives the runner its own router, unchecked.
-fn unchecked(plan: &[u8], session: u64) -> Result<Interim, String> {
-    // The checked selection's other parts, over the factory the runner links for itself.
-    fn own(selection: &RouterSelection) -> SelectedRouter {
-        let factory = exact_runner::RunnerLinks::ALL.router.expect("the runner links a router");
-        SelectedRouter { factory, ..checked_router(selection) }
-    }
-    let mut linked = selected(plan)?;
-    linked.0.router = linked.0.router.map(|_| own as _);
-    built(plan, session, linked)
+/// The seed: a host whose route selection refuses route commits, diverging from development.
+fn unchecked(plan: &[u8], session: u64) -> Result<CoreEngine, String> {
+    use exact_core_plan::{tabs, Links, RouteLinks, StyleColumn, IMAGES, ROUTES, TABS};
+    let decoded = exact_plan::Plan::decode(plan).map_err(|e| format!("{e:?}"))?;
+    let base = exact_core_link::dynamic(StyleColumn::Web);
+    let property_mask = (base.property_mask & !TABS) | tabs(&decoded) | IMAGES;
+    let links = Links {
+        routes: Some(RouteLinks { router: |_, _, _| false, ..ROUTES }),
+        theme: Some(exact_core_plan::FULL_THEME),
+        property_mask,
+        ..base
+    };
+    CoreEngine::selected(
+        decoded,
+        session,
+        HostInputs {
+            viewport: DEFAULT_VIEWPORT,
+            platform: Box::new(Fixed),
+            column: StyleColumn::Web,
+        },
+        links,
+    )
 }
 
 fn tree() -> PathBuf {
@@ -160,7 +154,7 @@ fn walked(r: &Receipt) -> Result<(u64, u64, String), String> {
 fn agrees(
     app: &Path,
     depth: u32,
-    build: fn(&[u8], u64) -> Result<Interim, String>,
+    build: fn(&[u8], u64) -> Result<CoreEngine, String>,
 ) -> Result<(), String> {
     let receipt = |built| {
         let options = Options { depth, built, ..Options::default() };

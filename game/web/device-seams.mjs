@@ -29,7 +29,7 @@ ${game.pointerLock ? pointerPage(game.wheel) : ''}  const owed = new Set();
       if (owner === null && !phase) { owner = event.pointerId; touch = event.pointerType === 'touch'; canvas.focus(); ${game.pointerLock ? 'if (!owns()) ' : ''}canvas.setPointerCapture(event.pointerId); }
       else if (owner !== event.pointerId) { if (${game.pointerLock ? '!owns() && ' : ''}owner === null && phase === 1) point([event.clientX, event.clientY], 1, event); return; }
       if (phase < 3) last = [event.clientX, event.clientY];
-      ${game.pointerLock ? `if (!phase) absolute = !owns();
+      ${game.pointerLock ? `if (!phase) absolute = !owns() && (!playing() || event.pointerType !== 'mouse');
       if (absolute) point(last, phase, event);
       if (phase > 1) absolute = false;` : 'point(last, phase, event);'}
       const now = phase > 1 ? 0 : touch && phase && !(event.buttons & 31) ? pressed : event.buttons & 31;
@@ -101,7 +101,11 @@ ${withWheel ? "      if (captured) canvas.addEventListener('wheel', wheel, {pass
     }, reject); }
     catch (error) { reject(error); }
   };
-  listen(canvas, 'click', grab);
+  // Only a mouse's click asks for capture: a touch or a pen plays the field without it. A click names its pointer where the
+  // browser's click is a pointer event; elsewhere the canvas's last pointer down does.
+  let pressedBy = 'mouse';
+  listen(canvas, 'pointerdown', e => { pressedBy = e.pointerType || ''; });
+  listen(canvas, 'click', e => { if ((e.pointerType || pressedBy) === 'mouse') grab(); });
   listen(canvas, 'mousemove', e => {
     if (captured && owns()) device({name:'Motion', 0:[e.movementX,e.movementY]}, e);
   });
@@ -131,7 +135,7 @@ const DEVICE_CASES = game => `case 'device': {
         if (name === 'PointerLock') { if (event[0]) { wasm.stamp?.(pointer, at); invoke('devices_focus', 1); } wasm.stamp?.(pointer, at); invoke('devices_lock', +event[0]); }
         else if (name === 'Motion') { wasm.stamp?.(pointer, at); invoke('devices_motion', ...event[0]); }
         ${game.wheel ? "else if (name === 'Wheel') { wasm.stamp?.(pointer, at); invoke('devices_wheel', ...event[0]); }" : ''}
-        else ` : ''}if (name === 'Pointer') { wasm.stamp?.(pointer, at); invoke('devices_pointer', ...event[0]); }
+        else ` : ''}${game.gamepad ? "if (name === 'PadJoin') { wasm.stamp?.(pointer, at); invoke('devices_pad_join', event[0]); } else if (name === 'PadLeave') { wasm.stamp?.(pointer, at); invoke('devices_pad_leave', event[0]); } else if (name === 'PadButton') { wasm.stamp?.(pointer, at); invoke('devices_pad_button', event[0], event[1], +event[2]); } else if (name === 'PadAxis') { wasm.stamp?.(pointer, at); invoke('devices_pad_axis', event[0], event[1], event[2]); } else " : ''}if (name === 'Pointer') { wasm.stamp?.(pointer, at); invoke('devices_pointer', ...event[0]); }
         else throw Error('unknown device event; fix: send a key, a button, a pointer, focus or an action');
       }
       schedule(); return;

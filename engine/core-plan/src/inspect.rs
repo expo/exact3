@@ -121,27 +121,35 @@ pub(crate) fn inspect_selected<const DATA: bool, const SELECT: u32>(
         }
     }
     for (key, n) in catalog::section_counts(p) {
-        if n != 0 {
+        if n != 0 && !theme::skips_table(links, key) {
             mapped(key.into(), n);
         }
     }
     // An entry that varies by app tuple, overrides a role or names a value the core
     // reads as no literal changes what every node shows; only fixed literals translate.
     if let (false, Some(theme)) = (p.theme.is_empty(), links.theme) {
-        let contextual = |r: &exact_plan::ThemeRow| {
-            r.slices.len != 0
-                || !p.str(r.role).is_empty()
-                || (theme.colour)(p, p.str(r.name)).is_none()
-        };
-        if !p.axes.is_empty() || p.theme.iter().any(contextual) {
-            mapped("theme.contextual".into(), 1);
+        if !theme.contextual {
+            let contextual = |r: &exact_plan::ThemeRow| {
+                r.slices.len != 0
+                    || !p.str(r.role).is_empty()
+                    || (theme.colour)(p, p.str(r.name)).is_none()
+            };
+            if !p.axes.is_empty() || p.theme.iter().any(contextual) {
+                mapped("theme.contextual".into(), 1);
+            }
         }
     } else if !p.theme.is_empty() {
         mapped("theme.unlinked".into(), 1);
     }
-    catalog::header(p, &mut |key| mapped(key.into(), 1));
+    catalog::header(p, &mut |key| {
+        if !(theme::contextual(links) && key.starts_with("sequences.")) {
+            mapped(key.into(), 1);
+        }
+    });
     catalog::features(p, &mut |prefix, value| {
-        mapped(catalog::qualified(prefix, value), 1)
+        if !(theme::contextual(links) && prefix.starts_with("sequences.")) {
+            mapped(catalog::qualified(prefix, value), 1);
+        }
     });
     let mutation_slots: alloc::collections::BTreeSet<_> = if DATA {
         p.mutations.iter().map(|m| m.slot).collect()
@@ -209,19 +217,21 @@ pub(crate) fn inspect_selected<const DATA: bool, const SELECT: u32>(
         mapped("surface.non-gui".into(), 1);
     }
     // The eight required generic stacks have no effect without a font binding.
-    let generic = exact_plan::StackMemberKind::ALL.len() - 1;
-    mapped(
-        "stacks.custom".into(),
-        p.stacks
-            .iter()
-            .enumerate()
-            .filter(|(i, r)| *i >= generic || r.members.len != 1)
-            .count(),
-    );
-    mapped(
-        "stack_members.custom".into(),
-        p.stack_members.len().saturating_sub(generic),
-    );
+    if !theme::contextual(links) {
+        let generic = exact_plan::StackMemberKind::ALL.len() - 1;
+        mapped(
+            "stacks.custom".into(),
+            p.stacks
+                .iter()
+                .enumerate()
+                .filter(|(i, r)| *i >= generic || r.members.len != 1)
+                .count(),
+        );
+        mapped(
+            "stack_members.custom".into(),
+            p.stack_members.len().saturating_sub(generic),
+        );
+    }
     if let (true, Some(sources)) = (DATA, sources.as_ref()) {
         for r in &p.resources {
             let kind = sources.kind(p.str(r.source));
@@ -246,8 +256,10 @@ pub(crate) fn inspect_selected<const DATA: bool, const SELECT: u32>(
         mapped(format!("completion.{kind}"), 1);
     }
     mapped("completion.module_events".into(), p.module_events.len());
-    let ended = p.sequences.iter().filter(|r| r.ended.is_some()).count();
-    mapped("completion.sequences.ended".into(), ended);
+    if !theme::contextual(links) {
+        let ended = p.sequences.iter().filter(|r| r.ended.is_some()).count();
+        mapped("completion.sequences.ended".into(), ended);
+    }
     if let Some(router) = p.router {
         if links.routes.is_none() {
             mapped("routes.unlinked".into(), 1);
@@ -409,7 +421,12 @@ pub(crate) fn inspect_selected<const DATA: bool, const SELECT: u32>(
                     {
                         mapped("paint.unlinked".into(), 1);
                     } else if constant.is_none() {
-                        if SELECT & STYLED != 0
+                        if theme::contextual(links)
+                            && matches!(rule, Lower::Paint(_))
+                            && word.is_some_and(|s| s.trim_start().starts_with("color("))
+                        {
+                            // Deferred to scene projection when mounted.
+                        } else if SELECT & STYLED != 0
                             && links.product.is_some()
                             && b.kind == BindingKind::Style
                         {
@@ -473,6 +490,8 @@ pub(crate) fn inspect_selected<const DATA: bool, const SELECT: u32>(
                         && styles.and_then(|unit| unit.prepare(p, &b, paint)).is_some();
                     if !computed_style
                         && !matches!(rule, Lower::Property(_) | Lower::Column(..))
+                        && !(matches!(rule, Lower::ControlType | Lower::Metadata)
+                            && theme::contextual(links))
                         && exact_core_eval::supported_opcode(op)
                     {
                         mapped(
@@ -630,7 +649,9 @@ pub(crate) fn inspect_selected<const DATA: bool, const SELECT: u32>(
         }
         mapped(key, 1);
         mapped("nodes.arm".into(), usize::from(view.node_arm[i].is_some()));
-        mapped("nodes.surface".into(), usize::from(n.surface.is_some()));
+        if !theme::contextual(links) {
+            mapped("nodes.surface".into(), usize::from(n.surface.is_some()));
+        }
         if clips.is_none() && sites::needs_clips(p, &n) {
             mapped("layout.clips-unlinked".into(), 1);
         }

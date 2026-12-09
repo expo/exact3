@@ -2,12 +2,6 @@
 // holds and cancels pending reports on dispose. See image_reports_stay_with_the_disposed_view.
 
 use super::*;
-use exact_engine_interim::{Linked, Links, WALK};
-
-#[cfg(not(feature = "shown-archive"))]
-type Source = captured::both::Source;
-#[cfg(feature = "shown-archive")]
-type Source = captured::shown::Source;
 
 struct Host(*mut c_void);
 
@@ -17,10 +11,8 @@ unsafe extern "C" fn measure(_: *const u8, _: usize, size: f32, _: f32, out: *mu
 
 impl Host {
     fn new(plan: &[u8], session: u64) -> Self {
-        // The list rows install the typed entries; the links then return to the walked form.
-        let mut registry = exact_apple_session::links::Registry::<Source>::core();
+        let mut registry = exact_apple_session::links::Registry::core();
         registry.select_seek();
-        registry.linked = Linked(Links::ALL, WALK);
         let host = Self(unsafe {
             exact_images_create_inputs(
                 plan.as_ptr(),
@@ -48,8 +40,8 @@ impl Host {
         host
     }
 
-    fn session(&mut self) -> &mut ImageSession<Source> {
-        unsafe { &mut *self.0.cast::<ImageSession<Source>>() }
+    fn session(&mut self) -> &mut ImageSession {
+        unsafe { &mut *self.0.cast::<ImageSession>() }
     }
 
     fn shown(&mut self) -> (scene::NaturalImageSize, String, Target) {
@@ -94,15 +86,9 @@ impl Host {
     }
 
     fn state(&mut self, image: u32) -> (Option<(f32, f32)>, Vec<String>, u64) {
-        let engine = self.session().base.engine().unwrap();
-        let dimensions = engine
-            .engine
-            .image_read(|kernel, _, _| {
-                kernel
-                    .arena()
-                    .intrinsic(kernel.node(image).unwrap().key.index)
-            })
-            .unwrap();
+        let session = self.session();
+        let dimensions = session.images.applied_size(image);
+        let engine = session.base.engine().unwrap();
         let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find {
             test_id: "edges".into(),
         }) else {

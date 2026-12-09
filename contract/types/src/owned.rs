@@ -20,7 +20,9 @@ pub(crate) fn host_rows_by_placement(
         let Some(r) = (expanded.root.resources.iter()).find(|r| r.name == row.name) else {
             continue;
         };
-        if !exact_plan::host_owned_source(&r.source) {
+        // A device fact holds no app data and opens no request: a row of it
+        // per use is allowed here as `check_children` allows it in any child.
+        if !exact_plan::host_owned_source(&r.source) || contract_syntax::inline::device_fact(r) {
             continue;
         }
         let (root, name) = (&file.components[0].name, &row.component);

@@ -7,6 +7,7 @@ exclusive = ["build:apple-catalogue"]
 prebuilt = ["cache:apple-device"]
 
 gate = false
+daily = true
 platform = "macos"
 unavailable_exit = 77
 

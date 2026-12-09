@@ -184,6 +184,136 @@ fn corrupt_marker_and_unusable_scope_fail_closed() {
     std::fs::remove_file(&bad.0).unwrap();
 }
 
+fn marker(revision: u64) -> [u8; 32] {
+    Marker {
+        revision,
+        epoch: revision,
+        poison: false,
+        active: true,
+    }
+    .bytes()
+}
+
+/// Lock files and what each must read as: the revision it holds, or `None`
+/// where it must be refused as corrupt.
+fn marker_cases() -> Vec<(&'static str, Vec<u8>, Option<u64>)> {
+    let zeros = [0u8; 32];
+    let garbage = [0xa5u8; 32];
+    let file = |a: &[u8], b: &[u8]| [a, b].concat();
+    vec![
+        ("empty file", Vec::new(), Some(0)),
+        (
+            "torn first save: part of slot 1",
+            file(&zeros, &marker(1)[..20]),
+            Some(0),
+        ),
+        (
+            "torn first save: slot 1 zeros",
+            file(&zeros, &zeros),
+            Some(0),
+        ),
+        (
+            "torn first save: slot 1 garbage",
+            file(&zeros, &garbage),
+            Some(0),
+        ),
+        ("first save landed", file(&zeros, &marker(1)), Some(1)),
+        ("second save landed", file(&marker(2), &marker(1)), Some(2)),
+        ("torn third save", file(&marker(2), &garbage), Some(2)),
+        ("both slots garbage", file(&garbage, &garbage), None),
+        ("slot 0 garbage, slot 1 zeros", file(&garbage, &zeros), None),
+        (
+            "slot 0 garbage, slot 1 torn",
+            file(&garbage, &marker(1)[..20]),
+            None,
+        ),
+        ("short garbage", b"corrupt".to_vec(), None),
+    ]
+}
+
+/// Every case `parse` reads otherwise than it must, by name.
+fn misread(parse: fn(&[u8]) -> Result<Marker, String>) -> Vec<&'static str> {
+    marker_cases()
+        .into_iter()
+        .filter(|(_, bytes, want)| parse(bytes).ok().map(|m| m.revision) != *want)
+        .map(|(name, _, _)| name)
+        .collect()
+}
+
+/// A torn first save leaves the empty marker the file began as; any other
+/// file whose slots both fail their checksums is still refused.
+#[test]
+fn a_torn_first_marker_write_reads_as_empty_and_corruption_is_refused() {
+    assert_eq!(misread(Marker::parse), Vec::<&str>::new());
+}
+
+/// Seeds the check above refuses: every slot read by its checksum alone (a
+/// torn first save bricks the lock), and any all-zero slot read as the empty
+/// marker (a zeroed slot 1 hides corruption in slot 0).
+#[test]
+fn seeded_marker_readers_are_refused() {
+    fn checksum_only(bytes: &[u8]) -> Result<Marker, String> {
+        if bytes.is_empty() {
+            return Ok(Marker::default());
+        }
+        (bytes.chunks_exact(32).filter_map(Marker::slot))
+            .max_by_key(|m| m.revision)
+            .ok_or_else(|| "corrupt".into())
+    }
+    fn any_zero_slot(bytes: &[u8]) -> Result<Marker, String> {
+        if bytes.is_empty() {
+            return Ok(Marker::default());
+        }
+        (bytes.chunks_exact(32))
+            .filter_map(|s| {
+                if s.iter().all(|&b| b == 0) {
+                    Some(Marker::default())
+                } else {
+                    Marker::slot(s)
+                }
+            })
+            .max_by_key(|m| m.revision)
+            .ok_or_else(|| "corrupt".into())
+    }
+    assert_eq!(
+        misread(checksum_only),
+        [
+            "torn first save: part of slot 1",
+            "torn first save: slot 1 zeros",
+            "torn first save: slot 1 garbage"
+        ]
+    );
+    assert_eq!(misread(any_zero_slot), ["slot 0 garbage, slot 1 zeros"]);
+}
+
+/// Through the lock file: after a torn first save an ordinary write lands
+/// and a lease is acquired; a corrupt file still refuses both.
+#[test]
+fn a_torn_first_marker_write_keeps_the_lock_usable() {
+    let (temp, namespace, backend, coordinator) = fixture();
+    std::fs::create_dir_all(&temp.0).unwrap();
+    let path = temp.0.join(filename("oauth"));
+    for torn in [&marker(1)[..20], &[0u8; 32][..], &[0xa5u8; 32][..]] {
+        std::fs::write(&path, [&[0u8; 32][..], torn].concat()).unwrap();
+        let stamp = namespace.stamp("oauth");
+        assert!(matches!(stamp.0, Ok(Some((0, false)))), "{:?}", stamp.0);
+        namespace
+            .write("oauth", &stamp, || backend.write("oauth", Some("written")))
+            .unwrap();
+    }
+    let lease = acquire(&coordinator);
+    assert_eq!(lease.read().unwrap().as_deref(), Some("written"));
+    lease.finish().unwrap();
+    drop(lease);
+    std::fs::write(&path, [[0xa5u8; 32], [0u8; 32]].concat()).unwrap();
+    let stamp = namespace.stamp("oauth");
+    assert!(stamp.0.is_err());
+    assert!(namespace
+        .write("oauth", &stamp, || backend.write("oauth", Some("lost")))
+        .is_err());
+    assert_eq!(backend.read("oauth").unwrap().as_deref(), Some("written"));
+}
+
 #[test]
 fn cancelled_pending_wait_does_not_consume_a_lease_or_poison() {
     let (_temp, _, _, coordinator) = fixture();

@@ -563,13 +563,13 @@ component Badge
     let hello_code = b.code(hello_code);
     let hello_binding = BindingsRow {
         kind: BindingKind::Prop,
-        id: exact_kernel::PropId::Text as u16,
+        id: exact_schema::PropId::Text as u16,
         expr: hello_code,
         written: true,
     };
     // Root view -> text("Hello") + ComponentUse(Island)
     let root_col = b.node(
-        exact_kernel::NodeType::View as u8,
+        exact_schema::NodeType::View as u8,
         None,
         None,
         0,
@@ -578,7 +578,7 @@ component Badge
         None,
     );
     let _root_txt = b.node(
-        exact_kernel::NodeType::Text as u8,
+        exact_schema::NodeType::Text as u8,
         Some(root_col),
         None,
         0,
@@ -592,7 +592,7 @@ component Badge
     let def_arm = def_arms[0];
     let def_id = b.component_def("Island", def_arm, DerivesRange { start: 0, len: 0 });
     let island_root = b.node(
-        exact_kernel::NodeType::View as u8,
+        exact_schema::NodeType::View as u8,
         None,
         Some(def_arm),
         0,
@@ -610,7 +610,7 @@ component Badge
         2,
     );
     let _inner_txt = b.node(
-        exact_kernel::NodeType::Text as u8,
+        exact_schema::NodeType::Text as u8,
         None,
         Some(inner_arms[0]),
         0,
@@ -903,7 +903,7 @@ fn pic_transitive_sdui_exports_closure_hash_and_component_frames_fence() {
 
         let mut root = PicDefArtifact::default();
         root.nodes.push(NodesRow {
-            node_type: exact_kernel::NodeType::View as u8,
+            node_type: exact_schema::NodeType::View as u8,
             bindings: BindingsRange { start: 0, len: 0 },
             handlers: HandlersRange { start: 0, len: 0 },
             surface: None,
@@ -1004,12 +1004,12 @@ fn pic_transitive_sdui_exports_closure_hash_and_component_frames_fence() {
         };
         private_def.bindings.push(BindingsRow {
             kind: BindingKind::Prop,
-            id: exact_kernel::PropId::Text as u16,
+            id: exact_schema::PropId::Text as u16,
             expr: text_c,
             written: false,
         });
         private_def.nodes.push(NodesRow {
-            node_type: exact_kernel::NodeType::Text as u8,
+            node_type: exact_schema::NodeType::Text as u8,
             bindings: BindingsRange { start: 0, len: 1 },
             handlers: HandlersRange { start: 0, len: 0 },
             surface: None,
@@ -1059,7 +1059,7 @@ fn pic_transitive_sdui_exports_closure_hash_and_component_frames_fence() {
         badge_def.slot_params_end = 1;
         badge_def.ordinary_derives_end = 1;
         badge_def.nodes.push(NodesRow {
-            node_type: exact_kernel::NodeType::View as u8,
+            node_type: exact_schema::NodeType::View as u8,
             bindings: BindingsRange { start: 0, len: 0 },
             handlers: HandlersRange { start: 0, len: 0 },
             surface: None,

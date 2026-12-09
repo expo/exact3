@@ -6,10 +6,15 @@
 // reports; under the agent the request is held (D7) and `tap @t cancel` or
 // `type @t <callback URL>` answers it (agent.js). Bundled only for an app
 // whose grants name `auth.session`, `auth.apple` or `auth.google`.
-import { journal, clock, nextTicket } from "./rt.js";
+import { journal, clock, nextTicket, Origin, Invocation, data } from "./rt.js";
 import { trimGrant, grantWords } from "./admission.js";
 
 const say = line => journal.push(`t=${clock.now} ${line}`);
+// Only a person's own commit (the `app` origin) opens a sign-in, as the runner's: of the commit's origin and the
+// running call's, the one further from a person is the origin a session is asked from. An origin not named here is
+// further than any, so it is refused.
+const RANK = ["device", "wake", "tool", "action", "app"];
+const foldOrigin = (a, b) => (RANK.indexOf(a) < 0 ? a : RANK.indexOf(b) < 0 || RANK.indexOf(b) < RANK.indexOf(a) ? b : a);
 const CALLBACK = "/.exact/auth/callback";
 
 // ---------------------------------------------------------------- URLs (auth.rs `Url`)
@@ -96,8 +101,9 @@ function summary(s) {
   return Object.assign(out, { callback: unsafeCallback(parse(s.callback)) ? "<redacted callback>" : s.callback, state: s.state, ephemeral: s.ephemeral });
 }
 
-/** The auth fixture the drive declared (`?authFixture=`, LLP 1146 D4), only under the agent. */
-const fixtureOrigin = () => { const o = clock.agent && typeof location === "object" ? new URLSearchParams(location.search).get("authFixture") : null; return o && /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(o) ? o : null; };
+/** The auth fixture the drive declared (`?authFixture=`, LLP 1146 D4), only under the agent: a loopback origin, http or
+ * https, as the runner's `declared_fixture` reads it. */
+const fixtureOrigin = () => { const o = clock.agent && typeof location === "object" ? new URLSearchParams(location.search).get("authFixture") : null; return o && /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(o) ? o : null; };
 
 // ---------------------------------------------------------------- sessions
 /** Live sessions: { ticket, target, session, done(status, body), held }. */
@@ -112,10 +118,12 @@ function settle(ticket, status, body) {
 }
 
 /** Install `authCallback` and `openAuthSession` for the page's source.
- * `target()` names the resource or mutation whose answer is running. */
+ * `target()` names the resource or mutation whose answer is running; `callOf()`, if given, the call it runs in
+ * (`{ origin, invocation }`), which an answer resumed after an `await` keeps when `Origin.now()` no longer does.
+ * `calls`, if given, is this session's tool calls (calls.js `tools`), whose `personRequired(id)` ends call `id`. */
 const bent = s => /^\s*https?:/i.test(s) && /[\\\t\n\r]/.test(s);
 
-export function install(grants, target) {
+export function install(grants, target, callOf, calls) {
   (globalThis.exact ??= {}).auth = { holds, answer };
   globalThis.authCallback = () => location.origin + CALLBACK;
   if (!clock.agent && typeof requestAnimationFrame === "function") {
@@ -128,32 +136,48 @@ export function install(grants, target) {
   // An implementation's session (LLP 1133.014 D10 item 3): admitted against what the runtime derives from the app's
   // `auth.apple` and `auth.google` lines (D8), never the app's `auth.session` lines, and never a list the package
   // supplies. It may adopt the window the provider's button opened at the press (D5).
-  globalThis.exact.authSession = { open: ({ url, callback, state, cancelled }) => start(url, { callback, state }, `sign-in ${nextTicket()}`, s => checkDerived(s, grants), cancelled) };
-  function start(url, o, name, check, cancelled) { let release; (globalThis.__exact_ordinary ?? (f => f()))(() => new Promise(r => { release = r; })); const session = new Promise((resolve, reject) => {
-    if (typeof o.callback !== "string" || typeof o.state !== "string" || !o.state) return reject(new TypeError("openAuthSession(url, {callback, state}): callback is authCallback() and state a non-empty string"));
-    const ticket = nextTicket();
+  globalThis.exact.authSession = { open: req => start(req, null, `sign-in ${nextTicket()}`, s => checkDerived(s, grants), null, true) };
+  function start(url, o, name, check, cancelled, pkg = false) { let release; (globalThis.__exact_ordinary ?? (f => f()))(() => new Promise(r => { release = r; })); const session = new Promise((resolve, reject) => {
     const done = (status, body) => { if (status === 200) resolve(body); else { const e = new Error(body || "the auth session failed"); Object.defineProperty(e, "status", { value: status, enumerable: true }); reject(e); } };
-    const refuse = (status, why) => { say(`auth ${ticket}: answered ${status}: ${why}`); done(status, why); };
+    const refuse = (ticket, status, why) => { say(`auth ${ticket}: answered ${status}: ${why}`); done(status, why); };
+    // A tool, a wake, a device or a background action cannot sign a person in, however it asks: refused before its
+    // request is read or anything is held or opened, and the tool call asking it (the answer's own call first) ends
+    // person-required.
+    const active = callOf?.();
+    const from = foldOrigin(Origin?.now?.() ?? "app", active?.origin ?? "app");
+    if (from !== "app") {
+      const id = active?.invocation || Invocation?.id || 0;
+      if (id) (calls ?? data?.calls)?.personRequired?.(id);
+      return refuse(nextTicket(), 403, from === "action" ? "auth sessions are refused during a background action" : `person-required (${from} origin)`);
+    }
+    if (pkg) {
+      if (!url || typeof url !== "object") return reject(new TypeError("exact.authSession.open({url, callback, state}): request object required"));
+      const req = url;
+      ({ url, cancelled } = req);
+      o = { callback: req.callback, state: req.state };
+    }
+    if (!o || typeof o.callback !== "string" || typeof o.state !== "string" || !o.state) return reject(new TypeError("openAuthSession(url, {callback, state}): callback is authCallback() and state a non-empty string"));
+    const ticket = nextTicket();
     const s = { url: String(url), callback: o.callback, state: o.state, ephemeral: !!o.ephemeral };
     // A browser reads a backslash in an http(s) URL as a slash and drops tabs
     // and newlines, so such a URL can hide userinfo from parse(): refuse it unechoed.
-    if (bent(s.url)) return refuse(502, "the authorization URL is not a plain http: or https: URL");
-    if (bent(s.callback)) return refuse(502, "the callback is not a scheme:/path or https://host/path");
+    if (bent(s.url)) return refuse(ticket, 502, "the authorization URL is not a plain http: or https: URL");
+    if (bent(s.callback)) return refuse(ticket, 502, "the callback is not a scheme:/path or https://host/path");
     const u = parse(s.url), cb = parse(s.callback);
-    if (!u || !["https", "http"].includes(u.scheme) || u.authority == null) return refuse(502, u ? "the authorization URL is not http: or https:" : "the authorization URL is not absolute");
-    if (u.authority.includes("@")) return refuse(502, "the authorization URL carries userinfo");
-    if (!cb || cb.fragment != null || cb.query != null || (["http", "https"].includes(cb.scheme) && cb.authority == null)) return refuse(502, "the callback is not a scheme:/path or https://host/path");
-    if (cb.authority?.includes("@")) return refuse(502, "the callback carries userinfo");
+    if (!u || !["https", "http"].includes(u.scheme) || u.authority == null) return refuse(ticket, 502, u ? "the authorization URL is not http: or https:" : "the authorization URL is not absolute");
+    if (u.authority.includes("@")) return refuse(ticket, 502, "the authorization URL carries userinfo");
+    if (!cb || cb.fragment != null || cb.query != null || (["http", "https"].includes(cb.scheme) && cb.authority == null)) return refuse(ticket, 502, "the callback is not a scheme:/path or https://host/path");
+    if (cb.authority?.includes("@")) return refuse(ticket, 502, "the callback carries userinfo");
     const denied = check(s);
-    if (denied) return refuse(403, denied);
+    if (denied) return refuse(ticket, 403, denied);
     // A loopback callback other than the page's own (LLP 1133.005 D9), after the grants as the runner's `arm`:
     // the popup and its callback page are the web's.
-    if (loopbackCallback(s.callback) && s.callback !== location.origin + CALLBACK) return refuse(501, "a page cannot listen");
+    if (loopbackCallback(s.callback) && s.callback !== location.origin + CALLBACK) return refuse(ticket, 501, "a page cannot listen");
     // One popup per window: the same target's earlier one is superseded;
     // another target's live one refuses this (409). A page has no loopback
     // sign-in, which the runner lets wait beside others.
     for (let i = Live.length - 1; i >= 0; i--) if (Live[i].target === name) { say(`auth ${Live[i].ticket}: cancelled by supersession`); Live[i].close?.(); Live[i].release(); Live.splice(i, 1); }
-    if (Live.length) return refuse(409, "already open");
+    if (Live.length) return refuse(ticket, 409, "already open");
     const l = { ticket, target: name, session: s, done, release };
     Live.push(l);
     // The implementation's call ended (its task superseded): the session is forgotten, its popup closed.

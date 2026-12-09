@@ -1,7 +1,7 @@
 use super::*;
 use crate::{child::Journal, replay, urls::Projection, Options};
+use exact_core_engine::{Compiled, CoreEngine};
 use exact_engine_api::Reply;
-use exact_engine_interim::{Compiled, Interim};
 use std::time::Instant;
 
 fn failure_law(seed: Option<Seed>) -> Result<(), String> {
@@ -24,7 +24,7 @@ fn failure_law(seed: Option<Seed>) -> Result<(), String> {
         let journal = Journal::default();
         let context = walk::Context::new("", &journal, &projection, plan);
         let opts = Options { depth: 0, budget: 1, seed, ..Options::default() };
-        let make = || Interim::compiled(&compiled, crate::SESSION);
+        let make = || CoreEngine::compiled(&compiled, crate::SESSION);
         let start = Instant::now();
         let walk = walk::walk(&make, &mut World::new(None), &["/".into()], &context, &opts)?;
         let w = &walk.requests;
@@ -92,12 +92,7 @@ fn app_failure_law(seed: Option<Seed>, dependent: bool) -> Result<(), String> {
         let journal = Journal::default();
         let ctx = walk::Context::new("", &journal, &projection, plan);
         let opts = Options { depth: 0, budget: 1, seed, ..Options::default() };
-        let make = || {
-            exact_engine_interim::Calling::<exact_engine_calls::AppSources>::compiled(
-                &compiled,
-                crate::SESSION,
-            )
-        };
+        let make = || CoreEngine::compiled(&compiled, crate::SESSION);
         let answer = |_: &str, _: &[u8]| {
             Reply::Called(Ok(
                 exact_plan::Value::record(vec![exact_plan::Value::from("Loaded")]).to_bytes()
@@ -186,7 +181,7 @@ fn witness_work(seed: Option<Seed>) -> Result<(), String> {
         let journal = Journal::default();
         let ctx = walk::Context::new("", &journal, &projection, plan);
         let options = Options { depth: 0, budget: 1, seed, ..Options::default() };
-        let make = || Interim::compiled(&compiled, crate::SESSION);
+        let make = || CoreEngine::compiled(&compiled, crate::SESSION);
         let timer = Instant::now();
         let walked = walk::walk(&make, &mut World::new(None), &["/".into()], &ctx, &options)?;
         let checks = &walked.requests;
@@ -243,7 +238,7 @@ fn a_spent_commit_refusal_completes_the_http_probes() {
     let journal = Journal::default();
     let ctx = walk::Context::new("", &journal, &projection, plan);
     let options = Options { depth: 1, budget: 1, ..Options::default() };
-    let make = || Interim::compiled(&compiled, crate::SESSION);
+    let make = || CoreEngine::compiled(&compiled, crate::SESSION);
     let walked = walk::walk(&make, &mut World::new(None), &["/".into()], &ctx, &options).unwrap();
     let results = walked.results.claim(&walked.walked, &dir.0, built_carrier(), &ctx, false);
     assert_eq!(
@@ -269,12 +264,7 @@ fn a_spent_commit_refusal_completes_the_app_call_probes() {
     let journal = Journal::default();
     let ctx = walk::Context::new("", &journal, &projection, plan);
     let options = Options { depth: 1, budget: 1, ..Options::default() };
-    let make = || {
-        exact_engine_interim::Calling::<exact_engine_calls::AppSources>::compiled(
-            &compiled,
-            crate::SESSION,
-        )
-    };
+    let make = || CoreEngine::compiled(&compiled, crate::SESSION);
     let answer = |_: &str, _: &[u8]| {
         Reply::Called(Ok(
             exact_plan::Value::record(vec![exact_plan::Value::from("Loaded")]).to_bytes()
@@ -326,7 +316,7 @@ component Badge
     let plan = compiled.plan();
     assert_eq!(plan.component_uses.len(), 2);
     let target = crate::failure_view::Target::of(plan, "item").unwrap();
-    let mut engine = Interim::compiled(&compiled, crate::SESSION).unwrap();
+    let mut engine = CoreEngine::compiled(&compiled, crate::SESSION).unwrap();
     engine.open("/").unwrap();
     let schema = crate::key::Schema::of(plan);
     let work = engine.take_work().pop().unwrap();
@@ -383,7 +373,7 @@ component Badge
         let plan = compiled.plan();
         assert_eq!(plan.component_uses.len(), 2);
         let target = crate::failure_view::Target::of(plan, "item").unwrap();
-        let mut engine = Interim::compiled(&compiled, crate::SESSION).unwrap();
+        let mut engine = CoreEngine::compiled(&compiled, crate::SESSION).unwrap();
         engine.open("/").unwrap();
         let schema = crate::key::Schema::of(plan);
         let work = engine.take_work().pop().unwrap();
@@ -455,7 +445,7 @@ component App
         let journal = Journal::default();
         let context = walk::Context::new("", &journal, &projection, plan);
         let options = Options { depth: 0, budget: 1, ..Options::default() };
-        let make = || Interim::compiled(&compiled, crate::SESSION);
+        let make = || CoreEngine::compiled(&compiled, crate::SESSION);
         let walked =
             walk::walk(&make, &mut World::new(None), &["/".into()], &context, &options).unwrap();
         assert_eq!(walked.requests.candidates.len(), 5);

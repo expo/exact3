@@ -1,8 +1,0 @@
-check = "cargo test -p exact-sync-transport"
-measured_ms = 288
-budget_ms = 600
-readings_ms = [288, 265, 272, 272, 272]
-gate = true
-package = "exact-sync-transport"
-block_on_dependency_change = true
-reason = "One exchange of a request's bytes for a reply's over the development carriage (LLP 1203.000 §5.10), against a listener in the test: a reply returned exactly, a mebibyte sent whole, and no bytes for another status, a missing or unreadable length, a length over the caller's bound, a short body, a silent server, a closed port and a header block over the bound; and the sender, which keeps one request out on its own thread, gives a second back and ends its thread when dropped."

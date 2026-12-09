@@ -289,8 +289,7 @@ fn busy_backgrounding_preserves_the_live_launch_lease() {
     let id = fixture.install(&mut store, 1, &[]);
     let attempt = boot(&mut store, id);
     let before = fixture.record();
-    let lock = fs::File::open(fixture.dir.path().join("lock")).unwrap();
-    lock.try_lock().unwrap();
+    let lock = hold_exclusive(&fixture.dir.path().join("lock"));
     assert!(store.mark_backgrounded(attempt).is_err());
     assert_eq!(fixture.record(), before);
     drop(lock);
@@ -604,13 +603,7 @@ fn store_evidence_prevents_bootstrap_after_partial_loss() {
 }
 
 fn exclusive(path: &Path) -> bool {
-    fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(path)
-        .unwrap()
-        .try_lock()
-        .is_ok()
+    exclusive_unlocked(path)
 }
 
 #[test]
@@ -621,8 +614,7 @@ fn refused_suspension_returns_the_pinned_generation_for_retry() {
     fixture.install(&mut store, 1, &[("plan", b"active")]);
     let launch = store.begin_launch(SCHEMA).unwrap();
     let generation = store.open_generation(launch.active).unwrap();
-    let writer = fs::File::open(fixture.dir.path().join("lock")).unwrap();
-    writer.try_lock().unwrap();
+    let writer = hold_exclusive(&fixture.dir.path().join("lock"));
     let before = fixture.record();
     let refused = store.suspend(&launch, generation).err().unwrap();
     assert!(matches!(refused.error, Error::Io(_)));

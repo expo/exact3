@@ -444,6 +444,49 @@ impl LineTable for InternedLines {
     }
 }
 
+/// Opaque session-owned inline preparation cache stored on `JobState` behind a
+/// `P9` trait object: sessions without inline formatting link none of its code
+/// and pay zero heap bytes, and its lifetime is strictly acyclic with
+/// `FragmentArena` (`LLP 1186.004` D3).
+pub trait InlineCacheTable: core::any::Any {
+    fn as_any_mut(&mut self) -> &mut dyn core::any::Any;
+    fn close(self: alloc::boxed::Box<Self>, arena: &FragmentArena);
+}
+
+#[derive(Default)]
+pub struct InlineCacheSlot(core::cell::RefCell<Option<alloc::boxed::Box<dyn InlineCacheTable>>>);
+
+impl InlineCacheSlot {
+    pub fn with_if_present<T: InlineCacheTable, R>(
+        &self,
+        f: impl FnOnce(&mut T) -> R,
+    ) -> Option<R> {
+        let mut slot = self.0.borrow_mut();
+        let table = slot.as_mut()?.as_any_mut().downcast_mut::<T>()?;
+        Some(f(table))
+    }
+
+    pub fn with_or_init<T: InlineCacheTable, R>(
+        &self,
+        init: impl FnOnce() -> T,
+        f: impl FnOnce(&mut T) -> R,
+    ) -> R {
+        let mut slot = self.0.borrow_mut();
+        let entry = slot.get_or_insert_with(|| alloc::boxed::Box::new(init()));
+        let table = entry
+            .as_any_mut()
+            .downcast_mut::<T>()
+            .expect("mismatched inline cache table type");
+        f(table)
+    }
+
+    pub(crate) fn close(&mut self, arena: &FragmentArena) {
+        if let Some(table) = self.0.get_mut().take() {
+            table.close(arena);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

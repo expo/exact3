@@ -1,8 +1,8 @@
 //! Native input through the captured and legacy selections.
 use super::harness::*;
+use super::image_scene::{ImageScene, Imaged};
+use exact_core_engine::CoreEngine;
 use exact_engine_api::*;
-use exact_engine_images::ImageScene;
-use exact_engine_interim::{Answering, CapturedInputs, Interim};
 use exact_scene::{NativeEvent, Target};
 
 const SOURCE: &str = r#"routes nav
@@ -59,10 +59,7 @@ component App
         text `${item}`
       text `${count}` testId="state"
 "#;
-fn target<S: Answering>(d: &mut Drive<Interim<S>>, id: &str) -> Target
-where
-    Interim<S>: Engine,
-{
+fn target(d: &mut Drive<CoreEngine>, id: &str) -> Target {
     let node = node(&mut d.e, id);
     Target::new(
         d.shown.header.revision,
@@ -171,7 +168,7 @@ fn legacy_native_identity_matrix() {
     }
 }
 
-type Captured = Interim<CapturedInputs<false, true>>;
+type Captured = CoreEngine;
 
 const CAPTURED_KINDS: [(NativeEvent, &str); 4] = [
     (NativeEvent::Activate, "action"),
@@ -1287,7 +1284,7 @@ pub(super) fn captured_submit_checks_construction_and_target() {
     let t = target(&mut d, "field");
     let owner = d.e.shown_identity();
     let event = Event::Submit { target: t };
-    let post = |e: &mut Interim<CapturedInputs<false, true>>, identity, revision, generation| {
+    let post = |e: &mut CoreEngine, identity, revision, generation| {
         e.post_shown(identity, revision, generation, event.clone())
     };
     let before = d.capture();
@@ -1378,7 +1375,6 @@ fn image_companion_publishes_and_dispatches_the_submit_bit() {
 
 #[test]
 fn captured_submit_checks_construction_and_target_in_imaged_fifo() {
-    use exact_engine_images::Imaged;
     let source = SOURCE.replace(
         "input focus=focusField",
         "input submit=add focus=focusField",
@@ -1440,6 +1436,3 @@ fn captured_submit_checks_construction_and_target_in_imaged_fifo() {
     assert_eq!(imaged.engine.state(&["count".into()]).unwrap(), ["1"]);
     assert_eq!(imaged.run(), Verdict::Idle);
 }
-
-#[path = "dialogs/shipped.rs"]
-mod shipped;

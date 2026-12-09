@@ -316,10 +316,9 @@ fn recorded_timings_refuse_two_remeasurements_of_one_command() {
         let (repo, options) = branches(file, "", &left, &right);
         let root = repo.directory.path();
         let before = git(root, &["rev-parse", "main"]).unwrap();
-        let result = submit(&options);
-        let gate = result.gate.as_ref().expect("checked the integrated candidate");
-        assert!(!gate.verdict.passed);
-        let reason = &gate.verdict.failures[0].reason;
+        let result = submit_with(&options, |_, _| panic!("concurrent readings reached the gate"));
+        assert!(!result.passed, "{result:?}");
+        let reason = &result.failures[0].reason;
         assert!(
             reason.contains("fixture")
                 && reason.contains(&format!("{file}:1"))
@@ -391,7 +390,8 @@ fn timing_branch(place: usize) -> (Repo, SubmitOptions, String) {
     let root = repo.directory.path();
     let units = crate::units::Units::load(root, None).unwrap();
     let mut records = UNUSED_READING.to_string();
-    for row in crate::hourly::commands_for(&units, crate::units::Platform::Macos) {
+    let rows = crate::hourly::timings::HOSTS.into_iter();
+    for row in rows.flat_map(|host| crate::hourly::commands_for(&units, host)) {
         records.push_str(&format!(
             "{{\"command\":{:?},\"seconds\":1,\"build_seconds\":0}}\n",
             row.command
@@ -632,4 +632,40 @@ fn command_edits_cannot_pick_up_readings_made_for_the_old_command() {
         let result = submit_with(&options, |_, _| panic!("unmeasured command reached the gate"));
         assert!(result.failures[0].reason.contains("remeasure"), "{result:?}");
     }
+}
+
+#[test]
+fn concurrent_readings_for_one_identity_are_refused_by_the_queue() {
+    let (repo, options, records) = timing_branch(1);
+    let root = repo.directory.path();
+    let base = git(root, &["rev-parse", "main"]).unwrap();
+    let first = records.clone() + &UNUSED_READING.replace("seconds\":1", "seconds\":2");
+    repo.write(TIMING_PATHS[1], &first);
+    repo.commit();
+    repo.command(&["git", "update-ref", "refs/heads/main", "HEAD"]);
+    repo.command(&["git", "reset", "--hard", &base]);
+    // Another branch appends a different measured reading for the same identity atop the same base.
+    let second = records.clone() + &UNUSED_READING.replace("seconds\":1", "seconds\":3");
+    repo.write(TIMING_PATHS[1], &second);
+    let refused = timing_preview(&repo, &options);
+    assert!(!refused.passed, "{refused:?}");
+    assert!(
+        refused
+            .failures
+            .iter()
+            .any(|f| f.reason.contains("append one reading of each evidence kind for an identity")),
+        "{refused:?}"
+    );
+    // Appending a reading for a distinct identity atop the same base still merges cleanly, even
+    // when main legally remeasured the first identity across two sequential commits.
+    repo.command(&["git", "reset", "--hard", "main"]);
+    let first_again = first + &UNUSED_READING.replace("seconds\":1", "seconds\":4");
+    repo.write(TIMING_PATHS[1], &first_again);
+    repo.commit();
+    repo.command(&["git", "update-ref", "refs/heads/main", "HEAD"]);
+    repo.command(&["git", "reset", "--hard", &base]);
+    let distinct = records + &UNUSED_READING.replace("retained", "distinct");
+    repo.write(TIMING_PATHS[1], &distinct);
+    let admitted = timing_preview(&repo, &options);
+    assert!(admitted.passed, "{admitted:?}");
 }

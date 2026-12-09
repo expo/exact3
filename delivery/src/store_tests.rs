@@ -338,3 +338,42 @@ fn failed_boot_write_leaves_the_suspension_retryable() {
     assert_ne!(fixture.record(), before);
     assert_eq!(asset(&store.resume(&suspended, SCHEMA).unwrap()), b"active");
 }
+
+/// The store's locks are `flock(2)` locks on Unix hosts with `flock(2)`, Android included, where
+/// `std`'s file locks report Unsupported: an exclusive lock excludes other descriptors' locks,
+/// raw ones included, shared locks coexist, and a dropped lock is explicitly unlocked even while
+/// a cloned descriptor for the same open file description stays alive.
+#[cfg(all(unix, not(target_os = "solaris")))]
+#[test]
+fn store_locks_exclude_other_descriptors_and_release_on_drop() {
+    use rustix::fs::FlockOperation::NonBlockingLockShared;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("lock");
+    let open = || record::lock_file(&path).unwrap();
+    let lock = |shared| record::try_lock(open(), shared).unwrap();
+    let file = open();
+    let dup = file.try_clone().unwrap();
+    let held = record::try_lock(file, false)
+        .unwrap()
+        .expect("an unheld file takes an exclusive lock");
+    assert!(lock(false).is_none() && lock(true).is_none());
+    assert_eq!(
+        rustix::fs::flock(&open(), NonBlockingLockShared),
+        Err(rustix::io::Errno::WOULDBLOCK),
+        "another descriptor's flock sees the store's lock"
+    );
+    drop(held);
+    let shared = [lock(true), lock(true)];
+    assert!(
+        shared.iter().all(Option::is_some),
+        "shared locks coexist once the exclusive one is dropped, even with a cloned descriptor"
+    );
+    drop(dup);
+    assert!(lock(false).is_none());
+    drop(shared);
+    let transaction = record::transaction(dir.path()).unwrap();
+    let refused = record::transaction(dir.path()).err().unwrap();
+    assert!(matches!(refused, Error::Io(ref error) if error.kind() == io::ErrorKind::WouldBlock));
+    drop(transaction);
+    record::transaction(dir.path()).expect("a dropped transaction is released");
+}

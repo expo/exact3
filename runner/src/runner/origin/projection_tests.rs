@@ -83,7 +83,7 @@ fn an_equal_reply_preserves_status_captured_without_a_kernel_root() {
         pending: slot("collectionPending"),
         current: slot("collectionCurrent"),
         failure: slot("collectionFailure"),
-        sites: vec![],
+        sites: Default::default(),
         entities: vec![],
         served: None,
     };
@@ -178,7 +178,7 @@ fn origin_runner(rows: &str) -> (Runner<Stream>, u64) {
         pending: slot("collectionPending"),
         current: slot("collectionCurrent"),
         failure: slot("collectionFailure"),
-        sites: vec![],
+        sites: Default::default(),
         entities: vec![],
         served: None,
     };
@@ -389,7 +389,7 @@ fn a_plan_without_requests_records_no_reply_status() {
         pending: slot("collectionPending"),
         current: slot("collectionCurrent"),
         failure: slot("collectionFailure"),
-        sites: vec![],
+        sites: Default::default(),
         entities: vec![],
         served: None,
     };

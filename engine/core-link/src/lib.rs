@@ -1,7 +1,7 @@
 //! The build-time and dynamic side of the core: emit a plan's selected links at build
-//! time, and admit and boot any plan with every link. The runner and the kernel's
-//! style parser are dependencies of this crate only, so a generated product, which
-//! names only `exact-core-plan` and its own links, compiles neither.
+//! time, and admit and boot any plan with every link. The kernel's style parser is a
+//! dependency of this crate only, so a generated product, which names only
+//! `exact-core-plan` and its own links, compiles neither.
 #![forbid(unsafe_code)]
 use exact_core::layout_seam::Constraints;
 use exact_core_plan::{
@@ -24,7 +24,7 @@ pub fn needs_collection_port(plan: &Plan) -> bool {
 /// Emit the native collection entries named by the admitted plan's census, the page loop
 /// among them when the plan was read from a paged envelope.
 pub fn emit_collection(plan: &exact_plan::collection::CollectionPlan) -> String {
-    if exact_runner::runner::notebook_write_stamps(plan) {
+    if exact_plan::collection::notebook_write_stamps(plan) {
         return String::from("exact_engine_origin::CollectionLinks::NOTEBOOK");
     }
     let declaration = plan.declaration();
@@ -47,7 +47,7 @@ pub fn emit_collection(plan: &exact_plan::collection::CollectionPlan) -> String 
     links
 }
 /// The current engine's rule for a binding written as a literal: a field's value policy.
-pub use exact_runner::vm::is_literal;
+pub use exact_plan::is_literal;
 /// Look up an interned CSS math / environment dimension by its `StyleValue::Math` id.
 pub use style::math::dimension as math_dimension;
 /// The current engine's style parser for one declaration.
@@ -186,6 +186,50 @@ pub const fn dynamic(column: StyleColumn) -> Links {
     Links {
         style_column: Some(column),
         styles: Some(styles),
+        ..DYNAMIC
+    }
+}
+
+/// Dynamic links for hosts whose scene catalogue admits image nodes even without
+/// `--cfg exact_canvas_images` (such as Apple companion image archives).
+pub const fn dynamic_images(column: StyleColumn) -> Links {
+    const ROWS: u32 =
+        exact_core_plan::UNREAD_ROWS | exact_core_plan::GUARD_CALLS | exact_core_plan::IMAGES;
+    const IMAGE_PAINT: paint::PaintUnit = paint::dynamic_bound_with::<ROWS>();
+    const fn unit<const COLUMN: usize>() -> StyleUnit {
+        StyleUnit {
+            borders: Some(exact_core_plan::read_border),
+            grid: Some(grid::LINK),
+            typography: Some(exact_core_layout::with_typography),
+            insets: Some(exact_core::layout_seam::enable_insets),
+            named: Some(exact_core_plan::NAMED_STYLES),
+            metric: Some(style::metric),
+            baked: Some(exact_core_plan::baked::prepare_guarded),
+            paint: Some(&IMAGE_PAINT),
+            parse: parse_in::<COLUMN>,
+            bind: Some(exact_core_plan::bind_painted_style),
+        }
+    }
+    let styles: &'static StyleUnit = match column {
+        StyleColumn::Web => &const { unit::<0>() },
+        StyleColumn::Ios => &const { unit::<1>() },
+        StyleColumn::Mac => &const { unit::<2>() },
+        StyleColumn::Neutral => &const { unit::<3>() },
+        StyleColumn::Material => &const { unit::<4>() },
+        StyleColumn::Terminal => &const { unit::<5>() },
+    };
+    Links {
+        property_mask: DYNAMIC.property_mask | exact_core_plan::IMAGES,
+        style_column: Some(column),
+        styles: Some(styles),
+        regions: Some(exact_core_plan::delivering(
+            exact_core_plan::tab_regions_with::<ROWS>(),
+            |program, p, region, scope, kept| {
+                exact_core_plan::delivered_tabs(program, p, region, scope, kept, |p, region| {
+                    Some(delivered(p).find(|fed| fed.0 == region)?.1)
+                })
+            },
+        )),
         ..DYNAMIC
     }
 }

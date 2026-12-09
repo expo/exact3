@@ -18,6 +18,11 @@ import { suiteBrowser } from '../../tools/browser/launch.mjs';
 
 import { pinned } from '../../tools/browser/test-workspace.mjs';
 import { encodePng } from '../../tools/browser/png.mjs';
+import { tool } from '../../tools/browser/paths.mjs';
+
+let contractTool;
+/** The `contract` compiler this row declared, or the one Cargo reports building. */
+const contractCli = () => (contractTool ??= tool(resolve(import.meta.dir, '../..'), 'contract'));
 
 test('a media-only page applies its audio policy while activation waits and preserves a claim when the agent loads', async () => {
   if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
@@ -914,7 +919,7 @@ test('checking a standalone saved plan preserves the project build.lock', () => 
     const source = resolve(app, 'app.contract');
     writeFileSync(source, 'component App\n  view\n    text "Standalone"\n');
     const run = (binary, args) => spawnSync(binary, args, { cwd: root, encoding: 'utf8' });
-    const built = run(resolve(root, 'target/debug/contract'), ['build', source, '-o', plan]);
+    const built = run(contractCli(), ['build', source, '-o', plan]);
     expect(built.status, built.stderr).toBe(0);
     const sentinel = Buffer.from([0, 12, 42, 255]);
     writeFileSync(lock, sentinel);
@@ -970,7 +975,7 @@ test('saved release and check admit the carried watch plan after its source chan
     writeManifest();
     const run = (binary, args) => spawnSync(binary, args, { cwd: root, encoding: 'utf8' });
     for (const [file, args] of [[plan, []], [entry, ['--entry', 'watch']]]) {
-      const result = run(resolve(root, 'target/debug/contract'), ['build', source, '-o', file, ...args]);
+      const result = run(contractCli(), ['build', source, '-o', file, ...args]);
       expect(result.status, result.stderr).toBe(0);
     }
     const primary = readFileSync(plan), watchBytes = readFileSync(entry);
@@ -1106,7 +1111,7 @@ test('saved bake refuses a malformed envelope digest in check and release modes'
     const plan = resolve(bake, 'app.plan'), source = resolve(app, 'app.contract');
     writeFileSync(source, 'component App\n  view\n    text "Ready"\n');
     writeFileSync(resolve(app, 'app.json'), '{"app":{"id":"example.envelope","name":"Envelope"}}');
-    const built = spawnSync(resolve(root, 'target/debug/contract'), ['build', source, '-o', plan],
+    const built = spawnSync(contractCli(), ['build', source, '-o', plan],
       { cwd: root, encoding: 'utf8' });
     expect(built.status, built.stderr).toBe(0);
     const envelope = resolve(bake, 'exact.json'), bytes = readFileSync(plan);
@@ -1158,20 +1163,20 @@ test('source and saved releases omit nested plan admission files and publish the
     const entry = resolve(app, 'app.contract');
     writeFileSync(entry, 'component App\n  view\n    text "Ready"\n');
     mkdirSync(dirname(resolve(app, card)), { recursive: true });
-    const prepared = spawnSync(resolve(root, 'target/debug/contract'), ['build', entry, '-o', resolve(app, card)],
+    const prepared = spawnSync(contractCli(), ['build', entry, '-o', resolve(app, card)],
       { cwd: root, encoding: 'utf8' });
     expect(prepared.status, prepared.stdout + prepared.stderr).toBe(0);
     // A page module's tree may hold a compiled plan too; its build record stays private.
     const moduleCard = resolve(app, 'modules/web/cards/status.plan');
     mkdirSync(dirname(moduleCard), { recursive: true });
     writeFileSync(resolve(app, 'modules/web/index.js'), 'export const ready = true;\n');
-    const compiled = spawnSync(resolve(root, 'target/debug/contract'), ['build', entry, '-o', moduleCard],
+    const compiled = spawnSync(contractCli(), ['build', entry, '-o', moduleCard],
       { cwd: root, encoding: 'utf8' });
     expect(compiled.status, compiled.stdout + compiled.stderr).toBe(0);
     expect(existsSync(moduleCard + '.admission.json')).toBe(true);
     // An output of any name has a sidecar named for it, and it stays private too.
     const binary = resolve(app, 'assets/cards/status.bin');
-    const named = spawnSync(resolve(root, 'target/debug/contract'), ['build', entry, '-o', binary], { cwd: root, encoding: 'utf8' });
+    const named = spawnSync(contractCli(), ['build', entry, '-o', binary], { cwd: root, encoding: 'utf8' });
     expect(named.status, named.stdout + named.stderr).toBe(0);
     expect(existsSync(binary + '.admission.json')).toBe(true);
     const sidecars = dir => readdirSync(dir, { recursive: true }).filter(name => String(name).endsWith('.admission.json'));
@@ -1447,7 +1452,7 @@ component Activity
     }));
     for (const kind of [null, 'status', 'progress']) {
       const output = resolve(bake, kind ? `plans/${kind}.plan` : 'app.plan');
-      const built = spawnSync(resolve(root, 'target/debug/contract'),
+      const built = spawnSync(contractCli(),
         ['build', source, '-o', output, ...(kind ? ['--entry', kind] : [])], { cwd: root, encoding: 'utf8' });
       expect(built.status, built.stderr).toBe(0);
     }

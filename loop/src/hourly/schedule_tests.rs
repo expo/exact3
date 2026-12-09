@@ -193,7 +193,7 @@ paths = ["leaf"]
 #[cfg(test)]
 mod resource_tests {
     use super::super::*;
-    use crate::hourly::{commands_for, compilation_job, early_row, jobs_for, schedule};
+    use crate::hourly::{commands_for, compilation_job, jobs_for, layout::early_row, schedule};
     use crate::{hourly, tests::Repo, units::Units};
 
     #[test]
@@ -210,9 +210,9 @@ mod resource_tests {
         assert_eq!(next(&jobs, &[4], &[3]), None);
         assert_eq!(next(&jobs, &[3], &[4]), None);
         let mut seed = jobs.clone();
-        seed[1].simulator_limit = 1;
+        seed[1].pools.simulator = 1;
         assert_eq!(next(&seed, &[1], &[0]), None, "single-device seed changes admission");
-        seed[1].simulator_limit = 2;
+        seed[1].pools.simulator = 2;
         seed[1].simulator_slots = 2;
         assert_eq!(next(&seed, &[1], &[0]), None, "a two-device check owns both slots");
         assert_eq!(next(&seed, &[1], &[]), Some(1));

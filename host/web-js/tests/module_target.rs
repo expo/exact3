@@ -384,17 +384,17 @@ fn a_saved_plan_refuses_a_revoked_grant_before_creating_output() {
             "{stderr}"
         );
         assert!(!source_out.exists());
-        let contacts: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../modules/registry/declarations/contacts.json"
+        let photos: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../modules/registry/declarations/photos.json"
         ))
         .unwrap();
-        let contacts = contacts["name"].as_str().unwrap();
+        let photos = photos["name"].as_str().unwrap();
         manifest["grants"] = serde_json::json!(["clipboard.read"]);
         manifest["watch"]["component"] = "Wrist".into();
-        manifest["packages"] = serde_json::json!([declaration["name"], contacts]);
+        manifest["packages"] = serde_json::json!([declaration["name"], photos]);
         write_manifest(&manifest);
         let watch = format!(
-            "use listContacts from {contacts:?}\nroutes nav\n  home \"/\"\n  contact \"/contacts/:id\" render=build pages=listContacts()\ncomponent Wrist\n  view\n    text \"Contacts\"\n"
+            "use queryLibrary from {photos:?}\nroutes nav\n  home \"/\"\n  photo \"/photos/:id\" render=build pages=queryLibrary()\ncomponent Wrist\n  view\n    text \"Photos\"\n"
         );
         std::fs::write(dir.join("watch.contract"), watch).unwrap();
         std::fs::remove_file(&source).unwrap();
@@ -403,7 +403,7 @@ fn a_saved_plan_refuses_a_revoked_grant_before_creating_output() {
         let error = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(1), "{error}");
         assert!(
-            error.contains("manifest-grant-missing") && error.contains("contacts"),
+            error.contains("manifest-grant-missing") && error.contains("photos.library"),
             "{error}"
         );
         assert!(!saved_out.exists());

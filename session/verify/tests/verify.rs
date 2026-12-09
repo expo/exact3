@@ -172,7 +172,7 @@ fn routed(options: &Options) -> Receipt {
     let held = [
         "held, tested",
         "no input the walk tried panicked the engine",
-        "were refused by name, first `open /items/1; press node 26`",
+        "were refused by name, first `open /items/1; press node 28`",
         "the location table refuses `/items/b?unread=1` (route `item`)",
     ];
     assert!(held.iter().all(|h| line.contains(h)), "{line}");
@@ -345,9 +345,9 @@ fn seeded_a_restored_panic_is_false_and_replays() {
     let app = tree().join("apps/web-fixture/routes");
     let options = Options { depth: 2, ..seeded(Seed::RestoresPanic) };
     let r = receipt(&app, &options);
-    false_and_replayed(&r, Fact::NoRuntimeError, &["open /items/1", "press node 26"]).unwrap();
+    false_and_replayed(&r, Fact::NoRuntimeError, &["open /items/1", "press node 28"]).unwrap();
     let line = r.claim(Fact::NoRuntimeError).to_string();
-    assert!(line.contains("the engine panicked on 5 input sequences, first on `open /items/1; press node 26`: router URL is refused"), "{line}");
+    assert!(line.contains("the engine panicked on 5 input sequences, first on `open /items/1; press node 28`: router URL is refused"), "{line}");
 }
 
 /// A counterexample that does not replay leaves the claim unknown, naming why.

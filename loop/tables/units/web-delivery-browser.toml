@@ -1,0 +1,17 @@
+prepare = "bun install --frozen-lockfile && env CARGO_INCREMENTAL=0 cargo test --locked -p exact-static-web --test delivery --no-run"
+check = "cargo test -p exact-static-web --test delivery -- --ignored --nocapture --test-threads=1"
+hourly_seconds = 186.0
+
+builds = "Preparation builds the delivery test before its browser cases start their timers; the cases build Hello with and without delivery.json into temporary directories and the WebKit driver into target/delivery-browser, creating that directory first."
+exclusive = ["browser", "build-directory", "bun-install"]
+
+gate = false
+platform = "macos"
+
+package = "exact-static-web"
+
+paths = ["web/src/delivery.rs", "web/src/delivery.js", "web/tests/delivery.rs", "web/tests/delivery-browser.test.mjs", "web/tests/delivery-browser", "delivery", "tools/browser/launch.mjs", "package.json", "bun.lock"]
+
+requires = ["command -v bun", "xcrun --find swiftc"]
+
+reason = "Publishes Hello with a delivery.json naming a loopback origin and drives its delivery.js in Chromium, Firefox and the system WebKit with the browser's own WebCrypto, localStorage and Web Locks: the embedded build stages sequence 2 (timed on the page's clock), the staged blob persists across a reload in CacheStorage and the origin-private file system, a reload selects sequence 2 and refuses a forged targets signature and a signed sequence 1, a loader page runs sequence 2 and blesses it no sooner than 30 seconds after its first pixel on the page's clock, and sequence 3, whose plan does not decode, fails before first pixel twice before the third load runs sequence 2 again. Plain Hello's files equal the delivered site's less its delivery files and tags (P9). Five seeds of delivery.js (WebCrypto verdict ignored, rollback accepted, never blessed, a 10-second stability window, demoted after three faults) are refused at their steps. On a Mac with no display, WebKit runs in WebKitDriver.swift with animation frames from a 16 ms timer: there it certifies storage, the WebCrypto signature and rollback refusals and the crash rollback, while WebKit presenting a first frame to a screen waits for a run with a display."

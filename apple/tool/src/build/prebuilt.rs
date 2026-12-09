@@ -92,7 +92,7 @@ const CHECKSUM: &str = "executable.sha256";
 pub(super) fn authored_inert(plan: &exact_plan::Plan) -> bool {
     plan.bindings.iter().any(|binding| {
         binding.kind == exact_plan::BindingKind::Prop
-            && binding.id == exact_kernel::PropId::Inert as u16
+            && binding.id == exact_schema::PropId::Inert as u16
     })
 }
 
@@ -130,7 +130,7 @@ pub(super) enum ResidentKind {
 
 impl ResidentKind {
     pub(super) fn for_plan(bytes: &[u8], draws: bool) -> Result<Self> {
-        let calls = !Interim::app_sources(bytes)?.is_empty();
+        let calls = !crate::selection::app_sources(bytes)?.is_empty();
         Ok(match (draws, calls) {
             (false, false) => Self::Core,
             (false, true) => Self::Calls,
@@ -167,15 +167,7 @@ impl Recipe {
     }
 
     fn packages(&self) -> &'static [&'static str] {
-        if self.kind.calls() {
-            &[
-                "exact-apple-development",
-                "exact-apple-tool",
-                "exact-engine-calls",
-            ]
-        } else {
-            &["exact-apple-development", "exact-apple-tool"]
-        }
+        &["exact-apple-development", "exact-apple-tool"]
     }
 
     fn key(&self, read: impl Fn(&Path) -> std::io::Result<Vec<u8>>) -> Result<Identity> {
@@ -1212,8 +1204,8 @@ pub(super) fn stamp_with_ctx<'a>(
         !kind.draws() && crate::selection::field_submit(&plan),
         (!kind.draws()).then(|| {
             (
-                exact_engine_interim::dialog_commands_required(&plan),
-                exact_engine_interim::back_guards_required(&plan),
+                exact_core_plan::dialog_commands_required(&plan),
+                exact_core_plan::back_guards_required(&plan),
                 crate::selection::alerts(&plan),
             )
         }),

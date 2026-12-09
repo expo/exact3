@@ -164,12 +164,15 @@ impl<M: AndroidMeasure> StyledPlatform for CachedMeasure<M> {
     }
 }
 
-/// Outbound HTTP request emitted by the engine loader for Android's transport.
+/// Outbound HTTP request emitted by the engine loader for Android's transport, with the
+/// headers and body the source declares (a JSON body, an API's content type).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingHttp {
     pub id: u64,
     pub method: String,
     pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
 }
 
 struct QueueTransport {
@@ -199,6 +202,8 @@ impl Transport for QueueTransport {
             id,
             method: request.method.clone(),
             url: request.url.clone(),
+            headers: request.headers.clone(),
+            body: request.body.clone(),
         });
     }
 
@@ -215,7 +220,49 @@ impl Transport for QueueTransport {
     }
 }
 
-/// Derive unconditional launch `GET` URLs directly from a compiled plan before boot.
+/// Frame requests for the Android transport in one buffer `ExactActivity` reads: a count,
+/// then per request its id, method, URL, headers and body, little-endian, strings and the
+/// body each prefixed with their byte length. A count or length past `u32` is refused by
+/// name, never truncated.
+pub fn encode_http_requests(requests: &[PendingHttp]) -> Result<Vec<u8>, String> {
+    fn framed(buf: &mut Vec<u8>, what: &str, len: usize) -> Result<(), String> {
+        let n = u32::try_from(len).map_err(|_| format!("http.frame-overflow: {what} is {len}"))?;
+        push_u32(buf, n);
+        Ok(())
+    }
+    let mut buf = Vec::new();
+    framed(&mut buf, "the request count", requests.len())?;
+    for r in requests {
+        push_u64(&mut buf, r.id);
+        for (what, text) in [("a method", &r.method), ("a URL", &r.url)] {
+            framed(&mut buf, what, text.len())?;
+            buf.extend_from_slice(text.as_bytes());
+        }
+        framed(&mut buf, "a header count", r.headers.len())?;
+        for (name, value) in &r.headers {
+            for text in [name, value] {
+                framed(&mut buf, "a header", text.len())?;
+                buf.extend_from_slice(text.as_bytes());
+            }
+        }
+        framed(&mut buf, "a body", r.body.len())?;
+        buf.extend_from_slice(&r.body);
+    }
+    Ok(buf)
+}
+
+/// Whether a bare preload stands in for a request: a GET whose only header is the
+/// `Accept: application/json` every Android request sends. `ExactActivity.dispatchHttp`
+/// reuses a preload under the same rule.
+pub fn preload_stands_in(method: &str, headers: &[(String, String)]) -> bool {
+    let accept = |(name, value): &(String, String)| {
+        name.eq_ignore_ascii_case("accept") && value == "application/json"
+    };
+    method.eq_ignore_ascii_case("GET") && headers.iter().all(accept)
+}
+
+/// Derive unconditional launch `GET` URLs directly from a compiled plan before boot. A
+/// request that declares other headers is left to the session, which sends it with them.
 pub fn launch_urls(plan_bytes: &[u8], url: &str) -> Vec<String> {
     let Ok(plan) = Plan::decode(plan_bytes) else {
         return Vec::new();
@@ -224,7 +271,7 @@ pub fn launch_urls(plan_bytes: &[u8], url: &str) -> Vec<String> {
     let mut out = Vec::new();
     for row in &set.rows {
         if let Some(req) = exact_loader::launch::resolve(&plan, row, url) {
-            if req.method.eq_ignore_ascii_case("GET") && !out.contains(&req.url) {
+            if preload_stands_in(&req.method, &req.headers) && !out.contains(&req.url) {
                 out.push(req.url);
             }
         }
@@ -535,6 +582,20 @@ impl Session {
         };
         self.pump_loader(now_ms);
         v == Verdict::Accepted
+    }
+
+    /// Whether the plan declares `viewport-fit="cover"`: its content then spans the whole
+    /// window and pads itself with `env(safe-area-inset-*)`; otherwise the host lays it out
+    /// inside the safe area, as every host does.
+    pub fn viewport_cover(&self) -> bool {
+        #[cfg(exact_native)]
+        {
+            self.engine().viewport_cover()
+        }
+        #[cfg(not(exact_native))]
+        {
+            true
+        }
     }
 
     /// Query the quiet scroll interval `[lo, hi]` where scroll reports need not wake the engine.

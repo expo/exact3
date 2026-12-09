@@ -33,6 +33,48 @@ component Counted
     assert_eq!(evaluations, 1, "the two reads share their computed value");
 }
 
+/// Sharing a computed prop's reads is bounded as placing a derive is, and
+/// an overrun is refused: left unshared, each of 3,000 reads would copy the
+/// caller's `range(n)`.
+#[test]
+fn sharing_past_the_placement_budget_is_refused_not_dropped() {
+    let source = |reads: usize| {
+        let list = vec!["values.length"; reads].join(", ");
+        format!("component App\n  state n = 3\n  view\n    Counted(values=range(n))\ncomponent Counted\n  props\n    values: number[]\n  view\n    text `${{[{list}].length}}`\n")
+    };
+    assert_eq!(range_calls(&source(1_000)), 1, "shared under the budget");
+    let over = crate::parse(&source(3_000)).unwrap();
+    let e = super::inline(&over).unwrap_err();
+    assert_eq!(e.id, "syntax-derive-size", "{e:?}");
+    assert!(e.message.contains("`Counted`"), "{}", e.message);
+    // Refused prop sharing drops the use rather than expanding unshared copies.
+    let (expanded, errors) = super::expand_typed(&over);
+    assert!(
+        errors.iter().any(|err| err.id == "syntax-derive-size"),
+        "{errors:?}"
+    );
+    let copies: usize = crate::Node::walk(&expanded.root.view)
+        .flat_map(crate::Node::exprs)
+        .map(|e| call_count(e, "range"))
+        .sum();
+    assert_eq!(
+        copies, 0,
+        "a refused prop must not expand into unshared copies"
+    );
+
+    // An unrelated large expression that never reads the computed prop is not
+    // subject to the prop-sharing placement budget.
+    let literals = vec!["1"; 4_096].join(", ");
+    let unrelated = format!(
+        "component App\n  state n = 3\n  view\n    Counted(values=range(n))\ncomponent Counted\n  props\n    values: number[]\n  view\n    column\n      text `${{values.length + values.length}}`\n      text `${{[{literals}].length}}`\n"
+    );
+    assert_eq!(
+        range_calls(&unrelated),
+        1,
+        "an unrelated 4,096-literal list must not trip prop-sharing placement"
+    );
+}
+
 fn range_calls(src: &str) -> usize {
     let view = super::inline(&crate::parse(src).unwrap()).unwrap();
     crate::Node::walk(&view)
@@ -446,7 +488,7 @@ fn shared_prop_reads_preserve_substitution_under_branches_and_binders() {
                 (n.to_string(), value)
             })
             .collect();
-        let bound = super::derives::share_props(&e, &names);
+        let bound = super::derives::share_props(&e, &names, "C").unwrap();
         shared += bound
             .walk()
             .filter(|e| matches!(e, Expr::Let { .. }))
@@ -649,4 +691,78 @@ fn a_renamed_expression_let_preserves_call_heads_and_renames_value_references() 
         substituted(&call("pick", vec![id("extra")]), &map, &records),
         call("choose", vec![Expr::Number(3.0, span), id("pick")])
     );
+}
+
+/// The gate arms production inlining actually builds (`expand_all`) for a view
+/// `match` of `k` arms, `used` of which mount a `Card`: each built gate is a
+/// `match` of all `k` arms.
+fn gate_arms(k: usize, used: usize, force_all: bool) -> usize {
+    let variants: String = (0..k).map(|i| format!("  V{i}\n")).collect();
+    let case = |i: usize| match i < used {
+        true => format!("        case V{i} {{ Card(id=\"c{i}\") }}\n"),
+        false => format!("        case V{i} {{ text(\"v{i}\") }}\n"),
+    };
+    let cases: String = (0..k).map(case).collect();
+    let src = format!("enum Mode {{\n{variants}}}\ncomponent App {{\n  state m: Mode = Mode.V0\n  view {{\n    column {{\n      match m {{\n{cases}      }}\n    }}\n  }}\n}}\ncomponent Card(id: string) {{\n  view {{\n    text(id)\n  }}\n}}\n");
+    let file = crate::parse(&src).unwrap();
+    super::vnext::ARM_GATE_ARMS.with(|c| c.set(0));
+    super::vnext::FORCE_ALL_ARM_GATES.with(|f| f.set(force_all));
+    let _expanded = crate::expand_all(&file, false);
+    super::vnext::FORCE_ALL_ARM_GATES.with(|f| f.set(false));
+    super::vnext::ARM_GATE_ARMS.with(|c| c.get())
+}
+
+/// The cost law (W10) of a view `match`'s arm gates measured through production
+/// `expand_all`: `u` arms that can mount an instance build `u·k` gate arms, and
+/// a `match` with none builds none, at two and sixteen arms.
+fn arm_gate_law(force_all: bool) -> Vec<String> {
+    let mut found = Vec::new();
+    for k in [2, 16] {
+        for used in [0, 1] {
+            let (got, bound) = (gate_arms(k, used, force_all), used * k);
+            if got != bound {
+                found.push(format!(
+                    "k = {k}, {used} used: {got} gate arms, bound {bound}"
+                ));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn seeded_a_match_builds_gates_only_for_arms_that_can_mount_an_instance() {
+    assert_eq!(arm_gate_law(false), Vec::<String>::new());
+    // Seed: every arm's gate built inside inline_match_arms, used or not.
+    let every = arm_gate_law(true);
+    let want = "k = 16, 0 used: 256 gate arms, bound 0";
+    assert!(every.iter().any(|f| f == want), "{every:#?}");
+}
+
+#[test]
+fn gated_device_fact_is_lifted_per_instance_and_hoisted_refreshes_rewrite() {
+    let gated = crate::parse(
+        "shape VP\n  width: number\ncomponent App\n  state flag = true\n  view\n    Child(active=flag)\ncomponent Child\n  props\n    active: bool\n  resource vp = exactViewport() when active as shape VP\n  view\n    text `${vp.width}`\n",
+    )
+    .unwrap();
+    let expanded = super::expand(&gated).unwrap();
+    assert!(!expanded.root.resources.iter().any(|r| r.name == "vp@Child"));
+    assert_eq!(expanded.root.resources.len(), 1);
+    // The instance's own row, not the root's one shared row.
+    assert_eq!(expanded.owned.len(), 1);
+    assert_eq!(expanded.owned[0].name, expanded.root.resources[0].name);
+    assert_eq!(expanded.owned[0].component, "Child");
+    assert!(matches!(
+        expanded.root.resources[0].gate.as_ref(),
+        Some(Expr::Ident(name, _)) if name == "flag"
+    ));
+
+    let refreshed = crate::parse(
+        "shape VP\n  width: number\ncomponent App\n  view\n    Child()\ncomponent Child\n  resource vp = exactViewport() as shape VP\n  mutation save as shape number refreshes vp\n  view\n    text `${vp.width}`\n",
+    )
+    .unwrap();
+    let expanded = super::expand(&refreshed).unwrap();
+    assert!(expanded.root.resources.iter().any(|r| r.name == "vp@Child"));
+    assert_eq!(expanded.root.mutations.len(), 1);
+    assert_eq!(expanded.root.mutations[0].refreshes[0].0, "vp@Child");
 }

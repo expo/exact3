@@ -2,11 +2,11 @@ use super::*;
 
 #[test]
 fn replayed_dialog_effects_do_not_reach_the_new_presenter() {
+    use exact_core_engine::CoreEngine;
     use exact_engine_api::{DialogAction, DialogCommand, DialogCommands, Question};
-    use exact_engine_interim::Interim;
 
     let make = || {
-        let mut engine = Interim::new(
+        let mut engine = CoreEngine::from_app(
             &Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../engine/api/tests/completions/dialogs.contract"),
             23,
@@ -18,7 +18,7 @@ fn replayed_dialog_effects_do_not_reach_the_new_presenter() {
         let mut state = State::new(make().unwrap(), Box::new(make), None, String::new());
         let opened = state.handle(Op::Open("/".into())).unwrap();
         assert!(matches!(opened, Answer::Opened(Ok(_))));
-        let take = |state: &mut State<Interim>| {
+        let take = |state: &mut State<CoreEngine>| {
             let Answer::Revision(Ok(Some(revision))) = state.handle(Op::TakeRevision).unwrap()
             else {
                 panic!("expected journal publication");
@@ -29,7 +29,7 @@ fn replayed_dialog_effects_do_not_reach_the_new_presenter() {
             let h = revision.header;
             Acknowledgement::new(h.session, h.revision, h.generation)
         };
-        let press = |state: &mut State<Interim>, name: &str| {
+        let press = |state: &mut State<CoreEngine>, name: &str| {
             let find = Question::Find {
                 test_id: name.into(),
             };
@@ -93,8 +93,8 @@ fn replayed_dialog_effects_do_not_reach_the_new_presenter() {
 
 #[test]
 fn seeded_missing_presentation_reset_refuses_reopen_without_replacing_the_live_session() {
+    use exact_core_engine::CoreEngine;
     use exact_engine_api::{Observation, Question};
-    use exact_engine_interim::Interim;
     use exact_scene::{Observed, Phase};
 
     let app = EditApp(std::env::temp_dir().join(format!("dialog-replay-{}", std::process::id())));
@@ -119,7 +119,7 @@ fn seeded_missing_presentation_reset_refuses_reopen_without_replacing_the_live_s
 "#,
     )
     .unwrap();
-    let publish = |state: &mut State<Interim>, shown: &mut exact_scene::Snapshot| {
+    let publish = |state: &mut State<CoreEngine>, shown: &mut exact_scene::Snapshot| {
         let Answer::Revision(Ok(Some(revision))) = state.handle(Op::TakeRevision).unwrap() else {
             panic!("expected a field publication");
         };

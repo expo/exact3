@@ -4,7 +4,6 @@
 use std::path::Path;
 
 use exact_vector::lower::lower_plan;
-#[path = "../../trials/vectors/src/seed.rs"]
 mod seed;
 use exact_vector::record::{encode, Dynamic, Geometry, Paint, Seg};
 use seed::Seed;
@@ -106,7 +105,7 @@ fn arcs_stay_within_the_stated_error_bound() {
 
 #[test]
 fn seeds_change_what_they_name() {
-    let corpus = plan("../trials/vectors/corpus");
+    let corpus = plan("tests/corpus");
     let (base, _) = lower_plan(&corpus, None);
     for seed in [Seed::SweepInverted, Seed::RelativeAsAbsolute, Seed::MissingClose] {
         let (seeded, _) = lower_plan(&corpus, Some(&|d| seed::rewrite(d, seed)));
@@ -117,7 +116,7 @@ fn seeds_change_what_they_name() {
 
 #[test]
 fn compact_forms_are_smaller_than_their_segments() {
-    let (records, refusals) = lower_plan(&plan("../trials/vectors/corpus"), None);
+    let (records, refusals) = lower_plan(&plan("tests/corpus"), None);
     assert_eq!(refusals, vec![]);
     assert!(records.len() >= 60 && records.iter().map(|r| r.record.nodes.len()).sum::<usize>() >= 100);
     for l in &records {
@@ -217,12 +216,16 @@ fn wire_limits_are_refused_before_encoding_and_boundaries_round_trip() {
     let rect_node = over_nodes.nodes.to_mut()[1].clone();
     {
         let nodes = over_nodes.nodes.to_mut();
+        let view = over_nodes.view.to_mut();
         nodes.reserve(u16::MAX as usize);
-        for order in 1..=(u16::MAX as u32) {
-            let mut copy = rect_node.clone();
-            copy.order = order;
-            nodes.push(copy);
+        view.reserve(u16::MAX as usize);
+        for _ in 1..=(u16::MAX as u32) {
+            let id = nodes.len() as u32;
+            nodes.push(rect_node.clone());
+            let end = (view.len() + 1) as u32;
+            view.push(exact_plan::ViewRow { kind: exact_plan::ViewKind::Node, payload: id, subtree_end: end });
         }
+        view[0].subtree_end = view.len() as u32;
     }
     let err = exact_vector::bake(&over_nodes).unwrap_err();
     assert!(err.contains("more than 65535 nodes"), "{err}");
@@ -234,13 +237,17 @@ fn wire_limits_are_refused_before_encoding_and_boundaries_round_trip() {
     let dyn_rect = over_rows.nodes.to_mut()[1].clone();
     {
         let nodes = over_rows.nodes.to_mut();
+        let view = over_rows.view.to_mut();
         // 32,768 nodes x 2 dynamic paint bindings each = 65,536 dynamic rows (within 65,535 node limit).
         nodes.reserve(32_768);
-        for order in 1..32_768u32 {
-            let mut copy = dyn_rect.clone();
-            copy.order = order;
-            nodes.push(copy);
+        view.reserve(32_768);
+        for _ in 1..32_768u32 {
+            let id = nodes.len() as u32;
+            nodes.push(dyn_rect.clone());
+            let end = (view.len() + 1) as u32;
+            view.push(exact_plan::ViewRow { kind: exact_plan::ViewKind::Node, payload: id, subtree_end: end });
         }
+        view[0].subtree_end = view.len() as u32;
     }
     let err = exact_vector::bake(&over_rows).unwrap_err();
     assert!(err.contains("more than 65535 dynamic paint rows"), "{err}");
@@ -294,4 +301,14 @@ fn wire_limits_are_refused_before_encoding_and_boundaries_round_trip() {
         rows: vec![Row { site: 0, what: Dynamic::Fill }; u16::MAX as usize + 1],
     };
     assert!(try_encode(&too_many_rows).unwrap_err().contains("65536 dynamic paint rows"));
+}
+
+#[test]
+#[ignore = "helper invoked by apple/tool/tests/vectors/oracle.mjs"]
+fn dump_app_vector_sites() {
+    let app = std::env::var("EXACT_VECTOR_APP").expect("EXACT_VECTOR_APP");
+    let plan = contract::compile_path(&Path::new(&app).join("app.contract")).unwrap();
+    let (lowered, refusals) = lower_plan(&plan, None);
+    let records: Vec<_> = lowered.iter().map(|l| serde_json::json!({ "testId": l.test_id, "site": l.site })).collect();
+    println!("VECTOR_SITES_JSON:{}", serde_json::json!({ "records": records, "refusals": refusals }));
 }

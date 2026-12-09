@@ -1,6 +1,6 @@
-//! Closed 5-crate canonical state hashing, exact-equality deduplication, and
+//! Closed runtime canonical state hashing, exact-equality deduplication, and
 //! static/`thread_local!` closure verification (LLP 1196 D1a).
-use exact_engine_interim::CanonicalInterim;
+use exact_core_engine::CanonicalCore;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -17,14 +17,14 @@ pub struct CanonicalState {
 }
 
 impl CanonicalState {
-    /// Build a [`CanonicalState`] from an engine's [`CanonicalInterim`] plus optional
+    /// Build a [`CanonicalState`] from an engine's [`CanonicalCore`] plus optional
     /// external stateful-provider state bytes.
-    pub fn from_interim(
-        interim: CanonicalInterim,
+    pub fn from_core(
+        core: CanonicalCore,
         provider_key: Option<&[u8]>,
         force_hash_collision: bool,
     ) -> Self {
-        let mut bytes = interim.bytes;
+        let mut bytes = core.bytes;
         match provider_key {
             None => bytes.push(0),
             Some(pk) => {
@@ -45,9 +45,9 @@ impl CanonicalState {
         Self {
             digest,
             bytes,
-            opaque: interim.opaque,
-            boundary_violations: interim.boundary_violations,
-            work_items: interim.work_items,
+            opaque: core.opaque,
+            boundary_violations: core.boundary_violations,
+            work_items: core.work_items,
             work_bytes,
         }
     }
@@ -100,8 +100,12 @@ pub enum StaticClass {
 }
 
 /// Closed inventory of every non-test `static` and `thread_local!` item across
-/// `runner/src`, `engine/interim/src`, `engine/host/src`, `scene/src`, and `kernel/src`.
+/// the Core runtime crates, `runner/src`, `engine/host/src`, `scene/src`, and `kernel/src`.
 pub const CLOSED_STATICS: &[(&str, &str, StaticClass)] = &[
+    // engine/core-*
+    ("engine/core-engine/src/origin_hooks.rs", "ACCOUNT_SOURCES", StaticClass::Fixed),
+    ("engine/core-link/src/math.rs", "SEGMENTS_LINKED", StaticClass::Fixed),
+    ("engine/core-link/src/math.rs", "TABLE", StaticClass::InternTable),
     // runner/src
     ("runner/src/bridge.rs", "EDITS", StaticClass::Diagnostic),
     ("runner/src/bridge.rs", "THEME_TABLE", StaticClass::Diagnostic),
@@ -255,11 +259,24 @@ pub fn scan_rust_statics_in_source(rel_path: &str, source: &str) -> Vec<(String,
     found
 }
 
-/// Verify that every non-test `static` and `thread_local!` item in the 5 runtime crates
+/// Verify that every non-test `static` and `thread_local!` item in the runtime crates
 /// is present in [`CLOSED_STATICS`]. Returns `Err(unlisted)` if any item is missing.
 pub fn verify_closed_statics_inventory(repo_root: &Path) -> Result<usize, Vec<String>> {
-    const ROOTS: [&str; 5] =
-        ["runner/src", "engine/interim/src", "engine/host/src", "scene/src", "kernel/src"];
+    const ROOTS: [&str; 13] = [
+        "runner/src",
+        "engine/core/src",
+        "engine/core-eval/src",
+        "engine/core-data/src",
+        "engine/core-plan/src",
+        "engine/core-layout/src",
+        "engine/core-route/src",
+        "engine/core-regions/src",
+        "engine/core-engine/src",
+        "engine/core-link/src",
+        "engine/host/src",
+        "scene/src",
+        "kernel/src",
+    ];
     let mut files = Vec::new();
     for rel in ROOTS {
         collect_rs_files(&repo_root.join(rel), repo_root, &mut files);
@@ -269,7 +286,7 @@ pub fn verify_closed_statics_inventory(repo_root: &Path) -> Result<usize, Vec<St
     let mut unlisted = Vec::new();
     for (rel, full) in files {
         let file_name = full.file_name().and_then(|s| s.to_str()).unwrap_or("");
-        if file_name == "tests.rs" || file_name.ends_with("_tests.rs") {
+        if file_name == "tests.rs" || file_name.ends_with("_tests.rs") || rel.contains("_tests/") {
             continue;
         }
         let Ok(src) = std::fs::read_to_string(&full) else {

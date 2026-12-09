@@ -23,6 +23,9 @@ import android.window.OnBackInvokedDispatcher
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.charset.CodingErrorAction
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -57,6 +60,8 @@ class ExactActivity : Activity() {
     private var isRootedWindow: Boolean = false
     private var foldBridge: ExactFoldBridge? = null
     private val worldHost = ExactWorldHost()
+    private val pendingWorldPosts = ArrayDeque<Pair<String, String>>(16)
+    private var worldRetryScheduled: Boolean = false
     private var backCallback: OnBackInvokedCallback? = null
     private var backCallbackRegistered: Boolean = false
     private var bootStartMs: Long = 0L
@@ -91,6 +96,7 @@ class ExactActivity : Activity() {
         var textColor: Int = 0
         var hint: String = ""
         var contentDesc: String = ""
+        var testId: String = ""
     }
 
     private val flushImagesRunnable = Runnable {
@@ -180,7 +186,7 @@ class ExactActivity : Activity() {
             val urls = Native.launchUrls(plan, initialUrl)
             for (url in urls) {
                 preloads.computeIfAbsent(url) {
-                    CompletableFuture.supplyAsync({ fetchHttp("GET", url) }, httpPool)
+                    CompletableFuture.supplyAsync({ fetchHttp("GET", url, emptyList(), ByteArray(0)) }, httpPool)
                 }
             }
             val sharedApp = appHost?.sharedAppHandle(plan) ?: 0L
@@ -214,6 +220,14 @@ class ExactActivity : Activity() {
                 else Native.create(plan, initW, initH, 16f, bootTop, bootRight, bootBottom, bootLeft, measurer)
             }
             if (h != 0L) {
+                sized[0] = initW
+                sized[1] = initH
+                sized[2] = bootTop
+                sized[3] = bootRight
+                sized[4] = bootBottom
+                sized[5] = bootLeft
+                // Before the first revision is taken: a plan without cover is laid out in the safe area.
+                syncViewportFit(h)
                 if (bootDark) {
                     Native.setDark(h, true)
                 }
@@ -229,7 +243,7 @@ class ExactActivity : Activity() {
             }
         }
 
-        images = ImageStore {
+        images = ImageStore(::rewriteOrigin) {
             canvasView.postOnAnimation(flushImagesRunnable)
         }
 
@@ -280,21 +294,36 @@ class ExactActivity : Activity() {
                     }
                 }
             },
+            onLocalScroll = { syncNativeFields() },
         )
         canvasView.isDarkMode = darkMode
-        worldHost.attach(this, rootLayout, canvasView) { target, json ->
-            owner.execute {
-                val h = sessionHandle
-                if (h != 0L) {
-                    try {
-                        if (Native.setSurfaceRecord(h, target, json)) {
+        worldHost.attach(
+            this,
+            rootLayout,
+            canvasView,
+            onRecord = { target, json ->
+                owner.execute {
+                    val h = sessionHandle
+                    if (h != 0L) {
+                        var changed = false
+                        try {
+                            changed = Native.setSurfaceRecord(h, target, json)
+                        } catch (_: UnsatisfiedLinkError) {
+                        }
+                        if (changed || pendingWorldPosts.isNotEmpty()) {
                             drainOwner()
                         }
-                    } catch (_: UnsatisfiedLinkError) {
                     }
                 }
-            }
-        }
+            },
+            onWake = {
+                owner.execute {
+                    if (sessionHandle != 0L && pendingWorldPosts.isNotEmpty()) {
+                        drainOwner()
+                    }
+                }
+            },
+        )
         rootLayout.addView(
             canvasView,
             FrameLayout.LayoutParams(
@@ -330,11 +359,24 @@ class ExactActivity : Activity() {
         }.also { it.start() }
 
         rootLayout.setOnApplyWindowInsetsListener { v, insets ->
-            val bars = insets.getInsets(WindowInsets.Type.systemBars())
-            insetTopDp = bars.top / density
-            insetRightDp = bars.right / density
-            insetBottomDp = bars.bottom / density
-            insetLeftDp = bars.left / density
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val bars = insets.getInsets(WindowInsets.Type.systemBars())
+                insetTopDp = bars.top / density
+                insetRightDp = bars.right / density
+                insetBottomDp = bars.bottom / density
+                insetLeftDp = bars.left / density
+            } else {
+                // API 29 has no inset types; the system window insets are the bars.
+                @Suppress("DEPRECATION")
+                insetTopDp = insets.systemWindowInsetTop / density
+                @Suppress("DEPRECATION")
+                insetRightDp = insets.systemWindowInsetRight / density
+                @Suppress("DEPRECATION")
+                insetBottomDp = insets.systemWindowInsetBottom / density
+                @Suppress("DEPRECATION")
+                insetLeftDp = insets.systemWindowInsetLeft / density
+            }
+            if (safeAreaPadded) padSafeArea()
             if (v.width > 0 && v.height > 0) {
                 maybeResize(v.width / density, v.height / density)
             }
@@ -549,6 +591,7 @@ class ExactActivity : Activity() {
             darkMode = nextDark
             canvasView.isDarkMode = nextDark
             applySystemBarAppearance(nextDark)
+            if (safeAreaPadded) padSafeArea()
             owner.execute {
                 val h = sessionHandle
                 if (h != 0L && Native.setDark(h, nextDark)) {
@@ -567,6 +610,54 @@ class ExactActivity : Activity() {
                 drainOwner()
             }
         }
+    }
+
+    // A plan without `viewport-fit="cover"` is laid out inside the system bars, as on iOS:
+    // the session sees the safe size and no insets (set on the owner thread, which reads it),
+    // and the root's padding places the canvas and native fields in the same rectangle.
+    // A revision can change the plan's `viewport-fit`, so it is read again after each delta.
+    // Owner thread only: whether the session is in the safe area, and the window it was given
+    // (width, height, then the top, right, bottom and left insets, in dp).
+    private var inSafeArea = false
+    private val sized = FloatArray(6)
+    private var safeAreaPadded = false
+
+    private fun resizeSession(h: Long) {
+        val z = sized
+        if (inSafeArea) {
+            Native.resize(h, z[0] - z[5] - z[3], z[1] - z[2] - z[4], 16f, 0f, 0f, 0f, 0f, nowMs())
+        } else {
+            Native.resize(h, z[0], z[1], 16f, z[2], z[3], z[4], z[5], nowMs())
+        }
+    }
+
+    // Whether the plan moved between cover and the safe area; if so the session is resized
+    // and the root padded or unpadded to match, and the caller drains the new revision.
+    private fun syncViewportFit(h: Long): Boolean {
+        val safe = !Native.viewportCover(h)
+        if (safe == inSafeArea) return false
+        inSafeArea = safe
+        resizeSession(h)
+        runOnUiThread { if (safe) padSafeArea() else unpadSafeArea() }
+        return true
+    }
+
+    private fun padSafeArea() {
+        val d = resources.displayMetrics.density
+        safeAreaPadded = true
+        rootLayout.setBackgroundColor(if (darkMode) Color.BLACK else Color.WHITE)
+        rootLayout.setPadding(
+            (insetLeftDp * d).roundToInt(),
+            (insetTopDp * d).roundToInt(),
+            (insetRightDp * d).roundToInt(),
+            (insetBottomDp * d).roundToInt(),
+        )
+    }
+
+    private fun unpadSafeArea() {
+        safeAreaPadded = false
+        rootLayout.background = null
+        rootLayout.setPadding(0, 0, 0, 0)
     }
 
     private fun maybeResize(widthDp: Float, heightDp: Float) {
@@ -588,9 +679,15 @@ class ExactActivity : Activity() {
             lastInsetBottom = bottom
             lastInsetLeft = left
             owner.execute {
+                sized[0] = widthDp
+                sized[1] = heightDp
+                sized[2] = top
+                sized[3] = right
+                sized[4] = bottom
+                sized[5] = left
                 val h = sessionHandle
                 if (h != 0L) {
-                    Native.resize(h, widthDp, heightDp, 16f, top, right, bottom, left, nowMs())
+                    resizeSession(h)
                     drainOwner()
                 }
             }
@@ -608,14 +705,7 @@ class ExactActivity : Activity() {
         val reqs = Native.takeHttpRequests(h)
         if (reqs != null) {
             sawInitialHttp = true
-            var i = 0
-            while (i + 2 < reqs.size) {
-                val id = reqs[i].toLong()
-                val method = reqs[i + 1]
-                val url = reqs[i + 2]
-                i += 3
-                dispatchHttp(id, method, url)
-            }
+            for (r in decodeHttpRequests(reqs)) dispatchHttp(r.id, r.method, r.url, r.headers, r.body)
         }
         val intents = try {
             Native.takeWindowIntents(h)
@@ -625,16 +715,68 @@ class ExactActivity : Activity() {
         if (intents != null) {
             handleWindowIntents(intents)
         }
-        while (true) {
+        var worldBackpressured = false
+        while (pendingWorldPosts.isNotEmpty()) {
+            val (target, body) = pendingWorldPosts.first()
+            when (worldHost.postMessage(target, body)) {
+                ExactWorldHost.POST_ACCEPTED -> pendingWorldPosts.removeFirst()
+                ExactWorldHost.POST_FULL -> {
+                    worldBackpressured = true
+                    break
+                }
+                ExactWorldHost.POST_OVERSIZED -> {
+                    android.util.Log.w("Exact", "world postMessage refused (oversized): target=$target bytes=${body.length}")
+                    pendingWorldPosts.removeFirst()
+                }
+                else -> {
+                    android.util.Log.e("Exact", "world postMessage refused (world closed): target=$target")
+                    pendingWorldPosts.clear()
+                    worldBackpressured = true
+                    break
+                }
+            }
+        }
+        while (!worldBackpressured) {
             val msg = try {
                 Native.takeSurfaceMessage(h)
             } catch (_: UnsatisfiedLinkError) {
                 null
             } ?: break
             if (msg.size >= 2) {
-                worldHost.postMessage(msg[0], msg[1])
+                when (worldHost.postMessage(msg[0], msg[1])) {
+                    ExactWorldHost.POST_ACCEPTED -> {}
+                    ExactWorldHost.POST_FULL -> {
+                        if (pendingWorldPosts.size < 16) {
+                            pendingWorldPosts.addLast(msg[0] to msg[1])
+                        } else {
+                            android.util.Log.w("Exact", "world postMessage retry slot full: target=${msg[0]}")
+                        }
+                        worldBackpressured = true
+                    }
+                    ExactWorldHost.POST_OVERSIZED -> {
+                        android.util.Log.w("Exact", "world postMessage refused (oversized): target=${msg[0]} bytes=${msg[1].length}")
+                    }
+                    else -> {
+                        android.util.Log.e("Exact", "world postMessage refused (world closed): target=${msg[0]}")
+                        worldBackpressured = true
+                    }
+                }
             }
         }
+        if (pendingWorldPosts.isNotEmpty() && !worldRetryScheduled) {
+            worldRetryScheduled = true
+            runOnUiThread {
+                canvasView.postOnAnimation {
+                    owner.execute {
+                        worldRetryScheduled = false
+                        if (sessionHandle != 0L && pendingWorldPosts.isNotEmpty()) {
+                            drainOwner()
+                        }
+                    }
+                }
+            }
+        }
+        if (delta != null && syncViewportFit(h)) owner.execute { drainOwner() }
         if (delta != null) {
             val settled = pendingHttp.get() == 0 && (!sawInitialHttp || reqs == null)
             runOnUiThread {
@@ -666,10 +808,75 @@ class ExactActivity : Activity() {
         return false
     }
 
-    private fun dispatchHttp(id: Long, method: String, url: String) {
+    private class DecodedHttpRequest(
+        val id: Long,
+        val method: String,
+        val url: String,
+        val headers: List<Pair<String, String>>,
+        val body: ByteArray,
+    )
+
+    // The frame `encode_http_requests` writes, read whole before any request is sent: a
+    // length past what remains or a byte past the last request refuses the frame (P13).
+    private fun decodeHttpRequests(frame: ByteArray): List<DecodedHttpRequest> {
+        val buf = ByteBuffer.wrap(frame).order(ByteOrder.LITTLE_ENDIAN)
+        fun length(): Int {
+            check(buf.remaining() >= 4) { "http frame truncated at ${buf.position()}" }
+            val n = buf.int
+            check(n >= 0 && n <= buf.remaining()) { "http frame length $n past its end at ${buf.position()}" }
+            return n
+        }
+        fun bytes(): ByteArray = ByteArray(length()).also { buf.get(it) }
+        fun text(): String = Charsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(bytes()))
+            .toString()
+        val out = ArrayList<DecodedHttpRequest>()
+        repeat(length()) {
+            check(buf.remaining() >= 8) { "http frame truncated at ${buf.position()}" }
+            val id = buf.long
+            val method = text()
+            val url = text()
+            val headers = ArrayList<Pair<String, String>>()
+            repeat(length()) { headers.add(text() to text()) }
+            out.add(DecodedHttpRequest(id, method, url, headers, bytes()))
+        }
+        check(buf.remaining() == 0) { "http frame has ${buf.remaining()} bytes past its last request" }
+        return out
+    }
+
+    // A build given `--origin FROM=TO` carries the asset; other builds read nothing.
+    private val originRewrite: Pair<String, String>? by lazy {
+        try {
+            val lines = assets.open("exact-origin.txt").use { it.readBytes() }.toString(Charsets.UTF_8).lines()
+            if (lines.size >= 2 && lines[0].isNotEmpty()) lines[0] to lines[1] else null
+        } catch (_: java.io.IOException) {
+            null
+        }
+    }
+
+    private fun rewriteOrigin(url: String): String {
+        val rewrite = originRewrite ?: return url
+        return if (url.startsWith(rewrite.first)) rewrite.second + url.substring(rewrite.first.length) else url
+    }
+
+    // A preload is a bare GET; it stands in only for a GET whose one header is the Accept
+    // every request sends (`preload_stands_in`, the rule `launch_urls` preloads by).
+    private fun preloadStandsIn(method: String, headers: List<Pair<String, String>>): Boolean =
+        method.equals("GET", ignoreCase = true) &&
+            headers.all { (name, value) -> name.equals("Accept", ignoreCase = true) && value == "application/json" }
+
+    private fun dispatchHttp(
+        id: Long,
+        method: String,
+        url: String,
+        headers: List<Pair<String, String>>,
+        body: ByteArray,
+    ) {
         pendingHttp.incrementAndGet()
-        val preloaded = if (method.equals("GET", ignoreCase = true)) preloads.remove(url) else null
-        val future = preloaded ?: CompletableFuture.supplyAsync({ fetchHttp(method, url) }, httpPool)
+        val preloaded = if (preloadStandsIn(method, headers)) preloads.remove(url) else null
+        val future = preloaded ?: CompletableFuture.supplyAsync({ fetchHttp(method, url, headers, body) }, httpPool)
         future.whenComplete { answer, err ->
             owner.execute {
                 try {
@@ -692,13 +899,24 @@ class ExactActivity : Activity() {
         }
     }
 
-    private fun fetchHttp(method: String, url: String): HttpAnswer {
+    private fun fetchHttp(
+        method: String,
+        url: String,
+        headers: List<Pair<String, String>>,
+        body: ByteArray,
+    ): HttpAnswer {
         return try {
-            val conn = URL(url).openConnection() as HttpURLConnection
+            val conn = URL(rewriteOrigin(url)).openConnection() as HttpURLConnection
             conn.requestMethod = method
             conn.connectTimeout = 6000
             conn.readTimeout = 6000
             conn.setRequestProperty("Accept", "application/json")
+            for ((name, value) in headers) conn.setRequestProperty(name, value)
+            if (body.isNotEmpty()) {
+                conn.doOutput = true
+                conn.setFixedLengthStreamingMode(body.size)
+                conn.outputStream.use { it.write(body) }
+            }
             val code = conn.responseCode
             val stream = if (code in 200..399) conn.inputStream else conn.errorStream
             val bytes = stream?.use { input ->
@@ -719,80 +937,6 @@ class ExactActivity : Activity() {
         }
     }
 
-    private fun isOccludedByLaterSibling(
-        chain: IntArray,
-        depth: Int,
-        l: Float,
-        t: Float,
-        r: Float,
-        b: Float,
-    ): Boolean {
-        var ox = 0f
-        var oy = 0f
-        for (i in depth - 1 downTo 0) {
-            val childId = chain[i]
-            val siblings = if (i == depth - 1) scene.roots else (scene.nodes[chain[i + 1]]?.children ?: continue)
-            var seen = false
-            for (sib in siblings) {
-                if (sib == childId) {
-                    seen = true
-                    continue
-                }
-                val myEntry = scene.entryByNode[childId]
-                val sibEntry = scene.entryByNode[sib]
-                if (myEntry != null && sibEntry != null &&
-                    myEntry.modalGroup == 0 && sibEntry.modalGroup == 0 &&
-                    myEntry.outlet != 0 && myEntry.outlet == sibEntry.outlet &&
-                    myEntry.column != sibEntry.column
-                ) {
-                    continue
-                }
-                val sibColX = if (sibEntry != null && sibEntry.colW > 0f && sibEntry.modalGroup == 0) sibEntry.colX else 0f
-                if (seen && subtreeCovers(sib, ox + sibColX, oy, l, t, r, b, 0)) return true
-            }
-            val cur = scene.nodes[childId] ?: return false
-            val curEntry = scene.entryByNode[childId]
-            val curColX = if (curEntry != null && curEntry.colW > 0f && curEntry.modalGroup == 0) curEntry.colX else 0f
-            ox += cur.x + curColX
-            oy += cur.y - if (cur.isScrollable) cur.scrollY else 0f
-        }
-        return false
-    }
-
-    private fun subtreeCovers(
-        id: Int,
-        ox: Float,
-        oy: Float,
-        l: Float,
-        t: Float,
-        r: Float,
-        b: Float,
-        depth: Int,
-    ): Boolean {
-        val n = scene.nodes[id] ?: return false
-        if (n.inert || n.opacity <= 0f || n.width <= 0f || n.height <= 0f) return false
-        val nl = ox + n.x
-        val nt = oy + n.y
-        val nr = nl + n.width
-        val nb = nt + n.height
-        if (nr <= l || nb <= t || nl >= r || nt >= b) return false
-        if (((n.bgColor ushr 24) and 0xFF) >= 0xF0 &&
-            n.opacity >= 0.99f &&
-            nl <= l + 1f &&
-            nt <= t + 1f &&
-            nr >= r - 1f &&
-            nb >= b - 1f
-        ) {
-            return true
-        }
-        if (depth >= 4) return false
-        val cy = nt - if (n.isScrollable) n.scrollY else 0f
-        for (c in n.children) {
-            if (subtreeCovers(c, nl, cy, l, t, r, b, depth + 1)) return true
-        }
-        return false
-    }
-
     /**
      * Synchronize only live editable nodes (`O(#editable * depth)`) and skip View layout/drawable
      * mutations when geometry and visual properties are unchanged.
@@ -806,34 +950,38 @@ class ExactActivity : Activity() {
             val node = scene.nodes[id] ?: continue
             if (node.inert || node.opacity <= 0f || node.width <= 0f || node.height <= 0f) continue
 
-            var absX = node.x
+            var absX = node.x + (scene.columnOf(id)?.colX ?: 0f)
             var absY = node.y
             var hidden = false
-            val chain = IntArray(64)
-            var depth = 0
-            chain[depth++] = id
             var pid = node.parentId
+            var depth = 1
             while (pid != 0 && depth < 64) {
                 val p = scene.nodes[pid]
                 if (p == null || p.inert || p.opacity <= 0f) {
                     hidden = true
                     break
                 }
-                val pEntry = scene.entryByNode[pid]
-                val pColX = if (pEntry != null && pEntry.colW > 0f && pEntry.modalGroup == 0) pEntry.colX else 0f
-                absX += p.x + pColX
+                absX += p.x + (scene.columnOf(pid)?.colX ?: 0f)
                 absY += p.y - if (p.isScrollable) p.scrollY else 0f
-                chain[depth++] = pid
                 pid = p.parentId
+                depth++
             }
-            if (!hidden && isOccludedByLaterSibling(chain, depth, absX, absY, absX + node.width, absY + node.height)) {
-                hidden = true
-            }
-            if (hidden) continue
+            if (hidden || scene.coveredByLaterSibling(id, absX, absY, absX + node.width, absY + node.height, canvasView::gestureTransform, canvasView.height / resources.displayMetrics.density)) continue
 
             live.add(id)
             val binding = fieldBindings.getOrPut(id) {
                 val edit = EditText(this).apply {
+                    // The field's one accessibility element carries its test id.
+                    accessibilityDelegate = object : android.view.View.AccessibilityDelegate() {
+                        override fun onInitializeAccessibilityNodeInfo(
+                            host: android.view.View,
+                            info: android.view.accessibility.AccessibilityNodeInfo,
+                        ) {
+                            super.onInitializeAccessibilityNodeInfo(host, info)
+                            val testId = fieldBindings[id]?.testId.orEmpty()
+                            if (testId.isNotEmpty()) info.viewIdResourceName = "$packageName:id/$testId"
+                        }
+                    }
                     isSingleLine = true
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding((10 * density).roundToInt(), 0, (10 * density).roundToInt(), 0)
@@ -883,6 +1031,7 @@ class ExactActivity : Activity() {
                 binding.hint = node.placeholder
                 edit.hint = node.placeholder
             }
+            binding.testId = node.testId
             val desc = node.label.ifEmpty { node.testId }
             if (binding.contentDesc != desc) {
                 binding.contentDesc = desc

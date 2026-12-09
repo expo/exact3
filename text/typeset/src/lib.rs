@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 use exact_layout::{Budget, Direction, LayoutRefusal, Shaper, TextIndent, TextStyle};
 use exact_text::{
-    items::{Cell, Flow, ItemKind, Items},
+    items::{Flow, Items},
     lines::{Exclusions, Line, LineJob, Prepared, Settings},
     shaping::hidden,
     whitespace::{collapses, phase_two, Trailing},
@@ -144,7 +144,12 @@ fn orders(c: char) -> bool {
 /// before it, in pixels.
 const PEN: f64 = 1. / 32.;
 
-fn check_ranges(line: &Line, cells: &[Cell], number: usize) -> Result<(), String> {
+fn check_ranges(
+    line: &Line,
+    flow: &Flow,
+    cells: Range<usize>,
+    number: usize,
+) -> Result<(), String> {
     let intervals = &line.text_ranges;
     let mut previous_glyphs = 0;
     let mut pen = line.origin.to_f64();
@@ -178,31 +183,31 @@ fn check_ranges(line: &Line, cells: &[Cell], number: usize) -> Result<(), String
         pen = (range.position.x + range.width).to_f64();
     }
     let required = cells
-        .iter()
-        .filter(|cell| !cell.source.is_empty() && cell.kind.glyphless_interval());
+        .filter(|&idx| !flow.source(idx).is_empty() && flow.cells[idx].is_glyphless_interval());
     let mut ranges: Vec<_> = intervals.iter().collect();
     ranges.sort_unstable_by_key(|item| item.byte);
     let mut records = ranges.into_iter();
-    for cell in required {
+    for idx in required {
+        let cell = flow.cells[idx];
         let Some(item) = records.next() else {
             return Err(format!(
                 "line {number} lacks the text range at byte {}",
-                cell.byte
+                cell.byte()
             ));
         };
         let range = &item.range;
-        if item.byte != cell.byte
-            || range.source != cell.source
-            || range.character != cell.ch
+        if item.byte != cell.byte()
+            || range.source != flow.source(idx)
+            || range.character != cell.ch()
             || range.width.raw() < 0
-            || cell.kind != ItemKind::Tab && range.width.raw() != 0
+            || !cell.is_tab() && range.width.raw() != 0
             || !line.shifted_baselines
                 && !line.empty_inline_line
                 && range.position.y != line.baseline
         {
             return Err(format!(
                 "line {number} has an invalid text range for byte {}",
-                cell.byte
+                cell.byte()
             ));
         }
     }
@@ -268,9 +273,10 @@ pub fn law(
         if line.baseline > line.height && !line.empty_inline_line {
             return Err(format!("line {i} has its baseline below its box"));
         }
-        let cells = &flow.cells[flow.index(line.bytes.start)..flow.index(line.bytes.end)];
-        let (first, last) = (&cells[0], &cells[cells.len() - 1]);
-        let source = first.source.start..last.source.end;
+        let range = flow.index(line.bytes.start)..flow.index(line.bytes.end);
+        let cells = &flow.cells[range.clone()];
+        let last = cells[cells.len() - 1];
+        let source = flow.source(range.start).start..flow.source(range.end - 1).end;
         if line.source != source || source.start < source_end {
             let found = &line.source;
             return Err(format!(
@@ -278,15 +284,14 @@ pub fn law(
             ));
         }
         source_end = source.end;
-        let hard = |kind: &ItemKind| *kind == ItemKind::ForcedBreak;
-        let inside = cells[..cells.len() - 1].iter().any(|c| hard(&c.kind));
-        if line.forced != hard(&last.kind) || inside {
+        let inside = cells[..cells.len() - 1].iter().any(|c| c.is_forced_break());
+        if line.forced != last.is_forced_break() || inside {
             let forced = line.forced;
             return Err(format!(
                 "line {i} is forced: {forced}, and its hard breaks say otherwise"
             ));
         }
-        check_ranges(line, cells, i)?;
+        check_ranges(line, flow, range.clone(), i)?;
         let discretionary = line.discretionary;
         if let Some(byte) = discretionary {
             if line.forced
@@ -295,7 +300,7 @@ pub fn law(
                 || !flow
                     .cells
                     .get(flow.index(byte))
-                    .is_some_and(|c| c.byte == byte && c.kind == ItemKind::SoftHyphen)
+                    .is_some_and(|c| c.byte() == byte && c.is_soft_hyphen())
             {
                 return Err(format!(
                     "line {i} records a discretionary break outside a soft hyphen at byte {byte}"
@@ -332,22 +337,24 @@ pub fn law(
             }
             // Each glyph by its own cell, before the ranges are put in
             // order: ranges that are another glyph's are in order too.
-            let own = flow.cells.get(flow.index(cluster));
-            let own = own.filter(|cell| cell.byte == cluster && cell.source.start == glyph.start);
+            let cell_idx = flow.index(cluster);
+            let own = flow.cells.get(cell_idx).filter(|cell| {
+                cell.byte() == cluster && flow.source(cell_idx).start == glyph.start
+            });
             let Some(cell) = own else {
                 return Err(format!(
                     "line {i} maps the glyph of byte {cluster} to source {glyph:?}, which does \
                      not begin where its cluster's cell does"
                 ));
             };
-            if cell.kind == ItemKind::SoftHyphen {
+            if cell.is_soft_hyphen() {
                 has_hyphen = true;
                 if discretionary != Some(cluster) {
                     return Err(format!(
                         "line {i} shows a hyphen for the soft hyphen at byte {cluster}, outside a discretionary break"
                     ));
                 }
-                if glyph != &cell.source {
+                if glyph != &flow.source(cell_idx) {
                     return Err(format!(
                         "line {i} extends a discretionary glyph beyond its source"
                     ));
@@ -375,38 +382,44 @@ pub fn law(
         // The clusters are in order and apart, so the one that holds a cell
         // is found by its end, and each must end where a cell it holds does.
         let mut ended = vec![false; clusters.len()];
-        let mode = |cell: &Cell| styles[cell.style].white_space;
-        let leading = cells.iter();
-        let leading = leading.take_while(|c| c.ch == ' ' && collapses(mode(c)));
-        let leading = leading.count();
-        let blank = cells.iter().rev();
-        let blank = blank.take_while(|c| c.ch == ' ' || hard(&c.kind)).count();
-        for (n, cell) in cells.iter().enumerate() {
-            let start = cell.source.start;
+        let mode = |idx: usize| styles[flow.style(idx)].white_space;
+        let leading = range
+            .clone()
+            .take_while(|&idx| flow.cells[idx].ch() == ' ' && collapses(mode(idx)))
+            .count();
+        let blank = cells
+            .iter()
+            .rev()
+            .take_while(|c| c.ch() == ' ' || c.is_forced_break())
+            .count();
+        for (n, idx) in range.clone().enumerate() {
+            let cell = flow.cells[idx];
+            let cell_source = flow.source(idx);
+            let start = cell_source.start;
             let holder = clusters.partition_point(|c| c.end <= start);
             let held = clusters.get(holder).filter(|c| c.start <= start);
-            let covered = held.is_some() && !cell.source.is_empty();
-            if held.is_some_and(|c| c.end == cell.source.end) {
+            let covered = held.is_some() && !cell_source.is_empty();
+            if held.is_some_and(|c| c.end == cell_source.end) {
                 ended[holder] = true;
             }
-            let alone = cell.kind.glyphless_interval();
-            let trailing = n >= cells.len() - blank && phase_two(mode(cell)) == Trailing::Remove;
-            let removed = cell.ch == ' ' && (n < leading || trailing);
+            let alone = cell.is_glyphless_interval();
+            let trailing = n >= cells.len() - blank && phase_two(mode(idx)) == Trailing::Remove;
+            let removed = cell.ch() == ' ' && (n < leading || trailing);
             // An inline box's edge on a space that begins a line keeps the
             // space: where the flow has boxes, such a space may be either.
             let either = n < leading && !flow.edges.is_empty();
-            let text = cell.kind == ItemKind::Text && !hidden(cell.ch) && !cell.ch.is_control();
-            let draws = text && !removed || discretionary == Some(cell.byte);
+            let text = cell.is_text() && !hidden(cell.ch()) && !cell.ch().is_control();
+            let draws = text && !removed || discretionary == Some(cell.byte());
             if covered && (alone || removed && !either) {
                 return Err(format!(
                     "line {i} has a glyph whose source holds {:?} at {start}",
-                    cell.ch
+                    cell.ch()
                 ));
             }
             if !covered && draws {
                 return Err(format!(
                     "line {i} has no glyph for {:?} at {start}",
-                    cell.ch
+                    cell.ch()
                 ));
             }
         }

@@ -1,9 +1,19 @@
 import { describe, expect, test } from "bun:test";
-import { createAudioMediaSession } from "./audio.mjs";
+import { createAudioMediaSession, hasMovieFragment } from "./audio.mjs";
 import { createCameraMediaSession } from "./camera.mjs";
 import { createMediaSession } from "./media.mjs";
 
-function makeMediaEnv(clockRef, { delayGetUserMedia = false, delayPhoto = false, throwOnInactiveStop = false, photoBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]) } = {}) {
+/** ISO base media boxes of the given types, each eight bytes of header and no payload. */
+function boxes(...types) {
+  const out = new Uint8Array(types.length * 8);
+  types.forEach((type, i) => {
+    out[i * 8 + 3] = 8;
+    for (let c = 0; c < 4; c++) out[i * 8 + 4 + c] = type.charCodeAt(c);
+  });
+  return out;
+}
+
+function makeMediaEnv(clockRef, { delayGetUserMedia = false, delayPhoto = false, throwOnInactiveStop = false, photoBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), recorded = [] } = {}) {
   const tracks = [];
   const recorders = [];
   const createdUrls = [];
@@ -28,7 +38,15 @@ function makeMediaEnv(clockRef, { delayGetUserMedia = false, delayPhoto = false,
         throw new Error("InvalidStateError");
       }
       this.stopped = true;
+      this.finish();
+    }
+    // A recorder that stops delivers its chunks, then its `stop` event, after the call.
+    finish() {
       this.state = "inactive";
+      setTimeout(() => {
+        for (const bytes of recorded) this.ondataavailable?.({ data: new Blob([bytes]) });
+        this.onstop?.();
+      }, 0);
     }
   }
 
@@ -103,6 +121,40 @@ function makeMediaEnv(clockRef, { delayGetUserMedia = false, delayPhoto = false,
 }
 
 describe("@exact/media web adapters (P9 slices + combined)", () => {
+  test("fragmentedMp4 is true only when the recorded bytes hold a moof box", async () => {
+    const recordedAs = async (recorded, mimeType) => {
+      const clock = { now: 0 };
+      const harness = makeMediaEnv(clock, { recorded });
+      class Typed extends harness.env.MediaRecorder {
+        mimeType = mimeType;
+      }
+      const audio = createAudioMediaSession({ ...harness.env, MediaRecorder: Typed });
+      await audio.startAudioRecording();
+      clock.now = 100;
+      const out = await audio.stopAudioRecording();
+      audio.destroy();
+      return out.fragmentedMp4;
+    };
+    expect(await recordedAs([boxes("ftyp", "moov", "mdat")], "audio/mp4")).toBe(false);
+    expect(await recordedAs([boxes("ftyp", "mdat", "moov")], "audio/mp4")).toBe(false);
+    expect(await recordedAs([boxes("ftyp", "moov", "moof", "mdat")], "audio/mp4")).toBe(true);
+    // A box header split across two chunks.
+    const fragmented = boxes("ftyp", "moov", "moof", "mdat");
+    expect(await recordedAs([fragmented.slice(0, 19), fragmented.slice(19)], "audio/mp4")).toBe(true);
+    // WebM's EBML header is not box framing, whatever type the recorder names.
+    expect(await recordedAs([new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 1])], "audio/mp4")).toBe(false);
+    expect(await recordedAs([], "audio/mp4")).toBe(false);
+    // A 64-bit box size is read.
+    const large = new Uint8Array(32);
+    large.set([0, 0, 0, 1, 0x66, 0x72, 0x65, 0x65, 0, 0, 0, 0, 0, 0, 0, 16]);
+    large.set(boxes("moof"), 16);
+    expect(await hasMovieFragment(new Blob([large]))).toBe(true);
+    // A box that claims more bytes than were written ends the walk.
+    const truncated = boxes("ftyp", "moof");
+    truncated[3] = 64;
+    expect(await hasMovieFragment(new Blob([truncated]))).toBe(false);
+  });
+
   test("audio slice prevents getUserMedia TOCTOU race, guards inactive stop(), and always stops tracks", async () => {
     const clock = { now: 1_000 };
     const harness = makeMediaEnv(clock, { delayGetUserMedia: true, throwOnInactiveStop: true });
@@ -119,10 +171,10 @@ describe("@exact/media web adapters (P9 slices + combined)", () => {
     expect(harness.recorders[0].started).toBe(true);
 
     // Simulate recorder already stopped (state === "inactive"): stopAudioRecording MUST NOT throw InvalidStateError and MUST stop tracks.
-    harness.recorders[0].state = "inactive";
+    harness.recorders[0].finish();
     clock.now = 2_750;
     const output = await audio.stopAudioRecording();
-    expect(output).toEqual({ durationMs: 1_750, fragmentedMp4: true });
+    expect(output).toEqual({ durationMs: 1_750, fragmentedMp4: false });
     expect(harness.tracks[0].stopped).toBe(true);
 
     audio.destroy();
@@ -229,7 +281,37 @@ describe("@exact/media web adapters (P9 slices + combined)", () => {
 
     sA.destroy();
     clockB.now = 250;
-    expect(await sB.stopAudioRecording()).toEqual({ durationMs: 250, fragmentedMp4: true });
+    expect(await sB.stopAudioRecording()).toEqual({ durationMs: 250, fragmentedMp4: false });
     sB.destroy();
+  });
+
+  test("final dataavailable chunk on stop enforces maxCaptureBytes per recorder", async () => {
+    const clock = { now: 0 };
+    const { env } = makeMediaEnv(clock);
+    class FinalChunkRecorder {
+      constructor() {
+        this.state = "inactive";
+      }
+      start() {
+        this.state = "recording";
+      }
+      stop() {
+        this.state = "inactive";
+        queueMicrotask(() => {
+          this.ondataavailable?.({ data: new Blob([new Uint8Array(256)]) });
+          this.onstop?.();
+        });
+      }
+    }
+    const session = createAudioMediaSession({
+      ...env,
+      MediaRecorder: FinalChunkRecorder,
+      maxCaptureBytes: 128,
+    });
+    await session.startAudioRecording();
+    await expect(session.stopAudioRecording()).rejects.toMatchObject({
+      code: "PayloadTooLarge",
+    });
+    session.destroy();
   });
 });

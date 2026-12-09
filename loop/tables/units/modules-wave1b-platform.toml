@@ -1,4 +1,4 @@
-check = "cargo test -p exact-pkg-media -p exact-pkg-photos -p exact-pkg-location -p exact-pkg-purchases -p exact-pkg-desktop-window -p exact-pkg-desktop-shell"
+check = "cargo test -p exact-pkg-media -p exact-pkg-photos"
 measured_ms = 878
 budget_ms = 1800
 readings_ms = [793, 752, 878, 787, 738]
@@ -7,6 +7,6 @@ gate = true
 
 package = "exact-pkg-media"
 
-paths = ["modules/packages/media", "modules/packages/photos", "modules/packages/location", "modules/packages/purchases", "modules/packages/desktop-window", "modules/packages/desktop-shell"]
+paths = ["modules/packages/media", "modules/packages/photos"]
 
-reason = "Wave 1B media, photos, location, purchases, desktop-window, and desktop-shell packages block."
+reason = "Wave 1B media and photos Beta packages block."

@@ -1,207 +1,187 @@
-// Web Contract UI <-> exact3 World Bridge (LLP 1183.011 W1-W3).
+// Web Contract UI <-> exact3 World Bridge (LLP 1183.011, LLP 1225.003).
 // Connects `host/web-js` (`canvas surface=world()`, `exactSurface("world")`,
-// `postMessage(cmd, "world")`) directly to `game/web/embed.mjs` (`mount`).
+// `postMessage(cmd, "world")`) directly to `game/web/embed.mjs` (`mount`) with
+// pass-through single-source Rust `hud_json` and per-mount lifecycle tokens.
 
-const MAX_PENDING_POSTS = 64;
-const LOOK_NAMES = ['Art pass', 'Golden hour', 'Storybook', 'Classic'];
-const RARITIES = ['Common', 'Uncommon', 'Rare', 'Epic', 'Mythical'];
+export const MAX_PENDING_POSTS = 64;
 
-/** Formats either a flat `Hud` record or Plant Life's `embed.mjs` publication
- *  map into the plain JSON object read by `apps/plant-life/app.contract`. */
-export function formatHudRecord(raw) {
-  if (!raw || typeof raw !== 'object') return {};
-  if (typeof raw.coins === 'number' && Array.isArray(raw.shop)) return raw;
-
-  const s = raw.status ?? {};
-  const c = raw.catalogue ?? {};
-  const p = raw.plot ?? {};
-  const t = raw.timers ?? {};
-  const clk = raw.clock ?? {};
-  const bag = raw.backpack ?? {};
-  const shown = raw.shown ?? {};
-  const style = raw.style ?? {};
-  const crops = Array.isArray(c.crops) ? c.crops : [];
-  const orders = Array.isArray(c.orders) ? c.orders : [];
-  const orderIdx = Number(s.orders ?? 0);
-  const currentOrder = orders[orderIdx];
-  const heldKind = s.held == null ? -1 : Number(s.held);
-  const heldCrop = heldKind >= 0 ? crops[heldKind] : null;
-  const hour = Math.floor((6 + (Number(clk.day ?? 0) * 24) / 1000) % 24);
-  const lookIdx = Number(style.look ?? 0);
-  const pageSize = 7;
-  const bagFirst = Number(bag.first ?? 0);
-  const bagTotal = Number(bag.total ?? s.bag ?? 0);
-
-  return {
-    coins: Number(s.coins ?? 0),
-    earned: Number(s.earned ?? 0),
-    bag: bagTotal,
-    bagValue: Number(s.bag_value ?? 0),
-    harvested: Number(s.harvested ?? 0),
-    water: Number(s.water ?? 0),
-    waterMax: Number(s.water_max ?? 3),
-    food: Number(s.food ?? 0),
-    foodMax: Number(s.food_max ?? 3),
-    size: Number(s.size ?? 3),
-    expandCost: s.expand_cost == null ? 0 : Number(s.expand_cost),
-    canExpand: s.expand_cost != null && Number(s.coins ?? 0) >= Number(s.expand_cost),
-    orders: orderIdx,
-    ordersTotal: orders.length,
-    carried: Number(s.carried ?? 0),
-    plants: Number(s.census?.plants ?? 0),
-    fruit: Number(s.census?.fruit ?? 0),
-    ripe: Number(s.census?.ripe ?? 0),
-    mutated: Number(s.census?.mutated ?? 0),
-    skyUntilS: Math.max(0, Math.round(Number(t.sky_until_s ?? 0))),
-    restockS: Math.max(0, Math.round(Number(t.restock_s ?? 0))),
-    heldKind,
-    heldCount: heldKind >= 0 && Array.isArray(s.seeds) ? Number(s.seeds[heldKind] ?? 0) : 0,
-    look: lookIdx,
-    closeup: Boolean(style.closeup),
-    overview: Boolean(shown.overview),
-    smooth: Boolean(shown.smooth),
-    orderKind: currentOrder ? Number(currentOrder.kind ?? -1) : -1,
-    orderCount: currentOrder ? Number(currentOrder.count ?? 0) : 0,
-    orderBonus: currentOrder ? Number(currentOrder.bonus ?? 0) : 0,
-    orderReady: Boolean(currentOrder && Number(s.carried ?? 0) >= Number(currentOrder.count ?? 0)),
-    ordersDone: orders.length > 0 && orderIdx >= orders.length,
-    canAct: p.prompt?.name === 'Plant' || p.prompt?.name === 'Harvest',
-    waterReady: Boolean(p.water_ready),
-    refillReady: Boolean(p.refill_ready),
-    feedReady: Boolean(p.feed_ready),
-    bagPage: Math.floor(bagFirst / pageSize) + 1,
-    bagPages: Math.max(1, Math.ceil(bagTotal / pageSize)),
-    bagPrevFirst: Math.max(0, bagFirst - pageSize),
-    bagNextFirst: Math.min(Math.max(0, bagTotal - 1), bagFirst + pageSize),
-    timeLabel: `${String(hour).padStart(2, '0')}:00`,
-    sky: t.sky?.name ?? 'Clear',
-    heldName: heldCrop?.name ?? 'None',
-    lookName: LOOK_NAMES[lookIdx] ?? 'Art pass',
-    orderName: currentOrder ? (crops[currentOrder.kind]?.name ?? '') : '',
-    prompt: typeof raw.prompt === 'string' ? raw.prompt : (p.prompt?.name ?? ''),
-    hint: typeof raw.hint === 'string' ? raw.hint : (p.hint?.name ?? ''),
-    note: typeof raw.note === 'string' ? raw.note : '',
-    shop: Array.isArray(raw.shop)
-      ? raw.shop.slice(0, 20).map((r) => {
-          const meta = crops[r.kind] ?? {};
-          return {
-            kind: Number(r.kind),
-            name: r.name ?? meta.name ?? `Crop ${r.kind}`,
-            rarity: r.rarity ?? RARITIES[Number(meta.rarity ?? 0)] ?? 'Common',
-            price: Number(r.price ?? meta.price ?? 0),
-            growS: Number(r.growS ?? meta.grow_s ?? 0),
-            stock: Number(r.stock ?? 0),
-            owned: Number(r.owned ?? 0),
-            affordable: Boolean(r.affordable),
-            held: Boolean(r.held),
-          };
-        })
-      : [],
-    bagRows: Array.isArray(bag.rows)
-      ? bag.rows.slice(0, 20).map((r) => ({
-          serial: Number(r.serial ?? r.fruit ?? 0),
-          name: r.name ?? crops[r.kind]?.name ?? 'Fruit',
-          muts: typeof r.muts === 'string' ? r.muts : '',
-          grams: Number(r.grams ?? 0),
-          value: Number(r.value ?? 0),
-          fed: Boolean(r.fed),
-        }))
-      : [],
-    marketRows: orders.slice(0, 10).map((o, idx) => ({
-      index: idx + 1,
-      kind: Number(o.kind),
-      name: crops[o.kind]?.name ?? `Crop ${o.kind}`,
-      count: Number(o.count),
-      bonus: Number(o.bonus),
-      done: idx < orderIdx,
-      current: idx === orderIdx,
-    })),
-  };
+/** Extracts the single-source Rust Contract HUD JSON string from an
+ *  `embed.mjs` publication record (`{ hud_json: "..." }`), raw JSON string,
+ *  or pre-projected flat object without duplicating simulation projection. */
+export function extractHudJson(record) {
+  if (typeof record === 'string') return record;
+  if (!record || typeof record !== 'object') return null;
+  if (typeof record.hud_json === 'string') return record.hud_json;
+  if (typeof record.coins === 'number') return JSON.stringify(record);
+  return null;
 }
 
 /** Attaches a `game/web/embed.mjs` world mount function to `host/web-js`'s
- *  `exact.gpu` + `exact.surfaceRecord` boundary. */
+ *  `exact.gpu` + `exact.surfaceRecord` boundary with isolated per-mount tokens,
+ *  queues, and close-once lifecycle guarantees (LLP 1225.003 D3). */
 export function attachWorldBridge({
   mount,
   name = 'world',
   exact = (globalThis.exact ??= {}),
   options = {},
-  format = formatHudRecord,
+  extract = extractHudJson,
 } = {}) {
   if (typeof mount !== 'function') {
     throw new TypeError('attachWorldBridge requires a mount(canvas, options) function');
   }
 
-  let mountedId = null;
-  let handle = null;
-  let ready = false;
-  let readyPromise = Promise.resolve();
-  const queuedPosts = [];
+  let nextToken = 0;
+  let active = null;
+  let hasMountedOnce = false;
+  let readyPromise = Promise.resolve(false);
+  // Boot-time posts received before the first mount attaches; never reused across mounts.
+  const preMountQueue = [];
 
-  const flushPosts = () => {
-    if (!handle || !ready) return;
-    while (queuedPosts.length > 0) {
-      handle.post(queuedPosts.shift());
+  const closeHandleOnce = (state) => {
+    if (!state || state.handleClosed || !state.handle) return;
+    state.handleClosed = true;
+    state.handle.close?.();
+  };
+
+  const closeState = (state) => {
+    if (!state || state.closed) return;
+    state.closed = true;
+    state.ready = false;
+    state.queue.length = 0;
+    closeHandleOnce(state);
+  };
+
+  const flushPosts = (state) => {
+    if (!state || state.closed || !state.ready || active !== state || !state.handle) return;
+    while (state.queue.length > 0) {
+      if (state.closed || !state.ready || active !== state) return;
+      const next = state.queue[0];
+      let accepted = false;
+      try {
+        accepted = state.handle.post(next) !== false;
+      } catch (err) {
+        if (!state.closed && active === state) options.onError?.(err);
+        return;
+      }
+      if (!accepted) return; // keep next at the front; never drop on refusal
+      state.queue.shift();
     }
   };
 
   const enqueuePost = (text) => {
-    if (handle && ready) {
-      handle.post(text);
-      return;
+    if (active && !active.closed) {
+      if (active.ready && active.handle && active.queue.length === 0) {
+        let accepted = false;
+        try {
+          accepted = active.handle.post(text) !== false;
+        } catch (err) {
+          if (!active.closed) options.onError?.(err);
+          return false;
+        }
+        if (accepted) return true;
+        if (active.queue.length < MAX_PENDING_POSTS) active.queue.push(text);
+        return false;
+      }
+      if (active.queue.length < MAX_PENDING_POSTS) active.queue.push(text);
+      if (active.ready) flushPosts(active);
+      return true;
     }
-    if (queuedPosts.length < MAX_PENDING_POSTS) {
-      queuedPosts.push(text);
+    if (!hasMountedOnce && preMountQueue.length < MAX_PENDING_POSTS) {
+      preMountQueue.push(text);
+      return true;
     }
+    return false;
   };
 
   const mountSurface = (id, surfaceName, _values) => {
     if (surfaceName !== name) return;
-    if (mountedId === id && handle) return;
-    if (handle) {
-      handle.close();
-      handle = null;
-      ready = false;
+    if (active && active.id === id && !active.closed) return;
+    if (active) {
+      const prior = active;
+      active = null;
+      closeState(prior);
+      exact.surfaceRecord?.(name, null);
     }
-    mountedId = id;
+
+    const token = ++nextToken;
+    const queue = !hasMountedOnce ? preMountQueue.splice(0, MAX_PENDING_POSTS) : [];
+    hasMountedOnce = true;
+
+    const state = {
+      token,
+      id,
+      handle: null,
+      ready: false,
+      closed: false,
+      handleClosed: false,
+      queue,
+    };
+    active = state;
+
+    const isLive = () => !state.closed && active === state && active.token === token;
     const canvas =
       options.canvas ??
       exact.views?.get(id) ??
       globalThis.document?.querySelector?.('[data-testid="world-canvas"]') ??
       null;
 
-    handle = mount(canvas, {
+    const handle = mount(canvas, {
       ...options,
       onRecord(record, seq) {
-        const projected = format(record);
-        exact.surfaceRecord?.(name, JSON.stringify(projected));
+        if (!isLive()) return;
+        const json = extract(record);
+        if (typeof json === 'string') {
+          exact.surfaceRecord?.(name, json);
+        }
         options.onRecord?.(record, seq);
       },
       onError(err) {
+        if (!isLive()) return;
         options.onError?.(err);
       },
       onRefused(reason) {
+        if (!isLive()) return;
         options.onRefused?.(reason);
       },
     });
+    state.handle = handle;
 
-    readyPromise = Promise.resolve(handle.ready).then((ok) => {
-      if (ok && mountedId === id) {
-        ready = true;
-        flushPosts();
-      }
-      return ok;
-    });
+    if (!isLive()) {
+      closeHandleOnce(state);
+      readyPromise = Promise.resolve(false);
+      return;
+    }
+
+    const thisReady = Promise.resolve(handle?.ready).then(
+      (ok) => {
+        if (!isLive()) {
+          closeHandleOnce(state);
+          return false;
+        }
+        if (ok) {
+          state.ready = true;
+          flushPosts(state);
+          return true;
+        }
+        return false;
+      },
+      (err) => {
+        if (!isLive()) {
+          closeHandleOnce(state);
+          return false;
+        }
+        options.onError?.(err);
+        return false;
+      },
+    );
+    readyPromise = thisReady;
   };
 
   const destroySurface = (id) => {
-    if (mountedId !== id) return;
-    mountedId = null;
-    ready = false;
-    queuedPosts.length = 0;
-    const old = handle;
-    handle = null;
-    old?.close();
+    if (!active || active.id !== id) return;
+    const old = active;
+    active = null;
+    closeState(old);
     exact.surfaceRecord?.(name, null);
   };
 
@@ -232,13 +212,29 @@ export function attachWorldBridge({
 
   return {
     get handle() {
-      return handle;
+      return active?.handle ?? null;
+    },
+    get token() {
+      return active?.token ?? 0;
+    },
+    get pendingCount() {
+      return active ? active.queue.length : preMountQueue.length;
     },
     get ready() {
       return readyPromise;
     },
+    flush() {
+      if (active) flushPosts(active);
+    },
     close() {
-      if (mountedId != null) destroySurface(mountedId);
+      if (active) {
+        const old = active;
+        active = null;
+        closeState(old);
+        exact.surfaceRecord?.(name, null);
+      } else {
+        preMountQueue.length = 0;
+      }
     },
   };
 }

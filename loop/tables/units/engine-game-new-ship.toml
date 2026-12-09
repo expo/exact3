@@ -7,6 +7,7 @@ exclusive = ["build-directory"]
 
 hourly_seconds = 401.0
 gate = false
+daily = true
 
 requires = ["rustup run nightly-2026-08-21 rustc --print sysroot", "command -v bun", "rustup target list --installed | grep -Fxq wasm32-unknown-unknown", "rustup component list --toolchain nightly-2026-08-21 --installed | grep -Fxq rust-src", "bun game/scripts/optimizer.mjs --check-platform", "test \"$(uname -s)\" != Darwin || rustup component list --toolchain nightly-2026-08-21 --installed | grep -Eq '^llvm-tools(-preview)?-'"]
 

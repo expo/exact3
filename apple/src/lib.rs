@@ -22,31 +22,6 @@ use exact_engine_selected::Interim;
 use exact_loader::Exchange;
 use exact_loader::{faults::Faults, Loaded};
 use exact_scene::{Array, Header, Metrics, Revision, Target};
-// The plain and styled constructors use the same archive selection.
-#[cfg(not(exact_core_no_std))]
-macro_rules! boot_selected {
-    ($links:ident, $inputs:path, $selected:path, ($($arg:ident),+)) => {{
-        #[cfg(exact_apple_canvas)]
-        {
-            let _ = ($links, $($arg),+);
-            Err("create this product with its selected canvas constructor".into())
-        }
-        #[cfg(exact_core_product)]
-        {
-            let _ = ($links, $($arg),+);
-            Err("create this product with its selected core constructor".into())
-        }
-        #[cfg(not(any(exact_apple_canvas, exact_core_product)))]
-        {
-            let open = $links.open_at_creation;
-            #[cfg(exact_app_calls)]
-            let engine = $inputs($($arg),+, $links.linked)?;
-            #[cfg(not(exact_app_calls))]
-            let engine = $selected($($arg),+, $links.selected())?;
-            Self::prepare(engine, open)
-        }
-    }};
-}
 #[cfg(not(exact_core_no_std))]
 mod text;
 #[cfg(not(exact_core_no_std))]
@@ -105,8 +80,9 @@ impl Platform for PlatformMeasure {
         m
     }
 }
-pub struct Session {
-    engine: Option<SessionLoader<Interim>>,
+
+pub struct SessionState<E: Engine> {
+    engine: Option<SessionLoader<E>>,
     error: String,
     // What a driver step holds of an exchange until a later step answers it.
     #[cfg(not(exact_core_no_std))]
@@ -114,135 +90,33 @@ pub struct Session {
     #[cfg(not(exact_core_no_std))]
     pub(crate) window_io: window::WindowIo,
     output: String,
-    settle: fn(&mut SessionLoader<Interim>),
+    settle: fn(&mut SessionLoader<E>),
     turns: TurnRetention,
     #[cfg(exact_apple_canvas)]
     canvas: Option<canvas::SessionDrawing>,
 }
-impl Session {
-    /// A platform adapter lends its reply bytes until the next session output.
-    pub fn output(&mut self, value: String) -> &[u8] {
-        self.output = value;
-        self.output.as_bytes()
-    }
 
-    #[cfg(not(exact_core_product))]
-    pub fn boot<const OPEN: bool>(
-        bytes: &[u8],
-        id: u64,
-        width: f32,
-        height: f32,
-        font: f32,
-        measure: Box<dyn Platform>,
-        links: impl Into<exact_engine_interim::Linked>,
-    ) -> Result<Self, String> {
-        Self::boot_inputs::<OPEN, true>(bytes, id, width, height, font, measure, links)
-    }
-    #[cfg(not(exact_core_product))]
-    pub fn boot_inputs<const OPEN: bool, const INPUTS: bool>(
-        bytes: &[u8],
-        id: u64,
-        width: f32,
-        height: f32,
-        font: f32,
-        measure: Box<dyn Platform>,
-        links: impl Into<exact_engine_interim::Linked>,
-    ) -> Result<Self, String> {
-        #[cfg(exact_apple_canvas)]
-        {
-            let _ = (bytes, id, width, height, font, measure, links);
-            Err("create this product with its selected canvas constructor".into())
-        }
-        #[cfg(not(exact_apple_canvas))]
-        Self::prepared::<OPEN>(Interim::from_plan_inputs::<INPUTS>(
-            bytes,
-            id,
-            measure,
-            Viewport {
-                width,
-                height,
-                font,
-            },
-            links,
-        )?)
-    }
+pub type Session = SessionState<Interim>;
 
-    /// The session of a product on the incremental core: the engine the product's links
-    /// select, built for the plan it owns, at the column this host's sessions show, with
-    /// its root opened here or left for its host to open.
-    #[cfg(exact_core_product)]
+impl<E: Engine> SessionState<E> {
     #[doc(hidden)]
-    pub fn boot_core(
-        bytes: &[u8],
-        id: u64,
-        viewport: Viewport,
-        measure: Box<dyn Platform>,
-        open: bool,
-    ) -> Result<Self, String> {
-        let column = exact_engine_selected::COLUMN;
-        let engine = exact_engine_selected::engine(bytes, id, measure, viewport, column)?;
-        Self::prepare(engine, open)
-    }
-
-    #[cfg(all(exact_core_product, not(exact_core_no_std)))]
-    #[doc(hidden)]
-    pub fn boot_core_styled(
-        bytes: &[u8],
-        id: u64,
-        viewport: Viewport,
-        measure: Box<dyn StyledPlatform>,
-        open: bool,
-    ) -> Result<Self, String> {
-        let column = exact_engine_selected::COLUMN;
-        let engine = exact_engine_selected::engine_styled(bytes, id, measure, viewport, column)?;
-        Self::prepare(engine, open)
-    }
-
-    #[cfg(not(exact_core_product))]
-    fn boot_selected<const INPUTS: bool>(
-        bytes: &[u8],
-        id: u64,
-        viewport: Viewport,
-        measure: Box<dyn Platform>,
-        links: crate::links::Registry,
-    ) -> Result<Self, String> {
-        boot_selected!(
-            links,
-            Interim::from_plan_inputs::<INPUTS>,
-            Interim::from_plan_selected::<INPUTS>,
-            (bytes, id, measure, viewport)
-        )
-    }
-    #[doc(hidden)]
-    pub fn prepared<const OPEN: bool>(engine: Interim) -> Result<Self, String> {
+    pub fn prepared<const OPEN: bool>(engine: E) -> Result<Self, String> {
         Self::prepare(engine, OPEN)
     }
 
-    pub(crate) fn failed(error: String) -> Self {
-        Self {
-            engine: None,
-            error,
-            #[cfg(not(exact_core_no_std))]
-            carried: BTreeMap::new(),
-            #[cfg(not(exact_core_no_std))]
-            window_io: window::WindowIo::default(),
-            output: String::new(),
-            settle: |_| {},
-            turns: TurnRetention::Forgetting,
-            #[cfg(exact_apple_canvas)]
-            canvas: None,
-        }
+    #[doc(hidden)]
+    pub fn prepare(engine: E, open: bool) -> Result<Self, String> {
+        Self::prepare_with_url(engine, open.then_some("/"))
     }
 
-    fn prepare(#[allow(unused_mut)] mut engine: Interim, open: bool) -> Result<Self, String> {
-        #[cfg(not(exact_core_product))]
-        engine.set_row_reuse(true);
-        let mut engine: SessionLoader<Interim> =
+    #[doc(hidden)]
+    pub fn prepare_with_url(engine: E, open_url: Option<&str>) -> Result<Self, String> {
+        let mut engine: SessionLoader<E> =
             Loaded::with_turn_count(engine, Faults::default(), BODY_CEILING, |engine| {
                 engine.next_turn_index() as usize
             });
-        if open {
-            engine.open("/").map_err(|e| format!("{e:?}"))?;
+        if let Some(url) = open_url {
+            engine.open(url).map_err(|e| format!("{e:?}"))?;
         }
         Ok(Self {
             engine: Some(engine),
@@ -258,12 +132,57 @@ impl Session {
             canvas: None,
         })
     }
-    /// Borrow the session engine exclusively for one platform turn.
-    pub fn engine(&mut self) -> Result<&mut SessionLoader<Interim>, String> {
-        self.engine
-            .as_mut()
-            .ok_or("session did not boot; recreate it with a valid plan".into())
+
+    #[doc(hidden)]
+    pub fn failed(error: String) -> Self {
+        Self {
+            engine: None,
+            error,
+            #[cfg(not(exact_core_no_std))]
+            carried: BTreeMap::new(),
+            #[cfg(not(exact_core_no_std))]
+            window_io: window::WindowIo::default(),
+            output: String::new(),
+            settle: |_| {},
+            turns: TurnRetention::Forgetting,
+            #[cfg(exact_apple_canvas)]
+            canvas: None,
+        }
     }
+
+    /// Borrow the loaded engine without mutating it.
+    #[cfg(all(feature = "tier2-text", exact_core_product, exact_tier2_text))]
+    pub(crate) fn engine_ref(&self) -> Option<&SessionLoader<E>> {
+        self.engine.as_ref()
+    }
+
+    /// A platform adapter lends its reply bytes until the next session output.
+    pub fn output(&mut self, value: String) -> &[u8] {
+        self.output = value;
+        self.output.as_bytes()
+    }
+
+    /// The image catalogue's refusal slot, read by exact_session_error.
+    pub fn image_error(&mut self) -> &mut String {
+        &mut self.error
+    }
+
+    #[cfg(not(exact_core_no_std))]
+    #[doc(hidden)]
+    pub fn window_io(&mut self) -> &mut window::WindowIo {
+        &mut self.window_io
+    }
+
+    /// Borrow the session engine exclusively for one platform turn.
+    pub fn engine(&mut self) -> Result<&mut SessionLoader<E>, String> {
+        let fallback = if self.error.is_empty() {
+            "session did not boot; recreate it with a valid plan".into()
+        } else {
+            self.error.clone()
+        };
+        self.engine.as_mut().ok_or(fallback)
+    }
+
     pub fn resize(&mut self, width: f32, height: f32, font: f32) -> Result<(), String> {
         let v = self.engine()?.resize(Viewport {
             width,
@@ -278,6 +197,7 @@ impl Session {
             ))
         }
     }
+
     pub fn open(&mut self, original: &str) -> bool {
         let settle = self.settler();
         let url = original.strip_prefix("exact3://").unwrap_or(original);
@@ -290,11 +210,57 @@ impl Session {
         self.record(result)
     }
 
+    /// # Safety
+    /// `url` is readable for `len` bytes when non-null.
     #[doc(hidden)]
-    pub fn settler(&self) -> impl FnOnce(&mut SessionLoader<Interim>) + use<> {
+    pub unsafe fn open_bytes(&mut self, url: *const u8, len: usize) -> bool {
+        match read(url, len) {
+            Ok(url) => self.open(url),
+            Err(e) => self.record(Err(e)),
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn settler(&self) -> impl FnOnce(&mut SessionLoader<E>) + use<E> {
         let (turns, hook) = (self.turns, self.settle);
         move |loaded| turns.settle(loaded, hook)
     }
+
+    #[doc(hidden)]
+    pub fn run(&mut self) -> bool {
+        let settle = self.settler();
+        let result = self.engine().and_then(|e| {
+            let verdict = e.run();
+            settle(e);
+            match verdict {
+                Verdict::Accepted | Verdict::Idle | Verdict::Dropped => Ok(()),
+                v => Err(format!("turn {v:?}; inspect the engine record")),
+            }
+        });
+        self.record(result)
+    }
+
+    #[doc(hidden)]
+    pub fn keep_turns(&mut self) {
+        self.turns = TurnRetention::Keeping;
+    }
+
+    #[cfg(not(exact_core_no_std))]
+    #[doc(hidden)]
+    pub fn read_turns(&mut self) {
+        if !matches!(self.turns, TurnRetention::Keeping) {
+            self.turns = TurnRetention::Reading;
+        }
+    }
+
+    #[cfg(not(exact_core_no_std))]
+    #[doc(hidden)]
+    pub fn finish_reading_turns(&mut self) {
+        if matches!(self.turns, TurnRetention::Reading) {
+            self.turns = TurnRetention::Forgetting;
+        }
+    }
+
     pub fn record(&mut self, result: Result<(), String>) -> bool {
         let (accepted, error) = match result {
             Ok(()) => (true, String::new()),
@@ -302,6 +268,62 @@ impl Session {
         };
         self.error = error;
         accepted
+    }
+
+    #[doc(hidden)]
+    pub fn record_acknowledgement(&mut self, result: Result<(), String>) -> bool {
+        #[cfg(not(exact_core_no_std))]
+        if result.is_err() {
+            self.finish_reading_turns();
+        }
+        self.record(result)
+    }
+
+    #[doc(hidden)]
+    pub fn acknowledge_revision(&mut self, ack: Acknowledgement) -> bool {
+        let r = self.engine().and_then(|e| match e.acknowledge(ack) {
+            Verdict::Accepted => Ok(()),
+            v => Err(format!(
+                "acknowledgement {v:?}; acknowledge the revision presented"
+            )),
+        });
+        self.record_acknowledgement(r)
+    }
+
+    #[doc(hidden)]
+    pub fn refuse_revision(&mut self, ack: Acknowledgement) -> bool {
+        let r = self.engine().and_then(|e| match e.refuse(ack) {
+            Verdict::Accepted => Ok(()),
+            v => Err(format!("refusal {v:?}; refuse the revision in flight")),
+        });
+        self.record(r)
+    }
+
+    #[doc(hidden)]
+    pub fn dismiss_modal(&mut self, modal_root_visit: u64, count: u32) -> bool {
+        #[cfg(exact_core_product)]
+        {
+            let _ = count;
+            self.post(Event::DismissModal { modal_root_visit })
+        }
+        #[cfg(not(exact_core_product))]
+        {
+            if count <= 1 {
+                return self.post(Event::DismissModal { modal_root_visit });
+            }
+            for _ in 0..count {
+                if !self.post(Event::Back) {
+                    return false;
+                }
+            }
+            true
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn error_output(&mut self) -> &[u8] {
+        self.output = core::mem::take(&mut self.error);
+        self.output.as_bytes()
     }
 
     pub fn take(&mut self) -> Option<Revision> {
@@ -313,6 +335,7 @@ impl Session {
             }
         }
     }
+
     pub fn post(&mut self, event: Event) -> bool {
         let result = self.engine().and_then(|e| {
             let v = e.post(event);
@@ -325,6 +348,100 @@ impl Session {
         self.record(result)
     }
 }
+
+impl Session {
+    #[cfg(not(exact_core_product))]
+    pub fn boot<const OPEN: bool>(
+        bytes: &[u8],
+        id: u64,
+        width: f32,
+        height: f32,
+        font: f32,
+        measure: Box<dyn Platform>,
+    ) -> Result<Self, String> {
+        Self::boot_inputs::<OPEN, true>(bytes, id, width, height, font, measure)
+    }
+    #[cfg(not(exact_core_product))]
+    pub fn boot_inputs<const OPEN: bool, const INPUTS: bool>(
+        bytes: &[u8],
+        id: u64,
+        width: f32,
+        height: f32,
+        font: f32,
+        measure: Box<dyn Platform>,
+    ) -> Result<Self, String> {
+        #[cfg(exact_apple_canvas)]
+        {
+            let _ = (bytes, id, width, height, font, measure);
+            Err("create this product with its selected canvas constructor".into())
+        }
+        #[cfg(not(exact_apple_canvas))]
+        Self::boot_core(
+            bytes,
+            id,
+            Viewport {
+                width,
+                height,
+                font,
+            },
+            measure,
+            OPEN,
+        )
+    }
+
+    /// The session of a product on the incremental core: the engine the product's links
+    /// select, built for the plan it owns, at the column this host's sessions show, with
+    /// its root opened here or left for its host to open.
+    #[cfg(not(exact_apple_canvas))]
+    #[doc(hidden)]
+    pub fn boot_core(
+        bytes: &[u8],
+        id: u64,
+        viewport: Viewport,
+        measure: Box<dyn Platform>,
+        open: bool,
+    ) -> Result<Self, String> {
+        let column = core_product::COLUMN;
+        let engine = core_product::engine(bytes, id, measure, viewport, column)?;
+        Self::prepare(engine, open)
+    }
+
+    #[cfg(all(not(exact_apple_canvas), not(exact_core_no_std)))]
+    #[doc(hidden)]
+    pub fn boot_core_styled(
+        bytes: &[u8],
+        id: u64,
+        viewport: Viewport,
+        measure: Box<dyn StyledPlatform>,
+        open: bool,
+    ) -> Result<Self, String> {
+        let column = core_product::COLUMN;
+        let engine = core_product::engine_styled(bytes, id, measure, viewport, column)?;
+        Self::prepare(engine, open)
+    }
+
+    #[cfg(not(exact_core_product))]
+    fn boot_selected<const INPUTS: bool>(
+        bytes: &[u8],
+        id: u64,
+        viewport: Viewport,
+        measure: Box<dyn Platform>,
+        links: crate::links::Registry,
+    ) -> Result<Self, String> {
+        #[cfg(exact_apple_canvas)]
+        {
+            let _ = (bytes, id, viewport, measure, links);
+            Err("create this product with its selected canvas constructor".into())
+        }
+        #[cfg(not(exact_apple_canvas))]
+        {
+            #[cfg(not(exact_core_no_std))]
+            links.check_session_bytes(bytes)?;
+            Self::boot_core(bytes, id, viewport, measure, links.open_at_creation)
+        }
+    }
+}
+
 /// # Safety
 /// Bytes are readable for len; the callback remains callable until free.
 /// Links is an owned selection from exact_links_create, transferred exactly once.
@@ -364,22 +481,21 @@ pub unsafe fn create<const INPUTS: bool>(
     };
     Box::into_raw(Box::new(result.unwrap_or_else(Session::failed))).cast()
 }
+
 /// # Safety
 /// Session is live and exclusive; URL is readable for len.
 #[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
 pub unsafe extern "C" fn exact_session_open(raw: *mut c_void, url: *const u8, len: usize) -> bool {
-    let s = &mut *raw.cast::<Session>();
-    match read(url, len) {
-        Ok(url) => s.open(url),
-        Err(e) => s.record(Err(e)),
-    }
+    (*raw.cast::<Session>()).open_bytes(url, len)
 }
+
 unsafe fn read<'a>(bytes: *const u8, len: usize) -> Result<&'a str, String> {
     if bytes.is_null() {
         return Err("missing UTF-8 bytes; supply a string".into());
     }
     core::str::from_utf8(slice::from_raw_parts(bytes, len)).map_err(|e| e.to_string())
 }
+
 /// # Safety
 /// Session is live and exclusive.
 #[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
@@ -393,6 +509,7 @@ pub unsafe extern "C" fn exact_session_resize(
     let r = s.resize(width, height, font);
     s.record(r)
 }
+
 /// # Safety
 /// Session and target are live. This queues only, without running a handler.
 #[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
@@ -404,6 +521,7 @@ pub unsafe extern "C" fn exact_session_press(raw: *mut c_void, target: *const Ta
         input: Box::new(Event::Press { node: t.node }),
     })
 }
+
 /// # Safety
 /// Session and target are live; text is readable for len. This posts without running a handler.
 #[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
@@ -415,8 +533,7 @@ pub unsafe extern "C" fn exact_session_text(
 ) -> bool {
     let s = &mut *raw.cast::<Session>();
     let t = *target;
-    let result = read(bytes, len).map(str::to_owned);
-    match result {
+    match read(bytes, len).map(str::to_owned) {
         Ok(text) => s.post(Event::Shown {
             revision: t.revision,
             generation: t.generation,
@@ -425,12 +542,14 @@ pub unsafe extern "C" fn exact_session_text(
         Err(error) => s.record(Err(error)),
     }
 }
+
 /// # Safety
 /// Session is live and exclusive. Called only after a completed platform pop.
 #[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
 pub unsafe extern "C" fn exact_session_back(raw: *mut c_void) -> bool {
     (*raw.cast::<Session>()).post(Event::Back)
 }
+
 /// # Safety
 /// Session is live and exclusive. Called after UIKit dismisses an entire modal controller stack
 /// (`modal_root_visit`), atomically dismissing the modal group in one turn (`LLP 1212.000` D3).
@@ -440,48 +559,23 @@ pub unsafe extern "C" fn exact_session_dismiss_modal(
     modal_root_visit: u64,
     count: u32,
 ) -> bool {
-    let s = &mut *raw.cast::<Session>();
-    #[cfg(exact_core_product)]
-    {
-        let _ = count;
-        s.post(Event::DismissModal { modal_root_visit })
-    }
-    #[cfg(not(exact_core_product))]
-    {
-        let pops = count.max(1);
-        if pops <= 1 {
-            return s.post(Event::DismissModal { modal_root_visit });
-        }
-        for _ in 0..pops {
-            if !s.post(Event::Back) {
-                return false;
-            }
-        }
-        true
-    }
+    (*raw.cast::<Session>()).dismiss_modal(modal_root_visit, count)
 }
+
 /// # Safety
 /// Session is live and exclusive. The posted turn is separate from the control's action.
 #[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
 pub unsafe extern "C" fn exact_session_run(raw: *mut c_void) -> bool {
-    let s = &mut *raw.cast::<Session>();
-    let settle = s.settler();
-    let r = s.engine().and_then(|e| {
-        let v = e.run();
-        settle(e);
-        match v {
-            Verdict::Accepted | Verdict::Idle | Verdict::Dropped => Ok(()),
-            v => Err(format!("turn {v:?}; inspect the engine record")),
-        }
-    });
-    s.record(r)
+    (*raw.cast::<Session>()).run()
 }
+
 /// # Safety
 /// Session is live and exclusive. Call before the first development drive.
 #[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
 pub unsafe extern "C" fn exact_session_keep_turns(raw: *mut c_void) {
-    (*raw.cast::<Session>()).turns = TurnRetention::Keeping;
+    (*raw.cast::<Session>()).keep_turns();
 }
+
 /// # Safety
 /// Session and acknowledgement are live; session is exclusive.
 #[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
@@ -489,24 +583,18 @@ pub unsafe extern "C" fn exact_session_acknowledge(
     raw: *mut c_void,
     ack: *const Acknowledgement,
 ) -> bool {
-    let s = &mut *raw.cast::<Session>();
-    let r = s.engine().and_then(|e| match e.acknowledge(*ack) {
-        Verdict::Accepted => Ok(()),
-        v => Err(format!(
-            "acknowledgement {v:?}; acknowledge the revision presented"
-        )),
-    });
-    s.record(r)
+    (*raw.cast::<Session>()).acknowledge_revision(*ack)
 }
+
 /// # Safety
 /// Session is exclusive and len writable; drains the refusal, borrowed until the next output.
 #[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
 pub unsafe extern "C" fn exact_session_error(raw: *mut c_void, len: *mut usize) -> *const u8 {
-    let s = &mut *raw.cast::<Session>();
-    s.output = core::mem::take(&mut s.error);
-    *len = s.output.len();
-    s.output.as_ptr()
+    let bytes = (*raw.cast::<Session>()).error_output();
+    *len = bytes.len();
+    bytes.as_ptr()
 }
+
 /// # Safety
 /// Session is live and exclusive. Release each nonnull revision once.
 #[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
@@ -515,6 +603,7 @@ pub unsafe extern "C" fn exact_session_take(raw: *mut c_void) -> *mut c_void {
         .take()
         .map_or(ptr::null_mut(), |r| Box::into_raw(Box::new(r)).cast())
 }
+
 /// # Safety
 /// Session is null or an unfreed pointer from create.
 #[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
@@ -523,6 +612,7 @@ pub unsafe extern "C" fn exact_session_free(raw: *mut c_void) {
         drop(Box::from_raw(raw.cast::<Session>()));
     }
 }
+
 #[cfg(test)]
 mod snapshot_tests;
 // The current engine's sessions, made through its link registry.
@@ -536,12 +626,7 @@ pub unsafe extern "C" fn exact_session_refuse(
     raw: *mut c_void,
     ack: *const Acknowledgement,
 ) -> bool {
-    let s = &mut *raw.cast::<Session>();
-    let r = s.engine().and_then(|e| match e.refuse(*ack) {
-        Verdict::Accepted => Ok(()),
-        v => Err(format!("refusal {v:?}; refuse the revision in flight")),
-    });
-    s.record(r)
+    (*raw.cast::<Session>()).refuse_revision(*ack)
 }
 
 #[cfg(not(exact_core_no_std))]
@@ -569,26 +654,15 @@ macro_rules! input_constructors {
 }
 input_constructors!(exact_session_create, false);
 
-impl Session {
-    /// The image catalogue's refusal slot, read by exact_session_error.
-    pub fn image_error(&mut self) -> &mut String {
-        &mut self.error
-    }
-}
-
 #[cfg(exact_native)]
 mod native;
 #[cfg(exact_native)]
 mod viewport;
 
-#[cfg(all(exact_app_calls, not(exact_apple_canvas)))]
-#[path = "app_calls.rs"]
-mod exact_engine_selected;
-#[cfg(exact_core_product)]
 #[path = "core_product.rs"]
-mod exact_engine_selected;
-#[cfg(not(any(exact_app_calls, exact_apple_canvas, exact_core_product)))]
-use exact_engine_interim as exact_engine_selected;
+mod core_product;
+#[cfg(not(exact_apple_canvas))]
+use core_product as exact_engine_selected;
 #[cfg(exact_apple_canvas)]
 #[path = "../canvas/session.rs"]
 pub mod canvas;
@@ -598,11 +672,13 @@ mod canvas_commands;
 #[cfg(exact_apple_canvas)]
 use canvas as exact_engine_selected;
 
-#[cfg(exact_core_product)]
 #[doc(hidden)]
-pub type CoreEngine = exact_engine_selected::Interim;
+pub type CoreEngine = core_product::Interim;
+#[cfg(not(exact_core_no_std))]
+#[doc(hidden)]
+pub use exact_core_engine::{ImageNodeRow, VectorNodeRow};
 
-#[cfg(all(exact_core_product, not(exact_core_no_std)))]
+#[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
 pub fn core_engine(
     bytes: &[u8],
@@ -610,10 +686,10 @@ pub fn core_engine(
     measure: Box<dyn Platform>,
     viewport: Viewport,
 ) -> Result<CoreEngine, String> {
-    exact_engine_selected::engine(bytes, id, measure, viewport, exact_engine_selected::COLUMN)
+    core_product::engine(bytes, id, measure, viewport, core_product::COLUMN)
 }
 
-#[cfg(all(exact_core_product, not(exact_core_no_std)))]
+#[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
 pub fn core_styled_engine(
     bytes: &[u8],
@@ -621,15 +697,76 @@ pub fn core_styled_engine(
     measure: Box<dyn StyledPlatform>,
     viewport: Viewport,
 ) -> Result<CoreEngine, String> {
-    exact_engine_selected::engine_styled(
-        bytes,
-        id,
-        measure,
-        viewport,
-        exact_engine_selected::COLUMN,
-    )
+    core_product::engine_styled(bytes, id, measure, viewport, core_product::COLUMN)
 }
 
+/// Report host-decoded natural image sizes to a CoreEngine session (used by Core products
+/// with `exact_canvas_images` and `CORE_IMAGE_SHIMS`).
+///
+/// # Safety
+/// Session, records, and arena follow the `exact_images_sizes` contract.
+#[cfg(all(exact_canvas_images, not(exact_core_no_std)))]
+#[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
+pub unsafe extern "C" fn exact_session_image_sizes(
+    raw: *mut c_void,
+    records: *const exact_scene::NaturalImageSize,
+    n: usize,
+    arena: *const u8,
+    len: usize,
+) -> bool {
+    let s = &mut *raw.cast::<Session>();
+    if n == 0 {
+        return true;
+    }
+    if records.is_null() || (arena.is_null() && len != 0) {
+        return s.record(Err(
+            "image size records and source arena must be present; report the shown source".into(),
+        ));
+    }
+    let recs = slice::from_raw_parts(records, n);
+    let bytes = if len == 0 {
+        &[]
+    } else {
+        slice::from_raw_parts(arena, len)
+    };
+    let verdict = match s.engine() {
+        Ok(loaded) => {
+            let mut decoded = Vec::with_capacity(n);
+            for r in recs {
+                let Some(source) = bytes
+                    .get(r.source_offset as usize..)
+                    .and_then(|b| b.get(..r.source_count as usize))
+                    .and_then(|b| core::str::from_utf8(b).ok())
+                else {
+                    return s.record(Err(
+                        "image size source is outside its UTF-8 arena; report the shown source"
+                            .into(),
+                    ));
+                };
+                decoded.push(exact_image_api::ImageSize {
+                    session: r.session,
+                    revision: r.revision,
+                    node: r.node,
+                    generation: r.generation,
+                    source: source.into(),
+                    width: r.width,
+                    height: r.height,
+                });
+            }
+            CoreEngine::image_sizes(&mut loaded.engine, &decoded)
+        }
+        Err(_) => Verdict::Ended,
+    };
+    s.record(match verdict {
+        Verdict::Accepted | Verdict::Idle | Verdict::Dropped => Ok(()),
+        v => Err(format!(
+            "image size {v:?}; report positive finite dimensions for the shown source, or zero for a cleared one"
+        )),
+    })
+}
+
+#[cfg(not(exact_core_no_std))]
+pub use exact_core_engine::{Lifecycle, LifecyclePublisher, DEFAULT_VIEWPORT};
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
 pub mod captured_session;
@@ -637,16 +774,29 @@ pub mod captured_session;
 pub mod gestures;
 #[cfg(feature = "ibex-carrier")]
 pub mod ibex_carrier;
+#[cfg(all(feature = "tier2-text", exact_core_product, exact_tier2_text))]
+pub mod tier2_text;
 
 #[cfg(not(exact_core_no_std))]
-impl Session {
+impl SessionState<CoreEngine> {
     /// The selected field adapter asks without running another turn.
     #[inline]
-    pub fn field_edit_queued(&self, node: u32, generation: u32) -> bool {
-        self.engine.as_ref().is_some_and(|loaded| {
-            loaded
-                .engine
-                .field_edit_queued(Target::new(0, node, generation))
-        })
+    #[doc(hidden)]
+    pub fn field_edit_queued(&self, target: Target) -> bool {
+        self.engine
+            .as_ref()
+            .is_some_and(|loaded| loaded.engine.field_edit_queued(target))
+    }
+}
+
+#[cfg(exact_apple_canvas)]
+impl SessionState<canvas::Interim> {
+    /// The selected field adapter asks without running another turn.
+    #[inline]
+    #[doc(hidden)]
+    pub fn field_edit_queued(&self, target: Target) -> bool {
+        self.engine
+            .as_ref()
+            .is_some_and(|loaded| loaded.engine.field_edit_queued(target))
     }
 }

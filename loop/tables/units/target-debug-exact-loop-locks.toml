@@ -1,4 +1,3 @@
-prepare = "trials/layout-contract/prepare"
 check = "target/debug/exact-loop locks"
 measured_ms = 1511
 budget_ms = 3100
@@ -10,10 +9,10 @@ gate = false
 
 cargo_inputs = true
 
-paths = ["loop", "trials/layout-contract/prepare", "trials/layout-contract/taffy-hook.patch"]
+paths = ["loop"]
 
 builds = "Cargo checks every standalone resolution offline without compiling; exclusive ownership prevents concurrent Cargo writers."
 
 exclusive = ["build-directory"]
 
-reason = "Every tracked or unignored Cargo.lock beside a manifest must satisfy Cargo offline before landing. All manifests and locks are inputs; source-only changes reuse the receipt. The layout trial's existing preparation supplies its generated patch manifest. Cargo permits extra unused packages; pruning those is outside this freshness check."
+reason = "Every tracked or unignored Cargo.lock beside a manifest must satisfy Cargo offline before landing. All manifests and locks are inputs; source-only changes reuse the receipt. Cargo permits extra unused packages; pruning those is outside this freshness check."

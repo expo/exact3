@@ -19,7 +19,7 @@ async function cancellation(already, seed = '') {
     postMessage(message) { sent.push(message); if (message.type === 'stop') queueMicrotask(() => this.onmessage({ data: { type: 'reply', id: message.id } })); }
     terminate() {}
   }
-  const open = new Function('Worker', 'document', 'window', 'navigator', 'loadStore', 'boundarySound', `const EMBED = true, BRIDGE = true, SOUND = true, MARKS = false, ASSETS = false; const record = (type, fields) => ({ type, ...fields }); ${source}; return open;`)(Worker, { querySelector: () => null }, new EventTarget(), { userActivation: { hasBeenActive: true } }, () => { storeReads++; return loaded; }, sound);
+  const open = new Function('Worker', 'document', 'window', 'navigator', 'loadStore', 'boundarySound', `const EMBED = true, BRIDGE = true, SOUND = true, MARKS = false, ASSETS = false, GAMEPAD = false; const record = (type, fields) => ({ type, ...fields }); ${source}; return open;`)(Worker, { querySelector: () => null }, new EventTarget(), { userActivation: { hasBeenActive: true } }, () => { storeReads++; return loaded; }, sound);
   if (already) controller.abort();
   const opening = open({}, { signal: controller.signal });
   const refused = assert.rejects(opening, /mount cancelled/);

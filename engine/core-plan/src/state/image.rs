@@ -51,6 +51,15 @@ impl<const DATA: bool> Scope for Image<'_, DATA> {
     fn note_route_reset(&mut self) {
         self.did_reset = true;
     }
+    #[cfg(not(exact_core_no_std))]
+    fn geometry(
+        &mut self,
+        op: exact_plan::Stdlib,
+        args: &[Value],
+        pc: usize,
+    ) -> Result<Value, Trap> {
+        hooks::eval_geometry(&self.state.geometry_frames, op, args, pc)
+    }
     fn reads(&mut self) -> Option<&mut BTreeSet<usize>> {
         Some(&mut self.reads)
     }
@@ -181,6 +190,13 @@ impl<const DATA: bool> Scope for Image<'_, DATA> {
         {
             return Err(Trap::BadScope { pc, depth: 0 });
         }
+        #[cfg(not(exact_core_no_std))]
+        if let Some(action) = self.state.running_action.get() {
+            self.state
+                .last_write_pcs
+                .borrow_mut()
+                .push((slot, (u64::from(action) << 32) | pc as u64));
+        }
         self.writes.push((slot, value));
         Ok(())
     }
@@ -201,10 +217,22 @@ impl<const DATA: bool> Scope for Image<'_, DATA> {
                 .map(|(_, v)| v.clone())
                 .ok_or(Trap::BadScope { pc, depth: 0 });
         }
-        graph
+        let value = graph
             .read(index, self.changes, &mut self.reads)
             .cloned()
-            .ok_or(Trap::Malformed { pc })
+            .ok_or(Trap::Malformed { pc })?;
+        #[cfg(not(exact_core_no_std))]
+        if !self.changes.contains_key(&index) {
+            if let Some((_, direct)) = self
+                .state
+                .pending_direct_slots
+                .iter()
+                .find(|(slot, _)| *slot == id)
+            {
+                return Ok(direct.clone());
+            }
+        }
+        Ok(value)
     }
     fn bound(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
         self.context

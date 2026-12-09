@@ -82,7 +82,7 @@ impl Pieces {
 
     pub(super) fn observe(
         &mut self,
-        p: &Prepared,
+        p: PreparedRef<'_>,
         index: usize,
         cell: usize,
         line: Range<usize>,
@@ -92,7 +92,7 @@ impl Pieces {
         let bx = &p.itemization.boxes[index];
         // A space trimmed from a whole box leaves its empty rectangle.
         let only_space = bx.cells.len() == 1 && p.settings.applies(PlaceRule::CollapsedBox);
-        let removed = !has_content && p.flow.cells[cell].ch == ' ' && !only_space;
+        let removed = !has_content && p.flow.cells[cell].ch() == ' ' && !only_space;
         if let Some(&i) = self.indices.get(&index) {
             let piece = &mut self.members[i];
             piece.removed &= removed;

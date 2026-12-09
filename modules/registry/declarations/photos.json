@@ -79,6 +79,9 @@
         }
       ],
       "linkUnit": "exact_pkg_photos_library",
+      "targetRefusals": {
+        "android": "Android serves the system photo picker only; library access has no Android adapter."
+      },
       "usageDescriptions": [
         "NSPhotoLibraryUsageDescription"
       ]

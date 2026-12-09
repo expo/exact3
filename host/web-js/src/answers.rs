@@ -173,16 +173,16 @@ fn role_can(plan: &Plan, node: u32, roles: &[&str]) -> bool {
             .is_none_or(|r| roles.contains(&r))
 }
 
-fn parent_site(plan: &Plan, site: super::Site) -> Option<super::Site> {
+fn parent_site(plan: &Plan, view: &exact_plan::PlanView, site: super::Site) -> Option<super::Site> {
     use super::Site;
     let (parent, arm) = match site {
         Site::Node(n) => {
-            let node = plan.node(exact_plan::NodesId(n));
-            (node.parent, node.arm)
+            let nid = exact_plan::NodesId(n);
+            (view.node_parent(nid), view.node_arm(nid))
         }
         Site::Region(r) => {
-            let region = &plan.regions[r as usize];
-            (region.parent, region.arm)
+            let rid = exact_plan::RegionsId(r);
+            (view.region_parent(rid), view.region_arm(rid))
         }
     };
     parent
@@ -190,16 +190,18 @@ fn parent_site(plan: &Plan, site: super::Site) -> Option<super::Site> {
         .or_else(|| arm.map(|a| Site::Region(plan.arms[a.0 as usize].region.0)))
 }
 
-fn fixed_arm(plan: &Plan, region: u32) -> Option<u32> {
-    let region = &plan.regions[region as usize];
-    if region.kind != exact_plan::RegionKind::When {
+fn fixed_arm(plan: &Plan, view: &exact_plan::PlanView, region: u32) -> Option<u32> {
+    let row = &plan.regions[region as usize];
+    if row.kind != exact_plan::RegionKind::When {
         return None;
     }
-    let exact_plan::Value::Bool(value) = crate::style::literal(plan, plan.code(region.subject))?
+    let exact_plan::Value::Bool(value) = crate::style::literal(plan, plan.code(row.subject))?
     else {
         return None;
     };
-    region.arms.iter().nth(usize::from(!value)).map(|a| a.0)
+    view.region_arms(exact_plan::RegionsId(region))
+        .get(usize::from(!value))
+        .map(|a| a.0)
 }
 
 // Regions have no DOM element. Constant arms are exact; unknown arms are possible, never guaranteed.
@@ -210,13 +212,12 @@ fn status_children(plan: &Plan, sites: &super::Sites, parent: u32, guaranteed: b
         match site {
             super::Site::Node(n) => children.push(n),
             super::Site::Region(r) => {
-                if let Some(arm) = fixed_arm(plan, r) {
+                if let Some(arm) = fixed_arm(plan, &sites.view, r) {
                     walk.extend(sites.of_arm(arm).iter().rev().copied());
                 } else if !guaranteed {
-                    for arm in plan.regions[r as usize]
-                        .arms
-                        .iter()
-                        .collect::<Vec<_>>()
+                    for arm in sites
+                        .view
+                        .region_arms(exact_plan::RegionsId(r))
                         .iter()
                         .rev()
                     {
@@ -230,10 +231,16 @@ fn status_children(plan: &Plan, sites: &super::Sites, parent: u32, guaranteed: b
 }
 
 // A panel or tablist keeps this owner while present; a conditional ancestor may prevent guaranteed presence.
-fn fixed_owner(plan: &Plan, node: u32, owner: u32, always: bool) -> bool {
+fn fixed_owner(
+    plan: &Plan,
+    view: &exact_plan::PlanView,
+    node: u32,
+    owner: u32,
+    always: bool,
+) -> bool {
     use super::Site;
     let mut child = Site::Node(node);
-    while let Some(site) = parent_site(plan, child) {
+    while let Some(site) = parent_site(plan, view, child) {
         match site {
             Site::Node(n) if n == owner => return true,
             Site::Node(n) if property(plan, n, PropId::NavigationKey).is_some() => return false,
@@ -243,10 +250,11 @@ fn fixed_owner(plan: &Plan, node: u32, owner: u32, always: bool) -> bool {
                     return false;
                 }
                 let arm = match child {
-                    Site::Node(n) => plan.node(exact_plan::NodesId(n)).arm,
-                    Site::Region(r) => plan.regions[r as usize].arm,
+                    Site::Node(n) => view.node_arm(exact_plan::NodesId(n)),
+                    Site::Region(r) => view.region_arm(exact_plan::RegionsId(r)),
                 };
-                if always && !fixed_arm(plan, r).is_some_and(|a| Some(a) == arm.map(|a| a.0)) {
+                if always && !fixed_arm(plan, view, r).is_some_and(|a| Some(a) == arm.map(|a| a.0))
+                {
                     return false;
                 }
             }
@@ -367,7 +375,7 @@ fn status_sites(plan: &Plan, sites: &super::Sites) -> StatusSites {
         };
         if unknown_ids[n as usize]
             || text(plan, list, PropId::AccessibilityRole).as_deref() != Some("tablist")
-            || !fixed_owner(plan, list, n, true)
+            || !fixed_owner(plan, &sites.view, list, n, true)
         {
             continue;
         }
@@ -395,7 +403,7 @@ fn status_sites(plan: &Plan, sites: &super::Sites) -> StatusSites {
                 continue;
             }
             if text(plan, *panel, PropId::AccessibilityRole).as_deref() == Some("tabpanel")
-                && fixed_owner(plan, *panel, n, false)
+                && fixed_owner(plan, &sites.view, *panel, n, false)
             {
                 panels.push(*panel);
             }
@@ -404,7 +412,7 @@ fn status_sites(plan: &Plan, sites: &super::Sites) -> StatusSites {
         panels.dedup();
         if panels
             .iter()
-            .any(|&p| fixed_owner(plan, p, n, true) && selected(p, key))
+            .any(|&p| fixed_owner(plan, &sites.view, p, n, true) && selected(p, key))
         {
             for panel in panels {
                 fixed[panel as usize] = Some(key.to_owned());
@@ -438,7 +446,7 @@ fn status_sites(plan: &Plan, sites: &super::Sites) -> StatusSites {
             if seen {
                 break;
             }
-            let Some(parent) = parent_site(plan, site) else {
+            let Some(parent) = parent_site(plan, &sites.view, site) else {
                 break;
             };
             site = parent;
@@ -509,7 +517,7 @@ fn status_sites(plan: &Plan, sites: &super::Sites) -> StatusSites {
                     if let Site::Region(r) = site {
                         out.regions[r as usize].push(owner);
                     }
-                    let Some(parent) = parent_site(plan, site) else {
+                    let Some(parent) = parent_site(plan, &sites.view, site) else {
                         break;
                     };
                     site = parent;

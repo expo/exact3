@@ -105,7 +105,7 @@ export function assertNoNames(wasm, names, held) {
 export const AUDIO_LIST = 'exact-game-audio::exact_game_audio', POST_LISTS = 'exact-game-post::', HEARD_SET = /^<exact_game_audio::sound::heard::Heard>::set\b/;
 export const frameMipCommands = names => names.some(name => /(?:Registrar>?::mip_array|Renderer>?::write_layer_mip)/.test(name));
 export const wireMode = (source, reading) => source.replace(/const strict = .+; let offset = 0;/, `const strict = ${reading}, sizing = false, reading = ${reading}; let offset = 0;`).replace('function encode(value, shape, bytes)', reading ? 'function encode(value, shape, bytes)' : 'function encode(value, shape)');
-export const soundGate = (source, sounds, assets = false, embed = false, bridge = false) => `const SOUND = ${sounds}, ASSETS = ${assets}, EMBED = ${embed}, BRIDGE = ${bridge};\n${source}`;
+export const soundGate = (source, sounds, assets = false, embed = false, bridge = false, gamepad = false) => `const SOUND = ${sounds}, ASSETS = ${assets}, EMBED = ${embed}, BRIDGE = ${bridge}, GAMEPAD = ${gamepad};\n${source}`;
 export function startEarly(html, say = reason => console.error(`the page's head is not read with confidence (${reason}), so its worker starts at open; fix: end what the head leaves open`), place = placeStart) {
   assert(html.includes('<meta charset="utf-8">'), 'a page\'s HTML has no <meta charset="utf-8">; fix: begin it with one, which the start\'s head follows');
   const { at, unsure } = place(html);
@@ -113,7 +113,7 @@ export function startEarly(html, say = reason => console.error(`the page's head 
   return `${html.slice(0, at)}<link rel="modulepreload" href="./host.mjs"><script data-worker>{const s=document.currentScript,u=new URL('./worker.mjs',document.baseURI).href,w=s.worker=new Worker(u,{type:'module'});w.url=u;w.onerror=e=>{e.preventDefault();w.failed=e};addEventListener('pagehide',()=>{s.worker?.terminate();delete s.worker})}</script>${html.slice(at)}`;
 }
 export const marked = code => code.replace(/\bMARKS\b/g, 'true');
-export const CHECK_ONLY = { exports: ['sound_hold', 'sound_rewind', 'sound_confirm', 'drift_hash'], proof: 'exact_scenario_', messages: ['rollback'] };
+export const CHECK_ONLY = { exports: ['sound_hold', 'sound_rewind', 'sound_confirm', 'drift_hash', 'adopt_staged', 'probe_fork', 'forked_save', 'commit_staged', 'save_with_content', 'reconcile_actions', 'holding_actions'], proof: 'exact_scenario_', messages: ['rollback'] };
 export function assertNoCheckOnly(exports, code) {
   const found = [...CHECK_ONLY.exports.filter(n => exports.includes(n) || code.includes(n)), ...exports.filter(n => n.startsWith(CHECK_ONLY.proof)), ...(code.includes(CHECK_ONLY.proof) ? [`the proof's ${CHECK_ONLY.proof} exports`] : []), ...CHECK_ONLY.messages.filter(m => new RegExp(`['"\`]${m}['"\`]|\\b${m}:`).test(code)), ...(/\bperformance\.mark\b|\bMARKS\b/.test(code) ? ['the start\'s timing marks'] : [])];
   assert.deepEqual(found, [], `a delivery holds what a check build alone may: ${found.join(', ')}; fix: export test and architecture hooks only in their check builds`);
@@ -193,12 +193,13 @@ export function withoutEmbed(source) {
 }
 /** Declares gates before authored seams, retaining each deletion-equivalent variant. */
 export function gateSeams(sources, game, sound, assets, bridge = false) {
-  const bare = { sound: {}, assets: {}, embed: {} }, names = ['./host.mjs', './worker.mjs'];
+  const bare = { sound: {}, assets: {}, embed: {}, gamepad: {} }, names = ['./host.mjs', './worker.mjs'];
   for (const name of names) {
-    bare.sound[name] = soundGate(withoutGate(sources[name], 'SOUND'), false, assets, !!game.embed, bridge);
-    bare.assets[name] = soundGate(withoutAssets(sources[name]), sound, false, !!game.embed, bridge);
-    bare.embed[name] = soundGate(withoutEmbed(sources[name]), sound, assets, false, bridge);
-    sources[name] = soundGate(sources[name], sound, assets, !!game.embed, bridge);
+    bare.sound[name] = soundGate(withoutGate(sources[name], 'SOUND'), false, assets, !!game.embed, bridge, !!game.gamepad);
+    bare.assets[name] = soundGate(withoutAssets(sources[name]), sound, false, !!game.embed, bridge, !!game.gamepad);
+    bare.embed[name] = soundGate(withoutEmbed(sources[name]), sound, assets, false, bridge, !!game.gamepad);
+    bare.gamepad[name] = soundGate(withoutGate(sources[name], 'GAMEPAD'), sound, assets, !!game.embed, bridge, false);
+    sources[name] = soundGate(sources[name], sound, assets, !!game.embed, bridge, !!game.gamepad);
   }
   for (const variant of [sources, ...Object.values(bare)]) pageSeams(variant, game);
   for (const kind of Object.keys(bare)) for (const name of names) bare[kind][name] = [sources[name], bare[kind][name]];
@@ -439,7 +440,7 @@ export async function build(argv = process.argv) {
   // A page played by its game's own bindings adds 5 host and worker lines: the seams its device events and rebinding fill.
   // Eager worker wasm compilation, fallback adapter reuse, non-blocking steady-state frame drain, vsync timestamp pacing, and pagehide worker termination add 1 host line and 16 worker lines.
   // Cross-thread event.timeStamp capture, clock-origin rebasing, and exact_game_host::place live-input clamping (LLP 1221.000 D3.2) add 1 host line and 1 worker line.
-  assert(await count('embed.mjs') <= 150 && await count('host.mjs') + await count('worker.mjs') <= 488 + 2 + 5 + 17 + 2, 'embedding source ceiling');
+  assert(await count('embed.mjs') <= 150 && await count('host.mjs') + await count('worker.mjs') <= 488 + 2 + 5 + 17 + 2 + 2, 'embedding source ceiling');
   const publicationRust = await Promise.all(['core/src/publish.rs', 'session/src/publications.rs', 'web/src/bridge.rs'].map(async path => (await readFile(`game/${path}`, 'utf8')).split(/\n#\[cfg\((?:test|all\(test, debug_assertions\))\)\]\nmod /)[0].split('\n').length));
   assert(publicationRust.reduce((a, b) => a + b, 0) <= 711, 'publication production Rust ceiling: 590 + 90 lines, and 31 for names in a sorted list so a page links no hash table');
   const jsLines = shippedJsLines + buildJsLines;
@@ -460,7 +461,8 @@ export async function build(argv = process.argv) {
   // A page whose game links no `Heard::set` (the one function that makes a sound heard through a filter or by a distance model, registered or decoded) loads `mixer_plain`, which links no filter and no distance model: 2 build lines, the choice and the check of what it links, and this explanation.
   // Eager worker wasm compilation, fallback adapter reuse, non-blocking steady-state frame drain, vsync timestamp pacing, and pagehide worker termination add 17 shipped lines and 2 build comment lines.
   // Cross-thread event.timeStamp capture, clock-origin rebasing, and exact_game_host::place live-input clamping (LLP 1221.000 D3.2) add 122 Rust lines over the spare ceiling, 3 shipped JS lines, and 2 build comment lines.
-  const ceilings = [946 + 685 + 120 + 120 + 14 + 118 + 13 + 76 + 20 + 122, 402 + 175 + 45 + 236 + 21 + 35 + 3 + 86 + 215 + 1 + 6 + 1 + 28 + 27 + 14 + 9 + 7 + 3 + 6 + 2 + 49 + 24 + 2 + 68 + 20 + 30 + 17 + 3, 511 + 9 + 5 + 4 + 5 + 6 + 45 + 1 + 1 + 8 - 1 + 1 + 6 + 6 + 2 + 6 + 40 + 1 + 10 + 4 + 16 + 3 + 1 + 6 + 14 + 3 + 2 + 1 + 3 + 1 + 1 + 1 + 3 + 1 + 3 + 2 + 2];
+  // One contact at a time on a keys page and capture asked only by a mouse's click add 2 host lines (above), 6 shipped JS lines and this build line.
+  const ceilings = [946 + 685 + 120 + 120 + 14 + 118 + 13 + 76 + 20 + 122, 402 + 175 + 45 + 236 + 21 + 35 + 3 + 86 + 215 + 1 + 6 + 1 + 28 + 27 + 14 + 9 + 7 + 3 + 6 + 2 + 49 + 24 + 2 + 68 + 20 + 30 + 17 + 3 + 6, 511 + 9 + 5 + 4 + 5 + 6 + 45 + 1 + 1 + 8 - 1 + 1 + 6 + 6 + 2 + 6 + 40 + 1 + 10 + 4 + 16 + 3 + 1 + 6 + 14 + 3 + 2 + 1 + 3 + 1 + 1 + 1 + 3 + 1 + 3 + 2 + 2 + 1];
   assert(rustLines <= ceilings[0] && shippedJsLines <= ceilings[1] && buildJsLines <= ceilings[2], `source ceiling: Rust ${rustLines}/${ceilings[0]}, shipped JS ${shippedJsLines}/${ceilings[1]}, build.mjs ${buildJsLines}/${ceilings[2]}`);
   assertToolchainsAgree(await readFile('loop/tables/units/engine-game-miri.toml', 'utf8'), await readFile('tools/browser/cargo-check.mjs', 'utf8'));
   const markers = [...deliveryRefusalMarkers, ...storeRefusalMarkers(await readFile('game/store/src/refusal.rs', 'utf8')), ...(game.refusals?.marker ? [[`${game.name} refusal`, game.refusals.marker]] : [])];
@@ -505,10 +507,11 @@ export async function build(argv = process.argv) {
   const description = game.looks && resolve(place.scratch, `${game.wasm}${development ? '.development' : ''}.look-description`);
   if (game.looks) {
     await run(['cargo', 'run', ...(development ? [] : ['--release']), '--manifest-path', 'game/Cargo.toml', '-p', game.package, '--example', 'description', '--quiet', '--', description], native);
-    const lookPackage = game.package.replaceAll('-', '_').toUpperCase();
+    const lookPkg = game.lookPackage ?? game.package;
+    const lookPackage = lookPkg.replaceAll('-', '_').toUpperCase();
     env[`EXACT_LOOK_ROWS_${lookPackage}`] = resolve(place.scratch, `${game.wasm}.look-constants.rs`);
     env[`EXACT_LOOK_DESCRIPTION_${lookPackage}`] = (await readFile(description)).readBigUInt64LE((await readFile(description)).length - 8).toString();
-    await run(['cargo', 'run', ...(development ? [] : ['--release']), '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-scene-text', '--bin', 'scene-check', '--quiet', '--', description, join(game.dir, game.looks), '--look-package', game.package, '--look-rust', env[`EXACT_LOOK_ROWS_${lookPackage}`], ...(development ? ['--looks', `${dist}/looks`] : [])], native);
+    await run(['cargo', 'run', ...(development ? [] : ['--release']), '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-scene-text', '--bin', 'scene-check', '--quiet', '--', description, join(game.dir, game.looks), '--look-package', lookPkg, '--look-rust', env[`EXACT_LOOK_ROWS_${lookPackage}`], ...(development ? ['--looks', `${dist}/looks`] : [])], native);
     if (development) written.add('looks');
   }
   const sourcePath = await ownCopy(await wasmBuild(game.entry));

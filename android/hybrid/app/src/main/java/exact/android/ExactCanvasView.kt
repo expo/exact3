@@ -12,7 +12,6 @@ import android.graphics.RectF
 import android.graphics.RenderNode
 import android.graphics.Shader
 import android.os.Build
-import android.os.Bundle
 import android.os.SystemClock
 import android.text.Layout
 import android.text.StaticLayout
@@ -20,8 +19,6 @@ import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
-import android.view.accessibility.AccessibilityEvent
-import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
 import android.widget.EdgeEffect
 import android.widget.OverScroller
@@ -44,9 +41,12 @@ class ExactCanvasView(
     private val onPress: (Long, Int, Int) -> Unit,
     private val onScrollReport: (Int, Float) -> Unit,
     private val onGestureCommit: (Long, Int, Int, Int, String) -> Unit,
+    // A scroll the view applies itself, before the session hears of it: native fields move.
+    private val onLocalScroll: () -> Unit,
 ) : View(context) {
     private val density = resources.displayMetrics.density
     private val symbols = ExactSymbolRenderer()
+    internal fun gestureTransform(id: Int): GestureController.TransformState? = gestures.transformFor(id)
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val minFlingVel = ViewConfiguration.get(context).scaledMinimumFlingVelocity
     private val maxFlingVel = ViewConfiguration.get(context).scaledMaximumFlingVelocity
@@ -63,8 +63,12 @@ class ExactCanvasView(
             }
             onGestureCommit(scene.revision, nodeId, node.generation, wireKind, payload)
         },
-        onAutoScroll = { node, force -> maybeReportScroll(node, force = force) },
+        onAutoScroll = { node, force ->
+            scrolledLocally(node)
+            maybeReportScroll(node, force = force)
+        },
     )
+    private val ax = CanvasAccessibility(this, scene, gestures, onPress)
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val rectFillPaint = Paint().apply { style = Paint.Style.FILL }
@@ -77,7 +81,6 @@ class ExactCanvasView(
     private val tmpDstRect = RectF()
     private val tmpPath = Path()
     private val tmpRadii = FloatArray(8)
-    private val screenLoc = IntArray(2)
 
     private val scroller = OverScroller(context)
     private val topEdge = EdgeEffect(context)
@@ -110,6 +113,13 @@ class ExactCanvasView(
             gestures.syncFromScene()
         }
         invalidate()
+        // A service holding the old virtual tree reads it again (TalkBack caches by event).
+        ax.contentChanged()
+    }
+
+    private fun scrolledLocally(node: SceneNode) {
+        onLocalScroll()
+        ax.scrolled(node)
     }
 
     fun destroyGestures() {
@@ -209,6 +219,7 @@ class ExactCanvasView(
             val moved = newY != node.scrollY
             if (moved) {
                 node.scrollY = newY
+                scrolledLocally(node)
                 reportVelocity(scroller.currVelocity)
                 maybeReportScroll(node, force = false)
             }
@@ -241,6 +252,7 @@ class ExactCanvasView(
     var passThroughUnclaimedTouches: Boolean = false
 
     override fun onDraw(canvas: Canvas) {
+        ax.stale = true
         for (rootId in scene.roots) {
             val root = scene.nodes[rootId] ?: continue
             drawNode(canvas, root, canCache = true, cacheDepth = 0, clipTopDp = Float.NEGATIVE_INFINITY, clipBottomDp = Float.POSITIVE_INFINITY)
@@ -332,7 +344,7 @@ class ExactCanvasView(
     ) {
         if (node.inert || node.opacity <= 0f || node.id == gestures.hiddenReorderRowId || isInvisibleLeaf(node)) return
         val gt = gestures.transformFor(node.id)
-        val colEntry = scene.entryByNode[node.id]?.takeIf { it.colW > 0f && it.modalGroup == 0 }
+        val colEntry = scene.columnOf(node.id)
         val colOffsetXPx = (colEntry?.colX ?: 0f) * density
         val xPx = node.x * density + colOffsetXPx
         val yPx = node.y * density
@@ -883,6 +895,7 @@ class ExactCanvasView(
                         val next = (prev - dyPx / density).coerceIn(0f, node.maxScrollY)
                         if (next != prev) {
                             node.scrollY = next
+                            scrolledLocally(node)
                             maybeReportScroll(node, force = false)
                             reportVelocity(abs(dyPx) * 60f)
                             invalidate()
@@ -999,6 +1012,8 @@ class ExactCanvasView(
         if (node.inert || node.opacity <= 0f) return false
         val gt = gestures.transformFor(node.id)
         val effH = if (gt != null && !gt.heightOverride.isNaN() && gt.heightOverride > 0f) gt.heightOverride else node.height
+        val column = scene.columnOf(node.id)
+        val colX = column?.colX ?: 0f
         val nx: Float
         val ny: Float
         val sx: Float
@@ -1006,7 +1021,7 @@ class ExactCanvasView(
         if (gt != null && gt.hasNonIdentity()) {
             val cx = node.width * 0.5f
             val cy = effH * 0.5f
-            val dx = localX - (node.x + gt.tx + cx)
+            val dx = localX - (node.x + colX + gt.tx + cx)
             val dy = localY - (node.y + gt.ty + cy)
             val rad = -gt.rotateDeg * (Math.PI / 180.0)
             val c = cos(rad).toFloat()
@@ -1014,19 +1029,24 @@ class ExactCanvasView(
             val sc = gt.scale.coerceAtLeast(0.05f)
             nx = (dx * c - dy * s) / sc + cx
             ny = (dx * s + dy * c) / sc + cy
-            sx = screenOffsetX + node.x + gt.tx
+            sx = screenOffsetX + node.x + colX + gt.tx
             sy = screenOffsetY + node.y + gt.ty
         } else {
-            nx = localX - node.x
+            nx = localX - node.x - colX
             ny = localY - node.y
-            sx = screenOffsetX + node.x
+            sx = screenOffsetX + node.x + colX
             sy = screenOffsetY + node.y
         }
         if (nx < 0f || ny < 0f || nx > node.width || ny > effH) return false
+        if (column != null && nx > column.colW) return false
 
         val childY = if (node.isScrollable) ny + node.scrollY else ny
         val childSy = if (node.isScrollable) sy - node.scrollY else sy
+        // Children outside a clipping container's rect are not drawn, so they are not hit.
+        val clipped = !node.isScrollable && node.clipEnabled &&
+            (nx < node.clipX || ny < node.clipY || nx > node.clipX + node.clipW || ny > node.clipY + node.clipH)
         for (i in node.children.size - 1 downTo 0) {
+            if (clipped) break
             val child = scene.nodes[node.children[i]] ?: continue
             if (hitNode(child, nx, childY, sx, childSy, out)) {
                 if (node.gestureSpec.isNotEmpty() || node.isReorderHandle) out.gestures.add(node.id)
@@ -1058,210 +1078,14 @@ class ExactCanvasView(
         return node.gestureSpec.isNotEmpty() || node.isReorderHandle || node.isScrollable || node.bgColor != 0
     }
 
-    private val axProvider = object : AccessibilityNodeProvider() {
-        private val visibleIds = ArrayList<Int>(256)
-        private val absRects = HashMap<Int, Rect>(256)
-        private val childIds = HashMap<Int, ArrayList<Int>>(256)
-        private val reorderTargets = HashMap<Int, ArrayList<Pair<Long, String>>>(16)
-        private var lastAxRevision = -1L
-
-        private fun rebuildVisibleIndex() {
-            lastAxRevision = scene.revision
-            visibleIds.clear()
-            absRects.clear()
-            childIds.clear()
-            reorderTargets.clear()
-            getLocationOnScreen(screenLoc)
-            val baseX = screenLoc[0]
-            val baseY = screenLoc[1]
-            val viewW = width
-            val viewH = height
-            for (rootId in scene.roots) {
-                val root = scene.nodes[rootId] ?: continue
-                collectAx(root, 0f, 0f, baseX, baseY, 0, 0, viewW, viewH, HOST_VIEW_ID)
-            }
-        }
-
-        private fun collectAx(
-            node: SceneNode,
-            parentX: Float,
-            parentY: Float,
-            baseX: Int,
-            baseY: Int,
-            clipL: Int,
-            clipT: Int,
-            clipR: Int,
-            clipB: Int,
-            axParent: Int,
-        ) {
-            if (node.inert || node.opacity <= 0f) return
-            val absX = parentX + node.x
-            val absY = parentY + node.y
-            val l = (absX * density).roundToInt()
-            val t = (absY * density).roundToInt()
-            val r = ((absX + node.width) * density).roundToInt()
-            val b = ((absY + node.height) * density).roundToInt()
-            if (r <= clipL || b <= clipT || l >= clipR || t >= clipB) return
-
-            val expose = node.testId.isNotEmpty() ||
-                node.isPressable ||
-                node.isScrollable ||
-                node.isEditable ||
-                node.isReorderHandle ||
-                node.kind == KIND_TEXT
-
-            val nextAxParent = if (expose) {
-                visibleIds.add(node.id)
-                absRects[node.id] = Rect(baseX + l, baseY + t, baseX + r, baseY + b)
-                childIds.getOrPut(axParent) { ArrayList() }.add(node.id)
-                node.id
-            } else {
-                axParent
-            }
-
-            val nextClipL = if (node.isScrollable) maxOf(clipL, l) else clipL
-            val nextClipT = if (node.isScrollable) maxOf(clipT, t) else clipT
-            val nextClipR = if (node.isScrollable) minOf(clipR, r) else clipR
-            val nextClipB = if (node.isScrollable) minOf(clipB, b) else clipB
-            val childOriginY = if (node.isScrollable) absY - node.scrollY else absY
-
-            for (cid in node.children) {
-                val child = scene.nodes[cid] ?: continue
-                collectAx(
-                    child, absX, childOriginY, baseX, baseY,
-                    nextClipL, nextClipT, nextClipR, nextClipB, nextAxParent,
-                )
-            }
-        }
-
-        override fun createAccessibilityNodeInfo(virtualViewId: Int): AccessibilityNodeInfo? {
-            if (virtualViewId == HOST_VIEW_ID) {
-                rebuildVisibleIndex()
-                val info = AccessibilityNodeInfo.obtain(this@ExactCanvasView)
-                onInitializeAccessibilityNodeInfo(info)
-                info.packageName = context.packageName
-                info.className = "android.widget.FrameLayout"
-                for (cid in childIds[HOST_VIEW_ID].orEmpty()) {
-                    info.addChild(this@ExactCanvasView, cid)
-                }
-                return info
-            }
-            if (virtualViewId != HOST_VIEW_ID && lastAxRevision != scene.revision) {
-                rebuildVisibleIndex()
-            }
-            val node = scene.nodes[virtualViewId] ?: return null
-            val rect = absRects[virtualViewId] ?: return null
-            val info = AccessibilityNodeInfo.obtain(this@ExactCanvasView, virtualViewId)
-            info.packageName = context.packageName
-            info.setSource(this@ExactCanvasView, virtualViewId)
-            info.setBoundsInScreen(rect)
-            info.isVisibleToUser = true
-            info.isEnabled = !node.isDisabled
-            info.isClickable = node.isPressable && !node.isDisabled
-            info.isScrollable = node.isScrollable
-            info.className = when {
-                node.isEditable -> "android.widget.EditText"
-                node.isPressable -> "android.widget.Button"
-                node.isScrollable -> "android.widget.ScrollView"
-                node.kind == KIND_TEXT -> "android.widget.TextView"
-                node.kind == KIND_IMAGE -> "android.widget.ImageView"
-                else -> "android.view.ViewGroup"
-            }
-            if (node.testId.isNotEmpty()) {
-                info.viewIdResourceName = "${context.packageName}:id/${node.testId}"
-            }
-            if (node.kind == KIND_TEXT) {
-                info.text = node.text
-            } else if (node.isPressable) {
-                val sb = StringBuilder()
-                scene.descendantText(node, sb)
-                if (sb.isNotEmpty()) info.text = sb.toString()
-            }
-            if (node.label.isNotEmpty()) {
-                info.contentDescription = node.label
-            } else if (node.testId.isNotEmpty() && info.text.isNullOrEmpty()) {
-                info.contentDescription = node.testId
-            }
-            if (info.isClickable) {
-                info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK)
-            }
-            if (node.isReorderHandle && !node.reorderHandleDisabled) {
-                val raw = gestures.reorderAvailableActions(node.id)
-                if (raw != null && raw.isNotEmpty()) {
-                    val bits = raw[0].toIntOrNull() ?: 0
-                    if ((bits and 1) != 0) {
-                        info.addAction(AccessibilityNodeInfo.AccessibilityAction(AX_REORDER_UP, "Move up"))
-                    }
-                    if ((bits and 2) != 0) {
-                        info.addAction(AccessibilityNodeInfo.AccessibilityAction(AX_REORDER_DOWN, "Move down"))
-                    }
-                    val targets = ArrayList<Pair<Long, String>>()
-                    var idx = 1
-                    var slot = 0
-                    while (idx + 1 < raw.size) {
-                        val lid = raw[idx].toLongOrNull()
-                        val lidName = raw[idx + 1]
-                        if (lid != null) {
-                            targets.add(lid to lidName)
-                            info.addAction(
-                                AccessibilityNodeInfo.AccessibilityAction(
-                                    AX_REORDER_LIST_BASE + slot,
-                                    "Move to $lidName",
-                                ),
-                            )
-                            slot++
-                        }
-                        idx += 2
-                    }
-                    if (targets.isNotEmpty()) reorderTargets[node.id] = targets
-                }
-            }
-            for (cid in childIds[virtualViewId].orEmpty()) {
-                info.addChild(this@ExactCanvasView, cid)
-            }
-            return info
-        }
-
-        override fun performAction(virtualViewId: Int, action: Int, arguments: Bundle?): Boolean {
-            if (action == AccessibilityNodeInfo.ACTION_CLICK && virtualViewId != HOST_VIEW_ID) {
-                val node = scene.nodes[virtualViewId] ?: return false
-                onPress(scene.revision, node.id, node.generation)
-                sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_CLICKED)
-                return true
-            }
-            if (virtualViewId != HOST_VIEW_ID) {
-                if (action == AX_REORDER_UP && gestures.performReorderAction(virtualViewId, 0, 0L)) {
-                    announceForAccessibility("Moved up")
-                    return true
-                }
-                if (action == AX_REORDER_DOWN && gestures.performReorderAction(virtualViewId, 1, 0L)) {
-                    announceForAccessibility("Moved down")
-                    return true
-                }
-                if (action >= AX_REORDER_LIST_BASE) {
-                    val idx = action - AX_REORDER_LIST_BASE
-                    val target = reorderTargets[virtualViewId]?.getOrNull(idx)
-                    if (target != null && gestures.performReorderAction(virtualViewId, 2, target.first)) {
-                        announceForAccessibility("Moved to ${target.second}")
-                        return true
-                    }
-                }
-            }
-            return false
-        }
-    }
-
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         symbols.clear()
     }
 
-    override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider = axProvider
+    override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider = ax
 
     companion object {
         private const val MAX_RENDER_NODE_PX = 4096f
-        private const val AX_REORDER_UP = 0x1001
-        private const val AX_REORDER_DOWN = 0x1002
-        private const val AX_REORDER_LIST_BASE = 0x1100
     }
 }

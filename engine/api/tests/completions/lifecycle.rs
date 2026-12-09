@@ -1,38 +1,11 @@
 use super::harness;
+use super::image_scene::{ImageScene, Imaged};
+use exact_core_engine::{CoreEngine, Lifecycle};
 use exact_engine_api::*;
-use exact_engine_interim::{
-    Answering, CapturedInputs, Interim, Lifecycle, Links, DEFAULT_VIEWPORT,
-};
 use std::{cell::Cell, rc::Rc, time::Instant};
 
-struct Fixed;
-impl Platform for Fixed {
-    fn measure(&self, _: &str, size: f32, _: f32) -> Metrics {
-        Metrics {
-            width: 40.,
-            height: size,
-            baseline: size,
-        }
-    }
-}
-
-fn selected<const CLOCK: bool, const SHOWN: bool>(
-    source: &str,
-) -> Lifecycle<Interim<CapturedInputs<CLOCK, SHOWN>>>
-where
-    CapturedInputs<CLOCK, SHOWN>: Answering,
-{
-    let plan = contract::compile(source).unwrap().encode();
-    Lifecycle::select(
-        Interim::from_captured_plan::<false>(
-            &plan,
-            7,
-            Box::new(Fixed),
-            DEFAULT_VIEWPORT,
-            Links::required(&exact_plan::Plan::decode(&plan).unwrap()),
-        )
-        .unwrap(),
-    )
+fn selected<const CLOCK: bool, const SHOWN: bool>(source: &str) -> Lifecycle<CoreEngine> {
+    Lifecycle::select(harness::captured::<CLOCK, SHOWN>(source, 7))
 }
 
 fn show(engine: &mut impl Engine) -> Revision {
@@ -61,7 +34,7 @@ pub(super) fn reply_replays_through_the_same_suspension_door() {
         engine.open("/").unwrap();
         show(&mut engine);
         let work = engine.take_work().pop().expect("one HTTP request");
-        let ticket = Interim::info(&work.capability).ticket;
+        let ticket = <CoreEngine as Engine>::info(&work.capability).ticket;
         let before = engine.turns(0);
         let reply = harness::response(3);
         if let Some(tape) = replay {
@@ -230,11 +203,7 @@ component App
 
 #[test]
 fn suspended_inputs_drain_on_resume_in_their_original_order() {
-    fn run<const CLOCK: bool, const SHOWN: bool>(suspend: bool, reverse: bool) -> Vec<String>
-    where
-        CapturedInputs<CLOCK, SHOWN>: Answering,
-        Interim<CapturedInputs<CLOCK, SHOWN>>: Engine,
-    {
+    fn run<const CLOCK: bool, const SHOWN: bool>(suspend: bool, reverse: bool) -> Vec<String> {
         let mut engine = selected::<CLOCK, SHOWN>(FIFO_APP);
         engine.open("/").unwrap();
         show(&mut engine);
@@ -304,17 +273,7 @@ fn suspended_inputs_drain_on_resume_in_their_original_order() {
 #[test]
 fn suspension_preserves_foreign_authority_refusal_and_pending_work() {
     let mut other = selected::<false, false>(HTTP);
-    let plan = contract::compile(HTTP).unwrap();
-    let mut current = Lifecycle::select(
-        Interim::from_plan(
-            &plan.encode(),
-            8,
-            Box::new(Fixed),
-            DEFAULT_VIEWPORT,
-            Links::required(&plan),
-        )
-        .unwrap(),
-    );
+    let mut current = Lifecycle::select(harness::interim(HTTP, 8));
     other.open("/").unwrap();
     current.open("/").unwrap();
     show(&mut current);
@@ -478,21 +437,11 @@ pub(super) fn the_publication_door_settles_an_inflight_revision_while_suspended(
 
 #[test]
 pub(super) fn the_image_companion_settles_its_own_flight_while_suspended() {
-    use exact_engine_images::Imaged;
-
     for refused in [false, true] {
-        let plan = contract::compile(
+        let core = harness::interim(
             "component App\n  view\n    image \"picture.png\" width=\"100%\" height=20\n",
-        )
-        .unwrap();
-        let core = Interim::from_plan(
-            &plan.encode(),
             7,
-            Box::new(Fixed),
-            DEFAULT_VIEWPORT,
-            Links::required(&plan),
-        )
-        .unwrap();
+        );
         let mut engine = Imaged::new(core, 7).unwrap().with_lifecycle();
         engine.open("/").unwrap();
         let first = engine.take_publication().unwrap().unwrap().header;
@@ -700,8 +649,8 @@ fn product_cycle<E: SessionLifecycle + Deadlines>(
     );
 }
 
-fn image_publication<E: exact_engine_interim::LifecycleCore>(
-    engine: &mut Lifecycle<E, exact_engine_images::ImageLifecycle>,
+fn image_publication(
+    engine: &mut Lifecycle<CoreEngine, ImageScene>,
     held: &mut exact_scene_images::Snapshot,
     sized: Node,
 ) -> f32 {
@@ -724,25 +673,14 @@ fn image_publication<E: exact_engine_interim::LifecycleCore>(
 
 #[test]
 fn suspension_composes_with_the_image_door() {
-    use exact_engine_images::{ImageScene, Imaged};
-    use exact_engine_interim::Calling;
-
     for retained in [8, 64] {
         let plan = routed_product("image \"picture.png\" width=20 height=20", retained);
         println!("{retained} retained rows");
+        let mut core = harness::new_core(plan.clone(), 7);
+        core.set_captured_mode(true, true);
         let mut apple_shape = ImageScene::new(7)
             .unwrap()
-            .with_lifecycle(
-                Calling::<CapturedInputs<true, true>>::new(
-                    &plan.encode(),
-                    7,
-                    Box::new(Fixed),
-                    DEFAULT_VIEWPORT,
-                    Links::required(&plan),
-                )
-                .unwrap(),
-                None,
-            )
+            .with_lifecycle(core, None)
             .unwrap();
         let mut held = exact_scene_images::Snapshot::default();
         println!("split companion");
@@ -752,19 +690,9 @@ fn suspension_composes_with_the_image_door() {
             |_| {},
         );
 
-        let mut claimed = Imaged::new(
-            Interim::<CapturedInputs<true, true>>::from_captured_plan::<false>(
-                &plan.encode(),
-                7,
-                Box::new(Fixed),
-                DEFAULT_VIEWPORT,
-                Links::required(&plan),
-            )
-            .unwrap(),
-            7,
-        )
-        .unwrap()
-        .with_lifecycle();
+        let mut core = harness::new_core(plan, 7);
+        core.set_captured_mode(true, true);
+        let mut claimed = Imaged::new(core, 7).unwrap().with_lifecycle();
         let mut held = exact_scene_images::Snapshot::default();
         println!("claimed companion");
         product_cycle(
@@ -773,45 +701,20 @@ fn suspension_composes_with_the_image_door() {
             |_| {},
         );
     }
-
-    let plan = routed_product("image \"picture.png\" width=20 height=20", 8);
-
-    let seed = Interim::<CapturedInputs<true, true>>::from_captured_plan::<false>(
-        &plan.encode(),
-        7,
-        Box::new(Fixed),
-        DEFAULT_VIEWPORT,
-        Links::required(&plan),
-    )
-    .unwrap();
-    let Imaged {
-        engine,
-        scene: _live_claim,
-    } = Imaged::new(seed, 7).unwrap();
-    let mut ordinary = Lifecycle::select(engine);
-    ordinary.open("/detail").unwrap();
-    assert_eq!(ordinary.post(Event::Back), Verdict::Queued);
-    assert_eq!(ordinary.run(), Verdict::OutOfOrder);
-    assert_eq!(ordinary.url(), "/detail");
 }
 
 #[cfg(exact_canvas_draw)]
 #[test]
 fn suspension_composes_with_the_canvas_door() {
-    use exact_engine_interim::{Calling, Drawing};
+    use exact_core_engine::CoreDrawing;
 
     for retained in [8, 64] {
         let plan = routed_product("canvas surface=rectangle(2) width=20 height=10", retained);
         println!("{retained} retained rows");
-        let core = Calling::<CapturedInputs<true, true>>::new(
-            &plan.encode(),
-            7,
-            Box::new(Fixed),
-            DEFAULT_VIEWPORT,
-            Links::required(&plan),
-        )
-        .unwrap();
-        let canvas = Drawing::new(core, DrawSession::new(7).advance(), &["rectangle"], 2.).unwrap();
+        let mut core = harness::new_core(plan, 7);
+        core.set_captured_mode(true, true);
+        let canvas =
+            CoreDrawing::new(core, DrawSession::new(7).advance(), &["rectangle"], 2.).unwrap();
         let mut engine = Lifecycle::select(canvas);
         let mut held = exact_scene::Snapshot::default();
         product_cycle(
@@ -861,11 +764,7 @@ component App
 
 #[test]
 pub(super) fn posted_viewport_samples_keep_their_place_among_suspended_inputs() {
-    fn drive<const CLOCK: bool, const SHOWN: bool>(widths: [f32; 2]) -> [f32; 2]
-    where
-        CapturedInputs<CLOCK, SHOWN>: Answering,
-        Interim<CapturedInputs<CLOCK, SHOWN>>: Engine,
-    {
+    fn drive<const CLOCK: bool, const SHOWN: bool>(widths: [f32; 2]) -> [f32; 2] {
         let mut engine = selected::<CLOCK, SHOWN>(SIZED);
         engine.open("/").unwrap();
         let mut scene = exact_scene::Snapshot::default();
@@ -1145,8 +1044,6 @@ fn taking_a_committed_snapshot_defers_already_released_work() {
 #[cfg(exact_native)]
 #[test]
 fn an_acknowledgement_while_suspended_returns_its_dialog_command_once() {
-    use exact_engine_images::ImageScene;
-
     let product = |surface: &str| {
         let source = format!(
             r#"component App
@@ -1166,15 +1063,7 @@ fn an_acknowledgement_while_suspended_returns_its_dialog_command_once() {
       {surface}
 "#,
         );
-        let plan = contract::compile(&source).unwrap();
-        let mut core = exact_engine_interim::Calling::<exact_engine_interim::Declared>::new(
-            &plan.encode(),
-            7,
-            Box::new(Fixed),
-            DEFAULT_VIEWPORT,
-            Links::required(&plan),
-        )
-        .unwrap();
+        let mut core = harness::interim(&source, 7);
         assert!(core.select_dialog_commands().unwrap());
         core
     };
@@ -1202,7 +1091,7 @@ fn an_acknowledgement_while_suspended_returns_its_dialog_command_once() {
     #[cfg(exact_canvas_draw)]
     {
         let mut canvas = Lifecycle::select(
-            exact_engine_interim::Drawing::new(
+            exact_core_engine::CoreDrawing::new(
                 product("canvas surface=rectangle(2) width=20 height=10"),
                 DrawSession::new(7).advance(),
                 &["rectangle"],

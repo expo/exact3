@@ -82,9 +82,4 @@ extern crate alloc;
 #[cfg(feature = "serde")]
 extern crate serde;
 
-// The reference workspace and its kernel share the instrumented grid's types.
-#[cfg(exact_layout_trial)]
-pub use trial_grid_engine::*;
-
-#[cfg(not(exact_layout_trial))]
 include!("exports.rs");

@@ -2,6 +2,7 @@ package exact.android
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.graphics.BitmapShader
 import android.graphics.RenderNode
 import android.text.StaticLayout
@@ -752,6 +753,144 @@ class SceneState {
         }
     }
 
+    /** The split column `id`'s entry is drawn in (its offset and width), or null. */
+    fun columnOf(id: Int): SceneEntry? = entryByNode[id]?.takeIf { it.colW > 0f && it.modalGroup == 0 }
+
+    /**
+     * Whether a later opaque sibling of `id` or of one of its ancestors (or an opaque node
+     * within four levels of one) covers the rectangle `[l, t, r, b]` in view dp: a pushed
+     * route or a modal drawn over it. Split columns of one outlet never cover each other.
+     * Native fields and the accessibility tree share this rule.
+     */
+    fun coveredByLaterSibling(
+        id: Int,
+        l: Float,
+        t: Float,
+        r: Float,
+        b: Float,
+        transformFor: (Int) -> GestureController.TransformState? = { null },
+        viewHeightDp: Float = 0f,
+    ): Boolean {
+        val chain = IntArray(64)
+        var depth = 0
+        var at = id
+        while (at != 0 && depth < 64) {
+            chain[depth++] = at
+            at = nodes[at]?.parentId ?: return false
+        }
+        val parentMatrix = Matrix()
+        var parentAlpha = 1f
+        for (i in depth - 1 downTo 0) {
+            val childId = chain[i]
+            val siblings = if (i == depth - 1) roots else (nodes[chain[i + 1]]?.children ?: return false)
+            val myEntry = entryByNode[childId]
+            var seen = false
+            for (sib in siblings) {
+                if (sib == childId) {
+                    seen = true
+                    continue
+                }
+                if (!seen) continue
+                val sibEntry = entryByNode[sib]
+                if (myEntry != null && sibEntry != null &&
+                    myEntry.modalGroup == 0 && sibEntry.modalGroup == 0 &&
+                    myEntry.outlet != 0 && myEntry.outlet == sibEntry.outlet &&
+                    myEntry.column != sibEntry.column
+                ) {
+                    continue
+                }
+                if (subtreeCovers(sib, parentMatrix, parentAlpha, l, t, r, b, 0, transformFor, viewHeightDp)) return true
+            }
+            val cur = nodes[childId] ?: return false
+            val gt = transformFor(childId)
+            val curH = if (gt != null && !gt.heightOverride.isNaN() && gt.heightOverride > 0f) gt.heightOverride else cur.height
+            parentAlpha *= cur.opacity * (gt?.opacity ?: 1f)
+            if (parentAlpha <= 0f) return false
+            parentMatrix.preTranslate(cur.x + (columnOf(childId)?.colX ?: 0f) + (gt?.tx ?: 0f), cur.y + (gt?.ty ?: 0f))
+            if (gt != null) {
+                if (gt.rotateDeg != 0f) parentMatrix.preRotate(gt.rotateDeg, cur.width * 0.5f, curH * 0.5f)
+                if (gt.scale != 1f) parentMatrix.preScale(gt.scale, gt.scale, cur.width * 0.5f, curH * 0.5f)
+            }
+            if (cur.isScrollable && cur.scrollY != 0f) parentMatrix.preTranslate(0f, -cur.scrollY)
+        }
+        return false
+    }
+
+    private fun rectInsideLocalBox(
+        matrix: Matrix,
+        minX: Float,
+        minY: Float,
+        maxX: Float,
+        maxY: Float,
+        l: Float,
+        t: Float,
+        r: Float,
+        b: Float,
+        tol: Float,
+    ): Boolean {
+        val inv = Matrix()
+        if (!matrix.invert(inv)) return false
+        val pts = floatArrayOf(l, t, r, t, l, b, r, b)
+        inv.mapPoints(pts)
+        for (idx in 0 until 8 step 2) {
+            val lx = pts[idx]
+            val ly = pts[idx + 1]
+            if (lx < minX - tol || ly < minY - tol || lx > maxX + tol || ly > maxY + tol) return false
+        }
+        return true
+    }
+
+    private fun subtreeCovers(
+        id: Int,
+        parentMatrix: Matrix,
+        parentAlpha: Float,
+        l: Float,
+        t: Float,
+        r: Float,
+        b: Float,
+        depth: Int,
+        transformFor: (Int) -> GestureController.TransformState?,
+        viewHeightDp: Float,
+    ): Boolean {
+        val n = nodes[id] ?: return false
+        val gt = transformFor(id)
+        val effAlpha = parentAlpha * n.opacity * (gt?.opacity ?: 1f)
+        val effH = if (gt != null && !gt.heightOverride.isNaN() && gt.heightOverride > 0f) gt.heightOverride else n.height
+        if (n.inert || effAlpha <= 0f || n.width <= 0f || effH <= 0f) return false
+        val column = columnOf(id)
+        val nodeMatrix = Matrix(parentMatrix)
+        nodeMatrix.preTranslate(n.x + (column?.colX ?: 0f) + (gt?.tx ?: 0f), n.y + (gt?.ty ?: 0f))
+        if (gt != null) {
+            if (gt.rotateDeg != 0f) nodeMatrix.preRotate(gt.rotateDeg, n.width * 0.5f, effH * 0.5f)
+            if (gt.scale != 1f) nodeMatrix.preScale(gt.scale, gt.scale, n.width * 0.5f, effH * 0.5f)
+        }
+        if (column != null &&
+            !rectInsideLocalBox(nodeMatrix, 0f, 0f, column.colW, maxOf(effH, viewHeightDp), l, t, r, b, 0f)
+        ) {
+            return false
+        }
+        val opaque = ((n.bgColor ushr 24) and 0xFF) >= 0xF0 && effAlpha >= 0.99f
+        if (opaque && rectInsideLocalBox(nodeMatrix, 0f, 0f, n.width, effH, l, t, r, b, 1f)) return true
+        if (depth >= 4) return false
+        if (n.isScrollable && !rectInsideLocalBox(nodeMatrix, 0f, 0f, n.width, effH, l, t, r, b, 0f)) {
+            return false
+        }
+        if (!n.isScrollable && n.clipEnabled &&
+            !rectInsideLocalBox(nodeMatrix, n.clipX, n.clipY, n.clipX + n.clipW, n.clipY + n.clipH, l, t, r, b, 0f)
+        ) {
+            return false
+        }
+        val childMatrix = if (n.isScrollable && n.scrollY != 0f) {
+            Matrix(nodeMatrix).apply { preTranslate(0f, -n.scrollY) }
+        } else {
+            nodeMatrix
+        }
+        for (c in n.children) {
+            if (subtreeCovers(c, childMatrix, effAlpha, l, t, r, b, depth + 1, transformFor, viewHeightDp)) return true
+        }
+        return false
+    }
+
     private fun readUtf8(buf: ByteBuffer): String {
         val len = buf.int
         if (len <= 0) return ""
@@ -767,7 +906,12 @@ class SceneState {
  * Bounded async image loader with target-size downsampling, RGB_565 opaque decode,
  * background prepareToDraw(), and per-frame coalesced UI notifications.
  */
-class ImageStore(private val onBatchReady: () -> Unit) {
+class ImageStore(
+    // The address an image URL is fetched from: the URL itself, or a local-dev build's
+    // `--origin` rewrite of it. Images are cached under the URL the plan names.
+    private val address: (String) -> String,
+    private val onBatchReady: () -> Unit,
+) {
     private val cache = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
     }
@@ -792,7 +936,7 @@ class ImageStore(private val onBatchReady: () -> Unit) {
         val targetH = reqHeightPx.coerceIn(32, 1080)
         pool.execute {
             try {
-                val conn = URL(url).openConnection() as HttpURLConnection
+                val conn = URL(address(url)).openConnection() as HttpURLConnection
                 conn.connectTimeout = 4000
                 conn.readTimeout = 4000
                 conn.useCaches = true

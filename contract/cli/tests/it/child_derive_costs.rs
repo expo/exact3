@@ -64,3 +64,47 @@ fn component_code_costs_count_compiled_uses_and_keep_regions_with_their_componen
         "{text}"
     );
 }
+
+/// `contract build` names component code for the apps, whose regions each
+/// have a site. Shop's three-arm `match productRaw` is two plan regions, both
+/// declared by the match; a map that recorded it once shifted every later
+/// region onto the wrong owner and ran out before the plan's last region.
+#[test]
+fn build_names_component_code_with_a_site_for_every_region_of_each_app() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps");
+    for app in ["shop", "notes", "hello"] {
+        let path = root.join(app).join("app.contract");
+        let (plan, map) = contract::compile_path_mapped(&path).unwrap();
+        let regions = plan.regions.len();
+        assert!(
+            (0..regions).all(|r| map.region(r).is_some()) && map.region(regions).is_none(),
+            "{app}: {regions} regions"
+        );
+        assert!(!map.component_code_costs(&plan).is_empty(), "{app}");
+        if app == "shop" {
+            let source = std::fs::read_to_string(&path).unwrap();
+            let line = 1 + source
+                .lines()
+                .position(|l| l.trim() == "match productRaw {")
+                .unwrap() as u32;
+            let at_match = (0..regions)
+                .filter(|r| {
+                    let (file, (span, _)) = map.region(*r).unwrap();
+                    file.ends_with("apps/shop/app.contract") && span.line == line
+                })
+                .count();
+            assert_eq!(at_match, 2, "shop's three-arm match is two regions");
+        }
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
+            .arg("build")
+            .arg(&path)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{app}: {output:?}");
+        assert!(
+            text.contains("own plan code by component (shared bodies counted per use)"),
+            "{app}: {text}"
+        );
+    }
+}

@@ -7,6 +7,6 @@ gate = true
 
 package = "exact-engine-worker"
 
-paths = ["engine/worker", "engine/api", "engine/slice", "engine/interim", "scene", "apps/notes"]
+paths = ["engine/worker", "engine/api", "engine/slice", "scene", "apps/notes"]
 
 reason = "The worker compares applied scene tables and whole/delta flags over all 45 notes steps; 1,000 distinct schedules check ordering, alongside wake races, overload, nonblocking reads, shutdown and revision handover regressions."

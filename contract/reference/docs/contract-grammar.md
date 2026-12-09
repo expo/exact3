@@ -39,9 +39,17 @@ says. Every roster function has a row and an example, and each example written
 | `calendarDiff(from, to, "years" or "months")` | `option<number>`; whole years or months from one `YYYY-MM-DD` date to another, counted as an age is: a period completes when `to`'s month and day reach `from`'s (months compare the day), so a Feb 29 start completes a year on Mar 1 of a common year and a Jan 31 start a month on Mar 1, as Temporal's `PlainDate.until` counts with `largestUnit` `"years"` or `"months"`. When `to` is earlier, the count back, negated; `none` when either is not a real date (LLP 1102 §3.4) | `calendarDiff("1990-05-10", "2026-05-09", "years")` is `some(35)` |
 | `max(a, b)` | Number | `max(3, 7)` is `7` |
 | `min(a, b)` | Number | `min(3, 7)` is `3` |
+| `clamp(x, lo, hi)` | Number (`int` or `float` in Contract Slate); clamps `x` into `[lo, hi]` | `clamp(15, 0, 10)` in Contract Slate is `10` |
 | `sin(rad)` | Number; `Math.sin`, CSS's `sin()`. The native runners' `libm` gives the same bits on every target; the web's `Math.sin` may differ in the last bits | `sin(0)` is `0` |
 | `cos(rad)` | Number; `Math.cos`, CSS's `cos()`, computed as `sin` is (a point on a ring is `cx + r * cos(a)`, `cy + r * sin(a)`) | `cos(0)` is `1` |
 | `sum(xs)` | Number; a list of numbers added left to right from 0, as `xs.reduce((a, x) => a + x, 0)` (`sum([])` is `0`), a list step an item; `sum(xs.map(x => …))` totals a field | `sum([1, 2, 3])` is `6` |
+| `listLength(xs)` | `int` in Contract Slate; number of items in list `xs` | `listLength([1, 2, 3])` in Contract Slate is `3` |
+| `scalars(text)` | `int` in Contract Slate; count of Unicode scalar values in `text` (LLP 1229.001 D3.1) | `scalars("a😊")` in Contract Slate is `2` |
+| `utf16Length(text)` | `int` in Contract Slate; length of `text` in UTF-16 code units | `utf16Length("a😊")` in Contract Slate is `3` |
+| `utf8Bytes(text)` | `int` in Contract Slate; byte length of `text` in UTF-8 | `utf8Bytes("a😊")` in Contract Slate is `5` |
+| `scalarToUtf16(text, scalarIndex)` | `int` in Contract Slate; converts a Unicode scalar index in `text` to its UTF-16 code-unit offset | `scalarToUtf16("a😊b", 2)` in Contract Slate is `3` |
+| `utf16ToScalar(text, utf16Index)` | `int` in Contract Slate; converts a UTF-16 code-unit offset in `text` to its Unicode scalar index | `utf16ToScalar("a😊b", 3)` in Contract Slate is `2` |
+| `sliceScalars(text, start, end)` | String in Contract Slate; slices `text` by Unicode scalar indices `[start, end)` without splitting surrogate pairs | `sliceScalars("a😊b", 1, 2)` in Contract Slate is `"😊"` |
 | `range(n)` | `number[]`; Exact's own, not the web's: the whole numbers from 0 to `n - 1` in order (`range(0)` is `[]`), a list step an item. `n` is a whole number at least 0: another literal is refused, and another computed value traps (`TypeMismatch`), refusing the commit that made it. `range(a, b)` is refused: the numbers from `a` are `range(b).slice(a)`, a window `range(n).slice(a, b)` | `range(4)` is `[0, 1, 2, 3]` |
 | `text.includes(substring)` | Boolean, case-sensitive literal substring | `"grocery".includes("roc")` is `true` |
 | `xs.includes(item)` | Boolean; `T` a string, number or bool, compared by SameValueZero (`NaN` is found, `-0` is `0`) | `["a", "b"].includes("b")` is `true` |

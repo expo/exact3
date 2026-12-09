@@ -6,6 +6,7 @@ builds = "Preparation compiles shared artifacts or selects generated inputs cons
 exclusive = ["build-directory", "browser", "bun-install"]
 
 gate = false
+platform = "linux"
 
 package = "exact-static-web"
 

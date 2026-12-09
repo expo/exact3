@@ -26,7 +26,7 @@ paths = ["leaf"]
             Platform::Linux,
             pruning,
             floor,
-            &[],
+            (crate::hourly::Tier::Hourly, &[]),
             crate::hourly::timings::Timings::load,
         )
     };
@@ -126,7 +126,8 @@ package = "leaf"
 check = "cargo test -p leaf -- test"
 gate = false
 platform = "linux"
-builds = "Private fixture"
+publishes = "cache:fixture"
+exclusive = ["cache:fixture"]
 paths = ["leaf"]
 "#,
     );
@@ -202,4 +203,73 @@ fn a_lock_released_a_moment_late_is_still_taken() {
     });
     super::lock(&root).unwrap();
     release.join().unwrap();
+}
+
+#[test]
+fn pruning_every_tier_keeps_the_daily_target_and_omitting_daily_removes_it() {
+    use super::super::{live_targets, Tier};
+    use crate::units::Units;
+
+    let repo = Repo::new();
+    let root = repo.directory.path().canonicalize().unwrap();
+    repo.write_units(
+        r#"
+---
+package = "leaf"
+check = "cargo test -p leaf -- first"
+gate = false
+platform = "linux"
+paths = ["leaf"]
+---
+package = "leaf"
+check = "cargo test -p leaf -- second"
+gate = false
+platform = "linux"
+publishes = "cache:daily"
+exclusive = ["cache:daily"]
+daily = true
+paths = ["leaf"]
+"#,
+    );
+    let units = Units::load(&root, None).unwrap();
+    let daily_live = live_targets(&root, &units, Platform::Linux, &[Tier::Daily]);
+    assert_eq!(daily_live.len(), 1, "{daily_live:?}");
+    let daily_dir = root.join("target/hourly").join(&daily_live[0]);
+    let stale_dir = root.join("target/hourly").join("2".repeat(64));
+    let records = repo.cache.path().join("daily");
+    let prepare = || {
+        for (dir, file, bytes) in [
+            (&daily_dir, "payload", "daily"),
+            (&stale_dir, "payload", "stale"),
+            (&records, "record.json", "{}"),
+        ] {
+            fs::create_dir_all(dir).unwrap();
+            fs::write(dir.join(file), bytes).unwrap();
+        }
+    };
+    let kept = || -> Result<(), String> {
+        match (fs::read(daily_dir.join("payload")), fs::read(records.join("record.json"))) {
+            (Ok(target), Ok(record))
+                if target == b"daily" && record == b"{}" && !stale_dir.exists() =>
+            {
+                Ok(())
+            }
+            (target, record) => Err(format!(
+                "daily target {target:?}, daily record {record:?}, stale left {}",
+                stale_dir.exists()
+            )),
+        }
+    };
+
+    prepare();
+    let all = live_targets(&root, &units, Platform::Linux, &Tier::EVERY);
+    super::prune_before_run(&root, repo.cache.path(), &units, &all, Pruning::Only).unwrap();
+    kept().unwrap();
+
+    // The seed keeps only the hourly tier's targets, as a prune without the daily tier would.
+    prepare();
+    let hourly = live_targets(&root, &units, Platform::Linux, &[Tier::Hourly]);
+    super::prune_before_run(&root, repo.cache.path(), &units, &hourly, Pruning::Only).unwrap();
+    let refusal = kept().unwrap_err();
+    assert!(refusal.starts_with("daily target Err("), "{refusal}");
 }

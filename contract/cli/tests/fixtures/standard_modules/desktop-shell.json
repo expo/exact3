@@ -1,0 +1,20 @@
+{
+  "kind": "module-schema",
+  "schemaVersion": 1,
+  "name": "@exact/desktop-shell",
+  "operations": [
+    {
+      "name": "relaunch",
+      "slice": "core",
+      "answers": null,
+      "grants": [{"kind": "capability", "name": "desktop.shell"}]
+    }
+  ],
+  "slices": {
+    "core": {
+      "linkUnit": "fixture_desktop_shell",
+      "grants": [{"kind": "capability", "name": "desktop.shell"}]
+    }
+  },
+  "targetRefusals": {"ios": "Desktop shell is desktop-only."}
+}

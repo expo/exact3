@@ -80,11 +80,13 @@ impl Em<'_> {
                     scope,
                     format!(
                         "site {} {} subject",
-                        region_site(plan, r),
+                        region_site(plan, &self.sites.view, r),
                         match row.kind {
                             RegionKind::Each => "each",
                             RegionKind::When => "when",
                             RegionKind::Match => "match",
+                            RegionKind::CollectionEach => "collectionEach",
+                            RegionKind::WithContext => "withContext",
                         }
                     ),
                     true,
@@ -92,7 +94,13 @@ impl Em<'_> {
             )
             .map_err(|x| format!("region {r}: {x}"))?;
         let subject = self.status_subject(r, parent, subject);
-        let arms: Vec<u32> = row.arms.iter().map(|a| a.0).collect();
+        let arms: Vec<u32> = self
+            .sites
+            .view
+            .region_arms(exact_plan::RegionsId(r))
+            .iter()
+            .map(|a| a.0)
+            .collect();
         match row.kind {
             RegionKind::When | RegionKind::Match => {
                 let bound = (row.kind == RegionKind::Match).then(|| format!("b{r}"));
@@ -117,8 +125,10 @@ impl Em<'_> {
                     // A tab panel's one arm (LLP 1075.003 §9.14): the dev
                     // loop carries its state by the panel's `id`, as the runner does.
                     let panel = self.dev_reload
-                        && row
-                            .parent
+                        && self
+                            .sites
+                            .view
+                            .region_parent(exact_plan::RegionsId(r))
                             .is_some_and(|p| self.panels.binary_search(&p).is_ok());
                     let carry = panel.then(|| format!("{parent}.getAttribute(\"id\")"));
                     let decl =
@@ -147,6 +157,12 @@ impl Em<'_> {
                 );
             }
             RegionKind::Each => self.each(r, parent, scope, None)?,
+            RegionKind::CollectionEach | RegionKind::WithContext => {
+                return Err(format!(
+                    "region {r}: unsupported Format-7 region kind {:?} in web-js",
+                    row.kind
+                ));
+            }
         }
         Ok(())
     }
@@ -196,7 +212,7 @@ impl Em<'_> {
                     scope,
                     format!(
                         "site {} state {:?} initializer",
-                        region_site(plan, plan.arms[arm as usize].region.0),
+                        region_site(plan, &self.sites.view, plan.arms[arm as usize].region.0),
                         plan.str(slot.name)
                     ),
                     true,
@@ -241,11 +257,13 @@ impl Em<'_> {
                     scope,
                     format!(
                         "site {} {} subject",
-                        region_site(plan, r),
+                        region_site(plan, &self.sites.view, r),
                         match row.kind {
                             RegionKind::Each => "each",
                             RegionKind::When => "when",
                             RegionKind::Match => "match",
+                            RegionKind::CollectionEach => "collectionEach",
+                            RegionKind::WithContext => "withContext",
                         }
                     ),
                     true,
@@ -253,7 +271,13 @@ impl Em<'_> {
             )
             .map_err(|x| format!("region {r}: {x}"))?;
         let subject = self.status_subject(r, parent, subject);
-        let arms: Vec<u32> = row.arms.iter().map(|a| a.0).collect();
+        let arms: Vec<u32> = self
+            .sites
+            .view
+            .region_arms(exact_plan::RegionsId(r))
+            .iter()
+            .map(|a| a.0)
+            .collect();
         let (item, index) = (format!("i{r}"), format!("x{r}"));
         let mut inner = scope.clone();
         inner.frames.push(Frame {
@@ -287,7 +311,7 @@ impl Em<'_> {
             key,
             &code::evaluation(
                 &inner,
-                format!("site {} each key", region_site(plan, r)),
+                format!("site {} each key", region_site(plan, &self.sites.view, r)),
                 true,
             ),
             before,
@@ -300,7 +324,12 @@ impl Em<'_> {
         // in the tree update. A nonfinite key there can poison after a sibling
         // publishes. A dirty range subject with provably finite keys still
         // incurs one validation walk.
-        let stable = list.is_none() && row.arm.is_none();
+        let stable = list.is_none()
+            && self
+                .sites
+                .view
+                .region_arm(exact_plan::RegionsId(r))
+                .is_none();
         let initialize = stable && !self.answers.slots(arms[0]).is_empty();
         let mut rows_decl = self.owned(arms[0], &slots, &mut inner, None, initialize)?;
         let initializer = initialize.then(|| std::mem::take(&mut rows_decl));
@@ -470,13 +499,13 @@ fn string_name(plan: &Plan, slot: &exact_plan::SlotsRow) -> String {
     }
 }
 
-fn region_site(plan: &Plan, mut region: u32) -> u32 {
+fn region_site(plan: &Plan, view: &exact_plan::PlanView, mut region: u32) -> u32 {
     loop {
-        let row = &plan.regions[region as usize];
-        if let Some(parent) = row.parent {
+        let rid = exact_plan::RegionsId(region);
+        if let Some(parent) = view.region_parent(rid) {
             return parent.0;
         }
-        let Some(arm) = row.arm else {
+        let Some(arm) = view.region_arm(rid) else {
             return 0;
         };
         region = plan.arms[arm.0 as usize].region.0;

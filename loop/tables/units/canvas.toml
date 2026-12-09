@@ -8,6 +8,7 @@ tool_build = "cargo build -p exact-studio-server -p exact-cli --bins"
 exclusive = ["build-directory", "browser", "bun-install"]
 
 gate = false
+platform = "linux"
 
 paths = ["studio", "session/host", "session/web", "web", "apps/notes", "apps/studio"]
 

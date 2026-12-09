@@ -227,7 +227,7 @@ fn timer_free_runner_deadline_arms_native_wake() -> Result<()> {
     .map_err(|error| error.to_string())?;
     let plan = contract::compile_path(&source).unwrap();
     assert!(plan.timers.is_empty());
-    assert!(!exact_engine_interim::never_wakes(&plan));
+    assert!(!exact_core_plan::never_wakes(&plan));
     let build_product = |development| {
         build::build_app_from(
             build::Options {

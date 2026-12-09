@@ -11,10 +11,10 @@ pub mod native;
 #[cfg(test)]
 mod tests;
 
-use exact_desktop_secrets::{DesktopSecretStore, OsCredentialBackend, SecretStoreError};
 use exact_module_door::{CallContext, CallOrigin};
 use exact_module_doubles::{L1Reducer, ReducerEffect, ReducerInput, ReducerState, StepEnv};
 use exact_module_schema::*;
+use exact_secrets::desktop::{DesktopSecretStore, OsCredentialBackend, SecretStoreError};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 

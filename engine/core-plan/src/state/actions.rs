@@ -52,8 +52,61 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         scope.params = params;
         scope.allowed = Some((&plan, row.writes));
         scope.collection_turn_id = turn_id;
+        #[cfg(not(exact_core_no_std))]
+        {
+            state.last_write_pcs.borrow_mut().clear();
+            state.running_action.set(Some(id.0));
+        }
+        #[cfg(not(exact_core_no_std))]
+        let hooked = state
+            .action_hook
+            .as_ref()
+            .filter(|h| h.borrow().markers(id).is_some())
+            .cloned();
+        #[cfg(not(exact_core_no_std))]
+        let eval_res = if let Some(hook) = hooked {
+            let mut slot_values: Vec<Value> = state
+                .graph
+                .slots
+                .iter()
+                .take(plan.slots.len())
+                .map(|cell| cell.value.clone())
+                .collect();
+            for (slot, value) in &state.pending_direct_slots {
+                if let Some(cell) = slot_values.get_mut(slot.0 as usize) {
+                    *cell = value.clone();
+                }
+            }
+            let mut extra_writes = Vec::new();
+            let mut extra_journal = Vec::new();
+            let res = hook
+                .borrow_mut()
+                .eval_marked(
+                    &plan,
+                    id,
+                    &state.actions[id.0 as usize],
+                    &mut scope,
+                    &slot_values,
+                    &mut extra_writes,
+                    &mut extra_journal,
+                )
+                .map_err(ActionError::Trap);
+            if res.is_ok() {
+                scope.writes.extend(extra_writes);
+                scope.journal.extend(extra_journal);
+            }
+            res
+        } else {
+            eval(state.run, &state.actions[id.0 as usize], &plan, &mut scope)
+                .map(drop)
+                .map_err(ActionError::Trap)
+        };
+        #[cfg(exact_core_no_std)]
         let eval_res = eval(state.run, &state.actions[id.0 as usize], &plan, &mut scope)
+            .map(drop)
             .map_err(ActionError::Trap);
+        #[cfg(not(exact_core_no_std))]
+        state.running_action.set(None);
         if let Err(err) = eval_res {
             if let Some(port) = &state.collection_port {
                 port.borrow_mut().rollback_draws(turn_id);

@@ -1,8 +1,0 @@
-check = "cargo test -p exact-pkg-age-range"
-measured_ms = 267
-budget_ms = 600
-readings_ms = [264, 265, 265, 267, 261]
-
-gate = true
-
-package = "exact-pkg-age-range"

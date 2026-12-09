@@ -2,11 +2,14 @@
 set -eu
 
 # Build a release ARM64 Android APK for any Exact Contract app using the hybrid HWUI host.
-# Usage: ./android/hybrid/build.sh <app-dir> [--out <apk>] [--pkg <package>] [--name <label>] [--profile <web|release|host-dev>] [--core] [--allow-cleartext]
+# Usage: ./android/hybrid/build.sh <app-dir> [--out <apk>] [--pkg <package>] [--name <label>] [--profile <web|release|host-dev>] [--core] [--allow-cleartext] [--origin <from>=<to>]
+# `--origin` sends requests whose URL starts with <from> to <to> instead (a local replay server
+# reached through `adb reverse`). It is local-dev only: it needs `--allow-cleartext`, and the
+# verifier refuses the rewrite in a release APK. Without it the APK carries no rewrite.
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 if [ $# -lt 1 ]; then
-    echo "usage: $0 <app-dir> [--out <apk>] [--pkg <package>] [--name <label>] [--profile <web|release|host-dev>] [--core] [--allow-cleartext]" >&2
+    echo "usage: $0 <app-dir> [--out <apk>] [--pkg <package>] [--name <label>] [--profile <web|release|host-dev>] [--core] [--allow-cleartext] [--origin <from>=<to>]" >&2
     exit 2
 fi
 
@@ -18,6 +21,8 @@ app_name=""
 profile="web"
 use_core="0"
 allow_cleartext="0"
+origin=""
+origin_set="0"
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -27,11 +32,27 @@ while [ $# -gt 0 ]; do
         --profile) profile="$2"; shift 2 ;;
         --core) use_core="1"; shift ;;
         --allow-cleartext) allow_cleartext="1"; shift ;;
+        --origin) origin="${2-}"; origin_set="1"; shift 2 ;;
         *) echo "unknown flag: $1" >&2; exit 2 ;;
     esac
 done
+if [ "$origin_set" = "1" ]; then
+    if [ "$allow_cleartext" != "1" ]; then
+        echo "--origin is a local-dev rewrite; pass it with --allow-cleartext" >&2
+        exit 2
+    fi
+    origin_from="${origin%%=*}"
+    origin_to="${origin#*=}"
+    case "$origin" in
+        *=*) ;;
+        *) origin_from="" ;;
+    esac
+    if [ -z "$origin_from" ] || [ -z "$origin_to" ]; then
+        echo "--origin takes <from>=<to> with both sides non-empty, got: '$origin'" >&2
+        exit 2
+    fi
+fi
 
-world_crate=""
 if [ -f "$app_dir/app.json" ]; then
     if [ -z "$pkg" ]; then
         pkg=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("app",{}).get("id") or d.get("id") or "org.exact.app")' "$app_dir/app.json")
@@ -39,21 +60,63 @@ if [ -f "$app_dir/app.json" ]; then
     if [ -z "$app_name" ]; then
         app_name=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("app",{}).get("name") or d.get("name") or "Exact")' "$app_dir/app.json")
     fi
-    world_crate=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); w=d.get("worlds") or {}; print(w.get("world","") if isinstance(w,dict) else "")' "$app_dir/app.json")
 fi
 pkg=$(printf '%s' "${pkg:-org.exact.app}" | tr '-' '_')
 app_name="${app_name:-Exact}"
 out_apk="${out_apk:-$root/target/android/$pkg.apk}"
 
-world_game=""
-if [ -n "$world_crate" ]; then
-    case "$world_crate" in
-        exact-game-plant-life) world_game="plant-life" ;;
-        exact-game-drift) world_game="drift" ;;
-        exact-game-greybox) world_game="greybox" ;;
-        *) echo "unsupported Android world crate: $world_crate" >&2; exit 2 ;;
-    esac
-fi
+out_dir=$(dirname "$out_apk")
+mkdir -p "$out_dir" "$root/target/android"
+stage=$(mktemp -d "$out_dir/.exact-stage.XXXXXX")
+trap 'rm -rf "$stage"' EXIT
+mkdir -p "$stage/assets" "$stage/lib/arm64-v8a" "$stage/unstripped" "$stage/classes" "$stage/dex"
+
+# Fail-closed single-"world" app.json parsing + per-app world-table crate generation (LLP 1225.001 D2).
+cargo run --quiet --offline --manifest-path "$root/Cargo.toml" --profile host-dev \
+    -p exact-android-tool --bin exact-android-tool -- \
+    gen-world-table "$app_dir" "$stage/world-table" > "$stage/world-table.meta"
+
+world_crate=$(awk -F= '$1=="world_package"{print $2}' "$stage/world-table.meta")
+world_game=$(awk -F= '$1=="world_stem"{print $2}' "$stage/world-table.meta")
+
+run_locked_cdylib_build() {
+    lock_file="$1"
+    dest_so="$2"
+    shift 2
+    python3 - "$lock_file" "$dest_so" "$@" <<'PYEOF'
+import fcntl, json, os, shutil, subprocess, sys
+lock_path, dest_so, *cmd = sys.argv[1:]
+os.makedirs(os.path.dirname(lock_path), exist_ok=True)
+with open(lock_path, "w") as lf:
+    fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True)
+    found = None
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        try:
+            msg = json.loads(line)
+        except Exception:
+            sys.stdout.write(line)
+            continue
+        if msg.get("reason") == "compiler-artifact":
+            target = msg.get("target", {})
+            if "cdylib" in target.get("crate_types", []):
+                for fn in msg.get("filenames", []):
+                    if fn.endswith(".so"):
+                        found = fn
+        elif msg.get("reason") == "compiler-message":
+            rendered = msg.get("message", {}).get("rendered")
+            if rendered:
+                sys.stderr.write(rendered)
+    rc = proc.wait()
+    if rc != 0:
+        sys.exit(rc)
+    if not found or not os.path.isfile(found):
+        sys.stderr.write(f"cargo build produced no cdylib .so artifact (found={found!r})\n")
+        sys.exit(1)
+    shutil.copyfile(found, dest_so)
+PYEOF
+}
 
 host_os=$(uname -s)
 case "$host_os" in
@@ -123,15 +186,17 @@ if [ ! -f "$r8_jar" ] && [ -f "$sdk/cmdline-tools/latest/lib/r8.jar" ]; then
 fi
 android_jar="$platform/android.jar"
 
-out_dir=$(dirname "$out_apk")
-mkdir -p "$out_dir" "$root/target/android"
-stage=$(mktemp -d "$out_dir/.exact-stage.XXXXXX")
-trap 'rm -rf "$stage"' EXIT
-mkdir -p "$stage/assets" "$stage/lib/arm64-v8a" "$stage/unstripped" "$stage/classes" "$stage/dex"
-
 echo "[1/6] Compiling Contract plan from $app_dir/app.contract..."
-cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev -p contract --bin contract -- \
-    build "$app_dir/app.contract" -o "$stage/assets/app.plan"
+# `--json` reports refusals and warnings as one value, before the plan-size prose; it is shown
+# only when the build refuses.
+if ! cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev -p contract --bin contract -- \
+    build "$app_dir/app.contract" -o "$stage/assets/app.plan" --json > "$stage/contract.json"; then
+    cat "$stage/contract.json" >&2
+    exit 1
+fi
+if [ "$origin_set" = "1" ]; then
+    printf '%s\n%s\n' "$origin_from" "$origin_to" > "$stage/assets/exact-origin.txt"
+fi
 
 echo "[2/6] Building libexact_android.so (aarch64-linux-android, profile=$profile)..."
 cat > "$stage/jni.map" <<'MAP'
@@ -158,7 +223,16 @@ if [ "$use_core" = "1" ]; then
     if [ "$has_images" = "1" ]; then
         link_images_flag="--images"
     fi
+    # The emitter admits the plan in the device's selection (native tables, and typography
+    # and image nodes when the plan has images): a plain host build links no native table
+    # and the product refuses every plan with a native property at boot. Each selection
+    # builds in its own directory, apart from the other host builds' flags.
+    link_cfg="--cfg exact_native"
+    if [ "$has_images" = "1" ]; then
+        link_cfg="$link_cfg --cfg exact_typography --cfg exact_canvas_images"
+    fi
     # shellcheck disable=SC2086
+    CARGO_TARGET_DIR="$root/target/android/core-link-$has_images" RUSTFLAGS="$link_cfg" \
     cargo run --quiet --manifest-path "$root/Cargo.toml" --profile host-dev \
         -p exact-core-link --bin exact-core-link -- \
         "$stage/assets/app.plan" "$stage/core-links.rs" $link_images_flag
@@ -166,24 +240,26 @@ if [ "$use_core" = "1" ]; then
     rustflags="--cfg exact_core_product $rustflags"
 fi
 sysroot=$(rustc --print sysroot 2>/dev/null || true)
+android_lock="$root/target/android/android-target-$pkg.lock"
 if [ "$profile" = "web" ] && [ -n "$sysroot" ] && [ -d "$sysroot/lib/rustlib/src/rust/library/std" ]; then
     RUSTC_BOOTSTRAP=1 \
     CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang" \
     CC_aarch64_linux_android="$clang" \
     RUSTFLAGS="$rustflags -Zunstable-options -C panic=immediate-abort" \
-    cargo build --manifest-path "$root/Cargo.toml" --profile "$profile" \
+    run_locked_cdylib_build "$android_lock" "$stage/unstripped/libexact_android.so" \
+        cargo build --manifest-path "$root/Cargo.toml" --profile "$profile" \
         --config "profile.${profile}.strip=false" -p exact-android \
-        --target aarch64-linux-android -Z build-std=std,panic_abort
+        --target aarch64-linux-android --message-format=json-render-diagnostics \
+        -Z build-std=std,panic_abort
 else
     CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang" \
     CC_aarch64_linux_android="$clang" \
     RUSTFLAGS="$rustflags" \
-    cargo build --manifest-path "$root/Cargo.toml" --profile "$profile" \
-        --config "profile.${profile}.strip=false" -p exact-android --target aarch64-linux-android
+    run_locked_cdylib_build "$android_lock" "$stage/unstripped/libexact_android.so" \
+        cargo build --manifest-path "$root/Cargo.toml" --profile "$profile" \
+        --config "profile.${profile}.strip=false" -p exact-android \
+        --target aarch64-linux-android --message-format=json-render-diagnostics
 fi
-
-so_path="$root/target/aarch64-linux-android/$profile/libexact_android.so"
-cp "$so_path" "$stage/unstripped/libexact_android.so"
 if [ -x "$strip_bin" ]; then
     "$strip_bin" --strip-all -o "$stage/lib/arm64-v8a/libexact_android.so" "$stage/unstripped/libexact_android.so"
 else
@@ -191,36 +267,53 @@ else
 fi
 
 if [ -n "$world_game" ]; then
-    echo "[2b/6] Baking Vulkan shaders and building libexact_surface.so for world=$world_game..."
+    echo "[2b/6] Baking Vulkan shaders and building per-app libexact_surface.so for world=$world_game ($world_crate)..."
     printf '%s' "$world_game" > "$stage/assets/world.name"
     if [ -z "${EXACT_SPIRV_VAL:-}" ] && command -v bun >/dev/null 2>&1; then
         eval "$(bun "$root/gpu/scripts/vulkan-environment.mjs")"
     fi
-    manifest_sha=""
-    if [ "$world_game" = "plant-life" ]; then
-        manifest_sha=$(cargo run --offline --manifest-path "$root/game/Cargo.toml" \
-            -p exact-game-plant-life --example bake_shaders -- \
-            --contract vulkan "$stage/assets/plant-life.shaders" | sed -n 's/^manifest_sha256=//p')
-        surface_features="--features plant-life"
-    else
-        cargo run --offline --manifest-path "$root/game/Cargo.toml" \
-            -p exact-game-android --example bake_shaders -- "$stage/assets"
-        surface_features=""
+    case "$world_crate" in
+        exact-game-plant-life)
+            cargo run --offline --manifest-path "$root/game/Cargo.toml" \
+                -p exact-game-plant-life --example bake_shaders -- \
+                --bake-assets "$stage/assets/$world_game.assets"
+            cargo run --offline --manifest-path "$root/game/Cargo.toml" \
+                -p exact-game-plant-life --example bake_shaders -- \
+                --contract vulkan "$stage/assets/$world_game.shaders" \
+                --meta "$stage/bake.meta" --assets "$stage/assets/$world_game.assets"
+            ;;
+        exact-game-drift|exact-game-greybox)
+            cargo run --offline --manifest-path "$root/game/Cargo.toml" \
+                -p exact-game-android --example bake_shaders -- \
+                --game "$world_game" --out "$stage/assets/$world_game.shaders" --meta "$stage/bake.meta"
+            ;;
+        *)
+            echo "Android Vulkan shader baker is not registered for world crate $world_crate (rules/DEFERRED.md)" >&2
+            exit 2
+            ;;
+    esac
+    bake_renderer=$(awk -F= '$1=="renderer"{print $2}' "$stage/bake.meta")
+    bundle_sha=$(awk -F= '$1=="bundle_sha256"{print $2}' "$stage/bake.meta")
+    manifest_sha=$(awk -F= '$1=="manifest_sha256"{print $2}' "$stage/bake.meta")
+    if [ "$bake_renderer" != "baked" ] || [ -z "$bundle_sha" ] || [ -z "$manifest_sha" ]; then
+        echo "shader bake metadata $stage/bake.meta did not produce a valid baked bundle pin" >&2
+        cat "$stage/bake.meta" >&2 || true
+        exit 1
     fi
-    if [ -n "$manifest_sha" ]; then
-        export EXACT_VULKAN_MANIFEST_SHA256="$manifest_sha"
-    fi
+    export EXACT_VULKAN_BUNDLE_SHA256="$bundle_sha"
+    export EXACT_VULKAN_MANIFEST_SHA256="$manifest_sha"
+    world_lock="$root/target/android/world-target-$pkg.lock"
+    CARGO_TARGET_DIR="$root/target/android/world-target-$pkg" \
     CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang" \
     CC_aarch64_linux_android="$clang" \
     RUSTFLAGS="--cfg exact_baked_shaders -C link-arg=-Wl,-z,max-page-size=16384" \
-    cargo build --offline --manifest-path "$root/game/Cargo.toml" \
-        -p exact-game-android-surface $surface_features --release \
-        --target aarch64-linux-android \
+    run_locked_cdylib_build "$world_lock" "$stage/unstripped/libexact_surface.so" \
+        cargo build --offline --manifest-path "$stage/world-table/Cargo.toml" \
+        --release --target aarch64-linux-android \
+        --message-format=json-render-diagnostics \
         --config "$root/toolchain/device/release.toml" \
         --config 'profile.release.overflow-checks=true' \
         --config 'profile.release.panic="unwind"'
-    surf_so="$root/game/target/aarch64-linux-android/release/libexact_surface.so"
-    cp "$surf_so" "$stage/unstripped/libexact_surface.so"
     if [ -x "$strip_bin" ]; then
         "$strip_bin" --strip-all -o "$stage/lib/arm64-v8a/libexact_surface.so" "$stage/unstripped/libexact_surface.so"
     else
@@ -310,6 +403,7 @@ fi
     --manifest "$stage/AndroidManifest.xml" \
     -A "$stage/assets" \
     -0 .shaders \
+    -0 .assets \
     -0 .name \
     -o "$stage/unsigned.apk"
 

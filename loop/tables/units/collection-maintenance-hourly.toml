@@ -1,5 +1,6 @@
 check = "cargo test --release -p exact-store-file-host --features observe --test native_collection mark_maintenance::hole_mark_after_page -- --exact --ignored --nocapture && cargo test --release -p exact-collection --test acceptance maintenance::sqlite::sqlite_hole_mark_after_page -- --exact --ignored --nocapture"
 gate = false
+daily = true
 package = "exact-store-file-host"
 hourly_seconds = 240.0
 paths = ["store/collection", "store/collection-api", "store/file-host", "store/sqlite", "store/web", "store/api", "store/files"]

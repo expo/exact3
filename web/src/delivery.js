@@ -591,7 +591,7 @@ function decodeStored(stored) {
   return typeof stored === 'string' ? base64ToBytes(stored) : new Uint8Array(stored);
 }
 
-async function storedBlobIntact(stored, digestHex, bytes) {
+async function blobIntact(stored, digestHex, bytes) {
   if (stored === undefined || stored === null) return false;
   let data;
   try {
@@ -600,6 +600,42 @@ async function storedBlobIntact(stored, digestHex, bytes) {
     return false;
   }
   return data.length === bytes && (await sha256Hex(data)) === digestHex;
+}
+
+// With CacheStorage, a page keeps each release blob in one cache per (domain, channel) under a
+// key named by its digest, and the stored state names the blob by its length alone: a
+// multi-megabyte release does not fit the origin's 5 MiB `localStorage`. Without it, the
+// state holds each blob inline, as it does when the cache refuses to open (a private window
+// may). Blobs are written and swept only under the state lock, around the state's commit, so
+// the cache holds what the committed state names.
+const BLOB_KEY = 'https://exact-delivery.invalid/blob/';
+
+async function cacheBlobs(domain, channel) {
+  if (typeof caches === 'undefined' || typeof caches?.open !== 'function') return null;
+  const name = `exact.delivery.blobs.v2:${JSON.stringify([domain, channel])}`;
+  let cache;
+  try {
+    cache = await caches.open(name);
+  } catch {
+    return null;
+  }
+  return {
+    async get(digest) {
+      const hit = await cache.match(BLOB_KEY + digest);
+      return hit ? new Uint8Array(await hit.arrayBuffer()) : undefined;
+    },
+    async has(digest) {
+      return Boolean(await cache.match(BLOB_KEY + digest));
+    },
+    async put(blobs) {
+      for (const [digest, bytes] of blobs) await cache.put(BLOB_KEY + digest, new Response(bytes));
+    },
+    async sweep(held) {
+      for (const request of await cache.keys()) {
+        if (!held(request.url.slice(BLOB_KEY.length))) await cache.delete(request);
+      }
+    },
+  };
 }
 
 // A release's manifest is stored as the text its targets signed.
@@ -675,6 +711,13 @@ export function createDeliveryClient({
   const stateLock = stateLockName(bootstrap.domain, bootstrap.channel);
   const locked = (fn) => lock(stateLock, fn);
   const sessions = sessionWatch(liveTabs, tabLockPrefix(bootstrap.domain, bootstrap.channel), tabId);
+  const openedBlobs = cacheBlobs(bootstrap.domain, bootstrap.channel);
+  // A blob the state names by `{ cached }` is read from the cache; any other is inline.
+  const blobData = async (stored, digest) =>
+    stored?.cached === undefined ? stored : (await openedBlobs)?.get(digest);
+  const cachedIn = (blobs) => (digest) => blobs?.[digest]?.cached !== undefined;
+  const storedBlobIntact = async (stored, digest, bytes) =>
+    blobIntact(await blobData(stored, digest), digest, bytes);
 
   function freshState() {
     return {
@@ -727,8 +770,26 @@ export function createDeliveryClient({
     return st;
   }
 
-  async function saveState(st) {
-    await storage.setItem(key, JSON.stringify(st));
+  // Writes the blobs `cached` adds, runs `check` once they are written, and commits the state.
+  // A failure before the commit leaves the cache holding what the committed state names, as far
+  // as the cache allows; the sweep after a commit is retried by the next save if it fails.
+  async function saveState(st, cached = [], check = () => {}) {
+    const blobStore = await openedBlobs;
+    try {
+      if (blobStore && cached.length) await blobStore.put(cached);
+      const serialized = JSON.stringify(st);
+      check();
+      await storage.setItem(key, serialized);
+    } catch (error) {
+      if (blobStore) {
+        await (async () => {
+          const raw = await storage.getItem(key);
+          await blobStore.sweep(cachedIn(raw ? JSON.parse(raw).blobs : {}));
+        })().catch(() => {});
+      }
+      throw error;
+    }
+    await blobStore?.sweep(cachedIn(st.blobs)).catch(() => {});
   }
 
   async function collect(st) {
@@ -791,15 +852,27 @@ export function createDeliveryClient({
     return readsBoth(embeddedSchema(bootstrap), current, writes);
   }
 
+  // Whether every blob of `rel` the state keeps in the cache is still there. A browser can drop
+  // the origin's CacheStorage and keep its localStorage, as a private window does on reload.
+  async function cachedBlobsHeld(st, rel) {
+    const blobStore = await openedBlobs;
+    for (const blob of Object.values(manifestOf(st, rel)?.assets ?? {})) {
+      const digest = normalizeDigestHex(blob.sha256);
+      if (st.blobs[digest]?.cached !== undefined && !(await blobStore?.has(digest))) return false;
+    }
+    return true;
+  }
+
   // Returns false, changing nothing, when no intact recovery can read the persisted state.
-  // The caller collects blobs once this tab's pin names what it now runs.
+  // A null `reason` quarantines nothing. The caller collects blobs once this tab's pin names
+  // what it now runs.
   async function demoteActive(st, reason) {
     const release = st.active;
     const candidate =
       st.fallback && st.fallback.manifest_sha256 !== release?.manifest_sha256 ? st.fallback : null;
     const fallback = candidate && (await releaseIntact(st, candidate)) ? candidate : null;
     if (!fallback && !schemaReads(embeddedSchema(bootstrap), st.persistedSchema)) return false;
-    if (release) st.quarantined[release.manifest_sha256] = reason;
+    if (release && reason) st.quarantined[release.manifest_sha256] = reason;
     st.active = fallback;
     st.stable = Boolean(fallback);
     st.fallback = null;
@@ -862,6 +935,12 @@ export function createDeliveryClient({
         if (st.active && !canUseRelease(st, st.active) && !(await demoteActive(st, 'incompatible-envelope'))) {
           throw new Error('selected release cannot read on-disk state and no recovery can');
         }
+        // A release whose cached blobs are gone is not at fault: it is deselected, not
+        // quarantined, and the next check stages it again.
+        if (st.active && !(await cachedBlobsHeld(st, st.active)) && !(await demoteActive(st, null))) {
+          const error = new Error('selected release lost its cached blobs and no recovery can read on-disk state');
+          throw Object.assign(error, { evicted: true });
+        }
         const ownsLease = hasBootLease();
         if (ownsLease && st.pending && st.pending.stage !== 'closed') {
           const p = st.pending;
@@ -922,7 +1001,8 @@ export function createDeliveryClient({
           pinTab(st, launched);
           await saveState(st);
         }
-        return { blobDecl, data: st.blobs[normalizeDigestHex(blobDecl.sha256)] };
+        const digest = normalizeDigestHex(blobDecl.sha256);
+        return { blobDecl, data: await blobData(st.blobs[digest], digest) };
       });
       const expectedHex = normalizeDigestHex(stored.blobDecl.sha256);
       if (stored.data === undefined) throw new Error(`missing blob ${expectedHex}`);
@@ -1163,6 +1243,7 @@ export function createDeliveryClient({
       const lengths = checkManifestCompatibility(manifest, bootstrap);
       checkCandidateSchema(bootstrap, manifest.schema, st.persistedSchema);
 
+      const blobStore = await openedBlobs;
       const verifiedBlobs = {};
       for (const [digestHex, bytesLen] of lengths) {
         if (await storedBlobIntact(st.blobs[digestHex], digestHex, bytesLen)) continue;
@@ -1177,7 +1258,7 @@ export function createDeliveryClient({
         }
         if (bytes.length !== bytesLen) throw new Error('blob length mismatch');
         if ((await sha256Hex(bytes)) !== digestHex) throw new Error('blob SHA-256 mismatch');
-        verifiedBlobs[digestHex] = bytesToBase64(bytes);
+        verifiedBlobs[digestHex] = blobStore ? bytes : bytesToBase64(bytes);
       }
       if (bundle.blobs && typeof bundle.blobs === 'object') {
         for (const digestHex of Object.keys(bundle.blobs)) {
@@ -1186,7 +1267,7 @@ export function createDeliveryClient({
       }
 
       // Activation reads the state under the lock and checks trust and the floors. It reads the
-      // clock once the recovery is verified and the blobs collected, checks every signed expiry
+      // clock once the recovery is verified and the blobs are written, checks every signed expiry
       // against it, and commits before releasing the lock.
       return locked(async () => {
         const current = await loadState();
@@ -1204,7 +1285,10 @@ export function createDeliveryClient({
           }
         }
         const result = { sequence: seq, manifest_sha256: manifestSha };
-        Object.assign(current.blobs, verifiedBlobs);
+        const cached = blobStore ? Object.entries(verifiedBlobs) : [];
+        for (const [digestHex, data] of Object.entries(verifiedBlobs)) {
+          current.blobs[digestHex] = blobStore ? { cached: data.length } : data;
+        }
         current.releases[manifestSha] = manifestText;
         if (current.active?.manifest_sha256 !== manifestSha) {
           current.fallback = await chooseRecovery(current, manifest.schema);
@@ -1213,14 +1297,16 @@ export function createDeliveryClient({
           nextActivation(current);
         }
         await collect(current);
-        const activateNow = nowSec();
-        if (!Number.isSafeInteger(activateNow) || activateNow <= 0) {
-          throw new Error('host clock unavailable at activation');
-        }
-        checkClock(activateNow, current.timeFloor, root.issuedAt, root.expiresAt, 'root');
-        checkClock(activateNow, current.timeFloor, targets.issuedAt, targets.expiresAt, 'targets');
-        if (ts) checkClock(activateNow, current.timeFloor, ts.issuedAt, ts.expiresAt, 'timestamp');
-        await saveState(current);
+        const fresh = () => {
+          const activateNow = nowSec();
+          if (!Number.isSafeInteger(activateNow) || activateNow <= 0) {
+            throw new Error('host clock unavailable at activation');
+          }
+          checkClock(activateNow, current.timeFloor, root.issuedAt, root.expiresAt, 'root');
+          checkClock(activateNow, current.timeFloor, targets.issuedAt, targets.expiresAt, 'targets');
+          if (ts) checkClock(activateNow, current.timeFloor, ts.issuedAt, ts.expiresAt, 'timestamp');
+        };
+        await saveState(current, cached.filter(([digestHex]) => current.blobs[digestHex]), fresh);
         return { ...result };
       });
     },
@@ -1316,7 +1402,16 @@ export async function bootBrowserDelivery(scriptEl, { onUpdateError, lock = brow
     hasBootLease: () => leaseHeld,
     lock,
   });
-  const launched = await client.launch({ renders: false });
+  let launched;
+  try {
+    launched = await client.launch({ renders: false });
+  } catch (error) {
+    // The browser dropped the cached blobs of a release that migrated the state past what this
+    // build reads: the signed release is fetched from the origin again before the page goes on.
+    if (!error?.evicted || !bootstrap.origin) throw error;
+    await client.checkAndStageUpdate(bootstrap.origin);
+    launched = await client.launch({ renders: false });
+  }
   const update = { state: 'idle', result: null, error: null };
   const report =
     onUpdateError ?? ((err) => console.error('ExactDelivery update failed:', err));

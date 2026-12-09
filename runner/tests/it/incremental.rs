@@ -65,6 +65,8 @@ impl Fake {
         };
         match row.kind {
             TypeKind::Number => Value::Number((n % 997) as f64),
+            TypeKind::Int => Value::Int((n % 997) as i64),
+            TypeKind::Float => Value::Float((n % 997) as f64),
             TypeKind::Bool => Value::Bool(n % 3 == 0),
             // An enum's members are its fields: one of them.
             TypeKind::String if !row.fields.is_empty() => {

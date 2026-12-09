@@ -1073,18 +1073,24 @@ fn android_manifest_declares_the_kotlin_delivery_receiver_unexported() {
 fn android_destroy_cancels_every_posted_tag_and_fences_in_flight_alarms() {
     let kotlin = include_str!("../android/ExactNotifications.kt");
 
-    // destroy() sweeps visible notifications for scheduled and delivered tags alike, after the
-    // fence is cleared and including tags an earlier process left fenced.
+    // destroy() sweeps visible notifications for every recorded post and fenced tag, after the
+    // fence is cleared and including tags an earlier process left fenced or posted.
     let destroy = body_of(kotlin, "    fun destroy() {", "    ");
-    assert!(destroy.contains("val tags = scheduledAlarms.keys + deliveredTags"));
     let monitor = position(destroy, "synchronized(prefs) {");
     let fence = position(
         destroy,
         "prefs.edit().apply { fenced.forEach { remove(it) } }.commit()",
     );
-    let sweep = position(destroy, "for (tag in tagsToCancel + fenced)");
+    let shown = position(
+        destroy,
+        "posted.edit().apply {\n                    shown.forEach { remove(it) }\n                    remove(counterKey)\n                }.commit()",
+    );
+    let sweep = position(
+        destroy,
+        "for (tag in fenced + shown + groupKey(sessionId, generation))",
+    );
     assert!(destroy.contains("it.startsWith(sessionPrefix)"));
-    assert!(monitor < fence && fence < sweep);
+    assert!(monitor < fence && fence < shown && shown < sweep);
     assert!(sweep < position(destroy, "alarmManager.cancel(pending)"));
 
     // Each alarm carries a fresh token stored before the alarm is set.
@@ -1104,10 +1110,7 @@ fn android_destroy_cancels_every_posted_tag_and_fences_in_flight_alarms() {
     let cancel = body_of(kotlin, "    fun cancelLocal(id: String) {", "    ");
     let monitor = position(cancel, "synchronized(fence) {");
     let cleared = position(cancel, "fence.edit().remove(tag).commit()");
-    assert!(
-        monitor < cleared
-            && cleared < position(cancel, "NotificationManagerCompat.from(context).cancel(tag")
-    );
+    assert!(monitor < cleared && cleared < position(cancel, "notifications.cancel(tag"));
 
     // The receiver's final token check and its post hold the same monitor, so a cancel or
     // destroy() that returned has either swept the post or fenced it out. The behaviour is
@@ -1121,7 +1124,7 @@ fn android_destroy_cancels_every_posted_tag_and_fences_in_flight_alarms() {
         );
     let notify = position(
         receive,
-        "NotificationManagerCompat.from(context).notify(tag, requestCode, notification)",
+        "postGrouped(\n                context, tag, notification, sessionId, generation, channelId, tapActivity, javaClass,",
     );
     assert!(monitor < check && check < notify);
     assert!(kotlin.contains("getSharedPreferences(LIVE_ALARMS_PREFS, Context.MODE_PRIVATE)"));

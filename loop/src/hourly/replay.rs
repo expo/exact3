@@ -1,4 +1,5 @@
-use super::{artifact_key, compilation_job, early_row, jobs_with_timings, product_phase, unit_for};
+use super::layout::early_rows;
+use super::{artifact_key, compilation_job, jobs_with_timings, product_phase, unit_for};
 use super::{schedule, timings, Command};
 use crate::units::Units;
 use crate::work::Work;
@@ -152,13 +153,13 @@ impl Projection {
         rows: &[&timings::Timing],
     ) -> (Vec<bool>, [Self; 2]) {
         let mut jobs = jobs_with_timings(units, commands, timings);
-        let mut early = Vec::with_capacity(jobs.len());
+        let early = early_rows(units, commands, &mut jobs);
         let mut seconds = Vec::with_capacity(jobs.len());
         let (mut compile, mut measured_compile) = (0.0, 0.0);
-        for ((command, job), timing) in commands.iter().zip(&mut jobs).zip(rows) {
+        for (((command, job), timing), &starts_early) in
+            commands.iter().zip(&mut jobs).zip(rows).zip(&early)
+        {
             let unit = unit_for(units, command);
-            let starts_early = early_row(units, command, job);
-            early.push(starts_early);
             if !starts_early
                 && !unit.is_some_and(|u| product_phase(u) || u.workspaces.check.is_some())
                 && artifact_key(unit, unit.map_or(command.command.as_str(), |u| &u.check)).is_some()

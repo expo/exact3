@@ -9,8 +9,8 @@ use exact_session::client::Client;
 use support::{app, list, Scratch, Stub};
 
 /// The notes app's engine under the session identity `id`.
-fn notes(id: u64) -> Result<exact_engine_interim::Interim, String> {
-    exact_engine_interim::Interim::new(&app().join("app.contract"), id)
+fn notes(id: u64) -> Result<exact_core_engine::CoreEngine, String> {
+    exact_core_engine::CoreEngine::from_app(&app().join("app.contract"), id)
 }
 
 const WHY_APP: &str = r#"
@@ -45,7 +45,7 @@ fn why_session(scratch: &Scratch) -> std::path::PathBuf {
     let path = scratch.0.join("app.contract");
     std::fs::write(&path, WHY_APP).unwrap();
     scratch.start_with("session", move || {
-        exact_engine_interim::Interim::new(&path, 7)
+        exact_core_engine::CoreEngine::from_app(&path, 7)
     })
 }
 
@@ -239,12 +239,13 @@ fn why_spellings_leave_a_posted_press_for_run() {
 
 #[test]
 fn why_reaches_an_abandoned_request_without_a_source_map() {
-    use exact_engine_api::{Metrics, Platform};
-    use exact_engine_interim::{Interim, Links, DEFAULT_VIEWPORT};
+    use exact_core_engine::{CoreEngine, HostInputs};
+    use exact_engine_api::{Metrics, DEFAULT_VIEWPORT};
 
     struct Fixed;
-    impl Platform for Fixed {
-        fn measure(&self, _: &str, size: f32, _: f32) -> Metrics {
+    impl exact_scene::text::StyledPlatform for Fixed {
+        fn measure(&self, request: &exact_scene::text::Measurement<'_>) -> Metrics {
+            let size = request.runs.first().map_or(16., |r| r.style.font_size);
             Metrics {
                 width: 40.,
                 height: size,
@@ -256,7 +257,17 @@ fn why_reaches_an_abandoned_request_without_a_source_map() {
     let scratch = Scratch::new("why-without-source-map");
     let plan = contract::compile(WHY_APP).unwrap().encode();
     let dir = scratch.start_with("session", move || {
-        Interim::from_plan(&plan, 7, Box::new(Fixed), DEFAULT_VIEWPORT, Links::ALL)
+        let decoded = exact_plan::Plan::decode(&plan).map_err(|e| format!("{e:?}"))?;
+        CoreEngine::new_origin(
+            decoded,
+            7,
+            HostInputs {
+                viewport: DEFAULT_VIEWPORT,
+                platform: Box::new(Fixed),
+                column: exact_core_plan::StyleColumn::Web,
+            },
+            false,
+        )
     });
     let mut client = Client::connect(&dir).unwrap();
     let old = abandon_first_release(&mut client);

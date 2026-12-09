@@ -1,8 +1,0 @@
-check = "cargo test -p exact-pkg-compose"
-measured_ms = 407
-budget_ms = 900
-readings_ms = [407, 400, 402, 398, 396]
-
-gate = true
-
-package = "exact-pkg-compose"

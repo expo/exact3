@@ -12,15 +12,18 @@ pub(crate) struct Uniform {
     pub shader: fn(&mut String),
     pub write: Write,
 }
+
+#[allow(dead_code)]
+pub(crate) fn splice_time(source: &mut String) {
+    *source = exact_game_core::data::replacen(source, ">,\n}", ">,\n    time: vec4u,\n}", 1);
+}
+
 impl Registrar<'_> {
     /// Exposes `exact_globals.time`: displayed tick low/high, phase byte, and zero.
     /// Repeated requests share one uniform; producers that never ask keep their shader.
     pub fn displayed_tick(&mut self) {
         self.registered.time = Some(&Uniform {
-            shader: |source| {
-                *source =
-                    exact_game_core::data::replacen(source, ">,\n}", ">,\n    time: vec4u,\n}", 1);
-            },
+            shader: splice_time,
             write: |gpu, writer, tick, phase, base| {
                 let mut globals = [0; GLOBALS_BYTES as usize + 16];
                 globals[..GLOBALS_BYTES as usize].copy_from_slice(base);

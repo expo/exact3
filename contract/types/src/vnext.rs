@@ -37,8 +37,10 @@ pub(crate) fn check_children(file: &File, types: &mut Types, sink: &mut Sink) {
             .any(|r| !contract_syntax::inline::reads_device(r));
         // A host's source has one answer for the app; a row per use would
         // ask it once for each instance.
+        // A device fact's value is the same for every instance, gated or
+        // not; a gated one's request row is its instance's own.
         let host = (c.resources.iter()).find(|r| {
-            !contract_syntax::inline::reads_device(r) && exact_plan::host_owned_source(&r.source)
+            !contract_syntax::inline::device_fact(r) && exact_plan::host_owned_source(&r.source)
         });
         if let Some(r) = host.filter(|_| !is_route_comp) {
             let root = &file.components[0].name;
@@ -138,7 +140,9 @@ pub(crate) fn check_root(
         }
     }
     let scope = types.component_scope(&expanded.root, &types.components[0]);
-    routes::check_route_guards(file, &scope, types, sink);
+    crate::enums::as_written(types, |types| {
+        routes::check_route_guards(file, &scope, types, sink)
+    });
     let root = &file.components[0];
     uses::check_uses(&root.view, &scope, types, file, sink);
     for b in &root.provides {

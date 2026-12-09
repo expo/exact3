@@ -8,6 +8,7 @@ done
 builds = "Cargo builds the executor and its embedded Vulkan corpus shaders."
 exclusive = ["build-directory"]
 gate = false
+daily = true
 platform = "linux"
 paths = ["gpu/vulkan", "gpu/device", "gpu/bake", "gpu/manifest", "gpu/web/fixture"]
 requires = ["vulkaninfo --summary | grep -q VK_EXT_headless_surface", "vulkaninfo --summary | grep -q VK_LAYER_KHRONOS_validation", '''"${EXACT_SPIRV_VAL:-spirv-val}" --version | grep -q '^SPIRV-Tools v2025[.]1 '''']

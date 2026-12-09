@@ -49,7 +49,6 @@ export const places = {
   'trials/compare bin:exact-game-compare': { 'compare-cubes': 'compare-cubes',
     'compare-simulation': '', 'forest-simulation': '' },
   'trials/compare/browser cdylib': { 'compare-browser': 'compare-browser' },
-  'trials/cells example:cells_digest': { cells: '' },
 };
 // Targets of game packages that build no game: schemas, digests, drives and probes.
 export const notGames = ['fixtures/arena-shooter example:arena_pins', 'fixtures/arena-shooter example:arena_pins_wasm',
@@ -78,14 +77,13 @@ export const notGames = ['fixtures/arena-shooter example:arena_pins', 'fixtures/
   'web cdylib', 'web/fixture example:kept', 'web/fixture example:refusal_probes',
   'web/fixture example:schema', 'web/sounding example:kept', 'web/sounding example:rollback',
   'web/sounding example:schema', 'web/sounding example:sounds',
-  'trials/cells example:cells_digest_wasm', 'trials/cells example:measure',
   'trials/compare/browser example:arguments'];
 // Engine and tool packages: their examples and binaries are pages of their own checks.
 export const engine = ['../android/shell', '../apple/world', 'fixtures/chronobounce', '2d', '3d', 'android', 'android/surface', 'asset', 'asset-bake', 'audio', 'audio/web', 'bench', 'camera',
-  'clips', 'clips/indexed', 'clusters', 'collide', 'collide/rigid', 'core', 'data', 'derive', 'durable', 'foresight', 'fx', 'host', 'hosted', 'id-pass', 'input', 'kinematic', 'math',
-  'mesh', 'mount', 'music', 'native/pictures', 'nav', 'net', 'physics/2d', 'physics/3d', 'physics/core', 'physics/heightfields', 'physics/hulls', 'physics/sources', 'player', 'playtest', 'post', 'render-core', 'replay',
-  'replay/page', 'save-check', 'scenario', 'scene', 'scene-text', 'session', 'sound', 'spatial',
-  'steer', 'store', 'tiles', 'tools/gpu-census', 'upscale', 'web/pictures', 'web/sound', 'web/store'];
+  'clips', 'clips/indexed', 'collide', 'collide/rigid', 'core', 'data', 'derive', 'durable', 'foresight', 'fx', 'host', 'hosted', 'id-pass', 'input', 'kinematic', 'math',
+  'mesh', 'mount', 'music', 'native/pictures', 'physics/2d', 'physics/3d', 'physics/core', 'physics/heightfields', 'physics/hulls', 'physics/sources', 'player', 'playtest', 'post', 'render-core', 'replay',
+  'save-check', 'scenario', 'scene', 'scene-text', 'session', 'sound', 'spatial',
+  'steer', 'store', 'tiles', 'tools/gpu-census', 'web/pictures', 'web/sound', 'web/store'];
 
 
 /** Each census case's games, from `cargo metadata` of the game workspace at `root`. */

@@ -56,7 +56,7 @@ fn a_slow_build_is_outside_the_fast_test_budget() {
 
 #[test]
 fn compile_only_prepare_uses_the_shared_build_allowance() {
-    let prepare = "env RUSTFLAGS='--cfg exact_native --cfg exact_typography --cfg exact_canvas_draw' cargo test -p exact-engine-interim -p exact-engine-api --lib --test field_input --test completions --no-run";
+    let prepare = "env RUSTFLAGS='--cfg exact_native --cfg exact_typography --cfg exact_canvas_draw' cargo test -p exact-engine-api --test completions --no-run";
     for (build_limit_ms, should_pass) in [(180_000, true), (120_000, false)] {
         let repo = Repo::new();
         repo.write_units(&format!(

@@ -58,12 +58,18 @@ pub fn lifted(name: &str, n: u32) -> String {
 /// app data and open no request, the same for every instance.
 pub const DEVICE_FACTS: &[&str] = &["exactViewport", "exactPage"];
 
-/// Whether `r` reads a device fact, as a child may declare.
-pub fn reads_device(r: &ResourceDecl) -> bool {
+/// Whether `r` reads a device fact, gated or not, as a child may declare.
+pub fn device_fact(r: &ResourceDecl) -> bool {
     DEVICE_FACTS.contains(&r.source.as_str())
         && r.args.is_empty()
         && r.placeholder.is_none()
         && r.each.is_none()
+}
+
+/// Whether `r` reads an ungated device fact, which every instance shares.
+/// A gated one is its instance's own: its gate reads the instance's props.
+pub fn reads_device(r: &ResourceDecl) -> bool {
+    device_fact(r) && r.gate.is_none()
 }
 
 /// The root's name for child `component`'s device-fact resource `name`:
@@ -105,6 +111,9 @@ pub struct Expanded {
     /// Each component-owned resource lifted into `root.resources` (LLP
     /// 1191 S4b), with the use that owns it.
     pub owned: Vec<OwnedRow>,
+    /// Each component-owned resource and mutation, by its root name: the
+    /// region arm its use sits in (or none) and the instance that declares it.
+    pub requests: BTreeMap<String, (Owner, u32)>,
     /// The `root.states` owned by an instance outside every region that
     /// start with the root's own, before boot settlement: those a
     /// component-owned resource's arguments or gate read, which that
@@ -458,6 +467,7 @@ fn expand_prepared(
         fill: None,
         arms: Vec::new(),
         gates: Vec::new(),
+        binders: Vec::new(),
         tabs: false,
         next_tag: 1,
         region_instances: BTreeMap::new(),
@@ -467,6 +477,7 @@ fn expand_prepared(
         extra_resources: Vec::new(),
         extra_mutations: Vec::new(),
         owned: Vec::new(),
+        requests: BTreeMap::new(),
         route_entry: None,
         instance: 0,
         capture_callers,
@@ -533,6 +544,7 @@ fn expand_prepared(
         state_instances,
         action_instances,
         owned: ctx.owned,
+        requests: ctx.requests,
         early,
     };
     (expanded, errors)
@@ -562,9 +574,12 @@ struct Ctx<'a> {
     /// The region arms enclosing the current site, outermost first.
     arms: Vec<Owner>,
     /// Beside `arms`, what shows each arm, read in the root's scope: an
-    /// `if`'s condition or its negation. `None` for a row, a `match` arm or a
-    /// tab panel, whose showing no root expression states.
+    /// `if`'s condition or its negation, or a view `match` arm's pattern
+    /// ([`vnext::inline_match_arms`]). `None` for a row, an optional `match`
+    /// arm or a tab panel, whose showing no root expression states.
     gates: Vec<Option<Expr>>,
+    /// The names the enclosing view `match` arms bind.
+    binders: Vec<String>,
     /// Whether the current site lies between a navigation root and its
     /// routes, where a `tabpanel` is a tab built when first selected.
     tabs: bool,
@@ -584,6 +599,8 @@ struct Ctx<'a> {
     extra_mutations: Vec<MutationDecl>,
     /// The component-owned resources among `extra_resources`.
     owned: Vec<OwnedRow>,
+    /// `Expanded::requests`.
+    requests: BTreeMap<String, (Owner, u32)>,
     /// Active declarative route arm `(route_name, entry_var)` when inlining
     /// inside an expanded `outlet` branch.
     route_entry: Option<(String, String)>,
@@ -701,6 +718,86 @@ fn inline_fill(
 }
 
 #[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn inline_element(
+    tag: &str,
+    positional: &[Expr],
+    attrs: &[Attr],
+    children: &[Node],
+    span: crate::Span,
+    subst: &mut Subst<'_, Expr>,
+    ctx: &mut Ctx<'_>,
+    out: &mut Vec<Node>,
+) -> Result<(), SyntaxError> {
+    let attrs: Vec<Attr> = attrs
+        .iter()
+        .map(|a| Attr {
+            name: a.name.clone(),
+            value: map_attr_value(a, |e| subst_expr(e, subst)),
+            span: a.span,
+            written: a.written,
+        })
+        .collect();
+    let has = |name: &str| attrs.iter().any(|a| a.name == name);
+    // A literal through the type ascriptions typed expansion
+    // puts on a prop's argument (`expand_typed`), so both
+    // expansions make the same arm.
+    fn literal(mut e: &Expr) -> &Expr {
+        while let Expr::Typed(inner, _, _) = e {
+            e = inner;
+        }
+        e
+    }
+    // A virtualized list that is a panel waits whole
+    // (`exact_runner::instance::panel_sites`); its one `for`
+    // already owns its rows' state, and must stay its one child.
+    let panel = ctx.tabs
+        && !children.is_empty()
+        && attrs.iter().any(|a| {
+            a.name == "role" && matches!(literal(&a.value), Expr::Str(r, _) if r == "tabpanel")
+        })
+        && attrs
+            .iter()
+            .all(|a| a.name != "virtualized" || matches!(literal(&a.value), Expr::Bool(false, _)));
+    let tabs = ctx.tabs;
+    if has("navigationKey") {
+        ctx.tabs = has("navigationBack");
+    }
+    // @ref LLP 1075.003 §9.14 — a tab panel's contents are made
+    // when its tab is first selected: they are one arm, which
+    // owns the state of the children used in it, as an `if`'s
+    // arm does, so that state starts when the tab is built.
+    let children = if panel {
+        let tag = ctx.tag();
+        let then = ctx.in_arm(tag, 0, None, |ctx| inline_nodes(children, subst, ctx));
+        then.map(|then| {
+            vec![Node::When {
+                tag,
+                cond: Expr::Bool(true, span),
+                then,
+                otherwise: Vec::new(),
+                span,
+            }]
+        })
+    } else {
+        inline_nodes(children, subst, ctx)
+    };
+    ctx.tabs = tabs;
+    out.push(Node::Element {
+        tag: tag.to_owned(),
+        positional: positional
+            .iter()
+            .map(|e| map_positional(tag, e, |e| subst_expr(e, subst)))
+            .collect(),
+        attrs,
+        children: children?,
+        span,
+        instance: ctx.instance,
+    });
+    Ok(())
+}
+
+#[inline(never)]
 fn inline_when(
     cond: &Expr,
     then: &[Node],
@@ -714,15 +811,19 @@ fn inline_when(
     let prev_route = routes::route_arm_match(cond).map(|m| ctx.route_entry.replace(m));
     let cond = subst_expr(cond, subst);
     let negated = Expr::Unary(crate::ast::UnOp::Not, Box::new(cond.clone()), span);
-    let then = ctx.in_arm(tag, 0, Some(cond.clone()), |ctx| {
-        inline_nodes(then, subst, ctx)
-    });
+    ctx.arms.push(Owner::Arm { tag, arm: 0 });
+    ctx.gates.push(Some(cond.clone()));
+    let then = inline_nodes(then, subst, ctx);
+    ctx.gates.pop();
+    ctx.arms.pop();
     if let Some(prev) = prev_route {
         ctx.route_entry = prev;
     }
-    let otherwise = ctx.in_arm(tag, 1, Some(negated), |ctx| {
-        inline_nodes(otherwise, subst, ctx)
-    });
+    ctx.arms.push(Owner::Arm { tag, arm: 1 });
+    ctx.gates.push(Some(negated));
+    let otherwise = inline_nodes(otherwise, subst, ctx);
+    ctx.gates.pop();
+    ctx.arms.pop();
     out.push(Node::When {
         tag,
         cond,
@@ -848,74 +949,9 @@ fn inline_nodes(
                 children,
                 span,
                 ..
-            } => {
-                let attrs: Vec<Attr> = attrs
-                    .iter()
-                    .map(|a| Attr {
-                        name: a.name.clone(),
-                        value: map_attr_value(a, |e| subst_expr(e, subst)),
-                        span: a.span,
-                        written: a.written,
-                    })
-                    .collect();
-                let has = |name: &str| attrs.iter().any(|a| a.name == name);
-                // A literal through the type ascriptions typed expansion
-                // puts on a prop's argument (`expand_typed`), so both
-                // expansions make the same arm.
-                fn literal(mut e: &Expr) -> &Expr {
-                    while let Expr::Typed(inner, _, _) = e {
-                        e = inner;
-                    }
-                    e
-                }
-                // A virtualized list that is a panel waits whole
-                // (`exact_runner::instance::panel_sites`); its one `for`
-                // already owns its rows' state, and must stay its one child.
-                let panel = ctx.tabs
-                    && !children.is_empty()
-                    && attrs.iter().any(|a| {
-                        a.name == "role"
-                            && matches!(literal(&a.value), Expr::Str(r, _) if r == "tabpanel")
-                    })
-                    && attrs.iter().all(|a| {
-                        a.name != "virtualized" || matches!(literal(&a.value), Expr::Bool(false, _))
-                    });
-                let tabs = ctx.tabs;
-                if has("navigationKey") {
-                    ctx.tabs = has("navigationBack");
-                }
-                // @ref LLP 1075.003 §9.14 — a tab panel's contents are made
-                // when its tab is first selected: they are one arm, which
-                // owns the state of the children used in it, as an `if`'s
-                // arm does, so that state starts when the tab is built.
-                let children = if panel {
-                    let tag = ctx.tag();
-                    let then = ctx.in_arm(tag, 0, None, |ctx| inline_nodes(children, subst, ctx));
-                    then.map(|then| {
-                        vec![Node::When {
-                            tag,
-                            cond: Expr::Bool(true, *span),
-                            then,
-                            otherwise: Vec::new(),
-                            span: *span,
-                        }]
-                    })
-                } else {
-                    inline_nodes(children, subst, ctx)
-                };
-                ctx.tabs = tabs;
-                out.push(Node::Element {
-                    tag: tag.clone(),
-                    positional: positional
-                        .iter()
-                        .map(|e| map_positional(tag, e, |e| subst_expr(e, subst)))
-                        .collect(),
-                    attrs,
-                    children: children?,
-                    span: *span,
-                    instance: ctx.instance,
-                })
-            }
+            } => inline_element(
+                tag, positional, attrs, children, *span, subst, ctx, &mut out,
+            )?,
             Node::When {
                 cond,
                 then,

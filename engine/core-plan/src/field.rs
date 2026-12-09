@@ -54,6 +54,9 @@ pub(super) fn publish<const SELECT: u32>(
             }
             None
         }
+        Some(Value::Option(None)) if matches!(field, Field::Style(..) | Field::Border { .. }) => {
+            None
+        }
         Some(Value::Bool(b)) => Some(Operand::Bool(*b)),
         Some(Value::Number(n)) => Some(Operand::Number(*n)),
         Some(v) => Some(Operand::Text(v.as_str().ok_or(CoreFault::TypeMismatch)?)),

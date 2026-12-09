@@ -287,9 +287,9 @@ pub(crate) struct Lowerer<'a> {
     /// Each font file whose faces' weights `declare_fonts` read from it, as
     /// it was then (the design server's write check, `theme::rows`).
     font_files: Vec<theme::rows::FontFile>,
-    /// How many `fn` bodies are being expanded right now (a guard; the type
-    /// pass already refuses a cycle).
-    pub fn_depth: u32,
+    /// Inline `fn` expansion depth and work budget (the type pass refuses a
+    /// cycle).
+    pub fn_budget: expr::FnBudget,
     /// Tags' fixed row values already built (`Lowerer::fixed`).
     fixed: BTreeMap<(bool, &'static str), Code>,
     /// Refusals so far: an element or attribute that fails is recorded and
@@ -412,7 +412,7 @@ fn lower_with_sites(
         b: PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, compiler_identity()),
         theme: Vec::new(),
         inherited_dials: Vec::new(),
-        sites: capture.is_mapped().then(|| Sites::declared(file, full_ex, capture)),
+        sites: capture.is_mapped().then(|| Sites::declared(file, ex, capture)),
         text_styles,
         origin: origin.map(|origin| &mut origin.state),
         types,
@@ -448,7 +448,7 @@ fn lower_with_sites(
             .zip(&shared)
             .map(|(f, body)| (f.name.as_str(), (f, body)))
             .collect(),
-        fn_depth: 0,
+        fn_budget: expr::FnBudget::default(),
         svg_depth: 0,
         in_dl_group: false,
         element_children: false,
@@ -507,8 +507,9 @@ fn lower_with_sites(
                 Profile::Terminal => "terminal",
                 Profile::Web => "gui",
             }
-            .into(); #[cfg(exact_layout_trial)] layout_trial::finish(&mut plan, asset_root).map_err(|message| LowerError { id: "lower-layout-trial", message, span: root.span })?;
+            .into();
             l.selection_program(&plan, file)?;
+            if let Some(sites) = &l.sites { sites.check_regions(plan.regions.len(), root.span)?; }
             Ok((plan, l.sites))
         }
         Err(fatal) => Err(error::merge_refusals(
@@ -781,7 +782,7 @@ fn lower_body<'a>(
     }
     l.host_transforms = tags::host_transform_recipients(l, view);
     if let Some((called_comps, eligible)) = compiled {
-        l.declare_component_defs(called_comps, eligible, &full_ex.instances)?;
+        l.declare_component_defs(called_comps, eligible, &ex.instances)?;
     }
     l.nodes(view, None, None, &scope, 0, None)?;
     if !l.errors.is_empty() {
@@ -1481,6 +1482,3 @@ impl<'a> Lowerer<'a> {
         Ok(())
     }
 }
-/// The isolated defaults preparation; absent from ordinary builds.
-#[cfg(exact_layout_trial)]
-pub mod layout_trial;

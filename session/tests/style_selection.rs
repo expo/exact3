@@ -3,8 +3,8 @@
 #[path = "style_selection/conditional_attribute_selection.rs"]
 mod conditional_attribute_selection;
 mod support;
+use exact_core_engine::{Compiled, CoreEngine};
 use exact_engine_api::{Answered, Engine, Event, Question, Verdict};
-use exact_engine_interim::Interim;
 use exact_style::StyleRead;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -85,7 +85,7 @@ fn declaration_range(line: u64, reason: &str) -> Value {
         + col;
     json!({"file":file,"start":start,"end":start+declaration.len(),"line":line,"col":col+1,"end_line":line,"end_col":col+1+declaration.len()})
 }
-fn node(e: &mut Interim, id: &str) -> u32 {
+fn node(e: &mut CoreEngine, id: &str) -> u32 {
     let Answered::Node(Some(n)) = e.sync(Question::Find { test_id: id.into() }).unwrap() else {
         panic!("missing {id}")
     };
@@ -95,7 +95,7 @@ fn node(e: &mut Interim, id: &str) -> u32 {
 fn selected_declarations_follow_each_engine_revision() {
     let scratch = support::Scratch::new("selection-engine");
     fixture(&scratch.0);
-    let mut e = Interim::new(&scratch.0.join("app.contract"), 1).unwrap();
+    let mut e = CoreEngine::from_app(&scratch.0.join("app.contract"), 1).unwrap();
     e.open("/").unwrap();
 
     for revision in 0..2 {
@@ -122,7 +122,7 @@ fn seeded_losing_declaration_is_refused_through_the_real_reader() {
     let scratch = support::Scratch::new("selection-loser");
     fixture(&scratch.0);
     let path = scratch.0.join("app.contract");
-    let mut engine = Interim::new(&path, 1).unwrap();
+    let mut engine = CoreEngine::from_app(&path, 1).unwrap();
     engine.open("/").unwrap();
     let n = node(&mut engine, "conditional");
     let (plan, map) = contract::compile_path_mapped(&path).unwrap();
@@ -292,7 +292,7 @@ fn selections_use_row_frames_and_leave_an_absent_class_at_its_default() {
     let scratch = support::Scratch::new("selection-frames");
     let source="style Yes\n  opacity=0.4\nstyle No\n  opacity=0.4\nstyle Empty\n  direction=\"ltr\"\ncomponent App\n  state items = [false, true]\n  view\n    column\n      for item in items key=item\n        text \"same\" class=(item ? Yes : No) testId=`row-${item}`\n        text \"fallback\" class=(item ? Yes : Empty) testId=`fallback-${item}`\n";
     std::fs::write(scratch.0.join("app.contract"), source).unwrap();
-    let mut engine = Interim::new(&scratch.0.join("app.contract"), 1).unwrap();
+    let mut engine = CoreEngine::from_app(&scratch.0.join("app.contract"), 1).unwrap();
     engine.open("/").unwrap();
     for flag in [false, true] {
         for prefix in ["row", "fallback"] {
@@ -376,10 +376,10 @@ fn development_choices_keep_condition_and_mode_setting_ranges_out_of_the_plan() 
 #[test]
 fn wall_cost_of_one_notes_why_read() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/notes/app.contract");
-    let compiled = exact_engine_interim::Compiled::new(&app).unwrap();
+    let compiled = Compiled::new(&app).unwrap();
     let mut samples = vec![];
     for _ in 0..7 {
-        let mut engine = Interim::compiled(&compiled, 1).unwrap();
+        let mut engine = CoreEngine::compiled(&compiled, 1).unwrap();
         engine.open("/").unwrap();
         let node = engine.scene()[0].node.unwrap();
         let start = std::time::Instant::now();
@@ -396,17 +396,18 @@ fn every_mounted_style_writer_in_the_selection_trace_has_a_record() {
     fixture(&scratch.0);
     let (plan, map) = contract::compile_path_mapped(&scratch.0.join("app.contract")).unwrap();
     let bytes = map.selection_table(&plan.encode(), &scratch.0).unwrap();
-    let mut engine = Interim::new(&scratch.0.join("app.contract"), 1).unwrap();
+    let mut engine = CoreEngine::from_app(&scratch.0.join("app.contract"), 1).unwrap();
     engine.open("/").unwrap();
     let (mut writes, mut selections) = (0, 0);
     for revision in 0..2 {
         let writers = engine
-            .read_development(|runner, plan, _| {
+            .read_snapshot_runner(|runner, plan, _, runner_to_core| {
                 let mut writers = std::collections::BTreeSet::new();
                 for (node, site, _) in runner.sites_all() {
+                    let core_node = runner_to_core.get(&node).copied().unwrap_or(node);
                     for b in plan.node(site).bindings.iter().map(|b| plan.binding(b)) {
                         if b.kind == BindingKind::Style {
-                            writers.insert((node, b.id));
+                            writers.insert((core_node, b.id));
                         }
                     }
                 }
@@ -454,7 +455,7 @@ fn mode_selection_uses_the_nodes_effective_colour_scheme() {
     let scratch = support::Scratch::new("selection-scheme");
     std::fs::write(scratch.0.join("app.contract"),"component App\n  view\n    column -exact-mode=\"tone=hard\"\n      text \"light\" color-scheme=\"light\" color=\"ink\" testId=\"light\"\n      text \"dark\" color-scheme=\"dark\" color=\"ink\" testId=\"dark\"\n").unwrap();
     std::fs::write(scratch.0.join("app.forma"),"forma selection\n\naxes\n  tone = soft | hard under scheme=dark\n\ntheme\n  ink = #111111\n    when tone=hard: light-dark(#111111, #222222)\n").unwrap();
-    let mut engine = Interim::new(&scratch.0.join("app.contract"), 1).unwrap();
+    let mut engine = CoreEngine::from_app(&scratch.0.join("app.contract"), 1).unwrap();
     engine.open("/").unwrap();
     for (id, line) in [("light", 7), ("dark", 8)] {
         let n = node(&mut engine, id);
@@ -478,15 +479,16 @@ fn hourly_runtime_style_writers_on_notes_and_feed() {
         let app = root.join(name);
         let (plan, map) = contract::compile_path_mapped(&app.join("app.contract")).unwrap();
         let bytes = map.selection_table(&plan.encode(), &app).unwrap();
-        let mut engine = Interim::new(&app.join("app.contract"), 1).unwrap();
+        let mut engine = CoreEngine::from_app(&app.join("app.contract"), 1).unwrap();
         engine.open("/").unwrap();
         let writers = engine
-            .read_development(|runner, plan, _| {
+            .read_snapshot_runner(|runner, plan, _, runner_to_core| {
                 let mut writers = std::collections::BTreeSet::new();
                 for (node, site, _) in runner.sites_all() {
+                    let core_node = runner_to_core.get(&node).copied().unwrap_or(node);
                     for b in plan.node(site).bindings.iter().map(|b| plan.binding(b)) {
                         if b.kind == exact_plan::BindingKind::Style {
-                            writers.insert((node, b.id));
+                            writers.insert((core_node, b.id));
                         }
                     }
                 }
@@ -534,7 +536,7 @@ fn seeded_losing_declaration_is_refused_by_the_real_reader() {
     let path = scratch.0.join("app.contract");
     let (plan, map) = contract::compile_path_mapped(&path).unwrap();
     let bytes = map.selection_table(&plan.encode(), &scratch.0).unwrap();
-    let mut engine = Interim::new(&path, 1).unwrap();
+    let mut engine = CoreEngine::from_app(&path, 1).unwrap();
     engine.open("/").unwrap();
     let start = 40 + u32::from_le_bytes(bytes[36..40].try_into().unwrap()) as usize;
     for revision in 0..2 {
@@ -553,7 +555,10 @@ fn seeded_losing_declaration_is_refused_by_the_real_reader() {
                 serde_json::from_slice(&bytes[start..bytes.len() - 32]).unwrap();
             if id == "mode" {
                 let tuple = engine
-                    .read_development(|runner, _, _| Ok(runner.tuple_at(n) as usize))
+                    .read_snapshot_runner(|runner, _, core_to_runner, _| {
+                        let mapped = core_to_runner.get(&n).copied().unwrap_or(n);
+                        Ok(runner.tuple_at(mapped) as usize)
+                    })
                     .unwrap();
                 let token = plan
                     .theme
@@ -564,8 +569,9 @@ fn seeded_losing_declaration_is_refused_by_the_real_reader() {
                 payload["tokens"][&token]["tuples"][tuple][0]["winner"] = json!(loser);
             } else {
                 let key = engine
-                    .read_development(|runner, _, _| {
-                        Ok(((runner.site_of(n).unwrap().0 .0 as u64) << 32)
+                    .read_snapshot_runner(|runner, _, core_to_runner, _| {
+                        let mapped = core_to_runner.get(&n).copied().unwrap_or(n);
+                        Ok(((runner.site_of(mapped).unwrap().0 .0 as u64) << 32)
                             | exact_kernel::StyleId::Opacity as u64)
                     })
                     .unwrap()
@@ -614,7 +620,7 @@ fn a_tag_default_is_not_attributed_to_a_class_or_state_that_did_not_apply() {
     let scratch = support::Scratch::new("selection-tag-default");
     let source = TAG_DEFAULT_SOURCE;
     std::fs::write(scratch.0.join("app.contract"), source).unwrap();
-    let mut engine = Interim::new(&scratch.0.join("app.contract"), 1).unwrap();
+    let mut engine = CoreEngine::from_app(&scratch.0.join("app.contract"), 1).unwrap();
     engine.open("/").unwrap();
     for revision in 0..2 {
         for id in ["state-link", "class-link"] {

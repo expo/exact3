@@ -5,6 +5,7 @@ builds = "The fixed tick traces are built as native executables and as Wasm modu
 exclusive = ["build-directory"]
 
 gate = false
+daily = true
 
 platform = "macos"
 
@@ -12,4 +13,4 @@ requires = ["command -v bun", "arch -x86_64 /usr/bin/true", "test \"$(uname -m)\
 
 paths = ["game/physics", "game/collide", "game/spatial", "game/core", "game/math", "game/data"]
 
-reason = "The pinned planar and spatial traces, fixed and swept, are compared on arm64, x86-64 and Wasm."
+reason = "The pinned planar and spatial traces, fixed and swept, are compared on arm64, x86-64 and Wasm daily, as x86-64 runs under translation."

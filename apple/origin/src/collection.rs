@@ -37,7 +37,7 @@ pub(crate) fn projected(
         .decode(&envelope, Admission::Open)
         .map_err(|error| StartRefused::envelope(&path, error))?;
     let name = plan.declaration().name.clone();
-    let (selected, links) = select_product(selection.select(plan), &name, &path, registry())?;
+    let selected = select_product(selection.select(plan), &name, &path, registry())?;
     let partition = collection_partition(&selected.plan().plan().app_id, &name);
     exact_origin_start::start_reading(
         CollectionPlan::decode,
@@ -56,8 +56,6 @@ pub(crate) fn projected(
         descriptor,
         silent,
         wake,
-        move |launched, selection| {
-            open_styled(selection, session, platform, viewport, links, launched)
-        },
+        move |launched, selection| open_styled(selection, session, platform, viewport, launched),
     )
 }

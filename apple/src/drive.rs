@@ -1,8 +1,10 @@
 //! Development commands carry fixtures in process through the same loader as a transport.
 use super::*;
 use serde_json::{json, Value};
-impl Session {
-    fn drive(&mut self, step: &Value) -> Result<Value, String> {
+
+impl<E: Engine> SessionState<E> {
+    #[doc(hidden)]
+    pub fn drive(&mut self, step: &Value) -> Result<Value, String> {
         if step["inspect"] == true {
             return Ok(json!({"url": self.engine()?.url(), "turns": self.engine()?.turns(0)}));
         }
@@ -26,7 +28,7 @@ impl Session {
         }
         let refusal = if let Some(url) = step["open"].as_str() {
             self.open(url);
-            std::mem::take(&mut self.error)
+            core::mem::take(&mut self.error)
         } else {
             String::new()
         };
@@ -103,10 +105,73 @@ impl Session {
             }
         }
         Ok(
-            json!({"delivery": delivery, "cancelled": cancelled, "refusal": refusal, "url":self.engine()?.url(), "nodes": nodes, "turns": self.engine()?.turns(0)}),
+            json!({"delivery": delivery, "cancelled": cancelled, "refusal": refusal, "url": self.engine()?.url(), "nodes": nodes, "turns": self.engine()?.turns(0)}),
         )
     }
+
+    /// # Safety
+    /// `bytes` is readable for `len` bytes.
+    #[doc(hidden)]
+    pub unsafe fn drive_json(&mut self, bytes: *const u8, len: usize) -> &[u8] {
+        let result = read(bytes, len)
+            .and_then(|s| serde_json::from_str(s).map_err(|e| e.to_string()))
+            .and_then(|step| self.drive(&step));
+        let value = match result {
+            Ok(value) => value.to_string(),
+            Err(error) => json!({"error": error}).to_string(),
+        };
+        self.output(value)
+    }
+
+    #[doc(hidden)]
+    pub fn url_output(&mut self) -> &[u8] {
+        let url = self.engine.as_ref().map_or(String::new(), Engine::url);
+        self.output(url)
+    }
+
+    /// # Safety
+    /// `bytes` is readable for `len` bytes.
+    #[doc(hidden)]
+    pub unsafe fn install_fixtures(&mut self, bytes: *const u8, len: usize) -> bool {
+        use exact_loader::faults::{Action, Row};
+        let r = read(bytes, len)
+            .and_then(|b| serde_json::from_str::<Vec<Value>>(b).map_err(|e| e.to_string()))
+            .and_then(|rows| {
+                let text = |v: &Value, key: &str| {
+                    v[key]
+                        .as_str()
+                        .map(String::from)
+                        .ok_or(format!("fixture needs {key}; rebuild its table"))
+                };
+                let rows = rows
+                    .iter()
+                    .map(|v| {
+                        Ok(Row {
+                            prefix: text(v, "prefix")?,
+                            method: Some(text(v, "method")?),
+                            action: Action::Answer(Reply::Response {
+                                status: 200,
+                                headers: vec![],
+                                body: text(v, "body")?.into_bytes(),
+                            }),
+                            after: 0,
+                            park: false,
+                            times: None,
+                        })
+                    })
+                    .collect::<Result<Vec<_>, String>>()?;
+                self.engine()?.faults = Faults::new(rows)?;
+                self.settle = |e| {
+                    e.settle(0);
+                };
+                let settle = self.settle;
+                settle(self.engine()?);
+                Ok(())
+            });
+        self.record(r)
+    }
 }
+
 /// # Safety
 /// Session is exclusive and bytes readable; output is borrowed until the next drive.
 #[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
@@ -116,26 +181,20 @@ pub unsafe extern "C" fn exact_session_drive(
     len: usize,
     count: *mut usize,
 ) -> *const u8 {
-    let s = &mut *raw.cast::<Session>();
-    let result = read(bytes, len)
-        .and_then(|s| serde_json::from_str(s).map_err(|e| e.to_string()))
-        .and_then(|step| s.drive(&step));
-    s.output = match result {
-        Ok(value) => value.to_string(),
-        Err(error) => json!({"error":error}).to_string(),
-    };
-    *count = s.output.len();
-    s.output.as_ptr()
+    let output = (*raw.cast::<Session>()).drive_json(bytes, len);
+    *count = output.len();
+    output.as_ptr()
 }
+
 /// # Safety
 /// Session is exclusive, len is writable; result is borrowed until the next drive/url.
 #[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
 pub unsafe extern "C" fn exact_session_url(raw: *mut c_void, len: *mut usize) -> *const u8 {
-    let s = &mut *raw.cast::<Session>();
-    s.output = s.engine.as_ref().map_or(String::new(), Engine::url);
-    *len = s.output.len();
-    s.output.as_ptr()
+    let output = (*raw.cast::<Session>()).url_output();
+    *len = output.len();
+    output.as_ptr()
 }
+
 /// # Safety
 /// Session is exclusive and bytes readable for len. Install fixtures before carrying work.
 #[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
@@ -144,43 +203,7 @@ pub unsafe extern "C" fn exact_session_fixtures(
     bytes: *const u8,
     len: usize,
 ) -> bool {
-    use exact_loader::faults::{Action, Row};
-    let s = &mut *raw.cast::<Session>();
-    let r = read(bytes, len)
-        .and_then(|b| serde_json::from_str::<Vec<Value>>(b).map_err(|e| e.to_string()))
-        .and_then(|rows| {
-            let text = |v: &Value, key: &str| {
-                v[key]
-                    .as_str()
-                    .map(String::from)
-                    .ok_or(format!("fixture needs {key}; rebuild its table"))
-            };
-            let rows = rows
-                .iter()
-                .map(|v| {
-                    Ok(Row {
-                        prefix: text(v, "prefix")?,
-                        method: Some(text(v, "method")?),
-                        action: Action::Answer(Reply::Response {
-                            status: 200,
-                            headers: vec![],
-                            body: text(v, "body")?.into_bytes(),
-                        }),
-                        after: 0,
-                        park: false,
-                        times: None,
-                    })
-                })
-                .collect::<Result<Vec<_>, String>>()?;
-            s.engine()?.faults = Faults::new(rows)?;
-            s.settle = |e| {
-                e.settle(0);
-            };
-            let settle = s.settle;
-            settle(s.engine()?);
-            Ok(())
-        });
-    s.record(r)
+    (*raw.cast::<Session>()).install_fixtures(bytes, len)
 }
 
 /// # Safety
@@ -197,4 +220,59 @@ pub unsafe extern "C" fn exact_session_development_sites(
             .development_sites(slice::from_raw_parts(bytes, len))
     });
     s.record(result)
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! drive_entries {
+    ($prefix:literal, $engine:ty) => {
+        /// # Safety
+        /// Session is exclusive and bytes readable; output is borrowed until the next drive.
+        #[export_name = concat!($prefix, "drive")]
+        pub unsafe extern "C" fn exact_session_drive(
+            raw: *mut c_void,
+            bytes: *const u8,
+            len: usize,
+            count: *mut usize,
+        ) -> *const u8 {
+            let output =
+                (*raw.cast::<$crate::captured_session::Session<$engine>>()).drive_json(bytes, len);
+            *count = output.len();
+            output.as_ptr()
+        }
+        /// # Safety
+        /// Session is exclusive, len is writable; result is borrowed until the next drive/url.
+        #[export_name = concat!($prefix, "url")]
+        pub unsafe extern "C" fn exact_session_url(raw: *mut c_void, len: *mut usize) -> *const u8 {
+            let output = (*raw.cast::<$crate::captured_session::Session<$engine>>()).url_output();
+            *len = output.len();
+            output.as_ptr()
+        }
+        /// # Safety
+        /// Session is exclusive and bytes readable for len. Install fixtures before carrying work.
+        #[export_name = concat!($prefix, "fixtures")]
+        pub unsafe extern "C" fn exact_session_fixtures(
+            raw: *mut c_void,
+            bytes: *const u8,
+            len: usize,
+        ) -> bool {
+            (*raw.cast::<$crate::captured_session::Session<$engine>>()).install_fixtures(bytes, len)
+        }
+
+        /// # Safety
+        /// Session is exclusive and the development table is readable for len.
+        #[export_name = concat!($prefix, "development_sites")]
+        pub unsafe extern "C" fn exact_session_development_sites(
+            raw: *mut c_void,
+            bytes: *const u8,
+            len: usize,
+        ) -> bool {
+            let s = &mut *raw.cast::<$crate::captured_session::Session<$engine>>();
+            let result = s.engine().and_then(|e| {
+                e.engine
+                    .development_sites(slice::from_raw_parts(bytes, len))
+            });
+            s.record(result)
+        }
+    };
 }

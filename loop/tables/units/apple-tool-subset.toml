@@ -32,7 +32,6 @@ paths = [
     "apps/hello",
     "apps/notes",
     "apps/product-tabs",
-    "engine/interim/src/lib.rs",
     "kernel/tables/schema.json",
     "runner/src/runner/links.rs",
     "scene/tables/scene.json",

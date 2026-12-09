@@ -120,12 +120,17 @@ impl ObservedNode {
 
 /// Every fragment field a parent solver can observe from a child's layout or measure answer.
 pub(crate) fn parent_summary_eq(style: &BoxStyle, a: &Fragment, b: &Fragment) -> bool {
+    let edges_observable = style.leaf_sizing == LeafSizing::Button
+        || (style.display == Display::Block
+            && style.overflow[0] == Overflow::Visible
+            && style.overflow[1] == Overflow::Visible)
+        || a.break_token.is_some()
+        || b.break_token.is_some();
     a.index == b.index
         && a.size == b.size
         && a.overflow_for_parent(style) == b.overflow_for_parent(style)
         && a.baselines == b.baselines
-        && a.padding == b.padding
-        && a.border == b.border
+        && (!edges_observable || (a.padding == b.padding && a.border == b.border))
         && a.bfc_block_offset == b.bfc_block_offset
         && a.self_collapsing == b.self_collapsing
         && a.end_margin_strut == b.end_margin_strut
@@ -148,6 +153,21 @@ impl<T: LayoutTree> LayoutJob<T> {
         answer: FrameAnswer,
         node_run: Option<u64>,
     ) {
+        self.record_observation_inner(caller, node, solver, kind, answer, node_run, false);
+    }
+
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn record_observation_inner(
+        &mut self,
+        caller: Option<(NodeKey, Solver, Epoch, u64)>,
+        node: NodeKey,
+        solver: Solver,
+        kind: CacheInput,
+        answer: FrameAnswer,
+        node_run: Option<u64>,
+        force_ineligible: bool,
+    ) {
         if node.is_anonymous_text() {
             return;
         }
@@ -156,18 +176,21 @@ impl<T: LayoutTree> LayoutJob<T> {
                 return;
             }
         }
+        let style_ineligible = |ps: Solver, s: &BoxStyle| {
+            s.display == Display::Contents
+                || (s.display == Display::Inline
+                    && !matches!(s.position, Position::Absolute | Position::Fixed)
+                    && !matches!(ps, Solver::Flex | Solver::Grid))
+        };
         // Fast path for unchanged single- or multi-question siblings during a parent re-run:
         // match questions in order against `obs.questions` and only advance
         // `(parent_epoch, parent_run)` via `TxnUndo::ObservedHeader` once all match,
         // avoiding `ObservedNode` cloning, arena refcount churn, and Vec reallocations.
-        if node_run.is_none() {
+        if node_run.is_none() && !force_ineligible {
             if let Some((parent, parent_solver, parent_epoch, parent_run)) = caller {
                 if parent_run != 0
                     && parent_solver != Solver::Columns
-                    && !matches!(
-                        self.tree.style(node).display,
-                        Display::Inline | Display::Contents
-                    )
+                    && !style_ineligible(parent_solver, self.tree.style(node))
                 {
                     let serial_unchanged = match (kind, answer) {
                         (CacheInput::Box(CacheKind::Layout, _, _), FrameAnswer::Layout(frag)) => {
@@ -372,9 +395,9 @@ impl<T: LayoutTree> LayoutJob<T> {
                     obs.ineligible = obs.lost;
                 }
                 let style = tree.style(node);
-                if parent_solver == Solver::Columns
-                    || matches!(style.display, Display::Inline | Display::Contents)
-                    || obs.questions.len() >= 6
+                if force_ineligible
+                    || parent_solver == Solver::Columns
+                    || style_ineligible(parent_solver, style)
                 {
                     obs.ineligible = true;
                 }
@@ -426,6 +449,11 @@ impl<T: LayoutTree> LayoutJob<T> {
                                 _ => false,
                             }
                     });
+                    if already.is_none() && obs.questions.len() >= 6 {
+                        obs.ineligible = true;
+                        obs.lost |= stands;
+                        return;
+                    }
                     entry.retain(arena);
                     let at = already.unwrap_or(obs.questions.len());
                     if let Some(idx) = already {

@@ -32,6 +32,23 @@ pub(super) fn account_delivery_hooks() -> String {
     super::account_origin::DELIVERY_HOOKS.to_owned()
 }
 
+/// Emit image-loader Swift hooks into `source` for test fixtures compiled without a session.
+pub fn emit_image_loader_hooks(source: &mut String) {
+    SwiftHooks {
+        images: true,
+        ..Default::default()
+    }
+    .emit(source);
+}
+
+/// C header declarations for the opt-in Tier-2 CoreText glyph renderer (`exact-apple-session --features tier2-text`).
+pub const TIER2_TEXT_C_HEADER: &str = "\
+const void *exact_session_font_ref(void *, uint32_t, uint32_t);\n\
+const uint8_t *exact_session_tier2_benchmark(void *, size_t *);\n\
+size_t exact_tier2_benchmark_into(uint32_t, uint8_t *, size_t);\n\
+const uint8_t *exact_session_stress_prepare(void *, uint32_t, size_t *);\n\
+const uint8_t *exact_session_stress_reflow(void *, float, float, float, uint32_t, size_t *);\n";
+
 /// C header declarations for the opt-in hybrid gesture bridge (`exact-apple-session --features gestures`).
 pub const GESTURE_BRIDGE_C_HEADER: &str = "\
 typedef void (*ExactGestureCommitEmit)(void *, uint64_t, uint32_t, const uint8_t *, size_t);\n\
@@ -70,8 +87,8 @@ pub(super) fn plan_uses_gestures(plan: &exact_plan::Plan) -> bool {
 
 /// Returns `true` when `plan` declares drag-to-reorder (`reorderdrop`, `reorderFor`, or `reorderGroup`).
 pub(super) fn plan_uses_reorder(plan: &exact_plan::Plan) -> bool {
-    use exact_kernel::PropId;
     use exact_plan::{BindingKind, EventKind};
+    use exact_schema::PropId;
     plan.handlers
         .iter()
         .any(|h| h.event == EventKind::Reorderdrop)
@@ -202,6 +219,7 @@ pub(super) fn gesture_session_archive(
         &dir,
         "--config",
         super::catalogue::RELEASE_CONFIG,
+        "--message-format=json-render-diagnostics",
     ]);
     let mut cfgs = Vec::new();
     if catalogue.contains("vectors") {
@@ -223,11 +241,11 @@ pub(super) fn gesture_session_archive(
         args.push("--config".into());
         args.push(format!("build.rustflags=[{}]", cfgs.join(",")));
     }
-    super::run("cargo", &args)?;
-    Ok(super::root()
-        .join(dir)
-        .join(target)
-        .join(format!("release/libexact_apple_{piece}.a")))
+    let messages = super::run("cargo", &args)?;
+    let library = format!("exact_apple_{piece}");
+    super::core_product::artifact_archive(&messages, &library).ok_or_else(|| {
+        crate::Failure::Internal(format!("Cargo did not report the {package} archive"))
+    })
 }
 
 /// The delivery hooks of an app with `delivery.json` (LLP 1172.014): the session view's, and
@@ -277,6 +295,7 @@ pub(super) struct SwiftHooks {
     pub captured_clock: bool,
     pub canvas: bool,
     pub worlds: bool,
+    pub world_surface: Option<String>,
     pub sdui: bool,
     pub canvas_field_events: bool,
     pub resident: bool,
@@ -312,6 +331,7 @@ pub(super) struct SwiftHooks {
     pub route_split: bool,
     pub route_splits: Vec<(u32, u32, u32, u32)>,
     pub window_split_acceptance: bool,
+    pub tier2_text: bool,
 }
 
 /// The Swift function a host calls to create its session. A session keeps its turn
@@ -487,7 +507,20 @@ impl SwiftHooks {
             out,
             "  @inline(__always) func canvasViewType() -> UIView.Type? {{ {canvas_type} }}"
         );
-        super::world::emit_swift_hooks(out, self.worlds);
+        super::world::emit_swift_hooks(out, self.worlds, self.world_surface.as_deref());
+        if self.tier2_text {
+            out.push_str("  func tier2TextViewType(_ id: UInt32) -> UIView.Type? { (snapshot?.row(id, .glyphlines) as ExactSceneGlyphLines?) != nil ? GlyphTextView.self : nil }\n");
+            out.push_str("  @inline(__always) func isNonInteractiveTextView(_ view: UIView) -> Bool { view is UILabel || view is GlyphTextView }\n");
+            out.push_str("  func glyphTextFace(_ id: UInt32) { syncGlyphTextFace(id) }\n");
+            out.push_str("  func addGlyphTextTouched(_ touched: inout Set<UInt32>, _ revision: Revision) { touched.formUnion(revision.glyph_lines.map(\\.node)) }\n");
+            out.push_str("  func runTier2BenchIfNeeded(_ raw: UnsafeMutableRawPointer) { runTier2BenchIfRequested(raw) }\n");
+        } else {
+            out.push_str("  @inline(__always) func tier2TextViewType(_ id: UInt32) -> UIView.Type? { nil }\n");
+            out.push_str("  @inline(__always) func isNonInteractiveTextView(_ view: UIView) -> Bool { view is UILabel }\n");
+            out.push_str("  @inline(__always) func glyphTextFace(_ id: UInt32) {}\n");
+            out.push_str("  @inline(__always) func addGlyphTextTouched(_ touched: inout Set<UInt32>, _ revision: Revision) {}\n");
+            out.push_str("  @inline(__always) func runTier2BenchIfNeeded(_ raw: UnsafeMutableRawPointer) {}\n");
+        }
         if !self.heading {
             out.push_str("  @inline(__always) func headingFont(_ id: UInt32) -> UIFont? { nil }\n");
         }
@@ -1157,7 +1190,20 @@ pub(super) fn scene_headers(
     native_hints: bool,
     typography: bool,
     images: bool,
+    tier2_text: bool,
 ) -> (&'static str, &'static str) {
+    if tier2_text && !vectors && !images {
+        let index = if scene_admission {
+            3
+        } else if native_hints {
+            2
+        } else if typography {
+            1
+        } else {
+            0
+        };
+        return exact_scene::TIER2_HEADERS[index];
+    }
     if scene_admission {
         if vectors {
             exact_scene_images::VECTORS_ADMISSION_HEADERS

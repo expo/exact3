@@ -199,9 +199,14 @@ pub fn schema() -> ModuleSchema {
                     target: Target::Android,
                     supported: true,
                     min_os: None,
-                    refusal_reason: None,
+                    refusal_reason: Some(
+                        "Android serves the system photo picker only; library access has no Android adapter.".into(),
+                    ),
                     binding: Some("AndroidPhotoPickerAndMediaStore".into()),
-                    predicates: vec![],
+                    predicates: vec![SupportPredicate {
+                        field: SLICE_PREDICATE.into(),
+                        allowed_values: vec!["picker".into()],
+                    }],
                     receipt_class: ReceiptClass::Attended,
                 },
                 TargetSupport {

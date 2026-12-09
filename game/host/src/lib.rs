@@ -3,16 +3,27 @@
 #![forbid(unsafe_code)]
 
 mod anchors;
+mod audio;
 mod placement;
 mod queue;
 mod record;
+mod scale;
 mod view;
 const ROUNDING_BIAS: f32 = 0.5;
 pub use anchors::{project_world_anchor, AnchorTable, WorldAnchor};
+pub use audio::{
+    AudioPull, MobileAudioStream, MAX_AUDIO_SAMPLE_RATE, MIN_AUDIO_SAMPLE_RATE, PAUSE_HIDDEN,
+    PAUSE_INTERRUPTED, PAUSE_OS_AUDIO, PAUSE_WORLD,
+};
 pub use exact_gpu_device::{Event, Format, Frame, Handle, Reply, Texture};
 pub use placement::place;
 pub use queue::*;
 pub use record::{BoundedText, Record};
+pub use scale::{
+    negotiate_capabilities, pressure_max_hz, RenderScale, WorldHaptic, HAPTIC_IMPACT_HEAVY,
+    HAPTIC_IMPACT_LIGHT, HAPTIC_IMPACT_MEDIUM, HAPTIC_NOTIFY_ERROR, HAPTIC_NOTIFY_SUCCESS,
+    HAPTIC_NOTIFY_WARNING, HAPTIC_SELECTION, MAX_PENDING_HAPTICS,
+};
 pub use view::ViewFacts;
 
 /// Monotonic nanoseconds for inputs and frames. Absence uses the host's wall clock.

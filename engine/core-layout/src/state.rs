@@ -57,6 +57,9 @@ impl CoreLayoutDriver {
             columns: _,
             typography: _,
             text_edit: _,
+            text_runs,
+            text_runs_before,
+            inline: _,
         } = self;
         let mut out = String::new();
         let slot = |bits: u128| exact_core::SlotId {
@@ -119,12 +122,14 @@ impl CoreLayoutDriver {
         );
         let _ = writeln!(
             out,
-            "captions {captions:?} kept {} intrinsic {intrinsic:?} kept {} reservations {reservations:?} kept {} viewport {viewport_space:?} kept {} tables {tables:?} kept {} styles kept {}",
+            "captions {captions:?} kept {} intrinsic {intrinsic:?} kept {} reservations {reservations:?} kept {} viewport {viewport_space:?} kept {} tables {tables:?} kept {} text_runs {} kept {} styles kept {}",
             captions_before.is_some(),
             intrinsic_before.is_some(),
             reservations_before.is_some(),
             viewport_space_before.is_some(),
             tables_before.is_some(),
+            text_runs.len(),
+            text_runs_before.is_some(),
             styled_before.is_some()
         );
         for (kind, computed, solved) in styled {

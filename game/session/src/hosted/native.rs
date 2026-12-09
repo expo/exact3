@@ -53,6 +53,8 @@ impl Origin {
             load: |bytes| {
                 Sim::load::<G>(bytes).map_err(|e| refusal::load_failed(refusal::load_error(e)))
             },
+            #[cfg(not(all(target_arch = "wasm32", not(debug_assertions))))]
+            adopt: Sim::adopt_save::<G>,
             whole: |_, save| save,
             producers: |_| {},
             typed: Some(Box::new(args)),
@@ -111,6 +113,9 @@ impl Session {
     pub fn discard_confirmed(&mut self) -> Result<(), Refusal> {
         call!(self, |s| {
             s.ready()?;
+            if s.staged {
+                return Ok(());
+            }
             if !s.reading() {
                 s.sim_mut().discard_confirmed();
             }
@@ -130,6 +135,9 @@ impl Session {
     }
 
     fn advance_by_timed(&mut self, n: u64) -> Result<u64, Refusal> {
+        if self.staged && n > 0 {
+            return Err(crate::reload::staged_advance_refused());
+        }
         if let Some(arrive) = self.arrive.as_ref().map(|a| a.0).filter(|_| self.arriving) {
             arrive(self)?;
             return Ok(0);

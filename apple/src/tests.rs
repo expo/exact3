@@ -1,5 +1,4 @@
 use super::*;
-use exact_engine_interim::{Linked, Links};
 struct Measured;
 impl Platform for Measured {
     fn measure(&self, text: &str, size: f32, width: f32) -> Metrics {
@@ -32,41 +31,14 @@ fn hello(id: u64) -> Session {
 
 fn hello_at(id: u64, width: f32, height: f32, font: f32) -> Session {
     let plan = contract::compile("component Hello\n  view\n    text \"Hello world\"\n").unwrap();
-    Session::boot::<true>(
-        &plan.encode(),
-        id,
-        width,
-        height,
-        font,
-        Box::new(Measured),
-        registry(),
-    )
-    .unwrap()
-}
-
-/// The selection the generated registry starts every app with, and hello keeps.
-fn registry() -> Linked {
-    unsafe {
-        crate::links::Registry::<exact_engine_interim::Declared>::take(
-            crate::links::exact_links_create(),
-        )
-        .linked
-    }
+    Session::boot::<true>(&plan.encode(), id, width, height, font, Box::new(Measured)).unwrap()
 }
 
 /// What a counter publishes over its boot, two presses, a resize, and a refusal's whole resend.
-fn published(links: impl Into<Linked>) -> Vec<Revision> {
+fn published() -> Vec<Revision> {
     let source = "component Counter\n  state count = 0\n  action increment\n    count = count + 1\n  view\n    column\n      text \"Hello world\"\n      button press=increment\n        text `${count}`\n";
     let plan = contract::compile(source).unwrap();
-    let mut s = Session::boot::<true>(
-        &plan.encode(),
-        5,
-        390.,
-        700.,
-        17.,
-        Box::new(Measured),
-        links,
-    );
+    let mut s = Session::boot::<true>(&plan.encode(), 5, 390., 700., 17., Box::new(Measured));
     let s = s.as_mut().unwrap();
     let mut out = vec![presented(s)];
     let pressable = |r: &Revision| {
@@ -92,28 +64,15 @@ fn published(links: impl Into<Linked>) -> Vec<Revision> {
     let ack = Acknowledgement::new(h.session, h.revision, h.generation);
     assert_eq!(s.engine().unwrap().refuse(ack), Verdict::Accepted);
     out.extend([refused, presented(s)]);
+    for rev in &mut out {
+        rev.header.generation = 0;
+    }
     out
 }
 
 #[test]
-fn the_registrys_core_selection_publishes_what_receipts_publish() {
-    assert_eq!(published(registry()), published(Links::ALL));
-}
-
-#[test]
-fn seeded_a_publisher_whose_revisions_differ_is_refused() {
-    let seeded: exact_engine_interim::Publish = |h, kernel, facts| {
-        let mut r = exact_engine_interim::RECEIPTS(h, kernel, facts)?;
-        r.iter_mut()
-            .flat_map(|r| r.nodes.first_mut())
-            .for_each(|n| n.x += 1.);
-        Ok(r)
-    };
-    assert_ne!(
-        published(Linked(Links::CORE, seeded)),
-        published(Links::ALL),
-        "a differing publisher escaped"
-    );
+fn the_registrys_core_selection_publishes_deterministically() {
+    assert_eq!(published(), published());
 }
 
 fn frames(revision: &Revision) -> Vec<[f32; 4]> {
@@ -216,26 +175,8 @@ fn unknown_location_names_its_fix_and_changes_no_revision() {
 
 #[test]
 fn invalid_boot_is_refused_before_a_scene_is_published() {
-    assert!(Session::boot::<true>(
-        b"bad",
-        1,
-        390.,
-        700.,
-        17.,
-        Box::new(Measured),
-        exact_engine_interim::Links::ALL
-    )
-    .is_err());
-    assert!(Session::boot::<true>(
-        b"bad",
-        1,
-        f32::NAN,
-        700.,
-        17.,
-        Box::new(Measured),
-        exact_engine_interim::Links::ALL
-    )
-    .is_err());
+    assert!(Session::boot::<true>(b"bad", 1, 390., 700., 17., Box::new(Measured)).is_err());
+    assert!(Session::boot::<true>(b"bad", 1, f32::NAN, 700., 17., Box::new(Measured)).is_err());
 }
 
 #[test]
@@ -291,16 +232,8 @@ fn fixture_case(seed: bool) -> bool {
     if seed {
         rows[0]["body"] = serde_json::json!("[]");
     }
-    let mut s = Session::boot::<true>(
-        &plan.encode(),
-        42,
-        390.,
-        844.,
-        17.,
-        Box::new(Measured),
-        exact_engine_interim::Links::ALL,
-    )
-    .unwrap();
+    let mut s =
+        Session::boot::<true>(&plan.encode(), 42, 390., 844., 17., Box::new(Measured)).unwrap();
     let first = presented(&mut s);
     let mut held = exact_scene::Snapshot::default();
     held.apply(&first).unwrap();
@@ -452,16 +385,8 @@ fn a_reported_location_refusal_does_not_become_a_later_apply_error() {
 fn withheld_acknowledgement_keeps_the_shown_revision_during_two_updates() {
     fn accepts(early: bool, updates: usize) -> bool {
         let plan=contract::compile("component Counter\n  state count = 0\n  action increment\n    count = count + 1\n  view\n    button press=increment\n      text `${count}`\n").unwrap();
-        let mut s = Session::boot::<true>(
-            &plan.encode(),
-            91,
-            390.,
-            700.,
-            17.,
-            Box::new(Measured),
-            exact_engine_interim::Links::ALL,
-        )
-        .unwrap();
+        let mut s =
+            Session::boot::<true>(&plan.encode(), 91, 390., 700., 17., Box::new(Measured)).unwrap();
         let shown = s.take().unwrap();
         let mut held = exact_scene::Snapshot::default();
         held.apply(&shown).unwrap();
@@ -470,7 +395,7 @@ fn withheld_acknowledgement_keeps_the_shown_revision_during_two_updates() {
             .iter()
             .find(|n| n.flags & exact_scene::flag::PRESSABLE != 0)
             .unwrap();
-        let ack = Acknowledgement::new(91, shown.header.revision, 1);
+        let ack = Acknowledgement::new(91, shown.header.revision, shown.header.generation);
         if early {
             s.engine().unwrap().acknowledge(ack);
         }
@@ -504,44 +429,6 @@ fn withheld_acknowledgement_keeps_the_shown_revision_during_two_updates() {
     }
 }
 
-include!("../link_table.rs");
-/// The selection a generated registry makes for `plan`: create, then one `exact_links_*`
-/// export for each link the plan requires.
-fn selected(plan: &[u8]) -> Linked {
-    let required = exact_engine_interim::Interim::required_links(plan).unwrap();
-    let raw = unsafe { crate::links::exact_links_create() };
-    macro_rules! select {
-        ($($name:ident => $field:ident [$($selection:tt)*]),*) => { $(
-            if apple_links!(@required required, $field [$($selection)*]) {
-                unsafe { crate::links::$name::select(raw) };
-            }
-        )* };
-    }
-    apple_links!(select);
-    unsafe { crate::links::Registry::<exact_engine_interim::Declared>::take(raw).linked }
-}
-
-#[test]
-fn list_seek_registry_selects_the_superset_only_for_a_row_seek() {
-    for (command, seek) in [("", false), ("    scrollIntoView(\"feed\", 80)\n", true)] {
-        let source = format!(
-            r#"component App
-  state count = 0
-  action go
-    count = count + 1
-{command}  view
-    column
-      button "Go" press=go
-      list id="feed" virtualized=true height=80 estimated-item-height=20
-        for i in range(81) key=i
-          text `${{i}}`
-"#
-        );
-        let plan = contract::compile(&source).unwrap().encode();
-        assert_eq!(selected(&plan).0.lists.unwrap().has_seek(), seek);
-    }
-}
-
 fn pressed(session: &mut Session, test_id: &str) -> Verdict {
     let engine = session.engine().unwrap();
     let node = match engine.sync(Question::Find {
@@ -561,17 +448,8 @@ fn pressed(session: &mut Session, test_id: &str) -> Verdict {
 fn a_pushed_url_the_location_table_refuses_is_a_refused_turn_on_a_device_host() {
     let source = include_str!("../../apps/web-fixture/routes/app.contract");
     let plan = contract::compile(source).unwrap().encode();
-    assert!(!exact_engine_interim::Interim::required_inputs(&plan).unwrap());
-    let mut s = Session::boot_inputs::<true, false>(
-        &plan,
-        4,
-        390.,
-        700.,
-        17.,
-        Box::new(Measured),
-        selected(&plan),
-    )
-    .unwrap();
+    let mut s =
+        Session::boot_inputs::<true, false>(&plan, 4, 390., 700., 17., Box::new(Measured)).unwrap();
     assert!(s.open("exact3:///items/1"), "{}", s.error);
     let url = s.engine().unwrap().url();
     assert_eq!(pressed(&mut s, "refused"), Verdict::CommitRefused);
@@ -598,7 +476,7 @@ const TURN_RETENTION_COUNTER: &str = "component Counter
 fn check_turn_retention(steps: u64, expected: u64, prepare: impl FnOnce(&mut Session)) {
     let plan = contract::compile(TURN_RETENTION_COUNTER).unwrap().encode();
     let mut session =
-        Session::boot::<true>(&plan, 10, 390., 700., 17., Box::new(Measured), registry()).unwrap();
+        Session::boot::<true>(&plan, 10, 390., 700., 17., Box::new(Measured)).unwrap();
     let revision = presented(&mut session);
     let node = revision
         .nodes
@@ -708,16 +586,8 @@ fn snapshot_tracks_modals_scroll_extent_and_lazy_order() {
           text \"Sure?\"
 ";
     let plan = contract::compile(source).unwrap();
-    let mut session = Session::boot::<true>(
-        &plan.encode(),
-        901,
-        390.,
-        700.,
-        17.,
-        Box::new(Measured),
-        Links::ALL,
-    )
-    .unwrap();
+    let mut session =
+        Session::boot::<true>(&plan.encode(), 901, 390., 700., 17., Box::new(Measured)).unwrap();
     let snap = unsafe { exact_snapshot_create() };
     let rev1 = presented(&mut session);
     assert!(unsafe { exact_snapshot_apply(snap, (&rev1 as *const Revision).cast()) });

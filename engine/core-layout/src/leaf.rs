@@ -9,7 +9,7 @@ use core::cell::{Cell, RefCell};
 use exact_core::{
     layout_seam::{
         font_size, native_button_size, FontSize, LayoutDriver, LayoutKind, MeasureFont,
-        Measurement, TextSource,
+        Measurement, OwnedTextRun, TextSource,
     },
     style_ir::{ComputedStyle, TypographyRows},
     CoreFault, SlotId,
@@ -100,10 +100,12 @@ impl CoreLeaf {
         &self,
         known: [Option<LayoutUnit>; 2],
         typography: Option<&TypographyRows>,
+        runs: Option<&[OwnedTextRun]>,
     ) -> Result<LeafMetrics, LeafFailure> {
         let font = MeasureFont {
             size: self.font,
             typography,
+            runs,
         };
         let u = LayoutUnit::from_raw;
         match self.kind {
@@ -275,11 +277,14 @@ impl CoreLeaf {
                 // and that allowance, and the box keeps the offered width.
                 // The hostless grid answers from the text's retained summary.
                 let offer = w.raw().saturating_add(1);
-                let mut m = self
-                    .text
-                    .measure(&measurer, font, offer)
-                    .unwrap_or_else(|| measurer.receipt(&self.text, font, offer).map(|r| r.0))
-                    .map_err(|_| LeafFailure::InvalidReply)?;
+                let mut m = if runs.is_none() {
+                    self.text
+                        .measure(&measurer, font, offer)
+                        .unwrap_or_else(|| measurer.receipt(&self.text, font, offer).map(|r| r.0))
+                } else {
+                    measurer.receipt(&self.text, font, offer).map(|r| r.0)
+                }
+                .map_err(|_| LeafFailure::InvalidReply)?;
                 if let Some((_, res_h)) = self.reservation_bounds(&measurer, font)? {
                     m.height = m.height.max(res_h);
                 }
@@ -310,7 +315,11 @@ impl CoreLeaf {
         } else {
             self.asked.set(self.asked.get() + 2);
             let measurer = self.measurer.borrow();
-            let summary = |width| self.text.measure(&measurer, font, width);
+            let summary = |width| {
+                runs.is_none()
+                    .then(|| self.text.measure(&measurer, font, width))
+                    .flatten()
+            };
             let (mut nat, pts) = summary(i32::MAX)
                 .map(|r| r.map(|m| (m, None)))
                 .unwrap_or_else(|| measurer.unwrapped(&self.text, font, i32::MAX))
@@ -367,11 +376,11 @@ impl MeasureLeaf for CoreLeaf {
         !matches!(
             self.kind,
             LayoutKind::Image | LayoutKind::Svg | LayoutKind::WebView
-        )
+        ) && !self.measurer.borrow().uses_custom_measurer()
     }
 
     fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
-        self.measure_with(known, None)
+        self.measure_with(known, None, None)
     }
 }
 
@@ -413,11 +422,101 @@ impl super::CoreLayoutDriver {
             self.asked.clone(),
         );
         let first_line = leaf.first_line.clone();
-        let leaf: Rc<dyn MeasureLeaf> = match self.typography {
-            Some(attach) => attach(leaf, style),
-            None => Rc::new(leaf),
+        let leaf: Rc<dyn MeasureLeaf> = if let Some(runs) = self
+            .text_runs
+            .get(&id)
+            .filter(|_| matches!(kind, LayoutKind::Text | LayoutKind::AbsentText))
+        {
+            let typography = self
+                .typography
+                .is_some()
+                .then(|| style.measurement_typography())
+                .flatten();
+            Rc::new(MultiRunLeaf {
+                base: leaf,
+                typography,
+                runs: runs.clone(),
+            })
+        } else {
+            match self.typography {
+                Some(attach) => attach(leaf, style),
+                None => Rc::new(leaf),
+            }
         };
         (leaf, first_line)
+    }
+
+    pub(crate) fn clear_text_runs(&mut self, id: SlotId) {
+        if self.text_runs.contains_key(&id) {
+            if self.txn_active && self.text_runs_before.is_none() {
+                self.text_runs_before = Some(self.text_runs.clone());
+            }
+            self.text_runs.remove(&id);
+        }
+    }
+
+    pub(crate) fn set_slot_text_runs(
+        &mut self,
+        id: SlotId,
+        runs: Option<alloc::boxed::Box<[OwnedTextRun]>>,
+    ) -> Result<(), CoreFault> {
+        let Some(meta) = self.nodes.find(&super::slot_key(id)) else {
+            return Ok(());
+        };
+        let kind = meta.kind;
+        if !matches!(kind, LayoutKind::Text | LayoutKind::AbsentText) {
+            return Err(CoreFault::TypeMismatch);
+        }
+        let next: Option<Rc<[OwnedTextRun]>> = match runs {
+            Some(boxed) => {
+                if boxed.is_empty() {
+                    None
+                } else {
+                    for run in boxed.iter() {
+                        if !run.size.is_finite()
+                            || run.size <= 0.
+                            || run.leading.is_some_and(|l| !l.is_finite() || l < 0.)
+                            || !run.letter_spacing.is_finite()
+                        {
+                            return Err(CoreFault::MalformedStyle);
+                        }
+                    }
+                    Some(Rc::from(boxed))
+                }
+            }
+            None => None,
+        };
+        if self.text_runs.get(&id).map(|r| r.as_ref()) == next.as_deref() {
+            return Ok(());
+        }
+        let rebuild = if !meta.is_caption {
+            let key = meta.key.ok_or(CoreFault::StaleSlot)?;
+            Some((key, meta.style.clone(), meta.text.clone()))
+        } else {
+            None
+        };
+        if self.txn_active && self.text_runs_before.is_none() {
+            self.text_runs_before = Some(self.text_runs.clone());
+        }
+        match next {
+            Some(runs) => {
+                self.text_runs.insert(id, runs);
+            }
+            None => {
+                self.text_runs.remove(&id);
+            }
+        }
+        if let Some((key, style, text)) = rebuild {
+            self.save_meta(id);
+            let (leaf, cell) = self.make_leaf(id, kind, &style, &text);
+            self.job.txn_set_leaf(key, Some(leaf));
+            self.nodes
+                .find_mut(&super::slot_key(id))
+                .unwrap()
+                .first_line = Some(cell);
+            self.releafed.push(id);
+        }
+        Ok(())
     }
 
     pub(crate) fn clear_intrinsic(&mut self, id: SlotId) {
@@ -520,6 +619,7 @@ impl super::CoreLayoutDriver {
             }
         }
         if let Some((key, style, text)) = rebuild {
+            self.save_meta(id);
             let (leaf, cell) = self.make_leaf(id, kind, &style, &text);
             self.job.txn_set_leaf(key, Some(leaf));
             self.nodes
@@ -567,7 +667,24 @@ impl MeasureLeaf for TypographicLeaf {
     }
 
     fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
-        self.base.measure_with(known, Some(&self.typography))
+        self.base.measure_with(known, Some(&self.typography), None)
+    }
+}
+
+struct MultiRunLeaf {
+    base: CoreLeaf,
+    typography: Option<TypographyRows>,
+    runs: Rc<[OwnedTextRun]>,
+}
+
+impl MeasureLeaf for MultiRunLeaf {
+    fn natural_block_is_final(&self) -> bool {
+        self.base.natural_block_is_final()
+    }
+
+    fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
+        self.base
+            .measure_with(known, self.typography.as_ref(), Some(&self.runs))
     }
 }
 
@@ -633,5 +750,127 @@ mod tests {
                 ..plain
             }
         );
+    }
+
+    #[test]
+    fn multi_run_tier1_leaf_measures_distinct_runs_and_rolls_back() {
+        use exact_core::style_ir::TextFace;
+        let seen: Rc<RefCell<Vec<Vec<(String, f32, u16, f32)>>>> = Rc::new(RefCell::new(vec![]));
+        let cap = seen.clone();
+        let measure = Rc::new(move |r: &TextRequest<'_>| {
+            if r.runs.is_empty() {
+                cap.borrow_mut().push(vec![(
+                    r.text.to_string(),
+                    r.size,
+                    r.weight,
+                    f32::from_bits(r.typography.spacing),
+                )]);
+                [r.text.len() as f32 * r.size * 0.5, r.size * 1.2, r.size]
+            } else {
+                let mut rows = Vec::with_capacity(r.runs.len());
+                let mut w = 0.0f32;
+                let mut max_s = 0.0f32;
+                for run in r.runs {
+                    rows.push((
+                        run.text.to_string(),
+                        run.size,
+                        run.weight,
+                        run.letter_spacing,
+                    ));
+                    w += run.text.len() as f32 * (run.size * 0.5 + run.letter_spacing);
+                    max_s = max_s.max(run.size);
+                }
+                cap.borrow_mut().push(rows);
+                [w, max_s * 1.2, max_s]
+            }
+        });
+        let mut session = SessionInputs {
+            measure: Some(measure),
+            ..SessionInputs::from(1)
+        }
+        .session();
+        session.set_layout_driver(Some(
+            with_typography(crate::driver_block_without_inline()).unwrap(),
+        ));
+        let mut text_id = SlotId::initial(0);
+        session
+            .turn(|turn| {
+                text_id = turn.layout_node(
+                    "Hello bold link",
+                    None,
+                    LayoutKind::Text,
+                    Constraints::new(400 * 64, 400 * 64),
+                    Default::default(),
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let plain_out = session.layout_output(text_id).unwrap();
+        seen.borrow_mut().clear();
+
+        let runs = vec![
+            OwnedTextRun {
+                text: "Hello ".into(),
+                size: 16.,
+                weight: 400,
+                face: TextFace::default(),
+                leading: None,
+                letter_spacing: 0.,
+            },
+            OwnedTextRun {
+                text: "bold ".into(),
+                size: 24.,
+                weight: 700,
+                face: TextFace::default(),
+                leading: None,
+                letter_spacing: 1.5,
+            },
+            OwnedTextRun {
+                text: "link".into(),
+                size: 16.,
+                weight: 500,
+                face: TextFace::default(),
+                leading: None,
+                letter_spacing: 0.,
+            },
+        ];
+        session
+            .turn(|turn| turn.set_text_runs(text_id, Some(runs.clone().into_boxed_slice())))
+            .unwrap();
+        let multi_out = session.layout_output(text_id).unwrap();
+        assert!(multi_out.rect.height > plain_out.rect.height);
+        let calls = seen.borrow().clone();
+        assert!(!calls.is_empty());
+        assert_eq!(calls.last().unwrap().len(), 3);
+        assert_eq!(calls.last().unwrap()[1].1, 24.);
+        assert_eq!(calls.last().unwrap()[1].2, 700);
+        assert_eq!(calls.last().unwrap()[1].3, 1.5);
+
+        // Seeded refusal: invalid run size fails loudly and rolls back cleanly to prior runs.
+        let bad_runs = vec![OwnedTextRun {
+            text: "bad".into(),
+            size: 0.,
+            weight: 400,
+            face: TextFace::default(),
+            leading: None,
+            letter_spacing: 0.,
+        }];
+        let err = session.turn(|turn| {
+            turn.set_text_runs(text_id, None)?;
+            turn.set_text_runs(text_id, Some(bad_runs.into_boxed_slice()))
+        });
+        assert_eq!(
+            err,
+            Err(exact_core::CoreVerdict::Refused(
+                exact_core::RefusalCause::Fault(CoreFault::MalformedStyle)
+            ))
+        );
+        assert_eq!(session.layout_output(text_id).unwrap(), multi_out);
+
+        // Clearing runs returns to exact single-run geometry.
+        session
+            .turn(|turn| turn.set_text_runs(text_id, None))
+            .unwrap();
+        assert_eq!(session.layout_output(text_id).unwrap(), plain_out);
     }
 }

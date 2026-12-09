@@ -664,8 +664,7 @@ impl Host {
 
     /// The `Account` record's state and subject.
     pub fn account(&mut self) -> (String, String) {
-        let runner = self.engine().runner().unwrap();
-        let Some(Value::Record(fields)) = runner.shown_resource("account") else {
+        let Some(Value::Record(fields)) = self.engine().resource("account") else {
             panic!("the account is answered");
         };
         let text = |i: usize| fields[i].as_str().unwrap().to_owned();
@@ -673,8 +672,7 @@ impl Host {
     }
 
     pub fn profile(&mut self) -> Option<String> {
-        let runner = self.engine().runner().unwrap();
-        match runner.shown_resource("profile") {
+        match self.engine().resource("profile") {
             Some(Value::Record(fields)) => fields[0].as_str().map(str::to_owned),
             _ => None,
         }
@@ -682,8 +680,7 @@ impl Host {
 
     /// The draft the shown engine holds.
     pub fn draft(&mut self) -> String {
-        let runner = self.engine().runner().unwrap();
-        match runner.slot("draft") {
+        match self.engine().slot("draft") {
             Some(value) => value.as_str().unwrap_or_default().to_owned(),
             None => String::new(),
         }
@@ -712,8 +709,7 @@ pub fn shown(revision: &Revision) -> Vec<String> {
 
 /// The titles `engine`'s open window shows, sorted.
 fn titles(engine: &mut AccountEngine) -> Vec<String> {
-    let runner = engine.runner().unwrap();
-    let Some(Value::List(rows)) = runner.slot("notes") else {
+    let Some(Value::List(rows)) = engine.slot("notes") else {
         return Vec::new();
     };
     let mut titles: Vec<String> = rows

@@ -57,6 +57,7 @@ impl Engine {
         let Some(path) = path.filter(PathValue::is_finite) else {
             if self.paths.remove(&node).is_some() {
                 self.running.remove(&key);
+                self.pending.remove(&key);
                 self.played.remove(&key);
                 self.slots.remove(&key);
                 self.dirty.remove(&key);
@@ -102,6 +103,7 @@ impl Engine {
             // Not interpolable, or nothing covers `d`: at once.
             self.paths.insert(node, PathTrack::settled(path));
             self.running.remove(&key);
+            self.pending.remove(&key);
             if self.slots.remove(&key).is_some() {
                 self.dirty.insert(key);
             }

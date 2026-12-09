@@ -1,6 +1,6 @@
 //! Select the app's carrier when a session needs a new engine.
 use super::*;
-use exact_engine_interim::Compiled;
+use exact_core_engine::Compiled;
 use origin::PreparedCollection;
 
 /// The session for the app directory `app`, keeping its state under `dir`, as
@@ -59,7 +59,7 @@ fn prepare(
     mode: CompileMode,
     carriers: &AppCarriers,
 ) -> Result<AppPlan, String> {
-    let entry = app.join("app.contract");
+    let entry = crate::test_driver::entry(app);
     let compiled = match mode {
         CompileMode::Development => contract::compile_path_mapped(&entry),
         CompileMode::Verification => contract::compile_path_for_verification(&entry),
@@ -95,7 +95,7 @@ pub(super) fn start_process_app(
     );
 }
 
-pub(super) fn app_calls(plain: &Interim, _: &Path) -> bool {
+pub(super) fn app_calls(plain: &CoreEngine, _: &Path) -> bool {
     !plain.own_app_sources().is_empty()
 }
 
@@ -105,7 +105,7 @@ pub(super) fn start_chosen(
     app: &Path,
     (hosts, verifier, faults, data, mode): Chosen,
     carrying: Carrying,
-    calls: fn(&Interim, &Path) -> bool,
+    calls: fn(&CoreEngine, &Path) -> bool,
 ) -> Result<Started, String> {
     begin_prepared(Some(app), dir, hosts, move |app| {
         let carriers = carrying.into();
@@ -125,7 +125,7 @@ fn start_process(
     mode: CompileMode,
     carriers: AppCarriers,
     plan: AppPlan,
-    calls: fn(&Interim, &Path) -> bool,
+    calls: fn(&CoreEngine, &Path) -> bool,
 ) {
     let app = begun.app.clone().expect("app session");
     drop(carriers.module);
@@ -149,18 +149,19 @@ fn start_process(
     };
     drop(map);
     let session = identity(&app);
-    let plain = match Interim::compiled(&compiled, session) {
+    let engine = match CoreEngine::compiled(&compiled, session) {
         Ok(engine) => engine,
         Err(e) => return ready.send(Err(e)).unwrap_or(()),
     };
     if let Err(why) = begun.prepare_dir() {
         return drop(ready.send(Err(why)));
     }
-    if !calls(&plain, &app) {
-        drop(compiled);
+    let needs_calls = calls(&engine, &app);
+    drop(compiled);
+    if !needs_calls {
         let _ = ready.send(Ok(()));
         return begun.run(
-            plain,
+            engine,
             Box::new(crate::OverlayMaker(
                 move |overlays: &contract::CompileOverlays| {
                     mode.engine_in(&mut overlays.to_ctx(), &app)
@@ -169,19 +170,10 @@ fn start_process(
             None,
         );
     }
-    drop(plain);
-    let engine = match Calling::<AppSources>::compiled(&compiled, session) {
-        Ok(engine) => engine,
-        Err(e) => return ready.send(Err(e)).unwrap_or(()),
-    };
-    drop(compiled);
     let carried = carry((carriers.process)(&app), begun.tell.clone());
     let _ = ready.send(Ok(()));
     let make = crate::OverlayMaker(move |overlays: &contract::CompileOverlays| {
-        Calling::<AppSources>::compiled(
-            &mode.compiled_in(&mut overlays.to_ctx(), &app)?,
-            identity(&app),
-        )
+        mode.engine_in(&mut overlays.to_ctx(), &app)
     });
     begun.run(engine, Box::new(make), Some(carried))
 }

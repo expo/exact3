@@ -253,6 +253,10 @@ mod through_tests;
 mod publication_tests;
 
 #[cfg(test)]
+#[path = "../tests/unit/contact_owner.rs"]
+mod contact_owner_tests;
+
+#[cfg(test)]
 #[path = "../tests/unit/sweep_families.rs"]
 mod sweep_families;
 

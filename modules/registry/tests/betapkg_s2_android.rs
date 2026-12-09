@@ -6,22 +6,26 @@
 //! WebView slices' sources are read from the shipped declaration
 //! (`declarations/webview.json`, `slices.<slice>.adapterSources.android`).
 //!
-//! The tools are found from `EXACT_KOTLIN_LIB` (else the newest Gradle distribution's
-//! `lib`), `ANDROID_HOME` (else `Library/Android/sdk` in the home directory), the Gradle
-//! cache, and `JAVA_HOME` (else Homebrew's OpenJDK 17). The runtime types are
-//! `modules/android-runtime/ExactModules.kt`, or the file `EXACT_ANDROID_RUNTIME` names.
+//! The Kotlin compiler, Java and runtime types are found as `kotlin_tools` says; the
+//! Android platform library from `ANDROID_HOME` (else `Library/Android/sdk` in the home
+//! directory), and the libraries from the Gradle cache.
 #![forbid(unsafe_code)]
+
+mod kotlin_tools;
 
 use exact_module_schema::codegen::generate_kotlin;
 use exact_module_schema::ModuleSchema;
+use kotlin_tools::*;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
-/// One slice's Android build: its package directory, generated interface and sources.
+/// One slice's Android build: its package directory, generated interface and sources. A
+/// package with one slice per adapter file names the slice's file in `kotlin`.
 struct Slice {
     dir: &'static str,
     slice: &'static str,
     schema: fn() -> ModuleSchema,
+    kotlin: &'static [&'static str],
 }
 
 const SLICES: &[Slice] = &[
@@ -29,26 +33,67 @@ const SLICES: &[Slice] = &[
         dir: "background",
         slice: "sync",
         schema: exact_pkg_background::schema,
+        kotlin: &[],
     },
     Slice {
         dir: "notifications",
         slice: "local",
         schema: exact_pkg_notifications::schema,
+        kotlin: &[],
     },
     Slice {
         dir: "photos",
         slice: "picker",
         schema: exact_pkg_photos::schema,
+        kotlin: &[],
     },
     Slice {
         dir: "webview",
         slice: "embed",
         schema: exact_pkg_webview::schema,
+        kotlin: &[],
     },
     Slice {
         dir: "webview",
         slice: "partitioned",
         schema: exact_pkg_webview::schema,
+        kotlin: &[],
+    },
+    Slice {
+        dir: "auth-session",
+        slice: "core",
+        schema: exact_pkg_auth_session::schema,
+        kotlin: &["android/ExactAuthSession.kt"],
+    },
+    Slice {
+        dir: "oauth",
+        slice: "protocol",
+        schema: exact_pkg_oauth::schema,
+        kotlin: &["android/ExactOAuth.kt"],
+    },
+    Slice {
+        dir: "sign-in",
+        slice: "google",
+        schema: exact_pkg_sign_in::schema,
+        kotlin: &["android/ExactSignIn.kt"],
+    },
+    Slice {
+        dir: "local-auth",
+        slice: "core",
+        schema: exact_pkg_local_auth::schema,
+        kotlin: &["android/ExactLocalAuth.kt"],
+    },
+    Slice {
+        dir: "media",
+        slice: "audio",
+        schema: exact_pkg_media::schema,
+        kotlin: &["android/ExactMedia.kt"],
+    },
+    Slice {
+        dir: "media",
+        slice: "camera",
+        schema: exact_pkg_media::schema,
+        kotlin: &["android/ExactMediaCamera.kt"],
     },
 ];
 
@@ -65,9 +110,51 @@ const KOTLIN_TESTS: &[(&str, &str, &str)] = &[
         "exact.modules.exact_notifications.ExactNotificationsDeliveryFenceTest",
     ),
     (
+        "notifications",
+        "android/test/ExactNotificationsGroupTest.kt",
+        "exact.modules.exact_notifications.ExactNotificationsGroupTest",
+    ),
+    (
         "photos",
         "android/test/ExactPhotosDestroyDuringDeliveryTest.kt",
         "exact.modules.exact_photos.ExactPhotosDestroyDuringDeliveryTest",
+    ),
+    (
+        "photos",
+        "android/test/ExactPhotosDestroyOffMainTest.kt",
+        "exact.modules.exact_photos.ExactPhotosDestroyOffMainTest",
+    ),
+    (
+        "webview",
+        "android/test/ExactWebViewProfileSweepTest.kt",
+        "exact.modules.exact_webview.ExactWebViewProfileSweepTest",
+    ),
+    (
+        "auth-session",
+        "android/test/ExactAuthSessionLaunchCancelTest.kt",
+        "exact.modules.exact_auth_session.ExactAuthSessionLaunchCancelTest",
+    ),
+    (
+        "auth-session",
+        "android/test/ExactAuthSessionUserinfoTest.kt",
+        "exact.modules.exact_auth_session.ExactAuthSessionUserinfoTest",
+    ),
+    (
+        "auth-session",
+        "android/test/ExactAuthSessionAppContextLaunchTest.kt",
+        "exact.modules.exact_auth_session.ExactAuthSessionAppContextLaunchTest",
+    ),
+    (
+        "sign-in",
+        "android/test/ExactSignInDestroyTest.kt",
+        "exact.modules.exact_sign_in.ExactSignInDestroyTest",
+    ),
+    // One slice of a package per compilation: two slices' generated files both declare the
+    // package's shared types.
+    (
+        "media",
+        "android/test/ExactMediaAudioOutputTest.kt",
+        "exact.modules.exact_media.ExactMediaAudioOutputTest",
     ),
 ];
 
@@ -81,9 +168,19 @@ const ADAPTER_LIBRARIES: &[(&str, &str)] = &[
     ("androidx.lifecycle", "lifecycle-livedata-core"),
     ("androidx.lifecycle", "lifecycle-common-jvm"),
     ("androidx.arch.core", "core-common"),
+    ("androidx.arch.core", "core-runtime"),
     ("androidx.annotation", "annotation-jvm"),
     ("com.google.guava", "listenablefuture:1.0"),
     ("org.jspecify", "jspecify"),
+    ("androidx.browser", "browser"),
+    ("androidx.biometric", "biometric"),
+    ("androidx.fragment", "fragment"),
+    ("androidx.lifecycle", "lifecycle-viewmodel-android"),
+    ("androidx.lifecycle", "lifecycle-runtime-android"),
+    ("androidx.savedstate", "savedstate-android"),
+    ("androidx.camera", "camera-core"),
+    ("androidx.credentials", "credentials"),
+    ("com.google.android.libraries.identity.googleid", "googleid"),
 ];
 
 /// Robolectric 4.17 and what its runner loads, from the Gradle cache.
@@ -123,80 +220,6 @@ const ROBOLECTRIC: &[(&str, &[&str])] = &[
     ("junit", &["junit"]),
     ("org.hamcrest", &["hamcrest-core"]),
 ];
-
-fn modules_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("modules/")
-        .to_path_buf()
-}
-
-fn home() -> PathBuf {
-    PathBuf::from(std::env::var_os("HOME").expect("HOME"))
-}
-
-/// Entries of `dir`, sorted by name; none when it cannot be read.
-fn entries(dir: &Path) -> Vec<PathBuf> {
-    let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
-        .map(|rd| rd.filter_map(|e| e.ok().map(|e| e.path())).collect())
-        .unwrap_or_default();
-    found.sort();
-    found
-}
-
-fn name_of(path: &Path) -> &str {
-    path.file_name().and_then(|n| n.to_str()).unwrap_or("")
-}
-
-fn runtime() -> PathBuf {
-    let in_tree = modules_root().join("android-runtime/ExactModules.kt");
-    if in_tree.is_file() {
-        return in_tree;
-    }
-    std::env::var_os("EXACT_ANDROID_RUNTIME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_file())
-        .expect("no Android runtime types: set EXACT_ANDROID_RUNTIME to an ExactModules.kt")
-}
-
-/// The `lib` directory of a Kotlin compiler.
-fn kotlin_lib() -> PathBuf {
-    if let Some(dir) = std::env::var_os("EXACT_KOTLIN_LIB") {
-        return PathBuf::from(dir);
-    }
-    let mut libs = Vec::new();
-    for dist in entries(&home().join(".gradle/wrapper/dists")) {
-        for hash in entries(&dist) {
-            for root in entries(&hash) {
-                let lib = root.join("lib");
-                if let Some(jar) = entries(&lib)
-                    .into_iter()
-                    .find(|p| name_of(p).starts_with("kotlin-compiler-embeddable-"))
-                {
-                    libs.push((name_of(&jar).to_string(), lib));
-                }
-            }
-        }
-    }
-    libs.sort();
-    libs.pop()
-        .map(|(_, lib)| lib)
-        .expect("no Kotlin compiler: set EXACT_KOTLIN_LIB")
-}
-
-/// The jar in `lib` whose name is `prefix` followed by a version.
-fn jar(lib: &Path, prefix: &str) -> PathBuf {
-    entries(lib)
-        .into_iter()
-        .find(|p| {
-            let name = name_of(p);
-            name.ends_with(".jar")
-                && name
-                    .strip_prefix(prefix)
-                    .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
-        })
-        .unwrap_or_else(|| panic!("{prefix}*.jar not in {}", lib.display()))
-}
 
 fn android_jar() -> PathBuf {
     let sdk = std::env::var_os("ANDROID_HOME")
@@ -243,9 +266,13 @@ fn find_cached(group: &str, artifact: &str, ext: &str) -> Option<PathBuf> {
             .map_while(|n| n.parse().ok())
             .collect();
         let file = format!("{artifact}-{}{ext}", name_of(&version));
+        // A multiplatform library's Android artifact is stored as `<name>-release.aar`.
+        let release = format!("{}-release{ext}", artifact.trim_end_matches("-android"));
         for hash in entries(&version) {
-            if hash.join(&file).is_file() {
-                found.push((key.clone(), hash.join(&file)));
+            for name in [&file, &release] {
+                if hash.join(name).is_file() {
+                    found.push((key.clone(), hash.join(name)));
+                }
             }
         }
     }
@@ -272,46 +299,12 @@ fn library(group: &str, artifact: &str, out: &Path) -> PathBuf {
     classes
 }
 
-fn java() -> PathBuf {
-    if let Some(home) = std::env::var_os("JAVA_HOME") {
-        return PathBuf::from(home).join("bin/java");
-    }
-    [
-        "/opt/homebrew/opt/openjdk@17/bin/java",
-        "/opt/homebrew/opt/openjdk/bin/java",
-    ]
-    .into_iter()
-    .map(PathBuf::from)
-    .find(|p| p.is_file())
-    .unwrap_or_else(|| PathBuf::from("java"))
-}
-
-fn join_paths(paths: &[PathBuf]) -> String {
-    paths
-        .iter()
-        .map(|p| p.to_str().unwrap())
-        .collect::<Vec<_>>()
-        .join(":")
-}
-
-fn report(output: &Output) -> String {
-    format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    )
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
 /// The Android sources `slice` declares, relative to its package directory. The WebView
 /// slices name theirs in the shipped declaration; the other packages have one adapter file.
 fn declared_sources(slice: &Slice) -> Vec<String> {
+    if !slice.kotlin.is_empty() {
+        return slice.kotlin.iter().map(|s| s.to_string()).collect();
+    }
     if slice.dir != "webview" {
         return entries(
             &modules_root()
@@ -361,37 +354,6 @@ fn slice_sources(
         written.push(path);
     }
     written
-}
-
-fn compiler(lib: &Path) -> Vec<PathBuf> {
-    [
-        "kotlin-compiler-embeddable-",
-        "kotlin-stdlib-",
-        "kotlin-script-runtime-",
-        "kotlin-reflect-",
-        "kotlin-daemon-embeddable-",
-        "kotlinx-coroutines-core-jvm-",
-        "annotations-",
-    ]
-    .map(|prefix| jar(lib, prefix))
-    .to_vec()
-}
-
-fn kotlinc(classpath: &[PathBuf], flags: &[&str], out: &Path, sources: &[PathBuf]) -> Output {
-    let lib = kotlin_lib();
-    Command::new(java())
-        .arg("-cp")
-        .arg(join_paths(&compiler(&lib)))
-        .arg("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
-        .args(["-no-stdlib", "-no-reflect", "-jvm-target", "17"])
-        .args(flags)
-        .arg("-classpath")
-        .arg(join_paths(classpath))
-        .arg("-d")
-        .arg(out)
-        .args(sources)
-        .output()
-        .expect("java")
 }
 
 fn adapter_classpath(out: &Path) -> Vec<PathBuf> {
@@ -468,11 +430,15 @@ fn run_kotlin_tests(
 ) -> Result<String, String> {
     let out = scratch(&format!("betapkg-s2-robolectric-{tag}"));
     let mut files = vec![runtime()];
+    let mut compiled_dirs = Vec::new();
     for (dir, test, _) in KOTLIN_TESTS {
-        let slice = SLICES.iter().find(|s| s.dir == *dir).unwrap();
-        let src = out.join("src").join(dir);
-        std::fs::create_dir_all(&src).unwrap();
-        files.extend(slice_sources(slice, &declared_sources(slice), &src, edit));
+        if !compiled_dirs.contains(dir) {
+            compiled_dirs.push(*dir);
+            let slice = SLICES.iter().find(|s| s.dir == *dir).unwrap();
+            let src = out.join("src").join(dir);
+            std::fs::create_dir_all(&src).unwrap();
+            files.extend(slice_sources(slice, &declared_sources(slice), &src, edit));
+        }
         files.push(modules_root().join("packages").join(dir).join(test));
     }
     let lib = kotlin_lib();
@@ -521,7 +487,7 @@ fn mutated(mut source: String, edits: &[(&str, &str)]) -> String {
     source
 }
 
-const KOTLIN_TEST_COUNT: usize = 12;
+const KOTLIN_TEST_COUNT: usize = 38;
 
 #[test]
 #[ignore = "needs a JDK, a Kotlin compiler, Robolectric and Android 15's instrumented platform"]
@@ -545,6 +511,142 @@ struct Seed {
 }
 
 const SEEDS: &[Seed] = &[
+    // An application-context launch starts its Custom Tab without a task, which Android refuses.
+    Seed {
+        tag: "auth-session-new-task",
+        dir: "auth-session",
+        edits: &[(
+            "    if (!hasActivityContext(context)) customTabsIntent.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)\n",
+            "",
+        )],
+        test: "theDefaultLauncherStartsANewTaskFromTheApplicationContext",
+        message: "outside of an Activity context requires the FLAG_ACTIVITY_NEW_TASK flag",
+        failures: 1,
+    },
+    // Launchers unregister on whichever thread destroy() came from.
+    Seed {
+        tag: "photos-off-main",
+        dir: "photos",
+        edits: &[("            unregisterOnMain(single, multi)\n", "            single?.unregister()\n            multi?.unregister()\n")],
+        test: "destroyOffTheMainThreadSettlesThePickAndUnregisters",
+        message: "destroy() off the main thread threw",
+        failures: 1,
+    },
+    // Removing launcher unregistration entirely leaks both registrations.
+    Seed {
+        tag: "photos-skip-unregister",
+        dir: "photos",
+        edits: &[("            unregisterOnMain(single, multi)\n", "")],
+        test: "destroyOffTheMainThreadSettlesThePickAndUnregisters",
+        message: "both launchers must unregister during destroy()",
+        failures: 1,
+    },
+    // destroy() leaves a sign-in the provider never answers suspended.
+    Seed {
+        tag: "sign-in-destroy",
+        dir: "sign-in",
+        edits: &[(
+            "        activeRequest.getAndSet(null)?.failDestroyed(\n            IllegalStateException(\"$PACKAGE_ID session is destroyed\"),\n        )\n",
+            "",
+        )],
+        test: "destroyEndsASignInTheProviderNeverAnswers",
+        message: "a sign-in the provider never answered outlived destroy()",
+        failures: 2,
+    },
+    // Delayed cleanup from an earlier sign-in unconditionally wipes a later request's slot.
+    Seed {
+        tag: "sign-in-stale-clear",
+        dir: "sign-in",
+        edits: &[(
+            "        } finally {\n            activeRequest.compareAndSet(active, null)\n        }\n",
+            "        } finally {\n            activeRequest.set(null)\n        }\n",
+        )],
+        test: "aCompletedRequestCannotStrandASubsequentRequestOnDestroy",
+        message: "second sign-in was stranded after first request's delayed cleanup",
+        failures: 1,
+    },
+    // An MPEG_4 recording claims crash-safe fragmented framing it does not have.
+    Seed {
+        tag: "media-fragmented",
+        dir: "media",
+        edits: &[(
+            "fragmentedMp4 = false)",
+            "fragmentedMp4 = true)",
+        )],
+        test: "aRecordingDoesNotClaimFragmentedFraming",
+        message: "an MPEG_4 recording claimed fragmented MP4 framing",
+        failures: 1,
+    },
+    // A reminder the OS would drop is accepted and dropped without a word.
+    Seed {
+        tag: "notifications-deliverable",
+        dir: "notifications",
+        edits: &[("            requireDeliverable(reminder.channelId)\n", "")],
+        test: "aReminderTheOsWouldDropIsRefusedAndLeavesNoRecord",
+        message: "a reminder was accepted while notifications are off",
+        failures: 1,
+    },
+    // A blocked channel or blocked channel group is silently accepted.
+    Seed {
+        tag: "notifications-blocked-channel-group",
+        dir: "notifications",
+        edits: &[(
+            "        if (groupId != null) {\n            check(manager.getNotificationChannelGroup(groupId)?.isBlocked != true) {\n                \"PermissionDenied: notification channel group $groupId for channel $channelId is blocked; enable it in Settings\"\n            }\n        }\n",
+            "",
+        )],
+        test: "aReminderTheOsWouldDropIsRefusedAndLeavesNoRecord",
+        message: "a reminder in a blocked channel group was accepted",
+        failures: 1,
+    },
+    // A partition WebView still holds is refused with the raw in-use error, not by name.
+    Seed {
+        tag: "webview-partition-in-use",
+        dir: "webview",
+        edits: &[(
+            "    } catch (inUse: IllegalStateException) {\n",
+            "    } catch (inUse: UnsupportedOperationException) {\n",
+        )],
+        test: "aPartitionInUseIsRefusedByNameAndAReleasedOneIsDeleted",
+        message: "an in-use partition was not refused by name with nothing deleted",
+        failures: 1,
+    },
+    // A second destroy while teardown is still erasing reports completion early.
+    Seed {
+        tag: "webview-second-destroy-early",
+        dir: "webview",
+        edits: &[(
+            "        if (teardownFinished) {\n            onDone?.invoke()\n            return\n        }\n        if (onDone != null) {\n            teardownWaiters += onDone\n        }\n        if (destroyed) {\n            return\n        }\n",
+            "        if (destroyed) {\n            onDone?.invoke()\n            return\n        }\n        if (onDone != null) {\n            teardownWaiters += onDone\n        }\n",
+        )],
+        test: "aSecondDestroyWhileTeardownIsInProgressWaitsForTheSameCompletion",
+        message: "second destroy reported completion while first teardown was in progress",
+        failures: 1,
+    },
+    // Reporting completion before both cookie and browsing-data callbacks finish is refused.
+    Seed {
+        tag: "webview-teardown-early-done",
+        dir: "webview",
+        edits: &[(
+            "        if (remaining.decrementAndGet() == 0) onDone()\n",
+            "        onDone()\n",
+        )],
+        test: "browsingDataClearWaitsForBothCookieAndProfileErasureCallbacks",
+        message: "completion fired while",
+        failures: 1,
+    },
+    // A profile WebView still holds is deleted unguarded; its refusal ends the app.
+    Seed {
+        tag: "webview-in-use",
+        dir: "webview",
+        edits: &[(
+            "        } catch (_: IllegalStateException) {\n            false\n        }\n",
+            "        } finally {\n        }\n",
+        )],
+        test: "theSweepDeletesReleasedEphemeralProfilesAndSkipsOnesInUse",
+        message: "Cannot delete in-use profile",
+        // The host sweep-token test exercises the same in-use guard.
+        failures: 2,
+    },
     Seed {
         tag: "notifications",
         dir: "notifications",
@@ -554,6 +656,117 @@ const SEEDS: &[Seed] = &[
         )],
         test: "destroyReturnsOnlyAfterAPostThatPassedItsCheckIsSwept",
         message: "destroy() returned while a checked post was still to come",
+        failures: 1,
+    },
+    // Two posts whose tags hash alike share one PendingIntent, and the second's extras.
+    Seed {
+        tag: "notifications-distinct-intents",
+        dir: "notifications",
+        edits: &[(
+            "private fun distinct(intent: Intent, tag: String, slot: String): Intent = intent.setIdentifier(\"$tag/$slot\")\n",
+            "private fun distinct(intent: Intent, tag: String, slot: String): Intent = intent\n",
+        )],
+        test: "postsWhoseTagsHashAlikeKeepTheirOwnTapsAndAlarms",
+        message: "a colliding tag's post opened another post",
+        failures: 1,
+    },
+    // A post outside its session's group is bundled by the system, not under the app's summary.
+    Seed {
+        tag: "notifications-group",
+        dir: "notifications",
+        edits: &[(
+            "child.setGroup(group).setDeleteIntent(onDismiss).build()",
+            "child.setDeleteIntent(onDismiss).build()",
+        )],
+        test: "fourPostsKeepTheirTapsUnderOneSummaryThatNeverAlerts",
+        message: "a post outside its session's group",
+        failures: 1,
+    },
+    // The summary alerts beside its child, and again on every update.
+    Seed {
+        tag: "notifications-summary-silent",
+        dir: "notifications",
+        edits: &[("        .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)\n", "")],
+        test: "fourPostsKeepTheirTapsUnderOneSummaryThatNeverAlerts",
+        message: "the summary alerts (four posts)",
+        failures: 1,
+    },
+    // The summary stays after its last post is cancelled.
+    Seed {
+        tag: "notifications-summary-retired",
+        dir: "notifications",
+        edits: &[("        NotificationManagerCompat.from(context).cancel(group, group.hashCode())\n", "")],
+        test: "fourPostsKeepTheirTapsUnderOneSummaryThatNeverAlerts",
+        message: "the summary outlived its last post",
+        // The dismissal, tap, lagging and mid-post tests need the same cancel.
+        failures: 6,
+    },
+    // An immediate post runs outside the fence's monitor, so a cancel between its child and its
+    // summary leaves the summary behind.
+    Seed {
+        tag: "notifications-post-under-fence",
+        dir: "notifications",
+        edits: &[(
+            "                synchronized(liveAlarms(context)) {\n                    postGrouped(",
+            "                run {\n                    postGrouped(",
+        )],
+        test: "aCancelDuringAnImmediatePostWaitsForItAndLeavesNoSummary",
+        message: "cancelLocal returned while a post was half made",
+        failures: 1,
+    },
+    // The summary is kept while the system's active notifications, which apply a cancel later,
+    // still show a post just cancelled.
+    Seed {
+        tag: "notifications-summary-recorded-posts",
+        dir: "notifications",
+        edits: &[(
+            "    if (recorded.keys == gone) {\n",
+            "    if (active.none { it.notification.group == group && it.notification.flags and android.app.Notification.FLAG_GROUP_SUMMARY == 0 }) {\n",
+        )],
+        test: "theSummaryGoesWithTheLastPostWhileTheSystemStillShowsCancelledOnes",
+        message: "the summary outlived its session's last post",
+        failures: 1,
+    },
+    // A post the user dismissed stays recorded, so the summary outlives the last one.
+    Seed {
+        tag: "notifications-dismissal-ignored",
+        dir: "notifications",
+        edits: &[("        if (intent.action == DISMISSED_ACTION) return onDismissed(context, intent)\n", "")],
+        test: "aPostTheUserDismissesIsForgottenAndTheSummaryGoesWithTheLast",
+        message: "the summary outlived its session's last dismissed post",
+        failures: 1,
+    },
+    // A dismissal that arrives after its post was made again forgets the new post.
+    Seed {
+        tag: "notifications-dismissal-stale",
+        dir: "notifications",
+        edits: &[(
+            "            val posted = postedTags(context)\n            if (posted.all[tag] == post) posted.edit().remove(tag).commit()\n            settleSummary(context, intent.getLongExtra(",
+            "            val posted = postedTags(context)\n            posted.edit().remove(tag).commit()\n            settleSummary(context, intent.getLongExtra(",
+        )],
+        test: "aPostTheUserDismissesIsForgottenAndTheSummaryGoesWithTheLast",
+        message: "the summary went while a post made again remained",
+        failures: 1,
+    },
+    // A post a tap auto-cancelled, which sends no delete intent, stays recorded.
+    Seed {
+        tag: "notifications-gone-kept",
+        dir: "notifications",
+        edits: &[(
+            "    val gone = recorded.filter { (tag, post) -> tag !in shown && post is Long && post <= applied }.keys\n",
+            "    val gone = emptySet<String>()\n",
+        )],
+        test: "aPostATapRemovedIsForgottenWhenAnotherIsCancelled",
+        message: "the summary outlived its session's last post after a tap removed another",
+        failures: 2,
+    },
+    // A post the system has not yet applied counts as gone.
+    Seed {
+        tag: "notifications-gone-unapplied",
+        dir: "notifications",
+        edits: &[("tag !in shown && post is Long && post <= applied", "tag !in shown && post is Long")],
+        test: "theSummaryStaysWithAPostTheSystemHasNotYetShown",
+        message: "the summary went while a post the system had not yet shown remained",
         failures: 1,
     },
     Seed {

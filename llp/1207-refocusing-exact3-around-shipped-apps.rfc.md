@@ -154,4 +154,15 @@ Four bounded tactical choices alongside D1–D9 are settled as follows:
 1. **Q1 — `engine/core` (LLP 1190) + `layout/` (LLP 1186) direction (amended 2026-12-04): committed cutover, ASAP.** The Dec 1 three-week coin-flip window is superseded by the 2026-12-04 decision to move forward with `engine/core` + `layout/` as the single shipping engine. Work drives directly through D2's Tier 1–4 checklist to admit `apps/shop` and offline `apps/notes`, cut Apple and Android over, and delete `engine/interim` + copied `runner/`/`kernel`/`taffy`.
 2. **Q2 — Android presentation posture: hybrid HWUI + native OS interaction primitives.** Android's View system is less uniform and slower than UIKit, and startup, draw, scroll, and list performance on older and slower Android phones matter directly under LLP 1206 Value 1a. Keep HWUI `RenderNode`s for layout, boxes, cards, text, and lists, keep text input (`EditText`/IME), real accessibility elements, dialogs/sheets/pickers, `WebView`, haptics, predictive back, OS dynamic-color tokens, and scroll/overscroll physics unconditionally native, and settle remaining controls per `LLP 1177 D6` by measuring both speed and LLP 1115's notice test on current and older Android devices.
 3. **Q3 — `exact2` posture during Waves 1–3: parallel full speed, followed by a systematic fix audit.** Keep `exact2` advancing at full speed in parallel to support its active users and momentum. Once `exact3` reaches readiness across its core app paths, audit every fix landed in `exact2` and carry forward every one that applies to `exact3`.
+
+   *Audit completed (2026-12-08):* All 2,411 commits in `exact2` (`9d95ed765..4f3c6800c`) were audited; 44 applicable fixes were already present in `exact3`, 63 were superseded or out of scope, and all 26 remaining applicable fixes were carried into `exact3` with tests and W1 seeds across six landed slices:
+
+   | Slice | Scope | Landed commit |
+   |---|---|---|
+   | A — P0 security, privacy, integrity & DoS | `host/web-js`, `android/hybrid`, `data`, `host/svg-file`, `host/terminal` | `c0375180c3` |
+   | B — Contract compiler | `contract/syntax`, `contract/types`, `contract/lower`, `contract/analyze`, `contract/cli` | `87d9e6f562` |
+   | C — Shared crates & semantics | `markdown`, `svg-filter`, `kernel`, `motion`, `forma`, `semantics/difftest` | `a60d78e26a` |
+   | D — Data layer & host persistence | `data`, `data/host` (mixed module deliveries, kept-document forget persistence) | `ad5cd176cc` |
+   | E — Web runtime, server & render SSRF/redirect | `host/web`, `host/web-js` (single-lookup DNS pinning, address-space/asset enforcement, relative fetch, MIDI reboot, `mde` row scope) | `7d681211f4` |
+   | F — Mobile hosts & GPU archives | `apple/` (`ModalChain`, local-auth, clipboard), `android/` notifications, `gpu/metal` archive locking, `gpu/wgpu` browser canvas | `96e3ceaad0` |
 4. **Q4 — where `game/` and `gpu/` live: in this repository.** One repository holds the app path and the game path, so a change that touches a host and the engine lands as one change through one queue. The separation D9 allows is a gate and an hourly lane of their own, not a second repository.

@@ -87,7 +87,7 @@ mod termination;
 pub use contract_analyze::SuggestionCheck;
 pub use properties::{
     check_properties_path, check_suggestions_path, load_program, load_program_for_verification,
-    properties, tests,
+    properties, standalone_root, tests,
 };
 use termination::compile_file_warned;
 pub use termination::{
@@ -989,7 +989,8 @@ pub fn web_only_line(first: &str, count: usize) -> String {
     )
 }
 
-pub(crate) fn app_root(path: &Path) -> Result<PathBuf, Vec<CompileError>> {
+/// The entry path's own canonical parent directory (never widened to an enclosing app).
+pub(crate) fn entry_parent(path: &Path) -> Result<PathBuf, Vec<CompileError>> {
     let source_root = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -1004,6 +1005,11 @@ pub(crate) fn app_root(path: &Path) -> Result<PathBuf, Vec<CompileError>> {
             related: Box::new([]),
         }]
     })
+}
+
+pub(crate) fn app_root(path: &Path) -> Result<PathBuf, Vec<CompileError>> {
+    let own = entry_parent(path)?;
+    Ok(properties::enclosing_app(&own).unwrap_or(own))
 }
 
 fn compile_path_output(

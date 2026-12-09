@@ -4,9 +4,9 @@
 //! Zero process-wide mutable state (`P12`): every `ExactApp` handle is heap-allocated
 //! and owned by the host app instance; every `Session` owns its own reply/output buffers.
 
-use crate::{read, Measure, PlatformMeasure, Session, StyledMeasure};
+use crate::{read, Measure, PlatformMeasure, Session, SessionState, StyledMeasure};
 use core::{ffi::c_void, ptr, slice};
-use exact_engine_api::{Engine, Viewport};
+use exact_engine_api::{Engine, Viewport, WindowIntent};
 
 /// `Send + Sync` RAII guard wrapping a host C wake callback (`wake_ctx`, `wake_fn`, `wake_drop`)
 /// stored inside `Arc<WindowWaker>` so `wake_drop` runs *exactly once* when the last clone
@@ -55,6 +55,190 @@ pub struct WindowIo {
     pub nav_bytes: Vec<u8>,
     #[cfg(not(exact_core_product))]
     pub(crate) wake_guard: Option<WakeBox>,
+}
+
+#[doc(hidden)]
+pub unsafe fn read_optional_utf8(bytes: *const u8, len: usize) -> Option<String> {
+    if bytes.is_null() || len == 0 {
+        None
+    } else {
+        read(bytes, len).ok().map(str::to_owned)
+    }
+}
+
+#[doc(hidden)]
+pub unsafe fn read_utf8_slice<'a>(bytes: *const u8, len: usize) -> Option<&'a str> {
+    if bytes.is_null() && len > 0 {
+        return None;
+    }
+    let slice = if len == 0 {
+        &[]
+    } else {
+        slice::from_raw_parts(bytes, len)
+    };
+    core::str::from_utf8(slice).ok()
+}
+
+#[doc(hidden)]
+pub unsafe fn write_target_id_out<E: Engine>(
+    s: &mut SessionState<E>,
+    target: Option<String>,
+    len: *mut usize,
+) -> *const u8 {
+    match target {
+        Some(value) if !value.is_empty() => {
+            let bytes = s.output(value);
+            *len = bytes.len();
+            bytes.as_ptr()
+        }
+        _ => {
+            *len = 0;
+            ptr::null()
+        }
+    }
+}
+
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn write_window_intent_out<E: Engine>(
+    s: &mut SessionState<E>,
+    intent: Option<WindowIntent>,
+    url_out: *mut *const u8,
+    url_len_out: *mut usize,
+    target_out: *mut *const u8,
+    target_len_out: *mut usize,
+    flag_out: *mut bool,
+    epoch_out: *mut u64,
+) -> u32 {
+    if !url_out.is_null() {
+        *url_out = ptr::null();
+    }
+    if !url_len_out.is_null() {
+        *url_len_out = 0;
+    }
+    if !target_out.is_null() {
+        *target_out = ptr::null();
+    }
+    if !target_len_out.is_null() {
+        *target_len_out = 0;
+    }
+    if !flag_out.is_null() {
+        *flag_out = false;
+    }
+    if !epoch_out.is_null() {
+        *epoch_out = 0;
+    }
+    let Some(intent) = intent else {
+        return 0;
+    };
+    match intent {
+        WindowIntent::Open {
+            url,
+            target_id,
+            reuse,
+            issued_epoch,
+        } => {
+            let io = s.window_io();
+            io.intent_url = url;
+            io.intent_target = target_id.unwrap_or_default();
+            if !url_out.is_null() {
+                *url_out = io.intent_url.as_ptr();
+            }
+            if !url_len_out.is_null() {
+                *url_len_out = io.intent_url.len();
+            }
+            if !io.intent_target.is_empty() {
+                if !target_out.is_null() {
+                    *target_out = io.intent_target.as_ptr();
+                }
+                if !target_len_out.is_null() {
+                    *target_len_out = io.intent_target.len();
+                }
+            }
+            if !flag_out.is_null() {
+                *flag_out = reuse;
+            }
+            if !epoch_out.is_null() {
+                *epoch_out = issued_epoch;
+            }
+            1
+        }
+        WindowIntent::Close {
+            force,
+            issued_epoch,
+        } => {
+            if !flag_out.is_null() {
+                *flag_out = force;
+            }
+            if !epoch_out.is_null() {
+                *epoch_out = issued_epoch;
+            }
+            2
+        }
+    }
+}
+
+#[doc(hidden)]
+pub unsafe fn write_export_nav_out<E: Engine>(
+    s: &mut SessionState<E>,
+    exported: Option<Vec<u8>>,
+    len: *mut usize,
+) -> *const u8 {
+    match exported {
+        Some(bytes) if !bytes.is_empty() => {
+            let io = s.window_io();
+            io.nav_bytes = bytes;
+            *len = io.nav_bytes.len();
+            io.nav_bytes.as_ptr()
+        }
+        _ => {
+            *len = 0;
+            ptr::null()
+        }
+    }
+}
+
+#[cfg(exact_apple_world)]
+#[doc(hidden)]
+pub unsafe fn write_surface_message_out<E: Engine>(
+    s: &mut SessionState<E>,
+    message: Option<(String, String)>,
+    target_out: *mut *const u8,
+    target_len_out: *mut usize,
+    text_out: *mut *const u8,
+    text_len_out: *mut usize,
+) -> bool {
+    if !target_out.is_null() {
+        *target_out = ptr::null();
+    }
+    if !target_len_out.is_null() {
+        *target_len_out = 0;
+    }
+    if !text_out.is_null() {
+        *text_out = ptr::null();
+    }
+    if !text_len_out.is_null() {
+        *text_len_out = 0;
+    }
+    let Some((target, text)) = message else {
+        return false;
+    };
+    let io = s.window_io();
+    io.intent_target = target;
+    io.intent_url = text;
+    if !target_out.is_null() {
+        *target_out = io.intent_target.as_ptr();
+    }
+    if !target_len_out.is_null() {
+        *target_len_out = io.intent_target.len();
+    }
+    if !text_out.is_null() {
+        *text_out = io.intent_url.as_ptr();
+    }
+    if !text_len_out.is_null() {
+        *text_len_out = io.intent_url.len();
+    }
+    true
 }
 
 /// Shared CoreEngine-in-ExactApp builder used by both `apple::Session` and
@@ -147,13 +331,9 @@ pub unsafe extern "C" fn exact_session_set_webpage_origin(
     len: usize,
 ) {
     let s = &mut *raw.cast::<Session>();
-    let origin = if bytes.is_null() || len == 0 {
-        None
-    } else {
-        read(bytes, len).ok().map(str::to_owned)
-    };
+    let origin = read_optional_utf8(bytes, len);
     #[cfg(exact_core_product)]
-    if let Some(loaded) = s.engine.as_mut() {
+    if let Ok(loaded) = s.engine() {
         loaded.engine.set_webpage_origin(origin);
     }
     #[cfg(not(exact_core_product))]
@@ -180,7 +360,7 @@ pub unsafe extern "C" fn exact_session_set_fold_geometry(
 ) {
     let s = &mut *raw.cast::<Session>();
     #[cfg(exact_core_product)]
-    if let Some(loaded) = s.engine.as_mut() {
+    if let Ok(loaded) = s.engine() {
         loaded
             .engine
             .set_fold_geometry(dual_screen, hinge_x, hinge_w);
@@ -198,22 +378,12 @@ pub unsafe extern "C" fn exact_session_target_id(raw: *mut c_void, len: *mut usi
     let s = &mut *raw.cast::<Session>();
     #[cfg(exact_core_product)]
     let target = s
-        .engine
-        .as_ref()
+        .engine()
+        .ok()
         .and_then(|loaded| loaded.engine.target_content_identifier());
     #[cfg(not(exact_core_product))]
-    let target: Option<String> = None;
-    match target {
-        Some(value) if !value.is_empty() => {
-            s.output = value;
-            *len = s.output.len();
-            s.output.as_ptr()
-        }
-        _ => {
-            *len = 0;
-            ptr::null()
-        }
-    }
+    let target = None;
+    write_target_id_out(s, target, len)
 }
 
 /// # Safety
@@ -223,7 +393,7 @@ pub unsafe extern "C" fn exact_session_target_id(raw: *mut c_void, len: *mut usi
 pub unsafe extern "C" fn exact_session_sync_auth_fence(raw: *mut c_void) -> bool {
     let s = &mut *raw.cast::<Session>();
     #[cfg(exact_core_product)]
-    if let Some(loaded) = s.engine.as_mut() {
+    if let Ok(loaded) = s.engine() {
         return loaded.engine.sync_auth_fence();
     }
     #[cfg(not(exact_core_product))]
@@ -245,76 +415,23 @@ pub unsafe extern "C" fn exact_session_take_window_intent(
     epoch_out: *mut u64,
 ) -> u32 {
     let s = &mut *raw.cast::<Session>();
-    if !url_out.is_null() {
-        *url_out = ptr::null();
-    }
-    if !url_len_out.is_null() {
-        *url_len_out = 0;
-    }
-    if !target_out.is_null() {
-        *target_out = ptr::null();
-    }
-    if !target_len_out.is_null() {
-        *target_len_out = 0;
-    }
-    if !flag_out.is_null() {
-        *flag_out = false;
-    }
-    if !epoch_out.is_null() {
-        *epoch_out = 0;
-    }
     #[cfg(exact_core_product)]
-    if let Some(loaded) = s.engine.as_mut() {
-        if let Some(intent) = loaded.engine.pop_window_intent() {
-            match intent {
-                exact_engine_api::WindowIntent::Open {
-                    url,
-                    target_id,
-                    reuse,
-                    issued_epoch,
-                } => {
-                    s.window_io.intent_url = url;
-                    s.window_io.intent_target = target_id.unwrap_or_default();
-                    if !url_out.is_null() {
-                        *url_out = s.window_io.intent_url.as_ptr();
-                    }
-                    if !url_len_out.is_null() {
-                        *url_len_out = s.window_io.intent_url.len();
-                    }
-                    if !s.window_io.intent_target.is_empty() {
-                        if !target_out.is_null() {
-                            *target_out = s.window_io.intent_target.as_ptr();
-                        }
-                        if !target_len_out.is_null() {
-                            *target_len_out = s.window_io.intent_target.len();
-                        }
-                    }
-                    if !flag_out.is_null() {
-                        *flag_out = reuse;
-                    }
-                    if !epoch_out.is_null() {
-                        *epoch_out = issued_epoch;
-                    }
-                    return 1;
-                }
-                exact_engine_api::WindowIntent::Close {
-                    force,
-                    issued_epoch,
-                } => {
-                    if !flag_out.is_null() {
-                        *flag_out = force;
-                    }
-                    if !epoch_out.is_null() {
-                        *epoch_out = issued_epoch;
-                    }
-                    return 2;
-                }
-            }
-        }
-    }
+    let intent = s
+        .engine()
+        .ok()
+        .and_then(|loaded| loaded.engine.pop_window_intent());
     #[cfg(not(exact_core_product))]
-    let _ = s;
-    0
+    let intent = None;
+    write_window_intent_out(
+        s,
+        intent,
+        url_out,
+        url_len_out,
+        target_out,
+        target_len_out,
+        flag_out,
+        epoch_out,
+    )
 }
 
 /// # Safety
@@ -324,22 +441,12 @@ pub unsafe extern "C" fn exact_session_export_nav(raw: *mut c_void, len: *mut us
     let s = &mut *raw.cast::<Session>();
     #[cfg(exact_core_product)]
     let exported = s
-        .engine
-        .as_ref()
+        .engine()
+        .ok()
         .and_then(|loaded| loaded.engine.export_nav_snapshot());
     #[cfg(not(exact_core_product))]
-    let exported: Option<Vec<u8>> = None;
-    match exported {
-        Some(bytes) if !bytes.is_empty() => {
-            s.window_io.nav_bytes = bytes;
-            *len = s.window_io.nav_bytes.len();
-            s.window_io.nav_bytes.as_ptr()
-        }
-        _ => {
-            *len = 0;
-            ptr::null()
-        }
-    }
+    let exported = None;
+    write_export_nav_out(s, exported, len)
 }
 
 /// # Safety
@@ -354,17 +461,17 @@ pub unsafe extern "C" fn exact_session_restore_nav(
     if bytes.is_null() || len == 0 {
         return false;
     }
-    let slice = slice::from_raw_parts(bytes, len);
+    let raw_bytes = slice::from_raw_parts(bytes, len);
     #[cfg(exact_core_product)]
     {
         let r = s
             .engine()
-            .and_then(|loaded| loaded.engine.restore_nav_snapshot(slice));
+            .and_then(|loaded| loaded.engine.restore_nav_snapshot(raw_bytes));
         return s.record(r);
     }
     #[cfg(not(exact_core_product))]
     {
-        let _ = (s, slice);
+        let _ = (s, raw_bytes);
         false
     }
 }
@@ -459,6 +566,47 @@ pub unsafe extern "C" fn exact_app_auth_epoch(raw: *mut c_void) -> u64 {
     }
 }
 
+#[cfg(not(exact_core_product))]
+unsafe fn create_non_core_in_app(
+    app_raw: *mut c_void,
+    links: *mut c_void,
+    initial_url: *const u8,
+    initial_url_len: usize,
+    wake_ctx: *mut c_void,
+    wake_fn: Option<unsafe extern "C" fn(*mut c_void)>,
+    wake_drop: Option<unsafe extern "C" fn(*mut c_void)>,
+    boot: impl FnOnce(&[u8], crate::links::Registry) -> Result<Session, String>,
+) -> *mut c_void {
+    let wake_box = WakeBox::new(wake_ctx, wake_fn, wake_drop);
+    let mut links = if links.is_null() {
+        crate::links::Registry::core()
+    } else {
+        crate::links::Registry::take(links)
+    };
+    let url = if initial_url.is_null() || initial_url_len == 0 {
+        Ok(None)
+    } else {
+        read(initial_url, initial_url_len).map(Some)
+    };
+    let result: Result<Session, String> = (|| {
+        let initial = url?;
+        if app_raw.is_null() {
+            return Err("missing ExactApp handle".into());
+        }
+        let handle = &*app_raw.cast::<AppHandle>();
+        if initial.is_some() {
+            links.open_at_creation = false;
+        }
+        let mut session = boot(&handle.plan_bytes, links)?;
+        session.window_io.wake_guard = Some(wake_box);
+        if let Some(u) = initial {
+            session.engine()?.open(u).map_err(|e| format!("{e:?}"))?;
+        }
+        Ok(session)
+    })();
+    Box::into_raw(Box::new(result.unwrap_or_else(Session::failed))).cast()
+}
+
 /// # Safety
 /// `app_raw` was returned by `exact_app_create`; `links` is transferred once (matching
 /// `exact_session_create`); `initial_url` (when non-null) is readable for `initial_url_len`;
@@ -481,73 +629,55 @@ pub unsafe extern "C" fn exact_session_create_in_app(
     wake_fn: Option<unsafe extern "C" fn(*mut c_void)>,
     wake_drop: Option<unsafe extern "C" fn(*mut c_void)>,
 ) -> *mut c_void {
-    let wake_box = WakeBox::new(wake_ctx, wake_fn, wake_drop);
-    #[cfg(not(exact_core_product))]
-    let links = if links.is_null() {
-        crate::links::Registry::core()
-    } else {
-        crate::links::Registry::take(links)
+    let viewport = Viewport {
+        width,
+        height,
+        font,
     };
     #[cfg(exact_core_product)]
-    let _ = links;
-    let url = if initial_url.is_null() || initial_url_len == 0 {
-        Ok(None)
-    } else {
-        read(initial_url, initial_url_len).map(Some)
-    };
-    let result: Result<Session, String> = (|| {
-        let initial = url?;
-        if app_raw.is_null() {
-            return Err("missing ExactApp handle".into());
-        }
-        let Some(m) = measure else {
-            return Err("missing text measurer; supply the platform callback".into());
-        };
-        let handle = &*app_raw.cast::<AppHandle>();
-        let viewport = Viewport {
-            width,
-            height,
-            font,
-        };
-        #[cfg(exact_core_product)]
-        {
-            let mut engine = crate::exact_engine_selected::engine_in_app(
-                handle.app.clone(),
-                id,
-                Box::new(PlatformMeasure(m)),
-                viewport,
-                crate::exact_engine_selected::COLUMN,
-            )?;
-            engine.set_rooted(rooted);
-            engine.attach_app(handle.app.clone(), primary, move || wake_box.call());
-            if let Some(u) = initial {
-                use exact_engine_api::Engine;
-                engine.open(u).map_err(|e| format!("{e:?}"))?;
-            }
-            Session::prepared::<false>(engine)
-        }
-        #[cfg(not(exact_core_product))]
-        {
-            let _ = (primary, rooted);
-            let mut links = links;
-            if initial.is_some() {
-                links.open_at_creation = false;
-            }
-            let mut session = Session::boot_selected::<true>(
-                &handle.plan_bytes,
-                id,
-                viewport,
-                Box::new(PlatformMeasure(m)),
-                links,
-            )?;
-            session.window_io.wake_guard = Some(wake_box);
-            if let Some(u) = initial {
-                session.engine()?.open(u).map_err(|e| format!("{e:?}"))?;
-            }
-            Ok(session)
-        }
-    })();
-    Box::into_raw(Box::new(result.unwrap_or_else(Session::failed))).cast()
+    {
+        let _ = links;
+        let result = build_core_in_app(
+            app_raw,
+            id,
+            primary,
+            rooted,
+            viewport,
+            measure,
+            initial_url,
+            initial_url_len,
+            wake_ctx,
+            wake_fn,
+            wake_drop,
+        )
+        .and_then(|(engine, initial)| Session::prepare_with_url(engine, initial.as_deref()));
+        Box::into_raw(Box::new(result.unwrap_or_else(Session::failed))).cast()
+    }
+    #[cfg(not(exact_core_product))]
+    {
+        let _ = (primary, rooted);
+        create_non_core_in_app(
+            app_raw,
+            links,
+            initial_url,
+            initial_url_len,
+            wake_ctx,
+            wake_fn,
+            wake_drop,
+            |plan_bytes, links| {
+                let Some(m) = measure else {
+                    return Err("missing text measurer; supply the platform callback".into());
+                };
+                Session::boot_selected::<true>(
+                    plan_bytes,
+                    id,
+                    viewport,
+                    Box::new(PlatformMeasure(m)),
+                    links,
+                )
+            },
+        )
+    }
 }
 
 /// # Safety
@@ -572,70 +702,52 @@ pub unsafe extern "C" fn exact_session_create_styled_in_app(
     wake_fn: Option<unsafe extern "C" fn(*mut c_void)>,
     wake_drop: Option<unsafe extern "C" fn(*mut c_void)>,
 ) -> *mut c_void {
-    let wake_box = WakeBox::new(wake_ctx, wake_fn, wake_drop);
-    #[cfg(not(exact_core_product))]
-    let links = if links.is_null() {
-        crate::links::Registry::core()
-    } else {
-        crate::links::Registry::take(links)
+    let viewport = Viewport {
+        width,
+        height,
+        font,
     };
     #[cfg(exact_core_product)]
-    let _ = links;
-    let url = if initial_url.is_null() || initial_url_len == 0 {
-        Ok(None)
-    } else {
-        read(initial_url, initial_url_len).map(Some)
-    };
-    let result: Result<Session, String> = (|| {
-        let initial = url?;
-        if app_raw.is_null() {
-            return Err("missing ExactApp handle".into());
-        }
-        let handle = &*app_raw.cast::<AppHandle>();
-        let viewport = Viewport {
-            width,
-            height,
-            font,
-        };
-        #[cfg(exact_core_product)]
-        {
-            let mut engine = crate::exact_engine_selected::engine_styled_in_app(
-                handle.app.clone(),
-                id,
-                Box::new(crate::PlatformStyledMeasure(measure)),
-                viewport,
-                crate::exact_engine_selected::COLUMN,
-            )?;
-            engine.set_rooted(rooted);
-            engine.attach_app(handle.app.clone(), primary, move || wake_box.call());
-            if let Some(u) = initial {
-                use exact_engine_api::Engine;
-                engine.open(u).map_err(|e| format!("{e:?}"))?;
-            }
-            Session::prepared::<false>(engine)
-        }
-        #[cfg(not(exact_core_product))]
-        {
-            let _ = (primary, rooted);
-            let mut links = links;
-            if initial.is_some() {
-                links.open_at_creation = false;
-            }
-            let mut session = Session::boot_styled_selected::<true>(
-                &handle.plan_bytes,
-                id,
-                viewport,
-                Box::new(crate::PlatformStyledMeasure(measure)),
-                links,
-            )?;
-            session.window_io.wake_guard = Some(wake_box);
-            if let Some(u) = initial {
-                session.engine()?.open(u).map_err(|e| format!("{e:?}"))?;
-            }
-            Ok(session)
-        }
-    })();
-    Box::into_raw(Box::new(result.unwrap_or_else(Session::failed))).cast()
+    {
+        let _ = links;
+        let result = build_core_styled_in_app(
+            app_raw,
+            id,
+            primary,
+            rooted,
+            viewport,
+            measure,
+            initial_url,
+            initial_url_len,
+            wake_ctx,
+            wake_fn,
+            wake_drop,
+        )
+        .and_then(|(engine, initial)| Session::prepare_with_url(engine, initial.as_deref()));
+        Box::into_raw(Box::new(result.unwrap_or_else(Session::failed))).cast()
+    }
+    #[cfg(not(exact_core_product))]
+    {
+        let _ = (primary, rooted);
+        create_non_core_in_app(
+            app_raw,
+            links,
+            initial_url,
+            initial_url_len,
+            wake_ctx,
+            wake_fn,
+            wake_drop,
+            |plan_bytes, links| {
+                Session::boot_styled_selected::<true>(
+                    plan_bytes,
+                    id,
+                    viewport,
+                    Box::new(crate::PlatformStyledMeasure(measure)),
+                    links,
+                )
+            },
+        )
+    }
 }
 
 #[cfg(exact_apple_world)]
@@ -648,19 +760,19 @@ pub unsafe extern "C" fn exact_session_set_surface_record(
     json_len: usize,
 ) -> bool {
     let s = &mut *raw.cast::<Session>();
-    let Ok(name) = read(name, name_len) else {
+    let Some(name) = read_utf8_slice(name, name_len) else {
         return false;
     };
     let json = if json.is_null() {
         None
     } else {
-        let Ok(text) = read(json, json_len) else {
+        let Some(text) = read_utf8_slice(json, json_len) else {
             return false;
         };
         Some(text)
     };
     #[cfg(exact_core_product)]
-    if let Some(loaded) = s.engine.as_mut() {
+    if let Ok(loaded) = s.engine() {
         return loaded.engine.set_surface_record(name, json) == exact_engine_api::Verdict::Accepted;
     }
     #[cfg(not(exact_core_product))]
@@ -678,39 +790,227 @@ pub unsafe extern "C" fn exact_session_take_surface_message(
     text_len_out: *mut usize,
 ) -> bool {
     let s = &mut *raw.cast::<Session>();
-    if !target_out.is_null() {
-        *target_out = ptr::null();
-    }
-    if !target_len_out.is_null() {
-        *target_len_out = 0;
-    }
-    if !text_out.is_null() {
-        *text_out = ptr::null();
-    }
-    if !text_len_out.is_null() {
-        *text_len_out = 0;
-    }
     #[cfg(exact_core_product)]
-    if let Some(loaded) = s.engine.as_mut() {
-        if let Some(msg) = loaded.engine.pop_surface_message() {
-            s.window_io.intent_target = msg.target;
-            s.window_io.intent_url = msg.text;
-            if !target_out.is_null() {
-                *target_out = s.window_io.intent_target.as_ptr();
-            }
-            if !target_len_out.is_null() {
-                *target_len_out = s.window_io.intent_target.len();
-            }
-            if !text_out.is_null() {
-                *text_out = s.window_io.intent_url.as_ptr();
-            }
-            if !text_len_out.is_null() {
-                *text_len_out = s.window_io.intent_url.len();
-            }
-            return true;
-        }
-    }
+    let message = s
+        .engine()
+        .ok()
+        .and_then(|loaded| loaded.engine.pop_surface_message())
+        .map(|msg| (msg.target, msg.text));
     #[cfg(not(exact_core_product))]
-    let _ = s;
-    false
+    let message = None;
+    write_surface_message_out(
+        s,
+        message,
+        target_out,
+        target_len_out,
+        text_out,
+        text_len_out,
+    )
+}
+
+/// Multi-window, split/fold geometry, auth-fence, and NavSnapshot C ABI exports for
+/// captured-input Apple sessions (`LLP 1212.003` D1/D2).
+#[macro_export]
+macro_rules! window_entries {
+    ($prefix:literal, $engine:ty) => {
+        #[export_name = concat!($prefix, "set_webpage_origin")]
+        pub unsafe extern "C" fn exact_session_set_webpage_origin(
+            raw: *mut c_void,
+            bytes: *const u8,
+            len: usize,
+        ) {
+            let s = &mut *raw.cast::<$crate::captured_session::Session<$engine>>();
+            let origin = $crate::window::read_optional_utf8(bytes, len);
+            #[cfg(exact_core_product)]
+            if let Ok(loaded) = s.engine() {
+                loaded.engine.set_webpage_origin(origin);
+            }
+            #[cfg(not(exact_core_product))]
+            let _ = (s, origin);
+        }
+
+        #[export_name = concat!($prefix, "set_dual_screen")]
+        pub unsafe extern "C" fn exact_session_set_dual_screen(
+            raw: *mut c_void,
+            dual_screen: bool,
+        ) {
+            exact_session_set_fold_geometry(raw, dual_screen, 0, 0);
+        }
+
+        #[export_name = concat!($prefix, "set_fold_geometry")]
+        pub unsafe extern "C" fn exact_session_set_fold_geometry(
+            raw: *mut c_void,
+            dual_screen: bool,
+            hinge_x: u32,
+            hinge_w: u32,
+        ) {
+            let s = &mut *raw.cast::<$crate::captured_session::Session<$engine>>();
+            #[cfg(exact_core_product)]
+            if let Ok(loaded) = s.engine() {
+                loaded
+                    .engine
+                    .set_fold_geometry(dual_screen, hinge_x, hinge_w);
+            }
+            #[cfg(not(exact_core_product))]
+            let _ = (s, dual_screen, hinge_x, hinge_w);
+        }
+
+        #[export_name = concat!($prefix, "target_id")]
+        pub unsafe extern "C" fn exact_session_target_id(
+            raw: *mut c_void,
+            len: *mut usize,
+        ) -> *const u8 {
+            let s = &mut *raw.cast::<$crate::captured_session::Session<$engine>>();
+            #[cfg(exact_core_product)]
+            let target = s
+                .engine()
+                .ok()
+                .and_then(|loaded| loaded.engine.target_content_identifier());
+            #[cfg(not(exact_core_product))]
+            let target = None;
+            $crate::window::write_target_id_out(s, target, len)
+        }
+
+        #[export_name = concat!($prefix, "sync_auth_fence")]
+        pub unsafe extern "C" fn exact_session_sync_auth_fence(raw: *mut c_void) -> bool {
+            let s = &mut *raw.cast::<$crate::captured_session::Session<$engine>>();
+            #[cfg(exact_core_product)]
+            if let Ok(loaded) = s.engine() {
+                return loaded.engine.sync_auth_fence();
+            }
+            #[cfg(not(exact_core_product))]
+            let _ = s;
+            false
+        }
+
+        #[cfg(exact_apple_world)]
+        #[export_name = concat!($prefix, "set_surface_record")]
+        pub unsafe extern "C" fn exact_session_set_surface_record(
+            raw: *mut c_void,
+            name: *const u8,
+            name_len: usize,
+            json: *const u8,
+            json_len: usize,
+        ) -> bool {
+            let s = &mut *raw.cast::<$crate::captured_session::Session<$engine>>();
+            let Some(name) = $crate::window::read_utf8_slice(name, name_len) else {
+                return false;
+            };
+            let json = if json.is_null() {
+                None
+            } else {
+                let Some(text) = $crate::window::read_utf8_slice(json, json_len) else {
+                    return false;
+                };
+                Some(text)
+            };
+            #[cfg(exact_core_product)]
+            if let Ok(loaded) = s.engine() {
+                return loaded.engine.set_surface_record(name, json)
+                    == exact_engine_api::Verdict::Accepted;
+            }
+            #[cfg(not(exact_core_product))]
+            let _ = (s, name, json);
+            false
+        }
+
+        #[cfg(exact_apple_world)]
+        #[export_name = concat!($prefix, "take_surface_message")]
+        pub unsafe extern "C" fn exact_session_take_surface_message(
+            raw: *mut c_void,
+            target_out: *mut *const u8,
+            target_len_out: *mut usize,
+            text_out: *mut *const u8,
+            text_len_out: *mut usize,
+        ) -> bool {
+            let s = &mut *raw.cast::<$crate::captured_session::Session<$engine>>();
+            #[cfg(exact_core_product)]
+            let message = s
+                .engine()
+                .ok()
+                .and_then(|loaded| loaded.engine.pop_surface_message())
+                .map(|msg| (msg.target, msg.text));
+            #[cfg(not(exact_core_product))]
+            let message = None;
+            $crate::window::write_surface_message_out(
+                s,
+                message,
+                target_out,
+                target_len_out,
+                text_out,
+                text_len_out,
+            )
+        }
+
+        #[export_name = concat!($prefix, "take_window_intent")]
+        pub unsafe extern "C" fn exact_session_take_window_intent(
+            raw: *mut c_void,
+            url_out: *mut *const u8,
+            url_len_out: *mut usize,
+            target_out: *mut *const u8,
+            target_len_out: *mut usize,
+            flag_out: *mut bool,
+            epoch_out: *mut u64,
+        ) -> u32 {
+            let s = &mut *raw.cast::<$crate::captured_session::Session<$engine>>();
+            #[cfg(exact_core_product)]
+            let intent = s
+                .engine()
+                .ok()
+                .and_then(|loaded| loaded.engine.pop_window_intent());
+            #[cfg(not(exact_core_product))]
+            let intent = None;
+            $crate::window::write_window_intent_out(
+                s,
+                intent,
+                url_out,
+                url_len_out,
+                target_out,
+                target_len_out,
+                flag_out,
+                epoch_out,
+            )
+        }
+
+        #[export_name = concat!($prefix, "export_nav")]
+        pub unsafe extern "C" fn exact_session_export_nav(
+            raw: *mut c_void,
+            len: *mut usize,
+        ) -> *const u8 {
+            let s = &mut *raw.cast::<$crate::captured_session::Session<$engine>>();
+            #[cfg(exact_core_product)]
+            let exported = s
+                .engine()
+                .ok()
+                .and_then(|loaded| loaded.engine.export_nav_snapshot());
+            #[cfg(not(exact_core_product))]
+            let exported = None;
+            $crate::window::write_export_nav_out(s, exported, len)
+        }
+
+        #[export_name = concat!($prefix, "restore_nav")]
+        pub unsafe extern "C" fn exact_session_restore_nav(
+            raw: *mut c_void,
+            bytes: *const u8,
+            len: usize,
+        ) -> bool {
+            let s = &mut *raw.cast::<$crate::captured_session::Session<$engine>>();
+            if bytes.is_null() || len == 0 {
+                return false;
+            }
+            let raw_bytes = slice::from_raw_parts(bytes, len);
+            #[cfg(exact_core_product)]
+            {
+                let result = s
+                    .engine()
+                    .and_then(|loaded| loaded.engine.restore_nav_snapshot(raw_bytes));
+                return s.record(result);
+            }
+            #[cfg(not(exact_core_product))]
+            {
+                let _ = (s, raw_bytes);
+                false
+            }
+        }
+    };
 }

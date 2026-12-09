@@ -1,10 +1,10 @@
 //! Portable Android Material and `app.forma` vector symbol encoding (`LLP 1224.000` D2).
 //!
-//! Resolves `ImageSource.kind == 2` names through `exact_kernel::symbol_path_in(..., SymbolSet::Material)`
+//! Resolves `ImageSource.kind == 2` names through `exact_schema::symbol_path_in(..., SymbolSet::Material)`
 //! and lowers SVG path strings through `exact_svg_parse` to a four-verb (`M`/`L`/`C`/`Z`) wire string
 //! decoded once per unique symbol on HWUI `ExactCanvasView`.
 
-use exact_kernel::{symbol_path_in, SymbolSet};
+use exact_schema::{symbol_path_in, SymbolSet};
 use exact_svg_parse::{parse_d_whole, parse_view_box, Seg};
 use std::fmt::Write as _;
 

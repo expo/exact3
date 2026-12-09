@@ -319,10 +319,6 @@ path = "apple"
 owner = "apple"
 
 [[owner]]
-path = "trials"
-owner = "trials"
-
-[[owner]]
 path = "pieces.toml"
 owner = "root"
 
@@ -410,46 +406,6 @@ path = "layout/parity"
 owner = "kernel"
 
 [[owner]]
-path = "js/vm-api"
-owner = "runner"
-prose = true
-
-[[owner]]
-path = "js/vm"
-owner = "runner"
-prose = true
-
-[[owner]]
-path = "js/syntax"
-owner = "runner"
-prose = true
-
-[[owner]]
-path = "js/compile"
-owner = "runner"
-prose = true
-
-[[owner]]
-path = "js/conformance"
-owner = "runner"
-prose = true
-
-[[owner]]
-path = "js/builtins/core"
-owner = "runner"
-prose = true
-
-[[owner]]
-path = "js/builtins/typed-arrays"
-owner = "runner"
-prose = true
-
-[[owner]]
-path = "js/bridge"
-owner = "runner"
-prose = true
-
-[[owner]]
 path = "js/ibex"
 owner = "runner"
 
@@ -459,17 +415,7 @@ owner = "runner"
 prose = true
 
 [[owner]]
-path = "js/bench"
-owner = "runner"
-prose = true
-
-[[owner]]
 path = "js/test262"
-owner = "runner"
-prose = true
-
-[[owner]]
-path = "js/vm-fixtures"
 owner = "runner"
 prose = true
 
@@ -486,37 +432,12 @@ path = "engine/core-engine"
 owner = "engine"
 
 [[owner]]
-path = "js/builtins/regexp"
-owner = "runner"
-prose = true
-
-[[owner]]
-path = "js/builtins/bigint"
-owner = "runner"
-prose = true
-
-[[owner]]
-path = "js/builtins/normalize"
-owner = "runner"
-prose = true
-
-[[owner]]
-path = "js/builtins/platform"
-owner = "runner"
-prose = true
-
-[[owner]]
 path = "game/tools/gpu-census"
 owner = "web"
 
 [[owner]]
 path = "engine/core-layout"
 owner = "engine"
-
-[[owner]]
-path = "js/builtins/intl"
-owner = "runner"
-prose = true
 
 [[owner]]
 path = "layout/columns"
@@ -539,23 +460,11 @@ path = "js/AUTHORING.md"
 owner = "runner"
 
 [[owner]]
-path = "js/Cargo.toml"
-owner = "runner"
-
-[[owner]]
-path = "js/Cargo.lock"
-owner = "runner"
-
-[[owner]]
 path = "js/README.md"
 owner = "runner"
 
 [[owner]]
 path = "fs"
-owner = "runner"
-
-[[owner]]
-path = "process"
 owner = "runner"
 
 [[owner]]
@@ -576,10 +485,6 @@ owner = "runner"
 
 [[owner]]
 path = "js/prelude"
-owner = "runner"
-
-[[owner]]
-path = "js/runtime"
 owner = "runner"
 
 [[owner]]
@@ -608,21 +513,12 @@ path = "modules"
 owner = "modules"
 
 [[owner]]
-path = "sync"
-owner = "data"
-
-[[owner]]
 path = "text/typeset"
 owner = "kernel"
 
 [[owner]]
 path = "text/coretext"
 owner = "kernel"
-
-[[owner]]
-path = "js/builtins/structured-clone"
-owner = "runner"
-prose = true
 
 [[owner]]
 path = "js/ts-build"

@@ -99,7 +99,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if self.plan.slots.get(id.0 as usize)?.owner.is_some() {
             return None;
         }
-        Some(&self.state.as_ref()?.graph.slots.get(id.0 as usize)?.value)
+        let state = self.state.as_ref()?;
+        #[cfg(not(exact_core_no_std))]
+        if let Some((_, value)) = state
+            .pending_direct_slots
+            .iter()
+            .find(|(slot, _)| *slot == id)
+        {
+            return Some(value);
+        }
+        Some(&state.graph.slots.get(id.0 as usize)?.value)
     }
     pub fn derive(&self, id: DerivesId) -> Option<&Value> {
         let state = self.state.as_ref()?;
@@ -157,6 +166,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
         state.commands = kept;
         matched
+    }
+    /// Refuse `showModal` / `close` commands whose target is absent or not a dialog/popover.
+    pub fn set_validate_dialog_commands(&mut self, enabled: bool) {
+        if let Some(state) = self.state.as_mut() {
+            state.validate_dialog_commands = enabled;
+        }
     }
     /// Whether the most recently committed turn executed a `reset` on `plan.router`
     /// (`LLP 1212.000` D4).

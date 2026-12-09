@@ -267,6 +267,9 @@ impl LayoutTree for AdmissionView<'_> {
     fn deps(&self, n: NodeKey) -> &SubtreeDeps {
         self.tree.deps(n)
     }
+    fn hints(&self, n: NodeKey) -> SubtreeHints {
+        self.tree.hints(n)
+    }
     fn calc_table(&self) -> &CalcTable {
         self.tree.calc_table()
     }
@@ -534,5 +537,347 @@ fn nan_padding_refuses_in_fast_path_diagnostic() {
     assert_eq!(
         diagnose_fast_path_exit(&tree, root, &ConstraintSpace::default()),
         Err(UnitDiagnostic::NanInput)
+    );
+}
+
+#[test]
+fn tx_cold_inline_wrapped_and_column_flex_patches_match_fresh_and_rollback() {
+    use core::pin::pin;
+    let make_registry = || {
+        let mut r = SolverRegistry::new(exact_layout_block::block_factory_without_inline);
+        r.flex = flex_factory;
+        r.register_measured_leaves();
+        r
+    };
+    let build_tree = |wrap: FlexWrap, dir: FlexDirection, override_h: Option<f32>| {
+        let mut tree = SimpleTree::default();
+        let mut root_s = container();
+        root_s.flex_direction = dir;
+        root_s.flex_wrap = wrap;
+        root_s.size = [LengthValue::Px(460.), LengthValue::Auto];
+        root_s.gap = [LengthValue::Px(8.), LengthValue::Px(8.)];
+        let root = tree.insert(None, root_s);
+        let mut cards = Vec::new();
+        for i in 0..30 {
+            let mut cs = container();
+            cs.flex_direction = FlexDirection::Column;
+            cs.flex_basis = if wrap == FlexWrap::Wrap {
+                LengthValue::Px(140.)
+            } else {
+                LengthValue::Auto
+            };
+            let h = if i == 12 {
+                override_h.unwrap_or(40. + (i % 3) as f32 * 10.)
+            } else {
+                40. + (i % 3) as f32 * 10.
+            };
+            cs.size = [LengthValue::Auto, LengthValue::Px(h)];
+            let card = tree.insert(Some(root), cs);
+            let mut inner = BoxStyle::default();
+            inner.display = Display::Block;
+            inner.size = [LengthValue::Px(100.), LengthValue::Px(20.)];
+            tree.insert(Some(card), inner);
+            cards.push(card);
+        }
+        (tree, root, cards)
+    };
+    let strip_epochs = |mut c: CanonicalTree| {
+        for f in &mut c.fragments {
+            f.key.1 = Epoch(0);
+        }
+        c
+    };
+    let solve_fresh = |wrap: FlexWrap, dir: FlexDirection, override_h: Option<f32>, sp| {
+        let (tree, root, _) = build_tree(wrap, dir, override_h);
+        let mut job = LayoutReleases::default().into_job(1, 1, tree, make_registry());
+        let slices = LayoutCheckpoints::default();
+        job.begin_txn();
+        let roots = [(root, sp, Solver::Flex)];
+        {
+            let mut task = pin!(job.txn_revalidate_roots(&roots, &slices));
+            slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+        }
+        .unwrap();
+        while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+        strip_epochs(canonicalize_fragment_tree(
+            job.arena(),
+            job.accepted_fragment(root).unwrap(),
+        ))
+    };
+    for (wrap, dir) in [
+        (FlexWrap::Wrap, FlexDirection::Row),
+        (FlexWrap::Nowrap, FlexDirection::Column),
+    ] {
+        let (tree, root, cards) = build_tree(wrap, dir, None);
+        let sp = ConstraintSpace {
+            available: [Available::Definite(px(460.)), Available::Definite(px(800.))],
+            percent_basis: [Some(px(460.)), Some(px(800.))],
+            ..Default::default()
+        };
+        let mut job = LayoutReleases::default().into_job(1, 1, tree, make_registry());
+        let slices = LayoutCheckpoints::default();
+        let roots = [(root, sp, Solver::Flex)];
+        job.begin_txn();
+        {
+            let mut task = pin!(job.txn_revalidate_roots(&roots, &slices));
+            slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+        }
+        .unwrap();
+        while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+        assert_eq!(
+            strip_epochs(canonicalize_fragment_tree(
+                job.arena(),
+                job.accepted_fragment(root).unwrap()
+            )),
+            solve_fresh(wrap, dir, None, sp)
+        );
+        let target = cards[12];
+        // Grow edit -> commit -> shrink edit -> commit -> rolled-back edit.
+        for (h, commit) in [(110., true), (45., true), (150., false)] {
+            let before = strip_epochs(canonicalize_fragment_tree(
+                job.arena(),
+                job.accepted_fragment(root).unwrap(),
+            ));
+            let mut st = job.tree().style(target).clone();
+            st.size[1] = LengthValue::Px(h);
+            job.begin_txn();
+            job.txn_set_style(target, st);
+            {
+                let mut task = pin!(job.txn_revalidate_roots(&roots, &slices));
+                slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+            }
+            .unwrap();
+            if commit {
+                while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+                assert_eq!(
+                    strip_epochs(canonicalize_fragment_tree(
+                        job.arena(),
+                        job.accepted_fragment(root).unwrap()
+                    )),
+                    solve_fresh(wrap, dir, Some(h), sp),
+                    "{dir:?} {wrap:?} h={h}"
+                );
+            } else {
+                while job.rollback_txn(&mut Budget::new(u32::MAX)).is_none() {}
+                assert_eq!(
+                    strip_epochs(canonicalize_fragment_tree(
+                        job.arena(),
+                        job.accepted_fragment(root).unwrap()
+                    )),
+                    before,
+                    "rollback {dir:?} {wrap:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn style_edit_self_only_relative_inset_and_margin_patch_parity() {
+    use core::pin::pin;
+    let strip_epochs = |mut c: CanonicalTree| {
+        for f in &mut c.fragments {
+            f.key.1 = Epoch(0);
+        }
+        c
+    };
+    let sp = ConstraintSpace {
+        available: [Available::Definite(px(460.)), Available::MaxContent],
+        percent_basis: [Some(px(460.)), None],
+        ..Default::default()
+    };
+    let build = |pad_x: f32, pad_y: f32, gap: f32, rel_top: f32, margin_b: f32| {
+        let mut t = SimpleTree::default();
+        let root = t.insert(
+            None,
+            BoxStyle {
+                display: Display::Flex,
+                flex_direction: FlexDirection::Column,
+                gap: [LengthValue::Px(0.), LengthValue::Px(8.)],
+                ..Default::default()
+            },
+        );
+        let mut cards = Vec::new();
+        for i in 0..24 {
+            let is_target = i == 6;
+            let card = t.insert(
+                Some(root),
+                BoxStyle {
+                    display: Display::Flex,
+                    flex_direction: FlexDirection::Row,
+                    box_sizing: BoxSizing::BorderBox,
+                    size: [LengthValue::Auto, LengthValue::Px(64.)],
+                    padding: if is_target {
+                        [
+                            LengthValue::Px(pad_y),
+                            LengthValue::Px(pad_x),
+                            LengthValue::Px(pad_y),
+                            LengthValue::Px(pad_x),
+                        ]
+                    } else {
+                        [LengthValue::Px(8.); 4]
+                    },
+                    gap: [
+                        LengthValue::Px(if is_target { gap } else { 6. }),
+                        LengthValue::Px(0.),
+                    ],
+                    margin: [
+                        LengthValue::Px(0.),
+                        LengthValue::Px(0.),
+                        LengthValue::Px(if i == 10 { margin_b } else { 4. }),
+                        LengthValue::Px(0.),
+                    ],
+                    position: if i == 14 {
+                        Position::Relative
+                    } else {
+                        Position::Static
+                    },
+                    inset: if i == 14 {
+                        [
+                            LengthValue::Px(rel_top),
+                            LengthValue::Auto,
+                            LengthValue::Auto,
+                            LengthValue::Px(4.),
+                        ]
+                    } else {
+                        [LengthValue::Auto; 4]
+                    },
+                    ..Default::default()
+                },
+            );
+            for _ in 0..2 {
+                t.insert(
+                    Some(card),
+                    BoxStyle {
+                        display: Display::Flex,
+                        size: [LengthValue::Px(50.), LengthValue::Px(20.)],
+                        ..Default::default()
+                    },
+                );
+            }
+            cards.push(card);
+        }
+        (t, root, cards)
+    };
+    let make_reg = || {
+        let mut reg = SolverRegistry::new(exact_layout_block::block_factory_without_inline);
+        reg.flex = flex_factory;
+        reg.register_measured_leaves();
+        reg
+    };
+    let solve_fresh = |pad_x: f32, pad_y: f32, gap: f32, rel_top: f32, margin_b: f32| {
+        let (t, r, _) = build(pad_x, pad_y, gap, rel_top, margin_b);
+        let mut job = LayoutReleases::default().into_job(1, 1, t, make_reg());
+        let slices = LayoutCheckpoints::default();
+        let roots = [(r, sp, Solver::Flex)];
+        job.begin_txn();
+        {
+            let mut task = pin!(job.txn_revalidate_roots(&roots, &slices));
+            slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+        }
+        .unwrap();
+        while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+        strip_epochs(canonicalize_fragment_tree(
+            job.arena(),
+            job.accepted_fragment(r).unwrap(),
+        ))
+    };
+
+    // 1. Verify relative inset in simple_inline matches GeneralFlexFrame bit-for-bit.
+    let (t_rel, r_rel, _) = build(8., 8., 6., 9., 4.);
+    let general_canon = run(t_rel, r_rel, sp, general_flex_factory, 1).0;
+    assert_eq!(solve_fresh(8., 8., 6., 9., 4.), strip_epochs(general_canon));
+
+    // 2. Verify SelfOnly interior horizontal padding + gap edit short-circuits with full_roots == 0,
+    //    and vertical margin edit on column flex patches accurately + supports rollback!
+    let (tree, root, cards) = build(8., 8., 6., 9., 4.);
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, make_reg());
+    let slices = LayoutCheckpoints::default();
+    let roots = [(root, sp, Solver::Flex)];
+    job.begin_txn();
+    {
+        let mut task = pin!(job.txn_revalidate_roots(&roots, &slices));
+        slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+    }
+    .unwrap();
+    while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+
+    // Interior border-box horizontal padding + gap edit within 64px fixed height -> SelfOnly short-circuit!
+    let mut st6 = job.tree().style(cards[6]).clone();
+    st6.padding[1] = LengthValue::Px(14.);
+    st6.padding[3] = LengthValue::Px(14.);
+    st6.gap[0] = LengthValue::Px(16.);
+    job.begin_txn();
+    job.txn_set_style(cards[6], st6);
+    let res_int = {
+        let mut task = pin!(job.txn_revalidate_roots(&roots, &slices));
+        slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+    }
+    .unwrap();
+    assert_eq!(
+        res_int.full_roots, 0,
+        "SelfOnly padding+gap edit must short-circuit"
+    );
+    assert_eq!(res_int.short_circuits, 1);
+    while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+    let card6_after = job.arena().get(job.accepted_fragment(cards[6]).unwrap());
+    assert_eq!(card6_after.padding.left, px(14.));
+    assert_eq!(card6_after.children.get(0).unwrap().offset.x, px(14.));
+    assert_eq!(card6_after.children.get(1).unwrap().offset.x, px(80.));
+
+    // Growing padding past border-box height (2*40=80 > 64) must propagate and NOT leave stale parent!
+    let mut st6_big = job.tree().style(cards[6]).clone();
+    st6_big.padding = [LengthValue::Px(40.); 4];
+    job.begin_txn();
+    job.txn_set_style(cards[6], st6_big);
+    {
+        let mut task = pin!(job.txn_revalidate_roots(&roots, &slices));
+        slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+    }
+    .unwrap();
+    while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+    assert_eq!(
+        strip_epochs(canonicalize_fragment_tree(
+            job.arena(),
+            job.accepted_fragment(root).unwrap()
+        )),
+        solve_fresh(40., 40., 16., 9., 4.)
+    );
+
+    // Vertical margin edit on column flex item + rollback check!
+    let mut st10 = job.tree().style(cards[10]).clone();
+    st10.margin[2] = LengthValue::Px(22.);
+    job.begin_txn();
+    job.txn_set_style(cards[10], st10);
+    {
+        let mut task = pin!(job.txn_revalidate_roots(&roots, &slices));
+        slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+    }
+    .unwrap();
+    while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+    assert_eq!(
+        strip_epochs(canonicalize_fragment_tree(
+            job.arena(),
+            job.accepted_fragment(root).unwrap()
+        )),
+        solve_fresh(40., 40., 16., 9., 22.)
+    );
+
+    let mut st10_rb = job.tree().style(cards[10]).clone();
+    st10_rb.margin[2] = LengthValue::Px(4.);
+    job.begin_txn();
+    job.txn_set_style(cards[10], st10_rb);
+    {
+        let mut task = pin!(job.txn_revalidate_roots(&roots, &slices));
+        slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+    }
+    .unwrap();
+    while job.rollback_txn(&mut Budget::new(u32::MAX)).is_none() {}
+    assert_eq!(
+        strip_epochs(canonicalize_fragment_tree(
+            job.arena(),
+            job.accepted_fragment(root).unwrap()
+        )),
+        solve_fresh(40., 40., 16., 9., 22.)
     );
 }

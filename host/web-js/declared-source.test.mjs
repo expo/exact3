@@ -159,6 +159,70 @@ component App
   }
 }, 300_000);
 
+// A render resolves a declared source's host before it asks (LLP 1172.000 E18, admission.js `reachable`): the realm
+// is given the renderer's resolver, so a name its declaration grants that resolves to a loopback address is refused
+// before any request leaves, and one that resolves to a public address is asked, connected to that address
+// (`connected`, the addresses each request went out to). The network is this machine's server, reached at that name.
+async function resolvedRender(addresses, made = null) {
+  const root = resolve(import.meta.dir, '../..'), hits = [];
+  const api = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(req) { hits.push(new URL(req.url).pathname); return Response.json({ current: { temperature_2m: 21.5 } }); } });
+  const saved = globalThis.fetch;
+  let dir;
+  try {
+    mkdirSync(resolve(root, 'target'), { recursive: true });
+    dir = mkdtempSync(resolve(root, 'target/web-js-resolved-render-'));
+    writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ name: 'Resolved render', app: { id: 'test.resolved-render', name: 'Resolved render' }, host: { web: {} } }));
+    writeFileSync(resolve(dir, 'app.contract'), `shape Current
+  temperature_2m: number
+
+source weather() as shape Current
+  url "http://api.test:${api.port}/forecast"
+  pointer "/current"
+
+component App
+  resource now = weather() as shape Current
+  view
+    main
+      text \`\${now.temperature_2m}\` testId="temp"
+`);
+    const dist = resolve(dir, 'dist');
+    const built = Bun.spawn([process.execPath, 'host/web-js/build.mjs', 'resolved-render', '--out', dist, '--render', 'js'], {
+      cwd: root, env: { ...process.env, EXACT_APP_DIR: dir }, stdout: 'pipe', stderr: 'pipe',
+    });
+    const [status, stdout, stderr] = await Promise.all([built.exited, new Response(built.stdout).text(), new Response(built.stderr).text()]);
+    expect({ status, error: status ? stdout + stderr : '' }).toEqual({ status: 0, error: '' });
+    // `api.test` is this machine's server, answering at the URL asked.
+    const connected = [];
+    const connect = (input, init) => {
+      const url = String(input instanceof Request ? input.url : input);
+      connected.push(init?.[Symbol.for('exact.connect')]);
+      return saved(url.replace('//api.test:', '//127.0.0.1:'), init).then(r => Object.defineProperty(r, 'url', { value: url }));
+    };
+    const renderer = made ?? (await import('./render.mjs')).renderer;
+    const render = renderer(dist, { addresses: async host => addresses[host] ?? [], connect }); render.ahead = false;
+    const reply = await render('/', 3000);
+    return { temp: /data-testid="temp"[^>]*>([^<]*)</.exec(reply.html)?.[1] ?? null, hits, connected };
+  } finally {
+    globalThis.fetch = saved;
+    api.stop(true);
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  }
+}
+test("a render refuses a declared source whose granted name resolves to a loopback address, and asks one that resolves to a public address", async () => {
+  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
+  const refused = await resolvedRender({ 'api.test': ['127.0.0.1'] }), asked = await resolvedRender({ 'api.test': ['203.0.113.7'] });
+  expect({ refused: refused.hits, asked }).toEqual({ refused: [], asked: { temp: '21.5', hits: ['/forecast'], connected: [['203.0.113.7']] } });
+  expect(refused.temp).not.toBe('21.5');
+}, 300_000);
+test("seed: a render whose realm is given no resolver is refused", async () => {
+  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
+  const { seededModule } = await import('../web/tests/seeded-module.mjs');
+  const seeded = await seededModule(resolve(import.meta.dir, 'render.mjs'), [["    Object.defineProperty(ctx, '__exactAddresses', { value: addresses, writable: false, configurable: false, enumerable: false });\n", '']]);
+  // Without the realm's resolver, a name that resolves to a public address is not asked either.
+  const out = await resolvedRender({ 'api.test': ['203.0.113.7'] }, seeded.renderer);
+  expect(out.hits).toEqual([]);
+}, 300_000);
+
 test('the arrival document waits for the response that supplies its checkpoint', async () => {
   const { pageServer } = await import('./render.mjs');
   const root = resolve(import.meta.dir, '../..');

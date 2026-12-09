@@ -1,0 +1,290 @@
+//! Native dialog command carrier (`showModal` / `close`) on [`CoreEngine`].
+//! Compiled only under `#[cfg(all(exact_native, not(exact_core_no_std)))]`.
+use super::*;
+use exact_core::scene_delta::StringProperty;
+
+#[derive(Default)]
+pub(super) struct DialogState {
+    pub(super) selected: bool,
+    pub(super) back: bool,
+    pending_ids: Vec<(DialogAction, String)>,
+    pending: Vec<DialogCommand>,
+    in_flight: Option<(Acknowledgement, Vec<DialogCommand>)>,
+    presented: Vec<Node>,
+}
+
+impl DialogState {
+    pub(super) fn clear_open(&mut self) {
+        self.pending_ids.clear();
+        self.pending.clear();
+        self.in_flight = None;
+        self.presented.clear();
+    }
+
+    pub(super) fn discard_replay(&mut self) -> bool {
+        if !self.selected {
+            return false;
+        }
+        self.pending_ids.clear();
+        self.pending.clear();
+        self.in_flight = None;
+        true
+    }
+}
+
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
+    CoreEngine<DATA, EDITS, ROUTES, SELECT>
+where
+    Self: DataPath,
+{
+    /// Select native dialog command presentation (`showModal` / `close`) when the plan uses it.
+    pub fn select_dialog_commands(&mut self) -> Result<bool, String> {
+        let required = exact_core_plan::dialog_commands_required(&self.plan);
+        self.dialogs.selected = required;
+        if required {
+            self.dialogs.back = exact_core_plan::back_guards_required(&self.plan);
+            if self.dialogs.back {
+                self.sites.back_guards = true;
+            }
+            if let Some(session) = self.session.as_mut() {
+                session.set_validate_dialog_commands(true);
+            }
+        }
+        Ok(required)
+    }
+
+    pub(super) fn sync_dialog_open(&mut self) {
+        self.dialogs.clear_open();
+        if self.dialogs.selected {
+            if let Some(session) = self.session.as_mut() {
+                session.set_validate_dialog_commands(true);
+            }
+        }
+    }
+
+    pub(super) fn collect_dialog_commands(&mut self) {
+        if !self.dialogs.selected {
+            return;
+        }
+        let Some(session) = self.session.as_mut() else {
+            return;
+        };
+        for args in session.drain_named_commands("showModal") {
+            if let Some(id) = args.first().and_then(exact_plan::Value::as_str) {
+                self.dialogs
+                    .pending_ids
+                    .push((DialogAction::ShowModal, id.to_owned()));
+            }
+        }
+        for args in session.drain_named_commands("close") {
+            if let Some(id) = args.first().and_then(exact_plan::Value::as_str) {
+                self.dialogs
+                    .pending_ids
+                    .push((DialogAction::Close, id.to_owned()));
+            }
+        }
+    }
+
+    pub(super) fn resolve_dialog_commands(
+        &mut self,
+        numbers: &exact_core::scene_names::NodeNumbers,
+    ) {
+        if !self.dialogs.selected {
+            return;
+        }
+        self.collect_dialog_commands();
+        let commands = core::mem::take(&mut self.dialogs.pending_ids);
+        if commands.is_empty() {
+            return;
+        }
+        let Some(session) = self.session.as_ref() else {
+            return;
+        };
+        let reader = session.reader();
+        let mut by_id = std::collections::BTreeMap::new();
+        let mut stack: Vec<_> = self.sites.roots.iter().copied().rev().collect();
+        while let Some(slot) = stack.pop() {
+            if let Some(row) = reader.get(slot) {
+                if let Ok(Some(id)) = row.properties.owned(StringProperty::Id) {
+                    if let Some(node) = numbers.held(slot).or_else(|| reader.number(slot)) {
+                        by_id.insert(id, node);
+                    }
+                }
+            }
+            let order = reader.child_order(slot);
+            for i in (0..order.len()).rev() {
+                if let Some(child) = order.get(i) {
+                    stack.push(child);
+                }
+            }
+        }
+        for (action, id) in commands {
+            if let Some(&target) = by_id.get(&id) {
+                if action == DialogAction::Close && !self.dialogs.presented.contains(&target) {
+                    continue;
+                }
+                self.dialogs.pending.push(DialogCommand { target, action });
+            }
+        }
+    }
+
+    /// Resolve and take any queued native dialog commands for a companion publisher.
+    pub fn take_companion_dialog_commands(&mut self) -> Vec<DialogCommand> {
+        let numbers = self.numbers.clone();
+        self.resolve_dialog_commands(&numbers);
+        core::mem::take(&mut self.dialogs.pending)
+    }
+
+    pub(super) fn has_pending_dialog_commands(&self) -> bool {
+        self.dialogs.selected
+            && (!self.dialogs.pending_ids.is_empty() || !self.dialogs.pending.is_empty())
+    }
+
+    pub(super) fn has_resolved_dialog_commands(&self) -> bool {
+        self.dialogs.selected && !self.dialogs.pending.is_empty()
+    }
+
+    pub(super) fn dispatch_dialog_back(&mut self, writes: &mut Vec<Write>) -> Verdict {
+        let guard = self.find_active_back_guard();
+        if let Some(slot) = guard {
+            self.deliver_action(slot, exact_plan::EventKind::Press, None, writes)
+        } else {
+            self.back(writes)
+        }
+    }
+
+    fn find_active_back_guard(&self) -> Option<exact_core::SlotId> {
+        let session = self.session.as_ref()?;
+        let (routes, value) = session.route()?;
+        let router = routes.router(value)?;
+        let top = exact_route::top(&router)?.id;
+        let reader = session.reader();
+        let (entry_slot, outlet_slot) = self
+            .last
+            .as_ref()
+            .and_then(|p| p.tables.sides.entries.get(&top))
+            .and_then(|(entry, _)| {
+                let entry_slot = self.numbers.id(entry.node)?;
+                let outlet_slot = self.numbers.id(entry.outlet)?;
+                Some((entry_slot, outlet_slot))
+            })
+            .or_else(|| {
+                let top_key = top.to_string();
+                let mut entry_slot = None;
+                let mut outlet_slot = None;
+                for i in 0..reader.len() {
+                    let Some(node) = reader.node_at(i) else {
+                        continue;
+                    };
+                    if entry_slot.is_none()
+                        && node
+                            .properties
+                            .string(StringProperty::NavigationKey)
+                            .is_some_and(|k| k == top_key.as_str())
+                    {
+                        entry_slot = Some(node.id);
+                    }
+                    if outlet_slot.is_none()
+                        && node
+                            .properties
+                            .string(StringProperty::NavigationBack)
+                            .is_some()
+                    {
+                        outlet_slot = Some(node.id);
+                    }
+                }
+                Some((entry_slot?, outlet_slot?))
+            })?;
+        let back_id = reader
+            .get(outlet_slot)?
+            .properties
+            .owned(StringProperty::NavigationBack)
+            .ok()??;
+        if back_id.is_empty() {
+            return None;
+        }
+        let disabled = exact_core_plan::vocab::PropId::Disabled as u16;
+        let inert = exact_core_plan::vocab::PropId::Inert as u16;
+        for root in [entry_slot, outlet_slot] {
+            let mut stack = vec![root];
+            while let Some(slot) = stack.pop() {
+                let Some(row) = reader.get(slot) else {
+                    continue;
+                };
+                if row.properties.flag(inert) == Some(true) {
+                    continue;
+                }
+                if row
+                    .properties
+                    .string(StringProperty::Id)
+                    .is_some_and(|id| id == back_id.as_str())
+                    && row.properties.flag(disabled) != Some(true)
+                    && session
+                        .handler(slot, exact_plan::EventKind::Press)
+                        .is_some()
+                {
+                    return Some(slot);
+                }
+                let order = reader.child_order(slot);
+                for i in (0..order.len()).rev() {
+                    if let Some(child) = order.get(i) {
+                        stack.push(child);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    pub(super) fn bind_dialog_revision(&mut self, revision: Option<&Revision>) {
+        if !self.dialogs.selected {
+            return;
+        }
+        if let Some(rev) = revision {
+            let h = rev.header;
+            let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+            let commands = core::mem::take(&mut self.dialogs.pending);
+            self.dialogs.in_flight = Some((ack, commands));
+        }
+    }
+
+    pub(super) fn clear_dialog_flight(&mut self, shown: Acknowledgement) {
+        if self
+            .dialogs
+            .in_flight
+            .as_ref()
+            .is_some_and(|(ack, _)| *ack == shown)
+        {
+            self.dialogs.in_flight = None;
+        }
+    }
+}
+
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> DialogCommands
+    for CoreEngine<DATA, EDITS, ROUTES, SELECT>
+where
+    Self: DataPath,
+{
+    fn acknowledge_dialogs(
+        &mut self,
+        shown: Acknowledgement,
+    ) -> Result<Vec<DialogCommand>, Verdict> {
+        let verdict = self.acknowledge(shown);
+        if verdict != Verdict::Accepted {
+            return Err(verdict);
+        }
+        let commands = match self.dialogs.in_flight.take() {
+            Some((ack, commands)) if ack == shown => commands,
+            Some(other) => {
+                self.dialogs.in_flight = Some(other);
+                Vec::new()
+            }
+            None => Vec::new(),
+        };
+        Ok(commands)
+    }
+
+    fn set_presented_dialogs(&mut self, open: &[Node]) {
+        self.dialogs.presented = open.to_vec();
+    }
+}

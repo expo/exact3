@@ -752,8 +752,8 @@ fn prepare<const REPORT: bool>(
     } else {
         argument(p.content_args)?
     };
-    let (mut pending, moves) = Pending::read(p.input, p.version)?;
-    pending.validate(crate::Tick(p.tick), &moves)?;
+    let (mut pending, moves, anchors) = Pending::read(p.input, p.version)?;
+    pending.validate(crate::Tick(p.tick), &moves, &anchors)?;
     for bytes in pending.arguments() {
         if fault != 7 {
             *bytes = argument(bytes)?;
@@ -900,10 +900,7 @@ fn prepare<const REPORT: bool>(
         w.bytes(bytes);
     }
     w.section(|w| {
-        pending.encode(w);
-        if !moves.is_empty() {
-            moves.encode(w);
-        }
+        pending.write(&moves, &anchors, w);
     });
     w.bytes(p.messages);
     w.bytes(p.cues);

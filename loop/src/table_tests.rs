@@ -1053,6 +1053,9 @@ pub(crate) mod tool_paths;
 #[path = "units/census_tests.rs"]
 mod census_tests;
 
+#[path = "units/trigger_paths_tests.rs"]
+mod blocking_trigger_paths;
+
 #[test]
 fn budget_projection_preserves_every_path_and_its_selected_rows() {
     use std::collections::BTreeSet;

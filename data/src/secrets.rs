@@ -282,24 +282,41 @@ impl Marker {
             }
             len += count;
         }
-        if len == 0 {
+        Self::parse(&bytes[..len])
+    }
+    /// The newest valid slot of a lock file's `bytes`. A fresh file is empty
+    /// (revision 0) and its first save (revision 1) writes slot 1, so slot 0
+    /// stays zeros until revision 2: an all-zero slot 0 is that empty marker,
+    /// and a torn first save falls back to it. A saved slot cannot be all
+    /// zeros (its checksum would have to be), so any other slot that fails
+    /// its checksum is no record, and a file with none is corrupt.
+    fn parse(bytes: &[u8]) -> Result<Self, String> {
+        if bytes.is_empty() {
             return Ok(Self::default());
         }
-        bytes[..len]
+        bytes
             .chunks_exact(32)
-            .filter_map(|slot| {
-                if Sha256::digest(&slot[..17])[..15] != slot[17..] || slot[16] > 3 {
-                    return None;
+            .enumerate()
+            .filter_map(|(at, slot)| {
+                if at == 0 && slot.iter().all(|&b| b == 0) {
+                    return Some(Self::default());
                 }
-                Some(Self {
-                    revision: u64::from_le_bytes(slot[..8].try_into().unwrap()),
-                    epoch: u64::from_le_bytes(slot[8..16].try_into().unwrap()),
-                    poison: slot[16] & 1 != 0,
-                    active: slot[16] & 2 != 0,
-                })
+                Self::slot(slot)
             })
             .max_by_key(|m| m.revision)
             .ok_or_else(|| "secret lease marker is corrupt".into())
+    }
+    /// One 32-byte slot, if its checksum holds.
+    fn slot(slot: &[u8]) -> Option<Self> {
+        if Sha256::digest(&slot[..17])[..15] != slot[17..] || slot[16] > 3 {
+            return None;
+        }
+        Some(Self {
+            revision: u64::from_le_bytes(slot[..8].try_into().unwrap()),
+            epoch: u64::from_le_bytes(slot[8..16].try_into().unwrap()),
+            poison: slot[16] & 1 != 0,
+            active: slot[16] & 2 != 0,
+        })
     }
     fn bytes(self) -> [u8; 32] {
         let mut bytes = [0u8; 32];

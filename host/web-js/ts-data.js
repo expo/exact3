@@ -14,7 +14,7 @@ import * as source from '__APP_TS__';
 import { createSecretFacade, hasGrant, inOverlay, overlaying, setAppGrantSet } from './admission.js';
 import { tsGrantSet } from './admission-data.js';
 import { sourceTypes } from './names.js';
-import { canvasCommitted, checkpoint, clock, commit, drive, inflight, journal, Origin, painted, R, Resources, time } from './rt.js';
+import { canvasCommitted, checkpoint, clock, commit, drive, inflight, Invocation, journal, Origin, painted, R, Resources, time } from './rt.js';
 import { failureCode, failureReason, Shaped } from './shape.js';
 // What uploads a resource asks (uploads.js); with ts-fetch-refused.js no source can upload, and the build links none.
 import { ledger, requestKey } from './uploads.js';
@@ -633,7 +633,7 @@ export function install(data, mixed = false, modules = null) {
     asking = target ?? name; watching = name;
     for (const sources of moduleWatched.values()) sources.delete(name);
     // The origin of the commit that asked it (LLP 1133.002 D12), which a fetch it makes carries (LLP 1133.036 D6).
-    const call = answering.call = { stream: null, mutation, forced, name: target ?? name, turn: true, origin: Origin.now(), watches: new Set() }, target_ = target ?? name;
+    const call = answering.call = { stream: null, mutation, forced, name: target ?? name, turn: true, origin: Origin.now(), invocation: Invocation.id, watches: new Set() }, target_ = target ?? name;
     if (call.origin !== 'app') answering.untraced.add(call);
     // What the source sent goes once the commit that asked it stands: an answer in flight's (a resource's, or a mutation's that
     // answers with a promise) whatever it then answers, a refused commit saying so (LLP 1016.000 D7).
@@ -707,7 +707,7 @@ export function install(data, mixed = false, modules = null) {
   data.tool = (name, args, store, origin) => {
     const handler = source.tools && Object.hasOwn(source.tools, name) ? source.tools[name] : undefined;
     if (typeof handler !== 'function') return null;
-    const before = answering.call, call = answering.call = { stream: null, mutation: true, name, turn: true, origin };
+    const before = answering.call, call = answering.call = { stream: null, mutation: true, name, turn: true, origin, invocation: Invocation.id };
     if (origin !== 'app') answering.untraced.add(call);
     const settle = () => { call.settled = true; dropTimers(call); answering.untraced.delete(call); };
     asking = name;

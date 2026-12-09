@@ -1,6 +1,6 @@
 use super::*;
+use exact_core_engine::Compiled;
 use exact_engine_api::Engine;
-use exact_engine_interim::Compiled;
 use std::path::Path;
 
 #[test]
@@ -8,7 +8,7 @@ fn image_roles_names_and_boxes_come_from_the_scene() {
     let fixture =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/apps/image-routes/app.contract");
     let compiled = Compiled::new(&fixture).unwrap();
-    let mut engine = Interim::compiled(&compiled, 1).unwrap();
+    let mut engine = CoreEngine::compiled(&compiled, 1).unwrap();
     engine.open("/").unwrap();
     let shown = Schema::of(compiled.plan()).read(&mut engine).unwrap();
     let mut text = String::new();
@@ -41,7 +41,7 @@ fn scene_read_law<const REVISIT: bool>() -> Result<(), String> {
             let compiled = Compiled::new(&app)?;
             let schema = Schema::of(compiled.plan());
             assert_eq!(matches!(schema, Schema::Images), image);
-            let mut engine = Interim::compiled(&compiled, 1)?;
+            let mut engine = CoreEngine::compiled(&compiled, 1)?;
             for (url, entries) in [("/", 1), ("/details", 2)] {
                 engine.open(url).map_err(|e| e.detail)?;
                 let start = Instant::now();

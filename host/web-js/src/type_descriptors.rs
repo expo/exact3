@@ -14,7 +14,9 @@ pub(crate) fn surface_type_json(plan: &Plan, ty: exact_plan::TypesId) -> String 
 fn type_json_defaults(plan: &Plan, ty: exact_plan::TypesId, defaults: bool) -> String {
     let t = &plan.types[ty.0 as usize];
     match t.kind {
-        exact_plan::TypeKind::Number => "\"n\"".into(),
+        exact_plan::TypeKind::Number | exact_plan::TypeKind::Int | exact_plan::TypeKind::Float => {
+            "\"n\"".into()
+        }
         exact_plan::TypeKind::Bool => "\"b\"".into(),
 
         exact_plan::TypeKind::String if defaults && !t.fields.is_empty() => format!(
@@ -80,7 +82,9 @@ pub(crate) fn type_code_wire(plan: &Plan, ty: exact_plan::TypesId) -> String {
 fn type_code_kind(plan: &Plan, ty: exact_plan::TypesId, nonfinite: bool, wire: bool) -> String {
     let t = &plan.types[ty.0 as usize];
     match t.kind {
-        exact_plan::TypeKind::Number => if nonfinite { "N" } else { "n" }.into(),
+        exact_plan::TypeKind::Number | exact_plan::TypeKind::Int | exact_plan::TypeKind::Float => {
+            if nonfinite { "N" } else { "n" }.into()
+        }
         exact_plan::TypeKind::Bool => "b".into(),
         exact_plan::TypeKind::String if !wire && !t.fields.is_empty() => {
             let values = serde_json::to_string(

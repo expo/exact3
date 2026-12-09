@@ -1,0 +1,19 @@
+check = "cargo test -p exact-apple-tool --test delivery_simulator -- --ignored --nocapture --test-threads=1"
+hourly_seconds = 435.0
+
+builds = "Builds the delivery unit's Rust archive through the device recipe's wrapper snapshot in the row's own compiler directory, and links Hello with a loopback delivery.json and plain Hello as Simulator release apps under private names, once for the journey and once per seed."
+
+prebuilt = ["cache:apple-simulator"]
+exclusive = ["simulator"]
+simulator_slots = 1
+
+gate = false
+platform = "macos"
+
+package = "exact-apple-tool"
+
+paths = ["apple/delivery", "delivery", "apple/tool/src/build/delivery.rs", "apple/tool/tests/delivery_simulator.rs", "apple/tool/tests/account_origin/link.rs", "apps/hello"]
+
+requires = ["xcrun --sdk iphonesimulator --show-sdk-path", "xcrun --find simctl"]
+
+reason = "Drives Hello opted into signed delivery, built for the iOS Simulator with a delivery.json naming the test's loopback origin, on a Simulator the test creates and deletes, one launch per process with the host's real clocks, URL session and 30-second stability window: the embedded release runs, its check after first pixel finds no update, and it outlives its window with no other delivery error; the next launch stages sequence 2; the one after runs sequence 2 by digest and is blessed; a forged targets signature is refused InsufficientSignatures and a signed sequence 1 TimestampRollback while sequence 2 stays; a sequence 3 whose plan does not decode is refused before first pixel on two launches, and the third runs sequence 2 again and is blessed, with sequence 3's release as its one quarantine entry, and refuses sequence 3 offered again without fetching its blob. Plain Hello's bundle is the delivered one's less its two delivery resources, differing only in the executable, the bundle identifier and the signature, and its link map takes no delivery archive and holds no delivery symbol (P9); the same check refuses the delivered link map. Two seeds, a bundle whose origin nobody serves and a store that loses each failed launch's attempt, are refused at their steps. The rollback is counted by the armed attempts of launches that fail before first pixel; no in-tree host writes the post-first-pixel crash marker yet."

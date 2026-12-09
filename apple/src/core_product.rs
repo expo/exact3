@@ -12,18 +12,21 @@ use exact_engine_api::{Metrics, Platform, Viewport};
 use exact_scene::text::{AxisOffer, Measurement, StyledPlatform};
 
 /// The links the tool generated for this product's plan.
-#[cfg(not(exact_apple_world))]
+#[cfg(all(exact_core_product, not(exact_apple_world)))]
 const LINKS: exact_core_plan::Links = include!(env!("EXACT_CORE_LINKS"));
-#[cfg(exact_apple_world)]
-const LINKS: exact_core_plan::Links = exact_core_link::dynamic(COLUMN);
+#[cfg(any(not(exact_core_product), exact_apple_world))]
+const LINKS: exact_core_plan::Links = exact_core_link::dynamic_images(COLUMN);
 
 /// The session's engine: the core, with what this plan's links select and nothing else.
+#[cfg(all(exact_core_product, not(exact_apple_world)))]
 pub(super) type Interim = exact_core_engine::CoreEngine<
     { LINKS.data.is_some() },
     { exact_core_engine::edits(&LINKS) },
     { exact_core_engine::routes(&LINKS) },
     { LINKS.selection() },
 >;
+#[cfg(any(not(exact_core_product), exact_apple_world))]
+pub(super) type Interim = exact_core_engine::CoreEngine;
 
 /// The column this host's sessions show. The host says none to the current engine, which
 /// then reads the `web` column; each core session is given the same one as its own input,
@@ -64,11 +67,15 @@ pub(super) fn engine(
         platform: Box::new(Plain(measure)),
         column,
     };
-    Interim::product(plan, id, host, LINKS)
+    #[allow(unused_mut)]
+    let mut engine = Interim::product(plan, id, host, LINKS)?;
+    #[cfg(all(feature = "tier2-text", exact_tier2_text))]
+    crate::tier2_text::install(&mut engine);
+    Ok(engine)
 }
 
 /// Share `app.plan()` across multiple windows in one process (`LLP 1212.000` D1).
-#[cfg(not(exact_core_no_std))]
+#[cfg(all(exact_core_product, not(exact_core_no_std)))]
 pub(super) fn engine_in_app(
     app: alloc::sync::Arc<exact_core_engine::ExactApp>,
     id: u64,
@@ -81,11 +88,15 @@ pub(super) fn engine_in_app(
         platform: Box::new(Plain(measure)),
         column,
     };
-    Interim::product(app.plan().clone(), id, host, LINKS)
+    #[allow(unused_mut)]
+    let mut engine = Interim::product(app.plan().clone(), id, host, LINKS)?;
+    #[cfg(all(feature = "tier2-text", exact_tier2_text))]
+    crate::tier2_text::install(&mut engine);
+    Ok(engine)
 }
 
 /// Share `app.plan()` across styled multi-window sessions (`LLP 1212.000` D1).
-#[cfg(not(exact_core_no_std))]
+#[cfg(all(exact_core_product, not(exact_core_no_std)))]
 pub(super) fn engine_styled_in_app(
     app: alloc::sync::Arc<exact_core_engine::ExactApp>,
     id: u64,
@@ -98,7 +109,11 @@ pub(super) fn engine_styled_in_app(
         platform,
         column,
     };
-    Interim::product(app.plan().clone(), id, host, LINKS)
+    #[allow(unused_mut)]
+    let mut engine = Interim::product(app.plan().clone(), id, host, LINKS)?;
+    #[cfg(all(feature = "tier2-text", exact_tier2_text))]
+    crate::tier2_text::install(&mut engine);
+    Ok(engine)
 }
 
 /// The core for a styled session: passes the platform's styled measurer directly.
@@ -116,5 +131,9 @@ pub(super) fn engine_styled(
         platform,
         column,
     };
-    Interim::product(plan, id, host, LINKS)
+    #[allow(unused_mut)]
+    let mut engine = Interim::product(plan, id, host, LINKS)?;
+    #[cfg(all(feature = "tier2-text", exact_tier2_text))]
+    crate::tier2_text::install(&mut engine);
+    Ok(engine)
 }

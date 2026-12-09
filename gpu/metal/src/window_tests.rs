@@ -272,3 +272,125 @@ fn this_session_is_read() {
     let now = crate::Session::now().unwrap();
     eprintln!("this session: {now:?}, unseen {:?}", now.unseen());
 }
+
+/// Scaled presentation (`0.75x -> 1.0x`) upsamples cleanly into the full main-owned drawable
+/// for both native BGRA8 and converted RGBA8 sources without mutating `CAMetalLayer.drawableSize`
+/// (`LLP 1226.002 D1`).
+#[test]
+fn scaled_present_upsamples_into_existing_drawable_pixels() {
+    let mut d = MetalDevice::new(Capabilities::default()).unwrap();
+    let layer = CAMetalLayer::new();
+    let (dst_w, dst_h) = (64u32, 32u32);
+    let (src_w, src_h) = (48u32, 24u32);
+    let config = MetalSurfaceConfig {
+        width: dst_w,
+        height: dst_h,
+        format: crate::WINDOW_FORMAT,
+        allows_next_drawable_timeout: true,
+    };
+    d.convert_presents().unwrap();
+    d.attach_metal_layer(SURFACE, layer.clone(), config)
+        .unwrap();
+
+    let mut run_case = |sub_base: u64, tex_idx: u32, fmt: Format, bytes: Vec<u8>| {
+        let h = Handle::new(tex_idx, 1);
+        let desc = TextureDesc {
+            size: Size {
+                width: src_w,
+                height: src_h,
+            },
+            samples: SampleCount::One,
+            usage: TextureUsage::COPY_DST
+                | TextureUsage::COPY_SRC
+                | TextureUsage::RENDER_ATTACHMENT,
+            format: fmt,
+            layers: 0,
+        };
+        let make = Frame {
+            commands: vec![
+                Command::CreateTexture(h, desc),
+                Command::WriteTexture(
+                    h,
+                    Rect {
+                        x: 0,
+                        y: 0,
+                        width: src_w,
+                        height: src_h,
+                    },
+                    ByteRange {
+                        offset: 0,
+                        length: bytes.len() as u32,
+                    },
+                    src_w * 4,
+                    0,
+                ),
+            ],
+            bytes,
+        };
+        d.submit(SubmissionId(sub_base), &make);
+        wait(&mut d, sub_base, None).unwrap();
+        assert!(d.acquire_drawable(SURFACE, Duration::from_secs(1)).unwrap());
+        d.read_window(SURFACE, sub_base + 100).unwrap();
+        d.submit(
+            SubmissionId(sub_base + 1),
+            &frame(vec![Command::Present {
+                target: PresentTarget::Surface {
+                    surface: SURFACE,
+                    texture: h,
+                },
+            }]),
+        );
+        let (skipped, read) = wait(&mut d, sub_base + 1, Some(sub_base + 100)).unwrap();
+        assert!(!skipped, "scaled present skipped for {fmt:?}");
+        assert_eq!(
+            (layer.drawableSize().width, layer.drawableSize().height),
+            (f64::from(dst_w), f64::from(dst_h))
+        );
+        let out = read.expect("drawable readback bytes");
+        assert_eq!(out.len(), (dst_w * dst_h * 4) as usize);
+        let px = |x: u32, y: u32| -> [u8; 4] {
+            let i = ((y * dst_w + x) * 4) as usize;
+            [out[i], out[i + 1], out[i + 2], out[i + 3]]
+        };
+        // Drawable format is BGRA8Unorm: RED=[0,0,255,255], GREEN=[0,255,0,255],
+        // BLUE=[255,0,0,255], YELLOW=[0,255,255,255].
+        assert_eq!(px(0, 0), [0, 0, 255, 255], "{fmt:?} TL RED");
+        assert_eq!(px(dst_w - 1, 0), [0, 255, 0, 255], "{fmt:?} TR GREEN");
+        assert_eq!(px(0, dst_h - 1), [255, 0, 0, 255], "{fmt:?} BL BLUE");
+        assert_eq!(
+            px(dst_w - 1, dst_h - 1),
+            [0, 255, 255, 255],
+            "{fmt:?} BR YELLOW"
+        );
+    };
+
+    // 1. BGRA8 -> BGRA8 scaled present
+    let mut bgra = Vec::with_capacity((src_w * src_h * 4) as usize);
+    for y in 0..src_h {
+        for x in 0..src_w {
+            let c: [u8; 4] = match (x < src_w / 2, y < src_h / 2) {
+                (true, true) => [0, 0, 255, 255],
+                (false, true) => [0, 255, 0, 255],
+                (true, false) => [255, 0, 0, 255],
+                (false, false) => [0, 255, 255, 255],
+            };
+            bgra.extend_from_slice(&c);
+        }
+    }
+    run_case(10, 10, Format::Bgra8Unorm, bgra);
+
+    // 2. RGBA8 -> BGRA8 scaled present (Apple World path)
+    let mut rgba = Vec::with_capacity((src_w * src_h * 4) as usize);
+    for y in 0..src_h {
+        for x in 0..src_w {
+            let c: [u8; 4] = match (x < src_w / 2, y < src_h / 2) {
+                (true, true) => [255, 0, 0, 255],
+                (false, true) => [0, 255, 0, 255],
+                (true, false) => [0, 0, 255, 255],
+                (false, false) => [255, 255, 0, 255],
+            };
+            rgba.extend_from_slice(&c);
+        }
+    }
+    run_case(20, 11, Format::Rgba8Unorm, rgba);
+}

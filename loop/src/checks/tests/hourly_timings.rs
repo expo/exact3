@@ -608,6 +608,25 @@ fn a_candidate_cannot_edit_a_measured_line() {
 }
 
 #[test]
+fn an_appended_line_reads_an_identity_again_once() {
+    let repo = fixture();
+    let records = std::fs::read_to_string(repo.directory.path().join(FILE)).unwrap();
+    let again = OLD.replace("\"seconds\":1", "\"seconds\":2");
+    let failures =
+        revision_refusals(&repo, |repo| repo.write(FILE, &format!("{records}{again}\n")));
+    assert!(failures.is_empty(), "{failures:?}");
+    // Two, as a merge of two changes that each read it would hold, are refused by line.
+    let twice = again.replace("\"seconds\":2", "\"seconds\":3");
+    let failures = revision_refusals(&fixture(), |repo| {
+        repo.write(FILE, &format!("{records}{again}\n{twice}\n"));
+    });
+    let n = records.lines().count();
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    let lines = format!("{FILE}:{} and {FILE}:{}: append one reading", n + 1, n + 2);
+    assert!(failures[0].reason.contains(&lines), "{failures:?}");
+}
+
+#[test]
 fn malformed_timings_print_a_reproducer_that_reads_them() {
     let repo = fixture();
     repo.write(FILE, "{bad json}\n");
@@ -664,7 +683,7 @@ fn losing_the_last_package_unit_needs_a_default_reading() {
 }
 
 #[test]
-fn a_linux_assignment_needs_no_mac_timing() {
+fn a_linux_assignment_needs_its_own_timing() {
     let (repo, _) = replay_fixture();
     let failures = revision_refusals(&repo, |repo| {
         repo.write(
@@ -672,5 +691,19 @@ fn a_linux_assignment_needs_no_mac_timing() {
             "check = 'true # linux only'\ngate = false\npaths = ['leaf']\nplatform = 'linux'\n",
         );
     });
-    assert!(failures.is_empty(), "{failures:?}");
+    // The audit projects the Linux tier as well, so its new row needs a reading too.
+    assert!(failures.iter().any(|f| f.reason.contains("missing hourly reading")), "{failures:?}");
+}
+
+#[test]
+fn inserting_a_reading_before_a_base_line_is_refused() {
+    let (repo, records) = replay_fixture();
+    let inserted = r#"{"command":"cargo test -p leaf --lib critical","seconds":2,"build_seconds":0,"evidence":"apportioned"}"#;
+    let failures = revision_refusals(&repo, |repo| {
+        repo.write(FILE, &format!("{inserted}\n{records}"));
+    });
+    assert!(
+        failures.iter().any(|f| f.reason.contains("restore base timing line 1")),
+        "{failures:?}"
+    );
 }

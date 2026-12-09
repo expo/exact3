@@ -5,6 +5,7 @@ readings_ms = [521750, 546202, 588334, 577025, 527803]
 builds = "The test copies the corpus and its path dependencies into a temporary workspace and builds each solver removal there."
 requires = ["python3 -c 'import tomllib'"]
 gate = false
+daily = true
 package = "exact-layout-corpus"
 paths = ["layout/api", "layout/flex", "layout/grid", "layout/corpus", "layout/parity/tests/suite/effects.rs"]
 reason = "A rule removal must change the recorded edge of each named, previously matching control."

@@ -555,7 +555,7 @@ fn seeded_move_that_copies_the_part_is_refused() {
 }
 
 #[test]
-#[ignore = "bare fills at 64,000 and 512,000 rows, hourly"]
+#[ignore = "bare fills at 64,000 and 512,000 rows, daily"]
 fn fills_publish_at_most_4_mib() {
     for (rows, scattered) in [(64_000, true), (512_000, false), (512_000, true)] {
         let seed = exact_store_web::native::runs::Seed::None;

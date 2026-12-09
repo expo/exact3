@@ -529,7 +529,7 @@ fn start_module(
     plan: crate::startup::AppPlan,
 ) {
     use crate::startup::AppPlan;
-    use exact_engine_interim::{Calling, Compiled, Interim};
+    use exact_core_engine::{Compiled, CoreEngine};
 
     begun.verifier = verifier;
     let app = begun.app.clone().expect("app session");
@@ -544,9 +544,8 @@ fn start_module(
                 drop(map);
                 begun.prepare_dir()?;
                 let session = crate::identity(&app);
-                if Interim::has_app_sources(compiled.plan()) {
-                    let engine =
-                        Calling::<exact_engine_calls::AppSources>::compiled(&compiled, session)?;
+                let engine = CoreEngine::compiled(&compiled, session)?;
+                if exact_core_plan::has_app_sources(compiled.plan()) {
                     let carried = module_carrier(&app, compiled.plan().encode(), module)?;
                     arm_session(&carried, begun.tell.clone());
                     let _ = ready.send(Ok(()));
@@ -554,14 +553,9 @@ fn start_module(
                         engine,
                         Box::new(crate::OverlayMaker(
                             move |overlays: &contract::CompileOverlays| {
-                                let mut ctx = overlays.to_ctx();
-                                let compiled = Compiled::with_refusal_in(
-                                    &mut ctx,
+                                CoreEngine::from_app_in(
+                                    &mut overlays.to_ctx(),
                                     &app.join("app.contract"),
-                                    |e| e.to_string(),
-                                )?;
-                                Calling::<exact_engine_calls::AppSources>::compiled(
-                                    &compiled,
                                     crate::identity(&app),
                                 )
                             },
@@ -569,13 +563,12 @@ fn start_module(
                         Some(carried),
                     );
                 } else {
-                    let engine = Interim::compiled(&compiled, session)?;
                     let _ = ready.send(Ok(()));
                     begun.run(
                         engine,
                         Box::new(crate::OverlayMaker(
                             move |overlays: &contract::CompileOverlays| {
-                                Interim::new_in(
+                                CoreEngine::from_app_in(
                                     &mut overlays.to_ctx(),
                                     &app.join("app.contract"),
                                     crate::identity(&app),

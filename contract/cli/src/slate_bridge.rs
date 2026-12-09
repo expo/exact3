@@ -226,7 +226,7 @@ pub(crate) fn compile_path(
     }
 
     let mut session = CompilerSession::new(DesignInput::default());
-    let (plan, _stats) = session
+    let (mut plan, _stats) = session
         .compile_in_memory(&graph.files, &graph.entry_key)
         .map_err(|diags| {
             diags
@@ -242,6 +242,14 @@ pub(crate) fn compile_path(
                 .collect::<Vec<_>>()
         })?;
 
+    let manifest = crate::Manifest::read(base_dir).ok();
+    plan.surface = "gui".into();
+    if let Some(m) = &manifest {
+        if plan.app_id.is_empty() {
+            plan.app_id = m.id.clone();
+        }
+    }
+
     let map = if !matches!(capture, CaptureSites::None) {
         let sources = crate::sources::Sources {
             paths: vec![path.to_path_buf()],
@@ -252,7 +260,7 @@ pub(crate) fn compile_path(
             digests: vec![crate::map::plan_digest(src.as_bytes())],
             homes: vec![Some(graph.entry_key.clone())],
             texts: vec![std::sync::Arc::<str>::from(src)],
-            manifest: crate::Manifest::read(base_dir).ok(),
+            manifest,
             manifest_bytes: Vec::new(),
             package_admission: Vec::new(),
             endorsed: HashMap::new(),

@@ -36,7 +36,8 @@ object Native {
     ): Long
 
     @JvmStatic external fun takeDelta(handle: Long): ByteArray?
-    @JvmStatic external fun takeHttpRequests(handle: Long): Array<String>?
+    @JvmStatic external fun takeHttpRequests(handle: Long): ByteArray?
+    @JvmStatic external fun viewportCover(handle: Long): Boolean
     @JvmStatic external fun completeHttp(handle: Long, id: Long, status: Int, body: ByteArray, nowMs: Long): Boolean
     @JvmStatic external fun failHttp(handle: Long, id: Long, nowMs: Long): Boolean
     @JvmStatic external fun press(handle: Long, revision: Long, node: Int, generation: Int, nowMs: Long): Boolean

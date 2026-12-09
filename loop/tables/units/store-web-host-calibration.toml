@@ -2,6 +2,7 @@ prepare = "bun install --frozen-lockfile && cargo build -p exact-store-web-host 
 check = "python3 -B store/web-host/tests/calibration-check.test.py && EXACT_STORE_ENGINES=chromium,firefox python3 -B store/web-host/tests/calibration_check.py"
 
 gate = false
+daily = true
 platform = "linux"
 hourly_seconds = 22
 requires = ["test \"$(uname -s)\" = Linux", "command -v strace", "command -v python3", "command -v bun"]

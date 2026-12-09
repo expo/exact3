@@ -286,6 +286,10 @@ pub struct Shapes {
     pub effects: std::collections::BTreeSet<String>,
     /// Where `x.length` reads a record's field (`lists::LengthReads`).
     pub(crate) lengths: Arc<std::sync::Mutex<lists::LengthReads>>,
+    /// Set while the expanded root is checked: a comparison a substituted
+    /// child body makes is flagged here, and judged as written
+    /// (`enums::check_authored_root`).
+    pub(crate) expanded_comparison: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// Expression spans where a number-carried `Id<T, number>` widens to string.
     pub(crate) id_prints: Arc<std::sync::Mutex<std::collections::BTreeSet<Span>>>,
     track_list_maxima: bool,
@@ -308,53 +312,6 @@ impl Shapes {
         let ty = self.resolve_unbounded(t)?;
         self.bounded(&ty, t.span())?;
         Ok(ty)
-    }
-
-    fn resolve_unbounded(&self, t: &TypeExpr) -> Result<Ty, TypeError> {
-        Ok(match t {
-            TypeExpr::Enum(values, _) => Ty::Enum(values.clone()),
-            TypeExpr::Id(entity, carrier, _) => Ty::Id(entity.clone(), *carrier),
-            TypeExpr::Named(n, span) => match n.as_str() {
-                "number" => Ty::Number,
-                "string" => Ty::String,
-                "bool" => Ty::Bool,
-                "unit" => Ty::Unit,
-                other => {
-                    if self.map.contains_key(other) {
-                        Ty::Record(other.to_string())
-                    } else if self.tagged_enums.contains_key(other) {
-                        Ty::TaggedEnum(other.to_string())
-                    } else if other == "action" {
-                        // Bare `action` is an action prop of inferred arity
-                        // (LLP 1006 §2). Near-prefix names are ordinary
-                        // unknown types, never action typos accepted silently.
-                        Ty::Action(None)
-                    } else {
-                        return Err(self.unknown_type(other, *span));
-                    }
-                }
-            },
-            TypeExpr::Option(inner, _) => Ty::Option(Box::new(self.resolve_unbounded(inner)?)),
-            TypeExpr::List(inner, _) => Ty::List(Box::new(self.resolve_unbounded(inner)?)),
-            TypeExpr::BoundedList(inner, maximum, _) => {
-                Ty::BoundedList(Box::new(self.resolve_unbounded(inner)?), maximum.get())
-            }
-            TypeExpr::Action(None, _) => {
-                if self.map.contains_key("action") {
-                    Ty::Record("action".into())
-                } else {
-                    Ty::Action(None)
-                }
-            }
-            TypeExpr::Action(Some(ps), _) => self.resolve_action_ty(ps)?,
-            TypeExpr::Infer(span) => {
-                return err(
-                    "type-inferred-shape",
-                    "cannot infer shape here: declare `source` shape or write `as shape T`",
-                    *span,
-                );
-            }
-        })
     }
 
     /// A field's position and borrowed type in a shape.
@@ -808,24 +765,7 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
         // `match` or `?:`, a declared `list<T>`, or a write into the state
         // it initializes fills the `?` through `unify`.
         Expr::List(items, _) => {
-            let mut item = Ty::Unknown;
-            for (i, x) in items.iter().enumerate() {
-                let t = infer(x, scope, shapes)?;
-                held::value(&t, x, "a list")?;
-                item = match item.unify(&t) {
-                    Some(u) => u,
-                    None => {
-                        return err(
-                            "type-list-item",
-                            format!(
-                                "a list's items have one type: item {} is `{t}`, the items before it `{item}`",
-                                i + 1
-                            ),
-                            x.span(),
-                        )
-                    }
-                };
-            }
+            let item = lists::literal(items, |_, x| infer(x, scope, shapes))?;
             if shapes.track_list_maxima {
                 Ty::BoundedList(Box::new(item), items.len() as u32)
             } else {
@@ -955,8 +895,13 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
             }
         }
         Expr::Binary(op, a, b, span) => {
-            let ta = infer(a, scope, shapes)?;
-            let tb = infer(b, scope, shapes)?;
+            // `==` and `!=` judge a string literal against an enum operand.
+            let (ta, tb) = if matches!(op, BinOp::Eq | BinOp::Ne) {
+                let ta = enums::operand(a, b, scope, shapes)?;
+                (ta, enums::operand(b, a, scope, shapes)?)
+            } else {
+                (infer(a, scope, shapes)?, infer(b, scope, shapes)?)
+            };
             // An operand still `?` (a derive not yet settled in the fixpoint)
             // defers the whole expression; the fixpoint retries it.
             if ta == Ty::Unknown || tb == Ty::Unknown {
@@ -1439,10 +1384,20 @@ fn check_with_sites(
         }
     }
     sink.surfaces = capture_sites.then(BTreeMap::new);
+    for e in tasks::starts_from_request(&expanded) {
+        sink.push(e);
+    }
+    // A comparison in the expanded root is judged where it was written.
+    if called.components.len() > 1 {
+        types.shapes.expanded_comparison = Some(Arc::default());
+    }
     let independent = vnext::check_root(file, &mut types, &expanded, &mut sink);
     types.components[0].surfaces = sink.surfaces.take().unwrap_or_default();
+    enums::check_authored_root(&called, &expanded, &mut types, &mut sink);
     persist::check(file, &types, &expanded, &mut sink);
-    vnext::check_file(file, &types, &expanded, &mut sink);
+    enums::as_written(&mut types, |types| {
+        vnext::check_file(file, types, &expanded, &mut sink)
+    });
     // What lowering lowers: each caller's names renamed apart from what its
     // callees read, after the checks spoke in the author's (LLP 1089 D7).
     contract_syntax::hygiene(&mut expanded, file);

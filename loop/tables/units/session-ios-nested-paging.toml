@@ -5,6 +5,6 @@ prebuilt = ["cache:apple-resident"]
 gate = false
 platform = "macos"
 package = "exact-session-ios"
-paths = ["apple/swift", "apple/tool/tests/nested_paging", "session/ios", "scene/src", "engine/interim/src/images.rs"]
+paths = ["apple/swift", "apple/tool/tests/nested_paging", "session/ios", "scene/src"]
 requires = ["xcrun --find simctl"]
 reason = "A resident UIKit list requests each page once below two flex columns, in a pushed entry and a second tab, and beside a summary that grows during scrolling."

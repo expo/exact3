@@ -64,6 +64,7 @@ pub mod slate_tables;
 mod unsettled;
 pub use canonical_key::{CanonicalKey, CanonicalKeyError};
 pub use entry::entry_identifier;
+pub use unsettled::is_literal;
 /// ActivityKit's ordered placement identities (LLP 1126.001 WP8).
 pub const ACTIVITY_PLACEMENTS: [&str; 8] = [
     "lockScreen",

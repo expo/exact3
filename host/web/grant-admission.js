@@ -369,7 +369,7 @@ export function coversPath(set, capability, path) {
   }[capability];
   return !!target && set.entries.some(([, , grant]) => grant?.[0] === kind && grant.slice(1).every((part, index) => target[index] === part));
 }
-export { isLocalNetwork, isCloudMetadata } from "./navigation/network.js";
+export { address, isLocalNetwork, isCloudMetadata } from "./navigation/network.js";
 
 // Protocol names, never credentials (LLP 1016.000; RFC 7230 token).
 export function socketProtocols(value, socket = true) {

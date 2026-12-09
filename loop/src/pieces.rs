@@ -1,17 +1,43 @@
 //! Source ceilings for pieces and additive bounds for dependency replay.
 use crate::tree::{prefetch, Inputs};
 pub use exact_piece_table::{ceilings, transition, validate};
-use exact_piece_table::{is_counted, revision_transition, source_lines};
-use std::collections::BTreeMap;
+use exact_piece_table::{is_counted, revision_transition_retiring, source_lines};
+use std::collections::{BTreeMap, BTreeSet};
 use toml::{Table, Value};
 
+#[cfg(test)]
 pub(crate) fn check_transition(
     before: &str,
     after: &str,
     message: &str,
     inputs: &Inputs,
 ) -> Result<(), String> {
-    let mut revision = revision_transition(before, after, message)?;
+    check_transition_with_changed(before, after, message, inputs, &[])
+}
+
+pub(crate) fn check_transition_with_changed(
+    before: &str,
+    after: &str,
+    message: &str,
+    inputs: &Inputs,
+    changed: &[String],
+) -> Result<(), String> {
+    let mut retired_paths = Vec::new();
+    if let Ok(table) = toml::from_str::<Table>(before) {
+        if let Some(rows) = table.get("piece").and_then(Value::as_array) {
+            for row in rows {
+                let Some(path) = row.get("path").and_then(Value::as_str) else { continue };
+                let prefix = format!("{path}/");
+                let deleted = changed.iter().any(|f| f.starts_with(&prefix));
+                let empty = !inputs.keys().any(|f| f.starts_with(&prefix));
+                if deleted && empty {
+                    retired_paths.push(path.to_owned());
+                }
+            }
+        }
+    }
+    let retired: BTreeSet<&str> = retired_paths.iter().map(String::as_str).collect();
+    let mut revision = revision_transition_retiring(before, after, message, &retired)?;
     let mut failures = std::mem::take(&mut revision.failures);
     let mut counts = BTreeMap::<_, usize>::new();
     let files: Vec<_> = inputs

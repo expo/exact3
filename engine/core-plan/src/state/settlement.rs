@@ -70,6 +70,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             _ => None,
         };
+        let reply_outcome = match &reply {
+            Some((_, Ok(_))) => Ok(()),
+            Some((_, Err(cause))) => Err(cause.message().map(str::to_owned)),
+            None => Err(None),
+        };
         #[cfg(not(exact_core_no_std))]
         let account_landed = match (target, &reply) {
             (Some(crate::WorkTarget::Resource(resource)), Some((_, Ok(value))))
@@ -737,6 +742,18 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             };
             // Every write, reader, ticket, cancellation and writer count is staged here.
             before_settlement(turn, state)?;
+            if state.validate_dialog_commands {
+                for (name, args) in &commands {
+                    if name == "showModal" || (name == "close" && !args.is_empty()) {
+                        let valid = args.first().and_then(Value::as_str).is_some_and(|id| {
+                            turn.has_dialog_target(id, crate::vocab::PropId::Popover as u16)
+                        });
+                        if !valid {
+                            return Err(CoreFault::InvalidPlan);
+                        }
+                    }
+                }
+            }
             if !self.plan.route_splits.is_empty() {
                 if let Some(geom) = state.split_geometry {
                     let staged_router = self
@@ -827,7 +844,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     };
                     exact_core_data::Failure::new("error", &message, "")
                 });
-                data.spent(cap, cause);
+                let outcome = match (&result, &reply_outcome) {
+                    (Ok(_), Ok(())) => Ok(()),
+                    (Ok(_), Err(msg)) => Err(msg.as_deref()),
+                    _ => Err(None),
+                };
+                data.spent(cap, cause, outcome);
             }
         }
         // Within-session `ReconcileBarrier` (`LLP 1229.002` D5.3): keep draws and last committed
@@ -855,6 +877,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
         if let Some(port) = &state.collection_port {
             port.borrow_mut().commit_concluded(result.is_err());
+        }
+        #[cfg(not(exact_core_no_std))]
+        if let Some(hook) = &state.action_hook {
+            hook.borrow_mut().commit_concluded(result.is_err());
         }
         if let Some(reason) = collection_refused {
             return Err(ActionError::Trap(Trap::CollectionRefused { reason }));

@@ -1,7 +1,7 @@
 //! The minimal delegated layout seam between `exact-core` and LLP 1186 solvers.
 //! `exact-core` owns no layout solver; a session delegates tree layout, subtree
 //! relayout boundaries and transactional rollback to a per-session `LayoutDriver`.
-use super::{Constraints, LayoutKind, Rect, TextSource};
+use super::{Constraints, LayoutKind, OwnedTextRun, Rect, TextSource};
 use crate::{style_ir::ComputedStyle, CoreFault, SlotId};
 use alloc::boxed::Box;
 
@@ -159,6 +159,14 @@ pub trait LayoutDriver: core::any::Any {
     fn set_style(&mut self, id: SlotId, style: &ComputedStyle) -> Result<(), CoreFault>;
     /// One part of the text edit. While it answers `false`, repeat with the same arguments.
     fn set_text(&mut self, id: SlotId, text: &str) -> Result<bool, CoreFault>;
+    /// Attach or clear multi-run styled spans on a Tier-1 text leaf (LLP 1186.005 D1).
+    fn set_text_runs(
+        &mut self,
+        _id: SlotId,
+        _runs: Option<alloc::boxed::Box<[OwnedTextRun]>>,
+    ) -> Result<(), CoreFault> {
+        Ok(())
+    }
     fn set_kind(&mut self, id: SlotId, kind: LayoutKind) -> Result<(), CoreFault>;
     /// Update or clear a replaced box's host-reported natural size in points.
     fn set_intrinsic_size(
@@ -203,6 +211,29 @@ pub trait LayoutDriver: core::any::Any {
         text: &'a TextSource,
         emit: &'a mut dyn FnMut(LayoutDelta) -> Result<(), CoreFault>,
     ) -> LayoutFlush<'a>;
+
+    /// Synchronous flush for non-resumable turns (`CoreSession::turn`).
+    /// Drivers that support full-budget revalidation may override this to avoid
+    /// per-unit async yields; the default polls [`Self::flush`] to completion.
+    fn flush_sync(
+        &mut self,
+        text: &TextSource,
+        emit: &mut dyn FnMut(LayoutDelta) -> Result<(), CoreFault>,
+    ) -> Result<DriverStats, CoreFault> {
+        let mut work = self.flush(text, emit);
+        let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
+        loop {
+            if let core::task::Poll::Ready(result) = work.as_mut().poll(&mut cx) {
+                break result;
+            }
+        }
+    }
+
+    /// Encoded Tier-2 glyph lines (UTF-8 wire payload) for a text box laid out by
+    /// the inline engine, or `None` for Tier-1 measured leaves and non-text boxes.
+    fn glyph_lines(&self, _id: SlotId) -> Option<alloc::string::String> {
+        None
+    }
 }
 
 /// Link-selectable constructor for a session's layout driver.

@@ -131,6 +131,8 @@ pub enum Seed {
     CoalesceOnlyTaped,
     /// A contact's down, up or cancel commits every contact's held move.
     FlushEveryContact,
+    /// A contact holds its latest move alone, losing how far it strayed.
+    HoldLatestOnly,
     /// A paused world is given the held moves though no tick runs.
     CommitWhilePaused,
     /// A replacement tape is made while the old one still records.

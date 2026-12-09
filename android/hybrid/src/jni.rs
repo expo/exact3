@@ -7,7 +7,9 @@ use crate::{AndroidMeasure, Session};
 use exact_engine_api::{Metrics, SafeAreaInsets, Viewport};
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::ptr;
-use std::slice;
+
+mod raw;
+use raw::{find_class, new_byte_array, read_byte_array, throw_refusal};
 
 type JBoolean = u8;
 type JByte = i8;
@@ -30,7 +32,6 @@ type JMethodId = *mut c_void;
 
 const JNI_OK: JInt = 0;
 const JNI_VERSION_1_6: JInt = 0x0001_0006;
-const JNI_ABORT: JInt = 2;
 
 #[repr(C)]
 union JValue {
@@ -44,7 +45,6 @@ type JNIEnv = *const *const *const c_void;
 type JavaVM = *const *const *const c_void;
 
 // Standard JNI function table indices from Android NDK jni.h.
-const FN_FIND_CLASS: usize = 6;
 const FN_NEW_GLOBAL_REF: usize = 21;
 const FN_DELETE_GLOBAL_REF: usize = 22;
 const FN_DELETE_LOCAL_REF: usize = 23;
@@ -57,15 +57,11 @@ const FN_RELEASE_STRING_UTF_CHARS: usize = 170;
 const FN_GET_ARRAY_LENGTH: usize = 171;
 const FN_NEW_OBJECT_ARRAY: usize = 172;
 const FN_SET_OBJECT_ARRAY_ELEMENT: usize = 174;
-const FN_NEW_BYTE_ARRAY: usize = 176;
 const FN_NEW_INT_ARRAY: usize = 179;
 const FN_NEW_FLOAT_ARRAY: usize = 181;
 const FN_NEW_DOUBLE_ARRAY: usize = 182;
-const FN_GET_BYTE_ARRAY_ELEMENTS: usize = 184;
-const FN_RELEASE_BYTE_ARRAY_ELEMENTS: usize = 192;
 const FN_GET_LONG_ARRAY_REGION: usize = 204;
 const FN_GET_FLOAT_ARRAY_REGION: usize = 205;
-const FN_SET_BYTE_ARRAY_REGION: usize = 208;
 const FN_SET_INT_ARRAY_REGION: usize = 211;
 const FN_SET_LONG_ARRAY_REGION: usize = 212;
 const FN_SET_FLOAT_ARRAY_REGION: usize = 213;
@@ -84,12 +80,6 @@ unsafe fn env_fn(env: JNIEnv, index: usize) -> *const c_void {
 #[inline]
 unsafe fn vm_fn(vm: JavaVM, index: usize) -> *const c_void {
     *(*vm).add(index)
-}
-
-unsafe fn find_class(env: JNIEnv, name: &[u8]) -> JClass {
-    let f: extern "C" fn(JNIEnv, *const c_char) -> JClass =
-        std::mem::transmute(env_fn(env, FN_FIND_CLASS));
-    f(env, name.as_ptr().cast())
 }
 
 unsafe fn new_global_ref(env: JNIEnv, obj: JObject) -> JObject {
@@ -136,9 +126,9 @@ unsafe fn new_string_utf(env: JNIEnv, s: &str) -> JString {
     f(env, c.as_ptr())
 }
 
-unsafe fn read_jstring(env: JNIEnv, s: JString) -> String {
+unsafe fn try_read_jstring(env: JNIEnv, s: JString) -> Option<String> {
     if s.is_null() {
-        return String::new();
+        return Some(String::new());
     }
     let get: extern "C" fn(JNIEnv, JString, *mut JBoolean) -> *const c_char =
         std::mem::transmute(env_fn(env, FN_GET_STRING_UTF_CHARS));
@@ -146,46 +136,15 @@ unsafe fn read_jstring(env: JNIEnv, s: JString) -> String {
         std::mem::transmute(env_fn(env, FN_RELEASE_STRING_UTF_CHARS));
     let ptr = get(env, s, ptr::null_mut());
     if ptr.is_null() {
-        return String::new();
+        return None;
     }
     let out = CStr::from_ptr(ptr).to_string_lossy().into_owned();
     rel(env, s, ptr);
-    out
+    Some(out)
 }
 
-unsafe fn read_byte_array(env: JNIEnv, arr: JByteArray) -> Vec<u8> {
-    if arr.is_null() {
-        return Vec::new();
-    }
-    let len_fn: extern "C" fn(JNIEnv, JArray) -> JSize =
-        std::mem::transmute(env_fn(env, FN_GET_ARRAY_LENGTH));
-    let len = len_fn(env, arr);
-    if len <= 0 {
-        return Vec::new();
-    }
-    let get: extern "C" fn(JNIEnv, JByteArray, *mut JBoolean) -> *mut JByte =
-        std::mem::transmute(env_fn(env, FN_GET_BYTE_ARRAY_ELEMENTS));
-    let rel: extern "C" fn(JNIEnv, JByteArray, *mut JByte, JInt) =
-        std::mem::transmute(env_fn(env, FN_RELEASE_BYTE_ARRAY_ELEMENTS));
-    let ptr = get(env, arr, ptr::null_mut());
-    if ptr.is_null() {
-        return Vec::new();
-    }
-    let bytes = slice::from_raw_parts(ptr.cast::<u8>(), len as usize).to_vec();
-    rel(env, arr, ptr, JNI_ABORT);
-    bytes
-}
-
-unsafe fn new_byte_array(env: JNIEnv, data: &[u8]) -> JByteArray {
-    let mk: extern "C" fn(JNIEnv, JSize) -> JByteArray =
-        std::mem::transmute(env_fn(env, FN_NEW_BYTE_ARRAY));
-    let set: extern "C" fn(JNIEnv, JByteArray, JSize, JSize, *const JByte) =
-        std::mem::transmute(env_fn(env, FN_SET_BYTE_ARRAY_REGION));
-    let arr = mk(env, data.len() as JSize);
-    if !arr.is_null() && !data.is_empty() {
-        set(env, arr, 0, data.len() as JSize, data.as_ptr().cast());
-    }
-    arr
+unsafe fn read_jstring(env: JNIEnv, s: JString) -> String {
+    try_read_jstring(env, s).unwrap_or_default()
 }
 
 unsafe fn new_string_array(env: JNIEnv, items: &[String]) -> JObjectArray {
@@ -230,6 +189,9 @@ struct JniMeasure {
 }
 
 impl JniMeasure {
+    /// Hold `measurer`'s `measure(String, float, int, float, boolean, float, float[])` and a
+    /// reused result array as global references; `None` when the VM, the object or the
+    /// method is missing.
     unsafe fn new(env: JNIEnv, measurer: JObject) -> Option<Self> {
         let mut vm: JavaVM = ptr::null();
         let get_vm: extern "C" fn(JNIEnv, *mut JavaVM) -> JInt =
@@ -326,7 +288,9 @@ pub unsafe extern "C" fn Java_exact_android_Native_launchUrls(
     plan_bytes: JByteArray,
     url: JString,
 ) -> JObjectArray {
-    let bytes = read_byte_array(env, plan_bytes);
+    let Some(bytes) = read_byte_array(env, plan_bytes) else {
+        return ptr::null_mut();
+    };
     let url = read_jstring(env, url);
     let urls = crate::launch_urls(&bytes, &url);
     new_string_array(env, &urls)
@@ -346,10 +310,12 @@ pub unsafe extern "C" fn Java_exact_android_Native_create(
     inset_left: JFloat,
     measurer: JObject,
 ) -> JLong {
+    let Some(plan) = read_byte_array(env, plan_bytes) else {
+        return 0;
+    };
     let Some(measure) = JniMeasure::new(env, measurer) else {
         return 0;
     };
-    let plan = read_byte_array(env, plan_bytes);
     let viewport = Viewport {
         width,
         height,
@@ -363,8 +329,24 @@ pub unsafe extern "C" fn Java_exact_android_Native_create(
     };
     match Session::boot(&plan, 1, viewport, insets, measure) {
         Ok(session) => Box::into_raw(Box::new(session)) as JLong,
-        Err(_) => 0,
+        Err(refusal) => {
+            throw_refusal(env, &format!("the session refused the plan: {refusal}"));
+            0
+        }
     }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_viewportCover(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+) -> JBoolean {
+    if handle == 0 {
+        return 1;
+    }
+    let session = &*(handle as *const Session);
+    u8::from(session.viewport_cover())
 }
 
 #[no_mangle]
@@ -388,7 +370,7 @@ pub unsafe extern "C" fn Java_exact_android_Native_takeHttpRequests(
     env: JNIEnv,
     _class: JClass,
     handle: JLong,
-) -> JObjectArray {
+) -> JByteArray {
     if handle == 0 {
         return ptr::null_mut();
     }
@@ -397,13 +379,13 @@ pub unsafe extern "C" fn Java_exact_android_Native_takeHttpRequests(
     if reqs.is_empty() {
         return ptr::null_mut();
     }
-    let mut flat = Vec::with_capacity(reqs.len() * 3);
-    for r in reqs {
-        flat.push(r.id.to_string());
-        flat.push(r.method);
-        flat.push(r.url);
+    match crate::encode_http_requests(&reqs) {
+        Ok(frame) => new_byte_array(env, &frame),
+        Err(refusal) => {
+            throw_refusal(env, &refusal);
+            ptr::null_mut()
+        }
     }
-    new_string_array(env, &flat)
 }
 
 #[no_mangle]
@@ -420,7 +402,9 @@ pub unsafe extern "C" fn Java_exact_android_Native_completeHttp(
         return 0;
     }
     let session = &mut *(handle as *mut Session);
-    let bytes = read_byte_array(env, body);
+    let Some(bytes) = read_byte_array(env, body) else {
+        return 0;
+    };
     u8::from(session.complete_http(
         id as u64,
         status as u16,
@@ -930,7 +914,9 @@ pub unsafe extern "C" fn Java_exact_android_Native_gestureSyncReorder(
     if handle == 0 || data.is_null() {
         return 0;
     }
-    let bytes = read_byte_array(env, data);
+    let Some(bytes) = read_byte_array(env, data) else {
+        return 0;
+    };
     let session = &mut *(handle as *mut HybridGestureSession);
     u8::from(session.sync_reorder_bytes(&bytes, now_s))
 }
@@ -1213,10 +1199,15 @@ pub unsafe extern "C" fn Java_exact_android_Native_appCreate(
     _class: JClass,
     plan_bytes: JByteArray,
 ) -> JLong {
-    let bytes = read_byte_array(env, plan_bytes);
+    let Some(bytes) = read_byte_array(env, plan_bytes) else {
+        return 0;
+    };
     match crate::window::AndroidApp::from_bytes(&bytes) {
         Ok(app) => Box::into_raw(Box::new(app)) as JLong,
-        Err(_) => 0,
+        Err(refusal) => {
+            throw_refusal(env, &format!("the app refused the plan: {refusal}"));
+            0
+        }
     }
 }
 
@@ -1288,8 +1279,12 @@ pub unsafe extern "C" fn Java_exact_android_Native_createInApp(
         return 0;
     }
     let app = &*(app_handle as *const crate::window::AndroidApp);
-    let url = read_jstring(env, initial_url);
-    let nav = read_byte_array(env, saved_nav);
+    let Some(url) = try_read_jstring(env, initial_url) else {
+        return 0;
+    };
+    let Some(nav) = read_byte_array(env, saved_nav) else {
+        return 0;
+    };
     let Some(measure) = JniMeasure::new(env, measurer) else {
         return 0;
     };
@@ -1322,7 +1317,10 @@ pub unsafe extern "C" fn Java_exact_android_Native_createInApp(
         },
     ) {
         Ok(session) => Box::into_raw(Box::new(session)) as JLong,
-        Err(_) => 0,
+        Err(refusal) => {
+            throw_refusal(env, &refusal.to_string());
+            0
+        }
     }
 }
 
@@ -1372,7 +1370,9 @@ pub unsafe extern "C" fn Java_exact_android_Native_restoreNav(
         return 0;
     }
     let session = &mut *(handle as *mut Session);
-    let raw = read_byte_array(env, bytes);
+    let Some(raw) = read_byte_array(env, bytes) else {
+        return 0;
+    };
     u8::from(session.restore_nav_snapshot(&raw))
 }
 

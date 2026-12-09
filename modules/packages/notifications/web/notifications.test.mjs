@@ -1,6 +1,21 @@
 import { describe, expect, test } from "bun:test";
 import { actionStreamItem, createNotificationsSession, implementation, validateTapUrl } from "./notifications.mjs";
 
+/** A Notification API double that shows into `shown`; its permission is `permission.state`. */
+function notificationDouble(shown = [], permission = { state: "granted" }) {
+  return class ShownNotification {
+    static get permission() {
+      return permission.state;
+    }
+    constructor(title, options) {
+      this.title = title;
+      this.options = options;
+      shown.push(this);
+    }
+    close() {}
+  };
+}
+
 describe("@exact/notifications web adapter (local Beta slice)", () => {
   test("schedules reminders via ServiceWorker and routes validated tap-to-URL", async () => {
     const shown = [];
@@ -41,8 +56,9 @@ describe("@exact/notifications web adapter (local Beta slice)", () => {
   });
 
   test("enforces two-session isolation and deterministic destroy()", async () => {
-    const a = createNotificationsSession({ sessionId: 10, generation: 1 });
-    const b = createNotificationsSession({ sessionId: 20, generation: 1 });
+    const notificationCtor = notificationDouble();
+    const a = createNotificationsSession({ sessionId: 10, generation: 1, notificationCtor });
+    const b = createNotificationsSession({ sessionId: 20, generation: 1, notificationCtor });
 
     await a.scheduleLocal({ id: "rem", title: "Session A" });
     await b.scheduleLocal({ id: "rem", title: "Session B" });
@@ -84,7 +100,7 @@ describe("@exact/notifications web adapter (local Beta slice)", () => {
   });
 
   test("exports host/web-js implementation entry with zero *ForTest methods", async () => {
-    const impl = implementation({ config: { sessionId: 5 } });
+    const impl = implementation({ config: { sessionId: 5, serviceWorker: { async showNotification() {} } } });
     expect(Object.keys(impl).some((k) => k.endsWith("ForTest"))).toBe(false);
     const tag = await impl.scheduleLocal({ id: "host-1", title: "Hello" });
     expect(tag).toBe("exact.5.1.host-1");
@@ -110,7 +126,7 @@ describe("@exact/notifications web adapter (local Beta slice)", () => {
       ((...values) => heard.push([name, values]))(...raised);
     };
     const impl = implementation({
-      config: { sessionId: 6, allowedOrigins: ["https://notes.example"] },
+      config: { sessionId: 6, allowedOrigins: ["https://notes.example"], serviceWorker: { async showNotification() {} } },
       emit,
     });
     await impl.scheduleLocal({ id: "note-remind-1", title: "T", tapUrl: "https://notes.example/n/1" });
@@ -180,5 +196,51 @@ describe("@exact/notifications web adapter (local Beta slice)", () => {
     await pending;
     expect(open.map((n) => n.tag)).toEqual(["exact.99.1.keep"]);
     expect(session.scheduledIds()).toEqual([]);
+  });
+
+  test("seeded: a page that cannot show notifications refuses a reminder and keeps no record", async () => {
+    const session = createNotificationsSession({ sessionId: 11, notificationCtor: null });
+    for (const reminder of [{ id: "now", title: "t" }, { id: "later", title: "t", delayMs: 1_000 }]) {
+      await expect(session.scheduleLocal(reminder)).rejects.toMatchObject({ code: "Unavailable" });
+    }
+    expect(session.scheduledIds()).toEqual([]);
+    const impl = implementation({ config: { sessionId: 12 } });
+    await expect(impl.scheduleLocal({ id: "host", title: "t" })).rejects.toMatchObject({ code: "Unavailable" });
+    impl.destroy();
+    session.destroy();
+  });
+
+  test("seeded: a repeating reminder that fires after a revoke stops and shows nothing on a later grant", async () => {
+    const shown = [];
+    const permission = { state: "granted" };
+    const session = createNotificationsSession({ sessionId: 13, notificationCtor: notificationDouble(shown, permission) });
+    const realSetInterval = globalThis.setInterval;
+    const realClearInterval = globalThis.clearInterval;
+    const live = new Set();
+    globalThis.setInterval = (fn) => {
+      const handle = realSetInterval(fn, 5);
+      live.add(handle);
+      return handle;
+    };
+    globalThis.clearInterval = (handle) => {
+      live.delete(handle);
+      realClearInterval(handle);
+    };
+    try {
+      await session.scheduleLocal({ id: "rep", title: "Again", delayMs: 60_000, repeats: true });
+      expect(live.size).toBe(1);
+      permission.state = "denied";
+      await new Promise((r) => setTimeout(r, 30));
+      expect(session.scheduledIds()).toEqual([]);
+      expect(live.size).toBe(0);
+      permission.state = "granted";
+      await new Promise((r) => setTimeout(r, 30));
+      expect(shown.length).toBe(0);
+    } finally {
+      for (const handle of live) realClearInterval(handle);
+      globalThis.setInterval = realSetInterval;
+      globalThis.clearInterval = realClearInterval;
+      session.destroy();
+    }
   });
 });

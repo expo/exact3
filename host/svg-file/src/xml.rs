@@ -34,8 +34,15 @@ pub struct Tokens {
     pub has_cdata: bool,
 }
 
-/// The events of `text`, or the first error with its line.
+/// The events of `text`, or the first error with its line. The text of
+/// `<style>` elements, as written, is refused past `css::MAX_STYLE_BYTES` in
+/// all before any more of it is kept.
 pub fn tokenize(text: &str) -> Result<Tokens, Error> {
+    tokenize_within(text, crate::css::MAX_STYLE_BYTES)
+}
+
+/// `tokenize`, with `style_bytes` the most `<style>` text kept.
+fn tokenize_within(text: &str, style_bytes: usize) -> Result<Tokens, Error> {
     let mut t = Tokenizer {
         src: text.trim_start_matches('\u{feff}'),
         at: 0,
@@ -45,6 +52,7 @@ pub fn tokenize(text: &str) -> Result<Tokens, Error> {
         has_doctype: false,
         has_cdata: false,
         root_seen: false,
+        style_left: style_bytes,
     };
     t.run()?;
     if let Some((name, line)) = t.open.pop() {
@@ -70,6 +78,7 @@ pub fn root_tag(prefix: &str) -> Option<(String, Vec<(String, String)>)> {
         has_doctype: false,
         has_cdata: false,
         root_seen: false,
+        style_left: crate::css::MAX_STYLE_BYTES,
     };
     while t.at < t.src.len() {
         if t.step().is_err() {
@@ -91,6 +100,8 @@ struct Tokenizer<'a> {
     has_doctype: bool,
     has_cdata: bool,
     root_seen: bool,
+    /// `<style>` text bytes still allowed.
+    style_left: usize,
 }
 
 impl<'a> Tokenizer<'a> {
@@ -126,10 +137,23 @@ impl<'a> Tokenizer<'a> {
         }
     }
 
+    /// Charge `bytes` of text against the stylesheet budget if the element
+    /// open now is a `<style>`, refusing past it.
+    fn charge_style(&mut self, bytes: usize) -> Result<(), Error> {
+        let in_style = (self.open.last())
+            .is_some_and(|(name, _)| matches!(name.as_str(), "style" | "svg:style"));
+        if in_style {
+            self.style_left = (self.style_left.checked_sub(bytes))
+                .ok_or_else(|| self.err(crate::css::Limit::Bytes.to_string()))?;
+        }
+        Ok(())
+    }
+
     fn step(&mut self) -> Result<(), Error> {
         let rest = self.rest();
         if !rest.starts_with('<') {
             let end = rest.find('<').unwrap_or(rest.len());
+            self.charge_style(end)?;
             let text = decode(&rest[..end], self.line)?;
             if !self.open.is_empty() {
                 self.out.push(Event::Text(text));
@@ -147,6 +171,7 @@ impl<'a> Tokenizer<'a> {
             let Some(i) = body.find("]]>") else {
                 return Err(self.err("a CDATA section is never closed"));
             };
+            self.charge_style(i)?;
             self.out.push(Event::Text(body[..i].to_string()));
             self.advance(9 + i + 3);
             return Ok(());
@@ -486,5 +511,77 @@ mod tests {
             ]
         );
         assert!(root_tag("<?xml version=\"1.0\"?><!-- only").is_none());
+    }
+
+    /// Documents and whether each must tokenize: `<style>` text, as written
+    /// and across elements, text and CDATA alike, is kept to its cap.
+    fn style_cases() -> Vec<(&'static str, String, bool)> {
+        let max = crate::css::MAX_STYLE_BYTES;
+        let half = "a".repeat(max / 2);
+        vec![
+            (
+                "at the cap",
+                format!("<svg><style>{}</style></svg>", "a".repeat(max)),
+                true,
+            ),
+            (
+                "one past it, over two elements",
+                format!("<svg><style>{half}</style><style><![CDATA[{half}a]]></style></svg>"),
+                false,
+            ),
+            (
+                "a prefixed style",
+                format!("<svg><svg:style>{}</svg:style></svg>", "a".repeat(max + 1)),
+                false,
+            ),
+            (
+                "far past it",
+                format!("<svg><style>{}</style></svg>", "a".repeat(8 * max)),
+                false,
+            ),
+            (
+                "other text",
+                format!("<svg><text>{}</text></svg>", "a".repeat(2 * max)),
+                true,
+            ),
+            (
+                "foreign prefixed style",
+                format!(
+                    "<svg><meta:style>{}</meta:style></svg>",
+                    "a".repeat(max + 1)
+                ),
+                true,
+            ),
+        ]
+    }
+
+    /// The style cases `tokenize` judges otherwise than it must, by name.
+    fn misjudged(tokenize: impl Fn(&str) -> Result<Tokens, Error>) -> Vec<&'static str> {
+        style_cases()
+            .into_iter()
+            .filter(|(_, text, ok)| match tokenize(text) {
+                Ok(_) => !ok,
+                Err(e) => *ok || !e.message.contains("stylesheets exceed"),
+            })
+            .map(|(name, _, _)| name)
+            .collect()
+    }
+
+    #[test]
+    fn style_text_is_refused_past_its_cap_as_it_is_read() {
+        assert_eq!(misjudged(tokenize), Vec::<&str>::new());
+    }
+
+    /// Seed: a tokenizer that keeps any amount of `<style>` text, as before.
+    #[test]
+    fn seeded_a_tokenizer_with_no_style_cap_is_refused() {
+        assert_eq!(
+            misjudged(|text| tokenize_within(text, usize::MAX)),
+            [
+                "one past it, over two elements",
+                "a prefixed style",
+                "far past it"
+            ]
+        );
     }
 }

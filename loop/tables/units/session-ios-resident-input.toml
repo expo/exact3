@@ -10,6 +10,8 @@ prebuilt = ["cache:apple-resident"]
 unavailable_exit = 77
 
 gate = false
+# defects-ios-simulator runs this unit each hour.
+daily = true
 platform = "macos"
 
 package = "exact-session-ios"

@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Drift</title>
+<style>
+body{margin:24px;background:#101820;color:#e7eef3;font:16px/24px system-ui}h1{font-size:32px;line-height:40px;margin:0 0 16px}canvas{display:block;touch-action:none;width:544px;height:544px;max-width:90vw;outline:2px solid #4a6070}p{max-width:40em;margin:0 0 16px}button{margin-top:16px}
+</style>
+<h1>Drift</h1><p>Focus the canvas. Arrow keys or A and D move the first sprite, or drag across the canvas to steer it. Space turns the wind.</p>
+<canvas tabindex="0" aria-label="Drift game"></canvas><button>Leave the canvas</button><p id="status">Starting…</p>
+<script type="module">
+import { open } from './host.mjs';
+const query = new URLSearchParams(location.search), status = document.querySelector('#status');
+window.game = open(document.querySelector('canvas'), {
+  held: query.has('held'), rest: query.has('rest'), bodies: Number(query.get('bodies') ?? 64), panic: Number(query.get('panic') ?? 0),
+  allowFallback: query.has('allow-fallback'), onError: message => { status.textContent = message; },
+}).then(game => { status.textContent = 'Ready'; return game; }).catch(error => { status.textContent = String(error); throw error; });
+</script></html>

@@ -300,4 +300,10 @@ export function tools(table) {
     After.push(offer);
     queueMicrotask(offer);
   }
+  // This session's calls, for its sign-in (auth.js `install`): what only a person may do ends the running call `id`
+  // person-required, and no other session's. Stored on this session's `data` so generated `$tools(...)` wires it
+  // automatically without any page-wide global.
+  const handle = { personRequired: id => { if (current && id && current.id === id) end("refused", "uncertain", "person-required"); } };
+  data.calls = handle;
+  return handle;
 }

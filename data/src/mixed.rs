@@ -4,6 +4,8 @@
 //! `secret.keep` name with a worker child takes its turns one at a time,
 //! each against the store as committed at dispatch.
 
+#[cfg(test)]
+mod delivery_tests;
 mod turns;
 
 use crate::envelope;
@@ -81,19 +83,64 @@ fn recorded_key(recorded: &Recorded) -> Key {
 /// One ordered set (LLP 1027.002 D3, change 2): its members, the turn it
 /// has reserved, and the calls waiting behind it, in order.
 struct Set {
-    busy: bool,
     held: VecDeque<u64>,
-    /// The turn `busy` reserves: a reply the runner drops (its request let
-    /// go) would otherwise leave the set waiting forever.
+    /// What the set is reserved for. Whatever ends it frees the set: a reply
+    /// the runner drops (its request let go) would otherwise leave the set
+    /// waiting forever.
     running: Option<Running>,
+}
+
+impl Set {
+    fn busy(&self) -> bool {
+        self.running.is_some()
+    }
+}
+
+/// What reserves a set: a recorded call's turn, or a kept reply's delivery,
+/// from its first module turn until its last outcome is delivered.
+enum Running {
+    Turn(Turn),
+    /// The JavaScript child's delivery of the kept request `kept`.
+    Delivery {
+        kept: u64,
+    },
+}
+
+impl Running {
+    fn rust(&self) -> bool {
+        match self {
+            Running::Turn(turn) => turn.key.0,
+            Running::Delivery { .. } => false,
+        }
+    }
+
+    fn turn(&self) -> Option<&Turn> {
+        match self {
+            Running::Turn(turn) => Some(turn),
+            Running::Delivery { .. } => None,
+        }
+    }
 }
 
 /// A set's reserved turn: the token this composer handed out for it, its
 /// call's key, and the child's own token once the child hands one out.
-struct Running {
+struct Turn {
     token: u64,
     key: Key,
     child: Option<u64>,
+}
+
+/// A delivery's next turn, under a token of this composer's: the child's
+/// continuation and the kept request. It stays until that turn's outcome is
+/// delivered, or the delivery ends.
+#[derive(Clone, Copy)]
+struct Route {
+    child: u64,
+    kept: u64,
+    /// The child has run its continuation: a second dispatch is missing.
+    /// The child still holds its delivery until the outcome is delivered
+    /// or the route is discarded.
+    dispatched: bool,
 }
 
 /// Two data executors with disjoint, declared source names and one app identity.
@@ -117,10 +164,18 @@ pub struct Mixed<J, R> {
     sets: Vec<Set>,
     set_of: [Option<usize>; 2],
     recorded: BTreeMap<u64, (usize, Recorded)>,
-    deliveries: BTreeMap<u64, (u64, Outcome)>,
+    /// A delivery's first module turn, under a token of this composer's:
+    /// the kept request and the outcome handed over, taken when the turn
+    /// starts. The token stays until the turn's outcome is delivered, so a
+    /// discard of it can still end the delivery.
+    deliveries: BTreeMap<u64, (u64, Option<Outcome>)>,
+    /// The child's continuation a delivery's first turn yielded, by kept
+    /// request, until its envelope is routed: the envelope alone carries
+    /// it, so a delivery ending first lets it go here.
+    delivery_children: BTreeMap<u64, u64>,
     delivery_waiters: HashSet<u64>,
     delivery_phases: BTreeMap<u64, bool>,
-    delivery_routes: BTreeMap<u64, u64>,
+    delivery_routes: BTreeMap<u64, Route>,
     stages: HashMap<(Key, Option<u64>), VecDeque<Stage>>,
     logs: Vec<String>,
     more: HashMap<Target, Vec<Request>>,
@@ -222,7 +277,6 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
         if workers.iter().any(|w| *w) {
             if overlap {
                 sets.push(Set {
-                    busy: false,
                     held: VecDeque::new(),
                     running: None,
                 });
@@ -232,7 +286,6 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
                     if *worker {
                         set_of[i] = Some(sets.len());
                         sets.push(Set {
-                            busy: false,
                             held: VecDeque::new(),
                             running: None,
                         });
@@ -258,6 +311,7 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
             set_of,
             recorded: BTreeMap::new(),
             deliveries: BTreeMap::new(),
+            delivery_children: BTreeMap::new(),
             delivery_waiters: HashSet::new(),
             delivery_phases: BTreeMap::new(),
             delivery_routes: BTreeMap::new(),
@@ -402,12 +456,11 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
             Recorded::WorkerTurn { key, .. } => key.0,
             Recorded::Answer { rust, .. } | Recorded::Resume { rust, .. } => *rust,
         };
-        self.sets[set].busy = true;
-        self.sets[set].running = Some(Running {
+        self.sets[set].running = Some(Running::Turn(Turn {
             token,
             key: recorded_key(&recorded),
             child: None,
-        });
+        }));
         let grants = self.child_grants(rust);
         if self.child_placement(rust) == Placement::Worker {
             let mut scratch = Store::new(&grants, []);
@@ -464,8 +517,8 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
                 }
                 Ok(Answer::Later(request)) if request.continuation.is_some() => {
                     let child = request.continuation.expect("checked");
-                    if let Some(running) = self.sets[set].running.as_mut() {
-                        running.child = Some(child);
+                    if let Some(Running::Turn(turn)) = self.sets[set].running.as_mut() {
+                        turn.child = Some(child);
                     }
                     let dispatch = if rust {
                         self.rust.dispatch(child, store)
@@ -473,7 +526,6 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
                         self.javascript.dispatch(child, store)
                     };
                     if matches!(dispatch, Dispatch::Missing | Dispatch::Held) {
-                        self.sets[set].busy = false;
                         self.sets[set].running = None;
                     }
                     dispatch
@@ -519,42 +571,6 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
         };
         let outcome = envelope::encode_optional(result, vec![], &mut local, Vec::new());
         Dispatch::Run(Work::Now(Box::new(move || outcome)))
-    }
-
-    fn start_delivery(&mut self, token: u64, store: &Store) -> Dispatch {
-        let set = self.set_of[0].expect("an ordered delivery");
-        if self.sets[set].busy {
-            self.delivery_waiters.insert(token);
-            return Dispatch::Held;
-        }
-        let Some((kept, outcome)) = self.deliveries.remove(&token) else {
-            return Dispatch::Missing;
-        };
-        self.delivery_waiters.remove(&token);
-        self.sets[set].busy = true;
-        let grants = self.javascript.grants();
-        let mut local = Store::new(grants, envelope::snapshot(store, grants));
-        local.set_clock_ms(store.clock_ms());
-        let result = self
-            .javascript
-            .module_delivery(&mut local, kept, outcome)
-            .map(|request| request.map_or(Answer::Now(Value::Unit), Answer::Later));
-        let outcome = envelope::encode(result, &mut local, vec![]);
-        Dispatch::Run(Work::Now(Box::new(move || outcome)))
-    }
-
-    fn route_delivery(&mut self, request: Option<Request>) -> Result<Option<Request>, DataError> {
-        let Some(mut request) = request else {
-            return Ok(None);
-        };
-        let child = request
-            .continuation
-            .ok_or_else(|| unavailable("a module delivery must yield a continuation"))?;
-        let token = self.token()?;
-        self.delivery_routes.insert(token, child);
-        request.continuation = Some(token);
-        request.grants = Some(self.javascript.grants().into());
-        Ok(Some(request))
     }
 
     /// Envelope lines plus each member's journal (LLP 1012, LLP 1097 D8).
@@ -799,11 +815,13 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
         if self.deliveries.contains_key(&token) {
             return self.start_delivery(token, store);
         }
-        if let Some(child) = self.delivery_routes.get(&token).copied() {
-            let dispatch = self.javascript.dispatch(child, store);
-            if !matches!(dispatch, Dispatch::Held) {
-                self.delivery_routes.remove(&token);
+        if let Some(route) = self.delivery_routes.get(&token).copied() {
+            // A turn runs once; its route stays until its outcome lands.
+            if route.dispatched {
+                return Dispatch::Missing;
             }
+            let dispatch = self.javascript.dispatch(route.child, store);
+            self.routed(token, &dispatch);
             return dispatch;
         }
         // Background work is the JavaScript child's (LLP 1097 D5).
@@ -812,7 +830,7 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
         }
         if let Some((set, _)) = self.recorded.get(&token) {
             let set = *set;
-            if self.sets[set].busy {
+            if self.sets[set].busy() {
                 self.sets[set].held.push_back(token);
                 return Dispatch::Held;
             }
@@ -834,26 +852,7 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
 
     fn release(&mut self, store: &Store) -> Vec<(u64, Dispatch)> {
         let mut released = Vec::new();
-        let deliveries: Vec<_> = self
-            .deliveries
-            .keys()
-            .filter(|token| self.delivery_waiters.contains(token))
-            .copied()
-            .collect();
-        for token in deliveries {
-            if self.set_of[0].is_some_and(|set| !self.sets[set].busy) {
-                released.push((token, self.start_delivery(token, store)));
-            }
-        }
-        for set in 0..self.sets.len() {
-            if self.sets[set].busy {
-                continue;
-            }
-            if let Some(token) = self.sets[set].held.pop_front() {
-                let dispatch = self.start(set, token, store);
-                released.push((token, dispatch));
-            }
-        }
+        self.release_sets(store, &mut released);
         // A child's own held work, under the tokens this composer handed out.
         for rust in [false, true] {
             let inner = if rust {
@@ -866,10 +865,10 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
                     if let Some(outer) = self
                         .delivery_routes
                         .iter()
-                        .find(|(_, c)| **c == child)
-                        .map(|(t, _)| *t)
+                        .find(|(_, route)| route.child == child && !route.dispatched)
+                        .map(|(outer, _)| *outer)
                     {
-                        self.delivery_routes.remove(&outer);
+                        self.routed(outer, &dispatch);
                         released.push((outer, dispatch));
                         continue;
                     }
@@ -933,24 +932,27 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
         for set in &mut self.sets {
             set.held
                 .retain(|token| tokens.contains(token) || self.recorded.contains_key(token));
-            let let_go = set.running.as_ref().is_some_and(|running| {
-                running.key.1.is_some()
-                    && match live.get(&running.key) {
-                        None => true,
-                        Some(Some(t)) => *t != running.token && recorded.contains(t),
-                        Some(None) => false,
-                    }
-            });
+            let let_go = set
+                .running
+                .as_ref()
+                .and_then(Running::turn)
+                .is_some_and(|turn| {
+                    turn.key.1.is_some()
+                        && match live.get(&turn.key) {
+                            None => true,
+                            Some(Some(t)) => *t != turn.token && recorded.contains(t),
+                            Some(None) => false,
+                        }
+                });
             if let_go {
-                set.busy = false;
                 set.running = None;
             }
         }
         let running: HashMap<u64, Option<u64>> = self
             .sets
             .iter()
-            .filter_map(|set| set.running.as_ref())
-            .map(|running| (running.token, running.child))
+            .filter_map(|set| set.running.as_ref()?.turn())
+            .map(|turn| (turn.token, turn.child))
             .collect();
         for rust in [false, true] {
             let view: Vec<InFlight<'_>> = in_flight
@@ -989,11 +991,29 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
     }
 
     fn discard(&mut self, token: u64) {
+        // A delivery let go, waiting or under way, ends.
+        if let Some((kept, _)) = self.deliveries.get(&token) {
+            let kept = *kept;
+            self.end_delivery(kept);
+            return;
+        }
+        // The child holds a routed turn until its outcome is delivered, run
+        // or not: ending the delivery lets it go.
+        if let Some(route) = self.delivery_routes.get(&token).copied() {
+            self.end_delivery(route.kept);
+            return;
+        }
         for set in &mut self.sets {
             set.held.retain(|t| *t != token);
-            if set.running.as_ref().is_some_and(|r| r.token == token) {
-                let running = set.running.take().unwrap();
-                set.busy = false;
+            if set
+                .running
+                .as_ref()
+                .and_then(Running::turn)
+                .is_some_and(|turn| turn.token == token)
+            {
+                let Some(Running::Turn(running)) = set.running.take() else {
+                    unreachable!("checked")
+                };
                 self.stages.retain(|(key, _), _| *key != running.key);
                 if let Some(child) = running.child {
                     if running.key.0 {
@@ -1233,16 +1253,24 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
         outcome: Outcome,
     ) -> Result<Option<Request>, DataError> {
         let grants = self.javascript.grants().to_string();
-        let Some(set) = self.set_of[0] else {
+        if self.set_of[0].is_none() {
+            // The routed turn this outcome ends is over, whatever the child
+            // makes of it.
+            self.settle_turn(token);
             let request = store.with_grants(&grants, |store| {
                 self.javascript.module_delivery(store, token, outcome)
             })?;
-            return self.route_delivery(request);
-        };
-        let result = match self.delivery_phases.remove(&token) {
+            return self.route_delivery(token, request);
+        }
+        let phase = self.delivery_phases.remove(&token);
+        if phase.is_some() {
+            // The turn this outcome ends is over: its token is let go.
+            self.settle_turn(token);
+        }
+        let result = match phase {
             None => {
                 let next = self.token()?;
-                self.deliveries.insert(next, (token, outcome));
+                self.deliveries.insert(next, (token, Some(outcome)));
                 self.delivery_phases.insert(token, false);
                 return Ok(Some(Request::continuation(next)));
             }
@@ -1260,13 +1288,18 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
                 self.javascript.module_delivery(store, token, outcome)
             }),
         };
-        match result {
+        let routed = match result {
+            Ok(Some(request)) => self.route_delivery(token, Some(request)),
+            other => other,
+        };
+        match routed {
             Ok(Some(request)) => {
                 self.delivery_phases.insert(token, true);
-                self.route_delivery(Some(request))
+                Ok(Some(request))
             }
+            // Delivered, refused or unroutable: the delivery is over.
             other => {
-                self.sets[set].busy = false;
+                self.end_delivery(token);
                 other
             }
         }

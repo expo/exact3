@@ -1,6 +1,5 @@
 use exact_apple_session::links::Registry;
 use exact_engine_api::*;
-use exact_engine_interim::{Interim, Linked, WALK};
 use exact_loader::{faults::Faults, Loaded};
 use std::{ffi::c_void, slice};
 
@@ -46,15 +45,9 @@ pub unsafe extern "C" fn measure(
     *out = Measure.measure(text, size, width);
 }
 
-pub fn links(plan: &[u8]) -> Linked {
-    Linked(Interim::required_links(plan).unwrap(), WALK)
-}
-
-pub fn raw_links<S: exact_engine_interim::Answering>(plan: &[u8]) -> *mut c_void {
-    let mut registry = Registry::<S>::new(links(plan));
-    if registry.linked.0.requests.is_some() {
-        registry.select_requests();
-    }
+pub fn raw_links(_plan: &[u8]) -> *mut c_void {
+    let mut registry = Registry::core();
+    registry.select_requests();
     registry.into_raw()
 }
 

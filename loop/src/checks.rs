@@ -215,9 +215,9 @@ pub(crate) fn for_gate(
                     &[],
                     deadline,
                 )?;
-                if let Err(fix) =
-                    crate::pieces::check_transition(&before, &current, &message, &inputs)
-                {
+                if let Err(fix) = crate::pieces::check_transition_with_changed(
+                    &before, &current, &message, &inputs, changed,
+                ) {
                     report.finding("pieces.toml", 1, "piece-growth", "scripts/gate");
                     report.findings.last_mut().unwrap().fix = Some(fix);
                 }

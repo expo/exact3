@@ -2,6 +2,32 @@ use super::*;
 use crate::{demand::ViewQuery, journal::Write, CoreSession, Turn};
 use alloc::{boxed::Box, collections::LinkedList, rc::Rc};
 
+impl CoreSession {
+    /// Apply a viewport to every root in one layout turn.
+    pub fn resize_roots(
+        &mut self,
+        roots: &[crate::SlotId],
+        space: Constraints,
+    ) -> Result<(), crate::CoreVerdict> {
+        let body = self.layout.body;
+        self.resize_session(roots, space, body)
+    }
+    /// Apply a viewport and a body font to every root in one layout turn.
+    pub fn resize_session(
+        &mut self,
+        roots: &[crate::SlotId],
+        space: Constraints,
+        body: BodyFont,
+    ) -> Result<(), crate::CoreVerdict> {
+        self.turn(|turn| {
+            turn.set_body_font(roots, body)?;
+            roots
+                .iter()
+                .try_for_each(|&id| turn.constrain_root(id, space))
+        })
+    }
+}
+
 enum HostText {
     Platform(points::PlatformText),
     Custom(Box<dyn TextMeasurer>),
@@ -15,6 +41,11 @@ impl TextSource {
     /// The session uses the built-in hostless grid.
     pub fn uses_default_grid(&self) -> bool {
         self.0.is_none()
+    }
+
+    /// The session uses a custom host `TextMeasurer` rather than the built-in grid or platform host.
+    pub fn uses_custom_measurer(&self) -> bool {
+        matches!(self.0.as_deref(), Some(HostText::Custom(_)))
     }
 }
 
@@ -75,6 +106,8 @@ pub struct SessionInputs {
     pub column: named::FontColumn,
     pub body: BodyFont,
     pub driver: Option<LayoutDriverFactory>,
+    #[cfg(exact_tier2_text)]
+    pub driver_instance: Option<Box<dyn LayoutDriver>>,
 }
 impl From<u64> for SessionInputs {
     fn from(id: u64) -> Self {
@@ -86,6 +119,8 @@ impl From<u64> for SessionInputs {
             column: Default::default(),
             body: Default::default(),
             driver: None,
+            #[cfg(exact_tier2_text)]
+            driver_instance: None,
         }
     }
 }
@@ -99,6 +134,8 @@ impl SessionInputs {
             column: named::FontColumn::from_index(index)?,
             body: Default::default(),
             driver: None,
+            #[cfg(exact_tier2_text)]
+            driver_instance: None,
         })
     }
     /// A session with every link: the border reader and the named styles' reader.
@@ -196,6 +233,10 @@ impl CoreSession {
     pub fn computed_style(&self, id: SlotId) -> Option<core::cell::Ref<'_, ComputedStyle>> {
         self.layout.style(id)
     }
+    /// Encoded Tier-2 glyph lines from the installed layout driver, when present.
+    pub fn glyph_lines(&self, id: SlotId) -> Option<alloc::string::String> {
+        self.layout_links.driver.as_deref()?.glyph_lines(id)
+    }
     pub(crate) fn flush_layout(&mut self) -> Result<(), CoreFault> {
         self.layout
             .flush(&mut self.scratch.journal, &mut self.layout_links)
@@ -250,6 +291,26 @@ impl Turn<'_> {
             }
             if let Some(driver) = s.layout_links.driver.as_mut() {
                 driver.set_text_reservation(id, reservation)?;
+            }
+            s.layout.needs_flush = true;
+            Ok(())
+        })
+    }
+    /// Attach or clear multi-run styled spans on a Tier-1 text leaf (LLP 1186.005 D1).
+    pub fn set_text_runs(
+        &mut self,
+        id: SlotId,
+        runs: Option<alloc::boxed::Box<[OwnedTextRun]>>,
+    ) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            let Some(row) = s.layout.rows.get(id) else {
+                return Ok(());
+            };
+            if !matches!(row.kind, LayoutKind::Text | LayoutKind::AbsentText) {
+                return Err(CoreFault::TypeMismatch);
+            }
+            if let Some(driver) = s.layout_links.driver.as_mut() {
+                driver.set_text_runs(id, runs)?;
             }
             s.layout.needs_flush = true;
             Ok(())

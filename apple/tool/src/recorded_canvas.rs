@@ -72,7 +72,7 @@ pub fn check_plan(plan: &exact_plan::Plan) -> Result<(), String> {
         .nodes
         .iter()
         .enumerate()
-        .filter(|(_, node)| node.node_type == exact_kernel::NodeType::Canvas as u8)
+        .filter(|(_, node)| node.node_type == exact_schema::NodeType::Canvas as u8)
         .map(|(site, node)| match node.surface {
             Some(surface) => {
                 let name = plan.str(plan.surface(surface).name);

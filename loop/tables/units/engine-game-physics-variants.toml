@@ -5,6 +5,7 @@ builds = "The fixed and swept traces are built as Wasm modules with simd128 off 
 exclusive = ["build-directory"]
 
 gate = false
+platform = "linux"
 
 requires = ["command -v bun", "rustup target list --installed | grep -Fxq wasm32-unknown-unknown"]
 

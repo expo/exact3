@@ -9,12 +9,12 @@ use crate::sdk::{pic_def_requires_component_frames, ClientCapabilities, Envelope
 use crate::template::{
     CompiledScreen, ScreenNode, ScreenSession, ScreenTemplate, StyleSpec, TemplateError,
 };
-use exact_kernel::{NodeType, PropId, StyleId};
 use exact_plan::pic::DefSlices;
 use exact_plan::{
     classify_simple_expr, BindingKind, Code, ComponentUsesId, NodesId, Plan, PlanView, SimpleExpr,
     ViewChild,
 };
+use exact_schema::{NodeType, PropId, StyleId};
 use std::collections::BTreeSet;
 
 /// Compiled `.contract`-derived `X3RS` server screen bundle (`LLP 1220.000` D3).

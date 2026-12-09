@@ -83,8 +83,38 @@ public final class ExactWebViewPartitionedSession: ExactWebviewPartitionedSlice,
       }
     }
     let uuid = try exactPartitionUUID(appId: appId, partitionId: args.partitionId)
-    try await WKWebsiteDataStore.remove(forIdentifier: uuid)
+    do {
+      try await Self.removeStore(uuid: uuid)
+    } catch {
+      throw Self.deleteRefusal(partitionId: args.partitionId, error: error)
+    }
     index.remove(args.partitionId)
+  }
+
+  /// The domain and code WebKit answers a removal with while a view holds the store.
+  static let storeInUse = (domain: "WKWebSiteDataStore", code: 1)
+
+  /// A failed removal, as `PartitionDeleteRefused`: an in-use store says a view still holds
+  /// it; any other failure carries WebKit's error.
+  static func deleteRefusal(partitionId: String, error: Error) -> ModuleCallError {
+    let cause = error as NSError
+    let reason =
+      (cause.domain, cause.code) == storeInUse
+      ? "a view of this process still holds it until it is released"
+      : "\(cause.domain) \(cause.code): \(cause.localizedDescription)"
+    return ModuleCallError.custom(
+      code: "PartitionDeleteRefused",
+      message: "partition \(partitionId) was not deleted: \(reason)"
+    )
+  }
+
+  /// Deletes the partition's store on the main actor. WebKit sets itself up only when one of
+  /// its objects is made, and a delete before that crashes inside WebKit, so a delete that is
+  /// the process's first WebKit call makes a non-persistent store first.
+  @MainActor
+  private static func removeStore(uuid: UUID) async throws {
+    _ = WKWebsiteDataStore.nonPersistent()
+    try await WKWebsiteDataStore.remove(forIdentifier: uuid)
   }
 
   /// Clears stored site data inside `(appId, partitionId)` on sign-out (`webview.partition.admin`).

@@ -1,0 +1,12 @@
+check = "cargo test --release -p exact-store-file-host --features observe --test collection -- sync_parts::first_syncs_at_512_000_rows sync_parts::page_replaces_at_ sync_parts::seeded_no_gap_cut sync_parts::an_aged_store_at_ sync_parts::seeded_cleaning_of_the_densest sync_parts::seeded_store_without_cleaning sync_parts::seeded_store_past_a_slot --ignored --nocapture"
+
+gate = false
+platform = "linux"
+daily = true
+# Apportioned, not measured: one third of the three-command reading on a 96-core Linux
+# machine, 3,797 s wall.
+hourly_seconds = 1266
+
+paths = ["store/web/src/native", "store/file-host/src/native", "store/file-host/src/disk.rs", "store/file-host/tests/native", "store/reader/src/native.rs", "store/collection/tests/file_host/sync_parts.rs"]
+
+reason = "Format 2's runs as parts under the collection, daily, in release with the counters on: first syncs at 512,000 rows, page replaces, an aged store, and the seeded gap, cleaning and slot cases. The 512,000-row first sync holds the row in the daily tier."

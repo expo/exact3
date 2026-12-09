@@ -30,7 +30,7 @@ pub fn selection(plan: &Plan) -> u8 {
 
 #[cfg(exact_native)]
 pub(crate) fn binding(b: &exact_plan::BindingsRow) -> u8 {
-    use exact_kernel::StyleId;
+    use exact_schema::StyleId;
     match b.kind {
         BindingKind::Prop => crate::support::native_reader(b.id),
         BindingKind::Style
@@ -164,8 +164,8 @@ impl CommandTargets {
 #[cfg(exact_native)]
 mod rows {
     use exact_core::scene_delta::{columns::Value, Properties};
-    use exact_kernel::{NodeType, PropId};
     use exact_scene::{FieldHints, Side, Sides};
+    use exact_schema::{NodeType, PropId};
 
     pub(super) fn check<const MASK: u8>(plan: &super::Plan, admission: &mut crate::Admission) {
         let mut targets = None;

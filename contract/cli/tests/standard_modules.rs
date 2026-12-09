@@ -777,19 +777,29 @@ fn dependency_graph_excludes_all_62_package_crates_from_contract_session_and_app
 #[test]
 fn optional_wire_result_cannot_be_bound_as_a_record_in_contract() {
     let app = App::new("optional-result");
-    app.grant(&["@exact/app-icon"], &[]);
+    let root = App::new("optional-result-root");
+    root.write("contract/cli/Cargo.toml", "");
+    root.write(
+        "modules/registry/declarations/optional-probe.json",
+        r#"{"kind":"module-schema","schemaVersion":1,"name":"@exact/optional-probe","operations":[{"name":"getIcon","slice":"core","answers":"option<string>","result":{"kind":"option","inner":{"kind":"string","max_bytes":64}},"grants":[]}],"slices":{"core":{"linkUnit":"optional_probe_core","grants":[]}},"targetRefusals":{}}"#,
+    );
+    app.grant(&["@exact/optional-probe"], &[]);
     app.write(
         "valid.contract",
-        r#"use getIcon from "@exact/app-icon"
+        r#"use getIcon from "@exact/optional-probe"
 component App
   view
     text "icon"
 "#,
     );
-    assert!(diagnostics(&app.run(&["valid.contract", "--json"]), 0).is_empty());
+    assert!(diagnostics(
+        &app.run_with_sdk_root(&root.0, &["valid.contract", "--json"]),
+        0
+    )
+    .is_empty());
     app.write(
         "app.contract",
-        r#"use getIcon from "@exact/app-icon"
+        r#"use getIcon from "@exact/optional-probe"
 
 shape Icon
   value: option<string>
@@ -802,7 +812,10 @@ component App
     text "icon"
 "#,
     );
-    let errors = diagnostics(&app.run(&["app.contract", "--json"]), 1);
+    let errors = diagnostics(
+        &app.run_with_sdk_root(&root.0, &["app.contract", "--json"]),
+        1,
+    );
     assert!(
         errors.iter().any(|e| e["id"] == "contract-module-answers"
             && e["message"]

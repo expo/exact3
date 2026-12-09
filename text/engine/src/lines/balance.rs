@@ -26,7 +26,7 @@ pub struct BalancedLines {
     greedy_job: LineJob,
     greedy: Vec<Line>,
     breaks_read: usize,
-    candidates: Vec<CssBreak>,
+    candidates: Vec<BreakPoint>,
     forced: Vec<usize>,
     search: Option<Box<dyn BalanceSearch>>,
     paint: Option<PaintJob>,
@@ -78,12 +78,15 @@ impl BalancedLines {
                     return Poll::Pending;
                 }
                 let end = (self.breaks_read + 128).min(p.breaks.len());
-                for &b in &p.breaks[self.breaks_read..end] {
+                for &raw_b in &p.breaks[self.breaks_read..end] {
+                    let Some(b) = p.filter_break(raw_b, p.filter) else {
+                        continue;
+                    };
                     if p.allowed(&b)
                         && (b.kind != BreakKind::Emergency
                             || self
                                 .greedy
-                                .binary_search_by_key(&b.byte, |l| l.bytes.end)
+                                .binary_search_by_key(&b.byte(), |l| l.bytes.end)
                                 .is_ok())
                     {
                         self.candidates.push(b);
@@ -102,7 +105,7 @@ impl BalancedLines {
                     .iter()
                     .map(|l| {
                         candidates
-                            .binary_search_by_key(&l.bytes.end, |b| b.byte)
+                            .binary_search_by_key(&l.bytes.end, |b| b.byte())
                             .unwrap()
                             + 1
                     })
@@ -128,14 +131,20 @@ impl BalancedLines {
                     let start = if i == 0 {
                         0
                     } else {
-                        p.flow.index(candidates[i - 1].byte)
+                        p.flow.index(candidates[i - 1].byte())
                     };
-                    let mut job =
-                        PaintJob::new(p, start, candidates[j - 1], LayoutUnit::ZERO, indent, 0.);
+                    let mut job = PaintJob::new(
+                        p.as_ref(),
+                        start,
+                        candidates[j - 1],
+                        LayoutUnit::ZERO,
+                        indent,
+                        0.,
+                    );
                     job.synchronous = synchronous;
                     job
                 });
-                let Poll::Ready((_, used)) = job.poll(p, shaper, budget) else {
+                let Poll::Ready((_, used)) = job.poll(p.as_ref(), shaper, budget) else {
                     return Poll::Pending;
                 };
                 *paint = None;
@@ -167,7 +176,7 @@ impl BalancedLines {
                 0.
             };
             let mut job = PaintJob::new(
-                p,
+                p.as_ref(),
                 self.start,
                 b,
                 self.block,
@@ -177,11 +186,11 @@ impl BalancedLines {
             job.synchronous = synchronous;
             job
         });
-        let Poll::Ready((line, _)) = job.poll(p, shaper, budget) else {
+        let Poll::Ready((line, _)) = job.poll(p.as_ref(), shaper, budget) else {
             return Poll::Pending;
         };
         self.block = self.block.add(line.height);
-        self.start = p.flow.index(b.byte);
+        self.start = p.flow.index(b.byte());
         self.paint = None;
         self.chosen = None;
         Poll::Ready(Some(line))

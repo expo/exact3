@@ -1,0 +1,250 @@
+//! Tests for `LLP 1226.003 D1`: reusable `run_stdio_jsonl`, canonical `export_capsule`
+//! + same-identity `replay_capsule`, `LLP 1183.009`/`1183.008.000` `verify_held_save`,
+//!   and geometry-backed `exact-game-id-pass` `pick_pixel`.
+use exact_game_core::{
+    Data, Game, Identity, Input as SimInput, Owner, Present, Read, Registration, Settings, ViewId,
+    World,
+};
+use exact_game_data::OrderedMap;
+use exact_game_id_pass::{IdDrawItem, IdScene, IdVertex, ProducerIdTable};
+use exact_game_playtest::{
+    base64_encode, handle_json_line, run_stdio_jsonl, FactValue, PlaytestAdapter, PlaytestSession,
+    ReloadOutcome,
+};
+use std::io::Cursor;
+
+#[derive(Clone, Copy, Default, Data)]
+struct CounterArgs {
+    start: u32,
+}
+
+#[derive(Clone, Copy, Default, Data)]
+struct Counter {
+    value: u32,
+}
+
+exact_game_core::components! {
+    resources: [Counter],
+}
+
+struct CounterGame;
+
+impl Game for CounterGame {
+    type Args = CounterArgs;
+
+    fn registration() -> Registration {
+        Registration::new().list(list())
+    }
+
+    fn setup(w: &mut World, args: &Self::Args) {
+        w.insert_resource(Counter { value: args.start });
+    }
+
+    fn tick(w: &mut World, input: &SimInput, _: &Self::Args) {
+        let mut add = 1u32;
+        if input.player(exact_game_core::Player(0)).pressed("boost") {
+            add += 10;
+        }
+        w.resource_mut::<Counter>().value += add;
+    }
+
+    fn present(_: &Read<'_>, _: &mut Present<'_>, _: &Settings) {}
+}
+
+#[derive(Clone, Default)]
+struct CounterAdapter;
+
+impl PlaytestAdapter<CounterGame> for CounterAdapter {
+    fn observe_facts(&self, read: &Read<'_>, out: &mut OrderedMap<String, FactValue>) {
+        out.insert(
+            "value".into(),
+            FactValue::Int(i64::from(read.resource::<Counter>().value)),
+        );
+    }
+
+    fn build_id_scene(
+        &self,
+        _read: &Read<'_>,
+        _view: ViewId,
+    ) -> Option<(IdScene, ProducerIdTable)> {
+        let mut table = ProducerIdTable::new();
+        table.reserve_producer("counter", 1, 16).ok()?;
+        let id = table
+            .register(
+                "counter",
+                Owner::Instance {
+                    scope: (1, 0),
+                    key: vec![1].into(),
+                },
+                true,
+            )
+            .ok()?;
+        // Full right-half opaque quad covering NDC x in [0, 1], y in [-1, 1] -> pixels x in [8, 16).
+        let scene = IdScene {
+            width: 16,
+            height: 16,
+            items: vec![IdDrawItem {
+                id,
+                mvp: [
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                ],
+                alpha_mask: None,
+                vertices: vec![
+                    IdVertex {
+                        position: [0.0, -1.0, 0.2],
+                        uv: [0.0, 0.0],
+                    },
+                    IdVertex {
+                        position: [1.0, -1.0, 0.2],
+                        uv: [1.0, 0.0],
+                    },
+                    IdVertex {
+                        position: [1.0, 1.0, 0.2],
+                        uv: [1.0, 1.0],
+                    },
+                    IdVertex {
+                        position: [0.0, 1.0, 0.2],
+                        uv: [0.0, 1.0],
+                    },
+                ],
+                indices: vec![0, 1, 2, 0, 2, 3],
+            }],
+        };
+        Some((scene, table))
+    }
+}
+
+fn id_v1() -> Identity {
+    Identity {
+        logic: 0x1226_0003_0001,
+        content: 1,
+    }
+}
+
+fn id_v2() -> Identity {
+    Identity {
+        logic: 0x1226_0003_0002,
+        content: 1,
+    }
+}
+
+#[test]
+fn run_stdio_jsonl_streams_capsule_replay_verify_held_save_and_pick_pixel() {
+    let mut session = PlaytestSession::<CounterGame, _>::new(
+        CounterArgs { start: 5 },
+        7,
+        id_v1(),
+        CounterAdapter,
+    )
+    .unwrap();
+
+    let script = concat!(
+        "{\"op\":\"observe\",\"mask\":[\"facts\"]}\n",
+        "{\"op\":\"input\",\"kind\":\"press\",\"action\":\"boost\"}\n",
+        "{\"op\":\"step\",\"ticks\":3}\n",
+        "{\"op\":\"export_capsule\"}\n",
+        "{\"op\":\"pick_pixel\",\"x\":12,\"y\":8}\n",
+        "{\"op\":\"pick_pixel\",\"x\":2,\"y\":8}\n",
+    );
+    let mut out = Vec::new();
+    run_stdio_jsonl(&mut session, Cursor::new(script.as_bytes()), &mut out).unwrap();
+    let lines: Vec<String> = String::from_utf8(out)
+        .unwrap()
+        .lines()
+        .map(String::from)
+        .collect();
+    assert_eq!(lines.len(), 6);
+    assert!(lines[0].contains("\"ok\":true") && lines[0].contains("\"value\":5"));
+    assert!(lines[2].contains("\"ok\":true"));
+    assert!(lines[3].contains("\"capsule_b64\":\""));
+    assert!(lines[4].contains("\"id\":1") && lines[4].contains("\"producer\":\"counter\""));
+    assert!(lines[5].contains("\"id\":null"));
+
+    // Extract capsule_b64 and replay it on a fresh same-identity session.
+    let start = lines[3].find("\"capsule_b64\":\"").unwrap() + "\"capsule_b64\":\"".len();
+    let end = lines[3][start..].find('"').unwrap() + start;
+    let capsule_b64 = &lines[3][start..end];
+
+    let mut same = PlaytestSession::<CounterGame, _>::new(
+        CounterArgs { start: 5 },
+        7,
+        id_v1(),
+        CounterAdapter,
+    )
+    .unwrap();
+    let replay_reply = handle_json_line(
+        &mut same,
+        &format!("{{\"op\":\"replay_capsule\",\"capsule_b64\":\"{capsule_b64}\"}}"),
+    );
+    assert!(
+        replay_reply.contains("\"ok\":true") && replay_reply.contains("\"matched\":true"),
+        "{replay_reply}"
+    );
+
+    // W1 seeded check: replaying capsule against a mismatched build identity is refused cleanly.
+    let mut other = PlaytestSession::<CounterGame, _>::new(
+        CounterArgs { start: 5 },
+        7,
+        id_v2(),
+        CounterAdapter,
+    )
+    .unwrap();
+    let mismatch_reply = handle_json_line(
+        &mut other,
+        &format!("{{\"op\":\"replay_capsule\",\"capsule_b64\":\"{capsule_b64}\"}}"),
+    );
+    assert!(
+        mismatch_reply.contains("\"ok\":false") && mismatch_reply.contains("verify_held_save"),
+        "{mismatch_reply}"
+    );
+}
+
+#[test]
+fn seeded_verify_held_save_classifies_continued_and_restarted_with_refusal_detail() {
+    let mut v1 = PlaytestSession::<CounterGame, _>::new(
+        CounterArgs { start: 10 },
+        7,
+        id_v1(),
+        CounterAdapter,
+    )
+    .unwrap();
+    v1.step(4).unwrap();
+    let held_save = v1.save_bytes();
+
+    // Same identity -> Continued with identical world hash.
+    let continued = v1
+        .verify_held_save(&held_save, 2, &[], None)
+        .expect("continued check succeeds");
+    assert_eq!(continued.outcome, ReloadOutcome::Continued);
+    assert!(continued.refusal.is_none());
+    assert!(!continued.identity_changed);
+
+    // Different identity with no declared migration -> Restarted with refusal detail (`O10`/`O11`).
+    let mut v2 = PlaytestSession::<CounterGame, _>::new(
+        CounterArgs { start: 10 },
+        7,
+        id_v2(),
+        CounterAdapter,
+    )
+    .unwrap();
+    let restarted = v2
+        .verify_held_save(&held_save, 2, &[], Some(&continued.candidate_save))
+        .expect("restarted check succeeds");
+    assert_eq!(restarted.outcome, ReloadOutcome::Restarted);
+    assert!(restarted.refusal.is_some());
+    assert!(restarted.identity_changed);
+
+    // Corrupted save bytes -> cleanly Restarted with refusal detail, never panics.
+    let corrupt_b64 = base64_encode(b"not-a-valid-exact-save");
+    let reply = handle_json_line(
+        &mut v2,
+        &format!("{{\"op\":\"verify_held_save\",\"save_b64\":\"{corrupt_b64}\",\"ticks\":1}}"),
+    );
+    assert!(
+        reply.contains("\"ok\":true") && reply.contains("\"outcome\":\"restarted\""),
+        "{reply}"
+    );
+}

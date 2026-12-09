@@ -43,6 +43,7 @@ pub enum IdError {
         buffer: [u32; 2],
         report: [u32; 2],
     },
+    InvalidGeometry(&'static str),
 }
 
 /// Encodes an object ID (`1..=MAX_OBJECT_ID`) into opaque RGBA8 `[r, g, b, 255]`.

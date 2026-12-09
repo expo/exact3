@@ -22,8 +22,6 @@ fn declared_sources(package: &str) -> &'static [&'static str] {
             "apple/src/revision.rs",
             "apple/src/snapshot.rs",
         ],
-        "exact-engine-interim" => &["engine/calls/src/source.rs"],
-        "exact-engine-images" => &["engine/interim/src/images.rs"],
         "exact-image-api" => &["engine/api/src/images.rs"],
         "exact-kernel" => &[
             "vendor/taffy/src/style/grid.rs",

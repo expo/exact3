@@ -1,6 +1,7 @@
 check = "RUSTFLAGS='--cfg physics_lanes_check' cargo test --release --manifest-path game/physics/3d/Cargo.toml --test benchmark diagonal_pile -- --ignored && RUSTFLAGS='--cfg physics_lanes_check' cargo test --release --manifest-path game/physics/2d/Cargo.toml --test benchmark benchmark -- --ignored"
 
 gate = false
+daily = true
 
 paths = ["game/physics/core", "game/physics/2d", "game/physics/3d"]
 

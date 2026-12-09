@@ -1192,14 +1192,14 @@ pub fn logs<D: DataSource>(runner: &Runner<D>, since: usize) -> String {
 pub fn typed_json(plan: &Plan, ty: TypesId, v: &Value, out: &mut String) {
     let row = plan.type_(ty);
     match (row.kind, v) {
-        (_, Value::Number(n)) => {
-            let _ = write!(out, "{}", num(*n));
-        }
         (_, Value::Int(i)) => {
             let _ = write!(out, "{i}");
         }
         (_, Value::Float(n)) => {
-            let _ = write!(out, "{}", num(if *n == 0.0 { 0.0 } else { *n }));
+            let _ = write!(out, "{}", num(*n));
+        }
+        (_, Value::Number(n)) => {
+            let _ = write!(out, "{}", num(*n));
         }
         (_, Value::Bool(b)) => out.push_str(if *b { "true" } else { "false" }),
         (_, v @ exact_plan::str_value!()) => quote(v.text(), out),
@@ -1241,31 +1241,7 @@ pub fn typed_json(plan: &Plan, ty: TypesId, v: &Value, out: &mut String) {
 
 /// A plan value as JSON with no type to hand: records positional.
 pub fn untyped_json(v: &Value, out: &mut String) {
-    match v {
-        Value::Number(n) => {
-            let _ = write!(out, "{}", num(*n));
-        }
-        Value::Int(i) => {
-            let _ = write!(out, "{i}");
-        }
-        Value::Float(n) => {
-            let _ = write!(out, "{}", num(if *n == 0.0 { 0.0 } else { *n }));
-        }
-        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        v @ exact_plan::str_value!() => quote(v.text(), out),
-        Value::Unit | Value::Option(None) => out.push_str("null"),
-        Value::Option(Some(inner)) => untyped_json(inner, out),
-        Value::List(items) | Value::Record(items) => {
-            out.push('[');
-            for (i, item) in items.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                untyped_json(item, out);
-            }
-            out.push(']');
-        }
-    }
+    exact_plan::value::untyped_json(v, out);
 }
 
 /// Format a finite number as JSON, or `null`, without a temporary string.
@@ -1289,47 +1265,13 @@ impl std::fmt::Display for Num {
 
 impl exact_num::Piece for Num {
     fn push_to(&self, out: &mut String) {
-        let n = self.0;
-        if !n.is_finite() {
-            out.push_str("null");
-        } else if n == n.trunc() && n.abs() < 1e15 {
-            (n as i64).push_to(out);
-        } else {
-            exact_num::Shortest(n).push_to(out);
-        }
+        exact_plan::value::push_json_number(self.0, out);
     }
 }
 
 /// A JSON string.
 pub fn quote(s: &str, out: &mut String) {
-    out.push('"');
-    let mut start = 0;
-    let bytes = s.as_bytes();
-    let mut cursor = 0;
-    while cursor < bytes.len() {
-        let i = cursor;
-        let byte = bytes[i];
-        cursor += 1;
-        if !matches!(byte, b'"' | b'\\' | 0..=0x1f) {
-            continue;
-        }
-        // Every escape is ASCII, so both slice boundaries are UTF-8 boundaries.
-        // Copy ordinary text together instead of decoding and pushing each char.
-        out.push_str(&s[start..i]);
-        match byte {
-            b'"' => out.push_str("\\\""),
-            b'\\' => out.push_str("\\\\"),
-            b'\n' => out.push_str("\\n"),
-            b'\r' => out.push_str("\\r"),
-            b'\t' => out.push_str("\\t"),
-            _ => {
-                let _ = write!(out, "\\u{byte:04x}");
-            }
-        }
-        start = i + 1;
-    }
-    out.push_str(&s[start..]);
-    out.push('"');
+    exact_plan::value::quote_json(s, out);
 }
 
 fn ids(ids: &[u32], out: &mut String) {

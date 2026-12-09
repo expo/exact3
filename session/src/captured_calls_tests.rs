@@ -1,15 +1,15 @@
 use crate::api::{Answer, Commit, Input, Op, Range, Recorded};
 use crate::state::State;
 use crate::{Carries, Provenance, Resolved};
-use exact_engine_api::{Deadlines, Metrics, Platform, Reply, Verdict};
-use exact_engine_calls::{AppSources, CapturedAppSources};
-use exact_engine_interim::{Answering, Calling, Interim, DEFAULT_VIEWPORT};
+use exact_core_engine::{CoreEngine, HostInputs};
+use exact_engine_api::{Deadlines, Metrics, Reply, Verdict, DEFAULT_VIEWPORT};
 use exact_plan::Value;
 
 struct Measure;
 
-impl Platform for Measure {
-    fn measure(&self, _: &str, size: f32, _: f32) -> Metrics {
+impl exact_scene::text::StyledPlatform for Measure {
+    fn measure(&self, request: &exact_scene::text::Measurement<'_>) -> Metrics {
+        let size = request.runs.first().map_or(16., |r| r.style.font_size);
         Metrics {
             width: size,
             height: size,
@@ -40,13 +40,19 @@ component App
     plan.encode()
 }
 
-fn session<S: Answering>(plan: Vec<u8>) -> State<Calling<S>>
-where
-    Calling<S>: Carries + Resolved + Provenance,
-{
-    let links = Interim::required_links(&plan).unwrap();
+fn session(plan: Vec<u8>) -> State<CoreEngine> {
     let make = move || {
-        Calling::from_plan_inputs::<true>(&plan, 7, Box::new(Measure), DEFAULT_VIEWPORT, links)
+        let decoded = exact_plan::Plan::decode(&plan).map_err(|e| format!("{e:?}"))?;
+        CoreEngine::new_origin(
+            decoded,
+            7,
+            HostInputs {
+                viewport: DEFAULT_VIEWPORT,
+                platform: Box::new(Measure),
+                column: exact_core_plan::StyleColumn::Web,
+            },
+            false,
+        )
     };
     State::new(make().unwrap(), Box::new(make), None, "calls".into())
 }
@@ -54,10 +60,7 @@ where
 #[test]
 fn state_new_accepts_every_captured_call_selection() {
     let plan = plan();
-    session::<CapturedAppSources<false, false>>(plan.clone());
-    session::<CapturedAppSources<false, true>>(plan.clone());
-    session::<CapturedAppSources<true, false>>(plan.clone());
-    session::<CapturedAppSources<true, true>>(plan);
+    let _ = session(plan);
 }
 
 fn record<E: Carries + Resolved + Provenance>(state: &mut State<E>, range: Range) -> Recorded {
@@ -100,16 +103,16 @@ fn answer_call<E: Carries + Resolved + Provenance>(state: &mut State<E>) -> Reco
 #[test]
 fn captured_clock_and_app_reply_share_the_session_journal() {
     let plan = plan();
-    let legacy = answer_call(&mut session::<AppSources>(plan.clone()));
-    let mut state = session::<CapturedAppSources<true, true>>(plan);
-    assert_eq!(answer_call(&mut state), legacy);
+    let baseline = answer_call(&mut session(plan.clone()));
+    let mut state = session(plan);
+    assert_eq!(answer_call(&mut state), baseline);
 
     let arm = state.engine.armed_deadline().unwrap();
     assert_eq!(
         state.engine.post_deadline(arm, arm.time.at_ms - 1.),
         Verdict::AppRefused
     );
-    assert_eq!(record(&mut state, Range::Last), legacy);
+    assert_eq!(record(&mut state, Range::Last), baseline);
     for _ in 0..2 {
         assert_eq!(
             state.engine.post_deadline(arm, arm.time.at_ms),
@@ -143,8 +146,8 @@ fn captured_clock_and_app_reply_share_the_session_journal() {
     ));
     assert_eq!(record(&mut state, Range::Last), clock);
     assert_eq!(
-        record(&mut state, Range::At(legacy.checkpoint.clone())),
-        legacy
+        record(&mut state, Range::At(baseline.checkpoint.clone())),
+        baseline
     );
     assert!(state.take_asked().is_empty());
 }

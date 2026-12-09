@@ -451,6 +451,57 @@ impl ChildList {
             arena.release(old.fragment);
         }
     }
+    /// Shift `offset.y += dy` for every child in `start..self.len()`, copying only
+    /// shared chunks that overlap `start..self.len()` and leaving prefix chunks shared.
+    pub fn shift_y_from(
+        &mut self,
+        arena: &FragmentArena,
+        start: usize,
+        dy: exact_layout_unit::LayoutUnit,
+    ) {
+        let len = self.len();
+        if dy == exact_layout_unit::LayoutUnit::ZERO || start >= len {
+            return;
+        }
+        self.hold(arena);
+        match &mut self.0 {
+            Chunks::Empty { .. } => {}
+            Chunks::Inline { len: l, buf, .. } => {
+                for p in &mut buf[start..usize::from(*l)] {
+                    p.offset.y = p.offset.y + dy;
+                }
+            }
+            Chunks::One { chunk, .. } => {
+                if Rc::strong_count(chunk) != 1 {
+                    let copy = Rc::new((**chunk).clone());
+                    arena.own(&copy);
+                    arena.disown(core::mem::replace(chunk, copy));
+                }
+                for p in &mut Rc::get_mut(chunk).expect("a list written alone").values[start..] {
+                    p.offset.y = p.offset.y + dy;
+                }
+            }
+            Chunks::Many { chunks, .. } => {
+                let dir = Rc::make_mut(chunks);
+                let first_chunk = start / CHUNK_SIZE;
+                for (ci, chunk) in dir.iter_mut().enumerate().skip(first_chunk) {
+                    if Rc::strong_count(chunk) != 1 {
+                        let copy = Rc::new((**chunk).clone());
+                        arena.own(&copy);
+                        arena.disown(core::mem::replace(chunk, copy));
+                    }
+                    let lo = if ci == first_chunk {
+                        start % CHUNK_SIZE
+                    } else {
+                        0
+                    };
+                    for p in &mut Rc::get_mut(chunk).expect("a list written alone").values[lo..] {
+                        p.offset.y = p.offset.y + dy;
+                    }
+                }
+            }
+        }
+    }
     /// Places `child` at the list's end.
     #[inline]
     pub fn push(&mut self, arena: &FragmentArena, child: PlacedChild) {
@@ -705,6 +756,10 @@ impl ChildList {
                 }
             }
         }
+    }
+    /// Clone the first `len` children for appending, sharing all full prefix chunks in O(1).
+    pub fn clone_prefix(&self, arena: &FragmentArena, len: usize) -> Self {
+        self.prefix(arena, len)
     }
     /// Its first `len` children: inline for <= 4, otherwise whole shared chunks plus tail.
     pub(crate) fn prefix(&self, arena: &FragmentArena, len: usize) -> Self {

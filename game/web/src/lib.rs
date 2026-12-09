@@ -6,6 +6,8 @@ mod bridge;
 #[doc(hidden)]
 pub mod devices;
 mod exports;
+#[cfg(not(all(target_arch = "wasm32", not(debug_assertions))))]
+mod reload;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod schema;
 pub use bridge::{bridge_holding, bridge_messages, Bridge, HostRecord};

@@ -13,17 +13,33 @@ use exact_game_host::{
 };
 use exact_game_hosted::{DeviceEvent, HostedWorld, VIEW};
 use exact_game_mount::Posted;
-use exact_game_session::At;
+use exact_game_session::{At, GamepadAxis, GamepadButton, Pad};
 use std::{cell::RefCell, rc::Rc, time::Instant};
 
 /// Makes a game's world from its launch's argument object and baked shader bundle.
 pub type Hosted = fn(&str, Option<&[u8]>) -> Result<HostedWorld, Refusal>;
+
+/// Makes a game's world from its launch's argument object, baked shader bundle,
+/// optional baked multi-family asset bundle (`EXASBND1`), and live negotiated
+/// GPU capabilities (LLP 1226.001 D1/D3, Z3).
+pub type HostedWithAssets = fn(
+    &str,
+    Option<&[u8]>,
+    Option<&[u8]>,
+    exact_gpu_device::Capabilities,
+) -> Result<HostedWorld, Refusal>;
 
 /// A game the library can launch, by the name the launching intent's `game` extra gives.
 #[derive(Clone, Copy)]
 pub struct Registered {
     pub name: &'static str,
     pub hosted: Hosted,
+    /// Optional 64-character hex SHA-256 digest pinning the complete `EXGSKEY1` + manifest
+    /// shader bundle before `ShaderKeys::decode` (LLP 1225.000 D3, LLP 1225.001 D2).
+    pub bundle_sha256: Option<&'static str>,
+    /// Optional asset- and capability-aware world constructor for worlds that
+    /// package a multi-family `EXASBND1` asset bundle (`assets = true`, LLP 1226.001 D3).
+    pub hosted_with_assets: Option<HostedWithAssets>,
 }
 
 /// The game the launch names; a launch with no name takes the first registered
@@ -58,6 +74,28 @@ impl Registered {
         })
     }
 
+    /// `make`, forwarding an optional baked asset bundle and negotiated device
+    /// capabilities into [`Self::hosted_with_assets`] when configured (LLP 1226.001 D3).
+    pub fn make_with_assets<'a>(
+        &self,
+        bundle: Option<&'a [u8]>,
+        assets: Option<&'a [u8]>,
+        capabilities: exact_gpu_device::Capabilities,
+        readings: Option<Readings>,
+        prepare: impl FnOnce(&mut HostedWorld) + 'a,
+    ) -> impl FnOnce(&str, Option<&[u8]>, WallTime) -> Result<Made<DeviceEvent>, Refusal> + 'a {
+        self.make_with_all(
+            bundle,
+            assets,
+            capabilities,
+            prepare,
+            move |world| match readings {
+                Some(readings) => readings.observe(world),
+                None => world,
+            },
+        )
+    }
+
     /// `make`, with the world the mount runs given by `wrap` of the made one.
     pub fn make_with<'a>(
         &self,
@@ -65,9 +103,34 @@ impl Registered {
         prepare: impl FnOnce(&mut HostedWorld) + 'a,
         wrap: impl FnOnce(Box<dyn World<DeviceEvent>>) -> Box<dyn World<DeviceEvent>> + 'a,
     ) -> impl FnOnce(&str, Option<&[u8]>, WallTime) -> Result<Made<DeviceEvent>, Refusal> + 'a {
+        self.make_with_all(
+            bundle,
+            None,
+            exact_gpu_device::Capabilities::default(),
+            prepare,
+            wrap,
+        )
+    }
+
+    fn make_with_all<'a>(
+        &self,
+        bundle: Option<&'a [u8]>,
+        assets: Option<&'a [u8]>,
+        capabilities: exact_gpu_device::Capabilities,
+        prepare: impl FnOnce(&mut HostedWorld) + 'a,
+        wrap: impl FnOnce(Box<dyn World<DeviceEvent>>) -> Box<dyn World<DeviceEvent>> + 'a,
+    ) -> impl FnOnce(&str, Option<&[u8]>, WallTime) -> Result<Made<DeviceEvent>, Refusal> + 'a {
         let hosted = self.hosted;
+        let hosted_with_assets = self.hosted_with_assets;
+        let bundle_sha256 = self.bundle_sha256;
         move |args, kept, now| {
-            let mut world = hosted(args, bundle)?;
+            let mut world = match hosted_with_assets {
+                Some(f) => f(args, bundle, assets, capabilities)?,
+                None => hosted(args, bundle)?,
+            };
+            if let Some(hex) = bundle_sha256 {
+                world = world.with_bundle_sha256_hex(hex)?;
+            }
             prepare(&mut world);
             Ok(match world.into_made(kept, now)? {
                 Made::Ready { world, occupancy } => Made::Ready {
@@ -108,6 +171,63 @@ pub fn posted(event: AndroidEvent) -> Posted<DeviceEvent> {
             at,
             event: DeviceEvent::Key(code.into(), down),
         },
+        AndroidEvent::PadButton {
+            at,
+            device,
+            button,
+            down,
+        } => {
+            let btn = gamepad_button_from_index(button);
+            Posted::Device {
+                at,
+                event: DeviceEvent::Pad(device.max(0) as u32, Pad::Button(btn, down)),
+            }
+        }
+        AndroidEvent::PadAxis {
+            at,
+            device,
+            axis,
+            value,
+        } => {
+            let ax = gamepad_axis_from_index(axis);
+            Posted::Device {
+                at,
+                event: DeviceEvent::Pad(device.max(0) as u32, Pad::Axis(ax, value)),
+            }
+        }
+    }
+}
+
+fn gamepad_button_from_index(index: u8) -> GamepadButton {
+    match index {
+        0 => GamepadButton::South,
+        1 => GamepadButton::East,
+        2 => GamepadButton::West,
+        3 => GamepadButton::North,
+        4 => GamepadButton::L1,
+        5 => GamepadButton::R1,
+        6 => GamepadButton::L2,
+        7 => GamepadButton::R2,
+        8 => GamepadButton::Select,
+        9 => GamepadButton::Start,
+        10 => GamepadButton::L3,
+        11 => GamepadButton::R3,
+        12 => GamepadButton::Up,
+        13 => GamepadButton::Down,
+        14 => GamepadButton::Left,
+        15 => GamepadButton::Right,
+        _ => GamepadButton::Home,
+    }
+}
+
+fn gamepad_axis_from_index(index: u8) -> GamepadAxis {
+    match index {
+        0 => GamepadAxis::LeftX,
+        1 => GamepadAxis::LeftY,
+        2 => GamepadAxis::RightX,
+        3 => GamepadAxis::RightY,
+        4 => GamepadAxis::LeftTrigger,
+        _ => GamepadAxis::RightTrigger,
     }
 }
 

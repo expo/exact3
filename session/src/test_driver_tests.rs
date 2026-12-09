@@ -332,3 +332,252 @@ fn the_failure_test_session_omits_callers_in_verification_mode() {
     check(CompileMode::Development, 2);
     check(mode, 0);
 }
+
+/// A component file run standalone (LLP 1191 S4b): `Card` owns a resource
+/// and a mutation, has no outer `App`, and carries its own tests.
+const CARD: &str = r#"shape Item
+  id: string
+  title: string
+
+source item(id: string) as shape Item
+  url "https://cards.example/items/{id}"
+
+source rename(id: string, title: string) as shape Item
+  url "https://cards.example/items/{id}"
+  method "PATCH"
+  body json
+
+component Card
+  state id = "a"
+  resource shown = item(id) as shape Item else empty(id="", title="Loading")
+  mutation saved as shape Item refreshes shown
+  action save
+    send saved = rename(id, "Renamed")
+  view
+    column
+      text shown.title testId="title"
+      text `${failed(shown)}` testId="load-failed"
+      text `${failed(saved)}` testId="save-failed"
+      button press=save testId="save"
+        text "Save"
+
+test "the card shows its stand-in before its reply"
+  at "/"
+  before data
+  expect text "title" == "Loading"
+
+test "the card's own load and save each take their reply"
+  fail fetch "https://cards.example/"
+  at "/"
+  expect text "load-failed" == "true"
+  expect text "save-failed" == "false"
+  tap "save"
+  expect text "save-failed" == "true"
+"#;
+
+/// An app beside the component, whose own test would fail if it ran: the
+/// component file, not the app, is what a standalone test mounts.
+const BESIDE: &str = "component App\n  view\n    text \"app\" testId=\"title\"\n";
+
+fn request(cwd: &Path, file: &str) -> exact_op::Request {
+    exact_op::Request {
+        verb: "test",
+        host: None,
+        target: Some(file.into()),
+        flags: Default::default(),
+        args: Default::default(),
+        argv: vec![],
+        cwd: cwd.into(),
+    }
+}
+
+fn exact_test(cwd: &Path, file: &str) -> exact_op::Outcome {
+    crate::cli::authored_test(&request(cwd, file))
+}
+
+fn card_app(card: &str) -> Dir {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(dir.0.join("app.contract"), BESIDE).unwrap();
+    std::fs::create_dir(dir.0.join("components")).unwrap();
+    std::fs::write(dir.0.join("components/Card.contract"), card).unwrap();
+    dir
+}
+
+/// The failures of each test the outcome reports, by name.
+fn failures(outcome: &exact_op::Outcome) -> Vec<(String, Vec<String>)> {
+    let rows = outcome.result["tests"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    (rows.iter())
+        .map(|row| {
+            let failed = row["failures"].as_array().unwrap().iter();
+            let failed = failed.map(|f| f.as_str().unwrap().to_owned());
+            (row["name"].as_str().unwrap().to_owned(), failed.collect())
+        })
+        .collect()
+}
+
+#[test]
+fn a_component_file_runs_its_own_tests_standalone() {
+    let dir = card_app(CARD);
+    let outcome = exact_test(&dir.0, "components/Card.contract");
+    assert!(outcome.findings.is_empty(), "{:?}", outcome.findings);
+    let ran = failures(&outcome);
+    assert_eq!(ran.len(), 2, "{ran:?}");
+    assert!(ran.iter().all(|(_, f)| f.is_empty()), "{ran:?}");
+    assert_eq!(outcome.text, "2 tests, 0 failed");
+    // The load, the save, and the reload a failed save reconciles: each
+    // asked and each answered, on tickets in that order.
+    let injected = outcome.result["tests"][1]["injected"].as_array().unwrap();
+    let tickets: Vec<u64> = injected
+        .iter()
+        .map(|i| i["ticket"].as_u64().unwrap())
+        .collect();
+    assert_eq!(tickets, [1, 2, 3], "{injected:?}");
+    // With no app beside it, the component still runs.
+    std::fs::remove_file(dir.0.join("app.contract")).unwrap();
+    let alone = exact_test(&dir.0, "components/Card.contract");
+    assert_eq!(alone.text, "2 tests, 0 failed", "{:?}", alone.findings);
+}
+
+/// Seeds: a failing assertion fails with its counterexample, and a file
+/// that cannot run (a root that takes props, no test, no such file) is
+/// refused before any session starts, never passed.
+#[test]
+fn seeded_standalone_component_failures_and_refusals_are_reported() {
+    let anchor = "expect text \"title\" == \"Loading\"";
+    assert_eq!(CARD.matches(anchor).count(), 1, "the seed's anchor");
+    let wrong = CARD.replace(anchor, "expect text \"title\" == \"Renamed\"");
+    let outcome = exact_test(&card_app(&wrong).0, "components/Card.contract");
+    let ran = failures(&outcome);
+    let want = "expected text \"title\" to be \"Renamed\", got Some(\"Loading\")";
+    assert_eq!(ran[0].1, [want], "{ran:?}");
+    assert_eq!(outcome.text, "2 tests, 1 failed");
+    assert!(outcome.findings[0].message.contains(want));
+
+    let props = "  state id = \"a\"\n";
+    assert_eq!(CARD.matches(props).count(), 1, "the seed's anchor");
+    let with_props = CARD.replace(props, "  props\n    id: string\n");
+    let missing = CARD.split("\ntest ").next().unwrap().to_owned();
+    let shape = "item(id) as shape Item else";
+    assert_eq!(CARD.matches(shape).count(), 1, "the seed's anchor");
+    let unknown = CARD.replace(shape, "item(id) as shape Missing else");
+    let url = "source item(id: string) as shape Item\n  url \"https://cards.example/items/{id}\"\n";
+    assert_eq!(CARD.matches(url).count(), 1, "the seed's anchor");
+    let module = CARD.replace(url, "");
+    for (card, file, says) in [
+        (unknown.as_str(), "components/Card.contract", "`Missing`"),
+        (
+            module.as_str(),
+            "components/Card.contract",
+            "`Card` asks `item`, which only an app's data module answers",
+        ),
+        (
+            with_props.as_str(),
+            "components/Card.contract",
+            "`Card` takes props (`id`)",
+        ),
+        (
+            missing.as_str(),
+            "components/Card.contract",
+            "declare at least one test",
+        ),
+        (
+            CARD,
+            "components/Gone.contract",
+            "components/Gone.contract: ",
+        ),
+    ] {
+        let outcome = exact_test(&card_app(card).0, file);
+        assert!(outcome.result.is_null(), "{file}: {:?}", outcome.result);
+        let message = &outcome.findings[0].message;
+        assert!(message.contains(says), "{says:?}: {message}");
+    }
+}
+
+/// With no app around it, a named file that cannot run is refused for its
+/// own cause, never as a directory with no app: a root that takes props, a
+/// file that does not parse, and a missing file. The same component without
+/// the defect runs there. Seed, run by hand: looking for the app before the
+/// file is classified refuses each as `session.no-app`.
+#[test]
+fn seeded_standalone_refusals_outside_an_app_name_their_own_cause() {
+    let props = "  state id = \"a\"\n";
+    let with_props = CARD.replace(props, "  props\n    id: string\n");
+    let view = "  view\n    column\n";
+    assert_eq!(CARD.matches(view).count(), 1, "the seed's anchor");
+    let broken = CARD.replace(view, "  view\n    column(\n");
+    for (card, file, says) in [
+        (
+            with_props.as_str(),
+            "components/Card.contract",
+            "`Card` takes props (`id`)",
+        ),
+        (
+            broken.as_str(),
+            "components/Card.contract",
+            "components/Card.contract: ",
+        ),
+        (
+            CARD,
+            "components/Gone.contract",
+            "components/Gone.contract: ",
+        ),
+    ] {
+        let dir = card_app(card);
+        std::fs::remove_file(dir.0.join("app.contract")).unwrap();
+        let outcome = exact_test(&dir.0, file);
+        assert!(outcome.result.is_null(), "{file}: {:?}", outcome.result);
+        let finding = &outcome.findings[0];
+        assert_eq!(
+            finding.id,
+            exact_diag::ids::SESSION_REFUSED.name,
+            "{says}: {finding:?}"
+        );
+        assert!(
+            finding.message.contains(says),
+            "{says:?}: {}",
+            finding.message
+        );
+    }
+    let dir = card_app(CARD);
+    std::fs::remove_file(dir.0.join("app.contract")).unwrap();
+    let ran = exact_test(&dir.0, "components/Card.contract");
+    assert_eq!(ran.text, "2 tests, 0 failed", "{:?}", ran.findings);
+    // `exact test` naming no file, with no app, is a directory with no app.
+    let outcome = crate::cli::authored_test(&exact_op::Request {
+        target: None,
+        ..request(&dir.0, "")
+    });
+    assert_eq!(outcome.findings[0].id, exact_diag::ids::SESSION_NO_APP.name);
+}
+
+/// A component inside an app compiles within that app, alone as through
+/// it: `use Item from "../shared/Types.contract"` resolves standalone.
+#[test]
+fn a_component_file_imports_from_its_app_when_run_standalone() {
+    let shape = "shape Item\n  id: string\n  title: string\n\n";
+    assert_eq!(CARD.matches(shape).count(), 1, "the shape moved");
+    let card = CARD.replace(shape, "use Item from \"../shared/Types.contract\"\n\n");
+    let dir = card_app(&card);
+    std::fs::create_dir(dir.0.join("shared")).unwrap();
+    std::fs::write(dir.0.join("shared/Types.contract"), shape).unwrap();
+    let outcome = exact_test(&dir.0, "components/Card.contract");
+    assert_eq!(outcome.text, "2 tests, 0 failed", "{:?}", outcome.findings);
+    // From inside `components/`, the same file and the same app.
+    let inside = exact_test(&dir.0.join("components"), "Card.contract");
+    assert_eq!(inside.text, "2 tests, 0 failed", "{:?}", inside.findings);
+    // With no app around it, its own directory bounds it, and the import
+    // that leaves it is refused by name.
+    std::fs::remove_file(dir.0.join("app.contract")).unwrap();
+    let alone = exact_test(&dir.0, "components/Card.contract");
+    assert!(alone.result.is_null(), "{:?}", alone.result);
+    assert_eq!(alone.findings[0].id, exact_diag::ids::SESSION_REFUSED.name);
+    let leaves = "`../shared/Types.contract` leaves the app directory";
+    assert!(
+        alone.findings[0].message.contains(leaves),
+        "{:?}",
+        alone.findings
+    );
+}

@@ -99,12 +99,19 @@ fn reads(plan: &Plan) -> Vec<&'static str> {
     }
     // Each binding's node's arm: the regions whose frames its code reads
     // (`LoadItem`, `LoadBound`), innermost first.
+    let view = exact_plan::PlanView::new(plan);
     let mut arms: Vec<Option<exact_plan::ArmsId>> = vec![None; plan.bindings.len()];
     let looks = plan
         .looks
         .iter()
-        .map(|l| (l.bindings, plan.nodes.get(l.node.0 as usize).unwrap().arm));
-    for (range, arm) in plan.nodes.iter().map(|n| (n.bindings, n.arm)).chain(looks) {
+        .map(|l| (l.bindings, view.node_arm(l.node)));
+    for (range, arm) in plan
+        .nodes
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (n.bindings, view.node_arm(exact_plan::NodesId(i as u32))))
+        .chain(looks)
+    {
         for b in range.iter() {
             arms[b.0 as usize] = arm;
         }
@@ -115,7 +122,7 @@ fn reads(plan: &Plan) -> Vec<&'static str> {
         if !length {
             continue;
         }
-        match returns(plan, plan.code(b.expr), arm) {
+        match returns(plan, &view, plan.code(b.expr), arm) {
             Some(strings) => said.extend(
                 strings
                     .into_iter()
@@ -261,8 +268,13 @@ impl Value {
 /// anything); `None` when it may be any string: read (a state, a param,
 /// data), computed (`Concat`, a call), or code this reading does not follow.
 /// A literal's leaves as lowering's `literal` reads them, on the bytecode.
-fn returns(plan: &Plan, code: &[u8], arm: Option<exact_plan::ArmsId>) -> Option<BTreeSet<u32>> {
-    let mut out = walk(plan, code, arm, 0)?;
+fn returns(
+    plan: &Plan,
+    view: &exact_plan::PlanView,
+    code: &[u8],
+    arm: Option<exact_plan::ArmsId>,
+) -> Option<BTreeSet<u32>> {
+    let mut out = walk(plan, view, code, arm, 0)?;
     // An option a row is bound to is its value or none: its element counts.
     while let Some(item) = out.item.take() {
         out.strings.extend(&item.strings);
@@ -274,16 +286,17 @@ fn returns(plan: &Plan, code: &[u8], arm: Option<exact_plan::ArmsId>) -> Option<
 
 /// The region whose frame `depth` frames out of `arm` is (every region
 /// pushes one: a `when`'s, a `match`'s, an `each`'s), when the plan says.
-fn region_at(
-    plan: &Plan,
+fn region_at<'a>(
+    plan: &'a Plan,
+    view: &exact_plan::PlanView,
     arm: Option<exact_plan::ArmsId>,
     depth: u64,
-) -> Option<&exact_plan::RegionsRow> {
-    let mut region = &plan.regions[plan.arms.get(arm?.0 as usize)?.region.0 as usize];
+) -> Option<(exact_plan::RegionsId, &'a exact_plan::RegionsRow)> {
+    let mut rid = plan.arms.get(arm?.0 as usize)?.region;
     for _ in 0..depth {
-        region = &plan.regions[plan.arms.get(region.arm?.0 as usize)?.region.0 as usize];
+        rid = plan.arms.get(view.region_arm(rid)?.0 as usize)?.region;
     }
-    Some(region)
+    Some((rid, &plan.regions[rid.0 as usize]))
 }
 
 /// What a frame `depth` out of `arm` holds, typed by its region's subject:
@@ -292,14 +305,21 @@ fn region_at(
 /// subject read through other frames).
 fn frame_value(
     plan: &Plan,
+    view: &exact_plan::PlanView,
     arm: Option<exact_plan::ArmsId>,
     depth: u64,
     kind: exact_plan::RegionKind,
     nested: u8,
 ) -> Value {
     let elem = || {
-        let region = region_at(plan, arm, depth).filter(|r| r.kind == kind)?;
-        let subject = walk(plan, plan.code(region.subject), region.arm, nested + 1)?;
+        let (rid, region) = region_at(plan, view, arm, depth).filter(|(_, r)| r.kind == kind)?;
+        let subject = walk(
+            plan,
+            view,
+            plan.code(region.subject),
+            view.region_arm(rid),
+            nested + 1,
+        )?;
         // A constructed list or option (`[12, 16]`, `Some(size)`): its
         // element as built.
         if let Some(item) = subject.item {
@@ -321,7 +341,13 @@ fn frame_value(
 
 /// [`returns`]' walk: the joined value `code` may return, its type where
 /// every way says one.
-fn walk(plan: &Plan, code: &[u8], arm: Option<exact_plan::ArmsId>, nested: u8) -> Option<Value> {
+fn walk(
+    plan: &Plan,
+    view: &exact_plan::PlanView,
+    code: &[u8],
+    arm: Option<exact_plan::ArmsId>,
+    nested: u8,
+) -> Option<Value> {
     let (code, owner) = plan.read_code(code);
     let arm = owner.unwrap_or(arm);
     let program: Vec<_> = exact_runner::vm::instructions(code)
@@ -404,7 +430,7 @@ fn walk(plan: &Plan, code: &[u8], arm: Option<exact_plan::ArmsId>, nested: u8) -
             Opcode::LoadDerive => {
                 let value = match plan.unsettled_body(ins.args[0] as u32) {
                     Some(row) if nested < 64 => {
-                        walk(plan, plan.code(row.body), row.owner, nested + 1)?
+                        walk(plan, view, plan.code(row.body), row.owner, nested + 1)?
                     }
                     _ => Value::typed(plan, plan.derives.get(ins.args[0] as usize)?.ty),
                 };
@@ -416,6 +442,7 @@ fn walk(plan: &Plan, code: &[u8], arm: Option<exact_plan::ArmsId>, nested: u8) -
             )),
             Opcode::LoadItem => stack.push(frame_value(
                 plan,
+                view,
                 arm,
                 ins.args[0],
                 exact_plan::RegionKind::Each,
@@ -423,6 +450,7 @@ fn walk(plan: &Plan, code: &[u8], arm: Option<exact_plan::ArmsId>, nested: u8) -
             )),
             Opcode::LoadBound => stack.push(frame_value(
                 plan,
+                view,
                 arm,
                 ins.args[0],
                 exact_plan::RegionKind::Match,

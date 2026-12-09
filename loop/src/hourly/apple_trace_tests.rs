@@ -1,4 +1,4 @@
-use super::{apple_trace, commands_for, jobs_for, schedule, unit_for};
+use super::{apple_trace, commands_in, jobs_for, schedule, unit_for, Tier};
 use crate::units::{Platform, Units};
 use std::{collections::BTreeMap, path::Path};
 
@@ -6,7 +6,8 @@ type Observed = (usize, apple_trace::Observation);
 
 fn schedule_and_trace(root: &Path) -> (Vec<schedule::Job>, Vec<Observed>, Vec<String>) {
     let units = Units::load(root, None).unwrap();
-    let commands = commands_for(&units, Platform::Macos);
+    // The all-tier run schedules every traced row, hourly and daily, together.
+    let commands = commands_in(&units, Platform::Macos, Tier::All);
     let mut jobs = jobs_for(&units, &commands);
     let mut indices = BTreeMap::new();
     for (job, command) in jobs.iter_mut().zip(&commands) {
@@ -208,5 +209,33 @@ fn real_simctl_guard_refuses_unreserved_creation_and_boot() {
             "{}",
             refused.log
         );
+    }
+}
+
+#[test]
+fn guarded_rows_never_borrow_the_callers_simulator() {
+    // Rows share the simulator pool, so a device borrowed from the caller's environment
+    // would be one device under several rows; each row creates its own instead.
+    const NAME: &str = "hourly::apple_trace_tests::guarded_rows_never_borrow_the_callers_simulator";
+    let root = std::env::temp_dir();
+    let guard = super::artifacts::Guard::new(&root, &root, false, 1).unwrap();
+    let mut command = guard.shell_command(
+        "test -z \"${EXACT_TEST_BOOTED_SIMULATOR+set}\" && echo unborrowed || echo borrowed",
+    );
+    let removed = command
+        .get_envs()
+        .any(|(key, value)| key == "EXACT_TEST_BOOTED_SIMULATOR" && value.is_none());
+    assert!(removed, "the guard must remove EXACT_TEST_BOOTED_SIMULATOR");
+    let output = command.output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "unborrowed");
+    if std::env::var_os("EXACT_TEST_BOOTED_SIMULATOR").is_none() {
+        // The same test in a process whose own environment exports a device.
+        let exported = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", NAME, "--test-threads=1"])
+            .env("EXACT_TEST_BOOTED_SIMULATOR", "seed-device")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&exported.stdout);
+        assert!(exported.status.success() && text.contains("1 passed"), "{text}");
     }
 }

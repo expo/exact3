@@ -1243,7 +1243,7 @@ fn seeded_a_bulk_edit_answered_busy_without_tending() {
 
 /// The packages under these directories never depend on the writer: an app that selects
 /// no collection engine links none of it.
-const INDEPENDENT: [&str; 3] = ["store", "runner", "engine/interim"];
+const INDEPENDENT: [&str; 3] = ["store", "runner", "engine/core-engine"];
 
 /// Each package under an independent directory from which the writer is reachable through
 /// normal dependencies of the resolved graph.

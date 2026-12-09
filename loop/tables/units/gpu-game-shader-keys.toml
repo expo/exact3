@@ -1,5 +1,6 @@
 check = "cargo test --manifest-path game/Cargo.toml -p exact-gpu-census --test census game_shader_keys -- --ignored --exact --nocapture"
 gate = false
+daily = true
 exclusive = ["build-directory"]
 paths = ["game/tools/gpu-census", "game", "gpu/device", "gpu/bake"]
 requires = ["bun --version", "test \"$(uname -s)\" != Linux || pkg-config --exists alsa"]

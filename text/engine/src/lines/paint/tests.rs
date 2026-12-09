@@ -35,11 +35,11 @@ fn justified_text_snaps_at_most_two_ranges_per_candidate() {
                 let b = *p
                     .breaks
                     .iter()
-                    .find(|b| b.byte == cells && b.kind == BreakKind::Soft)
+                    .find(|b| b.byte() == cells && b.kind == BreakKind::Soft)
                     .unwrap();
                 for seed in [false, true] {
                     let mut job =
-                        PaintJob::new(&p, 0, b, LayoutUnit::ZERO, 0., cells as f64 + 0.125);
+                        PaintJob::new(p.as_ref(), 0, b, LayoutUnit::ZERO, 0., cells as f64 + 0.125);
                     let began = std::time::Instant::now();
                     loop {
                         if seed && matches!(job.phase, Phase::Emit) {
@@ -50,7 +50,7 @@ fn justified_text_snaps_at_most_two_ranges_per_candidate() {
                                 job.visual_cursor -= 1;
                             }
                         }
-                        if job.step(&p, &mut shaper) == Poll::Ready(true) {
+                        if job.step(p.as_ref(), &mut shaper) == Poll::Ready(true) {
                             break;
                         }
                     }
@@ -143,17 +143,23 @@ fn bidi_fragment_work_follows_the_painted_line() {
             let pieces = if depth == 0 { 0 } else { 3 };
             let bound = cells + 2 * ancestry + depth as usize + pieces + 3;
             for seed in [false, true] {
-                let mut job =
-                    PaintJob::new(&p, 0, *p.breaks.last().unwrap(), LayoutUnit::ZERO, 0., 1e6);
+                let mut job = PaintJob::new(
+                    p.as_ref(),
+                    0,
+                    *p.breaks.last().unwrap(),
+                    LayoutUnit::ZERO,
+                    0.,
+                    1e6,
+                );
                 let started = std::time::Instant::now();
                 loop {
                     if seed {
                         if let Phase::ObserveBox { cell, index } = job.phase {
-                            assert_eq!(job.step(&p, &mut shaper), Poll::Ready(false));
+                            assert_eq!(job.step(p.as_ref(), &mut shaper), Poll::Ready(false));
                             job.phase = Phase::ObserveBox { cell, index };
                         }
                     }
-                    if job.step(&p, &mut shaper) == Poll::Ready(true) {
+                    if job.step(p.as_ref(), &mut shaper) == Poll::Ready(true) {
                         break;
                     }
                 }
@@ -218,23 +224,31 @@ fn inline_piece_work_counts_each_cell_ancestry_visit_and_piece() {
         .unwrap();
         let limit = cells + 2 * cells * depth as usize + 2 * depth as usize + 3;
         let mut paint = |duplicate_observation| {
-            let mut job =
-                PaintJob::new(&p, 0, *p.breaks.last().unwrap(), LayoutUnit::ZERO, 0., 1e6);
+            let mut job = PaintJob::new(
+                p.as_ref(),
+                0,
+                *p.breaks.last().unwrap(),
+                LayoutUnit::ZERO,
+                0.,
+                1e6,
+            );
             job.lookup_every_cell = duplicate_observation;
             let started = std::time::Instant::now();
             if duplicate_observation {
                 // Repeat the real observation at every ancestry link.
                 while !matches!(job.phase, Phase::Attach) {
                     if let Phase::ObserveBox { cell, index } = job.phase {
-                        assert_eq!(job.step(&p, &mut shaper), Poll::Ready(false));
+                        assert_eq!(job.step(p.as_ref(), &mut shaper), Poll::Ready(false));
                         job.phase = Phase::ObserveBox { cell, index };
                     }
-                    assert_eq!(job.step(&p, &mut shaper), Poll::Ready(false));
+                    assert_eq!(job.step(p.as_ref(), &mut shaper), Poll::Ready(false));
                 }
             }
             loop {
                 let before = job.steps;
-                if let Poll::Ready((line, _)) = job.poll(&p, &mut shaper, &mut Budget::new(1)) {
+                if let Poll::Ready((line, _)) =
+                    job.poll(p.as_ref(), &mut shaper, &mut Budget::new(1))
+                {
                     assert_eq!(line.pieces.len(), depth as usize);
                     // One alignment lookup a piece; the seed looks up at
                     // every cell of every box and is refused.

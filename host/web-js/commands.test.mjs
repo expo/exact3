@@ -1,5 +1,8 @@
 import { hostFixtureFile } from '../web/tests/glue-fixture.mjs';
 import { test, expect } from 'bun:test';
+import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { suiteBrowser } from '../../tools/browser/launch.mjs';
 
 test('relaunch reloads the browser document and keeps committed storage', async () => {
@@ -105,7 +108,8 @@ test("a prompt's Return commits its field, then presses its action", async () =>
 }, 30000);
 
 // `openURL` hands the browser a scheme app.json's `open_url` declares (`exact.openSchemes`), whatever the case it is
-// written in; an undeclared scheme, and one that runs or reads content even if declared, is refused; under the agent
+// written in; an undeclared scheme, and one that runs or reads content even if declared, is refused, its journal line
+// naming only the scheme; under the agent
 // a declared one is journaled, not opened. `change` at a named element hears which.
 test('openURL opens a declared scheme, refuses the rest, and journals under the agent', async () => {
   const server = Bun.serve({ port: 0, fetch(request) {
@@ -127,6 +131,7 @@ test('openURL opens a declared scheme, refuses the rest, and journals under the 
         page('https://example.com/', 'asked');
         page('zed://ssh/devbox/p', 'asked');
         page('https://example.com/', 'absent');
+        for (const url of ['unknown:/route?token=private', '/route?token=private']) page(url);
         await new Promise(r => setTimeout(r));
         globalThis.result = { opened, said, heard };
       </script>`, { headers: { 'content-type': 'text/html' } });
@@ -140,10 +145,14 @@ test('openURL opens a declared scheme, refuses the rest, and journals under the 
     const { opened, said, heard } = await page.evaluate(() => globalThis.result);
     expect(opened).toEqual(['vscode://vscode-remote/ssh-remote+devbox/p', 'vscode://file/a', 'https://example.com/', 'https://example.com/']);
     expect(heard).toEqual(['opened', 'failed']);
-    expect(said).toHaveLength(4);
-    expect(said[0]).toStartWith('openURL refused: "zed://ssh/devbox/p"');
-    expect(said[1]).toStartWith('openURL refused: "javascript:alert(1)"');
+    expect(said).toHaveLength(6);
+    expect(said[0]).toStartWith('openURL refused: zed: is not');
+    expect(said[1]).toStartWith('openURL refused: javascript: is not');
     expect(said[2]).toBe('openURL vscode: vscode://file/b (journaled, not opened under the agent)');
+    // A refusal names the scheme alone: a query can carry a token.
+    expect(said[4]).toStartWith('openURL refused: unknown: is not');
+    expect(said[5]).toStartWith('openURL refused: a URL with no scheme is not');
+    expect(said.filter(line => line.includes('private'))).toEqual([]);
   } finally {
     await browser?.close();
     server.stop(true);
@@ -207,3 +216,75 @@ test('the trace commands are refused in the journal', async () => {
     server.stop(true);
   }
 }, 30000);
+
+// A refused `openURL` journals the URL's scheme and none of its path or query, which can carry a token: the shipped
+// commands.js, beside the web host's own `declaredScheme` with `javascript` declared (refused all the same), without a
+// browser. `named` is each journal line's subject.
+const refusedURLs = [
+  ['unknown:/route?token=private', 'unknown:'],
+  ['JavaScript:alert("private")', 'javascript:'],
+  [' javascript:alert("private")', 'javascript:'],
+  ['unknown:\0private', 'unknown:'],
+  ['javascript:/a\u0007private', 'javascript:'],
+  ['/route?token=private', 'a URL with no scheme'],
+  ['not a url: private', 'a URL with no scheme'],
+  ['1x:private', 'a URL with no scheme'],
+  // Leading C0 controls and spaces go, as the URL parser strips them; a scheme is named in at most 64 characters.
+  [' \t\n\u0001unknown:/private', 'unknown:'],
+  [`${'a'.repeat(64)}:private`, `${'a'.repeat(64)}:`],
+  [`${'a'.repeat(65)}:private`, 'a URL whose scheme is longer than 64 characters'],
+  [`${'x'.repeat(4 << 20)}:private`, 'a URL whose scheme is longer than 64 characters'],
+];
+/** The journal lines `commands.js` (the file at `source`) writes for each refused URL. */
+async function refusalLines(source) {
+  const dir = mkdtempSync(join(tmpdir(), 'exact-commands-'));
+  try {
+    copyFileSync(source, join(dir, 'commands.js'));
+    writeFileSync(join(dir, 'navigation.js'), ['popoverCommand', 'appRootFontSize', 'liveById', 'setFieldSelection', 'setFieldRangeText']
+      .map(name => `export const ${name} = () => null;\n`).join('')
+      + `export { declaredScheme } from ${JSON.stringify(new URL('../web/navigation/urls.js', import.meta.url).pathname)};\n`);
+    const { openURL } = await import(join(dir, 'commands.js'));
+    const said = [], opened = [], was = [globalThis.open, globalThis.exact];
+    globalThis.open = url => opened.push(url);
+    globalThis.exact = { openSchemes: ['javascript'] };
+    try { for (const [url] of refusedURLs) openURL(line => said.push(line), () => false)(url); }
+    finally { [globalThis.open, globalThis.exact] = was; }
+    return { said, opened };
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+/** Each refused URL whose journal line names it otherwise than by its scheme alone (each up to its first 80 characters). */
+const misnamed = ({ said, opened }) => opened.length ? ['opened: ' + opened] : refusedURLs.filter(([, named], i) =>
+  !said[i]?.startsWith(`openURL refused: ${named} is not`) || said[i].includes('private') || said[i].length > 300).map(([url]) => url.slice(0, 80));
+
+test('a refused openURL journals its scheme and none of the URL', async () => {
+  const lines = await refusalLines(new URL('./commands.js', import.meta.url).pathname);
+  expect(lines.said).toHaveLength(refusedURLs.length);
+  expect(misnamed(lines)).toEqual([]);
+});
+
+// The seed: the refusal as it was, the first 80 characters of the URL quoted, which the check above refuses.
+test('seeded: a refusal quoting the URL is refused', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'exact-commands-seed-'));
+  try {
+    const source = await Bun.file(new URL('./commands.js', import.meta.url)).text();
+    const line = /else say\(`openURL refused: \$\{.*\} is not an absolute/g;
+    expect(source.match(line)).toHaveLength(1);
+    const seeded = source.replace(line, 'else say(`openURL refused: ${JSON.stringify(String(u).slice(0, 80))} is not an absolute');
+    writeFileSync(join(dir, 'commands.js'), seeded);
+    expect(misnamed(await refusalLines(join(dir, 'commands.js')))).toHaveLength(refusedURLs.length);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// The seed: the scheme named as it was, after `trim()` and unbounded, which the check above refuses for the leading
+// control character and the schemes over 64 characters.
+test('seeded: an unbounded scheme naming is refused', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'exact-commands-seed-'));
+  try {
+    const source = await Bun.file(new URL('./commands.js', import.meta.url)).text();
+    const line = /else say\(`openURL refused: \$\{.*\} is not an absolute/g;
+    expect(source.match(line)).toHaveLength(1);
+    const seeded = source.replace(line, 'else say(`openURL refused: ${/^[a-z][a-z0-9+.-]*:/i.exec(String(u).trim())?.[0].toLowerCase() ?? "a URL with no scheme"} is not an absolute');
+    writeFileSync(join(dir, 'commands.js'), seeded);
+    expect(misnamed(await refusalLines(join(dir, 'commands.js')))).toEqual([' \t\n\u0001unknown:/private', 'a'.repeat(65) + ':private', 'x'.repeat(80)]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

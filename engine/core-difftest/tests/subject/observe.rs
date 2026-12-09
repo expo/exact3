@@ -301,6 +301,7 @@ fn land(
             }
             exact_core_plan::Due::Queue(i) => ("queue", plan.mutations[i].name),
             exact_core_plan::Due::Timer(i) => ("task", plan.action(plan.timers[i].action).name),
+            exact_core_plan::Due::Poll(i) => ("poll", plan.resources[i].name),
             exact_core_plan::Due::LiveTime => unreachable!(),
         };
         let from = session.core().outcomes().len();

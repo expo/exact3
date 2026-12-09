@@ -34,6 +34,37 @@ function memoryLock() {
   return lock;
 }
 
+// An origin's CacheStorage: named caches of response bodies by request URL. Each hook runs
+// before its operation and may throw, as a browser's cache may refuse.
+function memoryCaches(hooks = {}) {
+  const stores = new Map();
+  const urlOf = (request) => (typeof request === 'string' ? request : request.url);
+  return {
+    async open(name) {
+      await hooks.open?.(name);
+      if (!stores.has(name)) stores.set(name, new Map());
+      const entries = stores.get(name);
+      return {
+        match: async (request) => (entries.has(urlOf(request)) ? new Response(entries.get(urlOf(request))) : undefined),
+        put: async (request, response) => {
+          await hooks.put?.(urlOf(request));
+          entries.set(urlOf(request), new Uint8Array(await response.arrayBuffer()));
+        },
+        keys: async () => {
+          await hooks.keys?.();
+          return [...entries.keys()].map((url) => new Request(url));
+        },
+        delete: async (request) => entries.delete(urlOf(request)),
+      };
+    },
+    size: () => [...stores.values()].reduce((n, entries) => n + entries.size, 0),
+    urls: () => [...stores.values()].flatMap((entries) => [...entries.keys()]).sort(),
+  };
+}
+
+const BLOB_URL = 'https://exact-delivery.invalid/blob/';
+const blobUrls = (bundle) => Object.keys(bundle.blobs).map((digest) => BLOB_URL + digest).sort();
+
 function memoryStorage() {
   const map = new Map();
   return {
@@ -393,6 +424,189 @@ test('a cached blob is verified again before its fetch is skipped', async () => 
   expect(dec.decode(await reader.openAsset('app.html'))).toBe(shared);
 });
 
+test('release blobs are kept in CacheStorage, and a release whose cached blobs are gone is staged again', async () => {
+  const storage = memoryStorage();
+  const release = () => makeRelease({ seq: 2, payloads: { 'app.html': '<h1>v2</h1>' } });
+  globalThis.caches = memoryCaches();
+  try {
+    const staged = await tab(storage, 'tab-0').applySignedBundle(release());
+    expect(Object.values(stored(storage).blobs).map((blob) => blob.cached)).toEqual([11]);
+    expect(globalThis.caches.size()).toBe(1);
+    const reader = tab(storage, 'tab-1');
+    expect((await reader.launch()).sequence).toBe(2);
+    expect(dec.decode(await reader.openAsset('app.html'))).toBe('<h1>v2</h1>');
+    globalThis.caches = memoryCaches();
+    const evicted = await tab(storage, 'tab-2').launch();
+    expect([evicted.kind, evicted.quarantined]).toEqual(['embedded', []]);
+    expect(await tab(storage, 'tab-3').applySignedBundle(release())).toEqual(staged);
+    const again = tab(storage, 'tab-4');
+    expect((await again.launch()).sequence).toBe(2);
+    expect(dec.decode(await again.openAsset('app.html'))).toBe('<h1>v2</h1>');
+  } finally {
+    delete globalThis.caches;
+  }
+});
+
+test('a cache write that carries the clock past expiry is refused before the commit, and its blobs are removed', async () => {
+  const storage = memoryStorage();
+  let now = NOW;
+  globalThis.caches = memoryCaches({
+    put: () => {
+      now = T0 + 2 + 3_600;
+    },
+  });
+  try {
+    const t = tab(storage, 'tab-1', { nowSec: () => now });
+    await expect(t.applySignedBundle(makeRelease({ seq: 2 }))).rejects.toThrow(/metadata expired/);
+    expect(now).toBe(T0 + 2 + 3_600);
+    expect(stored(storage).active).toBeNull();
+    expect(stored(storage).blobs).toEqual({});
+    expect(globalThis.caches.urls()).toEqual([]);
+    now = NOW;
+    expect((await tab(storage, 'tab-2').launch()).kind).toBe('embedded');
+  } finally {
+    delete globalThis.caches;
+  }
+});
+
+test('a cache that refuses to open leaves the blobs inline, and a release that fits still stages and launches', async () => {
+  const storage = memoryStorage();
+  let opens = 0;
+  globalThis.caches = memoryCaches({
+    open: () => {
+      opens += 1;
+      throw new DOMException('the cache is unavailable', 'SecurityError');
+    },
+  });
+  try {
+    const release = makeRelease({ seq: 2, payloads: { 'app.html': '<h1>v2</h1>', 'b.txt': 'b' } });
+    expect((await tab(storage, 'tab-0').applySignedBundle(release)).sequence).toBe(2);
+    expect(Object.values(stored(storage).blobs).sort()).toEqual(Object.values(release.blobs).sort());
+    const reader = tab(storage, 'tab-1');
+    expect((await reader.launch()).sequence).toBe(2);
+    expect(dec.decode(await reader.openAsset('app.html'))).toBe('<h1>v2</h1>');
+    expect((await tab(storage, 'tab-2').applySignedBundle(makeRelease({ seq: 3 }))).sequence).toBe(3);
+    expect((await tab(storage, 'tab-3').launch()).sequence).toBe(3);
+    expect(opens).toBeGreaterThan(0);
+    expect(globalThis.caches.size()).toBe(0);
+  } finally {
+    delete globalThis.caches;
+  }
+});
+
+test('a cache handle opened on probe is reused without reopening on writes, and expiry is rechecked after JSON serialization', async () => {
+  const storage = memoryStorage();
+  let opens = 0;
+  globalThis.caches = memoryCaches({
+    open: () => {
+      opens += 1;
+      if (opens > 1) throw new DOMException('second open refused', 'SecurityError');
+    },
+  });
+  try {
+    const client = tab(storage, 'tab-0');
+    const staged = await client.applySignedBundle(makeRelease({ seq: 2 }));
+    expect(staged.sequence).toBe(2);
+    expect(opens).toBe(1);
+    expect((await client.launch()).sequence).toBe(2);
+    expect(dec.decode(await client.openAsset('app.html'))).toBe('<h1>v2</h1>');
+  } finally {
+    delete globalThis.caches;
+  }
+
+  // Advancing the clock during JSON.stringify before setItem refuses an expired commit.
+  const storage2 = memoryStorage();
+  let now = NOW;
+  const origStringify = JSON.stringify;
+  let activationSets = 0;
+  const origSet = storage2.setItem;
+  storage2.setItem = (k, v) => {
+    if (origStringify && JSON.parse(v).active?.sequence === 2) activationSets += 1;
+    return origSet(k, v);
+  };
+  JSON.stringify = (value, ...rest) => {
+    if (value && typeof value === 'object' && value.active?.sequence === 2) {
+      now = T0 + 2 + 3_600;
+    }
+    return origStringify(value, ...rest);
+  };
+  try {
+    const client = tab(storage2, 'tab-1', { nowSec: () => now });
+    await expect(client.applySignedBundle(makeRelease({ seq: 2 }))).rejects.toThrow(/metadata expired/);
+    expect(activationSets).toBe(0);
+    expect(stored(storage2).active).toBeNull();
+    expect(stored(storage2).blobs).toEqual({});
+  } finally {
+    JSON.stringify = origStringify;
+  }
+});
+
+test('a cache or state write that fails before the commit leaves no new blob in the cache', async () => {
+  const release = makeRelease({ seq: 3, payloads: { 'app.html': '<h1>v3</h1>', 'b.txt': 'b3' } });
+  for (const failing of ['put', 'setItem']) {
+    const storage = memoryStorage();
+    let fail = false;
+    let puts = 0;
+    // The second of the release's two blobs is refused, after the first is written.
+    globalThis.caches = memoryCaches({
+      put: () => {
+        if (fail && failing === 'put' && ++puts === 2) throw new DOMException('full', 'QuotaExceededError');
+      },
+    });
+    try {
+      await tab(storage, 'tab-0').applySignedBundle(makeRelease({ seq: 2 }));
+      const committed = blobUrls(makeRelease({ seq: 2 }));
+      expect(globalThis.caches.urls()).toEqual(committed);
+      const setItem = storage.setItem;
+      storage.setItem = (k, v) => {
+        if (fail && failing === 'setItem' && JSON.parse(v).active?.sequence === 3) {
+          throw new DOMException('full', 'QuotaExceededError');
+        }
+        setItem(k, v);
+      };
+      fail = true;
+      await expect(tab(storage, 'tab-1').applySignedBundle(release)).rejects.toThrow(/full/);
+      expect([failing, puts]).toEqual([failing, failing === 'put' ? 2 : 0]);
+      expect([failing, stored(storage).active.sequence]).toEqual([failing, 2]);
+      expect([failing, globalThis.caches.urls()]).toEqual([failing, committed]);
+      fail = false;
+      expect((await tab(storage, 'tab-2').applySignedBundle(release)).sequence).toBe(3);
+    } finally {
+      delete globalThis.caches;
+    }
+  }
+});
+
+test('a sweep that fails after the commit does not fail the activation, and the next save sweeps', async () => {
+  const storage = memoryStorage();
+  let keysFail = true;
+  globalThis.caches = memoryCaches({
+    keys: () => {
+      if (keysFail) throw new DOMException('the cache is unavailable', 'UnknownError');
+    },
+  });
+  try {
+    const orphan = `${BLOB_URL}${'0'.repeat(64)}`;
+    await (await globalThis.caches.open(`exact.delivery.blobs.v2:${JSON.stringify([DOMAIN, CHANNEL])}`)).put(
+      orphan,
+      new Response('orphan'),
+    );
+    const release = makeRelease({ seq: 2 });
+    expect(await tab(storage, 'tab-0').applySignedBundle(release)).toEqual({
+      sequence: 2,
+      manifest_sha256: stored(storage).active.manifest_sha256,
+    });
+    expect(globalThis.caches.urls()).toEqual([orphan, ...blobUrls(release)].sort());
+    keysFail = false;
+    const reader = tab(storage, 'tab-1');
+    expect((await reader.launch()).sequence).toBe(2);
+    expect(dec.decode(await reader.openAsset('app.html'))).toBe('<h1>v2</h1>');
+    expect(globalThis.caches.urls()).toEqual(blobUrls(release));
+  } finally {
+    delete globalThis.caches;
+  }
+});
+
 test('activation re-checks every signed expiry and the time floor on a fresh clock', async () => {
   for (const [later, refusal] of [
     [NOW + 3_000, /metadata expired/],
@@ -591,7 +805,8 @@ test('a page hidden after crash evidence leaves the attempt open, and the next l
   expect((await second.launch()).sequence).toBe(2);
   const win = fakeWindow();
   const boot = delivery.watchBoot(second, win, { onError: () => {} });
-  await second.markFirstPixel(100);
+  // The window's events read the page's own clock, so first pixel is marked on it too.
+  await second.markFirstPixel();
   await win.fire('error');
   await win.fire('pagehide');
   expect(stored(storage).pending.crashed).toBe(true);
@@ -894,6 +1109,64 @@ test('the page boot runs its embedded build, arms no staged attempt, and reports
     globalThis.fetch = saved.fetch;
     globalThis.window = saved.window;
     globalThis.requestAnimationFrame = saved.raf;
+  }
+});
+
+test('a page whose migrated release lost its cached blobs fetches it from the origin again and launches it', async () => {
+  const storage = memoryStorage();
+  const saved = {
+    fetch: globalThis.fetch,
+    window: globalThis.window,
+    raf: globalThis.requestAnimationFrame,
+    now: Date.now,
+  };
+  globalThis.caches = memoryCaches();
+  try {
+    const t = tab(storage, 'tab-u', { hasBootLease: () => false });
+    await t.applySignedBundle(makeRelease({ seq: 4, schema: { min_read: 1, max_read: 2, writes: 1 } }));
+    await bootHealthy(storage, 'tab-4');
+    const release = makeRelease({ seq: 5, schema: { min_read: 1, max_read: 2, writes: 2 } });
+    await t.applySignedBundle(release);
+    expect((await tab(storage, 'tab-5').launch()).sequence).toBe(5);
+    expect([stored(storage).persistedSchema, stored(storage).fallback.sequence]).toEqual([2, 4]);
+    expect(Object.values(stored(storage).blobs).filter((blob) => blob.cached === undefined)).toEqual([]);
+    // The browser drops the origin's CacheStorage: neither release is intact, and the embedded
+    // build cannot read the migrated state.
+    globalThis.caches = memoryCaches();
+    await expect(tab(storage, 'tab-6').launch({ renders: false })).rejects.toThrow(/lost its cached blobs/);
+    expect(stored(storage).active.sequence).toBe(5);
+
+    const { blobs, ...metadata } = release;
+    const fetched = [];
+    globalThis.window = { localStorage: storage, addEventListener() {} };
+    globalThis.requestAnimationFrame = () => {};
+    Date.now = () => NOW * 1_000;
+    globalThis.fetch = async (url) => {
+      fetched.push(url);
+      if (url === './delivery.json') return { ok: true, json: async () => bootstrapFor() };
+      if (url === 'https://updates.example/update.json') return new Response(JSON.stringify(metadata));
+      const digest = url.slice('https://updates.example/blobs/'.length);
+      if (blobs[digest]) return new Response(Buffer.from(blobs[digest], 'base64'));
+      return new Response('', { status: 404 });
+    };
+    const handle = await delivery.bootBrowserDelivery(
+      { getAttribute: () => './delivery.json' },
+      { lock: storage.lock },
+    );
+    expect([handle.launched.kind, handle.launched.selected.sequence]).toEqual(['embedded', 5]);
+    expect(fetched.sort()).toEqual(
+      ['./delivery.json', 'https://updates.example/update.json', ...Object.keys(blobs).map((d) => `https://updates.example/blobs/${d}`)].sort(),
+    );
+    Date.now = saved.now;
+    const reader = tab(storage, 'tab-7');
+    expect((await reader.launch()).sequence).toBe(5);
+    expect(dec.decode(await reader.openAsset('app.html'))).toBe('<h1>v5</h1>');
+  } finally {
+    globalThis.fetch = saved.fetch;
+    globalThis.window = saved.window;
+    globalThis.requestAnimationFrame = saved.raf;
+    Date.now = saved.now;
+    delete globalThis.caches;
   }
 });
 

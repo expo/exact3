@@ -163,7 +163,6 @@ fn hello_device_links_no_request_or_transport() -> Result<()> {
         sequence.executable_bytes
     );
 
-    // The independent direct-call mutation is retained in request-reach.patch.
     no_requests(&inventory).map_err(Into::into)
 }
 

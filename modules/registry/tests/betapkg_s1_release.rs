@@ -77,23 +77,41 @@ fn build_release_library(source: &Source<'_>, library: &str, dir: &Path) -> Buil
             .arg("--manifest-path")
             .arg(manifest),
     };
-    let status = command
+    command
         .args(["--crate-type", "cdylib", "--target-dir"])
         .arg(dir)
+        .arg("--message-format=json-render-diagnostics")
         .args(["--", "-C", &map_arg])
-        .env("CARGO_INCREMENTAL", "0")
-        .status()
-        .expect("cargo");
-    assert!(status.success(), "building {library} failed");
+        .env("CARGO_INCREMENTAL", "0");
     let ext = if cfg!(target_os = "macos") {
         "dylib"
     } else {
         "so"
     };
     Built {
-        artifact: dir.join("release").join(format!("lib{library}.{ext}")),
+        artifact: reported_artifact(&mut command, library, ext).unwrap(),
         map,
     }
+}
+
+/// Runs the Cargo build `command`, which reports its products as JSON messages, and returns
+/// the `.ext` file Cargo reports for the library target `library`.
+fn reported_artifact(command: &mut Command, library: &str, ext: &str) -> Result<PathBuf, String> {
+    let out = command
+        .stderr(std::process::Stdio::inherit())
+        .output()
+        .expect("cargo");
+    if !out.status.success() {
+        return Err(format!("building {library} failed"));
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|row| row["reason"] == "compiler-artifact" && row["target"]["name"] == library)
+        .flat_map(|row| row["filenames"].as_array().cloned().unwrap_or_default())
+        .filter_map(|file| file.as_str().map(PathBuf::from))
+        .find(|file| file.extension().is_some_and(|e| e == ext))
+        .ok_or_else(|| format!("Cargo reported no .{ext} file for {library}"))
 }
 
 /// Every symbol `nm` reads from the artifact as built (stripped by the release profile).
@@ -376,21 +394,18 @@ const CLIPBOARD_JNI: &[&str] = &[
 fn clipboard_jni_defined(target: &str) -> Result<(), String> {
     let dir = scratch("betapkg-s1-jni").join(target);
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-    let status = Command::new(cargo)
-        .args(["rustc", "--locked", "--release", "--lib", "-p"])
-        .args(["exact-pkg-clipboard", "--crate-type", "staticlib"])
-        .args(["--target", target, "--target-dir"])
-        .arg(&dir)
-        .env("CARGO_INCREMENTAL", "0")
-        .status()
-        .expect("cargo");
-    if !status.success() {
-        return Err(format!("building for {target} failed"));
-    }
-    let archive = dir
-        .join(target)
-        .join("release")
-        .join("libexact_pkg_clipboard.a");
+    let archive = reported_artifact(
+        Command::new(cargo)
+            .args(["rustc", "--locked", "--release", "--lib", "-p"])
+            .args(["exact-pkg-clipboard", "--crate-type", "staticlib"])
+            .args(["--target", target, "--target-dir"])
+            .arg(&dir)
+            .arg("--message-format=json-render-diagnostics")
+            .env("CARGO_INCREMENTAL", "0"),
+        "exact_pkg_clipboard",
+        "a",
+    )
+    .map_err(|e| format!("building for {target} failed: {e}"))?;
     let out = Command::new("nm")
         .args(["--defined-only", "--extern-only"])
         .arg(&archive)

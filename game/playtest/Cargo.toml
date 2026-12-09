@@ -9,11 +9,12 @@ publish = false
 [dependencies]
 exact-game-core.workspace = true
 exact-game-data.workspace = true
+exact-game-id-pass.workspace = true
+exact-game-replay.workspace = true
 
 [dev-dependencies]
 exact-game-2d.workspace = true
 exact-game-audio.workspace = true
-exact-game-id-pass.workspace = true
 exact-game-render-core.workspace = true
 exact-game-scenario.workspace = true
 exact-gpu-device.workspace = true

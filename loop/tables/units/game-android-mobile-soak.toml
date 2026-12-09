@@ -1,0 +1,7 @@
+check = "cargo test --manifest-path game/Cargo.toml -p exact-game-android --test mobile_soak"
+builds = "Cargo compiles the hostless 300-frame mobile lifecycle soak test in exact-game-android."
+exclusive = ["build-directory"]
+gate = false
+hourly_seconds = 10
+paths = ["game/android/tests/mobile_soak.rs", "game/android/tests/support/mobile_soak.rs", "game/android/src", "game/hosted/src"]
+reason = "Run the exact shared 300-frame hostless mobile lifecycle soak through exact-game-android and assert the bit-identical pinned world hash as exact-apple-world plus W1 seeded faults."

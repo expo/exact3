@@ -3,10 +3,10 @@
 //! A child's data `resource`s and `mutation`s are lifted into the root, a
 //! row of each for each use, renamed apart as its states are (`feed#3`), so
 //! two uses of one component never share a request, an answer or a pending
-//! send. A resource whose use sits under `if` arms is gated on what shows
-//! them: hiding an arm unmounts the instance and lets its request go, and a
-//! reply to a request let go lands nowhere; showing the arm again asks
-//! afresh. A mutation is lifted only where its use is never unmounted,
+//! send. A resource whose use sits under `if` arms or view `match` arms is
+//! gated on what shows them: hiding an arm unmounts the instance and lets
+//! its request go, and a reply to a request let go lands nowhere; showing
+//! the arm again asks afresh. A mutation is lifted only where its use is never unmounted,
 //! outside every region arm, so the session owns its sends as it owns the
 //! root's. Every other placement is refused by name.
 //!
@@ -31,8 +31,9 @@ pub(super) fn names(c: &Component, n: u32) -> BTreeMap<String, String> {
 }
 
 /// What shows the current site, read in the root's scope: `Some(None)`
-/// outside every region arm, `Some(Some(gate))` under `if` arms only, and
-/// `None` under a row, a `match` arm or a tab panel.
+/// outside every region arm, `Some(Some(gate))` under `if` and view `match`
+/// arms only, and `None` under a row, an optional `match` arm or a tab
+/// panel.
 fn placement(ctx: &Ctx<'_>, span: crate::Span) -> Option<Option<Expr>> {
     ctx.gates
         .iter()
@@ -75,7 +76,7 @@ pub(super) fn lift(
         ctx.refuse(
             "syntax-child-request-place",
             format!(
-                "`{name}` owns a request (a `resource` or `mutation`), and this use sits in a `for` row, a `match` arm or a tab panel, whose instances no root row can own yet: use `{name}` outside them or under an `if`, or declare the request in the root and pass its value and the actions that send it as props"
+                "`{name}` owns a request (a `resource` or `mutation`), and this use sits in a `for` row, an optional `match` arm or a tab panel, whose instances no root row can own yet: use `{name}` outside them or under an `if` or a view `match` arm, or declare the request in the root and pass its value and the actions that send it as props"
             ),
             span,
         );
@@ -85,20 +86,21 @@ pub(super) fn lift(
         ctx.refuse(
             "syntax-child-request-place",
             format!(
-                "`{name}` owns mutation `{}`, and this use sits under an `if`, which unmounts it while a send may be out: use `{name}` outside every `if`, `for` and `match`, or declare the mutation in the root and pass `{name}` the action that sends it",
+                "`{name}` owns mutation `{}`, and this use sits under an `if` or a `match` arm, which unmounts it while a send may be out: use `{name}` outside every `if`, `for` and `match`, or declare the mutation in the root and pass `{name}` the action that sends it",
                 m.name
             ),
             span,
         );
         return Vec::new();
     }
-    // A state an arm instance owns has no value at the root, where a
-    // resource's arguments and gate are read.
+    // A state an arm instance owns, and a name a `match` arm binds, has no
+    // value at the root, where a resource's arguments and gate are read.
     let mut framed: BTreeSet<String> = ctx
         .extra_states
         .iter()
         .filter(|(_, owner, _)| matches!(owner, Owner::Arm { .. }))
         .map(|(b, _, _)| b.name.clone())
+        .chain(ctx.binders.iter().cloned())
         .collect();
     if shown.is_some() {
         framed.extend(c.states.iter().map(|s| lifted(&s.name, n)));
@@ -133,7 +135,7 @@ pub(super) fn lift(
             ctx.refuse(
                 "syntax-child-request-state",
                 format!(
-                    "`{name}`'s resource `{}` reads state `{state}`, which this use's arm owns and the root cannot read: pass the value as a prop from a component outside the arm, or use `{name}` outside every region",
+                    "`{name}`'s resource `{}` reads `{state}`, which this use's arm owns or binds and the root cannot read: pass the value as a prop from a component outside the arm, or use `{name}` outside every region",
                     r.name
                 ),
                 r.span,

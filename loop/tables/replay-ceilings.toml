@@ -110,6 +110,13 @@ grow = [
   [1, "The Apple sign-in unit's blocking row and its two hourly macOS rows extend the cold replay to 18,196.1 s."],
   [77, "Add core-no-std-ios-check and game-baked-shaders-check hourly cfg-matrix units (LLP 1224.000 D1)."],
   [5, "Add android-hybrid-images hourly unit exercising exact_canvas_images symbol and forma tests (LLP 1224.000 D2)."],
+  [-14281, "Linux runs the rows that declare it, exhaustive sweeps and the WebKit store leg run daily, and the native parts and store browser rows are split, so each host's cold replay is at most 3,998 s: macOS 3,592.9 s and Linux 3,997.3 s."],
+  [183, "The browser delivery journey, with its seeds, queues on the browser resource after the other browser rows."],
+  [3, "The browser delivery journey's storage step and fifth seed lengthen its reading to 185.5 s on the critical path."],
+  [-186, "After the browser delivery rows, macOS reads 3,766.0 s and Linux 3,997.3 s; the bound is Linux's."],
+  [-90, "Each web defect runner runs its own engine's store leg, a defect's candidate runs daily under its hourly runner, three exhaustive sweeps run daily, the zero readings are read again and the cost products and refusal costs run hourly: macOS reads 3,907.4 s and Linux 3,226.8 s; the bound is macOS's."],
+  [11, "LLP 1226.004 adds engine-game-id-pass-tests, engine-game-playtest-tests, engine-game-mobile-soak, engine-game-dev-playtest-reload, and game-android-mobile-soak to the shared macOS replay."],
+  [-499, "The iOS Simulator defect runner holds what its candidates hold, the simulator and their caches, and builds in its own target instead of holding the shared build directory: macOS reads 3,408.3 s and Linux 3,226.8 s; the bound is macOS's."],
 ]
 
 [shared_writers]
@@ -251,6 +258,10 @@ grow = [
   [1, "The reusable game/native-ui Contract UI and ibex3 test unit adds one hourly row."],
   [1, "The keyboard Web host row runs the web host's modules and mount under Bun in the working tree."],
   [1, "The clipboard Web vectors row runs under Bun in the working tree."],
+  [-78, "Linux runs the rows that declare it and exhaustive sweeps run daily: macOS holds 186 shared writers and Linux 54."],
+  [1, "The browser delivery journey's preparation builds the delivery test in the shared build directory."],
+  [1, "The core cost products row, a P9 ratchet, runs hourly on macOS again."],
+  [5, "LLP 1226.004 adds five macOS-eligible units holding the game build-directory lock (engine-game-id-pass-tests, engine-game-playtest-tests, engine-game-mobile-soak, engine-game-dev-playtest-reload, and game-android-mobile-soak)."],
 ]
 
 [measured_seconds]
@@ -327,4 +338,6 @@ grow = [
   [1, "The flex share's two hourly rows, its table on wasm32 and the draw's rule removals, beside the starter rows bring the measured cold replay to 11220.585 seconds."],
   [28, "The close's real ten-second wait row and the build it prepares extend the measured cold replay to 11247.534 seconds."],
   [2, "The operation package's generated checks and its web module's row extend the measured cold replay."],
+  [-8671, "Linux runs the rows that declare it and exhaustive sweeps run daily, so each host's measured cold replay is at most 2,580 s: macOS 2,575.7 s and Linux 899.2 s, with 4 s for the measured rows a merge of two branches adds."],
+  [141, "The cost products row, measured at 159.9 s, runs hourly on macOS again: the measured cold replay is 2,716.5 s on macOS and 898.7 s on Linux, with 4 s for the measured rows a merge of two branches adds."],
 ]

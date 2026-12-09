@@ -6,7 +6,6 @@ use exact_core::scene_delta::{StringProperty, TextNode};
 use exact_core::scene_names::{HostRow, NodeNumbers};
 use exact_core::SlotId;
 use exact_core_plan::vocab::NodeType;
-#[cfg(not(exact_core_no_std))]
 use exact_core_plan::vocab::PropId;
 use exact_core_plan::Site;
 #[cfg(not(exact_core_no_std))]
@@ -26,7 +25,9 @@ pub(super) struct Sites<const SELECT: u32> {
     /// Development only: stacking inputs written into, or copied by a clone of, a
     /// retained map.
     pub(super) stacking_written: crate::stacking::Written,
-    plan: exact_core_plan::PlanRef,
+    pub(super) plan: exact_core_plan::PlanRef,
+    #[cfg(feature = "development")]
+    unsupported_colours: Vec<(u32, &'static str, String)>,
     pub back_guards: bool,
     #[cfg(exact_canvas_images)]
     pub portable_symbols: bool,
@@ -38,6 +39,8 @@ pub(super) struct Sites<const SELECT: u32> {
     pub submit: bool,
     #[cfg(exact_native)]
     pub field_policy: bool,
+    #[cfg(exact_native)]
+    pub hover: bool,
     #[cfg(exact_native)]
     pub snap: bool,
     #[cfg(exact_native)]
@@ -151,6 +154,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             stacking,
             stacking_written: Default::default(),
             plan: shared.clone(),
+            #[cfg(feature = "development")]
+            unsupported_colours: crate::border::unsupported_colours(plan),
             back_guards: false,
             #[cfg(exact_canvas_images)]
             portable_symbols: false,
@@ -160,7 +165,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             dialogs: SELECT & exact_core_plan::PROPERTY_WORDS != 0
                 && crate::native::needs_dialogs(plan),
             #[cfg(exact_native)]
-            submit: _uses.contains_key("handlers.event.submit"),
+            submit: false,
             #[cfg(exact_native)]
             field_policy: [
                 "handlers.event.submit",
@@ -169,6 +174,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             ]
             .iter()
             .any(|key| _uses.contains_key(*key)),
+            #[cfg(exact_native)]
+            hover: false,
             #[cfg(exact_native)]
             snap: links.native.is_some_and(|n| n.snap.is_some())
                 && (_uses.contains_key("style.scroll_snap_type")
@@ -216,9 +223,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 (ty == NodeType::Control).then_some(UNNAMED_CONTROL)
             };
             exact_scene::kind_of(ty, control)
-                .or_else(|| {
-                    (plan.surface == "terminal" && ty == NodeType::Image).then_some(Kind::Box)
-                })
+                .or_else(|| matches!(ty, NodeType::Image | NodeType::Head).then_some(Kind::Box))
                 .ok_or(missing)?
         };
         #[cfg(exact_core_no_std)]
@@ -252,7 +257,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             } else {
                 Some("Checkbox")
             };
-            exact_scene::kind_of_name(ty.variant_name(), control).ok_or(missing)?
+            exact_scene::kind_of_name(ty.name(), control).ok_or(missing)?
         };
         Ok((kind, s))
     }
@@ -816,6 +821,18 @@ impl<const SELECT: u32> Sites<SELECT> {
         let computed_style = (SELECT & exact_core_plan::STYLED != 0)
             .then(|| core.computed_style(row.id))
             .flatten();
+        #[cfg(feature = "development")]
+        if !self.unsupported_colours.is_empty() {
+            if let Some((_, prop, raw)) = self
+                .unsupported_colours
+                .iter()
+                .find(|(decl, _, _)| *decl == site.declaration)
+            {
+                return Err(format!(
+                    "node {node} has an unsupported colour for {prop} ({raw:?}); add its colour record to the scene"
+                ));
+            }
+        }
         if let Some(style) = computed_style.as_ref() {
             let symbol = cfg!(exact_canvas_images)
                 && row
@@ -878,11 +895,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             });
         let flags = kind.flags() | if rtl { exact_scene::flag::LAYOUTRTL } else { 0 };
         #[cfg(exact_native)]
-        let flags = if self.field_policy && flags & exact_scene::flag::EDITABLE != 0 {
-            flags | crate::submit::field_flags(&self.plan, site)
-        } else {
-            flags
-        };
+        let flags = crate::submit::native_flags(self, site, &row.properties, flags);
         #[cfg(exact_native)]
         let (flags, link_role) = match row
             .properties
@@ -923,7 +936,10 @@ impl<const SELECT: u32> Sites<SELECT> {
         let (flags, mut state) = match (SELECT & exact_core_plan::CARRIED != 0, self.columns) {
             (true, Some(columns)) => {
                 let bits = [exact_scene::flag::FOCUSABLE, exact_scene::flag::DISABLED];
-                let flags = (columns.flags)(&row.properties, flags, bits);
+                let mut flags = (columns.flags)(&row.properties, flags, bits);
+                if row.properties.flag(PropId::Inert as u16) == Some(true) {
+                    flags |= exact_scene::flag::AUTHOREDINERT;
+                }
                 (flags, (columns.state)(&row.properties))
             }
             _ => (flags, (0, 0)),
@@ -1048,6 +1064,12 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         if let Some(text) = fields.text {
             insert(sides, Text::new(node), text);
+        }
+        #[cfg(exact_tier2_text)]
+        if kind == Kind::Text {
+            if let Some(wire) = core.glyph_lines(row.id) {
+                insert(sides, exact_scene::GlyphLines::new(node, 0), wire);
+            }
         }
         if let Some(text) = fields.typography {
             if let Some(font) = text.font {
@@ -1397,6 +1419,8 @@ where
             if self.sites.submit {
                 self.receiver.refused.push(shown.revision);
             }
+            #[cfg(all(exact_native, not(exact_core_no_std)))]
+            self.clear_dialog_flight(shown);
         } else if self.scene.acknowledge(&shown).is_err() {
             return Verdict::OutOfOrder;
         }

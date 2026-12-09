@@ -67,6 +67,15 @@ impl Inline {
         self.queries.len()
     }
 
+    /// Synchronize inline state after a live plan hot-reload so the live tail
+    /// redraws cleanly without clearing terminal scrollback.
+    pub fn on_hot_reload(&mut self, log_node: Option<u32>) {
+        self.log = log_node;
+        self.printed.clear();
+        self.last = None;
+        self.shown = None;
+    }
+
     /// Record a cursor-position answer (`ESC[row;colR`, 1-based) to anchor inline mouse hits.
     pub fn answered<
         C: CallHandler,

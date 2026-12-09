@@ -39,6 +39,58 @@ func exactClipboardSanitize(
   return .success(Array(UnsafeBufferPointer(start: ptr, count: buffer.len)))
 }
 
+/// The plain-text alternative of HTML the shared sanitizer wrote: its text runs, a line break
+/// for each `br` and `hr`, one where a block opens or closes between two texts, and its five
+/// escapes decoded. A literal line break in the text and each `br` stay, trailing or not; a
+/// block's break is written only between texts, and never after a line break. The sanitizer's
+/// output escapes every `<` in text and attribute values, so each `<` here opens a tag. The
+/// scan reads Unicode scalars: a combining mark after `>` or `;` joins it in one `Character` but
+/// never hides it from the scan.
+func exactClipboardPlainText(sanitizedHtml html: String) -> String {
+  let breaks: Set<String> = ["br", "hr"]
+  let blocks: Set<String> = [
+    "p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "li", "tr", "blockquote", "pre", "ul", "ol",
+    "table",
+  ]
+  let escapes: [String: Unicode.Scalar] = [
+    "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&#39;": "'", "&amp;": "&",
+  ]
+  let scalars = Array(html.unicodeScalars)
+  var text = String.UnicodeScalarView()
+  var blockEnded = false
+  func put(_ scalar: Unicode.Scalar) {
+    if blockEnded {
+      text.append("\n")
+      blockEnded = false
+    }
+    text.append(scalar)
+  }
+  var at = 0
+  while at < scalars.count {
+    if scalars[at] == "<", let close = scalars[at...].firstIndex(of: ">") {
+      let inside = scalars[(at + 1)..<close].prefix { $0 != " " }
+      let tag = String(String.UnicodeScalarView(inside))
+      if breaks.contains(tag) {
+        put("\n")
+      } else if blocks.contains(tag.hasPrefix("/") ? String(tag.dropFirst()) : tag),
+        let last = text.last, last != "\n"
+      {
+        blockEnded = true
+      }
+      at = close + 1
+    } else if scalars[at] == "&", let end = scalars[at...].prefix(6).firstIndex(of: ";"),
+      let decoded = escapes[String(String.UnicodeScalarView(scalars[at...end]))]
+    {
+      put(decoded)
+      at = end + 1
+    } else {
+      put(scalars[at])
+      at += 1
+    }
+  }
+  return String(text)
+}
+
 /// A sanitizer refusal, named by the wire code the Rust sanitizer gives it.
 struct ExactClipboardRefusal: Error, Sendable, Equatable {
   let code: String
@@ -57,9 +109,12 @@ public final class ExactClipboardSession: ExactClipboardCoreSlice {
   }
 
   private let lock: OSAllocatedUnfairLock<State>
+  /// The named pasteboard the session reads and writes instead of the general one, if any.
+  private let pasteboardName: String?
 
-  public init() {
+  public init(pasteboardName: String? = nil) {
     self.lock = OSAllocatedUnfairLock(initialState: State())
+    self.pasteboardName = pasteboardName
   }
 
   deinit {
@@ -81,9 +136,11 @@ public final class ExactClipboardSession: ExactClipboardCoreSlice {
     #if os(tvOS)
       throw Self.noPasteboard
     #elseif canImport(UIKit)
-      let text = await MainActor.run { UIPasteboard.general.string }
+      let name = pasteboardName
+      let text = try await MainActor.run { try Self.board(name).string }
     #elseif canImport(AppKit)
-      let text = await MainActor.run { NSPasteboard.general.string(forType: .string) }
+      let name = pasteboardName
+      let text = await MainActor.run { Self.board(name).string(forType: .string) }
     #else
       let text: String? = nil
     #endif
@@ -104,17 +161,21 @@ public final class ExactClipboardSession: ExactClipboardCoreSlice {
     #if os(tvOS)
       throw Self.noPasteboard
     #elseif canImport(UIKit)
-      await MainActor.run { UIPasteboard.general.string = text }
+      let name = pasteboardName
+      try await MainActor.run { try Self.board(name).string = text }
     #elseif canImport(AppKit)
+      let name = pasteboardName
       await MainActor.run {
-        let pasteboard = NSPasteboard.general
+        let pasteboard = Self.board(name)
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
       }
     #endif
   }
 
-  /// Sanitizes through the shared Rust sanitizer and writes the result, answering it.
+  /// Sanitizes through the shared Rust sanitizer and writes the result with its plain-text
+  /// alternative as one pasteboard item, so a plain-text field pastes its text; answers the
+  /// sanitized HTML.
   public func writeHtml(context: CallContext, args: ExactClipboard_WriteHtmlArgs) async throws
     -> String
   {
@@ -135,15 +196,29 @@ public final class ExactClipboardSession: ExactClipboardCoreSlice {
     #if os(tvOS)
       throw Self.noPasteboard
     #elseif canImport(UIKit)
+      let name = pasteboardName
       let data = Data(clean.utf8)
-      await MainActor.run {
-        UIPasteboard.general.setData(data, forPasteboardType: UTType.html.identifier)
+      let plain = exactClipboardPlainText(sanitizedHtml: clean)
+      try await MainActor.run {
+        try Self.board(name).setItems([
+          [UTType.html.identifier: data, UTType.utf8PlainText.identifier: plain]
+        ])
       }
     #elseif canImport(AppKit)
-      await MainActor.run {
-        let pasteboard = NSPasteboard.general
+      let name = pasteboardName
+      let plain = exactClipboardPlainText(sanitizedHtml: clean)
+      try await MainActor.run {
+        // The board is cleared only once the item holds both forms.
+        let item = NSPasteboardItem()
+        guard item.setString(clean, forType: .html), item.setString(plain, forType: .string)
+        else {
+          throw Self.writeFailed("the HTML pasteboard item could not take its HTML and text")
+        }
+        let pasteboard = Self.board(name)
         pasteboard.clearContents()
-        pasteboard.setString(clean, forType: .html)
+        guard pasteboard.writeObjects([item]) else {
+          throw Self.writeFailed("the pasteboard refused the HTML item")
+        }
       }
     #endif
     #if !os(tvOS)
@@ -169,12 +244,14 @@ public final class ExactClipboardSession: ExactClipboardCoreSlice {
     #if os(tvOS)
       throw Self.noPasteboard
     #elseif canImport(UIKit)
-      await MainActor.run {
-        UIPasteboard.general.setData(clean, forPasteboardType: UTType.png.identifier)
+      let name = pasteboardName
+      try await MainActor.run {
+        try Self.board(name).setData(clean, forPasteboardType: UTType.png.identifier)
       }
     #elseif canImport(AppKit)
+      let name = pasteboardName
       await MainActor.run {
-        let pasteboard = NSPasteboard.general
+        let pasteboard = Self.board(name)
         pasteboard.clearContents()
         pasteboard.setData(clean, forType: .png)
       }
@@ -236,8 +313,31 @@ public final class ExactClipboardSession: ExactClipboardCoreSlice {
     }
   }
 
+  #if canImport(UIKit) && !os(tvOS)
+    /// The general pasteboard, or the one named; never the general one in a named one's place.
+    @MainActor
+    private static func board(_ name: String?) throws -> UIPasteboard {
+      guard let name else { return .general }
+      guard let named = UIPasteboard(name: UIPasteboard.Name(name), create: true) else {
+        throw ModuleCallError.custom(
+          code: "PASTEBOARD_UNAVAILABLE", message: "the pasteboard \(name) could not be made")
+      }
+      return named
+    }
+  #elseif canImport(AppKit)
+    /// The general pasteboard, or the one named.
+    @MainActor
+    private static func board(_ name: String?) -> NSPasteboard {
+      name.map { NSPasteboard(name: NSPasteboard.Name($0)) } ?? .general
+    }
+  #endif
+
   private static func tooLarge(_ what: String) -> ModuleCallError {
     .custom(code: "PAYLOAD_TOO_LARGE", message: "\(what) exceeds the 64 MiB cap")
+  }
+
+  private static func writeFailed(_ message: String) -> ModuleCallError {
+    .custom(code: "PASTEBOARD_WRITE_FAILED", message: message)
   }
 
   private static let noPasteboard = ModuleCallError.declaredRefusal(

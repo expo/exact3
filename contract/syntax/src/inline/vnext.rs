@@ -5,7 +5,7 @@
 use super::{
     inline_nodes, map_attr_value, rename_nodes, renamed_locals, subst_expr, Ctx, Instance, Subst,
 };
-use crate::ast::vnext::{MatchPattern, OutcomeSubject, ViewMatchArm};
+use crate::ast::vnext::{EnumMatchArm, MatchPattern, OutcomeSubject, ViewMatchArm};
 use crate::{Attr, Expr, Node, Span, SyntaxError};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -119,6 +119,12 @@ pub(super) fn inline_section(
     Ok(())
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static ARM_GATE_ARMS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(super) static FORCE_ALL_ARM_GATES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn inline_match_arms(
@@ -131,28 +137,93 @@ pub(super) fn inline_match_arms(
     out: &mut Vec<Node>,
 ) -> Result<(), SyntaxError> {
     let tag = ctx.tag();
+    let subject = subst_expr(subject, subst);
+    let outcome = outcome.map(|o| super::subst::subst_outcome_subject(o, subst));
     let inlined_arms = arms
         .iter()
         .enumerate()
         .map(|(i, arm)| {
-            let body = ctx.in_arm(tag, i as u8, None, |ctx| {
+            // Only an arm that can mount an instance has its gate read, so
+            // only its gate, a `match` of every arm, is built.
+            let build_gate = mounts(&arm.body);
+            #[cfg(test)]
+            let build_gate = build_gate || FORCE_ALL_ARM_GATES.with(|f| f.get());
+            let gate = build_gate.then(|| arm_gate(&subject, outcome.as_deref(), arms, i, span));
+            // What an arm binds has no value at the root, where a lifted
+            // resource's arguments and gate are read.
+            let bound = arm.pattern.bindings().iter().filter(|b| *b != "_");
+            let depth = ctx.binders.len();
+            ctx.binders.extend(bound.cloned());
+            let body = ctx.in_arm(tag, i as u8, gate, |ctx| {
                 inline_nodes(&arm.body, subst, ctx)
-            })?;
+            });
+            ctx.binders.truncate(depth);
             Ok(ViewMatchArm {
                 pattern: arm.pattern.clone(),
-                body,
+                body: body?,
                 span: arm.span,
             })
         })
         .collect::<Result<Vec<_>, SyntaxError>>()?;
     out.push(Node::MatchArms {
         tag,
-        subject: subst_expr(subject, subst),
-        outcome: outcome.map(|o| super::subst::subst_outcome_subject(o, subst)),
+        subject,
+        outcome,
         arms: inlined_arms,
         span,
     });
     Ok(())
+}
+
+/// Whether `nodes` can mount a component instance: a use, or a fill whose
+/// nodes the caller gives and which may hold one. Nothing under an arm
+/// without either reads the arm's gate.
+pub(super) fn mounts(nodes: &[Node]) -> bool {
+    nodes.iter().any(|n| {
+        matches!(
+            n,
+            Node::Use { .. } | Node::Children { .. } | Node::Slot { .. }
+        ) || n.child_lists().into_iter().any(mounts)
+    })
+}
+
+/// What shows arm `shown` of a view `match`, read in the root's scope: the
+/// same arms in the same order, binding nothing, true for that arm alone.
+/// The first arm that matches shows, so an earlier arm's subject reads
+/// false, and exhaustiveness is the view's own.
+fn arm_gate(
+    subject: &Expr,
+    outcome: Option<&OutcomeSubject>,
+    arms: &[ViewMatchArm],
+    shown: usize,
+    span: Span,
+) -> Expr {
+    #[cfg(test)]
+    ARM_GATE_ARMS.with(|count| count.set(count.get() + arms.len()));
+    let unbound = |pattern: &MatchPattern| match pattern {
+        MatchPattern::Variant {
+            qualifier,
+            variant,
+            bindings,
+        } => MatchPattern::Variant {
+            qualifier: qualifier.clone(),
+            variant: variant.clone(),
+            bindings: vec!["_".to_owned(); bindings.len()],
+        },
+        other => other.clone(),
+    };
+    Expr::EnumMatch {
+        subject: Box::new(subject.clone()),
+        outcome: outcome.map(|o| Box::new(o.clone())),
+        arms: (arms.iter().enumerate())
+            .map(|(i, arm)| EnumMatchArm {
+                pattern: unbound(&arm.pattern),
+                body: Expr::Bool(i == shown, arm.span),
+                span: arm.span,
+            })
+            .collect(),
+        span,
+    }
 }
 
 #[inline(never)]

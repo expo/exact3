@@ -606,9 +606,31 @@ fn an_entry_without_grants_inherits_its_interfaces_grants() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn a_module_without_operations_applies_its_target_requirements() {
     let app = App::new();
+    workspace_package(
+        &app,
+        "@exact/maps",
+        &json!({
+            "kind": "module-schema",
+            "schemaVersion": 1,
+            "name": "@exact/maps",
+            "operations": [],
+            "shapes": {
+                "Camera": {
+                    "zoom": {"optional": false, "type": "number", "wire": {"kind": "float", "min": 0.0, "max": 24.0}}
+                }
+            },
+            "slices": {"view": {"linkUnit": "fixture_maps_view", "grants": []}},
+            "targetRefusals": {},
+            "targetRequirements": {
+                "android": {"requiredConfigKeys": ["styleUrl"]},
+                "web": {"requiredConfigKeys": ["styleUrl"]}
+            }
+        }),
+    );
     app.write(
         "app.contract",
         "use Camera from \"@exact/maps\"\ncomponent App\n  view\n    text \"Map\"\n",

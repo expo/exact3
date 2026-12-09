@@ -7,34 +7,70 @@ use exact_plan::Value;
 /// What a secure field's typed value is recorded as.
 const MASKED: &str = "•••";
 
-/// An event the core takes no input for is refused when it is posted, before its payload
-/// is queued or read, and a wrapped event is refused as the event it wraps. A key or hover,
-/// which no admitted plan receives, gets the verdict the current engine gives such input
-/// with no receiver selected, at any length (`native.untaken-input` in the awaited record).
-pub(super) fn refused_at_posting(event: &Event) -> Option<Verdict> {
-    match event {
-        Event::Shown { input, .. } => refused_at_posting(input),
-        #[cfg(exact_native)]
-        Event::Native {
-            kind:
-                exact_scene::NativeEvent::Key
-                | exact_scene::NativeEvent::HoverEnter
-                | exact_scene::NativeEvent::HoverLeave,
-            ..
-        } => Some(Verdict::WrongSession),
-        #[cfg(exact_native)]
-        Event::Native {
-            kind: exact_scene::NativeEvent::ReorderDrop,
-            value,
-            ..
-        } if exact_scene::parse_reorder_drop_payload(value).is_none() => Some(Verdict::AppRefused),
-        #[cfg(exact_native)]
-        Event::Submit { .. } => Some(Verdict::AppRefused),
-        _ => None,
+/// Check key payload length when the native key receiver is installed.
+#[cfg(exact_native)]
+fn check_key_bytes(kind: exact_scene::NativeEvent, len: usize) -> Result<(), &'static str> {
+    if kind == exact_scene::NativeEvent::Key && len > MAX_NATIVE_KEY_BYTES {
+        return Err("key input exceeds 256 UTF-8 bytes; send one keyboard record");
     }
+    Ok(())
+}
+
+/// Parse the wire keyboard record (`chord[\ncode\nrepeat[\nisComposing]]`).
+#[cfg(exact_native)]
+fn parse_keyboard_event(payload: &str) -> Option<(String, Value)> {
+    let mut lines = payload.split('\n');
+    let chord = lines.next()?;
+    let (mut shift, mut ctrl, mut alt, mut meta) = (false, false, false, false);
+    let mut rest = chord;
+    while let Some((name, key)) = rest.split_once('+').filter(|(_, key)| !key.is_empty()) {
+        match name {
+            "Shift" => shift = true,
+            "Control" => ctrl = true,
+            "Alt" => alt = true,
+            "Meta" => meta = true,
+            _ => break,
+        }
+        rest = key;
+    }
+    if rest.is_empty() {
+        return None;
+    }
+    let key = rest.to_owned();
+    let (mut code, mut repeat, mut is_composing) = (String::new(), false, false);
+    if let Some(c) = lines.next() {
+        if !c.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            return None;
+        }
+        code = c.to_owned();
+        let flag = |line: Option<&str>| match line? {
+            "true" => Some(true),
+            "false" => Some(false),
+            _ => None,
+        };
+        repeat = flag(lines.next())?;
+        if let Some(comp) = lines.next() {
+            is_composing = flag(Some(comp))?;
+        }
+        if lines.next().is_some() {
+            return None;
+        }
+    }
+    let record = Value::record(vec![
+        Value::str(&key),
+        Value::Bool(shift),
+        Value::Bool(ctrl),
+        Value::Bool(alt),
+        Value::Bool(meta),
+        Value::str(&code),
+        Value::Bool(repeat),
+        Value::Bool(is_composing),
+    ]);
+    Some((key, record))
 }
 
 /// Clear a secure field's captured value from the recorded cause and its turn's writes.
+#[cfg(exact_native)]
 pub(super) fn mask(event: &mut Event, writes: &mut [Write]) {
     match event {
         Event::Text { text, .. } => text.clear(),
@@ -58,7 +94,86 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     Self: DataPath,
 {
+    pub(super) fn refused_at_posting(&self, event: &Event) -> Option<Verdict> {
+        match event {
+            Event::Shown { input, .. } => self.refused_at_posting(input),
+            #[cfg(exact_native)]
+            Event::Native {
+                kind: exact_scene::NativeEvent::Key,
+                value,
+                ..
+            } => {
+                if !self.key_receiver_installed {
+                    Some(Verdict::WrongSession)
+                } else if value.len() > MAX_NATIVE_KEY_BYTES {
+                    Some(Verdict::AppRefused)
+                } else {
+                    None
+                }
+            }
+            #[cfg(exact_native)]
+            Event::Native {
+                kind: exact_scene::NativeEvent::HoverEnter | exact_scene::NativeEvent::HoverLeave,
+                ..
+            } if !self.sites.hover => Some(Verdict::WrongSession),
+            #[cfg(exact_native)]
+            Event::Native {
+                kind: exact_scene::NativeEvent::ReorderDrop,
+                value,
+                ..
+            } if exact_scene::parse_reorder_drop_payload(value).is_none() => {
+                Some(Verdict::AppRefused)
+            }
+            #[cfg(exact_native)]
+            Event::Submit { .. } => Some(Verdict::AppRefused),
+            _ => None,
+        }
+    }
+
+    pub(super) fn is_secure_slot(
+        &self,
+        session: &Session<DATA, SELECT>,
+        id: exact_core::SlotId,
+        site: exact_core_plan::Site,
+    ) -> bool {
+        let row = session.reader().get(id);
+        let textarea = row.as_ref().is_some_and(|row| {
+            row.properties
+                .string(exact_core::scene_delta::StringProperty::SemanticTag)
+                .is_some_and(|tag| tag == "textarea")
+        }) || (site.declaration != exact_core_plan::lists::VIEW
+            && self
+                .plan
+                .node(exact_plan::NodesId(site.declaration))
+                .bindings
+                .iter()
+                .any(|b_id| {
+                    let b = self.plan.binding(b_id);
+                    b.kind == exact_plan::BindingKind::Prop
+                        && b.id == exact_core_plan::vocab::PropId::SemanticTag as u16
+                        && exact_core_plan::literal_value(&self.plan, &b)
+                            .is_some_and(|v| v.as_str() == Some("textarea"))
+                }));
+        if textarea {
+            return false;
+        }
+        if let Some(dynamic) = row.and_then(|row| {
+            row.properties.carried().and_then(|set| {
+                match set.get(exact_core_plan::vocab::PropId::Type as u16) {
+                    Some(exact_core::scene_delta::columns::Value::Str(text)) => {
+                        text.try_string().ok()
+                    }
+                    _ => None,
+                }
+            })
+        }) {
+            return secure(Some(&dynamic));
+        }
+        secure(self.sites.control(site))
+    }
+
     /// The event types into a password field.
+    #[cfg(exact_native)]
     pub(super) fn secure(&self, event: &Event) -> bool {
         let node = match event {
             Event::Text { node, .. } => *node,
@@ -90,8 +205,8 @@ where
             return false;
         };
         let id = self.numbers.resolve(&session.reader(), node);
-        id.and_then(|id| self.sites.site(session.core(), id))
-            .is_some_and(|(_, site)| secure(self.sites.control(site)))
+        id.and_then(|id| self.sites.site(session.core(), id).map(|(_, s)| (id, s)))
+            .is_some_and(|(id, site)| self.is_secure_slot(session, id, site))
     }
 
     /// Each text and input value in the node's subtree, in displayed order. A text node
@@ -105,7 +220,7 @@ where
             .shown_texts(root, |id| match self.sites.site(session.core(), id) {
                 Some((Kind::Text, _)) => session.role(id)?.0.then_some(TextQuery::Text),
                 Some((Kind::Field, site)) => Some(TextQuery::Field {
-                    mask: secure(self.sites.control(site)).then_some(MASKED),
+                    mask: self.is_secure_slot(session, id, site).then_some(MASKED),
                 }),
                 Some((Kind::Progress, _)) => Some(TextQuery::Field { mask: None }),
                 _ => None,
@@ -194,6 +309,20 @@ where
                 let Some(id) = self.numbers.resolve(&session.reader(), *node) else {
                     return Verdict::CommitRefused;
                 };
+                if SELECT & exact_core_plan::CARRIED != 0 {
+                    let reader = session.reader();
+                    let inert = exact_core_plan::vocab::PropId::Inert as u16;
+                    if reader
+                        .ancestor(id, |a| {
+                            reader
+                                .get(a)
+                                .is_some_and(|r| r.properties.flag(inert) == Some(true))
+                        })
+                        .is_some()
+                    {
+                        return Verdict::Dropped;
+                    }
+                }
                 let (kind, payload) = if let Event::Text { text, .. } = event {
                     let kind = Input;
                     #[cfg(exact_native)]
@@ -229,6 +358,10 @@ where
                 self.deliver_action(id, kind, payload, writes)
             }
             Event::Back if self.plan.router.is_none() => Verdict::Accepted,
+            #[cfg(all(exact_native, not(exact_core_no_std)))]
+            Event::Back if self.dialogs.selected && self.dialogs.back => {
+                self.dispatch_dialog_back(writes)
+            }
             Event::Back => self.back(writes),
             Event::DismissModal { .. } if self.plan.router.is_none() => Verdict::Accepted,
             Event::DismissModal { modal_root_visit } => {
@@ -259,7 +392,7 @@ where
                 value,
                 ..
             } => {
-                let Some(id) = self.navigable(*target) else {
+                let Some(id) = self.live_native_slot(*target, true) else {
                     return Verdict::Dropped;
                 };
                 let session = self.session.as_ref().expect("displayed document");
@@ -344,7 +477,9 @@ where
                 value,
                 ..
             } => {
-                let Some((event_kind, args)) = parse_core_gesture_commit(*kind, value) else {
+                let Some((event_kind, args)) =
+                    gesture_commit::parse_core_gesture_commit(*kind, value)
+                else {
                     return Verdict::AppRefused;
                 };
                 let Some(id) = session.shown_target(&self.numbers, target.node, target.generation)
@@ -359,11 +494,86 @@ where
             #[cfg(exact_native)]
             Event::Native {
                 target,
+                kind: exact_scene::NativeEvent::Key,
+                value,
+                ..
+            } => {
+                if !self.key_receiver_installed {
+                    return Verdict::AppRefused;
+                }
+                let Some(id) = self.live_native_slot(*target, true) else {
+                    return Verdict::Dropped;
+                };
+                let is_field = self.session.as_ref().is_some_and(|s| {
+                    self.sites.site(s.core(), id).is_some_and(|(_, site)| {
+                        site.node_type == exact_core_plan::vocab::NodeType::TextInput as u8
+                    })
+                });
+                let handler = self
+                    .session
+                    .as_ref()
+                    .and_then(|s| s.handler(id, exact_plan::EventKind::Key));
+                let Some(handler_id) = handler.filter(|_| is_field) else {
+                    return Verdict::Dropped;
+                };
+                let Some((key, record)) = parse_keyboard_event(value) else {
+                    return Verdict::AppRefused;
+                };
+                value.clear();
+                let wants_record = self
+                    .plan
+                    .action(handler_id)
+                    .params
+                    .iter()
+                    .next()
+                    .is_some_and(|p| {
+                        self.plan.type_(self.plan.param(p).ty).kind == exact_plan::TypeKind::Record
+                    });
+                let payload = if wants_record {
+                    record
+                } else {
+                    Value::str(&key)
+                };
+                self.deliver_action(id, exact_plan::EventKind::Key, Some(payload), writes)
+            }
+            #[cfg(exact_native)]
+            Event::Native {
+                target,
+                kind:
+                    kind @ (exact_scene::NativeEvent::HoverEnter | exact_scene::NativeEvent::HoverLeave),
+                ..
+            } => {
+                if !self.sites.hover {
+                    return Verdict::AppRefused;
+                }
+                let Some(id) = self.live_native_slot(*target, true) else {
+                    return Verdict::Dropped;
+                };
+                if self
+                    .session
+                    .as_ref()
+                    .and_then(|s| s.handler(id, exact_plan::EventKind::Hover))
+                    .is_none()
+                {
+                    return Verdict::Dropped;
+                }
+                let entered = *kind == exact_scene::NativeEvent::HoverEnter;
+                self.deliver_action(
+                    id,
+                    exact_plan::EventKind::Hover,
+                    Some(Value::Bool(entered)),
+                    writes,
+                )
+            }
+            #[cfg(exact_native)]
+            Event::Native {
+                target,
                 kind: exact_scene::NativeEvent::ReorderDrop,
                 value,
                 ..
             } => self.dispatch_native_reorder_drop(*target, value, writes),
             #[cfg(exact_native)]
+            #[allow(unreachable_patterns)]
             Event::Native { .. } => Verdict::Dropped,
             #[cfg(exact_native)]
             Event::Submit { .. } => Verdict::AppRefused,
@@ -393,17 +603,35 @@ where
             Err(error) => {
                 self.refused.push((
                     self.forgotten + self.turns.len() as u64,
-                    refusal::Reason::Action(ActionRefusal {
-                        action: session.handler(id, kind),
-                        retry: false,
+                    refusal::Reason::Action(ActionRefusal::new(
+                        session.handler(id, kind),
                         error,
-                    }),
+                        false,
+                    )),
                 ));
                 return Verdict::CommitRefused;
             }
         };
         let mut did_route_change = false;
+        #[cfg(all(
+            feature = "development",
+            not(exact_core_no_std),
+            not(exact_core_product)
+        ))]
+        let start_write = writes.len();
+        #[cfg(all(
+            feature = "development",
+            not(exact_core_no_std),
+            not(exact_core_product)
+        ))]
+        let mut write_pcs = Vec::with_capacity(changed.len());
         for slot in changed {
+            #[cfg(all(
+                feature = "development",
+                not(exact_core_no_std),
+                not(exact_core_product)
+            ))]
+            write_pcs.push(session.last_write_pc(slot));
             writes.push(journal::write(
                 &self.plan,
                 slot,
@@ -427,7 +655,24 @@ where
         let (did_reset, opened_windows) =
             Self::collect_window_commit(session, self.webpage_origin.as_deref());
         let surface_messages = Self::collect_surface_messages(session);
+        if const { SELECT & exact_core_plan::WINDOWS != 0 } {
+            for args in session.drain_named_commands("scrollIntoView") {
+                if args.len() == 7 {
+                    if let Some(list_id) = args[0].as_str() {
+                        let _ = session.seek_window_by_id(list_id, &args[1]);
+                    }
+                }
+            }
+        }
         self.publication.changed(false);
+        #[cfg(all(exact_native, not(exact_core_no_std)))]
+        self.collect_dialog_commands();
+        #[cfg(all(
+            feature = "development",
+            not(exact_core_no_std),
+            not(exact_core_product)
+        ))]
+        self.attach_write_sources(&mut writes[start_write..], &write_pcs);
         self.apply_window_commit(did_route_change, did_reset, opened_windows);
         self.surface_messages.extend(surface_messages);
         Verdict::Accepted
@@ -441,14 +686,8 @@ where
         request: u64,
         writes: &mut Vec<Write>,
     ) -> Verdict {
-        let id = if kind == exact_scene::NativeEvent::Activate {
-            self.displayed(target, |scene, t| {
-                t.revision != 0 && scene.accepts_target(t)
-            })
-        } else {
-            self.navigable(target)
-        };
-        let Some(id) = id else {
+        let Some(id) = self.live_native_slot(target, kind == exact_scene::NativeEvent::Activate)
+        else {
             return Verdict::Dropped;
         };
         let (verdict, allowed) = match kind {
@@ -525,6 +764,8 @@ where
         payload: Option<Value>,
         writes: &mut Vec<Write>,
     ) -> Verdict {
+        #[cfg(not(exact_core_no_std))]
+        self.sync_geometry_frames();
         let sample = self.sample_turn_clock();
         let session = self.session.as_mut().expect("mounted target");
         let changed = match session.dispatch_at(id, kind, payload, sample) {
@@ -532,17 +773,35 @@ where
             Err(error) => {
                 self.refused.push((
                     self.forgotten + self.turns.len() as u64,
-                    refusal::Reason::Action(ActionRefusal {
-                        action: session.handler(id, kind),
-                        retry: false,
+                    refusal::Reason::Action(ActionRefusal::new(
+                        session.handler(id, kind),
                         error,
-                    }),
+                        false,
+                    )),
                 ));
                 return Verdict::CommitRefused;
             }
         };
         let mut did_route_change = false;
+        #[cfg(all(
+            feature = "development",
+            not(exact_core_no_std),
+            not(exact_core_product)
+        ))]
+        let start_write = writes.len();
+        #[cfg(all(
+            feature = "development",
+            not(exact_core_no_std),
+            not(exact_core_product)
+        ))]
+        let mut write_pcs = Vec::with_capacity(changed.len());
         for slot in changed {
+            #[cfg(all(
+                feature = "development",
+                not(exact_core_no_std),
+                not(exact_core_product)
+            ))]
+            write_pcs.push(session.last_write_pc(slot));
             writes.push(journal::write(
                 &self.plan,
                 slot,
@@ -566,7 +825,24 @@ where
         let (did_reset, opened_windows) =
             Self::collect_window_commit(session, self.webpage_origin.as_deref());
         let surface_messages = Self::collect_surface_messages(session);
+        if const { SELECT & exact_core_plan::WINDOWS != 0 } {
+            for args in session.drain_named_commands("scrollIntoView") {
+                if args.len() == 7 {
+                    if let Some(list_id) = args[0].as_str() {
+                        let _ = session.seek_window_by_id(list_id, &args[1]);
+                    }
+                }
+            }
+        }
         self.publication.changed(false);
+        #[cfg(all(exact_native, not(exact_core_no_std)))]
+        self.collect_dialog_commands();
+        #[cfg(all(
+            feature = "development",
+            not(exact_core_no_std),
+            not(exact_core_product)
+        ))]
+        self.attach_write_sources(&mut writes[start_write..], &write_pcs);
         self.apply_window_commit(did_route_change, did_reset, opened_windows);
         self.surface_messages.extend(surface_messages);
         Verdict::Accepted
@@ -724,10 +1000,33 @@ where
     }
 
     #[cfg(exact_native)]
+    pub fn install_field_policy(&mut self) {
+        self.sites.field_policy = true;
+    }
+
+    #[cfg(exact_native)]
+    pub fn install_field_submit(&mut self) {
+        self.sites.submit = true;
+    }
+
+    #[cfg(exact_native)]
+    pub fn install_key_receiver(&mut self) {
+        self.key_receiver_installed = true;
+    }
+
+    #[cfg(exact_native)]
+    pub fn install_hover_receiver(&mut self) {
+        self.sites.hover = true;
+    }
+
+    #[cfg(exact_native)]
+    pub fn install_gesture_receiver(&mut self) {}
+
+    #[cfg(exact_native)]
     pub fn key_payload_bound(
         &self,
     ) -> Option<fn(exact_scene::NativeEvent, usize) -> Result<(), &'static str>> {
-        None
+        self.key_receiver_installed.then_some(check_key_bytes)
     }
 
     #[cfg(exact_native)]
@@ -767,6 +1066,18 @@ where
         }
         if session.set_intrinsic_size(id, size).is_err() {
             return Verdict::AppRefused;
+        }
+        #[cfg(not(exact_core_no_std))]
+        {
+            match size {
+                Some(dim) => {
+                    self.image_intrinsics
+                        .insert((node, id.generation), Some(dim));
+                }
+                None => {
+                    self.image_intrinsics.remove(&(node, id.generation));
+                }
+            }
         }
         self.publication.changed(false);
         Verdict::Accepted
@@ -852,10 +1163,46 @@ where
                 return self.scroll_window(id, motion, at.clamp(0., maximum), writes);
             }
         }
-        let (offset, maximum) = self
-            .numbers
-            .scroll(session.core(), id, apply)
-            .ok_or(Verdict::AppRefused)?;
+        let core = session.core();
+        let port = core.scroll_port(id).ok_or(Verdict::AppRefused)?;
+        let style = core.computed_style(id);
+        let horizontal = style.as_ref().is_some_and(|s| {
+            matches!(s.display, exact_core::style_ir::Display::Flex)
+                && matches!(s.flex_direction, exact_core::style_ir::FlexDirection::Row)
+        });
+        let padding_end =
+            style
+                .as_ref()
+                .map_or(0.0, |s| match s.padding[if horizontal { 1 } else { 2 }] {
+                    exact_core::style_ir::StyleValue::Length(units) => f64::from(units) / 64.0,
+                    _ => 0.0,
+                });
+        let reader = session.reader();
+        let order = reader.child_order(id);
+        let mut extent = 0.0f64;
+        for i in 0..order.len() {
+            if let Some(child) = order.get(i).and_then(|c| core.layout_output(c)) {
+                let edge = if horizontal {
+                    f64::from(child.rect.x + child.rect.width) / 64.0 - f64::from(port.left)
+                } else {
+                    f64::from(child.rect.y + child.rect.height) / 64.0 - f64::from(port.top)
+                };
+                extent = extent.max(edge);
+            }
+        }
+        let client = f64::from(if horizontal { port.width } else { port.height });
+        let computed_max = (extent + padding_end - client).max(0.0);
+        let maximum = if horizontal {
+            computed_max
+        } else {
+            computed_max.max(port.maximum)
+        };
+        let next = apply(self.numbers.scroll_offset(id), maximum);
+        if !next.is_finite() {
+            return Err(Verdict::AppRefused);
+        }
+        let offset = next.clamp(0.0, maximum);
+        self.numbers.remember_offset(id, offset);
         Ok(Some(ScrollPosition { offset, maximum }))
     }
 
@@ -894,8 +1241,14 @@ where
                     Verdict::CommitRefused
                 })?;
             self.publication.changed(false);
-            if frame.reached {
-                let kind = exact_plan::EventKind::Reachend;
+            let reached_kind = if frame.reached_start {
+                Some(exact_plan::EventKind::Reachstart)
+            } else if frame.reached {
+                Some(exact_plan::EventKind::Reachend)
+            } else {
+                None
+            };
+            if let Some(kind) = reached_kind {
                 let repeated = initial.is_some();
                 let before = initial.get_or_insert_with(|| {
                     let session = self.session.as_ref().unwrap();
@@ -927,7 +1280,12 @@ where
                     }
                 }
                 if verdict != Verdict::Accepted {
-                    self.session.as_mut().unwrap().rearm_window_end(id);
+                    let session = self.session.as_mut().unwrap();
+                    if kind == exact_plan::EventKind::Reachstart {
+                        session.rearm_window_start(id);
+                    } else {
+                        session.rearm_window_end(id);
+                    }
                     return Err(verdict);
                 }
             }
@@ -941,7 +1299,10 @@ where
                 corrected.clamp(0., maximum)
             };
             // An accepted handler can invalidate measurements without moving the anchor.
-            if !frame.reached && frame.measured && next == frame.offset && maximum == frame.maximum
+            if reached_kind.is_none()
+                && frame.measured
+                && next == frame.offset
+                && maximum == frame.maximum
             {
                 return Ok(Some(ScrollPosition {
                     offset: next,
@@ -1028,130 +1389,10 @@ where
     }
 }
 
-#[cfg(not(exact_core_no_std))]
-pub(super) fn is_secure_control(control: Option<&str>) -> bool {
-    secure(control)
-}
-
 fn secure(control: Option<&str>) -> bool {
     control.is_some_and(|c| c.eq_ignore_ascii_case("password"))
 }
 
 #[cfg(exact_native)]
-fn parse_core_gesture_commit(
-    kind: exact_scene::NativeEvent,
-    value: &str,
-) -> Option<(exact_plan::EventKind, Vec<Value>)> {
-    use exact_plan::EventKind;
-    use exact_scene::NativeEvent;
-    let pixel = |v: f64| v.is_finite() && (v as f32).is_finite();
-    let parse_n = |s: &str, expected: usize| -> Option<Vec<f64>> {
-        if s.len() > 256 {
-            return None;
-        }
-        let mut out = Vec::with_capacity(expected);
-        for part in s.split(',') {
-            let v = part.parse::<f64>().ok()?;
-            if !v.is_finite() {
-                return None;
-            }
-            out.push(v);
-        }
-        (out.len() == expected).then_some(out)
-    };
-    match kind {
-        NativeEvent::SwipeRight => value
-            .is_empty()
-            .then(|| (EventKind::Swiperight, Vec::new())),
-        NativeEvent::SwipeLeft => value.is_empty().then(|| (EventKind::Swipeleft, Vec::new())),
-        NativeEvent::DoubleTap => value.is_empty().then(|| (EventKind::Dblclick, Vec::new())),
-        NativeEvent::LongPress => value.is_empty().then(|| (EventKind::Longpress, Vec::new())),
-        NativeEvent::PanRelease => {
-            let nums = parse_n(value, 2)?;
-            Some((
-                EventKind::Panrelease,
-                vec![Value::Number(nums[0]), Value::Number(nums[1])],
-            ))
-        }
-        NativeEvent::DetentRelease => {
-            let nums = parse_n(value, 2)?;
-            pixel(nums[0]).then(|| {
-                (
-                    EventKind::Detentrelease,
-                    vec![Value::Number(nums[0]), Value::Number(nums[1])],
-                )
-            })
-        }
-        NativeEvent::HeightRelease => {
-            let nums = parse_n(value, 2)?;
-            (pixel(nums[0]) && nums[0] >= 0.0 && nums[0] <= f32::MAX as f64).then(|| {
-                (
-                    EventKind::Heightrelease,
-                    vec![Value::Number(nums[0]), Value::Number(nums[1])],
-                )
-            })
-        }
-        NativeEvent::TransformRelease => {
-            let nums = parse_n(value, 6)?;
-            (pixel(nums[0])
-                && pixel(nums[1])
-                && pixel(nums[2])
-                && nums[2] > 0.0
-                && (nums[2] as f32) > 0.0)
-                .then(|| {
-                    (
-                        EventKind::Transformrelease,
-                        nums.into_iter().map(Value::Number).collect(),
-                    )
-                })
-        }
-        _ => None,
-    }
-}
-
-#[cfg(all(test, exact_native))]
-mod gesture_commit_tests {
-    use super::*;
-    use exact_scene::NativeEvent;
-
-    #[test]
-    fn gesture_commit_core_parser_validates_domains_and_bounds() {
-        assert_eq!(
-            parse_core_gesture_commit(NativeEvent::SwipeRight, ""),
-            Some((exact_plan::EventKind::Swiperight, vec![]))
-        );
-        assert_eq!(
-            parse_core_gesture_commit(NativeEvent::SwipeLeft, "extra"),
-            None
-        );
-        assert_eq!(
-            parse_core_gesture_commit(NativeEvent::DetentRelease, "-220,-12.5"),
-            Some((
-                exact_plan::EventKind::Detentrelease,
-                vec![Value::Number(-220.0), Value::Number(-12.5)]
-            ))
-        );
-        assert_eq!(
-            parse_core_gesture_commit(NativeEvent::HeightRelease, "-1,0"),
-            None
-        );
-        assert_eq!(
-            parse_core_gesture_commit(NativeEvent::TransformRelease, "10,20,1.5,1,2,0.1"),
-            Some((
-                exact_plan::EventKind::Transformrelease,
-                vec![
-                    Value::Number(10.0),
-                    Value::Number(20.0),
-                    Value::Number(1.5),
-                    Value::Number(1.0),
-                    Value::Number(2.0),
-                    Value::Number(0.1),
-                ]
-            ))
-        );
-        assert_eq!(
-            parse_core_gesture_commit(NativeEvent::TransformRelease, "10,20,0,1,2,0.1"),
-            None
-        );
-    }
-}
+#[path = "gesture_commit.rs"]
+mod gesture_commit;

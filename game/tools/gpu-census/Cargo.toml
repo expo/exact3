@@ -20,6 +20,12 @@ exact-game-post = { path = "../../post" }
 exact-game-mesh = { path = "../../mesh" }
 exact-game-fx = { path = "../../fx" }
 exact-game-asset = { path = "../../asset" }
+exact-game-asset-bake = { path = "../../asset-bake" }
+exact-game-bake = { path = "../../bake" }
+exact-game-host = { path = "../../host" }
+exact-game-hosted = { path = "../../hosted" }
+exact-game-id-pass = { path = "../../id-pass" }
+exact-game-session = { path = "../../session" }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 exact-gpu-vulkan = { path = "../../../gpu/vulkan" }
@@ -27,6 +33,7 @@ exact-gpu-wgpu = { path = "../../../gpu/wgpu" }
 pollster = "0.4"
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
+exact-game-plant-life = { path = "../../fixtures/plant-life" }
 exact-gpu-metal = { path = "../../../gpu/metal" }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSString", "std"] }
 objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLDevice"] }

@@ -2,7 +2,7 @@ use crate::{ActiveRelease, BlobDigest, Error, ReleaseId, Result, Schema};
 use exact_trust::{TrustState, MAX_ROLE_KEYS, ROOT_LIMIT, TARGETS_LIMIT, TIMESTAMP_LIMIT};
 use same_file::Handle;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
-use std::fs::{File, OpenOptions, TryLockError};
+use std::fs::{File, OpenOptions};
 use std::io::{self, BufReader, Read, Write};
 use std::path::Path;
 use std::time::SystemTime;
@@ -322,14 +322,13 @@ pub(crate) struct Lock(File);
 impl Drop for Lock {
     fn drop(&mut self) {
         // Release the lease even if a concurrent fork temporarily inherited the descriptor.
-        let _ = self.0.unlock();
+        release(&self.0);
     }
 }
 
 pub(crate) fn transaction(root: &Path) -> Result<Lock> {
     let file = lock_file(&root.join("lock"))?;
-    file.try_lock().map_err(io::Error::from)?;
-    Ok(Lock(file))
+    try_lock(file, false)?.ok_or_else(|| io::Error::from(io::ErrorKind::WouldBlock).into())
 }
 
 pub(crate) fn lock_file(path: &Path) -> Result<File> {
@@ -343,14 +342,46 @@ pub(crate) fn lock_file(path: &Path) -> Result<File> {
 }
 
 pub(crate) fn try_lock(file: File, shared: bool) -> Result<Option<Lock>> {
+    Ok(take(&file, shared)?.then(|| Lock(file)))
+}
+
+/// Takes a whole-file advisory lock without waiting; `false` when another holder has it.
+/// Unix hosts with `flock(2)` call it directly: `std`'s file locks report Unsupported on Android.
+#[cfg(all(unix, not(target_os = "solaris")))]
+fn take(file: &File, shared: bool) -> io::Result<bool> {
+    use rustix::fs::FlockOperation::{NonBlockingLockExclusive, NonBlockingLockShared};
+    let operation = if shared {
+        NonBlockingLockShared
+    } else {
+        NonBlockingLockExclusive
+    };
+    match rustix::fs::flock(file, operation) {
+        Ok(()) => Ok(true),
+        Err(rustix::io::Errno::WOULDBLOCK) => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
+#[cfg(all(unix, not(target_os = "solaris")))]
+fn release(file: &File) {
+    let _ = rustix::fs::flock(file, rustix::fs::FlockOperation::Unlock);
+}
+
+#[cfg(not(all(unix, not(target_os = "solaris"))))]
+fn take(file: &File, shared: bool) -> io::Result<bool> {
     let result = if shared {
         file.try_lock_shared()
     } else {
         file.try_lock()
     };
     match result {
-        Ok(()) => Ok(Some(Lock(file))),
-        Err(TryLockError::WouldBlock) => Ok(None),
-        Err(TryLockError::Error(error)) => Err(error.into()),
+        Ok(()) => Ok(true),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(false),
+        Err(std::fs::TryLockError::Error(error)) => Err(error),
     }
+}
+
+#[cfg(not(all(unix, not(target_os = "solaris"))))]
+fn release(file: &File) {
+    let _ = file.unlock();
 }

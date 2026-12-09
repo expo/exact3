@@ -1,0 +1,8 @@
+check = "EXACT_VULKAN_WSI=android EXACT_VULKAN_VALIDATION=1 cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-vulkan --features surface-tests --lib -- --include-ignored surfaces::rotation:: --nocapture --test-threads=1 && cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-vulkan --test astc_zero_init -- --nocapture"
+builds = "Cargo builds exact-gpu-vulkan surface rotation and ASTC zero-init tests in the standalone GPU workspace."
+gate = false
+platform = "linux"
+exclusive = ["build-directory"]
+paths = ["gpu/vulkan", "gpu/device", "gpu/bake", "gpu/manifest"]
+requires = ["vulkaninfo --summary | grep -q VK_EXT_headless_surface", "vulkaninfo --summary | grep -q VK_LAYER_KHRONOS_validation", '''"${EXACT_SPIRV_VAL:-spirv-val}" --version | grep -q '^SPIRV-Tools v2025[.]1 '''']
+reason = "Verify LLP 1187.001 B3/V5 swapchain preTransform rotation (0/90/180/270 deg) and scaled present upsampling under Khronos synchronization validation, plus compressed ASTC block-buffer zero-initialization."

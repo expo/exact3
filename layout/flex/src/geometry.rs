@@ -372,7 +372,9 @@ pub(crate) fn align(s: &BoxStyle, item: &BoxStyle) -> AlignItems {
 pub(crate) fn solver(s: &BoxStyle) -> Solver {
     match s.display {
         Display::Flex | Display::InlineFlex => Solver::Flex,
-        Display::Grid | Display::InlineGrid => Solver::Grid,
+        Display::Grid | Display::InlineGrid | Display::GridLanes | Display::InlineGridLanes => {
+            Solver::Grid
+        }
         Display::Table | Display::TableRow | Display::TableCell => Solver::Table,
         _ => Solver::Block,
     }

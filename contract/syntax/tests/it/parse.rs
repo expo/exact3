@@ -1041,3 +1041,23 @@ fn a_list_maximum_is_a_positive_integer_literal() {
         assert_eq!(error.id, "syntax-list-maximum", "{invalid}: {error:?}");
     }
 }
+
+/// An `action(...)` type nests one level around its parameters, and the
+/// whole type is bounded: a parameter of 127 list suffixes is 128 levels,
+/// the most a type may nest; 128 suffixes are 129, refused.
+#[test]
+fn an_action_types_nesting_counts_its_parameters() {
+    let source = |suffixes: usize| {
+        format!(
+            "component Row\n  props\n    pick: action(number{})\n  view\n    text \"row\"\n",
+            "[]".repeat(suffixes)
+        )
+    };
+    let file = parse(&source(127)).unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(matches!(
+        file.components[0].props[0].ty,
+        Some(TypeExpr::Action(Some(_), _))
+    ));
+    let error = parse(&source(128)).unwrap_err();
+    assert_eq!(error.id, "syntax-type-depth", "{error:?}");
+}

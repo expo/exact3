@@ -29,8 +29,34 @@ impl AndroidApp {
     }
 }
 
+/// A refused URL as a refusal names it: its RFC 3986 scheme, lowercased (a
+/// letter, then letters, digits, `+`, `-` or `.`), after the leading C0
+/// controls and spaces a URL parser strips, of at most 64 characters, or
+/// "a URL with no scheme". Never its path or query, which can carry a token;
+/// the engine's refusal detail repeats the URL, so a refusal reports its
+/// reason and fix instead. The web host's `openURL` names it alike.
+pub(crate) fn url_named(url: &str) -> String {
+    let url = url.trim_start_matches(|c: char| c <= ' ');
+    let end = url
+        .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')))
+        .unwrap_or(url.len());
+    let scheme = &url[..end];
+    if !scheme.starts_with(|c: char| c.is_ascii_alphabetic()) || !url[end..].starts_with(':') {
+        "a URL with no scheme".to_owned()
+    } else if scheme.len() > 64 {
+        "a URL whose scheme is longer than 64 characters".to_owned()
+    } else {
+        format!("{}:", scheme.to_ascii_lowercase())
+    }
+}
+
+#[cfg(test)]
+#[path = "window_url_tests.rs"]
+mod url_tests;
+
 impl Session {
     /// Boot a multi-window session attached to a shared `AndroidApp` instance (`LLP 1212.003` D3).
+    /// A refusal names which step refused: the plan at boot, or the window opening its URL.
     #[allow(clippy::too_many_arguments)]
     pub fn new_in_app<M: AndroidMeasure>(
         app: &AndroidApp,
@@ -52,7 +78,8 @@ impl Session {
             Box::new(crate::CachedMeasure::new(measure)),
             viewport,
             wake,
-        )?;
+        )
+        .map_err(|r| format!("the session refused the plan: {r}"))?;
         let url = if initial_url.is_empty() {
             "/"
         } else {
@@ -65,7 +92,14 @@ impl Session {
         }
         #[cfg(not(exact_native))]
         let _ = insets;
-        engine.open(url).map_err(|r| format!("{r:?}"))?;
+        engine.open(url).map_err(|r| {
+            format!(
+                "the window refused to open {}: {:?} ({})",
+                url_named(url),
+                r.reason,
+                r.fix
+            )
+        })?;
         if let Some(bytes) = saved_nav.filter(|b| !b.is_empty()) {
             let _ = engine.restore_nav_snapshot(bytes);
         }
@@ -104,7 +138,7 @@ impl Session {
         match self.engine.open(url) {
             Ok(_) => true,
             Err(e) => {
-                self.error = format!("open failed: {e:?}");
+                self.error = format!("open {} failed: {:?} ({})", url_named(url), e.reason, e.fix);
                 false
             }
         }

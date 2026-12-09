@@ -2,8 +2,8 @@
   "name": "Preflight",
   "app": {"id": "example.preflight", "name": "Preflight"},
   "host": {"ios": {}},
-  "packages": ["@exact/haptics", "@exact/media", "@exact/tracking-consent"],
-  "grants": ["media.microphone"],
-  "config": {"@exact/tracking-consent": {"usageDescription": "Ask before tracking."}},
-  "apple": {"permissions": {"NSMicrophoneUsageDescription": "Record an audio note.", "NSUserTrackingUsageDescription": "Ask before tracking."}}
+  "packages": ["@exact/keyboard", "@exact/media", "@exact/sign-in"],
+  "grants": ["media.microphone", "signin.apple"],
+  "config": {"@exact/sign-in": {"apple.clientId": "example.preflight"}},
+  "apple": {"permissions": {"NSMicrophoneUsageDescription": "Record an audio note."}}
 }

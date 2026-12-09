@@ -12,15 +12,31 @@ SDUI_URL="${EXACT_SDUI_URL:-http://127.0.0.1:8787}"
 mkdir -p "$BUNDLE"
 
 echo "[1/5] Building libexact_sdui_host.a for aarch64-apple-ios-sim..."
-cargo rustc --locked \
+# The archive is the file Cargo reports for this build.
+SDUI_LIB="$(cargo rustc --locked \
   --manifest-path "$ROOT/Cargo.toml" \
   -p exact-sdui-host \
   --release \
   --lib \
   --crate-type staticlib \
   --target aarch64-apple-ios-sim \
-  --target-dir "$OUT/rust-target"
-SDUI_LIB="$OUT/rust-target/aarch64-apple-ios-sim/release/libexact_sdui_host.a"
+  --target-dir "$OUT/rust-target" \
+  --message-format=json-render-diagnostics |
+  python3 -c '
+import json, sys
+found = ""
+for line in sys.stdin:
+    try:
+        msg = json.loads(line)
+    except ValueError:
+        continue
+    if msg.get("reason") == "compiler-artifact" and msg.get("target", {}).get("name") == sys.argv[1]:
+        for path in msg.get("filenames", ()):
+            if path.endswith(sys.argv[2]):
+                found = path
+print(found, end="")
+' exact_sdui_host .a)"
+[ -f "$SDUI_LIB" ] || { echo "Cargo reported no exact-sdui-host archive" >&2; exit 1; }
 
 SDK="$(xcrun --sdk iphonesimulator --show-sdk-path)"
 TRIPLE="arm64-apple-ios16.0-simulator"

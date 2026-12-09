@@ -1,12 +1,11 @@
 use exact_apple_images::{
-    captured::both::{exact_session_resize, Source, E},
-    exact_images_acknowledge, exact_images_create, exact_images_free, exact_images_take, revision,
+    captured::both::exact_session_resize, exact_images_acknowledge, exact_images_create,
+    exact_images_free, exact_images_take, revision, ImageScene,
 };
+use exact_apple_session::{Lifecycle, DEFAULT_VIEWPORT};
 use exact_engine_api::*;
-use exact_engine_images::ImageScene;
-use exact_engine_interim::DEFAULT_VIEWPORT;
 
-use super::suspension_reply_fixture::{links, measure, raw_links, Measure};
+use super::suspension_reply_fixture::{measure, raw_links, Measure};
 
 #[test]
 fn image_publisher_settles_the_same_committed_revision_while_suspended() {
@@ -27,7 +26,7 @@ fn image_publisher_settles_the_same_committed_revision_while_suspended() {
             viewport.height,
             viewport.font,
             Some(measure),
-            raw_links::<Source>(&bytes),
+            raw_links(&bytes),
         );
         assert!(!raw.is_null());
         let show = || {
@@ -52,12 +51,8 @@ fn image_publisher_settles_the_same_committed_revision_while_suspended() {
         next
     };
 
-    let core = E::from_plan_inputs::<false>(&bytes, 7, Box::new(Measure), viewport, links(&bytes))
-        .unwrap();
-    let mut engine = ImageScene::new(7)
-        .unwrap()
-        .with_lifecycle(core, None)
-        .unwrap();
+    let core = exact_apple_session::core_engine(&bytes, 7, Box::new(Measure), viewport).unwrap();
+    let mut engine = Lifecycle::with_publisher(core, ImageScene::new(7).unwrap());
     engine.open("/").unwrap();
     assert_eq!(
         engine.post_session_activity(SessionActivity::Suspended),

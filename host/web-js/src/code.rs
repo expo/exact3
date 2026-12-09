@@ -432,7 +432,7 @@ impl Translator<'_> {
                 depth_at.push((target, me.stack.len(), me.locals));
             };
             match x.op {
-                Opcode::Number => self.push(number(x.number)),
+                Opcode::Number | Opcode::Int => self.push(number(x.number)),
                 Opcode::Bool => self.push(if x.args[0] != 0 { "!0" } else { "!1" }.into()),
                 Opcode::Str => {
                     let s = self.plan.str(exact_plan::StrId(x.args[0] as u32));
@@ -763,6 +763,29 @@ impl Translator<'_> {
                     let f = self.popn(x.args[0] as usize * 2)?;
                     let np = self.uses.budget("NP");
                     self.push(format!("{np}([{}],{})", f.join(","), x.pc))
+                }
+                Opcode::CollectionWrite
+                | Opcode::CollectionStatus
+                | Opcode::StoreLocal
+                | Opcode::AbortTurn
+                | Opcode::LoadEnv
+                | Opcode::Emit
+                | Opcode::I53Add
+                | Opcode::I53Sub
+                | Opcode::I53Mul
+                | Opcode::I53Div
+                | Opcode::I53Rem
+                | Opcode::I53Neg
+                | Opcode::IntToFloat
+                | Opcode::FloatToInt
+                | Opcode::LoadSessionSlot
+                | Opcode::StoreSessionSlot
+                | Opcode::ResourcePhase
+                | Opcode::LoadResourceCurrent
+                | Opcode::MutationPhase
+                | Opcode::MutationPhaseKeyed
+                | Opcode::StringScalarCompare => {
+                    return Err(format!("unsupported Format-7 opcode {:?} in web-js", x.op));
                 }
             }
             i += 1;

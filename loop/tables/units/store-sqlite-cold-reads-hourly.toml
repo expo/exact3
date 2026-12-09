@@ -1,6 +1,7 @@
 check = "cargo test -p exact-store-sqlite --release --test schema_cost law:: -- --ignored --nocapture --test-threads=1 --skip timing:: --skip small_commit_elapsed"
 
 gate = false
+daily = true
 
 paths = ["store/collection/tests/reading/sqlite.rs"]
 

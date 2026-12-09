@@ -1,5 +1,6 @@
 check = "cargo test --manifest-path game/Cargo.toml -p exact-gpu-census --test census game_shader_bakes -- --ignored --exact"
 gate = false
+daily = true
 exclusive = ["build-directory"]
 paths = ["game/tools/gpu-census", "gpu/bake", "gpu/manifest", "game"]
 requires = ["bun --version", "test \"$(uname -s)\" != Linux || pkg-config --exists alsa", '''"${EXACT_SPIRV_VAL:-spirv-val}" --version | grep -q '^SPIRV-Tools v2025[.]1 '''']

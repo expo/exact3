@@ -1236,6 +1236,8 @@ fn view_is_direct_pic_supported(nodes: &[ViewNode]) -> bool {
                         | "outlet"
                         | "table"
                         | "iframe"
+                        | "image"
+                        | "img"
                         | "picture"
                         | "dialog"
                         | "select"

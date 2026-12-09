@@ -10,7 +10,6 @@ use crate::*;
 use exact_collection_door::CollectionKind::{self, Edit, Open, Read};
 use exact_collection_door::Collections;
 use exact_engine_api::{Engine, Verdict};
-use exact_engine_interim::Links;
 use exact_engine_origin::{Collecting, CollectionCapability, Origin};
 use exact_runner::runner::Draws;
 use std::cell::Cell;
@@ -107,8 +106,7 @@ impl Session {
             epoch,
             draws,
         };
-        let engine =
-            Collecting::new(bytes, 7, Box::new(Fixed), VIEWPORT, Links::ALL, origin).unwrap();
+        let engine = Collecting::new(bytes, 7, Box::new(Fixed), VIEWPORT, origin).unwrap();
         let mut session = Self {
             engine,
             worker,
@@ -359,8 +357,7 @@ component Notes
 
 /// The presented window's rows, every field.
 fn rows(engine: &Collecting) -> Vec<Vec<String>> {
-    let runner = engine.runner().expect("open");
-    let Some(exact_plan::Value::List(rows)) = runner.slot(NAME) else {
+    let Some(exact_plan::Value::List(rows)) = engine.slot(NAME) else {
         panic!("the window is a list");
     };
     (rows.iter())

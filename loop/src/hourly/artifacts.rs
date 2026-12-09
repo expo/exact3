@@ -27,15 +27,20 @@ pub fn planned_private_targets(
     platform: crate::units::Platform,
 ) -> Result<BTreeMap<String, Vec<String>>, String> {
     let units = crate::units::Units::load(root, None)?;
-    let commands = super::commands_for(&units, platform);
-    let layout = super::Dispatch::with_timings(root, &units, &commands, Default::default());
-    let mut targets = BTreeMap::<String, Vec<String>>::new();
-    for (name, row) in layout.targets.into_iter().zip(commands) {
-        if let Some(name) = name {
-            targets.entry(name).or_default().extend(row.units);
+    let mut targets = BTreeMap::<String, std::collections::BTreeSet<String>>::new();
+    // A prune keeps every tier's targets, so the plan is their union.
+    for tier in super::Tier::EVERY {
+        let commands = super::commands_in(&units, platform, tier);
+        let layout = super::Dispatch::with_timings(root, &units, &commands, Default::default());
+        let pool = layout.early_targets();
+        for ((name, job), row) in layout.targets.into_iter().zip(&layout.jobs).zip(commands) {
+            let pooled = job.exclusive.iter().any(|r| r == super::schedule::EARLY_TARGET);
+            for name in name.into_iter().chain(pool.iter().filter(|_| pooled).cloned()) {
+                targets.entry(name).or_default().extend(row.units.iter().cloned());
+            }
         }
     }
-    Ok(targets)
+    Ok(targets.into_iter().map(|(name, ids)| (name, ids.into_iter().collect())).collect())
 }
 
 fn capture_before(root: &Path, args: &[&str], deadline: Instant) -> Result<String, PhaseError> {
@@ -1218,8 +1223,13 @@ exec xcrun "$@"
             unit.is_some_and(|unit| unit.exclusive.iter().any(|r| r == "build:android-tool-apk"));
         self.carrier_cache = resources.iter().any(|r| r == "cache:carrier");
     }
+    /// Whether `text` is a root-workspace `cargo build` that `Guard::prepare` runs through
+    /// `Plan::build` inside the wrapper's private target directory rather than a shared shell step.
+    pub(crate) fn is_private_workspace_build(text: &str) -> bool {
+        parse(text).is_some_and(|c| c.words[1] == "build" && c.manifest.is_none())
+    }
     pub fn prepare(&mut self, text: &str, deadline: Instant) -> Result<Output, PhaseError> {
-        if parse(text).is_some_and(|c| c.words[1] == "build" && c.manifest.is_none()) {
+        if Self::is_private_workspace_build(text) {
             let start = Instant::now();
             let target = self.target.as_deref();
             let plan =
@@ -1243,6 +1253,9 @@ exec xcrun "$@"
         }
         command.env("EXACT_HOURLY_GUARD_ROOT", &self.root);
         command.env_remove("EXACT_HOURLY_SHARED_TARGET");
+        // A row creates and deletes its own device; a borrowed one would be shared by every
+        // row the simulator pool admits beside it.
+        command.env_remove("EXACT_TEST_BOOTED_SIMULATOR");
         if std::env::var_os(crate::process::HOURLY_CHILD_GROUPS).is_none() {
             command.env(crate::process::HOURLY_CHILD_GROUPS, self.directory.path().join("groups"));
         }

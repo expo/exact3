@@ -85,7 +85,7 @@ paths = ["leaf"]
         Platform::Linux,
         Pruning::BeforeRun,
         0,
-        &only,
+        (crate::hourly::Tier::Hourly, &only),
         crate::hourly::timings::Timings::load,
     )
     .unwrap_err();
@@ -183,7 +183,7 @@ paths = ["leaf"]
         Platform::Linux,
         Pruning::BeforeRun,
         0,
-        &only,
+        (crate::hourly::Tier::Hourly, &only),
         crate::hourly::timings::Timings::load,
     )
     .unwrap()

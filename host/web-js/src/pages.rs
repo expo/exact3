@@ -39,7 +39,9 @@ pub(super) fn build_pages(plan: &Plan) -> String {
 pub(super) fn zero(plan: &Plan, ty: exact_plan::TypesId) -> String {
     let t = &plan.types[ty.0 as usize];
     match t.kind {
-        exact_plan::TypeKind::Number => "0".into(),
+        exact_plan::TypeKind::Number | exact_plan::TypeKind::Int | exact_plan::TypeKind::Float => {
+            "0".into()
+        }
         exact_plan::TypeKind::Bool => "!1".into(),
         exact_plan::TypeKind::String => serde_json::to_string(
             t.fields

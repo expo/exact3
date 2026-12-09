@@ -229,19 +229,11 @@ pub fn draws_cannot_answer_http() {
 
 #[cfg(exact_canvas_draw)]
 pub fn draw_identity_matrix() {
-    use exact_engine_interim::{Calling, Declared, Drawing, Interim, DEFAULT_VIEWPORT};
+    use exact_core_engine::CoreDrawing;
     const SOURCE: &str = include_str!("drawing.contract");
     let make = |session| {
-        let bytes = contract::compile(SOURCE).unwrap().encode();
-        let core = Calling::<Declared>::new(
-            &bytes,
-            session,
-            Box::new(Fixed),
-            DEFAULT_VIEWPORT,
-            Interim::required_links(&bytes).unwrap(),
-        )
-        .unwrap();
-        let mut e = Drawing::new(
+        let core = interim(SOURCE, session);
+        let mut e = CoreDrawing::new(
             core,
             DrawSession::new(session).advance(),
             &["rectangle"],
@@ -467,8 +459,7 @@ fn each_reply_identity_comparison_is_independent() {
 
 #[test]
 fn app_calls_and_captured_inputs_share_the_same_turns() {
-    use exact_engine_calls::{AppSources, CapturedAppSources};
-    use exact_engine_interim::{Answering, Calling, Interim, DEFAULT_VIEWPORT};
+    use exact_core_engine::CoreEngine;
     use exact_plan::Value;
     use exact_scene::{Snapshot, Target};
 
@@ -490,18 +481,19 @@ component App
 "#;
     let mut plan = contract::compile(SOURCE).unwrap();
     plan.fetches.clear();
-    let plan = plan.encode();
 
-    fn opened<S: Answering>(plan: &[u8]) -> Calling<S> {
-        let links = Interim::required_links(plan).unwrap();
-        let mut engine =
-            Calling::from_plan_inputs::<false>(plan, 7, Box::new(Fixed), DEFAULT_VIEWPORT, links)
-                .unwrap();
+    fn opened(plan: &exact_plan::Plan, clock: bool, shown: bool, plain: bool) -> CoreEngine {
+        let mut engine = new_core(plan.clone(), 7);
+        if plain {
+            engine.set_plain_clock();
+        } else {
+            engine.set_captured_mode(clock, shown);
+        }
         engine.open("/").unwrap();
         engine
     }
 
-    fn answer<S: Answering>(engine: &mut Calling<S>) -> Turn {
+    fn answer(engine: &mut CoreEngine) -> Turn {
         let [call] = engine.take_calls().try_into().expect("one app call");
         assert_eq!(call.source, "read");
         assert_eq!(
@@ -529,17 +521,17 @@ component App
             .ok_or("an app source with a selected wake needs an arm")
     }
 
-    let mut legacy = opened::<AppSources>(&plan);
+    let mut legacy = opened(&plan, false, false, true);
     let baseline = answer(&mut legacy);
     assert_eq!(
         armed(&mut legacy),
         Err("an app source with a selected wake needs an arm")
     );
 
-    let mut clock = opened::<CapturedAppSources<true, false>>(&plan);
-    let mut neither = opened::<CapturedAppSources<false, false>>(&plan);
-    let mut shown = opened::<CapturedAppSources<false, true>>(&plan);
-    let mut both = opened::<CapturedAppSources<true, true>>(&plan);
+    let mut clock = opened(&plan, true, false, false);
+    let mut neither = opened(&plan, false, false, false);
+    let mut shown = opened(&plan, false, true, false);
+    let mut both = opened(&plan, true, true, false);
     assert_eq!(answer(&mut clock), baseline);
     assert_eq!(answer(&mut neither), baseline);
     assert_eq!(answer(&mut shown), baseline);
@@ -603,7 +595,7 @@ component App
     assert_eq!(both.run(), Verdict::Accepted);
     assert_eq!(both.state(&["count".into()]).unwrap(), ["2"]);
     assert!(matches!(
-        both.latest_turn_cause(),
+        both.turns(0).last().map(|t| &t.cause),
         Some(Cause::ClockFired(_))
     ));
 }

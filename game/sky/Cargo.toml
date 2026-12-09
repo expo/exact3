@@ -1,0 +1,19 @@
+[package]
+name = "exact-game-sky"
+description = "Opt-in volumetric storm sky producer and depth-aware half-res volumetric vortex post effect."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+exact-game-core.workspace = true
+exact-game-derive.workspace = true
+exact-game-3d.workspace = true
+exact-game-post.workspace = true
+exact-game-render-core.workspace = true
+exact-gpu-device.workspace = true
+
+[dev-dependencies]
+exact-gpu-wgpu.workspace = true
+naga.workspace = true
+pollster.workspace = true

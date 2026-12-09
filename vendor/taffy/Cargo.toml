@@ -133,11 +133,8 @@ version = "1.0.93"
 lto = true
 panic = "abort"
 
-[target.'cfg(exact_layout_trial)'.dependencies]
-trial-grid-engine = { package = "layout-protocol-grid-engine", path = "../../trials/layout-protocol/grid-engine" }
-
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_layout_trial)', 'cfg(feature, values("document-features"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("document-features"))'] }
 
 # EXACT: keep this path dependency out of enclosing workspaces.
 [workspace]

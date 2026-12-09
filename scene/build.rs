@@ -185,7 +185,7 @@ fn kinds(table: &Value, rust: &mut String, swift: &mut String) {
          pub fn presented(self, host: Host) -> bool {{ match (self, host) {{\n{presented}}} }}\n}}\n\
          /// The kind a kernel node presents as, given the control kind the kernel reads from its\n\
          /// props (`ControlKind::of`), or none when the table has no row for it.\n\
-         #[cfg(not(exact_core_no_std))]\n\
+         #[cfg(all(feature = \"kernel\", not(exact_core_no_std)))]\n\
          pub fn kind_of(node_type: exact_kernel::NodeType, control: Option<exact_kernel::ControlKind>) -> Option<Kind> {{\n\
          use exact_kernel::{{ControlKind, NodeType}};\nmatch (node_type, control) {{\n{from}_ => None,\n}}\n}}\n\
          /// The kind a node presents as by node type and control kind names.\n\
@@ -409,7 +409,7 @@ fn access(table: &Value, rust: &mut String) -> String {
     w!(
         rust,
         "/// Accessibility state an `Authored` row carries, one bit each.\npub mod state {{\n{bits}}}\n\
-         /// The state bits a node's props author.\n#[cfg(not(exact_core_no_std))]\npub fn authored_state(props: &exact_kernel::PropList) -> u32 {{\nlet mut s = 0;\n{read}s\n}}\n"
+         /// The state bits a node's props author.\n#[cfg(all(feature = \"kernel\", not(exact_core_no_std)))]\npub fn authored_state(props: &exact_kernel::PropList) -> u32 {{\nlet mut s = 0;\n{read}s\n}}\n"
     );
     let mut swift = String::from("// Generated from scene/tables/scene.json.\nimport UIKit\n");
     let bits = lines(states.iter().enumerate(), |(i, st)| {
@@ -486,6 +486,7 @@ fn main() {
         "vectors",
         "vector_images",
         "sdui",
+        "tier2_text",
     ] {
         println!("cargo:rustc-check-cfg=cfg(exact_{cfg})");
     }
@@ -529,16 +530,24 @@ fn main() {
             .map(Value::String)
             .collect(),
     );
+    let mut vectors_base = table.clone();
+    omit(&mut vectors_base, &["tables"], "tier2_text");
     for (flavor, suffix) in [
         (0, "-images-vectors"),
         (1, "-images-vectors-typography"),
         (2, "-images-vectors-native"),
         (3, "-images-vectors-admission"),
     ] {
-        generate(&vector_build::headers(&table, flavor), suffix);
+        generate(&vector_build::headers(&vectors_base, flavor), suffix);
+    }
+    if env::var_os("CARGO_FEATURE_NATIVE_HEADERS").is_some() {
+        generate_tier2_headers(&table);
     }
     let runtime = Runtime::from_cargo();
     table = runtime.vectors(&table);
+    if !runtime.tier2_text {
+        omit(&mut table, &["tables"], "tier2_text");
+    }
     for catalogue in ["native", "admission"] {
         let mut native = with_typography(&table, catalogue);
         if catalogue == "native" {
@@ -579,6 +588,7 @@ pub(crate) struct Runtime {
     pub typography: bool,
     pub images: bool,
     pub vectors: bool,
+    pub tier2_text: bool,
 }
 
 impl Runtime {
@@ -590,6 +600,7 @@ impl Runtime {
             typography: selected("TYPOGRAPHY"),
             images: selected("CANVAS_IMAGES"),
             vectors: selected("VECTORS"),
+            tier2_text: selected("TIER2_TEXT"),
         }
     }
 
@@ -605,6 +616,9 @@ impl Runtime {
     }
 
     fn filter(&self, table: &mut Value) {
+        if !self.tier2_text {
+            omit(table, &["tables"], "tier2_text");
+        }
         if !self.admission {
             omit(table, &["tables"], "admission");
         }
@@ -735,6 +749,25 @@ fn focus_extension() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     fs::write(out.join("scene-focus.rs"), rust).unwrap();
     fs::write(out.join("SceneFocus.h"), c).unwrap();
+}
+
+fn generate_tier2_headers(source: &Value) {
+    let base = vector_build::select(source, false, 0);
+    for catalogue in ["native", "admission"] {
+        let mut t = with_typography(&base, catalogue);
+        if catalogue == "native" {
+            omit(&mut t, &["tables"], "admission");
+        }
+        omit_images(&mut t);
+        generate(&t, &format!("-{catalogue}-tier2"));
+    }
+    let mut non_native = base;
+    omit(&mut non_native, &["tables"], "admission");
+    omit(&mut non_native, &["tables", "records"], "native");
+    omit_images(&mut non_native);
+    generate(&with_typography(&non_native, "typography"), "-typography-tier2");
+    non_native["version"] = non_native["core_version"].clone();
+    generate(&non_native, "-tier2");
 }
 
 fn generate_pair(mut table: Value, suffix: &str) {
@@ -981,7 +1014,7 @@ fn generate_catalogue(table: &Value, suffix: &str, colours: bool) {
         .iter()
         .map(|style| format!("($mask).has(exact_kernel::generated::StyleId::{})", s(style)));
     let styles = styles.collect::<Vec<_>>().join(" | ");
-    w!(rust, "#[cfg(not(exact_core_no_std))]\nmacro_rules! needs_paint_tables {{ ($mask:expr) => {{ {styles} }}; }}\n#[cfg(not(exact_core_no_std))]\npub(crate) use needs_paint_tables;\n");
+    w!(rust, "#[cfg(all(feature = \"kernel\", not(exact_core_no_std)))]\nmacro_rules! needs_paint_tables {{ ($mask:expr) => {{ {styles} }}; }}\n#[cfg(all(feature = \"kernel\", not(exact_core_no_std)))]\npub(crate) use needs_paint_tables;\n");
     swift.push_str(
         r#"func sceneString(_ arena: UnsafeBufferPointer<UInt8>, _ offset: UInt32, _ count: UInt32) -> String {
     String(decoding: UnsafeBufferPointer(rebasing: arena[Int(offset)..<Int(offset + count)]), as: UTF8.self)

@@ -65,26 +65,7 @@ pub(crate) use projection::{ProjectionReads, ReplyInputs};
 type ActionEntry<D> = fn(&Runner<D>, ActionsId, &[u8], &Env<'_>, &[u32]) -> Result<Outcome, Trap>;
 
 /// Whether an admitted plan selects Notebook's increasing write stamps.
-pub fn notebook_write_stamps(opened: &exact_plan::collection::CollectionPlan) -> bool {
-    use exact_plan::collection::{row_field, Operation, ORIGIN};
-    let plan = opened.plan();
-    let declaration = opened.declaration();
-    let Some((field, true)) = declaration.projected_order() else {
-        return false;
-    };
-    let field = plan.field(field);
-    plan.app_id == "com.exact.notebook"
-        && declaration.name == "notes"
-        && declaration.authority == ORIGIN
-        && plan.str(field.name) == "updatedAt"
-        && row_field(plan, field.ty, false) == Some((exact_plan::TypeKind::Number, false))
-        && !declaration.sites.is_empty()
-        && declaration
-            .sites
-            .iter()
-            .all(|site| matches!(site.operation, Operation::Add | Operation::Put))
-        && crate::time::reads_wall_clock(plan)
-}
+pub use exact_plan::collection::notebook_write_stamps;
 
 /// The entries a source with an origin collection selects through
 /// [`DataSource::origin_hooks`]. Each is reached only from that source's runner.

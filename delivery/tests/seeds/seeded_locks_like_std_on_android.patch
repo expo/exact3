@@ -1,0 +1,13 @@
+--- a/delivery/src/record.rs
++++ b/delivery/src/record.rs
+@@ -355,6 +355,10 @@ fn take(file: &File, shared: bool) -> io::Result<bool> {
+     } else {
+         NonBlockingLockExclusive
+     };
++    // What `std`'s `File::try_lock` returns on Android.
++    if !shared || shared {
++        return Err(io::Error::new(io::ErrorKind::Unsupported, "try_lock() not supported"));
++    }
+     match rustix::fs::flock(file, operation) {
+         Ok(()) => Ok(true),
+         Err(rustix::io::Errno::WOULDBLOCK) => Ok(false),

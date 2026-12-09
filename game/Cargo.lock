@@ -272,11 +272,13 @@ checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
 name = "chronobounce"
 version = "0.1.0"
 dependencies = [
+ "exact-apple-world",
  "exact-game-audio",
  "exact-game-core",
  "exact-game-data",
  "exact-game-durable",
  "exact-game-foresight",
+ "exact-game-host",
  "exact-game-math",
 ]
 
@@ -501,6 +503,9 @@ version = "0.1.0"
 dependencies = [
  "dispatch2",
  "exact-apple-world",
+ "exact-game-2d",
+ "exact-game-audio",
+ "exact-game-audio-player",
  "exact-game-core",
  "exact-game-data",
  "exact-game-drift",
@@ -512,6 +517,7 @@ dependencies = [
  "exact-game-plant-life",
  "exact-game-render-core",
  "exact-game-session",
+ "exact-game-sound",
  "exact-gpu-bake",
  "exact-gpu-device",
  "exact-gpu-manifest",
@@ -560,6 +566,10 @@ name = "exact-game-android"
 version = "0.1.0"
 dependencies = [
  "exact-android-shell",
+ "exact-game-2d",
+ "exact-game-audio",
+ "exact-game-audio-player",
+ "exact-game-bake",
  "exact-game-core",
  "exact-game-data",
  "exact-game-drift",
@@ -570,6 +580,7 @@ dependencies = [
  "exact-game-mount",
  "exact-game-render-core",
  "exact-game-session",
+ "exact-game-sound",
  "exact-gpu-bake",
  "exact-gpu-device",
  "exact-gpu-manifest",
@@ -583,11 +594,21 @@ dependencies = [
 name = "exact-game-android-surface"
 version = "0.1.0"
 dependencies = [
- "exact-android-shell",
  "exact-game-android",
+ "exact-game-android-surface-ffi",
  "exact-game-drift",
  "exact-game-greybox",
- "exact-game-plant-life",
+ "exact-game-host",
+ "exact-gpu-vulkan",
+]
+
+[[package]]
+name = "exact-game-android-surface-ffi"
+version = "0.1.0"
+dependencies = [
+ "exact-android-shell",
+ "exact-game-android",
+ "exact-game-host",
  "exact-gpu-vulkan",
  "libc",
 ]
@@ -610,6 +631,7 @@ dependencies = [
  "exact-game-audio",
  "exact-game-core",
  "exact-game-derive",
+ "exact-gpu-device",
 ]
 
 [[package]]
@@ -638,6 +660,12 @@ version = "0.1.0"
 dependencies = [
  "exact-game-audio",
  "exact-game-core",
+ "exact-game-host",
+ "exact-game-hosted",
+ "exact-game-music",
+ "exact-game-render-core",
+ "exact-game-session",
+ "exact-game-sound",
 ]
 
 [[package]]
@@ -645,6 +673,20 @@ name = "exact-game-audio-web"
 version = "0.1.0"
 dependencies = [
  "exact-game-audio-player",
+]
+
+[[package]]
+name = "exact-game-bake"
+version = "0.1.0"
+dependencies = [
+ "exact-game-drift",
+ "exact-game-greybox",
+ "exact-game-host",
+ "exact-game-hosted",
+ "exact-game-render-core",
+ "exact-gpu-bake",
+ "exact-gpu-device",
+ "exact-gpu-manifest",
 ]
 
 [[package]]
@@ -712,13 +754,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "exact-game-cells-trial"
-version = "0.1.0"
-dependencies = [
- "exact-game-core",
-]
-
-[[package]]
 name = "exact-game-clips"
 version = "0.1.0"
 dependencies = [
@@ -736,17 +771,6 @@ dependencies = [
  "exact-game-asset",
  "exact-game-clips",
  "exact-game-math",
-]
-
-[[package]]
-name = "exact-game-clusters"
-version = "0.1.0"
-dependencies = [
- "exact-game-core",
- "exact-game-data",
- "exact-gpu-device",
- "exact-gpu-wgpu",
- "pollster",
 ]
 
 [[package]]
@@ -828,8 +852,10 @@ dependencies = [
  "exact-game-hosted",
  "exact-game-input",
  "exact-game-mesh",
+ "exact-game-playtest",
  "exact-game-render-core",
  "exact-game-session",
+ "exact-gpu-device",
  "serde_json",
 ]
 
@@ -855,6 +881,21 @@ dependencies = [
  "exact-game-web-pictures",
  "exact-gpu-device",
  "exact-gpu-wgpu",
+]
+
+[[package]]
+name = "exact-game-foliage"
+version = "0.1.0"
+dependencies = [
+ "exact-game-3d",
+ "exact-game-core",
+ "exact-game-post",
+ "exact-game-render-core",
+ "exact-game-terrain",
+ "exact-gpu-device",
+ "exact-gpu-wgpu",
+ "naga",
+ "pollster",
 ]
 
 [[package]]
@@ -955,9 +996,11 @@ dependencies = [
  "exact-game-host",
  "exact-game-mount",
  "exact-game-render-core",
+ "exact-game-replay",
  "exact-game-session",
  "exact-game-web-fixture",
  "exact-gpu-device",
+ "exact-gpu-manifest",
  "serde_json",
 ]
 
@@ -1061,6 +1104,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-game-mesh-gen"
+version = "0.1.0"
+dependencies = [
+ "exact-game-3d",
+ "exact-game-core",
+]
+
+[[package]]
 name = "exact-game-mount"
 version = "0.1.0"
 dependencies = [
@@ -1140,25 +1191,6 @@ dependencies = [
  "exact-game-web",
  "exact-game-web-sound",
  "exact-game-web-sounding",
-]
-
-[[package]]
-name = "exact-game-nav"
-version = "0.1.0"
-dependencies = [
- "exact-game-core",
- "exact-game-data",
- "exact-game-tiles",
-]
-
-[[package]]
-name = "exact-game-net"
-version = "0.1.0"
-dependencies = [
- "exact-game-core",
- "exact-game-data",
- "exact-game-drift",
- "exact-game-replay",
 ]
 
 [[package]]
@@ -1254,18 +1286,22 @@ dependencies = [
  "exact-game-asset",
  "exact-game-asset-bake",
  "exact-game-audio",
+ "exact-game-audio-player",
+ "exact-game-bake",
  "exact-game-core",
  "exact-game-host",
  "exact-game-hosted",
  "exact-game-input",
  "exact-game-native",
  "exact-game-native-sound",
+ "exact-game-playtest",
  "exact-game-post",
  "exact-game-render-core",
  "exact-game-replay",
  "exact-game-scenario",
  "exact-game-scene-text",
  "exact-game-session",
+ "exact-game-sound",
  "exact-game-web",
  "exact-game-web-sound",
  "exact-game-web-store",
@@ -1279,6 +1315,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-game-plant-life-contract-web"
+version = "0.1.0"
+dependencies = [
+ "exact-game-asset",
+ "exact-game-core",
+ "exact-game-plant-life",
+ "exact-game-render-core",
+ "exact-game-session",
+ "exact-game-web",
+ "exact-game-web-sound",
+ "exact-game-web-store",
+]
+
+[[package]]
 name = "exact-game-playtest"
 version = "0.1.0"
 dependencies = [
@@ -1288,6 +1338,7 @@ dependencies = [
  "exact-game-data",
  "exact-game-id-pass",
  "exact-game-render-core",
+ "exact-game-replay",
  "exact-game-scenario",
  "exact-gpu-device",
 ]
@@ -1335,16 +1386,6 @@ dependencies = [
  "exact-game-core",
  "exact-game-data",
  "exact-game-drift",
-]
-
-[[package]]
-name = "exact-game-replay-page"
-version = "0.1.0"
-dependencies = [
- "exact-game-core",
- "exact-game-lantern-field",
- "exact-game-replay",
- "exact-game-web",
 ]
 
 [[package]]
@@ -1422,6 +1463,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-game-sky"
+version = "0.1.0"
+dependencies = [
+ "exact-game-3d",
+ "exact-game-core",
+ "exact-game-derive",
+ "exact-game-post",
+ "exact-game-render-core",
+ "exact-gpu-device",
+ "exact-gpu-wgpu",
+ "naga",
+ "pollster",
+]
+
+[[package]]
 name = "exact-game-sound"
 version = "0.1.0"
 dependencies = [
@@ -1469,6 +1525,43 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-game-storm"
+version = "0.1.0"
+dependencies = [
+ "exact-game-3d",
+ "exact-game-bake",
+ "exact-game-core",
+ "exact-game-derive",
+ "exact-game-foliage",
+ "exact-game-mesh-gen",
+ "exact-game-native",
+ "exact-game-post",
+ "exact-game-render-core",
+ "exact-game-sky",
+ "exact-game-terrain",
+ "exact-gpu-bake",
+ "exact-gpu-device",
+ "exact-gpu-manifest",
+ "exact-gpu-wgpu",
+ "naga",
+ "pollster",
+]
+
+[[package]]
+name = "exact-game-terrain"
+version = "0.1.0"
+dependencies = [
+ "exact-game-3d",
+ "exact-game-core",
+ "exact-game-post",
+ "exact-game-render-core",
+ "exact-gpu-device",
+ "exact-gpu-wgpu",
+ "naga",
+ "pollster",
+]
+
+[[package]]
 name = "exact-game-tiles"
 version = "0.1.0"
 dependencies = [
@@ -1480,17 +1573,6 @@ dependencies = [
  "exact-game-render-core",
  "exact-game-scenario",
  "exact-game-spatial",
- "exact-gpu-device",
- "exact-gpu-wgpu",
- "pollster",
-]
-
-[[package]]
-name = "exact-game-upscale"
-version = "0.1.0"
-dependencies = [
- "exact-game-core",
- "exact-game-data",
  "exact-gpu-device",
  "exact-gpu-wgpu",
  "pollster",
@@ -1591,11 +1673,18 @@ dependencies = [
  "exact-game-2d",
  "exact-game-3d",
  "exact-game-asset",
+ "exact-game-asset-bake",
+ "exact-game-bake",
  "exact-game-core",
  "exact-game-fx",
+ "exact-game-host",
+ "exact-game-hosted",
+ "exact-game-id-pass",
  "exact-game-mesh",
+ "exact-game-plant-life",
  "exact-game-post",
  "exact-game-render-core",
+ "exact-game-session",
  "exact-game-tiles",
  "exact-gpu-bake",
  "exact-gpu-device",

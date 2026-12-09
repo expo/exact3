@@ -92,7 +92,7 @@ component App
     };
     let before = state.turns();
     time.set(5.);
-    let mut viewport = exact_engine_interim::DEFAULT_VIEWPORT;
+    let mut viewport = exact_engine_api::DEFAULT_VIEWPORT;
     viewport.width = 600.;
     let mut invalid = viewport;
     invalid.height = 0.;

@@ -71,9 +71,8 @@ pub type Launch = Box<dyn Fn(&Path) -> Result<Box<dyn exact_session_host::Host>,
 pub use exact_session_api as api;
 
 use api::{send, Code, Op, Refused, Reply, Request};
+use exact_core_engine::{Compiled, CoreEngine};
 use exact_engine_api::{Arrival, Call, Calls, Engine, Event, Verdict};
-use exact_engine_calls::{AppSources, CapturedAppSources};
-use exact_engine_interim::{Answering, Calling, CapturedInputs, Interim};
 use exact_scene::{Side, Tables, TextColour};
 use exact_style::StyleRead;
 use std::collections::BTreeMap;
@@ -136,6 +135,12 @@ pub trait Carries: Engine {
     fn replay_clock_step(&mut self, firing: &exact_engine_api::ClockFiring) -> Verdict;
     /// Retire presentation effects from the journal before admitting live input.
     fn finish_journal_replay(&mut self) -> bool;
+    /// Current scene document generation for non-dialog journal replay continuity.
+    fn scene_generation(&self) -> Option<u32> {
+        None
+    }
+    /// Restore a session's scene document generation on a fresh replay engine before opening.
+    fn restore_scene_generation(&mut self, _generation: u32) {}
     /// Save an admitted reply before its body moves to the runner.
     fn deliver_recorded(
         &mut self,
@@ -159,10 +164,7 @@ pub trait Carries: Engine {
     }
 }
 
-impl<S: Answering> Carries for Interim<S>
-where
-    Interim<S>: Engine<Capability = exact_engine_interim::Capability>,
-{
+impl Carries for CoreEngine {
     fn dispatch_type(&mut self, test_id: &str, text: String) -> Result<Option<bool>, Verdict> {
         self.type_from_host(test_id, text)
     }
@@ -173,61 +175,23 @@ where
         arrival: Option<Arrival>,
         admitted_observation: bool,
     ) -> Verdict {
-        Interim::replay_journal_event(self, event, arrival, admitted_observation)
+        CoreEngine::replay_journal_event(self, event, arrival, admitted_observation)
     }
 
     fn replay_clock_step(&mut self, firing: &exact_engine_api::ClockFiring) -> Verdict {
-        Interim::replay_clock_step(self, firing)
+        CoreEngine::replay_clock_step(self, firing)
     }
 
     fn finish_journal_replay(&mut self) -> bool {
-        Interim::finish_journal_replay(self)
+        CoreEngine::finish_journal_replay(self)
     }
 
-    /// None: the session builds this engine only for a plan with no app source.
-    fn take_calls(&mut self) -> Vec<Call<Self::Capability>> {
-        vec![]
+    fn scene_generation(&self) -> Option<u32> {
+        Some(CoreEngine::scene_generation(self))
     }
 
-    fn deliver_recorded(
-        &mut self,
-        capability: &Self::Capability,
-        reply: exact_engine_api::Reply,
-        admitted: impl FnOnce(&exact_engine_api::Reply),
-    ) -> Result<Verdict, Verdict> {
-        Interim::deliver_recorded(self, capability, reply, admitted)
-    }
-}
-
-trait SessionCalls: Answering {}
-
-impl SessionCalls for AppSources {}
-
-impl<const CLOCK: bool, const SHOWN: bool> SessionCalls for CapturedAppSources<CLOCK, SHOWN> where
-    CapturedInputs<CLOCK, SHOWN>: Answering
-{
-}
-
-impl<S: SessionCalls> Carries for Calling<S> {
-    fn dispatch_type(&mut self, test_id: &str, text: String) -> Result<Option<bool>, Verdict> {
-        self.type_from_host(test_id, text)
-    }
-
-    fn replay_event(
-        &mut self,
-        event: Event,
-        arrival: Option<Arrival>,
-        admitted_observation: bool,
-    ) -> Verdict {
-        Interim::replay_journal_event(self, event, arrival, admitted_observation)
-    }
-
-    fn replay_clock_step(&mut self, firing: &exact_engine_api::ClockFiring) -> Verdict {
-        Interim::replay_clock_step(self, firing)
-    }
-
-    fn finish_journal_replay(&mut self) -> bool {
-        Interim::finish_journal_replay(self)
+    fn restore_scene_generation(&mut self, generation: u32) {
+        CoreEngine::restore_scene_generation(self, generation)
     }
 
     fn take_calls(&mut self) -> Vec<Call<Self::Capability>> {
@@ -240,14 +204,11 @@ impl<S: SessionCalls> Carries for Calling<S> {
         reply: exact_engine_api::Reply,
         admitted: impl FnOnce(&exact_engine_api::Reply),
     ) -> Result<Verdict, Verdict> {
-        Interim::deliver_recorded(self, capability, reply, admitted)
+        CoreEngine::deliver_recorded(self, capability, reply, admitted)
     }
 }
 
-impl<S: Answering> Resolved for Interim<S>
-where
-    Interim<S>: Engine<Capability = exact_engine_interim::Capability>,
-{
+impl Resolved for CoreEngine {
     fn style_trace(
         &mut self,
         node: u32,
@@ -256,36 +217,13 @@ where
         StyleRead::style_trace(self, node, property)
     }
     fn state(&self, paths: &[String]) -> Result<Vec<String>, String> {
-        self.state(paths)
+        CoreEngine::state(self, paths)
     }
     fn state_schema(&self) -> Result<String, String> {
-        Interim::state_schema(self)
+        CoreEngine::state_schema(self)
     }
     fn screen(&self) -> Result<Vec<String>, String> {
-        self.screen()
-    }
-
-    fn resolved(&self) -> Result<Option<Tables>, String> {
-        self.walk()
-    }
-}
-
-impl<S: SessionCalls> Resolved for Calling<S> {
-    fn style_trace(
-        &mut self,
-        node: u32,
-        property: &str,
-    ) -> Result<exact_style_api::StyleTrace, String> {
-        StyleRead::style_trace(&mut **self, node, property)
-    }
-    fn state(&self, paths: &[String]) -> Result<Vec<String>, String> {
-        (**self).state(paths)
-    }
-    fn state_schema(&self) -> Result<String, String> {
-        (**self).state_schema()
-    }
-    fn screen(&self) -> Result<Vec<String>, String> {
-        (**self).screen()
+        CoreEngine::screen(self)
     }
 
     fn resolved(&self) -> Result<Option<Tables>, String> {
@@ -383,28 +321,27 @@ impl<E, F: Fn(&contract::CompileOverlays) -> Result<E, String>> EngineMaker<E> f
     }
 }
 
-/// Overlay-aware [`Interim`] engine factory returned by [`interim_for`].
+/// Overlay-aware [`CoreEngine`] factory returned by [`interim_for`].
 pub struct InterimMaker {
     app: PathBuf,
     session: u64,
     host: Option<&'static str>,
 }
 
-impl EngineMaker<Interim> for InterimMaker {
-    fn make_with_overlays(&self, overlays: &contract::CompileOverlays) -> Result<Interim, String> {
+impl EngineMaker<CoreEngine> for InterimMaker {
+    fn make_with_overlays(&self, overlays: &contract::CompileOverlays) -> Result<CoreEngine, String> {
         let mut ctx = overlays.to_ctx();
-        let compiled =
-            exact_engine_interim::Compiled::with_refusal_in(&mut ctx, &self.app, |error| {
-                if let Some(host) = self.host {
-                    let root = self.app.parent().expect("an app directory");
-                    edit::compile_refusal(error, root, Some(host))
-                        .message()
-                        .to_owned()
-                } else {
-                    error.to_string()
-                }
-            })?;
-        Interim::compiled(&compiled, self.session)
+        let compiled = Compiled::with_refusal_in(&mut ctx, &self.app, |error| {
+            if let Some(host) = self.host {
+                let root = self.app.parent().expect("an app directory");
+                edit::compile_refusal(error, root, Some(host))
+                    .message()
+                    .to_owned()
+            } else {
+                error.to_string()
+            }
+        })?;
+        CoreEngine::compiled(&compiled, self.session)
     }
 }
 
@@ -1347,13 +1284,13 @@ fn interim_for_session(app: &Path, session: u64, host: Option<&'static str>) -> 
 
 /// The engine for an app directory, with an app-derived session identity and its own
 /// reply generation.
-pub fn interim(app: &Path) -> Result<Interim, String> {
-    Interim::new(&app.join("app.contract"), identity(app))
+pub fn interim(app: &Path) -> Result<CoreEngine, String> {
+    CoreEngine::from_app(&app.join("app.contract"), identity(app))
 }
 
 /// [`interim`] for an app whose plan has an app source: the engine that issues its calls.
-pub fn calling(app: &Path) -> Result<Calling<AppSources>, String> {
-    Calling::from_app(&app.join("app.contract"), identity(app))
+pub fn calling(app: &Path) -> Result<CoreEngine, String> {
+    CoreEngine::from_app(&app.join("app.contract"), identity(app))
 }
 
 fn identity(app: &Path) -> u64 {

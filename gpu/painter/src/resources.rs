@@ -77,7 +77,11 @@ pub(crate) struct Resources {
 }
 impl Resources {
     pub fn h<K>(self, offset: u32) -> Handle<K> {
-        Handle::new(self.base + offset, self.generation)
+        let index = self
+            .base
+            .checked_add(offset)
+            .expect("painter handle index overflow");
+        Handle::new(index, self.generation)
     }
     pub fn setup(self, frame: &mut Frame, key: ShaderKey, dim: u32) {
         #[cfg(target_arch = "wasm32")]

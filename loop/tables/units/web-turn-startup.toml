@@ -8,6 +8,7 @@ exclusive = ["browser", "build-directory"]
 builds = "Preparation supplies the static publisher used by the fixture."
 
 gate = false
+platform = "linux"
 
 package = "exact-static-web"
 

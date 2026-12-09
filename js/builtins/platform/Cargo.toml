@@ -1,9 +1,0 @@
-[package]
-name = "exact-js-platform"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
-publish = false
-
-[dependencies]
-exact-js-vm-api = { path = "../../vm-api" }

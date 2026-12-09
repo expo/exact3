@@ -33,15 +33,31 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE/res/values" "$STAGE/src/dev/exact/sdui" "$STAGE/src/dev/exact/sduidemo" "$STAGE/classes" "$STAGE/apk/lib/arm64-v8a"
 
 echo "[1/5] Building libsdui_android.so (aarch64-linux-android)..."
-CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_ARM64" \
+# The library is the file Cargo reports for this build.
+SO_FILE="$(CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_ARM64" \
   cargo build --locked \
   --manifest-path "$ROOT/Cargo.toml" \
   -p exact-sdui-host \
   --release \
   --example sdui_android \
   --target aarch64-linux-android \
-  --target-dir "$OUT/rust-target"
-SO_FILE="$OUT/rust-target/aarch64-linux-android/release/examples/libsdui_android.so"
+  --target-dir "$OUT/rust-target" \
+  --message-format=json-render-diagnostics |
+  python3 -c '
+import json, sys
+found = ""
+for line in sys.stdin:
+    try:
+        msg = json.loads(line)
+    except ValueError:
+        continue
+    if msg.get("reason") == "compiler-artifact" and msg.get("target", {}).get("name") == sys.argv[1]:
+        for path in msg.get("filenames", ()):
+            if path.endswith(sys.argv[2]):
+                found = path
+print(found, end="")
+' sdui_android .so)"
+[ -f "$SO_FILE" ] || { echo "Cargo reported no sdui_android library" >&2; exit 1; }
 cp "$SO_FILE" "$STAGE/apk/lib/arm64-v8a/libsdui_android.so"
 
 echo "[2/5] Compiling Android resources + manifest with aapt2..."

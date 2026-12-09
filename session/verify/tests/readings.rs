@@ -1,8 +1,8 @@
 //! What the walk costs on each app, printed, not checked: `cargo test -p
 //! exact-session-verify --release --test readings -- --ignored --nocapture`. A fork is a
 //! replay: an engine built from the app compiled once, and its inputs replayed from launch.
+use exact_core_engine::{Compiled, CoreEngine};
 use exact_engine_api::{Engine, Event};
-use exact_engine_interim::{Compiled, Interim};
 use exact_session_verify::api::{Evidence, Fact, Outcome};
 use exact_session_verify::{verify, Answers, Options};
 use std::path::{Path, PathBuf};
@@ -46,12 +46,12 @@ fn readings() {
         for _ in 0..9 {
             // As a fork was built before the walk compiled once: the app compiled each time.
             let t = Instant::now();
-            drop(Interim::<exact_engine_interim::Declared>::new(&app.join("app.contract"), 1));
+            drop(CoreEngine::from_app(&app.join("app.contract"), 1));
             each.push(t.elapsed().as_secs_f64() * 1e3);
             let t = Instant::now();
             let mut e = match name {
                 "caltrain" => None,
-                _ => Some(Interim::compiled(&compiled, 1).unwrap()),
+                _ => Some(CoreEngine::compiled(&compiled, 1).unwrap()),
             };
             built.push(t.elapsed().as_secs_f64() * 1e3);
             let Some(e) = e.as_mut() else { continue };
@@ -100,7 +100,7 @@ fn depth_readings() {
         let mut replays = vec![];
         for _ in 0..9 {
             let t = Instant::now();
-            let mut e = Interim::compiled(&compiled, 1).unwrap();
+            let mut e = CoreEngine::compiled(&compiled, 1).unwrap();
             e.open("/items/1").unwrap();
             let find = exact_engine_api::Question::Find { test_id: "increment".into() };
             let Ok(exact_engine_api::Answered::Node(Some(node))) = e.sync(find) else { panic!() };

@@ -1,6 +1,6 @@
 // App-module bindings, injected by the bundler, never installed as page-wide
 // globals. Host modules keep the browser's functions at every load time.
-import { socketProtocols, FetchError, fetchWith, inOverlay, overlaying, ownWithout, redirectOf, signalDeadline } from './admission.js';
+import { socketProtocols, FetchError, fetchTarget, fetchWith, inOverlay, overlaying, ownWithout, redirectOf, signalDeadline } from './admission.js';
 import { tsGrantSet } from './admission-data.js';
 // A stream or an upload takes the redirect mode as `fetch` is called, as Hermes
 // does: a bad one rejects before a file is read or a stream registered.
@@ -28,6 +28,8 @@ export function responseFor(response) {
   return response;
 }
 function fetchInCall(input, options) {
+  // A relative URL resolves now, against the page, and every check below reads the absolute one (admission.js).
+  try { input = fetchTarget(input, options); } catch (e) { return Promise.reject(e); }
   // Checked before any path, a mutation's captured fetch included (LLP 1016.000 D8).
   if (options?.exactLongPoll !== undefined && options.exactStream === undefined)
     return Promise.reject(new TypeError('exactLongPoll asks again for an answer that keeps coming: give exactStream too'));

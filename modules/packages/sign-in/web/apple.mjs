@@ -97,6 +97,7 @@ export function createAppleSignInSession(context = {}) {
 
   let destroyed = false;
   let active = false;
+  let endActive = null;
   const revokedUsers = new Set();
 
   function ensureAlive() {
@@ -128,13 +129,24 @@ export function createAppleSignInSession(context = {}) {
       }
       // Acquire single-flight lock synchronously BEFORE the first await.
       active = true;
+      // `destroy()` ends the attempt even when the provider never answers.
+      const ended = new Promise((_, reject) => {
+        endActive = () =>
+          reject(makeError("SESSION_DESTROYED", `${PACKAGE_ID} apple session is destroyed`));
+      });
+      ended.catch(() => {});
       try {
-        const hashedNonce = await hashNonceSha256Hex(nonce, subtle);
-        const response = await providerBridge.authenticate({
-          provider: "apple",
-          clientId: appleClientId,
-          hashedNonce,
-        });
+        const hashedNonce = await Promise.race([hashNonceSha256Hex(nonce, subtle), ended]);
+        // A `destroy()` after the digest settled but before this line opens no sheet.
+        ensureAlive();
+        const response = await Promise.race([
+          providerBridge.authenticate({
+            provider: "apple",
+            clientId: appleClientId,
+            hashedNonce,
+          }),
+          ended,
+        ]);
         ensureAlive();
         if (response?.origin !== resolvedAllowedOrigin) {
           throw makeError("OriginMismatch", `unexpected sign-in origin ${response?.origin}`);
@@ -160,6 +172,7 @@ export function createAppleSignInSession(context = {}) {
         };
       } finally {
         active = false;
+        endActive = null;
       }
     },
 
@@ -178,6 +191,7 @@ export function createAppleSignInSession(context = {}) {
 
     destroy() {
       destroyed = true;
+      endActive?.();
       active = false;
       revokedUsers.clear();
     },

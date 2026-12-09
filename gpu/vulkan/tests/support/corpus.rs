@@ -5,7 +5,7 @@ use exact_gpu_wgpu::{WgpuDevice, WgpuShaderSource};
 use std::time::{Duration, Instant};
 #[path = "../../../measurements/canvas.rs"]
 mod canvas;
-#[path = "../../../census/fixtures/drift-vulkan.rs"]
+#[path = "../../../../game/tools/gpu-census/fixtures/drift-vulkan.rs"]
 mod drift_vulkan;
 #[path = "../../../painter/tests/support/scenes.rs"]
 mod scenes;

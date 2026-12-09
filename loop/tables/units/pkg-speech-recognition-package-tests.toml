@@ -1,8 +1,0 @@
-check = "cargo test -p exact-pkg-speech-recognition"
-measured_ms = 417
-budget_ms = 900
-readings_ms = [393, 392, 402, 417, 382]
-
-gate = true
-
-package = "exact-pkg-speech-recognition"

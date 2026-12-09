@@ -13,6 +13,7 @@ wait "$android" && test "$core" -eq 0 && test "$full" -eq 0
 builds = "Cargo builds the executor and its embedded Vulkan corpus shaders."
 exclusive = ["build-directory"]
 gate = false
+daily = true
 hourly_seconds = 1200.0
 platform = "linux"
 paths = ["gpu/vulkan", "gpu/device", "gpu/bake", "gpu/manifest", "gpu/web/fixture"]

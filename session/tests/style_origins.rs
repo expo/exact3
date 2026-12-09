@@ -1,6 +1,6 @@
 //! Every schema row uses the same development resolution path, including defaults.
+use exact_core_engine::CoreEngine;
 use exact_engine_api::Engine;
-use exact_engine_interim::Interim;
 use exact_kernel::StyleId;
 use exact_style::StyleRead;
 use exact_style_api::{StyleOrigin, StyleTrace};
@@ -23,7 +23,7 @@ fn all() -> (Vec<StyleTrace>, usize) {
     let table = map
         .development_table(&plan.encode(), path.parent().unwrap())
         .unwrap();
-    let mut engine = Interim::new(&path, 1).unwrap();
+    let mut engine = CoreEngine::from_app(&path, 1).unwrap();
     engine.open("/").unwrap();
     let root = engine.scene()[0].node.unwrap();
     let trace = rows
@@ -69,7 +69,7 @@ fn shared_alias_dial_and_default_origins_use_their_own_ranges() {
     std::fs::write(app.join("app.contract"),"style Shared\n  opacity=0.7\n\ncomponent App\n  view\n    column direction=\"rtl\"\n      text \"shared\" class=Shared color=\"ink\" testId=\"child\"\n      text \"default\" testId=\"plain\"\n").unwrap();
     std::fs::write(app.join("app.forma"),"forma origins\n\ndials\n  accent: color = #123456\n\ntheme\n  base = accent\n  ink = base\n").unwrap();
     {
-        let mut engine = Interim::new(&app.join("app.contract"), 1).unwrap();
+        let mut engine = CoreEngine::from_app(&app.join("app.contract"), 1).unwrap();
         engine.open("/").unwrap();
         let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find {
             test_id: "child".into(),
@@ -126,7 +126,7 @@ fn changed_source_cannot_relabel_the_running_plan() {
     let source =
         |opacity| format!("component App\n  view\n    column opacity={opacity} testId=\"root\"\n");
     std::fs::write(app.join("app.contract"), source("0.7")).unwrap();
-    let mut engine = Interim::new(&app.join("app.contract"), 1).unwrap();
+    let mut engine = CoreEngine::from_app(&app.join("app.contract"), 1).unwrap();
     engine.open("/").unwrap();
     let root = engine.scene()[0].node.unwrap();
     std::fs::write(app.join("app.contract"), source("0.6")).unwrap();

@@ -44,6 +44,3 @@ exact-plan = { path = "../../plan", features = ["account-work"] }
 [build-dependencies]
 # The kernel schema's style defaults, for `contract vocab`.
 serde_json = "1.0"
-
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(exact_layout_trial)"] }

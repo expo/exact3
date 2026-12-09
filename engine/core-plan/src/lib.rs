@@ -42,7 +42,7 @@ mod queries;
 #[cfg(not(exact_core_no_std))]
 pub use queries::{
     app_source_names, app_sources, back_guards_required, dialog_commands_required, has_app_sources,
-    never_wakes,
+    list_seek_required, never_wakes, surface_resource_reads,
 };
 mod regions;
 mod sites;
@@ -54,6 +54,8 @@ pub use state::hooks::{
     evaluate_reopen_verdict, CollectionEditDelivery, CollectionPort, HeldBarrierCompletion,
     OriginHead, ReconcileCapability, ReconcileVerdict, ReopenOutcome,
 };
+#[cfg(not(exact_core_no_std))]
+pub use state::hooks::{ActionHook, CanonicalPlanOptions};
 pub use state::{
     boot_linked, boot_product, boot_selected, direct, needs_session, ActionError, Admitted,
     Session, TabGuardVerdict, WindowFeedback, MAX_CLOCK,
@@ -304,12 +306,15 @@ pub struct ThemeLink {
     pub colour: for<'p> fn(&'p Plan, &str) -> Option<&'p str>,
     pub rows: fn(&Plan, &mut [exact_core::keyed::tree::Node<exact_plan::Value>]),
     pub themed: fn(&Plan, exact_core::scene_delta::Field, exact_plan::Value) -> exact_plan::Value,
+    pub contextual: bool,
 }
 pub const THEME: ThemeLink = ThemeLink {
     colour: theme::colour,
     rows: theme::rows,
     themed: theme::themed,
+    contextual: false,
 };
+pub use theme::FULL_THEME;
 mod theme;
 pub fn needs_layout(p: &Plan) -> bool {
     !p.nodes.is_empty() || !p.regions.is_empty()
@@ -621,28 +626,7 @@ impl Links {
                         None
                     }
                 })
-                .or_else(|| {
-                    let images = catalog::IMAGE_NODES
-                        || (SELECT & IMAGES != 0 && self.property_mask & IMAGES != 0);
-                    if !images {
-                        return None;
-                    }
-                    match key {
-                        "node.Image" => {
-                            Some(Lower::Node(exact_core::layout_seam::LayoutKind::Image))
-                        }
-                        "prop.imageSource" => Some(Lower::Property(support::Field::String(
-                            exact_core::scene_delta::StringProperty::ImageSource,
-                        ))),
-                        "layout.image-paint-order"
-                            if SELECT & PAINT_ORDER != 0
-                                && self.property_mask & PAINT_ORDER != 0 =>
-                        {
-                            Some(Lower::Metadata)
-                        }
-                        _ => None,
-                    }
-                })
+                .or_else(|| theme::lookup_extra::<SELECT>(self, key))
                 // A row with no unit is in the table of the links that select it.
                 .or_else(|| {
                     support::unread_key::<SELECT>(self.property_mask, key)
@@ -675,6 +659,29 @@ impl Links {
             &mut code::Scan::default(),
             self,
         )
+    }
+
+    /// Check that a standalone bytecode unit (such as a collection write-site argument)
+    /// uses only opcodes and stdlib entries admitted by these links.
+    pub fn check_code(self, p: &Plan, code: exact_plan::Code) -> Result<(), String> {
+        let mut admission = Admission::default();
+        let lookup = self.lookup::<{ u32::MAX }>();
+        code::Scan::default().walk(p.code(code), |i| {
+            let name = alloc::format!("{:?}", i.op);
+            if !(self.opcodes)(&name) {
+                *admission
+                    .missing
+                    .entry(alloc::format!("opcode.{name}"))
+                    .or_default() += 1;
+            }
+            if let Some(f) = i.function {
+                let key = alloc::format!("stdlib.{}", f.name());
+                if lookup(&key).is_none() {
+                    *admission.missing.entry(key).or_default() += 1;
+                }
+            }
+        });
+        admission.require_supported()
     }
 }
 mod inspect;

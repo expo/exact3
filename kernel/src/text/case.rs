@@ -25,7 +25,7 @@ impl<'a> NodeRef<'a> {
 #[cfg(target_arch = "wasm32")]
 static LINKED: std::sync::OnceLock<Shown> = std::sync::OnceLock::new();
 
-/// [`TextTransform::apply_after`]'s signature.
+/// [`apply_after`]'s signature.
 #[cfg(target_arch = "wasm32")]
 type Shown = for<'t> fn(TextTransform, &'t str, WordBoundary) -> Cow<'t, str>;
 
@@ -50,7 +50,7 @@ pub type CaseMapping = fn(&str, usize) -> Option<String>;
 pub fn link() {
     #[cfg(target_arch = "wasm32")]
     {
-        let _ = LINKED.set(TextTransform::apply_after);
+        let _ = LINKED.set(apply_after);
         let _ = LOWERCASE.set(lowercase_bounded);
         let _ = UPPERCASE.set(uppercase_bounded);
     }
@@ -76,7 +76,7 @@ pub fn linked_uppercase() -> Option<CaseMapping> {
 
 pub use exact_stdlib::text::{lowercase_bounded, uppercase_bounded};
 
-/// `text` as `transform` shows it in a run: [`TextTransform::apply_after`],
+/// `text` as `transform` shows it in a run: [`apply_after`],
 /// on the web once [`link`]ed.
 pub(crate) fn shown(transform: TextTransform, text: &str, boundary: WordBoundary) -> Cow<'_, str> {
     if transform == TextTransform::None {
@@ -87,31 +87,33 @@ pub(crate) fn shown(transform: TextTransform, text: &str, boundary: WordBoundary
         shown(transform, text, boundary)
     });
     #[cfg(not(target_arch = "wasm32"))]
-    transform.apply_after(text, boundary)
+    apply_after(transform, text, boundary)
 }
 
-impl TextTransform {
-    /// `text` as this transform shows it. `before` is the paragraph's text
-    /// ahead of this run, so `capitalize` sees a word split across two runs
-    /// as one word.
-    pub fn apply<'a>(self, text: &'a str, before: &str) -> Cow<'a, str> {
-        let mut boundary = WordBoundary::default();
-        boundary.push(before);
-        self.apply_after(text, boundary)
-    }
+/// `text` as `transform` shows it. `before` is the paragraph's text
+/// ahead of this run, so `capitalize` sees a word split across two runs
+/// as one word.
+pub fn apply<'a>(transform: TextTransform, text: &'a str, before: &str) -> Cow<'a, str> {
+    let mut boundary = WordBoundary::default();
+    boundary.push(before);
+    apply_after(transform, text, boundary)
+}
 
-    pub(crate) fn apply_after(self, text: &str, boundary: WordBoundary) -> Cow<'_, str> {
-        let mapped = match self {
-            TextTransform::None => return Cow::Borrowed(text),
-            TextTransform::Uppercase => text.to_uppercase(),
-            TextTransform::Lowercase => text.to_lowercase(),
-            TextTransform::Capitalize => capitalize(text, boundary),
-        };
-        if mapped == text {
-            Cow::Borrowed(text)
-        } else {
-            Cow::Owned(mapped)
-        }
+pub(crate) fn apply_after(
+    transform: TextTransform,
+    text: &str,
+    boundary: WordBoundary,
+) -> Cow<'_, str> {
+    let mapped = match transform {
+        TextTransform::None => return Cow::Borrowed(text),
+        TextTransform::Uppercase => text.to_uppercase(),
+        TextTransform::Lowercase => text.to_lowercase(),
+        TextTransform::Capitalize => capitalize(text, boundary),
+    };
+    if mapped == text {
+        Cow::Borrowed(text)
+    } else {
+        Cow::Owned(mapped)
     }
 }
 
@@ -228,7 +230,7 @@ mod tests {
     use super::*;
 
     fn t(transform: TextTransform, text: &str) -> String {
-        transform.apply(text, "").into_owned()
+        apply(transform, text, "").into_owned()
     }
 
     #[test]
@@ -237,7 +239,7 @@ mod tests {
         assert_eq!(t(Uppercase, "straße ǆ ﬁ"), "STRASSE Ǆ FI");
         assert_eq!(t(Lowercase, "ὈΔΥΣΣΕΎΣ İ"), "ὀδυσσεύς i\u{307}");
         assert_eq!(t(None, "MiXeD"), "MiXeD");
-        assert!(matches!(Uppercase.apply("ABC 123", ""), Cow::Borrowed(_)));
+        assert!(matches!(apply(Uppercase, "ABC 123", ""), Cow::Borrowed(_)));
     }
 
     /// LLP 1088 D2: final sigma decided on the whole string, expansion
@@ -333,9 +335,9 @@ mod tests {
             ] {
                 assert_eq!(t(Capitalize, &text), want, "{text:?}");
             }
-            assert_eq!(Capitalize.apply("lo", &format!("hel{ignored}")), "Lo");
+            assert_eq!(apply(Capitalize, "lo", &format!("hel{ignored}")), "Lo");
             assert_eq!(
-                Capitalize.apply(&format!("{ignored}lo"), "hel"),
+                apply(Capitalize, &format!("{ignored}lo"), "hel"),
                 format!("{ignored}lo")
             );
         }
@@ -358,9 +360,9 @@ mod tests {
             assert_eq!(t(Capitalize, text), want, "{text}");
         }
         // A word split across runs is one word; a space ending the run is not.
-        assert_eq!(Capitalize.apply("lo there", "hel"), "lo There");
-        assert_eq!(Capitalize.apply("there", "hello "), "There");
-        assert_eq!(Capitalize.apply("t stop", "don'"), "T Stop");
-        assert_eq!(Capitalize.apply("'t stop", "don"), "'t Stop");
+        assert_eq!(apply(Capitalize, "lo there", "hel"), "lo There");
+        assert_eq!(apply(Capitalize, "there", "hello "), "There");
+        assert_eq!(apply(Capitalize, "t stop", "don'"), "T Stop");
+        assert_eq!(apply(Capitalize, "'t stop", "don"), "'t Stop");
     }
 }

@@ -15,6 +15,7 @@ use crate::sdk::{run, Sdk};
 use crate::verify::{
     self, directory_in_range, elf, entry, half, launchable, native_extraction, signature,
 };
+use crate::world_table::parse_app_worlds;
 use crate::{Result, TARGET_SDK};
 use std::collections::HashSet;
 use std::fs;
@@ -25,6 +26,8 @@ const SURFACE_LIB: &str = "lib/arm64-v8a/libexact_surface.so";
 const HYBRID_PLAN: &str = "assets/app.plan";
 const HYBRID_ADMISSION: &str = "assets/app.plan.admission.json";
 const WORLD_NAME_ASSET: &str = "assets/world.name";
+/// A local-dev origin rewrite (`build.sh --origin`), admitted only with `--allow-cleartext`.
+const ORIGIN_ASSET: &str = "assets/exact-origin.txt";
 const WORLD_SURFACE_CLASS: &str = "dev.exact.shell.ExactWorldSurface";
 const HYBRID_ACTIVITY: &str = "exact.android.ExactActivity";
 const HYBRID_MIN_SDK: u32 = 29;
@@ -71,6 +74,15 @@ pub(crate) trait HybridTools {
     fn needed(&self, entry_name: &str, library: &[u8]) -> Result<String>;
     fn unstripped_symbols(&self, label: &str, path: &Path) -> Result<String>;
     fn verify_shader_bundle(&self, world: &str, entry_name: &str, bytes: &[u8]) -> Result<()>;
+    fn verify_shader_bundle_with_assets(
+        &self,
+        world: &str,
+        entry_name: &str,
+        bytes: &[u8],
+        _assets: Option<(&str, &[u8])>,
+    ) -> Result<()> {
+        self.verify_shader_bundle(world, entry_name, bytes)
+    }
 }
 
 struct LiveTools<'a> {
@@ -110,8 +122,22 @@ impl HybridTools for LiveTools<'_> {
     }
 
     fn verify_shader_bundle(&self, world: &str, entry_name: &str, bytes: &[u8]) -> Result<()> {
+        self.verify_shader_bundle_with_assets(world, entry_name, bytes, None)
+    }
+
+    fn verify_shader_bundle_with_assets(
+        &self,
+        world: &str,
+        entry_name: &str,
+        bytes: &[u8],
+        assets: Option<(&str, &[u8])>,
+    ) -> Result<()> {
         let path = self.extract(entry_name, bytes)?;
         if world == "plant-life" {
+            let assets_path = match assets {
+                Some((aname, abytes)) => Some(self.extract(aname, abytes)?),
+                None => None,
+            };
             let mut cmd = self.sdk.command(&self.sdk.cargo);
             cmd.current_dir(self.workspace)
                 .args([
@@ -125,9 +151,13 @@ impl HybridTools for LiveTools<'_> {
                     "--example",
                     "bake_shaders",
                     "--",
-                    "--verify-vulkan",
+                    "--verify",
+                    "vulkan",
                 ])
                 .arg(&path);
+            if let Some(apath) = &assets_path {
+                cmd.arg("--assets").arg(apath);
+            }
             run(
                 &mut cmd,
                 "verify plant-life Vulkan shader bundle and SPIR-V modules",
@@ -153,24 +183,19 @@ pub(crate) fn normalize_package(raw: &str) -> Result<String> {
     Ok(folded)
 }
 
-/// Map a declared `worlds.world` crate name in `app.json` to its baked Android world name.
+/// Map a declared `worlds.world` crate name to its canonical Android world/shader stem.
+#[cfg(test)]
 pub(crate) fn map_world_crate(crate_name: &str) -> Result<Option<String>> {
     let trimmed = crate_name.trim();
     if trimmed.is_empty() {
         return Ok(None);
     }
-    match trimmed {
-        "exact-game-plant-life" => Ok(Some("plant-life".into())),
-        "exact-game-drift" => Ok(Some("drift".into())),
-        "exact-game-greybox" => Ok(Some("greybox".into())),
-        other => Err(format!(
-            "unsupported Android world crate {other:?} in app.json"
-        )),
-    }
+    Ok(Some(crate::world_table::world_stem(trimmed)?))
 }
 
 /// Derive expected package ID and expected world non-circularly from `<app-dir>/app.json`,
 /// applying explicit `--package` override to package only without altering world detection.
+/// Uses the canonical fail-closed single-`"world"` parser (`LLP 1225.001` D2).
 pub(crate) fn resolve_expectations(options: &HybridVerifyOptions) -> Result<HybridExpectation> {
     let mut app_pkg: Option<String> = None;
     let mut app_world: Option<String> = None;
@@ -189,12 +214,8 @@ pub(crate) fn resolve_expectations(options: &HybridVerifyOptions) -> Result<Hybr
             if let Some(id) = id {
                 app_pkg = Some(normalize_package(id)?);
             }
-            if let Some(world_crate) = value
-                .get("worlds")
-                .and_then(|w| w.get("world"))
-                .and_then(|v| v.as_str())
-            {
-                app_world = map_world_crate(world_crate)?;
+            if let Some(spec) = parse_app_worlds(app_dir)? {
+                app_world = Some(spec.stem);
             }
         }
     }
@@ -228,6 +249,30 @@ const SURFACE_DEV_GUARDS: [&str; 5] = [
     "exact_game_core::development::delivery",
     "exact_game_core::development::recording",
 ];
+
+/// Verify that an app-specific `libexact_surface.so` does not leak unrelated in-tree
+/// worlds (`drift`/`greybox`/`plant-life`) or `exact_apple_world` (LLP 1225.001 D1/D2).
+pub(crate) fn check_surface_world_isolation(expected_world: &str, symbols: &str) -> Result<()> {
+    if symbols.contains("exact_apple_world::") {
+        return Err(
+            "libexact_surface.so leaked exact_apple_world symbols into an Android build (LLP 1225.001 D1)"
+                .into(),
+        );
+    }
+    let built_in_worlds = [
+        ("plant-life", "exact_game_plant_life::"),
+        ("drift", "exact_game_drift::"),
+        ("greybox", "exact_game_greybox::"),
+    ];
+    for (stem, prefix) in built_in_worlds {
+        if stem != expected_world && symbols.contains(prefix) {
+            return Err(format!(
+                "libexact_surface.so for world {expected_world:?} leaked unrelated world symbol prefix {prefix} (violates P9 per-app world table isolation, LLP 1225.001 D2)"
+            ));
+        }
+    }
+    Ok(())
+}
 
 fn no_surface_driver_symbols(symbols: &str) -> Result<()> {
     if symbols.trim().is_empty() {
@@ -370,11 +415,12 @@ pub(crate) fn verify_hybrid_with(
         let symbols = tools.unstripped_symbols(HYBRID_LIB, unstripped_android)?;
         verify::no_driver(&symbols)?;
     }
-    if expected.world.is_some() {
+    if let Some(world) = expected.world.as_deref() {
         if let Some(unstripped_surface) = &options.unstripped_surface {
             let symbols = tools.unstripped_symbols(SURFACE_LIB, unstripped_surface)?;
             no_surface_driver_symbols(&symbols)?;
             no_naga_symbols(&symbols)?;
+            check_surface_world_isolation(world, &symbols)?;
         }
     } else if options.unstripped_surface.is_some() {
         return Err(
@@ -400,10 +446,15 @@ pub(crate) fn verify_hybrid_with(
     let mut dex_entries: Vec<&[u8]> = Vec::new();
     let mut world_name_bytes: Option<&[u8]> = None;
     let mut shader_entry: Option<(&str, &[u8])> = None;
+    let mut asset_entry: Option<(&str, &[u8])> = None;
     let expected_shader_path = expected
         .world
         .as_ref()
         .map(|w| format!("assets/{w}.shaders"));
+    let expected_asset_path = expected
+        .world
+        .as_ref()
+        .map(|w| format!("assets/{w}.assets"));
 
     for _ in 0..count {
         let central = bytes
@@ -437,6 +488,14 @@ pub(crate) fn verify_hybrid_with(
                 sizes.plan += len;
             }
             HYBRID_ADMISSION => sizes.plan += len,
+            ORIGIN_ASSET => {
+                if !expected.allow_cleartext {
+                    return Err(format!(
+                        "release hybrid APK carries the local-dev origin rewrite {ORIGIN_ASSET}; omit --origin or pass --allow-cleartext for local dev"
+                    ));
+                }
+                sizes.plan += len;
+            }
             name if is_dex_entry(name) => {
                 if item.method != 0 {
                     return Err(format!("{name} must be stored uncompressed (zip -0)"));
@@ -495,6 +554,21 @@ pub(crate) fn verify_hybrid_with(
                     expected_shader_path
                 ));
             }
+            name if expected_asset_path.as_deref() == Some(name) => {
+                if item.method != 0 {
+                    return Err(format!(
+                        "{name} must be stored uncompressed (aapt2 -0 .assets)"
+                    ));
+                }
+                sizes.shaders += len;
+                asset_entry = Some((name, item.data));
+            }
+            name if name.starts_with("assets/") && name.ends_with(".assets") => {
+                return Err(format!(
+                    "unexpected asset bundle entry {name} (expected {:?})",
+                    expected_asset_path
+                ));
+            }
             name => {
                 return Err(format!(
                     "unexpected hybrid APK entry {name}; remove v1 META-INF or unallowlisted assets"
@@ -541,7 +615,10 @@ pub(crate) fn verify_hybrid_with(
         let (shader_name, shader_bytes) = shader_entry
             .ok_or_else(|| format!("world app {world:?} is missing assets/{world}.shaders"))?;
         game::shader_bundle(shader_name, shader_bytes)?;
-        tools.verify_shader_bundle(world, shader_name, shader_bytes)?;
+        if let Some((asset_name, asset_bytes)) = asset_entry {
+            game::asset_bundle(asset_name, asset_bytes)?;
+        }
+        tools.verify_shader_bundle_with_assets(world, shader_name, shader_bytes, asset_entry)?;
         if !has_world_surface_class {
             return Err(format!(
                 "world app {world:?} DEX is missing {WORLD_SURFACE_CLASS}"

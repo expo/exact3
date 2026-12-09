@@ -638,18 +638,16 @@ fn turned(turn: Turn, hidden: bool) {
 #[test]
 #[ignore = "requires headless Vulkan and synchronization validation"]
 fn turned_android_window_is_refused_by_name_and_resumes_at_the_identity() {
-    for turn in [Turn::ROTATE_90, Turn::ROTATE_180, Turn::ROTATE_270] {
-        turned(turn, false);
-    }
+    turned(Turn::HORIZONTAL_MIRROR, false);
 }
 
-/// The double hides the turn from the capability query, as an executor that never read the
-/// transform sees it: a chain is made at each suboptimal present and nothing is refused.
+/// The double hides the mirror transform from the capability query, as an executor that never
+/// read the transform sees it: a chain is made at each suboptimal present and nothing is refused.
 #[test]
 #[ignore = "requires headless Vulkan and synchronization validation"]
 #[should_panic(expected = "a frame on a turned surface names the transform")]
 fn seeded_turn_the_executor_cannot_see_is_not_refused() {
-    turned(Turn::ROTATE_180, true);
+    turned(Turn::HORIZONTAL_MIRROR, true);
 }
 
 /// A device whose window is `profile`'s and reports `turn` as its current transform.
@@ -695,31 +693,16 @@ fn a_surface_that_inherits_its_transform_is_attached_and_presents() {
     }
 }
 
-/// Off Android, a turned or mirrored window that supports the identity has a chain that
-/// declares the identity, and the presentation engine turns the picture. Where the window
-/// system answers that chain suboptimal, the picture is shown and no replacement is made,
-/// since it would be the same chain and answered the same: each frame after names the
-/// transform, until the transform changes.
+/// Rotated surfaces (`90°/180°/270°`) declare `preTransform = currentTransform` and draw
+/// the pre-rotation on both desktop and Android (`LLP 1187.001 B3/V5`, `LLP 1226.002 D1`).
 #[test]
 #[ignore = "requires headless Vulkan and synchronization validation"]
 fn a_turned_desktop_surface_that_supports_the_identity_presents() {
-    for turn in [Turn::ROTATE_90, Turn::ROTATE_180, Turn::HORIZONTAL_MIRROR] {
+    for turn in [Turn::ROTATE_90, Turn::ROTATE_180, Turn::ROTATE_270] {
         let mut d = window_at(Profile::Immediate, turn);
         let chain = presents(&mut d);
-        assert_eq!(chain.pre_transform, Turn::IDENTITY, "{turn:?}");
-        arm(&d, Point::Present, 0, vk::Result::SUBOPTIMAL_KHR);
-        let r = next(&mut d, 3, 0, &[0]);
-        compare(&r, 3, 0, readable(&d, 0), SIZE);
-        let before = counts(&d);
-        assert_eq!(before.0, 1, "{turn:?}");
-        for id in 4..7 {
-            let r = next(&mut d, id, 0, &[0]);
-            refused_frame(&d, &r, turn, before);
-        }
-        boundary(&d, |b| b.turned = None);
-        let r = next(&mut d, 7, 0, &[0]);
-        compare(&r, 7, 0, readable(&d, 0), SIZE);
-        assert_eq!(counts(&d).0, 2, "{turn:?}");
+        assert_eq!(chain.pre_transform, turn, "{turn:?}");
+        assert_eq!(received(&d, Point::Present, vk::Result::SUBOPTIMAL_KHR), 0);
         d.detach_surface(ID).unwrap();
         clean(d);
     }
@@ -727,9 +710,9 @@ fn a_turned_desktop_surface_that_supports_the_identity_presents() {
 
 /// An attach the window's transform refuses by name, which attaches nothing and makes no
 /// chain.
-fn refused_attach(profile: Profile, turn: Turn, no_identity: bool) {
+fn refused_attach(profile: Profile, turn: Turn, unadvertised: bool) {
     let mut d = window_at(profile, turn);
-    boundary(&d, |b| b.no_identity = no_identity);
+    boundary(&d, |b| b.unadvertised_turn = unadvertised);
     let window = Rc::new(ffi::Window::default());
     let refused = window
         .attach_with(&mut d, ID, SIZE, RGBA, ())
@@ -740,26 +723,29 @@ fn refused_attach(profile: Profile, turn: Turn, no_identity: bool) {
     clean(d);
 }
 
-/// On Android an identity pre-transform is suboptimal at every present (LLP 1187.001 B3),
-/// so a turned window is refused there though it supports the identity.
+/// Mirror transforms remain refused by name (`P13`, `LLP 1226.002 D1`), while pure rotations
+/// (`ROTATE_90`, `ROTATE_180`, `ROTATE_270`) succeed with matching `preTransform`.
 #[test]
 #[ignore = "requires headless Vulkan and synchronization validation"]
 fn an_android_window_attached_at_each_turn_is_refused_by_name() {
-    for turn in [Turn::ROTATE_90, Turn::ROTATE_180, Turn::ROTATE_270] {
-        refused_attach(Profile::Android, turn, false);
+    for mirror in [
+        Turn::HORIZONTAL_MIRROR,
+        Turn::HORIZONTAL_MIRROR_ROTATE_90,
+        Turn::HORIZONTAL_MIRROR_ROTATE_180,
+        Turn::HORIZONTAL_MIRROR_ROTATE_270,
+    ] {
+        refused_attach(Profile::Android, mirror, false);
     }
 }
 
-/// A chain on a window that supports no identity would have to declare its rotation, which
-/// nothing draws: it is refused off Android too.
+/// A rotation omitted from `supported_transforms` is refused by name (`P13`).
 #[test]
 #[ignore = "requires headless Vulkan and synchronization validation"]
 fn a_turned_surface_that_supports_no_identity_is_refused_by_name() {
     refused_attach(Profile::Immediate, Turn::ROTATE_90, true);
 }
 
-/// The two refusals above are for Android and for a missing identity, and for nothing
-/// else: the same turn on a desktop window that lists the identity is not refused.
+/// An advertised rotation is NOT refused (`W1` seeded check for the unadvertised refusal above).
 #[test]
 #[ignore = "requires headless Vulkan and synchronization validation"]
 #[should_panic(expected = "a chain was made for a turn that nothing draws")]
@@ -768,20 +754,19 @@ fn seeded_desktop_window_that_supports_the_identity_is_not_refused() {
 }
 
 /// Where the executor selects a present mode it asks for that mode's capabilities and then
-/// for the core ones. An Android window that makes a half turn once it has answered
-/// `answered` capability queries is attached: a turn between the two queries changes no
-/// extent, and the last query is the one that says so.
+/// for the core ones. An Android window that enters a mirror transform once it has answered
+/// `answered` capability queries is judged by the last query.
 fn turned_between_queries(answered: usize) {
     let mut d = android();
     boundary(&d, |b| {
         b.mode_query = true;
-        b.turns_after = Some((answered, Turn::ROTATE_180));
+        b.turns_after = Some((answered, Turn::HORIZONTAL_MIRROR));
     });
     let window = Rc::new(ffi::Window::default());
     let refused = window
         .attach_with(&mut d, ID, SIZE, RGBA, ())
         .expect_err("a chain was made for a window that had turned");
-    assert!(names(&refused, Turn::ROTATE_180), "{refused}");
+    assert!(names(&refused, Turn::HORIZONTAL_MIRROR), "{refused}");
     assert!(d.surfaces.is_empty() && !window.in_use());
     assert_eq!(boundary(&d, |b| b.made.len()), 0);
     clean(d);

@@ -1,10 +1,11 @@
 use exact_android_tool::{
-    build, build_game, preflight, verify_hybrid_apk, HybridVerifyOptions, Product, Result,
+    build, build_game, generate_world_table, preflight, verify_hybrid_apk, HybridVerifyOptions,
+    Product, Result,
 };
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "use exact-android-tool preflight, exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, or exact-android-tool verify-hybrid <apk> [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext]";
+const USAGE: &str = "use exact-android-tool preflight, exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, exact-android-tool gen-world-table <app-dir> <out-dir>, or exact-android-tool verify-hybrid <apk> [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext]";
 
 fn parse_verify_hybrid(rest: &[std::ffi::OsString]) -> Result<HybridVerifyOptions> {
     let Some(apk) = rest.first() else {
@@ -92,6 +93,22 @@ fn run() -> Result<()> {
             let directory = Path::new(directory);
             let sizes = build(product, directory, &[])?;
             println!("{} {sizes:?}", directory.join(product.apk_name()).display());
+        }
+        [command, app_dir, out_dir] if command == "gen-world-table" => {
+            let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../..")
+                .canonicalize()
+                .map_err(|e| format!("resolve workspace: {e}"))?;
+            match generate_world_table(&workspace, Path::new(app_dir), Path::new(out_dir))? {
+                Some(gen) => {
+                    println!("world_package={}", gen.spec.package);
+                    println!("world_stem={}", gen.spec.stem);
+                    println!("manifest={}", gen.manifest.display());
+                }
+                None => {
+                    println!("world_none=1");
+                }
+            }
         }
         [command, rest @ ..] if command == "verify-hybrid" => {
             let opts = parse_verify_hybrid(rest)?;

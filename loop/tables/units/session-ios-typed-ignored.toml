@@ -7,6 +7,7 @@ prebuilt = ["cache:apple-resident"]
 unavailable_exit = 77
 
 gate = false
+daily = true
 platform = "macos"
 
 package = "exact-session-ios"

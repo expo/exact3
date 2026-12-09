@@ -1,7 +1,0 @@
-check = "cargo test --release -p exact-sync-device -- --ignored --test-threads=1 hourly_session_device hourly_native_session_lost_answers version_one_memory_times interleaved_memory_save_times"
-gate = false
-hourly_seconds = 12
-requires = ["test \"$(uname -s)\" = Darwin || test \"$(uname -s)\" = Linux"]
-package = "exact-sync-device"
-paths = ["sync/api/src", "sync/client/src", "sync/search/tests/session", "store/collection/tests/model/counted.rs"]
-reason = "The session's road over the device port stopped at every call boundary, fourteen lost answers on the native file store that each end where an observer written apart ends, and the port's times and allocation counts through a memory store."

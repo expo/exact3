@@ -11,7 +11,6 @@
 //!   accurate `list`/`option`/`unit`/`Record` TS types) validated via `bun`.
 
 use exact_core::sub_arena::SubArenaId;
-use exact_kernel::{NodeType, PropId};
 use exact_plan::asm::Asm;
 use exact_plan::pic_builder::{link_pic_plan, PicDefArtifact, PicImport, SduiExportSpec};
 use exact_plan::{
@@ -23,6 +22,7 @@ use exact_plan::{
     StackMembersRange, StackMembersRow, StacksRow, StrId, TypeKind, TypesId, TypesRow, ViewKind,
     ViewRow, WritesRange,
 };
+use exact_schema::{NodeType, PropId};
 use exact_sdui_host::RemoteRegion;
 use exact_sdui_server::contract_screen::compile_plan_to_screen;
 use exact_sdui_server::push::PushHub;
@@ -41,7 +41,7 @@ fn base_plan() -> (
     TypesId,
 ) {
     let mut base = Plan::default();
-    base.kernel_schema_digest = exact_kernel::SCHEMA_DIGEST;
+    base.kernel_schema_digest = exact_schema::SCHEMA_DIGEST;
     for (i, kind) in [
         StackMemberKind::SystemUi,
         StackMemberKind::UiSansSerif,

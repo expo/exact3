@@ -4,6 +4,7 @@ builds = "The fixture builds stripped release Wasm with and without physics, wit
 exclusive = ["build-directory"]
 
 gate = false
+platform = "linux"
 
 requires = ["command -v bun", "command -v c++filt", "rustup target list --installed | grep -Fxq wasm32-unknown-unknown"]
 

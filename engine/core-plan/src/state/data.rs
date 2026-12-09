@@ -5,7 +5,7 @@ use crate::vocab::no_std_prelude::*;
 use exact_core_data::{
     cell, Capability, Events, Issued, IssuedHttp, MutationEffects, Question, TicketState,
 };
-use exact_core_eval::ResourcePart::{self, Failed, Pending};
+use exact_core_eval::ResourcePart::{self, Current, Failed, Pending};
 
 pub(super) fn root_reads<'a>(
     graph: &'a Bindings<Value, Vec<Step>, Destination>,
@@ -48,6 +48,7 @@ pub(super) fn sources(
         for index in 0..data.resources() {
             for value in [
                 data.stand_in(index).clone(),
+                Value::Bool(false),
                 Value::Bool(false),
                 Value::Bool(false),
             ] {
@@ -141,9 +142,11 @@ pub(super) fn boot_question(
         if let Question::Sample(value) | Question::Unmount(value) = &question {
             state.graph.slots[cell(plan, resource, ResourcePart::Value)].value = value.clone();
         }
+        let data = state.data.as_ref().expect("selected resource");
         state.graph.slots[cell(plan, resource, Pending)].value = Value::Bool(question.pending());
         state.graph.slots[cell(plan, resource, Failed)].value = Value::Bool(question.failed());
-        let data = state.data.as_ref().expect("selected resource");
+        state.graph.slots[cell(plan, resource, Current)].value =
+            Value::Bool(data.question_current(resource, &question));
         if let Some(index) = data.failure_cell(resource) {
             state.graph.slots[index].value =
                 exact_core_data::Failure::option(data.cause(resource, &question));
@@ -176,8 +179,9 @@ pub(super) fn stage_flags(
     resource: usize,
     pending: bool,
     failed: bool,
+    current: bool,
 ) -> Result<(), CoreFault> {
-    for (part, value) in [(Pending, pending), (Failed, failed)] {
+    for (part, value) in [(Pending, pending), (Failed, failed), (Current, current)] {
         candidate.stage(
             &state.graph,
             turn,
@@ -199,6 +203,7 @@ pub(super) fn stage_question(
     resource: usize,
     question: &Question,
 ) -> Result<(), CoreFault> {
+    let data = state.data.as_ref().ok_or(CoreFault::InvalidPlan)?;
     stage_flags(
         plan,
         state,
@@ -208,8 +213,8 @@ pub(super) fn stage_question(
         resource,
         question.pending(),
         question.failed(),
+        data.question_current(resource, question),
     )?;
-    let data = state.data.as_ref().ok_or(CoreFault::InvalidPlan)?;
     if let Some(index) = data.failure_cell(resource) {
         candidate.stage(
             &state.graph,
@@ -254,6 +259,7 @@ pub(super) fn stage_reply(
     resource: usize,
     answer: exact_core_data::Answer,
 ) -> Result<(), CoreFault> {
+    let current = answer.is_ok() || state.data.as_ref().is_some_and(|d| d.is_current(resource));
     stage_flags(
         plan,
         state,
@@ -263,6 +269,7 @@ pub(super) fn stage_reply(
         resource,
         false,
         answer.is_err(),
+        current,
     )?;
     if let Some(index) = state.data.as_ref().and_then(|d| d.failure_cell(resource)) {
         candidate.stage(

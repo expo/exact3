@@ -68,6 +68,7 @@ pub mod interim;
 pub mod job;
 mod job_tree;
 pub use job_tree::TreeMutations;
+pub mod lanes;
 pub mod leaf;
 mod lines;
 mod pages;
@@ -97,6 +98,10 @@ pub use fragment::*;
 pub use incremental::*;
 pub use interim::*;
 pub use job::*;
+pub use lanes::{
+    LaneCheckpoint, LaneItemList, LaneItemRecord, LanesRecord, LANE_CHECKPOINT_STRIDE,
+    LANE_CHUNK_SIZE,
+};
 pub use leaf::*;
 pub use percentage::*;
 pub use positioned::*;

@@ -1,8 +1,0 @@
-check = "cargo test -p exact-pkg-purchases"
-measured_ms = 417
-budget_ms = 900
-readings_ms = [402, 411, 406, 405, 417]
-
-gate = true
-
-package = "exact-pkg-purchases"

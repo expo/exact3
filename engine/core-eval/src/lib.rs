@@ -378,6 +378,17 @@ pub trait Scope {
     fn clock(&mut self) -> Option<f64> {
         None
     }
+    fn geometry(
+        &mut self,
+        _op: exact_plan::Stdlib,
+        _args: &[Value],
+        pc: usize,
+    ) -> Result<Value, Trap> {
+        Err(Trap::MissingCapability {
+            pc,
+            capability: "geometry",
+        })
+    }
     fn slot(&mut self, slot: SlotsId, pc: usize) -> Result<Value, Trap>;
     fn derive(&mut self, _index: u32, pc: usize) -> Result<Value, Trap> {
         Err(Trap::Malformed { pc })
@@ -507,8 +518,8 @@ pub trait Scope {
         self.derive(index, pc)
     }
     /// Read `Opcode::CurrentResource(index)`.
-    fn current_resource(&mut self, _index: u32, pc: usize) -> Result<Value, Trap> {
-        Err(Trap::Malformed { pc })
+    fn current_resource(&mut self, index: u32, pc: usize) -> Result<Value, Trap> {
+        self.resource(index, ResourcePart::Current, pc)
     }
     /// Read `Opcode::ResourcePhase(index, kind)` (`LLP 1229.005` D2.4).
     fn resource_phase(&mut self, _index: u32, _kind: u8, pc: usize) -> Result<Value, Trap> {
@@ -573,6 +584,7 @@ pub enum ResourcePart {
     Value,
     Pending,
     Failed,
+    Current,
 }
 
 #[derive(Clone)]
@@ -632,6 +644,105 @@ pub fn run_with_fuel(
     cut: u16,
 ) -> Result<Value, Trap> {
     evaluate(steps, plan, scope, fuel, depth, cut)
+}
+
+/// Evaluate an expression unit with pre-populated outer locals (used for marked write arguments).
+pub fn run_with_locals(
+    steps: &[Step],
+    plan: &Plan,
+    scope: &mut dyn Scope,
+    locals: &[Value],
+) -> Result<Value, Trap> {
+    let mut fuel = Fuel::default();
+    let mut f = Frame {
+        steps,
+        callbacks: Vec::new(),
+        locals: locals.to_vec(),
+        plan,
+        scope,
+        stack: Vec::new(),
+        next: 0,
+        fuel: &mut fuel,
+        depth: 0,
+        cut: 0,
+        result: None,
+    };
+    loop {
+        if let Some(c) = f.callbacks.last() {
+            if f.next == c.end {
+                let pc = f.wire(c.end) as usize;
+                (c.resume)(&mut f, pc)?;
+                continue;
+            }
+        }
+        let Some(step) = steps.get(f.next) else {
+            return Err(Trap::NoResult);
+        };
+        f.next += 1;
+        (step.run)(&mut f, step)?;
+        if let Some(result) = f.result.take() {
+            return Ok(result);
+        }
+    }
+}
+
+/// Run `steps` while observing marked bytecode offsets (`markers`, ascending) in the outer frame.
+/// When a marker binds a local (`code[pc + 1] == BindLocal`), `at` returns the bound key which
+/// is pushed in place of the marker's `None` step.
+pub fn run_marked<F>(
+    steps: &[Step],
+    code: &[u8],
+    plan: &Plan,
+    scope: &mut dyn Scope,
+    markers: &[u32],
+    mut at: F,
+) -> Result<Value, Trap>
+where
+    F: FnMut(usize, &mut dyn Scope, &[Value], bool) -> Result<Option<Value>, Trap>,
+{
+    let mut fuel = Fuel::default();
+    let mut f = Frame {
+        steps,
+        callbacks: Vec::new(),
+        locals: Vec::new(),
+        plan,
+        scope,
+        stack: Vec::new(),
+        next: 0,
+        fuel: &mut fuel,
+        depth: 0,
+        cut: 0,
+        result: None,
+    };
+    loop {
+        if let Some(c) = f.callbacks.last() {
+            if f.next == c.end {
+                let pc = f.wire(c.end) as usize;
+                (c.resume)(&mut f, pc)?;
+                continue;
+            }
+        }
+        let Some(step) = steps.get(f.next) else {
+            return Err(Trap::NoResult);
+        };
+        if f.callbacks.is_empty() {
+            if let Ok(index) = markers.binary_search(&(step.pc as u32)) {
+                let binds_id = code.get(step.pc + 1) == Some(&(Opcode::BindLocal as u8));
+                let made = at(index, f.scope, &f.locals, binds_id)?;
+                if binds_id {
+                    let key = made.ok_or(Trap::Malformed { pc: step.pc })?;
+                    f.stack.push(key);
+                    f.next += 1;
+                    continue;
+                }
+            }
+        }
+        f.next += 1;
+        (step.run)(&mut f, step)?;
+        if let Some(result) = f.result.take() {
+            return Ok(result);
+        }
+    }
 }
 
 /// Shared execution budget threaded across nested derives and `emit` re-entry.

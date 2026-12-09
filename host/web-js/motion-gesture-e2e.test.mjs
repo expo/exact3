@@ -1,5 +1,5 @@
 import { describe, expect, mock, test } from 'bun:test';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const animateOps = [];
@@ -44,18 +44,20 @@ const { engine } = await import('./motion.js');
 
 function loadRealMotionWasm() {
   const repoRoot = resolve(import.meta.dir, '../..');
-  const debugPath = resolve(repoRoot, 'target/wasm32-unknown-unknown/debug/exact_web_js_motion.wasm');
-  const releasePath = resolve(repoRoot, 'target/wasm32-unknown-unknown/release/exact_web_js_motion.wasm');
-  if (!existsSync(debugPath) && !existsSync(releasePath)) {
-    const built = Bun.spawnSync(
-      ['cargo', 'rustc', '--target', 'wasm32-unknown-unknown', '--lib', '-p', 'exact-web-js-motion', '--crate-type', 'cdylib'],
-      { cwd: repoRoot, stdout: 'inherit', stderr: 'inherit' },
-    );
-    if (built.exitCode !== 0) {
-      throw new Error(`failed to build exact-web-js-motion cdylib wasm (exit ${built.exitCode})`);
-    }
+  const built = Bun.spawnSync(
+    ['cargo', 'rustc', '--target', 'wasm32-unknown-unknown', '--lib', '-p', 'exact-web-js-motion', '--crate-type', 'cdylib',
+      '--message-format=json-render-diagnostics'],
+    { cwd: repoRoot, stdout: 'pipe', stderr: 'inherit' },
+  );
+  if (built.exitCode !== 0) {
+    throw new Error(`failed to build exact-web-js-motion cdylib wasm (exit ${built.exitCode})`);
   }
-  const wasmPath = existsSync(debugPath) ? debugPath : releasePath;
+  // The module Cargo reports for this build, never a product another build left behind.
+  const wasmPath = built.stdout.toString().split('\n')
+    .flatMap(line => { try { return [JSON.parse(line)]; } catch { return []; } })
+    .filter(row => row.reason === 'compiler-artifact' && row.target?.name === 'exact_web_js_motion')
+    .flatMap(row => row.filenames).find(file => file.endsWith('.wasm'));
+  if (!wasmPath) throw new Error('Cargo reported no exact-web-js-motion wasm module');
   return new Uint8Array(readFileSync(wasmPath));
 }
 

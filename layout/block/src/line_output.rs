@@ -243,7 +243,7 @@ impl Shifts {
     }
 
     fn cell(&self, prepared: &Prepared, cell: usize) -> LayoutPoint {
-        match prepared.itemization.contexts.get(cell).copied().flatten() {
+        match prepared.itemization.context(cell) {
             Some(b) if !self.by_box.is_empty() => self.by_box[b],
             _ => LayoutPoint::default(),
         }
@@ -424,31 +424,33 @@ impl LineOutput {
         let [start, end] = self.cells;
         let stop = end.min(start + 128);
         for (i, cell) in flow.cells[start..stop].iter().enumerate() {
-            use exact_text::items::ItemKind as K;
-            self.boxed |= matches!(cell.kind, K::EmptyInline { .. });
+            let index = start + i;
+            self.boxed |= cell.is_empty_inline();
             // An atomic with no fragment of its own is a positioned box.
-            if let K::AtomicInline { node, .. } = cell.kind {
+            if let Some(atomic) = flow.atomic(index) {
+                let node = atomic.node;
                 if !fragments.contains_key(&node) {
-                    let level = prepared.bidi.levels.get(start + i).copied().flatten();
+                    let level = prepared.bidi.level(index);
                     let level = u32::from(level.unwrap_or(prepared.bidi.base));
                     let boxed = if self.boxed { BOXED } else { 0 };
                     self.out_of_flow.insert(node, level | boxed);
                 }
             }
-            let style = &prepared.styles[cell.style];
+            let cell_style = flow.style(index);
+            let style = &prepared.styles[cell_style];
             if style.vertical_align != VerticalAlign::Baseline {
                 continue;
             }
-            let tab = cell.kind == exact_text::items::ItemKind::Tab;
+            let tab = cell.is_tab();
             // Shifted pieces have already measured the aligned border area.
             let boxes = (!self.line.shifted_baselines)
-                .then(|| box_edges.get(&cell.style))
+                .then(|| box_edges.get(&cell_style))
                 .flatten();
             if !tab && boxes.is_none() {
                 continue;
             }
             let extent = match self.cell_extent_cache {
-                Some((previous, extent)) if previous == cell.style => extent,
+                Some((previous, extent)) if previous == cell_style => extent,
                 _ => {
                     let mut extent = font_extents(style, shaper)?;
                     for &(font, [above, below]) in boxes.into_iter().flatten() {
@@ -461,14 +463,10 @@ impl LineOutput {
                     extent
                 }
             };
-            self.cell_extent_cache = Some((cell.style, extent));
+            self.cell_extent_cache = Some((cell_style, extent));
             // A glyphless tab sits on its box's placed baseline, which a
             // shifted box moves off the line's.
-            let index = start + i;
-            let baseline = match (
-                tab,
-                prepared.itemization.contexts.get(index).copied().flatten(),
-            ) {
+            let baseline = match (tab, prepared.itemization.context(index)) {
                 (true, Some(b)) => {
                     let node = prepared.itemization.boxes[b].node;
                     self.line
@@ -515,7 +513,7 @@ impl LineOutput {
         let end = (self.glyph + 128).min(line.glyphs.len());
         for g in &line.glyphs[self.glyph..end] {
             let cell = prepared.flow.index(g.glyph.cluster as usize);
-            let style = prepared.flow.cells[cell].style;
+            let style = prepared.flow.style(cell);
             let edges = match self.font_edges {
                 Some((previous, edges)) if previous == style => edges,
                 _ => font_extents(&prepared.styles[style], shaper)?,

@@ -92,6 +92,19 @@ struct Fake {
     exports: &'static str,
     dynamic: &'static str,
     bundles: Option<&'static str>,
+    tree: String,
+}
+
+/// The manifest tree the pinned aapt2 prints, its Activity asking `screenOrientation` as
+/// the value given, or asking nothing.
+fn game_tree(orientation: Option<u32>) -> String {
+    let mut tree = manifest_tree("false");
+    if let Some(value) = orientation {
+        tree.push_str(&format!(
+            "            A: http://schemas.android.com/apk/res/android:screenOrientation(0x0101001e)={value}\n"
+        ));
+    }
+    tree
 }
 
 impl Default for Fake {
@@ -104,13 +117,14 @@ impl Default for Fake {
             exports: "JNI_OnLoad T 1c000 40\n",
             dynamic: PLATFORM_LINKS,
             bundles: None,
+            tree: game_tree(Some(5)),
         }
     }
 }
 
 impl Tools for Fake {
     fn inspect(&self) -> Result<(String, String)> {
-        Ok((self.badge.clone(), manifest_tree("false")))
+        Ok((self.badge.clone(), self.tree.clone()))
     }
 
     fn links(&self, library: &[u8]) -> Result<(String, String)> {
@@ -151,6 +165,7 @@ fn the_game_manifest_launches_the_surface_activity_and_hello_keeps_its_own() {
         r#"android:extractNativeLibs="false""#,
         r#"android:minSdkVersion="33""#,
         r#"android:targetSdkVersion="35""#,
+        r#"android:screenOrientation="nosensor""#,
     ] {
         assert!(game.contains(part), "{part}");
     }
@@ -162,6 +177,53 @@ fn the_game_manifest_launches_the_surface_activity_and_hello_keeps_its_own() {
         "4400687d1333de75495bb8a3605a7196ab8edcfc0c71ca736e9a88eac22e8529",
         "Hello's manifest bytes changed"
     );
+}
+
+/// A sensor turns the phone, so the surface's transform is not the identity and the
+/// executor presents nothing (LLP 1183.014 N7): an Activity that asks no orientation, or
+/// any but the natural one, is refused by name.
+#[test]
+fn seeded_an_activity_the_sensor_turns_is_refused_by_name() {
+    // aapt2's values: unspecified -1, landscape 0, portrait 1, user 2, sensor 4, fullSensor 10.
+    let mut trees: Vec<_> = [None, Some(0), Some(1), Some(2), Some(4), Some(10)]
+        .into_iter()
+        .map(game_tree)
+        .collect();
+    // The orientation on the application, not on its Activity.
+    trees.push(manifest_tree("false").replace(
+        "          E: activity (line=4)\n",
+        "        A: http://schemas.android.com/apk/res/android:screenOrientation(0x0101001e)=5\n          E: activity (line=4)\n",
+    ));
+    // A second Activity alongside the launcher: an earlier non-launcher with nosensor cannot
+    // hide a rotating launcher, and a second Activity with sensor cannot slip past a nosensor launcher.
+    trees.push(manifest_tree("false").replace(
+        "          E: activity (line=4)\n",
+        "          E: activity (line=3)\n            A: http://schemas.android.com/apk/res/android:screenOrientation(0x0101001e)=5\n          E: activity (line=4)\n            A: http://schemas.android.com/apk/res/android:screenOrientation(0x0101001e)=4\n",
+    ));
+    trees.push(game_tree(Some(5)).replace(
+        "          E: activity (line=4)\n",
+        "          E: activity (line=3)\n            A: http://schemas.android.com/apk/res/android:screenOrientation(0x0101001e)=4\n          E: activity (line=4)\n",
+    ));
+    trees.push(game_tree(Some(5)).replace(
+        "          E: activity (line=4)\n",
+        "          E: activity (line=3)\n            A: http://schemas.android.com/apk/res/android:screenOrientation(0x0101001e)=5\n          E: activity (line=4)\n",
+    ));
+    assert_ne!(
+        trees[6],
+        manifest_tree("false"),
+        "the seed's anchor matched"
+    );
+    for tree in trees {
+        let tools = Fake {
+            tree,
+            ..Fake::default()
+        };
+        refused_by(
+            &package("", &[]),
+            &tools,
+            r#"the game's Activity must ask android:screenOrientation="nosensor""#,
+        );
+    }
 }
 
 #[test]

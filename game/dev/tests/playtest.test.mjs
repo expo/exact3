@@ -1,7 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { subscribe } from '../page.mjs';
 import { tune } from '../serve.mjs';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { buildRequest, parsePlaytestArgs, runBinRequests, runLiveRequest } from '../playtest.mjs';
+import { stageReload, verifyCandidateReload } from '../reload.mjs';
 
 describe('playtest CLI & live dev-host hook (LLP 1183.027)', () => {
   test('parses CLI verbs and enforces live capability matrix', async () => {
@@ -158,5 +162,134 @@ describe('playtest CLI & live dev-host hook (LLP 1183.027)', () => {
       { ok: true, op: 'observe' },
       { ok: true, op: 'step' },
     ]);
+  });
+});
+
+
+describe('LLP 1226.003 playtest interop verbs and LLP 1183.009 O8/O10/O11/O16 staged reload', () => {
+  test('buildRequest parses export-capsule, replay-capsule, verify-held-save, and pick-pixel', () => {
+    expect(buildRequest(['export-capsule'])).toEqual({ op: 'export_capsule' });
+    expect(buildRequest(['export-save'])).toEqual({ op: 'export_save' });
+    expect(buildRequest(['replay-capsule', 'AAAA'])).toEqual({ op: 'replay_capsule', capsule_b64: 'AAAA' });
+    expect(buildRequest(['verify-held-save', 'BBBB', '4'])).toEqual({
+      op: 'verify_held_save',
+      save_b64: 'BBBB',
+      ticks: 4,
+    });
+    expect(buildRequest(['pick-pixel', '12', '8', '0'])).toEqual({
+      op: 'pick_pixel',
+      x: 12,
+      y: 8,
+      view: 0,
+    });
+  });
+
+  test('stageReload commits continued, restored, and valid restarted candidates after O8 first-draw gate', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'exact-reload-1226-'));
+    try {
+      for (const [outcome, refusal] of [
+        ['continued', null],
+        ['restored', null],
+        ['restarted', 'held save identity incompatible; cleanly restarted (O10/O11)'],
+      ]) {
+        const activePath = join(dir, `${outcome}.artifact`);
+        const stageDir = join(dir, `stage-${outcome}`);
+        await writeFile(activePath, 'v1-active');
+        let drewOutcome = null;
+        const res = await stageReload({
+          activePath,
+          stageDir,
+          heldCapsule: 'CAPSULE_V1_INTACT',
+          build: async staged => {
+            await writeFile(staged, `v2-${outcome}`);
+            return { ok: true };
+          },
+          verifyPreflight: async () => ({ ok: true, outcome, refusal }),
+          verifyFirstDraw: async (_staged, pre) => {
+            drewOutcome = pre.outcome;
+            return { ok: true, frameDrawn: true };
+          },
+        });
+        expect(res.ok).toBe(true);
+        expect(res.swapped).toBe(true);
+        expect(res.outcome).toBe(outcome);
+        expect(res.refusal).toBe(refusal);
+        expect(drewOutcome).toBe(outcome);
+        expect(await readFile(activePath, 'utf8')).toBe(`v2-${outcome}`);
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('failed O8 first-draw, candidate crash, or candidate hang aborts swap and preserves activePath + original capsule (O16)', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'exact-reload-o16-'));
+    const heldCapsule = 'ORIGINAL_HELD_CAPSULE_B64';
+    try {
+      // 1. Failed first-draw gate (O8)
+      const active1 = join(dir, 'active1.artifact');
+      await writeFile(active1, 'v1-bytes-untouched');
+      const failDraw = await stageReload({
+        activePath: active1,
+        stageDir: join(dir, 'stage1'),
+        heldCapsule,
+        build: async staged => { await writeFile(staged, 'v2-bad-draw'); return { ok: true }; },
+        verifyPreflight: async () => ({ ok: true, outcome: 'continued', refusal: null }),
+        verifyFirstDraw: async () => ({ ok: false, message: 'pipeline fault on first draw' }),
+      });
+      expect(failDraw.ok).toBe(false);
+      expect(failDraw.swapped).toBe(false);
+      expect(failDraw.stage).toBe('first_draw');
+      expect(failDraw.resumeHeld).toBe(true);
+      expect(failDraw.preservedCapsule).toBe(heldCapsule);
+      expect(await readFile(active1, 'utf8')).toBe('v1-bytes-untouched');
+
+      // 2. Candidate crash in verifyCandidateReload
+      const active2 = join(dir, 'active2.artifact');
+      await writeFile(active2, 'v1-bytes-untouched');
+      const crashRes = await stageReload({
+        activePath: active2,
+        stageDir: join(dir, 'stage2'),
+        heldCapsule,
+        build: async staged => { await writeFile(staged, 'v2-crash'); return { ok: true }; },
+        verifyPreflight: async () => verifyCandidateReload({
+          bin: [process.execPath, '-e', 'process.exit(2);'],
+          saveB64: 'AAAA',
+          timeoutMs: 2000,
+        }),
+        verifyFirstDraw: async () => { throw new Error('must not reach first draw after crash'); },
+      });
+      expect(crashRes.ok).toBe(false);
+      expect(crashRes.swapped).toBe(false);
+      expect(crashRes.stage).toBe('preflight');
+      expect(crashRes.preflight.reason).toBe('crash');
+      expect(crashRes.resumeHeld).toBe(true);
+      expect(crashRes.preservedCapsule).toBe(heldCapsule);
+      expect(await readFile(active2, 'utf8')).toBe('v1-bytes-untouched');
+
+      // 3. Candidate hang killed by timeoutMs in verifyCandidateReload
+      const active3 = join(dir, 'active3.artifact');
+      await writeFile(active3, 'v1-bytes-untouched');
+      const hangRes = await stageReload({
+        activePath: active3,
+        stageDir: join(dir, 'stage3'),
+        heldCapsule,
+        build: async staged => { await writeFile(staged, 'v2-hang'); return { ok: true }; },
+        verifyPreflight: async () => verifyCandidateReload({
+          bin: [process.execPath, '-e', 'setInterval(() => {}, 1000);'],
+          saveB64: 'AAAA',
+          timeoutMs: 150,
+        }),
+      });
+      expect(hangRes.ok).toBe(false);
+      expect(hangRes.swapped).toBe(false);
+      expect(hangRes.stage).toBe('preflight');
+      expect(hangRes.preflight.reason).toBe('timeout');
+      expect(hangRes.resumeHeld).toBe(true);
+      expect(hangRes.preservedCapsule).toBe(heldCapsule);
+      expect(await readFile(active3, 'utf8')).toBe('v1-bytes-untouched');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

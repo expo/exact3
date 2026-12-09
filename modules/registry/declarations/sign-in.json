@@ -131,7 +131,10 @@
       "linkUnit": "exact_pkg_sign_in_apple",
       "requiredConfigKeys": [
         "apple.clientId"
-      ]
+      ],
+      "targetRefusals": {
+        "android": "Sign in with Apple is not offered on Android; Android serves the google slice."
+      }
     },
     "google": {
       "grants": [

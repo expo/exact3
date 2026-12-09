@@ -1,0 +1,9 @@
+check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-playtest"
+measured_ms = 180
+budget_ms = 500
+readings_ms = [180, 180, 177, 177, 174]
+builds = "Cargo compiles exact-game-playtest in the game workspace."
+exclusive = ["build-directory"]
+gate = true
+paths = ["game/playtest"]
+reason = "Verify playtest stdio JSONL driver, capsule export/replay, verify_held_save classification, geometry-backed pick_pixel, gesture leases, and W1 seeded refusals on every change to game/playtest."

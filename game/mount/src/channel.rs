@@ -37,11 +37,25 @@ impl<E> Posted<E> {
     }
 }
 
+/// Typed reason a [`Handle`] refused to enqueue an input or window (LLP 1225.004 D1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnsentKind {
+    /// Bounded queue or byte budget is temporarily full; retry after a tick.
+    Capacity,
+    /// Mount is not yet ready to accept input; retry once ready.
+    NotReady,
+    /// Mount has ended or disconnected; stop retrying.
+    Closed,
+    /// Caller supplied an invalid argument (e.g. invalid view facts or window id).
+    Invalid,
+}
+
 /// The caller still owns a value whose post was refused.
 #[derive(Debug)]
 pub struct Unsent<T> {
     pub value: T,
     pub why: Refusal,
+    pub kind: UnsentKind,
 }
 
 type SizeSlot = Arc<Mutex<Option<ViewFacts>>>;
@@ -175,16 +189,22 @@ impl<E, W> Handle<E, W> {
         self.shared.records.take(&mut self.front)
     }
     fn send(&mut self, n: Notice<E>, reserved: bool) -> Result<(), Unsent<Notice<E>>> {
-        let refused = |value, reason: &str| Unsent {
+        let refused = |value, kind: UnsentKind, reason: &str| Unsent {
             value,
             why: Refusal(reason.into()),
+            kind,
         };
         let Some(tx) = &self.tx else {
-            return Err(refused(n, "mount ended; open another mount"));
+            return Err(refused(
+                n,
+                UnsentKind::Closed,
+                "mount ended; open another mount",
+            ));
         };
         if !reserved && self.shared.pending.load(SeqCst) >= NORMAL {
             return Err(refused(
                 n,
+                UnsentKind::Capacity,
                 "notice queue full; retry after the frame thread takes notices",
             ));
         }
@@ -199,10 +219,11 @@ impl<E, W> Handle<E, W> {
                 self.shared.pending.fetch_sub(1, SeqCst);
                 Err(match e {
                     mpsc::TrySendError::Disconnected(n) => {
-                        refused(n, "mount ended; open another mount")
+                        refused(n, UnsentKind::Closed, "mount ended; open another mount")
                     }
                     mpsc::TrySendError::Full(n) => refused(
                         n,
+                        UnsentKind::Capacity,
                         "notice queue full; retry after the frame thread takes notices",
                     ),
                 })
@@ -217,19 +238,29 @@ impl<E, W> Handle<E, W> {
         if loss && !self.focused {
             return Ok(());
         }
-        let why = if s.stage.load(SeqCst) != READY {
-            Some("wait for a ready mount before posting input")
+        let stage = s.stage.load(SeqCst);
+        let why = if s.ended() || self.tx.is_none() {
+            Some((UnsentKind::Closed, "mount ended; open another mount"))
+        } else if stage != READY {
+            Some((
+                UnsentKind::NotReady,
+                "wait for a ready mount before posting input",
+            ))
         } else if s.entries.load(SeqCst) >= MAX_INPUTS + usize::from(loss) {
-            Some("input queue full; retry after a tick")
+            Some((UnsentKind::Capacity, "input queue full; retry after a tick"))
         } else if bytes > MAX_POST_BYTES.saturating_sub(s.bytes.load(SeqCst)) {
-            Some("post bytes full; shorten or retry after a tick")
+            Some((
+                UnsentKind::Capacity,
+                "post bytes full; shorten or retry after a tick",
+            ))
         } else {
             None
         };
-        if let Some(why) = why {
+        if let Some((kind, why)) = why {
             return Err(Unsent {
                 value,
                 why: Refusal(why.into()),
+                kind,
             });
         }
         s.entries.fetch_add(1, SeqCst);
@@ -243,7 +274,11 @@ impl<E, W> Handle<E, W> {
             let Notice::Input(value) = e.value else {
                 unreachable!()
             };
-            Unsent { value, why: e.why }
+            Unsent {
+                value,
+                why: e.why,
+                kind: e.kind,
+            }
         })?;
         if let Some(focus) = focus {
             self.focused = focus;
@@ -297,10 +332,15 @@ impl<E, W> Handle<E, W> {
             return Err(Unsent {
                 value: window,
                 why: Refusal("open another mount before posting a window".into()),
+                kind: UnsentKind::Closed,
             });
         }
         if let Err(why) = facts.pixels() {
-            return Err(Unsent { value: window, why });
+            return Err(Unsent {
+                value: window,
+                why,
+                kind: UnsentKind::Invalid,
+            });
         }
         crate::lock(&self.windows).offer(id, window, facts, at, self.published)?;
         self.shared.wake.signal();

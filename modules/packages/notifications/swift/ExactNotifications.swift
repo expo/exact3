@@ -297,6 +297,10 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
   private var router: ExactNotificationsCenterRouter?
   private var scheduledIdentifiers: Set<String> = []
   private var destroyed = false
+  /// Posts that passed the destroyed check and have not yet been recorded or swept, and the
+  /// teardowns waiting for them.
+  private var postsInFlight = 0
+  private var drainWaiters: [CheckedContinuation<Void, Never>] = []
 
   /// Joins the center's router before returning, so a notification response the center
   /// delivers as soon as the session exists, such as the tap that cold-launched the app,
@@ -364,8 +368,10 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
       if destroyed {
         throw ModuleCallError.cancelled(requestId: context.requestId)
       }
+      postsInFlight += 1
       return center
     }
+    defer { postSettled() }
 
     let content = UNMutableNotificationContent()
     content.title = reminder.title
@@ -402,6 +408,29 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
     }
   }
 
+  /// Ends one checked post; the last one out releases the teardowns waiting for it.
+  private func postSettled() {
+    let waiters: [CheckedContinuation<Void, Never>] = lock.withLock {
+      postsInFlight -= 1
+      guard postsInFlight == 0 else { return [] }
+      defer { drainWaiters.removeAll() }
+      return drainWaiters
+    }
+    for waiter in waiters { waiter.resume() }
+  }
+
+  /// Returns once every post that passed its check has been recorded or swept.
+  private func postsDrained() async {
+    await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
+      let drained = lock.withLock {
+        if postsInFlight == 0 { return true }
+        drainWaiters.append(waiter)
+        return false
+      }
+      if drained { waiter.resume() }
+    }
+  }
+
   public func cancelLocal(id: String, context: CallContext) throws {
     guard context.sessionId == sessionId, context.generation == generation else {
       throw ModuleCallError.staleLease(leaseId: context.requestId)
@@ -435,7 +464,8 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
   }
 
   /// Detaches delegate handlers and cancels only notifications belonging to this session.
-  /// Taps stop at once; the returned task completes when the session has left the router.
+  /// Taps stop at once; the returned task completes when the session has left the router and
+  /// every post that passed its check before teardown has been swept from the center.
   @discardableResult
   public func destroy() -> Task<Void, Never> {
     let (targetCenter, ids, proxy, joined):
@@ -458,9 +488,11 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
       targetCenter?.removePendingNotificationRequests(withIdentifiers: ids)
       targetCenter?.removeDeliveredNotifications(withIdentifiers: ids)
     }
-    guard let proxy, let joined, let targetCenter else { return Task {} }
     return Task { @MainActor in
-      joined.detach(proxy, from: targetCenter)
+      if let proxy, let joined, let targetCenter {
+        joined.detach(proxy, from: targetCenter)
+      }
+      await self.postsDrained()
     }
   }
 }

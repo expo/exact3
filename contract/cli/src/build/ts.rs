@@ -8,6 +8,21 @@ use std::process::{Command, Stdio};
 const BUNDLE: &str = "app.bundle.mjs";
 const MANIFEST: &str = "app.bundle.json";
 const BYTECODE: &str = "app.ibc";
+const IBC_MAGIC: [u8; 4] = *b"IBC0";
+const IBC_VERSION: u16 = 2;
+
+fn verify_ibc_header(bytes: &[u8]) -> Result<(), String> {
+    if bytes.len() < 6 || bytes[..4] != IBC_MAGIC {
+        return Err("invalid ibex3 bytecode header from TypeScript driver".into());
+    }
+    let version = u16::from_le_bytes([bytes[4], bytes[5]]);
+    if version != IBC_VERSION {
+        return Err(format!(
+            "TypeScript driver emitted IBC v{version}, but this build requires IBC v{IBC_VERSION}; rebuild ts-tools or set EXACT_TS_TOOLS_DIR to a directory with a matching bin/exact-ts-build"
+        ));
+    }
+    Ok(())
+}
 
 pub(super) struct BuiltTs {
     bundle: String,
@@ -126,7 +141,11 @@ pub(super) fn build(
     };
     let bytecode = match (parts.next(), parts.next()) {
         (None, _) => None,
-        (Some(hex), None) => Some(decode_hex(&hex).map_err(io_error)?),
+        (Some(hex), None) => {
+            let bytes = decode_hex(&hex).map_err(io_error)?;
+            verify_ibc_header(&bytes).map_err(io_error)?;
+            Some(bytes)
+        }
         (Some(_), Some(_)) => {
             return Err(io_error(
                 "invalid TypeScript driver result: unexpected extra payload".into(),

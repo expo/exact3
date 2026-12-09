@@ -1,5 +1,5 @@
 use exact_loop::checks::{check, default_deny, CheckOptions};
-use exact_loop::hourly::{hourly_with_selection, Pruning};
+use exact_loop::hourly::{hourly_with_selection, Pruning, Tier};
 use exact_loop::queue::{self, QueueVerdict, SubmitOptions};
 use exact_loop::{gate_report, GateOptions};
 use std::cmp::Reverse;
@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-const USAGE: &str = "usage: gate [--all] [--base REF] [--budget-ms N] [--build-budget-ms N] | gate selections [--margin-ms N] | gate measure ROW... [--check] | gate check [--range A..B] [--summary] | exact-loop locks | exact-loop defects [--platform PLATFORM] [--id ID] [--record FILE] | queue check BRANCH [--message-file FILE] [--admission] | queue submit BRANCH --message-file FILE | hourly [--only UNIT[,UNIT…]] [--no-prune | --prune-only] (use separate checkouts for concurrent runs)";
+const USAGE: &str = "usage: gate [--all] [--base REF] [--budget-ms N] [--build-budget-ms N] | gate selections [--margin-ms N] | gate measure ROW... [--check] | gate check [--range A..B] [--summary] | exact-loop locks | exact-loop defects [--platform PLATFORM] [--id ID] [--record FILE] | queue check BRANCH [--message-file FILE] [--admission] | queue submit BRANCH --message-file FILE | hourly [--tier hourly|daily|all] [--only UNIT[,UNIT…]] [--no-prune | --prune-only] (use separate checkouts for concurrent runs)";
 
 fn execute() -> Result<serde_json::Value, String> {
     let mut args = std::env::args().skip(1).peekable();
@@ -96,6 +96,8 @@ fn execute() -> Result<serde_json::Value, String> {
     let mut admission = false;
     let mut pruning = Pruning::BeforeRun;
     let mut only = Vec::new();
+    let mut tier = Tier::Hourly;
+    let mut tiers = 0;
     while let Some(arg) = args.next() {
         if operation == "hourly" && matches!(arg.as_str(), "--no-prune" | "--prune-only") {
             if pruning != Pruning::BeforeRun {
@@ -150,6 +152,12 @@ fn execute() -> Result<serde_json::Value, String> {
                 }
                 only.push(value);
             }
+            ("hourly", "--tier") => {
+                (tier, tiers) = (Tier::parse(&value)?, tiers + 1);
+                if tiers > 1 {
+                    return Err("hourly accepts one --tier".into());
+                }
+            }
             ("queue", "--owner-override") => owner_override = Some(value),
             _ => return Err(format!("unknown option {arg} for {operation}; {USAGE}")),
         }
@@ -198,10 +206,13 @@ fn execute() -> Result<serde_json::Value, String> {
         }
         "hourly" => {
             let Some((record, path)) =
-                hourly_with_selection(&options.root, &options.cache, pruning, &only)?
+                hourly_with_selection(&options.root, &options.cache, pruning, (tier, &only))?
             else {
                 if pruning == Pruning::Only {
                     return Ok(serde_json::Value::Null);
+                }
+                if tier != Tier::Hourly {
+                    return Ok(format!("hourly: no {} commands are due here", tier.name()).into());
                 }
                 return Ok("hourly: no commands are due on Linux".into());
             };

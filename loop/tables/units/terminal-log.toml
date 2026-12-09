@@ -1,9 +1,0 @@
-check = "cargo test -p tui-log"
-measured_ms = 300
-budget_ms = 1000
-readings_ms = [300, 300, 300, 300, 300]
-
-gate = true
-package = "tui-log"
-paths = ["apps/tui-log", "host/terminal"]
-reason = "Precompiled log tailer plan build script and inline/fullscreen VT100 integration suite."

@@ -746,6 +746,9 @@ mod fences;
 #[path = "surface_android.rs"]
 mod android;
 
+#[path = "surface_rotation.rs"]
+mod rotation;
+
 #[path = "presentation_model.rs"]
 mod presentation_model;
 #[path = "presentation_walk.rs"]

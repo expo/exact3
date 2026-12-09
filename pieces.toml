@@ -120,6 +120,9 @@ grow = [
   [1353, "Close all 7 SCNF expr_cfg soundness bugs, unify Web expression/action lowering on cfg_fold, add canonical PIC factory CSS/HTML/DFS hydration/W10 checks, and add LLP 1229.004 tests (LLP 1229.004 D1/S0a/S1)."],
   [-1119, "Delete legacy Web lowerer (lowering_legacy.rs), flat decompiler (expr.rs), reused(), and dead legacy helpers after 0-fallback SCNF census (LLP 1229.004 S0b)."],
   [248, "Add checked Web PIC i53/f2i/ucmp ops, pre-JSON.parse int schema scanner, and Slate async/comparison opcodes (LLP 1229.005 D1.3/D2.4)."],
+  [53, "Retire an unmounted component instance on the web target on the one-key and keyed runtimes and conditionally through the account gate wrappers only when a mount entry exists, with CoreEngine parity checks for `if` and `match` arms and byte pins of unauthenticated, keyed, and authenticated pages without a mount entry (LLP 1191 S4b)."],
+  [95, "Keep Web delivery release blobs in the origin's CacheStorage, written and swept under the state lock, so a release larger than the 5 MiB localStorage quota stages; keep them inline when the cache refuses to open; check every signed expiry after the cache writes and just before the commit; remove uncommitted blobs when a write fails before it and leave a failed sweep after it to the next save; deselect without quarantine a release whose cached blobs are gone, and fetch it again at page boot when the embedded build cannot read the state it migrated (LLP 1172.014)."],
+  [10, "Gate mount-owned resource value reset in web/src/sources.rs, resource.rs, and mutation.rs so mount-entry unmount isolation (LLP 1191 S4b) coexists with LLP 1229.002 gated resets at zero P9 cost when unused."],
 ]
 
 [[piece]]
@@ -160,6 +163,9 @@ grow = [
   [11, "Omit opt-in SDUI scene tables on Android builds unless exact_sdui is selected (P9, LLP 1210.000)."],
   [267, "Add Table::Reorder side table, strict RFC 8259 reorder-drop payload parser, and native reorder projection (LLP 1215.004)."],
   [2, "Fail closed on unreachable exact_canvas_images without exact_typography in scene/src/lib.rs (LLP 1224.000 D1)."],
+  [10, "Feature-gate exact-kernel out of exact-scene behind optional kernel feature (P9)."],
+  [38, "Add opt-in GlyphLines side table and TIER2_HEADERS gated by exact_tier2_text (P9, P15, LLP 1186.003 D4)."],
+  [1, "Reconcile scene line ceiling after rebasing GlyphLines onto feature-gated kernel (LLP 1186.003 D4)."],
 ]
 
 [[piece]]
@@ -246,6 +252,19 @@ grow = [
   [7, "Guard no_std TurnRetention::Reading and macOS/test-only apple/tool helpers for zero -D warnings (LLP 1224.000 D1)."],
   [8, "Port apple/tool/src/selection.rs onto Format-7 PlanView accessors (LLP 1228.002 S1)."],
   [71, "Thread explicit CompileOverlays into apple/tool Publication::replace_with_overlays and origin compilation (P12, LLP 1229.004 D3.3)."],
+  [25, "Extract read_test_identifiers in apple/src/identifiers.rs and cut apple/origin and apple/account-origin over to CoreEngine (Wave 5E-1c, LLP 1190 C10)."],
+  [99, "Upgrade ChronoBounce generated world-table test to compile, link, mount, and dispatch fire/rewind (LLP 1225.001 D3)."],
+  [502, "Add Apple HID key table, pressure/safe-area exports, scoped FFI UTF-8, ended-handle mount diagnostics, non-lossy record reads, and WorldView primary-touch parity (LLP 1225.004 D2-D4)."],
+  [537, "Add generalized two-phase Apple world shader baking, pre-ld-r demangled archive audit, WGSL/dev byte scan, and header-derived export verification in world_audit.rs (LLP 1225.002)."],
+  [1, "Take the gestures session archive from the file Cargo reports for its build instead of a fixed release layout."],
+  [148, "LLP 1226.001 D1/D3: Apple Metal Z3 ASTC negotiation and opt-in build-owned asset packaging"],
+  [203, "LLP 1226.002 D3 Apple gamepad C ABI, RenderedWorld Pad/haptics drain, and opt-in GCController forwarding"],
+  [155, "Cut all 15 Apple runtime crates and engine/style off engine/interim and engine/images onto CoreEngine via apple/images/src/scene_bridge.rs (Wave 5E-3b, LLP 1190 C10)."],
+  [499, "LLP 1227 D2: Apple ref-counted exact_world_audio_* C ABI, WorldAudio.swift AVAudioEngine/AVAudioSession bridge, WorldView wiring, and AVFoundation conditional linking"],
+  [241, "Cut apple/tool, apple/ledger.toml, and apple/tool/tests off engine/interim and engine/images with plan-bytecode RequiredLinks, list-seek registry checks, and CoreImageScene LifecyclePublisher (Wave 5E-3c, LLP 1190 C10)."],
+  [116, "Present an Apple route modal only from a ready presenter, record a modal group only once UIKit takes it, reorder a presented chain from its first group out of order, and retry a waiting group when its presenter's transition ends or its view enters a window (ModalPresent.swift ModalChain)."],
+  [582, "Add opt-in Apple Tier-2 CoreText shaper FFI, CTFontDrawGlyphs GlyphTextView, Links.swift hooks, and exact-apple-tool tier2 build target (P9, P12, LLP 1186.003 D4)."],
+  [1166, "Add opt-in on-device Tier-2 Stress Lab, head-to-head benchmark UI, and finalize_bundle split under exact_tier2_text (P9, P12, LLP 1186.003 D4)."],
 ]
 
 [[piece]]
@@ -280,14 +299,15 @@ grow = [
     [2, "Port session/verify/src/failure_view.rs onto Format-7 PlanView accessors (LLP 1228.002 S1)."],
     [140, "Thread explicit CompileOverlays and EngineMaker through session, session/web, and session/ios without TLS (P12, LLP 1229.004 D3.3)."],
     [10, "Handle Format-7 TypeKind::Int/Float and Value::Int/Float in session/verify (LLP 1229.002)."],
+    [45, "Cut session/src/origin.rs over to CoreEngine-backed Collecting with temporary Provenance/Resolved bridges until Wave 5E-3 (Wave 5E-1c, LLP 1190 C10)."],
+    [33, "Run a component file's own tests standalone with `exact test <file>` within its enclosing app, refusing what it cannot run for its own cause, with its end-to-end checks and refusal seeds (LLP 1191 S4b); 34 lines, one of them in main's unused line."],
 ]
 
 [[piece]]
 path = "engine"
-check = "cargo test -p exact-engine-interim -p exact-engine-slice -p exact-engine-host"
+check = "cargo test -p exact-core-engine -p exact-engine-slice -p exact-engine-host"
 seeded = "cargo test -p exact-engine-host seeded_"
 interface = "engine/api/src/lib.rs"
-interim = "engine/interim"
 ceiling = 63500
 grow = [
   [2, "Guard the terminal wake and dispose of caught callback payloads."],
@@ -391,6 +411,19 @@ grow = [
   [916, "Delete duplicate core-eval frame_ops.rs (-812 lines), unify PIC execution onto single core-eval kernel with i53/Float/Emit/SessionSlot/stdlib, fix FrameArena with per-OpId optimistic layers, frame-local refreshes, lossless HiddenPaused L1+L2, no_std CollectionPort, and FrameLinks erasure, and add W1 single-engine tests (LLP 1229.001 D3, 1229.002 D3-D5, 1229.003 D3-D4)."],
   [941, "Add 5-step transport-faithful async settlement, keyed-queue replacement, entity fencing, nested on-mount journal, validate-before-submit_edit commit gate, post-commit persist, P14 ReconcileCapability barrier, and legacy core-data race fixes (LLP 1229.002 D1-D5)."],
   [101, "Add Slate resource/mutation phase and Unicode scalar string comparison opcodes in core-eval, core-plan, core-engine, style, and interim (LLP 1229.005 D1.3/D2.4)."],
+  [571, "Move engine/origin onto CoreEngine via ActionHook and add CurrentResource, reachstart, measure/frame geometry, and direct port-fact overlay to core (Wave 5E-1c, LLP 1190 C10)."],
+  [1, "Admit style.overflow_wrap as terminal metadata in engine/core-plan (LLP 1211)."],
+  [3054, "Cut session, session/verify, trials/app-census, and apple/origin over to CoreEngine with canonical state encoding, dialog presentation, component-use expansion, write-source tracking, and development/verify hooks (Wave 5E-2, LLP 1190 C10)."],
+  [2324, "Add Apple runtime hooks (CoreDrawing under canvas-draw, image_sizes, image_and_vector_rows, native key/hover/field installers, post_observation, call turn/refusal/visit accessors) to engine/core-plan and engine/core-engine before retiring engine/interim (Wave 5E-3a, LLP 1190 C10)."],
+  [36, "Add dynamic_images links helper in engine/core-link and mount_generation resolution in engine/core-engine/src/image_sizes.rs for Apple image archives (Wave 5E-3b, LLP 1190 C10)."],
+  [101, "Add command.scrollIntoView list seek admission/dispatch, static prop.imageSource lookup, and prop.inert publication/input gating in engine/core-plan and engine/core-engine (Wave 5E-3c, LLP 1190 C10)."],
+  [-19238, "Retire and delete engine/interim, engine/calls, and engine/images (Wave 5F, LLP 1190 C10)."],
+  [41, "Inline style-binding parser in engine/core-link to decouple core-engine, Apple, Android, and terminal hosts from legacy exact-runner (P9)."],
+  [16, "Add LayoutDriver::flush_sync, guarded ButtonFrame registry dispatch, custom measurer flag, and inline CoreLayoutDriver box_length and styled lookup."],
+  [400, "Extend Tier-1 CoreLeaf, TextRequest, and LayoutDriver::set_text_runs to multi-run styled paragraphs with transactional rollback and StyledPlatform forwarding (LLP 1186.005 S1)."],
+  [498, "Add opt-in Tier-2 inline CoreLayoutDriver, EXGL glyph-line encoding, and exact_tier2_text CoreEngine driver/publication seam (P9, LLP 1186.003 D4)."],
+  [50, "Restore invalid reply refusal cause, textarea non-secure check, test-id field fallback, native-only masking, and keyed row design-plan updates across core-engine and core-plan."],
+  [188, "Preserve ActionHook and run_marked/run_with_locals alongside CollectionPort for engine/origin and migrate engine/core-engine/src/uses.rs and core-plan hooks onto Format-7 PlanView after merging main."],
 ]
 
 [[piece]]
@@ -412,6 +445,12 @@ grow = [
   [1023, "Closed blocking command policy, scrubbed blocking environment, active Cargo configuration and alias-symlink receipt keying, transitive include tracking, per-workspace Cargo metadata target classification with normalized manifest paths, harness-scoped completion evidence, step-delimited Bun summaries, and post-merge defects/deadlines wiring (LLP 1172.025)."],
   [6, "Normalize checkout-relative parent manifest segments during game workspace discovery (LLP 1172.025)."],
   [9, "Verify canonical manifest resolution in Scope::cargo before granting the game/GPU blocking exemption (LLP 1172.025)."],
+  [325, "Hold early Cargo rows to a pool of four private targets in dispatch and replay, pool browser rows by settings.browser_limit beside simulator_limit, add the daily tier behind scripts/hourly --tier, keep the tiers apart in caches, pruning, timings and Apple traces, and fail a panicking worker or compilation instead of hanging dispatch."],
+  [89, "Keep the hourly host macOS while projecting both macOS and Linux budgets and Linux row ordering, run daily readers' hourly publishers and advertise their Apple traces, require recorded.jsonl base lines as an exact prefix and refuse duplicate same-kind appends across both single changes and concurrent queue merges, let zero-second measurements yield to apportioned readings, and pass EXACT_DEFECTS_PLATFORM so defects runners execute once per platform."],
+  [6, "Name every unit path that does not exist in one load refusal instead of the first."],
+  [75, "Require each defects runner to hold exactly its active candidates' resources, caches and widest simulator share, with three seeds, and keep a caller's borrowed Simulator out of every guarded row, checked in a child process that exports one."],
+  [77, "Check candidate quiet requirements, share Guard::is_private_workspace_build so private preparations keep EXACT_HOURLY_PRIVATE_TARGET while shared writers require build-directory, and add quiet, missing-cache and private-target W1 tests."],
+  [25, "Allow retiring a top-level pieces.toml row when every tracked file under its directory is deleted in the same change."],
 ]
 
 [[piece]]
@@ -492,35 +531,10 @@ reason = "Contains copied pieces whose oracles are recorded in copied/."
 
 [[piece]]
 path = "js"
-check = "cargo test -p exact-js-admit -p exact-js-ibex -p exact-js-runtime"
+check = "cargo test -p exact-js-admit -p exact-js-ibex"
 seeded = "cargo test -p exact-js-admit -p exact-js-ibex seeded_"
 interface = "js/api/src/lib.rs"
 ceiling = 13500
-
-[[piece]]
-path = "js/bench"
-exception = "trial"
-reason = "Part of the separate JavaScript research workspace."
-
-[[piece]]
-path = "js/bridge"
-exception = "trial"
-reason = "Part of the separate JavaScript research workspace."
-
-[[piece]]
-path = "js/builtins"
-exception = "trial"
-reason = "Part of the separate JavaScript research workspace."
-
-[[piece]]
-path = "js/compile"
-exception = "trial"
-reason = "Part of the separate JavaScript research workspace."
-
-[[piece]]
-path = "js/conformance"
-exception = "trial"
-reason = "Part of the separate JavaScript research workspace."
 
 [[piece]]
 path = "js/ibex"
@@ -528,29 +542,9 @@ exception = "trial"
 reason = "Part of the separate JavaScript research workspace."
 
 [[piece]]
-path = "js/syntax"
-exception = "trial"
-reason = "Part of the separate JavaScript research workspace."
-
-[[piece]]
 path = "js/test262"
 exception = "trial"
-reason = "Part of the separate JavaScript research workspace."
-
-[[piece]]
-path = "js/vm"
-exception = "trial"
-reason = "Part of the separate JavaScript research workspace."
-
-[[piece]]
-path = "js/vm-api"
-exception = "trial"
-reason = "Part of the separate JavaScript research workspace."
-
-[[piece]]
-path = "js/vm-fixtures"
-exception = "trial"
-reason = "Part of the separate JavaScript research workspace."
+reason = "Standalone Test262 runner for ibex3."
 
 [[piece]]
 path = "js/value"
@@ -640,11 +634,6 @@ ceiling = 400
 path = "tools/browser"
 exception = "copied"
 reason = "Changed in place against its oracle (copied/web.toml)."
-
-[[piece]]
-path = "trials"
-exception = "trial"
-reason = "Experiments settle designs before production pieces depend on them."
 
 [[piece]]
 path = "vendor"
@@ -749,6 +738,11 @@ grow = [
     [190, "Batch consecutive render and compute passes onto one command encoder and compile native render pipeline batches in parallel in exact-gpu-wgpu"],
     [4, "Materialize lazy pipelines in gpu/census fixture capture so all registered shader pipeline variants stay covered."],
     [147, "Add capability-gated ASTC 4x4, ASTC 8x8, and BC7 block-compressed texture formats across gpu/device, gpu/ring, gpu/web, and native backends."],
+    [111, "LLP 1226.001 D1: hardware ASTC capability grants and Vulkan compressed block-buffer zero-init"],
+    [653, "LLP 1226.002 D1 Vulkan B3/V5 baked SPIR-V present draw and Metal MPS bilinear present upsample"],
+    [152, "Reconfigure only an outdated browser canvas through a tested canvas step, keep a restored Metal archive's payload for serialization, and remove only the file it was read from, by path and inode, when Metal refuses to serialize it."],
+    [60, "Hold one lock file over a Metal archive's publication and its discard, and discard the file a loaded archive was read from only when Metal refused it for a consumed payload and named no failed write."],
+    [57, "Restrict Metal archive discard to Cocoa 4 consumed-payload refusals after walking underlying errors (failing closed at the depth bound) and cover wrapped write failures."],
 ]
 
 [[piece]]
@@ -794,6 +788,21 @@ grow = [
     [44, "Add Renderer::frame_lit_scheduled, Renderer::view_matrix, and Renderer::pass_target_view for scheduled lit-depth frames."],
     [182, "Support block-compressed (ASTC 4x4, ASTC 8x8, BC7) mip arrays and model picture pools across render-core, game/asset, and game/3d."],
     [271, "Add opt-in EnvironmentMap/Solids::ibl image-based lighting, Solids::mip_lod_bias texture sharpening, and Solids::translucency/ModelLook::translucency backlit foliage shading."],
+    [58, "Add single-source Contract HUD projector, plant-life-contract-web sibling WASM crate, and ordered-map-free lamps index (LLP 1225.003)."],
+    [244, "Sync game ceiling in pieces.toml (+244) for game/fixtures/plant-life-contract-web source lines landed in a5af14fa5 (LLP 1225.003)."],
+    [41, "Add typed UnsentKind in game/mount and transactional pump post handling (LLP 1225.004 D1)."],
+    [339, "Touch steering in Drift (a drag across) and Grey box (a stick, a tap that acts, an upward flick that jumps), the held contact kept in a capability that saves, checkpoints, and hashes nothing while no contact is held, with tests of keys-only save bytes, a replay recorded before touch, pointer-range overflow, and the unit disk (LLP 1183.014)."],
+  [84, "Add quantized RenderScale internal view-scale helper in game/host/src/scale.rs (LLP 1226.000 D1)."],
+    [952, "LLP 1226.001 D1/D2/D3: Z1 pure-integer ASTC 4x4 baker, EXASBND1 AssetBundle, AssetBakeSpec, and Plant Life textured parity"],
+    [221, "LLP 1226.002 D2-D4 shared pressure_max_hz, canonical WorldHaptic, Player BatchQueue, opt-in EXM1 bridge, and Web GAMEPAD"],
+    [221, "LLP 1226.003 D1/D3 dev-only drift and plant-life playtest example binaries and verified staged reload runner"],
+  [75, "A session holds a contact's farthest move for the next tick beside its latest, from where it went down, so an out-and-back within one tick shows the world it strayed (LLP 1183.008.000 W2)."],
+  [44, "Keep active contact press anchors on game/core::Input across save/load and checkpoint restores, and apply only current-tick events when resolving anchors (LLP 1183.008.000 W2)."],
+  [57, "Validate saved press anchors against held contacts without duplicates, hash active anchors canonically, and match held move tick on flush (LLP 1183.008.000 W2)."],
+  [2, "Sort held contact keys once in Pending::validate so anchor validation is O((C + A) log (C + A)) instead of quadratic (LLP 1183.008.000 W2)."],
+  [406, "LLP 1227 D1/D4: zero-dep AudioPull/MobileAudioStream traits in game/host, pre-allocated zero-alloc AudioRenderNode in game/player, and Plant Life native mobile audio wiring"],
+  [1800, "LLP 1228.000/1228.001/1228.004: depth-aware post steps, Effect::TIME, opt-in AgX and AerialPerspective in game/post, shared shadow/cloud-shadow/no_sky hooks in game/3d, time shader assembly in game/render-core, and held frame_metrics in game/native"],
+  [2932, "LLP 1229: canonical Sim::adopt_save classifier, save-first staged Session reload with CoW witness fork, O14 Web/Native dev reload adapters, fixed-path frozen snapshots and keyed Cargo cache, static policy checker, and resident game dev loop"],
 ]
 
 [[piece]]
@@ -802,6 +811,10 @@ check = "cargo test --manifest-path game/Cargo.toml -p exact-game-hosted --featu
 seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-hosted --features dev-observer seeded_"
 interface = "game/host/src/lib.rs"
 ceiling = 1500
+grow = [
+    [88, "LLP 1226.003 D2 opt-in dev-observer Session::tape capsule exporter and bounded FrameTimingLog ring"],
+    [16, "LLP 1227 D1: opt-in HostedWorld audio_output handle and lifecycle pause-bit propagation"],
+]
 
 [[piece]]
 path = "game/physics"
@@ -809,14 +822,10 @@ check = "cargo test --manifest-path game/Cargo.toml -p exact-game-physics-core -
 seeded = "cargo test --manifest-path game/physics/3d/Cargo.toml --lib --test source_ground seeded_"
 interface = "game/physics/core/src/lib.rs"
 ceiling = 27500
-grow = [[100, "3D CCD sweep cache, direct 3-vector arithmetic, and geometry fast paths"]]
-
-[[piece]]
-path = "game/net"
-check = "cargo test --manifest-path game/Cargo.toml -p exact-game-net"
-seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-net seeded_"
-interface = "game/net/src/lib.rs"
-ceiling = 1000
+grow = [
+    [100, "3D CCD sweep cache, direct 3-vector arithmetic, and geometry fast paths"],
+    [65, "LLP 1188/contact-owner W1 fault-seed hooks in core state.rs and 3d commit.rs/lib.rs"],
+]
 
 [[piece]]
 path = "game/id-pass"
@@ -824,6 +833,9 @@ check = "cargo test --manifest-path game/Cargo.toml -p exact-game-id-pass"
 seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-id-pass seeded_"
 interface = "game/id-pass/src/lib.rs"
 ceiling = 900
+grow = [
+  [371, "Add geometry-backed Rgba8Unorm + Depth32Float GPU ID-pass frame builder, reference rasterizer, and exact rasterized-coverage occlusion audit in game/id-pass/src/geometry.rs (LLP 1226.000 D2)."],
+]
 
 [[piece]]
 path = "game/music"
@@ -831,13 +843,6 @@ check = "cargo test --manifest-path game/Cargo.toml -p exact-game-music"
 seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-music seeded_"
 interface = "game/music/src/lib.rs"
 ceiling = 1000
-
-[[piece]]
-path = "game/nav"
-check = "cargo test --manifest-path game/Cargo.toml -p exact-game-nav"
-seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-nav seeded_"
-interface = "game/nav/src/lib.rs"
-ceiling = 900
 
 [[piece]]
 path = "game/android"
@@ -853,6 +858,15 @@ grow = [
     [45, "Write each in-tree game's Vulkan bundle for the game package from the bake the hosted checks register, and decode a packaged bundle as the host registers it (LLP 1183.014 N11)"],
     [13, "Use safe rustix::fs::flock in AtomicSaveWriter::lock on Android and Linux because std::fs::File::lock returns Unsupported on Android 16 (LLP 1221.000 D4.4)"],
   [61, "Wire embedded surface PostInbox/RecordSink loop and opt-in plant-life surface feature (LLP 1221.000 D4.3)."],
+  [83, "Delegate Android shader baking and verification to exact-game-bake with --game/--out/--meta CLI flags (LLP 1225.000 D2/D3)."],
+  [7, "Extract audited exact-game-android-surface-ffi helper crate and optional Registered::bundle_sha256 pin (LLP 1225.001 D2)."],
+  [12, "Switch game/android pump to transactional PostInbox batches and typed UnsentKind handling (LLP 1225.004 D1)."],
+    [82, "LLP 1226.001 D1/D3: Android Vulkan Z3 ASTC negotiation and optional asset bundle handoff"],
+    [123, "LLP 1226.002 D3 Android gamepad Pad routing and bounded haptics sink wiring"],
+    [4, "Sync game/android ceiling for LLP 1226.002 PadButton/PadAxis pump arms and focus check"],
+  [15, "Coalesce a pointer's pending moves to its latest and its farthest from where it went down, so a contact that strays and returns before a drain shows it strayed (LLP 1183.014 N6)."],
+  [1, "Put a return move that finds no slot in place of the latest, and rank excursions as the world does (LLP 1183.014 N6)."],
+  [459, "LLP 1227 D3: audited NDK AAudio low-latency stereo driver in surface-ffi, hostless MobileAudioController with disconnect reconnect/backoff, and Pump/Library wiring"],
 ]
 
 [[piece]]
@@ -864,36 +878,14 @@ ceiling = 2200
 grow = [
   [620, "Add per-player gesture leases, CoW-atomic multi-event enqueue, failure-honesty envelopes, and grouped owner actionability (LLP 1214.000)."],
   [459, "Add deterministic timed flick, detent_drag, and longpress gesture verbs and W1 tests (LLP 1215.002)."],
+    [530, "LLP 1226.003 D1 reusable run_stdio_jsonl driver, capsule export/replay, verify_held_save, and geometry-backed pick_pixel"],
+    [-8, "LLP 1229: delegate verify_held_save classification to canonical Sim::adopt_save (P11)"],
 ]
-
-[[piece]]
-path = "game/upscale"
-check = "cargo test --manifest-path game/Cargo.toml -p exact-game-upscale"
-seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-upscale seeded_"
-interface = "game/upscale/src/lib.rs"
-ceiling = 1200
-grow = [
-    [1689, "Add multi-pass FSR 3-style compute upscaler (Fsr3Pass) and end-to-end camera motion, bilinear, Filmic SDR, and EDR tonemap passes in exact-game-upscale (LLP 1183.028)."],
-    [202, "Parameterize default-neutral ToneMapGrading uniforms in FilmicToneMapPass and EdrToneMapPass and add unified UpscalerBackend::encode_frame across TaauPass and Fsr3Pass."],
-    [229, "Document GPU handle retirement and add persistent bind-group dispatch to exact-game-upscale (515e4ace84)."],
-]
-
-[[piece]]
-path = "game/clusters"
-check = "cargo test --manifest-path game/Cargo.toml -p exact-game-clusters"
-seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-clusters seeded_"
-interface = "game/clusters/src/lib.rs"
-ceiling = 2400
 
 [[piece]]
 path = "game/trials/compare"
 exception = "trial"
 reason = "The experiment compares fixed simulations and cost laws before production depends on its result."
-
-[[piece]]
-path = "game/trials/cells"
-exception = "trial"
-reason = "The trial reads whether a sleeping world of cells equals a step of every chunk and what a step costs, before a crate depends on its result."
 
 [[piece]]
 path = "explore-engine"
@@ -983,6 +975,12 @@ grow = [
   [-2650, "Dispatch children through their registered solvers and remove the duplicated cold block and flex implementations and their private shortcuts."],
   [6545, "Pack AuthoredPercentage and NodeCache, widen SpaceInterner recent cache, add solver-verified cross-solver synchronous cold inline dispatch with previous-fragment child reuse, add cold inline block, flex, and simple-grid fast paths with disjoint eligibility flags and custom/unlinked solver regression tests, and keep single-track flexible grid coalescing active alongside spanning flexible items."],
   [4, "Expose LayoutJob::intern_calc_value for host-resolved CSS math calculations."],
+  [1881, "Add SubtreeHints O(1) natural-height and resize-firewall normalization, per-run cold_declined marks, normalized multi-slot IntrinsicCache, flex/grid intrinsic skips and flat grid track sizing, block bookmark resume and chunk-shared patch with 4-condition margin-strut early stop, placement-only style diffing, O(1) float clearance and zero-relayout BFC expansion, single-pass inline intrinsics, and distilled multi-browser and Wave 8 regression suites (LLP 1186.000, LLP 1186.001)."],
+  [2678, "Add transaction observation-aware cold-inline dispatch, wrapped and column flex incremental patching, block relative inset and bookmark support, flat float exclusion bands with small-vec fast path, and parity tests."],
+  [3040, "Add CSS Grid Level 3 Grid Lanes solver with persistent chunked O(1) tail-append and checkpointed smooth resize, self-only style edits, relative inset support in inline flex and grid, column-flex height and margin patching, and parity tests."],
+  [310, "Add P9 InlineCacheSlot on JobState and bounded 8 MiB plain single-style Rc<PreparedCore> LRU cache in layout/block with default-deny eligibility and rollback tests (LLP 1186.004 S3)."],
+  [56, "Wire synchronous FrameStep::Shape resolution, LayoutJob::set_shaper, txn_set_text_style, and arena with_lines accessor for Tier-2 inline layout (LLP 1186.003 D4)."],
+  [1, "Add Display::GridLanes and Display::InlineGridLanes CSS keyword mappings in layout/corpus/src/property.rs."],
 ]
 
 [[piece]]
@@ -995,6 +993,11 @@ grow = [
   [35, "Separate synchronous shaping from host polling, bound fallback and range storage, and defer incoming item retirement."],
   [94, "Keep no_std alloc compatibility with bounded shaping, fallback, and deferred item retirement after merging main."],
   [4, "Retire inline piece buffers in PaintJob::drop alongside abandoned paint slots (LLP 1186)."],
+  [187, "Add bounded single-pass intrinsic break re-filtering and pure-LTR bidi fast path with UAX #9 differential test (LLP 1186.001)."],
+  [881, "Add cached-glyph intrinsic width fast path, direct single-run LTR line paint emitter, ASCII bidi/grapheme/line-break tables, zero-alloc script itemization, single-part bidi move, and parity tests."],
+  [2505, "Add fail-closed per-face Apple safe-break certification with overhang proof and S0 audit tests (LLP 1186.003 D3), compact immutable PreparedCore with detached EditState and 8-byte Cell (LLP 1186.004 S1), and single-breaker glyphless line walking with Attempt::Probe reuse and tight_width_exact (LLP 1186.004 S2)."],
+  [864, "Add Apple cold first-layout fast paths: ASCII cmap bypass, transient fallback CTRun reuse and certified sub-slicing, reused CFStringTokenizer, cached attribute and option dictionaries, batched overhang queries, and coalesced script fallback."],
+  [833, "Add kCFStringTokenizerUnitLineBreak, coalesced OpenType fallback shaping, hyphen/kana/base-barrier certification in certify/tables.rs, and synchronous exact-text preparation fast paths (LLP 1186.003)."],
 ]
 
 [[piece]]
@@ -1018,18 +1021,11 @@ ceiling = 2800
 
 [[piece]]
 path = "secrets"
-check = "cargo test -p exact-secrets"
-seeded = "cargo test -p exact-secrets seeded_"
+check = "cargo test -p exact-secrets --features desktop,broker"
+seeded = "cargo test -p exact-secrets --features desktop,broker seeded_"
 interface = "secrets/src/lib.rs"
 ceiling = 1500
-grow = [[132, "Confirm directory attachments on each lease and guard staged credential installation"], [149, "Pin ordinary reads, confirm ancestor links on deletion, and repair credential directories without trusting exposed entries"], [150, "Validate opened credential directories and confirm missing-store ancestry"], [144, "Persist credential directory refusals, validate leaf descriptors, and confirm write ancestry"], [286, "Fence held credentials by directory birth, permissions, and durable attachment, and preserve search-only reads"], [100, "Verify credential attachment and staged files through installation, and recover private directory permissions"], [222, "Persist credential exposure across moves and confirm readiness and ordinary writes durably"], [63, "Keep exposure markers from other writers and flush new Windows store directories durably"], [13, "Treat a sticky credential directory as exposed and skip refused Windows flushes of directories the store did not create"], [9, "Report a refused flush of a directory given a new entry as unknown durability"], [17, "Refuse trailing parent steps before path collapse and avoid Instant::now() on wasm32 memory leases"], [19, "Ask for the OAuth lease without waiting in every store, so a pump never stalls on another holder's lease (LLP 1172.009 E15)"], [49, "Hold a named flight over the OAuth store apart from its lease, which the platform lets go with its process, so one refresh of a token is out across every handle however long it takes (LLP 1146 D2)"], [-131, "Move the Apple Keychain store to the opt-in sign-in unit apple/auth (P9) and share the lease wait"]]
-
-[[piece]]
-path = "process"
-check = "cargo test -p exact-process"
-seeded = "cargo test -p exact-process seeded_"
-interface = "process/src/lib.rs"
-ceiling = 1700
+grow = [[132, "Confirm directory attachments on each lease and guard staged credential installation"], [149, "Pin ordinary reads, confirm ancestor links on deletion, and repair credential directories without trusting exposed entries"], [150, "Validate opened credential directories and confirm missing-store ancestry"], [144, "Persist credential directory refusals, validate leaf descriptors, and confirm write ancestry"], [286, "Fence held credentials by directory birth, permissions, and durable attachment, and preserve search-only reads"], [100, "Verify credential attachment and staged files through installation, and recover private directory permissions"], [222, "Persist credential exposure across moves and confirm readiness and ordinary writes durably"], [63, "Keep exposure markers from other writers and flush new Windows store directories durably"], [13, "Treat a sticky credential directory as exposed and skip refused Windows flushes of directories the store did not create"], [9, "Report a refused flush of a directory given a new entry as unknown durability"], [17, "Refuse trailing parent steps before path collapse and avoid Instant::now() on wasm32 memory leases"], [19, "Ask for the OAuth lease without waiting in every store, so a pump never stalls on another holder's lease (LLP 1172.009 E15)"], [49, "Hold a named flight over the OAuth store apart from its lease, which the platform lets go with its process, so one refresh of a token is out across every handle however long it takes (LLP 1146 D2)"], [-131, "Move the Apple Keychain store to the opt-in sign-in unit apple/auth (P9) and share the lease wait"], [414, "Consolidate modules/desktop-secrets into feature-gated secrets::desktop (moved from modules, zero net source growth)"]]
 
 [[piece]]
 path = "fs"
@@ -1059,13 +1055,18 @@ reason = "Filesystem issue records track verified defects and their resolutions.
 
 [[piece]]
 path = "modules"
-check = "cargo test -p exact-module-vertical-slice"
-seeded = "cargo test -p exact-module-vertical-slice seeded_"
+check = "cargo test -p exact-module-registry --lib"
+seeded = "cargo test -p exact-module-registry --lib seeded_"
 interface = "modules/schema/src/lib.rs"
 ceiling = 40000
 grow = [
   [4126, "Add the Beta Slice 2 background, notifications, photos and webview packages beside Slice 1's: native hosts, Swift adapters, Web providers and Android manifest fragments."],
   [390, "Add LLP 1020/1210.000 Tier 2b artifact jail module and seeded tests in modules/packages/webview."],
+  [386, "Generate each slice's exact reachable enums and shapes, deduplicated multi-slice Kotlin/Swift package builds with normalized name-collision refusals and read-only Kotlin callback budgets, @exact/media stopAudioRecording through ModuleDoor, and five Android slice refusals (LLP 1172.008 E3, E7, P9)."],
+  [271, "Fix the Beta adapters caught by iOS Simulator and real-browser qualification: media activation-to-destroy fence and process/injectable audio-session coordinator, fragmentedMp4 read from recorded moof boxes on iOS, Web, and the media reducer, iOS notifications destroy fence, Web notifications unavailable-API refusal and revoked repeating-reminder cleanup, iOS webview deletePartition declared refusal, non-in-use cause preservation, and second-mount refusal, iOS Google and Web Apple sign-in destroy races, and iOS IPv6 loopback auth URLs (LLP 1172.008 §6)."],
+  [128, "Answer a cancelled Apple local-auth prompt as cancelled, write Apple clipboard HTML with a scalar-scanned plain-text alternative as one checked item, and fence Android notification posts and cancels together with a recorded-post summary."],
+  [4, "Answer SESSION_DESTROYED to a local-auth evaluation that succeeds as destroy() runs, and break clipboard plain text where a block opens after inline text."],
+  [-414, "Move modules/desktop-secrets into feature-gated secrets::desktop."],
 ]
 
 [[piece]]
@@ -1101,6 +1102,7 @@ grow = [
   [282, "Fix direct-PIC method lowering, direct StoreSlot fast path, Each/When frame binding, fixed tag props/styles, GraphQL source parsing, and ternary formatter spacing (LLP 1229.001, LLP 1229.004 Wave 4b)."],
   [2481, "Add token-aware interpolation parser, safe-i53 literal and cap checks, sound HIR load/send/record/branch/color/start/capability checking, multi-arm match and WithContext direct-PIC lowering, and token-equivalence formatter oracle (LLP 1229.005 Slice B)."],
   [1407, "Add lossless CST trivia sink, recovering parser, AST-verified token-stream formatter (ast_eq.rs), typed SlateFix/ByteEdit catalog, parsed PreviewDecl AST, and fail-closed E003/H030 direct-PIC checks (LLP 1230.000, LLP 1230.001)."],
+  [740, "Account for contract/slate/src/ast_eq.rs AST-equivalence gate and width/height style precedence fix in contract/slate piece ceiling (LLP 1230.000)."],
 ]
 
 [[piece]]
@@ -1114,17 +1116,6 @@ grow = [
   [274, "Add StoreLocal, AbortTurn rollback gating, CollectionWrite/CollectionStatus DAGs, and W1 tests in contract/validate (LLP 1228.001 S2)."],
   [126, "Harden contract/validate DAG (remove declared.is_empty bypass, single_store_ok, aborted_cond, LoadEnv, AbortTurn propagation, W1 test; LLP 1229.004 D3.1)."],
   [450, "Add pre-SSA DefIr Stage-2 validator, Emit effect verification, and S3a seeded-mutation test (LLP 1229.004 S3a)."],
-]
-
-[[piece]]
-path = "sync"
-check = "cargo test -p exact-sync-conformance"
-seeded = "cargo test -p exact-sync-conformance seeded_"
-interface = "sync/reference/src/lib.rs"
-ceiling = 14500
-grow = [
-  [37, "Add per-group FIFO OutboxGroups with account-epoch fencing and logical-ID Unknown reconciliation (LLP 1209.000 D1)."],
-  [11, "Refuse a paged collection's page commit by name in the sync door."],
 ]
 
 [[piece]]
@@ -1171,6 +1162,8 @@ grow = [
   [42, "Expose Native surface record/postMessage JNI, opt-in ExactWorldHost, and plant-life HUD W1 test (LLP 1221.000 D4.3)."],
   [32, "Add Material/forma vector symbol encoder, ImageStyle tint forwarding, opt-in ExactSymbolRenderer HWUI renderer, and JniMeasure::new deduplication (LLP 1224.000 D2)."],
   [83, "Account for Android HWUI symbol renderer Kotlin source lines added in 3d19efe09 (LLP 1224.000 D2)."],
+  [118, "Carry request headers and bodies to the Android transport, preload only bare GETs, lay out non-cover plans in the safe area, fail closed on JNI exceptions and oversized frames, and raise a refused boot with its reason (LLP 1207 D5, Q2)."],
+  [22, "Name a refused window URL by its scheme alone (after leading C0 controls and spaces, at most 64 characters), never its path, query or the engine refusal's detail."],
 ]
 
 [[piece]]
@@ -1179,7 +1172,7 @@ check = "cargo test -p exact-android-tool --lib"
 seeded = "cargo test -p exact-android-tool --lib seeded_"
 interface = "android/tool/src/lib.rs"
 ceiling = 1250
-grow = [[13, "Give the release wrapper and staged plan precedence in Cargo."], [42, "Bind the wrapper and handle both Cargo plan settings in 41 lines, with one line from the integrated catalogue check."], [14, "Read the Cargo plan setting from the resolved env table as JSON."], [2, "Take the app and ceiling an APK is built from, and the manifest its library is exported for."], [30, "Sign an APK only when Hello's build script admitted the plan it stages."], [2, "Enable android+relr dynamic relocation packing in android/tool/src/build.rs."], [215, "Link opt-in delivery through exact-android-hello, measure it against its own ledger row, and build it hourly, per LLP 1172.014."], [14, "Link the manifest the app's resolved module slices contribute to, per LLP 1172.008 E10."], [568, "Package the game: ExactSurfaceActivity, libexact_surface.so linked for Android, and each game's baked Vulkan bundle as an asset, signed with a development key kept outside the tree, made owner-only and never the published package, and verified from the signed package's own entries by name, storage, the Activity's class, bundle framing and the host's decode, load alignment, exports and needed libraries, badging with target API 35, and signature, per LLP 1183.014 N11, N12, N13."], [1, "Pass --cfg=exact_baked_shaders when building release libexact_surface.so (LLP 1221.000 D3.1)."], [594, "Add two-stage, race-free, non-circular verify-hybrid command and W1 tests for hybrid and embedded-world APKs (LLP 1224.000 D3)."]]
+grow = [[13, "Give the release wrapper and staged plan precedence in Cargo."], [42, "Bind the wrapper and handle both Cargo plan settings in 41 lines, with one line from the integrated catalogue check."], [14, "Read the Cargo plan setting from the resolved env table as JSON."], [2, "Take the app and ceiling an APK is built from, and the manifest its library is exported for."], [30, "Sign an APK only when Hello's build script admitted the plan it stages."], [2, "Enable android+relr dynamic relocation packing in android/tool/src/build.rs."], [215, "Link opt-in delivery through exact-android-hello, measure it against its own ledger row, and build it hourly, per LLP 1172.014."], [14, "Link the manifest the app's resolved module slices contribute to, per LLP 1172.008 E10."], [568, "Package the game: ExactSurfaceActivity, libexact_surface.so linked for Android, and each game's baked Vulkan bundle as an asset, signed with a development key kept outside the tree, made owner-only and never the published package, and verified from the signed package's own entries by name, storage, the Activity's class, bundle framing and the host's decode, load alignment, exports and needed libraries, badging with target API 35, and signature, per LLP 1183.014 N11, N12, N13."], [1, "Pass --cfg=exact_baked_shaders when building release libexact_surface.so (LLP 1221.000 D3.1)."], [594, "Add two-stage, race-free, non-circular verify-hybrid command and W1 tests for hybrid and embedded-world APKs (LLP 1224.000 D3)."], [16, "Hold the game's sole Activity in the display's natural orientation and refuse a signed package with missing/rotating orientation or duplicate activity/application elements, read through one manifest-tree attribute reader shared with the native-extraction check (LLP 1183.014 N7)."], [9, "Admit the local-dev origin rewrite asset in a hybrid APK only with --allow-cleartext (LLP 1224.000 D3)."], [413, "Add canonical fail-closed app.json worlds parser, gen-world-table generator, cross-world symbol isolation checks, and W1 tests (LLP 1225.001 D2)."], [85, "LLP 1226.001 D3: Android world_table and hybrid_verify support for opt-in EXASBND1 world assets"], [14, "LLP 1227 D3: wire open_aaudio_stream into generated exact-android-world-table Library::open_audio"], [1, "Name libaaudio.so among the libraries the platform provides to the game package, which links it since AAudio landed (LLP 1183.014 N13)."]]
 
 [[piece]]
 path = "android/hello"
@@ -1200,6 +1193,7 @@ grow = [
   [558, "Add shared session-scoped HostSession controller, unified DeliveryBootstrap schema, and streaming metadata/blob staging per LLP 1172.014 and LLP 1193."],
   [38, "Parse the embedded bootstrap at launch without the wall clock, share the crash marker through a slot the session does not own, and sample the activation clock after verification, per LLP 1172.014."],
   [119, "Refuse PROVISIONAL_V7_DIGEST on release delivery channels, fail closed on empty Mode-1 linked_body_digests, and preflight staged Format-7 *.plan assets at activation and recovery (LLP 1229.003 D1.1/D2.4)."],
+  [25, "Take the store's file locks through flock(2) on every Unix host, because std's file locks report Unsupported on Android, per LLP 1172.014."],
 ]
 
 [[piece]]
@@ -1256,6 +1250,10 @@ ceiling = 3496
 grow = [
   [11, "Catch frame-thread panics at start_frame and report terminal refusal (LLP 1221.000 D3.3)."],
   [456, "Add PostInbox, RecordSink, and ExactWorldSurface JNI bridge for embedded Android Contract HUDs (LLP 1221.000 D4.3)."],
+  [159, "Make PostInbox transactional with typed PostStatus, W1 tests, and handleLock synchronization in ExactWorldSurface (LLP 1225.004 D1/D4)."],
+    [421, "LLP 1226.002 D3 Android world-surface controller decoding and bounded JNI HapticInbox"],
+  [35, "Keep each contact's farthest pending move from where it went down beside its latest, so a run that strays and returns before a drain shows it strayed (LLP 1183.014 N6)."],
+  [83, "Rank a contact's excursions in the world's sixty-fourths of a point without overflow, put a return move that finds no slot in place of the latest, and in a batch credit merged slots and give first moves their slots before return moves, with their seeds (LLP 1183.014 N6)."],
 ]
 
 [[piece]]
@@ -1266,12 +1264,15 @@ interface = "host/terminal/src/lib.rs"
 ceiling = 4050
 grow = [
   [220, "Add deadline-paced frame loop, live RGBA image refresh, product-scoped Host::boot_product const generics, P9 optional feature gates, and shared IbexModule helper (LLP 1211)."],
+  [261, "Add runtime plan hot-reload (Host::reload_plan, CallHandler::take_hot_reload) and multiline textarea editing/painting with Shift+Enter/Alt+Enter chords in host/terminal (LLP 1211)."],
+  [154, "Read a PNG file within 32 MiB with its IHDR checked first, check decoded size before allocating, and bound the image cache by bytes and entries, evicting unshown sources in one sort and unshown failures at once."],
+  [14, "Check IHDR chunk length before reading PNG body and skip eviction scans on unchanged live refreshes."],
 ]
 
 [[piece]]
 path = "sdui"
-check = "cargo test -p exact-sdui-wire -p exact-sdui-host -p exact-sdui-server -p exact-sdui-tui"
-seeded = "cargo test -p exact-sdui-wire -p exact-sdui-host -p exact-sdui-server -p exact-sdui-tui seeded_"
+check = "cargo test -p exact-sdui-wire -p exact-sdui-host -p exact-sdui-server"
+seeded = "cargo test -p exact-sdui-wire -p exact-sdui-host -p exact-sdui-server seeded_"
 interface = "sdui/wire/src/lib.rs"
 ceiling = 8950
 grow = [
@@ -1306,3 +1307,38 @@ grow = [
   [16, "Refuse non-finite Float literals and preserve CfgExpr next_pc spans in plan/src/v7/cfg_fold.rs (P13, LLP 1229.004 D1.1)."],
   [293, "Add Format-7 optional Slate side tables (mutation_policies, load_settlements, persist_keys, mount_hooks), phase/comparison opcodes, and verifier rules in plan/src/v7/slate_tables.rs (LLP 1229.005 D2.4)."],
 ]
+
+[[piece]]
+path = "game/mesh-gen"
+check = "cargo test --manifest-path game/Cargo.toml -p exact-game-mesh-gen"
+seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-mesh-gen seeded_"
+interface = "game/mesh-gen/src/lib.rs"
+ceiling = 900
+
+[[piece]]
+path = "game/sky"
+check = "cargo test --manifest-path game/Cargo.toml -p exact-game-sky"
+seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-sky seeded_"
+interface = "game/sky/src/lib.rs"
+ceiling = 1500
+
+[[piece]]
+path = "game/terrain"
+check = "cargo test --manifest-path game/Cargo.toml -p exact-game-terrain"
+seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-terrain seeded_"
+interface = "game/terrain/src/lib.rs"
+ceiling = 1000
+
+[[piece]]
+path = "game/foliage"
+check = "cargo test --manifest-path game/Cargo.toml -p exact-game-foliage"
+seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-foliage seeded_"
+interface = "game/foliage/src/lib.rs"
+ceiling = 1050
+
+[[piece]]
+path = "game/fixtures/storm"
+check = "cargo test --manifest-path game/Cargo.toml -p exact-game-storm"
+seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-storm seeded_"
+interface = "game/fixtures/storm/src/lib.rs"
+ceiling = 1600

@@ -2,6 +2,7 @@ check = "cargo test --manifest-path game/Cargo.toml -p exact-game-render-core --
 builds = "Compiles exact-game-2d, exact-game-3d, exact-game-render-core, and exact-game-post under --cfg exact_baked_shaders -D warnings in game/target/baked-warnings-check."
 exclusive = ["build-directory"]
 gate = false
+platform = "linux"
 paths = [
     "game/2d",
     "game/3d",

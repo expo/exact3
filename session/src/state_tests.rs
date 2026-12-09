@@ -16,9 +16,9 @@ pub(super) enum AuthorizationStep {
     ArchivedGeneration,
 }
 
-fn reissue(state: &mut State<exact_engine_interim::Interim>) -> (Vec<Seen>, Vec<Seen>) {
+fn reissue(state: &mut State<exact_core_engine::CoreEngine>) -> (Vec<Seen>, Vec<Seen>) {
     let checkpoint = state.checkpoint();
-    let open = |state: &mut State<exact_engine_interim::Interim>| {
+    let open = |state: &mut State<exact_core_engine::CoreEngine>| {
         assert!(matches!(
             state.handle(Op::Open("/".into())),
             Ok(Answer::Opened(Ok(_)))
@@ -37,7 +37,7 @@ fn reissue(state: &mut State<exact_engine_interim::Interim>) -> (Vec<Seen>, Vec<
 }
 
 fn answer(
-    state: &mut State<exact_engine_interim::Interim>,
+    state: &mut State<exact_core_engine::CoreEngine>,
     capability: &CapabilityInfo,
 ) -> Verdict {
     let answer = Op::Answer {
@@ -97,7 +97,7 @@ fn seeded_restore_that_keeps_the_stamp_accepts_the_abandoned_reply() {
     assert_eq!(result, Err(Verdict::Accepted));
 }
 
-fn requests(count: usize, seed: Option<GenerationSeed>) -> exact_engine_interim::Compiled {
+fn requests(count: usize, seed: Option<GenerationSeed>) -> exact_core_engine::Compiled {
     use std::fmt::Write;
     let mut source = r#"
 shape Item
@@ -131,7 +131,7 @@ component App
     std::fs::create_dir_all(&dir).unwrap();
     let app = dir.join("app.contract");
     std::fs::write(&app, source).unwrap();
-    let compiled = exact_engine_interim::Compiled::new(&app);
+    let compiled = exact_core_engine::Compiled::new(&app);
     std::fs::remove_dir_all(dir).unwrap();
     compiled.unwrap()
 }
@@ -141,7 +141,7 @@ fn compare_answers(
     seed: Option<GenerationSeed>,
 ) -> Result<(), (&'static str, [usize; 4])> {
     let app = requests(count, seed);
-    let make = move || exact_engine_interim::Interim::compiled(&app, 7);
+    let make = move || exact_core_engine::CoreEngine::compiled(&app, 7);
     let mut state = State::new(make().unwrap(), Box::new(make), None, String::new());
     state.generation_seed = seed;
     let (old, current) = reissue(&mut state);
@@ -210,8 +210,8 @@ fn seeded_repeated_archive_lookup_exceeds_the_answer_bound() {
     }
 }
 
-fn make() -> Result<exact_engine_interim::Interim, String> {
-    exact_engine_interim::Interim::new(
+fn make() -> Result<exact_core_engine::CoreEngine, String> {
+    exact_core_engine::CoreEngine::from_app(
         &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/notes/app.contract"),
         7,
     )
@@ -321,7 +321,7 @@ fn reopened_before_an_edit(
 ) -> Result<Answer, Refused> {
     let app = copied(name);
     let made = app.join("app.contract");
-    let make = move || exact_engine_interim::Interim::new(&made, 7);
+    let make = move || exact_core_engine::CoreEngine::from_app(&made, 7);
     let mut state = State::new(
         make().unwrap(),
         Box::new(make),
@@ -370,7 +370,7 @@ fn a_reopen_is_refused_when_the_design_file_changed_outside_the_session() {
 fn a_refused_input_leaves_the_session_at_its_checkpoint() {
     let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/web-fixture/routes");
     let made = app.join("app.contract");
-    let make = move || exact_engine_interim::Interim::new(&made, 7);
+    let make = move || exact_core_engine::CoreEngine::from_app(&made, 7);
     let mut state = State::new(make().unwrap(), Box::new(make), None, String::new());
     state.handle(Op::Open("/items/1".into())).unwrap();
     let press = |state: &mut State<_>, id: &str| {
@@ -412,7 +412,7 @@ impl Drop for EditApp {
     }
 }
 
-fn hostless_edit_app(name: &str) -> (EditApp, State<exact_engine_interim::Interim>) {
+fn hostless_edit_app(name: &str) -> (EditApp, State<exact_core_engine::CoreEngine>) {
     let path = std::env::temp_dir().join(format!("hostless-{name}-{}", std::process::id()));
     std::fs::create_dir(&path).unwrap();
     let temp = EditApp(path);
@@ -429,7 +429,7 @@ fn hostless_edit_app(name: &str) -> (EditApp, State<exact_engine_interim::Interi
     )
     .unwrap();
     let make = crate::OverlayMaker(move |overlays: &contract::CompileOverlays| {
-        exact_engine_interim::Interim::new_in(&mut overlays.to_ctx(), &entry, 7)
+        exact_core_engine::CoreEngine::from_app_in(&mut overlays.to_ctx(), &entry, 7)
     });
     let engine = exact_session_engine_initial(&make);
     let mut state = State::new(engine, Box::new(make), Some(&app), String::new());
@@ -512,7 +512,7 @@ fn a_hostless_edit_aborts_if_the_checked_source_changes_during_replay() {
     state.make = Box::new(crate::OverlayMaker(
         move |overlays: &contract::CompileOverlays| {
             std::fs::write(&source, &external).unwrap();
-            exact_engine_interim::Interim::new_in(&mut overlays.to_ctx(), &source, 7)
+            exact_core_engine::CoreEngine::from_app_in(&mut overlays.to_ctx(), &source, 7)
         },
     ));
     let prior = state.checkpoint();
@@ -534,7 +534,7 @@ fn ordering_hostless_style_refuses_an_external_save_after_a_board_edit() {
     std::fs::write(&design, original).unwrap();
     let made = app.join("app.contract");
     let make = crate::OverlayMaker(move |overlays: &contract::CompileOverlays| {
-        exact_engine_interim::Interim::new_in(&mut overlays.to_ctx(), &made, 7)
+        exact_core_engine::CoreEngine::from_app_in(&mut overlays.to_ctx(), &made, 7)
     });
     let mut state = State::new(
         exact_session_engine_initial(&make),
@@ -591,7 +591,7 @@ fn awaited_hostless_reopen_reports_the_two_file_write_gap() {
     let opened_design = std::fs::read(&design).unwrap();
     let entry = source.clone();
     let make = crate::OverlayMaker(move |overlays: &contract::CompileOverlays| {
-        exact_engine_interim::Interim::new_in(&mut overlays.to_ctx(), &entry, 7)
+        exact_core_engine::CoreEngine::from_app_in(&mut overlays.to_ctx(), &entry, 7)
     });
     let engine = exact_session_engine_initial(&make);
     let mut state = State::new(engine, Box::new(make), Some(&app), String::new());
@@ -662,7 +662,7 @@ fn a_serialized_reply_belongs_to_one_construction() {
     assert_eq!(answer(&mut second, &new.capability), Verdict::Accepted);
 }
 
-fn take_work(state: &mut State<exact_engine_interim::Interim>) -> Vec<Seen> {
+fn take_work(state: &mut State<exact_core_engine::CoreEngine>) -> Vec<Seen> {
     let Answer::Work(work) = state.handle(Op::TakeWork).unwrap() else {
         panic!("the session did not return work");
     };
@@ -716,8 +716,7 @@ fn a_legacy_owner_reoffers_the_current_release_once() {
     assert_eq!(answer(&mut state, &current.capability), Verdict::Accepted);
 }
 
-type CapturedEngine =
-    exact_engine_interim::Interim<exact_engine_interim::CapturedInputs<true, true>>;
+type CapturedEngine = exact_core_engine::CoreEngine;
 
 fn clock_app(name: &str) -> (EditApp, State<CapturedEngine>) {
     clock_fixture(
@@ -742,7 +741,7 @@ fn clock_fixture(name: &str, source: &str) -> (EditApp, State<CapturedEngine>) {
     let app = temp.0.canonicalize().unwrap();
     let entry = app.join("app.contract");
     std::fs::write(&entry, source).unwrap();
-    let make = move || CapturedEngine::from_captured_app(&entry, 7);
+    let make = move || CapturedEngine::from_app(&entry, 7);
     let mut state = State::new(make().unwrap(), Box::new(make), Some(&app), String::new());
     assert!(matches!(
         state.handle(Op::Open("/".into())).unwrap(),
@@ -1251,7 +1250,7 @@ fn shown_press_accepts_an_earlier_live_generation_and_refuses_future_without_a_t
 "#,
     )
     .unwrap();
-    let make = move || exact_engine_interim::Interim::new(&source, 7);
+    let make = move || exact_core_engine::CoreEngine::from_app(&source, 7);
     let mut state = State::new(make().unwrap(), Box::new(make), None, String::new());
     state.handle(Op::Open("/".into())).unwrap();
     let Answer::Answered(Answered::Node(Some(node))) = state

@@ -684,9 +684,9 @@ fn hello_session_archives_omit_unselected_reply_and_seek() {
     let hello = contract::compile_path(&root.join("apps/hello/app.contract"))
         .unwrap()
         .encode();
-    let reply_plan = contract::compile(include_str!(
-        "../../../engine/interim/tests/fixtures/one_reply.contract"
-    ))
+    let reply_plan = contract::compile(
+        "source read() as shape number\n  url \"https://example.test/value\"\ncomponent App\n  resource answer = read() as shape number else empty()\n  view\n    text `${answer}`\n",
+    )
     .unwrap()
     .encode();
     let window = list_plan("");
@@ -714,7 +714,7 @@ fn hello_session_archives_omit_unselected_reply_and_seek() {
             let binary = work.join(&stem);
             let map = work.join(format!("{stem}.map"));
             fs::write(&plan, bytes).unwrap();
-            let rows = required_rows(&Interim::required_links(bytes).unwrap());
+            let rows = required_rows(&required_links(bytes).unwrap());
             let (header, _) = emit(&rows, false).unwrap();
             let calls: String = rows
                 .iter()

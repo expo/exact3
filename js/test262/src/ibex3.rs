@@ -14,11 +14,11 @@
 //! JSON fixture that fails the compiler's JSON parse, is the test's
 //! resolution error, at its first module request. Anything else is the
 //! engine's refusal.
-use crate::{Called, Engine, Failure, JsRealm, Kind, Limits, Phase, Profile, Program, Refused};
-use exact_js_vm_api::{
+use crate::vm_api::{
     BufferHandle, CallOutcome, Completion, EncodedSnapshot, Generation, Host, HostBuffer,
     LimitKind, Refusal, RequestId, SessionInputs, Shape, Thrown, ThrownHandle, TurnOutcome, Value,
 };
+use crate::{Called, Engine, Failure, JsRealm, Kind, Limits, Phase, Profile, Program, Refused};
 use ibex_compile::{
     compile_source, compile_with_resolver, CompileOptions, ImportKind, ModuleFormat,
     ModuleResolver, ResolveError, ResolveRequest, ResolvedModule,

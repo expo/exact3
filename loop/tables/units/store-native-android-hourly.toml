@@ -39,6 +39,7 @@ exit 77
 builds = "Checks both native stores and builds the device probe in release for 64-bit Arm Android."
 exclusive = ["build-directory"]
 gate = false
+platform = "linux"
 hourly_seconds = 48.0
 unavailable_exit = 77
 paths = ["store/sqlite", "store/file-host"]

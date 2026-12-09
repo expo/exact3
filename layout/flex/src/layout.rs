@@ -24,6 +24,7 @@ struct Line {
     descent: U,
     main_used: i64,
     auto_margins: usize,
+    has_baseline: bool,
 }
 
 #[derive(Default)]
@@ -391,6 +392,8 @@ impl Layout {
         l.bases.add(item.node, target.css.base, s);
         target.through = l.bases.grows;
         l.auto_margins += c.sides(a).iter().filter(|&&i| item.auto[i]).count();
+        let [cb, ca] = c.sides(1 - a);
+        l.has_baseline |= item.align == AlignItems::Baseline && !item.auto[cb] && !item.auto[ca];
         self.targets.push(target);
     }
     #[inline(never)]
@@ -414,7 +417,7 @@ impl Layout {
                 && item.cross.is_none()
                 && !item.basis_definite
                 && fitted_inline.is_none()
-                && style.flex_grow == 0.
+                && (style.flex_grow == 0. || self.c.inner[1].is_none())
                 && (self.c.definite[0]
                     || !item.stretch
                     || natural_width_item(ctx.tree, ctx.arena, item.node, style))
@@ -427,7 +430,7 @@ impl Layout {
                 && item.axis == 0
                 && !item.basis_definite
                 && fitted_inline.is_none()
-                && style.flex_grow == 0.
+                && (style.flex_grow == 0. || self.c.inner[0].is_none())
                 && style.flex_item_keywords == FlexItemKeywords::default()
                 && style.aspect_ratio.is_none()
                 && (style.min_size[0] == LengthValue::Auto || style.min_size[0].is_zero_px())
@@ -435,6 +438,11 @@ impl Layout {
                 && (!item.stretch
                     || self.c.definite[1]
                     || natural_height_item(ctx.tree, ctx.arena, item.node, style))
+                && !ctx
+                    .tree
+                    .leaf_source(item.node)
+                    .flatten()
+                    .is_some_and(|s| !s.natural_block_is_final())
                 && natural_width_item(ctx.tree, ctx.arena, item.node, style);
             let q = if natural_row {
                 let space = item.base_space(style, &self.c, self.space.env);
@@ -1164,6 +1172,10 @@ impl Layout {
             }
 
             if matches!(self.phase, Phase::Cross) {
+                let skip_cross = parent.flex_wrap == FlexWrap::Nowrap
+                    && self.c.inner[b].is_some()
+                    && !(b == 1 && self.c.ratio_axis == Some(1) && self.ratio_block_floor)
+                    && !self.lines[self.line].has_baseline;
                 loop {
                     charge!();
                     let l = &mut self.lines[self.line];
@@ -1176,6 +1188,26 @@ impl Layout {
                         self.line += 1;
                         self.phase = Phase::Line;
                         break;
+                    }
+                    if skip_cross {
+                        l.main_used += i64::from(self.targets[self.i].size.raw());
+                        if let Some(natural) = self.items[self.i].final_id {
+                            let item = &self.items[self.i];
+                            let target = self.targets[self.i].size + item.metrics.edges[item.axis];
+                            let style = ctx.tree.style(item.node);
+                            let matches = if a == 0 {
+                                natural_width_fragment_matches(ctx.arena, natural, target, style)
+                            } else {
+                                natural_fragment_matches(ctx.arena, natural, target, style)
+                            };
+                            if !matches {
+                                let old = self.take_final(self.i).unwrap();
+                                ctx.arena.release(old);
+                                self.items[self.i].natural_cross = false;
+                            }
+                        }
+                        self.i += 1;
+                        continue;
                     }
                     if let Some(natural) = self.items[self.i].final_id {
                         let item = &self.items[self.i];

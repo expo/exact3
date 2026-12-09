@@ -33,16 +33,16 @@ use crate::pressure::PressureTracker;
 use exact_android_shell::{
     Batch, FrameHandle, Input, KeySample, Lifecycle, PointerSample, StampedLifecycle, Window,
 };
-use exact_game_host::{HostTime, Level, MAX_INPUTS, Next, Refusal, ViewFacts, WallTime};
+use exact_game_host::{HostTime, Level, Next, Refusal, ViewFacts, WallTime, MAX_INPUTS};
 use exact_game_hosted::DeviceEvent;
 use exact_game_mount::{
-    FrameHost, Handle, Mount, NoticeWake, Posted, Reading, Turn, Unsent, WindowId,
+    FrameHost, Handle, Mount, NoticeWake, Posted, Reading, Turn, Unsent, UnsentKind, WindowId,
 };
 use exact_gpu_device::{Device, Presentation, SubmissionId};
 use std::collections::VecDeque;
 use std::sync::{
-    Arc,
     atomic::{AtomicBool, Ordering},
+    Arc,
 };
 use std::time::Duration;
 
@@ -364,6 +364,8 @@ impl<W: Send + Clone + 'static> Pump<W> {
                 Input::Focus { focused, at_ns, .. } => (at_ns, !focused),
                 Input::Key(KeySample { at_ns, .. })
                 | Input::Pointer(PointerSample { at_ns, .. })
+                | Input::PadButton(exact_android_shell::PadButtonSample { at_ns, .. })
+                | Input::PadAxis(exact_android_shell::PadAxisSample { at_ns, .. })
                 | Input::Cancel { at_ns } => (at_ns, false),
             };
             while let Some(edge) = edges.next_if(|edge| {
@@ -580,9 +582,26 @@ impl<W: Send + Clone + 'static> Pump<W> {
         mount: &mut Mount<DeviceEvent, D, H>,
         frame: &mut FrameHandle<W>,
         handle: &mut Handle<DeviceEvent, Lease<W>>,
+        pictured: impl FnMut(Pictured),
+        posts: &exact_android_shell::PostInbox,
+        on_record: Option<&(dyn Fn(&str) + Send + Sync)>,
+    ) -> Result<(), Refusal> {
+        self.drive_with_surface_and_audio(mount, frame, handle, pictured, posts, on_record, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn drive_with_surface_and_audio<
+        D: Device,
+        H: FrameHost<D, Window = Lease<W>> + Pictures,
+    >(
+        &mut self,
+        mount: &mut Mount<DeviceEvent, D, H>,
+        frame: &mut FrameHandle<W>,
+        handle: &mut Handle<DeviceEvent, Lease<W>>,
         mut pictured: impl FnMut(Pictured),
         posts: &exact_android_shell::PostInbox,
         on_record: Option<&(dyn Fn(&str) + Send + Sync)>,
+        mut audio: Option<&mut crate::audio::MobileAudioController>,
     ) -> Result<(), Refusal> {
         let mut reported = false;
         let mut pending_posts: Vec<(u64, Box<str>)> = Vec::new();
@@ -593,31 +612,47 @@ impl<W: Send + Clone + 'static> Pump<W> {
         }
         loop {
             self.clear_wake();
+            let mut has_unsent_posts = false;
             if self.destroyed {
+                posts.close();
                 self.flush(handle)?;
             } else {
                 self.apply(frame.drain(), handle)?.refuse_overflow()?;
                 pending_posts.clear();
-                posts.drain(&mut pending_posts);
+                posts.take_batch(&mut pending_posts);
                 let mut iter = pending_posts.drain(..);
+                let mut unsent = Vec::new();
                 while let Some((at_ns, text)) = iter.next() {
-                    if let Err(Unsent { value, .. }) = handle.input(Posted::Post {
+                    if let Err(Unsent { value, why, kind }) = handle.input(Posted::Post {
                         at: HostTime(at_ns),
                         text,
                     }) {
-                        let Posted::Post { at, text } = value else {
-                            unreachable!()
-                        };
-                        let rest: Vec<_> = iter.collect();
-                        for (t, s) in rest.into_iter().rev() {
-                            posts.push_front(t, s);
+                        match kind {
+                            UnsentKind::Closed => {
+                                posts.close();
+                                posts.finish_batch(Vec::new(), false);
+                                return Err(why);
+                            }
+                            UnsentKind::Invalid => continue,
+                            UnsentKind::Capacity | UnsentKind::NotReady => {
+                                let Posted::Post { at, text } = value else {
+                                    unreachable!()
+                                };
+                                unsent.push((at.0, text));
+                                unsent.extend(iter);
+                                has_unsent_posts = true;
+                                break;
+                            }
                         }
-                        posts.push_front(at.0, text);
-                        break;
                     }
                 }
+                posts.finish_batch(unsent, false);
             }
             self.settle(handle)?;
+            if let Some(ctrl) = audio.as_deref_mut() {
+                ctrl.set_foreground(!self.stopped && !self.destroyed && !self.held.is_empty());
+                ctrl.poll();
+            }
             let turn = mount.turn(BOUND).map_err(|failed| failed.why)?;
             if let Some(cb) = on_record {
                 if let Some(snap) = handle.take_record() {
@@ -632,6 +667,9 @@ impl<W: Send + Clone + 'static> Pump<W> {
             }
             let Turn::Wait(next) = turn else {
                 if let Turn::Ended = turn {
+                    if let Some(ctrl) = audio.as_deref_mut() {
+                        ctrl.stop();
+                    }
                     return Ok(());
                 }
                 continue;
@@ -639,15 +677,19 @@ impl<W: Send + Clone + 'static> Pump<W> {
             if asked || self.woken.load(Ordering::SeqCst) {
                 continue;
             }
+            let audio_retry = audio
+                .as_deref()
+                .and_then(crate::audio::MobileAudioController::next_retry_delay);
             let deadline = match next {
                 Next::Sleep(HostTime(at)) => {
                     let now = mount.host().monotonic().0;
-                    Some(Duration::from_nanos(at.saturating_sub(now)))
+                    let sleep = Duration::from_nanos(at.saturating_sub(now));
+                    Some(audio_retry.map_or(sleep, |retry| sleep.min(retry)))
                 }
-                Next::Rest => None,
+                Next::Rest => audio_retry,
                 Next::Frame => continue,
             };
-            match (deadline, self.waiting() == 0) {
+            match (deadline, self.waiting() == 0 && !has_unsent_posts) {
                 (Some(wait), _) => std::thread::park_timeout(wait),
                 (None, true) => std::thread::park(),
                 (None, false) => std::thread::park_timeout(RETRY),

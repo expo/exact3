@@ -4,6 +4,7 @@ export default {
   package: 'exact-game-web-fixture',
   title: 'Drift',
   tier: 'simple',
+  html: 'index.html',
   dist: '../dist',
   record: { nightly: 'nightly', stable: 'stable' },
   shaders: 'WGSL strings and palette in fixture.wasm; the atlas is generated at startup',

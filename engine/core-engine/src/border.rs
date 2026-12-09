@@ -185,17 +185,23 @@ pub(super) fn paint<const BORDERS: bool>(
     )))
 }
 
-#[cfg(exact_vectors)]
-pub(super) fn project_vector_paint(
-    sides: &mut exact_scene::Sides,
-    node: u32,
+#[cfg(not(exact_core_no_std))]
+pub(super) struct VectorPaintData {
+    pub site: u32,
+    pub current: (u32, u32, u32),
+    pub fill: (u32, u32, u32),
+    pub stroke: (u32, u32, u32),
+}
+
+#[cfg(not(exact_core_no_std))]
+pub(super) fn resolve_vector_paint(
     kind: exact_scene::Kind,
     site: exact_core_plan::Site,
     row: &exact_core::scene_delta::TextNode,
     paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
     core: &exact_core_plan::paint::Reader<'_>,
     parent_site: impl Fn(exact_core::SlotId) -> Option<exact_core_plan::Site>,
-) -> Result<(), String> {
+) -> Result<VectorPaintData, String> {
     use exact_core_plan::paint::VectorColor;
     let is_label = |id: u8| {
         exact_kernel::style::roles::role_of(id)
@@ -248,25 +254,81 @@ pub(super) fn project_vector_paint(
             ),
         }
     };
-    let (f, fl, fd) = resolve(fill.unwrap_or(VectorColor::Current))?;
-    let (s, sl, sd) = resolve(stroke.unwrap_or(VectorColor::None))?;
+    let fill = resolve(fill.unwrap_or(VectorColor::Current))?;
+    let stroke = resolve(stroke.unwrap_or(VectorColor::None))?;
+    Ok(VectorPaintData {
+        site: site.declaration,
+        current,
+        fill,
+        stroke,
+    })
+}
+
+#[cfg(exact_vectors)]
+pub(super) fn project_vector_paint(
+    sides: &mut exact_scene::Sides,
+    node: u32,
+    kind: exact_scene::Kind,
+    site: exact_core_plan::Site,
+    row: &exact_core::scene_delta::TextNode,
+    paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
+    core: &exact_core_plan::paint::Reader<'_>,
+    parent_site: impl Fn(exact_core::SlotId) -> Option<exact_core_plan::Site>,
+) -> Result<(), String> {
+    let data = resolve_vector_paint(kind, site, row, paint, core, parent_site)?;
     super::publication::side(
         sides,
         exact_scene::VectorPaint::new(
             node,
-            site.declaration,
-            current.0,
-            current.1,
-            current.2,
-            f,
-            fl,
-            fd,
-            s,
-            sl,
-            sd,
+            data.site,
+            data.current.0,
+            data.current.1,
+            data.current.2,
+            data.fill.0,
+            data.fill.1,
+            data.fill.2,
+            data.stroke.0,
+            data.stroke.1,
+            data.stroke.2,
         ),
     );
     Ok(())
+}
+
+#[cfg(feature = "development")]
+pub(super) fn unsupported_colours(plan: &exact_plan::Plan) -> Vec<(u32, &'static str, String)> {
+    use exact_core_plan::vocab::StyleId;
+    use exact_plan::{BindingKind, Opcode, StrId};
+    let mut out = Vec::new();
+    for (i, node) in plan.nodes.iter().enumerate() {
+        for b_id in node.bindings.iter() {
+            let b = plan.binding(b_id);
+            if b.kind != BindingKind::Style {
+                continue;
+            }
+            let css = match StyleId::from_bit(u32::from(b.id)).map(|id| id.name()) {
+                Some("background_color") => "background-color",
+                Some("text_color") => "color",
+                Some("border_color") => "border-color",
+                Some("border_top_color") => "border-top-color",
+                Some("border_right_color") => "border-right-color",
+                Some("border_bottom_color") => "border-bottom-color",
+                Some("border_left_color") => "border-left-color",
+                _ => continue,
+            };
+            let [op, b0, b1, b2, b3, ret] = plan.read_code(plan.code(b.expr)).0 else {
+                continue;
+            };
+            if *op != Opcode::Str as u8 || *ret != Opcode::Return as u8 {
+                continue;
+            }
+            let raw = plan.str(StrId(u32::from_le_bytes([*b0, *b1, *b2, *b3])));
+            if raw.trim_start().starts_with("color(") {
+                out.push((i as u32, css, raw.to_owned()));
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]

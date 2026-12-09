@@ -50,15 +50,15 @@ pub fn repo_root() -> PathBuf {
 }
 
 pub fn matrix() -> Matrix {
-    let path = repo_root().join("js/conformance/matrix.toml");
-    let text = std::fs::read_to_string(&path).expect("js/conformance/matrix.toml reads");
+    let path = repo_root().join("js/ibex/sdk-matrix/matrix.toml");
+    let text = std::fs::read_to_string(&path).expect("js/ibex/sdk-matrix/matrix.toml reads");
     toml::from_str(&text).expect("the matrix parses")
 }
 
 /// The platform units the recording host linked for `name`: the ledger row's units that are
 /// platform units, or every platform unit when the row lists none (`trace.mjs`'s `record`).
 pub fn platform_units(name: &str) -> Vec<String> {
-    let path = repo_root().join("js/conformance/tests/sdk/ledger.tsv");
+    let path = repo_root().join("js/ibex/sdk-matrix/ledger.tsv");
     let text = std::fs::read_to_string(path).expect("the SDK ledger reads");
     let units = text
         .lines()
@@ -78,7 +78,7 @@ pub fn platform_units(name: &str) -> Vec<String> {
 
 /// The trace node wrote for `name`, one request per line.
 pub fn trace(name: &str) -> Vec<Json> {
-    let path = repo_root().join(format!("js/conformance/traces/{name}.jsonl"));
+    let path = repo_root().join(format!("js/ibex/sdk-matrix/traces/{name}.jsonl"));
     let text = std::fs::read_to_string(path).expect("the fixture's trace reads");
     text.lines()
         .map(|line| serde_json::from_str(line).expect("a trace line parses"))

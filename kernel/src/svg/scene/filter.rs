@@ -17,7 +17,7 @@ use crate::kernel::NodeRef;
 use crate::style::Dimension;
 use crate::svg::filter::{
     CompositeOp, Convolve, Filter, FilterFn, Input, Light, Lighting, Op, Primitive, Transfer,
-    BLEND_MODES,
+    BLEND_MODES, MAX_PRIMITIVES,
 };
 use crate::svg::Paint;
 
@@ -121,25 +121,46 @@ const IDENTITY: [f32; 20] = [
 struct Chain {
     primitives: Vec<Primitive>,
     region: Option<Rect>,
+    overflow: bool,
 }
 
 impl Chain {
+    fn new() -> Self {
+        Self {
+            primitives: Vec::new(),
+            region: None,
+            overflow: false,
+        }
+    }
+
     /// The input standing for this entry's `SourceGraphic`.
     fn source(&self) -> Input {
         match self.primitives.len() {
             0 => Input::SourceGraphic,
-            n => Input::Result(n as u16 - 1),
+            n => Input::result(n - 1).unwrap_or(Input::None),
         }
     }
 
     fn push(&mut self, op: Op, inputs: [Input; 2], sub: Rect) -> Input {
+        self.push_with(op, inputs, sub, false)
+    }
+
+    fn push_with(&mut self, op: Op, inputs: [Input; 2], sub: Rect, linear: bool) -> Input {
+        if self.overflow || self.primitives.len() >= MAX_PRIMITIVES {
+            self.overflow = true;
+            return Input::None;
+        }
+        let Some(out) = Input::result(self.primitives.len()) else {
+            self.overflow = true;
+            return Input::None;
+        };
         self.primitives.push(Primitive {
             op,
             inputs,
             subregion: sub,
-            linear: false,
+            linear,
         });
-        Input::Result(self.primitives.len() as u16 - 1)
+        out
     }
 }
 
@@ -300,10 +321,7 @@ pub fn box_filter(
     if list.0.is_empty() || list.0.iter().any(|f| matches!(f, FilterFn::Url(_))) {
         return None;
     }
-    let mut chain = Chain {
-        primitives: Vec::new(),
-        region: None,
-    };
+    let mut chain = Chain::new();
     for f in &list.0 {
         function(
             &mut chain,
@@ -312,6 +330,9 @@ pub fn box_filter(
             text_color.resolve(dark),
             dark,
         );
+        if chain.overflow {
+            return None;
+        }
     }
     Some(Filter {
         region: chain.region.unwrap_or((0.0, 0.0, 0.0, 0.0)),
@@ -347,10 +368,7 @@ impl Resolver<'_, '_> {
                 b.3 + 2.0 * stroke,
             )
         });
-        let mut chain = Chain {
-            primitives: Vec::new(),
-            region: None,
-        };
+        let mut chain = Chain::new();
         for f in &list.0 {
             if let FilterFn::Url(id) = f {
                 let Some(target) = self
@@ -365,7 +383,9 @@ impl Resolver<'_, '_> {
                 let region = self.filter_element(&target, bbox, vp, &mut chain);
                 // A list can name one filter many times: each a copy.
                 let made = &chain.primitives[before..];
-                let Some(region) = region.filter(|_| self.budget.primitives(made)) else {
+                let Some(region) =
+                    region.filter(|_| !chain.overflow && self.budget.primitives(made))
+                else {
                     return Some(nothing);
                 };
                 chain.region = Some(chain.region.map_or(region, |c| union(c, region)));
@@ -378,7 +398,7 @@ impl Resolver<'_, '_> {
                     style.text_color.resolve(self.appearance(style)),
                     self.appearance(style),
                 );
-                if !self.budget.primitives(&chain.primitives[before..]) {
+                if chain.overflow || !self.budget.primitives(&chain.primitives[before..]) {
                     return Some(nothing);
                 }
             }
@@ -453,7 +473,7 @@ impl Resolver<'_, '_> {
             _ => (1.0, 1.0),
         };
         let fstyle = f.arena.computed_rows(f.slot, StyleMask::INHERITED);
-        let base = chain.primitives.len() as u16;
+        let base = chain.primitives.len();
         let source = chain.source();
         let mut names: Vec<(&str, u16)> = Vec::new();
         let mut alpha: Option<Input> = None;
@@ -464,6 +484,9 @@ impl Resolver<'_, '_> {
             .filter(|c| c.node_type == NodeType::SvgFe)
             .collect();
         for p in &children {
+            if chain.overflow {
+                return None;
+            }
             let style = cascade(p, &fstyle);
             let kind = p.props.str(PropId::Fe).unwrap_or("");
             let prop = |id: PropId| p.props.str(id);
@@ -486,8 +509,8 @@ impl Resolver<'_, '_> {
                         .find(|(n, _)| *n == name)
                         .map_or(Input::None, |(_, i)| Input::Result(*i)),
                     // The previous result, or the source for the first.
-                    _ => match chain.primitives.len() as u16 {
-                        n if n > base => Input::Result(n - 1),
+                    _ => match chain.primitives.len() {
+                        n if n > base => Input::result(n - 1).unwrap_or(Input::None),
                         _ => source,
                     },
                 }
@@ -694,9 +717,10 @@ impl Resolver<'_, '_> {
                         });
                     let Some(light) = light else {
                         // No light: transparent black.
-                        chain.push(Op::Flood([0.0; 4]), [Input::None, Input::None], region);
-                        if let Some(name) = prop(PropId::Result) {
-                            names.push((name, chain.primitives.len() as u16 - 1));
+                        let pushed =
+                            chain.push(Op::Flood([0.0; 4]), [Input::None, Input::None], region);
+                        if let (Some(name), Input::Result(idx)) = (prop(PropId::Result), pushed) {
+                            names.push((name, idx));
                         }
                         continue;
                     };
@@ -748,18 +772,15 @@ impl Resolver<'_, '_> {
                 (x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0))
             };
             let linear = style.color_interpolation_filters == ColorInterpolationFilters::LinearRGB;
-            chain.primitives.push(Primitive {
-                op,
-                inputs: [i1, i2],
-                subregion: sub,
-                linear,
-            });
-            if let Some(name) = prop(PropId::Result).filter(|n| !n.is_empty()) {
-                names.push((name, chain.primitives.len() as u16 - 1));
+            let pushed = chain.push_with(op, [i1, i2], sub, linear);
+            if let (Some(name), Input::Result(idx)) =
+                (prop(PropId::Result).filter(|n| !n.is_empty()), pushed)
+            {
+                names.push((name, idx));
             }
         }
-        if chain.primitives.len() as u16 == base {
-            // SVG 2: a filter with no primitives renders nothing.
+        if chain.overflow || chain.primitives.len() == base {
+            // SVG 2: a filter with no primitives (or past MAX_PRIMITIVES) renders nothing.
             return None;
         }
         Some(region)
@@ -794,5 +815,22 @@ impl Resolver<'_, '_> {
         };
         let v = rgba(c, 1.0);
         [v[0], v[1], v[2]]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::style::ColorValue;
+    use crate::svg::filter::FilterList;
+
+    #[test]
+    fn box_filter_enforces_max_primitives_without_u16_overflow() {
+        let make = |n| FilterList(vec![FilterFn::Blur(1.0); n]);
+        let at_cap = box_filter(&make(MAX_PRIMITIVES), ColorValue::default(), false)
+            .expect("MAX_PRIMITIVES chain builds");
+        assert_eq!(at_cap.primitives.len(), MAX_PRIMITIVES);
+        assert!(box_filter(&make(MAX_PRIMITIVES + 1), ColorValue::default(), false).is_none());
+        assert!(box_filter(&make(65_536), ColorValue::default(), false).is_none());
     }
 }

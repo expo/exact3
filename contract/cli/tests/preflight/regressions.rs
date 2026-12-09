@@ -536,7 +536,7 @@ fn plan_output_refusal_preserves_the_admission_sidecar() {
     let sidecar = contract::package_admission_path(&plan);
     let source = app.0.join("app.contract");
     let original = std::fs::read_to_string(source).unwrap();
-    let changed = original.replace("button \"Vibrate\"", "button \"Tap\"");
+    let changed = original.replace("button \"Hide\"", "button \"Tap\"");
     assert_ne!(original, changed);
     app.write("app.contract", &changed);
     let admission = std::fs::read(&sidecar).unwrap();

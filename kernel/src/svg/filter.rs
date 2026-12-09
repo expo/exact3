@@ -8,6 +8,7 @@
 
 pub use exact_svg_filter::{
     CompositeOp, Convolve, Filter, Input, Light, Lighting, Op, Primitive, Transfer, BLEND_MODES,
+    MAX_PRIMITIVES,
 };
 
 use crate::gradient::ColorText;

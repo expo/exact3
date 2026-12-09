@@ -1,7 +1,7 @@
 //! Cost of a development style observation beside the turn that mounted the rows.
 #![cfg(target_os = "macos")]
+use exact_core_engine::{Compiled, CoreEngine};
 use exact_engine_api::{Answered, Engine, Question, Reply, Verdict};
-use exact_engine_interim::Interim;
 use exact_style::StyleRead;
 use serde_json::json;
 
@@ -19,10 +19,10 @@ fn instructions() -> u64 {
 #[ignore = "release instruction reading runs alone on macOS"]
 fn one_why_read_cost() {
     let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/notes/app.contract");
-    let compiled = exact_engine_interim::Compiled::new(&app).unwrap();
+    let compiled = Compiled::new(&app).unwrap();
     let mut samples = vec![];
     for _ in 0..7 {
-        let mut engine = Interim::compiled(&compiled, 1).unwrap();
+        let mut engine = CoreEngine::compiled(&compiled, 1).unwrap();
         engine.open("/").unwrap();
         let node = engine.scene()[0].node.unwrap();
         let before = instructions();
@@ -37,7 +37,7 @@ fn one_why_read_cost() {
 #[ignore = "release instruction reading runs alone on macOS"]
 fn notes_origins_cost() {
     let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/notes/app.contract");
-    let compiled = exact_engine_interim::Compiled::new(&app).unwrap();
+    let compiled = Compiled::new(&app).unwrap();
     let (plan, map) = contract::compile_path_mapped(&app).unwrap();
     let encoded = map
         .development_table(&plan.encode(), app.parent().unwrap())
@@ -46,7 +46,7 @@ fn notes_origins_cost() {
     for n in [10, 100, 1000] {
         let mut samples = vec![];
         for _ in 0..7 {
-            let mut engine = Interim::compiled(&compiled, 1).unwrap();
+            let mut engine = CoreEngine::compiled(&compiled, 1).unwrap();
             engine.open("/").unwrap();
             let work = engine.take_work();
             assert_eq!(work.len(), 1);
@@ -102,8 +102,8 @@ fn token_and_inheritance_changes_cost() {
     .unwrap();
     let design = include_str!("style_origins/turns.forma");
     std::fs::write(app.join("app.forma"), design).unwrap();
-    let compiled = exact_engine_interim::Compiled::new(&app.join("app.contract")).unwrap();
-    fn node(engine: &mut Interim, id: String) -> u32 {
+    let compiled = Compiled::new(&app.join("app.contract")).unwrap();
+    fn node(engine: &mut CoreEngine, id: String) -> u32 {
         let Answered::Node(Some(node)) = engine.sync(Question::Find { test_id: id }).unwrap()
         else {
             panic!("every generated row must mount")
@@ -114,7 +114,7 @@ fn token_and_inheritance_changes_cost() {
         let mut samples = vec![];
         for _ in 0..7 {
             std::fs::write(app.join("app.forma"), design).unwrap();
-            let mut engine = Interim::compiled(&compiled, 1).unwrap();
+            let mut engine = CoreEngine::compiled(&compiled, 1).unwrap();
             engine.open("/").unwrap();
             let work = engine.take_work();
             assert_eq!(work.len(), 1);

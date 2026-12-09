@@ -48,7 +48,7 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
         Vec::new()
     };
     let resource_slots = if DATA {
-        p.resources.len() * 3 + failure_readers.len()
+        p.resources.len() * 4 + failure_readers.len()
     } else {
         0
     };
@@ -281,9 +281,10 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
                         Some(operand) == router_slot_idx || Some(operand) == hold_slot_idx
                     }
                     Opcode::LoadDerive => deferred_derives.contains(&(operand as usize)),
-                    Opcode::LoadResource | Opcode::PendingResource | Opcode::FailedResource => {
-                        !guard_res.contains(&(operand as usize))
-                    }
+                    Opcode::LoadResource
+                    | Opcode::PendingResource
+                    | Opcode::FailedResource
+                    | Opcode::CurrentResource => !guard_res.contains(&(operand as usize)),
                     _ => false,
                 };
                 if hits {
@@ -382,7 +383,9 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
         } else {
             None
         };
-        let windowed = windowed_parent::<SELECT>(p, parent);
+        let contextual = crate::theme::contextual(links);
+        let windowed = windowed_parent::<SELECT>(p, parent)
+            && !(contextual && crate::lists::fallback_eager(p, parent));
         let direct = windowed && window_link.is_none();
         if direct {
             link = list::select(p, parent, link);
@@ -394,8 +397,12 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
             .kept
             .and_then(|k| Some((k, (k.rows)(program.as_ref())?)))
             .filter(|_| !windowed || direct);
+        let any_window = p.nodes.iter().enumerate().any(|(i, _)| {
+            let id = exact_plan::NodesId(i as u32);
+            crate::lists::enabled(p, id) && !(contextual && crate::lists::fallback_eager(p, id))
+        });
         let windows = if const { SELECT & crate::WINDOWS != 0 } {
-            (crate::lists::uses_window(p) && !direct)
+            (any_window && !direct)
                 .then(|| Windows::new(p, state.graph.clock_source() + 1, window_link))
         } else {
             None
@@ -492,7 +499,16 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
                         .then(|| crate::terminal::lookup(&crate::binding_name(&b)))
                         .flatten()
                 })
-                .and_then(|r| r.field(b.written))
+                .or_else(|| crate::theme::lookup_extra::<SELECT>(links, &crate::binding_name(&b)))
+                .and_then(|r| {
+                    if matches!(r, crate::support::Lower::ControlType)
+                        && crate::theme::contextual(links)
+                    {
+                        crate::theme::dynamic_control_field(p, &b)
+                    } else {
+                        r.field(b.written)
+                    }
+                })
             else {
                 continue;
             };

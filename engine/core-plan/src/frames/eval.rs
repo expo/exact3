@@ -269,6 +269,7 @@ impl Scope for ArenaEvalScope<'_> {
             ResourcePart::Failed => {
                 Value::Bool(state.is_some_and(|r| matches!(r.phase, FrameLoadPhase::Failed(_))))
             }
+            ResourcePart::Current => return self.current_resource(index, pc),
         })
     }
 

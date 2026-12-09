@@ -16,8 +16,8 @@
 use exact_collection_door::{CollectionKind, Collections};
 use exact_engine_api::{
     Acknowledgement, Answered, Engine, Event, Metrics, Node, Platform, Question, Verdict,
+    DEFAULT_VIEWPORT,
 };
-use exact_engine_interim::{Links, DEFAULT_VIEWPORT};
 use exact_engine_origin::{Collecting, CollectionCapability, CollectionLinks, Origin};
 use exact_partition_writer::{Answer, OriginLinks, Posted, ProjectedOrigin, Report, Start, Worker};
 use exact_plan::collection::{Admission, CollectionPlan};
@@ -127,7 +127,6 @@ fn selected_envelope(
         session,
         Box::new(Fixed),
         DEFAULT_VIEWPORT,
-        Links::ALL.into(),
         select(&plan),
         origin,
     )
@@ -250,8 +249,7 @@ impl Host {
 
     /// The presented window's titles, in order.
     fn window(&self) -> Vec<String> {
-        let runner = self.engine.runner().expect("open");
-        let Some(Value::List(rows)) = runner.slot("notes") else {
+        let Some(Value::List(rows)) = self.engine.slot("notes") else {
             panic!("the window is a list");
         };
         (rows.iter())
@@ -501,7 +499,7 @@ fn open_at(host: &mut Host, epoch: f64) {
 }
 
 fn stamps(host: &Host) -> Vec<f64> {
-    let Some(Value::List(rows)) = host.engine.runner().unwrap().slot("notes") else {
+    let Some(Value::List(rows)) = host.engine.slot("notes") else {
         panic!("the window is a list");
     };
     rows.iter()
@@ -525,21 +523,22 @@ fn collection_open_preserves_the_host_facts_and_seek_clock() {
     open_at(&mut host, 10_000_000.);
     host.add("first");
     host.serve();
-    let runner = host.engine.runner().unwrap();
     assert_eq!(
-        runner.now_ms(),
+        host.engine.now_ms(),
         0.,
         "a seek clock stays at zero until input moves it"
     );
-    assert_eq!(runner.slot("sampled"), Some(&Value::Number(0.)));
+    assert_eq!(host.engine.slot("sampled"), Some(&Value::Number(0.)));
     assert_eq!(stamps(&host), [10_000_000.]);
     host.dispatched(Event::Clock { by_ms: Some(32.) });
     host.add("second");
     host.serve();
-    let runner = host.engine.runner().unwrap();
-    assert_eq!(runner.slot("sampled"), Some(&Value::Number(32.)));
+    assert_eq!(host.engine.slot("sampled"), Some(&Value::Number(32.)));
     assert_eq!(stamps(&host), [10_000_032., 10_000_000.]);
-    let wall = runner.resource("wall").expect("exactTime settles at boot");
+    let wall = host
+        .engine
+        .resource("wall")
+        .expect("exactTime settles at boot");
     assert_eq!(
         wall,
         &Value::record(vec![
@@ -647,7 +646,7 @@ fn a_maximum_stamp_refuses_save_by_name_and_keeps_the_head() {
     let plan = plan.plan();
     let name = plan.str(plan.slots[result.0 as usize].name);
     assert_eq!(
-        host.engine.runner().unwrap().slot(name),
+        host.engine.slot(name),
         Some(&Value::some(Value::record(vec![
             Value::str("collection-exhausted"),
             Value::str("a collection with room above its highest write stamp"),

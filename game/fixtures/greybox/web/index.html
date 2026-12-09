@@ -10,7 +10,7 @@ main { position: relative; max-width: 800px; margin: 3vh auto; }
 #title { height: 600px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 24px; }
 h1 { margin: 0; font-size: 48px; font-weight: 600; }
 #world { position: relative; }
-canvas { width: 800px; height: 600px; display: block; background: #10171d; }
+canvas { width: 800px; height: 600px; display: block; background: #10171d; touch-action: none; }
 button { padding: 12px 18px; font: 600 18px system-ui; border-radius: 8px; border: 0; cursor: pointer; }
 #play, #again { background: #e8ad61; color: #202731; font-size: 20px; padding: 16px 24px; }
 #beacons, #pause { position: absolute; top: 24px; padding: 12px; border-radius: 8px; background: #202731; color: #fff; }
@@ -26,7 +26,7 @@ button { padding: 12px 18px; font: 600 18px system-ui; border-radius: 8px; borde
 </head>
 <body>
 <main>
-<section id="title"><h1>Grey box</h1><p>Click the field to look. Escape pauses.</p><button id="play" autofocus>Play</button></section>
+<section id="title"><h1>Grey box</h1><p>Click the field to look. Escape pauses. On a touch screen, drag to walk, tap beside the beacon to light it and flick up to hop.</p><button id="play" autofocus>Play</button></section>
 <div id="world" hidden>
 <canvas tabindex="0" aria-label="The field: W, A, S and D or the arrows walk, click the field then move the mouse or use I J K L to look, Escape pauses, Space hops, E or Enter beside the beacon lights it"></canvas>
 <output id="beacons" aria-live="polite">Beacons 0 / 1</output>
@@ -61,15 +61,18 @@ async function play() {
   window.played = true;
 }
 $('#play').onclick = play;
+// The pointer that last went down on the page: a Resume asks for capture again only after a mouse's.
+let pressedBy = '';
+document.addEventListener('pointerdown', e => { pressedBy = e.pointerType || ''; }, true);
 const pause = async value => {
   paused = value;
   if (!paused) $('#error').textContent = '';
   $('#pause').textContent = paused ? 'Resume' : 'Pause';
   await game.suspend(paused);
 };
-$('#pause').onclick = async () => {
+$('#pause').onclick = async e => {
   const changing = pause(!paused);
-  if (!paused) { canvas.focus(); game.grabPointer(); }
+  if (!paused) { canvas.focus(); if ((e.pointerType || pressedBy) === 'mouse') game.grabPointer(); }
   await changing;
 };
 // Play again starts the field over, playing: a paused field is resumed first, as the predecessor's restart does.

@@ -5,6 +5,7 @@ builds = "The platform oracle builds native products and release archives."
 exclusive = ["build-directory", "cache:apple-simulator", "build:apple-catalogue", "checkout"]
 
 gate = false
+daily = true
 platform = "macos"
 
 package = "exact-apple-tool"

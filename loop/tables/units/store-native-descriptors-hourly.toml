@@ -3,6 +3,7 @@ check = "cargo test --release -p exact-store-file-host --features observe --test
 builds = "Compiles the file host's descriptor test and its library tests in release with the counters on."
 exclusive = ["build-directory"]
 gate = false
+daily = true
 # The six children recorded 93,889 file barriers, 38,574 directory syncs and
 # 400,348,756 bytes written in the handles' I/O counters. The single loaded Mac
 # run of 657 s for all six gives 4.96 ms per barrier or directory sync, with

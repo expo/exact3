@@ -115,7 +115,10 @@
           "name": "notifications.push"
         }
       ],
-      "linkUnit": "exact_pkg_notifications_push"
+      "linkUnit": "exact_pkg_notifications_push",
+      "targetRefusals": {
+        "android": "Android serves local notifications only; push delivery has no Android adapter."
+      }
     }
   },
   "streams": {

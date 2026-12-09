@@ -6,6 +6,7 @@ builds = "Preparation compiles shared artifacts or selects generated inputs cons
 exclusive = ["build-directory"]
 
 gate = false
+platform = "linux"
 
 package = "exact-session"
 

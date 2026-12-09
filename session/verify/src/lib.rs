@@ -35,8 +35,7 @@ pub use served::{receipt, served, SEED};
 pub use world::{Answers, Process};
 
 use api::{Claim, Counterexample, Evidence, Merge, Outcome, Receipt};
-use exact_engine_calls::AppSources;
-use exact_engine_interim::{Calling, Compiled, Interim};
+use exact_core_engine::{Compiled, CoreEngine};
 use exact_session::Carrying;
 use facts::{Route, PARAMETER, UNMATCHED};
 use std::collections::{BTreeMap, BTreeSet};
@@ -84,7 +83,7 @@ pub enum Built {
     Development,
     /// From the delivered plan by `build`, the constructor a host uses with the links its
     /// registry selects, so that a walk sees what that host does.
-    Host(fn(&[u8], u64) -> Result<Interim, String>),
+    Host(fn(&[u8], u64) -> Result<CoreEngine, String>),
 }
 
 /// The blocking verify's bound: what fits in seconds on the four apps.
@@ -241,7 +240,7 @@ fn walked(
     let roots = roots.iter().enumerate().filter(|(i, u)| !roots[..*i].contains(u));
     let roots: Vec<String> = roots.map(|(_, u)| u.clone()).collect();
     let url_projection = urls::Projection::new(plan)?;
-    let calls = !Interim::app_sources(&plan.encode())?.is_empty();
+    let calls = exact_core_plan::has_app_sources(plan);
     if calls && matches!(options.built, Built::Host(_)) {
         return Err("a host's build of an engine with app calls is not walked: walk it as the session builds it".into());
     }
@@ -272,15 +271,11 @@ fn walked(
             walk::walk(&make, &mut world, &roots, &context, options)?
         }
         (false, Some(Seed::RestoresPanic), _) => {
-            let make = || Interim::compiled(compiled, SESSION).map(seed::Panics);
+            let make = || CoreEngine::compiled(compiled, SESSION).map(seed::Panics);
             walk::walk(&make, &mut world, &roots, &context, options)?
         }
-        (false, ..) => {
-            let make = || Interim::compiled(compiled, SESSION);
-            walk::walk(&make, &mut world, &roots, &context, options)?
-        }
-        (true, ..) => {
-            let make = || Calling::<AppSources>::compiled(compiled, SESSION);
+        _ => {
+            let make = || CoreEngine::compiled(compiled, SESSION);
             walk::walk(&make, &mut world, &roots, &context, options)?
         }
     };

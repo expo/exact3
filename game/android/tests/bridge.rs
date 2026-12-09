@@ -15,10 +15,14 @@ const GAMES: &[Registered] = &[
     Registered {
         name: "drift",
         hosted: exact_game_drift::hosted_from_args,
+        bundle_sha256: None,
+        hosted_with_assets: None,
     },
     Registered {
         name: "greybox",
         hosted: exact_game_greybox::hosted_from_args,
+        bundle_sha256: None,
+        hosted_with_assets: None,
     },
 ];
 

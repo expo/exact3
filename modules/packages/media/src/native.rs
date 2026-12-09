@@ -260,9 +260,65 @@ impl<E: MediaEdge> MediaNativeHost<E> {
         self.edge.drain_pcm_tap(max_batch)
     }
 
-    pub fn stop_audio_recording(&mut self, now_ms: u64) -> Result<RecordingOutput, MediaError> {
+    /// Executes `stopAudioRecording` through `ModuleDoor` (slice `audio`, grant `media.microphone`).
+    pub fn stop_audio_recording(
+        &mut self,
+        door: &mut ModuleDoor,
+        coords: &mut HostCoordinatorRegistry,
+        owner: u64,
+        now_ms: u64,
+    ) -> Result<RecordingOutput, DoorError> {
+        let (ctx, admission) = door.admit_call(
+            coords,
+            PACKAGE_ID,
+            "stopAudioRecording",
+            &BTreeMap::new(),
+            owner,
+            CallOrigin::App,
+            false,
+            false,
+            false,
+            None,
+            None,
+        )?;
+        if !matches!(admission, Admission::Acquired(_) | Admission::Inherited(_)) {
+            door.cancel_call(coords, ctx.request_id);
+            return Err(DoorError::Busy {
+                resource: "microphone".into(),
+            });
+        }
         self.now_ms = self.now_ms.max(now_ms);
-        self.edge.stop_recording(self.now_ms)
+        match self.edge.stop_recording(self.now_ms) {
+            Ok(out) => {
+                let value = json!({
+                    "durationMs": out.duration_ms,
+                    "fragmentedMp4": out.fragmented_mp4,
+                });
+                door.deliver_reply(coords, ctx.request_id, &Ok(value))?;
+                Ok(out)
+            }
+            Err(MediaError::NotRecording) => {
+                let code = "NotRecording".to_string();
+                door.deliver_reply(coords, ctx.request_id, &Err(code.clone()))?;
+                Err(DoorError::Custom {
+                    code,
+                    message: "no active audio recording in session".into(),
+                })
+            }
+            Err(MediaError::InvalidConfig(msg)) => {
+                let code = "DurationExceeded".to_string();
+                door.deliver_reply(coords, ctx.request_id, &Err(code.clone()))?;
+                Err(DoorError::Custom { code, message: msg })
+            }
+            Err(other) => {
+                let code = "MediaError".to_string();
+                door.deliver_reply(coords, ctx.request_id, &Err(code.clone()))?;
+                Err(DoorError::Custom {
+                    code,
+                    message: format!("{other:?}"),
+                })
+            }
+        }
     }
 
     /// Executes `takePhoto` through `ModuleDoor` (slice `camera`, grant `media.camera`, foreground).
@@ -335,7 +391,7 @@ impl<E: MediaEdge> MediaNativeHost<E> {
     ) -> Result<Json, DoorError> {
         self.set_clock(100);
         self.start_audio_recording(door, coords, 1)?;
-        let _ = self.stop_audio_recording(600);
+        let _ = self.stop_audio_recording(door, coords, 1, 600)?;
         let photo = self.take_photo(door, coords, 1, true)?;
         let _ = self.destroy(door, coords);
         Ok(photo)

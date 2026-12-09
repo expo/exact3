@@ -2,11 +2,11 @@
 //! false with a counterexample a fresh session replays (LLP 1177.010 W1): the interim, which
 //! panics where the location table refuses a pushed URL, as it did before the router's check
 //! moved into the commit.
+use exact_core_engine::{Capability, CoreEngine, Declaration, Detail};
 use exact_engine_api::*;
-use exact_engine_interim::{Capability, Declaration, Detail, Interim};
 use exact_scene::Tables;
 
-pub struct Panics(pub Interim);
+pub struct Panics(pub CoreEngine);
 
 impl Panics {
     fn check_refusal(&self, verdict: Verdict) -> Verdict {
@@ -22,7 +22,7 @@ impl Panics {
 impl Engine for Panics {
     type Capability = Capability;
     fn info(capability: &Capability) -> CapabilityInfo {
-        Interim::info(capability)
+        <CoreEngine as Engine>::info(capability)
     }
     fn post(&mut self, event: Event) -> Verdict {
         self.0.post(event)
@@ -138,7 +138,7 @@ impl exact_session::Provenance for Panics {
         self.0.declared(kind, name).map(|p| p.to_string())
     }
     fn place(&self, source: Source) -> Option<String> {
-        self.0.place(source).map(|p| p.to_string())
+        exact_session::Provenance::place(&self.0, source)
     }
     fn mounted(&self, sites: &[u64]) -> Vec<exact_engine_api::Mounted> {
         self.0.mounted(sites)
@@ -161,13 +161,13 @@ impl exact_session::Provenance for Panics {
     fn scene(&self) -> Vec<exact_engine_api::Mounted> {
         self.0.scene()
     }
-    fn selection_scene(&self) -> Vec<exact_engine_interim::SelectionMount> {
+    fn selection_scene(&self) -> Vec<exact_core_engine::SelectionMount> {
         self.0.selection_scene()
     }
     fn located(&mut self, kind: u8, id: u64) -> Option<String> {
         self.0.located(kind, id).map(|p| p.to_string())
     }
-    fn excluded(&self, test_id: &str) -> Option<Vec<exact_engine_interim::Exclusion>> {
+    fn excluded(&self, test_id: &str) -> Option<Vec<exact_core_engine::Exclusion>> {
         self.0.excluded(test_id)
     }
 }
@@ -191,8 +191,8 @@ impl crate::walk::Inspect for Panics {
     }
     fn canonical(
         &self,
-        options: exact_engine_interim::CanonicalInterimOptions,
-    ) -> exact_engine_interim::CanonicalInterim {
+        options: exact_core_engine::CanonicalCoreOptions,
+    ) -> exact_core_engine::CanonicalCore {
         self.0.canonical(options)
     }
 }

@@ -8,6 +8,7 @@ linux_budget_ms = 415100
 builds = "Cargo builds the parity package's integration test in the root workspace's release profile; its tests drive the pinned browser through Bun scripts and compile nothing more."
 exclusive = ["browser", "build-directory"]
 gate = false
+daily = true
 platform = "linux"
 package = "exact-layout-parity"
 paths = [

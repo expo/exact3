@@ -25,8 +25,7 @@ tempfile = "3"
 [dev-dependencies]
 exact-auth-oauth = { path = "../../auth/oauth" }
 exact-auth-test-idp = { path = "../../auth/test-idp" }
-exact-engine-interim = { path = "../interim" }
-exact-engine-origin = { path = "../interim/origin" }
+exact-engine-origin = { path = "../origin" }
 exact-origin-start = { path = "../origin-start" }
 exact-partition-writer = { path = "../partition-writer" }
 exact-store-file-host = { path = "../../store/file-host" }

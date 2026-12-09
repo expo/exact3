@@ -43,32 +43,13 @@ pub const MAX_PENDING_POSTS: usize = exact_game_host::MAX_INPUTS;
 /// Maximum projected 3D-to-2D world anchors carried across one frame hand-off.
 pub const MAX_ANCHORS: usize = 128;
 
-/// Maximum queued haptic cues buffered before the UIKit main thread drains them.
-pub const MAX_PENDING_HAPTICS: usize = 32;
-
-/// Haptic cue kind constants matching `ExactWorldHaptic::kind` in `exact_world.h`.
-pub const HAPTIC_IMPACT_LIGHT: u8 = 0;
-pub const HAPTIC_IMPACT_MEDIUM: u8 = 1;
-pub const HAPTIC_IMPACT_HEAVY: u8 = 2;
-pub const HAPTIC_SELECTION: u8 = 3;
-pub const HAPTIC_NOTIFY_SUCCESS: u8 = 4;
-pub const HAPTIC_NOTIFY_WARNING: u8 = 5;
-pub const HAPTIC_NOTIFY_ERROR: u8 = 6;
-
 const REST_BOUND: Duration = Duration::from_millis(250);
 
-pub use exact_game_host::{project_world_anchor, AnchorTable, WorldAnchor};
-
-/// Synchronized haptic cue emitted by a game world for public UIKit feedback
-/// generators (`UIImpactFeedbackGenerator`, `UISelectionFeedbackGenerator`,
-/// `UINotificationFeedbackGenerator`).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct WorldHaptic {
-    pub kind: u8,
-    pub intensity: f32,
-    pub sharpness: f32,
-}
+pub use exact_game_host::{
+    project_world_anchor, AnchorTable, WorldAnchor, WorldHaptic, HAPTIC_IMPACT_HEAVY,
+    HAPTIC_IMPACT_LIGHT, HAPTIC_IMPACT_MEDIUM, HAPTIC_NOTIFY_ERROR, HAPTIC_NOTIFY_SUCCESS,
+    HAPTIC_NOTIFY_WARNING, HAPTIC_SELECTION, MAX_PENDING_HAPTICS,
+};
 
 /// Producer implemented by a mounted game world to supply plain JSON surface
 /// records for `exactSurface(<name>)`, optional projected 3D world anchors,
@@ -107,16 +88,25 @@ pub type AnchorSlot = Arc<Mutex<Option<Vec<WorldAnchor>>>>;
 /// Bounded FIFO haptic queue drained by the main thread on wakeup.
 pub type HapticQueue = Arc<Mutex<Vec<WorldHaptic>>>;
 
+/// Optional session-owned real-time audio pull node (`LLP 1227 D2`, `P9`, `P12`).
+pub type AudioSlot = Arc<Mutex<Option<Arc<dyn exact_game_host::AudioPull>>>>;
+
 /// A session's side channels, handed to a registered world's constructor.
 #[derive(Clone)]
 pub struct Sides {
     pub anchors: AnchorSlot,
     pub haptics: HapticQueue,
+    pub audio: AudioSlot,
     pub wake: Arc<dyn Fn() + Send + Sync>,
     /// Optional per-session non-fatal fault sink (LLP 1209.004 D1, LLP 1221.000 D3.3).
     pub fault_sink: Option<Arc<dyn Fn(&str) + Send + Sync>>,
     /// Optional baked shader bundle attached by the generated world table (LLP 1221.000 D4.3).
     pub shaders: Option<&'static [u8]>,
+    /// Optional baked multi-family asset bundle (`EXASBND1`) attached by the generated
+    /// world table for worlds declaring `assets = true` (LLP 1226.001 D3).
+    pub assets: Option<&'static [u8]>,
+    /// Negotiated GPU capabilities granted by the live device before `make` (LLP 1226.001 D1, Z3).
+    pub capabilities: exact_gpu_device::Capabilities,
     /// A behaviour broken on purpose in the world these sides are handed to.
     #[cfg(test)]
     pub(crate) seed: hosted::Seed,
@@ -127,9 +117,12 @@ impl Sides {
         Self {
             anchors: Arc::default(),
             haptics: Arc::default(),
+            audio: Arc::default(),
             wake,
             fault_sink: None,
             shaders: None,
+            assets: None,
+            capabilities: exact_gpu_device::Capabilities::default(),
             #[cfg(test)]
             seed: hosted::Seed::None,
         }
@@ -178,11 +171,21 @@ macro_rules! __world_row {
             },
         }
     };
+    ($surface:literal => $make:path => $shaders:expr => $assets:expr) => {
+        $crate::WorldRow {
+            surface: $surface,
+            make: |args, kept, at, mut sides| {
+                sides.shaders = ::core::option::Option::Some($shaders);
+                sides.assets = ::core::option::Option::Some($assets);
+                $make(args, kept, at, sides)
+            },
+        }
+    };
 }
 
 #[macro_export]
 macro_rules! world_table {
-    ($($surface:literal => $make:path $(=> $shaders:expr)?),* $(,)?) => {
+    ($($surface:literal => $make:path $(=> $shaders:expr $(=> $assets:expr)?)?),* $(,)?) => {
         /// Mounts the world a surface of the app's world table names; see
         /// `exact_world.h`.
         ///
@@ -204,7 +207,7 @@ macro_rules! world_table {
             wake_release: ::std::option::Option<extern "C" fn(usize)>,
         ) -> *mut $crate::ffi::ExactWorldHandle {
             const SURFACES: &[$crate::WorldRow] = &[
-                $($crate::__world_row!($surface => $make $(=> $shaders)?)),*
+                $($crate::__world_row!($surface => $make $(=> $shaders $(=> $assets)?)?)),*
             ];
             // SAFETY: The caller's guarantees are passed on unchanged.
             unsafe {
@@ -233,13 +236,20 @@ pub struct WorldSession {
     handle: Mutex<Handle<AppleDeviceEvent, AppleWindow>>,
     window_id: WindowId,
     clocks: AppleClocks,
+    view_state: Mutex<([u32; 2], f32, [f32; 4])>,
+    stashed_record: Mutex<Option<String>>,
     anchors: AnchorSlot,
     haptics: HapticQueue,
+    audio: AudioSlot,
     status: Arc<Status>,
     thread: Option<JoinHandle<()>>,
 }
 
-pub(crate) fn view_facts(pixels: [u32; 2], scale: f32) -> ViewFacts {
+pub(crate) fn sanitize_safe_area(safe: [f32; 4]) -> [f32; 4] {
+    safe.map(|v| if v.is_finite() && v > 0.0 { v } else { 0.0 })
+}
+
+pub(crate) fn view_facts_with_safe(pixels: [u32; 2], scale: f32, safe: [f32; 4]) -> ViewFacts {
     let s = if scale.is_finite() && scale > 0.0 {
         scale
     } else {
@@ -250,8 +260,12 @@ pub(crate) fn view_facts(pixels: [u32; 2], scale: f32) -> ViewFacts {
     ViewFacts {
         points: [w / s, h / s],
         scale: s,
-        safe: [0.0; 4],
+        safe: sanitize_safe_area(safe),
     }
+}
+
+pub(crate) fn view_facts(pixels: [u32; 2], scale: f32) -> ViewFacts {
+    view_facts_with_safe(pixels, scale, [0.0; 4])
 }
 
 /// Where a mount's save comes from and where its saves go (A14).
@@ -295,14 +309,33 @@ fn run<D, H, M>(
         Ok(Some(mut mount)) => {
             status.ready.store(true, Ordering::SeqCst);
             // A failed turn reaches the host as a refusal before the mount closes.
-            let _ = mount.run(REST_BOUND);
+            if let Err(failed) = mount.run(REST_BOUND) {
+                status.report_terminal_fault(&failed.why.0);
+            }
         }
         Ok(None) => {}
         Err(why) => {
+            let text = why.0.clone();
             status.refuse(why);
+            status.report_terminal_fault(&text);
             wake();
         }
     }
+}
+
+fn bind_caps<M>(
+    make: M,
+    caps: exact_gpu_device::Capabilities,
+) -> impl FnOnce(&str, Option<&[u8]>, WallTime) -> Result<Made<AppleDeviceEvent>, Refusal>
+where
+    M: FnOnce(
+        &str,
+        Option<&[u8]>,
+        WallTime,
+        exact_gpu_device::Capabilities,
+    ) -> Result<Made<AppleDeviceEvent>, Refusal>,
+{
+    move |args, kept, at| make(args, kept, at, caps)
 }
 
 impl WorldSession {
@@ -331,7 +364,7 @@ impl WorldSession {
             view_facts([390, 844], 1.0),
             sides,
             Kept::Given(kept),
-            move |_args, kept, at| {
+            move |_args, kept, at, _caps| {
                 HostedWorld::make::<G>(args, seed, identity, surface, given, kept, at)
             },
         )
@@ -367,7 +400,7 @@ impl WorldSession {
             view_facts(pixels, scale),
             sides,
             Kept::Given(kept),
-            move |_args, kept, at| {
+            move |_args, kept, at, _caps| {
                 HostedWorld::make::<G>(args, seed, identity, surface, given, kept, at)
             },
         )
@@ -389,7 +422,10 @@ impl WorldSession {
             view_facts(pixels, scale),
             Sides::new(wake),
             Kept::Given(kept),
-            registered.make,
+            {
+                let make = registered.make;
+                move |args, kept, at, _caps| make(args, kept, at)
+            },
         )
     }
 
@@ -428,7 +464,7 @@ impl WorldSession {
             facts,
             sides,
             Kept::Given(kept),
-            make,
+            move |args, kept, at, _caps| make(args, kept, at),
         )
     }
 
@@ -447,7 +483,11 @@ impl WorldSession {
             facts,
             sides,
             Kept::Store(store),
-            move |args, kept, at| make(args, kept, at, given),
+            move |args, kept, at, caps| {
+                let mut given = given;
+                given.capabilities = caps;
+                make(args, kept, at, given)
+            },
         )
     }
 
@@ -462,14 +502,20 @@ impl WorldSession {
         make: M,
     ) -> Result<Self, String>
     where
-        M: FnOnce(&str, Option<&[u8]>, WallTime) -> Result<Made<AppleDeviceEvent>, Refusal>
+        M: FnOnce(
+                &str,
+                Option<&[u8]>,
+                WallTime,
+                exact_gpu_device::Capabilities,
+            ) -> Result<Made<AppleDeviceEvent>, Refusal>
             + Send
             + 'static,
     {
         if surface_name.trim().is_empty() {
             return Err("world surface name must not be empty".into());
         }
-        facts.pixels().map_err(|why| why.0)?;
+        let initial_pixels = facts.pixels().map_err(|why| why.0)?;
+        let initial_view_state = (initial_pixels, facts.scale, sanitize_safe_area(facts.safe));
         let clocks = AppleClocks::new();
         let status = Arc::new(Status::default());
         status.set_fault_sink(sides.fault_sink.clone());
@@ -496,11 +542,16 @@ impl WorldSession {
                 Box::new(move || {
                     let (store, kept) = match opened() {
                         Ok(opened) => opened,
-                        Err(why) => return shared.refuse(why),
+                        Err(why) => {
+                            let text = why.0.clone();
+                            shared.refuse(why);
+                            shared.report_terminal_fault(&text);
+                            return;
+                        }
                     };
                     let host = HeadlessHost::new(clocks, shared.clone(), wake.clone(), store);
                     let launch = Launch {
-                        make,
+                        make: bind_caps(make, exact_gpu_device::Capabilities::default()),
                         args: "",
                         at: clocks.wall(),
                         kept: kept.as_deref(),
@@ -521,31 +572,47 @@ impl WorldSession {
             window => {
                 let (shared, wake) = (shared.clone(), wake.clone());
                 Box::new(move || {
-                    let caps = host::CAPABILITIES;
-                    let (device, host_layer) = match &window {
-                        AppleWindow::Host(layer) => (
-                            exact_gpu_metal::MetalDevice::for_host(layer, caps),
-                            Some(layer.clone()),
-                        ),
-                        _ => (exact_gpu_metal::MetalDevice::new(caps), None),
+                    let host_layer = match &window {
+                        AppleWindow::Host(layer) => Some(layer.clone()),
+                        _ => None,
                     };
-                    let device = match device {
-                        Ok(d) => d,
-                        Err(why) => return shared.refuse(Refusal(why)),
+                    let opened_device = exact_game_host::negotiate_capabilities(
+                        host::CAPABILITIES,
+                        host::OPTIONAL_CAPABILITIES,
+                        |caps| match &window {
+                            AppleWindow::Host(layer) => {
+                                exact_gpu_metal::MetalDevice::for_host(layer, caps)
+                            }
+                            _ => exact_gpu_metal::MetalDevice::new(caps),
+                        },
+                    );
+                    let (device, granted_caps) = match opened_device {
+                        Ok(pair) => pair,
+                        Err(why) => {
+                            shared.refuse(Refusal(why.clone()));
+                            shared.report_terminal_fault(&why);
+                            return;
+                        }
                     };
                     let (store, kept) = match opened() {
                         Ok(opened) => opened,
-                        Err(why) => return shared.refuse(why),
+                        Err(why) => {
+                            let text = why.0.clone();
+                            shared.refuse(why);
+                            shared.report_terminal_fault(&text);
+                            return;
+                        }
                     };
                     let host = AppleMetalHost::new(
                         clocks,
                         host_layer,
+                        granted_caps,
                         shared.clone(),
                         wake.clone(),
                         store,
                     );
                     let launch = Launch {
-                        make,
+                        make: bind_caps(make, granted_caps),
                         args: "",
                         at: clocks.wall(),
                         kept: kept.as_deref(),
@@ -574,9 +641,10 @@ impl WorldSession {
                             .map(|f| format!("{f:?}"))
                     })
                     .unwrap_or_else(|| "non-string panic".into());
-                ending.0.refuse(Refusal(format!(
-                    "world frame thread panicked: {why}; fix: reopen or reset the world"
-                )));
+                let msg =
+                    format!("world frame thread panicked: {why}; fix: reopen or reset the world");
+                ending.0.refuse(Refusal(msg.clone()));
+                ending.0.report_terminal_fault(&msg);
             }
             ending.0.ended.store(marks, Ordering::SeqCst);
             (ending.1)();
@@ -590,8 +658,11 @@ impl WorldSession {
             handle: Mutex::new(handle),
             window_id: WindowId::INITIAL,
             clocks,
+            view_state: Mutex::new(initial_view_state),
+            stashed_record: Mutex::new(None),
             anchors: sides.anchors,
             haptics: sides.haptics,
+            audio: sides.audio,
             status,
             thread: Some(thread),
         })
@@ -664,18 +735,63 @@ impl WorldSession {
             .is_ok()
     }
 
-    /// Updates drawable pixel size and display scale from `layoutSubviews`.
+    /// Updates drawable pixel size and display scale from `layoutSubviews`,
+    /// preserving the latest safe-area insets reported via [`Self::set_safe_area`].
     pub fn resize(&self, pixels: [u32; 2], scale: f32) -> bool {
-        self.resize_facts(view_facts(pixels, scale))
+        let facts = {
+            let mut state = self.view_state.lock().unwrap_or_else(|e| e.into_inner());
+            let next = view_facts_with_safe(pixels, scale, state.2);
+            if let Ok(clamped) = next.pixels() {
+                state.0 = clamped;
+                state.1 = next.scale;
+            }
+            next
+        };
+        self.handle().size(self.window_id, facts).is_ok()
     }
 
     /// Sends view facts whose pixels the host layer was already given.
     pub fn resize_facts(&self, facts: ViewFacts) -> bool {
+        if let Ok(pixels) = facts.pixels() {
+            let mut state = self.view_state.lock().unwrap_or_else(|e| e.into_inner());
+            state.0 = pixels;
+            state.1 = facts.scale;
+            state.2 = sanitize_safe_area(facts.safe);
+        }
         self.handle().size(self.window_id, facts).is_ok()
+    }
+
+    /// Updates safe-area insets `[top, right, bottom, left]` in points without
+    /// requiring a bounds or scale change (LLP 1225.004 D2).
+    pub fn set_safe_area(&self, safe: [f32; 4]) -> bool {
+        let facts = {
+            let mut state = self.view_state.lock().unwrap_or_else(|e| e.into_inner());
+            state.2 = sanitize_safe_area(safe);
+            view_facts_with_safe(state.0, state.1, state.2)
+        };
+        self.handle().size(self.window_id, facts).is_ok()
+    }
+
+    /// Current safe-area insets stored on this session (`[top, right, bottom, left]`).
+    pub fn safe_area(&self) -> [f32; 4] {
+        self.view_state.lock().unwrap_or_else(|e| e.into_inner()).2
+    }
+
+    /// Returns the world's opt-in real-time audio render node, or `None` for
+    /// silent worlds (`LLP 1227 D2`, `P9`).
+    pub fn audio_output(&self) -> Option<Arc<dyn exact_game_host::AudioPull>> {
+        self.audio
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(Arc::clone)
     }
 
     /// Updates visibility from `didMoveToWindow`.
     pub fn set_visible(&self, visible: bool) -> bool {
+        if let Some(audio) = self.audio_output() {
+            audio.set_pause_bit(exact_game_host::PAUSE_HIDDEN, !visible);
+        }
         let at = self.clocks.wall();
         self.handle().visible(visible, at).is_ok()
     }
@@ -683,6 +799,9 @@ impl WorldSession {
     /// Suspends or resumes simulation stepping on app lifecycle edges. A
     /// suspension saves (A14).
     pub fn set_suspended(&self, suspended: bool) -> bool {
+        if let Some(audio) = self.audio_output() {
+            audio.set_pause_bit(exact_game_host::PAUSE_INTERRUPTED, suspended);
+        }
         let at = self.clocks.wall();
         let mut h = self.handle();
         if suspended {
@@ -695,6 +814,34 @@ impl WorldSession {
     /// Reports host memory and thermal pressure to the world's rate governor (A9).
     pub fn set_pressure(&self, memory: Level, thermal: Level) -> bool {
         self.handle().pressure(memory, thermal).is_ok()
+    }
+
+    /// Forwards a canonical gamepad button (`0..=16`) to the world thread (`LLP 1226.002 D3`).
+    pub fn gamepad_button(&self, pad: u32, button: u8, down: bool, timestamp_s: f64) -> bool {
+        if button > 16 {
+            return false;
+        }
+        let at = self.clocks.event_time(timestamp_s);
+        self.handle()
+            .input(Posted::Device {
+                at,
+                event: AppleDeviceEvent::PadButton { pad, button, down },
+            })
+            .is_ok()
+    }
+
+    /// Forwards a canonical gamepad axis (`0..=5`, finite) to the world thread (`LLP 1226.002 D3`).
+    pub fn gamepad_axis(&self, pad: u32, axis: u8, value: f32, timestamp_s: f64) -> bool {
+        if axis > 5 || !value.is_finite() {
+            return false;
+        }
+        let at = self.clocks.event_time(timestamp_s);
+        self.handle()
+            .input(Posted::Device {
+                at,
+                event: AppleDeviceEvent::PadAxis { pad, axis, value },
+            })
+            .is_ok()
     }
 
     /// Requests `ticks` simulation steps immediately.
@@ -733,7 +880,32 @@ impl WorldSession {
     /// Takes the newest coalesced `exactSurface` JSON record published by the
     /// frame thread, if one arrived since the previous take.
     pub fn take_record(&self) -> Option<String> {
-        self.handle().take_record().map(|snap| snap.text)
+        let mut stashed = self
+            .stashed_record
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(snap) = self.handle().take_record() {
+            *stashed = None;
+            return Some(snap.text);
+        }
+        stashed.take()
+    }
+
+    /// Takes the newest coalesced `exactSurface` JSON record only when it fits
+    /// within `out_cap` bytes; if too large, retains the unread record so a
+    /// subsequent retry with a larger buffer succeeds (LLP 1225.004 D3).
+    pub fn take_record_fit(&self, out_cap: usize) -> Option<String> {
+        let mut stashed = self
+            .stashed_record
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(snap) = self.handle().take_record() {
+            *stashed = Some(snap.text);
+        }
+        match stashed.as_ref() {
+            Some(json) if json.len() <= out_cap && json.len() <= MAX_RECORD_BYTES => stashed.take(),
+            _ => None,
+        }
     }
 
     /// Takes the newest coalesced projected 3D anchor list, if updated since

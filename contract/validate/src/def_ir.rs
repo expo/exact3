@@ -318,7 +318,7 @@ fn eval_def_expr(
             }
             Ok(arena.mk(DagNode::Unit))
         }
-        DefExpr::Unary(op, inner) => {
+        DefExpr::Unary(op, inner, _) => {
             let v = eval_def_expr(
                 arena, root, slot_idx, derive_idx, params, locals, slot_vals, inner,
             )?;
@@ -327,7 +327,7 @@ fn eval_def_expr(
                 UnOp::Not => arena.mk_not(v),
             })
         }
-        DefExpr::Binary(op, l, r) => {
+        DefExpr::Binary(op, l, r, _) => {
             let lv = eval_def_expr(
                 arena, root, slot_idx, derive_idx, params, locals, slot_vals, l,
             )?;

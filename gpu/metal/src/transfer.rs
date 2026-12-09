@@ -372,10 +372,14 @@ impl Transfers {
                     let at = frame.commands.len() - iter.len();
                     // A picture converted into the layer's format is read by a
                     // kernel, so from the surface's snapshot, which it may read.
+                    let layer_cfg = device.layers[surface].config_size();
                     let converts = device.layers[surface].format() != source.desc.format;
+                    let scales = source.desc.size.width != layer_cfg.0
+                        || source.desc.size.height != layer_cfg.1;
                     let missing = device.layers[surface].drawable_known_missing();
                     let image = if !missing
                         && (converts
+                            || scales
                             || last_texture_writes
                                 .get_or_insert_with(|| {
                                     device.count.present_scan_commands(iter.len() as u64);
@@ -401,14 +405,16 @@ impl Transfers {
                         let fits = |image: &&Obj<dyn MTLTexture>| {
                             any_format
                                 || (image.pixelFormat() == source.raw.pixelFormat()
-                                    && (!converts
+                                    && image.width() == source.raw.width()
+                                    && image.height() == source.raw.height()
+                                    && (!(converts || scales)
                                         || image.usage().contains(MTLTextureUsage::ShaderRead)))
                         };
                         let snapshot = match device.layers[surface].snapshot.as_ref().filter(fits) {
                             Some(image) => image.clone(),
                             None => {
                                 let mut desc = source.desc.clone();
-                                if converts {
+                                if converts || scales {
                                     desc.usage = desc.usage | TextureUsage::TEXTURE_BINDING;
                                 }
                                 let image = ffi::texture(&device.raw, &desc, 1)
@@ -547,8 +553,22 @@ impl Transfers {
                     debug_assertions
                 )))]
                 let skips = false;
-                if src.pixelFormat() == dst.pixelFormat() {
+                let same_size = src.width() == dst.width() && src.height() == dst.height();
+                if same_size && src.pixelFormat() == dst.pixelFormat() {
                     ffi::copy_image(blit.get(scope, &mut device.count)?, &src, &dst);
+                } else if !same_size {
+                    blit.end();
+                    if device.scaler.is_none() {
+                        device.scaler = ffi::native("make the present scaler", || {
+                            ffi::bilinear_scale(&device.raw)
+                        })?;
+                    }
+                    let scaler = device
+                        .scaler
+                        .as_deref()
+                        .ok_or("no present scaler; fix: present at drawable extent")?;
+                    ffi::scale_image(scaler, scope.cmd, &src, &dst);
+                    device.count.encoders_opened(1);
                 } else if skips {
                 } else {
                     blit.end();

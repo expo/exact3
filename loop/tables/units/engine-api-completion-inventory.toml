@@ -13,7 +13,6 @@ package = "exact-engine-api"
 paths = [
   "engine/api",
   "engine/carrier",
-  "engine/interim",
   "logic/abi",
   "runner/src/runner/canvas2d.rs",
   "runner/src/runner/canvas2d",

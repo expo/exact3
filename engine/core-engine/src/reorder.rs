@@ -136,11 +136,11 @@ where
             Err(error) => {
                 self.refused.push((
                     self.forgotten + self.turns.len() as u64,
-                    refusal::Reason::Action(ActionRefusal {
-                        action: session.handler(target_id, exact_plan::EventKind::Reorderdrop),
-                        retry: false,
+                    refusal::Reason::Action(ActionRefusal::new(
+                        session.handler(target_id, exact_plan::EventKind::Reorderdrop),
                         error,
-                    }),
+                        false,
+                    )),
                 ));
                 return Verdict::CommitRefused;
             }

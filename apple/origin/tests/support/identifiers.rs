@@ -9,7 +9,7 @@ use std::{collections::BTreeMap, path::Path, ptr, slice, sync::mpsc, time::Durat
 extern "C" fn exact_apple_origin_product_links() -> *mut c_void {
     let mut links = OriginRegistry::core();
     links.select_lists();
-    links.linked.1 = exact_apple_session::accessibility::ACCESSIBLE_RECEIPTS;
+    links.accessible = true;
     let app = crate::startup_tests::notebook_app();
     let product = crate::startup_tests::product(&app.envelope, links);
     product.into_raw()

@@ -1,7 +1,0 @@
-check = "cargo test -p exact-sync-reference"
-measured_ms = 370
-budget_ms = 800
-readings_ms = [361, 365, 356, 370, 368]
-gate = true
-package = "exact-sync-reference"
-reason = "The reference server of LLP 1203.000 runs the wire's cases worked by hand."

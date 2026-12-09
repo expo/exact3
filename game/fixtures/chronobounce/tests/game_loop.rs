@@ -204,3 +204,120 @@ fn chronobounce_exercises_migration_foresight_rewind_audio_png_and_autosave() {
     let assembled = assemble_autosave(&store, "chronobounce").unwrap();
     assert_eq!(assembled, rewound.save());
 }
+
+#[test]
+fn rewind_command_and_rfc8259_hud_json_escaping() {
+    let mut sim = Sim::new::<ChronoBounce>(Args::default(), chronobounce::SEED, IDENTITY_V2)
+        .expect("chronobounce boot");
+    send_cmd(&mut sim, "fire").unwrap();
+    sim.step(5);
+    assert_eq!(sim.world().resource::<ScoreV2>().shots_left, 4);
+
+    // Contract `rewind` recalls the orb, restores a shot, and adds a carried shard + 50 score.
+    send_cmd(&mut sim, "rewind").unwrap();
+    sim.step(1);
+    let sc = *sim.world().resource::<ScoreV2>();
+    assert_eq!(sc.shots_left, 5);
+    assert_eq!(sc.shards_carried, 1);
+    assert_eq!(sc.points, 50);
+
+    // Full RFC 8259 escaping for quotes, backslashes, newlines, tabs, and control chars.
+    let raw_note = "quote:\" slash:\\ line:\n tab:\t ctrl:\x07";
+    let json = chronobounce::hud_json(&sim, raw_note);
+    let expected_note = r#""note":"quote:\" slash:\\ line:\n tab:\t ctrl:\u0007""#;
+    assert!(json.contains(expected_note), "unexpected json: {json}");
+    assert!(json.starts_with('{') && json.ends_with('}'));
+    assert!(!json.contains('\n') && !json.contains('\t') && !json.contains('\x07'));
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[test]
+fn apple_world_mounts_and_handles_fire_rewind_and_reset() {
+    use exact_game_host::{Format, Frame, FrameClock, HostTime, Input, Made, ViewFacts, WallTime};
+    use std::sync::{Arc, Mutex};
+
+    let sides = exact_apple_world::Sides {
+        anchors: Arc::new(Mutex::new(None)),
+        haptics: Arc::new(Mutex::new(Vec::new())),
+        wake: Arc::new(|| {}),
+        fault_sink: None,
+        shaders: None,
+    };
+    let made = chronobounce::apple_world("{}", None, WallTime(0), sides).expect("apple_world");
+    let Made::Ready { mut world, .. } = made else {
+        panic!("fresh chronobounce set save aside");
+    };
+    world
+        .shaders(Format::Bgra8Unorm, 1, &mut |_| Ok(()))
+        .expect("shaders");
+    world
+        .view(ViewFacts {
+            points: [390.0, 844.0],
+            scale: 2.0,
+            safe: [0.0; 4],
+        })
+        .expect("view");
+
+    let mut frame = Frame {
+        commands: Vec::new(),
+        bytes: Vec::new(),
+    };
+    let period = 16_666_667u64;
+    world
+        .frame(
+            FrameClock {
+                began: HostTime(0),
+                target: HostTime(period),
+                period,
+            },
+            &mut frame,
+        )
+        .expect("frame 0");
+    let mut rec = String::new();
+    let ans = world.record(&mut rec).expect("initial record");
+    assert!(ans.sequence.is_some());
+    assert!(rec.contains(r#""shotsLeft":5"#), "{rec}");
+
+    world
+        .admit(Input::Post {
+            at: HostTime(period),
+            text: "fire",
+        })
+        .expect("admit fire");
+    world
+        .frame(
+            FrameClock {
+                began: HostTime(period),
+                target: HostTime(2 * period),
+                period,
+            },
+            &mut frame,
+        )
+        .expect("frame 1");
+    rec.clear();
+    let ans = world.record(&mut rec).expect("post-fire record");
+    assert!(ans.sequence.is_some());
+    assert!(rec.contains(r#""shotsLeft":4"#), "{rec}");
+
+    world
+        .admit(Input::Post {
+            at: HostTime(2 * period),
+            text: "rewind",
+        })
+        .expect("admit rewind");
+    world
+        .frame(
+            FrameClock {
+                began: HostTime(2 * period),
+                target: HostTime(3 * period),
+                period,
+            },
+            &mut frame,
+        )
+        .expect("frame 2");
+    rec.clear();
+    let ans = world.record(&mut rec).expect("post-rewind record");
+    assert!(ans.sequence.is_some());
+    assert!(rec.contains(r#""shardsCarried":1"#), "{rec}");
+    assert!(rec.contains(r#""score":50"#), "{rec}");
+}

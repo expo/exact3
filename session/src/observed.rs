@@ -1,10 +1,10 @@
 //! The session's evaluation of a state wait: the root state paths an expression reads, and
 //! the expression over the values a host answers for them, in the existing VM. A host
 //! carries no evaluator; this module is linked by the session alone.
-use exact_engine_interim::{checked_router, Links};
 use exact_plan::{Opcode, Plan, Value};
 use exact_runner::runner::persist;
 use exact_runner::vm::{self, instructions, Env, Strings};
+use exact_runner::RunnerLinks;
 use std::collections::BTreeSet;
 
 /// The root state paths the compiled observations read, through the derives they read.
@@ -83,14 +83,19 @@ pub fn observed(
         .collect::<Result<Vec<_>, String>>()?;
     let derives = vec![None; plan.derives.len()];
     let strings = Strings::new(&plan);
-    let router = checked_router(&plan).map_err(|e| format!("{e:?}"))?;
+    let router = RunnerLinks::ALL
+        .router
+        .map(|f| f(&plan))
+        .transpose()
+        .map_err(|e| format!("{e:?}"))?
+        .flatten();
     let env = Env {
         demand: None,
         plan: &plan,
         strings: &strings,
         router: router.as_deref(),
-        lists: Links::ALL.lists,
-        format: Links::ALL.format,
+        lists: RunnerLinks::ALL.lists,
+        format: RunnerLinks::ALL.format,
         geometry: None,
         slots: &slots,
         derives: &derives,

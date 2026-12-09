@@ -226,8 +226,7 @@ fn page<D: Door<CollectionCapability>>(
 
 /// The ids the window shows.
 fn shown<D>(started: &Started<Engine, D>) -> Vec<u64> {
-    let runner = started.engine.0.runner().unwrap();
-    let Some(exact_plan::Value::List(rows)) = runner.slot("items") else {
+    let Some(exact_plan::Value::List(rows)) = started.engine.0.slot("items") else {
         panic!("the window is a list");
     };
     (rows.iter())

@@ -152,6 +152,15 @@ impl Shader {
         Shader { name, text: source }
     }
 
+    /// Assembles a shader with the optional `exact_globals.time` field spliced
+    /// into `ExactGlobals`, matching `Registrar::displayed_tick`.
+    #[doc(hidden)]
+    pub fn assemble_with_time(name: &'static str, text: &str) -> Shader {
+        let mut shader = Self::assemble(name, text);
+        crate::time::splice_time(&mut shader.text);
+        shader
+    }
+
     /// The line of a producer's own text that a line of the whole text is, from
     /// one; zero for a line of the core's. A diagnostic names the producer's line.
     pub fn line(&self, whole: usize) -> usize {

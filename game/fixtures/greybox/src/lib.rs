@@ -8,6 +8,9 @@
 //! wish, brakes it with no wish, starts a ballistic hop from the ground, and
 //! gives the walk each tick's motion; the walk keeps it on the ground and out of
 //! the crates, the beacon and the field's four walls.
+//!
+//! A contact plays it too (`touch`): dragged, it is a stick; tapped, it acts;
+//! flicked up, it jumps.
 
 #![forbid(unsafe_code)]
 
@@ -15,6 +18,7 @@
 pub mod drive;
 pub mod host;
 pub mod look;
+pub mod touch;
 mod walk;
 
 use exact_game_collide::{self as collide, Collider, Shape};
@@ -133,7 +137,21 @@ pub fn bindings() -> Bindings {
             AxisConfig::new(0.0, 0.0025).unwrap(),
         )
         .expect("one motion binding");
-    for (action, key) in [("act", "KeyE"), ("act", "Enter"), ("jump", "Space")] {
+    bindings
+        .bind_axis(
+            Player(0),
+            "move",
+            "GamepadLeftStick",
+            AxisConfig::new(0.15, 1.0).expect("left stick axis is valid"),
+        )
+        .expect("left stick binding is valid");
+    for (action, key) in [
+        ("act", "KeyE"),
+        ("act", "Enter"),
+        ("act", "GamepadEast"),
+        ("jump", "Space"),
+        ("jump", "GamepadSouth"),
+    ] {
         bindings
             .bind_action(Player(0), action, key)
             .expect("each action's key is distinct");
@@ -198,6 +216,7 @@ impl Game for Greybox {
             .list(exact_game_post::grade_list())
             .list(exact_game_post::tone_map_list());
         kinematic::register::<Limits>(collide::register::<Field>(registration))
+            .capability(None, |_| Box::<touch::Held>::default())
     }
 
     fn setup(w: &mut World, args: &Args) {
@@ -233,42 +252,8 @@ impl Game for Greybox {
         }
     }
 
-    fn tick(w: &mut World, input: &Input, _: &Args) {
-        let seeded = w.resource::<Rules>().seeded;
-        let player = player(w);
-        let controls = input.player(Player(0));
-        let [x, y] = controls.axis("move");
-        let [right, up] = controls.axis("look");
-        let mut rotation = w.require::<Transform>(player).0.rotation;
-        if [right, up] != [0.0; 2] {
-            use exact_game_core::math::Quat;
-            let ahead = rotation.rotate(-Vec3::Z);
-            let yaw = math::atan2(-ahead.x, -ahead.z) - right;
-            let pitch = (math::atan2(ahead.y, math::sqrt(ahead.x * ahead.x + ahead.z * ahead.z))
-                + up)
-                .clamp(-1.45, 1.45);
-            rotation = Quat::from_axis_angle(Vec3::Y, yaw) * Quat::from_axis_angle(Vec3::X, pitch);
-            w.require_mut::<Transform>(player).0.rotation = rotation;
-        }
-        let wish = if rotation == math::Quat::IDENTITY {
-            Vec3::new(x, 0.0, -y)
-        } else {
-            let front = rotation.rotate(-Vec3::Z);
-            let flat = Vec3::new(front.x, 0.0, front.z).normalize_or_zero();
-            Vec3::new(-flat.z, 0.0, flat.x) * x + flat * y
-        };
-        let steps = walk::step(w, player, wish, controls.pressed("jump"), seeded);
-        for n in 0..steps {
-            let bits = w.roll_n(player, "greybox.footstep.pitch", n) >> 40;
-            let pitch = 0.94 + 0.12 * (bits as f32 / (1u32 << 24) as f32);
-            exact_game_audio::play(w, host::FOOTSTEP)
-                .at(player)
-                .gain(exact_game_audio::Gain::new(0.4))
-                .pitch(exact_game_audio::Pitch::new(pitch));
-        }
-        if controls.pressed("act") {
-            light(w, player, seeded);
-        }
+    fn tick(w: &mut World, input: &Input, args: &Args) {
+        step::<0>(w, input, args);
     }
 
     fn present(read: &Read, out: &mut Present, settings: &Settings) {
@@ -277,6 +262,69 @@ impl Game for Greybox {
 
     fn view(read: &Read, view: &mut ViewTick) {
         look::view(read, view);
+    }
+}
+
+/// Touch's stick, tap and flick: the parts of touch a seeded `step` drops.
+#[doc(hidden)]
+pub mod dropped {
+    pub const STICK: u8 = 1;
+    pub const TAP: u8 = 2;
+    pub const FLICK: u8 = 4;
+}
+
+/// The game's tick. A bit of `DROPPED` drops a part of touch ([`dropped`]): the
+/// seeds a check of touch must refuse, which the game never instantiates.
+#[doc(hidden)]
+pub fn step<const DROPPED: u8>(w: &mut World, input: &Input, _: &Args) {
+    let seeded = w.resource::<Rules>().seeded;
+    let player = player(w);
+    let controls = input.player(Player(0));
+    let mut touched = touch::read(w, controls.pointers());
+    touched.stick = if DROPPED & dropped::STICK == 0 {
+        touched.stick
+    } else {
+        [0.0; 2]
+    };
+    touched.act &= DROPPED & dropped::TAP == 0;
+    touched.jump &= DROPPED & dropped::FLICK == 0;
+    // Keys that move the player steer over a held contact.
+    let keys = controls.axis("move");
+    let [x, y] = if keys == [0.0; 2] && touched.stick != [0.0; 2] {
+        touched.stick
+    } else {
+        keys
+    };
+    let [right, up] = controls.axis("look");
+    let mut rotation = w.require::<Transform>(player).0.rotation;
+    if [right, up] != [0.0; 2] {
+        use exact_game_core::math::Quat;
+        let ahead = rotation.rotate(-Vec3::Z);
+        let yaw = math::atan2(-ahead.x, -ahead.z) - right;
+        let pitch = (math::atan2(ahead.y, math::sqrt(ahead.x * ahead.x + ahead.z * ahead.z)) + up)
+            .clamp(-1.45, 1.45);
+        rotation = Quat::from_axis_angle(Vec3::Y, yaw) * Quat::from_axis_angle(Vec3::X, pitch);
+        w.require_mut::<Transform>(player).0.rotation = rotation;
+    }
+    let wish = if rotation == math::Quat::IDENTITY {
+        Vec3::new(x, 0.0, -y)
+    } else {
+        let front = rotation.rotate(-Vec3::Z);
+        let flat = Vec3::new(front.x, 0.0, front.z).normalize_or_zero();
+        Vec3::new(-flat.z, 0.0, flat.x) * x + flat * y
+    };
+    let jump = controls.pressed("jump") | touched.jump;
+    let steps = walk::step(w, player, wish, jump, seeded);
+    for n in 0..steps {
+        let bits = w.roll_n(player, "greybox.footstep.pitch", n) >> 40;
+        let pitch = 0.94 + 0.12 * (bits as f32 / (1u32 << 24) as f32);
+        exact_game_audio::play(w, host::FOOTSTEP)
+            .at(player)
+            .gain(exact_game_audio::Gain::new(0.4))
+            .pitch(exact_game_audio::Pitch::new(pitch));
+    }
+    if controls.pressed("act") | touched.act {
+        light(w, player, seeded);
     }
 }
 
@@ -333,5 +381,6 @@ pub fn window() -> exact_game_native::Options<Greybox> {
 mod hosted;
 #[cfg(not(target_arch = "wasm32"))]
 pub use hosted::{
-    hosted, hosted_from_args, hosted_with_bundle, make_hosted, make_hosted_with_bundle,
+    hosted, hosted_from_args, hosted_with_bundle, hosted_with_bundle_for, hosted_world,
+    make_hosted, make_hosted_with_bundle,
 };

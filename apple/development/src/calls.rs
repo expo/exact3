@@ -5,17 +5,13 @@ use crate::calls_wire::{
 };
 #[cfg(exact_apple_canvas)]
 use exact_apple_session::canvas::Interim as CallEngine;
+use exact_apple_session::CoreEngine;
 use exact_engine_api::{Call, Calls as _, Reply, Turn};
-use exact_engine_interim::Calling;
-#[cfg(exact_apple_canvas)]
-type Source = exact_apple_session::canvas::InputSource;
 #[cfg(not(exact_apple_canvas))]
-type Source = super::ResidentSource;
-#[cfg(not(exact_apple_canvas))]
-type CallEngine = Calling<Source>;
+type CallEngine = CoreEngine;
 type Capability = <CallEngine as Engine>::Capability;
 
-fn calling(engine: &CallEngine) -> &Calling<Source> {
+fn calling(engine: &CallEngine) -> &CoreEngine {
     #[cfg(exact_apple_canvas)]
     return engine.calling();
     #[cfg(not(exact_apple_canvas))]
@@ -146,9 +142,7 @@ impl AppCalls {
             .into_iter()
             .filter(|call| self.held[&call.capability.ticket].settled.is_none())
             .collect();
-        result.work.ticket_visits = calling(engine)
-            .source()
-            .map_or(0, |source| source.take_ticket_visits(self.seed_scan));
+        result.work.ticket_visits = calling(engine).take_ticket_visits(self.seed_scan);
         Ok(result)
     }
 
@@ -187,10 +181,7 @@ impl Held {
             Verdict::CommitRefused => self.settled = Some(Settlement::Refused(None)),
             Verdict::ReplyRefused => {
                 let ticket = CallEngine::info(&self.capability).ticket;
-                let cause = calling(engine)
-                    .source()
-                    .and_then(|source| source.refusal(ticket))
-                    .map(str::to_owned);
+                let cause = calling(engine).call_refusal(ticket).map(str::to_owned);
                 self.settled = Some(Settlement::Refused(cause));
             }
             _ => {}
@@ -276,10 +267,8 @@ impl PressTurns for exact_apple_session::SessionLoader<CallEngine> {
 
 #[cfg(all(test, not(exact_apple_canvas)))]
 #[test]
-fn resident_app_calls_keep_their_captured_input_source() {
-    use exact_engine_interim::CapturedAppSources;
-
-    let _: fn(&CallEngine) -> &Calling<CapturedAppSources<true, true>> = calling;
+fn resident_app_calls_use_core_engine() {
+    let _: fn(&CallEngine) -> &CoreEngine = calling;
 }
 
 #[cfg(all(test, not(exact_apple_canvas)))]

@@ -74,6 +74,7 @@ fn ask(
             child_proof: proof,
             provisional: None,
             shaping: &shaping,
+            inline_cache: None,
         };
         match f.step(&mut ctx, &mut Budget::new(64)) {
             FrameStep::Continue => (),

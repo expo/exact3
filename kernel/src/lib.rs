@@ -133,10 +133,6 @@ fn diagnostic(args: std::fmt::Arguments<'_>) {
     let _ = writeln!(std::io::stderr().lock(), "{args}");
 }
 
-/// Platform-start ownership for the isolated layout preparation.
-#[cfg(exact_layout_trial)]
-pub mod layout_trial;
-
 pub use control::{
     resolve_focus_gaps, FocusGap, FocusHistory, FocusIdentity, FocusMembers, FocusOrder,
     FocusPolicy, FocusQuery, FormerFocusTree,

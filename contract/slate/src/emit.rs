@@ -835,7 +835,7 @@ fn emit_view_node(node: &DefViewNode, em: &mut DefEmitter<'_>, is_root_elem: boo
                     kind: BindingKind::Prop,
                     id: positional_prop as u16,
                     expr,
-                    written: false,
+                    written: true,
                 });
             }
             let mut authored_props = std::collections::BTreeSet::<u16>::new();
@@ -876,7 +876,9 @@ fn emit_view_node(node: &DefViewNode, em: &mut DefEmitter<'_>, is_root_elem: boo
                         _ => {}
                     }
                 }
-                if let Some(pid) = lookup_prop_id(name) {
+                let prefer_style = matches!(name.as_str(), "width" | "height")
+                    && !matches!(tag.as_str(), "list" | "svg");
+                if let Some(pid) = (!prefer_style).then(|| lookup_prop_id(name)).flatten() {
                     authored_props.insert(pid as u16);
                     let a = em.emit_expr(value);
                     let expr = em.push_asm(a);

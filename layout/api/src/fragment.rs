@@ -67,6 +67,53 @@ pub struct IntrinsicInput {
     /// Measure the inline content before applying the box's inline min/max.
     pub ignore_inline_bounds: bool,
 }
+impl IntrinsicInput {
+    /// Strip fields that `node` and its subtree cannot read when computing intrinsic sizes.
+    #[inline]
+    pub fn normalize_for(
+        &self,
+        solver: crate::Solver,
+        deps: &SubtreeDeps,
+        hints: SubtreeHints,
+        style: &crate::BoxStyle,
+        has_leaf: bool,
+    ) -> Self {
+        let mut key = *self;
+        if (deps.percentage[0] == 0 && deps.calc[0] == 0)
+            || (hints.node_no_own_inline_basis() && key.writing.mode == WritingMode::HorizontalTb)
+        {
+            key.percent_basis[0] = None;
+        }
+        if deps.percentage[1] == 0 && deps.calc[1] == 0 {
+            key.percent_basis[1] = None;
+        }
+        if hints.intrinsic_depends_on_block == 0
+            && deps.percentage[1] == 0
+            && deps.calc[1] == 0
+            && deps.available_block == 0
+        {
+            key.definite_block = None;
+        }
+        if !has_leaf
+            && style.leaf_sizing == crate::LeafSizing::Intrinsic
+            && (matches!(solver, crate::Solver::Flex | crate::Solver::Grid)
+                || (solver == crate::Solver::Block
+                    && style.size[0] == crate::LengthValue::Auto
+                    && style.aspect_ratio.is_none()))
+        {
+            key.ignore_preferred_inline_size = false;
+        }
+        if !has_leaf
+            && style.leaf_sizing == crate::LeafSizing::Intrinsic
+            && style.min_size[0] == crate::LengthValue::Auto
+            && style.max_size[0] == crate::LengthValue::Auto
+            && style.aspect_ratio.is_none()
+        {
+            key.ignore_inline_bounds = false;
+        }
+        key
+    }
+}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct MinMaxSizes {
     pub min_content: LayoutUnit,
@@ -216,6 +263,8 @@ pub(crate) struct Storage {
     /// Behind a trait object made only where a record is set, so an arena
     /// that never holds one links none of the table's code.
     columns: Option<Box<dyn ColumnTable>>,
+    /// Saved incremental records for Grid Lanes containers; none unless used.
+    pub(crate) lanes: Option<Box<dyn crate::lanes::LanesTable>>,
     /// Cached subtree natural-size predicates, keyed by tree `natural_gen`.
     natural_flags: crate::pages::Pages<(u64, u8)>,
 }
@@ -454,13 +503,14 @@ impl FragmentArena {
         s.fragments.insert_fresh(id, (f, 1));
         id
     }
-    /// Interns `space` (normalized against `deps`), stamps `f.key = (space_id, epoch)`,
+    /// Interns `space` (normalized against `deps` and `hints`), stamps `f.key = (space_id, epoch)`,
     /// and inserts `f` in a single arena borrow without a separate retain/release pair.
     #[inline]
     pub fn insert_in_space(
         &self,
         space: &ConstraintSpace,
         deps: &crate::SubtreeDeps,
+        hints: crate::SubtreeHints,
         epoch: Epoch,
         mut f: Fragment,
     ) -> FragmentId {
@@ -471,7 +521,7 @@ impl FragmentArena {
             f.baselines.first = f.baselines.first.map(clamp);
             f.baselines.last = f.baselines.last.map(clamp);
         }
-        let norm = space.normalize(deps);
+        let norm = space.normalize_for(deps, hints);
         let hash = crate::space::fast_hash(&norm);
         let mut s = self.store.borrow_mut();
         let space_id = s.spaces.intern_hashed(norm, hash);
@@ -496,7 +546,7 @@ impl FragmentArena {
         s.fragments.insert_fresh(id, (f, 1));
         id
     }
-    /// Interns `space` (normalized against `deps`) and constructs a simple leaf
+    /// Interns `space` (normalized against `deps` and `hints`) and constructs a simple leaf
     /// fragment directly inside the arena page without copying a full `Fragment`
     /// across the stack.
     #[inline]
@@ -505,6 +555,7 @@ impl FragmentArena {
         &self,
         space: &ConstraintSpace,
         deps: &crate::SubtreeDeps,
+        hints: crate::SubtreeHints,
         epoch: Epoch,
         node: NodeKey,
         size: LayoutSize,
@@ -514,7 +565,7 @@ impl FragmentArena {
         bfc_block_offset: Option<LayoutUnit>,
         proof: HeightProof,
     ) -> FragmentId {
-        let norm = space.normalize(deps);
+        let norm = space.normalize_for(deps, hints);
         let hash = crate::space::fast_hash(&norm);
         let mut s = self.store.borrow_mut();
         let space_id = s.spaces.intern_hashed(norm, hash);
@@ -585,8 +636,9 @@ impl FragmentArena {
         (cf.node == node && cf.provisional.is_none()).then_some((cid, cf.key.1))
     }
     /// If `parent` has a clean, non-provisional child fragment at `index` matching
-    /// `(node, epoch, space.normalize(deps))`, retains and returns its `FragmentId`.
+    /// `(node, epoch, space.normalize_for(deps, hints))`, retains and returns its `FragmentId`.
     #[inline]
+    #[allow(clippy::too_many_arguments)]
     pub fn reuse_child_if_matches(
         &self,
         parent: FragmentId,
@@ -595,8 +647,9 @@ impl FragmentArena {
         epoch: Epoch,
         space: &ConstraintSpace,
         deps: &crate::SubtreeDeps,
+        hints: crate::SubtreeHints,
     ) -> Option<FragmentId> {
-        let norm = space.normalize(deps);
+        let norm = space.normalize_for(deps, hints);
         let mut guard = self.store.borrow_mut();
         let s = &mut *guard;
         let cid = s.fragments.get(&parent)?.0.children.get(index)?.fragment;
@@ -730,8 +783,16 @@ impl FragmentArena {
     }
     /// Public for tests.
     pub fn intern_space(&self, v: &ConstraintSpace, deps: &SubtreeDeps) -> SpaceId {
+        self.intern_space_for(v, deps, SubtreeHints::UNPROVEN)
+    }
+    pub fn intern_space_for(
+        &self,
+        v: &ConstraintSpace,
+        deps: &SubtreeDeps,
+        hints: SubtreeHints,
+    ) -> SpaceId {
         let mut s = self.store.borrow_mut();
-        let id = s.spaces.intern(v, deps);
+        let id = s.spaces.intern_for(v, deps, hints);
         s.retain_space_edges(id);
         id
     }
@@ -883,12 +944,15 @@ impl FragmentArena {
     /// whether there was one.
     pub(crate) fn retire_column_record(&self) -> bool {
         let mut store = self.store.borrow_mut();
-        let columns = store.columns.as_mut();
-        let Some(steps) = columns.and_then(|table| table.retire(&self.store)) else {
-            return false;
-        };
-        store.pending.push_back(Release::Items(steps));
-        true
+        if let Some(steps) = store
+            .columns
+            .as_mut()
+            .and_then(|table| table.retire(&self.store))
+        {
+            store.pending.push_back(Release::Items(steps));
+            return true;
+        }
+        store.lanes.as_mut().is_some_and(|table| table.pop_one())
     }
     /// Reads a cached natural-size predicate bit for `node` at tree generation `gen`.
     #[inline]
@@ -925,6 +989,7 @@ impl FragmentArena {
     /// Removes the records of every container `keep` refuses; nothing to
     /// visit in an arena that never held a record.
     pub(crate) fn evict_column_records(&self, keep: impl Fn(NodeKey) -> bool) {
+        self.evict_lanes_records(&keep);
         let gone: Vec<NodeKey> = match &self.store.borrow().columns {
             Some(table) => table
                 .containers()
@@ -1026,10 +1091,21 @@ pub struct NodeCache {
     /// Extra layout slots (2..4) and four measure slots, allocated lazily so single-pass
     /// nodes pay one pointer instead of storing measure slots inline.
     overflow: Option<Box<CacheOverflow>>,
-    /// Intrinsic slots (0..4), allocated lazily so layout-only nodes pay 8 bytes instead of 80.
-    intrinsics: Option<Box<[Intrinsic; 4]>>,
+    /// Intrinsic slots (indefinite + lazy 8-slot definite-block LRU), allocated lazily
+    /// so layout-only nodes pay 8 bytes.
+    intrinsics: Option<Box<IntrinsicCache>>,
 }
 type Intrinsic = Option<((crate::Solver, IntrinsicInput), MinMaxSizes)>;
+#[derive(Default)]
+struct IntrinsicOverflow {
+    indefinite: [Intrinsic; 2],
+    definite: [Intrinsic; 8],
+}
+#[derive(Default)]
+struct IntrinsicCache {
+    indefinite: [Intrinsic; 2],
+    overflow: Option<Box<IntrinsicOverflow>>,
+}
 const _: () = assert!(core::mem::size_of::<NodeCache>() <= 88);
 fn put_entry(
     slots: &mut [Option<CacheEntry>],
@@ -1091,9 +1167,16 @@ impl NodeCache {
             evict(&mut over.measures, &self.arena);
         }
         if let Some(intrinsics) = self.intrinsics.as_deref_mut() {
-            for slot in intrinsics.iter_mut() {
+            for slot in intrinsics.indefinite.iter_mut() {
                 if slot.is_some_and(|((_, k), _)| k.epoch < epoch) {
                     *slot = None;
+                }
+            }
+            if let Some(over) = intrinsics.overflow.as_deref_mut() {
+                for slot in over.indefinite.iter_mut().chain(over.definite.iter_mut()) {
+                    if slot.is_some_and(|((_, k), _)| k.epoch < epoch) {
+                        *slot = None;
+                    }
                 }
             }
         }
@@ -1277,17 +1360,74 @@ impl NodeCache {
         sizes: MinMaxSizes,
     ) {
         let needle = (solver, key);
-        let slots = self.intrinsics.get_or_insert_with(|| Box::new([None; 4]));
-        put(&mut slots[..], needle, sizes);
+        let cache = self
+            .intrinsics
+            .get_or_insert_with(|| Box::new(IntrinsicCache::default()));
+        if key.definite_block.is_some() {
+            let over = cache
+                .overflow
+                .get_or_insert_with(|| Box::new(IntrinsicOverflow::default()));
+            put(&mut over.definite[..], needle, sizes);
+        } else if let Some(pos) = cache
+            .indefinite
+            .iter()
+            .position(|v| v.is_some_and(|(k, _)| k == needle))
+        {
+            cache.indefinite[..=pos].rotate_right(1);
+            cache.indefinite[0] = Some((needle, sizes));
+        } else if cache.overflow.is_none() && cache.indefinite[1].is_none() {
+            cache.indefinite[1] = cache.indefinite[0];
+            cache.indefinite[0] = Some((needle, sizes));
+        } else {
+            let over = cache
+                .overflow
+                .get_or_insert_with(|| Box::new(IntrinsicOverflow::default()));
+            if let Some(pos) = over
+                .indefinite
+                .iter()
+                .position(|v| v.is_some_and(|(k, _)| k == needle))
+            {
+                over.indefinite[..=pos].rotate_right(1);
+                over.indefinite[0] = cache.indefinite[1];
+                cache.indefinite[1] = cache.indefinite[0];
+                cache.indefinite[0] = Some((needle, sizes));
+            } else {
+                let bumped = cache.indefinite[1];
+                cache.indefinite[1] = cache.indefinite[0];
+                cache.indefinite[0] = Some((needle, sizes));
+                over.indefinite[1] = over.indefinite[0];
+                over.indefinite[0] = bumped;
+            }
+        }
     }
     #[inline]
     pub fn intrinsic(&self, solver: crate::Solver, key: IntrinsicInput) -> Option<MinMaxSizes> {
-        let slots = self.intrinsics.as_deref()?;
+        let cache = self.intrinsics.as_deref()?;
         let needle = (solver, key);
-        slots
+        if key.definite_block.is_some() {
+            return cache
+                .overflow
+                .as_deref()?
+                .definite
+                .iter()
+                .flatten()
+                .find(|(k, _)| *k == needle)
+                .map(|(_, s)| *s);
+        }
+        cache
+            .indefinite
             .iter()
             .flatten()
             .find(|(k, _)| *k == needle)
+            .or_else(|| {
+                cache
+                    .overflow
+                    .as_deref()?
+                    .indefinite
+                    .iter()
+                    .flatten()
+                    .find(|(k, _)| *k == needle)
+            })
             .map(|(_, s)| *s)
     }
 }

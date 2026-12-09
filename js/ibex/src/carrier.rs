@@ -9,7 +9,7 @@ use crate::{verify_ibc_bytes, IbexEngine};
 use exact_engine_api::{Call, CallFailure, CallFailureKind, Reply};
 use exact_js_api::{BytecodeFormat, CallSignature, CompiledModule, EngineConfig, RuntimeFault};
 use exact_js_value::Shape;
-use exact_plan::{Plan, TypesId, Value};
+use exact_plan::{Plan, TypesId};
 use std::collections::BTreeMap;
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
@@ -121,32 +121,19 @@ impl IbexAppCarrier {
             .ok_or_else(|| RuntimeFault::UnknownExport {
                 name: source_name.to_owned(),
             })?;
-        let args = match Value::from_bytes(args_bytes) {
-            Ok(Value::List(args)) if args.len() == source.params.len() => args,
-            _ => {
-                return Err(RuntimeFault::BadArguments {
-                    detail: format!("pass one plan list with {} arguments", source.params.len()),
-                });
-            }
-        };
-        for (index, (arg, ty)) in args.iter().zip(&source.params).enumerate() {
-            if !arg.conforms(&self.plan, *ty) {
-                return Err(RuntimeFault::BadArguments {
-                    detail: format!("argument {} must match its declared plan type", index + 1),
-                });
-            }
-        }
+        crate::wire::validate_plan_args_bytes(args_bytes, &self.plan, &source.params)?;
         let replaced = self.engine.replace_retired_runtime();
         if replaced {
             self.retire_replacements += 1;
         }
         // A shape failure reaches the session door as an invalid plan value so it spends the ticket.
-        let outcome = self.engine.call_with_shape_refusal(
+        let outcome = self.engine.exec_rooted(
             &self.bytecode,
             source_name,
-            &args,
+            crate::ArgsInput::ValidatedBytes(args_bytes),
             Some(&source.signature),
             |_| Ok(Vec::new()),
+            None,
         )?;
         Ok((outcome.value_bytes, replaced))
     }

@@ -4,6 +4,6 @@ gate = false
 
 package = "exact-static-web"
 
-paths = ["web", "apps/web-fixture", "trials/app-census"]
+paths = ["web", "apps/web-fixture"]
 
 reason = "Root lowering compares finite CSS, cold and live metadata, reader pieces, native events and route transitions with retained refusal seeds and a 35-checkpoint runner journey."

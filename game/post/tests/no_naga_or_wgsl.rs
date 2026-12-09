@@ -87,20 +87,24 @@ fn release_post_binary_links_zero_naga_and_zero_wgsl() {
     let map_flag = format!("-Clink-arg=-Wl,-map,{}", map_path.display());
     #[cfg(not(target_os = "macos"))]
     let map_flag = format!("-Clink-arg=-Wl,-Map={}", map_path.display());
-    let rustflags = ["--cfg=exact_baked_shaders".to_string(), map_flag].join("\x1f");
+    // Pass `--cfg=exact_baked_shaders` across the graph via constant RUSTFLAGS so
+    // dependencies stay cached across runs, and pass the per-PID link-map flag only
+    // to the final probe binary via `cargo rustc`.
     let output = std::process::Command::new("cargo")
-        .env("CARGO_ENCODED_RUSTFLAGS", rustflags)
+        .env("CARGO_ENCODED_RUSTFLAGS", "--cfg=exact_baked_shaders")
         .env("CARGO_TARGET_DIR", &target_dir)
         .args([
-            "build",
+            "rustc",
             "--offline",
             "--release",
             "--message-format=json-render-diagnostics",
             "--manifest-path",
             scratch.join("Cargo.toml").to_str().unwrap(),
+            "--",
+            &map_flag,
         ])
         .output()
-        .expect("spawn cargo build for post-baked-probe");
+        .expect("spawn cargo rustc for post-baked-probe");
     assert!(
         output.status.success(),
         "post-baked-probe release build failed:\n{}",

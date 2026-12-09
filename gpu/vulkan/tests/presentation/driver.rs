@@ -11,6 +11,12 @@ pub trait PoolCache: Clone + Default {}
 impl PoolCache for () {}
 pub type DedicatedPools = ();
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PresentRotation {
+    #[default]
+    Deg0,
+}
+
 pub struct Owned<T: NativeHandle + Copy> {
     pub raw: T,
     cx: Rc<Context>,
@@ -171,6 +177,16 @@ impl Context {
             cx: self.clone(),
         })
     }
+    pub fn color_view(
+        self: &Rc<Self>,
+        _: vk::Image,
+        _: vk::Format,
+    ) -> Result<Owned<vk::ImageView>, R> {
+        Ok(Owned {
+            raw: self.handle(),
+            cx: self.clone(),
+        })
+    }
     pub fn present_fences(&self) -> bool {
         true
     }
@@ -230,13 +246,25 @@ pub struct NativeSurface {
     /// A seeded defect: the capability query goes on reporting the identity.
     pub hidden: Cell<bool>,
 }
-pub struct Configuration;
+pub struct Configuration(Size);
 impl Configuration {
     pub fn format(&self) -> Format {
         Format::Bgra8Unorm
     }
+    pub fn vk_format(&self) -> vk::Format {
+        vk::Format::B8G8R8A8_UNORM
+    }
     pub fn readable(&self) -> bool {
         false
+    }
+    pub fn color_attachable(&self) -> bool {
+        false
+    }
+    pub fn extent(&self) -> Size {
+        self.0
+    }
+    pub fn rotation(&self) -> PresentRotation {
+        PresentRotation::Deg0
     }
 }
 impl NativeSurface {
@@ -277,7 +305,7 @@ impl NativeSurface {
         ] {
             self.call(cx, point)?;
         }
-        Ok(Configuration)
+        Ok(Configuration(size))
     }
     pub fn chain(
         self: &Rc<Self>,
@@ -442,7 +470,7 @@ impl Chain {
 fn idle_alone_cannot_release_a_chain_with_a_given_fence() {
     let cx = Context::new(Default::default());
     let surface = cx.headless().unwrap();
-    let (chain, _) = surface.chain(&cx, &Configuration, None).unwrap();
+    let (chain, _) = surface.chain(&cx, &Configuration(SIZE), None).unwrap();
     let mut acquire = cx.binary().unwrap();
     let mut acquired = cx.fence().unwrap();
     let ready = cx.binary().unwrap();

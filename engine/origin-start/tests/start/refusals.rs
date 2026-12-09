@@ -488,7 +488,7 @@ fn a_mapped_served_envelope_names_the_collection_when_its_reader_is_unselected()
         .with_mapped_fields()
         .with_projected_order();
     let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../interim/origin/tests/fixtures/mapped_served.contract");
+        .join("../origin/tests/fixtures/mapped_served.contract");
     let app = contract::compile_path_collection_mapped(&source).unwrap();
     let (_dir, path) = directory();
     let log = Log::default();

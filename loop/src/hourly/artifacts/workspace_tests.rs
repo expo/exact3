@@ -356,7 +356,7 @@ paths = ["side"]
         crate::units::Platform::Macos,
         hourly::Pruning::Skip,
         0,
-        &["row-001".into()],
+        (hourly::Tier::Hourly, &["row-001".into()]),
         crate::hourly::timings::Timings::load,
     )
     .unwrap()

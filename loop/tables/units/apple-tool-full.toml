@@ -8,6 +8,6 @@ platform = "macos"
 
 package = "exact-apple-tool"
 
-paths = ["tools/browser/cargo.rs", "apple", "session", "cli", "apps/notes", "apps/apple-text", "kernel/tables/schema.json", "scene", "engine/images", "engine/api/images", "engine/api/src/images.rs", "engine/interim/src/images.rs", "engine/interim/src/image_access.rs", "vector/tests/arguments", "loop/tables/units", "contract/cli/tests/fixtures/standard_modules"]
+paths = ["tools/browser/cargo.rs", "apple", "session", "cli", "apps/notes", "apps/apple-text", "kernel/tables/schema.json", "scene", "engine/api/images", "engine/api/src/images.rs", "vector/tests/arguments", "loop/tables/units", "contract/cli/tests/fixtures/standard_modules"]
 
 reason = "The full default suite includes the exhaustive Apple scene reader comparison, both image network harnesses and cold workspace checks. The navigation harnesses read the unit files to check ignored shard coverage."

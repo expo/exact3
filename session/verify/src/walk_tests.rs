@@ -1,6 +1,6 @@
 use super::*;
 use crate::{replay, Seed};
-use exact_engine_interim::Compiled;
+use exact_core_engine::Compiled;
 
 fn timer_law(seed: Option<Seed>) -> Result<(), String> {
     let dir = replay::Dir(replay::fresh()?);
@@ -12,7 +12,7 @@ fn timer_law(seed: Option<Seed>) -> Result<(), String> {
     let projection = urls::Projection::new(plan)?;
     let journal = Journal::default();
     let context = Context::new("", &journal, &projection, plan);
-    let make = || Interim::compiled(&compiled, crate::SESSION);
+    let make = || CoreEngine::compiled(&compiled, crate::SESSION);
     let mut errors = vec![];
     for budget in [1, 8] {
         let options = Options { depth: 16, budget, seed, ..Options::default() };
@@ -88,7 +88,7 @@ fn stateful_provider_law(cache_stateful: bool, omit_state_key: bool) -> Result<(
     let projection = urls::Projection::new(plan)?;
     let journal = Journal::default();
     let context = Context::new("", &journal, &projection, plan);
-    let make = || Calling::<exact_engine_calls::AppSources>::compiled(&compiled, crate::SESSION);
+    let make = || CoreEngine::compiled(&compiled, crate::SESSION);
     let mut world = World::new(Some(Box::new(StatefulDouble { stage: 0 })));
     world.seed_cache_stateful = cache_stateful;
     world.seed_omit_state_key = omit_state_key;

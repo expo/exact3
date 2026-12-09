@@ -1,0 +1,354 @@
+//! A reader of the hybrid delta wire that keeps the node table `Scene.kt` keeps, so a hostless
+//! test reads what the Android view receives rather than the session's own snapshot.
+
+#![allow(dead_code)]
+
+use std::collections::HashMap;
+
+const MASK_GEOM: u8 = 1 << 0;
+const MASK_PAINT: u8 = 1 << 1;
+const MASK_TEXT_STYLE: u8 = 1 << 2;
+const MASK_CLIP: u8 = 1 << 3;
+const MASK_SCROLL: u8 = 1 << 4;
+const MASK_CHILDREN: u8 = 1 << 5;
+const MASK_TEXT_STR: u8 = 1 << 6;
+const MASK_META_STR: u8 = 1 << 7;
+const ENTRIES_MAGIC: u32 = 0x454E_5452;
+
+pub const PRESSABLE: u32 = 1 << 0;
+pub const EDITABLE: u32 = 1 << 1;
+pub const SCROLLS: u32 = 1 << 3;
+pub const DISABLED: u32 = 1 << 4;
+
+/// One node as the Android view holds it.
+#[derive(Clone, Debug, Default)]
+pub struct Node {
+    pub generation: u32,
+    pub kind: u8,
+    pub flags: u32,
+    pub parent: u32,
+    pub frame: [f32; 4],
+    pub inert: bool,
+    pub clip: Option<[f32; 4]>,
+    pub content_height: f32,
+    pub background: u32,
+    pub opacity: Option<f32>,
+    pub children: Vec<u32>,
+    pub text: String,
+    pub label: String,
+    pub test_id: String,
+}
+
+/// One navigation entry row of the optional tail.
+#[derive(Clone, Copy, Debug)]
+pub struct Entry {
+    pub node: u32,
+    pub modal_group: u32,
+    pub selected: bool,
+}
+
+/// What one delta carried, beside its effect on the table.
+#[derive(Clone, Debug, Default)]
+pub struct Applied {
+    pub revision: u64,
+    pub whole: bool,
+    pub encoded: usize,
+    pub removed: usize,
+}
+
+/// The node table built from every delta applied in order.
+#[derive(Clone, Debug, Default)]
+pub struct Mirror {
+    pub revision: u64,
+    pub roots: Vec<u32>,
+    pub nodes: HashMap<u32, Node>,
+    pub entries: Vec<Entry>,
+}
+
+struct Reader<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl Reader<'_> {
+    fn take(&mut self, n: usize) -> &[u8] {
+        let out = &self.bytes[self.at..self.at + n];
+        self.at += n;
+        out
+    }
+    fn u8(&mut self) -> u8 {
+        self.take(1)[0]
+    }
+    fn u32(&mut self) -> u32 {
+        u32::from_le_bytes(self.take(4).try_into().unwrap())
+    }
+    fn u64(&mut self) -> u64 {
+        u64::from_le_bytes(self.take(8).try_into().unwrap())
+    }
+    fn f32(&mut self) -> f32 {
+        f32::from_le_bytes(self.take(4).try_into().unwrap())
+    }
+    fn ids(&mut self) -> Vec<u32> {
+        let n = self.u32() as usize;
+        (0..n).map(|_| self.u32()).collect()
+    }
+    fn string(&mut self) -> String {
+        let n = self.u32() as usize;
+        String::from_utf8(self.take(n).to_vec()).expect("utf-8 string on the wire")
+    }
+}
+
+impl Mirror {
+    /// Apply one delta as `Scene.applyDelta` does; panics on a malformed buffer.
+    pub fn apply(&mut self, bytes: &[u8]) -> Applied {
+        let mut r = Reader { bytes, at: 0 };
+        let revision = r.u64();
+        let _generation = r.u32();
+        let whole = r.u8() != 0;
+        if whole {
+            self.nodes.clear();
+        }
+        self.revision = revision;
+        self.roots = r.ids();
+        let removed = r.ids();
+        for id in &removed {
+            self.nodes.remove(id);
+        }
+        let _renewed = r.ids();
+        let count = r.u32() as usize;
+        for _ in 0..count {
+            let id = r.u32();
+            let mask = r.u8();
+            let node = self.nodes.entry(id).or_default();
+            if mask & MASK_GEOM != 0 {
+                node.generation = r.u32();
+                node.kind = r.u8();
+                let _role = r.u8();
+                node.flags = r.u32();
+                node.parent = r.u32();
+                node.frame = [r.f32(), r.f32(), r.f32(), r.f32()];
+                node.inert = r.u8() != 0;
+            }
+            if mask & MASK_PAINT != 0 {
+                node.background = r.u32();
+                r.take(48);
+            }
+            if mask & MASK_TEXT_STYLE != 0 {
+                // Colour, size, weight, line height, alignment, numerals, opacity, fit.
+                r.take(4 + 4 + 2 + 4 + 1 + 1);
+                node.opacity = Some(r.f32());
+                r.take(1);
+            }
+            if mask & MASK_CLIP != 0 {
+                let on = r.u8() != 0;
+                let rect = [r.f32(), r.f32(), r.f32(), r.f32()];
+                node.clip = on.then_some(rect);
+            }
+            if mask & MASK_SCROLL != 0 {
+                let (_w, h, _lo, _hi) = (r.f32(), r.f32(), r.f32(), r.f32());
+                node.content_height = h;
+            }
+            if mask & MASK_CHILDREN != 0 {
+                node.children = r.ids();
+            }
+            if mask & MASK_TEXT_STR != 0 {
+                node.text = r.string();
+            }
+            if mask & MASK_META_STR != 0 {
+                node.label = r.string();
+                node.test_id = r.string();
+                let _image = r.string();
+                let _placeholder = r.string();
+            }
+        }
+        let gestures = r.u32() as usize;
+        for _ in 0..gestures {
+            let _ = r.u32();
+            let _ = r.string();
+        }
+        let _removed_gestures = r.ids();
+        let styles = r.u32() as usize;
+        for _ in 0..styles {
+            r.take(4 + 1 + 24);
+        }
+        let reorders = r.u32() as usize;
+        for _ in 0..reorders {
+            r.take(4 + 1 + 1 + 4 * 4);
+            let _ = r.string();
+        }
+        self.entries.clear();
+        if r.at < bytes.len() {
+            assert_eq!(r.u32(), ENTRIES_MAGIC, "only the entries tail follows");
+            let n = r.u32() as usize;
+            for _ in 0..n {
+                let _visit = r.u64();
+                let node = r.u32();
+                let _outlet = r.u32();
+                let _col = (r.f32(), r.f32());
+                let _order = r.u32();
+                let modal_group = r.u32();
+                let (_column, _presentation, flags, _pad) = (r.u8(), r.u8(), r.u8(), r.u8());
+                self.entries.push(Entry {
+                    node,
+                    modal_group,
+                    selected: flags & 1 != 0,
+                });
+            }
+        }
+        assert_eq!(r.at, bytes.len(), "the delta is read to its end");
+        Applied {
+            revision,
+            whole,
+            encoded: count,
+            removed: removed.len(),
+        }
+    }
+
+    /// Whether the view, walking down from its roots as it draws, hit-tests and builds
+    /// accessibility, never reaches `id`: it is behind an inert node or detached.
+    pub fn occluded(&self, id: u32) -> bool {
+        !self.reachable().contains(&id)
+    }
+
+    /// Every node the view reaches from its roots without crossing an inert node.
+    pub fn reachable(&self) -> Vec<u32> {
+        let mut out = Vec::new();
+        let mut stack: Vec<u32> = self.roots.iter().rev().copied().collect();
+        while let Some(id) = stack.pop() {
+            let Some(node) = self.nodes.get(&id) else {
+                continue;
+            };
+            if node.inert {
+                continue;
+            }
+            out.push(id);
+            stack.extend(node.children.iter().rev().copied());
+        }
+        out
+    }
+
+    /// The reachable node carrying `test_id`.
+    pub fn by_test_id(&self, test_id: &str) -> Option<u32> {
+        self.reachable()
+            .into_iter()
+            .find(|id| self.nodes[id].test_id == test_id)
+    }
+
+    /// Any node carrying `test_id`, reachable or not.
+    pub fn any_by_test_id(&self, test_id: &str) -> Vec<u32> {
+        let mut out: Vec<u32> = self
+            .nodes
+            .iter()
+            .filter(|(_, n)| n.test_id == test_id)
+            .map(|(&id, _)| id)
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
+    /// Text under `id`, in order, as the view's accessibility reads a pressable's label.
+    pub fn texts_under(&self, id: u32) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut stack = vec![id];
+        while let Some(at) = stack.pop() {
+            let Some(node) = self.nodes.get(&at) else {
+                continue;
+            };
+            if node.inert {
+                continue;
+            }
+            if !node.text.is_empty() {
+                out.push(node.text.clone());
+            }
+            stack.extend(node.children.iter().rev().copied());
+        }
+        out
+    }
+
+    /// Test ids the view reaches, sorted.
+    pub fn reachable_test_ids(&self) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .reachable()
+            .into_iter()
+            .map(|id| self.nodes[&id].test_id.clone())
+            .filter(|t| !t.is_empty())
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// `id`'s frame in view coordinates (scroll offsets taken as zero).
+    pub fn absolute(&self, id: u32) -> [f32; 4] {
+        let mut frame = self.nodes[&id].frame;
+        let mut at = self.nodes[&id].parent;
+        while let Some(p) = self.nodes.get(&at) {
+            frame[0] += p.frame[0];
+            frame[1] += p.frame[1];
+            at = p.parent;
+        }
+        frame
+    }
+
+    /// Whether a later opaque sibling of `id` or of one of its ancestors (or an opaque node
+    /// within four levels of one) covers `id`'s frame: the rule `SceneState.coveredByLaterSibling`
+    /// gives the view's accessibility tree and native fields, so a covered control is neither
+    /// exposed nor pressed through accessibility though it is reachable.
+    pub fn covered(&self, id: u32) -> bool {
+        let [x, y, w, h] = self.absolute(id);
+        let rect = [x, y, x + w, y + h];
+        let mut chain = vec![id];
+        while let Some(p) = self.nodes.get(chain.last().unwrap()).map(|n| n.parent) {
+            if p == 0 || !self.nodes.contains_key(&p) {
+                break;
+            }
+            chain.push(p);
+        }
+        let mut origin = (0.0, 0.0);
+        for (i, &child) in chain.iter().enumerate().rev() {
+            let siblings = match chain.get(i + 1) {
+                Some(parent) => &self.nodes[parent].children,
+                None => &self.roots,
+            };
+            let later = siblings.iter().skip_while(|&&s| s != child).skip(1);
+            if later
+                .into_iter()
+                .any(|&s| self.subtree_covers(s, origin, rect, 0))
+            {
+                return true;
+            }
+            let f = self.nodes[&child].frame;
+            origin = (origin.0 + f[0], origin.1 + f[1]);
+        }
+        false
+    }
+
+    fn subtree_covers(&self, id: u32, origin: (f32, f32), rect: [f32; 4], depth: u32) -> bool {
+        let Some(n) = self.nodes.get(&id) else {
+            return false;
+        };
+        let opacity = n.opacity.unwrap_or(1.0);
+        let [x, y, w, h] = n.frame;
+        if n.inert || opacity <= 0.0 || w <= 0.0 || h <= 0.0 {
+            return false;
+        }
+        let (l, t) = (origin.0 + x, origin.1 + y);
+        let (r, b) = (l + w, t + h);
+        if r <= rect[0] || b <= rect[1] || l >= rect[2] || t >= rect[3] {
+            return false;
+        }
+        let opaque = (n.background >> 24) >= 0xF0 && opacity >= 0.99;
+        if opaque
+            && l <= rect[0] + 1.0
+            && t <= rect[1] + 1.0
+            && r >= rect[2] - 1.0
+            && b >= rect[3] - 1.0
+        {
+            return true;
+        }
+        depth < 4
+            && n.children
+                .iter()
+                .any(|&c| self.subtree_covers(c, (l, t), rect, depth + 1))
+    }
+}

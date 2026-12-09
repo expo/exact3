@@ -89,6 +89,15 @@ impl Bookmarks {
         self.0.as_mut()?.get_mut(node)
     }
     /// Only a solver that keeps a layout reaches this: it makes the table.
+    pub(crate) fn keep(
+        &mut self,
+        arena: &FragmentArena,
+        node: NodeKey,
+        fragment: FragmentId,
+        serial: u64,
+    ) {
+        self.insert(arena, node, Bookmark::new(fragment, serial));
+    }
     fn insert(&mut self, arena: &FragmentArena, node: NodeKey, mark: Bookmark) {
         if let Some(old) = self
             .0
@@ -132,6 +141,11 @@ impl Bookmark {
     pub fn changed(&mut self, first: usize, end: usize) {
         self.first = self.first.min(first);
         self.end = self.end.max(end);
+    }
+    /// Raw `(first, end)` dirty child range recorded on this bookmark (excluding overlays).
+    #[inline]
+    pub fn dirty_range(&self) -> (usize, usize) {
+        (self.first, self.end)
     }
 }
 
@@ -460,7 +474,7 @@ impl LayoutJob {
     }
 
     pub(crate) fn child_changed(&mut self, child: NodeKey) {
-        if self.state.bookmarks.is_empty() {
+        if self.state.bookmarks.is_empty() || !self.tree.contains(child) {
             return;
         }
         if let Some(parent) = self.tree.parent(child) {

@@ -93,6 +93,32 @@ export function createNotificationsSession({
     }
   };
 
+  // The browser shows nothing without the permission, so a reminder it would drop is refused
+  // before anything is stored or shown (`PermissionDenied`, as on Android).
+  const requireGranted = () => {
+    const permission =
+      notificationCtor?.permission ?? (serviceWorker ? globalThis.Notification?.permission : undefined);
+    if (permission !== undefined && permission !== "granted") {
+      const err = new Error(
+        `PermissionDenied: notifications are ${permission} for this origin; ask with Notification.requestPermission() from a user gesture`,
+      );
+      err.code = "PermissionDenied";
+      throw err;
+    }
+  };
+  // A reminder needs something that shows it: a service worker registration or the page's
+  // Notification API. Without either it is refused, never kept as if shown.
+  const canShow = () =>
+    Boolean(serviceWorker && typeof serviceWorker.showNotification === "function") ||
+    typeof notificationCtor === "function";
+  const requireShowable = () => {
+    if (canShow()) return;
+    const err = new Error(
+      "Unavailable: this page has neither the Notification API nor a service worker registration; pass a ServiceWorkerRegistration as serviceWorker",
+    );
+    err.code = "Unavailable";
+    throw err;
+  };
   const tagPrefix = `exact.${sessionId}.${generation}.`;
   const scopedTag = (id) => `${tagPrefix}${id}`;
 
@@ -112,6 +138,15 @@ export function createNotificationsSession({
 
   const deliverNow = async (reminder) => {
     if (destroyed) return;
+    try {
+      requireGranted();
+    } catch {
+      // Revoked since it was scheduled: the browser would drop it, so no record says it was
+      // shown, and a repeating reminder stops rather than showing again on a later grant.
+      clearTimer(reminder.id);
+      active.delete(reminder.id);
+      return;
+    }
     const tag = scopedTag(reminder.id);
     const options = {
       body: reminder.body ?? "",
@@ -137,8 +172,6 @@ export function createNotificationsSession({
         dispatchTap(reminder.id, "default");
       };
       active.set(reminder.id, { reminder, handle, via: "notification" });
-    } else {
-      active.set(reminder.id, { reminder, handle: null, via: "memory" });
     }
   };
 
@@ -158,6 +191,8 @@ export function createNotificationsSession({
         ? validateTapUrl(reminder.tapUrl, { allowedSchemes, allowedOrigins })
         : null;
     const normalized = { ...reminder, tapUrl };
+    requireShowable();
+    requireGranted();
     clearTimer(reminder.id);
     if (reminder.delayMs && reminder.delayMs > 0) {
       // A repeating reminder fires every `delayMs` until cancelled or destroyed.

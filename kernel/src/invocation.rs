@@ -18,19 +18,7 @@ use crate::generated::PropId;
 use crate::{ControlKind, Kernel, NodeKey, NodeRef, NodeType};
 
 /// What a button does to its target.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Action {
-    /// `show-popover`, or `popovertargetaction="show"`.
-    Show,
-    /// `hide-popover`, or `popovertargetaction="hide"`.
-    Hide,
-    /// `toggle-popover`, or a `popovertarget` with any other action.
-    Toggle,
-    /// `show-modal` on a `dialog`.
-    ShowModal,
-    /// `close` on a `dialog`.
-    Close,
-}
+pub use exact_schema::DialogAction as Action;
 
 /// A button's target and what activating it does there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

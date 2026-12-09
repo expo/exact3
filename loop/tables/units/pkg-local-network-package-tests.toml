@@ -1,8 +1,0 @@
-check = "cargo test -p exact-pkg-local-network"
-measured_ms = 409
-budget_ms = 900
-readings_ms = [400, 378, 409, 396, 320]
-
-gate = true
-
-package = "exact-pkg-local-network"

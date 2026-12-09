@@ -280,7 +280,7 @@ fn canvas_resident_simulator_without_app_calls_links_its_clock() -> Result<()> {
     let (plan, _) = contract::compile_path_mapped(&staged.join("app.contract"))
         .map_err(|error| format!("{error:?}"))?;
     assert!(
-        exact_engine_interim::Interim::app_sources(&plan.encode())?.is_empty(),
+        exact_core_plan::app_sources(&plan).is_empty(),
         "the fixture must select the Canvas archive without app calls"
     );
     let result = build::build_resident_from(

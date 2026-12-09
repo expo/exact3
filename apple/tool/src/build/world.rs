@@ -1,6 +1,10 @@
+#[path = "world_audit.rs"]
+mod world_audit;
 use super::*;
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::process::Command;
+use world_audit::WorldRendererPolicy;
 
 pub(super) fn header() -> &'static str {
     include_str!("../../../world/include/exact_world.h")
@@ -8,6 +12,10 @@ pub(super) fn header() -> &'static str {
 
 pub(super) fn swift_source(root: &Path) -> PathBuf {
     root.join("apple/world/swift/WorldView.swift")
+}
+
+pub(super) fn audio_swift_source(root: &Path) -> PathBuf {
+    root.join("apple/world/swift/WorldAudio.swift")
 }
 
 pub(super) fn session_bridge_header() -> &'static str {
@@ -27,6 +35,7 @@ pub(super) fn attach(
             *bridge += session_bridge_header();
         }
         sources.push(swift_source(root));
+        sources.push(audio_swift_source(root));
     }
 }
 
@@ -53,22 +62,37 @@ pub(super) fn link_if_selected(
         "Metal",
         "-framework",
         "MetalPerformanceShaders",
+        "-framework",
+        "GameController",
+        "-framework",
+        "AVFoundation",
     ]));
     Ok(())
 }
 
 /// Generated `Links.swift` methods connecting `WorldView` to `SessionView` (P9: zero cost when unused).
-pub(super) fn emit_swift_hooks(out: &mut String, worlds: bool) {
+pub(super) fn emit_swift_hooks(out: &mut String, worlds: bool, default_surface: Option<&str>) {
     if !worlds {
         out.push_str("  @inline(__always) func worldFace(_ id: UInt32) {}\n");
         out.push_str("  @inline(__always) func drainWorldCommands() {}\n");
         return;
     }
+    let fallback = serde_json::to_string(default_surface.unwrap_or("world"))
+        .unwrap_or_else(|_| "\"world\"".into());
+    let _ = writeln!(out, "  func worldFace(_ id: UInt32) {{");
+    let _ = writeln!(
+        out,
+        "    guard let world = views[id] as? WorldView else {{ return }}"
+    );
+    let _ = writeln!(out, "    if world.onRecord == nil {{");
+    let _ = writeln!(out, "      let nodeSurface = snapshot?.name(id) ?? \"\"");
+    let _ = writeln!(
+        out,
+        "      let surface = nodeSurface.isEmpty ? {fallback} : nodeSurface"
+    );
+    let _ = writeln!(out, "      world.surfaceName = surface");
     out.push_str(
-        r#"  func worldFace(_ id: UInt32) {
-    guard let world = views[id] as? WorldView else { return }
-    if world.onRecord == nil {
-      let surface = world.surfaceName
+        r#"
       world.onRecord = { [weak self] json in
         guard let self, let s = self.session else { return }
         let nb = Array(surface.utf8), jb = Array(json.utf8)
@@ -125,23 +149,27 @@ fn crate_name(package: &str) -> Option<String> {
 /// named package's [`ENTRY`], which `exact_apple_world::world_table!` makes
 /// into the archive's `exact_world_mount`.
 fn table_source(worlds: &BTreeMap<String, String>) -> Result<String> {
-    table_source_with_shaders(worlds, &BTreeMap::new())
+    table_source_with_shaders(worlds, &BTreeMap::new(), &BTreeMap::new())
 }
 
 fn table_source_with_shaders(
     worlds: &BTreeMap<String, String>,
     shaders: &BTreeMap<String, String>,
+    assets: &BTreeMap<String, String>,
 ) -> Result<String> {
     let mut rows = String::new();
     for (surface, package) in worlds {
         let krate = crate_name(package).ok_or_else(|| {
             format!("worlds.{surface} names {package}, which is no Rust package name; fix: name the world's Cargo package")
         })?;
-        match shaders.get(surface) {
-            Some(file) => rows.push_str(&format!(
-                "    {surface:?} => {krate}::{ENTRY} => include_bytes!({file:?}),\n"
+        match (shaders.get(surface), assets.get(surface)) {
+            (Some(s), Some(a)) => rows.push_str(&format!(
+                "    {surface:?} => {krate}::{ENTRY} => include_bytes!({s:?}) => include_bytes!({a:?}),\n"
             )),
-            None => rows.push_str(&format!("    {surface:?} => {krate}::{ENTRY},\n")),
+            (Some(s), None) => rows.push_str(&format!(
+                "    {surface:?} => {krate}::{ENTRY} => include_bytes!({s:?}),\n"
+            )),
+            (None, _) => rows.push_str(&format!("    {surface:?} => {krate}::{ENTRY},\n")),
         }
     }
     Ok(format!(
@@ -149,37 +177,87 @@ fn table_source_with_shaders(
     ))
 }
 
-fn bake_target_name(target: &str) -> Option<&'static str> {
-    match target {
-        "aarch64-apple-ios-sim" => Some("ios-sim"),
-        "aarch64-apple-ios" => Some("ios"),
-        "aarch64-apple-darwin" => Some("macos"),
-        _ => None,
-    }
-}
-
-fn bake_world_shaders(
+/// Phase 1 (LLP 1225.002 D1/D2, LLP 1226.001 D3): bakes and verifies optional
+/// multi-family asset bundles (`assets = true`) and Metal shader bundles for
+/// every declared world whose policy is `WorldRendererPolicy::Baked`.
+fn bake_and_verify_world_shaders(
     root: &Path,
     worlds: &BTreeMap<String, String>,
+    world_dirs: &BTreeMap<String, PathBuf>,
     target: &str,
     crate_dir: &Path,
-) -> Result<BTreeMap<String, String>> {
+) -> Result<(
+    BTreeMap<String, String>,
+    BTreeMap<String, String>,
+    Vec<Vec<u8>>,
+)> {
+    let bake_target = world_audit::bake_target_name(target)?;
     let mut baked = BTreeMap::new();
-    let Some(bake_target) = bake_target_name(target) else {
-        return Ok(baked);
-    };
-    for (surface, package) in worlds {
-        if package != "exact-game-plant-life" {
-            continue;
+    let mut baked_assets = BTreeMap::new();
+    let mut bundles = Vec::new();
+    let game_manifest = root.join("game/Cargo.toml");
+
+    for (index, (surface, package)) in worlds.iter().enumerate() {
+        let dir = world_dirs.get(surface).ok_or_else(|| {
+            format!("missing resolved directory for world {package} (surface {surface:?})")
+        })?;
+        match world_audit::resolve_renderer_policy(dir, package)? {
+            WorldRendererPolicy::None => continue,
+            WorldRendererPolicy::Baked => {}
         }
-        let file = format!("{surface}.shaders");
+
+        let file = world_audit::shader_bundle_filename(index);
         let dest = crate_dir.join(&file);
-        let status = Command::new("cargo")
+        let meta = crate_dir.join(format!("world-{index}.meta.json"));
+        let manifest_for_bake = if dir.starts_with(root.join("game")) {
+            game_manifest.clone()
+        } else {
+            dir.join("Cargo.toml")
+        };
+        let manifest_str = manifest_for_bake.display().to_string();
+
+        let asset_dest = if world_audit::world_requires_assets(dir, package)? {
+            let asset_file = world_audit::asset_bundle_filename(index);
+            let adest = crate_dir.join(&asset_file);
+            let status = Command::new("cargo")
+                .args([
+                    "run",
+                    "--locked",
+                    "--manifest-path",
+                    &manifest_str,
+                    "-p",
+                    package,
+                    "--example",
+                    "bake_shaders",
+                    "--",
+                    "--bake-assets",
+                    &adest.display().to_string(),
+                ])
+                .env_remove("CARGO_ENCODED_RUSTFLAGS")
+                .status()
+                .map_err(|e| {
+                    format!("failed to spawn bake_shaders --bake-assets for {package}: {e}")
+                })?;
+            if !status.success() {
+                return Err(format!("baking multi-family assets for {package} failed").into());
+            }
+            let abytes = fs::read(&adest)
+                .map_err(|e| format!("cannot read asset bundle {}: {e}", adest.display()))?;
+            world_audit::verify_asset_bundle_magic(&abytes, package, &adest)?;
+            bundles.push(abytes);
+            baked_assets.insert(surface.clone(), asset_file);
+            Some(adest)
+        } else {
+            None
+        };
+
+        let mut bake_cmd = Command::new("cargo");
+        bake_cmd
             .args([
                 "run",
                 "--locked",
                 "--manifest-path",
-                &root.join("game/Cargo.toml").display().to_string(),
+                &manifest_str,
                 "-p",
                 package,
                 "--example",
@@ -188,17 +266,58 @@ fn bake_world_shaders(
                 "--contract",
                 bake_target,
                 &dest.display().to_string(),
+                "--meta",
+                &meta.display().to_string(),
             ])
+            .env_remove("CARGO_ENCODED_RUSTFLAGS");
+        if let Some(adest) = &asset_dest {
+            bake_cmd.args(["--assets", &adest.display().to_string()]);
+        }
+        let bake_status = bake_cmd
             .status()
             .map_err(|e| format!("failed to spawn bake_shaders for {package}: {e}"))?;
-        if !status.success() {
+        if !bake_status.success() {
             return Err(
                 format!("baking Metal shaders for {package} ({bake_target}) failed").into(),
             );
         }
+
+        let mut verify_cmd = Command::new("cargo");
+        verify_cmd
+            .args([
+                "run",
+                "--locked",
+                "--manifest-path",
+                &manifest_str,
+                "-p",
+                package,
+                "--example",
+                "bake_shaders",
+                "--",
+                "--verify",
+                bake_target,
+                &dest.display().to_string(),
+            ])
+            .env_remove("CARGO_ENCODED_RUSTFLAGS");
+        if let Some(adest) = &asset_dest {
+            verify_cmd.args(["--assets", &adest.display().to_string()]);
+        }
+        let verify_status = verify_cmd
+            .status()
+            .map_err(|e| format!("failed to spawn bake_shaders --verify for {package}: {e}"))?;
+        world_audit::require_verifier_success(
+            verify_status.success(),
+            package,
+            bake_target,
+            &dest,
+        )?;
+
+        let bytes = fs::read(&dest)
+            .map_err(|e| format!("cannot read verified shader bundle {}: {e}", dest.display()))?;
+        bundles.push(bytes);
         baked.insert(surface.clone(), file);
     }
-    Ok(baked)
+    Ok((baked, baked_assets, bundles))
 }
 
 /// A path dependency's directory, read from a Cargo manifest's table, with a
@@ -213,12 +332,22 @@ fn path_of(entry: &toml::Value, base: &Path) -> Option<PathBuf> {
 /// `worlds` names and nothing else (A8). Each package is found among the
 /// app's own path dependencies, whose `[patch]` tables the crate keeps; one
 /// the app does not list is refused by name. Answers the crate's manifest.
+#[cfg(test)]
 pub(super) fn table_crate(
     root: &Path,
     app_dir: &Path,
     worlds: &BTreeMap<String, String>,
     out: &Path,
 ) -> Result<PathBuf> {
+    table_crate_with_dirs(root, app_dir, worlds, out).map(|(manifest, _)| manifest)
+}
+
+fn table_crate_with_dirs(
+    root: &Path,
+    app_dir: &Path,
+    worlds: &BTreeMap<String, String>,
+    out: &Path,
+) -> Result<(PathBuf, BTreeMap<String, PathBuf>)> {
     let app_manifest = app_dir.join("Cargo.toml");
     let app: toml::Value = if app_manifest.is_file() {
         let text = fs::read_to_string(&app_manifest)
@@ -234,6 +363,7 @@ pub(super) fn table_crate(
         .and_then(|s| s.parse().ok())
         .unwrap_or_else(|| toml::Value::Table(toml::map::Map::new()));
     let mut dependencies = toml::map::Map::new();
+    let mut world_dirs = BTreeMap::new();
     let entry = |path: PathBuf| {
         let mut table = toml::map::Map::new();
         table.insert("path".into(), path.display().to_string().into());
@@ -271,6 +401,7 @@ pub(super) fn table_crate(
                     )
                 })?
         };
+        world_dirs.insert(surface.clone(), dir.clone());
         dependencies.insert(package.clone(), entry(dir));
     }
     let mut patches = toml::map::Map::new();
@@ -329,7 +460,7 @@ pub(super) fn table_crate(
             fs::copy(&lock, dir.join("Cargo.lock")).map_err(|e| e.to_string())?;
         }
     }
-    Ok(dir.join("Cargo.toml"))
+    Ok((dir.join("Cargo.toml"), world_dirs))
 }
 
 /// Darwin `ld -r` platform tuple for an Apple Rust target triple:
@@ -378,33 +509,53 @@ fn ld_r_args(
     ]
 }
 
-/// Refuses any defined global symbol in `nm -gU` output that does not belong to
-/// the `_exact_world_*` C ABI surface (catching leaked `rust_eh_personality`,
-/// allocator, or `std` symbols before linking into the app Mach-O).
-#[cfg(any(target_os = "macos", test))]
-fn verify_isolated_exports(nm_output: &str) -> Result<()> {
-    let leaked: Vec<&str> = nm_output
-        .lines()
-        .filter_map(|line| line.split_whitespace().last())
-        .filter(|sym| !sym.starts_with("_exact_world_"))
-        .collect();
-    if !leaked.is_empty() {
+/// Audits the Cargo-reported unstripped staticlib before `ld -r`, prelinks into
+/// an `_exact_world_*`-isolated relocatable Mach-O object, verifies exact
+/// header-derived exports, and scans object bytes for raw WGSL and development
+/// command markers (LLP 1221.000 D3.3, LLP 1225.002 D2-D3).
+#[cfg(target_os = "macos")]
+fn isolate_symbols(
+    archive: &Path,
+    target: &str,
+    out_dir: &Path,
+    verified_bundles: &[Vec<u8>],
+    world_dirs: &[PathBuf],
+) -> Result<PathBuf> {
+    let Some((arch, platform, min_version, sdk_name)) = darwin_platform(target) else {
+        return Err(format!("unsupported Darwin platform target: {target}").into());
+    };
+
+    // 1. Pre-`ld -r` archive symbol audit (demangled llvm-nm preferred, nm -U fallback).
+    let prelink_nm = Command::new("xcrun")
+        .args(["llvm-nm", "--defined-only", "--demangle", "--no-llvm-bc"])
+        .arg(archive)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .or_else(|| {
+            Command::new("xcrun")
+                .args(["nm", "-U", "--no-llvm-bc"])
+                .arg(archive)
+                .output()
+                .ok()
+        })
+        .ok_or_else(|| {
+            format!(
+                "failed to run xcrun llvm-nm/nm on world archive {}",
+                archive.display()
+            )
+        })?;
+    if !prelink_nm.status.success() {
         return Err(format!(
-            "isolated world object exported non-world global symbols: {}; fix: keep `-exported_symbol _exact_world_*` in `ld -r`",
-            leaked.join(", ")
+            "pre-link symbol inspection failed on {}: {}",
+            archive.display(),
+            String::from_utf8_lossy(&prelink_nm.stderr).trim()
         )
         .into());
     }
-    Ok(())
-}
+    world_audit::audit_archive_symbols(&String::from_utf8_lossy(&prelink_nm.stdout))?;
 
-/// Prelinks a Darwin world `staticlib` with `xcrun ld -r -exported_symbol _exact_world_*`
-/// into an isolated relocatable object and verifies its global symbol table.
-#[cfg(target_os = "macos")]
-fn isolate_symbols(archive: &Path, target: &str, out_dir: &Path) -> Result<PathBuf> {
-    let Some((arch, platform, min_version, sdk_name)) = darwin_platform(target) else {
-        return Ok(archive.to_path_buf());
-    };
+    // 2. Prelink staticlib into isolated relocatable Mach-O object.
     let sdk_version = Command::new("xcrun")
         .args(["--sdk", sdk_name, "--show-sdk-version"])
         .output()
@@ -433,6 +584,8 @@ fn isolate_symbols(archive: &Path, target: &str, out_dir: &Path) -> Result<PathB
         )
         .into());
     }
+
+    // 3. Post-`ld -r` exact header-derived export verification (P15).
     let nm = Command::new("xcrun")
         .args(["nm", "-gU"])
         .arg(&isolated)
@@ -446,13 +599,27 @@ fn isolate_symbols(archive: &Path, target: &str, out_dir: &Path) -> Result<PathB
         )
         .into());
     }
-    verify_isolated_exports(&String::from_utf8_lossy(&nm.stdout))?;
+    let expected = world_audit::expected_world_exports(header())?;
+    world_audit::verify_isolated_exports(&String::from_utf8_lossy(&nm.stdout), &expected)?;
+
+    // 4. Isolated Mach-O byte scan for raw WGSL and development command markers.
+    let obj_bytes = fs::read(&isolated).map_err(|e| {
+        format!(
+            "cannot read isolated world object {}: {e}",
+            isolated.display()
+        )
+    })?;
+    let excluded = world_audit::find_embedded_ranges(&obj_bytes, verified_bundles);
+    let owned_markers = world_audit::derive_world_dev_markers(world_dirs);
+    let marker_refs: Vec<&str> = owned_markers.iter().map(String::as_str).collect();
+    world_audit::audit_object_bytes(&obj_bytes, &excluded, &marker_refs)?;
+
     Ok(isolated)
 }
 
 /// Builds the app's world archive (prelinked to an `_exact_world_*`-isolated
-/// relocatable Mach-O object on Darwin per LLP 1221.000 D3.3) for the requested
-/// Apple target triple into an isolated target directory under `out_dir`.
+/// relocatable Mach-O object on Darwin per LLP 1221.000 D3.3, LLP 1225.002) for
+/// the requested Apple target triple into an isolated target directory under `out_dir`.
 pub(super) fn build_archive(
     root: &Path,
     app_dir: &Path,
@@ -460,21 +627,22 @@ pub(super) fn build_archive(
     target: &str,
     out_dir: &Path,
 ) -> Result<PathBuf> {
-    let manifest = table_crate(root, app_dir, worlds, out_dir)?;
+    let (manifest, world_dirs) = table_crate_with_dirs(root, app_dir, worlds, out_dir)?;
     let crate_dir = manifest.parent().unwrap();
-    let baked = bake_world_shaders(root, worlds, target, crate_dir)?;
+    let (baked, baked_assets, verified_bundles) =
+        bake_and_verify_world_shaders(root, worlds, &world_dirs, target, crate_dir)?;
     if !baked.is_empty() {
         fs::write(
             crate_dir.join("lib.rs"),
-            table_source_with_shaders(worlds, &baked)?,
+            table_source_with_shaders(worlds, &baked, &baked_assets)?,
         )
         .map_err(|e| e.to_string())?;
     }
-    let mut rustflags = std::env::var("CARGO_ENCODED_RUSTFLAGS").unwrap_or_default();
-    if !rustflags.is_empty() {
-        rustflags.push('');
-    }
-    rustflags.push_str("--cfg=exact_baked_shaders");
+    let rustflags = world_audit::merged_encoded_rustflags(
+        std::env::var("CARGO_ENCODED_RUSTFLAGS").ok().as_deref(),
+        std::env::var("RUSTFLAGS").ok().as_deref(),
+        &["--cfg=exact_baked_shaders"],
+    );
     let output = Command::new("cargo")
         .args([
             "build",
@@ -514,10 +682,12 @@ pub(super) fn build_archive(
         .ok_or_else(|| "Cargo did not report the world archive")?;
     #[cfg(target_os = "macos")]
     {
-        isolate_symbols(&archive, target, out_dir)
+        let dirs: Vec<PathBuf> = world_dirs.values().cloned().collect();
+        isolate_symbols(&archive, target, out_dir, &verified_bundles, &dirs)
     }
     #[cfg(not(target_os = "macos"))]
     {
+        let _ = (&verified_bundles, &world_dirs);
         Ok(archive)
     }
 }
@@ -682,11 +852,118 @@ mod tests {
         .into_iter()
         .map(|(name, path)| (name.to_string(), root.join(path).canonicalize().unwrap()))
         .collect();
-        let _ = fs::remove_dir_all(&out);
         assert_eq!(dependencies, want);
         assert!(
             source.contains(r#"    "world" => chronobounce::apple_world,"#),
             "{source}"
+        );
+        // Compile, link, and mount ChronoBounce's generated table to verify real
+        // `chronobounce::apple_world` export, `fire`, and `rewind` commands (LLP 1225.001 D3).
+        let mut cargo_toml = fs::read_to_string(&manifest).unwrap();
+        cargo_toml.push_str(&format!(
+            "\n[dev-dependencies]\nexact-apple-world = {{ path = {:?}, features = [\"fixture\"] }}\n",
+            root.join("apple/world").display().to_string()
+        ));
+        fs::write(&manifest, cargo_toml).unwrap();
+        let mut lib_rs = fs::read_to_string(manifest.with_file_name("lib.rs")).unwrap();
+        lib_rs.push_str(
+            r#"
+#[cfg(test)]
+mod chronobounce_mount_check {
+    use super::exact_world_mount;
+    use exact_apple_world::ffi::{
+        exact_world_close, exact_world_post_message, exact_world_take_record,
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
+    extern "C" fn on_signal(_: usize) {}
+    extern "C" fn on_release(ctx: usize) {
+        let count = unsafe { &*(ctx as *const AtomicUsize) };
+        count.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn wait_record(handle: *mut exact_apple_world::ffi::ExactWorldHandle, needle: &str) -> String {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut buf = vec![0u8; 65_536];
+        let mut last = String::new();
+        while Instant::now() < deadline {
+            let n = unsafe { exact_world_take_record(handle, buf.as_mut_ptr(), buf.len()) };
+            if n > 0 {
+                let s = String::from_utf8(buf[..n].to_vec()).unwrap();
+                if s.contains(needle) {
+                    return s;
+                }
+                last = s;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("timed out waiting for record containing {needle:?}; last={last:?}");
+    }
+
+    #[test]
+    fn mounts_chronobounce_and_runs_fire_and_rewind() {
+        let released = AtomicUsize::new(0);
+        let good = b"world";
+        let handle = unsafe {
+            exact_world_mount(
+                good.as_ptr(),
+                good.len(),
+                std::ptr::null(),
+                0,
+                std::ptr::null_mut(),
+                64,
+                64,
+                1.0,
+                (&released as *const AtomicUsize) as usize,
+                Some(on_signal),
+                Some(on_release),
+            )
+        };
+        assert!(!handle.is_null(), "ChronoBounce 'world' must mount");
+        let init = wait_record(handle, "\"shotsLeft\":5");
+        assert!(init.contains("\"chimesRemaining\":5"), "{init}");
+
+        let fire = b"fire";
+        assert!(unsafe { exact_world_post_message(handle, fire.as_ptr(), fire.len()) });
+        let after_fire = wait_record(handle, "\"shotsLeft\":4");
+        assert!(after_fire.contains("\"shotsLeft\":4"), "{after_fire}");
+
+        let rewind = b"rewind";
+        assert!(unsafe { exact_world_post_message(handle, rewind.as_ptr(), rewind.len()) });
+        let after_rewind = wait_record(handle, "\"shardsCarried\":1");
+        assert!(after_rewind.contains("\"score\":50"), "{after_rewind}");
+
+        unsafe { exact_world_close(handle) };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while released.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(released.load(Ordering::SeqCst), 1);
+    }
+}
+"#,
+        );
+        fs::write(manifest.with_file_name("lib.rs"), lib_rs).unwrap();
+        let target_dir = root.join("target/apple-world-table-check");
+        let status = Command::new("cargo")
+            .args([
+                "test",
+                "--offline",
+                "--manifest-path",
+                &manifest.display().to_string(),
+                "--lib",
+                "chronobounce_mount_check::mounts_chronobounce_and_runs_fire_and_rewind",
+                "--",
+                "--exact",
+            ])
+            .env("CARGO_TARGET_DIR", &target_dir)
+            .status()
+            .expect("spawn cargo test for ChronoBounce generated world table");
+        let _ = fs::remove_dir_all(&out);
+        assert!(
+            status.success(),
+            "generated ChronoBounce world table failed to compile/link/mount"
         );
     }
 
@@ -758,7 +1035,7 @@ mod tests {
 #[cfg(test)]
 mod link_check {
     use super::exact_world_mount;
-    use exact_apple_world::ffi::{exact_world_close, exact_world_take_record};
+    use exact_apple_world::ffi::{exact_world_close, exact_world_ended, exact_world_take_record, exact_world_take_refusal};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::{Duration, Instant};
 
@@ -787,7 +1064,13 @@ mod link_check {
                 Some(on_release),
             )
         };
-        assert!(null_handle.is_null(), "undeclared surface must be refused");
+        assert!(!null_handle.is_null(), "undeclared surface returns ended diagnostic handle");
+        assert!(unsafe { exact_world_ended(null_handle) });
+        let mut rbuf = [0u8; 256];
+        let rlen = unsafe { exact_world_take_refusal(null_handle, rbuf.as_mut_ptr(), rbuf.len()) };
+        let rmsg = String::from_utf8(rbuf[..rlen].to_vec()).unwrap();
+        assert!(rmsg.contains("garden"), "expected undeclared surface name in refusal: {rmsg}");
+        unsafe { exact_world_close(null_handle) };
         assert_eq!(rejected.load(Ordering::SeqCst), 1);
 
         let released = AtomicUsize::new(0);
@@ -898,17 +1181,26 @@ mod link_check {
             .windows(2)
             .any(|w| w == ["-exported_symbol", "_exact_world_*"]));
         assert!(args.windows(2).any(|w| w == ["-force_load", "/tmp/libw.a"]));
-        verify_isolated_exports(
-            "0000000000000000 T _exact_world_mount
-0000000000000010 T _exact_world_close
-",
-        )
-        .unwrap();
-        let leaked = verify_isolated_exports(
-            "0000000000000000 T _exact_world_mount
-0000000000000020 T _rust_eh_personality
-0000000000000030 T ___rust_alloc
-",
+        let expected = world_audit::expected_world_exports(header()).unwrap();
+        let full: String = expected
+            .iter()
+            .enumerate()
+            .map(|(i, sym)| format!("{i:016x} T {sym}\n"))
+            .collect();
+        world_audit::verify_isolated_exports(&full, &expected).unwrap();
+        assert!(
+            world_audit::verify_isolated_exports(
+                "0000000000000000 T _exact_world_mount\n0000000000000010 T _exact_world_close\n",
+                &expected,
+            )
+            .is_err(),
+            "partial export table must be refused"
+        );
+        let leaked = world_audit::verify_isolated_exports(
+            &format!(
+                "{full}000000000000ff00 T _rust_eh_personality\n000000000000ff10 T ___rust_alloc\n"
+            ),
+            &expected,
         )
         .unwrap_err()
         .to_string();
@@ -1134,7 +1426,7 @@ int main(void) {
     #[test]
     fn world_swift_hooks_bind_hud_for_worlds_and_are_empty_for_hello() {
         let mut hello = String::new();
-        emit_swift_hooks(&mut hello, false);
+        emit_swift_hooks(&mut hello, false, None);
         assert!(hello.contains("@inline(__always) func worldFace(_ id: UInt32) {}"));
         assert!(hello.contains("@inline(__always) func drainWorldCommands() {}"));
         assert!(!hello.contains("WorldView"));
@@ -1142,17 +1434,19 @@ int main(void) {
         assert!(!hello.contains("exact_session_take_surface_message"));
 
         let mut plant = String::new();
-        emit_swift_hooks(&mut plant, true);
+        emit_swift_hooks(&mut plant, true, Some("arena"));
         assert!(plant.contains("exact_session_set_surface_record"));
         assert!(plant.contains("exact_session_take_surface_message"));
         assert!(plant.contains("world.postMessage(text)"));
         assert!(plant.contains("world.onRecord"));
+        assert!(plant.contains("world.surfaceName = surface"));
+        assert!(plant.contains("\"arena\""));
     }
 
     #[test]
     fn seeded_world_hooks_without_record_or_command_bridge_are_refused() {
         let mut plant = String::new();
-        emit_swift_hooks(&mut plant, true);
+        emit_swift_hooks(&mut plant, true, Some("arena"));
         let dropped_record = plant.replace("exact_session_set_surface_record", "noop");
         assert!(!dropped_record.contains("exact_session_set_surface_record"));
         let dropped_cmd = plant.replace("exact_session_take_surface_message", "noop");

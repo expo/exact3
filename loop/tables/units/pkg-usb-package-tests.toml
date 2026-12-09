@@ -1,8 +1,0 @@
-check = "cargo test -p exact-pkg-usb"
-measured_ms = 385
-budget_ms = 800
-readings_ms = [283, 318, 367, 382, 385]
-
-gate = true
-
-package = "exact-pkg-usb"

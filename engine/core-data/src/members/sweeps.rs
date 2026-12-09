@@ -20,9 +20,9 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Data<SENDS, CALL
         roots: &dyn Fn(usize) -> Option<RootReads<'a>>,
     ) -> Option<(usize, Row)> {
         let offset = cell.checked_sub(self.local_slots)?;
-        let scalar_end = self.resources.len() * 3;
+        let scalar_end = self.resources.len() * 4;
         let index = if offset < scalar_end {
-            offset / 3
+            offset / 4
         } else if let Some(&index) = self.failure_readers.get(offset - scalar_end) {
             index
         } else {

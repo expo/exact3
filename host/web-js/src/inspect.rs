@@ -65,6 +65,7 @@ pub fn table(plan: &Plan, sites: &Sites) -> Result<String, String> {
         .map(|r| (r.name().to_string(), json!(style::css_property(*r))))
         .collect();
     let mut out = Map::new();
+    let plan_view = exact_plan::PlanView::new(plan);
     for (i, node) in plan.nodes.iter().enumerate() {
         let Some(view) = kernel.node(i as u32 + 1) else {
             continue;
@@ -72,17 +73,21 @@ pub fn table(plan: &Plan, sites: &Sites) -> Result<String, String> {
         // The regions above it, outermost first: `[region, arm]`, the arm
         // null for an `each` region's row (its key is the page's).
         let mut chain = Vec::new();
-        let mut arm = node.arm;
+        let mut arm = plan_view.node_arm(exact_plan::NodesId(i as u32));
         while let Some(a) = arm {
             let r = plan.arms[a.0 as usize].region;
             let region = &plan.regions[r.0 as usize];
-            let index = a.0 - region.arms.start;
+            let index = plan_view
+                .region_arms(r)
+                .iter()
+                .position(|&id| id == a)
+                .unwrap_or(0) as u32;
             chain.push(if region.kind == RegionKind::Each {
                 json!([r.0, null])
             } else {
                 json!([r.0, index])
             });
-            arm = region.arm;
+            arm = plan_view.region_arm(r);
         }
         chain.reverse();
         let mut rows = Vec::new();

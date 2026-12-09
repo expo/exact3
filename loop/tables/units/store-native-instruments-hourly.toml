@@ -1,6 +1,7 @@
 check = "cargo test --release -p exact-store-file-host --features observe --lib native::explore_tests -- --ignored --nocapture --skip native::explore_tests::readers_tests::"
 
 gate = false
+daily = true
 hourly_seconds = 256
 requires = ["test \"$(uname -s)\" = Darwin || test \"$(uname -s)\" = Linux"]
 

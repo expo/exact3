@@ -1,6 +1,7 @@
 check = "cargo test --manifest-path game/Cargo.toml -p exact-gpu-census --test selections -- --include-ignored --nocapture && cargo test --release --manifest-path game/Cargo.toml -p exact-gpu-census --test selections -- --include-ignored"
 builds = "Cargo builds the census package's selections integration test, with the engine's renderer crates it registers through, in the development and the release profile of the standalone GPU workspace target."
 gate = false
+daily = true
 exclusive = ["build-directory"]
 paths = ["game/tools/gpu-census", "game", "gpu/device"]
 reason = "Register every producer through a generated family of its public options and of the development seeds that reach its registration, in development and release, group the registrations by the selection each records, and refuse a group that holds two texts, a producer's own text given a selection it did not record, and a family the engine accepts too little of."

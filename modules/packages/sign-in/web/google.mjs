@@ -150,10 +150,10 @@ export function createGoogleSignInSession(context = {}) {
   function armAttempt() {
     const controller = new AbortController();
     attempt = controller;
+    let onAbort = null;
     const stop = new Promise((_, reject) => {
-      controller.signal.addEventListener("abort", () => reject(controller.signal.reason), {
-        once: true,
-      });
+      onAbort = () => reject(controller.signal.reason);
+      controller.signal.addEventListener("abort", onAbort, { once: true });
     });
     stop.catch(() => {});
     const timer = setTimeout(
@@ -162,6 +162,7 @@ export function createGoogleSignInSession(context = {}) {
     );
     const release = () => {
       clearTimeout(timer);
+      controller.signal.removeEventListener("abort", onAbort);
       if (attempt === controller) attempt = null;
     };
     return { controller, stop, release };

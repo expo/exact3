@@ -4,7 +4,7 @@
 use crate::no_std_prelude::*;
 use crate::sides::Diff;
 use crate::*;
-#[cfg(not(exact_core_no_std))]
+#[cfg(all(feature = "kernel", not(exact_core_no_std)))]
 use exact_kernel::Kernel;
 
 /// Makes each revision against the last one its consumer acknowledged, and publishes nothing
@@ -13,7 +13,7 @@ use exact_kernel::Kernel;
 #[derive(Debug)]
 pub struct Producer {
     pub(crate) session: u64,
-    #[cfg(not(exact_core_no_std))]
+    #[cfg(all(feature = "kernel", not(exact_core_no_std)))]
     pub(crate) receipts: Option<Box<crate::receipts::Receipts>>,
     /// The revision [`Producer::walked`] took last.
     pub(crate) walked: Snapshot,
@@ -40,20 +40,20 @@ impl Producer {
             acknowledged,
             out,
             pending,
-            #[cfg(not(exact_core_no_std))]
+            #[cfg(all(feature = "kernel", not(exact_core_no_std)))]
             receipts: None,
             walked: Snapshot::default(),
         })
     }
 
     /// [`Producer::next`] for the settled kernel.
-    #[cfg(not(exact_core_no_std))]
+    #[cfg(all(feature = "kernel", not(exact_core_no_std)))]
     pub fn publish(&mut self, kernel: &Kernel, facts: &Facts) -> Refused<Option<Revision>> {
         self.publish_keeping(kernel, facts, &BTreeMap::new())
     }
 
     /// Publish while retaining platform composition values for the named generations.
-    #[cfg(not(exact_core_no_std))]
+    #[cfg(all(feature = "kernel", not(exact_core_no_std)))]
     pub fn publish_keeping(
         &mut self,
         kernel: &Kernel,
@@ -64,7 +64,7 @@ impl Producer {
     }
 
     /// Publish after the caller changes its reader of retained scene rows.
-    #[cfg(not(exact_core_no_std))]
+    #[cfg(all(feature = "kernel", not(exact_core_no_std)))]
     #[doc(hidden)]
     pub fn publish_reader_change(
         &mut self,
@@ -74,7 +74,7 @@ impl Producer {
         self.receipt_state()?.publish(kernel, facts, &BTreeMap::new(), true)
     }
 
-    #[cfg(not(exact_core_no_std))]
+    #[cfg(all(feature = "kernel", not(exact_core_no_std)))]
     #[inline(always)]
     fn receipt_state(&mut self) -> Refused<&mut crate::receipts::Receipts> {
         if self.revision != 0 {
@@ -88,11 +88,11 @@ impl Producer {
     /// The immutable snapshot of the latest publication or walked revision, including one in
     /// flight.
     pub fn snapshot(&self) -> &Snapshot {
-        #[cfg(not(exact_core_no_std))]
+        #[cfg(all(feature = "kernel", not(exact_core_no_std)))]
         {
             self.receipts.as_ref().map_or(&self.walked, |r| &r.snapshot)
         }
-        #[cfg(exact_core_no_std)]
+        #[cfg(any(exact_core_no_std, not(feature = "kernel")))]
         {
             &self.walked
         }
@@ -123,7 +123,7 @@ impl Producer {
     /// A fresh walk. With a revision in flight it waits for the acknowledgement; otherwise it
     /// is published, replacing a revision not taken. Nothing changed publishes nothing.
     pub fn offer(&mut self, tables: Tables) -> Refusal {
-        #[cfg(not(exact_core_no_std))]
+        #[cfg(all(feature = "kernel", not(exact_core_no_std)))]
         if self.receipts.is_some() {
             return Err("receipt input is already selected; use publish for this producer".into());
         }
@@ -143,7 +143,7 @@ impl Producer {
     /// The consumer presented `ack.revision`, the one in flight; later changes are made
     /// against it, starting with what changed meanwhile.
     pub fn acknowledge(&mut self, ack: &Acknowledgement) -> Refusal {
-        #[cfg(not(exact_core_no_std))]
+        #[cfg(all(feature = "kernel", not(exact_core_no_std)))]
         if let Some(state) = &mut self.receipts {
             return state.acknowledge(ack);
         }
@@ -165,7 +165,7 @@ impl Producer {
 
     /// The consumer refused a revision: the next is whole, even if nothing changed.
     pub fn refused(&mut self) {
-        #[cfg(not(exact_core_no_std))]
+        #[cfg(all(feature = "kernel", not(exact_core_no_std)))]
         if let Some(state) = &mut self.receipts {
             state.refused();
         }
@@ -218,7 +218,7 @@ impl Producer {
     /// Publish an unchanged scene for an effect ordered by presentation.
     #[doc(hidden)]
     pub fn effect_revision(&mut self) -> Refused<Revision> {
-        #[cfg(not(exact_core_no_std))]
+        #[cfg(all(feature = "kernel", not(exact_core_no_std)))]
         if let Some(state) = &mut self.receipts {
             return state.effect_revision();
         }
@@ -256,10 +256,11 @@ impl Producer {
     /// The last revision that the consumer confirmed, if it still has a base.
     #[doc(hidden)]
     pub fn acknowledged_revision(&self) -> u64 {
-        self.receipts.as_ref().map_or_else(
-            || self.acknowledged.as_ref().map_or(0, |(revision, _)| *revision),
-            |receipt| receipt.acknowledged_revision(),
-        )
+        #[cfg(all(feature = "kernel", not(exact_core_no_std)))]
+        if let Some(receipt) = &self.receipts {
+            return receipt.acknowledged_revision();
+        }
+        self.acknowledged.as_ref().map_or(0, |(revision, _)| *revision)
     }
 }
 
@@ -276,13 +277,14 @@ impl Producer {
     pub fn restart_generation(&mut self, generation: u32) {
         self.generation = generation;
         self.walked = Snapshot::default();
+        #[cfg(all(feature = "kernel", not(exact_core_no_std)))]
         if let Some(state) = &mut self.receipts {
             state.restart_generation(generation);
         }
     }
 }
 
-#[cfg(not(exact_core_no_std))]
+#[cfg(all(feature = "kernel", not(exact_core_no_std)))]
 impl Producer {
     /// [`Producer::publish_keeping`], naming in a change the list row roots the engine paired
     /// (LLP 1078): the publisher a plan with a list selects.

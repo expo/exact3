@@ -22,6 +22,7 @@
 // redirected answer is not kept: the runtime checks the URL a redirect led to
 // against the app's grants (admission.js).
 
+const CONNECT = Symbol.for('exact.connect');
 const SHAREABLE = new Set([200, 203, 204, 404, 405, 410, 414, 501]);
 /** On each response the cached fetch gives: how many ms it stays fresh for any reader (0: not shareable, or stale). */
 export const FRESH = Symbol.for('exact.fresh');
@@ -43,11 +44,18 @@ export function cachingFetch(outbound, { entries = 256, bytes = 64 << 20, entryB
   let held = 0, pending = 0;
   const drop = url => { const e = cache.get(url); if (e) { held -= e.body.byteLength; cache.delete(url); } };
   const age = e => e.initialAge + (now() - e.stored) / 1000;
-  // A constructed Response has no URL; the answer keeps the one it was fetched from, as a browser's cache gives it.
+  // A constructed Response has no URL; the answer and each clone keep the one it was fetched from, as a browser's cache gives it.
+  const withUrl = (response, href) => {
+    const clone = response.clone;
+    return Object.defineProperties(response, {
+      url: { value: href, configurable: true },
+      clone: { value() { return withUrl(clone.call(this), href); }, configurable: true, writable: true },
+    });
+  };
   const answer = (url, e) => {
     const headers = new Headers(e.headers);
     headers.set('age', String(Math.floor(age(e))));
-    return fresh(Object.defineProperty(new Response(e.status === 204 ? null : e.body, { status: e.status, statusText: e.statusText, headers }), 'url', { value: url }), (e.lifetime - age(e)) * 1000);
+    return fresh(withUrl(new Response(e.status === 204 ? null : e.body, { status: e.status, statusText: e.statusText, headers }), url), (e.lifetime - age(e)) * 1000);
   };
 
   // Stores `response` once its body has been read, beside the caller's own read.
@@ -135,8 +143,9 @@ export function cachingFetch(outbound, { entries = 256, bytes = 64 << 20, entryB
         if (request.signal.aborted) return Promise.reject(request.signal.reason);
         cache.delete(url); cache.set(url, e);
         if (a >= e.lifetime && !refreshing.has(url)) {
-          // Its own request: the caller's signal ends the caller's wait, not the cache's refetch.
-          refreshing.set(url, go(url, request, url, { headers: request.headers, redirect: request.redirect }).catch(() => {}).finally(() => refreshing.delete(url)));
+          // Its own request: the caller's signal ends the caller's wait, not the cache's refetch, which goes to the
+          // addresses the caller's request was admitted at (pinned-fetch.mjs `CONNECT`), never to a name looked up again.
+          refreshing.set(url, go(url, request, url, { headers: request.headers, redirect: request.redirect, [CONNECT]: init?.[CONNECT] }).catch(() => {}).finally(() => refreshing.delete(url)));
         }
         return Promise.resolve(answer(url, e));
       }

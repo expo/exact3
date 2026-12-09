@@ -49,8 +49,10 @@ impl Em<'_> {
                 });
             }
             let live = self.uses.rt("liveTime");
-            let inline = row
-                .parent
+            let inline = self
+                .sites
+                .view
+                .node_parent(NodesId(i))
                 .is_some_and(|p| plan.node(p).node_type == NodeType::Text as u8);
             let reserve = !inline
                 && !row.bindings.iter().map(|b| plan.binding(b)).any(|b| {
@@ -767,23 +769,10 @@ impl Em<'_> {
 
     /// Node `i`'s parent node, through regions' arms.
     pub(super) fn parent_of(&self, i: u32) -> Option<u32> {
-        let plan = self.plan;
-        let row = &plan.node(NodesId(i));
-        match (row.parent, row.arm) {
-            (Some(p), _) => Some(p.0),
-            (None, Some(a)) => {
-                let mut region = plan.arms[a.0 as usize].region;
-                loop {
-                    let r = &plan.regions[region.0 as usize];
-                    match (r.parent, r.arm) {
-                        (Some(p), _) => break Some(p.0),
-                        (None, Some(a)) => region = plan.arms[a.0 as usize].region,
-                        (None, None) => break None,
-                    }
-                }
-            }
-            (None, None) => None,
-        }
+        self.sites
+            .view
+            .layout_parent(self.plan, NodesId(i))
+            .map(|p| p.0)
     }
 
     /// Preserve literal authored IDs for URL references and for drag bindings

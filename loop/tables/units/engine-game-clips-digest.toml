@@ -6,10 +6,11 @@ builds = "The script builds and runs the clip digest natively, for x86-64 macOS 
 exclusive = ["build-directory"]
 
 gate = false
+daily = true
 requires = ["command -v bun", "arch -x86_64 /usr/bin/true", "rustup target list --installed | grep -Fxq x86_64-apple-darwin", "rustup target list --installed | grep -Fxq wasm32-unknown-unknown", "bun game/scripts/optimizer.mjs --check-platform"]
 
 platform = "macos"
 
 paths = ["game/clips", "game/core", "game/math", "game/data"]
 
-reason = "The clip sampling table has one digest on three architectures hourly."
+reason = "The clip sampling table has one digest on three architectures daily, as x86-64 runs under translation."

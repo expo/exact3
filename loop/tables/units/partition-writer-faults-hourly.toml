@@ -1,6 +1,7 @@
 check = "cargo test -p exact-partition-writer -- --ignored every_store_failure_point_leaves_the_request_out_or_settled_with_what_the_store_holds seeded_defects_fail_the_walk"
 
 gate = false
+daily = true
 hourly_seconds = 300
 package = "exact-partition-writer"
 reason = "A served collection with each of its 46 store calls failed once and in consecutive pairs, under three schedules of the first window's read and the reply (one by one, together, together with the replace answered first), 1,161 launches, and the same walk under each of seven seeded defects."

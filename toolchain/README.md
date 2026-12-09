@@ -246,6 +246,19 @@ EXACT_TOOLCHAIN_TEST_PACK="$test_pack" EXACT_TOOLCHAIN_TEST_SIGNING_KEY="$test_s
   python3 toolchain/tests/publish_test.py target/debug Prebuilt
 ```
 
+The clean-machine acceptance installs the same pack over HTTPS from a loopback origin,
+checks and builds Notes and Shop under `strace` with no Rust tool reachable, and delivers
+their builds as signed updates to the host controller and the published `delivery.js`. It
+fails on Linux without `strace`, and runs on arm64 macOS as the next section describes.
+It needs the checkout's development CLI and publisher, and runs the `exact-delivery`
+tests and the Bun test it names:
+
+```sh
+CARGO_INCREMENTAL=0 cargo build --locked -p exact-cli -p exact-toolchain --bins
+EXACT_TOOLCHAIN_TEST_PACK="$test_pack" EXACT_TOOLCHAIN_TEST_SIGNING_KEY="$test_signer/signing.der" \
+  python3 toolchain/tests/publish_test.py target/debug CleanMachine
+```
+
 ## macOS prebuilt acceptance
 
 On arm64 macOS, use arm64 Bun, OpenSSL and `xxd`. `/usr/bin/codesign`,
@@ -275,3 +288,43 @@ CARGO_INCREMENTAL=0 cargo build --locked -p exact-cli -p exact-toolchain --bins
 EXACT_TOOLCHAIN_TEST_PACK="$test_pack" EXACT_TOOLCHAIN_TEST_SIGNING_KEY="$test_signer/signing.der" \
   python3 toolchain/tests/publish_test.py target/debug Prebuilt HourlyPublication
 ```
+
+The clean-machine acceptance runs on arm64 macOS with the Linux section's
+commands; the pack directory is under the home directory, as `pack.py`
+requires. macOS has no unprivileged exec trace, so every clean command runs in
+a `sandbox-exec` profile that ends it with `SIGKILL` at any fork or
+`posix_spawn`, at any exec outside the launcher, the installed core, the
+read-only PATH sentinels and the shell that runs them, and at any read of the
+checkout (an unreadable path under the real home fails with `EPERM` first).
+Only `update` allows `process-exec` on the pinned archive names under `cache`
+and its `.update-*.stage` directory (macOS Seatbelt checks `process-exec` on
+both names of `link(2)`), and the test verifies each cached archive is
+non-executable and byte-identical to the signed origin; `check`, `build`,
+`setup`, `build android`/`ios` and all seeds carry no archive exception. Each command is one
+process, and each of its images is an allowed exec. The clean PATH begins with
+a read-only sentinel directory outside the writable test root holding one
+sentinel per `cargo`, `rustc`, `rustup`, `rustdoc`, `cc`, `gcc`, `clang` and
+`ld` (`/usr/bin` holds Xcode's `cc`, `clang` and `ld` shims), each of which
+writes a tagged line to stderr and exits 99, and HOME is an empty directory of
+the run's own. Seeded launchers covering `fork`, `posix_spawn`, in-place PATH
+sentinels, absolute and relative `/usr/bin/clang` execs, and `clean_run`
+confinement are refused; a control launcher that runs nothing else builds
+Notes' site byte for byte with `fetched_bytes=0`. `setup --check` reports web
+ready, Android not ready without an SDK, and iOS ready in `local-xcode` mode
+exactly when `/Applications/Xcode.app` exists; `build ios` then reports that
+mode, leaves the app directory unchanged, and runs no Xcode tool. Packaging an
+iOS app is not in the pack.
+
+```sh
+CARGO_INCREMENTAL=0 cargo build --locked -p exact-cli -p exact-toolchain --bins
+EXACT_TOOLCHAIN_TEST_PACK="$test_pack" EXACT_TOOLCHAIN_TEST_SIGNING_KEY="$test_signer/signing.der" \
+  python3 toolchain/tests/publish_test.py target/debug CleanMachine
+```
+
+On an Apple M5 Ultra with macOS 27.2.1 and Xcode 27.2 the run takes about
+150 s, most of it the delivery legs. The bootstrap is 2,529,248 bytes, and the
+core, `javascript` and `browser` archives about 25.52 MB, 25.30 MB and 226 kB
+(each manifest names the commit, so each gzip size moves by a few bytes from
+commit to commit). Notes builds to 10 files of 148,154 bytes and Shop to 9 files of
+5,241,221 bytes; each app's two clean builds and the checkout's build agree
+byte for byte, and each build reports `fetched_bytes=0`.

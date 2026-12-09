@@ -161,7 +161,7 @@ impl IdBuffer {
         [self.width, self.height]
     }
 
-    fn pixel_rgba(&self, x: u32, y: u32) -> [u8; 4] {
+    pub(crate) fn pixel_rgba(&self, x: u32, y: u32) -> [u8; 4] {
         let off = ((y as usize) * (self.width as usize) + (x as usize)) * 4;
         [
             self.rgba[off],

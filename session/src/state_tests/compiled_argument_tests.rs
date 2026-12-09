@@ -5,12 +5,12 @@ fn make_interim(
     path: PathBuf,
     session: u64,
 ) -> (
-    exact_engine_interim::Interim,
-    Box<dyn crate::EngineMaker<exact_engine_interim::Interim>>,
+    exact_core_engine::CoreEngine,
+    Box<dyn crate::EngineMaker<exact_core_engine::CoreEngine>>,
 ) {
-    let engine = exact_engine_interim::Interim::new(&path, session).unwrap();
+    let engine = exact_core_engine::CoreEngine::from_app(&path, session).unwrap();
     let maker = crate::OverlayMaker(move |overlays: &contract::CompileOverlays| {
-        exact_engine_interim::Interim::new_in(&mut overlays.to_ctx(), &path, session)
+        exact_core_engine::CoreEngine::from_app_in(&mut overlays.to_ctx(), &path, session)
     });
     (engine, Box::new(maker))
 }
@@ -66,7 +66,7 @@ component Badge
     let edited = state.checkpoint();
     let after = source.replace("label=\"b\", alpha=0.5", "label=\"c\", alpha=0.75");
     assert_eq!(std::fs::read_to_string(&entry).unwrap(), after);
-    let opacity = |state: &mut State<exact_engine_interim::Interim>, id: &str| {
+    let opacity = |state: &mut State<exact_core_engine::CoreEngine>, id: &str| {
         let Answer::Answered(Answered::Node(node)) = state
             .handle(Op::Sync(Question::Find { test_id: id.into() }))
             .unwrap()
@@ -101,7 +101,7 @@ component Badge
     assert_eq!(opacity(&mut state, "c"), None);
 }
 
-fn badge_state(source: &str) -> (tempfile::TempDir, State<exact_engine_interim::Interim>) {
+fn badge_state(source: &str) -> (tempfile::TempDir, State<exact_core_engine::CoreEngine>) {
     let app = tempfile::tempdir().unwrap();
     let entry = app.path().join("app.contract");
     std::fs::write(&entry, source).unwrap();
@@ -881,7 +881,7 @@ fn deleting_the_first_identical_declaration_stales_its_selection() {
     assert_stale_after_reopen(&mut state, &checkpoint, Stale::Declaration);
 }
 
-fn select_number(state: &mut State<exact_engine_interim::Interim>, node: u32) -> String {
+fn select_number(state: &mut State<exact_core_engine::CoreEngine>, node: u32) -> String {
     use exact_session_host::selection::{Query, Selection, Target};
     let Selection::Mounted(selected) = state.select(Query::Select(Target::Node(node))).unwrap()
     else {
@@ -893,7 +893,7 @@ fn select_number(state: &mut State<exact_engine_interim::Interim>, node: u32) ->
 }
 
 fn assert_stale_after_reopen(
-    state: &mut State<exact_engine_interim::Interim>,
+    state: &mut State<exact_core_engine::CoreEngine>,
     checkpoint: &str,
     reason: exact_session_host::selection::Stale,
 ) {

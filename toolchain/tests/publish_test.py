@@ -1396,9 +1396,10 @@ class Publication(unittest.TestCase):
 
 def load_tests(loader, tests, _pattern):
     # Keep unfiltered development discovery runnable before a pack exists.
-    # An explicit name or a discovery filter can still select Prebuilt.
+    # An explicit name or a discovery filter can still select Prebuilt or CleanMachine.
     if COUNTS and not PACK and not loader.testNamePatterns:
-        return unittest.TestSuite(test for suite in tests for test in suite if not isinstance(test, Prebuilt))
+        return unittest.TestSuite(test for suite in tests for test in suite
+                                   if not isinstance(test, (Prebuilt, CleanMachine)))
     return tests
 
 
@@ -1410,6 +1411,7 @@ if __name__ == "__main__":
     from hardening_test import Hardening, Selection, cache_digest, check_kept_pin_and_files, lock_marker, stream_failures
     from https_test import HttpsOrigin
     from prebuilt_test import PACK, Prebuilt
+    from clean_machine_test import CleanMachine
     names = [arg for arg in sys.argv[2:] if arg != "--stream"]
     if not STREAM:
         unittest.main(argv=[sys.argv[0], *names])

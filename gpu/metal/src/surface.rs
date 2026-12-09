@@ -202,6 +202,9 @@ impl MetalSurface {
     pub(super) fn format(&self) -> Format {
         self.config.format
     }
+    pub(super) fn config_size(&self) -> (u32, u32) {
+        (self.config.width, self.config.height)
+    }
     pub fn first_picture_presented(&self) -> bool {
         self.first_picture_presented.load(Ordering::Acquire)
     }
@@ -634,12 +637,14 @@ impl MetalDevice {
         if layer.layer.hosted() && layer.config.width.min(layer.config.height) == 0 {
             return Ok(());
         }
-        if desc.size.width != layer.config.width
-            || desc.size.height != layer.config.height
+        if desc.size.width == 0
+            || desc.size.height == 0
+            || desc.size.width > layer.config.width
+            || desc.size.height > layer.config.height
             || (desc.format != layer.config.format && !converted)
         {
             return Err(
-                "present texture differs from layer; fix: match drawable extent and format".into(),
+                "present texture differs from layer; fix: present a positive texture within drawable extent and format".into(),
             );
         }
         Ok(())

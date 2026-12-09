@@ -185,6 +185,8 @@ fn value(p: &Plan, ty: exact_plan::TypesId) -> exact_plan::Value {
     let t = p.type_(ty);
     match t.kind {
         T::Number => V::Number(1.),
+        T::Int => V::Int(1),
+        T::Float => V::Float(1.),
         T::Bool => V::Bool(true),
         T::Unit => V::Unit,
         T::String => {

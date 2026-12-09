@@ -9,6 +9,7 @@
 //! native calls, so this crate holds no unsafe code.
 #![forbid(unsafe_code)]
 
+mod audio;
 mod facts;
 mod host;
 mod hosted;
@@ -24,6 +25,7 @@ mod save;
 #[cfg(any(target_os = "android", target_os = "linux"))]
 mod vulkan;
 
+pub use audio::{MobileAudioController, INITIAL_AUDIO_BACKOFF, MAX_AUDIO_BACKOFF};
 #[cfg(target_os = "android")]
 pub use exact_android_shell::android;
 pub use exact_android_shell::boundary::Surface as SurfaceStage;
@@ -31,7 +33,9 @@ pub use facts::facts_from_holder_pixels;
 #[cfg(any(target_os = "android", target_os = "linux"))]
 pub use host::PlatformClocks;
 pub use host::{AndroidClocks, AndroidFrameHost, AndroidSurfaceOps, ANDROID_FORMAT, OUTPUTS};
-pub use hosted::{chosen, host_facts, posted, FrameReading, Hosted, Readings, Registered};
+pub use hosted::{
+    chosen, host_facts, posted, FrameReading, Hosted, HostedWithAssets, Readings, Registered,
+};
 pub use input::{
     AndroidEvent, AndroidInputAdapter, AndroidKeyAction, AndroidMotionAction, AndroidMotionSample,
     AndroidTouchBatch,
@@ -47,4 +51,7 @@ pub use save::{AtomicSaveWriter, Mounted, SaveSeq};
 #[cfg(target_os = "android")]
 pub use vulkan::WindowOf;
 #[cfg(any(target_os = "android", target_os = "linux"))]
-pub use vulkan::{detach_surface, DetachDevice, Owner, VulkanSurface, CAPABILITIES, SURFACE};
+pub use vulkan::{
+    detach_surface, DetachDevice, Owner, VulkanSurface, CAPABILITIES, OPTIONAL_CAPABILITIES,
+    SURFACE,
+};

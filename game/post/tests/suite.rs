@@ -14,6 +14,8 @@ fn every_test_file_is_registered() {
 
 #[path = "bloom.rs"]
 mod bloom;
+#[path = "cinematic_post.rs"]
+mod cinematic_post;
 #[path = "declaration.rs"]
 mod declaration;
 #[path = "linear.rs"]
@@ -28,3 +30,5 @@ mod lit_cull;
 mod lit_regressions;
 #[path = "no_naga_or_wgsl.rs"]
 mod no_naga_or_wgsl;
+#[path = "scratch.rs"]
+mod scratch;

@@ -24,9 +24,13 @@ mod emit_tests;
 mod events;
 mod faces;
 mod facts;
+#[cfg(test)]
+mod field_tests;
 mod inspect;
 #[cfg(test)]
 mod inspect_tests;
+#[cfg(test)]
+mod instances_tests;
 #[cfg(test)]
 mod lower_tests;
 mod measures;
@@ -778,19 +782,26 @@ fn dump_plan(plan: &exact_plan::Plan) {
             f(r.body, &mut uses, &a, r.params.len as usize)
         );
     }
+    let view = exact_plan::PlanView::new(plan);
     for (i, r) in plan.regions.iter().enumerate() {
+        let rid = exact_plan::RegionsId(i as u32);
         eprintln!(
             "region {i} {:?} parent {:?} arm {:?} order {} arms {:?}",
-            r.kind, r.parent, r.arm, r.order, r.arms
+            r.kind,
+            view.region_parent(rid),
+            view.region_arm(rid),
+            view.region_order(rid),
+            view.region_arms(rid)
         );
     }
     for (i, n) in plan.nodes.iter().enumerate() {
+        let nid = exact_plan::NodesId(i as u32);
         eprintln!(
             "node {i} type {:?} parent {:?} arm {:?} order {} bindings {} handlers {}",
             NodeType::from_wire(n.node_type),
-            n.parent,
-            n.arm,
-            n.order,
+            view.node_parent(nid),
+            view.node_arm(nid),
+            view.node_order(nid),
             n.bindings.len,
             n.handlers.len
         );

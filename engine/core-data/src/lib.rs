@@ -61,6 +61,13 @@ impl Failure {
     pub fn option(cause: Option<&Self>) -> Value {
         cause.map_or(Value::NONE, |why| Value::some(why.0.clone()))
     }
+
+    pub fn message(&self) -> Option<&str> {
+        match &self.0 {
+            Value::Record(fields) => fields.get(1).and_then(Value::as_str),
+            _ => None,
+        }
+    }
 }
 
 pub type Answer = Result<Value, Failure>;
@@ -176,6 +183,7 @@ struct Resource {
     name: String,
     source: String,
     pub ty: TypesId,
+    pub context: usize,
     pub placeholder: Value,
     args: Vec<Vec<Step>>,
     gate: Option<Vec<Step>>,
@@ -190,10 +198,26 @@ struct Resource {
 #[derive(Clone, Default)]
 struct Asked {
     asked: Option<Vec<Value>>,
+    answered: Option<Vec<Value>>,
+    #[cfg(not(exact_core_no_std))]
+    failure: Option<String>,
     active: Option<Capability>,
     closed: bool,
     unmounted: bool,
     in_flight_http: Option<HttpRequest>,
+}
+
+impl Asked {
+    fn is_current(&self, now: &[Value], context: usize) -> bool {
+        if self.closed {
+            return false;
+        }
+        let Some(answered) = &self.answered else {
+            return false;
+        };
+        let identity = |args: &[Value]| args.len().saturating_sub(context);
+        answered[..identity(answered)] == now[..identity(now)]
+    }
 }
 
 impl Resource {
@@ -324,7 +348,7 @@ pub fn finite(value: &Value) -> bool {
 
 #[inline]
 pub fn cell(plan: &Plan, resource: usize, part: ResourcePart) -> usize {
-    plan.slots.len() + resource * 3 + part as usize
+    plan.slots.len() + resource * 4 + part as usize
 }
 
 /// What settlement does with a resource. `Unmount` closes it because the
@@ -486,7 +510,32 @@ impl Prepared {
 
 impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Data<SENDS, CALLS, MEMBERS> {
     pub fn cell(&self, resource: usize, part: ResourcePart) -> usize {
-        self.local_slots + resource * 3 + part as usize
+        self.local_slots + resource * 4 + part as usize
+    }
+
+    pub fn is_current(&self, resource: usize) -> bool {
+        let row = &self.resources[resource];
+        if MEMBERS {
+            if let Some(family) = row.family() {
+                return family.live.current();
+            }
+        }
+        row.held
+            .asked
+            .as_deref()
+            .is_some_and(|now| row.held.is_current(now, row.context))
+    }
+
+    pub fn question_current(&self, resource: usize, question: &Question) -> bool {
+        let row = &self.resources[resource];
+        match question {
+            Question::Sample(_) => true,
+            Question::Close | Question::Unmount(_) => false,
+            Question::Family(update) => update.current,
+            Question::Reuse { args }
+            | Question::Rejected { args, .. }
+            | Question::Ask { args, .. } => row.held.is_current(args, row.context),
+        }
     }
     /// The target of a live capability, from its issuing record.
     pub fn target(&self, cap: Capability) -> Option<Target> {
@@ -646,6 +695,18 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Data<SENDS, CALL
             row.held.in_flight_http = http;
             row.held.closed = matches!(&question, Question::Close | Question::Unmount(_));
             row.held.unmounted = matches!(&question, Question::Unmount(_));
+            if matches!(&question, Question::Close | Question::Unmount(_)) {
+                row.held.answered = None;
+            } else if matches!(&question, Question::Sample(_)) {
+                row.held.answered = Some(Vec::new());
+            }
+            #[cfg(not(exact_core_no_std))]
+            {
+                row.held.failure = match &question {
+                    Question::Rejected { cause, .. } => cause.message().map(ToOwned::to_owned),
+                    _ => None,
+                };
+            }
             row.held.asked = match question {
                 Question::Family(_) => {
                     unreachable!("prepared family change")
@@ -718,7 +779,12 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Data<SENDS, CALL
     }
 
     /// The door consumed a live ticket. A refused commit leaves its failure for the next turn.
-    pub fn spent(&mut self, cap: Capability, refused: Option<Failure>) {
+    pub fn spent(
+        &mut self,
+        cap: Capability,
+        refused: Option<Failure>,
+        outcome: Result<(), Option<&str>>,
+    ) {
         let Some((_, target)) = self.live.remove(&cap.ticket) else {
             return;
         };
@@ -726,6 +792,25 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Data<SENDS, CALL
             Target::Resource(index) => {
                 if let Some(cause) = refused {
                     self.pending_failures.push((target, 0, cause));
+                } else {
+                    let held = &mut self.resources[index].held;
+                    match outcome {
+                        Ok(()) => {
+                            held.answered = held.asked.clone();
+                            #[cfg(not(exact_core_no_std))]
+                            {
+                                held.failure = None;
+                            }
+                        }
+                        Err(message) => {
+                            #[cfg(not(exact_core_no_std))]
+                            {
+                                held.failure = message.map(ToOwned::to_owned);
+                            }
+                            #[cfg(exact_core_no_std)]
+                            let _ = message;
+                        }
+                    }
                 }
                 self.resources[index].held.active = None;
                 self.resources[index].held.in_flight_http = None;
@@ -906,6 +991,7 @@ fn lower<const SENDS: bool, const CALLS: bool, const MEMBERS: bool>(
             name: name.into(),
             source: source.into(),
             ty,
+            context: row.context as usize,
             placeholder,
             args: row.args.iter().map(body).collect::<Result<_, _>>()?,
             gate: row.gate.iter().next().map(body).transpose()?,

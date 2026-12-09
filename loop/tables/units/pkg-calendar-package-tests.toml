@@ -1,8 +1,0 @@
-check = "cargo test -p exact-pkg-calendar"
-measured_ms = 409
-budget_ms = 900
-readings_ms = [353, 409, 395, 370, 389]
-
-gate = true
-
-package = "exact-pkg-calendar"

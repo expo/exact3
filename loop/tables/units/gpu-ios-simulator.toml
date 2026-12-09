@@ -1,6 +1,7 @@
 check = "cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-bake --lib compiler -- --include-ignored && gpu/scripts/simulator --self-test && gpu/scripts/simulator"
 builds = "Cargo builds the Metal executor's suites and the painter's parity checks for aarch64-apple-ios-sim in the GPU and checks workspaces' targets."
 gate = false
+daily = true
 
 platform = "macos"
 exclusive = ["build-directory", "simulator"]

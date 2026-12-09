@@ -113,7 +113,7 @@ pub fn element_children(plan: &Plan, sites: &crate::emit::Sites) -> Vec<Vec<u32>
             match s {
                 crate::emit::Site::Node(n) => into.push(*n),
                 crate::emit::Site::Region(r) => {
-                    for arm in plan.regions[*r as usize].arms.iter() {
+                    for arm in sites.view.region_arms(exact_plan::RegionsId(*r)) {
                         flatten(plan, sites, sites.of_arm(arm.0), into);
                     }
                 }
@@ -419,7 +419,7 @@ fn each_rows(plan: &Plan, sites: &crate::emit::Sites) -> Vec<usize> {
             match s {
                 crate::emit::Site::Node(i) => into.push(*i as usize),
                 crate::emit::Site::Region(r) => {
-                    for arm in plan.regions[*r as usize].arms.iter() {
+                    for arm in sites.view.region_arms(exact_plan::RegionsId(*r)) {
                         roots(plan, sites, sites.of_arm(arm.0), into);
                     }
                 }
@@ -427,12 +427,13 @@ fn each_rows(plan: &Plan, sites: &crate::emit::Sites) -> Vec<usize> {
         }
     }
     let mut rows = Vec::new();
-    for region in plan
+    for (ri, _) in plan
         .regions
         .iter()
-        .filter(|r| r.kind == exact_plan::RegionKind::Each)
+        .enumerate()
+        .filter(|(_, r)| r.kind == exact_plan::RegionKind::Each)
     {
-        for arm in region.arms.iter() {
+        for arm in sites.view.region_arms(exact_plan::RegionsId(ri as u32)) {
             roots(plan, sites, sites.of_arm(arm.0), &mut rows);
         }
     }

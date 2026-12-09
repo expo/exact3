@@ -1,4 +1,5 @@
-//! Admission is longest first; exclusive resources and quiet rows bound overlap.
+//! Admission is longest first; exclusive resources, pooled resources and quiet rows bound
+//! overlap.
 use crate::units::Unit;
 use std::collections::BTreeMap;
 
@@ -27,12 +28,54 @@ pub(super) struct Job {
     pub after: Vec<usize>,
     pub publishes: bool,
     pub simulator_slots: usize,
-    pub simulator_limit: usize,
+    pub pools: Pools,
+}
+
+/// The private Cargo target directories early rows build in, one row at a time each.
+pub(crate) const EARLY_TARGET: &str = "early-target";
+pub(super) const EARLY_TARGETS: usize = 4;
+
+/// Resources several rows hold at once, up to a limit: devices, browsers and early targets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Pools {
+    pub simulator: usize,
+    pub browser: usize,
+    pub early_target: usize,
+}
+
+impl Default for Pools {
+    fn default() -> Self {
+        Self {
+            simulator: default_simulators(),
+            browser: default_browsers(),
+            early_target: EARLY_TARGETS,
+        }
+    }
+}
+
+impl Pools {
+    pub(super) fn limit(&self, resource: &str) -> Option<usize> {
+        match resource {
+            "simulator" => Some(self.simulator),
+            "browser" => Some(self.browser),
+            EARLY_TARGET => Some(self.early_target),
+            _ => None,
+        }
+    }
 }
 
 impl Job {
     pub(super) fn reserved_simulator_slots(&self) -> Option<usize> {
         self.exclusive.iter().any(|r| r == "simulator").then_some(self.simulator_slots)
+    }
+
+    /// The share of a pooled resource this row holds; one unless it owns several devices.
+    pub(super) fn slots(&self, resource: &str) -> usize {
+        if resource == "simulator" {
+            self.simulator_slots
+        } else {
+            1
+        }
     }
 }
 
@@ -48,12 +91,16 @@ impl Default for Job {
             publishes: false,
             simulator_slots: one_simulator(),
             quiet: false,
-            simulator_limit: default_simulators(),
+            pools: Pools::default(),
         }
     }
 }
 pub(crate) fn default_simulators() -> usize {
     2
+}
+
+pub(crate) fn default_browsers() -> usize {
+    4
 }
 
 fn one_simulator() -> usize {
@@ -108,12 +155,12 @@ pub(super) fn next_counted(
                 })
                 && jobs[i].exclusive.iter().all(|r| {
                     let holders = active.iter().filter(|&&j| jobs[j].exclusive.contains(r));
-                    if r == "simulator" {
-                        jobs[i].simulator_slots
-                            + holders.map(|&j| jobs[j].simulator_slots).sum::<usize>()
-                            <= jobs[i].simulator_limit
-                    } else {
-                        holders.count() == 0
+                    match jobs[i].pools.limit(r) {
+                        Some(limit) => {
+                            jobs[i].slots(r) + holders.map(|&j| jobs[j].slots(r)).sum::<usize>()
+                                <= limit
+                        }
+                        None => holders.count() == 0,
                     }
                 })
         })

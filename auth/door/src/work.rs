@@ -126,12 +126,7 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'_, B,
         let Some(engine) = crate::door::current(&mut self.stage) else {
             return;
         };
-        let oauth = engine.runner().map(|runner| {
-            runner
-                .data_ref()
-                .application()
-                .sealed(&self.config.auth.access_secret)
-        });
+        let oauth = engine.sealed_handle(&self.config.auth.access_secret);
         for work in engine.take_work() {
             let credentialed = credentialed(&work.headers);
             let mut capability = self.capability(work.capability.clone(), credentialed);
@@ -189,10 +184,7 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'_, B,
         let Some(engine) = crate::door::current(&mut self.stage) else {
             return Err(Verdict::StaleGeneration);
         };
-        let seal = engine
-            .runner()
-            .map(|runner| runner.data_ref().application().seal().to_string())
-            .unwrap_or_default();
+        let seal = engine.account_seal().unwrap_or_default().to_string();
         let granted = |name: &str| grants.iter().any(|g| g == name);
         // A busy store, at either reader, or a login another session refreshed since this
         // door read it, keeps the work for a later pump. An expired OAuth credential waits on

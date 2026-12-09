@@ -1,8 +1,0 @@
-check = "cargo test -p exact-pkg-desktop-window"
-measured_ms = 406
-budget_ms = 900
-readings_ms = [392, 322, 406, 291, 288]
-
-gate = true
-
-package = "exact-pkg-desktop-window"

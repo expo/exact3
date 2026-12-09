@@ -1,8 +1,0 @@
-check = "cargo test -p exact-pkg-desktop-shell"
-measured_ms = 292
-budget_ms = 600
-readings_ms = [291, 285, 292, 275, 273]
-
-gate = true
-
-package = "exact-pkg-desktop-shell"

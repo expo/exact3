@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Plant Life Contract Embed</title>
+</head>
+<body>
+<main id="mounted">
+<canvas tabindex="0" aria-label="Plant Life 3D garden"></canvas>
+<p id="error" role="alert"></p>
+</main>
+<script type="module">
+import { mount } from './embed.mjs';
+window.mounted = mount(document.querySelector('canvas'), {
+  keyTarget: document.querySelector('#mounted'),
+  onRecord() {},
+  onRefused(reason) { document.querySelector('#error').textContent = String(reason); },
+  onError(reason) { document.querySelector('#error').textContent = String(reason); },
+});
+</script>
+</body>
+</html>

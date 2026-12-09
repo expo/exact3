@@ -28,7 +28,7 @@ struct GestureLease {
 
 struct CheckpointSlot<A> {
     checkpoint: Checkpoint,
-    adapter: A,
+    pub(crate) adapter: A,
     settings: Settings,
     input_log_len: usize,
     total_ticks_run: u64,
@@ -40,16 +40,17 @@ struct CheckpointSlot<A> {
 /// Interactive frozen-by-default agent playtest session (LLP 1183.027, LLP 1214.000).
 pub struct PlaytestSession<G: Game, A: PlaytestAdapter<G>> {
     pub(crate) sim: Sim,
-    args_bytes: Vec<u8>,
-    seed: u64,
-    identity: Identity,
+    pub(crate) initial_save: Vec<u8>,
+    pub(crate) args_bytes: Vec<u8>,
+    pub(crate) seed: u64,
+    pub(crate) identity: Identity,
     delivery: Delivery,
     settings: Settings,
-    adapter: A,
+    pub(crate) adapter: A,
     pub(crate) max_step_budget: u64,
     max_checkpoints: usize,
-    input_log: Vec<RecordedInput>,
-    total_ticks_run: u64,
+    pub(crate) input_log: Vec<RecordedInput>,
+    pub(crate) total_ticks_run: u64,
     events_ring: Vec<(Tick, String)>,
     dropped_events: u64,
     last_observed_facts: Option<(Tick, OrderedMap<String, FactValue>)>,
@@ -80,9 +81,11 @@ impl<G: Game, A: PlaytestAdapter<G>> PlaytestSession<G, A> {
         let args_bytes = data::encode(&args);
         let sim = Sim::new::<G>(args, seed, identity)
             .map_err(|e| PlaytestError::InitFailed(format!("{e:?}")))?;
+        let initial_save = sim.save();
         let delivery = Delivery::new(sim.lifetime());
         Ok(Self {
             sim,
+            initial_save,
             args_bytes,
             seed,
             identity,
@@ -337,6 +340,7 @@ impl<G: Game, A: PlaytestAdapter<G>> PlaytestSession<G, A> {
         let cp = self.sim.checkpoint();
         let prior_log_len = self.input_log.len();
         let enqueue = self.sim.tick();
+        #[cfg_attr(not(test), allow(clippy::unused_enumerate_index))]
         for (_idx, event) in events.into_iter().enumerate() {
             #[cfg(test)]
             if self.seed_fail_admit_at == Some(_idx) {
@@ -366,9 +370,7 @@ impl<G: Game, A: PlaytestAdapter<G>> PlaytestSession<G, A> {
     fn validate_gesture_id(gesture_id: Option<&str>) -> Result<Option<&str>, PlaytestError> {
         match gesture_id {
             None => Ok(None),
-            Some(id) if id.is_empty() => {
-                Err(PlaytestError::InvalidGestureId("must be non-empty".into()))
-            }
+            Some("") => Err(PlaytestError::InvalidGestureId("must be non-empty".into())),
             Some(id) if id.len() > MAX_GESTURE_ID_BYTES => Err(PlaytestError::InvalidGestureId(
                 format!("length {} exceeds {MAX_GESTURE_ID_BYTES} bytes", id.len()),
             )),

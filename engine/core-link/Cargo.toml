@@ -10,7 +10,7 @@ exact-core-fetch = { path = "../core-fetch" }
 exact-core-layout = { path = "../core-layout" }
 exact-core = { path = "../core" }
 exact-kernel = { path = "../../kernel" }
-exact-runner = { path = "../../runner" }
+exact-num = { path = "../../num" }
 exact-core-plan = { path = "../core-plan" }
 exact-core-eval = { path = "../core-eval" }
 exact-plan = { path = "../../plan" }

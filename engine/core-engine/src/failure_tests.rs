@@ -4,9 +4,9 @@
 //! slots, the session journal, mounted rows, pending properties, the reader and the applied
 //! scene must be equal after the failure and after the next operation.
 use super::*;
-#[path = "../tests/comparison/coordinate.rs"]
+#[path = "../tests/support/coordinate.rs"]
 mod coordinate;
-#[path = "../tests/comparison/scene.rs"]
+#[path = "../tests/support/scene.rs"]
 mod scene;
 
 /// Every side table of the selected scene catalogue, as the build script lists them.

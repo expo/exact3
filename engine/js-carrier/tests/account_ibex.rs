@@ -323,8 +323,7 @@ fn peek(host: &mut Host<'_>, js: &mut dyn Serve) -> (String, String) {
 
 /// The `Prepared` record a mutation slot holds.
 fn prepared(host: &mut Host<'_>, slot: &str) -> Option<(String, String)> {
-    let runner = host.engine().runner().unwrap();
-    let Some(Value::Option(Some(value))) = runner.slot(slot) else {
+    let Some(Value::Option(Some(value))) = host.engine().slot(slot) else {
         return None;
     };
     let Value::Record(fields) = &**value else {
@@ -1006,8 +1005,7 @@ fn elsewhere(world: &World) -> World {
 }
 
 fn derived(host: &mut Host<'_>, name: &str) -> bool {
-    let runner = host.engine().runner().unwrap();
-    runner.derive(name) == Some(&Value::Bool(true))
+    host.engine().derive(name) == Some(&Value::Bool(true))
 }
 
 /// Two doors over two stores, Alice behind one and Bob behind the other, at one door

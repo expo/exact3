@@ -1,7 +1,6 @@
 use crate::{
     artifact, ledger, root, run, run_swift, sdk_tool, strings, tool_command, Failure, Result,
 };
-use exact_engine_interim::Interim;
 use exact_op::Outcome;
 use prebuilt::ResidentKind;
 use serde::{Deserialize, Serialize};
@@ -67,7 +66,7 @@ mod catalogue;
 mod core_product;
 pub use core_product::{
     build_app_core, build_app_core_from, build_app_core_seed, build_core, build_core_seed,
-    build_observed_pair,
+    build_observed_pair, build_tier2,
 };
 mod images;
 mod origin;
@@ -90,6 +89,7 @@ pub use publication::outcome;
 use publication::{directory_bytes, launch_link, worlds};
 #[cfg(test)]
 use publication::{plist, plist_for_world};
+pub use swift_hooks::emit_image_loader_hooks;
 pub mod resident;
 mod vectors;
 const SWIFT_OPTIMIZATION: &str = "-Osize";
@@ -222,7 +222,7 @@ fn build_at(
         origin = selected;
         let bytes = compiled.0.encode();
         if !development {
-            let sources = Interim::app_sources(&bytes)?;
+            let sources = crate::selection::app_sources(&bytes)?;
             if !sources.is_empty() {
                 return Err(Failure::finding(
                     format!(
@@ -233,7 +233,7 @@ fn build_at(
                 ));
             }
         } else if resident.is_none() {
-            let sources = Interim::app_sources(&bytes)?;
+            let sources = crate::selection::app_sources(&bytes)?;
             if !sources.is_empty() {
                 return Err(Failure::finding(
                     format!(
@@ -602,7 +602,7 @@ fn build_at(
             sources.push(root().join("apple/swift/Typography.swift"));
         }
         request_catalogue = resident.is_some() || {
-            let links = Interim::required_links(&bytes)?;
+            let links = crate::selection::required_links(&bytes)?;
             links.requests.is_some() || links.transport.is_some()
         };
         reports = resident.is_some() || crate::selection::reports(&plan);
@@ -880,6 +880,7 @@ fn build_at(
                 || (origin.is_none() && selected_inputs.is_some_and(|s| s.clock)),
             canvas,
             worlds: !app_worlds.is_empty(),
+            world_surface: app_worlds.keys().next().cloned(),
             sdui,
             canvas_field_events,
             resident: resident.is_some(),
@@ -908,6 +909,7 @@ fn build_at(
             ibex_carrier,
             gestures,
             gesture_commits,
+            tier2_text: own.is_tier2(),
             delivery: delivery::hooks(&delivery_json, &origin, probe),
             auth: auth.as_deref().map(auth::hooks),
             ..Default::default()
@@ -966,8 +968,14 @@ fn build_at(
         if app == "notes" {
             fs::write(bundle.join("fixtures.json"), "[]").map_err(|e| e.to_string())?;
         }
-        let (scene_h, scene_swift) =
-            swift_hooks::scene_headers(scene_admission, vectors, native_hints, typography, images);
+        let (scene_h, scene_swift) = swift_hooks::scene_headers(
+            scene_admission,
+            vectors,
+            native_hints,
+            typography,
+            images,
+            own.is_tier2(),
+        );
         fs::write(out.join("Scene.h"), scene_h).map_err(|e| e.to_string())?;
         fs::write(out.join("Scene.swift"), scene_swift).map_err(|e| e.to_string())?;
         sources.extend([
@@ -1360,6 +1368,7 @@ fn build_at(
         }
     }
     args.extend(strings(SWIFT_FRAMEWORKS));
+    own.link_frameworks(&mut args);
     delivery::link(&mut args, delivery_json.is_some(), simulator)?;
     account_origin::link(&mut args, auth.is_some(), origin.as_ref(), simulator)?;
     world::link_if_selected(&root(), app_dir, &app_worlds, simulator, &out, &mut args)?;
@@ -1460,27 +1469,14 @@ fn build_at(
         ),
     ];
     publication::check_executable_markers(flavor, platform, &markers)?;
-    run("xcrun", &["strip".into(), executable.display().to_string()])?;
     let plist = own.named(publication::plist_for_app(
         &identifier,
         images,
         !app_worlds.is_empty(),
         multiple_scenes,
     ));
-    fs::write(bundle.join("Info.plist"), plist).map_err(|e| e.to_string())?;
-    if simulator {
-        run(
-            "/usr/bin/codesign",
-            &[
-                "--force".into(),
-                "--sign".into(),
-                "-".into(),
-                bundle.display().to_string(),
-            ],
-        )?;
-    }
-    Ok(Some(publication::record_product(
-        &out, bundle, executable, identifier,
+    Ok(Some(publication::finalize_bundle(
+        &out, bundle, executable, identifier, &plist, simulator,
     )?))
 }
 

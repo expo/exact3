@@ -95,6 +95,10 @@ where
     fn lifecycle_turns_from_mut(&mut self, from: u64) -> &mut [Turn] {
         self.turns_from_mut(from)
     }
+
+    fn apply_posted_viewport(&mut self, viewport: Viewport) -> Verdict {
+        self.resize_viewport_posted(viewport)
+    }
 }
 
 /// The dispatch and publication operations of a selected presenter.
@@ -174,6 +178,16 @@ impl<E: CoreLifecycle, P: LifecyclePublisher<E>> Lifecycle<E, P> {
             verdict,
         });
         verdict
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn is_suspended(&self) -> bool {
+        self.suspended()
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn mark_presented(&mut self) {
+        self.presented = true;
     }
 
     fn refuse_while_suspended(&mut self, session: u64, input: SessionInput) -> Verdict {

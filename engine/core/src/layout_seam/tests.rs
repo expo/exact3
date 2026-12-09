@@ -214,7 +214,7 @@ fn a_refused_turn_restores_the_kept_styles() {
                     .styles
                     .iter()
                     .zip(&kept)
-                    .all(|(a, b)| !a.0.identical(&b.0)));
+                    .all(|(a, b)| !a.style.0.identical(&b.style.0)));
                 if skip {
                     q.turn.session.scratch.journal.drop_style_records();
                 }
@@ -229,7 +229,7 @@ fn a_refused_turn_restores_the_kept_styles() {
         );
         let restored = s.layout.oldest == oldest
             && s.layout.styles.len() == kept.len()
-            && (s.layout.styles.iter().zip(&kept)).all(|(a, b)| a.0.identical(&b.0));
+            && (s.layout.styles.iter().zip(&kept)).all(|(a, b)| a.style.0.identical(&b.style.0));
         assert_eq!(restored, !skip);
         let like_first = s
             .turn(|t| t.layout_node("b", None, LayoutKind::Text, space, site(1024)))

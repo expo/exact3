@@ -1,4 +1,4 @@
-use super::super::{artifacts::Guard, commands_for, Dispatch};
+use super::super::{artifacts::Guard, commands_for, commands_in, Dispatch, Tier};
 use crate::{
     tests::Repo,
     units::{Platform, Units},
@@ -66,7 +66,7 @@ fn verifier_can_build_the_carrier_for_an_app_outside_the_checkout() {
         .position(|command| command.units.iter().any(|id| id == "session-verify-ignored"))
         .expect("the hourly verifier");
     assert!(layout.jobs[row].exclusive.iter().any(|r| r == "cache:carrier"));
-    assert!(layout.targets[row].is_some());
+    assert!(layout.first_target(row).is_some());
 
     let repo = Repo::new();
     let app = Repo::new();
@@ -118,8 +118,9 @@ fn cargo_output_selectors_used_by_hourly_rows_are_admitted() {
 
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let units = Units::load(workspace, None).unwrap();
+    // Every tier's rows, so a daily row's selectors are admitted too.
     let schedules = [Platform::Macos, Platform::Linux].map(|platform| {
-        let commands = commands_for(&units, platform);
+        let commands = commands_in(&units, platform, Tier::All);
         let layout = Dispatch::new(workspace, &units, &commands);
         (commands, layout)
     });
@@ -140,11 +141,6 @@ fn cargo_output_selectors_used_by_hourly_rows_are_admitted() {
     repo.write("override.toml", "[build]\ntarget-dir = 'other'\n");
     repo.write("target/toolchain-seeds/src/.keep", "");
     repo.write("target/linking-control/.keep", "");
-    repo.write("trials/vectors/.keep", "");
-    repo.write(
-        "trials/layout-protocol/.cargo/config.toml",
-        "[build]\ntarget-dir = '../../target/layout-protocol'\n",
-    );
     let cases: &[(&[&str], &str, i32)] = &[
         (
             &["android-tool-apk"],
@@ -317,21 +313,6 @@ fn cargo_output_selectors_used_by_hourly_rows_are_admitted() {
             125,
         ),
         (
-            &["engine-interim-linking-ignored"],
-            r#"cargo build --help --release --config 'profile.release.lto="fat"' --config 'profile.release.opt-level="z"' --config profile.release.strip=false --config profile.release.package.exact-kernel.opt-level=3"#,
-            0,
-        ),
-        (
-            &["engine-interim-linking-ignored"],
-            r#"cd target/linking-control && CARGO_TARGET_DIR="$EXACT_HOURLY_PRIVATE_TARGET" cargo build --help --release --config 'profile.release.lto="fat"'"#,
-            0,
-        ),
-        (
-            &["engine-interim-linking-ignored"],
-            r#"cd target/linking-control && CARGO_TARGET_DIR="$PWD/target" cargo build --help --release --config 'profile.release.lto="fat"'"#,
-            125,
-        ),
-        (
             &["copied/contract.toml#copy[10]"],
             "cargo test --help --locked --config profile.dev.package.exact-forma.opt-level=3",
             0,
@@ -406,16 +387,6 @@ fn cargo_output_selectors_used_by_hourly_rows_are_admitted() {
             r#"cargo build --help --locked --release --target-dir "$PWD/target" --config 'target.x86_64-unknown-linux-musl.linker="rust-lld"'"#,
             0,
         ),
-        (
-            &["vectors-trial", "cd-trials-vectors-bun-simulator-mjs"],
-            r#"cd trials/vectors && CARGO_TARGET_DIR="$PWD/target" cargo build --help --manifest-path "$PWD/Cargo.toml" --target-dir "$PWD/target""#,
-            0,
-        ),
-        (
-            &["layout-protocol-trial", "layout-protocol-trial-browser", "layout-protocol-author-trial"],
-            "cd trials/layout-protocol && cargo test --help --locked",
-            0,
-        ),
     ];
     // Each snapshot below is a copy of the one the tools publish for this checkout.
     let wrapper = published_wrapper(repo.directory.path());
@@ -440,7 +411,7 @@ fn cargo_output_selectors_used_by_hourly_rows_are_admitted() {
             let Some((command, job, target)) = schedules.iter().find_map(|(commands, layout)| {
                 let i =
                     commands.iter().position(|command| command.units.iter().any(|id| id == row))?;
-                Some((&commands[i], &layout.jobs[i], &layout.targets[i]))
+                Some((&commands[i], &layout.jobs[i], layout.first_target(i)))
             }) else {
                 failures.push((row, "missing hourly row".into()));
                 continue;
@@ -524,7 +495,7 @@ fn admitted_device_wrapper_is_the_wrapper_cargo_runs() {
         .position(|command| command.units.iter().any(|id| id == "android-tool-apk"))
         .expect("the Android APK row");
     let unit = super::super::unit_for(&units, &commands[row]).unwrap();
-    let target_name = layout.targets[row].as_ref().expect("a private target");
+    let target_name = layout.first_target(row).expect("a private target");
 
     let repo = Repo::new();
     let root = repo.directory.path().canonicalize().unwrap();
@@ -818,7 +789,8 @@ fn row_guard(repo: &Repo, row: &str, inherited: Option<&Path>) -> Guard {
 
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let units = Units::load(workspace, None).unwrap();
-    let commands = commands_for(&units, Platform::Macos);
+    let host = units.units.iter().find(|u| u.id == row).expect(row).hourly_host();
+    let commands = commands_in(&units, host, Tier::All);
     let layout = Dispatch::new(workspace, &units, &commands);
     let i = commands.iter().position(|c| c.units.iter().any(|id| id == row)).unwrap();
     let unit = unit_for(&units, &commands[i]).unwrap();
@@ -827,8 +799,8 @@ fn row_guard(repo: &Repo, row: &str, inherited: Option<&Path>) -> Guard {
     let mut guard = Guard::new(root, repo.cache.path(), declared, 1).unwrap();
     assert_eq!(guard.inherited_target, std::env::var_os("CARGO_TARGET_DIR"), "{row}");
     guard.inherited_target = inherited.map(Into::into);
-    assert_eq!(layout.targets[i].is_some(), row == "android-tool-apk", "{row}");
-    if let Some(target) = &layout.targets[i] {
+    assert_eq!(layout.first_target(i).is_some(), row == "android-tool-apk", "{row}");
+    if let Some(target) = &layout.first_target(i) {
         guard.own_target(&root.join("target/hourly").join(target));
     }
     guard.shared_build_directory = layout.jobs[i].exclusive.iter().any(|r| r == "build-directory");
@@ -1317,13 +1289,14 @@ fn builds_its_archive_with_the_device_recipe(row: &str, cache: &str, name: &str)
 
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let units = Units::load(workspace, None).unwrap();
-    let commands = commands_for(&units, Platform::Macos);
+    let host = units.units.iter().find(|u| u.id == row).expect(row).hourly_host();
+    let commands = commands_in(&units, host, Tier::All);
     let layout = Dispatch::new(workspace, &units, &commands);
     let i = commands.iter().position(|c| c.units.iter().any(|id| id == row)).expect(row);
     let declared_unit = unit_for(&units, &commands[i]).unwrap();
     assert!(declared_unit.exclusive.iter().any(|r| r == cache), "{row}");
     // The row owns a compiler directory, where `build_archive` builds the archive.
-    assert!(layout.targets[i].is_some(), "{row} owns no target");
+    assert!(layout.first_target(i).is_some(), "{row} owns no target");
 
     let repo = Repo::new();
     let root = repo.directory.path();
@@ -1346,7 +1319,7 @@ fn builds_its_archive_with_the_device_recipe(row: &str, cache: &str, name: &str)
         }
         let declared = unit.builds.is_some() && !artifacts::undeclared(&unit);
         let mut guard = Guard::new(root, repo.cache.path(), declared, 1).unwrap();
-        if let Some(target) = &layout.targets[i] {
+        if let Some(target) = &layout.first_target(i) {
             guard.own_target(&root.join("target/hourly").join(target));
         }
         guard.shared_build_directory = resources.iter().any(|r| r == "build-directory");

@@ -1,6 +1,6 @@
 use super::*;
-use exact_engine_api::{CapabilityInfo, Platform, Reply};
-use exact_engine_interim::{Compiled, Links};
+use exact_core_engine::Compiled;
+use exact_engine_api::{CapabilityInfo, Platform, Reply, DEFAULT_VIEWPORT};
 use exact_scene::Metrics;
 use std::path::Path;
 
@@ -21,7 +21,7 @@ impl Platform for Measure {
 fn boot() -> Session {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("replies.contract");
     let plan = Compiled::new(&fixture).unwrap().plan().encode();
-    let engine = exact_apple_images::captured::both::E::from_plan_inputs::<true>(
+    let engine = exact_apple_session::core_engine(
         &plan,
         SESSION,
         Box::new(Measure),
@@ -30,7 +30,6 @@ fn boot() -> Session {
             height: 844.,
             font: 17.,
         },
-        Links::ALL,
     )
     .unwrap();
     Session::prepared::<false>(engine).unwrap()
@@ -251,13 +250,7 @@ fn replacement_order<const SKIP_DRAIN: bool>(edits: usize) -> Result<(), String>
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/apple-list/app.contract");
     let plan = Compiled::new(&fixture).unwrap().plan().encode();
     let raw = resident_image_session(SESSION, || {
-        captured::both::E::from_plan_inputs::<true>(
-            &plan,
-            SESSION,
-            Box::new(Measure),
-            exact_engine_interim::DEFAULT_VIEWPORT,
-            Links::ALL,
-        )
+        exact_apple_session::core_engine(&plan, SESSION, Box::new(Measure), DEFAULT_VIEWPORT)
     })
     .unwrap();
     let _owner = ImageOwner(raw);
@@ -697,13 +690,7 @@ fn resident_alert_refuses_a_reopened_publication(restamp: bool) -> Result<(), &'
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/apple-alerts/app.contract");
         let plan = Compiled::new(&fixture).unwrap().plan().encode();
         let raw = resident_image_session(SESSION, || {
-            captured::both::E::from_plan_inputs::<false>(
-                &plan,
-                SESSION,
-                Box::new(Measure),
-                exact_engine_interim::DEFAULT_VIEWPORT,
-                Links::ALL,
-            )
+            exact_apple_session::core_engine(&plan, SESSION, Box::new(Measure), DEFAULT_VIEWPORT)
         })
         .unwrap();
         let owner = ImageOwner(raw);

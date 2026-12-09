@@ -530,6 +530,17 @@ fn check_union(
             if let Err(reason) = check_union_lines(&base, &main, &submitted, &output) {
                 refusals
                     .push(format!("merge-conflict: {path}: {reason}; repeat the edit atop main"));
+            } else if aliases.is_some_and(|p| p.0 == RECORD_PATHS.0)
+                && base != main
+                && base != submitted
+            {
+                for reason in crate::hourly::timings::concurrent_conflicts(
+                    &base, &main, &submitted, &output, path,
+                ) {
+                    refusals.push(format!(
+                        "merge-conflict: {path}: {reason}; repeat the edit atop main"
+                    ));
+                }
             }
         }
     }

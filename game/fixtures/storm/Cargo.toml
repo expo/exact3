@@ -1,0 +1,29 @@
+[package]
+name = "exact-game-storm"
+description = "Approaching Storm cinematic procedural 3D showcase exercising LLP 1228 opt-in rendering crates."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+exact-game-core.workspace = true
+exact-game-derive.workspace = true
+exact-game-3d.workspace = true
+exact-game-mesh-gen.workspace = true
+exact-game-post.workspace = true
+exact-game-sky.workspace = true
+exact-game-terrain.workspace = true
+exact-game-foliage.workspace = true
+exact-game-render-core.workspace = true
+exact-gpu-device.workspace = true
+
+[target.'cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))'.dependencies]
+exact-game-native.workspace = true
+
+[dev-dependencies]
+exact-game-bake.workspace = true
+exact-gpu-bake = { path = "../../../gpu/bake" }
+exact-gpu-manifest.workspace = true
+exact-gpu-wgpu.workspace = true
+naga.workspace = true
+pollster.workspace = true

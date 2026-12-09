@@ -6,6 +6,10 @@ import android.graphics.Insets;
 import android.os.Build;
 import android.os.SystemClock;
 import android.util.Log;
+import android.content.Context;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.Surface;
@@ -17,10 +21,16 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 
 /**
- * Embedded Vulkan SurfaceView host for a Contract HUD Activity (LLP 1221.000 D4.3).
- * Meets libexact_surface.so strictly across the compiled .so / JNI boundary.
+ * Embedded Vulkan SurfaceView host for a Contract HUD Activity (LLP 1221.000 D4.3,
+ * LLP 1225.004 D1/D4). Meets libexact_surface.so strictly across JNI and serializes
+ * native handle access against teardown.
  */
 public final class ExactWorldSurface implements SurfaceHolder.Callback {
+    public static final int POST_ACCEPTED = 0;
+    public static final int POST_FULL = 1;
+    public static final int POST_OVERSIZED = 2;
+    public static final int POST_CLOSED = 3;
+
     public interface Listener {
         void onReady();
         void onFailure(String message);
@@ -42,7 +52,7 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback {
 
     private static native long nativeOpen(
             ExactWorldSurface host, String game, AssetManager assets, String filesDir);
-    private static native boolean nativePostMessage(long handle, String text);
+    private static native int nativePostMessage(long handle, String text);
     private static native void nativeSurfaceCreated(long handle, long holder, Surface surface);
     private static native void nativeSurfaceChanged(
             long handle, long holder, int format, int width, int height, float density);
@@ -58,41 +68,66 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback {
     private static native void nativeTrimMemory(long handle, int level);
     private static native boolean nativeTouch(long handle, MotionEvent event);
     private static native boolean nativeKey(long handle, KeyEvent event);
+    private static native boolean nativeGenericMotion(long handle, MotionEvent event);
+    private static native int nativeTakeHaptics(
+            long handle, byte[] kinds, float[] intensities, float[] sharpnesses);
+
+    private static final int MAX_PENDING_HAPTICS = 32;
+    private static final byte HAPTIC_IMPACT_LIGHT = 0;
+    private static final byte HAPTIC_IMPACT_MEDIUM = 1;
+    private static final byte HAPTIC_IMPACT_HEAVY = 2;
+    private static final byte HAPTIC_SELECTION = 3;
+    private static final byte HAPTIC_NOTIFY_SUCCESS = 4;
+    private static final byte HAPTIC_NOTIFY_WARNING = 5;
+    private static final byte HAPTIC_NOTIFY_ERROR = 6;
 
     private final Activity activity;
     private final Listener listener;
+    private final Object handleLock = new Object();
     private final Map<SurfaceHolder, Long> holders = new IdentityHashMap<>();
     private long nextHolder = 0;
     private long handle = 0;
     private volatile boolean ready = false;
+    private boolean terminalFailureReported = false;
     private volatile long lastSurfaceDestroyMs = -1;
     private SurfaceView view;
+    private final byte[] hapticKinds = new byte[MAX_PENDING_HAPTICS];
+    private final float[] hapticIntensities = new float[MAX_PENDING_HAPTICS];
+    private final float[] hapticSharpnesses = new float[MAX_PENDING_HAPTICS];
 
     public ExactWorldSurface(Activity activity, String game, Listener listener) {
         this.activity = activity;
         this.listener = listener;
         ensureLibrary();
-        this.handle = nativeOpen(
-                this, game, activity.getAssets(), activity.getFilesDir().getAbsolutePath());
+        synchronized (handleLock) {
+            this.handle = nativeOpen(
+                    this, game, activity.getAssets(), activity.getFilesDir().getAbsolutePath());
+        }
     }
 
     public SurfaceView attachTo(FrameLayout parent) {
         view = new SurfaceView(activity);
         view.getHolder().addCallback(this);
-        view.setOnTouchListener((surface, event) -> ready && handle != 0 && nativeTouch(handle, event));
+        view.setOnTouchListener((surface, event) -> {
+            synchronized (handleLock) {
+                return ready && handle != 0 && nativeTouch(handle, event);
+            }
+        });
         if (Build.VERSION.SDK_INT >= 30) {
             view.setOnApplyWindowInsetsListener((surface, insets) -> {
-                if (handle != 0) {
-                    try {
-                        nativeInsets(
-                                handle,
-                                insets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()),
-                                insets.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars()),
-                                insets.getInsetsIgnoringVisibility(WindowInsets.Type.captionBar()),
-                                insets.getInsetsIgnoringVisibility(WindowInsets.Type.displayCutout()),
-                                density());
-                    } catch (IllegalStateException refused) {
-                        Log.w("ExactWorldSurface", refused.getMessage());
+                synchronized (handleLock) {
+                    if (handle != 0) {
+                        try {
+                            nativeInsets(
+                                    handle,
+                                    insets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()),
+                                    insets.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars()),
+                                    insets.getInsetsIgnoringVisibility(WindowInsets.Type.captionBar()),
+                                    insets.getInsetsIgnoringVisibility(WindowInsets.Type.displayCutout()),
+                                    density());
+                        } catch (IllegalStateException refused) {
+                            Log.w("ExactWorldSurface", refused.getMessage());
+                        }
                     }
                 }
                 return insets;
@@ -107,8 +142,16 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback {
         return view;
     }
 
-    public boolean postMessage(String text) {
-        return handle != 0 && text != null && nativePostMessage(handle, text);
+    public int postMessage(String text) {
+        if (text == null) {
+            return POST_OVERSIZED;
+        }
+        synchronized (handleLock) {
+            if (handle == 0) {
+                return POST_CLOSED;
+            }
+            return nativePostMessage(handle, text);
+        }
     }
 
     public long getLastSurfaceDestroyMs() {
@@ -117,11 +160,14 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback {
 
     private void onNativeStatus(String failure) {
         activity.getMainExecutor().execute(() -> {
-            if (activity.isDestroyed() || activity.isFinishing()) return;
-            ready = failure == null;
-            if (ready) {
+            if (failure == null) {
+                if (activity.isDestroyed() || activity.isFinishing()) return;
+                ready = true;
                 listener.onReady();
             } else {
+                ready = false;
+                if (terminalFailureReported) return;
+                terminalFailureReported = true;
                 Log.e("ExactWorldSurface", "world refusal: " + failure);
                 listener.onFailure(failure);
             }
@@ -134,53 +180,125 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback {
         }
     }
 
+    private void onNativeHapticsAvailable() {
+        activity.getMainExecutor().execute(this::drainHaptics);
+    }
+
+    private void drainHaptics() {
+        int count;
+        synchronized (handleLock) {
+            if (handle == 0 || !ready) return;
+            count = nativeTakeHaptics(handle, hapticKinds, hapticIntensities, hapticSharpnesses);
+        }
+        if (count <= 0) return;
+        SurfaceView target = view;
+        for (int i = 0; i < count; i++) {
+            dispatchHaptic(target, hapticKinds[i], hapticIntensities[i]);
+        }
+    }
+
+    private void dispatchHaptic(SurfaceView target, byte kind, float intensity) {
+        if (target != null) {
+            int constant;
+            switch (kind) {
+                case HAPTIC_SELECTION:
+                    constant = HapticFeedbackConstants.CLOCK_TICK;
+                    break;
+                case HAPTIC_IMPACT_HEAVY:
+                    constant = HapticFeedbackConstants.LONG_PRESS;
+                    break;
+                case HAPTIC_NOTIFY_SUCCESS:
+                    constant = Build.VERSION.SDK_INT >= 30
+                            ? HapticFeedbackConstants.CONFIRM
+                            : HapticFeedbackConstants.VIRTUAL_KEY;
+                    break;
+                case HAPTIC_NOTIFY_WARNING:
+                case HAPTIC_NOTIFY_ERROR:
+                    constant = Build.VERSION.SDK_INT >= 30
+                            ? HapticFeedbackConstants.REJECT
+                            : HapticFeedbackConstants.LONG_PRESS;
+                    break;
+                case HAPTIC_IMPACT_MEDIUM:
+                case HAPTIC_IMPACT_LIGHT:
+                default:
+                    constant = HapticFeedbackConstants.KEYBOARD_TAP;
+                    break;
+            }
+            if (target.performHapticFeedback(constant)) {
+                return;
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 26) {
+            Vibrator vibrator = (Vibrator) activity.getSystemService(Context.VIBRATOR_SERVICE);
+            if (vibrator != null && vibrator.hasVibrator()) {
+                long ms = kind == HAPTIC_IMPACT_HEAVY ? 28L : (kind == HAPTIC_SELECTION ? 10L : 18L);
+                int amp = Math.max(1, Math.min(255, Math.round(Math.max(0.15f, Math.min(1.0f, intensity)) * 255.0f)));
+                vibrator.vibrate(VibrationEffect.createOneShot(ms, amp));
+            }
+        }
+    }
+
     private float density() {
         return activity.getResources().getDisplayMetrics().density;
     }
 
     @Override public void surfaceCreated(SurfaceHolder holder) {
-        if (handle == 0 || holders.containsKey(holder)) return;
-        long token = ++nextHolder;
-        holders.put(holder, token);
-        nativeSurfaceCreated(handle, token, holder.getSurface());
+        synchronized (handleLock) {
+            if (handle == 0 || holders.containsKey(holder)) return;
+            long token = ++nextHolder;
+            holders.put(holder, token);
+            nativeSurfaceCreated(handle, token, holder.getSurface());
+        }
     }
 
     @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
-        Long token = holders.get(holder);
-        try {
-            if (handle != 0 && token != null) {
-                nativeSurfaceChanged(handle, token, format, width, height, density());
+        synchronized (handleLock) {
+            Long token = holders.get(holder);
+            try {
+                if (handle != 0 && token != null) {
+                    nativeSurfaceChanged(handle, token, format, width, height, density());
+                }
+            } catch (IllegalStateException refused) {
+                Log.w("ExactWorldSurface", refused.getMessage());
             }
-        } catch (IllegalStateException refused) {
-            Log.w("ExactWorldSurface", refused.getMessage());
         }
     }
 
     @Override public void surfaceDestroyed(SurfaceHolder holder) {
-        Long token = holders.remove(holder);
-        if (handle != 0 && token != null) {
-            long startNs = SystemClock.elapsedRealtimeNanos();
-            handle = nativeSurfaceDestroyed(handle, token);
-            long elapsedMs = (SystemClock.elapsedRealtimeNanos() - startNs) / 1_000_000L;
-            lastSurfaceDestroyMs = elapsedMs;
-            Log.i("ExactWorldSurface", "surfaceDestroyed pause_ms=" + elapsedMs);
+        synchronized (handleLock) {
+            Long token = holders.remove(holder);
+            if (handle != 0 && token != null) {
+                long startNs = SystemClock.elapsedRealtimeNanos();
+                handle = nativeSurfaceDestroyed(handle, token);
+                long elapsedMs = (SystemClock.elapsedRealtimeNanos() - startNs) / 1_000_000L;
+                lastSurfaceDestroyMs = elapsedMs;
+                Log.i("ExactWorldSurface", "surfaceDestroyed pause_ms=" + elapsedMs);
+            }
         }
     }
 
     public void onStart() {
-        if (handle != 0) nativeStart(handle);
+        synchronized (handleLock) {
+            if (handle != 0) nativeStart(handle);
+        }
     }
 
     public void onStop() {
-        if (handle != 0) nativeStop(handle);
+        synchronized (handleLock) {
+            if (handle != 0) nativeStop(handle);
+        }
     }
 
     public void onPause() {
-        if (handle != 0) nativePause(handle);
+        synchronized (handleLock) {
+            if (handle != 0) nativePause(handle);
+        }
     }
 
     public void onResume() {
-        if (handle != 0) nativeResume(handle);
+        synchronized (handleLock) {
+            if (handle != 0) nativeResume(handle);
+        }
     }
 
     public void onDestroy() {
@@ -188,18 +306,32 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback {
             view.setOnApplyWindowInsetsListener(null);
             view.setOnTouchListener(null);
         }
-        if (handle != 0) handle = nativeDestroy(handle);
+        synchronized (handleLock) {
+            if (handle != 0) handle = nativeDestroy(handle);
+        }
     }
 
     public void onWindowFocusChanged(boolean focused) {
-        if (handle != 0) nativeWindowFocus(handle, focused);
+        synchronized (handleLock) {
+            if (handle != 0) nativeWindowFocus(handle, focused);
+        }
     }
 
     public void onTrimMemory(int level) {
-        if (handle != 0) nativeTrimMemory(handle, level);
+        synchronized (handleLock) {
+            if (handle != 0) nativeTrimMemory(handle, level);
+        }
     }
 
     public boolean dispatchKeyEvent(KeyEvent event) {
-        return ready && handle != 0 && nativeKey(handle, event);
+        synchronized (handleLock) {
+            return ready && handle != 0 && nativeKey(handle, event);
+        }
+    }
+
+    public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        synchronized (handleLock) {
+            return ready && handle != 0 && nativeGenericMotion(handle, event);
+        }
     }
 }

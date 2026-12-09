@@ -94,6 +94,7 @@ pub(super) fn derive_order<const DATA: bool>(
                 | Opcode::PendingResource
                 | Opcode::FailedResource
                 | Opcode::FailureResource
+                | Opcode::CurrentResource
                     if DATA =>
                 {
                     n + s.operand as usize
@@ -228,6 +229,7 @@ mod domain {
                         | Opcode::FailedResource
                         | Opcode::ResourcePhase
                         | Opcode::LoadResourceCurrent
+                        | Opcode::CurrentResource
                         | Opcode::PendingMutation
                         | Opcode::FailedMutation
                         | Opcode::MutationPhase

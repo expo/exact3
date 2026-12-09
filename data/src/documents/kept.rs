@@ -261,6 +261,25 @@ fn record(v: &Value) -> Option<Record> {
 /// Write the set: a new file, flushed to disk, renamed over the old, so a
 /// crash leaves one or the other.
 fn save(store: &Store) -> std::io::Result<()> {
+    publish(store, flush_folder).map_err(|(Unsaved::Before(e) | Unsaved::After(e))| e)
+}
+
+/// Where [`publish`] failed: before the new set replaced the old, which is
+/// still the one on disk; or after, flushing the folder, when the new set is
+/// the one on disk but a crash could bring the old one back.
+enum Unsaved {
+    Before(std::io::Error),
+    After(std::io::Error),
+}
+
+/// The rename is the folder's change: flushed too, or a crash could bring
+/// back the set before it, and its counter.
+fn flush_folder(folder: &Path) -> std::io::Result<()> {
+    std::fs::File::open(folder)?.sync_all()
+}
+
+/// [`save`], flushing the folder with `flush` once the new set is in place.
+fn publish(store: &Store, flush: impl FnOnce(&Path) -> std::io::Result<()>) -> Result<(), Unsaved> {
     let documents: Vec<Value> = store
         .records
         .iter()
@@ -273,19 +292,18 @@ fn save(store: &Store) -> std::io::Result<()> {
         })
         .collect();
     let text = json!({ "version": 1, "next": store.next, "documents": documents }).to_string();
-    let parent = store
-        .file
-        .parent()
-        .ok_or(std::io::ErrorKind::InvalidInput)?;
-    let staged = parent.join(format!(".kept-{}", std::process::id()));
-    std::fs::create_dir_all(parent)?;
-    let mut file = std::fs::File::create(&staged)?;
-    std::io::Write::write_all(&mut file, text.as_bytes())?;
-    file.sync_all()?;
-    std::fs::rename(&staged, &store.file)?;
-    // The rename is the folder's change: flushed too, or a crash could
-    // bring back the set before it, and its counter.
-    std::fs::File::open(parent)?.sync_all()
+    let parent = (store.file.parent())
+        .ok_or_else(|| Unsaved::Before(std::io::ErrorKind::InvalidInput.into()))?;
+    let replace = || {
+        let staged = parent.join(format!(".kept-{}", std::process::id()));
+        std::fs::create_dir_all(parent)?;
+        let mut file = std::fs::File::create(&staged)?;
+        std::io::Write::write_all(&mut file, text.as_bytes())?;
+        file.sync_all()?;
+        std::fs::rename(&staged, &store.file)
+    };
+    replace().map_err(Unsaved::Before)?;
+    flush(parent).map_err(Unsaved::After)
 }
 
 fn kind(folder: bool) -> &'static str {
@@ -492,31 +510,65 @@ pub fn list(owner: u64) -> Option<Value> {
     ))
 }
 
+/// Why [`forget`] forgot nothing.
+#[derive(Debug)]
+pub enum ForgetError {
+    /// The path names no document the app keeps.
+    NotKept,
+    /// The set without the document could not be saved, and the error is
+    /// the operating system's. If the new set never replaced the old, the
+    /// document is still kept, on disk and in this process. If it did, and
+    /// only flushing the folder that holds it failed, the document is
+    /// forgotten, on disk and in this process, as after a save, but a crash
+    /// before the folder reaches the disk could bring it back.
+    Save(std::io::Error),
+}
+
+impl std::fmt::Display for ForgetError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ForgetError::NotKept => f.write_str("not a document this app keeps"),
+            ForgetError::Save(e) => write!(f, "the kept documents could not be saved ({e})"),
+        }
+    }
+}
+
+impl std::error::Error for ForgetError {}
+
 /// `storage.fs.forgetDocument(path)` (D5): the app's own removal of a kept
 /// document. The host hears it ([`on_forgotten`]) and takes it off the
 /// platform's list; a session reading it keeps it until the app quits.
-pub fn forget(owner: u64, path: &str) -> std::io::Result<()> {
-    let gone = || {
-        std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            format!("{path} is not a document this app keeps"),
-        )
-    };
-    let n = super::number(path).ok_or_else(gone)?;
+pub fn forget(owner: u64, path: &str) -> Result<(), ForgetError> {
+    forget_flushing(owner, path, flush_folder)
+}
+
+/// [`forget`], flushing the set's folder with `flush`.
+fn forget_flushing(
+    owner: u64,
+    path: &str,
+    flush: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<(), ForgetError> {
+    let n = super::number(path).ok_or(ForgetError::NotKept)?;
     let mut all = stores();
-    let (_, store) = store_of(&mut all, owner).ok_or_else(gone)?;
+    let (_, store) = store_of(&mut all, owner).ok_or(ForgetError::NotKept)?;
     let at = store
         .records
         .iter()
         .position(|r| {
             format!("{PREFIX}{}/{}", r.n, r.name) == path.trim_end_matches('/') && r.n == n
         })
-        .ok_or_else(gone)?;
+        .ok_or(ForgetError::NotKept)?;
     let r = store.records.remove(at);
-    if let Err(e) = save(store) {
-        store.records.insert(at, r);
-        return Err(e);
-    }
+    let unflushed = match publish(store, flush) {
+        Ok(()) => None,
+        Err(Unsaved::Before(e)) => {
+            // Not written is not forgotten: the set on disk still holds it.
+            store.records.insert(at, r);
+            return Err(ForgetError::Save(e));
+        }
+        // In place is forgotten, here as on disk; the error still says so.
+        Err(Unsaved::After(e)) => Some(e),
+    };
     let listeners = announce(store);
     drop(all);
     told(listeners);
@@ -524,7 +576,7 @@ pub fn forget(owner: u64, path: &str) -> std::io::Result<()> {
     if let Some(hook) = hook {
         hook(r.identity, &r.path);
     }
-    Ok(())
+    unflushed.map_or(Ok(()), |e| Err(ForgetError::Save(e)))
 }
 
 /// Where the host takes a document the app forgot off the platform's list:

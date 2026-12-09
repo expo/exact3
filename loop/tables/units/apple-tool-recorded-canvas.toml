@@ -7,6 +7,7 @@ builds = "Builds the fixture drawer roster and selected resident Canvas archive.
 exclusive = ["build-directory", "simulator", "cache:carrier"]
 
 gate = false
+daily = true
 platform = "macos"
 
 package = "exact-apple-tool"

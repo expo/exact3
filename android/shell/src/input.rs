@@ -31,6 +31,44 @@ impl PointerSample {
     pub fn points(&self) -> [f32; 2] {
         [self.x_px / self.density, self.y_px / self.density]
     }
+
+    /// The sample in points, projected in `f32` as the adapter hands it to the
+    /// world and widened to `f64` for overflow-free ranking.
+    fn points_f64(&self) -> [f64; 2] {
+        self.points().map(f64::from)
+    }
+}
+
+/// A world coordinate in sixty-fourths of a point, a half toward positive
+/// infinity as the game session rounds it, or `None` outside `i32`.
+fn units(points: f64) -> Option<i64> {
+    let v = points * 64.0;
+    let units = v.floor() + f64::from(u8::from(v - v.floor() >= 0.5));
+    (f64::from(i32::MIN)..=f64::from(i32::MAX))
+        .contains(&units)
+        .then_some(units as i64)
+}
+
+/// Whether `a` lies strictly farther than `b` from `anchor`, all in points: in
+/// the world's sixty-fourths of a point while every coordinate fits an `i32`,
+/// so two samples the world rounds alike tie, and else by `f64::hypot`, which
+/// does not overflow on finite coordinates.
+pub fn strays_farther(anchor: [f32; 2], a: [f32; 2], b: [f32; 2]) -> bool {
+    let wide = |p: [f32; 2]| p.map(f64::from);
+    farther_f64(wide(anchor), wide(a), wide(b))
+}
+
+fn farther_f64(anchor: [f64; 2], a: [f64; 2], b: [f64; 2]) -> bool {
+    let quantized = |p: [f64; 2]| Some([units(p[0])?, units(p[1])?]);
+    if let (Some(o), Some(a), Some(b)) = (quantized(anchor), quantized(a), quantized(b)) {
+        let reach = |p: [i64; 2]| {
+            let [dx, dy] = [0, 1].map(|i| i128::from(p[i] - o[i]));
+            dx * dx + dy * dy
+        };
+        return reach(a) > reach(b);
+    }
+    let reach = |p: [f64; 2]| (p[0] - anchor[0]).hypot(p[1] - anchor[1]);
+    reach(a) > reach(b)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,10 +82,32 @@ pub struct KeySample {
     pub repeat_count: i32,
 }
 
+/// Gamepad button press/release decoded from an Android controller `AKeyEvent`
+/// (`LLP 1226.002 D3`). `button` indexes canonical `GamepadButton` (`0..=16`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PadButtonSample {
+    pub device: i32,
+    pub button: u8,
+    pub down: bool,
+    pub at_ns: u64,
+}
+
+/// Gamepad axis sample decoded from an Android `AINPUT_SOURCE_JOYSTICK` `AMotionEvent`
+/// (`LLP 1226.002 D3`). `axis` indexes canonical `GamepadAxis` (`0..=5`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PadAxisSample {
+    pub device: i32,
+    pub axis: u8,
+    pub value: f32,
+    pub at_ns: u64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Input {
     Pointer(PointerSample),
     Key(KeySample),
+    PadButton(PadButtonSample),
+    PadAxis(PadAxisSample),
     Cancel {
         at_ns: u64,
     },
@@ -134,10 +194,12 @@ struct PendingMove {
     next: Option<usize>,
 }
 
-// Each ID has its own slot. Links keep the order of the last admitted samples.
+// Each ID has two slots: its latest sample, and an earlier one farther from
+// where the contact went down, so a run that strays and returns keeps how far
+// it went. Links keep the order the kept samples were admitted in.
 #[derive(Clone, Default)]
 struct Moves {
-    slots: [Option<PendingMove>; POINTER_IDS],
+    slots: [[Option<PendingMove>; POINTER_IDS]; 2],
     tail: Option<usize>,
     len: usize,
     #[cfg(test)]
@@ -146,13 +208,44 @@ struct Moves {
     visits: Arc<std::sync::atomic::AtomicUsize>,
 }
 
+/// What a contact's next move does to its pending moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Slot {
+    /// It has none: the move takes a slot.
+    First,
+    /// Its latest is farther and none is kept: the latest stays as its
+    /// farthest, and the move takes a slot.
+    Keep,
+    /// The move replaces its latest.
+    Replace,
+    /// The move is as far as its kept farthest and replaces both, freeing a slot.
+    Merge,
+}
+
 impl Moves {
-    fn link_slot(&mut self, id: usize) -> &mut Option<PendingMove> {
+    fn entry(&self, slot: usize) -> Option<PendingMove> {
+        self.slots[slot / POINTER_IDS][slot % POINTER_IDS]
+    }
+
+    fn link_slot(&mut self, slot: usize) -> &mut Option<PendingMove> {
         #[cfg(test)]
         {
             self.link_slots += 1;
         }
-        &mut self.slots[id]
+        &mut self.slots[slot / POINTER_IDS][slot % POINTER_IDS]
+    }
+
+    fn relocate(&mut self, from: usize, to: usize) {
+        let entry = self.link_slot(from).take().unwrap();
+        if let Some(previous) = entry.previous {
+            self.link_slot(previous).as_mut().unwrap().next = Some(to);
+        }
+        if let Some(next) = entry.next {
+            self.link_slot(next).as_mut().unwrap().previous = Some(to);
+        } else {
+            self.tail = Some(to);
+        }
+        *self.link_slot(to) = Some(entry);
     }
 
     fn unlink(&mut self, entry: PendingMove) {
@@ -166,12 +259,21 @@ impl Moves {
         }
     }
 
-    fn append(&mut self, id: usize, sample: PointerSample) {
-        if let Some(previous) = self.slots[id] {
-            self.unlink(previous);
-        } else {
-            self.len += 1;
+    fn append(&mut self, id: usize, sample: PointerSample, slot: Slot) {
+        match slot {
+            Slot::First => {}
+            Slot::Keep => self.relocate(id, id + POINTER_IDS),
+            Slot::Replace | Slot::Merge => {
+                self.unlink(self.slots[0][id].unwrap());
+                self.len -= 1;
+            }
         }
+        if slot == Slot::Merge {
+            let kept = self.slots[1][id].take().unwrap();
+            self.unlink(kept);
+            self.len -= 1;
+        }
+        self.len += 1;
         let previous = self.tail.replace(id);
         if let Some(tail) = previous {
             self.link_slot(tail).as_mut().unwrap().next = Some(id);
@@ -184,8 +286,8 @@ impl Moves {
     }
 
     fn newest_first(&self) -> impl Iterator<Item = Input> + '_ {
-        let records = std::iter::successors(self.tail.and_then(|id| self.slots[id]), |entry| {
-            entry.previous.and_then(|id| self.slots[id])
+        let records = std::iter::successors(self.tail.and_then(|slot| self.entry(slot)), |entry| {
+            entry.previous.and_then(|slot| self.entry(slot))
         })
         .map(|entry| Input::Pointer(entry.sample));
         #[cfg(test)]
@@ -201,6 +303,8 @@ pub(crate) struct Inputs {
     overflow_loss: Option<Input>,
     moves: Arc<Moves>,
     pointers: [Option<PointerSample>; POINTER_IDS],
+    /// Where each held contact went down, in points.
+    anchors: [[f64; 2]; POINTER_IDS],
     held_pointers: usize,
     keys: Arc<HashMap<KeyContact, i32>>,
     focused: bool,
@@ -212,6 +316,22 @@ pub(crate) struct Inputs {
     pub(crate) projection_checks: usize,
     #[cfg(test)]
     pub(crate) pointer_index_checks: usize,
+    #[cfg(test)]
+    pub(crate) move_seed: Option<MoveSeed>,
+}
+
+/// Seeded failures of pending-move accounting.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MoveSeed {
+    /// A return move finding no slot is refused, not put in place of its
+    /// contact's latest.
+    RefuseFullReturn,
+    /// A batch counts no slot its merging contacts free.
+    NoMergeCredit,
+    /// A batch gives slots in its own order, so a move keeping its contact's
+    /// latest can take the slot a first move needs.
+    BatchOrder,
 }
 
 pub(crate) struct ClaimedInputs {
@@ -262,7 +382,30 @@ impl Inputs {
     // Reserve releases for held contacts and keep ordinary input below the
     // focus-loss place.
     fn room(&self, slots: usize) -> bool {
-        self.len() + self.held_pointers + self.keys.len() + slots <= INPUT_CAPACITY
+        slots <= self.spare()
+    }
+
+    fn spare(&self) -> usize {
+        INPUT_CAPACITY.saturating_sub(self.len() + self.held_pointers + self.keys.len())
+    }
+
+    /// Fits a move that would take a slot into `spare`. A move that would keep
+    /// its contact's latest as the farthest and finds no slot replaces that
+    /// latest instead, so the latest is never lost; a contact's first pending
+    /// move without one is refused.
+    fn fit(&self, slot: Slot, spare: &mut usize) -> Option<Slot> {
+        if !matches!(slot, Slot::First | Slot::Keep) {
+            return Some(slot);
+        }
+        if *spare != 0 {
+            *spare -= 1;
+            return Some(slot);
+        }
+        #[cfg(test)]
+        if self.move_seed == Some(MoveSeed::RefuseFullReturn) {
+            return None;
+        }
+        (slot == Slot::Keep).then_some(Slot::Replace)
     }
 
     fn take_moves(&mut self) -> Option<Arc<Moves>> {
@@ -319,6 +462,22 @@ impl Inputs {
         match input {
             Input::Pointer(sample) => self.post_pointer(sample, Self::held_pointer),
             Input::Key(sample) => self.post_key(sample),
+            Input::PadButton(sample) => {
+                if self.room(1) {
+                    self.push(Input::PadButton(sample));
+                    Queued
+                } else {
+                    Refused
+                }
+            }
+            Input::PadAxis(sample) => {
+                if sample.value.is_finite() && self.room(1) {
+                    self.push(Input::PadAxis(sample));
+                    Queued
+                } else {
+                    Refused
+                }
+            }
             Input::Cancel { at_ns } if self.held_pointers != 0 => {
                 self.cancel_pointers(at_ns);
                 if fresh {
@@ -367,7 +526,6 @@ impl Inputs {
             return Posted::Refused;
         }
         let mut planned = Vec::with_capacity(samples.len().min(POINTER_IDS));
-        let mut new_slots = 0;
         let mut seen = 0u32;
         for &sample in samples {
             let sample = PointerSample {
@@ -388,16 +546,38 @@ impl Inputs {
             if !self.projectable(sample) {
                 return Posted::Refused;
             }
-            if let Some(new_slot) = self.move_slot(id, sample) {
-                planned.push((id, sample));
-                new_slots += usize::from(new_slot);
+            if let Some(slot) = self.move_slot(id, sample) {
+                planned.push((id, sample, slot));
             }
         }
-        if planned.is_empty() || !self.room(new_slots) {
+        // Contacts that merge free their slots for the batch's others, and a
+        // first move, which has no latest to replace, is given a slot before a
+        // move that would keep its contact's latest.
+        let merges = planned.iter().filter(|(.., s)| *s == Slot::Merge).count();
+        #[cfg(test)]
+        let merges = merges * usize::from(self.move_seed != Some(MoveSeed::NoMergeCredit));
+        let mut spare = self.spare() + merges;
+        let passes: &[Option<bool>] = &[Some(true), Some(false)];
+        #[cfg(test)]
+        let passes: &[Option<bool>] = match self.move_seed {
+            Some(MoveSeed::BatchOrder) => &[None],
+            _ => passes,
+        };
+        for &pass in passes {
+            for (_, _, slot) in &mut planned {
+                if pass.is_none_or(|first| (*slot == Slot::First) == first) {
+                    let Some(fitted) = self.fit(*slot, &mut spare) else {
+                        return Posted::Refused;
+                    };
+                    *slot = fitted;
+                }
+            }
+        }
+        if planned.is_empty() {
             return Posted::Refused;
         }
-        for (id, sample) in planned {
-            self.record_move(id, sample);
+        for (id, sample, slot) in planned {
+            self.record_move(id, sample, slot);
         }
         Posted::Queued
     }
@@ -451,24 +631,35 @@ impl Inputs {
             && sample.points().into_iter().all(f32::is_finite)
     }
 
-    // Some(true) needs a new slot; Some(false) replaces an existing sample.
-    fn move_slot(&mut self, id: usize, sample: PointerSample) -> Option<bool> {
+    // What the move does to the ID's pending moves, or `None` when it adds
+    // nothing. One check reads the ID's two slots and its anchor.
+    fn move_slot(&mut self, id: usize, sample: PointerSample) -> Option<Slot> {
         #[cfg(test)]
         {
             self.pointer_index_checks += 1;
         }
-        if let Some(old) = self.moves.slots[id] {
-            #[cfg(test)]
-            {
-                self.move_sample_checks += 1;
-            }
-            return (sample.at_ns >= old.sample.at_ns && sample != old.sample).then_some(false);
+        let Some(old) = self.moves.slots[0][id] else {
+            return Some(Slot::First);
+        };
+        #[cfg(test)]
+        {
+            self.move_sample_checks += 1;
         }
-        Some(true)
+        if sample.at_ns < old.sample.at_ns || sample == old.sample {
+            return None;
+        }
+        let farther = |a: &PointerSample, b: &PointerSample| {
+            farther_f64(self.anchors[id], a.points_f64(), b.points_f64())
+        };
+        Some(match self.moves.slots[1][id] {
+            None if farther(&old.sample, &sample) => Slot::Keep,
+            Some(kept) if !farther(&kept.sample, &sample) => Slot::Merge,
+            _ => Slot::Replace,
+        })
     }
 
-    fn record_move(&mut self, id: usize, sample: PointerSample) {
-        Arc::make_mut(&mut self.moves).append(id, sample);
+    fn record_move(&mut self, id: usize, sample: PointerSample, slot: Slot) {
+        Arc::make_mut(&mut self.moves).append(id, sample, slot);
         self.pointers[id] = Some(sample);
     }
 
@@ -502,6 +693,7 @@ impl Inputs {
         match sample.phase {
             Phase::Down if held.is_none() && self.room(2) => {
                 self.pointers[id] = Some(sample);
+                self.anchors[id] = sample.points_f64();
                 self.held_pointers += 1;
             }
             Phase::Up | Phase::Cancel if held.is_some() => {
@@ -509,13 +701,14 @@ impl Inputs {
                 self.held_pointers -= 1;
             }
             Phase::Move if held.is_some() => {
-                let Some(new_slot) = self.move_slot(id, sample) else {
+                let mut spare = self.spare();
+                let Some(slot) = self
+                    .move_slot(id, sample)
+                    .and_then(|slot| self.fit(slot, &mut spare))
+                else {
                     return Refused;
                 };
-                if new_slot && !self.room(1) {
-                    return Refused;
-                }
-                self.record_move(id, sample);
+                self.record_move(id, sample, slot);
                 return Queued;
             }
             _ if canceled => return CanceledPrevious,

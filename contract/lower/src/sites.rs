@@ -223,10 +223,32 @@ impl Sites {
     }
 
     pub(crate) fn region(&mut self, tag: u32, span: Span, active: Option<u32>) {
-        self.regions
-            .push(self.region_tags.get(&tag).copied().or(active).unwrap_or(0));
+        self.regions.push(
+            active
+                .or_else(|| self.region_tags.get(&tag).copied())
+                .unwrap_or(0),
+        );
         let end = self.extents.get(&span).copied().unwrap_or(span);
         self.region_spans.push((span, end));
+    }
+
+    /// Every plan region has its declaring instance and span, in plan order.
+    /// A region lowered without its site shifts every later region's owner
+    /// onto the wrong declaration, so the map is refused instead.
+    pub(crate) fn check_regions(&self, regions: usize, at: Span) -> Result<(), crate::LowerError> {
+        if self.regions.len() == regions && self.region_spans.len() == regions {
+            return Ok(());
+        }
+        Err(crate::LowerError {
+            id: "lower-region-sites",
+            message: format!(
+                "the plan has {regions} regions but lowering recorded {} region owners and {} \
+                 region spans; record `Sites::region` beside each region the lowering creates",
+                self.regions.len(),
+                self.region_spans.len()
+            ),
+            span: at,
+        })
     }
 
     /// The declarations' sites from the expansion; nodes are pushed as the
@@ -350,3 +372,7 @@ pub(crate) fn style_rows(bindings: &[BindingsRow], origins: &[Origin]) -> Vec<(S
         .filter_map(|(b, o)| StyleId::from_bit(b.id as u32).map(|row| (row, o.clone())))
         .collect()
 }
+
+#[cfg(test)]
+#[path = "sites/region_tests.rs"]
+mod region_tests;

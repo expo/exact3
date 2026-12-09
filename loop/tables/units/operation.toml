@@ -1,8 +1,8 @@
-check = "cargo test -p exact-operation -p exact-operation-web"
+check = "cargo test -p exact-operation"
 measured_ms = 3620
 budget_ms = 7300
 readings_ms = [3536, 3487, 3477, 3590, 3620]
 gate = false
 package = "exact-operation"
-paths = ["store/operation-web"]
-reason = "Check the declared operation form, its bounded interpreter and the Notes replace against independent rules, and the web module's value records natively."
+paths = ["."]
+reason = "Check the declared operation form, its bounded interpreter and the Notes replace against independent rules."

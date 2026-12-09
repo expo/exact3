@@ -75,6 +75,7 @@ pub(crate) struct List {
     /// The last accepted host position. A keyed edit can correct the anchor
     /// before the host reports another position.
     observed_offset: f64,
+    start_armed: bool,
     edge_armed: bool,
     /// A mounted row was rendered again since its height was last measured: the extent
     /// the list holds may be stale until a report measures it.
@@ -520,6 +521,7 @@ impl List {
             port: None,
             offset: 0.,
             observed_offset: 0.,
+            start_armed: true,
             edge_armed: true,
             remeasure: false,
             mounts: Default::default(),

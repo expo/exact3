@@ -4,7 +4,8 @@
 
 use super::*;
 use exact_core_plan::{
-    CollectionPort, HeldBarrierCompletion, ReconcileCapability, ReconcileVerdict, MAX_CLOCK,
+    ActionHook, CollectionPort, HeldBarrierCompletion, ReconcileCapability, ReconcileVerdict,
+    MAX_CLOCK,
 };
 use exact_plan::Value;
 use std::cell::RefCell;
@@ -19,21 +20,45 @@ impl CoreEngine {
         id: u64,
         host: HostInputs,
     ) -> Result<Self, String> {
-        use exact_core_plan::{tabs, TABS};
-        let plan = plan.into_plan();
+        Self::new_origin(plan, id, host, true)
+    }
+
+    /// Open a dynamic [`CoreEngine`] for an origin-collection or development host,
+    /// admitting image nodes (including synthesized tab chrome) and optional account sources.
+    #[cfg(not(exact_core_product))]
+    pub fn new_origin(
+        plan: impl IntoPlan,
+        id: u64,
+        host: HostInputs,
+        accounts: bool,
+    ) -> Result<Self, String> {
+        use exact_core_plan::{tabs, IMAGES, TABS};
+        let (plan, origin) = uses::expand(plan.into_plan());
         let base = exact_core_link::dynamic(host.column);
         static ACCOUNT_SOURCES: exact_core_plan::SourceLinks = exact_core_plan::SOURCES
             .with_viewport()
             .with_host_facts()
             .with_members()
             .with_accounts();
-        let property_mask = base.property_mask & !TABS | tabs(&plan);
+        let property_mask = (base.property_mask & !TABS) | tabs(&plan) | IMAGES;
         let links = Links {
-            data: Some(&ACCOUNT_SOURCES),
+            data: if accounts {
+                Some(&ACCOUNT_SOURCES)
+            } else {
+                base.data
+            },
+            theme: Some(exact_core_plan::FULL_THEME),
             property_mask,
             ..base
         };
-        Self::selected(plan, id, host, links)
+        let mut engine = Self::selected(plan, id, host, links)?;
+        engine.origin = origin;
+        Ok(engine)
+    }
+
+    /// Whether `plan` declares any app source rows needing a call carrier.
+    pub fn has_app_sources(plan: &Plan) -> bool {
+        exact_core_plan::has_app_sources(plan)
     }
 }
 
@@ -52,14 +77,31 @@ where
         self.session.is_some()
     }
 
-    /// The decoded plan this engine runs.
+    /// The decoded plan this engine runs (authored plan when shared components were expanded).
     pub fn plan(&self) -> &Plan {
-        &self.plan
+        self.origin.as_ref().map_or(&self.plan, |o| &o.authored)
+    }
+
+    /// Names of app sources declared on this plan that need a host call carrier.
+    pub fn own_app_sources(&self) -> Vec<String> {
+        exact_core_plan::app_sources(&self.plan)
     }
 
     /// Current committed elapsed session clock in milliseconds.
     pub fn now_ms(&self) -> f64 {
         self.session.as_ref().map_or(0., Session::now)
+    }
+
+    /// Set the initial elapsed session clock reading applied when `open()` boots.
+    pub fn set_boot_clock(&mut self, start_ms: f64) {
+        self.boot_clock = start_ms;
+    }
+
+    /// Lend a live elapsed-time sampler without enabling captured-clock arrival settlement
+    /// (origin hosts manage timer cutoffs explicitly via `clock_to` or `Event::Clock`).
+    pub fn lend_uncaptured_clock(&mut self, clock: Box<dyn FnMut() -> f64>) -> Verdict {
+        self.clock_arm.uncaptured_live = true;
+        self.lend_clock(clock)
     }
 
     /// Current wall-clock host facts (`epoch_at_zero`, `utc_offset`), if configured.
@@ -68,6 +110,13 @@ where
             .as_deref()
             .or_else(|| self.session.as_ref().and_then(Session::host_facts))
             .map_or((0., 0.), |f| (f.epoch_at_zero, f.utc_offset))
+    }
+
+    /// Install or clear a marked-action hook on the open session (used by `exact-engine-origin`).
+    pub fn set_action_hook(&mut self, hook: Option<Rc<RefCell<dyn ActionHook>>>) {
+        if let Some(session) = self.session.as_mut() {
+            session.set_action_hook(hook);
+        }
     }
 
     /// Install or clear a first-class origin collection port on the open session (`LLP 1228.001` D2).
@@ -168,6 +217,48 @@ where
         }
     }
 
+    /// Snapshot root-relative laid-out border-box frames for mounted nodes carrying `id="..."`,
+    /// so `measure(id)` / `frame(id)` read the current scene's geometry during action dispatch.
+    pub(super) fn sync_geometry_frames(&mut self) {
+        let (Some(projection), Some(session)) = (self.last.as_ref(), self.session.as_mut()) else {
+            return;
+        };
+        let mut origins = alloc::collections::BTreeMap::new();
+        let mut frames = alloc::collections::BTreeMap::new();
+        let reader = session.reader();
+        for item in &projection.tables.items {
+            if let Some(slot) = self.numbers.resolve(&reader, item.node.node) {
+                if let Some(row) = reader.get(slot) {
+                    let parent = row
+                        .layout
+                        .and_then(|l| l.parent)
+                        .and_then(|p| origins.get(&p).copied())
+                        .unwrap_or((0.0, 0.0));
+                    let abs_x = parent.0 + item.node.x as f64;
+                    let abs_y = parent.1 + item.node.y as f64;
+                    origins.insert(slot, (abs_x, abs_y));
+                    if let Ok(Some(id)) = row
+                        .properties
+                        .owned(exact_core::scene_delta::StringProperty::Id)
+                    {
+                        if !id.is_empty() {
+                            frames.insert(
+                                id,
+                                [
+                                    abs_x,
+                                    abs_y,
+                                    item.node.width as f64,
+                                    item.node.height as f64,
+                                ],
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        session.set_geometry_frames(frames);
+    }
+
     /// Enable account mode on the open session and return its 32-hex-digit header seal.
     pub fn enable_accounts(&mut self) -> Option<String> {
         self.session.as_mut()?.enable_accounts()
@@ -181,6 +272,11 @@ where
     /// Read a root slot's committed value by its declared Contract name.
     pub fn slot_by_name(&self, name: &str) -> Option<&Value> {
         self.session.as_ref()?.slot_by_name(name)
+    }
+
+    /// Read a root derive's committed value by its declared Contract name.
+    pub fn derive_by_name(&self, name: &str) -> Option<&Value> {
+        self.session.as_ref()?.derive_by_name(name)
     }
 
     /// Read a scalar resource's settled value by its declared Contract name.
@@ -331,16 +427,25 @@ where
     pub fn type_from_host(&mut self, test_id: &str, text: String) -> Result<Option<bool>, Verdict> {
         self.drain();
         let session = self.session.as_ref().ok_or(Verdict::Ended)?;
-        let Some(slot) = session.target(test_id) else {
+        let eligible = |slot: exact_core::SlotId| {
+            let (exact_scene::Kind::Field, site) = self.sites.site(session.core(), slot)? else {
+                return None;
+            };
+            let node = session.reader().number(slot)?;
+            (!self.covers(slot, node)).then_some((slot, site, node))
+        };
+        let mut chosen = session.target(test_id).and_then(eligible);
+        if chosen.is_none() {
+            session.for_each_test_identifier(|slot, name| {
+                if chosen.is_none() && name == test_id {
+                    chosen = eligible(slot);
+                }
+            });
+        }
+        let Some((slot, site, node)) = chosen else {
             return Ok(None);
         };
-        let Some((exact_scene::Kind::Field, site)) = self.sites.site(session.core(), slot) else {
-            return Ok(None);
-        };
-        let Some(node) = session.reader().number(slot) else {
-            return Ok(None);
-        };
-        let secure = input::is_secure_control(self.sites.control(site));
+        let secure = self.is_secure_slot(session, slot, site);
         let queued = self.post(Event::Text { node, text });
         let verdict = if queued == Verdict::Queued {
             self.run()
@@ -351,6 +456,293 @@ where
             Ok(Some(secure))
         } else {
             Err(verdict)
+        }
+    }
+
+    /// Return all currently mounted scrollable (`List` or `ScrollView`) host node IDs in preorder.
+    pub fn scrollable(&self) -> Vec<u32> {
+        let Some(session) = self.session.as_ref() else {
+            return Vec::new();
+        };
+        let core = session.core();
+        let reader = session.reader();
+        let mut stack: Vec<_> = self.sites.roots.iter().copied().rev().collect();
+        let mut out = Vec::new();
+        while let Some(slot) = stack.pop() {
+            let is_scroll = self
+                .sites
+                .site(core, slot)
+                .filter(|(_, s)| s.declaration != exact_core_plan::lists::VIEW)
+                .is_some_and(|(_, s)| {
+                    let kind = self.plan.node(exact_plan::NodesId(s.declaration)).node_type;
+                    kind == exact_core_plan::vocab::NodeType::List as u8
+                        || kind == exact_core_plan::vocab::NodeType::ScrollView as u8
+                });
+            if is_scroll {
+                if let Some(host_id) = reader.number(slot) {
+                    out.push(host_id);
+                }
+            }
+            let order = reader.child_order(slot);
+            for i in (0..order.len()).rev() {
+                if let Some(child) = order.get(i) {
+                    stack.push(child);
+                }
+            }
+        }
+        out
+    }
+
+    /// Return all currently mounted image (`NodeType::Image`) host node IDs in preorder.
+    pub fn image_nodes(&self) -> Vec<u32> {
+        let Some(session) = self.session.as_ref() else {
+            return Vec::new();
+        };
+        let core = session.core();
+        let reader = session.reader();
+        let mut stack: Vec<_> = self.sites.roots.iter().copied().rev().collect();
+        let mut out = Vec::new();
+        while let Some(slot) = stack.pop() {
+            let is_image = self
+                .sites
+                .site(core, slot)
+                .filter(|(_, s)| s.declaration != exact_core_plan::lists::VIEW)
+                .is_some_and(|(_, s)| {
+                    self.plan.node(exact_plan::NodesId(s.declaration)).node_type
+                        == exact_core_plan::vocab::NodeType::Image as u8
+                });
+            if is_image {
+                if let Some(host_id) = reader.number(slot) {
+                    out.push(host_id);
+                }
+            }
+            let order = reader.child_order(slot);
+            for i in (0..order.len()).rev() {
+                if let Some(child) = order.get(i) {
+                    stack.push(child);
+                }
+            }
+        }
+        out
+    }
+
+    /// Replay a journaled event (preserving admitted observation generation mapping when active).
+    #[doc(hidden)]
+    pub fn replay_journal_event(
+        &mut self,
+        event: Event,
+        arrival: Option<Arrival>,
+        admitted_observation: bool,
+    ) -> Verdict {
+        #[cfg(exact_native)]
+        let (event, original_generation) = {
+            let mut event = event;
+            let generation = match &mut event {
+                Event::Observed { record, .. } if admitted_observation => Some(core::mem::replace(
+                    &mut record.generation,
+                    self.scene.snapshot().header.generation,
+                )),
+                _ => None,
+            };
+            (event, generation)
+        };
+        #[cfg(not(exact_native))]
+        let _ = admitted_observation;
+        let from = self.next_turn_index();
+        let verdict = self.replay_event(event, arrival);
+        #[cfg(exact_native)]
+        if let Some(generation) = original_generation {
+            for turn in self.turns_from_mut(from) {
+                if let Cause::Event(Event::Observed { record, .. }) = &mut turn.cause {
+                    record.generation = generation;
+                }
+            }
+        }
+        #[cfg(not(exact_native))]
+        let _ = from;
+        verdict
+    }
+
+    /// The scene document generation currently bound to this engine's publisher.
+    #[doc(hidden)]
+    pub fn scene_generation(&self) -> u32 {
+        self.generation
+    }
+
+    /// Preserve a session's scene document generation across journal replay before any
+    /// revision is published on the fresh engine.
+    #[doc(hidden)]
+    pub fn restore_scene_generation(&mut self, generation: u32) {
+        if generation == 0 {
+            return;
+        }
+        self.generation = generation;
+        #[cfg(not(exact_native))]
+        self.scene.set_generation(generation);
+        #[cfg(exact_native)]
+        if let Ok(scene) = Scene::new(self.scene.session(), generation) {
+            self.scene = scene;
+        }
+    }
+
+    /// Finalize journal replay, discarding any uncommitted dialog presentation state.
+    #[doc(hidden)]
+    pub fn finish_journal_replay(&mut self) -> bool {
+        #[cfg(exact_native)]
+        {
+            if self.dialogs.discard_replay() {
+                if let Ok(fresh) = self
+                    .receiver
+                    .epoch
+                    .construction(self.scene.session())
+                    .stamp
+                    .scene_generation()
+                {
+                    self.generation = fresh;
+                    if let Ok(scene) = Scene::new(self.scene.session(), fresh) {
+                        self.scene = scene;
+                    }
+                }
+                return true;
+            }
+            return false;
+        }
+        #[cfg(not(exact_native))]
+        false
+    }
+
+    /// Install the delivered plan's development site table; release products omit this call.
+    pub fn development_sites(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let encoded = self.plan().encode();
+        let table = sites::DevelopmentSites::read(bytes, &encoded)?;
+        self.development_sites = Some(table);
+        #[cfg(all(feature = "development", not(exact_core_product)))]
+        self.install_dev_table(bytes, &encoded)?;
+        Ok(())
+    }
+
+    /// Visit each live node's `(slot, host_id, test_id)` when the session or epoch moved past
+    /// `since`, returning the new `(session_id, epoch)`.
+    pub fn test_identifiers(
+        &self,
+        since: Option<(u64, u64)>,
+        mut f: impl FnMut(u32, u32, &str),
+    ) -> Option<(u64, u64)> {
+        let session = self.session.as_ref()?;
+        let reader = session.reader();
+        let state = (self.scene.session(), reader.epoch());
+        if since == Some(state) {
+            return None;
+        }
+        session.for_each_test_identifier(|id, name| {
+            if let Some(number) = reader.number(id) {
+                f(id.slot, number, name);
+            }
+        });
+        Some(state)
+    }
+
+    /// Whether a text edit for this displayed field target is waiting in the input queue.
+    pub fn field_edit_queued(&self, target: Target) -> bool {
+        let live_matches = || {
+            self.session.as_ref().is_none_or(|session| {
+                self.numbers
+                    .resolve(&session.reader(), target.node)
+                    .is_none_or(|id| id.generation == target.generation)
+            })
+        };
+        self.queue.iter().any(|item| match &item.event {
+            Event::Shown {
+                generation, input, ..
+            } => matches!(
+                input.as_ref(),
+                Event::Text { node, .. } if *node == target.node && *generation == target.generation
+            ),
+            Event::Text { node, .. } => *node == target.node && live_matches(),
+            Event::Observed { record, .. } => {
+                record.node == target.node
+                    && record.node_generation == target.generation
+                    && matches!(
+                        exact_scene::Observed::of(record.kind),
+                        Some(exact_scene::Observed::Value | exact_scene::Observed::Composition)
+                    )
+            }
+            _ => false,
+        })
+    }
+
+    /// Post a field value or composition observation with capture-time privacy policy.
+    #[cfg(exact_native)]
+    pub fn post_observation(&mut self, input: ShownInput) -> Verdict {
+        let (event, secure) = input.into_parts();
+        let is_field = matches!(
+            &event,
+            Event::Observed { record, .. }
+                if matches!(
+                    exact_scene::Observed::of(record.kind),
+                    Some(exact_scene::Observed::Composition | exact_scene::Observed::Value)
+                )
+        );
+        if !is_field {
+            return Verdict::AppRefused;
+        }
+        self.push_input(event, secure, false, None, clock_arm::PostedOrder::Arrival)
+    }
+
+    /// Kept turn records starting at `from` or the oldest record still kept.
+    pub fn call_turn_heads(&self, from: u64) -> impl Iterator<Item = &Turn> + '_ {
+        self.call_turns(from)
+    }
+
+    /// Kept turn records starting at `from` or the oldest record still kept.
+    pub fn call_turns(&self, from: u64) -> impl Iterator<Item = &Turn> + '_ {
+        let offset = usize::try_from(from.saturating_sub(self.forgotten)).unwrap_or(usize::MAX);
+        self.turns.get(offset..).unwrap_or_default().iter()
+    }
+
+    /// The newest kept turn record, if any.
+    pub fn latest_turn(&self) -> Option<&Turn> {
+        self.turns.last()
+    }
+
+    /// Why an app-call reply to `ticket` was refused when its payload failed type checks.
+    pub fn call_refusal(&self, ticket: Ticket) -> Option<&str> {
+        self.call_refusals.get(&ticket).map(String::as_str)
+    }
+
+    /// Take the app-call ticket lookup counter (and arm the history-scan seed if requested).
+    pub fn take_ticket_visits(&self, seed_scan: bool) -> usize {
+        self.keep_finished.set(seed_scan);
+        self.ticket_visits.take()
+    }
+
+    /// Record the host window's dark appearance preference for Canvas 2D draws.
+    pub fn set_platform_dark(&mut self, dark: bool) -> bool {
+        let changed = self.platform_dark != dark;
+        self.platform_dark = dark;
+        changed
+    }
+
+    /// Current host window dark appearance preference.
+    pub fn platform_dark(&self) -> bool {
+        self.platform_dark
+    }
+
+    /// Record an external delivery verdict (such as a Canvas 2D draw reply) in the turn log.
+    pub fn record_external_delivery(&mut self, ticket: Ticket, verdict: Verdict) -> Verdict {
+        self.record(Cause::Deliver(ticket), verdict, Vec::new());
+        verdict
+    }
+
+    /// Drain all currently queued events (used by wrapper engines that drain before sync).
+    pub fn take_posted_events(&mut self) -> Vec<Event> {
+        self.queue.drain(..).map(|item| item.event).collect()
+    }
+
+    /// Restore drained events back onto the input queue.
+    pub fn restore_posted_events(&mut self, events: Vec<Event>) {
+        for event in events {
+            let _ = self.enqueue(event, false, false);
         }
     }
 }

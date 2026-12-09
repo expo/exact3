@@ -14,23 +14,23 @@ contract-lower = { path = "../contract/lower" }
 contract-syntax = { path = "../contract/syntax" }
 exact-diag = { path = "../diag" }
 exact-forma = { path = "../forma" }
-exact-engine-api = { path = "../engine/api" }
-exact-engine-calls = { path = "../engine/calls" }
+exact-engine-api = { path = "../engine/api", features = ["kernel"] }
 exact-engine-carrier = { path = "../engine/carrier" }
-exact-engine-interim = { path = "../engine/interim", features = ["state-schema"] }
 exact-kernel = { path = "../kernel" }
 exact-location = { path = "../location" }
 exact-plan = { path = "../plan" }
 exact-runner = { path = "../runner", features = ["observe"] }
 exact-op = { path = "../cli/op" }
-exact-scene = { path = "../scene" }
+exact-scene = { path = "../scene", features = ["kernel"] }
 exact-session-api = { path = "api" }
 exact-session-host = { path = "host" }
 exact-studio = { path = "../studio" }
 exact-collection-api = { path = "../store/collection-api" }
 exact-collection-door = { path = "../engine/api/collections" }
-exact-engine-origin = { path = "../engine/interim/origin" }
-exact-engine-origin-development = { path = "../engine/interim/origin/development" }
+exact-core-engine = { path = "../engine/core-engine", features = ["development", "state-schema"] }
+exact-core-plan = { path = "../engine/core-plan" }
+exact-engine-origin = { path = "../engine/origin", features = ["state-schema"] }
+exact-engine-origin-development = { path = "../engine/origin/development" }
 exact-partition-writer = { path = "../engine/partition-writer" }
 exact-origin-start = { path = "../engine/origin-start" }
 exact-store-api = { path = "../store/api" }

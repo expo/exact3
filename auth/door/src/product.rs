@@ -5,9 +5,7 @@
 //! selected it. No other product links this crate (P9).
 use crate::{AccountDoor, Directories, DoorConfig, Opener, SharedStore};
 use exact_engine_api::{Platform, Viewport};
-use exact_engine_calls::AccountSources;
-use exact_engine_interim::{Calling, Links};
-use exact_engine_origin::{Collecting, Origin, OriginSource};
+use exact_engine_origin::{Collecting, Origin};
 use exact_runner::runner::Draws;
 use exact_secrets::LeasedBackend;
 use exact_store_api::StoreDirectory;
@@ -16,8 +14,6 @@ use std::{rc::Rc, sync::Arc};
 /// What an account product's build selects for its engine.
 #[derive(Clone)]
 pub struct Product {
-    /// The engine links generated from the admitted plan.
-    pub links: Links,
     /// The session number every engine opens on.
     pub session: u64,
     pub viewport: Viewport,
@@ -28,8 +24,7 @@ pub struct Product {
 }
 
 impl Product {
-    /// The product's engine: the account sources over the selected collection, with the
-    /// product's links.
+    /// The product's engine: the account sources over the selected collection.
     pub fn opener(self) -> Opener {
         Rc::new(move |selection, launched| {
             let draw = self.draw.clone();
@@ -38,15 +33,9 @@ impl Product {
                 epoch: launched.epoch,
                 draws: Draws::Live(Box::new(move || draw())),
             };
-            let (session, viewport, links) = (self.session, self.viewport, self.links);
+            let (session, viewport) = (self.session, self.viewport);
             let platform = (self.platform)();
-            let inner = |plan: exact_plan::Plan, _: &_| {
-                let plan = plan.encode();
-                Calling::<OriginSource<AccountSources>>::from_plan_inputs::<true>(
-                    &plan, session, platform, viewport, links,
-                )
-            };
-            Collecting::opened_with_application(selection, session, viewport, origin, inner)
+            Collecting::opened_with_accounts(selection, session, platform, viewport, origin)
         })
     }
 }

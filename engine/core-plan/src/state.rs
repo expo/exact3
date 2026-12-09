@@ -97,12 +97,15 @@ struct State {
     settled_guard_resources: BTreeSet<usize>,
     open_modals: Vec<String>,
     commands: Vec<(String, Vec<Value>)>,
+    validate_dialog_commands: bool,
     last_turn_reset: bool,
     timers: Vec<timers::TimerSlot>,
     split_geometry: Option<exact_core_eval::routes::ViewportGeometry>,
     split_saved_styles: BTreeMap<SlotId, [Option<exact_core::style_ir::StyleOperand>; 6]>,
     live_times: Option<Box<crate::live_time::LiveTimes>>,
     collection_port: Option<alloc::rc::Rc<core::cell::RefCell<dyn hooks::CollectionPort>>>,
+    #[cfg(not(exact_core_no_std))]
+    action_hook: Option<alloc::rc::Rc<core::cell::RefCell<dyn hooks::ActionHook>>>,
     pending_reconcile: Option<Box<hooks::PendingReconcile>>,
     next_collection_turn: u64,
     next_reconcile_cap: u64,
@@ -113,6 +116,12 @@ struct State {
     held_barrier_completions: Vec<hooks::HeldBarrierCompletion>,
     /// Product-linked PIC component frame arena (`None` on root-only plans; `0` symbols linked under P9).
     frames: Option<(crate::FrameLinks, Box<dyn core::any::Any>)>,
+    #[cfg(not(exact_core_no_std))]
+    geometry_frames: BTreeMap<String, [f64; 4]>,
+    #[cfg(not(exact_core_no_std))]
+    running_action: core::cell::Cell<Option<u32>>,
+    #[cfg(not(exact_core_no_std))]
+    last_write_pcs: core::cell::RefCell<Vec<(SlotsId, u64)>>,
 }
 impl State {
     fn columns<const SELECT: u32>(&self) -> Option<&'static crate::ColumnLink> {
@@ -597,7 +606,10 @@ impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
     ) -> Result<Session<DATA, SELECT>, String> {
         let (p, links, used) = (&*self.plan, self.links, &self.used);
         launchable(now_ms, links)?;
-        let inputs = id.into();
+        #[allow(unused_mut)]
+        let mut inputs = id.into();
+        #[cfg(exact_tier2_text)]
+        let override_driver = inputs.driver_instance.take();
         let points = inputs
             .viewport_points
             .unwrap_or([space.width as f32 / 64., space.height as f32 / 64.]);
@@ -622,7 +634,11 @@ impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
         if let Some(enable) = links.styles.and_then(|unit| unit.insets) {
             enable(core, insets);
         }
-        let driver = if let Some(factory) = links.layout {
+        #[cfg(not(exact_tier2_text))]
+        let override_driver: Option<Box<dyn exact_core::layout_seam::LayoutDriver>> = None;
+        let driver = if let Some(driver) = override_driver {
+            Some(driver)
+        } else if let Some(factory) = links.layout {
             let driver = match links.styles.and_then(|unit| unit.grid) {
                 Some(grid) => (grid.configure)(p, factory)?,
                 None => factory(),

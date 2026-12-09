@@ -35,6 +35,7 @@ A merge queue is the only writer to `main`. Do not push to `main`.
 - **No process-wide mutable state** (P12). Everything mutable hangs off a session.
 - **Keep W1 seeded failures out of production host code.** Put new seeded failures in tests, boundary doubles, or out-of-band source/input mutations; do not add runtime `seeded(...)` branches to production Swift.
 - **No new unattached subsystems.** Join new crates to the root workspace; `Cargo.toml`'s `exclude` list is capped.
+- **Author app logic on the `Contract → .ts → Rust` ladder** (LLP 1208, LLP 1208.000, LLP 1208.001, LLP 1229 D2). Declare UI, schemas, queries, and closed synced writes in Contract; write ordinary app logic in TypeScript (`.ts`, compiled to `.ibc` on `ibex3` for mobile hot reload and OTA, and plain ESM on the web); drop to custom Rust only when Contract declared operations and `.ts` cannot express the work well (deterministic games in `game/`, zero-GC 120 Hz sims/physics, SIMD/bit-exact codecs, OS/native bindings, or Rust crates). Native `.ibx.ts` / AOT compilation with `.ibc` fallback remains deferred post-Beta and post-`LLP 1208` S2 (`LLP 1208.000`, `LLP 1208.001`).
 - **Kill only processes you started,** by the PID you recorded.
 - **Add no apparatus** (scripts, checks, services) unless a person asks for it.
 

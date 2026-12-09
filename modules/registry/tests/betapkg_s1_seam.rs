@@ -107,18 +107,32 @@ fn cases() -> Vec<String> {
     lines
 }
 
-/// Builds the Rust sanitizer as a static library in this workspace's target directory.
+/// Builds the Rust sanitizer as a static library in this test's own target directory, and
+/// returns the archive Cargo reports.
 fn rust_static_library() -> PathBuf {
-    let target_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).parent().unwrap();
+    let target_dir = scratch().join("target");
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-    run(Command::new(cargo)
+    let out = run(Command::new(cargo)
         .args(["rustc", "--locked", "--lib", "-p", "exact-pkg-clipboard"])
         .args(["--crate-type", "staticlib", "--target-dir"])
-        .arg(target_dir)
+        .arg(&target_dir)
+        .arg("--message-format=json-render-diagnostics")
         .env("CARGO_INCREMENTAL", "0"));
-    let lib = target_dir.join("debug/libexact_pkg_clipboard.a");
+    let lib = reported_archive(&String::from_utf8_lossy(&out.stdout), "exact_pkg_clipboard")
+        .expect("Cargo reports the exact-pkg-clipboard static library");
     assert!(lib.is_file(), "{} was not built", lib.display());
     lib
+}
+
+/// The `.a` file Cargo's messages report for the library target `name`.
+fn reported_archive(messages: &str, name: &str) -> Option<PathBuf> {
+    messages
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Json>(line).ok())
+        .filter(|row| row["reason"] == "compiler-artifact" && row["target"]["name"] == name)
+        .flat_map(|row| row["filenames"].as_array().cloned().unwrap_or_default())
+        .filter_map(|file| file.as_str().map(PathBuf::from))
+        .find(|file| file.extension().is_some_and(|ext| ext == "a"))
 }
 
 /// Emits the `ExactModules` runtime as a static library and module into `out`.

@@ -1,9 +1,0 @@
-check = "cargo test -p exact-sync-conformance"
-measured_ms = 9563
-budget_ms = 19200
-readings_ms = [9431, 9474, 9563, 9483, 9499]
-gate = false
-package = "exact-sync-conformance"
-paths = ["sync/reference/src/lib.rs"]
-block_on_dependency_change = true
-reason = "The conformance check holds its control server to the reference at three limits values, holds every server to five histories written by hand, refuses twenty-one changed servers its build script makes from the reference's source, and reads the workspace for a dependency on sync/."

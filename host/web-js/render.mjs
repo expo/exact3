@@ -13,10 +13,12 @@ import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync, mkdirSync, statSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
+import { lookup } from 'node:dns/promises';
 import vm from 'node:vm';
 import { brotliCompressSync, createBrotliCompress, constants } from 'node:zlib';
 import { createDocument } from './dom.js';
 import { cachingFetch, directives, FRESH } from './http-cache.mjs';
+import { renderFetch } from './pinned-fetch.mjs';
 import { canonical } from './route-pattern.js';
 import { select, tokens } from './page-style.mjs';
 import { buildPageFiles, writeCrawlerFiles } from '../web/crawl.mjs';
@@ -153,9 +155,27 @@ export function deferredAnswers(hash) {
 /** `/.exact/checkpoint/<hash>.json`'s hash, or null. */
 export const deferredPath = path => /^\/\.exact\/checkpoint\/([0-9a-f]{32})\.json$/.exec(path)?.[1] ?? null;
 
+/** A render's page at `location`: a path with its query, or an absolute HTTP(S) URL, parsed once. Only a complete URL
+ * from the embedder names the page's origin (`url`, the render's `document.URL`, against which a relative fetch
+ * resolves, admission.js `fetchURL`); a request target, even one that begins with two slashes, gives only its path
+ * and query. `location` is the realm's `location`, its origin the page's, so a host asset's fetch is the page's own. */
+export function pageAt(location) {
+  const explicit = URL.canParse(location) ? new URL(location) : null;
+  if (explicit && explicit.protocol !== 'http:' && explicit.protocol !== 'https:')
+    throw new TypeError(`a render takes a page path or an absolute HTTP(S) URL, not ${explicit.protocol}`);
+  // (joined to the stand-in origin, never parsed as a reference: `//evil.test/live` is that path, not host `evil.test`)
+  const page = explicit ?? new URL(`http://render.invalid${location.startsWith('/') ? '' : '/'}${location}`);
+  const at = new URL(`${explicit ? explicit.origin : 'http://render.invalid'}${page.pathname}${page.search}`);
+  return { url: explicit ? at.href : undefined, location: { pathname: at.pathname, search: at.search, href: at.href, origin: at.origin } };
+}
+/** The addresses `host` resolves to here: admission.js checks them before it sends, and the request connects to them
+ * and to no other (pinned-fetch.mjs). */
+export const resolveHost = host => lookup(host, { all: true, verbatim: true }).then(list => list.map(a => a.address));
 /** `read(path)`: a file of the build by its path in it, the bytes (`sitePages` binds it to one generation); `generation`:
- * the generation each composed head names in its base (generations.mjs `withGenerationBase`). */
-export function renderer(dist, { closed = false, read = path => readFileSync(resolve(dist, path)), generation = null } = {}) {
+ * the generation each composed head names in its base (generations.mjs `withGenerationBase`); `addresses(host)`: the
+ * addresses a fetch's host resolves to (`resolveHost`); `connect(input, init)`: a request as it goes out, to the
+ * addresses its admission checked where `init` names them (pinned-fetch.mjs `renderFetch`). */
+export function renderer(dist, { closed = false, read = path => readFileSync(resolve(dist, path)), generation = null, addresses = resolveHost, connect = renderFetch } = {}) {
   const script = new vm.Script(read('.gen/server.js').toString('utf8'), { filename: 'server.js' });
   const entryUrl = pathToFileURL(resolve(dist, 'app.js')).href;
   let shell;
@@ -164,8 +184,9 @@ export function renderer(dist, { closed = false, read = path => readFileSync(res
   // A dist file once; a wasm compiled once, instantiated per render.
   const cache = new Map();
   const files = p => { let v = cache.get(p); if (!v) { v = read(p.replace(/^\.?\//, '')); if (p.endsWith('.wasm')) v = new WebAssembly.Module(v); cache.set(p, v); } return v; };
-  // Every render's fetches share one HTTP cache, for as long as each answer's headers allow (http-cache.mjs).
-  const fetched = closed ? () => Promise.reject(new Error('network data is unavailable during Markdown compilation')) : cachingFetch(fetch);
+  // Every render's fetches share one HTTP cache, for as long as each answer's headers allow (http-cache.mjs), in front
+  // of a request connected to the addresses its admission checked (pinned-fetch.mjs).
+  const fetched = closed ? () => Promise.reject(new Error('network data is unavailable during Markdown compilation')) : cachingFetch(connect);
   const name = unesc(/<title>([^<]*)<\/title>/.exec(shell)?.[1] ?? '');
   // The head's fields a crawler reads after the title and viewport, as page.rs `page_head` writes them.
   const crawled = (out, location) => {
@@ -296,6 +317,8 @@ export function renderer(dist, { closed = false, read = path => readFileSync(res
       __exactMarkdownBuilt: JSON.parse(builtMarkdown(shell, seen)),
     }, { codeGeneration: { strings: false } });
     ctx.globalThis = ctx; ctx.self = ctx;
+    // (read once by admission.js as it loads; never replaced by the realm's code)
+    Object.defineProperty(ctx, '__exactAddresses', { value: addresses, writable: false, configurable: false, enumerable: false });
     if (!process.listeners('unhandledRejection').includes(unhandledRejection)) process.on('unhandledRejection', unhandledRejection);
     for (const prototype of realmPrototypes.runInContext(ctx)) rejectionOwners.set(prototype, failedCallback);
     utcIntl.runInContext(ctx);
@@ -313,11 +336,12 @@ export function renderer(dist, { closed = false, read = path => readFileSync(res
   };
   /** Begin at the page's boot state; `finish` settles its data and composes the document. */
   async function begin(location, viewport = PAGE) {
-    const url = new URL(location, 'http://render.invalid');
+    const page = pageAt(location), url = page.location;
     const made = ahead ?? realm();
     ahead = null;
     const { ctx, read } = made;
-    Object.assign(made.location, { pathname: url.pathname, search: url.search, href: url.href });
+    Object.assign(made.location, url);
+    ctx.document.URL = page.url;
     Object.assign(made.ctx, { innerWidth: viewport.width, innerHeight: viewport.height });
     made.prefers.clear();
     for (const [on, query] of [[fixedScheme ? fixedScheme === 'dark' : viewport.dark, '(prefers-color-scheme:dark)'], [viewport.reducedMotion, '(prefers-reduced-motion:reduce)'], [viewport.reducedTransparency, '(prefers-reduced-transparency:reduce)']]) if (on) made.prefers.add(query);

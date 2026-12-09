@@ -17,8 +17,8 @@ use contract_analyze::{
 };
 use contract_certify::{certify_property, requires_discharged, CertVerdict, CertifySession};
 use contract_certify_validator::{validate as validate_cert, CertNode, SAFE_INT_MAX};
+use exact_core_engine::{Compiled, CoreEngine};
 use exact_engine_api::{Answered, Engine, Event, Question, Verdict};
-use exact_engine_interim::{Compiled, Interim};
 use exact_session_verify_api::{Evidence, Validation};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -184,7 +184,7 @@ component App
     std::fs::create_dir_all(&tmp).unwrap();
     std::fs::write(tmp.join("app.contract"), app_only).unwrap();
     let compiled = Compiled::new(&tmp.join("app.contract")).expect("compile joint counters");
-    let mut engine = Interim::compiled(&compiled, 1).expect("boot");
+    let mut engine = CoreEngine::compiled(&compiled, 1).expect("boot");
     engine.open("/").expect("open /");
     let inc_b = match engine.sync(Question::Find { test_id: "inc-b".into() }) {
         Ok(Answered::Node(Some(n))) => n,

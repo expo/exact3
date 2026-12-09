@@ -46,6 +46,13 @@ export const selectText = say => id => {
 // `change` at `id` hears `opened` for a URL handed to the browser, which says
 // nothing of what then opened it (a `noopener` open returns null), and
 // `failed` for one refused here; after the commands, as an event.
+// A refused URL as its refusal names it: a path or query can carry a token, so only its RFC 3986 scheme, lowercased,
+// after the leading C0 controls and spaces the URL parser strips, and of at most 64 characters (android/hybrid
+// `url_named` names it alike).
+const schemeNamed = u => {
+  const scheme = /^[\x00-\x20]*([a-z][a-z0-9+.-]*):/i.exec(String(u))?.[1];
+  return scheme == null ? "a URL with no scheme" : scheme.length > 64 ? "a URL whose scheme is longer than 64 characters" : `${scheme.toLowerCase()}:`;
+};
 export const openURL = (say, agentMode) => (u, id) => {
   let to = null, declared = false;
   try { const url = new URL(u); declared = declaredScheme(url.protocol); if (declared || ["http:", "https:", "mailto:", "tel:"].includes(url.protocol)) to = url.href; } catch {}
@@ -53,7 +60,7 @@ export const openURL = (say, agentMode) => (u, id) => {
   else if (to) open(to, "_blank", "noopener,noreferrer");
   // The app's own settings page (LLP 1133.002 D11): a browser has none to open.
   else if (u === "app-settings:") say("openURL refused: app-settings: has no page on the web; a site's permissions are the browser's own (its address bar, its settings)");
-  else say(`openURL refused: ${JSON.stringify(String(u).slice(0, 80))} is not an absolute http, https, mailto or tel URL, nor of a scheme app.json's open_url.schemes declares`);
+  else say(`openURL refused: ${schemeNamed(u)} is not an absolute http, https, mailto or tel URL, nor of a scheme app.json's open_url.schemes declares`);
   if (id != null) queueMicrotask(() => liveById(String(id))?.dispatchEvent(new CustomEvent("change", { detail: to ? "opened" : "failed" })));
 };
 // The inverse of `message=`: text into the named surface, every post in

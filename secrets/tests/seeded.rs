@@ -1,14 +1,21 @@
 //! Seeded W1 tests for `exact-secrets` (LLP 1198 D2, Step 1).
 
+#[cfg(feature = "broker")]
 use exact_data::secrets::{Backend, Namespace};
+#[cfg(feature = "broker")]
 use exact_runner::SharedSecrets;
 use exact_secrets::{
-    verify_android_backup_exclusion, LoggedFileBackend, MemoryBackend, SecretError,
-    SessionSecretBroker, TypedBackend, MAX_LEASES_PER_SESSION,
+    verify_android_backup_exclusion, LoggedFileBackend, MemoryBackend, SecretError, TypedBackend,
 };
-use std::sync::{Arc, Condvar, Mutex};
+#[cfg(feature = "broker")]
+use exact_secrets::{SessionSecretBroker, MAX_LEASES_PER_SESSION};
+#[cfg(feature = "broker")]
+use std::sync::Condvar;
+use std::sync::{Arc, Mutex};
+#[cfg(feature = "broker")]
 use std::time::Duration;
 
+#[cfg(feature = "broker")]
 fn acquire_sync(
     broker: &SessionSecretBroker,
     name: &str,
@@ -35,6 +42,7 @@ fn acquire_sync(
 
 /// W1 (targeting `data/src/secrets.rs:432–585` global `BROKER`): exhausting all 256 leases in
 /// Session A refuses the 257th lease in Session A without refusing or starving Session B.
+#[cfg(feature = "broker")]
 #[test]
 fn seeded_two_sessions_have_isolated_secret_lease_brokers() {
     let backend_a = Arc::new(MemoryBackend::new());
@@ -72,13 +80,16 @@ fn seeded_unavailable_before_first_unlock_is_distinct_from_not_found() {
     backend.set_locked(true);
     let err = backend.read_typed("token").unwrap_err();
     assert!(matches!(err, SecretError::UnavailableBeforeFirstUnlock(_)));
-    // Through `exact_data::secrets::Backend`, locked state stays a distinguishable error string.
-    let dyn_backend: &dyn Backend = &backend;
-    let err_str = dyn_backend.read("token").unwrap_err();
-    assert!(
-        err_str.starts_with("secret EUNAVAILABLE_LOCKED:"),
-        "{err_str}"
-    );
+    #[cfg(feature = "broker")]
+    {
+        // Through `exact_data::secrets::Backend`, locked state stays a distinguishable error string.
+        let dyn_backend: &dyn Backend = &backend;
+        let err_str = dyn_backend.read("token").unwrap_err();
+        assert!(
+            err_str.starts_with("secret EUNAVAILABLE_LOCKED:"),
+            "{err_str}"
+        );
+    }
 
     // Invalid names are rejected with InvalidName, never conflated with NotFound.
     backend.set_locked(false);
