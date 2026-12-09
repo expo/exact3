@@ -244,7 +244,7 @@ extension SessionView {
             if p == nil || old!.tier(p!) != now.tier(n) || p!.kind != n.kind || ((p!.flags ^ n.flags) & (SceneFlag.pressable | SceneFlag.scrolls)) != 0 || p!.generation != n.generation {
                 ordering.formUnion(projectedSiblings(id))
             }
-            if p == nil || p!.flags != n.flags || p!.kind != n.kind || p!.generation != n.generation || old!.inert(id) != now.inert(id) { gates.insert(id) }
+            if p == nil || old!.tier(p!) != now.tier(n) || p!.flags != n.flags || p!.kind != n.kind || p!.generation != n.generation || old!.inert(id) != now.inert(id) { gates.insert(id) }
             if p != nil && old!.name(id) != now.name(id) { content.insert(id) }
             if let prior = prior, children(whole, id) != children(prior, id) {
                 ordering.formUnion(children(whole, id).flatMap(projectedSiblings))

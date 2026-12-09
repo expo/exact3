@@ -146,6 +146,11 @@ extension SessionView {
   func style(_ id: UInt32) {
     guard let snapshot = snapshot, let n = snapshot.node(id) else { return }
     let z = CGFloat((snapshot.row(id, .paintorder) as ExactScenePaintOrder?)?.rank ?? 0)
+    #if NAVIGATION
+      if let navView = navigation[id]?.view, navView.layer.zPosition != z {
+        navView.layer.zPosition = z
+      }
+    #endif
     if let view = views[id] {
       if view.layer.zPosition != z { view.layer.zPosition = z }
       clip(id, view)

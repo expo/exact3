@@ -252,6 +252,7 @@ extension SessionView {
         tierChanged.append(id)
         replaced.append(id)
         geometry.append(id)
+        gates.insert(id)
       }
     #endif
     let recycled = detachRecycledViews(recycle)
@@ -866,17 +867,17 @@ extension SessionView {
     let key = ObjectIdentifier(target)
     if let held = orderKeeps[key] { return held }
     let roots = target === self ? mountedRoots : (snapshot?.children(UInt32(target.tag)) ?? [])
-    #if APPEARANCE
-      if !paintOrderNodes.isEmpty && roots.contains(where: paintOrderNodes.contains) {
-        orderKeeps[key] = []
-        return []
-      }
-    #endif
     var at = [ObjectIdentifier: Int]()
     for (i, l) in (target.layer.sublayers ?? []).enumerated() { at[ObjectIdentifier(l)] = i }
     var placed: [(ObjectIdentifier, Int)] = []
     var pending = Array(roots.reversed())
     while let id = pending.popLast() {
+      #if APPEARANCE
+        if !paintOrderNodes.isEmpty && paintOrderNodes.contains(id) {
+          orderKeeps[key] = []
+          return []
+        }
+      #endif
       var layer = views[id]?.layer
       if layer == nil {
         #if APPEARANCE
