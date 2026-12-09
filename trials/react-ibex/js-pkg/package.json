@@ -1,0 +1,20 @@
+{
+  "name": "exact-react-reconciler-trial",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun build src/demo.tsx --outfile dist/demo.bundle.mjs --target=browser --format=esm --define process.env.NODE_ENV='\"production\"' && bun build src/bench_list.tsx --outfile dist/bench_list.bundle.mjs --target=browser --format=esm --define process.env.NODE_ENV='\"production\"' && bun build src/rn_app.tsx --outfile dist/rn_app.bundle.mjs --target=browser --format=esm --define process.env.NODE_ENV='\"production\"' && bun build src/rn_bench.tsx --outfile dist/rn_bench_100.bundle.mjs --target=browser --format=esm --define process.env.NODE_ENV='\"production\"' --define __RN_BENCH_COUNT__=100 && bun build src/rn_bench.tsx --outfile dist/rn_bench_500.bundle.mjs --target=browser --format=esm --define process.env.NODE_ENV='\"production\"' --define __RN_BENCH_COUNT__=500 && bun build src/rn_tester.tsx --outfile dist/rn_tester.bundle.mjs --target=browser --format=esm --define process.env.NODE_ENV='\"production\"'"
+  },
+  "dependencies": {
+    "react": "19.0.0",
+    "react-reconciler": "0.31.0"
+  },
+  "devDependencies": {
+    "@babel/core": "^8.1.5",
+    "@babel/plugin-transform-class-properties": "^8.1.5",
+    "@babel/plugin-transform-flow-strip-types": "^8.1.5",
+    "babel-plugin-syntax-hermes-parser": "^0.37.0",
+    "hermes-parser": "^0.37.0",
+    "nullthrows": "^1.1.1"
+  }
+}
