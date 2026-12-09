@@ -6,8 +6,8 @@
 
 use crate::observe::value as canonical;
 use crate::rng::Rng;
+use exact_data_seam::{DataError, DataSource};
 use exact_plan::{Plan, TypeKind, TypesId, Value};
-use exact_runner::{DataError, DataSource};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -118,9 +118,9 @@ impl Oracle {
             .iter()
             .map(|(name, _, v)| {
                 let mut text = String::new();
-                exact_runner::runner::persist::encode(v, &mut text);
+                exact_plan_observe::encode(v, &mut text);
                 (
-                    format!("{}{name}", exact_runner::Store::STATE),
+                    format!("{}{name}", exact_data_seam::Store::STATE),
                     text.into_bytes(),
                 )
             })

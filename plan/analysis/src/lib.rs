@@ -15,7 +15,7 @@ pub mod viewport;
 pub mod viewport_reads;
 
 /// Maximum timer fires allowed in one advance step before refusing as a runaway loop.
-pub const TIMER_FIRE_LIMIT: usize = 10_000;
+pub const TIMER_FIRE_LIMIT: usize = 4096;
 
 /// Reserved MIDI resource source and schema field names.
 pub mod midi {
@@ -75,7 +75,7 @@ mod tests {
     #[test]
     fn empty_plan_has_no_press_router_writes() {
         assert!(!press_writes_router(&exact_plan::Plan::default()));
-        assert_eq!(TIMER_FIRE_LIMIT, 10_000);
+        assert_eq!(TIMER_FIRE_LIMIT, 4096);
     }
 
     #[test]

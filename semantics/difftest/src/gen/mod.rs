@@ -415,7 +415,7 @@ fn number_text(n: f64) -> String {
 /// Text inputs from the same distribution as generated scripts.
 pub(crate) fn input(rng: &mut Rng) -> String {
     if rng.chance(1, 4) {
-        exact_runner::stdlib::format_number(rng.below(2000) as f64 / 4.0 - 100.0)
+        exact_core_eval::format_number(rng.below(2000) as f64 / 4.0 - 100.0)
     } else {
         rng.pick(STRINGS).to_string()
     }

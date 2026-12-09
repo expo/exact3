@@ -2,7 +2,7 @@
 
 use exact_plan::{Plan, TypeKind};
 
-const MAX_DEPTH: usize = exact_runner::vm::MAX_VALUE_DEPTH as usize;
+const MAX_DEPTH: usize = exact_plan::bytecode::MAX_VALUE_DEPTH as usize;
 
 /// Missing roots, fields and indices, and paths through scalars or `none`, have no value.
 pub(crate) fn value<'a>(plan: &Plan, step: &'a [String], path: &str) -> Option<&'a str> {
