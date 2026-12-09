@@ -83,7 +83,7 @@ fn len32(n: usize) -> Refused<u32> {
     u32::try_from(n).map_err(|_| "a revision table exceeds u32; split the screen".into())
 }
 
-#[cfg(all(feature = "kernel", not(exact_core_no_std)))]
+#[cfg(any(all(feature = "kernel", not(exact_core_no_std)), test))]
 fn entry_order(n: usize) -> Refused<u32> {
     let order = len32(n)?;
     if order >= Entry::BACK_GUARDED {

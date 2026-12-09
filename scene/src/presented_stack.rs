@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 /// The selected stack of a tabbed router, at the same commit as its retained visits.
 #[derive(Clone, Copy, Debug)]
 pub struct PresentedStack<'a> {
@@ -12,13 +10,13 @@ pub struct PresentedStack<'a> {
 }
 
 /// Pre-indexed selected stack for O(1) per-visit selection lookup (LLP 1209 D3).
-#[cfg(any(exact_native, test))]
+#[cfg(any(all(exact_native, feature = "kernel", not(exact_core_no_std)), test))]
 pub(crate) struct PresentedIndex {
     route: u32,
-    positions: HashMap<u64, u32>,
+    positions: std::collections::HashMap<u64, u32>,
 }
 
-#[cfg(any(exact_native, test))]
+#[cfg(any(all(exact_native, feature = "kernel", not(exact_core_no_std)), test))]
 impl PresentedStack<'_> {
     pub(crate) fn index(&self) -> crate::Refused<PresentedIndex> {
         self.index_counted(|| {})
@@ -26,7 +24,7 @@ impl PresentedStack<'_> {
 
     #[inline(always)]
     fn index_counted(&self, mut step: impl FnMut()) -> crate::Refused<PresentedIndex> {
-        let mut positions = HashMap::with_capacity(self.visits.len());
+        let mut positions = std::collections::HashMap::with_capacity(self.visits.len());
         for (order, &visit) in self.visits.iter().enumerate() {
             step();
             positions.insert(visit, crate::entry_order(order)?);
@@ -43,12 +41,12 @@ impl crate::Entry {
         (self.presented_stack != 0).then_some(self.presented_stack)
     }
 
-    #[cfg(any(exact_native, test))]
+    #[cfg(any(all(exact_native, feature = "kernel", not(exact_core_no_std)), test))]
     pub(crate) fn with_indexed_selection(self, selection: Option<&PresentedIndex>) -> Self {
         self.select_indexed_counted(selection, || {})
     }
 
-    #[cfg(any(exact_native, test))]
+    #[cfg(any(all(exact_native, feature = "kernel", not(exact_core_no_std)), test))]
     #[inline(always)]
     fn select_indexed_counted(
         mut self,

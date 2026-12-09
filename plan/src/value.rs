@@ -784,7 +784,7 @@ pub fn push_json_number(n: f64, out: &mut String) {
     use exact_num::Piece;
     if !n.is_finite() {
         out.push_str("null");
-    } else if n == n.trunc() && n.abs() < 1e15 {
+    } else if n > -1e15 && n < 1e15 && (n as i64) as f64 == n {
         (n as i64).push_to(out);
     } else {
         exact_num::Shortest(n).push_to(out);

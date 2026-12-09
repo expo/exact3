@@ -365,6 +365,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     mounted_slots.push((slot, exact_plan::NodesId(*id), Some(ctx.clone())));
                 } else if let Some(id) = self.mounted.node(slot) {
                     mounted_slots.push((slot, id, None));
+                } else if let Some(id) = self
+                    .core
+                    .declaration(slot)
+                    .filter(|&id| id != crate::lists::VIEW)
+                {
+                    mounted_slots.push((slot, exact_plan::NodesId(id), None));
                 }
                 let order = reader.child_order(slot);
                 for i in (0..order.len()).rev() {

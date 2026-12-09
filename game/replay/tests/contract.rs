@@ -21,7 +21,7 @@ fn kept() -> Capsule {
 }
 
 /// The kept capsule's world hash at its end.
-const KEPT: u64 = 0xd0df_be0d_e116_b574;
+const KEPT: u64 = 0x14cc_939f_fda6_8c5c;
 
 fn read(metadata: &[u8]) -> Inputs {
     Inputs::read(metadata, |e| panic!("{e:?}")).unwrap()

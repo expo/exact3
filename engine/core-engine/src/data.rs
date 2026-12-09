@@ -970,13 +970,17 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 });
             }
             Err(error) => {
-                #[cfg(not(exact_core_no_std))]
-                if invalid {
+                let reason = if invalid {
                     if let Some(why) = invalid_cause {
-                        self.call_refusals.insert(cap.info.ticket, why);
+                        #[cfg(not(exact_core_no_std))]
+                        self.call_refusals.insert(cap.info.ticket, why.clone());
+                        refusal::Reason::Message(why)
+                    } else {
+                        refusal::Reason::delivery(None, error).0
                     }
-                }
-                let (reason, _) = refusal::Reason::delivery(None, error);
+                } else {
+                    refusal::Reason::delivery(None, error).0
+                };
                 self.refused.push((self.recorded(), reason));
                 return empty(if invalid {
                     Verdict::ReplyRefused
@@ -1035,25 +1039,22 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         self.publication.changed(routed);
         self.apply_window_commit(routed, did_reset, opened);
-        let verdict = receipt
-            .refused
-            .map_or(Verdict::Accepted, |(action, error)| {
-                let (reason, verdict) = refusal::Reason::delivery(action, error);
-                self.refused.push((self.recorded(), reason));
-                verdict
-            });
         let verdict = if invalid {
             if let Some(why) = invalid_cause {
                 #[cfg(not(exact_core_no_std))]
                 self.call_refusals.insert(cap.info.ticket, why.clone());
-                let turn = self.recorded();
-                if !self.refused.iter().any(|(at, _)| *at == turn) {
-                    self.refused.push((turn, refusal::Reason::Message(why)));
-                }
+                self.refused
+                    .push((self.recorded(), refusal::Reason::Message(why)));
             }
             Verdict::ReplyRefused
         } else {
-            verdict
+            receipt
+                .refused
+                .map_or(Verdict::Accepted, |(action, error)| {
+                    let (reason, verdict) = refusal::Reason::delivery(action, error);
+                    self.refused.push((self.recorded(), reason));
+                    verdict
+                })
         };
         (verdict, writes)
     }

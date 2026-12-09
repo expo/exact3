@@ -248,6 +248,7 @@ where
         self.queue.push_back(QueuedInput {
             arrival_ms: None,
             event: Event::Clock { by_ms: None },
+            #[cfg(exact_native)]
             secure: false,
             captured: false,
             wake: Some((arm, now_ms)),
@@ -433,7 +434,7 @@ where
     pub(super) fn push_input(
         &mut self,
         event: Event,
-        secure: bool,
+        _secure: bool,
         captured: bool,
         mut arrival: Option<Arrival>,
         order: PostedOrder,
@@ -442,7 +443,7 @@ where
             return Verdict::QueueFull;
         }
         #[cfg(exact_native)]
-        let secure = secure || self.secure(&event);
+        let secure = _secure || self.secure(&event);
         let mut arrival_ms = None;
         if arrival.is_none()
             && order == PostedOrder::Arrival
@@ -466,6 +467,7 @@ where
         self.queue.push_back(QueuedInput {
             arrival_ms,
             event,
+            #[cfg(exact_native)]
             secure,
             captured,
             wake: None,

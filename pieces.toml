@@ -390,6 +390,7 @@ grow = [
   [16, "Add LayoutDriver::flush_sync, guarded ButtonFrame registry dispatch, custom measurer flag, and inline CoreLayoutDriver box_length and styled lookup."],
   [400, "Extend Tier-1 CoreLeaf, TextRequest, and LayoutDriver::set_text_runs to multi-run styled paragraphs with transactional rollback and StyledPlatform forwarding (LLP 1186.005 S1)."],
   [498, "Add opt-in Tier-2 inline CoreLayoutDriver, EXGL glyph-line encoding, and exact_tier2_text CoreEngine driver/publication seam (P9, LLP 1186.003 D4)."],
+  [50, "Restore invalid reply refusal cause, textarea non-secure check, test-id field fallback, native-only masking, and keyed row design-plan updates across core-engine and core-plan."],
 ]
 
 [[piece]]
