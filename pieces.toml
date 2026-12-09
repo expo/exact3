@@ -254,6 +254,7 @@ grow = [
   [51, "Emit a unique per-app URL scheme before exact3 in iOS Info.plist and normalize exact3-<slug>:// and bare scheme:// opens in exact-apple-session, origin, and account-origin."],
   [10, "Widen Apple release world_audit.rs WGSL markers with 10 high-specificity binding and helper tokens (LLP 1233.000 D1.6)."],
   [76, "Extract apple/tool/src/build/scene_headers.rs for Tier-2 image headers and vectors+tier2 refusal, split tier2-stress-lab out of tier2-text, and harden GlyphTextView interaction and control drawing (P9, LLP 1236.000 D3)."],
+  [65, "Add cached AsciiGlyphTable zero-allocation fast-path for non-kerning tabular-nums ASCII text measurement in TextMeasureTypography.swift."],
 ]
 
 [[piece]]

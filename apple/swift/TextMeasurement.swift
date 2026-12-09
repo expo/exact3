@@ -61,8 +61,8 @@ final class StyledTextMeasurer {
   // Only the main-thread callback and the main-queue memory warning touch these tables.
   static let shared = StyledTextMeasurer(observingEnvironment: true)
   private var cache: MeasurementCache?
-  // The metric table holds at most 1 MiB. The font and typography attribute caches
-  // hold at most 64 entries each. Plain labels use ten paragraph style slots.
+  // The metric table holds at most 1 MiB. The font, typography attribute, and ASCII
+  // glyph table caches hold at most 64 entries each. Plain labels use ten paragraph style slots.
   var byteCount: Int { cache?.byteCount ?? 0 }
   private var traits: UITraitCollection?
   private var generation: UInt64 = 0
