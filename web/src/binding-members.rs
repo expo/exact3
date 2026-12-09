@@ -1,12 +1,13 @@
 //! Covered views observe membership without evaluating their DOM bindings.
 use crate::{
-    expr::{lower, Scope},
+    expr::{Scope, lower},
     plan::Plan,
 };
+use exact_core_eval::{Scope as EvalScope, Step, Trap, lower as lower_eval, run};
 use exact_plan::{
-    ArmsId, BindingKind, Code, NodesId, NodesRow, Opcode, RegionKind, RegionsId, Stdlib, Value,
+    ArmsId, BindingKind, Code, NodesId, NodesRow, Opcode, RegionKind, RegionsId, SlotsId, Stdlib,
+    Value,
 };
-use exact_runner::vm;
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -61,7 +62,6 @@ pub(super) fn visit_codes<'a>(
     node: NodesId,
     visit: RegionsId,
 ) -> impl Iterator<Item = (&'a str, Vec<Code>)> + 'a {
-    let strings = vm::intern(plan);
     plan.routes.iter().map(move |route| {
         let name = plan.str(route.name);
         let selected = |arm| {
@@ -72,7 +72,7 @@ pub(super) fn visit_codes<'a>(
                 }
                 let outer = Scope::at_arm(plan, region.arm?);
                 let depth = name_guard(plan, region.subject, &outer, visit)?;
-                visit_answer(plan, &strings, region.subject, depth, name)
+                visit_answer(plan, region.subject, depth, name)
             })();
             answer.is_none_or(|yes| yes == (region.arms.iter().next() == Some(arm)))
         };
@@ -82,39 +82,35 @@ pub(super) fn visit_codes<'a>(
     })
 }
 
-fn visit_answer(
-    plan: &Plan,
-    strings: &vm::Strings,
-    code: Code,
-    depth: usize,
-    name: &str,
-) -> Option<bool> {
-    let mut frames = vec![vm::Frame::default(); depth + 1];
-    frames[0].item = Some(Value::record(vec![Value::Unit, Value::str(name)]));
-    let env = vm::Env {
-        demand: None,
-        plan,
-        strings,
-        frames: &frames,
-        router: None,
-        lists: None,
-        format: None,
-        geometry: None,
-        slots: &[],
-        derives: &[],
-        resources: (&[][..]).into(),
-        params: &[],
-        now_ms: 0.,
-        pending_resources: (&[][..]).into(),
-        current_resources: (&[][..]).into(),
-        failed_resources: (&[][..]).into(),
-        failed_why: (&[][..]).into(),
-        pending_mutations: &[],
-        failed_mutations: &[],
-        store_dependent_derives: &[],
-        store_dependent_resources: (&[][..]).into(),
+fn visit_answer(plan: &Plan, code: Code, depth: usize, name: &str) -> Option<bool> {
+    struct VisitScope {
+        depth: u16,
+        item: Value,
+    }
+    impl EvalScope for VisitScope {
+        fn slot(&mut self, _: SlotsId, pc: usize) -> Result<Value, Trap> {
+            Err(Trap::Malformed { pc })
+        }
+        fn executable(&self, _: u32) -> Option<std::rc::Rc<[Step]>> {
+            None
+        }
+        fn cut(&self, _: Option<u32>) -> Option<u16> {
+            Some(0)
+        }
+        fn item(&self, d: u16, pc: usize) -> Result<Value, Trap> {
+            if d == self.depth {
+                Ok(self.item.clone())
+            } else {
+                Err(Trap::BadScope { pc, depth: d })
+            }
+        }
+    }
+    let steps = lower_eval(plan.code(code)).ok()?;
+    let mut scope = VisitScope {
+        depth: u16::try_from(depth).ok()?,
+        item: Value::record(vec![Value::Unit, Value::str(name)]),
     };
-    match vm::eval(plan.code(code), &env, &[]).ok()?.value {
+    match run(&steps, plan, &mut scope).ok()? {
         Value::Bool(yes) => Some(yes),
         _ => None,
     }
@@ -128,15 +124,24 @@ fn visit_name(plan: &Plan, code: Code, scope: &Scope, visit: RegionsId) -> Optio
         .collect::<Vec<_>>();
     // The navigation key and the discriminator must read the same visit.
     match ops.as_slice() {
-        [(LoadItem, depth), (Field, 1), (Str, name), (Eq, _), (Return, _)]
-        | [(Str, name), (LoadItem, depth), (Field, 1), (Eq, _), (Return, _)]
-            if scope.frame_region(*depth) == Some(visit) =>
-        {
-            plan.routes
-                .iter()
-                .find(|row| u64::from(row.name.0) == *name)
-                .map(|row| (*depth, crate::resource::quote(plan.str(row.name))))
-        }
+        [
+            (LoadItem, depth),
+            (Field, 1),
+            (Str, name),
+            (Eq, _),
+            (Return, _),
+        ]
+        | [
+            (Str, name),
+            (LoadItem, depth),
+            (Field, 1),
+            (Eq, _),
+            (Return, _),
+        ] if scope.frame_region(*depth) == Some(visit) => plan
+            .routes
+            .iter()
+            .find(|row| u64::from(row.name.0) == *name)
+            .map(|row| (*depth, crate::resource::quote(plan.str(row.name)))),
         _ => None,
     }
 }
@@ -295,11 +300,19 @@ pub(super) fn tree(
                     &scope.with(Some(v.clone()), x.clone(), false),
                 )?;
                 let body = a.map_or_else(|| "['p|'+k]".into(), |a| format!("['p|'+k,...{a}]"));
-                let prefix = format!("const k=JSON.stringify([...JSON.parse(parentKey||'[]'),[{id},key]]);return {body}");
+                let prefix = format!(
+                    "const k=JSON.stringify([...JSON.parse(parentKey||'[]'),[{id},key]]);return {body}"
+                );
                 if joined && indexed {
-                    format!("each({subject}.map((v,i)=>[v,i]),([v,x])=>{},([v,x],key)=>((items,indices,parentKey)=>{{{prefix}}})([v,...items],[x,...indices],k))",frame(Some(&key),"v","x"))
+                    format!(
+                        "each({subject}.map((v,i)=>[v,i]),([v,x])=>{},([v,x],key)=>((items,indices,parentKey)=>{{{prefix}}})([v,...items],[x,...indices],k))",
+                        frame(Some(&key), "v", "x")
+                    )
                 } else if joined {
-                    format!("each({subject},v=>{},(v,key)=>((items,parentKey)=>{{{prefix}}})([v,...items],k))",frame(Some(&key),"v","undefined"))
+                    format!(
+                        "each({subject},v=>{},(v,key)=>((items,parentKey)=>{{{prefix}}})([v,...items],k))",
+                        frame(Some(&key), "v", "undefined")
+                    )
                 } else {
                     let row = x.as_ref().map_or(v.clone(), |x| format!("[{v},{x}]"));
                     let subject = if indexed {

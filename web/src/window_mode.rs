@@ -88,7 +88,7 @@ pub(crate) fn setter(plan: &Plan, axis: &str, value: &str) -> String {
 
 fn literal_tuple(plan: &Plan, axis: &str, value: &str) -> Option<u32> {
     (plan.axes.len() == 1)
-        .then(|| exact_runner::runner::window_with(plan, 0, &[(axis, value)]))
+        .then(|| exact_plan_kernel_helpers::bridge::window_with(plan, 0, &[(axis, value)]))
         .flatten()
 }
 

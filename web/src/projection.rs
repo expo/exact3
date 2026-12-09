@@ -66,7 +66,7 @@ pub(crate) struct Page {
     pub grouped_style: String,
     pub paired_paint: bool,
     pub destructive_ink: bool,
-    pub head: exact_runner::head::Head,
+    pub head: exact_plan_kernel_helpers::head::Head,
     pub elements: BTreeMap<String, Range>,
     pub region_links: Vec<String>,
     pub(crate) deferred_href: bool,

@@ -482,11 +482,7 @@ impl Preferences {
 
     /// `"light"` or `"dark"`, CSS's words for the system's scheme.
     pub fn color_scheme(self) -> &'static str {
-        if self.dark {
-            "dark"
-        } else {
-            "light"
-        }
+        if self.dark { "dark" } else { "light" }
     }
 }
 
@@ -565,7 +561,7 @@ impl Viewport {
 #[cfg(test)]
 mod tests {
     use super::{
-        even_segments, Contrast, Fold, Pointer, Posture, Preferences, Value, Viewport, FIELDS,
+        Contrast, FIELDS, Fold, Pointer, Posture, Preferences, Value, Viewport, even_segments,
     };
 
     #[test]
@@ -635,18 +631,22 @@ mod tests {
         assert_eq!(Posture::from_keyword("open"), None);
         assert_eq!(Posture::from_bits(0), Posture::Continuous);
         assert_eq!(Posture::from_bits(1).keyword(), "folded");
-        assert!(Fold {
-            cols: 0,
-            ..Fold::FLAT
-        }
-        .validate()
-        .is_err());
-        assert!(Fold {
-            rows: 0,
-            ..Fold::FLAT
-        }
-        .validate()
-        .is_err());
+        assert!(
+            Fold {
+                cols: 0,
+                ..Fold::FLAT
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            Fold {
+                rows: 0,
+                ..Fold::FLAT
+            }
+            .validate()
+            .is_err()
+        );
     }
 
     #[test]

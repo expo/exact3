@@ -2,7 +2,7 @@
 use super::{app_source, fixed_lifetime, fold, resource_steps};
 use crate::{active, plan as web_plan};
 use exact_plan::{builder::PlanBuilder, Opcode, Plan, Stdlib, TypeKind, TypesId, Value};
-use exact_runner::{request::Answer, runner::Target, DataError, DataSource, Store};
+use exact_data_seam::{request::Answer, DataError, DataSource, Store, Target};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
@@ -348,7 +348,7 @@ fn checked_answer(plan: &Plan, ty: TypesId, answer: Value) -> Result<Value, Refu
     if !value.conforms(plan, ty) {
         return Err(Refusal::new(
             "web.rust-bake-type",
-            exact_runner::conformance_mismatch(plan, &value, ty),
+            exact_plan::mismatch(plan, &value, ty),
         ));
     }
     Ok(value)

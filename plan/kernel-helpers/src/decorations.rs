@@ -5,7 +5,7 @@
 use exact_kernel::text::decorations::{Decorations, Range, Span};
 use exact_kernel::{StyleId, StyleProps, StyleValue};
 use exact_plan::Value;
-use serde_json::{json, Value as Json};
+use serde_json::{Value as Json, json};
 use std::collections::BTreeMap;
 
 /// The `decoration` declarations visible to one field, decoded with the

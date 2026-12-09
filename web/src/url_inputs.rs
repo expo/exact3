@@ -205,7 +205,7 @@ fn bound_is_entry(
 }
 
 fn subject_type(plan: &Plan, code: Code) -> Option<exact_plan::TypesId> {
-    let ops: Vec<_> = exact_runner::vm::instructions(plan.code(code))
+    let ops: Vec<_> = exact_plan::bytecode::instructions(plan.code(code))
         .collect::<Result<Vec<_>, _>>()
         .ok()?;
     let [first, end] = ops.as_slice() else {

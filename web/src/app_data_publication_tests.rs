@@ -358,7 +358,7 @@ fn seeded_rust_app_data_refuses_requests_snapshots_history_and_type_mismatch() {
     let implementation = "impl DataSource for Letters {";
     let answer = |store: &str, body: &str| {
         format!(
-            "{implementation}\nfn answer(&mut self, {store}: &mut exact_runner::Store, _source: &str, _args: &[Value]) -> Result<exact_runner::request::Answer, DataError> {{ {body} }}"
+            "{implementation}\nfn answer(&mut self, {store}: &mut exact_data_seam::Store, _source: &str, _args: &[Value]) -> Result<exact_data_seam::request::Answer, DataError> {{ {body} }}"
         )
     };
     let request = replace_one(
@@ -366,7 +366,7 @@ fn seeded_rust_app_data_refuses_requests_snapshots_history_and_type_mismatch() {
         implementation,
         &answer(
             "_store",
-            "Ok(exact_runner::request::Answer::Later(exact_runner::request::Request::get(\"https://example.test/rows\")))",
+            "Ok(exact_data_seam::request::Answer::Later(exact_data_seam::request::Request::get(\"https://example.test/rows\")))",
         ),
     );
     let snapshot = replace_one(
