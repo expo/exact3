@@ -1438,8 +1438,9 @@ dependencies = [
  "exact-core-link",
  "exact-core-plan",
  "exact-core-regions",
+ "exact-data-seam",
  "exact-plan",
- "exact-runner",
+ "exact-plan-analysis",
  "tempfile",
 ]
 
