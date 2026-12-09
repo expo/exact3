@@ -32,7 +32,7 @@ fn starts(dir: &std::path::Path) -> (usize, usize) {
                 gate.wait();
                 let started = exact_session::start(&dir, move || {
                     built.fetch_add(1, Ordering::SeqCst);
-                    exact_session::interim(&app())
+                    exact_session::core_engine(&app())
                 });
                 matches!(started, Ok(Started::New(_)))
             })
@@ -78,7 +78,7 @@ fn a_session_whose_engine_fails_gives_up_its_socket_and_the_next_start_is_new() 
         Client::connect(&dir).is_err()
     });
     assert!(gone, "the socket still answers");
-    let again = exact_session::start(&dir, || exact_session::interim(&app()));
+    let again = exact_session::start(&dir, || exact_session::core_engine(&app()));
     assert!(matches!(again, Ok(Started::New(_))));
 }
 
@@ -98,12 +98,12 @@ fn a_session_under_a_long_path_starts_is_found_and_removes_its_socket() {
         seed.is_err(),
         "a socket under the directory fits; lengthen it"
     );
-    let started = exact_session::start(&dir, exact_session::interim_for(&app(), &dir));
+    let started = exact_session::start(&dir, exact_session::core_engine_for(&app(), &dir));
     assert!(
         matches!(started, Ok(Started::New(_))),
         "the first start serves"
     );
-    let again = exact_session::start(&dir, || exact_session::interim(&app()));
+    let again = exact_session::start(&dir, || exact_session::core_engine(&app()));
     assert!(
         matches!(again, Ok(Started::Attached)),
         "the second attaches"

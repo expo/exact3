@@ -40,7 +40,7 @@ fn seeded(name: &str, seed: Seed) -> Option<String> {
     let app = copied(&scratch);
     // Under the app's `.exact`, so the session acts for the app, as `exact open`'s does.
     let (real, served) = (app.join(".exact/real"), app.clone());
-    let started = exact_session::start(&real, move || exact_session::interim(&served));
+    let started = exact_session::start(&real, move || exact_session::core_engine(&served));
     assert!(matches!(started, Ok(exact_session::Started::New(_))));
     support::proxy(&exact_session::default_dir(&app).unwrap(), &real, seed);
     let walked = walk(&app, None).and_then(|()| walk::close(&app, &real, &[]));
@@ -134,7 +134,7 @@ fn a_read_by_another_client_does_not_run_an_input_posted_and_not_yet_run() {
     let scratch = Scratch::new("between");
     let app = copied(&scratch);
     let (real, served) = (scratch.0.join("real"), app.clone());
-    let started = exact_session::start(&real, move || exact_session::interim(&served));
+    let started = exact_session::start(&real, move || exact_session::core_engine(&served));
     assert!(matches!(started, Ok(exact_session::Started::New(_))));
     let mut direct = exact_session::client::Client::connect(&real).unwrap();
     direct.open("/notes/2").unwrap();

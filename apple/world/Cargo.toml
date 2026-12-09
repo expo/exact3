@@ -16,10 +16,8 @@ fixture = []
 
 [dependencies]
 exact-game-core = { path = "../../game/core" }
-exact-game-data = { path = "../../game/data" }
 exact-game-host = { path = "../../game/host" }
 exact-game-hosted = { path = "../../game/hosted" }
-exact-game-input = { path = "../../game/input" }
 exact-game-mount = { path = "../../game/mount" }
 exact-game-session = { path = "../../game/session" }
 exact-gpu-device = { path = "../../gpu/device" }
@@ -35,6 +33,7 @@ exact-apple-world = { path = ".", features = ["fixture"] }
 exact-game-2d = { path = "../../game/2d" }
 exact-game-audio = { path = "../../game/audio" }
 exact-game-audio-player = { path = "../../game/player" }
+exact-game-input = { path = "../../game/input" }
 exact-game-render-core = { path = "../../game/render-core" }
 exact-game-sound = { path = "../../game/sound" }
 

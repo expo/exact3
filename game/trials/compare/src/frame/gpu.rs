@@ -4,10 +4,6 @@
 //! includes. The wait is a one-pixel texture read back after the frame: the
 //! queue runs in order, so its reply means the frame is done.
 
-mod paired_draw;
-mod submitted;
-pub use paired_draw::{field_cell, paired_cell};
-
 use super::{cube, Drawn, DrawnArgs};
 use crate::drive::{line, MEASURED, SEED, WARM};
 use exact_game_core::{Identity, Settings, Sim, Size, View, ViewId};
@@ -21,7 +17,7 @@ use std::time::{Duration, Instant};
 
 /// The target's pixels.
 pub const SIZE: [u32; 2] = [1280, 720];
-/// The edge of a cube in the scene, as exact2's `Mesh::cube(1.0)`.
+/// The edge of a cube in the scene.
 pub const SIDE: f32 = 1.0;
 const TARGET: u32 = 0;
 /// The surface a scene presents to.
@@ -384,14 +380,4 @@ pub fn readings<D: Device>(mut scene: Scene<D>) -> Result<(), String> {
     line("sync", split.iter().map(|s| s[1]));
     line("entities", [scene.sim.world().len()]);
     Ok(())
-}
-
-/// The scene after 600 ticks, each drawn, as the picture of its last tick.
-pub fn coverage(args: DrawnArgs, side: f32, size: [u32; 2]) -> Result<Vec<u8>, String> {
-    let mut scene = Scene::new(args, side, size)?;
-    for _ in 0..600 {
-        scene.frame()?;
-    }
-    assert_eq!(scene.sim.tick().0, 600, "600 ticks");
-    scene.picture()
 }

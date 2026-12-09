@@ -153,38 +153,31 @@ extension SessionView {
   }
   func applyTypography(_ label: UILabel, _ id: UInt32, text rawText: String? = nil) {
     let row = textStyle(id)
-    let height: CGFloat? =
-      seeded("line-height-measured-not-drawn")
-      ? nil
-      : row.flatMap { $0.line_height_set == 0 ? nil : CGFloat($0.line_height) }
+    let height = row.flatMap { $0.line_height_set == 0 ? nil : CGFloat($0.line_height) }
     let (text, white) = (rawText ?? label.text ?? "", row?.whitespace ?? 0)
-    let (baseLines, baseMode) = paragraphSettings(row?.clamp ?? 0, row?.overflow ?? 0, white)
-    let lines = seeded("three-lines-in-two-line-box") && row?.clamp == 2 ? 3 : baseLines
-    let mode: NSLineBreakMode =
-      seeded("ellipsis-dropped") && baseMode == .byTruncatingTail ? .byClipping : baseMode
+    let (lines, mode) = paragraphSettings(row?.clamp ?? 0, row?.overflow ?? 0, white)
     if label.numberOfLines != lines { label.numberOfLines = lines }
     if label.lineBreakMode != mode { label.lineBreakMode = mode }
-    let (spacing, dir, dec, dropUL, collapse) = (
-      seeded("kerning-dropped") ? 0 : CGFloat(row?.spacing ?? 0), writingDirection(id),
-      row?.decoration ?? 0, seeded("underline-missing"), !seeded("white-space-not-collapsed")
+    let (spacing, dir, dec) = (
+      CGFloat(row?.spacing ?? 0), writingDirection(id), row?.decoration ?? 0
     )
     let packed =
       UInt64(label.textAlignment.rawValue & 0xff) | (UInt64(mode.rawValue & 0xff) << 8)
       | (UInt64(dir.rawValue & 0xff) << 16) | (UInt64(dec) << 24)
-      | (height != nil ? 1 << 56 : 0) | (dropUL ? 1 << 57 : 0)
+      | (height != nil ? 1 << 56 : 0)
     let (key, cache) = (
       TypographyAttrKey(
         font: label.font, height: Double(height ?? 0).bitPattern,
         spacing: Double(spacing).bitPattern, packed: packed), typoCache
     )
     let (next, cached, typo) = (
-      (ObjectIdentifier(cache), text, key, collapse ? white : UInt32.max),
+      (ObjectIdentifier(cache), text, key, white),
       label as? TypographyApplied, label as? TypographyLabel
     )
     if let prev = cached?.applied, prev == next { return }
-    if height == nil && spacing == 0 && dec == 0 && dir == .natural && !dropUL
+    if height == nil && spacing == 0 && dec == 0 && dir == .natural
       && typo?.hadTracking != true && !text.contains("\t")
-      && (!collapse || isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!))
+      && isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!)
     {
       if let typo {
         typo.setText(text, key: next)
@@ -199,13 +192,12 @@ extension SessionView {
       ?? {
         var built = lineAttributes(label.font, height, label.textAlignment, mode, spacing, dir)
         built.merge(textDecoration(dec)) { _, new in new }
-        if dropUL { built[.underlineStyle] = 0 }
         if cache.attrs.count == 128 { cache.attrs.removeAll(keepingCapacity: true) }
         cache.attrs[key] = built
         return built
       }()
     let content = NSAttributedString(string: text, attributes: attributes)
-    let final = collapse ? paragraphText(content, white) : content
+    let final = paragraphText(content, white)
     if let typo {
       typo.setText(nil, final, tracked: spacing != 0, key: next)
     } else {

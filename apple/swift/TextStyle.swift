@@ -13,22 +13,16 @@ extension SessionView {
   func textStyle(_ id: UInt32) -> ExactSceneTextStyle? { snapshot?.row(id, .textstyle) }
   func styledFont(_ id: UInt32, _ font: UIFont) -> UIFont {
     let row = textStyle(id)
-    let weight: UInt32 =
-      row.map {
-        $0.weight != 0 && !seeded("dropped-weight")
-          && !(seeded("inherited-weight-lost") && $0.own_weight == 0) ? $0.weight : 0
-      } ?? 0
+    let weight = row?.weight ?? 0
     #if TYPOGRAPHY
-      return cachedTypographyFont(
-        font, weight, seeded("italic-dropped") ? 0 : row?.slant ?? 0,
-        seeded("tabular-figures-dropped") ? 0 : row?.numeric ?? 0)
+      return cachedTypographyFont(font, weight, row?.slant ?? 0, row?.numeric ?? 0)
     #else
       return weight == 0 ? font : .systemFont(ofSize: font.pointSize, weight: textWeight(weight))
     #endif
   }
   private func applyAlignment(_ label: UILabel, _ id: UInt32) {
     let a = textStyle(id)?.alignment ?? 0
-    let next = a == 0 || seeded("dropped-alignment") ? .natural : textAlignment(a - 1)
+    let next = a == 0 ? .natural : textAlignment(a - 1)
     if label.textAlignment != next { label.textAlignment = next }
   }
   #if TYPOGRAPHY

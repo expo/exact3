@@ -171,6 +171,9 @@ public final class DeliveryHost: @unchecked Sendable {
   public var onError: ((Error) -> Void)?
   /// Called on the transfer queue with each background update check's result.
   public var onUpdate: ((Result<UInt64, Error>) -> Void)?
+  /// Called after `reportUnhealthy` demotes the active generation so attached carriers reopen
+  /// against the recovered generation instead of serving demoted bytecode.
+  public var onDemoted: ((Data) -> Void)?
 
   public init(configJSON: Data, priorOsBootId: UInt64 = 0, origin: URL? = nil) throws {
     let h = configJSON.withUnsafeBytes {
@@ -361,6 +364,48 @@ public final class DeliveryHost: @unchecked Sendable {
     }
   }
 
+  /// Reads every named asset from the active pinned generation in one serial queue turn,
+  /// preventing mid-read demotion from splitting assets across generations.
+  public func openAssets(_ names: [String]) throws -> [String: Data] {
+    try queue.sync {
+      guard let h = raw else { throw Self.err("delivery host is closed") }
+      var out: [String: Data] = [:]
+      out.reserveCapacity(names.count)
+      for name in names {
+        var s = name
+        var ptr: UnsafePointer<UInt8>?
+        var len = 0
+        let ok = s.withUTF8 { exact_delivery_open_asset(h, $0.baseAddress, $0.count, &ptr, &len) }
+        guard ok else { throw Self.lastErr(h) }
+        out[name] = (ptr != nil && len > 0) ? Data(bytes: ptr!, count: len) : Data()
+      }
+      return out
+    }
+  }
+
+  /// Reads `planName` and `assetName` atomically from the single pinned generation of `owner`'s
+  /// delivery host so a staged OTA plan is never paired with an embedded `Bundle.main` asset.
+  /// On any refusal, abandons and detaches the host so the caller falls back cleanly to embedded.
+  public static func loadPlanAndAsset(
+    attachedTo owner: AnyObject,
+    planName: String = "hello.plan",
+    assetName: String
+  ) -> (plan: Data, asset: Data)? {
+    guard let host = attached(to: owner) else { return nil }
+    do {
+      let pair = try host.openAssets([planName, assetName])
+      guard let plan = pair[planName], let asset = pair[assetName] else { return nil }
+      return (plan, asset)
+    } catch {
+      NSLog("ExactDelivery: running the embedded release: %@", error.localizedDescription)
+      do { try host.abandon() } catch {
+        NSLog("ExactDelivery: abandon failed: %@", error.localizedDescription)
+      }
+      detach(from: owner)
+      return nil
+    }
+  }
+
   public func markFirstPixel(nowMs: UInt64) throws {
     try runBool { exact_delivery_mark_first_pixel($0, nowMs) }
   }
@@ -412,9 +457,11 @@ public final class DeliveryHost: @unchecked Sendable {
 
   public func reportUnhealthy(_ reason: String, nowMs: UInt64) throws -> Data {
     var s = reason
-    return try runBytes { h, p, n in
+    let result = try runBytes { h, p, n in
       s.withUTF8 { exact_delivery_report_unhealthy(h, $0.baseAddress, $0.count, nowMs, p, n) }
     }
+    onDemoted?(result)
+    return result
   }
 
   public func stageMetadata(metadataJSON: Data, nowUnixSeconds: UInt64) throws -> Data {

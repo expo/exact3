@@ -21,7 +21,6 @@ extension SessionView {
     else { return nil }
     let content = chromeRect(e)
     let whole = c.view.bounds
-    if seeded("shrinks-to-outlet") { return c.view.convert(content, to: self) }
     // The viewport pays only the platform's insets. An authored outlet may occupy
     // part of the session; feeding its height back into layout shrinks it each turn.
     return bounds.inset(
@@ -38,20 +37,18 @@ extension SessionView {
         guard let nav = (col == 0 ? navigation[outlet] : splitColumnNav(outlet, col)) else {
           continue
         }
-        nav.navigationBar.prefersLargeTitles =
-          !seeded("chrome-large") && colGroup.contains { chrome($0.node)?.large == 1 }
+        nav.navigationBar.prefersLargeTitles = colGroup.contains { chrome($0.node)?.large == 1 }
         for entry in colGroup {
           guard let c = controllers[entry.visit] else { continue }
           worked("chrome", entry.node)
           let r = chrome(entry.node)
           c.title = chromeTitle(entry.node)
-          c.navigationItem.largeTitleDisplayMode =
-            r?.large == 1 && !seeded("chrome-large") ? .always : .never
+          c.navigationItem.largeTitleDisplayMode = r?.large == 1 ? .always : .never
           let zeroIsView = allowZeroScrollSeed()
           let scroll = r.flatMap {
             $0.scroll != 0 || zeroIsView ? views[$0.scroll] as? UIScrollView : nil
           }
-          c.setContentScrollView(seeded("chrome-scroll") ? nil : scroll, for: .top)
+          c.setContentScrollView(scroll, for: .top)
           if r?.mode == 2 {
             let clear = UINavigationBarAppearance()
             clear.configureWithTransparentBackground()
@@ -64,12 +61,11 @@ extension SessionView {
         }
         let hidden =
           colGroup.last.flatMap { chrome($0.node) }.map { $0.bar == 2 } ?? (colGroup.count <= 1)
-        nav.setNavigationBarHidden(seeded("chrome-bar") ? !hidden : hidden, animated: false)
+        nav.setNavigationBarHidden(hidden, animated: false)
         nav.view.layoutIfNeeded()
       }
     }
-    let visibility = seeded("tab-visits-all") ? Set(s.all) : coverage
-    for id in visibility {
+    for id in coverage {
       guard let view = views[id] else { continue }
       let row: ExactSceneCovered? = s.row(id, .covered)
       worked("visibility", id)

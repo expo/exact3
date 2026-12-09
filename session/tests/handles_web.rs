@@ -34,7 +34,7 @@ impl Running {
         );
         let served = app.clone();
         assert!(matches!(
-            exact_session::start_with(&dir, move || exact_session::interim(&served), hosts),
+            exact_session::start_with(&dir, move || exact_session::core_engine(&served), hosts),
             Ok(Started::New(_))
         ));
         Self { app, dir }

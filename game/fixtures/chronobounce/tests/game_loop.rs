@@ -234,15 +234,9 @@ fn rewind_command_and_rfc8259_hud_json_escaping() {
 #[test]
 fn apple_world_mounts_and_handles_fire_rewind_and_reset() {
     use exact_game_host::{Format, Frame, FrameClock, HostTime, Input, Made, ViewFacts, WallTime};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
-    let sides = exact_apple_world::Sides {
-        anchors: Arc::new(Mutex::new(None)),
-        haptics: Arc::new(Mutex::new(Vec::new())),
-        wake: Arc::new(|| {}),
-        fault_sink: None,
-        shaders: None,
-    };
+    let sides = exact_apple_world::Sides::new(Arc::new(|| {}));
     let made = chronobounce::apple_world("{}", None, WallTime(0), sides).expect("apple_world");
     let Made::Ready { mut world, .. } = made else {
         panic!("fresh chronobounce set save aside");

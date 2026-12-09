@@ -375,10 +375,34 @@ impl Prepared {
                 shaping::empty_run(font)
             })
         };
+        let mut run_cell_cursor = 0usize;
+        let mut has_joining_runs = false;
+        let is_ascii_flow = flow.text.len() == cells;
         for run in &mut itemization.runs {
             charge!(work);
+            has_joining_runs |= shaping::joining_run(run);
             let style = &styles[run.style];
-            let span = flow.index(run.bytes.start)..flow.index(run.bytes.end);
+            let span_start = if is_ascii_flow {
+                run.bytes.start.min(cells)
+            } else {
+                while run_cell_cursor < cells
+                    && flow.cells[run_cell_cursor].byte() < run.bytes.start
+                {
+                    run_cell_cursor += 1;
+                }
+                run_cell_cursor
+            };
+            let span_end = if is_ascii_flow {
+                run.bytes.end.min(cells)
+            } else {
+                let mut e = span_start;
+                while e < cells && flow.cells[e].byte() < run.bytes.end {
+                    e += 1;
+                }
+                e
+            };
+            run_cell_cursor = span_end;
+            let span = span_start..span_end;
             let mut shaped = if span.len() == 1 && flow.cells[span.start].is_empty_inline() {
                 shaping::empty_run(run.font)
             } else {
@@ -441,9 +465,39 @@ impl Prepared {
                     shaped.glyphs = Box::default();
                 }
             }
-            for g in &shaped.glyphs {
-                charge!(work);
-                advances[flow.index(g.cluster as usize)] += f64::from(g.advance);
+            if is_ascii_flow {
+                for g in &shaped.glyphs {
+                    charge!(work);
+                    advances[(g.cluster as usize).min(cells)] += f64::from(g.advance);
+                }
+            } else if run.level.0 & 1 == 0 {
+                let mut ci = span_start;
+                for g in &shaped.glyphs {
+                    charge!(work);
+                    let gb = g.cluster as usize;
+                    while ci < span_end && flow.cells[ci].byte() < gb {
+                        ci += 1;
+                    }
+                    if ci < span_end && flow.cells[ci].byte() == gb {
+                        advances[ci] += f64::from(g.advance);
+                    } else {
+                        advances[flow.index(gb)] += f64::from(g.advance);
+                    }
+                }
+            } else {
+                let mut ci = span_end;
+                for g in &shaped.glyphs {
+                    charge!(work);
+                    let gb = g.cluster as usize;
+                    while ci > span_start && flow.cells[ci - 1].byte() >= gb {
+                        ci -= 1;
+                    }
+                    if ci < span_end && flow.cells[ci].byte() == gb {
+                        advances[ci] += f64::from(g.advance);
+                    } else {
+                        advances[flow.index(gb)] += f64::from(g.advance);
+                    }
+                }
             }
             run.font = shaped.font;
             let m = shaper.metrics(shaped.font);
@@ -647,13 +701,22 @@ impl Prepared {
             }
         }
         let shaper_caps = shaper.capabilities();
+        let runs_contiguous_same_level = !runs.is_empty()
+            && runs.first().is_some_and(|r| r.run.bytes.start == 0)
+            && runs
+                .last()
+                .is_some_and(|r| r.run.bytes.end == flow.text.len())
+            && runs.iter().enumerate().all(|(idx, cache)| {
+                cache.run.level.0 == resolved_default_base
+                    && (idx == 0 || runs[idx - 1].run.bytes.end == cache.run.bytes.start)
+            });
         let simple_header = flow.cells.is_empty()
             || (shaper_caps.unsafe_to_break
                 && shaper_caps.unsafe_to_concat
-                && runs.len() == 1
                 && owned_styles.len() == 1
                 && all_text_no_shy
-                && resolved_default_base == 0
+                && resolved_default_base <= 1
+                && (resolved_default_base == 0 || (0..cells).all(|i| merged.level(i) == Some(1)))
                 && bases.is_empty()
                 && itemization.boxes.is_empty()
                 && tabs.is_empty()
@@ -662,25 +725,39 @@ impl Prepared {
                 && !flow.has_place
                 && !flow.has_paint_positions
                 && shape_failure.is_none()
+                && runs_contiguous_same_level
                 && {
-                    let cache = &runs[0];
                     let style = &owned_styles[0];
-                    cache.run.level.0 == 0
-                        && !shaping::joining_run(&cache.run)
-                        && cache.run.bytes.start == 0
-                        && cache.run.bytes.end == flow.text.len()
-                        && style.vertical_align == VerticalAlign::Baseline
+                    style.vertical_align == VerticalAlign::Baseline
                         && style.white_space != WhiteSpace::BreakSpaces
                         && whitespace::phase_two(style.white_space) != whitespace::Trailing::Hang
                         && style.letter_spacing == LayoutUnit::ZERO
                         && style.word_spacing == LayoutUnit::ZERO
                         && style.text_align != TextAlign::Justify
                 });
-        let mut all_breaks_prefix_exact = simple_header;
+        let safe_at_byte = |byte: usize| -> bool {
+            if runs.len() == 1 {
+                let c = &runs[0];
+                if shaping::joining_run(&c.run) {
+                    byte == c.run.bytes.start || byte == c.run.bytes.end
+                } else {
+                    c.safe_at(byte)
+                }
+            } else {
+                let r = runs.partition_point(|c| c.run.bytes.end <= byte);
+                match runs.get(r) {
+                    Some(c) if shaping::joining_run(&c.run) => {
+                        byte == c.run.bytes.start || byte == c.run.bytes.end
+                    }
+                    Some(c) => c.safe_at(byte),
+                    None => true,
+                }
+            }
+        };
         let check_break_safe = |byte: usize, trim_end: &[u32], trim_start: &[u32]| -> bool {
-            let Some(cache) = runs.first() else {
+            if runs.is_empty() {
                 return true;
-            };
+            }
             let end = flow.index(byte);
             let te = if !trim_end.is_empty() {
                 trim_end[end] as usize
@@ -706,15 +783,27 @@ impl Prepared {
                 }
                 i
             };
-            cache.safe_at(flow.byte(te)) && cache.safe_at(flow.byte(ts))
+            safe_at_byte(flow.byte(te)) && safe_at_byte(flow.byte(ts))
         };
+        let start_safe =
+            simple_header && (flow.cells.is_empty() || check_break_safe(0, &trim_end, &trim_start));
+        let mut all_breaks_prefix_exact = start_safe && !has_joining_runs;
+        let mut soft_breaks_prefix_exact = start_safe;
         let mut breaks = Vec::with_capacity(raw_breaks.len());
         let edit = if editable {
             let mut break_states = Vec::with_capacity(raw_breaks.len());
             for b in raw_breaks {
                 charge!(work);
-                if all_breaks_prefix_exact && !flow.cells.is_empty() {
-                    all_breaks_prefix_exact = check_break_safe(b.byte, &trim_end, &trim_start);
+                if !flow.cells.is_empty() {
+                    if b.kind != BreakKind::Emergency {
+                        if soft_breaks_prefix_exact {
+                            let ok = check_break_safe(b.byte, &trim_end, &trim_start);
+                            soft_breaks_prefix_exact = ok;
+                            all_breaks_prefix_exact &= ok;
+                        }
+                    } else if all_breaks_prefix_exact {
+                        all_breaks_prefix_exact = check_break_safe(b.byte, &trim_end, &trim_start);
+                    }
                 }
                 breaks.push(BreakPoint::new(b.byte, b.kind));
                 break_states.push((b.state, b.after_lookahead));
@@ -729,8 +818,16 @@ impl Prepared {
         } else {
             for b in raw_breaks {
                 charge!(work);
-                if all_breaks_prefix_exact && !flow.cells.is_empty() {
-                    all_breaks_prefix_exact = check_break_safe(b.byte, &trim_end, &trim_start);
+                if !flow.cells.is_empty() {
+                    if b.kind != BreakKind::Emergency {
+                        if soft_breaks_prefix_exact {
+                            let ok = check_break_safe(b.byte, &trim_end, &trim_start);
+                            soft_breaks_prefix_exact = ok;
+                            all_breaks_prefix_exact &= ok;
+                        }
+                    } else if all_breaks_prefix_exact {
+                        all_breaks_prefix_exact = check_break_safe(b.byte, &trim_end, &trim_start);
+                    }
                 }
                 breaks.push(BreakPoint::new(b.byte, b.kind));
             }
@@ -787,6 +884,9 @@ impl Prepared {
             joining: settings.joining,
             shaper_caps,
             all_breaks_prefix_exact,
+            soft_breaks_prefix_exact,
+            plain_prefix_header: simple_header,
+            has_joining_runs,
             estimated_heap_bytes,
             tab_size: settings.tab_size,
             prefix,

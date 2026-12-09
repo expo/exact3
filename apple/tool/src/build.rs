@@ -91,6 +91,7 @@ use publication::{directory_bytes, launch_link, worlds};
 use publication::{plist, plist_for_world};
 pub use swift_hooks::emit_image_loader_hooks;
 pub mod resident;
+pub mod seed_patches;
 mod vectors;
 const SWIFT_OPTIMIZATION: &str = "-Osize";
 const SWIFT_FRAMEWORKS: &[&str] = &[
@@ -886,6 +887,7 @@ fn build_at(
             resident: resident.is_some(),
             development,
             observation: simulator || notes_checks,
+            simulator_nav_walk: simulator && navigation && resident.is_none(),
             notes_acceptance: notes_checks,
             tabs_acceptance: development && app == "apple-tabs",
             navigation_acceptance,
@@ -953,18 +955,15 @@ fn build_at(
                 .map_err(|e| e.to_string())?;
             }
         }
-        let assets = bundle.join("assets");
-        if assets.is_dir() {
-            fs::remove_dir_all(&assets).map_err(|e| e.to_string())?;
-        }
-        if (images || canvas) && app_dir.join("assets").is_dir() {
-            images::copy_assets(&app_dir.join("assets"), &bundle.join("assets"))?;
-        }
-        delivery::write_bundle(&bundle, delivery_json.as_deref(), origin.as_ref(), &bytes)?;
-        fs::write(bundle.join("hello.plan"), bytes).map_err(|e| e.to_string())?;
-        if ibex_carrier {
-            fs::copy(app_dir.join("app.ibc"), bundle.join("app.ibc")).map_err(|e| e.to_string())?;
-        }
+        images::refresh_assets(&bundle, app_dir, images || canvas)?;
+        delivery::stage_bundle_assets(
+            &bundle,
+            app_dir,
+            delivery_json.as_deref(),
+            origin.as_ref(),
+            &bytes,
+            ibex_carrier,
+        )?;
         if app == "notes" {
             fs::write(bundle.join("fixtures.json"), "[]").map_err(|e| e.to_string())?;
         }
@@ -1243,30 +1242,10 @@ fn build_at(
     }
     own.mark(&mut sources);
     if observed || notes_checks || launch_marks {
-        let mut clock = strings(&[
-            "--sdk",
-            sdk_name,
-            "clang",
-            "-target",
-            triple,
-            "-isysroot",
-            &sdk,
-            "-Oz",
-            "-c",
-        ]);
-        clock.extend([
-            root().join("apple/swift/Clock.c").display().to_string(),
-            "-I".into(),
-            root().join("apple/include").display().to_string(),
-            "-o".into(),
-            out.join("Clock.o").display().to_string(),
-        ]);
-        run("xcrun", &clock)?;
-        if !compile_only {
-            args.push(out.join("Clock.o").display().to_string());
-        }
+        prebuilt::compile_clock_object(sdk_name, triple, &sdk, &out, compile_only, &mut args)?;
     }
     prebuilt::status_observation(simulator, app, app_dir, &mut sources, &mut args);
+    seed_patches::stage_development_sources(development, &mut sources, &out)?;
     args.extend(
         sources
             .iter()

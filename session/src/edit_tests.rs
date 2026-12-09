@@ -997,7 +997,7 @@ component App
     assert_eq!(std::fs::read_to_string(&path).unwrap(), badge);
     commit(&edit).unwrap();
     assert_eq!(std::fs::read_to_string(path).unwrap(), edit.after);
-    let mut engine = crate::interim(app.path()).unwrap();
+    let mut engine = crate::core_engine(app.path()).unwrap();
     engine.open("/").unwrap();
     for id in ["a", "b"] {
         let Answered::Node(Some(node)) =

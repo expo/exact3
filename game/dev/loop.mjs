@@ -614,11 +614,25 @@ export function createLoopController({
  * Serves immutable `/gen/<n>/*` artifacts, `/dev/web-shell.mjs`, `/dev/web-worker.mjs`,
  * `/dev/reload/stream` SSE, and mounts `tuneHandler` (`/tune/*`) when `looks` are declared.
  */
-export function startWebReloadServer({ game, cacheRoot, port = 0, tuneHandler = null }) {
+export function startWebReloadServer({
+  game,
+  cacheRoot,
+  port = 0,
+  tuneHandler = null,
+  keyMap = {},
+  defaultArgs,
+}) {
   const streams = new Set();
   const gensRoot = join(cacheRoot, 'gen');
   const devRoot = import.meta.dir;
   const webRoot = resolve(import.meta.dir, '../web');
+  const engineRoot = resolve(import.meta.dir, '../..');
+  const ringFiles = {
+    'ring.mjs': join(engineRoot, 'gpu/ring/ring.mjs'),
+    'command-reader.mjs': join(engineRoot, 'gpu/ring/command-reader.mjs'),
+    'reply-schema.mjs': join(engineRoot, 'gpu/ring/reply-schema.mjs'),
+    'shared/replies.mjs': join(engineRoot, 'gpu/web/shared/replies.mjs'),
+  };
   let latestGenEvent = null;
 
   const broadcast = (eventName, payload) => {
@@ -670,7 +684,7 @@ export function startWebReloadServer({ game, cacheRoot, port = 0, tuneHandler = 
       if (pathname.startsWith('/dev/ring/')) {
         const rel = pathname.slice('/dev/ring/'.length);
         if (rel.includes('..')) return new Response('Forbidden', { status: 403 });
-        const file = join(webRoot, 'ring', rel);
+        const file = ringFiles[rel] ?? join(webRoot, 'ring', rel);
         if (!existsSync(file)) return new Response('Not found', { status: 404 });
         return new Response(Bun.file(file), {
           headers: { 'Content-Type': MIME[extname(file)] ?? 'application/octet-stream' },
@@ -685,12 +699,19 @@ export function startWebReloadServer({ game, cacheRoot, port = 0, tuneHandler = 
           headers: { 'Content-Type': MIME[extname(file)] ?? 'application/octet-stream' },
         });
       }
+      if (pathname === '/favicon.ico') return new Response(null, { status: 204 });
       if (pathname === '/' || pathname === '/index.html') {
         const htmlPath = join(game.dir, 'web/index.html');
-        const baseHtml = existsSync(htmlPath)
+        const rawHtml = existsSync(htmlPath)
           ? readFileSync(htmlPath, 'utf8')
           : '<!doctype html><meta charset="utf-8"><canvas id="game" width="640" height="360"></canvas>';
-        const boot = `\n<script type="module">\nimport { mountReloadShell } from '/dev/web-shell.mjs';\nconst canvas = document.querySelector('canvas');\nif (canvas) mountReloadShell(canvas);\n</script>\n`;
+        // Strip production `./host.mjs` boot scripts so authorCanvas is never transferred directly.
+        const baseHtml = rawHtml.replace(
+          /<script\b[^>]*type=["']module["'][^>]*>[\s\S]*?from\s+['"]\.\/host\.mjs['"][\s\S]*?<\/script>/g,
+          '',
+        );
+        const shellOpts = JSON.stringify({ keyMap, ...(defaultArgs !== undefined ? { defaultArgs } : {}) });
+        const boot = `\n<script type="module">\nimport { mountReloadShell } from '/dev/web-shell.mjs';\nconst canvas = document.querySelector('canvas');\nif (canvas) {\n  window.__exactReloadReady = mountReloadShell(canvas, ${shellOpts}).then(shell => {\n    window.__exactReload = shell;\n    return shell;\n  });\n}\n</script>\n`;
         return new Response(baseHtml + boot, { headers: { 'Content-Type': MIME['.html'] } });
       }
       return new Response('Not found', { status: 404 });

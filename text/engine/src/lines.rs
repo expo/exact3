@@ -769,6 +769,9 @@ pub struct LineJob {
     pub(crate) start: usize,
     pub block: LayoutUnit,
     pub continuation: bool,
+    break_cursor: usize,
+    regular_buf: Vec<usize>,
+    emergency_buf: Vec<usize>,
     scan: Option<Scan>,
     synchronous: bool,
     render: Option<Render>,
@@ -792,6 +795,7 @@ struct Scan {
     origin: f64,
     width: f64,
     next: usize,
+    cell_cursor: usize,
     /// Where the line's first content begins: no line ends before it.
     leading: usize,
     measuring: bool,
@@ -825,7 +829,8 @@ impl LineJob {
                 continue;
             }
             self.probe_height = LayoutUnit::ZERO;
-            self.start = p.flow.index(line.bytes.end);
+            let mut next_cell = self.start;
+            self.start = walk::advance_cell(&p.flow, &mut next_cell, line.bytes.end);
             self.block = self.block.add(line.height);
             self.continuation = true;
             return Poll::Ready(Some(line));
@@ -849,8 +854,16 @@ impl LineJob {
             if !budget.charge(1) {
                 return Poll::Pending;
             }
-            let next =
-                p.next_filtered_break(p.breaks.partition_point(|b| b.byte() <= byte), p.filter);
+            let hint = self.break_cursor;
+            let base_idx = if hint < p.breaks.len()
+                && p.breaks[hint].byte() > byte
+                && (hint == 0 || p.breaks[hint - 1].byte() <= byte)
+            {
+                hint
+            } else {
+                p.breaks.partition_point(|b| b.byte() <= byte)
+            };
+            let next = p.next_filtered_break(base_idx, p.filter);
             let indent = if self.continuation {
                 0.
             } else {
@@ -940,25 +953,36 @@ impl LineJob {
                     continue;
                 }
             }
+            let mut regular = core::mem::take(&mut self.regular_buf);
+            regular.clear();
+            let mut emergency = core::mem::take(&mut self.emergency_buf);
+            emergency.clear();
             self.scan = Some(Scan {
                 measure: Measure::new(p, self.start, tab_origin(segment.0, segment.1)),
                 origin: segment.0.to_f64() + indent,
                 width: segment.1.to_f64() - segment.0.to_f64() - indent,
                 next,
+                cell_cursor: self.start,
                 leading: p.leading(self.start),
                 measuring: false,
-                regular: vec![],
-                emergency: vec![],
+                regular,
+                emergency,
             });
         }
         let scan = self.scan.as_mut().unwrap();
+        let plain_measure = p.tabs().is_empty()
+            && p.edge_prefix().is_empty()
+            && p.spaced_hyphens().is_empty()
+            && !p.flow.has_place
+            && p.itemization.boxes.is_empty();
+        let prefix_start = p.prefix[scan.measure.start];
         let wrap_newline = loop {
             let raw_b = p.breaks[scan.next];
             let Some(b) = p.filter_break(raw_b, p.filter) else {
                 scan.next += 1;
                 continue;
             };
-            let end = p.flow.index(b.byte());
+            let end = walk::advance_cell(&p.flow, &mut scan.cell_cursor, b.byte());
             let i = scan.next;
             if !scan.measuring {
                 if !budget.charge(1) {
@@ -973,8 +997,14 @@ impl LineJob {
                 scan.measuring = true;
             }
             let soft = matches!(b.kind, BreakKind::Soft | BreakKind::Emergency);
-            let Some(used) = scan.measure.through(p, end, soft, budget) else {
-                return Poll::Pending;
+            let used = if plain_measure {
+                let fit_end = p.trim_end_at(end).max(scan.measure.start).min(end);
+                (scan.measure.origin + (p.prefix[fit_end] - prefix_start)) - scan.measure.origin
+            } else {
+                let Some(u) = scan.measure.through(p, end, soft, budget) else {
+                    return Poll::Pending;
+                };
+                u
             };
             scan.measuring = false;
             scan.next += 1;
@@ -991,8 +1021,12 @@ impl LineJob {
                             p, end, used, width,
                         ));
                     }
+                    fits_line = !closing_edge_overflows_before_atomic(p, end, used, width);
                 }
-                fits_line = !closing_edge_overflows_before_atomic(p, end, used, width);
+                #[cfg(not(test))]
+                if !plain_measure {
+                    fits_line = !closing_edge_overflows_before_atomic(p, end, used, width);
+                }
             }
             let has_any = !scan.regular.is_empty() || !scan.emergency.is_empty();
             match classify_candidate(p, self.start, end, b, used, scan.width, has_any, fits_line) {
@@ -1023,7 +1057,7 @@ impl LineJob {
         };
         let scan = self.scan.take().unwrap();
         let (choices, mut earlier) = if scan.regular.is_empty() {
-            (scan.emergency, Vec::new())
+            (scan.emergency, scan.regular)
         } else {
             (scan.regular, scan.emergency)
         };
@@ -1058,7 +1092,10 @@ impl LineJob {
                     // without re-painting or double-shaping (LLP 1186.004 S2).
                     if let Some((cached_idx, line)) = render.best_line.take() {
                         if cached_idx == index {
-                            self.render = None;
+                            let finished = self.render.take().unwrap();
+                            self.break_cursor = finished.choices[index] + 1;
+                            self.regular_buf = finished.choices;
+                            self.emergency_buf = finished.earlier;
                             return Poll::Ready(Some(line));
                         }
                     }
@@ -1120,7 +1157,12 @@ impl LineJob {
                     render.attempt = render.refit();
                 }
                 _ => {
-                    self.render = None;
+                    let finished = self.render.take().unwrap();
+                    if !finished.wrap_newline {
+                        self.break_cursor = finished.choices[index] + 1;
+                    }
+                    self.regular_buf = finished.choices;
+                    self.emergency_buf = finished.earlier;
                     return Poll::Ready(Some(line));
                 }
             }

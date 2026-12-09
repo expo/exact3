@@ -1,4 +1,4 @@
-//! Contract Slate 2-space indentation lexer (`LLP 1225.000` D1, `LLP 1230.000` D1/D3).
+//! Contract Slate 2-space indentation lexer (`LLP 1225.000` D1, `LLP 1231.000` D1/D3).
 
 use crate::cst::{ByteEdit, CstSink, SlateDiag, Token, TokenKind};
 use crate::props_table::is_known_unit;

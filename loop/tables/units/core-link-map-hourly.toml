@@ -1,8 +1,7 @@
 check = "cargo test --locked -p exact-core-link --test link_map -- --ignored --nocapture --test-threads=1"
-builds = "Link twelve core products, the engine's hello product and eight seeded products, each with a release link map."
-exclusive = ["build-directory"]
+builds = "Link exact-core-link and exact-engine-origin release products, the engine's hello product, and seeded products, each with a release link map. The nested Cargo inherits the row's target directory and the maps are written beside the test executable, so the row builds in an early-target slot."
 gate = false
 platform = "linux"
-package = "exact-core-layout"
-paths = ["layout/api", "layout/block", "layout/flex", "layout/unit", "engine/core-layout", "engine/core", "engine/core-data", "engine/core-fetch", "engine/core-http", "engine/core-eval", "engine/core-link", "engine/core-engine", "engine/api", "engine/host", "apps/hello", "scene", "engine/core-plan", "engine/core-route", "engine/core-regions", "plan", "kernel", "runner", "color", "text/engine", "text/tables", "tools/browser/cargo.rs"]
+package = "exact-core-link"
+paths = ["layout/api", "layout/block", "layout/flex", "layout/unit", "engine/core-layout", "engine/core", "engine/core-data", "engine/core-fetch", "engine/core-http", "engine/core-eval", "engine/core-link", "engine/core-engine", "engine/api", "engine/host", "engine/origin", "apps/hello", "apple/tool/tests/origin/default-order/app.contract", "session/tests/fixtures/served-products/app.contract", "scene", "engine/core-plan", "engine/core-route", "engine/core-regions", "plan", "kernel", "runner", "color", "text/engine", "text/tables", "tools/browser/cargo.rs"]
 reason = "Check symbol families and their byte bounds in each plan's release product, including kept rows only in the keyed product and no data family in the engine's source-free product."

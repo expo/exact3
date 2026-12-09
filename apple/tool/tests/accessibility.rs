@@ -959,10 +959,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             dir.join("AccessProbe.h").display().to_string(),
             dir.join("Scene.swift").display().to_string(),
             dir.join("SceneAccessibility.swift").display().to_string(),
-            root()
-                .join("apple/swift/Accessibility.swift")
-                .display()
-                .to_string(),
+            build::seed_patches::stage_file(
+                &root().join("apple/swift/Accessibility.swift"),
+                &dir.join("seeded_swift"),
+                build::seed_patches::SeedSelection::All,
+            )?
+            .display()
+            .to_string(),
             root()
                 .join("apple/swift/TestIdentifiers.swift")
                 .display()

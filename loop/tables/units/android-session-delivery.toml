@@ -1,10 +1,8 @@
 check = "cargo test -p exact-android-session --features delivery"
 
-builds = "Cargo builds the Android session with the delivery feature, which no default build shares."
-exclusive = ["build-directory"]
+builds = "Cargo builds the Android session with the delivery feature, which no default build shares, in the row's private target."
 gate = false
 platform = "linux"
-hourly_seconds = 48.3
 
 package = "exact-android-session"
 

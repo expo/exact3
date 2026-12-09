@@ -1,4 +1,16 @@
 use super::*;
+
+pub(super) fn refresh_assets(bundle: &Path, app_dir: &Path, copy: bool) -> Result<()> {
+    let assets = bundle.join("assets");
+    if assets.is_dir() {
+        fs::remove_dir_all(&assets).map_err(|e| e.to_string())?;
+    }
+    if copy && app_dir.join("assets").is_dir() {
+        copy_assets(&app_dir.join("assets"), &assets)?;
+    }
+    Ok(())
+}
+
 /// The image consumer has the same C surface, selected by its generated host registry.
 pub(super) fn image_api() -> Result<(String, String)> {
     image_api_from(include_str!("../../../include/Session.h"))

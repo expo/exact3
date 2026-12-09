@@ -23,7 +23,7 @@ fn check(case: Case, seed: Option<Seed>) -> Result<(), String> {
     if let Some(seed) = seed {
         let backend = scratch.0.join("session");
         let front = exact_session::default_dir(&app).unwrap();
-        let make = exact_session::interim_for(&app, &backend);
+        let make = exact_session::core_engine_for(&app, &backend);
         exact_session::start_for(Some(&app), &backend, make, Default::default()).unwrap();
         support::proxy(&front, &backend, seed);
     }

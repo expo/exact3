@@ -26,6 +26,7 @@ enum Command {
     ActiveRelease(mpsc::Sender<ActiveRelease>),
     BootId(mpsc::Sender<Option<BootId>>),
     OpenAsset(String, mpsc::Sender<Result<Vec<u8>, String>>),
+    OpenAssets(Vec<String>, mpsc::Sender<Result<Vec<Vec<u8>>, String>>),
     MarkFirstPixel(u64, mpsc::Sender<Result<(), String>>),
     MarkHealthy(u64, mpsc::Sender<Result<(), String>>),
     MarkAbnormalExit(u64, mpsc::Sender<Result<(), String>>),
@@ -177,8 +178,17 @@ impl AndroidDeliveryHost {
         self.call(|tx| Command::OpenAsset(name.to_string(), tx))?
     }
 
+    /// Reads every named asset atomically from the active pinned delivery generation in one
+    /// worker turn, preventing mid-read demotion from splitting `plan` and `app.ibc` across
+    /// generations (`LLP 1172.014`, `LLP 1208.001` D4).
+    pub fn open_assets(&self, names: &[&str]) -> Result<Vec<Vec<u8>>, String> {
+        let names = names.iter().map(|&n| n.to_string()).collect();
+        self.call(|tx| Command::OpenAssets(names, tx))?
+    }
+
     /// Reads the active delivery generation's plan, verifies it fail-closed via
-    /// `ota_verify` (`LLP 1229.003` D2.1), and constructs an [`App`].
+    /// `ota_verify` (`LLP 1229.003` D2.1), and constructs an [`App`] so Android sessions
+    /// boot directly from the activated OTA release.
     pub fn open_app(
         &self,
         plan_asset: &str,
@@ -204,6 +214,44 @@ impl AndroidDeliveryHost {
     ) -> Result<Arc<App>, String> {
         let plan_bytes = self.open_asset(plan_asset)?;
         crate::app_create_ota_with(&plan_bytes, files_dir, cache_dir, codec)
+    }
+
+    /// Reads `(plan_asset, ibc_asset)` atomically from the single pinned active generation and
+    /// opens an [`App`] beside the verified `.ibc` bytes; fails closed if either asset is absent
+    /// so a staged OTA plan is never paired with embedded `.ibc` bytecode.
+    pub fn open_app_and_ibc(
+        &self,
+        plan_asset: &str,
+        ibc_asset: &str,
+        files_dir: PathBuf,
+        cache_dir: PathBuf,
+    ) -> Result<(Arc<App>, Vec<u8>), String> {
+        let mut assets = self.open_assets(&[plan_asset, ibc_asset])?;
+        let ibc_bytes = assets.pop().ok_or("missing ibc asset")?;
+        let plan_bytes = assets.pop().ok_or("missing plan asset")?;
+        let app = crate::app_create(&plan_bytes, files_dir, cache_dir)?;
+        Ok((app, ibc_bytes))
+    }
+
+    /// Opens an off-UI [`crate::ibex_carrier::AndroidIbexWorker`] from `(plan_asset, ibc_asset)`
+    /// read atomically from the active pinned delivery generation.
+    #[cfg(feature = "ibex-carrier")]
+    pub fn open_ibex_worker(
+        &self,
+        plan_asset: &str,
+        ibc_asset: &str,
+        config: exact_js_api::EngineConfig,
+    ) -> Result<crate::ibex_carrier::AndroidIbexWorker, String> {
+        let mut assets = self.open_assets(&[plan_asset, ibc_asset])?;
+        let ibc_bytes = assets.pop().ok_or("missing ibc asset")?;
+        let plan_bytes = assets.pop().ok_or("missing plan asset")?;
+        let worker = exact_js_ibex::IbexCarrierWorker::start(
+            plan_bytes,
+            ibc_bytes,
+            config,
+            "exact-android-ibex",
+        )?;
+        Ok(crate::ibex_carrier::AndroidIbexWorker::from_worker(worker))
     }
 
     pub fn mark_first_pixel(&self, now_ms: u64) -> Result<(), String> {
@@ -347,6 +395,13 @@ fn serve(session: &mut HostSession, cmd: Command) -> bool {
         Command::BootId(reply) => drop(reply.send(session.boot_id())),
         Command::OpenAsset(name, reply) => {
             drop(reply.send(session.open_asset(&name).map_err(text)));
+        }
+        Command::OpenAssets(names, reply) => {
+            let opened = names
+                .iter()
+                .map(|name| session.open_asset(name).map_err(text))
+                .collect::<Result<Vec<_>, _>>();
+            drop(reply.send(opened));
         }
         Command::MarkFirstPixel(now_ms, reply) => {
             drop(reply.send(session.mark_first_pixel(now_ms).map_err(text)));

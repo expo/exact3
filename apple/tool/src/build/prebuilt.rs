@@ -1307,6 +1307,39 @@ fn validate(host: &Path, key: &str) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn compile_clock_object(
+    sdk_name: &str,
+    triple: &str,
+    sdk: &str,
+    out: &Path,
+    compile_only: bool,
+    args: &mut Vec<String>,
+) -> Result<()> {
+    let mut clock = strings(&[
+        "--sdk",
+        sdk_name,
+        "clang",
+        "-target",
+        triple,
+        "-isysroot",
+        sdk,
+        "-Oz",
+        "-c",
+    ]);
+    clock.extend([
+        root().join("apple/swift/Clock.c").display().to_string(),
+        "-I".into(),
+        root().join("apple/include").display().to_string(),
+        "-o".into(),
+        out.join("Clock.o").display().to_string(),
+    ]);
+    run("xcrun", &clock)?;
+    if !compile_only {
+        args.push(out.join("Clock.o").display().to_string());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[path = "prebuilt_tests.rs"]
 mod tests;

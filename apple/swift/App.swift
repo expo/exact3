@@ -315,7 +315,7 @@ final class ScreenController: LaunchScreen {
           let bars =
             mountOrder(snapshot.all).compactMap { navigation[$0]?.navigationBar }
             + splitColumnNavs().map(\.navigationBar)
-          return seeded("back-reads-last") ? content() + bars : bars + content()
+          return bars + content()
         }
       #endif
       return content()
@@ -338,7 +338,7 @@ final class ScreenController: LaunchScreen {
             #endif
           }
           if let view = views[id] { return view }
-          guard !seeded("drops-viewless-accessibility"), let (parent, frame) = placement(id) else {
+          guard let (parent, frame) = placement(id) else {
             return nil
           }
           #if NOTES && DEVELOPMENT && !RESIDENT

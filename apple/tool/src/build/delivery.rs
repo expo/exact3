@@ -53,37 +53,72 @@ pub(super) fn hooks(
     }
 }
 
-/// Writes `delivery.json` and the digest of the plan the app launches from
-/// (`delivery-assets.json`): `hello.plan`, or an origin product's envelope, `origin.plan`. The
-/// host opens its store at launch without reading the plan to hash it.
+/// Stages `hello.plan`, optional `app.ibc`, and delivery metadata (`delivery.json` +
+/// `delivery-assets.json`) into `bundle` in one place.
+pub(super) fn stage_bundle_assets(
+    bundle: &Path,
+    app_dir: &Path,
+    canonical: Option<&[u8]>,
+    origin: Option<&origin::Origin>,
+    plan: &[u8],
+    ibex_carrier: bool,
+) -> Result<()> {
+    let ibc_src = ibex_carrier.then(|| app_dir.join("app.ibc"));
+    write_bundle(bundle, canonical, origin, plan, ibc_src.as_deref())?;
+    fs::write(bundle.join("hello.plan"), plan).map_err(|e| e.to_string())?;
+    if let Some(src) = &ibc_src {
+        fs::copy(src, bundle.join("app.ibc")).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Writes `delivery.json` and the digests of the assets the app launches from
+/// (`delivery-assets.json`): `hello.plan` (or an origin product's `origin.plan`), plus `app.ibc`
+/// when the app bundles an `ibex3` carrier. The host opens its store at launch without reading
+/// embedded assets to hash them.
 pub(super) fn write_bundle(
     bundle: &Path,
     canonical: Option<&[u8]>,
     origin: Option<&origin::Origin>,
     plan: &[u8],
+    ibc_path: Option<&Path>,
 ) -> Result<()> {
+    let ibc = ibc_path
+        .map(|path| fs::read(path).map_err(|e| format!("read {}: {e}", path.display())))
+        .transpose()?;
     match origin {
         Some(origin) => record(
             bundle,
             canonical,
             origin_product::RESOURCE,
             &origin.envelope,
+            ibc.as_deref(),
         ),
-        None => record(bundle, canonical, "hello.plan", plan),
+        None => record(bundle, canonical, "hello.plan", plan, ibc.as_deref()),
     }
 }
 
-fn record(bundle: &Path, canonical: Option<&[u8]>, name: &str, plan: &[u8]) -> Result<()> {
+fn record(
+    bundle: &Path,
+    canonical: Option<&[u8]>,
+    name: &str,
+    plan: &[u8],
+    ibc: Option<&[u8]>,
+) -> Result<()> {
     let Some(canonical) = canonical else {
         return Ok(());
     };
     fs::write(bundle.join("delivery.json"), canonical).map_err(|e| e.to_string())?;
-    let plan = exact_delivery::Blob {
-        sha256: Sha256::digest(plan).into(),
-        bytes: plan.len() as u64,
+    let blob = |bytes: &[u8]| exact_delivery::Blob {
+        sha256: Sha256::digest(bytes).into(),
+        bytes: bytes.len() as u64,
     };
-    let assets = serde_json::to_vec(&BTreeMap::from([(name, plan)]))
-        .map_err(|e| format!("serialize delivery-assets.json: {e}"))?;
+    let mut map = BTreeMap::from([(name, blob(plan))]);
+    if let Some(ibc) = ibc {
+        map.insert("app.ibc", blob(ibc));
+    }
+    let assets =
+        serde_json::to_vec(&map).map_err(|e| format!("serialize delivery-assets.json: {e}"))?;
     fs::write(bundle.join("delivery-assets.json"), assets).map_err(|e| e.to_string().into())
 }
 
@@ -218,17 +253,34 @@ mod tests {
     #[test]
     fn bundle_records_the_plan_digest_only_for_delivery_apps() {
         let tmp = tempfile::tempdir().unwrap();
-        write_bundle(tmp.path(), None, None, b"plan").unwrap();
+        write_bundle(tmp.path(), None, None, b"plan", None).unwrap();
         assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
 
-        write_bundle(tmp.path(), Some(b"{}"), None, b"plan").unwrap();
+        write_bundle(tmp.path(), Some(b"{}"), None, b"plan", None).unwrap();
         let assets: BTreeMap<String, exact_delivery::Blob> =
             serde_json::from_slice(&fs::read(tmp.path().join("delivery-assets.json")).unwrap())
                 .unwrap();
+        assert_eq!(assets.keys().collect::<Vec<_>>(), ["hello.plan"]);
         let plan = assets["hello.plan"];
         assert_eq!(plan.bytes, 4);
         assert_eq!(plan.sha256, <[u8; 32]>::from(Sha256::digest(b"plan")));
         assert_eq!(fs::read(tmp.path().join("delivery.json")).unwrap(), b"{}");
+
+        // When an app bundles `app.ibc`, delivery-assets.json records both digests atomically.
+        let with_ibc = tempfile::tempdir().unwrap();
+        let ibc_file = with_ibc.path().join("src.ibc");
+        fs::write(&ibc_file, b"IBC2-payload").unwrap();
+        write_bundle(with_ibc.path(), Some(b"{}"), None, b"plan", Some(&ibc_file)).unwrap();
+        let assets: BTreeMap<String, exact_delivery::Blob> = serde_json::from_slice(
+            &fs::read(with_ibc.path().join("delivery-assets.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(assets.keys().collect::<Vec<_>>(), ["app.ibc", "hello.plan"]);
+        assert_eq!(assets["app.ibc"].bytes, 12);
+        assert_eq!(
+            assets["app.ibc"].sha256,
+            <[u8; 32]>::from(Sha256::digest(b"IBC2-payload"))
+        );
 
         // An origin product launches from its envelope, so that is the asset recorded.
         let origin = tempfile::tempdir().unwrap();
@@ -237,6 +289,7 @@ mod tests {
             Some(b"{}"),
             origin_product::RESOURCE,
             b"envelope",
+            None,
         )
         .unwrap();
         let assets: BTreeMap<String, exact_delivery::Blob> =

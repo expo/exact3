@@ -88,7 +88,7 @@ impl Interim {
         let declared_manifest = copy.join("app.json").is_file();
         let session = &exact_session::default_dir(&copy).map_err(|e| e.to_string())?;
         let session_id = exact_session::session_identity(session);
-        let build = exact_session::interim_for_capture_session(&copy, session_id, ENGINE);
+        let build = exact_session::core_engine_for_capture_session(&copy, session_id, ENGINE);
         let started = exact_session::embed(session, build)?;
         if !matches!(started, exact_session::Started::New(_)) {
             return Err(format!("a session already runs at {}", session.display()));
@@ -442,7 +442,7 @@ impl Interim {
             std::fs::write(cand_app.join("app.contract"), source).map_err(|e| e.to_string())?;
             let cand_session = exact_session::default_dir(&cand_app).map_err(|e| e.to_string())?;
             let build =
-                exact_session::interim_for_capture_session(&cand_app, self.session_id, ENGINE);
+                exact_session::core_engine_for_capture_session(&cand_app, self.session_id, ENGINE);
             let started = exact_session::embed(&cand_session, build)?;
             if !matches!(started, exact_session::Started::New(_)) {
                 return Err(format!(

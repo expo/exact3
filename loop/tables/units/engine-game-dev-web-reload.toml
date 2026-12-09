@@ -1,0 +1,15 @@
+check = "bun game/dev/tests/web-reload-browser.mjs"
+
+builds = "Builds exact-game-starter-2d for wasm32-unknown-unknown and runs its schema example before driving stacked-canvas reload in Chromium."
+
+exclusive = ["build-directory", "browser"]
+
+gate = false
+
+platform = "macos"
+
+requires = ["command -v bun", "rustup target list --installed | grep -Fxq wasm32-unknown-unknown"]
+
+paths = ["game/dev/loop.mjs", "game/dev/web-shell.mjs", "game/dev/web-worker.mjs", "game/dev/tests/web-reload-browser.mjs", "game/web/src/reload.rs", "game/web/src/exports.rs", "game/starter/2d"]
+
+reason = "Exercises real compiled wasm32 whole-instance reload in Chromium over stacked OffscreenCanvas surfaces, SSE generation swaps, seeded broken-Wasm refusal, back rollback, restart, and /tune/ coexistence hourly."

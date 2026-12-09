@@ -1,5 +1,5 @@
 //! Span-insensitive [`SlateModule`] AST equality and opaque raw-block comparison
-//! (`LLP 1230.000` D2, `E_FMT_AST_DRIFT`).
+//! (`LLP 1231.000` D2, `E_FMT_AST_DRIFT`).
 
 use crate::cst::*;
 use contract_hir_api::{ModuleId, Span};

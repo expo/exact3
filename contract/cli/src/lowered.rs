@@ -57,7 +57,7 @@ fn compile_path_lowered(
     inline: bool,
 ) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
     if crate::slate_bridge::should_compile_direct_pic(Some(path), src) {
-        return crate::slate_bridge::compile_path(path, src, capture);
+        return crate::slate_bridge::compile_path(path, src, capture, false);
     }
     let app_root = app_root(path)?;
     // A file's syntax refusals do not stop the passes after it: they check
@@ -133,7 +133,7 @@ pub(crate) fn compile_publication_in(
     let source =
         sources::read_entry_source(&ctx.overlays, boundary, path).map_err(|error| vec![error])?;
     if crate::slate_bridge::should_compile_direct_pic(Some(path), &source.text) {
-        return crate::slate_bridge::compile_path(path, &source.text, capture);
+        return crate::slate_bridge::compile_path(path, &source.text, capture, true);
     }
     let mut refused = sources::Refused::default();
     let loaded = sources::load_admitted(

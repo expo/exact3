@@ -366,7 +366,7 @@ fn waiting_for_one_read_rechecks_earlier_waits_after_carrier_progress() {
         let (seen, reads) = mpsc::channel();
         let hosts = scoped(move |host| host.watch = Some(seen.clone()));
         let Started::New(actor) =
-            crate::start_for(None, &dir, move || crate::interim(&app), hosts).unwrap()
+            crate::start_for(None, &dir, move || crate::core_engine(&app), hosts).unwrap()
         else {
             panic!("the wait fixture has its own resident");
         };

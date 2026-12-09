@@ -1172,7 +1172,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         "-import-objc-header".into(),
         dir.join("Scene.h").display().to_string(),
         dir.join("SceneReader.swift").display().to_string(),
-        root().join("apple/swift/Style.swift").display().to_string(),
+        build::seed_patches::stage_file(
+            &root().join("apple/swift/Style.swift"),
+            &dir.join("seeded_swift"),
+            build::seed_patches::SeedSelection::Only("flattens-corners"),
+        )?
+        .display()
+        .to_string(),
         root()
             .join("apple/tests/swift/SceneChecks.swift")
             .display()

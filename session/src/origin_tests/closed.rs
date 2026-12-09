@@ -985,7 +985,7 @@ fn a_plain_apps_close_counts_none_at_once() {
     let scratch = tempfile::tempdir().unwrap();
     let dir = scratch.path().join("s");
     let hello = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/hello");
-    let started = crate::start(&dir, move || crate::interim(&hello));
+    let started = crate::start(&dir, move || crate::core_engine(&hello));
     assert!(matches!(started, Ok(crate::Started::New(_))));
     let client = Client::connect(&dir).unwrap();
     assert!(matches!(client.call(Op::Url), Ok(Answer::Url(_))));

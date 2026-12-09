@@ -1,25 +1,13 @@
-//! The frame comparison (LLP 1183 §8, "A second comparison"): what a drawn `cubes`
-//! frame costs the CPU, exact3 against exact2, offscreen at 1280×720 on this
-//! machine's adapter with no display. `../../frame` runs it.
+//! Offscreen drawn-cubes benchmark: what a drawn `cubes` frame costs the CPU at
+//! 1280×720 on this machine's adapter with no display.
 //!
-//! [`Drawn`] is the ported cubes scene with what a renderer reads: each cube's
-//! [`Mesh`] look, an instanced unlit box of the mesh producer, tinted by the hue
-//! exact2 colours it with, and the view's camera from the orbiting camera entity,
-//! with exact2's 60° vertical field of view. exact2 lights its cubes (one sun, an
-//! ambient environment, a tone pass); the standalone mesh trial draws its cubes
-//! unlit. [`gpu`] draws it through `Renderer::advance`, `Renderer::frame` and the
-//! native executor, and [`table`] reads both engines' readings.
-//!
-//! The three cells: every cube turning, the first one in a hundred turning, and
-//! none turning (the camera orbits in each), as exact2's example's modes are.
+//! [`Drawn`] is the cubes scene with a [`Mesh`] look (an instanced unlit box tinted
+//! by hue) and an orbiting 60° perspective camera. [`gpu`] draws it through
+//! `Renderer::advance`, `Renderer::frame`, and an executor (`WgpuDevice` or a native
+//! platform device via `tests/frame_metal.rs`).
 
 mod clocks;
-mod field;
-mod field_post;
 pub mod gpu;
-mod lit;
-mod paired;
-pub mod table;
 
 use crate::cubes::{Cubes, CubesArgs, Orbit, Spin};
 use crate::geom::{at, looking_at};
@@ -72,7 +60,7 @@ pub struct DrawnArgs {
     pub turning: Turning,
 }
 
-/// exact2's cubes camera: 60° vertically, nothing nearer than a tenth of a unit.
+/// The cubes camera: 60° vertically, nothing nearer than a tenth of a unit.
 pub fn lens() -> Lens {
     Lens::perspective(core::f32::consts::FRAC_PI_3, 0.1)
 }
@@ -80,33 +68,20 @@ pub fn lens() -> Lens {
 /// The one model every cube shows.
 pub const CUBE: ModelId = ModelId(0);
 
-/// The ported cubes, drawn.
-pub type Drawn = DrawnCubes<false>;
+/// The cubes scene, drawn through the mesh producer.
+pub struct Drawn;
 
-/// A uniform white box and a wider orbit qualify the paired instrument.
-pub struct DrawnCubes<const UNIFORM: bool, const LIT: bool = false>;
-
-impl<const UNIFORM: bool, const LIT: bool> Game for DrawnCubes<UNIFORM, LIT> {
+impl Game for Drawn {
     type Args = DrawnArgs;
 
     fn registration() -> Registration {
-        let base = Cubes::registration().list(exact_game_render_core::list());
-        if LIT {
-            base.list(exact_game_3d::list())
-                .list(exact_game_post::tone_map_list())
-        } else {
-            base.list(exact_game_mesh::list())
-        }
+        Cubes::registration()
+            .list(exact_game_render_core::list())
+            .list(exact_game_mesh::list())
     }
 
     fn setup(w: &mut World, args: &DrawnArgs) {
         Cubes::setup(w, &args.cubes);
-        if UNIFORM {
-            w.query::<&mut Orbit>().for_each(|mut orbit| {
-                orbit.radius *= paired::ORBIT_SCALE;
-                orbit.height *= paired::ORBIT_SCALE;
-            });
-        }
     }
 
     fn tick(w: &mut World, input: &Input, args: &DrawnArgs) {
@@ -120,7 +95,7 @@ impl<const UNIFORM: bool, const LIT: bool> Game for DrawnCubes<UNIFORM, LIT> {
             t.0.rotation = (spin.step * t.0.rotation).normalize();
         }
         drop(spins);
-        // The ported tick's orbit, for a scene radius that is never zero.
+        // The tick's orbit, for a scene radius that is never zero.
         let seconds = (w.tick().0 + 1) as f32 / 60.0;
         w.query::<(&Orbit, &mut Transform)>()
             .for_each(|(orbit, mut t)| {
@@ -131,14 +106,10 @@ impl<const UNIFORM: bool, const LIT: bool> Game for DrawnCubes<UNIFORM, LIT> {
     }
 
     fn present(w: &Read, p: &mut Present, _: &Settings) {
-        if LIT {
-            lit::present(w, p);
-            return;
-        }
         p.each::<Spin>(w, |entity, _, out| {
             out.look(Mesh {
                 model: CUBE,
-                tint: if UNIFORM { [255; 4] } else { hue(entity.index) },
+                tint: hue(entity.index),
             });
         });
     }
@@ -189,7 +160,7 @@ impl<const QUANTIZED: bool> Game for SpinReads<QUANTIZED> {
     }
 }
 
-/// The colour exact2 gives cube `i`: a hue at `i · 0.61803`, saturated.
+/// The hue for cube `i`: golden-ratio spacing around the wheel, saturated.
 pub fn hue(i: u32) -> [u8; 4] {
     let x = (i as f64 * 0.61803).fract() as f32 * 6.0;
     let f = x - x as u32 as f32;

@@ -28,10 +28,7 @@ extension SessionView {
     else { return }
     let row: ExactSceneImageSource? = snapshot.row(id, .imagesource)
     #if DEVELOPMENT
-      let imageSeed = seed
       configuredImages.append(id)
-    #else
-      let imageSeed = ""
     #endif
     configureImageMountProbe(view)
     #if CANVAS
@@ -44,9 +41,7 @@ extension SessionView {
     #if COLOUR_SCOPES
       let tint: UIColor? = style.flatMap { style in
         guard style.tint == 1 else { return nil }
-        let colour = packedControlColour(style.light, style.dark)
-        return seeded("scope-resolves-image-in-window")
-          ? colour.resolvedColor(with: traitCollection) : colour
+        return packedControlColour(style.light, style.dark)
       }
     #else
       let value = traitCollection.userInterfaceStyle == .dark ? style?.dark : style?.light
@@ -63,12 +58,11 @@ extension SessionView {
     #endif
     let initialSize =
       (view.superview == nil || view.recycledImage || (n.frame.width > 0 && n.frame.height > 0))
-        && !seeded("image-requests-before-frame")
       ? n.frame.size : nil
     view.recycledImage = false
     view.configure(
       source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint,
-      label: snapshot.name(id), loader: imageLoader, seed: imageSeed, initialSize: initialSize
+      label: snapshot.name(id), loader: imageLoader, initialSize: initialSize
     ) { [weak self, weak view] size in
       guard let self = self, let view = view, self.views[id] === view else { return }
       #if CANVAS
@@ -86,12 +80,6 @@ extension SessionView {
           session: snapshot.header.session, revision: revision, node: id, generation: n.generation,
           width: Float(size?.width ?? 0), height: Float(size?.height ?? 0), source_offset: 0,
           source_count: 0)
-      #endif
-      #if RESIDENT
-        if size != nil && argument("--host-seed")?.hasSuffix("previous-image-report") == true {
-          self.heldImageReport = (r, source)
-          return
-        }
       #endif
       self.pendingImageSizes[id] = (r, source)
       if self.imageSizePosted { return }

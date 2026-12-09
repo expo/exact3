@@ -259,14 +259,9 @@ fn swift_preprocessor_flags_do_not_grow() {
 
 #[test]
 fn production_seeded_faults_do_not_grow() {
-    fn count_seeded_calls(source: &str) -> usize {
+    fn count_runtime_seeds(source: &str) -> usize {
         let mut count = 0;
         for line in source.lines() {
-            if line.trim_start().starts_with("func seeded(")
-                || line.trim_start().starts_with("private func seeded(")
-            {
-                continue;
-            }
             let bytes = line.as_bytes();
             let mut i = 0;
             while let Some(pos) = line[i..].find("seeded(") {
@@ -278,26 +273,176 @@ fn production_seeded_faults_do_not_grow() {
                 }
                 i = start + "seeded(".len();
             }
+            for pattern in [
+                "seed ==",
+                "seed !=",
+                ".contains(seed)",
+                "var seed",
+                "\"--applier-seed\"",
+                "\"--host-seed\"",
+                "EXACT_APPLE_SEED",
+            ] {
+                count += line.matches(pattern).count();
+            }
         }
         count
     }
 
     let swift_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("swift");
-    let total: usize = fs::read_dir(&swift_dir)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|e| e == "swift"))
-        .map(|path| count_seeded_calls(&fs::read_to_string(path).unwrap()))
-        .sum();
-    const CEILING: usize = 265;
-    assert!(
-        total <= CEILING,
-        "apple/swift has {total} runtime seeded(...) branches, ceiling {CEILING}; keep new W1 seeded mutations in tests or boundary doubles"
+    let mut offenders = Vec::new();
+    let mut total = 0;
+    for entry in fs::read_dir(&swift_dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|e| e != "swift") {
+            continue;
+        }
+        let hits = count_runtime_seeds(&fs::read_to_string(&path).unwrap());
+        if hits > 0 {
+            offenders.push(format!("{}: {hits}", path.display()));
+        }
+        total += hits;
+    }
+    const CEILING: usize = 0;
+    assert_eq!(
+        total,
+        CEILING,
+        "apple/swift has {total} runtime seed branches/declarations (ceiling {CEILING}): {}; keep W1 seeded mutations out-of-band in apple/tests/seed_patches.json",
+        offenders.join(", ")
     );
-    // W1 seeded refusal: adding one runtime fault branch crosses the ceiling.
-    let seeded_extra = count_seeded_calls("if seeded(\"extra-fault\") { return }\n");
-    assert_eq!(seeded_extra, 1);
-    assert!(total + seeded_extra > CEILING || total < CEILING);
+    // W1 seeded refusals: adding any runtime seed branch or declaration crosses CEILING = 0.
+    for sample in [
+        "if seeded(\"extra-fault\") { return }\n",
+        "func seeded(_ name: String) -> Bool { false }\n",
+        "if seed == \"extra-fault\" { return }\n",
+        "if seed != \"extra-fault\" { return }\n",
+        "if [\"extra-fault\"].contains(seed) { return }\n",
+        "var seed = \"\"\n",
+        "var seedOverride: String?\n",
+        "if argument(\"--applier-seed\") == \"extra-fault\" { return }\n",
+        "if argument(\"--host-seed\") == \"extra-fault\" { return }\n",
+        "let _ = ProcessInfo.processInfo.environment[\"EXACT_APPLE_SEED\"]\n",
+    ] {
+        assert!(
+            count_runtime_seeds(sample) > CEILING,
+            "seeded runtime fault sample must be refused: {sample:?}"
+        );
+    }
+}
+
+#[test]
+fn retired_swift_seeds_have_full_out_of_band_parity() {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    const EXPECTED_RETIRED_SEED_COUNT: usize = 240;
+
+    fn verify_parity(table: &serde_json::Value, swift_dir: &Path) -> Result<usize, String> {
+        let retired: Vec<String> = table["retired_seeds"]
+            .as_array()
+            .ok_or("missing retired_seeds array")?
+            .iter()
+            .map(|v| {
+                v.as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| "non-string retired_seeds entry".to_owned())
+            })
+            .collect::<Result<_, _>>()?;
+        let mut sorted = retired.clone();
+        sorted.sort();
+        sorted.dedup();
+        if sorted != retired {
+            return Err("retired_seeds must be strictly sorted and deduplicated".into());
+        }
+        if retired.len() != EXPECTED_RETIRED_SEED_COUNT {
+            return Err(format!(
+                "expected {EXPECTED_RETIRED_SEED_COUNT} retired W1 seeds, found {}",
+                retired.len()
+            ));
+        }
+
+        let patches = table["patches"].as_array().ok_or("missing patches array")?;
+        let mut by_file: BTreeMap<String, Vec<(&str, &str, Vec<&str>)>> = BTreeMap::new();
+        let mut covered = BTreeSet::new();
+        for patch in patches {
+            let file = patch["file"].as_str().ok_or("missing patch file")?;
+            let find = patch["find"].as_str().ok_or("missing patch find")?;
+            let replace = patch["replace"].as_str().ok_or("missing patch replace")?;
+            let seeds: Vec<&str> = patch["seeds"]
+                .as_array()
+                .ok_or("missing patch seeds")?
+                .iter()
+                .map(|s| s.as_str().ok_or("non-string patch seed"))
+                .collect::<Result<_, _>>()?;
+            for &s in &seeds {
+                covered.insert(s.to_owned());
+            }
+            by_file
+                .entry(file.to_owned())
+                .or_default()
+                .push((find, replace, seeds));
+        }
+        let retired_set: BTreeSet<String> = retired.iter().cloned().collect();
+        if covered != retired_set {
+            let missing: Vec<_> = retired_set.difference(&covered).collect();
+            let extra: Vec<_> = covered.difference(&retired_set).collect();
+            return Err(format!(
+                "seed parity mismatch: missing={missing:?}, extra={extra:?}"
+            ));
+        }
+
+        for (file, hunks) in &by_file {
+            let mut text = fs::read_to_string(swift_dir.join(file))
+                .map_err(|e| format!("read {file}: {e}"))?;
+            let mut expected_in_file = BTreeSet::new();
+            for (find, replace, seeds) in hunks {
+                let matches = text.matches(find).count();
+                if matches != 1 {
+                    return Err(format!(
+                        "{file} patch anchor for {seeds:?} expected 1 match, found {matches}"
+                    ));
+                }
+                text = text.replacen(find, replace, 1);
+                for &s in seeds {
+                    expected_in_file.insert(s);
+                }
+            }
+            for seed in expected_in_file {
+                if !text.contains(seed) {
+                    return Err(format!(
+                        "patched {file} did not restore seed identifier {seed:?}"
+                    ));
+                }
+            }
+        }
+        Ok(retired.len())
+    }
+
+    let table: serde_json::Value = serde_json::from_str(include_str!("seed_patches.json")).unwrap();
+    let swift_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("swift");
+    let count = verify_parity(&table, &swift_dir).unwrap();
+    assert_eq!(count, EXPECTED_RETIRED_SEED_COUNT);
+
+    // W1 seeded refusal 1: dropping a retired seed fails parity.
+    let mut dropped = table.clone();
+    dropped["retired_seeds"].as_array_mut().unwrap().pop();
+    assert!(
+        verify_parity(&dropped, &swift_dir)
+            .unwrap_err()
+            .contains(&format!(
+                "expected {EXPECTED_RETIRED_SEED_COUNT} retired W1 seeds"
+            )),
+        "dropping a retired seed must fail parity"
+    );
+
+    // W1 seeded refusal 2: drifting a patch anchor fails parity.
+    let mut broken = table.clone();
+    broken["patches"].as_array_mut().unwrap()[0]["find"] =
+        serde_json::Value::String("nonexistent-anchor-sentinel".into());
+    assert!(
+        verify_parity(&broken, &swift_dir)
+            .unwrap_err()
+            .contains("expected 1 match, found 0"),
+        "broken patch anchor must fail parity"
+    );
 }
 
 #[test]

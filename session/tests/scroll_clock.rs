@@ -21,7 +21,7 @@ fn walked(name: &str, seed: Option<support::Seed>) -> Result<(), Box<dyn std::an
     let real = app.join(".exact/real");
     if let Some(seed) = seed {
         let served = app.clone();
-        let started = exact_session::start(&real, move || exact_session::interim(&served));
+        let started = exact_session::start(&real, move || exact_session::core_engine(&served));
         assert!(matches!(started, Ok(exact_session::Started::New(_))));
         support::proxy(&exact_session::default_dir(&app).unwrap(), &real, seed);
     }

@@ -361,7 +361,7 @@ fn a_named_engine_host_reopen_accepts_the_records_in_its_prefix() {
         "engine",
         std::sync::Arc::new(|app, dir| Ok(Box::new(Interim::launch(app, dir)?))),
     );
-    let make = exact_session::interim_for(&app, &dir);
+    let make = exact_session::core_engine_for(&app, &dir);
     exact_session::start_for(Some(&app), &dir, make, hosts).unwrap();
     let client = Client::connect(&dir).unwrap();
     let hosted = |record| {
@@ -467,7 +467,7 @@ fn a_reopen_whose_replay_releases_other_work_is_refused() {
     let copy = scratch.0.join("app");
     support::copy_app(&copy);
     let served = copy.clone();
-    let dir = scratch.start_with("s", move || exact_session::interim(&served));
+    let dir = scratch.start_with("s", move || exact_session::core_engine(&served));
     let mut client = Client::connect(&dir).unwrap();
     client.open("/").unwrap();
     let checkpoint = client.checkpoint();
@@ -713,7 +713,7 @@ component Results
     )
     .unwrap();
     let dir = scratch.0.join("session");
-    let make = exact_session::interim_for(&app, &dir);
+    let make = exact_session::core_engine_for(&app, &dir);
     exact_session::start_for(Some(&app), &dir, make, Default::default()).unwrap();
     let mut client = Client::connect(&dir).unwrap();
     let press = |client: &mut Client, test_id: &str| {
@@ -848,7 +848,7 @@ fn source_and_design_edit_replay_keep_the_capability_of_a_retained_release() {
     let app = scratch.0.join("app");
     support::copy_app(&app);
     let dir = scratch.0.join("session");
-    let make = exact_session::interim_for(&app, &dir);
+    let make = exact_session::core_engine_for(&app, &dir);
     exact_session::start_for(Some(&app), &dir, make, Default::default()).unwrap();
     let mut client = Client::connect(&dir).unwrap();
     assert!(matches!(client.call(Op::Url), Ok(Answer::Url(_))));
@@ -979,7 +979,7 @@ fn seeded_hosted_writes_refuse_a_moved_declaration_before_sending() {
                     }))
                 }),
             );
-        let make = exact_session::interim_for(&app, &dir);
+        let make = exact_session::core_engine_for(&app, &dir);
         exact_session::start_for(Some(&app), &dir, make, hosts).unwrap();
         let client = Client::connect(&dir).unwrap();
         let hosted = |record| {
@@ -1046,7 +1046,7 @@ fn seeded_token_edits_write_the_manifest_selected_design() {
     fs::write(&design, original).unwrap();
     fs::write(&decoy, &inactive).unwrap();
     let dir = scratch.0.join("session");
-    let make = exact_session::interim_for(&app, &dir);
+    let make = exact_session::core_engine_for(&app, &dir);
     exact_session::start_for(Some(&app), &dir, make, Default::default()).unwrap();
     let mut client = Client::connect(&dir).unwrap();
     client.open("/").unwrap();

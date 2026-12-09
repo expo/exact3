@@ -1,13 +1,14 @@
-# LLP 1192 S1 / D1: Version 2 stateful data-actor wire declaration.
+# LLP 1192 S1 / D1, LLP 1210.003 D2: Version 2 stateful & stateless data-actor wire table.
+# Single source of truth (P15) for generated Rust (`wire.rs`) and JS (`wire.mjs`) codecs.
 [protocol]
-policy_status = "1192/S1: v2 stateful data-actor framing and passthrough door rules."
+policy_status = "1210.003/D2: single v2 data-actor wire table covering stateless calls and stateful streams."
 version = 2
 max_payload = 16777216
 max_text = 4096
 max_alloc_bytes = 16777216
 max_items = 67108864
 max_depth = 64
-encoding = "Little-endian integers; text and bytes have a u32 byte length checked against remaining input before allocation; exact frame, no padding."
+encoding = "Little-endian integers; text and bytes carry a u32 byte length checked against DecodeBudget and remaining input before allocation; exact frame, no trailing bytes."
 version_disagreement = "Refuse the mismatched frame with VersionDisagreement; never retire a live carrier on an unauthenticated version byte."
 
 [envelope]
@@ -25,18 +26,19 @@ fields = [
 
 [enum]
 OwnerLife = ["Active", "HiddenKept", "HiddenPaused", "Inactive", "Retired"]
-DeliveryVerdict = ["Accepted", "DuplicateDropped", "HeldPaused", "DroppedOwnerEnded"]
-EffectClass = ["ReadOnly", "RelaxedWrite", "StrictDurable"]
-StrictState = [
+DeliveryVerdictTag = ["Accepted", "DuplicateDropped", "HeldPaused", "DroppedOwnerEnded"]
+EffectClassTag = ["ReadOnly", "RelaxedWrite", "StrictDurable"]
+StrictStateTag = [
     "AcceptedIntent",
     "StrictCommitted",
     "ExternalAuthorized",
     "RevertedDefiniteRefusal",
-    "Unknown",
+    "UnknownStoreCommit",
+    "UnknownExternalAttempt",
     "Settled",
 ]
 
-[message.StreamDelta]
+[message.StreamDeltaMsg]
 id = 1
 fields = [
     "seq:u64",
@@ -59,3 +61,37 @@ id = 3
 fields = ["carrier_generation:u64"]
 direction = "engine door to actor carrier"
 rule = "1192/D1.5"
+
+[message.Prepare]
+id = 4
+fields = ["op_id:u64", "attempt_id:u64", "idempotency_key:text"]
+direction = "engine door to actor carrier"
+rule = "1192/D1.3"
+
+[message.Ack]
+id = 5
+fields = ["op_id:u64", "attempt_id:u64", "ok:bool", "detail:text"]
+direction = "actor carrier to engine door"
+rule = "1192/D1.3"
+
+[message.StatelessCall]
+id = 6
+fields = [
+    "correlation:u64",
+    "grant_id:u64",
+    "export_name:text",
+    "args_bytes:bytes",
+]
+direction = "engine door to actor carrier"
+rule = "1210.003/D2"
+
+[message.StatelessReply]
+id = 7
+fields = [
+    "correlation:u64",
+    "ok:bool",
+    "value_bytes:bytes",
+    "error_text:text",
+]
+direction = "actor carrier to engine door"
+rule = "1210.003/D2"

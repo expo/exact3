@@ -2,7 +2,7 @@
 //! and a CSS pixel size, and a face Core Text substitutes joins the catalogue
 //! by its PostScript name.
 use crate::{
-    certify::{cmap_ascii_mask, FaceCert},
+    certify::{cmap_ascii_mask, cmap_gid, FaceCert},
     ffi::*,
 };
 use exact_layout::{FontId, FontMetrics, Lang};
@@ -14,6 +14,8 @@ struct Face {
     font: CtFont,
     /// Cached OpenType table certification & glyph overhang flags for this face.
     cert: Option<FaceCert>,
+    /// Lazily fetched raw `cmap` table bytes retained via Core Foundation handle.
+    cmap: Option<Option<CfData>>,
     /// Lazily parsed 128-bit coverage mask for printable ASCII (`0x20..=0x7E`).
     ascii_cmap: Option<Option<[u64; 2]>>,
 }
@@ -46,6 +48,7 @@ impl Fonts {
                 name,
                 font,
                 cert: None,
+                cmap: None,
                 ascii_cmap: None,
             }],
             sized: HashMap::new(),
@@ -113,11 +116,23 @@ impl Fonts {
     /// Returns the lazily parsed 128-bit printable-ASCII `cmap` coverage mask for `id`.
     pub(crate) fn ascii_cmap_mask(&mut self, id: FontId) -> Option<[u64; 2]> {
         let face = self.faces.get_mut(id.0 as usize)?;
-        *face.ascii_cmap.get_or_insert_with(|| {
-            face.font
-                .table(*b"cmap")
-                .and_then(|data| cmap_ascii_mask(data.bytes()))
-        })
+        if let Some(mask) = face.ascii_cmap {
+            return mask;
+        }
+        let data = face.cmap.get_or_insert_with(|| face.font.table(*b"cmap"));
+        let mask = data.as_ref().and_then(|d| cmap_ascii_mask(d.bytes()));
+        face.ascii_cmap = Some(mask);
+        mask
+    }
+    /// Returns `true` when `ch` maps to a non-zero glyph ID in `id`'s `cmap` table.
+    pub(crate) fn covers_char(&mut self, id: FontId, ch: char) -> bool {
+        let Some(face) = self.faces.get_mut(id.0 as usize) else {
+            return false;
+        };
+        let data = face.cmap.get_or_insert_with(|| face.font.table(*b"cmap"));
+        data.as_ref()
+            .and_then(|d| cmap_gid(d.bytes(), ch as u32))
+            .is_some()
     }
     /// Returns `true` when every byte of `text` is printable ASCII (`0x20..=0x7E`)
     /// and mapped to a non-zero glyph ID in the face's OpenType `cmap` table.
@@ -153,6 +168,7 @@ impl Fonts {
             name,
             font,
             cert: None,
+            cmap: None,
             ascii_cmap: None,
         });
         FontId(self.faces.len() as u32 - 1)

@@ -262,7 +262,7 @@ impl Session {
             exact_session::start_for(
                 Some(app),
                 &dir,
-                move || exact_session::interim(&source),
+                move || exact_session::core_engine(&source),
                 hosts
             ),
             Ok(exact_session::Started::New(_))

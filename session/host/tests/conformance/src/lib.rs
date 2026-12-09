@@ -814,7 +814,7 @@ pub fn conform_with<H: Host>(
     exact_session::copy_app(app, &copy).map_err(|e| format!("copy {}: {e}", app.display()))?;
     // Under the copy's `.exact`, so the reference acts for the copy, whose source it edits.
     let dir = exact_session::default_dir(&copy).map_err(|e| e.to_string())?;
-    match exact_session::start(&dir, exact_session::interim_for(&copy, &dir))? {
+    match exact_session::start(&dir, exact_session::core_engine_for(&copy, &dir))? {
         exact_session::Started::New(_) => {}
         exact_session::Started::Attached => {
             return Err(format!("a session already answers at {}", dir.display()))

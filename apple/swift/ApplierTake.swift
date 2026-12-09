@@ -82,24 +82,7 @@ extension SessionView {
     #else
       var revision = Revision(raw)
     #endif
-    #if DEVELOPMENT
-      if revision.header.whole == 0
-        && ["wrong-base", "drops-refusal", "accepts-wrong-base", "keeps-failure"].contains(seed)
-      {
-        revision = Revision(exact_revision_wrong_base(revision.raw)!)
-      }
-    #endif
     seedCanvasRevision(&revision)
-    #if DIALOG_COMMANDS && DEVELOPMENT
-      let earlyDialogAck =
-        seeded("presents-dialog-before-apply") && revision.header.whole == 0
-        && {
-          let h = revision.header
-          var ack = ExactSceneAcknowledgement(
-            session: h.session, revision: h.revision, generation: h.generation)
-          return dialogues.acknowledge(session, &ack)
-        }()
-    #endif
     do {
       try loadVectorsIfNeeded()
       #if CANVAS
@@ -136,7 +119,7 @@ extension SessionView {
       #if CANVAS
         if revision.header.whole != 0 {
           var message = String(describing: error)
-          if !seeded("drops-refusal"), !settleCanvasPublication(session, &ack, refused: true) {
+          if !settleCanvasPublication(session, &ack, refused: true) {
             message += "; " + sessionError()
           }
           #if DEVELOPMENT
@@ -154,17 +137,11 @@ extension SessionView {
           refusedChanges += 1
           let message = String(describing: error)
           #if CANVAS
-            let retry =
-              seed != "drops-refusal" && settleCanvasPublication(session, &ack, refused: true)
+            let retry = settleCanvasPublication(session, &ack, refused: true)
           #else
-            let retry =
-              seed != "drops-refusal" && revision.header.whole == 0
-              && exact_session_refuse(session, &ack)
+            let retry = revision.header.whole == 0 && exact_session_refuse(session, &ack)
           #endif
           if retry {
-            if argument("--host-seed") == "misattributes-open-frame-retry" {
-              opening.finish(.refused(message))
-            }
             nextOpenFrame = opening
             take()
           } else {
@@ -177,7 +154,6 @@ extension SessionView {
       refuse(String(describing: error))
       #if DEVELOPMENT
         refusedChanges += 1
-        if seed == "drops-refusal" { return }
       #endif
       #if CANVAS
         if settleCanvasPublication(session, &ack, refused: true) { take() }
@@ -190,13 +166,6 @@ extension SessionView {
     markDeliveryFirstPixel(self)
     syncTestIdentifiers(session)
     captureViewportFrame(revision.header.revision)
-    #if DIALOG_COMMANDS && DEVELOPMENT
-      let holdDialogAck =
-        (seeded("holds-dialog-ack") || seeded("dispatches-before-dialog-ack"))
-          && revision.header.whole == 0
-        ? CACurrentMediaTime() + 0.4 : 0
-      if holdDialogAck != 0 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {} }
-    #endif
     // The acknowledgement is after this turn's layout and before another input turn.
     // It also waits for UIKit's bar chrome, which can still move after a pop's didShow.
     acknowledgement = CFRunLoopObserverCreateWithHandler(
@@ -207,12 +176,9 @@ extension SessionView {
         return
       }
       self.layoutIfNeeded()
-      #if DIALOG_COMMANDS && DEVELOPMENT
-        if holdDialogAck != 0 && CACurrentMediaTime() < holdDialogAck { return }
-      #endif
       self.notifyLateScrollFrame()
       #if NAVIGATION
-        if self.barsMoving() && !self.seeded("answers-moving-bar") { return }
+        if self.barsMoving() { return }
       #endif
       #if ALERTS
         if self.dialogues.moving { return }
@@ -221,19 +187,6 @@ extension SessionView {
       let h = snapshot.header
       var ack = ExactSceneAcknowledgement(
         session: h.session, revision: h.revision, generation: h.generation)
-      #if DEVELOPMENT
-        if self.seed == "never-acknowledges" {
-          #if RESIDENT
-            opening?.finish(.refused("acknowledge the open frame after presentation"))
-          #endif
-          self.acknowledgement = nil
-          #if DIALOG_COMMANDS
-            self.heldDialogPresses.removeAll()
-          #endif
-          if self.presentationIsSettled { self.afterPresentation?() }
-          return
-        }
-      #endif
       #if CANVAS
         let accepted = settleCanvasPublication(session, &ack, refused: false)
       #elseif DIALOG_COMMANDS
@@ -242,7 +195,7 @@ extension SessionView {
             self.dialogWitness != nil && !self.usesDialogCommands ? CACurrentMediaTime() : 0
           let accepted =
             self.usesDialogCommands
-            ? earlyDialogAck || self.dialogues.acknowledge(session, &ack)
+            ? self.dialogues.acknowledge(session, &ack)
             : exact_session_acknowledge(session, &ack)
           if accepted, !self.usesDialogCommands {
             if self.usesNativeDialogInvokers { self.dialogues.publishRetiredStack() }
@@ -252,8 +205,6 @@ extension SessionView {
                 micros: (CACurrentMediaTime() - unselectedStart) * 1_000_000)
             }
           }
-        #elseif DEVELOPMENT
-          let accepted = earlyDialogAck || self.dialogues.acknowledge(session, &ack)
         #else
           let accepted = self.dialogues.acknowledge(session, &ack)
         #endif
@@ -294,7 +245,7 @@ extension SessionView {
 
   @objc func press(_ control: UIControl) {
     guard let snapshot = snapshot,
-      seeded("accepts-removed-control") || views[UInt32(clamping: control.tag)] === control,
+      views[UInt32(clamping: control.tag)] === control,
       let n = snapshot.node(UInt32(control.tag)), !snapshot.inert(n.node),
       n.flags & SceneFlag.disabled == 0
     else { return }
@@ -304,9 +255,7 @@ extension SessionView {
       #else
         let waitsForDialogCommands = true
       #endif
-      if waitsForDialogCommands && acknowledgement != nil
-        && !seeded("dispatches-before-dialog-ack")
-      {
+      if waitsForDialogCommands && acknowledgement != nil {
         guard heldDialogPresses.count < 64 else {
           refuse("finish presenting the dialog before pressing again")
           return
@@ -337,10 +286,7 @@ extension SessionView {
   private func pressTarget(_ node: UInt32, _ generation: UInt32, in snapshot: Snapshot)
     -> ExactSceneTarget
   {
-    var target = ExactSceneTarget(
-      revision: snapshot.header.revision, node: node, generation: generation)
-    if seeded("press-without-generation") { target.generation = 0 }
-    return target
+    ExactSceneTarget(revision: snapshot.header.revision, node: node, generation: generation)
   }
 
   @inline(__always)

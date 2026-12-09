@@ -36,13 +36,6 @@ extension SessionView {
   ) -> Bool {
     guard let session else { return false }
     var target = input.target
-    #if DEVELOPMENT
-      if seeded("stale-generation-accepted"),
-        let generation = snapshot?.node(target.node)?.generation
-      {
-        target.generation = generation
-      }
-    #endif
     let bytes = Array(value.utf8)
     #if CANVAS_FIELD_EVENTS
       var queued = false

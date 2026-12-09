@@ -5,8 +5,7 @@ use crate::no_std_prelude::*;
 use exact_core::scene_delta::{StringProperty, TextNode};
 use exact_core::scene_names::{HostRow, NodeNumbers};
 use exact_core::SlotId;
-use exact_core_plan::vocab::NodeType;
-use exact_core_plan::vocab::PropId;
+use exact_core_plan::vocab::{NodeType, PropId};
 use exact_core_plan::Site;
 #[cfg(not(exact_core_no_std))]
 use exact_kernel::{ControlKind, PropList};

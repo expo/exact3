@@ -28,9 +28,6 @@ func hostNow() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1_000_
       var leeway = 0.0
       var raw: OpaquePointer?
       guard exact_session_deadline(session, hostNow(), &at, &leeway, &raw), let raw else {
-        #if DEVELOPMENT
-          if host.seeded("keeps-wake") { return }
-        #endif
         return cancel()
       }
       let next = WakeArm(raw, at)
@@ -93,9 +90,6 @@ func hostNow() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1_000_
       var at = 0.0
       var leeway = 0.0
       guard exact_session_deadline(session, hostNow(), &at, &leeway) else {
-        #if DEVELOPMENT
-          if host.seeded("keeps-wake") { return }
-        #endif
         return cancel()
       }
       guard at != armedAt else { return }

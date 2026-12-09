@@ -72,7 +72,8 @@ fn acceptance(seed: Option<Seed>) -> Vec<&'static str> {
     );
     let served = app.clone();
     let running =
-        exact_session::start_with(&dir, move || exact_session::interim(&served), hosts).unwrap();
+        exact_session::start_with(&dir, move || exact_session::core_engine(&served), hosts)
+            .unwrap();
     assert!(matches!(running, Started::New(_)));
     let start = Instant::now();
     let c = Client::connect(&dir).unwrap();
@@ -192,7 +193,7 @@ fn acceptance(seed: Option<Seed>) -> Vec<&'static str> {
     let served = blocking_app.clone();
     exact_session::start_with(
         &blocking_dir,
-        move || exact_session::interim(&served),
+        move || exact_session::core_engine(&served),
         registry,
     )
     .unwrap();
@@ -322,7 +323,7 @@ fn pending_host_wait_does_not_resurrect_closed_host_or_duplicate_start_open() {
         }),
     );
     let served = app.clone();
-    exact_session::start_with(&dir, move || exact_session::interim(&served), hosts).unwrap();
+    exact_session::start_with(&dir, move || exact_session::core_engine(&served), hosts).unwrap();
     let c1 = Client::connect(&dir).unwrap();
     let c2 = Client::connect(&dir).unwrap();
     c1.call(Op::Host {
@@ -410,7 +411,7 @@ fn pending_host_wait_does_not_resurrect_closed_host_or_duplicate_start_open() {
         }),
     );
     let served = app.clone();
-    exact_session::start_with(&dir, move || exact_session::interim(&served), hosts).unwrap();
+    exact_session::start_with(&dir, move || exact_session::core_engine(&served), hosts).unwrap();
     let c1 = Client::connect(&dir).unwrap();
     let c2 = Client::connect(&dir).unwrap();
     c1.call(Op::Host {

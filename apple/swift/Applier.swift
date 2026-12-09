@@ -122,7 +122,7 @@ final class SessionView: UIView {
     func countCompletionVerdictReads(_ count: Int) {
       operationWork["field-verdict-reads", default: 0] += count
     }
-    var afterPresentation: (() -> Void)?, seedOverride: String?
+    var afterPresentation: (() -> Void)?
     var presentationIsSettled: Bool {
       #if RESIDENT && CANVAS && IMAGES
         acknowledgement == nil && nextOpenFrame == nil
@@ -130,7 +130,6 @@ final class SessionView: UIView {
         acknowledgement == nil
       #endif
     }
-    var seed: String { seedOverride ?? argument("--applier-seed") ?? "" }
   #endif
   #if RESIDENT
     var hostStarted = false, nextOpenFrame: OpenPresentation?, hostWitness = HostWitness()
@@ -164,8 +163,7 @@ final class SessionView: UIView {
       var adoptedPromptFields: Set<UInt32> = []
       func adoptPromptField(_ id: UInt32, _ field: UITextField) {
         #if ACCESSIBILITY_HIDDEN || PROMPT_FIELDS
-          field.accessibilityElementsHidden =
-            !seeded("prompt-loses-hidden") && views[id]?.accessibilityElementsHidden == true
+          field.accessibilityElementsHidden = views[id]?.accessibilityElementsHidden == true
         #endif
         if let replaced = views[id] as? UITextField { retireField(id, replaced) }
         views[id]?.removeFromSuperview()
@@ -190,13 +188,6 @@ final class SessionView: UIView {
       sceneHit(self, point, event)
     }
   #endif
-  func seeded(_ name: String) -> Bool {
-    #if DEVELOPMENT
-      return seed == name
-    #else
-      return false
-    #endif
-  }
   init(
     frame: CGRect, identity: UInt64, openAtCreation: Bool = true,
     exactApp: UnsafeMutableRawPointer? = nil, isPrimary: Bool = true, rooted: Bool = false
@@ -222,7 +213,7 @@ final class SessionView: UIView {
               domain: "missing or invalid dialog selection; restamp the development bundle", code: 1
             )
           }
-          dialogFeatures = seeded("runs-unselected-dialog-features") ? features | 3 : features
+          dialogFeatures = features
         #endif
         prepareDeliveryHost(self)
         #if RESIDENT
@@ -498,7 +489,6 @@ final class SessionView: UIView {
     if launching { pumpAppTransport(self) }
     #if VIEWPORT
       if let error = prepareOpeningViewport() { return refuse(refusal ?? error) }
-      if let refusal, seeded("skip-refused-cold-frame") { return refuse(refusal) }
     #endif
     failure?.removeFromSuperview()
     failure = nil

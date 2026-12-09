@@ -204,7 +204,7 @@ fn held(
         None => front.clone(),
     };
     let served = app.clone();
-    let make = move || exact_session::interim(&served);
+    let make = move || exact_session::core_engine(&served);
     let started = exact_session::start_with(&dir, make, hosts(&app));
     assert!(matches!(started, Ok(exact_session::Started::New(_))));
     if let Some(seed) = seed {
@@ -236,7 +236,7 @@ component App
     .unwrap();
     let dir = exact_session::default_dir(app).unwrap();
     let source = app.clone();
-    let make = move || exact_session::interim(&source);
+    let make = move || exact_session::core_engine(&source);
     let hosts = Hosts::default().with("web", named(app, "web", &[], None));
     assert!(matches!(
         exact_session::start_with(&dir, make, hosts),
@@ -278,7 +278,7 @@ fn ios_lookup_sends_the_position_instead_of_sites_from_the_edited_file() {
     std::fs::write(&entry, &original).unwrap();
     let dir = exact_session::default_dir(app).unwrap();
     let source = app.clone();
-    let make = move || exact_session::interim(&source);
+    let make = move || exact_session::core_engine(&source);
     let hosts = Hosts::default().with("ios", named(app, "ios", &[], None));
     assert!(matches!(
         exact_session::start_with(&dir, make, hosts),
@@ -637,7 +637,7 @@ fn open_lookup_carrier(app: &Path) {
     let source = app.to_owned();
     let hosts = Hosts::default().with("ios", named(app, "ios", &[], None));
     assert!(matches!(
-        exact_session::start_with(&dir, move || exact_session::interim(&source), hosts),
+        exact_session::start_with(&dir, move || exact_session::core_engine(&source), hosts),
         Ok(exact_session::Started::New(_))
     ));
     let opened = support::exact(app, &["open", "ios", "/"]).unwrap();
@@ -1045,7 +1045,7 @@ fn spent_reply_replay(mutation: Option<Mutation>, replays: bool) {
     )
     .unwrap();
     let dir = exact_session::default_dir(&app).unwrap();
-    let make = exact_session::interim_for(&app, &dir);
+    let make = exact_session::core_engine_for(&app, &dir);
     let hosts = Hosts::default().with("web", named(&app, "web", &[], mutation));
     exact_session::start_for(Some(&app), &dir, make, hosts).unwrap();
     let run = |words: &[&str]| support::exact(&app, words).unwrap();

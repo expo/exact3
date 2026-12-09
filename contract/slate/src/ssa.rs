@@ -41,7 +41,7 @@ pub trait CodeSymbols {
 }
 
 /// Emit a pure expression body (derive, binding, guard, slot init, argument) in `Asm`,
-/// failing closed with `E003` on unresolved identifiers, fields, or calls (`LLP 1230.001` D1).
+/// failing closed with `E003` on unresolved identifiers, fields, or calls (`LLP 1231.001` D1).
 pub fn emit_pure_expr<S: CodeSymbols>(
     expr: &DefExpr,
     syms: &mut S,

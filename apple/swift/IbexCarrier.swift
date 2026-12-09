@@ -26,6 +26,27 @@ public final class IbexCarrierHost: @unchecked Sendable {
     return IbexCarrierHost(plan: plan, ibc: ibc)
   }
 
+  /// Replaces the underlying native carrier handle with a freshly verified `(plan, ibc)` pair
+  /// (e.g. after a delivery generation rollback), closing the previous handle first.
+  public func reload(plan: Data, ibc: Data) {
+    queue.sync {
+      if let handle = raw {
+        raw = nil
+        exact_ibex_carrier_free(handle)
+      }
+      raw = plan.withUnsafeBytes { p in
+        ibc.withUnsafeBytes { b in
+          exact_ibex_carrier_create(
+            p.bindMemory(to: UInt8.self).baseAddress,
+            p.count,
+            b.bindMemory(to: UInt8.self).baseAddress,
+            b.count
+          )
+        }
+      }
+    }
+  }
+
   public func callSync(_ source: String, args: Data) throws -> Data {
     try queue.sync { try invoke(source, args: args) }
   }

@@ -1,6 +1,4 @@
-check = "env RUSTFLAGS='--cfg exact_native' cargo test -p exact-core-engine --lib --test selection && env RUSTFLAGS='--cfg exact_native' cargo test -p exact-core-plan --test census && env RUSTFLAGS='--cfg exact_native --cfg exact_canvas_field_events' cargo test -p exact-core-plan -p exact-core-engine --test census --test oracle -- --exact app_and_declared_fixture_plans oracle::native_field_handlers_and_missing_handlers_match_lean_dispatch && env RUSTFLAGS='--cfg exact_native --cfg exact_canvas_field_events' cargo test --release -p exact-core-engine --test oracle -- --exact oracle::native_field_handlers_and_missing_handlers_match_lean_dispatch"
-builds = "Compile the native carrier and applied scene reader together."
-exclusive = ["build-directory"]
+check = "env RUSTFLAGS='--cfg exact_native' cargo test -p exact-core-engine --lib --test selection"
 gate = false
 platform = "linux"
 package = "exact-core-engine"
@@ -54,4 +52,4 @@ paths = [
     "tools/browser/cargo.rs",
     "vendor/taffy",
 ]
-reason = "Compare native input and applied scene rows, check the native and field-event catalogues' census and host ledger and the three placement families on the field-event catalogue, then exercise captured field delivery and its reference dispatch in both profiles."
+reason = "Compare native input and applied scene rows on the native catalogue. Each Cargo command is its own row, so each builds in a private target beside the others."

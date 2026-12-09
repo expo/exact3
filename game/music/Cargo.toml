@@ -7,5 +7,7 @@ description = "Opt-in deterministic EXM1 IMA-ADPCM streaming music codec, bounde
 publish = false
 
 [dependencies]
-exact-game-audio.workspace = true
 exact-game-core.workspace = true
+
+[dev-dependencies]
+exact-game-audio.workspace = true

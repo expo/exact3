@@ -95,7 +95,7 @@ fn the_queue_question_immediately_follows_the_take_entry() {
                     "    for id in dirtyFields.keys {\n",
                     "      worked(\"field-answer\", id)\n",
                     "      if let generation = snapshot?.node(id)?.generation,\n",
-                    "        exact_session_field_edit_queued(session, id, generation),\n",
+                    "        exact_session_field_edit_queued(session, id, generation)\n",
                 ))
             })
     };

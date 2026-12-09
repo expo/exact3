@@ -74,7 +74,7 @@ fn manifest_is_slate(dir: &Path) -> bool {
 /// `use` import graph compiles faithfully through `contract-slate`'s Format-7 PIC middle end
 /// (no full-stack platform features, styles, pure fns, types, asserts, previews, holes, or
 /// unsupported expressions). If a Slate file fails parsing, returns `true` so Slate syntax
-/// diagnostics surface directly (`LLP 1230.001` D1).
+/// diagnostics surface directly (`LLP 1231.001` D1).
 pub(crate) fn should_compile_direct_pic(path: Option<&Path>, src: &str) -> bool {
     let is_slate = match path {
         Some(p) => is_slate_file(p, src),
@@ -124,7 +124,7 @@ pub(crate) fn compile_source(src: &str) -> Result<Plan, CompileError> {
 }
 
 /// Loaded multi-file Contract Slate module graph with exact `ModuleId -> (PathBuf, String)`
-/// attribution aligned with [`CompilerSession::compile_in_memory`] (`LLP 1230.000` D3).
+/// attribution aligned with [`CompilerSession::compile_in_memory`] (`LLP 1231.000` D3).
 pub(crate) struct LoadedSlateGraph {
     pub(crate) entry_key: String,
     pub(crate) files: BTreeMap<String, String>,
@@ -211,6 +211,7 @@ pub(crate) fn compile_path(
     path: &Path,
     src: &str,
     capture: CaptureSites,
+    stamp_publication: bool,
 ) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
     let base_dir = path
         .parent()
@@ -243,10 +244,12 @@ pub(crate) fn compile_path(
         })?;
 
     let manifest = crate::Manifest::read(base_dir).ok();
-    plan.surface = "gui".into();
-    if let Some(m) = &manifest {
-        if plan.app_id.is_empty() {
-            plan.app_id = m.id.clone();
+    if stamp_publication {
+        plan.surface = "gui".into();
+        if let Some(m) = &manifest {
+            if plan.app_id.is_empty() {
+                plan.app_id = m.id.clone();
+            }
         }
     }
 

@@ -1,0 +1,15 @@
+check = "cargo test --release -p exact-store-file-host --features observe --lib -- native::cuts_tests::every_cut_of_a native::cuts_tests::seeded_relocation_ native::list_tests:: native::spares_tests:: native::held_tests:: --ignored"
+
+gate = false
+platform = "linux"
+daily = true
+# Observed lower bound from the 12-worker Linux hourly host, where the row reached its
+# 5,064 s deadline at 5,065.6 s wall with 16 of its 17 tests passed, each past 60 s, and
+# every_cut_of_a_publication_past_the_slot_keeps_each_acknowledged_row still running.
+# Kept as hourly_seconds (and apportioned in recorded.jsonl) until a completed daily run
+# supplies a full measured duration.
+hourly_seconds = 5066
+
+paths = ["store/web/src/native", "store/file-host/src/native", "store/file-host/src/disk.rs", "store/file-host/tests/native", "store/reader/src/native.rs", "store/collection/tests/file_host/sync_parts.rs"]
+
+reason = "Format 2's runs as parts in the file host library, daily, in release with the counters on: the every-cut and seeded relocation tests and the list, spares and held tests, with their seeds. Each of the 17 runs past a minute and together they pass an hour, which holds the row in the daily tier. The files and collection parts run in their own rows."

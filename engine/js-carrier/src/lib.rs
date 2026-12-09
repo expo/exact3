@@ -1,6 +1,7 @@
 //! An opted-in hostless session's TypeScript carrier (LLP 1172.005 E20).
 #![forbid(unsafe_code)]
 
+use exact_data_actor_api::{DecodeBudget, StatelessCall, StatelessReply, WireMessage};
 use exact_engine_api::{CallFailure, CallFailureKind, Reply};
 use exact_engine_carrier::{Answered, Asked, Heard};
 use exact_js_api::EngineConfig;
@@ -424,8 +425,37 @@ impl Execution {
     }
 
     fn run(&mut self, asked: &Asked, options: &Options) -> Reply {
+        let fail = |kind: CallFailureKind, message: String| {
+            Reply::Called(Err(CallFailure { kind, message }))
+        };
+        let wire_req = WireMessage::StatelessCall(StatelessCall {
+            correlation: asked.key,
+            grant_id: asked.key,
+            export_name: asked.source.clone(),
+            args_bytes: asked.args.clone(),
+        });
+        let encoded_req = match wire_req.encode() {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                return fail(
+                    CallFailureKind::Unavailable,
+                    format!("[wire:v2] encode {}: {err:?}", asked.source),
+                );
+            }
+        };
+        let decoded_req = match WireMessage::decode(&encoded_req, &DecodeBudget::default()) {
+            Ok(WireMessage::StatelessCall(call)) => call,
+            Ok(_) | Err(_) => {
+                return fail(
+                    CallFailureKind::Unavailable,
+                    format!("[wire:v2] decode {}: malformed request frame", asked.source),
+                );
+            }
+        };
         let before = self.carrier.retire_replacements();
-        let res = self.carrier.invoke_bytes(&asked.source, &asked.args);
+        let res = self
+            .carrier
+            .invoke_bytes(&decoded_req.export_name, &decoded_req.args_bytes);
         let replaced = self.carrier.retire_replacements() - before;
         #[cfg(not(debug_assertions))]
         let _ = (options, replaced);
@@ -441,10 +471,51 @@ impl Execution {
                 work.invoked += usize::from(invoked);
             });
         }
-        Reply::Called(
-            res.map(|(bytes, _)| bytes)
-                .map_err(|why| why.to_call_failure(&asked.source)),
-        )
+        let mut failure_kind = CallFailureKind::Unavailable;
+        let wire_reply = match res {
+            Ok((value_bytes, _)) => WireMessage::StatelessReply(StatelessReply {
+                correlation: decoded_req.correlation,
+                ok: true,
+                value_bytes,
+                error_text: String::new(),
+            }),
+            Err(why) => {
+                let failure = why.to_call_failure(&decoded_req.export_name);
+                failure_kind = failure.kind;
+                WireMessage::StatelessReply(StatelessReply {
+                    correlation: decoded_req.correlation,
+                    ok: false,
+                    value_bytes: Vec::new(),
+                    error_text: failure.message,
+                })
+            }
+        };
+        let encoded_reply = match wire_reply.encode() {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                return fail(
+                    CallFailureKind::Unavailable,
+                    format!("[wire:v2] encode reply {}: {err:?}", asked.source),
+                );
+            }
+        };
+        match WireMessage::decode(&encoded_reply, &DecodeBudget::default()) {
+            Ok(WireMessage::StatelessReply(reply)) if reply.ok => {
+                Reply::Called(Ok(reply.value_bytes))
+            }
+            Ok(WireMessage::StatelessReply(reply)) => fail(failure_kind, reply.error_text),
+            Ok(_) => fail(
+                CallFailureKind::Unavailable,
+                format!(
+                    "[wire:v2] decode reply {}: unexpected frame kind",
+                    asked.source
+                ),
+            ),
+            Err(err) => fail(
+                CallFailureKind::Unavailable,
+                format!("[wire:v2] decode reply {}: {err:?}", asked.source),
+            ),
+        }
     }
 }
 

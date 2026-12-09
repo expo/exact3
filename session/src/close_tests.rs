@@ -79,7 +79,7 @@ fn directory(pid: u32) -> PathBuf {
 fn run_resident() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/hello");
     let Started::New(handle) =
-        start(&directory(std::process::id()), move || interim(&app)).unwrap()
+        start(&directory(std::process::id()), move || core_engine(&app)).unwrap()
     else {
         panic!("the test resident should be new");
     };

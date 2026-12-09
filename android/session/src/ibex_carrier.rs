@@ -30,6 +30,11 @@ impl AndroidIbexWorker {
             .map(Self)
     }
 
+    #[cfg(feature = "delivery")]
+    pub(crate) fn from_worker(worker: IbexCarrierWorker) -> Self {
+        Self(worker)
+    }
+
     /// Execute one app call on the carrier worker thread.
     pub fn call(&self, source: String, args: Vec<u8>) -> Reply {
         self.0.call(source, args)

@@ -49,57 +49,10 @@ size_t exact_tier2_benchmark_into(uint32_t, uint8_t *, size_t);\n\
 const uint8_t *exact_session_stress_prepare(void *, uint32_t, size_t *);\n\
 const uint8_t *exact_session_stress_reflow(void *, float, float, float, uint32_t, size_t *);\n";
 
-/// C header declarations for the opt-in hybrid gesture bridge (`exact-apple-session --features gestures`).
-pub const GESTURE_BRIDGE_C_HEADER: &str = "\
-typedef void (*ExactGestureCommitEmit)(void *, uint64_t, uint32_t, const uint8_t *, size_t);\n\
-typedef void (*ExactReorderOffsetEmit)(void *, uint64_t, double);\n\
-typedef void (*ExactReorderTargetEmit)(void *, uint64_t, const uint8_t *, size_t);\n\
-typedef bool (*ExactReorderListQuery)(void *, uint32_t, double *);\n\
-typedef void (*ExactReorderHandleEmit)(void *, uint32_t, bool);\n\
-void *exact_gesture_session_create(void);\n\
-void exact_gesture_session_free(void *);\n\
-uint32_t exact_gesture_register_dsl(void *, uint64_t, const uint8_t *, size_t);\n\
-uint32_t exact_gesture_scroll_arbitration(void *, uint32_t, uint32_t);\n\
-uint32_t exact_gesture_step_pointer(void *, uint32_t, uint32_t, double, double, double, double, double, const uint64_t *, size_t);\n\
-uint32_t exact_gesture_advance(void *, double);\n\
-double exact_gesture_next_deadline(void *);\n\
-void exact_gesture_detach_node(void *, uint64_t);\n\
-size_t exact_gesture_take_haptics(void *, uint32_t *, size_t);\n\
-size_t exact_gesture_take_commits(void *, void *, ExactGestureCommitEmit);\n\
-bool exact_gesture_observe_style(void *, uint64_t, uint32_t, double, double, double);\n\
-bool exact_gesture_sample_transform(void *, uint64_t, double, double *);\n\
-bool exact_gesture_handoff_bounds(void *, uint64_t, double *, double *);\n\
-bool exact_gesture_reorder_sync_snapshot(void *, void *, double, void *, ExactReorderListQuery, ExactReorderHandleEmit);\n\
-uint32_t exact_gesture_reorder_step_pointer(void *, uint32_t, uint32_t, double, double, double, const uint64_t *, size_t);\n\
-bool exact_gesture_reorder_step_scroll(void *, uint64_t, double, double, double);\n\
-void exact_gesture_reorder_reject_hold(void *, double);\n\
-void exact_gesture_reorder_cancel(void *, double);\n\
-bool exact_gesture_reorder_autoscroll(void *, uint64_t *, uint32_t *, double *);\n\
-bool exact_gesture_reorder_lifted(void *, double, uint64_t *, double *);\n\
-bool exact_gesture_reorder_sibling_offsets(void *, double, void *, ExactReorderOffsetEmit);\n\
-uint32_t exact_gesture_reorder_available_actions(void *, uint64_t, void *, ExactReorderTargetEmit);\n\
-bool exact_gesture_reorder_step_action(void *, uint64_t, uint32_t, uint64_t, double);\n";
-
-/// Returns `true` when `plan` declares a `gesture="..."` DSL (`exact-gesture` dataset key).
-pub(super) fn plan_uses_gestures(plan: &exact_plan::Plan) -> bool {
-    (0..plan.strings.len()).any(|i| plan.str(exact_plan::StrId(i as u32)) == "exact-gesture")
-}
-
-/// Returns `true` when `plan` declares drag-to-reorder (`reorderdrop`, `reorderFor`, or `reorderGroup`).
-pub(super) fn plan_uses_reorder(plan: &exact_plan::Plan) -> bool {
-    use exact_plan::{BindingKind, EventKind};
-    use exact_schema::PropId;
-    plan.handlers
-        .iter()
-        .any(|h| h.event == EventKind::Reorderdrop)
-        || plan.bindings.iter().any(|b| {
-            b.kind == BindingKind::Prop
-                && matches!(
-                    PropId::from_wire(b.id),
-                    Some(PropId::ReorderFor | PropId::ReorderGroup)
-                )
-        })
-}
+#[path = "gesture_hooks.rs"]
+mod gesture_hooks;
+pub use gesture_hooks::GESTURE_BRIDGE_C_HEADER;
+pub(super) use gesture_hooks::{plan_uses_gestures, plan_uses_reorder};
 
 /// Returns `true` when `plan` binds any declarative gesture commit handler (`LLP 1215.003` D1, `LLP 1215.004`).
 pub(super) fn plan_uses_gesture_commits(plan: &exact_plan::Plan) -> bool {
@@ -301,6 +254,7 @@ pub(super) struct SwiftHooks {
     pub resident: bool,
     pub development: bool,
     pub observation: bool,
+    pub simulator_nav_walk: bool,
     pub notes_acceptance: bool,
     pub tabs_acceptance: bool,
     pub navigation_acceptance: bool,
@@ -746,6 +700,10 @@ impl SwiftHooks {
         } else {
             out.push_str("  @inline(__always) func attachAcceptanceSuites() {}\n");
         }
+        super::seed_patches::emit_release_session_stubs(
+            out,
+            !self.development && (self.has_acceptance() || self.simulator_nav_walk),
+        );
         if self.navigation_acceptance && self.development {
             out.push_str("  @inline(__always) func allowZeroScrollSeed() -> Bool { seeded(\"chrome-zero-scroll\") }\n");
         } else {
@@ -913,7 +871,37 @@ impl SwiftHooks {
         window_hooks::emit_app_hooks(out, self.window_host, self.in_app_abi);
         out.push_str("extension ScreenController {\n");
         if self.ibex_carrier {
-            out.push_str("  func prepareIbexCarrier() -> AnyObject? { (try? loadBundledPlan()).flatMap { IbexCarrierHost.loadBundled(plan: $0) } }\n");
+            if self.delivery != DeliveryHooks::None {
+                let plan_name = match self.delivery {
+                    DeliveryHooks::Origin | DeliveryHooks::Account => "origin.plan",
+                    DeliveryHooks::View | DeliveryHooks::None => "hello.plan",
+                };
+                let _ = writeln!(
+                    out,
+                    "  func prepareIbexCarrier() -> AnyObject? {{\n\
+                     \x20   if let view = sessions.first, DeliveryHost.attached(to: view) != nil {{\n\
+                     \x20     guard let pair = DeliveryHost.loadPlanAndAsset(attachedTo: view, planName: \"{plan_name}\", assetName: \"app.ibc\") else {{\n\
+                     \x20       return (try? loadBundledPlan()).flatMap {{ IbexCarrierHost.loadBundled(plan: $0) }}\n\
+                     \x20     }}\n\
+                     \x20     let carrier = IbexCarrierHost(plan: pair.plan, ibc: pair.asset)\n\
+                     \x20     if let host = DeliveryHost.attached(to: view) {{\n\
+                     \x20       host.onDemoted = {{ [weak host, weak carrier] _ in\n\
+                     \x20         guard let carrier else {{ return }}\n\
+                     \x20         if let host, let recovered = try? host.openAssets([\"{plan_name}\", \"app.ibc\"]), let p = recovered[\"{plan_name}\"], let b = recovered[\"app.ibc\"] {{\n\
+                     \x20           carrier.reload(plan: p, ibc: b)\n\
+                     \x20         }} else {{\n\
+                     \x20           carrier.close()\n\
+                     \x20         }}\n\
+                     \x20       }}\n\
+                     \x20     }}\n\
+                     \x20     return carrier\n\
+                     \x20   }}\n\
+                     \x20   return (try? loadBundledPlan()).flatMap {{ IbexCarrierHost.loadBundled(plan: $0) }}\n\
+                     \x20 }}"
+                );
+            } else {
+                out.push_str("  func prepareIbexCarrier() -> AnyObject? { (try? loadBundledPlan()).flatMap { IbexCarrierHost.loadBundled(plan: $0) } }\n");
+            }
             out.push_str("  func closeIbexCarrier(_ carrier: AnyObject?) { (carrier as? IbexCarrierHost)?.close() }\n");
         } else {
             out.push_str("  @inline(__always) func prepareIbexCarrier() -> AnyObject? { nil }\n");
@@ -1028,6 +1016,10 @@ impl SwiftHooks {
             if !self.colour_scopes {
                 out.push_str("  @inline(__always) func clearImageScopeTint() {}\n");
             }
+            super::seed_patches::emit_release_image_stub(
+                out,
+                !self.development && self.image_accessibility_acceptance,
+            );
             out.push_str("}\n");
         }
         if self.clock {
@@ -1354,7 +1346,30 @@ mod tests {
         }
         .emit(&mut wired);
         assert!(wired.contains("IbexCarrierHost.loadBundled(plan: $0)"));
+        assert!(!wired.contains("DeliveryHost"));
         assert!(wired.contains("(carrier as? IbexCarrierHost)?.close()"));
+
+        let mut delivered = String::new();
+        SwiftHooks {
+            ibex_carrier: true,
+            delivery: DeliveryHooks::View,
+            ..SwiftHooks::default()
+        }
+        .emit(&mut delivered);
+        assert!(delivered.contains(
+            "DeliveryHost.loadPlanAndAsset(attachedTo: view, planName: \"hello.plan\", assetName: \"app.ibc\")"
+        ));
+        assert!(delivered.contains("host.onDemoted"));
+        assert!(delivered.contains("carrier.reload(plan: p, ibc: b)"));
+
+        let mut origin_delivered = String::new();
+        SwiftHooks {
+            ibex_carrier: true,
+            delivery: DeliveryHooks::Origin,
+            ..SwiftHooks::default()
+        }
+        .emit(&mut origin_delivered);
+        assert!(origin_delivered.contains("planName: \"origin.plan\", assetName: \"app.ibc\""));
     }
 
     #[test]

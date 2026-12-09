@@ -991,7 +991,7 @@ pub(super) fn check_style_when_blocks(st: &StyleDecl, diags: &mut Vec<SlateDiag>
                         diags.push(SlateDiag::new(
                             "H031",
                             format!(
-                                "`when env.scheme` inside `style {}` requires a literal color value for `{pk}` so it folds to `light-dark(<light>, <dark>)` (`LLP 1230.001` D2)",
+                                "`when env.scheme` inside `style {}` requires a literal color value for `{pk}` so it folds to `light-dark(<light>, <dark>)` (`LLP 1231.001` D2)",
                                 st.name
                             ),
                             *psp,
@@ -1004,7 +1004,7 @@ pub(super) fn check_style_when_blocks(st: &StyleDecl, diags: &mut Vec<SlateDiag>
                             diags.push(SlateDiag::new(
                                 "H031",
                                 format!(
-                                    "`when env.scheme` property `{pk}` in `style {}` must pair with a literal base `{pk}` property on the same style (`LLP 1230.001` D2)",
+                                    "`when env.scheme` property `{pk}` in `style {}` must pair with a literal base `{pk}` property on the same style (`LLP 1231.001` D2)",
                                     st.name
                                 ),
                                 *psp,
@@ -1017,7 +1017,7 @@ pub(super) fn check_style_when_blocks(st: &StyleDecl, diags: &mut Vec<SlateDiag>
                 diags.push(SlateDiag::new(
                     "H031",
                     format!(
-                        "unsupported `when` predicate inside `style {}`; supported predicates are `env.reducedMotion` and `env.scheme == \"dark\"|\"light\"` (`LLP 1230.001` D2)",
+                        "unsupported `when` predicate inside `style {}`; supported predicates are `env.reducedMotion` and `env.scheme == \"dark\"|\"light\"` (`LLP 1231.001` D2)",
                         st.name
                     ),
                     cond.span(),

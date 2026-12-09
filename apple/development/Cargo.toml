@@ -12,7 +12,6 @@ canvas-draw = ["exact-apple-session/canvas-draw", "exact-core-engine/canvas-draw
 
 [dependencies]
 exact-style = { path = "../../engine/style" }
-exact-style-api = { path = "../../engine/style/api" }
 exact-apple-session = { path = ".." }
 exact-apple-images = { path = "../images", features = ["reports"] }
 exact-engine-api = { path = "../../engine/api" }

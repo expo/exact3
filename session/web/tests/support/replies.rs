@@ -164,7 +164,7 @@ fn with_session<T>(
     let exact_session::Started::New(running) = exact_session::start_for(
         Some(app),
         &session.0,
-        exact_session::interim_for(app, &session.0),
+        exact_session::core_engine_for(app, &session.0),
         hosts,
     )
     .unwrap() else {

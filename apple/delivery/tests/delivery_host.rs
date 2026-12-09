@@ -1282,6 +1282,14 @@ public func exactSwiftVerifyDelivery(
       guard marked else { return -46 }
     }
   }
+  // Atomic pair read: missing `app.ibc` in the active generation fails closed, abandons, and detaches.
+  if let missingIbcHost = try? DeliveryHost(configJSON: cfg) {
+    let pairOwner = NSObject()
+    DeliveryHost.attach(missingIbcHost, to: pairOwner)
+    guard DeliveryHost.loadPlanAndAsset(attachedTo: pairOwner, planName: "app.plan", assetName: "app.ibc") == nil,
+      DeliveryHost.attached(to: pairOwner) == nil
+    else { return -47 }
+  } else { return -48 }
   guard let recovered = try? DeliveryHost(configJSON: cfg),
     let finalAsset = try? recovered.openAsset("app.plan"),
     finalAsset.count <= outCap

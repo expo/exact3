@@ -1,5 +1,5 @@
 //! Contract Slate v1 expression and pattern parser
-//! (`LLP 1225.000` D1, `LLP 1229.001` D1, `LLP 1229.005` D3–D4, `LLP 1230.000` D2–D3).
+//! (`LLP 1225.000` D1, `LLP 1229.001` D1, `LLP 1229.005` D3–D4, `LLP 1231.000` D2–D3).
 
 use crate::cst::*;
 use crate::parser::{ExprMode, Parser};

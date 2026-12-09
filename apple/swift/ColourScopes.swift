@@ -13,10 +13,8 @@ extension SessionView {
   }
 
   func needsColourScopes(_ revision: Revision) -> Bool {
-    if seeded("scope-attempts-without-rows") { return true }
     // A publication omitting the last scope still has an installed override to clear.
-    return !revision.scopes.isEmpty
-      || (!installedColourScopes.isEmpty && !seeded("scope-skips-last-removal"))
+    return !revision.scopes.isEmpty || !installedColourScopes.isEmpty
   }
 
   func presentColourScopes(_ revision: Revision, mounted: [UInt32]) {
@@ -25,7 +23,7 @@ extension SessionView {
       revision.removals.filter { $0.table == SceneTable.colourscope.rawValue }
         .map { UInt32(truncatingIfNeeded: $0.key) })
     let authored = Set(revision.scopes.map { $0.node })
-    if revision.header.whole != 0 && !seeded("scope-keeps-whole-override") {
+    if revision.header.whole != 0 {
       removed.formUnion(installedColourScopes.subtracting(authored))
     }
     installedColourScopes.subtract(removed)
@@ -33,12 +31,10 @@ extension SessionView {
       revision.removals.lazy.filter { $0.table == SceneTable.node.rawValue }
         .map { UInt32(truncatingIfNeeded: $0.key) })
     installedColourScopes.formUnion(authored)
-    var appearanceChanges = seeded("scope-skips-mounted-paint") ? [] : mounted
-    if seeded("scope-keeps-removed-paint") { appearanceChanges.removeAll { removed.contains($0) } }
+    var appearanceChanges = mounted
     // A scope-only delta probes each changed scope row once. An affected scheme can
     // visit each member of its subtree once, and each visited member can repaint once.
-    let candidates = authored.union(removed).union(mounted)
-    let ids = seeded("scope-visits-retained") ? Set(snapshot.all) : candidates
+    let ids = authored.union(removed).union(mounted)
     for id in ids {
       worked("scope-read", id)
       let scope: ExactSceneColourScope? = snapshot.row(id, .colourscope)
@@ -46,7 +42,7 @@ extension SessionView {
       worked("colour-scope", id)
       guard let view = views[id] else {
         // A removed row can take its wrapper view away before descendants repaint.
-        if removed.contains(id) && !seeded("scope-keeps-removed-paint") {
+        if removed.contains(id) {
           appearanceChanges.append(id)
         }
         continue
@@ -63,19 +59,16 @@ extension SessionView {
         appearanceChanges.append(id)
       }
       let tint: UIColor?
-      switch SceneScopeAccent(rawValue: seeded("drops-accent") ? 0 : scope?.accent ?? 0)! {
+      switch SceneScopeAccent(rawValue: scope?.accent ?? 0)! {
       case .inherit: tint = nil
       case .auto:
-        tint =
-          seeded("accent-keeps-inherited")
-          ? nil
-          : UIColor { [weak self] traits in
-            (self?.window?.tintColor ?? .systemBlue).resolvedColor(with: traits)
-          }
+        tint = UIColor { [weak self] traits in
+          (self?.window?.tintColor ?? .systemBlue).resolvedColor(with: traits)
+        }
       case .rgba: tint = packedControlColour(scope!.light, scope!.dark)
       }
       #if IMAGES
-        if let image = view as? SceneImageView, !seeded("scope-erases-symbol-ink") {
+        if let image = view as? SceneImageView {
           image.scopeTint = tint
           continue
         }

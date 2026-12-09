@@ -214,6 +214,96 @@ fn acceptance_at(root: &std::path::Path, readings: bool) {
     check_replay(&units, (record_path, &records), (ceiling_path, &ceilings), readings);
 }
 
+/// Linux's live hourly run held the native parts row past an hour in an early target and the
+/// link-map row behind the shared build directory. Verify the declared tables pass, then assert
+/// each placement regression preserves resource admission while breaching the Linux makespan
+/// ceiling against fixed baseline timings.
+#[test]
+fn seeded_linux_rows_measured_past_the_ceiling_are_refused_back_in_place() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let (record_path, records) = RECORD_PATHS.read(root).unwrap();
+    let (ceiling_path, ceilings) = REPLAY_PATHS.read(root).unwrap();
+    let mut base_units = Units::load(root, None).unwrap();
+    check_replay(&base_units, (record_path, &records), (ceiling_path, &ceilings), false);
+
+    let timings = Timings::parse_at(record_path, &records, || {}).unwrap();
+    let [ceiling, _, _] = crate::pieces::replay_bounds(ceiling_path, &ceilings).unwrap();
+    let ceiling = ceiling as f64;
+    let linux_cold = |units: &Units, extra_shared_seconds: Option<f64>| {
+        let commands = hourly::commands_for(units, Platform::Linux);
+        let rows: Vec<_> = commands
+            .iter()
+            .map(|c| {
+                let id = hourly::timings::identity(c.command.as_str(), hourly::unit_for(units, c));
+                timings.get(id).unwrap()
+            })
+            .collect();
+        let (early, [full, _]) = Projection::from_record(units, &commands, &timings, &rows);
+        let mut durations = full.durations(true);
+        if let Some(non_link_floor) = extra_shared_seconds {
+            // Pin a fixed floor on the non-link-map build-directory chain so the seed fails
+            // strictly because link-map joins build-directory, not because unrelated writers
+            // stay slow or because the floor alone exceeds the ceiling.
+            let other_shared_sum: f64 = full
+                .jobs
+                .iter()
+                .zip(&durations)
+                .filter(|(j, _)| {
+                    j.exclusive.iter().any(|r| r == "build-directory")
+                        && !j.command.contains("exact-core-link")
+                })
+                .map(|(_, &d)| d)
+                .sum();
+            if other_shared_sum < non_link_floor {
+                let anchor = full
+                    .jobs
+                    .iter()
+                    .position(|j| {
+                        j.exclusive.iter().any(|r| r == "build-directory")
+                            && !j.command.contains("exact-core-link")
+                    })
+                    .unwrap();
+                durations[anchor] += non_link_floor - other_shared_sum;
+            }
+        }
+        let runs = replay(&full.jobs, &durations, &early);
+        assert!(
+            accepts(&full.jobs, &durations, &runs, &early, f64::INFINITY),
+            "seeded schedule must satisfy resource admission before judging makespan"
+        );
+        (finish(&runs), accepts(&full.jobs, &durations, &runs, &early, ceiling))
+    };
+
+    let (clean_makespan, clean_ok) = linux_cold(&base_units, None);
+    assert!(clean_ok && clean_makespan <= ceiling, "clean Linux cold {clean_makespan:.1}s");
+
+    let parts_idx =
+        base_units.units.iter().position(|u| u.id == "store-native-parts-daily").unwrap();
+    base_units.units[parts_idx].daily = false;
+    let (parts_makespan, parts_ok) = linux_cold(&base_units, None);
+    base_units.units[parts_idx].daily = true;
+    assert!(
+        !parts_ok && parts_makespan > ceiling,
+        "store-native-parts-daily returned to hourly must exceed {ceiling:.1}s (got {parts_makespan:.1}s)"
+    );
+
+    // Confirm a 2,100 s non-link-map build-directory floor alone still passes with link-map
+    // off build-directory, then prove returning link-map to build-directory breaches the ceiling.
+    let (padded_clean, padded_clean_ok) = linux_cold(&base_units, Some(2_100.0));
+    assert!(
+        padded_clean_ok && padded_clean <= ceiling,
+        "2,100 s non-link-map floor alone must stay <= {ceiling:.1}s (got {padded_clean:.1}s)"
+    );
+    let link_idx = base_units.units.iter().position(|u| u.id == "core-link-map-hourly").unwrap();
+    base_units.units[link_idx].exclusive.push("build-directory".into());
+    let (link_makespan, link_ok) = linux_cold(&base_units, Some(2_100.0));
+    base_units.units[link_idx].exclusive.pop();
+    assert!(
+        !link_ok && link_makespan > ceiling,
+        "core-link-map-hourly on build-directory must exceed {ceiling:.1}s (got {link_makespan:.1}s)"
+    );
+}
+
 #[test]
 fn timing_paths_replay_names_the_relocated_input_on_parse_errors() {
     let repo = crate::tests::Repo::new();

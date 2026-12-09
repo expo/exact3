@@ -1,5 +1,5 @@
 //! Typed [`contract_slate::SlateFix`] harvesting for `exact check --json`, `exact fix -`,
-//! and `contract check --fix` (`LLP 1230.000` D3).
+//! and `contract check --fix` (`LLP 1231.000` D3).
 //!
 //! Converts byte-exact [`contract_slate::SlateDiag`] fixes into [`crate::edits::DiagnosticFix`]
 //! bundles with `"sha256:<64-hex>"` revisions computed against each resolved target file's exact

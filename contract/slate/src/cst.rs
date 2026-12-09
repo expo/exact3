@@ -11,7 +11,7 @@
 use contract_hir_api::{ModuleId, Span};
 use std::collections::BTreeSet;
 
-/// Single UTF-8 byte-range replacement within a Slate module (`LLP 1230.000` D3).
+/// Single UTF-8 byte-range replacement within a Slate module (`LLP 1231.000` D3).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ByteEdit {
     pub start: u32,
@@ -26,7 +26,7 @@ pub enum SlateFixApplicability {
     PossiblyWrong,
 }
 
-/// Structured repair suggestion attached to a [`SlateDiag`] (`LLP 1230.000` D3).
+/// Structured repair suggestion attached to a [`SlateDiag`] (`LLP 1231.000` D3).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SlateFix {
     pub title: String,
@@ -117,13 +117,13 @@ impl SlateDiag {
     }
 }
 
-/// Optional lossless green-token CST sink (`0` allocations when `None`, `LLP 1230.000` D1).
+/// Optional lossless green-token CST sink (`0` allocations when `None`, `LLP 1231.000` D1).
 #[derive(Clone, Debug, Default)]
 pub struct CstSink {
     pub tokens: Vec<(TokenKind, String, Span)>,
-    /// Exact byte start offsets of ternary `?` tokens marked during parsing (`LLP 1230.000` D2).
+    /// Exact byte start offsets of ternary `?` tokens marked during parsing (`LLP 1231.000` D2).
     pub ternary_questions: BTreeSet<u32>,
-    /// Exact byte start offsets of ternary `:` tokens marked during parsing (`LLP 1230.000` D2).
+    /// Exact byte start offsets of ternary `:` tokens marked during parsing (`LLP 1231.000` D2).
     pub ternary_colons: BTreeSet<u32>,
 }
 
@@ -871,7 +871,7 @@ pub fn parse_module(
     Ok(parsed)
 }
 
-/// Lex and parse one Contract Slate source module with error recovery (`LLP 1230.000` D1):
+/// Lex and parse one Contract Slate source module with error recovery (`LLP 1231.000` D1):
 /// continues past recoverable lexical diagnostics so parser diagnostics and best-effort
 /// AST items are both returned on one pass.
 pub fn parse_module_recovering(

@@ -1,5 +1,5 @@
 //! Canonical, idempotent, AST-verified Contract Slate v1 token-stream formatter
-//! (`LLP 1229.001` D2.1, `LLP 1230.000` D2, `exact fmt --check`).
+//! (`LLP 1229.001` D2.1, `LLP 1231.000` D2, `exact fmt --check`).
 
 use crate::cst::{parse_module, CstSink, SlateDiag, SlateModule, TokenKind};
 use contract_hir_api::{ModuleId, Span};
@@ -85,7 +85,7 @@ pub fn verify_token_equivalence(before: &str, after: &str) -> Result<(), String>
 
 /// Verify that `after_src` parses cleanly and preserves the exact span-erased
 /// [`SlateModule`] AST and normalized opaque raw-block content of `before` (`before_src`),
-/// failing closed with `E_FMT_AST_DRIFT` on any divergence (`LLP 1230.000` D2).
+/// failing closed with `E_FMT_AST_DRIFT` on any divergence (`LLP 1231.000` D2).
 pub fn verify_formatted_ast(
     before: &SlateModule,
     before_src: &str,

@@ -50,7 +50,7 @@ fn check(entry: &Entry) -> Result<(), String> {
     if stale_generation {
         let backend = scratch.0.join("backend");
         let front = exact_session::default_dir(&dir).unwrap();
-        let make = exact_session::interim_for(&dir, &backend);
+        let make = exact_session::core_engine_for(&dir, &backend);
         exact_session::start_for(Some(&dir), &backend, make, Default::default())?;
         support::proxy(&front, &backend, support::Seed::RestoreBeforeAnswer);
         let client = exact_session::client::Client::connect(&front).unwrap();
@@ -173,7 +173,7 @@ fn a_legacy_answer_refusal_offers_one_current_request_and_names_the_cli_repair()
     support::copy_app(&app);
     let backend = scratch.0.join("backend");
     let front = exact_session::default_dir(&app).unwrap();
-    let make = exact_session::interim_for(&app, &backend);
+    let make = exact_session::core_engine_for(&app, &backend);
     exact_session::start_for(Some(&app), &backend, make, Default::default()).unwrap();
     support::proxy(&front, &backend, support::Seed::LegacyOwnerBeforeAnswer);
     let mut client = Client::connect(&front).unwrap();
@@ -299,7 +299,7 @@ fn the_legacy_style_request_returns_changed_lines_over_the_socket() {
     let source = app.join("app.contract");
     let before = include_str!("held-style.contract");
     std::fs::write(&source, before).unwrap();
-    let make = exact_session::interim_for(&app, &dir);
+    let make = exact_session::core_engine_for(&app, &dir);
     exact_session::start_for(Some(&app), &dir, make, Default::default()).unwrap();
     let mut stream = UnixStream::connect(exact_session::socket(&dir)).unwrap();
     let mut replies = BufReader::new(stream.try_clone().unwrap());
@@ -422,7 +422,7 @@ fn answer_reports_a_spent_commit_refusal_as_settled() {
     )
     .unwrap();
     let dir = exact_session::default_dir(&app).unwrap();
-    let make = exact_session::interim_for(&app, &dir);
+    let make = exact_session::core_engine_for(&app, &dir);
     exact_session::start_for(Some(&app), &dir, make, Default::default()).unwrap();
     let opened = exact(&app, &["open", "/"]).unwrap();
     assert_eq!(opened["verdict"], "pass", "{opened}");

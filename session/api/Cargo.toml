@@ -11,6 +11,5 @@ exact-style-api = { path = "../../engine/style/api" }
 exact-engine-api = { path = "../../engine/api" }
 exact-session-host = { path = "../host" }
 exact-studio-api = { path = "../../studio/api" }
-exact-scene = { path = "../../scene" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

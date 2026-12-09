@@ -728,7 +728,7 @@ fn emit_style_decl(em: &mut Emitter<'_>, st: &StyleDecl, indent: usize) {
     header.push_str(" {");
     em.push_line(ln, indent, &header);
 
-    // Collect `when env.scheme == "dark"|"light"` literal color folds onto base props (`LLP 1230.001` D2).
+    // Collect `when env.scheme == "dark"|"light"` literal color folds onto base props (`LLP 1231.001` D2).
     let scheme_folds = collect_scheme_folds(st);
     for (pk, pv, psp) in &st.props {
         if let Some(folded) = scheme_folds.get(pk) {

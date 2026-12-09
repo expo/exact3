@@ -37,12 +37,7 @@ func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
   #endif
   let inside = view.point(inside: point, with: event)
   if !inside && view.clipsToBounds { return nil }
-  var mask = view.layer.mask as? CAShapeLayer
-  #if DEVELOPMENT
-    var host = view.superview
-    while let at = host, !(at is SessionView) { host = at.superview }
-    if (host as? SessionView)?.seeded("hit-ignores-clip") == true { mask = nil }
-  #endif
+  let mask = view.layer.mask as? CAShapeLayer
   let clipped =
     mask.flatMap { m in m.path.map { !$0.contains(view.layer.convert(point, to: m)) } } ?? false
   var scrollSurface: UIView?
@@ -90,7 +85,6 @@ func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
   #endif
   if let box = view as? SceneBox, let host = box.host, let n = host.snapshot?.node(UInt32(box.tag)),
     n.flags & (SceneFlag.pressable | SceneFlag.editable) == 0 && !hasGestureBridge(box)
-      && !host.seeded("box-swallows-press")
   {
     return nil
   }
@@ -104,10 +98,7 @@ extension SessionView {
   #if HOVER
     func acceptsPointerInput(_ view: UIView, _ node: ExactSceneNode) -> Bool {
       if view is UILabel {
-        if node.flags & SceneFlag.nativeHover != 0 && !seeded("style-drops-hover-label") {
-          return true
-        }
-        return seeded("touching-labels")
+        return node.flags & SceneFlag.nativeHover != 0
       }
       #if FIELD
         if view is UITextField { return node.flags & SceneFlag.editable != 0 }
@@ -134,8 +125,7 @@ extension SessionView {
     #if BOX_PAINT
       if let scroll,
         scroll.clipsToBounds && r.x == 0 && r.y == 0 && CGFloat(r.width) == view.bounds.width
-          && CGFloat(r.height) == view.bounds.height && !seeded("moves-scroll-clip")
-          && !seeded("always-masks-paint")
+          && CGFloat(r.height) == view.bounds.height
       {
         if view.layer.mask != nil { view.layer.mask = nil }
         scroll.hasClipMask = false
@@ -144,7 +134,7 @@ extension SessionView {
     #endif
     let mask = (view.layer.mask as? CAShapeLayer) ?? CAShapeLayer()
     (mask.frame, mask.path) = (
-      seeded("moves-scroll-clip") ? CGRect(origin: .zero, size: view.bounds.size) : view.bounds,
+      view.bounds,
       CGPath(
         rect: CGRect(
           x: CGFloat(r.x), y: CGFloat(r.y), width: CGFloat(r.width), height: CGFloat(r.height)),
@@ -161,15 +151,13 @@ extension SessionView {
       clip(id, view)
       if let control = view as? SceneControl {
         control.slop =
-          seeded("drops-slop")
-          ? .zero
-          : (snapshot.row(id, .slop) as ExactSceneSlop?).map {
+          (snapshot.row(id, .slop) as ExactSceneSlop?).map {
             UIEdgeInsets(
               top: -CGFloat($0.top), left: -CGFloat($0.left), bottom: -CGFloat($0.bottom),
               right: -CGFloat($0.right))
           } ?? .zero
       }
-      if let label = view as? UILabel, !seeded("ignores-ink-row") {
+      if let label = view as? UILabel {
         let color: UIColor =
           snapshot.row(id, .textcolour).map { (ink: ExactSceneTextColour) in
             let k = (UInt64(ink.light) << 32) | UInt64(ink.dark)
@@ -292,10 +280,9 @@ extension SessionView {
         h / max(0.001, radii[0].1 + radii[3].1, radii[1].1 + radii[2].1))
       let scaled = radius * factor
       let native =
-        !seeded("always-masks-paint") && !seeded("flattens-corners")
-        && scaled <= (seeded("rejects-rounded-pill") ? halfShortest : halfShortest.nextUp)
+        scaled <= halfShortest.nextUp
         && (radius > 0 || ((t + b <= h || l + r == 0) && (l + r <= w || t + b == 0)))
-        && (factor == 1 || widths.allSatisfy { $0 == t } || seeded("unmasks-scaled-ring"))
+        && (factor == 1 || widths.allSatisfy { $0 == t })
         && sides.allSatisfy { colours[$0] == colours[first] }
         && radii.allSatisfy { $0.0 == $0.1 && ($0.0 == 0 || $0.0 == radius) }
       let uniform = native && widths.allSatisfy { $0 == t } && t <= halfShortest
@@ -320,9 +307,7 @@ extension SessionView {
         return
       }
       if native && radius == 0 {
-        let (top, bottom) = (
-          min(t, max(0, h - (seeded("overlaps-opposite-border") ? 0 : b))), min(b, max(0, h - t))
-        )
+        let (top, bottom) = (min(t, max(0, h - b)), min(b, max(0, h - t)))
         let (left, right, middle) = (min(l, max(0, w - r)), min(r, max(0, w - l)), h - top - bottom)
         let rects = [
           CGRect(x: 0, y: 0, width: w, height: top),
@@ -344,9 +329,6 @@ extension SessionView {
     func path(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: [(CGFloat, CGFloat)])
       -> CGPath
     {
-      if seeded("flattens-corners") {
-        return CGPath(rect: CGRect(x: x, y: y, width: w, height: h), transform: nil)
-      }
       let s = min(
         1, scale(w, max(r[0].0 + r[1].0, r[3].0 + r[2].0)),
         scale(h, max(r[0].1 + r[3].1, r[1].1 + r[2].1)))
@@ -410,31 +392,21 @@ extension SessionView {
         return
       }
     #endif
-    let oldQuads = [
-      [pt(0, 0), pt(w, 0), pt(w - r, t), pt(l, t)],
-      [pt(w, 0), pt(w, h), pt(w - r, h - b), pt(w - r, t)],
-      [pt(w, h), pt(0, h), pt(l, h - b), pt(w - r, h - b)],
-      [pt(0, h), pt(0, 0), pt(l, t), pt(l, h - b)],
-    ]
     let (across, down, rectangle) = (
       max(0.001, l + r), max(0.001, t + b), [pt(0, 0), pt(w, 0), pt(w, h), pt(0, h)]
     )
-    let wedges = [
+    let quads = [
       l + r == 0 ? rectangle : [pt(0, 0), pt(w, 0), pt(l * w / across, t * w / across)],
       t + b == 0 ? rectangle : [pt(w, 0), pt(w, h), pt(w - r * h / down, t * h / down)],
       l + r == 0 ? rectangle : [pt(w, h), pt(0, h), pt(l * w / across, h - b * w / across)],
       t + b == 0 ? rectangle : [pt(0, h), pt(0, 0), pt(l * h / down, t * h / down)],
     ]
-    let quads = seeded("cuts-curved-border") ? oldQuads : wedges
     // A wedge reaches past the box's middle when it is wider than tall; each side stops at the opposite band.
     let rc: (CGFloat, CGFloat, CGFloat, CGFloat) -> CGRect = CGRect.init
-    let own =
-      seeded("overlaps-opposite-border")
-      ? Array(repeating: CGRect(origin: .zero, size: size), count: 4)
-      : [
-        rc(0, 0, w, max(0, h - b)), rc(min(l, w), 0, max(0, w - l), h),
-        rc(0, min(t, h), w, max(0, h - t)), rc(0, 0, max(0, w - r), h),
-      ]
+    let own = [
+      rc(0, 0, w, max(0, h - b)), rc(min(l, w), 0, max(0, w - l), h),
+      rc(0, min(t, h), w, max(0, h - t)), rc(0, 0, max(0, w - r), h),
+    ]
     for i in 0..<4 where widths[i] > 0 {
       let (e, c, g) = (CAShapeLayer(), CAShapeLayer(), CGMutablePath())
       g.addLines(between: quads[i])

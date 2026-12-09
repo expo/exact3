@@ -6,12 +6,12 @@ license.workspace = true
 publish = false
 
 [dependencies]
-exact-layout-unit = { path = "../../layout/unit" }
 exact-layout = { path = "../../layout/api" }
 exact-text = { path = "../engine" }
 exact-text-typeset = { path = "../typeset" }
 
 [dev-dependencies]
+exact-layout-unit = { path = "../../layout/unit" }
 serde_json = "1"
 
 # The products whose link maps tests/linked.rs reads.

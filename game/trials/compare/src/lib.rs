@@ -1,25 +1,6 @@
-//! A trial (LLP 1177.010 §3): exact3's core against exact2's engine on exact2's own
-//! `cubes` and `forest` simulations, hostless and simulation only (LLP 1183 §8, row
-//! P0). It changes no engine code.
-//!
-//! [`cubes`] and [`forest`] are the two simulations ported to the core. `run` builds
-//! `exact2/main.rs` against an exact2 checkout by path, outside every checkout, reads
-//! every cell on both engines three times interleaved, and this crate's binary
-//! prints the tables with each margin met or missed. [`agree`] refuses a reading
-//! whose ports did not do the same work.
-//!
-//! What one tick is, on each engine, is the call a host makes for it:
-//!
-//! - **exact2:** `Sim::advance` on the live clock by one period: input, the game's
-//!   `tick`, the camera's follow, the emitters, orphans reaped, the hierarchy
-//!   propagated, the clock stepped, then `present` (which clears presentation and
-//!   runs the game's, empty in both games).
-//! - **exact3:** `Sim::advance(1, ..)`: input, the game's `tick`, the pose step
-//!   (each `Transform` written since the last step copied to its `WorldPose`, and
-//!   the subtrees under it composed), then `present` (empty in both ports).
-//!
-//! [`frame`] is the second comparison: the cubes drawn, and what a frame costs the
-//! CPU on each engine.
+//! Self-benchmark and cost-law workloads for the game engine: hostless [`cubes`],
+//! [`forest`], and [`garden`] simulations plus [`frame`] for offscreen drawn cubes
+//! across GPU executors (`tests/frame_metal.rs`).
 
 use exact_game_core::data::{DecodeError, Reader, Writer};
 use exact_game_core::{
@@ -29,7 +10,6 @@ use std::any::Any;
 use std::marker::PhantomData;
 use std::time::Instant;
 
-pub mod agree;
 pub mod cubes;
 pub mod drive;
 pub mod forest;
@@ -37,7 +17,6 @@ pub mod frame;
 pub mod garden;
 pub mod garden_attribution;
 pub mod geom;
-pub mod report;
 pub mod stats;
 
 /// What the last tick's game logic took, in nanoseconds: the clock is read around

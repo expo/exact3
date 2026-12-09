@@ -1,4 +1,4 @@
-check = "cargo test -p exact-engine-wire --test door -- --exact door_fields_match_description"
+check = "cargo test -p exact-engine-wire --test actor_v2"
 measured_ms = 210
 budget_ms = 500
 readings_ms = [208, 204, 199, 203, 210]
@@ -7,4 +7,4 @@ gate = true
 
 paths = ["engine/wire", "engine/api", "model/src/protocol.rs", "model/src/engine.rs", "model/src/record.rs", "model/src/checkpoint.rs", "location/src/model.rs"]
 
-reason = "The Rust door description is checked in both Canvas 2D configurations whenever its source changes."
+reason = "Generated actor_v2 Rust and JS wire codecs and seeded budget/version checks run whenever the wire or door schema changes."

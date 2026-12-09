@@ -1,5 +1,5 @@
 <!--
-`contract vocab` with no name prints the card (LLP 1116.010 D1, LLP 1230.001 D3): what a builder looks up
+`contract vocab` with no name prints the card (LLP 1116.010 D1, LLP 1231.001 D3): what a builder looks up
 one call at a time, in one read, at most 12 KB (`contract/cli/tests/it/vocab.rs` holds it). `card.rs`
 generates it from the tables: the functions from the roster and the grammar, the parts from
 `exact:content`'s calls, the steps from docs/recipes/tests.md, the agent's operations from

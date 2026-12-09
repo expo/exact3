@@ -444,7 +444,7 @@ impl<'a> CheckCtx<'a> {
                 if matches!(res, Resolution::Unresolved) {
                     let mut diag = SlateDiag::new(
                         "H030",
-                        format!("unbound identifier `{name}` (`LLP 1230.001` D1)"),
+                        format!("unbound identifier `{name}` (`LLP 1231.001` D1)"),
                         *span,
                     );
                     if let Some(suggestion) = self.best_ident_suggestion(name) {

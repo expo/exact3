@@ -765,25 +765,27 @@ fn values(text: &str) -> Result<BTreeMap<String, u64>, String> {
     Ok(values)
 }
 
-/// Compares every non-draw quantity either engine reports, exactly.
-pub fn compare(exact2: &str, exact3: &str) -> Result<Agreement, String> {
-    let (a, b) = (values(exact2)?, values(exact3)?);
-    let (only2, only3): (Vec<_>, Vec<_>) = (
+/// Compares every non-draw quantity between two state reports, exactly.
+pub fn compare(expected: &str, actual: &str) -> Result<Agreement, String> {
+    let (a, b) = (values(expected)?, values(actual)?);
+    let (only_expected, only_actual): (Vec<_>, Vec<_>) = (
         a.keys().filter(|name| !b.contains_key(*name)).collect(),
         b.keys().filter(|name| !a.contains_key(*name)).collect(),
     );
     let mut differences = Vec::new();
-    if !only2.is_empty() {
-        differences.push(format!("exact2 alone {only2:?}"));
+    if !only_expected.is_empty() {
+        differences.push(format!("expected alone {only_expected:?}"));
     }
-    if !only3.is_empty() {
-        differences.push(format!("exact3 alone {only3:?}"));
+    if !only_actual.is_empty() {
+        differences.push(format!("actual alone {only_actual:?}"));
     }
-    for (name, exact2) in &a {
-        let Some(exact3) = b.get(name) else { continue };
-        if exact2 != exact3 {
+    for (name, expected_value) in &a {
+        let Some(actual_value) = b.get(name) else {
+            continue;
+        };
+        if expected_value != actual_value {
             differences.push(format!(
-                "`{name}` differs: exact2 {exact2}, exact3 {exact3}"
+                "`{name}` differs: expected {expected_value}, actual {actual_value}"
             ));
         }
     }
@@ -809,16 +811,6 @@ pub(crate) mod tests {
             counted, observed,
             "maturity is growth even when fruit ripens"
         );
-    }
-
-    pub(crate) fn sampled_events(preceding: bool) -> String {
-        let mut text = String::new();
-        for picture in [Picture::Stepped, Picture::Played] {
-            let reading = event_tick_with_samples(100, 2_701, picture, preceding, (0, 1));
-            let name = format!("growth_{}", picture.name());
-            text.push_str(&event_text(&name, reading));
-        }
-        text
     }
 
     #[test]

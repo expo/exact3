@@ -28,7 +28,7 @@ function metadata(extra = []) {
 test('every place is classified and games come from the table', () => {
   const cases = classify(metadata(), root);
   expect(cases.belfry.sort()).toEqual(['belfry', 'belfry-migration', 'native-belfry']);
-  expect(cases[''].sort()).toEqual(['cells', 'compare-simulation', 'forest-simulation']);
+  expect(cases[''].sort()).toEqual(['compare-simulation', 'forest-simulation']);
   expect(cases['look-rows-fixture'].sort()).toEqual(['look-rows', 'native-look-rows']);
   expect(cases['look-rows-literal']).toEqual(['look-literals']);
 });

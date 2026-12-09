@@ -40,7 +40,6 @@ extension SessionView: UITextFieldDelegate {
   #endif
   #if CANVAS_FIELD_EVENTS || FIELD_KEYS || FIELD_INPUT || ACCEPTANCE
     func textFieldDidEndEditing(_ field: UITextField) {
-      if seeded("field-forgets-pending-on-blur") { dirtyFields[UInt32(clamping: field.tag)] = nil }
       #if FIELD_KEYS
         let id = UInt32(clamping: field.tag)
         heldKeys = heldKeys.filter { $0.value != id }
@@ -63,7 +62,6 @@ extension SessionView: UITextFieldDelegate {
         let listener = kind == .focus ? SceneFlag.fieldFocus : SceneFlag.fieldBlur
         if node.flags & SceneFlag.fieldPolicy != 0 && node.flags & listener == 0 { return }
       #endif
-      if kind == .focus && seeded("field-drops-authored-focus") { return }
       if let target = snapshot.nativeTarget(id) { nativeInput(target, kind) }
     }
   #endif
@@ -89,13 +87,10 @@ extension SessionView: UITextFieldDelegate {
       let id = UInt32(clamping: field.tag)
       guard views[id] === field, !fieldCompletion(field, .end),
         let draft = changeDrafts.removeValue(forKey: id),
-        let owner = draft.owner,
-        !seeded("field-drops-change")
+        let owner = draft.owner
       else { return }
       let value = readField(id, field)
-      if draft.original?.utf8.elementsEqual(value.utf8) == true
-        && !seeded("field-reports-reverted-change")
-      {
+      if draft.original?.utf8.elementsEqual(value.utf8) == true {
         settleFields()
         return
       }
@@ -121,7 +116,7 @@ extension SessionView: UITextFieldDelegate {
   #endif
   #if FIELD_POLICY
     private func permitsEdit(_ flags: UInt32) -> Bool {
-      if flags & SceneFlag.fieldPolicy == 0 || seeded("field-ignores-policy") { return true }
+      if flags & SceneFlag.fieldPolicy == 0 { return true }
       return flags & SceneFlag.fieldReadonly == 0
         && flags & (SceneFlag.fieldEditable | SceneFlag.fieldInput | SceneFlag.fieldChange) != 0
     }
@@ -166,9 +161,7 @@ extension SessionView: UITextFieldDelegate {
     return field.text ?? ""
   }
   private func writeField(_ id: UInt32, _ field: UITextField, _ live: String, _ value: String) {
-    guard
-      live != value || (seeded("field-compares-live-bytes") && !live.utf8.elementsEqual(value.utf8))
-    else { return }
+    guard live != value else { return }
     worked("field-write", id)
     if fieldCompletion(field, .cancel) { discardFieldDraft(id, retainingCapture: false) }
     field.text = value
@@ -182,8 +175,7 @@ extension SessionView: UITextFieldDelegate {
     for id in dirtyFields.keys {
       worked("field-answer", id)
       if let generation = snapshot?.node(id)?.generation,
-        exact_session_field_edit_queued(session, id, generation),
-        !seeded("field-writes-own-echo")
+        exact_session_field_edit_queued(session, id, generation)
       {
         queued.insert(id)
       }
@@ -195,19 +187,6 @@ extension SessionView: UITextFieldDelegate {
   }
   func settleFields(_ queued: Set<UInt32>) {
     guard acknowledgement == nil else { return }
-    #if DEVELOPMENT
-      if seeded("field-extra-work") || seeded("field-erases-undelivered") {
-        for (id, value) in fieldValues {
-          guard let field = views[id] as? UITextField else { continue }
-          if seeded("field-extra-work") {
-            worked("field-answer", id)
-            _ = readField(id, field)
-          } else if field.markedTextRange == nil {
-            writeField(id, field, readField(id, field), value)
-          }
-        }
-      }
-    #endif
     for (id, delivered) in dirtyFields where !queued.contains(id) {
       settleField(id, delivered)
       fieldCompletionInputSettled(id)
@@ -227,15 +206,9 @@ extension SessionView: UITextFieldDelegate {
     #endif
     dirtyFields[id] = nil
     settleFieldDelivery(id, field)
-    guard let value = fieldValues[id], !seeded("field-keeps-rejected") || delivered == nil else {
-      return
-    }
+    guard let value = fieldValues[id] else { return }
     let live = readField(id, field)
-    if seeded("field-erases-newer") && live == value { dirtyFields[id] = .some(live) }
-    guard
-      delivered?.utf8.elementsEqual(live.utf8) != false
-        || seeded("field-erases-newer")
-    else { return }
+    guard delivered?.utf8.elementsEqual(live.utf8) != false else { return }
     writeField(id, field, live, value)
   }
   func textFieldDidChangeSelection(_ field: UITextField) {
@@ -245,22 +218,16 @@ extension SessionView: UITextFieldDelegate {
       return
     }
     // Let UIKit finish sending the candidate before applying a held write.
-    let writesDuringSelection = seeded("field-writes-during-selection")
-    let finish = { [weak self] in
+    DispatchQueue.main.async { [weak self] in
       guard let self, self.views[id] === field, field.markedTextRange == nil,
         let composition = self.composingFields.removeValue(forKey: id)
       else { return }
       if self.dirtyFields[id] == nil {
-        self.dirtyFields[id] = .some(writesDuringSelection ? nil : composition.settlementText)
+        self.dirtyFields[id] = .some(composition.settlementText)
       }
       self.holdUnpostedFieldCapture(id, field, composition)
       self.settleFields()
     }
-    if writesDuringSelection {
-      finish()
-      return
-    }
-    DispatchQueue.main.async { finish() }
   }
   // FieldSubmit supplies the UITextField overload when the plan selects it.
   @inline(__always) private func updateFieldAccessory<T>(_ field: T, refreshing: Bool) -> Bool {
@@ -284,19 +251,17 @@ extension SessionView: UITextFieldDelegate {
           field.spellCheckingType.rawValue,
         ]
         field.attributedPlaceholder = nil
-        field.placeholder = seeded("field-placeholder") ? "wrong" : value
-        if r.coloured != 0 && !seeded("field-placeholder-colour") {
+        field.placeholder = value
+        if r.coloured != 0 {
           field.attributedPlaceholder = NSAttributedString(
             string: value, attributes: [.foregroundColor: packedControlColour(r.light, r.dark)])
         }
-        field.autocapitalizationType =
-          seeded("field-capitalization") ? .none : field_capitalization(r.capitalization)
+        field.autocapitalizationType = field_capitalization(r.capitalization)
         field.inputView = r.keyboard == 1 ? UIView(frame: .zero) : nil
-        field.keyboardType = seeded("field-keyboard") ? .phonePad : field_keyboard(r.keyboard)
-        field.returnKeyType = seeded("field-return") ? .go : field_returnkey(r.returnkey)
-        field.textContentType = seeded("field-content") ? .URL : fieldContent(r.content)
-        field.autocorrectionType =
-          r.correction_off != 0 && !seeded("field-correction") ? .no : .default
+        field.keyboardType = field_keyboard(r.keyboard)
+        field.returnKeyType = field_returnkey(r.returnkey)
+        field.textContentType = fieldContent(r.content)
+        field.autocorrectionType = r.correction_off != 0 ? .no : .default
         field.spellCheckingType = r.spelling_off != 0 ? .no : .default
         field.isSecureTextEntry = r.secure != 0
         traitsChanged =
@@ -326,7 +291,6 @@ extension SessionView: UITextFieldDelegate {
     #endif
     let ink: ExactSceneTextColour? = snapshot.row(id, .textcolour)
     field.textColor = ink.map { packedControlColour($0.light, $0.dark) } ?? .label
-    if seeded("field-drops-marked") { field.unmarkText() }
     var readsValue = true
     #if FIELD_POLICY
       readsValue =
@@ -336,15 +300,12 @@ extension SessionView: UITextFieldDelegate {
     if readsValue {
       let value = snapshot.text(id)
       let previous = fieldValues[id]
-      if previous?.utf8.elementsEqual(value.utf8) != true
-        && !(previous != nil && seeded("field-skips-bound-change"))
-      {
+      if previous?.utf8.elementsEqual(value.utf8) != true {
         fieldValues[id] = value
         let replacesDraft = !fieldCompletion(field, .assignment)
         if field.markedTextRange != nil {
           let postponed =
             composingFields[id]?.candidate?.utf8.elementsEqual(value.utf8) != true
-            && !seeded("field-drops-postponed")
           if postponed {
             composingFields[id, default: FieldComposition()].atAssignment = readField(id, field)
           }
@@ -359,11 +320,6 @@ extension SessionView: UITextFieldDelegate {
         }
       }
     }
-    if seeded("field-resets-selection") {
-      field.selectedTextRange = field.textRange(
-        from: field.beginningOfDocument, to: field.beginningOfDocument)
-    }
-    if seeded("field-loses-responder") { field.resignFirstResponder() }
   }
   @objc func edit(_ field: UITextField) {
     let id = UInt32(clamping: field.tag)
@@ -373,16 +329,14 @@ extension SessionView: UITextFieldDelegate {
     #if FIELD_POLICY
       allowed = allowed && permitsEdit(n.flags)
     #endif
-    var target = ExactSceneTarget(
-      revision: snapshot.header.revision, node: id,
-      generation: seeded("field-target-generation-zero") ? 0 : n.generation)
+    let target = ExactSceneTarget(
+      revision: snapshot.header.revision, node: id, generation: n.generation)
     guard let session else {
       #if DEVELOPMENT
-        if allowed && !seeded("field-receipt-needs-session") { textSink?(target) }
+        if allowed { textSink?(target) }
       #endif
       return
     }
-    if !allowed && seeded("field-ignores-disabled") { return }
     #if DEVELOPMENT
       if allowed && field.isSecureTextEntry {
         privateFieldCaptures.insert(id)
@@ -399,14 +353,14 @@ extension SessionView: UITextFieldDelegate {
           {
             if atAssignment.utf8.elementsEqual(readField(id, field).utf8) {
               if field.markedTextRange == nil { textFieldDidChangeSelection(field) }
-              if !seeded("field-repeats-composition-end") { return }
+              return
             } else {
               postponedCapture = compositionCapture(id, extending: postponedCapture)
               composingFields[id] = nil
             }
           }
-          if n.flags & SceneFlag.fieldChange != 0 && !field.isEditing
-            && !seeded("field-awaits-inactive-blur"), let owner = snapshot.shown(target)
+          if n.flags & SceneFlag.fieldChange != 0 && !field.isEditing,
+            let owner = snapshot.shown(target)
           {
             let value = readField(id, field)
             let capture = changeDrafts.removeValue(forKey: id)?.heldCapture
@@ -441,7 +395,7 @@ extension SessionView: UITextFieldDelegate {
       if repeated { retainCompositionCapture(id, capture) }
       if !repeated { composingFields[id] = fieldComposition(delivered, capture) }
       if !marked { textFieldDidChangeSelection(field) }
-      if repeated && !seeded("field-repeats-composition-end") { return }
+      if repeated { return }
     }
     if !marked || fieldValues[id] != nil { dirtyFields[id] = delivered }
     guard allowed else {

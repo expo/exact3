@@ -108,21 +108,8 @@ extension SessionView: UIScrollViewDelegate {
     let scene = pending.count < 2 ? nil : snapshot
     let placed = pending.map { (scene?.place($0.key) ?? Int.max, $0.key, $0.value) }
     for (_, id, report) in placed.sorted(by: { $0.0 < $1.0 }) {
-      guard let scroll = report.view,
-        views[id] === scroll || seeded("scroll-ignores-replaced-view")
-      else { continue }
+      guard let scroll = report.view, views[id] === scroll else { continue }
       var target = report.target
-      #if DEVELOPMENT
-        if seeded("scroll-restamps-target"), let snapshot = snapshot {
-          target.revision = snapshot.header.revision
-        }
-        if seeded("reports-only-at-end"), report.offset < mainAxis(scroll).maximum - 0.5 {
-          continue
-        }
-        if seeded("reports-reset-offset") {
-          _ = postScroll(session, report.session, report.publicationGeneration, &target, 0)
-        }
-      #endif
       sent = true
       exact_session_scroll_interactive(session, report.interactive)
       if !postScroll(session, report.session, report.publicationGeneration, &target, report.offset)
@@ -159,14 +146,11 @@ extension SessionView: UIScrollViewDelegate {
       reports.posted += 1
     #endif
     #if RESIDENT
-      if argument("--host-seed") != "uses-core-scroll-target" {
-        return exact_host_scrolled(session, identity, publicationGeneration, &target, offset)
-      }
+      return exact_host_scrolled(session, identity, publicationGeneration, &target, offset)
     #elseif IMAGE_REPORTS
-      if !seeded("uses-core-scroll-target") {
-        return exact_images_scrolled(session, identity, &target, offset)
-      }
+      return exact_images_scrolled(session, identity, &target, offset)
+    #else
+      return exact_session_scrolled(session, identity, publicationGeneration, &target, offset)
     #endif
-    return exact_session_scrolled(session, identity, publicationGeneration, &target, offset)
   }
 }
