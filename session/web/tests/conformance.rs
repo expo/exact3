@@ -71,7 +71,7 @@ fn reader_a7_conformance_sends_the_accepted_password_again_after_relaunch() {
     use exact_session_host::{About, Answer, Answered, Host, Record, Verdict};
 
     struct Observed {
-        host: exact_session_host_interim::Interim,
+        host: exact_session_host_engine::Interim,
         about: About,
         secure_types: Vec<bool>,
         relaunched: bool,
@@ -139,7 +139,7 @@ events = [{ text = ["pin", "0731"] }]
     )
     .unwrap();
     let host =
-        exact_session_host_interim::Interim::launch(&app, &scratch.path().join("host")).unwrap();
+        exact_session_host_engine::Interim::launch(&app, &scratch.path().join("host")).unwrap();
     let mut about = host.about().clone();
     about
         .refuses

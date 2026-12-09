@@ -1,7 +1,7 @@
 //! Hourly relaunch-and-replay comparisons and mutations of the replayed token-edit contract.
 use exact_session_host::{Answer, Answered, Applied, Host, Record};
 use exact_session_host_conformance::conform_with;
-use exact_session_host_interim::Interim;
+use exact_session_host_engine::Interim;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq)]

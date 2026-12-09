@@ -266,7 +266,7 @@ path = "session"
 check = "cargo test -p exact-session -- --include-ignored --skip hourly_"
 seeded = "cargo test -p exact-session seeded_ -- --include-ignored"
 interface = "session/api/src/lib.rs"
-interim = "session/host/interim"
+interim = "session/host/engine"
 ceiling = 31500
 grow = [
     [82, "Resolve session paths without storage work and prepare shared storage only at origin startup."],
@@ -1271,6 +1271,7 @@ grow = [
   [118, "Carry request headers and bodies to the Android transport, preload only bare GETs, lay out non-cover plans in the safe area, fail closed on JNI exceptions and oversized frames, and raise a refused boot with its reason (LLP 1207 D5, Q2)."],
   [22, "Name a refused window URL by its scheme alone (after leading C0 controls and spaces, at most 64 characters), never its path, query or the engine refusal's detail."],
   [223, "Wire opt-in tier2-text Android shaper, EXGL v3 delta tail, GlyphTextRenderer Canvas.drawGlyphs rendering, and session env invalidation (P9, P12, LLP 1186.003)."],
+  [10, "Strip exact_core_plan::IMAGES in android/hybrid non-image dynamic boot to restore fail-closed node.Image refusal."],
 ]
 
 [[piece]]

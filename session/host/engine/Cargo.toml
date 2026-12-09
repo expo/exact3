@@ -1,5 +1,5 @@
 [package]
-name = "exact-session-host-interim"
+name = "exact-session-host-engine"
 description = "The host interface over the session's own engine, until a carrier stands behind it (LLP 1177.010 W3)."
 version.workspace = true
 edition.workspace = true

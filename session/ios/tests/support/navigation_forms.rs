@@ -1,5 +1,5 @@
 use exact_session_host::{Answered, Completion, Host, Record, Through, Verdict, Work};
-use exact_session_host_interim::Interim;
+use exact_session_host_engine::Interim;
 use std::{fs, path::Path};
 
 use super::witnesses;

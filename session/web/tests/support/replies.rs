@@ -137,7 +137,7 @@ fn compare(seed: bool) -> Vec<(&'static str, Value, Value)> {
         .carrier(
             "engine",
             Arc::new(|app, dir| {
-                Ok(Box::new(exact_session_host_interim::Interim::launch(
+                Ok(Box::new(exact_session_host_engine::Interim::launch(
                     app, dir,
                 )?))
             }),

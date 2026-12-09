@@ -151,7 +151,7 @@ members = [
     "session/api",
     "session/web",
     "session/host",
-    "session/host/interim",
+    "session/host/engine",
     "session/host/tests/conformance",
     "session/verify",
     "session/verify/api",

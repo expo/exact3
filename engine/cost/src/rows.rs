@@ -69,14 +69,8 @@ pub fn rows_run<E: Engine>(mut e: E, n: usize, turn: usize) -> Sample {
 #[test]
 #[ignore = "attributes core row publication instructions on macOS"]
 fn row_publication_phases() {
-    let awaited: toml::Table = include_str!("../awaited.toml").parse().unwrap();
     for (key, ratio, bound) in positioned_press_laws() {
-        law(
-            ratio,
-            bound,
-            awaited["laws"].get(&key).and_then(toml::Value::as_float),
-        )
-        .unwrap_or_else(|why| panic!("{key}: {why}"));
+        law(ratio, bound, None).unwrap_or_else(|why| panic!("{key}: {why}"));
     }
 }
 

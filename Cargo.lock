@@ -1306,7 +1306,7 @@ dependencies = [
  "exact-op",
  "exact-session",
  "exact-session-host",
- "exact-session-host-interim",
+ "exact-session-host-engine",
  "exact-session-ios",
  "exact-session-verify",
  "exact-session-web",
@@ -1708,9 +1708,9 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "exact-core-engine",
+ "exact-core-plan",
  "exact-data-seam",
  "exact-engine-api",
- "exact-kernel",
  "exact-plan",
  "exact-scene",
  "libc",
@@ -2924,7 +2924,7 @@ dependencies = [
  "exact-scene",
  "exact-session-api",
  "exact-session-host",
- "exact-session-host-interim",
+ "exact-session-host-engine",
  "exact-session-web",
  "exact-store-api",
  "exact-store-file-host",
@@ -2972,13 +2972,13 @@ dependencies = [
  "exact-scene",
  "exact-session",
  "exact-session-host",
- "exact-session-host-interim",
+ "exact-session-host-engine",
  "serde",
  "toml 0.8.23",
 ]
 
 [[package]]
-name = "exact-session-host-interim"
+name = "exact-session-host-engine"
 version = "0.1.0"
 dependencies = [
  "exact-diag",
@@ -3002,7 +3002,7 @@ dependencies = [
  "exact-session",
  "exact-session-host",
  "exact-session-host-conformance",
- "exact-session-host-interim",
+ "exact-session-host-engine",
  "serde",
  "serde_json",
 ]
@@ -3062,7 +3062,7 @@ dependencies = [
  "exact-session",
  "exact-session-host",
  "exact-session-host-conformance",
- "exact-session-host-interim",
+ "exact-session-host-engine",
  "exact-static-web",
  "serde_json",
  "tempfile",
@@ -3240,7 +3240,7 @@ dependencies = [
  "exact-engine-api",
  "exact-session",
  "exact-session-host",
- "exact-session-host-interim",
+ "exact-session-host-engine",
  "exact-session-web",
  "exact-studio-api",
 ]
@@ -3257,7 +3257,7 @@ dependencies = [
 name = "exact-studio-server"
 version = "0.1.0"
 dependencies = [
- "exact-session-host-interim",
+ "exact-session-host-engine",
  "exact-session-web",
  "exact-static-web",
  "exact-studio",

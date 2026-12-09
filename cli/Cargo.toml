@@ -23,7 +23,7 @@ exact-diag = { path = "../diag" }
 exact-governs = { path = "governs" }
 exact-op = { path = "op" }
 exact-session = { path = "../session" }
-exact-session-host-interim = { path = "../session/host/interim" }
+exact-session-host-engine = { path = "../session/host/engine" }
 exact-session-verify = { path = "../session/verify" }
 exact-session-ios = { path = "../session/ios" }
 exact-session-web = { path = "../session/web" }

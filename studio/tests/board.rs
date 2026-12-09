@@ -136,7 +136,7 @@ fn ask(copy: &Arc<Mutex<Copy>>, record: Record) -> Answered {
 }
 
 fn engine(app: &Path, dir: &Path) -> Result<Copy, String> {
-    let host = exact_session_host_interim::Interim::launch(app, dir)?;
+    let host = exact_session_host_engine::Interim::launch(app, dir)?;
     Ok(Box::new(host))
 }
 

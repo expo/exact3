@@ -352,7 +352,7 @@ fn a_standalone_start_refuses_an_answer_held_across_a_restore() {
 #[test]
 fn a_named_engine_host_reopen_accepts_the_records_in_its_prefix() {
     use exact_session_host::{Answer as HostAnswer, Answered, Record};
-    use exact_session_host_interim::Interim;
+    use exact_session_host_engine::Interim;
 
     let scratch = Scratch::new("named-reply");
     let app = app();
@@ -894,7 +894,7 @@ fn seeded_hosted_writes_refuse_a_moved_declaration_before_sending() {
     use exact_session_host::{
         About, Answer as HostAnswer, Answered, Host, Record, Revisions, StagedStyle, StyleAccepted,
     };
-    use exact_session_host_interim::Interim;
+    use exact_session_host_engine::Interim;
     use std::{
         fs,
         sync::{

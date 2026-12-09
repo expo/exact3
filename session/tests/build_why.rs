@@ -128,7 +128,7 @@ fn hourly_seeded_wrong_changed_input_is_refused() {
 }
 
 struct RecordedHost {
-    inner: exact_session_host_interim::Interim,
+    inner: exact_session_host_engine::Interim,
     about: exact_session_host::About,
     build: exact_session_host::BuildRecord,
 }
@@ -164,7 +164,7 @@ fn build_target_transport_preserves_its_record_and_refuses_another_target() {
             "web",
             Arc::new(move |app, dir| {
                 count.fetch_add(1, Ordering::SeqCst);
-                let inner = exact_session_host_interim::Interim::launch(app, dir)?;
+                let inner = exact_session_host_engine::Interim::launch(app, dir)?;
                 let about = exact_session_host::About {
                     host: "web".into(),
                     ..inner.about().clone()

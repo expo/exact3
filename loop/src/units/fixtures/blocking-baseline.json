@@ -240,7 +240,7 @@
   {"id": "session-calls-cli-lib-ignored", "check": "EXACT_SESSION_TEST_PREBUILT=1 cargo test -p exact-session --lib --test calls_cli -- --ignored caltrain_", "prepare": "cargo build -p exact-cli --bins && cargo test -p exact-session --no-run"},
   {"id": "session-host", "check": "cargo test -p exact-session-host", "package": "exact-session-host"},
   {"id": "session-host-conformance-subset", "check": "cargo test -p exact-session-host-conformance -- --skip hourly_ --test-threads=1", "package": "exact-session-host-conformance"},
-  {"id": "session-host-interim", "check": "cargo test -p exact-session-host-interim", "package": "exact-session-host-interim"},
+  {"id": "session-host-engine", "check": "cargo test -p exact-session-host-engine", "package": "exact-session-host-engine"},
   {"id": "session-ios-lib", "check": "cargo test -p exact-session-ios --lib -- pool::tests resident_tests::unpresentable_app_source_plan_is_refused_before_build"},
   {"id": "session-lib-tests-subset", "check": "EXACT_SESSION_TEST_PREBUILT=1 cargo test -p exact-session --lib --tests --locked -- --skip notes_cli --skip record_cli", "package": "exact-session", "prepare": "cargo build -p exact-cli --bins && cargo test -p exact-session --no-run"},
   {"id": "session-verify-api-doc", "check": "cargo test -p exact-session-verify-api --doc", "package": "exact-session-verify-api"},
