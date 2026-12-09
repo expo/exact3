@@ -80,7 +80,7 @@ const RETAINED: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "copied/contract.toml#copy[13]",
+        "copied/contract.toml#copy[11]",
         &[
             "contract/cli/tests/fixtures/read-after-write",
             "diag/fixtures/analyze-read-after-assign",

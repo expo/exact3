@@ -131,5 +131,3 @@ impl TypedBackend for WindowsCredentialBackend {
         Ok(())
     }
 }
-
-crate::impl_exact_backend!(WindowsCredentialBackend);

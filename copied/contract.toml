@@ -84,20 +84,6 @@ ignored = 1
 reason = "SVG parsing and resolved kernel scenes provide the retained SVG oracle."
 
 [[copy]]
-path = "data"
-from = "exact2 9d95ed765:data"
-oracle = "Data seam, persistence, crypto, image and embedded runtime tests"
-check = "cargo test --locked -p exact-data"
-gate = false
-budget_ms = 6400
-measured_ms = 3174
-# Processor readings_ms = [3174, 2224, 2244, 2251, 3051]
-package = "exact-data"
-warm_wall_seconds = 1.48
-passed = 188
-reason = "Without the command-local profile setting this check passes in 1.412 s; with it, 20.417 s. Single command wall samples include compilation and lock waits. The workspace profile already supplies the Forma optimization; blocking commands share it."
-
-[[copy]]
 path = "apps"
 from = "exact2 9d95ed765:apps/{hello,caltrain}"
 oracle = "Authored Caltrain compile, bake, codec round-trip and runner observations, with app data tests"
@@ -178,20 +164,6 @@ package = "exact-forma"
 warm_wall_seconds = 11.784
 passed = 268
 reason = "Whole suite: 13.048, 15.498 and 17.558 s warm beside an unrelated build; functional design checks block and limit/scale sweeps run hourly."
-
-[[copy]]
-path = "data/tests/reference"
-from = "exact2 9d95ed765:scripts/fixtures/picker/{compress-trials.json,oriented-gps.jpg,photo.heic,photo.png,every-tag.jpg}"
-oracle = "Image search trials, orientation, metadata removal and transform tests"
-check = "cargo test --locked -p exact-data"
-gate = false
-budget_ms = 6400
-measured_ms = 3174
-# Processor readings_ms = [3174, 2224, 2244, 2251, 3051]
-package = "exact-data"
-warm_wall_seconds = 1.48
-passed = 188
-reason = "Without the command-local profile setting this check passes in 1.412 s; with it, 20.417 s. Single command wall samples include compilation and lock waits. The workspace profile already supplies the Forma optimization; blocking commands share it."
 
 [[copy]]
 path = "contract/analyze"

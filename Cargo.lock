@@ -343,7 +343,7 @@ dependencies = [
  "contract-syntax",
  "contract-types",
  "exact-core-eval",
- "exact-data",
+ "exact-data-crypto",
  "exact-data-seam",
  "exact-filesystem",
  "exact-forma",
@@ -927,7 +927,6 @@ version = "0.1.0"
 dependencies = [
  "exact-delivery",
  "exact-module-schema",
- "exact-piece-table",
  "exact-pkg-notifications",
  "libc",
  "ring",
@@ -1378,22 +1377,10 @@ dependencies = [
 name = "exact-core"
 version = "0.1.0"
 dependencies = [
- "contract",
- "contract-difftest",
- "exact-apple-session",
- "exact-core-engine",
  "exact-core-layout",
- "exact-core-link",
- "exact-core-plan",
- "exact-engine-api",
  "exact-kernel",
- "exact-location",
  "exact-model",
- "exact-plan",
- "exact-scene",
  "exact-schema",
- "serde",
- "serde_json",
  "tempfile",
 ]
 
@@ -1618,24 +1605,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "exact-data"
-version = "0.1.0"
-dependencies = [
- "exact-data-crypto",
- "exact-data-seam",
- "exact-fs",
- "exact-grants",
- "exact-kernel",
- "exact-plan",
- "getrandom 0.3.4",
- "libc",
- "p256",
- "same-file",
- "serde_json",
- "sha2 0.10.9",
-]
-
-[[package]]
 name = "exact-data-actor-api"
 version = "0.1.0"
 dependencies = [
@@ -1780,7 +1749,6 @@ dependencies = [
  "exact-engine-api",
  "exact-engine-carrier",
  "exact-engine-origin",
- "exact-engine-wire",
  "exact-js-api",
  "exact-js-ibex",
  "exact-js-ibex-compile",
@@ -1872,7 +1840,6 @@ dependencies = [
  "exact-engine-api",
  "exact-engine-slice",
  "exact-kernel",
- "exact-plan",
  "exact-scene",
 ]
 
@@ -2774,14 +2741,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "exact-raw-sqlite"
-version = "0.1.0"
-dependencies = [
- "rusqlite",
- "tempfile",
-]
-
-[[package]]
 name = "exact-route"
 version = "0.1.0"
 dependencies = [
@@ -2924,8 +2883,6 @@ dependencies = [
 name = "exact-secrets"
 version = "0.1.0"
 dependencies = [
- "exact-data",
- "exact-data-seam",
  "exact-grants",
  "libc",
  "rustix",

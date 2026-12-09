@@ -140,14 +140,6 @@ path = "apps/shop"
 owner = "contract"
 
 [[owner]]
-path = "js/bake"
-owner = "contract"
-
-[[owner]]
-path = "packages"
-owner = "contract"
-
-[[owner]]
 path = "semantics"
 owner = "semantics"
 
@@ -161,10 +153,6 @@ owner = "web"
 
 [[owner]]
 path = "host/web-capabilities"
-owner = "web"
-
-[[owner]]
-path = "host/web-geometry"
 owner = "web"
 
 [[owner]]
@@ -292,20 +280,12 @@ path = "logic"
 owner = "web"
 
 [[owner]]
-path = "bake"
-owner = "web"
-
-[[owner]]
 path = "gpu"
 owner = "web"
 
 [[owner]]
 path = "game"
 owner = "game"
-
-[[owner]]
-path = "update"
-owner = "web"
 
 [[owner]]
 path = "web"

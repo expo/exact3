@@ -254,7 +254,6 @@ paths = [
     "store/files/tests",
     "store/operation/src/lib.rs",
     "store/operation/tests",
-    "store/raw-sqlite/tests",
     "store/sqlite/tests",
     "store/web-host/src/lib.rs",
     "store/web-host/tests",

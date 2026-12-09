@@ -50,10 +50,13 @@ Without one of the two, a reviewer refuses the change.
   QuickJS-NG runtime (`js/runtime`). Retired in favor of `ibex3` (D3). Last commit holding the
   retired `js/` VM prototype and `js/runtime` code: `7970ef605`.
 - **A new unlinked speculative crate** outside the committed shipping paths (`engine/core` +
-  `layout/`, `ibex3` + `TypedSlab`, Exact's store, and `game/` + `gpu/`).
+  `layout/`, `ibex3` + `TypedSlab`, Exact's store, and `game/` + `gpu/`). Last commit holding the
+  retired copied `data/` (`exact-data`) composer crate and unused `secrets/broker` feature:
+  `72d12feec` (live `data/crypto/`, `data/actor-api/`, `data/seam/`, and `data/storage.d.ts` remain).
 - **SQLite in an app.** `store/sqlite` is the yardstick Exact's store is measured against and an arm
   of the power-cut rig. No app links it (D4). Exact's own store at SQLite-comparable binary size
-  (~800–880 KB) is accepted without a separate beta size-cut track.
+  (~800–880 KB) is accepted without a separate beta size-cut track. Last commit holding the retired
+  unlinked `store/raw-sqlite` crate: `72d12feec`.
 - **Sync server expansion** (`sync/`), until an in-tree app uses a collection end to end on a phone
   (D4). Last commit holding the retired `sync/` code: `93d82574383cf89da8879e1b4608c3a7ebb53dd3`.
 - **Secondary orders and counted prefixes in the collection engine.** `store/collection` holds one

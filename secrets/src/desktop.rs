@@ -16,8 +16,6 @@
 #[path = "desktop_tests.rs"]
 mod tests;
 
-#[cfg(feature = "broker")]
-use exact_data::secrets::Backend;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -293,7 +291,7 @@ impl JournaledFileFallback {
     }
 }
 
-/// Complete desktop `secret.keep` store implementing LLP 1172.009 E5 and `exact_data::secrets::Backend`.
+/// Complete desktop `secret.keep` store implementing LLP 1172.009 E5.
 pub struct DesktopSecretStore<B: OsCredentialBackend> {
     scope: SecretScope,
     os_backend: B,
@@ -368,17 +366,6 @@ impl<B: OsCredentialBackend> DesktopSecretStore<B> {
             Some(fb) => fb.read_journal(),
             None => Ok(vec![]),
         }
-    }
-}
-
-#[cfg(feature = "broker")]
-impl<B: OsCredentialBackend> Backend for DesktopSecretStore<B> {
-    fn read(&self, name: &str) -> Result<Option<String>, String> {
-        self.read_secret(name).map_err(|e| e.to_string())
-    }
-
-    fn write(&self, name: &str, value: Option<&str>) -> Result<(), String> {
-        self.write_secret(name, value).map_err(|e| e.to_string())
     }
 }
 

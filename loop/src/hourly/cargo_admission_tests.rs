@@ -313,7 +313,7 @@ fn cargo_output_selectors_used_by_hourly_rows_are_admitted() {
             125,
         ),
         (
-            &["copied/contract.toml#copy[10]"],
+            &["copied/contract.toml#copy[9]"],
             "cargo test --help --locked --config profile.dev.package.exact-forma.opt-level=3",
             0,
         ),
