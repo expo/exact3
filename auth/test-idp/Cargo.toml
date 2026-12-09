@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-base64 = "0.22"
+base64 = "0.23"
 getrandom = "0.3"
 httparse = "1"
 serde = { version = "1", features = ["derive"] }
@@ -14,4 +14,4 @@ sha2 = "0.10"
 url = "2"
 
 [dev-dependencies]
-ureq = { version = "=3.4.0", default-features = false }
+ureq = { version = "=3.5.2", default-features = false }

@@ -8,7 +8,7 @@ Where an app keeps things, and its `grants` line:
 | A small collection | a JSON file, `storage.fs` (start-here's list) | `fs.read app:/data/items.json`, `fs.write …` |
 | A collection that grows or is queried | SQLite, `storage.sqlite` | `sqlite.open app:/data/journal.db` |
 | A secret: a token | `store.get`, `store.set` | `secret.keep token` |
-| Data the app ships | a JSON file `app.ts` imports ([shipped data](shipped-data.md)) | none |
+| Data the app ships | `data name: T from "./f.json"` (or `.md`/`.txt`; [shipped data](shipped-data.md)) | none |
 | A file read by path | app.json `host.ios.resources` (and `.macos`) | `fs.read bundle:/Resources/x` (its `to`) |
 | A server | `fetch` ([a REST server](rest-backend.md)) | `net.fetch https://api.example.com` |
 | A server named at run time | `fetch`, a socket | `net.fetch https:`, `net.websocket wss:` (any host and port); plain `http:` on Apple also needs `appTransportSecurity.allowsArbitraryLoads` |

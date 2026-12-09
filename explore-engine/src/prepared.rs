@@ -114,8 +114,7 @@ const STREAM_REGRESSIONS: [(&str, &str, &str); 2] = [
 
 /// Retained findings and stream regressions used by replay checks.
 pub fn catalogue_replays() -> Result<Vec<(String, HostPolicy, Schedule, Schedule)>, String> {
-    let table: toml::Value = include_str!("../known.toml")
-        .parse()
+    let table: toml::Value = toml::from_str(include_str!("../known.toml"))
         .map_err(|e| format!("Repair known.toml: {e}"))?;
     let rows = table
         .get("finding")

@@ -130,8 +130,7 @@ fn path_of(entry: &toml::Value, base: &Path) -> Option<PathBuf> {
 
 fn read_toml(path: &Path) -> Result<toml::Value> {
     let text = fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
-    text.parse::<toml::Value>()
-        .map_err(|e| format!("parse {}: {e}", path.display()))
+    toml::from_str(&text).map_err(|e| format!("parse {}: {e}", path.display()))
 }
 
 fn package_name_in(dir: &Path) -> Option<String> {
@@ -211,8 +210,7 @@ fn world_requires_assets(package_dir: &Path, package: &str) -> Result<bool> {
     let manifest = package_dir.join("Cargo.toml");
     let text = fs::read_to_string(&manifest)
         .map_err(|e| format!("read {} for {package}: {e}", manifest.display()))?;
-    let doc: toml::Value = text
-        .parse()
+    let doc: toml::Value = toml::from_str(&text)
         .map_err(|e| format!("parse {} for {package}: {e}", manifest.display()))?;
     match doc
         .get("package")

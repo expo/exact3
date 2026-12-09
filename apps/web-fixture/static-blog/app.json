@@ -1,0 +1,9 @@
+{
+  "name": "Static Blog Fixture",
+  "lang": "en",
+  "web_host": "exact-path",
+  "app": {
+    "id": "dev.exact.fixture.static-blog",
+    "name": "Static Blog Fixture"
+  }
+}

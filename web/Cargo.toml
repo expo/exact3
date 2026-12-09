@@ -35,7 +35,7 @@ exact-route = { path = "../route" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
-base64 = "0.22"
+base64 = "0.23"
 oxc_allocator.workspace = true
 oxc_ast.workspace = true
 oxc_parser.workspace = true

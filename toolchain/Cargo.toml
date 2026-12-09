@@ -15,7 +15,7 @@ rustix = { version = "1", features = ["fs"] }
 tempfile = "3"
 flate2 = "1"
 tar = "0.4"
-ureq = { version = "=3.4.0", default-features = false, features = ["rustls", "platform-verifier"] }
+ureq = { version = "=3.5.2", default-features = false, features = ["rustls", "platform-verifier"] }
 rustls = { version = "0.23", default-features = false }
 [[bin]]
 name = "exact-bootstrap"

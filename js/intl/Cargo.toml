@@ -13,7 +13,7 @@ icu_calendar = { version = "2.3", default-features = false, features = ["serde"]
 icu_casemap = { version = "2.3", default-features = false, features = ["serde"] }
 icu_datetime = { version = "2.3", default-features = false, features = ["serde"] }
 icu_decimal = { version = "2.3", default-features = false, features = ["serde"] }
-icu_experimental = { version = "0.6", default-features = false, features = ["serde"] }
+icu_experimental = { version = "0.7", default-features = false, features = ["serde"] }
 icu_list = { version = "2.3", default-features = false, features = ["serde"] }
 icu_locale_core = { version = "2.3", default-features = false, features = ["alloc", "serde"] }
 icu_locale_fallback = { version = "2.3", default-features = false, features = ["serde"] }

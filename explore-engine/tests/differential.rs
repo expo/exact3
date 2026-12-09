@@ -32,7 +32,7 @@ fn comparable_runner_schedules() {
     let known = findings();
     let catalog = catalogue_replays().unwrap();
     let regressions = runner_regressions();
-    let recovery: toml::Value = include_str!("../known.toml").parse().unwrap();
+    let recovery: toml::Value = toml::from_str(include_str!("../known.toml")).unwrap();
     let recovery = recovery["gap"]
         .as_array()
         .unwrap()
