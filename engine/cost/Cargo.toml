@@ -13,6 +13,6 @@ libc = "0.2"
 
 [dev-dependencies]
 exact-core-engine = { path = "../core-engine" }
+exact-data-seam = { path = "../../data/seam" }
 exact-kernel = { path = "../../kernel" }
-exact-runner = { path = "../../runner" }
 exact-plan = { path = "../../plan" }

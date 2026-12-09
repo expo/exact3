@@ -1729,10 +1729,10 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "exact-core-engine",
+ "exact-data-seam",
  "exact-engine-api",
  "exact-kernel",
  "exact-plan",
- "exact-runner",
  "exact-scene",
  "libc",
  "serde_json",
