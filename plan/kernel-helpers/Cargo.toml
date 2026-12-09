@@ -1,0 +1,16 @@
+[package]
+name = "exact-plan-kernel-helpers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Bounded exact-kernel-coupled static plan helpers isolated for exact-runner retirement (LLP 1230 D2)"
+
+[dependencies]
+exact-plan = { path = ".." }
+exact-plan-analysis = { path = "../analysis" }
+exact-data-seam = { path = "../../data/seam" }
+exact-grants = { path = "../../grants" }
+exact-kernel = { path = "../../kernel" }
+serde_json = "1.0"
+sha2 = "0.10"

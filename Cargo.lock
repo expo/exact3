@@ -2736,6 +2736,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-plan-kernel-helpers"
+version = "0.1.0"
+dependencies = [
+ "exact-data-seam",
+ "exact-grants",
+ "exact-kernel",
+ "exact-plan",
+ "exact-plan-analysis",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "exact-plan-observe"
 version = "0.1.0"
 dependencies = [
@@ -2787,6 +2800,7 @@ dependencies = [
  "exact-origin-state",
  "exact-plan",
  "exact-plan-analysis",
+ "exact-plan-kernel-helpers",
  "exact-plan-observe",
  "exact-route",
  "exact-stdlib",

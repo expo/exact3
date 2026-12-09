@@ -1422,3 +1422,4 @@
 {"command":"cargo test -p exact-origin-state","seconds":0.2,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-plan-observe --lib","seconds":0.12,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-plan-analysis --lib","seconds":0.12,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test -p exact-plan-kernel-helpers --lib","seconds":0.15,"build_seconds":0.0,"evidence":"apportioned"}

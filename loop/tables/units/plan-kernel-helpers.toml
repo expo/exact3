@@ -1,0 +1,7 @@
+check = "cargo test -p exact-plan-kernel-helpers --lib"
+measured_ms = 150
+budget_ms = 500
+gate = true
+package = "exact-plan-kernel-helpers"
+paths = ["plan/kernel-helpers"]
+reason = "Bounded exact-kernel-coupled static plan helpers isolated during exact-runner retirement (LLP 1230 Wave 2)."

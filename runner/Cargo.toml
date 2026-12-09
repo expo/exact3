@@ -36,6 +36,7 @@ exact-origin-state = { path = "../engine/origin-state" }
 exact-stdlib = { path = "../engine/stdlib" }
 exact-plan = { path = "../plan" }
 exact-plan-analysis = { path = "../plan/analysis" }
+exact-plan-kernel-helpers = { path = "../plan/kernel-helpers" }
 exact-plan-observe = { path = "../plan/observe" }
 exact-route = { path = "../route" }
 sha2 = "0.10"

@@ -587,6 +587,13 @@ grow = [
 ]
 
 [[piece]]
+path = "plan/kernel-helpers"
+check = "cargo test -p exact-plan-kernel-helpers --lib"
+seeded = "cargo test -p exact-plan-kernel-helpers --lib seeded_invalid_decoration_table_is_refused"
+interface = "plan/kernel-helpers/src/lib.rs"
+ceiling = 1800
+
+[[piece]]
 path = "route"
 exception = "copied"
 reason = "Changed in place against its oracle (copied/runner.toml)."
