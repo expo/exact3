@@ -256,6 +256,7 @@ grow = [
   [10, "Widen Apple release world_audit.rs WGSL markers with 10 high-specificity binding and helper tokens (LLP 1233.000 D1.6)."],
   [76, "Extract apple/tool/src/build/scene_headers.rs for Tier-2 image headers and vectors+tier2 refusal, split tier2-stress-lab out of tier2-text, and harden GlyphTextView interaction and control drawing (P9, LLP 1236.000 D3)."],
   [40, "Add taffy to ledger.rs FORBIDDEN, add scoped copied_engine_findings() gate, and add compile_error guard for exact_core_product + exact_apple_canvas (LLP 1237.000 D1, D3)."],
+  [427, "Add pre-layout parked-ready OriginStartup boot, view-free CoreText single-line measureText fast path, opt-in EXACT_APPLE_ORDER_FILE private staging/verification, and iOS Simulator CoreText parity CI test (LLP 1237.001 D1-D3)."],
 ]
 
 [[piece]]

@@ -1397,24 +1397,17 @@ fn build_at(
         // Small selector stubs share that stub's binding.
         args.extend(strings(&["-Xlinker", "-objc_stubs_small"]));
     }
-    args.extend(strings(&[
-        "-Xlinker",
-        "-dead_strip",
-        "-Xlinker",
-        "-no_adhoc_codesign",
-        "-Xlinker",
-        "-map",
-        "-Xlinker",
-    ]));
     // The linker's default UUID hashes the output, so it keeps the bytes reproducible;
     // dyld refuses to launch an executable without LC_UUID, on a phone and in the simulator.
-    args.push(out.join("link.map").display().to_string());
-    args.extend(["-o".into(), executable.display().to_string()]);
+    let staged_order_file = crate::order_file::append_link_tail(&out, &executable, &mut args)?;
     #[cfg(test)]
     if let BuildAction::OriginLinkSeed { edit, .. } = &action {
         edit(&mut args)?;
     }
     run_swift(&args, &out)?;
+    if let Some(staged) = staged_order_file {
+        staged.verify_link_map(&out.join("link.map"))?;
+    }
     if let BuildAction::RecordSwift { selection, .. } = action {
         *selection = prebuilt::swift_flag_selection(&args);
     }
