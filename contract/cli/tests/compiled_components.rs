@@ -790,7 +790,7 @@ fn w10_linear_growth_and_top_in_tree_apps() {
         let Ok(compiled) = contract::compile_path(&app) else {
             continue;
         };
-        let Ok((inline, _)) = contract::compile_path_mapped_with_omissions(&app, false) else {
+        let Ok((inline, _)) = contract::compile_path_mapped_inline(&app, false) else {
             continue;
         };
         let total_uses = count_uses_in_tree(&app);

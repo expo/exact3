@@ -39,7 +39,7 @@ pub(super) fn emit(
     arms: &[(Option<String>, Scope)],
     lazy: Option<crate::list_window::Window>,
 ) -> Result<String, String> {
-    let joined = crate::routes::joined(plan);
+    let joined = crate::routes::joined(plan) && scope.component_def.is_none();
     let env = environment(plan, scope);
     let params: String = env.iter().map(|name| format!(",{name}")).collect();
     let frame = |value: &str, row_index: &str| {

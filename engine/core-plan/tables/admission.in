@@ -111,6 +111,8 @@ admission! {
         ("table.stack_members", Metadata),
         ("table.arms", Metadata),
         ("table.regions", Metadata),
+        ("table.component_defs", Metadata),
+        ("table.component_uses", Metadata),
         ("table.nodes", Metadata),
         ("table.bindings", Metadata),
         ("table.types", Metadata),

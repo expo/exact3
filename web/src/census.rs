@@ -106,6 +106,7 @@ pub(crate) struct Census {
     pub editable_button_layout: bool,
     pub input: bool,
     pub(crate) view_functions: crate::shapes::ViewFunctions,
+    pub(crate) emitted_component_defs: BTreeSet<u32>,
     pub(crate) member_tables: Option<String>,
     pub(crate) literal_regions: bool,
     pub(crate) region_view_code: String,

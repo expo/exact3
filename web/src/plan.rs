@@ -92,7 +92,7 @@ impl RouterCache {
     }
 }
 
-type Children = (Vec<usize>, Vec<usize>);
+type Children = (Vec<usize>, Vec<usize>, Vec<usize>);
 type ChildrenIndex = BTreeMap<(Option<u32>, Option<u32>), Children>;
 
 #[derive(Default)]
@@ -471,13 +471,13 @@ impl<'p> Plan<'p> {
         self.view_nodes()
             .flat_map(move |(_, node)| node.handlers.iter().map(move |id| self.handler(id)))
     }
-    pub(crate) fn children(
+    pub(crate) fn children_all(
         &self,
         parent: Option<exact_plan::NodesId>,
         arm: Option<exact_plan::ArmsId>,
-    ) -> (&[usize], &[usize]) {
+    ) -> (&[usize], &[usize], &[usize]) {
         if arm.is_some_and(|id| !self.baked_arm(id)) {
-            return (&[], &[]);
+            return (&[], &[], &[]);
         }
         self.facts
             .children
@@ -491,18 +491,46 @@ impl<'p> Plan<'p> {
                         .push(i);
                 }
                 for (i, r) in self.regions.iter().enumerate() {
+                    if self.is_component_region(exact_plan::RegionsId(i as u32)) {
+                        continue;
+                    }
                     index
                         .entry((r.parent.map(|p| p.0), r.arm.map(|a| a.0)))
                         .or_default()
                         .1
                         .push(i);
                 }
+                for (i, u) in self.component_uses.iter().enumerate() {
+                    index
+                        .entry((u.parent.map(|p| p.0), u.arm.map(|a| a.0)))
+                        .or_default()
+                        .2
+                        .push(i);
+                }
                 index
             })
             .get(&(parent.map(|p| p.0), arm.map(|a| a.0)))
-            .map_or((&[][..], &[][..]), |(nodes, regions)| {
-                (nodes.as_slice(), regions.as_slice())
+            .map_or((&[][..], &[][..], &[][..]), |(nodes, regions, uses)| {
+                (nodes.as_slice(), regions.as_slice(), uses.as_slice())
             })
+    }
+    pub(crate) fn children(
+        &self,
+        parent: Option<exact_plan::NodesId>,
+        arm: Option<exact_plan::ArmsId>,
+    ) -> (&[usize], &[usize]) {
+        let (nodes, regions, _) = self.children_all(parent, arm);
+        (nodes, regions)
+    }
+    pub(crate) fn uses_at(
+        &self,
+        parent: Option<exact_plan::NodesId>,
+        arm: Option<exact_plan::ArmsId>,
+    ) -> impl Iterator<Item = (usize, &exact_plan::ComponentUsesRow)> {
+        self.children_all(parent, arm)
+            .2
+            .iter()
+            .map(|i| (*i, &self.component_uses[*i]))
     }
     pub(crate) fn nodes_at(
         &self,

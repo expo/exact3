@@ -339,6 +339,21 @@ impl<G: Gate> Walk<'_, '_, G> {
                 Site::Branch(i) => self
                     .branch(*i, &path, scope, context, live, rows)
                     .map_err(|e| e.at(ReadSite::Region(*i)))?,
+                Site::Use(use_idx) => {
+                    let u = &self.p.component_uses[*use_idx as usize];
+                    let def = self.p.component_def(u.def);
+                    let carrier_region = self.p.arm(def.arm).region.0;
+                    let args = &forest.use_args[*use_idx as usize];
+                    let mut frame = crate::ComponentFrame {
+                        carrier_region,
+                        props_start: def.props.start,
+                        args,
+                        cache: vec![None; args.len()],
+                        outer: scope,
+                    };
+                    let at = (Group::Arm(def.arm.0), path.as_str());
+                    self.append(at, &mut frame, context, live, rows)?;
+                }
             }
         }
         Ok(())
@@ -412,6 +427,15 @@ struct Init<'a, G> {
 }
 
 impl<G> Scope for Init<'_, G> {
+    fn component_prop(
+        &mut self,
+        plan: &Plan,
+        derive: u32,
+        pc: usize,
+        depth: usize,
+    ) -> Result<Option<Value>, Trap> {
+        self.frame.component_prop(plan, derive, pc, depth)
+    }
     fn slot(&mut self, id: SlotsId, pc: usize) -> Result<Value, Trap> {
         match self.initializing.get(&id.0) {
             Some(v) => Ok(v.clone()),

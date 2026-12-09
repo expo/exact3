@@ -81,6 +81,7 @@ pub(crate) enum DevFrame {
         value: Value,
     },
     ComponentUse {
+        carrier_region: u32,
         args: HashMap<u32, Code>,
         values: HashMap<u32, Value>,
         slots: HashMap<u32, Value>,
@@ -219,6 +220,16 @@ impl DevScope<'_> {
 }
 
 impl Scope for DevScope<'_> {
+    fn component_prop(
+        &mut self,
+        _plan: &Plan,
+        derive: u32,
+        _pc: usize,
+        _depth: usize,
+    ) -> Result<Option<Value>, Trap> {
+        Ok(self.component_arg_val(derive).cloned())
+    }
+
     fn routes(&self) -> Option<&Routes> {
         self.state.routes.as_deref()
     }
@@ -424,17 +435,22 @@ impl Scope for DevScope<'_> {
 
     fn cut(&self, region: Option<u32>) -> Option<u16> {
         let mut depth = 0u16;
-        for f in self.row_or_bound_frames() {
-            let f_reg = match f {
-                DevFrame::When { region, .. }
-                | DevFrame::Row { region, .. }
-                | DevFrame::Bound { region, .. } => Some(*region),
-                DevFrame::ComponentUse { .. } => None,
-            };
-            if region.is_some() && region == f_reg {
-                return Some(depth);
+        for f in self.frames.iter().rev() {
+            match f {
+                DevFrame::ComponentUse { carrier_region, .. } => {
+                    if region == Some(*carrier_region) {
+                        return Some(depth);
+                    }
+                }
+                DevFrame::When { region: r, .. }
+                | DevFrame::Row { region: r, .. }
+                | DevFrame::Bound { region: r, .. } => {
+                    if region == Some(*r) {
+                        return Some(depth);
+                    }
+                    depth = depth.checked_add(1)?;
+                }
             }
-            depth = depth.checked_add(1)?;
         }
         region.is_none().then_some(depth)
     }

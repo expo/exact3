@@ -61,7 +61,8 @@ pub(super) fn engine(
     viewport: Viewport,
     column: Column,
 ) -> Result<Interim, String> {
-    let plan = exact_plan::Plan::decode_linked(bytes, None).map_err(|e| e.to_string())?;
+    let plan = exact_plan::Plan::decode_linked(bytes, LINKS.component_decoder())
+        .map_err(|e| e.to_string())?;
     let host = HostInputs {
         viewport,
         platform: Box::new(Plain(measure)),

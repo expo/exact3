@@ -34,6 +34,7 @@ fn extended_events(plan: &Plan) -> bool {
 }
 fn independent_turns(plan: &Plan) -> bool {
     crate::list_window::enabled(plan)
+        || !plan.component_defs.is_empty()
         || crate::derive::needs_transaction(plan)
         || crate::mode::changing(plan)
         || props::live(plan)
@@ -1048,7 +1049,7 @@ fn nested(
             }
         };
         // Each arm is one frame; a row binds its item (and its index, where the plan reads one), a match's first arm its value.
-        let joined = crate::routes::joined(plan);
+        let joined = crate::routes::joined(plan) && scope.component_def.is_none();
         let v = scope.next(joined);
         let indexed = joined && crate::expr::indexed(plan);
         let index = crate::expr::indexed(plan);
@@ -1186,6 +1187,19 @@ fn nested(
             region.order,
             crate::viewport_list::region(plan, id, scope, value, census)?,
         ));
+    }
+    for (use_idx, u) in plan.uses_at(parent, arm) {
+        let call = crate::component_factories::emit_use_call(
+            plan,
+            exact_plan::ComponentUsesId(use_idx as u32),
+            scope,
+            census,
+            split,
+            |plan, def_arm, census, def_scope, split| {
+                nested(plan, None, Some(def_arm), census, def_scope, split)
+            },
+        )?;
+        rows.push((u.order, call));
     }
     rows.sort_by_key(|r| r.0);
     let root = parent.is_none() && arm.is_none();
@@ -1377,8 +1391,12 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
     } else {
         "];const k='';function render(){patch(r,"
     });
-    js.push_str(&children(plan, None, None, census)?);
+    let view_body = children(plan, None, None, census)?;
+    census.emitted_component_defs.clear();
+    let view_fns = census.view_functions.take();
+    js.push_str(&view_body);
     js.push_str(if turned { ";" } else { ")} " });
+    js.push_str(&view_fns);
     let template = request_mount(RUNTIME, plan)?;
     let runtime = crate::bindings::data_resource_patch(plan, &template)?;
     let template = crate::head::simple_patch(plan, &runtime, census)?;

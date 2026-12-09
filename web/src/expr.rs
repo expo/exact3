@@ -180,6 +180,9 @@ pub(crate) struct Scope {
     command_args: Option<exact_plan::ArgsRange>,
     authored_data: dataset::Scope,
     pub(crate) guarded_resource: bool,
+    /// Active compiled-once component def `(def_id, props_start, props_len, carrier_region)`
+    /// while lowering inside `_c<def_id>(k, $p)` (`LLP 1239.002` D3).
+    pub(crate) component_def: Option<(u32, u32, u32, u32)>,
     frames: Vec<Frame>,
     // The innermost frames still exist where an owner's expression runs.
     shift: u32,
@@ -280,6 +283,9 @@ impl Scope {
                 }
             })
             .collect()
+    }
+    pub(crate) fn values_len(&self) -> usize {
+        self.visible_frames().len()
     }
     fn visible_frames(&self) -> &[Frame] {
         &self.frames[..self.frames.len() - self.shift as usize]
@@ -911,8 +917,21 @@ fn lower_checked(
                     })
                 }
                 Opcode::LoadDerive
+                    if scope.component_def.is_some_and(|(_, start, len, _)| {
+                        id >= start && id < start + len
+                    }) =>
+                {
+                    let (_, start, _, _) = scope.component_def.unwrap();
+                    let prop_idx = id - start;
+                    Some(Entry {
+                        option: typed(Some(plan.derives[id as usize].ty)),
+                        ..entry(format!("$p[{prop_idx}]"), false)
+                    })
+                }
+                Opcode::LoadDerive
                     if plan.facts.derive_cache.get()
                         && !scope.alternatives
+                        && scope.component_def.is_none()
                         && !capture_thunk(plan, &plan.derives[id as usize]) =>
                 {
                     Some(Entry {

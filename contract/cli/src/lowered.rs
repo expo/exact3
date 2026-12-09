@@ -153,7 +153,9 @@ pub(crate) fn compile_publication(
     let mut own = Vec::new();
     let collect = warned.is_some().then_some(&mut own);
     let compiled = loaded.and_then(|(file, sources)| {
-        let options = (capture, true, contract_lower::Profile::Web, port, !port);
+        // Web publications now execute Format-6 `component_defs`/`component_uses` directly via
+        // top-level ES component factories (`LLP 1239.002` D3), so `inline` is no longer forced.
+        let options = (capture, true, contract_lower::Profile::Web, port, false);
         compile_loaded_lowered(path, &root, file, sources, options, collect)
     });
     if let Some(warned) = warned.filter(|_| refused.errors.is_empty()) {

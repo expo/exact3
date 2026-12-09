@@ -898,6 +898,11 @@ pub(crate) fn reached(plan: &Plan) -> Vec<u32> {
         .collect::<Vec<_>>();
     codes.extend(plan.regions.iter().flat_map(|r| [r.subject, r.key]));
     codes.extend(
+        plan.component_uses
+            .iter()
+            .flat_map(|u| u.args.iter().map(|a| plan.arg(a).expr)),
+    );
+    codes.extend(
         plan.view_nodes()
             .flat_map(|(_, n)| crate::drawing::codes(plan, &n)),
     );

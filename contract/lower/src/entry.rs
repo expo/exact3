@@ -217,12 +217,15 @@ fn lower_for_port(
     } else {
         None
     };
-    if let Some((sel_ex, _, _)) = &mut selective {
+    if let Some(prep) = &mut selective {
         if needs_chrome {
-            crate::chrome::lower_chrome(&mut sel_ex.root.view, checked.file)?;
+            crate::chrome::lower_chrome(&mut prep.expanded.root.view, checked.file)?;
         }
         if needs_a11y {
-            crate::a11y_merge::lower_a11y_merge(&mut sel_ex.root.view)?;
+            crate::a11y_merge::lower_a11y_merge_with_templates(
+                &mut prep.expanded.root.view,
+                Some(&prep.a11y_templates),
+            )?;
         }
     }
     let result = lower_with_sites(

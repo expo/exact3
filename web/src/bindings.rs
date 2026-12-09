@@ -359,7 +359,7 @@ pub(crate) fn value(
     value: String,
     census: &mut crate::census::Census,
 ) -> Result<String, String> {
-    if !is_dynamic(plan, code) {
+    if !is_dynamic(plan, code) || scope.component_def.is_some() {
         return Ok(value);
     }
     let value = if census.development {
@@ -601,6 +601,15 @@ fn codes_where(
             all.extend(child);
             navigation |= nav;
         }
+    }
+    for (_, u) in plan.uses_at(parent, arm) {
+        for arg_id in u.args.iter() {
+            all.push(plan.arg(arg_id).expr);
+        }
+        let def = plan.component_def(u.def);
+        let (child, nav) = codes_where(plan, None, Some(def.arm), selected);
+        all.extend(child);
+        navigation |= nav;
     }
     (all, navigation)
 }

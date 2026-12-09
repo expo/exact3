@@ -72,6 +72,7 @@ impl<'a> Builder<'a> {
                 ChildItem::Use(cid) => {
                     let u = self.plan.component_use(cid);
                     let def = self.plan.component_def(u.def);
+                    let carrier_region = self.plan.arm(def.arm).region.0;
                     let mut args = HashMap::new();
                     let mut values = HashMap::new();
                     for (arg_idx, arg_id) in u.args.iter().enumerate() {
@@ -86,6 +87,7 @@ impl<'a> Builder<'a> {
                     let mut local_slots = HashMap::new();
                     if let Some(owned_slots) = self.index.slots_by_owner.get(&def.arm) {
                         frames.push(DevFrame::ComponentUse {
+                            carrier_region,
                             args: args.clone(),
                             values: values.clone(),
                             slots: HashMap::new(),
@@ -99,6 +101,7 @@ impl<'a> Builder<'a> {
                         frames.pop();
                     }
                     frames.push(DevFrame::ComponentUse {
+                        carrier_region,
                         args,
                         values,
                         slots: local_slots,

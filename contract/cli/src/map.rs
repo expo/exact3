@@ -47,7 +47,7 @@ pub struct PublicationDeclarations {
 
 /// Compile for web publication with source ranges and surface signatures.
 /// Capture omitted style rows only for development provenance.
-/// Expand each component use inline for the web runtime.
+/// Retains compiled-once `component_defs`/`component_uses` for web ES factory emission (`LLP 1239.002` D3).
 pub fn compile_path_mapped_with_omissions(
     path: &std::path::Path,
     development_provenance: bool,
@@ -63,6 +63,30 @@ pub fn compile_path_mapped_with_omissions(
             crate::check_plan_target(&plan, "web", map.as_ref(), path)?;
             Ok((plan, map.expect("map requested")))
         })
+}
+
+/// Inline-expanded variant of [`compile_path_mapped_with_omissions`] used by differential
+/// parity tests comparing compiled-once components against full inlining (`LLP 1239.002` D5).
+pub fn compile_path_mapped_inline(
+    path: &std::path::Path,
+    development_provenance: bool,
+) -> Result<(exact_plan::Plan, SourceMap), Vec<CompileError>> {
+    let capture = CaptureSites::Publication {
+        omissions: development_provenance,
+    };
+    let src = crate::read_source(path).map_err(|e| vec![e])?;
+    super::lowered::compile_path_warned_inline(
+        path,
+        &src,
+        capture,
+        true,
+        contract_lower::Profile::Web,
+        None,
+    )
+    .and_then(|(plan, map)| {
+        crate::check_plan_target(&plan, "web", map.as_ref(), path)?;
+        Ok((plan, map.expect("map requested")))
+    })
 }
 
 /// SHA-256 of the final encoded plan, matching the development envelope.

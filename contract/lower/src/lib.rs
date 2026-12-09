@@ -400,7 +400,7 @@ fn lower_with_sites(
     // An earlier compile's targets and roles go first: lowering may stop
     // before the design is read, and the warnings still run.
     control_roles::unlowered();
-    let ex = selective.map_or(full_ex, |(ex, _, _)| ex);
+    let ex = selective.map_or(full_ex, |p| &p.expanded);
     let root = &ex.root;
     let is_fn = |name: &str| file.fns.iter().any(|f| f.name == name);
     let shared: Vec<Expr> = file
@@ -497,7 +497,7 @@ fn lower_with_sites(
         &mut l,
         (file, types, full_ex),
         ex,
-        selective.map(|(_, c, e)| (c.as_slice(), e)),
+        selective,
         (asset_root, targets),
     );
     #[cfg(test)] if let Some(meter) = svg_meter { *meter = std::mem::take(&mut l.sharing.svg_fold); }
@@ -535,7 +535,7 @@ fn lower_body<'a>(
     l: &mut Lowerer<'a>,
     (file, types, full_ex): (&'a File, &'a contract_types::Types, &'a contract_syntax::Expanded),
     ex: &'a contract_syntax::Expanded,
-    compiled: Option<(&'a [contract_syntax::Component], &BTreeMap<String, bool>)>,
+    compiled: Option<&'a components::Prepared>,
     (asset_root, targets): (Option<&Path>, Vec<icons::Target>),
 ) -> Result<(), Vec<LowerError>> {
     let root = &ex.root;
@@ -786,8 +786,8 @@ fn lower_body<'a>(
         return Err(Vec::new());
     }
     l.host_transforms = tags::host_transform_recipients(l, view);
-    if let Some((called_comps, eligible)) = compiled {
-        l.declare_component_defs(called_comps, eligible, &ex.instances)?;
+    if let Some(prep) = compiled {
+        l.declare_component_defs(&prep.called, &prep.defs, &prep.site_contexts, &ex.instances)?;
     }
     l.nodes(view, None, None, &scope, 0, None)?;
     if !l.errors.is_empty() {

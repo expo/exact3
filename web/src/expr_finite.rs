@@ -246,6 +246,7 @@ pub(super) fn lazy_derive_entry(
 ) -> Checked<Option<Entry>> {
     if !scope.lazy_conditions
         || !plan.facts.derive_cache.get()
+        || scope.component_def.is_some()
         || capture_thunk(plan, &plan.derives[id as usize])
     {
         return Ok(None);

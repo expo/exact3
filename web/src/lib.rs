@@ -21,6 +21,7 @@ pub mod build_record;
 pub(crate) mod census;
 pub mod chunk_api;
 pub(crate) mod commands;
+pub(crate) mod component_factories;
 mod control;
 #[path = "control/emission.rs"]
 mod control_emission;

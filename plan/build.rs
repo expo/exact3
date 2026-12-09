@@ -913,6 +913,8 @@ fn main() {
     let _ = writeln!(w, " }}");
 
     let _ = writeln!(w, "    fn format_digest(&self) -> u64 {{ if {self_components} {{ COMPONENTS_FORMAT_DIGEST }} else if !self.{extension}.is_empty() {{ EXTENDED_FORMAT_DIGEST }} else {{ FORMAT_DIGEST }} }}");
+    let _ = writeln!(w, "    /// Whether this plan encodes with `COMPONENTS_FORMAT_DIGEST` (requires `ComponentPlanLink::LINKED` to decode).");
+    let _ = writeln!(w, "    pub fn uses_components_format(&self) -> bool {{ {self_components} }}");
 
     // encode
     let _ = writeln!(w, "    /// Canonical encoding: header, pools, then every table in declaration order with fixed-width fields. Deterministic for equal plans.");
