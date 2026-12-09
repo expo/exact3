@@ -267,6 +267,7 @@ fn events_unchanged_pages_keep_all_main_artifacts() {
             "routed-items",
             "navigation-shell",
             "list-default",
+            "static-blog",
         ]
         .map(|name| format!("apps/web-fixture/{name}")),
     ) {
