@@ -318,11 +318,11 @@ fn scaling_font(
     match value {
         Expr::Number(..) => Some(false),
         Expr::Str(ref s, _) => {
-            use exact_kernel::style::{
+            use exact_kernel_style::style::{
                 relative::{parse, Unit},
                 StyleValue,
             };
-            if StyleValue::text_unsets(s, exact_kernel::StyleId::FontSize) {
+            if StyleValue::text_unsets(s, exact_kernel_style::StyleId::FontSize) {
                 return inherited;
             }
             if absolute_length(&value).is_some() {
@@ -342,7 +342,7 @@ fn scaling_font(
 /// Use the kernel's simplification: absolute CSS units and absolute math
 /// become points; percentages, viewport lengths and environment reads do not.
 fn absolute_length(value: &Expr) -> Option<f64> {
-    use exact_kernel::style::Dimension;
+    use exact_kernel_style::style::Dimension;
     match value {
         Expr::Number(n, _) if n.is_finite() => Some(*n),
         Expr::Str(s, _) => match Dimension::parse_calc(&format!("calc({s})")) {
@@ -355,7 +355,7 @@ fn absolute_length(value: &Expr) -> Option<f64> {
 
 /// Relative bounds are only fixed when their basis is an authored absolute font.
 fn fixed_bound(value: &Expr, font: Option<&Attr>) -> Option<f64> {
-    use exact_kernel::style::relative::{parse, Unit};
+    use exact_kernel_style::style::relative::{parse, Unit};
     if let Some(n) = absolute_length(value) {
         return Some(n);
     }
@@ -393,10 +393,10 @@ fn known_display(rows: &[&Attr]) -> bool {
 /// Whether flex sizes the children's widths. Tag defaults precede the
 /// effective rows; an unknown display or flex direction proves neither axis.
 pub(crate) fn horizontal_flex(
-    defaults: &[(exact_kernel::StyleId, &str)],
+    defaults: &[(exact_kernel_style::StyleId, &str)],
     rows: &[Attr],
 ) -> Option<bool> {
-    use exact_kernel::StyleId;
+    use exact_kernel_style::StyleId;
     let word =
         |name: &str, id: StyleId, initial: &str| match rows.iter().rev().find(|a| a.name == name) {
             Some(Attr {
@@ -479,7 +479,7 @@ fn proven_width<'a>(
     // The automatic minimum cannot exceed a definite maximum or preferred width.
     if let Some(minimum) = last(rows, "min-width").filter(|a| {
         !literal_word(a, &["auto"])
-            && !matches!(&a.value, Expr::Str(s, _) if exact_kernel::style::StyleValue::text_unsets(s, exact_kernel::StyleId::MinWidth))
+            && !matches!(&a.value, Expr::Str(s, _) if exact_kernel_style::style::StyleValue::text_unsets(s, exact_kernel_style::StyleId::MinWidth))
     }) {
         let n = fixed_bound(&minimum.value, font)?;
         if n > ceiling.0 {

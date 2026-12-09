@@ -1,6 +1,6 @@
 //! `forma-unreachable` (LLP 1121 D9, stage 8 C2): for each target the app ships, each control
 //! parameter the app sets that the target's host does not honour there, from the schema's
-//! control-role table (`exact_kernel::generated::CONTROLS`). A lint: the platform's look is
+//! control-role table (`exact_kernel_style::generated::CONTROLS`). A lint: the platform's look is
 //! the answer there. `best-effort` says nothing. A parameter is set by an `accent-color` row
 //! on the control, an element around it or a class of either, or by the design's
 //! `AccentColor`; a field's by the design's `Field`, `FieldText` or `placeholder`, unless the
@@ -10,7 +10,7 @@
 
 use crate::LowerError;
 use contract_syntax::{Attr, Expr, Node, Span, StyleDecl};
-use exact_kernel::generated::{Fidelity, CONTROLS, CONTROL_HOSTS};
+use exact_kernel_style::generated::{Fidelity, CONTROLS, CONTROL_HOSTS};
 
 /// A field's role and the row of its own that wins over it.
 const FIELD_ROWS: [(&str, &[&str]); 3] = [

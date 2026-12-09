@@ -1,7 +1,7 @@
 //! The kernel chooses the value and inheritance source; the compiler supplies its range.
 use exact_core_engine::{CoreEngine, DataPath, DevStyleSnapshot};
 use exact_engine_api::Node;
-use exact_kernel::{row_json::row_json, PropId, RowValue, StyleId};
+use exact_kernel_style::{row_json::row_json, PropId, RowValue, StyleId};
 use exact_plan::Plan;
 use exact_style_api::*;
 use serde_json::Value as Json;
@@ -130,7 +130,7 @@ pub fn read_trace(
     let value: Json = serde_json::from_str(&encoded).map_err(|e| e.to_string())?;
     let px = matches!(
         n.computed(row),
-        RowValue::Dimension(exact_kernel::Dimension::Points(_))
+        RowValue::Dimension(exact_kernel_style::Dimension::Points(_))
     ) || matches!(row, StyleId::RowGap | StyleId::ColumnGap);
     let mut value = value
         .as_str()

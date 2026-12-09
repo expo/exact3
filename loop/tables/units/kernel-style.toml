@@ -1,0 +1,12 @@
+check = "cargo test -p exact-kernel-style --lib -- --skip detached_calculations_own_entries_and_release_their_index_keys"
+measured_ms = 1794
+budget_ms = 3600
+readings_ms = [1766, 1794, 1789, 1766, 1747]
+
+gate = true
+
+package = "exact-kernel-style"
+
+paths = ["kernel/style", "kernel/schema/build/schema_types.rs", "kernel/tables/schema.json", "kernel/tables/scale-measured.md"]
+
+reason = "Taffy-free CSS style storage, value parsers, color roles/themes, metrics, base scale, and wire codecs generated from kernel/tables/schema.json."

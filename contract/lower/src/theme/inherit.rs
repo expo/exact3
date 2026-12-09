@@ -61,7 +61,7 @@ pub(crate) fn unsaid_kind(kind: forma::Kind, attr: &Attr) -> bool {
     !rows.is_empty()
         && rows
             .iter()
-            .all(|row| exact_kernel::style::theme::admits(kind, *row))
+            .all(|row| exact_kernel_style::style::theme::admits(kind, *row))
 }
 
 impl Lowerer<'_> {
@@ -329,21 +329,21 @@ theme
                 node.bindings.iter().any(|bid| {
                     let row = plan.bindings.get(bid.0 as usize).unwrap();
                     row.kind == exact_plan::BindingKind::Prop
-                        && row.id == exact_kernel::PropId::TestId as u16
+                        && row.id == exact_kernel_style::PropId::TestId as u16
                         && const_str(plan, row.expr) == Some(id)
                 })
             })
             .unwrap_or_else(|| panic!("missing node with testId={id:?}"))
     }
 
-    fn has_style(plan: &exact_plan::Plan, node: usize, style: exact_kernel::StyleId) -> bool {
+    fn has_style(plan: &exact_plan::Plan, node: usize, style: exact_kernel_style::StyleId) -> bool {
         plan.nodes.get(node).unwrap().bindings.iter().any(|bid| {
             let row = plan.bindings.get(bid.0 as usize).unwrap();
             row.kind == exact_plan::BindingKind::Style && row.id == style as u16
         })
     }
 
-    fn has_prop(plan: &exact_plan::Plan, node: usize, prop: exact_kernel::PropId) -> bool {
+    fn has_prop(plan: &exact_plan::Plan, node: usize, prop: exact_kernel_style::PropId) -> bool {
         plan.nodes.get(node).unwrap().bindings.iter().any(|bid| {
             let row = plan.bindings.get(bid.0 as usize).unwrap();
             row.kind == exact_plan::BindingKind::Prop && row.id == prop as u16
@@ -379,23 +379,31 @@ component App
         let (plan, sites) = lower_with_starter(source, true);
         let sites = sites.unwrap();
         let omit = node_by_test_id(&plan, "omit");
-        assert!(!has_style(&plan, omit, exact_kernel::StyleId::TextColor));
         assert!(!has_style(
             &plan,
             omit,
-            exact_kernel::StyleId::BorderRadiusTopLeft
+            exact_kernel_style::StyleId::TextColor
+        ));
+        assert!(!has_style(
+            &plan,
+            omit,
+            exact_kernel_style::StyleId::BorderRadiusTopLeft
         ));
 
         let mixed = node_by_test_id(&plan, "mixed");
-        assert!(has_style(&plan, mixed, exact_kernel::StyleId::TextColor));
-        let key = ((mixed as u64) << 32) | exact_kernel::StyleId::TextColor as u64;
+        assert!(has_style(
+            &plan,
+            mixed,
+            exact_kernel_style::StyleId::TextColor
+        ));
+        let key = ((mixed as u64) << 32) | exact_kernel_style::StyleId::TextColor as u64;
         let selection = sites.selections.iter().find(|s| s.key == key).unwrap();
         assert_eq!(selection.candidates.len(), 1);
 
         let btn = node_by_test_id(&plan, "btn");
         assert_eq!(
             plan.nodes.get(btn).unwrap().node_type,
-            exact_kernel::NodeType::Control as u8
+            exact_kernel_style::NodeType::Control as u8
         );
         assert!(sites.nodes[btn].button.as_ref().unwrap().native);
 
@@ -404,8 +412,10 @@ component App
         assert!(sites.nodes[static_node]
             .omitted
             .iter()
-            .any(|(row, _, name)| *row == exact_kernel::StyleId::TextColor
-                && name == "control.accent"));
+            .any(
+                |(row, _, name)| *row == exact_kernel_style::StyleId::TextColor
+                    && name == "control.accent"
+            ));
     }
 
     #[test]
@@ -471,17 +481,17 @@ component App
         assert!(!has_style(
             &plan,
             node_by_test_id(&plan, "rg-inline"),
-            exact_kernel::StyleId::Appearance
+            exact_kernel_style::StyleId::Appearance
         ));
         assert!(!has_style(
             &plan,
             node_by_test_id(&plan, "rg-class"),
-            exact_kernel::StyleId::Appearance
+            exact_kernel_style::StyleId::Appearance
         ));
         assert!(has_style(
             &plan,
             node_by_test_id(&plan, "rg-authored"),
-            exact_kernel::StyleId::Appearance
+            exact_kernel_style::StyleId::Appearance
         ));
 
         // 2. Native buttons admit faces with inherited dials without marking migrate.
@@ -489,7 +499,7 @@ component App
             let idx = node_by_test_id(&plan, id);
             assert_eq!(
                 plan.nodes.get(idx).unwrap().node_type,
-                exact_kernel::NodeType::Control as u8,
+                exact_kernel_style::NodeType::Control as u8,
                 "{id}"
             );
             let btn = sites.nodes[idx].button.as_ref().unwrap();
@@ -503,7 +513,7 @@ component App
                 has_prop(
                     &plan,
                     node_by_test_id(&plan, id),
-                    exact_kernel::PropId::DefaultSurface
+                    exact_kernel_style::PropId::DefaultSurface
                 ),
                 "{id}"
             );
@@ -511,27 +521,31 @@ component App
         assert!(!has_prop(
             &plan,
             node_by_test_id(&plan, "pop-solid"),
-            exact_kernel::PropId::DefaultSurface
+            exact_kernel_style::PropId::DefaultSurface
         ));
 
         // 4. Grouped subtitle cells keep lines-padding-block when box rows are inherited dials.
         for id in ["cell-inline", "cell-class"] {
             let idx = node_by_test_id(&plan, id);
             assert!(
-                has_style(&plan, idx, exact_kernel::StyleId::PaddingTop),
+                has_style(&plan, idx, exact_kernel_style::StyleId::PaddingTop),
                 "{id}"
             );
             assert!(
-                has_style(&plan, idx, exact_kernel::StyleId::PaddingBottom),
+                has_style(&plan, idx, exact_kernel_style::StyleId::PaddingBottom),
                 "{id}"
             );
         }
         let solid = node_by_test_id(&plan, "cell-solid");
-        assert!(!has_style(&plan, solid, exact_kernel::StyleId::PaddingTop));
         assert!(!has_style(
             &plan,
             solid,
-            exact_kernel::StyleId::PaddingBottom
+            exact_kernel_style::StyleId::PaddingTop
+        ));
+        assert!(!has_style(
+            &plan,
+            solid,
+            exact_kernel_style::StyleId::PaddingBottom
         ));
     }
 }

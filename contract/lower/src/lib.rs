@@ -194,7 +194,7 @@ pub use warnings::{warnings, MAX_WARNINGS};
 
 use contract_syntax::{Attr, Expr, File, FnDecl, Node, Owner, Span};
 use contract_types::{Checked, Ref, Scope, Ty, Types};
-use exact_kernel::{NodeType, StyleId};
+use exact_kernel_style::{NodeType, StyleId};
 use exact_plan::asm::Asm;
 use exact_plan::builder::PlanBuilder;
 use exact_plan::{
@@ -222,7 +222,7 @@ pub(crate) fn style_row(id: StyleId, expr: Code, written: bool) -> BindingsRow {
 }
 
 /// A prop row, `written` as a style row is.
-pub(crate) fn prop_row(id: exact_kernel::PropId, expr: Code, written: bool) -> BindingsRow {
+pub(crate) fn prop_row(id: exact_kernel_style::PropId, expr: Code, written: bool) -> BindingsRow {
     let (kind, id) = (BindingKind::Prop, id as u16);
     BindingsRow {
         kind,
@@ -411,7 +411,7 @@ fn lower_with_sites(
         .collect();
     let mut l = Lowerer {
         authored_choices: (capture == CaptureSites::Selection).then(|| selection::Authored::new(file)),
-        b: PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, compiler_identity()),
+        b: PlanBuilder::new(exact_kernel_style::SCHEMA_DIGEST, compiler_identity()),
         theme: Vec::new(),
         inherited_dials: Vec::new(),
         sites: capture.is_mapped().then(|| Sites::declared(file, ex, capture)),
@@ -1186,7 +1186,11 @@ impl<'a> Lowerer<'a> {
                 };
                 let (code, _) =
                     self.typed_code(&Expr::Str(sentinel.into(), a.span), scope, locals)?;
-                bindings.push(prop_row(exact_kernel::PropId::Target, code, a.written));
+                bindings.push(prop_row(
+                    exact_kernel_style::PropId::Target,
+                    code,
+                    a.written,
+                ));
                 return Ok(());
             }
             _ => {}
@@ -1210,7 +1214,7 @@ impl<'a> Lowerer<'a> {
         // HTML's global `title` on any element but `head`: advisory text, the platform's
         // tooltip; `head`'s is the document's.
         if a.name == "title" && tag != "head" {
-            target = tags::AttrTarget::Prop(exact_kernel::PropId::Title);
+            target = tags::AttrTarget::Prop(exact_kernel_style::PropId::Title);
         }
         // @ref LLP 1024 D1 — `load` and `message` are a module's too.
         let module = native::is_module_tag(tag) && a.name != "sandbox";
@@ -1445,7 +1449,7 @@ impl<'a> Lowerer<'a> {
                 let (mut asm, mut depth) = (Asm::new(), locals);
                 let mut ty = expr::compile(self, &mut asm, value, scope, &mut depth)?;
                 // @ref LLP 1125 D8 — `midiinputs=[…]` as the prop carries it, joined by newlines.
-                if prop == exact_kernel::PropId::MidiInputs
+                if prop == exact_kernel_style::PropId::MidiInputs
                     && matches!(&ty, Ty::List(t) | Ty::BoundedList(t, _) if matches!(**t, Ty::String | Ty::Unknown))
                 {
                     asm.str(self.b.str("\n"));

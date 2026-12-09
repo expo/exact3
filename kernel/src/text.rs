@@ -10,12 +10,9 @@
 //! [`MonospaceMeasurer`] is the deterministic reference measurer used by tests
 //! and headless hosts.
 
-use crate::generated::{
-    Direction, FontStyle, OverflowWrap, StyleId, StyleMask, StyleProps, TextAlign, TextOverflow,
-};
+use crate::generated::{Direction, OverflowWrap, StyleId, StyleMask, StyleProps};
 use crate::id::AxisOffer;
 use crate::id::NodeKey;
-use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
@@ -92,62 +89,30 @@ pub(crate) struct TextRevisions {
     pub paint_source: u64,
 }
 
-/// Run-level style: everything that changes glyph metrics.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct TextStyle {
-    /// Font size in points.
-    pub font_size: f32,
-    /// CSS weight 100–900.
-    pub font_weight: u16,
-    /// Normal or italic.
-    pub font_style: FontStyle,
-    /// CSS `font-stretch`, percent of normal width (100).
-    pub font_stretch: f32,
-    /// CSS `font-variation-settings`, set after weight, width and size.
-    pub font_variations: crate::style::FontVariations,
-    /// CSS `font-optical-sizing`: `auto` sets a face's `opsz` to the size.
-    pub font_optical_sizing: crate::FontOpticalSizing,
-    /// Index into the host's font registry (0 = system default).
-    pub font_family: u16,
-    /// Resolved logical length, or natural metrics. Zero remains explicit.
-    pub line_height: Option<f32>,
-    /// Additional advance per glyph, in points.
-    pub letter_spacing: f32,
-    /// OpenType numeric-feature bitmask.
-    pub font_variant_numeric: u8,
-    /// CSS `font-variant-ligatures` as [`crate::FontVariantLigatures`]'
-    /// bits: which OpenType ligature features are turned on or off.
-    pub font_variant_ligatures: u8,
-    /// CSS `font-feature-settings`, applied after `font_variant_numeric` and
-    /// `font_variant_ligatures` and winning for the same feature.
-    pub font_features: crate::style::FontFeatures,
-    /// Bold Text weights this run's font (LLP 1115.000 D12.3): its weight is
-    /// stepped already, and a weight a host gives a piece of it itself (a
-    /// Markdown piece's bold) takes the same step ([`crate::bolder`]).
-    pub bold_text: bool,
+pub use exact_schema::text::{
+    InlineEdges, Markup, MarkupAtoms, Paragraph, SymbolRequest, TextEdges, TextMetrics, TextRun,
+    TextStyle,
+};
+pub use exact_schema::{OverEdge, UnderEdge};
+
+/// What the kernel asks a measurer to size.
+pub type TextMeasureRequest<'a> =
+    exact_schema::text::TextMeasureRequest<'a, exact_textflow::FlowShape>;
+
+/// Extract [`TextStyle`] and [`Paragraph`] values from [`StyleProps`] rows.
+pub trait FromStyleRows: Sized {
+    /// Extract from a single resolved [`StyleProps`].
+    fn from_style(s: &StyleProps) -> Self;
+
+    /// Extract row-by-row from `own` and ancestor rows supplied by `inherit`.
+    fn from_rows(
+        own: &StyleProps,
+        inherit: impl FnOnce(StyleMask, &mut dyn FnMut(&StyleProps, StyleMask)),
+    ) -> Self;
 }
 
-impl TextStyle {
-    /// The rows [`TextStyle::from_style`] reads.
-    pub const ROWS: [StyleId; 12] = [
-        StyleId::FontSize,
-        StyleId::FontWeight,
-        StyleId::FontStyle,
-        StyleId::FontStretch,
-        StyleId::FontVariationSettings,
-        StyleId::FontOpticalSizing,
-        StyleId::FontFamily,
-        StyleId::LineHeight,
-        StyleId::LetterSpacing,
-        StyleId::FontVariantNumeric,
-        StyleId::FontVariantLigatures,
-        StyleId::FontFeatureSettings,
-    ];
-
-    /// [`TextStyle::from_style`] of a computed style read row by row: the
-    /// node's `own` style, then `inherit(rows, take)` hands `take` each
-    /// ancestor that supplies inherited `rows` the node lacks, nearest first.
-    pub fn from_rows(
+impl FromStyleRows for TextStyle {
+    fn from_rows(
         own: &StyleProps,
         inherit: impl FnOnce(StyleMask, &mut dyn FnMut(&StyleProps, StyleMask)),
     ) -> Self {
@@ -160,17 +125,7 @@ impl TextStyle {
         s.style()
     }
 
-    /// This style drawn at `scale` of its size: its font size, a resolved
-    /// line height and its letter spacing (LLP 1116.001 D1.4, a fitted text).
-    pub fn scaled(mut self, scale: f32) -> Self {
-        self.font_size *= scale;
-        self.line_height = self.line_height.map(|h| h * scale);
-        self.letter_spacing *= scale;
-        self
-    }
-
-    /// The run style carried by a node's style rows.
-    pub fn from_style(s: &StyleProps) -> Self {
+    fn from_style(s: &StyleProps) -> Self {
         TextStyle {
             font_size: s.font_size,
             font_weight: s.font_weight,
@@ -189,71 +144,8 @@ impl TextStyle {
     }
 }
 
-/// What the node's string is: plain text, or a markup the host styles.
-/// @ref LLP 1045 D3 — the kernel carries the prop and the source as one
-/// run; a host that links `exact-markdown` expands it for measure and paint.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Markup {
-    /// The text as written.
-    #[default]
-    None,
-    /// Markdown source.
-    Markdown,
-}
-
-impl Markup {
-    /// The `markup` prop's value, as written in Contract.
-    pub fn from_prop(value: Option<&str>) -> Self {
-        match value {
-            Some("markdown") => Markup::Markdown,
-            _ => Markup::None,
-        }
-    }
-}
-
-/// Paragraph-level style: what applies to the whole measured block.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Paragraph {
-    /// What the runs' text is; `Markdown` means one run of source.
-    pub markup: Markup,
-    /// The paragraph strut: minimum line box even when all inline runs are smaller.
-    pub strut: TextStyle,
-    /// Base direction.
-    pub direction: Direction,
-    /// Horizontal alignment, physical: `start` and `end` are resolved
-    /// against `direction` ([`TextAlign::physical`]), so a host never sees them.
-    pub text_align: TextAlign,
-    /// Maximum lines; 0 means unlimited.
-    pub line_clamp: u32,
-    /// How an over-long last line is truncated.
-    pub text_overflow: TextOverflow,
-    /// Whether otherwise unbreakable text may wrap.
-    pub overflow_wrap: OverflowWrap,
-    /// CSS whitespace preservation/collapsing.
-    pub white_space: crate::WhiteSpace,
-    /// CSS `text-wrap-style`: `balance` breaks the lines before the first
-    /// forced break at the narrowest width that keeps their count
-    /// ([`exact_textflow::balanced_width`]), up to six lines.
-    pub text_wrap_style: crate::TextWrapStyle,
-    /// CSS `text-indent` in points: the first line starts this far in from
-    /// the start edge (right under `rtl`) and has that much less room.
-    pub text_indent: f32,
-    /// CSS `hyphens`. `none` already reached the runs' text
-    /// ([`crate::Hyphens::shown`]); a host hyphenates `auto` where it can.
-    pub hyphens: crate::Hyphens,
-    /// CSS `text-box-trim` and `text-box-edge` (Inline Layout 3 §4): the
-    /// measurer cuts the first line's over edge and the last line's under
-    /// edge to these font metrics, so its height and first baseline are the
-    /// trimmed box's, and the host paints the lines where it measured them.
-    pub text_box_trim: crate::TextBoxTrim,
-    /// The edges `text_box_trim` cuts to.
-    pub text_box_edge: crate::TextBoxEdge,
-}
-
-impl Paragraph {
-    /// [`Paragraph::from_style`] of a style read row by row (see
-    /// [`TextStyle::from_rows`]).
-    pub fn from_rows(
+impl FromStyleRows for Paragraph {
+    fn from_rows(
         own: &StyleProps,
         inherit: impl FnOnce(StyleMask, &mut dyn FnMut(&StyleProps, StyleMask)),
     ) -> Self {
@@ -284,8 +176,7 @@ impl Paragraph {
         }
     }
 
-    /// The paragraph style carried by a node's style rows.
-    pub fn from_style(s: &StyleProps) -> Self {
+    fn from_style(s: &StyleProps) -> Self {
         Paragraph {
             markup: Markup::None,
             strut: TextStyle::from_style(s),
@@ -302,198 +193,6 @@ impl Paragraph {
             text_box_edge: s.text_box_edge,
         }
     }
-}
-
-/// One styled run of text.
-#[derive(Debug, Clone, PartialEq)]
-pub struct TextRun<'a> {
-    /// The text as measured and painted: `text-transform` already applied
-    /// (LLP 1064 D5), borrowed from the node when it changes nothing.
-    pub text: Cow<'a, str>,
-    /// Its style.
-    pub style: TextStyle,
-    /// An image in the paragraph (LLP 1011.002): the box a measurer reserves
-    /// in place of this run's text, which is [`inline_box::INLINE_BOX_TEXT`].
-    pub inline: Option<inline_box::InlineBox>,
-    /// The room its inline boxes' padding, border and margin take along the
-    /// line before and after its text ([`InlineEdges`]).
-    pub edges: InlineEdges,
-}
-
-/// What a run's inline boxes (the `text` nodes it is in, within its
-/// paragraph) take along the line beside its text, in points: their
-/// inline-axis padding, border and margin (CSS 2 §8.3, §10.3.1), a box's
-/// start side before its first run and its end side after its last, as a
-/// box broken across lines takes them (`box-decoration-break: slice`).
-/// `start` and `end` follow the paragraph's direction. A measurer adds
-/// `start` before the run's first glyph and `end` after its last.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct InlineEdges {
-    /// Before the run's first glyph.
-    pub start: f32,
-    /// After its last.
-    pub end: f32,
-}
-
-impl InlineEdges {
-    /// Whether it takes no room.
-    pub fn is_empty(self) -> bool {
-        self.start == 0.0 && self.end == 0.0
-    }
-
-    /// At `scale` of its size: a fitted paragraph's (LLP 1116.001 D1.4).
-    pub fn scaled(self, scale: f32) -> Self {
-        Self {
-            start: self.start * scale,
-            end: self.end * scale,
-        }
-    }
-}
-
-impl<'a> TextRun<'a> {
-    /// A run of text in `style`.
-    pub fn new(text: impl Into<Cow<'a, str>>, style: TextStyle) -> Self {
-        TextRun {
-            text: text.into(),
-            style,
-            edges: Default::default(),
-            inline: None,
-        }
-    }
-}
-
-impl AsRef<str> for TextRun<'_> {
-    fn as_ref(&self) -> &str {
-        &self.text
-    }
-}
-
-/// What the kernel asks a measurer to size.
-#[derive(Debug, Clone, PartialEq)]
-pub struct TextMeasureRequest<'a> {
-    /// The runs, in order. Never empty.
-    pub runs: &'a [TextRun<'a>],
-    /// Paragraph style.
-    pub paragraph: Paragraph,
-    /// Horizontal offer.
-    pub width: AxisOffer,
-    /// Vertical offer.
-    pub height: AxisOffer,
-    /// Resolved exclusions in content coordinates; empty during box layout.
-    /// @ref LLP 1043.000 §3 D5 — hosts answer from their flowed layout.
-    pub exclusions: &'a [exact_textflow::FlowShape],
-    /// A Markdown paragraph's inline atoms (LLP 1045.000 D2): its `atoms`
-    /// and `atomFaces`, which a label's width depends on; empty otherwise.
-    pub atoms: MarkupAtoms<'a>,
-}
-
-/// A Markdown node's `atoms` and `atomFaces` JSON, as the kernel holds them
-/// (LLP 1045.000 D3): a host that draws atoms expands the source with them,
-/// for measure and paint alike. Empty strings are none.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct MarkupAtoms<'a> {
-    /// The compiled kinds (`atoms`).
-    pub kinds: &'a str,
-    /// The app's faces (`atomFaces`).
-    pub faces: &'a str,
-}
-
-/// A measurement.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct TextMetrics {
-    /// Measured width.
-    pub width: f32,
-    /// Measured height.
-    pub height: f32,
-    /// Distance from the top to the first line's alphabetic baseline, if known.
-    pub first_baseline: Option<f32>,
-    /// Geometry is estimated until the host accepts a measurement (LLP 1051.000 D5).
-    /// Pending metrics must not enter a scalar measurement cache.
-    pub pending: bool,
-}
-
-impl TextMetrics {
-    pub(crate) fn is_valid(self) -> bool {
-        self.width.is_finite()
-            && self.width >= 0.0
-            && self.height.is_finite()
-            && self.height >= 0.0
-            && self
-                .first_baseline
-                .is_none_or(|baseline| baseline.is_finite() && baseline >= 0.0)
-    }
-}
-
-/// Where a paragraph's text-box edges stand, in points from its top
-/// (Inline Layout 3 §4.2): its first line's over edges and its last line's
-/// under edges, read from the fonts that line is set in.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct TextEdges {
-    /// The first line's text-over edge: the top of its fonts' ascent.
-    pub text_over: f32,
-    /// The first line's cap height above its baseline.
-    pub cap_over: f32,
-    /// The first line's x-height above its baseline.
-    pub ex_over: f32,
-    /// The last line's alphabetic baseline.
-    pub alphabetic_under: f32,
-    /// The last line's text-under edge: the bottom of its fonts' descent.
-    pub text_under: f32,
-}
-
-pub use exact_schema::{OverEdge, UnderEdge};
-
-impl Paragraph {
-    /// `text-box-trim` applied to a measurement: how much comes off the top,
-    /// and the trimmed metrics (height, and a first baseline that many points
-    /// higher). With no trim, nothing changes. A host paints the lines that
-    /// many points up, where the measurement put them.
-    pub fn trimmed(&self, metrics: TextMetrics, edges: TextEdges) -> (f32, TextMetrics) {
-        let trim = self.text_box_trim;
-        let top = if trim.start() {
-            match self.text_box_edge.over() {
-                OverEdge::Cap => edges.cap_over,
-                OverEdge::Ex => edges.ex_over,
-                OverEdge::Text => edges.text_over,
-            }
-        } else {
-            0.0
-        };
-        let under = match self.text_box_edge.under() {
-            UnderEdge::Alphabetic => edges.alphabetic_under,
-            UnderEdge::Text => edges.text_under,
-        };
-        let bottom = if trim.end() {
-            metrics.height - under
-        } else {
-            0.0
-        };
-        if !(top.is_finite() && bottom.is_finite()) {
-            return (0.0, metrics);
-        }
-        let height = (metrics.height - top - bottom).max(0.0);
-        let first_baseline = metrics.first_baseline.map(|b| (b - top).max(0.0));
-        (
-            top,
-            TextMetrics {
-                height,
-                first_baseline,
-                ..metrics
-            },
-        )
-    }
-}
-
-/// A system symbol to measure: an image whose source is `symbol:<role>`,
-/// drawn at its computed font size and weight.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SymbolRequest<'a> {
-    /// The role after `symbol:`: `sf/<name>`, or a portable role.
-    pub role: &'a str,
-    /// The image's computed font size, in points.
-    pub font_size: f32,
-    /// Its computed font weight, 1–1000.
-    pub font_weight: u16,
 }
 
 /// A host's text engine, injected per kernel.

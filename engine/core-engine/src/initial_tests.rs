@@ -1,4 +1,6 @@
-use exact_kernel::{text::Paragraph, ControlKind, NodeType, PropList, TextStyle};
+use exact_kernel::{
+    text::Paragraph, ControlKind, FromStyleRows as _, NodeType, PropList, TextStyle,
+};
 
 /// What a product writes out instead of linking is what the kernel answers.
 #[test]

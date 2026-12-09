@@ -48,7 +48,7 @@ pub fn compile_assert_plan(
 
     let mut l = Lowerer {
         authored_choices: None,
-        b: PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, compiler_identity()),
+        b: PlanBuilder::new(exact_kernel_style::SCHEMA_DIGEST, compiler_identity()),
         theme: Vec::new(),
         inherited_dials: Vec::new(),
         sites: None,
@@ -218,7 +218,7 @@ pub fn compile_route_pages_plan(
 
     let mut l = Lowerer {
         authored_choices: None,
-        b: PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, compiler_identity()),
+        b: PlanBuilder::new(exact_kernel_style::SCHEMA_DIGEST, compiler_identity()),
         theme: Vec::new(),
         inherited_dials: Vec::new(),
         sites: None,

@@ -13,7 +13,7 @@ use contract_syntax::{
     Attr, BinOp, Binding, Component, Expr, FnDecl, Node, Span, Stmt, StyleDecl, TemplatePart, UnOp,
 };
 use contract_types::Checked;
-use exact_kernel::StyleId;
+use exact_kernel_style::StyleId;
 use exact_plan::Stdlib;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -855,7 +855,7 @@ impl Leaves<'_> {
             .iter()
             .find(|(name, _)| {
                 *name == word
-                    || exact_kernel::style::roles::role(name).is_some()
+                    || exact_kernel_style::style::roles::role(name).is_some()
                         && name.eq_ignore_ascii_case(word)
             })
             .map(|(name, value)| (name.as_str(), *value))
@@ -1038,10 +1038,10 @@ fn one_scheme(
     // An entry that replaces a role the page paints with no row naming it
     // (its text, its ground) is a site of its own.
     for e in entries {
-        let role = exact_kernel::style::roles::role(&e.name)
-            .or_else(|| exact_kernel::style::roles::role(&format!("-exact-{}", e.name)));
+        let role = exact_kernel_style::style::roles::role(&e.name)
+            .or_else(|| exact_kernel_style::style::roles::role(&format!("-exact-{}", e.name)));
         let paints = match role
-            .and_then(exact_kernel::style::roles::role_of)
+            .and_then(exact_kernel_style::style::roles::role_of)
             .map(|r| r.name)
         {
             Some("CanvasText" | "label" | "secondary-label" | "FieldText") => Paints::Text,

@@ -1,4 +1,5 @@
 use super::*;
+use crate::error::StyleValueError;
 use crate::generated::BorderStyle;
 
 #[test]

@@ -3,17 +3,7 @@ use crate::{AxisOffer, PropId, TextMeasureRequest, TextMeasurer, TextMetrics, Te
 use exact_num::date::{civil, MONTHS, WEEKDAYS};
 
 /// Named presentations of an instant; date and time styles use the viewer's zone.
-pub const FORMATS: &[&str] = &[
-    "relative",
-    "timer",
-    "countdown",
-    "date-short",
-    "date-medium",
-    "date-long",
-    "date-full",
-    "time-short",
-    "time-medium",
-];
+pub use exact_schema::bars::TIME_FORMATS as FORMATS;
 
 /// A formatter always receives the runner's date, including under the agent.
 #[derive(Clone, Copy, Debug)]
@@ -260,6 +250,7 @@ pub(crate) fn reserve(
     };
     let mut actual = Vec::new();
     arena.text_runs(slot, &mut actual);
+    use crate::text::FromStyleRows as _;
     let style = actual.first().map_or_else(
         || crate::TextStyle::from_style(arena.style(slot)),
         |run| run.style,

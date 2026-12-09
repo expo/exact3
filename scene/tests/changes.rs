@@ -160,7 +160,9 @@ pub fn stale(consumer: &Snapshot, change: &mut Revision) {
 struct Mono;
 impl exact_scene::text::StyledPlatform for Mono {
     fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
-        use exact_kernel::{AxisOffer, TextMeasureRequest, TextMeasurer, TextRun, TextStyle};
+        use exact_kernel::{
+            AxisOffer, FromStyleRows as _, TextMeasureRequest, TextMeasurer, TextRun, TextStyle,
+        };
         let width = match r.width {
             exact_scene::text::AxisOffer::Definite(w) => AxisOffer::Definite(w),
             exact_scene::text::AxisOffer::MinContent => AxisOffer::MinContent,

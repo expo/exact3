@@ -68,7 +68,8 @@ pub(super) fn search_tab(tablist: &Node, out: &mut Vec<LowerError>) {
         .iter()
         .enumerate()
         .filter(|(_, (attrs, _))| {
-            literal(attrs, "rel").is_some_and(|rel| exact_kernel::bars::rel_has(rel, "search"))
+            literal(attrs, "rel")
+                .is_some_and(|rel| exact_kernel_style::bars::rel_has(rel, "search"))
         })
         .map(|(i, _)| i)
         .collect();

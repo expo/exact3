@@ -7,7 +7,7 @@
 use crate::control_roles::Rows;
 use crate::{vocab, LowerError};
 use contract_syntax::{Attr, Expr, Node, Span, StyleDecl};
-use exact_kernel::StyleId;
+use exact_kernel_style::StyleId;
 
 /// One row a declaration sets where a host does not draw it.
 struct Found<'t> {

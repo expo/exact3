@@ -25,7 +25,7 @@ pub(crate) struct Resolved {
     /// Empty for a non-template SVG, drawn from a file or an Apple raster asset.
     /// An even-odd icon's starts `evenodd:` (stage 14 C2), in the plan's row
     /// and the source form alike; a nonzero one's is the `d`s alone, as
-    /// before. Every reader strips it through `exact_kernel::Icon`.
+    /// before. Every reader strips it through `exact_kernel_style::Icon`.
     pub path: String,
     pub svg: String,
 }
@@ -341,7 +341,7 @@ pub(crate) fn declare<'a>(
             view_box: svg.as_ref().map(|s| s.view_box.clone()).unwrap_or_default(),
             path: template
                 .map(|s| match s.even_odd {
-                    true => format!("{}{}", exact_kernel::Icon::EVEN_ODD, s.path),
+                    true => format!("{}{}", exact_kernel_style::Icon::EVEN_ODD, s.path),
                     false => s.path.clone(),
                 })
                 .unwrap_or_default(),
@@ -459,11 +459,11 @@ pub(crate) fn named(name: &str) -> Option<Resolved> {
 /// token's accessory by its SF Symbol as Apple draws it (a disclosure, a
 /// checkmark, an info button).
 pub(crate) fn role_or_accessory(name: &str) -> Option<&'static str> {
-    if let Some(role) = exact_kernel::generated::symbol_role(name) {
+    if let Some(role) = exact_kernel_style::generated::symbol_role(name) {
         return Some(role);
     }
     let sf = named(name)?.sf;
-    exact_kernel::generated::symbol_role(&sf)
+    exact_kernel_style::generated::symbol_role(&sf)
         .filter(|r| ["forward-chevron", "checkmark", "info"].contains(r))
 }
 

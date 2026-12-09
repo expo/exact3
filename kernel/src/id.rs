@@ -106,49 +106,7 @@ impl Frame {
     }
 }
 
-/// Typed available-space offer for one layout axis.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum AxisOffer {
-    /// A definite number of layout points.
-    Definite(f32),
-    /// An intrinsic max-content constraint.
-    MaxContent,
-    /// An intrinsic min-content constraint.
-    MinContent,
-}
-
-/// The available space offered to a root.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Offer {
-    /// Horizontal offer.
-    pub width: AxisOffer,
-    /// Vertical offer.
-    pub height: AxisOffer,
-}
-
-impl Offer {
-    /// A definite viewport.
-    pub const fn definite(width: f32, height: f32) -> Offer {
-        Offer {
-            width: AxisOffer::Definite(width),
-            height: AxisOffer::Definite(height),
-        }
-    }
-
-    /// Both axes max-content: the root sizes to its content.
-    pub const MAX_CONTENT: Offer = Offer {
-        width: AxisOffer::MaxContent,
-        height: AxisOffer::MaxContent,
-    };
-
-    pub(crate) fn is_finite(self) -> bool {
-        let finite = |axis| match axis {
-            AxisOffer::Definite(value) => value.is_finite(),
-            AxisOffer::MaxContent | AxisOffer::MinContent => true,
-        };
-        finite(self.width) && finite(self.height)
-    }
-}
+pub use exact_schema::{AxisOffer, Offer};
 
 /// A box's padding and border as its layout resolved them, each left, top,
 /// right, bottom: CSS's padding, and apart from it what a host cover added

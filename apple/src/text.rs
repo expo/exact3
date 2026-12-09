@@ -80,7 +80,7 @@ impl StyledPlatform for PlatformStyledMeasure {
         #[cfg(exact_apple_canvas)]
         let width = if r.width == exact_scene::text::AxisOffer::MinContent {
             let mut unwrapped = paragraph;
-            unwrapped.whitespace = exact_kernel::WhiteSpace::Pre as u32;
+            unwrapped.whitespace = exact_schema::WhiteSpace::Pre as u32;
             unwrapped.clamp = 0;
             min_content::width(r, &runs, &arena, |parts, bytes| {
                 min_content::advance(self.0, parts, &unwrapped, bytes)

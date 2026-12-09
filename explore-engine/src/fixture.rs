@@ -38,7 +38,7 @@ fn open_clock(plan: &[u8], session: u64) -> CoreEngine {
         HostInputs {
             viewport: DEFAULT_VIEWPORT,
             platform: Box::new(TextMetrics),
-            column: exact_kernel::style::metrics::column(),
+            column: exact_kernel_style::style::metrics::column(),
         },
     )
     .expect("construct fixture")

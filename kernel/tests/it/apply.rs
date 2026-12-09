@@ -2,8 +2,8 @@
 //! atomicity, identity, layout publication.
 
 use exact_kernel::{
-    ApplyError, Dimension, Display, FlexDirection, Kernel, KernelError, NodeType, Offer, Op,
-    PropId, PropValue, StyleId, StyleProps,
+    ApplyError, Dimension, Display, FlexDirection, FromStyleRows as _, Kernel, KernelError,
+    NodeType, Offer, Op, PropId, PropValue, StyleId, StyleProps,
 };
 
 fn style(f: impl FnOnce(&mut StyleProps)) -> Box<StyleProps> {

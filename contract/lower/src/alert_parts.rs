@@ -74,7 +74,7 @@ impl Lowerer<'_> {
     /// it out, or its rows are not texts, then fields (one showing at a time,
     /// as menus.rs holds a prompt to), then buttons, each `if`, `for` or
     /// `match` holding rows of one part. Its title is its `aria-label`, else
-    /// its first row (`exact_kernel::confirmation::alert_text`, which leaves
+    /// its first row (`exact_kernel_style::confirmation::alert_text`, which leaves
     /// out an empty one), so the title must be literal words, not blank: a
     /// label, or a `text` outside control flow.
     pub(crate) fn alert_parts(

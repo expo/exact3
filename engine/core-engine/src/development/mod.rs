@@ -256,7 +256,15 @@ struct Monospace;
 impl exact_scene::text::StyledPlatform for Monospace {
     fn measure(&self, request: &exact_scene::text::Measurement<'_>) -> Metrics {
         use exact_kernel::TextMeasurer;
-        let m = exact_kernel::MonospaceMeasurer::default().measure(request);
+        let kernel_request = exact_kernel::TextMeasureRequest {
+            runs: request.runs,
+            paragraph: request.paragraph,
+            width: request.width,
+            height: request.height,
+            exclusions: &[],
+            atoms: request.atoms,
+        };
+        let m = exact_kernel::MonospaceMeasurer::default().measure(&kernel_request);
         Metrics {
             width: m.width,
             height: m.height,

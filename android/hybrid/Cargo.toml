@@ -20,12 +20,12 @@ exact-core-eval = { path = "../../engine/core-eval" }
 exact-core-fetch = { path = "../../engine/core-fetch" }
 exact-core-layout = { path = "../../engine/core-layout" }
 exact-core-plan = { path = "../../engine/core-plan" }
-exact-engine-api = { path = "../../engine/api", features = ["kernel"] }
+exact-engine-api = { path = "../../engine/api" }
 exact-loader = { path = "../../loader" }
 exact-motion = { path = "../../motion" }
 exact-plan = { path = "../../plan" }
 exact-route = { path = "../../route" }
-exact-scene = { path = "../../scene", features = ["kernel"] }
+exact-scene = { path = "../../scene" }
 
 [target.'cfg(not(exact_core_product))'.dependencies]
 exact-core-link = { path = "../../engine/core-link" }

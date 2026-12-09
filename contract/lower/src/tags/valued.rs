@@ -1,5 +1,5 @@
 use super::{attr, AttrTarget};
-use exact_kernel::StyleId;
+use exact_kernel_style::StyleId;
 
 enum ValueAdmission {
     Resize,

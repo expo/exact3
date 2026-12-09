@@ -446,7 +446,7 @@ pub(super) fn image_source(positional: Option<&Expr>, fresh: bool, out: &mut Vec
     if !bare_word(source) {
         return;
     }
-    let repair = match exact_kernel::generated::symbol_role(source) {
+    let repair = match exact_kernel_style::generated::symbol_role(source) {
         Some(role) => format!("this word is a symbol: write `symbol:{role}`"),
         None => "a symbol is written `symbol:<role>` (docs/recipes/symbols.md lists the roles), a file with its extension and path".to_string(),
     };

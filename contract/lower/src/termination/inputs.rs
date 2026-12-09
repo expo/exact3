@@ -1,5 +1,5 @@
 use super::Graph;
-use exact_kernel::PropId;
+use exact_kernel_style::PropId;
 use exact_plan::{BindingKind, NodesId, Opcode, Plan, RegionKind, StrId};
 
 #[derive(Default)]

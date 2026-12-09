@@ -257,6 +257,33 @@ fn a_link_seeded_with_each_forbidden_thing_is_refused_by_each() {
     assert_eq!(read.named_only(), Vec::<String>::new());
 }
 
+#[test]
+fn taffy_is_refused_and_std_core_copied_engine_gate_allows_std() {
+    let std_objects = "[  2] /t/libstd-0f1e2d3c4b5a6978.rlib(std-0f1e2d3c4b5a6978.std.9b8c7d6e5f4a3b2c-cgu.0.rcgu.o)\n";
+    let std_only_symbols = "0x2100\t0x00000014\t[  1] __RINvNtCsddJKuop4qyB_4core4iter4foldNCNvNtCs4K7WHyT7ZMf_10serde_json3map3get0ECs8ROk3KD5bLw_10exact_core\n";
+    let std_clean = forbidden(&link(std_objects, &format!("{CLEAN}{std_only_symbols}")));
+    assert!(
+        !std_clean.findings().is_empty(),
+        "no_std Core Hello gate still refuses std and serde_json"
+    );
+    assert_eq!(
+        std_clean.copied_engine_findings(),
+        Vec::<String>::new(),
+        "std Core copied-engine gate allows std and serde_json when copied-engine is absent"
+    );
+
+    // W1 seed: a live taffy symbol must be refused by both gates.
+    let seeded_taffy = seeded(48, "__RNvCs1_5taffy7compute");
+    assert_eq!(
+        seeded_taffy.findings(),
+        ["contribution of copied-engine: taffy holds 48 B"]
+    );
+    assert_eq!(
+        seeded_taffy.copied_engine_findings(),
+        ["contribution of copied-engine: taffy holds 48 B"]
+    );
+}
+
 /// Ownership is the defining root's, read apart from the instantiating crate (the live
 /// symbol a scan for disambiguated roots charged to no one, and its two neighbours).
 #[test]

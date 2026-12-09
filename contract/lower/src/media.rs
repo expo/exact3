@@ -2,7 +2,7 @@
 use crate::{err, expr, values::numeric_literal, LowerError, Lowerer};
 use contract_syntax::{Attr, Expr, Span};
 use contract_types::{Scope, Ty};
-use exact_kernel::PropId;
+use exact_kernel_style::PropId;
 use exact_plan::{asm::Asm, BindingsRow};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -77,10 +77,10 @@ pub(crate) fn check(kind: Literal, name: &str, value: &Expr, span: Span) -> Resu
 /// HTML's `<audio>` (LLP 1042 §8): the media node a `video` is, marked so
 /// the web makes an `<audio>`; [`audio_rows`] gives it HTML's box.
 pub(crate) const AUDIO: crate::tags::Tag = crate::tags::Tag {
-    node_type: exact_kernel::NodeType::Video,
+    node_type: exact_kernel_style::NodeType::Video,
     fixed_styles: &[],
-    fixed_props: &[(exact_kernel::PropId::SemanticTag, "audio")],
-    positional: Some(exact_kernel::PropId::Src),
+    fixed_props: &[(exact_kernel_style::PropId::SemanticTag, "audio")],
+    positional: Some(exact_kernel_style::PropId::Src),
 };
 
 /// HTML's `<audio>` (LLP 1042 §8): no picture, so no `poster`, inline-play

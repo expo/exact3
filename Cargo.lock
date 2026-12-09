@@ -430,6 +430,7 @@ dependencies = [
  "exact-color",
  "exact-forma",
  "exact-kernel",
+ "exact-kernel-style",
  "exact-motion",
  "exact-num",
  "exact-plan",
@@ -1099,6 +1100,7 @@ dependencies = [
  "exact-motion",
  "exact-plan",
  "exact-scene",
+ "exact-schema",
  "exact-text",
  "exact-text-coretext",
  "exact-text-typeset",
@@ -1409,6 +1411,7 @@ dependencies = [
  "exact-engine-api",
  "exact-engine-cost",
  "exact-kernel",
+ "exact-kernel-style",
  "exact-plan",
  "exact-scene",
  "serde_json",
@@ -1550,6 +1553,7 @@ dependencies = [
  "exact-core-layout",
  "exact-core-plan",
  "exact-kernel",
+ "exact-kernel-style",
  "exact-layout",
  "exact-num",
  "exact-plan",
@@ -1591,10 +1595,11 @@ dependencies = [
  "exact-core-plan",
  "exact-core-regions",
  "exact-engine-api",
- "exact-kernel",
+ "exact-kernel-style",
  "exact-num",
  "exact-plan",
  "exact-scene",
+ "exact-schema",
 ]
 
 [[package]]
@@ -1893,7 +1898,7 @@ dependencies = [
  "exact-core-engine",
  "exact-engine-api",
  "exact-explore",
- "exact-kernel",
+ "exact-kernel-style",
  "exact-model",
  "exact-plan",
  "exact-scene",
@@ -2156,6 +2161,7 @@ version = "0.1.0"
 dependencies = [
  "cssparser 0.37.0",
  "exact-color",
+ "exact-kernel-style",
  "exact-motion",
  "exact-num",
  "exact-schema",
@@ -2168,6 +2174,22 @@ dependencies = [
  "serde_json",
  "smol_str",
  "taffy",
+]
+
+[[package]]
+name = "exact-kernel-style"
+version = "0.1.0"
+dependencies = [
+ "cssparser 0.37.0",
+ "exact-color",
+ "exact-motion",
+ "exact-num",
+ "exact-schema",
+ "exact-svg-filter",
+ "exact-svg-parse",
+ "exact-textflow",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2856,6 +2878,7 @@ dependencies = [
 name = "exact-schema"
 version = "0.1.0"
 dependencies = [
+ "exact-num",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2942,6 +2965,7 @@ dependencies = [
  "exact-engine-slice",
  "exact-forma",
  "exact-kernel",
+ "exact-kernel-style",
  "exact-location",
  "exact-op",
  "exact-origin-start",
@@ -3302,7 +3326,7 @@ dependencies = [
  "contract",
  "exact-core-engine",
  "exact-engine-api",
- "exact-kernel",
+ "exact-kernel-style",
  "exact-plan",
  "exact-style-api",
  "serde_json",
@@ -3604,13 +3628,15 @@ name = "exact-web-routes-check"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-core-engine",
+ "exact-core-route",
+ "exact-engine-api",
  "exact-engine-host",
  "exact-kernel",
  "exact-location",
  "exact-op",
  "exact-plan",
  "exact-route",
- "exact-runner",
  "exact-scene",
  "exact-static-web",
  "proc-macro2",
@@ -6182,7 +6208,6 @@ name = "taffy"
 version = "0.14.0"
 dependencies = [
  "arrayvec",
- "cssparser 0.37.0",
  "serde",
  "slotmap",
  "smallvec",
