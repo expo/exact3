@@ -3606,13 +3606,15 @@ name = "exact-web-routes-check"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-core-engine",
+ "exact-core-route",
+ "exact-engine-api",
  "exact-engine-host",
  "exact-kernel",
  "exact-location",
  "exact-op",
  "exact-plan",
  "exact-route",
- "exact-runner",
  "exact-scene",
  "exact-static-web",
  "proc-macro2",

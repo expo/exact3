@@ -173,6 +173,44 @@ where
         self.session.as_ref()?.account_seal()
     }
 
+    /// Invoke a named action on the open session directly (used by route/test harnesses).
+    pub fn act_by_name(&mut self, name: &str, params: &[Value]) -> Result<(), String> {
+        let Some(session) = self.session.as_mut() else {
+            return Err("session ended".into());
+        };
+        let Some(id) = self
+            .plan
+            .actions
+            .iter()
+            .position(|a| self.plan.str(a.name) == name)
+            .map(|i| exact_plan::ActionsId(i as u32))
+        else {
+            return Err(format!("unknown action {name}"));
+        };
+        let prev_router = self.plan.router.and_then(|s| session.slot(s).cloned());
+        session.action(id, params).map_err(|e| format!("{e:?}"))?;
+        let routed = ROUTES
+            && self
+                .plan
+                .router
+                .is_some_and(|s| session.slot(s) != prev_router.as_ref());
+        if routed {
+            routing::reproject::<DATA, ROUTES, SELECT>(
+                &self.plan,
+                session,
+                self.window.split_geometry(),
+                &mut self.url,
+                &mut self.view.entries,
+                &self.view.covered,
+            );
+        }
+        let webpage_origin = self.window.webpage_origin.clone();
+        let (did_reset, opened) = Self::collect_window_commit(session, webpage_origin.as_deref());
+        self.view.status.changed(routed);
+        self.apply_window_commit(routed, did_reset, opened);
+        Ok(())
+    }
+
     /// Read a root slot's committed value by its declared Contract name.
     pub fn slot_by_name(&self, name: &str) -> Option<&Value> {
         self.session.as_ref()?.slot_by_name(name)

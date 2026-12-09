@@ -187,6 +187,90 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         Some(value)
     }
 
+    /// Return `(pending, failed, current, value, failure_message)` for resource `name` from the
+    /// committed state graph.
+    pub fn resource_snapshot(
+        &self,
+        name: &str,
+    ) -> Option<(bool, bool, bool, Value, Option<String>)> {
+        if !DATA {
+            return None;
+        }
+        let state = self.state.as_ref()?;
+        let data = state.data.as_ref()?;
+        let (index, _) = self
+            .plan
+            .resources
+            .iter()
+            .enumerate()
+            .find(|(_, row)| self.plan.str(row.name) == name)?;
+        let pending = state
+            .graph
+            .slots
+            .get(data.cell(index, exact_core_eval::ResourcePart::Pending))
+            .is_some_and(|s| s.value == Value::Bool(true));
+        let failed = state
+            .graph
+            .slots
+            .get(data.cell(index, exact_core_eval::ResourcePart::Failed))
+            .is_some_and(|s| s.value == Value::Bool(true));
+        let current = state
+            .graph
+            .slots
+            .get(data.cell(index, exact_core_eval::ResourcePart::Current))
+            .is_some_and(|s| s.value == Value::Bool(true));
+        let value = state
+            .graph
+            .slots
+            .get(data.cell(index, exact_core_eval::ResourcePart::Value))?
+            .value
+            .clone();
+        let failure_message = if failed {
+            Some(
+                data.failure_cell(index)
+                    .and_then(|cell| state.graph.slots.get(cell))
+                    .and_then(|slot| match &slot.value {
+                        Value::Option(Some(inner)) => match inner.as_ref() {
+                            Value::Record(fields) => fields.get(1).and_then(Value::as_str),
+                            _ => None,
+                        },
+                        _ => None,
+                    })
+                    .or_else(|| data.failure_message(index))
+                    .unwrap_or("failed")
+                    .to_owned(),
+            )
+        } else {
+            None
+        };
+        Some((pending, failed, current, value, failure_message))
+    }
+
+    /// Return `(pending, failure_value)` for mutation `name` from the committed state graph.
+    pub fn mutation_snapshot(&self, name: &str) -> Option<(bool, Value)> {
+        if !DATA {
+            return None;
+        }
+        let state = self.state.as_ref()?;
+        let (index, _) = self
+            .plan
+            .mutations
+            .iter()
+            .enumerate()
+            .find(|(_, row)| self.plan.str(row.name) == name)?;
+        let pending = state
+            .graph
+            .slots
+            .get(data::mutation_cell(state.mutation_start, index, false))
+            .is_some_and(|s| s.value == Value::Bool(true));
+        let failure = state
+            .graph
+            .slots
+            .get(data::mutation_cell(state.mutation_start, index, true))
+            .map_or(Value::NONE, |s| s.value.clone());
+        Some((pending, failure))
+    }
+
     /// Return the encoded `(action_id << 32) | pc` of the last `StoreSlot` that wrote `slot`
     /// during the most recent action invocation.
     pub fn last_write_pc(&self, slot: SlotsId) -> Option<u64> {

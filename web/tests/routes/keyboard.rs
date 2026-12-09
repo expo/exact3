@@ -4,11 +4,31 @@
 //! The runner and the scene define order and eligibility; the browser defines what a native
 //! button does, recorded from a plain page built from the same scene nodes.
 use super::generate::root;
-use exact_kernel::{Kernel, PropId};
-use exact_runner::{Outcome, Response, Runner};
+use exact_core_engine::{CoreEngine, HostInputs};
+use exact_engine_api::{
+    Engine, Measurement, Metrics, Platform, Reply, StyledPlatform, Verdict, DEFAULT_VIEWPORT,
+};
+use exact_kernel::PropId;
 use exact_scene::{flag, walk, Facts, Producer, Snapshot};
 use serde_json::{json, Value};
 use std::path::Path;
+
+struct MonoPlatform;
+impl Platform for MonoPlatform {
+    fn measure(&self, text: &str, size: f32, _: f32) -> Metrics {
+        Metrics {
+            width: text.chars().count() as f32 * size * 0.6,
+            height: size,
+            baseline: size * 0.8,
+        }
+    }
+}
+impl StyledPlatform for MonoPlatform {
+    fn measure(&self, r: &Measurement<'_>) -> Metrics {
+        let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
+        Platform::measure(self, &text, r.runs[0].style.font_size, f32::INFINITY)
+    }
+}
 
 /// Each publication the comparison reads, the state it opens, and the replies that reach it.
 const CASES: &[(&str, &str, &str)] = &[
@@ -29,43 +49,63 @@ fn replies() -> Value {
     })
 }
 
-/// The runner settled at `entry` with every request answered from [`replies`], and the scene
+/// The engine settled at `entry` with every request answered from [`replies`], and the scene
 /// walked from it with the router's visits.
 fn expected(name: &str, app: &str, entry: &str, site: &Path) -> Value {
     let plan = contract::compile_path(&root().join(app).join("app.contract")).unwrap();
-    let mut runner = Runner::boot(
+    let mut engine = CoreEngine::new_origin(
         plan,
-        (),
-        Kernel::with_monospace(),
-        Default::default(),
-        entry,
+        1,
+        HostInputs {
+            viewport: DEFAULT_VIEWPORT,
+            platform: Box::new(MonoPlatform),
+            column: exact_kernel::style::metrics::column(),
+        },
+        false,
     )
     .unwrap();
-    let (answers, mut visits) = (replies(), vec![]);
+    engine.open(entry).unwrap();
+    let answers = replies();
     loop {
-        if let Some(change) = runner.take_router_change() {
-            visits = change.visits;
-        }
-        let requests = runner.take_requests();
+        let requests = engine.take_work();
         if requests.is_empty() {
             break;
         }
         for w in requests {
             let body = answers
-                .get(&w.request.url)
-                .unwrap_or_else(|| panic!("{name}: no reply for {}", w.request.url));
-            let response = Response {
-                status: 200,
-                headers: vec![],
-                body: body.to_string().into_bytes(),
-            };
-            runner
-                .fulfill(w.ticket, Outcome::Response(response))
-                .unwrap();
+                .get(&w.url)
+                .unwrap_or_else(|| panic!("{name}: no reply for {}", w.url));
+            let verdict = engine.deliver(
+                &w.capability,
+                Reply::Response {
+                    status: 200,
+                    headers: vec![],
+                    body: body.to_string().into_bytes(),
+                },
+            );
+            assert_eq!(verdict, Verdict::Accepted, "{name}: reply to {}", w.url);
         }
     }
+    let snap = engine.style_snapshot().unwrap();
+    let visits: Vec<(u64, String)> = snap
+        .plan()
+        .router
+        .and_then(|slot| {
+            let routes = exact_core_route::Routes::new(snap.plan()).ok()?;
+            let val = snap.slot(snap.plan().str(snap.plan().slot(slot).name))?;
+            let router = routes.router(val)?;
+            Some(
+                router
+                    .tabs
+                    .iter()
+                    .flat_map(|t| &t.stack)
+                    .map(|e| (e.id, e.url.clone()))
+                    .collect(),
+            )
+        })
+        .unwrap_or_default();
     let tables = walk(
-        runner.kernel(),
+        snap.kernel(),
         &Facts {
             visits: &visits,
             ..Facts::default()
@@ -76,7 +116,7 @@ fn expected(name: &str, app: &str, entry: &str, site: &Path) -> Value {
     scene
         .apply(&Producer::new(1, 1).unwrap().next(tables).unwrap().unwrap())
         .unwrap();
-    let kernel = runner.kernel();
+    let kernel = snap.kernel();
     let id = |node: u32| {
         let props = &kernel.node(node).unwrap().props;
         let id = props.str(PropId::TestId);

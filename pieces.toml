@@ -417,6 +417,7 @@ grow = [
   [22, "Populate Route.allowed_values and check retired-slug literal redirects for closed-domain static pages in engine/core-route/src/lib.rs (LLP 1235 D2)."],
   [301, "Unify single-chain Tier-2 layout boot with GridLink::configure(driver), dynamic StyleUnit.math, emit-selected per-plan driver_*_tier2 + attach_shaper, env-revision publication flush, shared exact_core_plan::tier2, and exact_scene::exgl integration (P9, P11, P18, LLP 1236.000 D1)."],
   [485, "Promote DevStyleSnapshot under opt-in ssr feature with full SSR readback, virtualized List projection, icon/atom-face bridging, tracked evaluation, and binding-trap journal for exact-static-web (LLP 1230 Wave 5C-2)."],
+  [189, "Expose CoreEngine::act_by_name, Session resource_snapshot/mutation_snapshot, and live Value/Text syncing in DevStyleSnapshot so exact-web-routes-check cuts completely off exact-runner (LLP 1230 Wave 5C-2d)."],
 ]
 
 [[piece]]

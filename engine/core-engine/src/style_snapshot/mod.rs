@@ -88,7 +88,11 @@ pub(super) struct EvalState {
     pub(super) slots: Vec<Value>,
     pub(super) resources: Vec<Option<Value>>,
     pub(super) resource_is_placeholder: Vec<bool>,
+    pub(super) pending_resources: Vec<bool>,
+    pub(super) current_resources: Vec<bool>,
     pub(super) failed_resources: Vec<Option<String>>,
+    pub(super) pending_mutations: Vec<bool>,
+    pub(super) mutation_failures: Vec<Value>,
     pub(super) routes: Option<Rc<Routes>>,
     pub(super) now_ms: f64,
     pub(super) derives: Vec<Option<Rc<[Step]>>>,
@@ -259,23 +263,25 @@ impl Scope for DevScope<'_> {
         }
         let i = index as usize;
         match part {
-            ResourcePart::Value | ResourcePart::Current => Ok(self
+            ResourcePart::Value => Ok(self
                 .state
                 .resources
                 .get(i)
                 .and_then(|v| v.clone())
                 .unwrap_or(Value::Unit)),
-            ResourcePart::Pending => Ok(Value::Bool(
+            ResourcePart::Current => Ok(Value::Bool(
                 self.state
-                    .resource_is_placeholder
+                    .current_resources
                     .get(i)
                     .copied()
-                    .unwrap_or_else(|| self.state.resources.get(i).is_some_and(Option::is_none))
-                    && self
-                        .state
-                        .failed_resources
-                        .get(i)
-                        .is_none_or(Option::is_none),
+                    .unwrap_or(false),
+            )),
+            ResourcePart::Pending => Ok(Value::Bool(
+                self.state
+                    .pending_resources
+                    .get(i)
+                    .copied()
+                    .unwrap_or(false),
             )),
             ResourcePart::Failed => Ok(Value::Bool(
                 self.state
@@ -304,12 +310,32 @@ impl Scope for DevScope<'_> {
         )
     }
 
-    fn mutation(&mut self, _index: usize, _failed: bool, _pc: usize) -> Result<Value, Trap> {
-        Ok(Value::Bool(false))
+    fn mutation(&mut self, index: usize, failed: bool, _pc: usize) -> Result<Value, Trap> {
+        if failed {
+            Ok(Value::Bool(
+                self.state
+                    .mutation_failures
+                    .get(index)
+                    .is_some_and(|v| !matches!(v, Value::Option(None))),
+            ))
+        } else {
+            Ok(Value::Bool(
+                self.state
+                    .pending_mutations
+                    .get(index)
+                    .copied()
+                    .unwrap_or(false),
+            ))
+        }
     }
 
-    fn mutation_failure(&mut self, _index: usize, _pc: usize) -> Result<Value, Trap> {
-        Ok(Value::NONE)
+    fn mutation_failure(&mut self, index: usize, _pc: usize) -> Result<Value, Trap> {
+        Ok(self
+            .state
+            .mutation_failures
+            .get(index)
+            .cloned()
+            .unwrap_or(Value::NONE))
     }
 
     fn executable(&self, id: u32) -> Option<Rc<[Step]>> {
@@ -750,34 +776,36 @@ where
             })
             .collect();
 
-        let failures: HashMap<String, String> = session.failed_resources().into_iter().collect();
         let mut resources = Vec::with_capacity(authored.resources.len());
         let mut resource_is_placeholder = Vec::with_capacity(authored.resources.len());
+        let mut pending_resources = Vec::with_capacity(authored.resources.len());
+        let mut current_resources = Vec::with_capacity(authored.resources.len());
         let mut failed_resources = Vec::with_capacity(authored.resources.len());
         let viewport = exact_plan_analysis::viewport::Viewport::default();
         for r in &authored.resources {
             let name = authored.str(r.name);
             let source = authored.str(r.source);
-            if let Some(msg) = failures.get(name) {
-                resources.push(None);
-                resource_is_placeholder.push(false);
-                failed_resources.push(Some(msg.clone()));
-            } else if let Some(val) = session.resource_settled_value(name) {
-                resources.push(Some(val.clone()));
-                resource_is_placeholder.push(false);
-                failed_resources.push(None);
+            if let Some((pending, _failed, current, value, failure)) =
+                session.resource_snapshot(name)
+            {
+                let is_settled = session.resource_settled_value(name).is_some();
+                resources.push(Some(value));
+                resource_is_placeholder.push(!is_settled && failure.is_none());
+                pending_resources.push(pending);
+                current_resources.push(current);
+                failed_resources.push(failure);
             } else if r.initial.len != 0 {
                 resources.push(Value::from_bytes(authored.bytes(r.initial)).ok());
                 resource_is_placeholder.push(false);
-                failed_resources.push(None);
-            } else if let Some(val) = self.resource_by_name(name) {
-                resources.push(Some(val.clone()));
-                resource_is_placeholder.push(false);
+                pending_resources.push(false);
+                current_resources.push(true);
                 failed_resources.push(None);
             } else if source == exact_plan_analysis::viewport::SOURCE {
                 let val = viewport_record(&authored, r.ty, viewport);
                 resources.push(val);
                 resource_is_placeholder.push(false);
+                pending_resources.push(false);
+                current_resources.push(true);
                 failed_resources.push(None);
             } else {
                 let placeholder =
@@ -785,7 +813,21 @@ where
                 let has_placeholder = placeholder.is_some();
                 resources.push(placeholder);
                 resource_is_placeholder.push(has_placeholder);
+                pending_resources.push(false);
+                current_resources.push(false);
                 failed_resources.push(None);
+            }
+        }
+        let mut pending_mutations = Vec::with_capacity(authored.mutations.len());
+        let mut mutation_failures = Vec::with_capacity(authored.mutations.len());
+        for m in &authored.mutations {
+            let name = authored.str(m.name);
+            if let Some((pending, failure)) = session.mutation_snapshot(name) {
+                pending_mutations.push(pending);
+                mutation_failures.push(failure);
+            } else {
+                pending_mutations.push(false);
+                mutation_failures.push(Value::NONE);
             }
         }
 
@@ -807,7 +849,11 @@ where
             slots,
             resources,
             resource_is_placeholder,
+            pending_resources,
+            current_resources,
             failed_resources,
+            pending_mutations,
+            mutation_failures,
             routes,
             now_ms: session.now(),
             derives,
@@ -851,7 +897,8 @@ where
         // Pair CoreEngine Node IDs with snapshot Kernel ViewIds by (authored NodesId, row_keys) in tree order.
         let core = session.core();
         let reader = session.reader();
-        let mut core_entries: HashMap<(u32, Vec<String>), Vec<Node>> = HashMap::new();
+        let mut core_entries: HashMap<(u32, Vec<String>), Vec<(Node, exact_core::SlotId)>> =
+            HashMap::new();
         let mut stack: Vec<exact_core::SlotId> =
             self.view.sites.roots.iter().rev().copied().collect();
         while let Some(id) = stack.pop() {
@@ -864,7 +911,10 @@ where
                             .origin
                             .as_ref()
                             .map_or(site.declaration, |o| o.node(site.declaration).0 .0);
-                        core_entries.entry((orig, keys)).or_default().push(node);
+                        core_entries
+                            .entry((orig, keys))
+                            .or_default()
+                            .push((node, id));
                     }
                 }
             }
@@ -892,13 +942,43 @@ where
 
         let mut core_to_kernel = HashMap::new();
         let mut kernel_to_core = HashMap::new();
+        let mut live_overrides = Vec::new();
         for (key, core_nodes) in core_entries {
             if let Some(snap_nodes) = snap_entries.get(&key) {
-                for (c, r) in core_nodes.into_iter().zip(snap_nodes.iter().copied()) {
+                for ((c, slot_id), r) in core_nodes.into_iter().zip(snap_nodes.iter().copied()) {
                     core_to_kernel.insert(c, r);
                     kernel_to_core.insert(r, c);
+                    if let Some(row) = reader.get(slot_id) {
+                        if let Ok(Some(value)) = row
+                            .properties
+                            .owned(exact_core::scene_delta::StringProperty::Value)
+                        {
+                            live_overrides.push(Op::SetProp {
+                                id: r,
+                                prop: exact_kernel::PropId::Value,
+                                value: exact_kernel::PropValue::Str(value.into()),
+                            });
+                        }
+                        if let Ok(text) = row.text.try_string() {
+                            if !text.is_empty()
+                                && kernel.node(r).is_some_and(|n| {
+                                    n.props.str(exact_kernel::PropId::Text) != Some(text.as_str())
+                                })
+                            {
+                                live_overrides.push(Op::SetProp {
+                                    id: r,
+                                    prop: exact_kernel::PropId::Text,
+                                    value: exact_kernel::PropValue::Str(text.into()),
+                                });
+                            }
+                        }
+                    }
                 }
             }
+        }
+        if !live_overrides.is_empty() {
+            let root = builder.roots.first().copied().unwrap_or(1);
+            let _ = kernel.apply(root, 2, &live_overrides);
         }
 
         let Builder {
@@ -954,11 +1034,17 @@ pub fn project_static_snapshot_at(
         })
         .collect();
     let (resources, resource_is_placeholder) = static_resources(plan);
+    let pending_resources = resource_is_placeholder.clone();
+    let current_resources = resource_is_placeholder.iter().map(|p| !*p).collect();
     let mut eval = EvalState {
         slots: vec![Value::Unit; plan.slots.len()],
         resources,
         resource_is_placeholder,
+        pending_resources,
+        current_resources,
         failed_resources: vec![None; plan.resources.len()],
+        pending_mutations: vec![false; plan.mutations.len()],
+        mutation_failures: vec![Value::NONE; plan.mutations.len()],
         routes,
         now_ms: 0.0,
         derives,
