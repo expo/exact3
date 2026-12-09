@@ -521,6 +521,10 @@ path = "text/coretext"
 owner = "kernel"
 
 [[owner]]
+path = "text/android"
+owner = "kernel"
+
+[[owner]]
 path = "js/ts-build"
 owner = "data"
 

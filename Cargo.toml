@@ -185,6 +185,7 @@ members = [
     "layout/wpt",
     "layout/shapes",
     "layout/unit",
+    "text/android",
     "text/balance",
     "text/coretext",
     "text/engine",

@@ -1,8 +1,11 @@
 //! Balanced line selection (LLP 1186 §5.5).
+#![cfg_attr(exact_core_no_std, no_std)]
 #![forbid(unsafe_code)]
+extern crate alloc;
+use alloc::{boxed::Box, vec, vec::Vec};
+use core::task::Poll;
 use exact_layout::Budget;
 use exact_layout_unit::LayoutUnit;
-use std::task::Poll;
 
 /// Indices address the caller's break opportunities, including zero and the paragraph end.
 /// The measurement callback accounts for hanging spaces, tabs and discretionary hyphens.
@@ -129,7 +132,7 @@ impl exact_text::lines::BalanceSearch for Balance {
                 self.end += 1;
                 self.start = self.line - 1;
             }
-            std::mem::swap(&mut self.previous, &mut self.current);
+            core::mem::swap(&mut self.previous, &mut self.current);
             self.current.clear();
             self.line += 1;
             self.end = self.line;

@@ -234,6 +234,17 @@ pub trait LayoutDriver: core::any::Any {
     fn glyph_lines(&self, _id: SlotId) -> Option<alloc::string::String> {
         None
     }
+
+    /// Update the host font/typography environment revision so cached Tier-2
+    /// `PreparedCore` and layout fragments re-measure on Dynamic Type / Bold Text
+    /// / locale / font changes (`LLP 1186.004` D3).
+    fn set_env_revision(&mut self, _rev: u64) {}
+
+    /// Exact shrink-wrap width (in 1/64 px) preserving the line count at `max_width`
+    /// without overflow (`LLP 1186.004` D4), or `None` on Tier-1 drivers / non-text slots.
+    fn tight_text_width(&mut self, _id: SlotId, _max_width: i32, _precision: i32) -> Option<i32> {
+        None
+    }
 }
 
 /// Link-selectable constructor for a session's layout driver.

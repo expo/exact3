@@ -273,6 +273,7 @@ fn measures_text(b: &exact_plan::BindingsRow) -> bool {
                     | P::TEXT_OVERFLOW
                     | P::OVERFLOW_WRAP
                     | P::HYPHENS
+                    | P::TEXT_WRAP_STYLE
             )
         )
 }

@@ -261,7 +261,10 @@ fn build_at(
                 "this Canvas 2D catalogue has no Svg companion; separate those compositions".into(),
             );
         }
-        let styles = crate::selection::style_refusals(&compiled.0);
+        let styles: Vec<_> = crate::selection::style_refusals(&compiled.0)
+            .into_iter()
+            .filter(|(_, name)| !(own.is_tier2() && *name == "text_wrap_style"))
+            .collect();
         if !styles.is_empty() {
             let names: Vec<_> = styles
                 .iter()

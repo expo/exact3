@@ -52,6 +52,7 @@ struct StressCorpus {
 
 struct Tier2HostState {
     shaper: SharedCoreTextShaper,
+    env_revision: core::cell::Cell<u64>,
     stress: RefCell<Option<StressCorpus>>,
     wire_scratch: RefCell<Vec<u8>>,
 }
@@ -62,6 +63,7 @@ pub(crate) fn install(engine: &mut crate::CoreEngine) {
     let for_driver = shaper.clone();
     let state = Tier2HostState {
         shaper,
+        env_revision: core::cell::Cell::new(0),
         stress: RefCell::new(None),
         wire_scratch: RefCell::new(Vec::new()),
     };
@@ -120,6 +122,36 @@ pub unsafe extern "C" fn exact_session_font_ref(
     let mut shaper = state.shaper.borrow_mut();
     let id = FontId(face_index).at_size(f32::from_bits(size_bits));
     shaper.fonts.font(id).as_ptr()
+}
+
+/// Invalidate session-local Tier-2 shaping caches and bump the layout driver's
+/// `EnvRevision` on host typography changes (Dynamic Type, Bold Text, locale,
+/// or registered font changes; `LLP 1186.004` D3, `P12`).
+///
+/// # Safety
+/// `raw` must be a live exclusive session handle accessed on the main thread.
+#[no_mangle]
+pub unsafe extern "C" fn exact_session_tier2_invalidate_env(raw: *mut c_void) -> u64 {
+    let next = {
+        let Some(state) = session_state(raw) else {
+            return 0;
+        };
+        state.shaper.borrow_mut().reset_session_caches();
+        let next = state.env_revision.get().wrapping_add(1);
+        state.env_revision.set(next);
+        next
+    };
+    #[cfg(not(feature = "captured-archive"))]
+    if let Ok(session) = (*raw.cast::<crate::Session>()).engine() {
+        session.engine.set_layout_env_revision(next);
+    }
+    #[cfg(feature = "captured-archive")]
+    if let Ok(session) =
+        (*raw.cast::<crate::captured_session::Session<crate::CoreEngine>>()).engine()
+    {
+        session.engine.set_layout_env_revision(next);
+    }
+    next
 }
 
 /// Run an on-device multilingual shaping + reflow benchmark comparing `exact-text` +

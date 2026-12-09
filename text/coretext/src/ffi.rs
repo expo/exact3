@@ -495,18 +495,19 @@ impl CfAttributedString {
 }
 
 impl CtFont {
-    /// The system's interface font.
+    fn ui_font(kind: u32, size: f64) -> Self {
+        // SAFETY: the kind is one of Core Text's UI font constants, and a null
+        // language asks for the user's own.
+        unsafe { Self::own(CTFontCreateUIFontForLanguage(kind, size, std::ptr::null())) }
+            .expect("the system font")
+    }
+    /// The system's regular interface font.
     pub fn system(size: f64) -> Self {
-        // SAFETY: the kind is the header's constant, and a null language
-        // asks for the user's own.
-        unsafe {
-            Self::own(CTFontCreateUIFontForLanguage(
-                kCTFontUIFontSystem,
-                size,
-                std::ptr::null(),
-            ))
-        }
-        .expect("the system font")
+        Self::ui_font(kCTFontUIFontSystem, size)
+    }
+    /// The system's emphasized (bold) interface font.
+    pub fn system_emphasized(size: f64) -> Self {
+        Self::ui_font(kCTFontUIFontEmphasizedSystem, size)
     }
     /// The face Core Text answers this PostScript name with, which is
     /// another face when the host has none of that name.

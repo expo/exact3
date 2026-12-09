@@ -55,6 +55,7 @@ pub use leaf::with_typography;
 use leaf::CoreLeaf;
 pub use math::{with_math, MathResolver};
 use modal::{refused, viewport_style};
+use state::{FlushMarks, Receipts};
 pub use terminal::driver_terminal;
 use text_edit::{DriverText, TextEdit};
 use undo::UndoLog;
@@ -1284,6 +1285,14 @@ impl LayoutDriver for CoreLayoutDriver {
     fn glyph_lines(&self, id: SlotId) -> Option<String> {
         self.encode_slot_glyph_lines(id)
     }
+
+    fn set_env_revision(&mut self, rev: u64) {
+        self.set_inline_env_revision(rev);
+    }
+
+    fn tight_text_width(&mut self, id: SlotId, max_width: i32, precision: i32) -> Option<i32> {
+        self.compute_tight_text_width(id, max_width, precision)
+    }
 }
 
 impl CoreLayoutDriver {
@@ -1315,6 +1324,7 @@ impl CoreLayoutDriver {
                 available: [Available::Definite(w), Available::Definite(h)],
                 percent_basis: [Some(w), Some(h)],
                 writing: self.job.tree().style(viewport).writing,
+                env: self.inline_env_revision(),
                 ..Default::default()
             };
             root_specs.push((viewport, cs, Solver::Block));
@@ -1462,20 +1472,6 @@ impl CoreLayoutDriver {
             measured_leaf_questions: u64::from(res.measured_leaf_questions),
             host_measurements: self.asked.get(),
         })
-    }
-}
-
-struct FlushMarks(NodeMarks, FragmentArena);
-impl Drop for FlushMarks {
-    fn drop(&mut self) {
-        self.0.reclaim(&self.1);
-    }
-}
-
-struct Receipts(Vec<(NodeKey, bool, LayoutReceipt)>, FragmentArena);
-impl Drop for Receipts {
-    fn drop(&mut self) {
-        self.1.retire_values(core::mem::take(&mut self.0));
     }
 }
 

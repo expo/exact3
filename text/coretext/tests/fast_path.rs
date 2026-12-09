@@ -835,3 +835,89 @@ fn seeded_fast_path_hazards_are_refused() {
         );
     }
 }
+
+/// Weighted system font resolution (`weight >= 600` -> emphasized system bold)
+/// and session environment cache reset (`reset_session_caches`) work cleanly
+/// and match freshly constructed shapers bit-for-bit.
+#[test]
+fn weighted_system_font_and_env_cache_reset() {
+    let mut shaper = CoreTextShaper::default();
+    let sample = "Bold headings vs regular body text";
+    let reg_style = FontStyle {
+        font: FontId(0),
+        size: 17.,
+        weight: 400,
+        ..Default::default()
+    };
+    let bold_style = FontStyle {
+        font: FontId(0),
+        size: 17.,
+        weight: 700,
+        ..Default::default()
+    };
+    let reg_fb = shaper.fallback(sample, &reg_style, Lang(0));
+    let bold_fb = shaper.fallback(sample, &bold_style, Lang(0));
+    assert_eq!(reg_fb.len(), 1);
+    assert_eq!(bold_fb.len(), 1);
+    assert_ne!(
+        reg_fb[0].1, bold_fb[0].1,
+        "weight 700 must resolve to emphasized bold face instead of regular"
+    );
+    let reg_run = shaper.shape(&ShapeRequest {
+        paragraph: sample,
+        shared: None,
+        context: 0..sample.len(),
+        target: 0..sample.len(),
+        font: reg_fb[0].1,
+        features: FeatureSetId(0),
+        level: BidiLevel(0),
+        script: Script(0),
+        lang: Lang(0),
+    });
+    let bold_run = shaper.shape(&ShapeRequest {
+        paragraph: sample,
+        shared: None,
+        context: 0..sample.len(),
+        target: 0..sample.len(),
+        font: bold_fb[0].1,
+        features: FeatureSetId(0),
+        level: BidiLevel(0),
+        script: Script(0),
+        lang: Lang(0),
+    });
+    let reg_width: f32 = reg_run.glyphs.iter().map(|g| g.advance).sum();
+    let bold_width: f32 = bold_run.glyphs.iter().map(|g| g.advance).sum();
+    assert!(
+        bold_width > reg_width,
+        "emphasized bold run ({bold_width}) should be wider than regular ({reg_width})"
+    );
+    // Resetting session caches must allow clean re-shaping identical to a fresh shaper.
+    shaper.reset_session_caches();
+    let mut fresh = CoreTextShaper::default();
+    let bold_after = shaper.fallback(sample, &bold_style, Lang(0));
+    let bold_fresh = fresh.fallback(sample, &bold_style, Lang(0));
+    let run_after = shaper.shape(&ShapeRequest {
+        paragraph: sample,
+        shared: None,
+        context: 0..sample.len(),
+        target: 0..sample.len(),
+        font: bold_after[0].1,
+        features: FeatureSetId(0),
+        level: BidiLevel(0),
+        script: Script(0),
+        lang: Lang(0),
+    });
+    let run_fresh = fresh.shape(&ShapeRequest {
+        paragraph: sample,
+        shared: None,
+        context: 0..sample.len(),
+        target: 0..sample.len(),
+        font: bold_fresh[0].1,
+        features: FeatureSetId(0),
+        level: BidiLevel(0),
+        script: Script(0),
+        lang: Lang(0),
+    });
+    compare_runs(&run_after.glyphs, &run_fresh.glyphs)
+        .expect("post-reset bold run must match fresh CoreTextShaper");
+}

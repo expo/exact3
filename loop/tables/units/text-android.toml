@@ -1,0 +1,10 @@
+check = "cargo test -p exact-text-android"
+measured_ms = 167
+budget_ms = 400
+readings_ms = [167, 118, 118, 128, 126]
+
+gate = true
+
+package = "exact-text-android"
+
+reason = "The Android Tier-2 shaper wire decoder, UTF-16 mapper, session caches, and seeded cluster checks block changes to the Android text shaper."

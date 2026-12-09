@@ -230,6 +230,19 @@ fn is_safe_fallback_neighbor(ch: char, run_rtl: bool) -> bool {
 }
 
 impl CoreTextShaper {
+    /// Clears session-local shaping, word, fallback, and font caches after a
+    /// host environment change (Dynamic Type, Bold Text, locale, or registered
+    /// font change) so subsequent layouts re-shape with fresh system faces (`P12`).
+    pub fn reset_session_caches(&mut self) {
+        self.single_char_cache.clear();
+        self.word_cache.clear();
+        self.fallback_windows.clear();
+        self.cascade_chars.clear();
+        self.cascade_scripts.clear();
+        self.tokenizers.clear();
+        self.fonts.clear_environment_caches();
+    }
+
     fn options_for(&mut self, level: Option<u8>) -> &CfDictionary {
         match level {
             None => self.typesetter_opts[0].get_or_insert_with(|| CtTypesetter::options(None)),
@@ -690,7 +703,9 @@ impl Shaper for CoreTextShaper {
         if text.is_empty() {
             return vec![];
         }
-        let requested = style.font.at_size(style.size);
+        let requested = self
+            .fonts
+            .resolve_font(style.font, style.size, style.weight);
         if text.is_ascii() && self.fonts.covers_printable_ascii(requested, text) {
             return vec![(0..text.len(), requested)];
         }

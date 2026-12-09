@@ -1,17 +1,25 @@
 import CoreText
+import ObjectiveC
 import UIKit
 
 /// Native CoreText glyph renderer for Tier-2 inline text (`LLP 1186.003` D4).
 ///
-/// Decodes `EXGL` v1 glyph-line payloads emitted by `exact-text` + `CoreTextShaper`
-/// and draws each run directly with `CTFontDrawGlyphs` using the exact session-owned
-/// `CTFont` handles (`P12`: zero process-wide caches).
-final class GlyphTextView: UIView {
+/// Decodes `EXGL` v1 (fast raw stress path) and `EXGL` v2 (interactive glyph
+/// runs with per-glyph advances, UTF-8 source ranges, and source text) emitted
+/// by `exact-text` + `CoreTextShaper`, drawing directly with `CTFontDrawGlyphs`
+/// using the exact session-owned `CTFont` handles (`P12`: zero process-wide caches).
+/// Provides cluster-accurate hit-testing, BiDi-safe selection rectangles,
+/// long-press word selection + Copy/Select All menu, VoiceOver accessibility,
+/// and session-scoped Dynamic Type / Bold Text / locale cache invalidation.
+final class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
   struct GlyphRun {
     let faceIndex: UInt32
     let sizeBits: UInt32
     let glyphs: [CGGlyph]
     let positions: [CGPoint]
+    let advances: [CGFloat]
+    let sourceStarts: [Int]
+    let sourceEnds: [Int]
   }
 
   struct DecodedLine {
@@ -23,21 +31,59 @@ final class GlyphTextView: UIView {
     let runs: [GlyphRun]
   }
 
+  struct DecodedDocument {
+    let lines: [DecodedLine]
+    let sourceText: String
+    let isRTL: Bool
+  }
+
   weak var host: SessionView?
   private var wireString: String = ""
   private var inkColor: UIColor = .label
   private(set) var decodedLines: [DecodedLine] = []
+  private(set) var sourceText: String = ""
+  private(set) var isRTL: Bool = false
+
+  /// Selected UTF-8 byte range inside `sourceText`, or `nil` when nothing is selected.
+  private(set) var selectedRange: Range<Int>? {
+    didSet {
+      if oldValue != selectedRange {
+        accessibilityValue = selectedText()
+        setNeedsDisplay()
+      }
+    }
+  }
+  private var selectionAnchor: Int?
+  private var editMenu: UIEditMenuInteraction?
 
   override init(frame: CGRect) {
     super.init(frame: frame)
     backgroundColor = .clear
     isOpaque = false
     contentMode = .redraw
+    isUserInteractionEnabled = true
+    isAccessibilityElement = true
+    accessibilityTraits = .staticText
+
+    let longPress = UILongPressGestureRecognizer(
+      target: self, action: #selector(handleLongPress(_:)))
+    longPress.minimumPressDuration = 0.28
+    addGestureRecognizer(longPress)
+
+    let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+    tap.cancelsTouchesInView = false
+    addGestureRecognizer(tap)
+
+    let menu = UIEditMenuInteraction(delegate: self)
+    addInteraction(menu)
+    editMenu = menu
   }
 
   required init?(coder: NSCoder) {
     preconditionFailure("create GlyphTextView programmatically")
   }
+
+  override var canBecomeFirstResponder: Bool { true }
 
   static func packedColor(_ light: UInt32, _ dark: UInt32) -> UIColor {
     UIColor { traits in
@@ -53,12 +99,20 @@ final class GlyphTextView: UIView {
 
   func apply(wire: String, ink: UIColor, host: SessionView) {
     self.host = host
+    host.ensureTier2EnvironmentObserver()
     if wire == wireString && ink == inkColor { return }
     let wireChanged = wire != wireString
     wireString = wire
     inkColor = ink
     if wireChanged {
-      decodedLines = Self.decodeWire(wire)
+      let doc = Self.decodeWireDocument(wire)
+      decodedLines = doc.lines
+      sourceText = doc.sourceText
+      isRTL = doc.isRTL
+      accessibilityLabel = sourceText.isEmpty ? nil : sourceText
+      if let sel = selectedRange, sel.upperBound > sourceText.utf8.count {
+        selectedRange = nil
+      }
     }
     setNeedsDisplay()
   }
@@ -72,6 +126,272 @@ final class GlyphTextView: UIView {
     return nil
   }
 
+  /// Maps a point in view coordinates to the nearest UTF-8 byte offset inside
+  /// `sourceText`, handling LTR, RTL, and BiDi visual glyph order cleanly.
+  func hitTestCharacter(at point: CGPoint, clampVertical: Bool = true) -> Int? {
+    guard !decodedLines.isEmpty, !sourceText.isEmpty else { return nil }
+    var targetLine: DecodedLine?
+    for line in decodedLines {
+      if point.y >= line.originY && point.y <= line.originY + line.height {
+        targetLine = line
+        break
+      }
+    }
+    if targetLine == nil && clampVertical {
+      if point.y < decodedLines[0].originY {
+        targetLine = decodedLines[0]
+      } else {
+        targetLine = decodedLines.last
+      }
+    }
+    guard let line = targetLine else { return nil }
+
+    // Flatten visual glyphs carrying valid source ranges on this line.
+    struct VisualGlyph {
+      let minX: CGFloat
+      let maxX: CGFloat
+      let srcStart: Int
+      let srcEnd: Int
+    }
+    var glyphs: [VisualGlyph] = []
+    for run in line.runs {
+      let count = min(
+        run.positions.count,
+        min(run.advances.count, min(run.sourceStarts.count, run.sourceEnds.count)))
+      for i in 0..<count {
+        let s0 = run.sourceStarts[i]
+        let s1 = run.sourceEnds[i]
+        guard s1 > s0 else { continue }
+        let x0 = run.positions[i].x
+        let adv = run.advances[i]
+        let lo = min(x0, x0 + adv)
+        let hi = max(x0, x0 + adv)
+        if hi > lo {
+          glyphs.append(VisualGlyph(minX: lo, maxX: hi, srcStart: s0, srcEnd: s1))
+        }
+      }
+    }
+    guard !glyphs.isEmpty else { return nil }
+    glyphs.sort { $0.minX < $1.minX }
+
+    // Determine whether local visual progression runs right-to-left around `idx`.
+    func isLocallyRTL(_ idx: Int) -> Bool {
+      if idx + 1 < glyphs.count && glyphs[idx + 1].srcStart != glyphs[idx].srcStart {
+        return glyphs[idx + 1].srcStart < glyphs[idx].srcStart
+      }
+      if idx > 0 && glyphs[idx - 1].srcStart != glyphs[idx].srcStart {
+        return glyphs[idx - 1].srcStart > glyphs[idx].srcStart
+      }
+      return isRTL
+    }
+
+    // Left / right margin clamping.
+    if point.x <= glyphs[0].minX {
+      return isLocallyRTL(0) ? glyphs[0].srcEnd : glyphs[0].srcStart
+    }
+    if let last = glyphs.last, point.x >= last.maxX {
+      return isLocallyRTL(glyphs.count - 1) ? last.srcStart : last.srcEnd
+    }
+
+    var bestIdx = 0
+    var bestDist = CGFloat.greatestFiniteMagnitude
+    for (idx, g) in glyphs.enumerated() {
+      if point.x >= g.minX && point.x <= g.maxX {
+        bestIdx = idx
+        break
+      }
+      let dist = point.x < g.minX ? (g.minX - point.x) : (point.x - g.maxX)
+      if dist < bestDist {
+        bestDist = dist
+        bestIdx = idx
+      }
+    }
+    let g = glyphs[bestIdx]
+    let mid = (g.minX + g.maxX) * 0.5
+    let rightHalf = point.x >= mid
+    if isLocallyRTL(bestIdx) {
+      return rightHalf ? g.srcStart : g.srcEnd
+    }
+    return rightHalf ? g.srcEnd : g.srcStart
+  }
+
+  /// Computes visual selection highlight rectangles (one or more per line for
+  /// BiDi runs) covering the UTF-8 byte range `range` in `sourceText`.
+  func selectionRects(for range: Range<Int>) -> [CGRect] {
+    guard !range.isEmpty, !decodedLines.isEmpty else { return [] }
+    var rects: [CGRect] = []
+    for line in decodedLines {
+      var spans: [(CGFloat, CGFloat)] = []
+      for run in line.runs {
+        let count = min(
+          run.positions.count,
+          min(run.advances.count, min(run.sourceStarts.count, run.sourceEnds.count)))
+        for i in 0..<count {
+          let s0 = run.sourceStarts[i]
+          let s1 = run.sourceEnds[i]
+          if s1 > range.lowerBound && s0 < range.upperBound {
+            let x0 = run.positions[i].x
+            let adv = run.advances[i]
+            let lo = min(x0, x0 + adv)
+            let hi = max(x0, x0 + adv)
+            if hi > lo {
+              spans.append((lo, hi))
+            }
+          }
+        }
+      }
+      guard !spans.isEmpty else { continue }
+      spans.sort { $0.0 < $1.0 }
+      var curLo = spans[0].0
+      var curHi = spans[0].1
+      for span in spans.dropFirst() {
+        if span.0 <= curHi + 1.0 {
+          curHi = max(curHi, span.1)
+        } else {
+          rects.append(CGRect(x: curLo, y: line.originY, width: curHi - curLo, height: line.height))
+          curLo = span.0
+          curHi = span.1
+        }
+      }
+      rects.append(CGRect(x: curLo, y: line.originY, width: curHi - curLo, height: line.height))
+    }
+    return rects
+  }
+
+  /// Returns the selected UTF-8 substring, or `nil` when no range is selected.
+  func selectedText() -> String? {
+    guard let sel = selectedRange, !sel.isEmpty else { return nil }
+    let utf8 = sourceText.utf8
+    let lo = max(0, min(sel.lowerBound, utf8.count))
+    let hi = max(lo, min(sel.upperBound, utf8.count))
+    let startIdx = utf8.index(utf8.startIndex, offsetBy: lo)
+    let endIdx = utf8.index(utf8.startIndex, offsetBy: hi)
+    guard
+      let s = String.Index(startIdx, within: sourceText),
+      let e = String.Index(endIdx, within: sourceText),
+      s < e
+    else {
+      return nil
+    }
+    return String(sourceText[s..<e])
+  }
+
+  /// Selects the Unicode word enclosing `byteOffset` in `sourceText`.
+  func wordRange(around byteOffset: Int) -> Range<Int> {
+    let utf8 = sourceText.utf8
+    let total = utf8.count
+    guard total > 0 else { return 0..<0 }
+    let clamped = max(0, min(byteOffset, total))
+    var result: Range<Int>?
+    sourceText.enumerateSubstrings(
+      in: sourceText.startIndex..<sourceText.endIndex,
+      options: .byWords
+    ) { _, subRange, _, stop in
+      let lo = utf8.distance(
+        from: utf8.startIndex, to: subRange.lowerBound.samePosition(in: utf8) ?? utf8.startIndex)
+      let hi = utf8.distance(
+        from: utf8.startIndex, to: subRange.upperBound.samePosition(in: utf8) ?? utf8.endIndex)
+      if clamped >= lo && clamped <= hi {
+        result = lo..<hi
+        stop = true
+      } else if lo > clamped && result == nil {
+        result = lo..<hi
+        stop = true
+      }
+    }
+    if let r = result, !r.isEmpty { return r }
+    return 0..<total
+  }
+
+  @objc private func handleTap(_ gr: UITapGestureRecognizer) {
+    if selectedRange != nil {
+      selectedRange = nil
+      selectionAnchor = nil
+      editMenu?.dismissMenu()
+    }
+  }
+
+  @objc private func handleLongPress(_ gr: UILongPressGestureRecognizer) {
+    let pt = gr.location(in: self)
+    switch gr.state {
+    case .began:
+      guard let offset = hitTestCharacter(at: pt, clampVertical: false) else { return }
+      let word = wordRange(around: offset)
+      guard !word.isEmpty else { return }
+      becomeFirstResponder()
+      selectionAnchor = word.lowerBound
+      selectedRange = word
+      UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    case .changed:
+      guard let anchor = selectionAnchor, let cur = hitTestCharacter(at: pt, clampVertical: true)
+      else {
+        return
+      }
+      let lo = min(anchor, cur)
+      let hi = max(anchor, cur)
+      if hi > lo {
+        selectedRange = lo..<hi
+      }
+    case .ended:
+      guard let sel = selectedRange, !sel.isEmpty else { return }
+      let rects = selectionRects(for: sel)
+      let targetPt: CGPoint
+      if let first = rects.first {
+        targetPt = CGPoint(x: first.midX, y: first.minY)
+      } else {
+        targetPt = pt
+      }
+      let config = UIEditMenuConfiguration(identifier: nil, sourcePoint: targetPt)
+      editMenu?.presentEditMenu(with: config)
+    case .cancelled, .failed:
+      selectionAnchor = nil
+    default:
+      break
+    }
+  }
+
+  override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+    if action == #selector(copy(_:)) {
+      return selectedText() != nil
+    }
+    if action == #selector(selectAll(_:)) {
+      return !sourceText.isEmpty
+    }
+    return super.canPerformAction(action, withSender: sender)
+  }
+
+  override func copy(_ sender: Any?) {
+    if let text = selectedText() {
+      UIPasteboard.general.string = text
+    }
+    selectedRange = nil
+    selectionAnchor = nil
+    editMenu?.dismissMenu()
+  }
+
+  override func selectAll(_ sender: Any?) {
+    let total = sourceText.utf8.count
+    guard total > 0 else { return }
+    selectedRange = 0..<total
+    if let first = selectionRects(for: 0..<total).first {
+      let config = UIEditMenuConfiguration(
+        identifier: nil,
+        sourcePoint: CGPoint(x: first.midX, y: first.minY)
+      )
+      editMenu?.presentEditMenu(with: config)
+    }
+  }
+
+  func editMenuInteraction(
+    _ interaction: UIEditMenuInteraction,
+    targetRectFor configuration: UIEditMenuConfiguration
+  ) -> CGRect {
+    if let sel = selectedRange, let first = selectionRects(for: sel).first {
+      return first
+    }
+    return CGRect(origin: configuration.sourcePoint, size: .zero)
+  }
+
   override func traitCollectionDidChange(_ previous: UITraitCollection?) {
     super.traitCollectionDidChange(previous)
     if traitCollection.hasDifferentColorAppearance(comparedTo: previous) {
@@ -81,6 +401,28 @@ final class GlyphTextView: UIView {
 
   override func draw(_ rect: CGRect) {
     guard let ctx = UIGraphicsGetCurrentContext(), let session = host?.session else { return }
+    if let sel = selectedRange, !sel.isEmpty {
+      let rects = selectionRects(for: sel)
+      if !rects.isEmpty {
+        ctx.saveGState()
+        let tint = tintColor ?? UIColor.systemBlue
+        ctx.setFillColor(tint.withAlphaComponent(0.24).cgColor)
+        for r in rects {
+          let path = UIBezierPath(roundedRect: r.insetBy(dx: -1, dy: 0), cornerRadius: 3)
+          ctx.addPath(path.cgPath)
+          ctx.fillPath()
+        }
+        // Leading & trailing selection caret bars.
+        ctx.setFillColor(tint.cgColor)
+        if let first = rects.first {
+          ctx.fill(CGRect(x: first.minX - 1, y: first.minY, width: 2, height: first.height))
+        }
+        if let last = rects.last {
+          ctx.fill(CGRect(x: last.maxX - 1, y: last.minY, width: 2, height: last.height))
+        }
+        ctx.restoreGState()
+      }
+    }
     Self.drawLines(
       decodedLines,
       in: ctx,
@@ -125,17 +467,20 @@ final class GlyphTextView: UIView {
     ctx.restoreGState()
   }
 
-  static func decodeRawEXGL(
+  /// Decodes either EXGL v1 (10 B/glyph, fast raw stress path) or EXGL v2
+  /// (22 B/glyph + UTF-8 source text for interactive selection and hit-testing).
+  static func decodeRawDocument(
     _ buf: UnsafeRawBufferPointer,
     start: Int,
     length: Int
-  ) -> [DecodedLine] {
+  ) -> DecodedDocument {
+    let empty = DecodedDocument(lines: [], sourceText: "", isRTL: false)
     let endLimit = start + length
-    guard start >= 0, length >= 12, endLimit <= buf.count else { return [] }
+    guard start >= 0, length >= 12, endLimit <= buf.count else { return empty }
     if buf[start] != 0x45 || buf[start + 1] != 0x58 || buf[start + 2] != 0x47
       || buf[start + 3] != 0x4C
     {
-      return []
+      return empty
     }
     var at = start + 4
     func readU16() -> UInt16? {
@@ -158,8 +503,25 @@ final class GlyphTextView: UIView {
       readU32().map { CGFloat(Float(bitPattern: $0)) }
     }
 
-    guard let version = readU16(), version == 1, readU16() != nil, let lineCount = readU32()
-    else { return [] }
+    guard
+      let version = readU16(),
+      version == 1 || version == 2,
+      let flags = readU16(),
+      let lineCount = readU32()
+    else { return empty }
+    let isRTL = (flags & 1) != 0
+    var sourceText = ""
+    if version == 2 {
+      guard let textLen = readU32() else { return empty }
+      let n = Int(textLen)
+      guard at + n <= endLimit else { return empty }
+      if n > 0 {
+        let slice = UnsafeRawBufferPointer(rebasing: buf[at..<(at + n)])
+        sourceText = String(decoding: slice, as: UTF8.self)
+      }
+      at += n
+    }
+
     var lines: [DecodedLine] = []
     lines.reserveCapacity(Int(lineCount))
     for _ in 0..<lineCount {
@@ -179,21 +541,39 @@ final class GlyphTextView: UIView {
           let sizeBits = readU32(),
           let glyphCount = readU32()
         else { break }
+        let count = Int(glyphCount)
         var glyphs: [CGGlyph] = []
         var positions: [CGPoint] = []
-        glyphs.reserveCapacity(Int(glyphCount))
-        positions.reserveCapacity(Int(glyphCount))
-        for _ in 0..<glyphCount {
+        var advances: [CGFloat] = []
+        var sourceStarts: [Int] = []
+        var sourceEnds: [Int] = []
+        glyphs.reserveCapacity(count)
+        positions.reserveCapacity(count)
+        if version == 2 {
+          advances.reserveCapacity(count)
+          sourceStarts.reserveCapacity(count)
+          sourceEnds.reserveCapacity(count)
+        }
+        for _ in 0..<count {
           guard let gid = readU16(), let x = readF32(), let y = readF32() else { break }
           glyphs.append(CGGlyph(gid))
           positions.append(CGPoint(x: x, y: y))
+          if version == 2 {
+            guard let adv = readF32(), let s0 = readU32(), let s1 = readU32() else { break }
+            advances.append(adv)
+            sourceStarts.append(Int(s0))
+            sourceEnds.append(Int(s1))
+          }
         }
         runs.append(
           GlyphRun(
             faceIndex: faceIndex,
             sizeBits: sizeBits,
             glyphs: glyphs,
-            positions: positions
+            positions: positions,
+            advances: advances,
+            sourceStarts: sourceStarts,
+            sourceEnds: sourceEnds
           ))
       }
       lines.append(
@@ -206,16 +586,73 @@ final class GlyphTextView: UIView {
           runs: runs
         ))
     }
-    return lines
+    return DecodedDocument(lines: lines, sourceText: sourceText, isRTL: isRTL)
   }
 
-  private static func decodeWire(_ b64: String) -> [DecodedLine] {
-    guard let data = Data(base64Encoded: b64) else { return [] }
-    return data.withUnsafeBytes { decodeRawEXGL($0, start: 0, length: $0.count) }
+  static func decodeRawEXGL(
+    _ buf: UnsafeRawBufferPointer,
+    start: Int,
+    length: Int
+  ) -> [DecodedLine] {
+    decodeRawDocument(buf, start: start, length: length).lines
+  }
+
+  private static func decodeWireDocument(_ b64: String) -> DecodedDocument {
+    guard let data = Data(base64Encoded: b64) else {
+      return DecodedDocument(lines: [], sourceText: "", isRTL: false)
+    }
+    return data.withUnsafeBytes { decodeRawDocument($0, start: 0, length: $0.count) }
   }
 }
 
+/// Session-owned observer invalidating Tier-2 CoreText caches and layout
+/// `EnvRevision` on Dynamic Type, Bold Text, locale, or font changes (`P12`).
+private final class Tier2EnvironmentObserver {
+  private var tokens: [NSObjectProtocol] = []
+
+  init(host: SessionView) {
+    let names: [Notification.Name] = [
+      Notification.Name(kCTFontManagerRegisteredFontsChangedNotification as String),
+      NSLocale.currentLocaleDidChangeNotification,
+      UIContentSizeCategory.didChangeNotification,
+      UIAccessibility.boldTextStatusDidChangeNotification,
+    ]
+    tokens = names.map { name in
+      NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) {
+        [weak host] _ in
+        guard let host, let session = host.session else { return }
+        _ = exact_session_tier2_invalidate_env(session)
+        host.setNeedsLayout()
+        for view in host.views.values {
+          if let g = view as? GlyphTextView {
+            g.setNeedsDisplay()
+          }
+        }
+      }
+    }
+  }
+
+  deinit {
+    for token in tokens {
+      NotificationCenter.default.removeObserver(token)
+    }
+  }
+}
+
+private let tier2EnvObserverKey = UnsafeRawPointer(bitPattern: 0x5432_454E)!
+
 extension SessionView {
+  func ensureTier2EnvironmentObserver() {
+    if objc_getAssociatedObject(self, tier2EnvObserverKey) != nil { return }
+    let observer = Tier2EnvironmentObserver(host: self)
+    objc_setAssociatedObject(
+      self,
+      tier2EnvObserverKey,
+      observer,
+      .OBJC_ASSOCIATION_RETAIN_NONATOMIC
+    )
+  }
+
   func syncGlyphTextFace(_ id: UInt32) {
     guard let view = views[id] as? GlyphTextView, let s = snapshot else { return }
     let wire = stringBytes {

@@ -19,6 +19,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub fn core(&self) -> &CoreSession {
         &self.core
     }
+    /// Bump the layout driver's environment revision (Dynamic Type, Bold Text,
+    /// locale, or registered fonts changed) so cached text runs re-shape.
+    pub fn set_layout_env_revision(&mut self, rev: u64) {
+        self.core.set_layout_env_revision(rev);
+    }
     /// Constrain every root to a new viewport in one layout turn.
     pub fn resize_roots(
         &mut self,

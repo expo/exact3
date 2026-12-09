@@ -248,6 +248,7 @@ grow = [
   [116, "Present an Apple route modal only from a ready presenter, record a modal group only once UIKit takes it, reorder a presented chain from its first group out of order, and retry a waiting group when its presenter's transition ends or its view enters a window (ModalPresent.swift ModalChain)."],
   [582, "Add opt-in Apple Tier-2 CoreText shaper FFI, CTFontDrawGlyphs GlyphTextView, Links.swift hooks, and exact-apple-tool tier2 build target (P9, P12, LLP 1186.003 D4)."],
   [1166, "Add opt-in on-device Tier-2 Stress Lab, head-to-head benchmark UI, and finalize_bundle split under exact_tier2_text (P9, P12, LLP 1186.003 D4)."],
+  [240, "Upgrade GlyphTextView to EXGL v2 hit-testing, BiDi selection, edit menu, VoiceOver, and session-scoped Tier2EnvironmentObserver invalidation (P9, P12, LLP 1186.003)."],
 ]
 
 [[piece]]
@@ -966,6 +967,7 @@ grow = [
   [864, "Add Apple cold first-layout fast paths: ASCII cmap bypass, transient fallback CTRun reuse and certified sub-slicing, reused CFStringTokenizer, cached attribute and option dictionaries, batched overhang queries, and coalesced script fallback."],
   [833, "Add kCFStringTokenizerUnitLineBreak, coalesced OpenType fallback shaping, hyphen/kana/base-barrier certification in certify/tables.rs, and synchronous exact-text preparation fast paths (LLP 1186.003)."],
   [1496, "Generalize fast line paint to multi-run LTR and pure-RTL, accelerate glyphless walk and LineJob scanning, add bounded single-scalar and certified word shaping caches with script-wide cmap coalescing, and add W1 differential checks (LLP 1186.003)."],
+  [930, "Add exact-text-android shaper crate and raw JNI bridge, weighted CoreText emphasized faces and reset_session_caches, and no_std exact-text-balance support (P12, W1, LLP 1186.003)."],
 ]
 
 [[piece]]

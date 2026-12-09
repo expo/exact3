@@ -22,6 +22,8 @@ struct Face {
 
 pub struct Fonts {
     faces: Vec<Face>,
+    /// Lazily interned system emphasized (bold, weight >= 600) face index.
+    emphasized_face: Option<u32>,
     sized: HashMap<FontId, CtFont>,
     /// Cached Core Text attribute dictionaries keyed by `(FontId, Lang)`.
     attrs_cache: HashMap<(FontId, Lang), CfDictionary>,
@@ -51,6 +53,7 @@ impl Fonts {
                 cmap: None,
                 ascii_cmap: None,
             }],
+            emphasized_face: None,
             sized: HashMap::new(),
             attrs_cache: HashMap::new(),
             metrics_cache: HashMap::new(),
@@ -89,12 +92,62 @@ impl Fonts {
     pub fn font(&mut self, id: FontId) -> &CtFont {
         self.font_and_lang(id, Lang(0)).0
     }
+    /// Resolves a requested `(font, size, weight)` to a sized `FontId`, mapping
+    /// system bold weights (`font == FontId(0)` and `weight >= 600`) to Apple's
+    /// emphasized system UI font while preserving regular faces untouched.
+    pub(crate) fn resolve_font(&mut self, base: FontId, size: f32, weight: u16) -> FontId {
+        if base.0 == 0 && weight >= 600 {
+            let face_idx = if let Some(idx) = self.emphasized_face {
+                idx
+            } else {
+                let font = CtFont::system_emphasized(16.);
+                let name = font.postscript_name();
+                let idx = if let Some(i) = self.faces.iter().position(|f| f.name == name) {
+                    i as u32
+                } else {
+                    self.push(name, font).0
+                };
+                self.emphasized_face = Some(idx);
+                idx
+            };
+            return FontId(face_idx).at_size(size);
+        }
+        base.at_size(size)
+    }
+    /// Clears cached sized handles, attribute dictionaries, and metrics on host
+    /// typography environment changes (Dynamic Type, Bold Text, locale, fonts).
+    pub(crate) fn clear_environment_caches(&mut self) {
+        self.sized.clear();
+        self.attrs_cache.clear();
+        self.metrics_cache.clear();
+        self.met.clear();
+        let sys = CtFont::system(16.);
+        if let Some(f0) = self.faces.first_mut() {
+            f0.name = sys.postscript_name();
+            f0.font = sys;
+            f0.cert = None;
+            f0.cmap = None;
+            f0.ascii_cmap = None;
+        }
+        if let Some(emp_idx) = self.emphasized_face {
+            if let Some(fe) = self.faces.get_mut(emp_idx as usize) {
+                let emp = CtFont::system_emphasized(16.);
+                fe.name = emp.postscript_name();
+                fe.font = emp;
+                fe.cert = None;
+                fe.cmap = None;
+                fe.ascii_cmap = None;
+            }
+        }
+    }
     /// A face at its size and a language's tag, for one attributed string.
     pub(crate) fn font_and_lang(&mut self, id: FontId, lang: Lang) -> (&CtFont, Option<&CfString>) {
         if !self.sized.contains_key(&id) {
             let size = f64::from(id.size());
             let sized = if id.0 == 0 {
                 CtFont::system(size)
+            } else if self.emphasized_face == Some(id.0) {
+                CtFont::system_emphasized(size)
             } else {
                 self.faces[id.0 as usize].font.sized(size)
             };

@@ -339,6 +339,10 @@ pub fn value_in(
             .iter()
             .position(|&word| word == s)
             .map(|i| V::Keyword(i as u16)),
+        (P::TEXT_WRAP_STYLE, Literal::Str(s)) => ["auto", "balance"]
+            .iter()
+            .position(|&word| word == s)
+            .map(|i| V::Keyword(i as u16)),
         _ => None,
     }
 }

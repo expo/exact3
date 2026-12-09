@@ -370,6 +370,10 @@ pub(super) fn measure_points(
                 },
                 overflow_wrap: exact_kernel::OverflowWrap::from_wire(r.typography.overflow_wrap)
                     .unwrap_or_default(),
+                text_wrap_style: exact_kernel::TextWrapStyle::from_wire(
+                    r.typography.text_wrap_style,
+                )
+                .unwrap_or_default(),
                 hyphens,
                 white_space: field_white_space(
                     r.field,
@@ -509,6 +513,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     #[cfg(exact_tier2_text)]
     pub fn tier2_host_handle(&self) -> Option<&dyn core::any::Any> {
         self.tier2_host_handle.as_deref()
+    }
+
+    pub fn set_layout_env_revision(&mut self, rev: u64) {
+        if let Some(session) = self.session.as_mut() {
+            session.set_layout_env_revision(rev);
+        }
     }
 
     /// The work counted at the loops that can grow with a table: zero in a release build

@@ -1,6 +1,7 @@
 // Tier-2 inline text vertical slice (LLP 1186.003 D4): exact-text breaking +
-// session-local CoreText shaping + CTFontDrawGlyphs rendering across 9 scripts
-// with live width reflow.
+// text-wrap: balance + session-local CoreText shaping (regular & bold) +
+// EXGL v2 interactive hit-testing, selection/copy, VoiceOver, and CTFontDrawGlyphs
+// rendering across 9 scripts with live width reflow.
 component Tier2Text
   state colWidth = 280
   action setNarrow
@@ -15,7 +16,7 @@ component Tier2Text
         column height=96
         column width="100%" padding=14 gap=6 background-color="#ffffff" border-radius=14
           text "Tier-2 Contract Slice" font-size=20 font-weight=700 color="#111111"
-          text `Contract → CoreLayout → exact-text · ${colWidth} pt` font-size=12 color="#555555"
+          text `Contract → CoreLayout → exact-text · ${colWidth} pt · Long-press text to select & copy` font-size=12 color="#555555"
           row gap=8 padding=4
             button appearance="none" press=setNarrow background-color=(colWidth == 190 ? "#007aff" : "#e5e5ea") border-radius=8 padding=8
               text "190 pt" font-size=13 font-weight=600 color=(colWidth == 190 ? "#ffffff" : "#111111")
@@ -24,6 +25,9 @@ component Tier2Text
             button appearance="none" press=setWide background-color=(colWidth == 330 ? "#007aff" : "#e5e5ea") border-radius=8 padding=8
               text "330 pt" font-size=13 font-weight=600 color=(colWidth == 330 ? "#ffffff" : "#111111")
         column width=colWidth padding=14 gap=10 background-color="#ffffff" border-radius=14
+          text "TEXT-WRAP: BALANCE VS AUTO" font-size=11 font-weight=700 color="#007aff"
+          text "Balanced headlines eliminate lonely orphan words across responsive widths." font-size=17 font-weight=700 text-wrap="balance" color="#111111"
+          text "Balanced headlines eliminate lonely orphan words across responsive widths." font-size=17 font-weight=700 text-wrap="auto" color="#8e8e93"
           text "LATIN" font-size=11 font-weight=700 color="#007aff"
           text "Efficient typography shapes each paragraph once through Core Text and reflows across widths in pure Rust without re-shaping." font-size=15 color="#1c1c1e"
           text "JAPANESE (日本語)" font-size=11 font-weight=700 color="#007aff"

@@ -139,3 +139,23 @@ impl CoreLayoutDriver {
         out
     }
 }
+
+pub(crate) struct FlushMarks(
+    pub(crate) exact_layout::NodeMarks,
+    pub(crate) exact_layout::FragmentArena,
+);
+impl Drop for FlushMarks {
+    fn drop(&mut self) {
+        self.0.reclaim(&self.1);
+    }
+}
+
+pub(crate) struct Receipts(
+    pub(crate) alloc::vec::Vec<(exact_layout::NodeKey, bool, exact_layout::LayoutReceipt)>,
+    pub(crate) exact_layout::FragmentArena,
+);
+impl Drop for Receipts {
+    fn drop(&mut self) {
+        self.1.retire_values(core::mem::take(&mut self.0));
+    }
+}

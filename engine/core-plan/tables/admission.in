@@ -199,6 +199,7 @@ admission! {
         ("style.text_decoration_line", Style(P::TEXT_DECORATION)),
         ("style.overflow_wrap", Style(P::OVERFLOW_WRAP)),
         ("style.hyphens", Style(P::HYPHENS)),
+        ("style.text_wrap_style", Style(P::TEXT_WRAP_STYLE)),
         ("style.corner_shape", Metadata),
         ("style.position_area", Metadata),
         ("style.touch_action", Metadata),

@@ -237,6 +237,20 @@ impl CoreSession {
     pub fn glyph_lines(&self, id: SlotId) -> Option<alloc::string::String> {
         self.layout_links.driver.as_deref()?.glyph_lines(id)
     }
+    /// Advance the layout driver's host environment revision (Dynamic Type / Bold
+    /// Text / locale / registered fonts) so cached paragraphs re-shape on next flush.
+    pub fn set_layout_env_revision(&mut self, rev: u64) {
+        if let Some(driver) = self.layout_links.driver.as_deref_mut() {
+            driver.set_env_revision(rev);
+        }
+    }
+    /// Exact shrink-wrap width (in 1/64 px) for a Tier-2 text slot (`LLP 1186.004` D4).
+    pub fn tight_text_width(&mut self, id: SlotId, max_width: i32, precision: i32) -> Option<i32> {
+        self.layout_links
+            .driver
+            .as_deref_mut()?
+            .tight_text_width(id, max_width, precision)
+    }
     pub(crate) fn flush_layout(&mut self) -> Result<(), CoreFault> {
         self.layout
             .flush(&mut self.scratch.journal, &mut self.layout_links)

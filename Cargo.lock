@@ -1464,6 +1464,8 @@ dependencies = [
  "exact-layout-flex",
  "exact-layout-grid",
  "exact-plan",
+ "exact-text",
+ "exact-text-balance",
  "libc",
 ]
 
@@ -3215,6 +3217,14 @@ dependencies = [
  "exact-layout",
  "exact-text-tables",
  "libm",
+]
+
+[[package]]
+name = "exact-text-android"
+version = "0.1.0"
+dependencies = [
+ "exact-layout",
+ "exact-text",
 ]
 
 [[package]]

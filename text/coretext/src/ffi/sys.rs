@@ -47,6 +47,7 @@ pub const kCFNumberSInt8Type: CFIndex = 1;
 pub const kCFStringEncodingUTF8: u32 = 0x0800_0100;
 pub const kCFStringTokenizerUnitLineBreak: usize = 3;
 pub const kCTFontUIFontSystem: u32 = 2;
+pub const kCTFontUIFontEmphasizedSystem: u32 = 3;
 pub const kCTParagraphStyleSpecifierTabStops: u32 = 4;
 pub const kCTParagraphStyleSpecifierDefaultTabInterval: u32 = 5;
 pub const kCTParagraphStyleSpecifierBaseWritingDirection: u32 = 13;

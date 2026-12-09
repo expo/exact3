@@ -11,6 +11,8 @@ exact-layout = { path = "../../layout/api" }
 exact-layout-block = { path = "../../layout/block" }
 exact-layout-flex = { path = "../../layout/flex" }
 exact-layout-grid = { path = "../../layout/grid" }
+exact-text = { path = "../../text/engine" }
+exact-text-balance = { path = "../../text/balance" }
 
 [dev-dependencies]
 contract = { path = "../../contract/cli" }

@@ -507,14 +507,18 @@ impl super::CoreLayoutDriver {
             }
         }
         if let Some((key, style, text)) = rebuild {
-            self.save_meta(id);
-            let (leaf, cell) = self.make_leaf(id, kind, &style, &text);
-            self.job.txn_set_leaf(key, Some(leaf));
-            self.nodes
-                .find_mut(&super::slot_key(id))
-                .unwrap()
-                .first_line = Some(cell);
-            self.releafed.push(id);
+            if self.is_tier2_text(kind) {
+                self.sync_inline_text_runs(id, key, kind, &style, &text);
+            } else {
+                self.save_meta(id);
+                let (leaf, cell) = self.make_leaf(id, kind, &style, &text);
+                self.job.txn_set_leaf(key, Some(leaf));
+                self.nodes
+                    .find_mut(&super::slot_key(id))
+                    .unwrap()
+                    .first_line = Some(cell);
+                self.releafed.push(id);
+            }
         }
         Ok(())
     }
@@ -619,14 +623,18 @@ impl super::CoreLayoutDriver {
             }
         }
         if let Some((key, style, text)) = rebuild {
-            self.save_meta(id);
-            let (leaf, cell) = self.make_leaf(id, kind, &style, &text);
-            self.job.txn_set_leaf(key, Some(leaf));
-            self.nodes
-                .find_mut(&super::slot_key(id))
-                .unwrap()
-                .first_line = Some(cell);
-            self.releafed.push(id);
+            if self.is_tier2_text(kind) {
+                self.sync_inline_text_runs(id, key, kind, &style, &text);
+            } else {
+                self.save_meta(id);
+                let (leaf, cell) = self.make_leaf(id, kind, &style, &text);
+                self.job.txn_set_leaf(key, Some(leaf));
+                self.nodes
+                    .find_mut(&super::slot_key(id))
+                    .unwrap()
+                    .first_line = Some(cell);
+                self.releafed.push(id);
+            }
         }
         Ok(())
     }

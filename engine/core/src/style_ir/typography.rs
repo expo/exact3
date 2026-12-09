@@ -15,6 +15,8 @@ pub struct TypographyRows {
     pub overflow_wrap: u8,
     /// `0` = unset (`manual`), otherwise `1 + Hyphens` wire ordinal (`1=none, 2=manual, 3=auto`).
     pub hyphens: u8,
+    /// `0` = `auto`, `1` = `balance` (CSS Text 4 `text-wrap-style`).
+    pub text_wrap_style: u8,
 }
 
 impl ComputedStyle {
@@ -60,6 +62,7 @@ impl ComputedStyle {
                 (P::TEXT_OVERFLOW, Some(V::Keyword(n))) => rows.overflow = n as u8,
                 (P::OVERFLOW_WRAP, Some(V::Keyword(n))) => rows.overflow_wrap = n as u8,
                 (P::HYPHENS, Some(V::Keyword(n))) => rows.hyphens = n as u8 + 1,
+                (P::TEXT_WRAP_STYLE, Some(V::Keyword(n))) => rows.text_wrap_style = n as u8,
                 _ => continue,
             }
         }
@@ -92,6 +95,7 @@ impl ComputedStyle {
             P::WHITE_SPACE,
             P::OVERFLOW_WRAP,
             P::HYPHENS,
+            P::TEXT_WRAP_STYLE,
         ]
         .iter()
         .any(|&p| self.extension(p) != other.extension(p))
@@ -107,6 +111,7 @@ impl ComputedStyle {
             P::WHITE_SPACE,
             P::OVERFLOW_WRAP,
             P::HYPHENS,
+            P::TEXT_WRAP_STYLE,
         ] {
             if let Some(value) = parent.extension(p).filter(|_| self.extension(p).is_none()) {
                 self.set_extension(p, value)?;
