@@ -12,7 +12,12 @@ fn root() -> PathBuf {
 fn root_style_choices() {
     let source = include_str!("root-styles.contract");
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("app.json"), std::fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", ""))
+    std::fs::write(
+        dir.path().join("app.json"),
+        std::fs::read_to_string(root().join("apps/hello/app.json"))
+            .unwrap()
+            .replace("  \"contractEdition\": \"slate-1\",\n", ""),
+    )
     .unwrap();
     std::fs::write(dir.path().join("app.contract"), source).unwrap();
     let result = exact_static_web::build(&exact_static_web::Build {
@@ -75,7 +80,12 @@ fn root_style_choices() {
 fn seeded_style_alternative_is_checked_before_publication() {
     for replacement in ["\"not-a-colour\"", "`${step}`"] {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("app.json"), std::fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", ""))
+        std::fs::write(
+            dir.path().join("app.json"),
+            std::fs::read_to_string(root().join("apps/hello/app.json"))
+                .unwrap()
+                .replace("  \"contractEdition\": \"slate-1\",\n", ""),
+        )
         .unwrap();
         std::fs::write(
             dir.path().join("app.contract"),
@@ -104,7 +114,12 @@ fn seeded_style_alternative_is_checked_before_publication() {
 #[test]
 fn root_document_head_cases() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("app.json"), std::fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", ""))
+    std::fs::write(
+        dir.path().join("app.json"),
+        std::fs::read_to_string(root().join("apps/hello/app.json"))
+            .unwrap()
+            .replace("  \"contractEdition\": \"slate-1\",\n", ""),
+    )
     .unwrap();
     std::fs::write(
         dir.path().join("app.contract"),
@@ -242,7 +257,12 @@ fn root_document_head_cases() {
 fn root_table_scope_cases() {
     for scope in ["col", "row"] {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("app.json"), std::fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", ""))
+        std::fs::write(
+            dir.path().join("app.json"),
+            std::fs::read_to_string(root().join("apps/hello/app.json"))
+                .unwrap()
+                .replace("  \"contractEdition\": \"slate-1\",\n", ""),
+        )
         .unwrap();
         std::fs::write(dir.path().join("app.contract"),format!("component Scope\n  view\n    table\n      tbody\n        tr\n          th scope=\"{scope}\"\n            text \"Header\"\n")).unwrap();
         let result = exact_static_web::build(&exact_static_web::Build {
@@ -266,7 +286,12 @@ fn root_table_scope_cases() {
 #[test]
 fn root_table_caption_is_native_markup() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("app.json"), std::fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", ""))
+    std::fs::write(
+        dir.path().join("app.json"),
+        std::fs::read_to_string(root().join("apps/hello/app.json"))
+            .unwrap()
+            .replace("  \"contractEdition\": \"slate-1\",\n", ""),
+    )
     .unwrap();
     std::fs::write(dir.path().join("app.contract"),"component Table\n  view\n    table\n      caption\n        text \"Table caption\"\n      tbody\n        tr\n          td\n            text \"Cell\"\n").unwrap();
     let out = dir.path().join("site");
@@ -293,7 +318,12 @@ fn root_table_caption_is_native_markup() {
 #[test]
 fn standalone_viewport_publishes_the_root_interactive_widget_policy() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("app.json"), std::fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", ""))
+    std::fs::write(
+        dir.path().join("app.json"),
+        std::fs::read_to_string(root().join("apps/hello/app.json"))
+            .unwrap()
+            .replace("  \"contractEdition\": \"slate-1\",\n", ""),
+    )
     .unwrap();
     let source = dir.path().join("app.contract");
     let write = |policy| {
@@ -338,7 +368,12 @@ fn standalone_viewport_publishes_the_root_interactive_widget_policy() {
 fn seeded_unsupported_head_fields_refuse_publication_in_mounted_and_unmounted_arms() {
     for guard in ["true", "false"] {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("app.json"), std::fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", ""))
+        std::fs::write(
+            dir.path().join("app.json"),
+            std::fs::read_to_string(root().join("apps/hello/app.json"))
+                .unwrap()
+                .replace("  \"contractEdition\": \"slate-1\",\n", ""),
+        )
         .unwrap();
         std::fs::write(dir.path().join("app.contract"), format!("component App\n  state visible = {guard}\n  action flip\n    visible = not visible\n  view\n    column\n      head title=\"Valid\" description=\"Metadata\" status=503\n      button press=flip\n        text \"Flip\"\n      if visible\n        head interactive-widget=\"resizes-content\"\n")).unwrap();
         let out = dir.path().join("site");

@@ -4,7 +4,12 @@ fn root() -> PathBuf {
 }
 fn fixture() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("app.json"), std::fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", ""))
+    std::fs::write(
+        dir.path().join("app.json"),
+        std::fs::read_to_string(root().join("apps/hello/app.json"))
+            .unwrap()
+            .replace("  \"contractEdition\": \"slate-1\",\n", ""),
+    )
     .unwrap();
     std::fs::write(dir.path().join("app.contract"),"component Asset\n  view\n    image \"assets/picture.svg\" alt=\"Picture\" width=16 height=16\n").unwrap();
     std::fs::create_dir(dir.path().join("assets")).unwrap();

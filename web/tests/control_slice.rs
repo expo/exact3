@@ -6,7 +6,8 @@ fn publish(name: &str, source: &str) -> Vec<String> {
         let temp = tempfile::tempdir().unwrap();
         fs::write(
             temp.path().join("app.json"),
-            include_str!("../../apps/hello/app.json").replace("  \"contractEdition\": \"slate-1\",\n", ""),
+            include_str!("../../apps/hello/app.json")
+                .replace("  \"contractEdition\": \"slate-1\",\n", ""),
         )
         .unwrap();
         fs::write(temp.path().join("app.contract"), source).unwrap();

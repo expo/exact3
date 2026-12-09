@@ -114,7 +114,8 @@ fn app(path: &Path) -> std::path::PathBuf {
     std::fs::create_dir(&app).unwrap();
     std::fs::write(
         app.join("app.json"),
-        include_str!("../../apps/hello/app.json").replace("  \"contractEdition\": \"slate-1\",\n", ""),
+        include_str!("../../apps/hello/app.json")
+            .replace("  \"contractEdition\": \"slate-1\",\n", ""),
     )
     .unwrap();
     app

@@ -5,7 +5,12 @@ fn root() -> PathBuf {
 #[test]
 fn independent_route_roots_share_the_existing_transaction() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("app.json"), std::fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", ""))
+    std::fs::write(
+        dir.path().join("app.json"),
+        std::fs::read_to_string(root().join("apps/hello/app.json"))
+            .unwrap()
+            .replace("  \"contractEdition\": \"slate-1\",\n", ""),
+    )
     .unwrap();
     std::fs::write(
         dir.path().join("app.contract"),

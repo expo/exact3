@@ -35,7 +35,13 @@ pub(super) fn resident_change_only_field_commits_on_blur() {
     let out = root().join(format!("target/resident-change-{}", std::process::id()));
     let app = out.join("app");
     fs::create_dir_all(&app).unwrap();
-    fs::write(app.join("app.json"), fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", "")).unwrap();
+    fs::write(
+        app.join("app.json"),
+        fs::read_to_string(root().join("apps/hello/app.json"))
+            .unwrap()
+            .replace("  \"contractEdition\": \"slate-1\",\n", ""),
+    )
+    .unwrap();
     fs::write(
         app.join("app.contract"),
         r#"component App
@@ -95,7 +101,13 @@ pub(super) fn resident_type_obeys_the_field_policy_before_mutating() {
     let out = root().join(format!("target/resident-policy-{}", std::process::id()));
     let app = out.join("app");
     fs::create_dir_all(&app).unwrap();
-    fs::write(app.join("app.json"), fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", "")).unwrap();
+    fs::write(
+        app.join("app.json"),
+        fs::read_to_string(root().join("apps/hello/app.json"))
+            .unwrap()
+            .replace("  \"contractEdition\": \"slate-1\",\n", ""),
+    )
+    .unwrap();
     fs::write(
         app.join("app.contract"),
         r#"component App
@@ -173,7 +185,13 @@ pub(super) fn resident_type_preserves_readonly_marked_text() {
     ));
     let app = out.join("app");
     fs::create_dir_all(&app).unwrap();
-    fs::write(app.join("app.json"), fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", "")).unwrap();
+    fs::write(
+        app.join("app.json"),
+        fs::read_to_string(root().join("apps/hello/app.json"))
+            .unwrap()
+            .replace("  \"contractEdition\": \"slate-1\",\n", ""),
+    )
+    .unwrap();
     fs::write(
         app.join("app.contract"),
         r#"component App
@@ -620,7 +638,12 @@ fn observe(developer: &str) -> Result<(Value, Vec<Value>), Box<dyn std::error::E
     let scratch = base.join("native-control-observer");
     let source = scratch.join("fixture");
     fs::create_dir_all(&source)?;
-    fs::write(source.join("app.json"), fs::read_to_string(root.join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", ""))?;
+    fs::write(
+        source.join("app.json"),
+        fs::read_to_string(root.join("apps/hello/app.json"))
+            .unwrap()
+            .replace("  \"contractEdition\": \"slate-1\",\n", ""),
+    )?;
     run(
         "bun",
         &strings(&[
@@ -935,7 +958,13 @@ fn unrelated_turns_skip_pending_fields() {
         .unwrap_or_else(|| repo.join("target"));
     let source = base.join("native-control-work");
     fs::create_dir_all(&source).unwrap();
-    fs::write(source.join("app.json"), fs::read_to_string(repo.join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", "")).unwrap();
+    fs::write(
+        source.join("app.json"),
+        fs::read_to_string(repo.join("apps/hello/app.json"))
+            .unwrap()
+            .replace("  \"contractEdition\": \"slate-1\",\n", ""),
+    )
+    .unwrap();
     build::prebuild(true).unwrap();
     let steps = [
         json!({"probe-field-writes":"yes", "compose-undelivered":"marked", "press":"Replace"}),

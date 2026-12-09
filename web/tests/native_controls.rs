@@ -12,7 +12,8 @@ fn publish_one(name: &str, source: &str, development: bool) -> String {
     let temp = tempfile::tempdir().unwrap();
     fs::write(
         temp.path().join("app.json"),
-        include_str!("../../apps/hello/app.json").replace("  \"contractEdition\": \"slate-1\",\n", ""),
+        include_str!("../../apps/hello/app.json")
+            .replace("  \"contractEdition\": \"slate-1\",\n", ""),
     )
     .unwrap();
     fs::write(temp.path().join("app.contract"), source).unwrap();
@@ -456,7 +457,8 @@ fn formatted_time_keeps_a_named_clock_refusal() {
         let temp = tempfile::tempdir().unwrap();
         fs::write(
             temp.path().join("app.json"),
-            include_str!("../../apps/hello/app.json").replace("  \"contractEdition\": \"slate-1\",\n", ""),
+            include_str!("../../apps/hello/app.json")
+                .replace("  \"contractEdition\": \"slate-1\",\n", ""),
         )
         .unwrap();
         fs::write(
@@ -548,7 +550,8 @@ fn every_native_control_requires_a_name() {
         let temp = tempfile::tempdir().unwrap();
         fs::write(
             temp.path().join("app.json"),
-            include_str!("../../apps/hello/app.json").replace("  \"contractEdition\": \"slate-1\",\n", ""),
+            include_str!("../../apps/hello/app.json")
+                .replace("  \"contractEdition\": \"slate-1\",\n", ""),
         )
         .unwrap();
         fs::write(
@@ -580,7 +583,8 @@ fn readonly_on_nontext_controls_refuses_instead_of_emitting_an_inert_attribute()
         let temp = tempfile::tempdir().unwrap();
         fs::write(
             temp.path().join("app.json"),
-            include_str!("../../apps/hello/app.json").replace("  \"contractEdition\": \"slate-1\",\n", ""),
+            include_str!("../../apps/hello/app.json")
+                .replace("  \"contractEdition\": \"slate-1\",\n", ""),
         )
         .unwrap();
         fs::write(temp.path().join("app.contract"),format!("component App\n  view\n    input type=\"{kind}\" readonly=true aria-label=\"Control\"\n")).unwrap();
@@ -648,7 +652,8 @@ fn unbuilt_native_control_kinds_keep_actionable_refusals() {
         let temp = tempfile::tempdir().unwrap();
         fs::write(
             temp.path().join("app.json"),
-            include_str!("../../apps/hello/app.json").replace("  \"contractEdition\": \"slate-1\",\n", ""),
+            include_str!("../../apps/hello/app.json")
+                .replace("  \"contractEdition\": \"slate-1\",\n", ""),
         )
         .unwrap();
         fs::write(
@@ -692,7 +697,8 @@ fn compiler_form_boundaries_remain_explicit() {
         let temp = tempfile::tempdir().unwrap();
         fs::write(
             temp.path().join("app.json"),
-            include_str!("../../apps/hello/app.json").replace("  \"contractEdition\": \"slate-1\",\n", ""),
+            include_str!("../../apps/hello/app.json")
+                .replace("  \"contractEdition\": \"slate-1\",\n", ""),
         )
         .unwrap();
         fs::write(
@@ -1012,7 +1018,8 @@ fn textarea_submit_remains_a_named_platform_refusal() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
         dir.path().join("app.json"),
-        include_str!("../../apps/hello/app.json").replace("  \"contractEdition\": \"slate-1\",\n", ""),
+        include_str!("../../apps/hello/app.json")
+            .replace("  \"contractEdition\": \"slate-1\",\n", ""),
     )
     .unwrap();
     fs::write(dir.path().join("app.contract"), "component App\n  state n = 0\n  action save\n    n = n\n  view\n    textarea value=\"Initial\" submit=save aria-label=\"Draft\"\n").unwrap();

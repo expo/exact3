@@ -47,7 +47,12 @@ fn resident_plain_refusals_keep_their_failure_classes_and_text() {
         std::process::id()
     ));
     fs::create_dir_all(&app).unwrap();
-    fs::write(app.join("app.json"), fs::read_to_string(crate::root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", ""))
+    fs::write(
+        app.join("app.json"),
+        fs::read_to_string(crate::root().join("apps/hello/app.json"))
+            .unwrap()
+            .replace("  \"contractEdition\": \"slate-1\",\n", ""),
+    )
     .unwrap();
     fs::write(
         app.join("app.contract"),

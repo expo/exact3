@@ -153,7 +153,12 @@ fn resident_keyboard_return_uses_the_stamped_plan() -> Result<()> {
         fs::create_dir_all(&directory).unwrap();
         let source = directory.join("app.contract");
         fs::write(&source, fixture).unwrap();
-        fs::write(directory.join("app.json"), fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", ""))
+        fs::write(
+            directory.join("app.json"),
+            fs::read_to_string(root().join("apps/hello/app.json"))
+                .unwrap()
+                .replace("  \"contractEdition\": \"slate-1\",\n", ""),
+        )
         .unwrap();
         let product =
             build::build_resident_from(session, &out.join(session).join("publication"), &source)?;

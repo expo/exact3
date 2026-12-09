@@ -1097,15 +1097,7 @@ path = "contract/slate"
 check = "cargo test -p contract-slate"
 seeded = "cargo test -p contract-slate sequential_ssa_handler_verified_by_independent_hir_lean_oracle_and_seeded_bug"
 interface = "contract/hir-api/src/lib.rs"
-ceiling = 7500
-grow = [
-  [2505, "Add canonical Slate v1 grammar, table-driven props, formatter, strict semantic checks, and W1 tests (LLP 1229.001 S0-S3)."],
-  [350, "Extend Slate v1 parser, AST, and presentation props table for full-stack apps conversion (LLP 1229.001, LLP 1229.004 Wave 4)."],
-  [282, "Fix direct-PIC method lowering, direct StoreSlot fast path, Each/When frame binding, fixed tag props/styles, GraphQL source parsing, and ternary formatter spacing (LLP 1229.001, LLP 1229.004 Wave 4b)."],
-  [2481, "Add token-aware interpolation parser, safe-i53 literal and cap checks, sound HIR load/send/record/branch/color/start/capability checking, multi-arm match and WithContext direct-PIC lowering, and token-equivalence formatter oracle (LLP 1229.005 Slice B)."],
-  [1407, "Add lossless CST trivia sink, recovering parser, AST-verified token-stream formatter (ast_eq.rs), typed SlateFix/ByteEdit catalog, parsed PreviewDecl AST, and fail-closed E003/H030 direct-PIC checks (LLP 1230.000, LLP 1230.001)."],
-  [740, "Account for contract/slate/src/ast_eq.rs AST-equivalence gate and width/height style precedence fix in contract/slate piece ceiling (LLP 1230.000)."],
-]
+ceiling = 15265
 
 [[piece]]
 path = "contract/validate"
@@ -1303,13 +1295,7 @@ path = "plan/src/v7"
 check = "cargo test -p exact-plan"
 seeded = "cargo test -p exact-plan --test llp1229_003_security"
 interface = "plan/src/v7/verify.rs"
-ceiling = 7500
-grow = [
-  [222, "Add shared no_std i53/Float/IEEE-round/strict-UTF16 numeric module and branded CanonicalKey::IntId in plan/src/v7 (LLP 1229.001 D3)."],
-  [43, "Add exact integer beat_after_ms and unified beat_after_phase timer helpers in plan/src/v7/numeric.rs (LLP 1229.002 D2.4)."],
-  [16, "Refuse non-finite Float literals and preserve CfgExpr next_pc spans in plan/src/v7/cfg_fold.rs (P13, LLP 1229.004 D1.1)."],
-  [293, "Add Format-7 optional Slate side tables (mutation_policies, load_settlements, persist_keys, mount_hooks), phase/comparison opcodes, and verifier rules in plan/src/v7/slate_tables.rs (LLP 1229.005 D2.4)."],
-]
+ceiling = 8074
 
 [[piece]]
 path = "game/mesh-gen"

@@ -114,8 +114,13 @@ fn hello_device_links_no_request_or_transport() -> Result<()> {
 
     let out = root().join("target/request-ratchet/request-seed");
     std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-    std::fs::write(out.join("app.json"), std::fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", ""))
-        .map_err(|e| e.to_string())?;
+    std::fs::write(
+        out.join("app.json"),
+        std::fs::read_to_string(root().join("apps/hello/app.json"))
+            .unwrap()
+            .replace("  \"contractEdition\": \"slate-1\",\n", ""),
+    )
+    .map_err(|e| e.to_string())?;
     let source = out.join("app.contract");
     std::fs::write(
         &source,

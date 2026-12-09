@@ -87,7 +87,8 @@ fn publish_witness(source: &str, output: &Path, development: bool) {
     let app = tempfile::tempdir().unwrap();
     std::fs::write(
         app.path().join("app.json"),
-        include_str!("../../apps/hello/app.json").replace("  \"contractEdition\": \"slate-1\",\n", ""),
+        include_str!("../../apps/hello/app.json")
+            .replace("  \"contractEdition\": \"slate-1\",\n", ""),
     )
     .unwrap();
     std::fs::write(app.path().join("app.contract"), source).unwrap();

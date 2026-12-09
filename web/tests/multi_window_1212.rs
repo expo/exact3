@@ -7,7 +7,12 @@ use std::path::PathBuf;
 fn build_site(name: &str, src: &str) -> (tempfile::TempDir, String) {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-    std::fs::write(dir.path().join("app.json"), std::fs::read_to_string(root.join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", ""))
+    std::fs::write(
+        dir.path().join("app.json"),
+        std::fs::read_to_string(root.join("apps/hello/app.json"))
+            .unwrap()
+            .replace("  \"contractEdition\": \"slate-1\",\n", ""),
+    )
     .expect("copy app.json");
     std::fs::write(dir.path().join("app.contract"), src).expect("write contract");
     let out = dir.path().join("dist");
@@ -504,7 +509,12 @@ component NotFound
     let build_embed_site = |embed: exact_static_web::EmbedBuild| {
         let dir = tempfile::tempdir().expect("tempdir");
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-        std::fs::write(dir.path().join("app.json"), std::fs::read_to_string(root.join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", ""))
+        std::fs::write(
+            dir.path().join("app.json"),
+            std::fs::read_to_string(root.join("apps/hello/app.json"))
+                .unwrap()
+                .replace("  \"contractEdition\": \"slate-1\",\n", ""),
+        )
         .expect("copy app.json");
         std::fs::write(dir.path().join("app.contract"), split_app).expect("write contract");
         let out = dir.path().join("dist");

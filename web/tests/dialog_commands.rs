@@ -27,7 +27,8 @@ fn a_refused_modal_command_names_the_called_actions_file() {
     std::fs::create_dir(&app).unwrap();
     std::fs::write(
         app.join("app.json"),
-        include_str!("../../apps/hello/app.json").replace("  \"contractEdition\": \"slate-1\",\n", ""),
+        include_str!("../../apps/hello/app.json")
+            .replace("  \"contractEdition\": \"slate-1\",\n", ""),
     )
     .unwrap();
     std::fs::write(

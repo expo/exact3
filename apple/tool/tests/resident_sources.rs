@@ -42,7 +42,13 @@ fn prebuilt_apps_share_code_and_refresh_their_plan() {
     }
     let outside = out.join("outside");
     std::fs::create_dir_all(&outside).unwrap();
-    std::fs::write(outside.join("app.json"), std::fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", "")).unwrap();
+    std::fs::write(
+        outside.join("app.json"),
+        std::fs::read_to_string(root().join("apps/hello/app.json"))
+            .unwrap()
+            .replace("  \"contractEdition\": \"slate-1\",\n", ""),
+    )
+    .unwrap();
     for text in ["First outside plan", "Edited outside plan"] {
         std::fs::write(
             outside.join("app.contract"),

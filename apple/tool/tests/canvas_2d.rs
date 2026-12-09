@@ -242,8 +242,13 @@ fn unsupported_canvases_are_named_before_bundle_assembly() -> Result<()> {
     let folder = root().join("target/lane/canvas-admission");
     fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
     let source = folder.join("app.contract");
-    fs::write(folder.join("app.json"), fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", ""))
-        .map_err(|error| error.to_string())?;
+    fs::write(
+        folder.join("app.json"),
+        fs::read_to_string(root().join("apps/hello/app.json"))
+            .unwrap()
+            .replace("  \"contractEdition\": \"slate-1\",\n", ""),
+    )
+    .map_err(|error| error.to_string())?;
     fs::write(
         &source,
         r#"component Fixture

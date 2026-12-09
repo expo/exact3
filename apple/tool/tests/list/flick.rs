@@ -40,8 +40,13 @@ fn prepare(out: &Path) -> Result<()> {
     for file in ["app.contract", "Observe.swift"] {
         fs::copy(fixture.join(file), out.join(file)).map_err(|e| e.to_string())?;
     }
-    fs::write(out.join("app.json"), fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", ""))
-        .map_err(|e| e.to_string())?;
+    fs::write(
+        out.join("app.json"),
+        fs::read_to_string(root().join("apps/hello/app.json"))
+            .unwrap()
+            .replace("  \"contractEdition\": \"slate-1\",\n", ""),
+    )
+    .map_err(|e| e.to_string())?;
     fs::copy(fixture.join("Info.plist"), collection.join("Info.plist"))
         .map_err(|e| e.to_string())?;
     let sdk = run(

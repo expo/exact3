@@ -26,8 +26,13 @@ fn dialog_product_list_reaches_its_end_in_uikit() -> Result<()> {
         scratch.join("Observe.swift"),
     )
     .map_err(|e| e.to_string())?;
-    fs::write(scratch.join("app.json"), fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", ""))
-        .map_err(|e| e.to_string())?;
+    fs::write(
+        scratch.join("app.json"),
+        fs::read_to_string(root().join("apps/hello/app.json"))
+            .unwrap()
+            .replace("  \"contractEdition\": \"slate-1\",\n", ""),
+    )
+    .map_err(|e| e.to_string())?;
     let source = scratch.join("app.contract");
     fs::copy(
         root().join("apple/inputs/scroll_generation.contract"),

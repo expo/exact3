@@ -18,7 +18,13 @@ fn fixture(name: &str, contract: &str) -> PathBuf {
     let dir = root().join("target/navigation-phase").join(name);
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("app.contract"), contract).unwrap();
-    fs::write(dir.join("app.json"), fs::read_to_string(root().join("apps/hello/app.json")).unwrap().replace("  \"contractEdition\": \"slate-1\",\n", "")).unwrap();
+    fs::write(
+        dir.join("app.json"),
+        fs::read_to_string(root().join("apps/hello/app.json"))
+            .unwrap()
+            .replace("  \"contractEdition\": \"slate-1\",\n", ""),
+    )
+    .unwrap();
     dir.join("app.contract")
 }
 
