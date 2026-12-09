@@ -3,14 +3,15 @@ use exact_apple_tool::{
     build::{self, Options},
     root, Result,
 };
+use exact_core_engine::{CoreEngine, HostInputs};
+use exact_engine_api::{Engine, Measurement, Metrics, StyledPlatform, Viewport};
 use exact_kernel::{
     svg::{
         scene::{self, Kind},
         Seg,
     },
-    Kernel, NodeType,
+    NodeType,
 };
-use exact_runner::{DataError, DataSource, Runner};
 use serde_json::{json, Value};
 use std::fs;
 
@@ -74,14 +75,15 @@ fn source(count: usize, dynamic: bool) -> String {
     }
     out
 }
-struct NoData;
-impl DataSource for NoData {
-    fn query(
-        &mut self,
-        name: &str,
-        _: &[exact_plan::Value],
-    ) -> std::result::Result<exact_plan::Value, DataError> {
-        Err(DataError::UnknownSource(name.into()))
+struct Text;
+impl StyledPlatform for Text {
+    fn measure(&self, r: &Measurement<'_>) -> Metrics {
+        let size = r.runs[0].style.font_size;
+        Metrics {
+            width: 40.,
+            height: size,
+            baseline: size,
+        }
     }
 }
 fn oracle(count: usize) -> Vec<Value> {
@@ -94,15 +96,23 @@ fn oracle(count: usize) -> Vec<Value> {
         exact_vector::bake(&plan).is_err(),
         "the reference must execute its conditions"
     );
-    let runner = Runner::boot(
+    let mut engine = CoreEngine::new(
         plan,
-        NoData,
-        Kernel::with_monospace(),
-        Default::default(),
-        "/",
+        1,
+        HostInputs {
+            viewport: Viewport {
+                width: 390.,
+                height: 844.,
+                font: 17.,
+            },
+            platform: Box::new(Text),
+            column: exact_kernel::style::metrics::column(),
+        },
     )
     .unwrap();
-    let kernel = runner.kernel();
+    engine.open("/").unwrap();
+    let snap = engine.style_snapshot().unwrap();
+    let kernel = snap.kernel();
     kernel
         .preorder_where(&kernel.roots(), |ty, _| ty == NodeType::Svg)
         .into_iter()

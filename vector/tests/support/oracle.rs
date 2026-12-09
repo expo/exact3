@@ -1,26 +1,43 @@
+use exact_core_engine::{CoreEngine, HostInputs};
+use exact_engine_api::{Engine, Measurement, Metrics, StyledPlatform, Viewport};
 use exact_kernel::{
     svg::{
         scene::{self, Kind},
         Seg,
     },
-    Kernel, NodeType,
+    NodeType,
 };
-use exact_runner::{DataError, DataSource, Runner};
 use serde_json::{json, Value};
 
-struct NoData;
-impl DataSource for NoData {
-    fn query(&mut self, name: &str, _: &[exact_plan::Value]) -> Result<exact_plan::Value, DataError> {
-        Err(DataError::UnknownSource(name.into()))
+struct Text;
+impl StyledPlatform for Text {
+    fn measure(&self, r: &Measurement<'_>) -> Metrics {
+        let size = r.runs[0].style.font_size;
+        Metrics { width: 40., height: size, baseline: size }
     }
+}
+
+fn boot_snapshot(plan: exact_plan::Plan) -> exact_core_engine::DevStyleSnapshot {
+    let mut engine = CoreEngine::new(
+        plan,
+        1,
+        HostInputs {
+            viewport: Viewport { width: 390., height: 844., font: 17. },
+            platform: Box::new(Text),
+            column: exact_kernel::style::metrics::column(),
+        },
+    )
+    .unwrap();
+    engine.open("/").unwrap();
+    engine.style_snapshot().unwrap()
 }
 
 pub fn oracle(source: &str) -> Vec<Value> {
     let plan = contract::compile(source).unwrap();
     assert!(!plan.regions.is_empty(), "the reference executes conditional regions");
     assert!(exact_vector::bake(&plan).is_err(), "the reference must execute its conditions");
-    let runner = Runner::boot(plan, NoData, Kernel::with_monospace(), Default::default(), "/").unwrap();
-    let kernel = runner.kernel();
+    let snap = boot_snapshot(plan);
+    let kernel = snap.kernel();
     kernel
         .preorder_where(&kernel.roots(), |ty, _| ty == NodeType::Svg)
         .into_iter()
@@ -55,8 +72,8 @@ pub fn oracle(source: &str) -> Vec<Value> {
 #[allow(dead_code)] // The folding differential reads paths only.
 pub fn paint_sites(source: &str) -> Vec<Vec<(u32, u8, String)>> {
     let plan = contract::compile(source).unwrap();
-    let runner = Runner::boot(plan, NoData, Kernel::with_monospace(), Default::default(), "/").unwrap();
-    let kernel = runner.kernel();
+    let snap = boot_snapshot(plan);
+    let kernel = snap.kernel();
     kernel
         .preorder_where(&kernel.roots(), |ty, _| ty == NodeType::Svg)
         .into_iter()
@@ -71,7 +88,7 @@ pub fn paint_sites(source: &str) -> Vec<Vec<(u32, u8, String)>> {
                         (None, Some(stroke)) => (1, stroke),
                         _ => panic!("the fixture binds exactly one paint channel"),
                     };
-                    let site = runner.site_of(item.id).unwrap().0 .0;
+                    let site = snap.view_site(item.id).unwrap().0;
                     rows.push((site, channel, format!("{paint:?}")));
                 }
             });

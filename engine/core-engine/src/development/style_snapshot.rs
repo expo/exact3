@@ -252,6 +252,16 @@ impl DevStyleSnapshot {
         self.viewport_dark
     }
 
+    /// Underlying `exact_kernel::Kernel` for snapshot geometry/SVG inspection.
+    pub fn kernel(&self) -> &Kernel {
+        &self.kernel
+    }
+
+    /// Authored plan `NodesId` for a snapshot `ViewId`.
+    pub fn view_site(&self, view: ViewId) -> Option<NodesId> {
+        self.sites.get(&view).map(|(site, _)| *site)
+    }
+
     /// Map a `CoreEngine` `Node` to its snapshot `exact_kernel::NodeRef`.
     pub fn node(&self, node: Node) -> Option<exact_kernel::NodeRef<'_>> {
         let view = *self.core_to_kernel.get(&node)?;

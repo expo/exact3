@@ -1152,7 +1152,6 @@ dependencies = [
  "exact-op",
  "exact-partition-writer",
  "exact-plan",
- "exact-runner",
  "exact-scene",
  "exact-scene-images",
  "exact-schema",
@@ -2783,10 +2782,11 @@ dependencies = [
 name = "exact-route"
 version = "0.1.0"
 dependencies = [
+ "exact-core-eval",
+ "exact-core-route",
  "exact-kernel",
  "exact-location",
  "exact-plan",
- "exact-runner",
  "serde",
  "serde_json",
 ]
@@ -3529,7 +3529,6 @@ dependencies = [
  "exact-engine-api",
  "exact-kernel",
  "exact-plan",
- "exact-runner",
  "exact-svg-parse",
  "serde",
  "serde_json",

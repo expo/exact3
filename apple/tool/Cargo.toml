@@ -38,9 +38,8 @@ exact-collection-door = { path = "../../engine/api/collections" }
 exact-partition-writer = { path = "../../engine/partition-writer" }
 exact-store-file-host = { path = "../../store/file-host" }
 exact-image-api = { path = "../../engine/api/images" }
-exact-core-engine = { path = "../../engine/core-engine" }
+exact-core-engine = { path = "../../engine/core-engine", features = ["development"] }
 exact-core-layout = { path = "../../engine/core-layout" }
-exact-runner = { path = "../../runner" }
 exact-apple-session = { path = ".." }
 exact-apple-images = { path = "../images" }
 exact-apple-images-shown = { path = "../images-shown" }
