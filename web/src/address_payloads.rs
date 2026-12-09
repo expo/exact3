@@ -188,7 +188,12 @@ pub(super) fn attach(graph: &mut Graph, plan: &Plan) -> Result<(), String> {
                 | Carried::Hover
                 | Carried::Intersection
                 | Carried::Location
-                | Carried::HeightRelease => {}
+                | Carried::HeightRelease
+                | Carried::DetentRelease
+                | Carried::TransformRelease
+                | Carried::TransformGeometry
+                | Carried::PanRelease
+                | Carried::ReorderDrop => {}
             }
         }
     }

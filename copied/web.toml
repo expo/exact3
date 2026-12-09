@@ -81,17 +81,17 @@ warm_exit_status = 0
 status = "The complete retained suites pass without supplemental sources."
 
 [[copy]]
-path = "host/web-js/motion"
+path = "web/motion"
 from = "exact2 9d95ed765:host/web-js/motion"
 oracle = "The optional motion leaf's engine and ABI tests"
-check = "cargo test -p exact-web-js-motion --no-fail-fast"
+check = "cargo test -p exact-web-motion --no-fail-fast"
 gate = true
 budget_ms = 300
 measured_ms = 147
 # Processor readings_ms = [147, 102, 138, 101, 107]
-package = "exact-web-js-motion"
+package = "exact-web-motion"
 warm_wall_seconds = 0.12
-warm_check = "cargo test -p exact-web-js-motion --no-fail-fast"
+warm_check = "cargo test -p exact-web-motion --no-fail-fast"
 warm_exit_status = 0
 status = "The complete retained suites pass without supplemental sources."
 

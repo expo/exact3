@@ -102,6 +102,7 @@ pub(crate) struct Census {
     pub(crate) drawings: crate::drawing::Drawings,
     pub(crate) worlds: crate::world::Worlds,
     pub(crate) modules: crate::modules::Modules,
+    pub(crate) motion: crate::motion::Motion,
     pub(crate) length_stops: crate::bindings::stops::Stops,
     pub(crate) authored_tab_keys: BTreeSet<u32>,
     pub layout_defaults: crate::projection::styles::LayoutDefaults,

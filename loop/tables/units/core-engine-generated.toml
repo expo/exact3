@@ -149,7 +149,7 @@ paths = [
     "host/tui-stub/Cargo.toml",
     "host/web-capabilities/Cargo.toml",
     "host/web-js/Cargo.toml",
-    "host/web-js/motion/Cargo.toml",
+    "web/motion/Cargo.toml",
     "host/web/Cargo.toml",
     "js/admit/Cargo.toml",
     "js/api/Cargo.toml",

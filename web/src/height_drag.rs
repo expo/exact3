@@ -70,6 +70,9 @@ fn shape(plan: &Plan) -> Result<Option<Shape>, Refusal> {
             .iter()
             .any(|id| plan.handler(id).event == EventKind::Heightrelease);
         let property = props::binding(plan, site, PropId::HeightDragFor);
+        if release && property.is_none() && crate::motion::node_has_gesture(plan, site) {
+            continue;
+        }
         let binding = match (release, property) {
             (true, Some(binding)) => binding,
             (false, None) => continue,

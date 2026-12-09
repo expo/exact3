@@ -798,6 +798,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         selected.facts.drawings = plan.facts.drawings.clone();
         selected.facts.worlds = plan.facts.worlds.clone();
         selected.facts.modules = plan.facts.modules.clone();
+        selected.facts.motion = plan.facts.motion.clone();
         selected.facts.live_shadow = plan.facts.live_shadow;
         selected.facts.viewport_bake = plan.facts.viewport_bake.clone();
         selected.facts.route_arms = plan.facts.route_arms.clone();

@@ -91,7 +91,7 @@ members = [
     "host/web",
     "host/web-capabilities",
     "host/web-js",
-    "host/web-js/motion",
+    "web/motion",
     "js/admit",
     "js/api",
     "js/ibex",

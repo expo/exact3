@@ -3569,7 +3569,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "exact-web-js-motion"
+name = "exact-web-motion"
 version = "0.1.0"
 dependencies = [
  "exact-motion",

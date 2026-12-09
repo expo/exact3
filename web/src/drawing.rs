@@ -152,7 +152,10 @@ impl Drawings {
     }
 
     pub(crate) fn any_surface(plan: &Plan) -> bool {
-        plan.facts.drawings.enabled() || plan.facts.worlds.enabled() || plan.facts.modules.enabled()
+        plan.facts.drawings.enabled()
+            || plan.facts.worlds.enabled()
+            || plan.facts.modules.enabled()
+            || plan.facts.motion.enabled()
     }
 
     pub(crate) fn on_route(

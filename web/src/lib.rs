@@ -44,6 +44,7 @@ pub(crate) mod lowering;
 pub(crate) mod markup;
 pub(crate) mod mode;
 pub(crate) mod modules;
+pub(crate) mod motion;
 pub(crate) mod mutation;
 pub(crate) mod native_route;
 pub(crate) mod number_rows;
@@ -698,6 +699,7 @@ fn prepare_inner(
     census.drawings = plan.facts.drawings.clone();
     world::Worlds::init(manifest, &mut plan, census)?;
     modules::Modules::init(manifest, &mut plan, map, &app, census, &mut assets)?;
+    motion::Motion::init(&mut plan, census, &mut assets);
     editable_inputs.retain(|name| !external_inputs.contains_key(name.to_string_lossy().as_ref()));
     inputs.extend(external_inputs);
     let literal_mode =

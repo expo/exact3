@@ -685,6 +685,7 @@ pub(crate) fn script(
     };
     js.push_str(&crate::world::runtime(plan));
     js.push_str(&crate::modules::runtime(plan));
+    js.push_str(&crate::motion::runtime(plan));
     js.push_str(&runtime);
     if plan.facts.cold_region.is_none() || plan.facts.view_each.get() {
         let each = crate::resource::RUNTIME

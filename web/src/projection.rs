@@ -291,6 +291,7 @@ pub(crate) fn project_plan<'p>(
     plan.facts.drawings = census.drawings.clone();
     plan.facts.worlds = census.worlds.clone();
     plan.facts.modules = census.modules.clone();
+    plan.facts.motion = census.motion.clone();
     plan.facts
         .authored_tab_keys
         .clone_from(&census.authored_tab_keys);

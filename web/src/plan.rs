@@ -98,6 +98,7 @@ pub(crate) struct Facts {
     pub(crate) drawings: crate::drawing::Drawings,
     pub(crate) worlds: crate::world::Worlds,
     pub(crate) modules: crate::modules::Modules,
+    pub(crate) motion: crate::motion::Motion,
     pub(crate) development: bool,
     pub(crate) id_declarations: OnceCell<crate::projection::props::idref::Declarations>,
     pub(crate) dialog_copies:

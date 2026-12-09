@@ -444,6 +444,11 @@ pub(crate) fn declaration(
     plan: &crate::plan::Plan,
 ) -> Result<String, String> {
     let Disposition::Print(printer) = disposition(id) else {
+        if plan.facts.motion.enabled() {
+            if let Some(css) = motion_style_declaration(style, id) {
+                return Ok(css);
+            }
+        }
         let name = local_inset_name(id);
         return Err(format!(
             "style {} projection",
@@ -470,6 +475,26 @@ pub(crate) fn declaration(
         return Ok(format!("display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;-webkit-line-clamp:{text};"));
     }
     Ok(format!("{}:{text};", css_name(id)))
+}
+
+fn motion_style_declaration(style: &StyleProps, id: StyleId) -> Option<String> {
+    match id {
+        StyleId::Translate => {
+            if let RowValue::Vec2(v) = style.get(StyleId::Translate) {
+                return Some(format!("translate:{}px {}px;", v.x, v.y));
+            }
+            Some("translate:0px 0px;".into())
+        }
+        StyleId::TranslatePercent | StyleId::TranslateZ => Some(String::new()),
+        StyleId::Rotate => {
+            if let RowValue::Number(deg) = style.get(StyleId::Rotate) {
+                return Some(format!("rotate:{deg}deg;"));
+            }
+            Some("rotate:0deg;".into())
+        }
+        StyleId::RotateAxis => Some(String::new()),
+        _ => None,
+    }
 }
 
 pub(crate) fn value(
