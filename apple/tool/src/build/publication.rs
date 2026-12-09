@@ -181,6 +181,36 @@ pub(super) fn plist_for_app(
         multiple_scenes,
     )
 }
+/// Derive a per-app RFC-3986 URL scheme from its bundle identifier so multiple
+/// installed `exact3` iOS apps do not collide on the global `exact3://` scheme
+/// when opened by external launchers.
+pub(super) fn app_url_scheme(identifier: &str) -> String {
+    let stripped = identifier
+        .strip_prefix("org.exact.skeleton.")
+        .or_else(|| identifier.strip_prefix("org.exact3."))
+        .or_else(|| identifier.strip_prefix("org.exact."))
+        .unwrap_or(identifier);
+    let mut scheme = String::from("exact3-");
+    let mut last_dash = true;
+    for b in stripped.bytes() {
+        if b.is_ascii_alphanumeric() {
+            scheme.push(b.to_ascii_lowercase() as char);
+            last_dash = false;
+        } else if !last_dash {
+            scheme.push('-');
+            last_dash = true;
+        }
+    }
+    while scheme.ends_with('-') {
+        scheme.pop();
+    }
+    if scheme == "exact3" {
+        "exact3-app".to_owned()
+    } else {
+        scheme
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn plist_with_network(
     identifier: &str,
@@ -231,6 +261,7 @@ pub(super) fn plist_with_network(
     } else {
         "<false/>"
     };
+    let app_scheme = app_url_scheme(identifier);
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -241,7 +272,7 @@ pub(super) fn plist_with_network(
 <key>CFBundleVersion</key><string>1</string><key>CFBundleShortVersionString</key><string>1.0</string>
 <key>MinimumOSVersion</key><string>16.0</string><key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
 <key>UILaunchScreen</key><dict/><key>UIStatusBarHidden</key><true/><key>UIViewControllerBasedStatusBarAppearance</key><false/>
-<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array><string>exact3</string></array></dict></array>
+<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array><string>{app_scheme}</string><string>exact3</string></array></dict></array>
 <key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key>{multiple_scenes}
 <key>UISceneConfigurations</key><dict><key>UIWindowSceneSessionRoleApplication</key><array><dict>
 <key>UISceneConfigurationName</key><string>Exact</string><key>UISceneClassName</key><string>UIWindowScene</string>

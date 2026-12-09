@@ -351,7 +351,7 @@ macro_rules! entry {
 
 fn location<'a>(url: *const u8, len: usize) -> Result<&'a str, String> {
     let url = read(url, len)?;
-    Ok(url.strip_prefix("exact3://").unwrap_or(url))
+    Ok(exact_apple_session::strip_app_scheme(url))
 }
 
 entry!(exact_origin_view_open(s, url: *const u8, len: usize) -> bool {

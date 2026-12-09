@@ -255,6 +255,7 @@ grow = [
   [205, "Implement per-feature Tier-2 build promotion predicate (LLP 1186.003 D1) and EXGL v3 per-run color and text-decoration painting in GlyphTextView.swift."],
   [-88, "Delegate Apple Tier-2 promotion predicate to shared exact_core_link::tier2 single source of truth (P11, LLP 1186.003 D1)."],
   [335, "Add exact_snapshot_admits_canvas link-time invariant for Canvas/World builds, fix worlds ordering and worlds+gestures archive bypass in apple/tool, and add --app <name|path> support to exact-apple-tool CLI with unit and seeded tests (including swift-format on ResidentCanvas.swift)."],
+  [51, "Emit a unique per-app URL scheme before exact3 in iOS Info.plist and normalize exact3-<slug>:// and bare scheme:// opens in exact-apple-session, origin, and account-origin."],
 ]
 
 [[piece]]

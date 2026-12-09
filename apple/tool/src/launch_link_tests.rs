@@ -96,6 +96,15 @@ fn worlds_manifest_plist_and_swift_hooks_add_zero_cost_to_hello() {
     let world_plist = plist_for_world("org.exact.plant-life", false, true);
     assert!(world_plist.contains("<key>CADisableMinimumFrameDurationOnPhone</key><true/>"));
 
+    // Info.plist registers a unique per-app URL scheme before the fallback `exact3` scheme
+    // so external launchers do not route to a different installed exact3 app.
+    assert!(hello_plist.contains("<string>exact3-hello</string><string>exact3</string>"));
+    assert!(world_plist.contains("<string>exact3-plant-life</string><string>exact3</string>"));
+    assert_eq!(
+        publication::app_url_scheme("org.exact.skeleton.tier2-text-tier2.release"),
+        "exact3-tier2-text-tier2-release"
+    );
+
     // SwiftHooks emits inline nil for hello (zero codegen), SceneCanvas for 2D canvas,
     // and WorldView for world apps.
     let emit = |hooks: swift_hooks::SwiftHooks| {
