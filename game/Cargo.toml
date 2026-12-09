@@ -27,11 +27,7 @@ exact-game-sound = { path = "sound" }
 exact-game-audio-player = { path = "player" }
 exact-game-camera = { path = "camera" }
 exact-game-drift = { path = "fixtures/drift" }
-exact-game-plant-life = { path = "fixtures/plant-life" }
-exact-game-vector-swarm = { path = "fixtures/vector-swarm" }
-chronobounce = { path = "fixtures/chronobounce" }
 exact-apple-world = { path = "../apple/world" }
-exact-android-shell = { path = "../android/shell" }
 exact-game-render-core = { path = "render-core" }
 exact-game-post = { path = "post" }
 exact-game-2d = { path = "2d" }

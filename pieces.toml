@@ -874,6 +874,7 @@ grow = [
     [-3373, "Extract game/asset into its own pieces.toml row (LLP 1233.000 D3.2)."],
     [-6663, "Extract game/asset-bake into its own pieces.toml row (LLP 1233.000 D3.2)."],
     [-5097, "Extract game/web into its own pieces.toml row (LLP 1233.000 D3.2)."],
+    [8, "Import and evaluate game/web/bun-pin.mjs first in game/dev/control.mjs, game/dev/playtest.mjs, and game/scripts/determinism.mjs."],
 ]
 
 [[piece]]

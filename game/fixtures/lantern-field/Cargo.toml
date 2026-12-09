@@ -37,3 +37,7 @@ exact-game-scene = { path = "../../scene" }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_sound_seed, values("unhooked"))', 'cfg(exact_architecture)', 'cfg(exact_post_seed)', 'cfg(exact_post_seed_bloom)'] }
+
+[lints.cargo]
+# exact-game-audio is consumed only under --cfg exact_sound_seed="unhooked".
+unused_dependencies = "allow"

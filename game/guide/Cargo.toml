@@ -26,6 +26,8 @@ exact-game-scenario.workspace = true
 exact-game-spatial.workspace = true
 exact-game-steer.workspace = true
 exact-game-web.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
 exact-game-web-sound = { path = "../web/sound" }
 
 [dev-dependencies]
