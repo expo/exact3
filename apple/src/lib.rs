@@ -1,5 +1,7 @@
 //! The Apple session drives only the engine interface (LLP 1172.005).
 #![cfg_attr(exact_core_no_std, no_std)]
+#[cfg(all(exact_core_product, exact_apple_canvas))]
+compile_error!("exact_core_product does not admit exact_apple_canvas");
 extern crate alloc;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]

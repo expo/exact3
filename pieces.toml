@@ -149,6 +149,7 @@ grow = [
   [1, "Reconcile scene line ceiling after rebasing GlyphLines onto feature-gated kernel (LLP 1186.003 D4)."],
   [15, "Account for scene/src/walk_stub.rs added in e6c702892 while decoupling scene/images."],
   [964, "Generate fail-closed Rust, Swift, and Kotlin EXGL v1-v3 codecs from scene/tables/exgl.json and emit Tier-2 image scene headers (P11, P15, LLP 1236.000 D2-D3)."],
+  [5, "Re-export exact_schema::text measurement vocabulary in scene/src/text.rs when kernel feature is absent (LLP 1237.000 D2)."],
 ]
 
 [[piece]]
@@ -254,6 +255,7 @@ grow = [
   [51, "Emit a unique per-app URL scheme before exact3 in iOS Info.plist and normalize exact3-<slug>:// and bare scheme:// opens in exact-apple-session, origin, and account-origin."],
   [10, "Widen Apple release world_audit.rs WGSL markers with 10 high-specificity binding and helper tokens (LLP 1233.000 D1.6)."],
   [76, "Extract apple/tool/src/build/scene_headers.rs for Tier-2 image headers and vectors+tier2 refusal, split tier2-stress-lab out of tier2-text, and harden GlyphTextView interaction and control drawing (P9, LLP 1236.000 D3)."],
+  [40, "Add taffy to ledger.rs FORBIDDEN, add scoped copied_engine_findings() gate, and add compile_error guard for exact_core_product + exact_apple_canvas (LLP 1237.000 D1, D3)."],
 ]
 
 [[piece]]

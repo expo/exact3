@@ -1,4 +1,5 @@
 #[cfg(not(exact_core_product))]
+#[cfg(not(exact_core_product))]
 use exact_kernel::{Kernel, PropId};
 use std::{collections::BTreeMap, ffi::c_void, ptr};
 

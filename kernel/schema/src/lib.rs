@@ -27,6 +27,8 @@ pub mod metrics;
 mod node;
 pub mod paint_order;
 mod symbols;
+#[cfg(not(exact_core_no_std))]
+pub mod text;
 
 pub use control::ControlKind;
 pub use enums::{DialogAction, IdHasher, OverEdge, SnapAlign, UnderEdge};

@@ -4,6 +4,13 @@ pub use exact_kernel::{
     AxisOffer, TextMeasureRequest as Measurement, TextStyle as ResolvedStyle, WhiteSpace,
 };
 
+#[cfg(all(not(feature = "kernel"), not(exact_core_no_std)))]
+pub use exact_schema::text::{
+    AxisOffer, TextMeasureRequest as Measurement, TextStyle as ResolvedStyle,
+};
+#[cfg(all(not(feature = "kernel"), not(exact_core_no_std)))]
+pub use exact_schema::WhiteSpace;
+
 #[cfg(exact_core_no_std)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum AxisOffer {
@@ -40,7 +47,6 @@ pub struct Measurement<'a> {
 }
 
 /// A platform that measures the kernel's ordered, resolved runs and paragraph.
-#[cfg(any(feature = "kernel", exact_core_no_std))]
 pub trait StyledPlatform {
     fn measure(&self, request: &Measurement<'_>) -> crate::Metrics;
 }
