@@ -26,13 +26,6 @@ interface = "model/src/protocol.rs"
 ceiling = 1600
 
 [[piece]]
-path = "explore-runner"
-check = "cargo test -p exact-explore-runner"
-seeded = "cargo test -p exact-explore-runner --test conformance catalogue_rows_reproduce_under_their_named_host_and_are_single_deletion_minimal"
-interface = "model/src/protocol.rs"
-ceiling = 1900
-
-[[piece]]
 path = "location"
 check = "cargo test -p exact-location"
 seeded = "cargo test -p exact-location seeded_"
@@ -1018,6 +1011,7 @@ check = "cargo test -p exact-explore-engine"
 seeded = "cargo test -p exact-explore-engine --lib rejects_reply_without_issued_capability"
 interface = "engine/api"
 ceiling = 1100
+grow = [[660, "Absorb explore-runner fixture preparation, catalogue replays, and deterministic model-projection oracle when retiring explore-runner (LLP 1230 Wave 7C)."]]
 
 [[piece]]
 path = "store/collection"

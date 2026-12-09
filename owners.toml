@@ -312,10 +312,6 @@ path = "web"
 owner = "web"
 
 [[owner]]
-path = "explore-runner"
-owner = "model"
-
-[[owner]]
 path = "explore-engine"
 owner = "model"
 

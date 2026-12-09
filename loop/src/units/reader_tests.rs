@@ -96,7 +96,6 @@ const RETAINED: &[(&str, &[&str])] = &[
             "bun.lock",
             "contract",
             "engine",
-            "explore-runner/programs/mutation.contract",
             "kernel",
             "location",
             "model",
@@ -180,7 +179,6 @@ const RETAINED: &[(&str, &[&str])] = &[
         &[
             "bun.lock",
             "contract",
-            "explore-runner/programs/mutation.contract",
             "kernel",
             "location",
             "package.json",
@@ -278,10 +276,9 @@ fn blocking_rows_retain_their_inputs_from_the_pooled_selection() {
     let parser = "piece-table/src/lib.rs";
     let selection = units.select(&[parser.into()].into(), |_| false, false, None);
     assert!(selection.widened.is_none());
-    assert!(selection
-        .gate
-        .iter()
-        .any(|i| units.units[*i].check == "cargo test -p exact-piece-table"));
+    assert!(
+        selection.gate.iter().any(|i| units.units[*i].check == "cargo test -p exact-piece-table")
+    );
 }
 
 #[test]

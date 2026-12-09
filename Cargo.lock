@@ -1897,27 +1897,12 @@ dependencies = [
  "exact-core-engine",
  "exact-engine-api",
  "exact-explore",
- "exact-explore-runner",
  "exact-kernel",
  "exact-model",
  "exact-plan",
  "exact-scene",
  "serde_json",
  "syn 2.0.119",
- "toml 0.8.23",
-]
-
-[[package]]
-name = "exact-explore-runner"
-version = "0.1.0"
-dependencies = [
- "contract",
- "exact-explore",
- "exact-kernel",
- "exact-model",
- "exact-plan",
- "exact-runner",
- "serde_json",
  "toml 0.8.23",
 ]
 

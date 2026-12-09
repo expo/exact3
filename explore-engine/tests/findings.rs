@@ -1,8 +1,7 @@
 #[path = "support/findings.rs"]
 mod support;
 
-use exact_explore_engine::Harness;
-use exact_explore_runner::Prepared;
+use exact_explore_engine::{Harness, Prepared};
 use exact_model::{
     Answer, Command, Completion, DoorSubject, PressMode, Schedule, Verdict, fixtures::Fixture,
 };
@@ -261,7 +260,7 @@ fn independent_mutation_slots_agree() {
                     },
                 );
                 if report.compared != steps
-                    || report.runner_cannot_take.is_some()
+                    || report.reference_cannot_take.is_some()
                     || report.engine_cannot_take.is_some()
                     || !report.differences.is_empty()
                 {

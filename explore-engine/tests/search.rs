@@ -3,8 +3,7 @@ mod records;
 #[path = "search/support.rs"]
 mod support;
 
-use exact_explore_engine::Harness;
-use exact_explore_runner::{Prepared, search_checked_detailed};
+use exact_explore_engine::{Harness, Prepared};
 use exact_model::{
     Answer, Call, Command, Completion, DoorSubject, Life, Model, OwnerKind, PressMode, SyncCall,
     Verdict, fixtures::Fixture,
@@ -13,13 +12,12 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     time::Instant,
 };
-use support::{BOUND, Corpus, SEED, STEPS, press};
+use support::{BOUND, Corpus, STEPS, press};
 
 #[test]
 fn ten_counterparts_at_runner_bounds() {
     let started = Instant::now();
     let mut total = (0, 0);
-    let mut runner_total = (0, 0);
     let mut found = BTreeSet::new();
     let mut unrecorded = BTreeMap::new();
     let table = records::findings();
@@ -34,17 +32,12 @@ fn ten_counterparts_at_runner_bounds() {
         assert!(result.compared > 0, "{app:?} has driven press comparisons");
         assert_eq!(result.exhaustive.bound, BOUND, "{app:?} exhaustive");
         assert_eq!(result.seeded.transitions, STEPS, "{app:?} seeded");
-        let runner = search_checked_detailed(&prepared, app, BOUND, SEED, STEPS);
         let states = result.exhaustive.states + result.seeded.states;
         let edges = result.exhaustive.transitions + result.seeded.transitions;
-        let runner_states = runner.exhaustive.states + runner.seeded.states;
-        let runner_edges = runner.exhaustive.transitions + runner.seeded.transitions;
         total.0 += states;
         total.1 += edges;
-        runner_total.0 += runner_states;
-        runner_total.1 += runner_edges;
         println!(
-            "{app:?}: engine ({states}, {edges}), runner ({runner_states}, {runner_edges}), {} unavailable kinds, {} failed edges",
+            "{app:?}: engine ({states}, {edges}), {} unavailable kinds, {} failed edges",
             result.unavailable.len(),
             result.differences.len()
         );
@@ -55,15 +48,11 @@ fn ten_counterparts_at_runner_bounds() {
             result.not_compared,
         );
         println!(
-            "  exhaustive engine ({}, {}), runner ({}, {}), seeded engine ({}, {}), runner ({}, {})",
+            "  exhaustive engine ({}, {}), seeded engine ({}, {})",
             result.exhaustive.states,
             result.exhaustive.transitions,
-            runner.exhaustive.states,
-            runner.exhaustive.transitions,
             result.seeded.states,
-            result.seeded.transitions,
-            runner.seeded.states,
-            runner.seeded.transitions
+            result.seeded.transitions
         );
         for failure in result.differences {
             let law = failure.kind;
@@ -100,7 +89,7 @@ fn ten_counterparts_at_runner_bounds() {
         println!("Unrecorded {app} {law} ({count}): {detail}\n{schedule}");
     }
     println!(
-        "Engine {total:?}, runner {runner_total:?}, {} distinct failing histories, {:.3}s",
+        "Engine {total:?}, {} distinct failing histories, {:.3}s",
         found.len(),
         started.elapsed().as_secs_f64()
     );

@@ -1,9 +1,8 @@
 #[path = "support/findings.rs"]
 mod support;
 
-use exact_explore_engine::Harness;
-use exact_explore_runner::{HostPolicy, Prepared, catalogue_replays, differential::schedules};
-use exact_model::{Command, DoorSubject, PressMode, Schedule, fixtures::Fixture};
+use exact_explore_engine::{Harness, HostPolicy, Prepared, catalogue_replays, schedules};
+use exact_model::{Command, DoorSubject, Model, PressMode, Schedule, fixtures::Fixture};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -33,9 +32,7 @@ fn comparable_runner_schedules() {
     let known = findings();
     let catalog = catalogue_replays().unwrap();
     let regressions = runner_regressions();
-    let recovery: toml::Value = include_str!("../../explore-runner/known.toml")
-        .parse()
-        .unwrap();
+    let recovery: toml::Value = include_str!("../known.toml").parse().unwrap();
     let recovery = recovery["gap"]
         .as_array()
         .unwrap()
@@ -63,7 +60,7 @@ fn comparable_runner_schedules() {
                 tried += 1;
                 scheduled_steps += case.commands.len();
                 let report = harness.compare(&prepared, &case);
-                runner_admitted += usize::from(report.runner_cannot_take.is_none());
+                runner_admitted += usize::from(report.reference_cannot_take.is_none());
                 compared_steps += report.compared;
                 different_steps += report
                     .differences
@@ -76,7 +73,7 @@ fn comparable_runner_schedules() {
                 for (_, reason) in &report.not_driven {
                     *skipped.entry(reason).or_default() += 1;
                 }
-                let blocked = [report.runner_cannot_take, report.engine_cannot_take];
+                let blocked = [report.reference_cannot_take, report.engine_cannot_take];
                 if !report.differences.is_empty() {
                     differed += 1;
                 } else if blocked.iter().any(Option::is_some) {
@@ -94,7 +91,7 @@ fn comparable_runner_schedules() {
                 for diff in report.differences {
                     let prefix = &case.commands[..=diff.step];
                     *distinct.entry((app as u16, diff.kind.clone())).or_insert(0) += 1;
-                    if !recorded(&known, app, &diff.kind, prefix, &prepared, &harness) {
+                    if !recorded(&known, app, &diff.kind, prefix, &harness) {
                         let key = (app as u16, diff.kind);
                         let text = Schedule {
                             commands: prefix.to_vec(),
@@ -153,7 +150,6 @@ fn recorded(
     app: Fixture,
     kind: &str,
     prefix: &[Command],
-    prepared: &Prepared,
     harness: &Harness,
 ) -> bool {
     let (last, before) = prefix.split_last().expect("difference at a step");
@@ -161,17 +157,15 @@ fn recorded(
         && kind.starts_with("verdict/")
     {
         let mode = PressMode::Posted;
-        let mut runner = prepared.subject(mode);
+        let mut model = Model::new(app, 100, mode);
         let mut engine = harness.subject(mode);
         for command in before {
-            runner
-                .try_step(command.clone())
-                .expect("compared runner prefix");
+            model.step(command.clone());
             engine
                 .try_step(command.clone())
                 .expect("compared engine prefix");
         }
-        let cell = press::recorded_pair(mode, call, &runner.observe(), &engine.observe(), kind);
+        let cell = press::recorded_pair(mode, call, &model.observe(), &engine.observe(), kind);
         return cell.is_some_and(|cell| {
             known
                 .iter()
@@ -228,17 +222,17 @@ fn capacity_record_rejects_a_queued_seventeenth_post() {
     );
     let rows = [row];
     assert!(
-        recorded(&rows, app, kind, &known, &prepared, &harness),
+        recorded(&rows, app, kind, &known, &harness),
         "ninth post must match"
     );
     assert!(
-        !recorded(&rows, app, kind, &full, &prepared, &harness),
+        !recorded(&rows, app, kind, &full, &harness),
         "the seeded Queued verdict for the seventeenth post must be unrecorded"
     );
 }
 
 fn runner_regressions() -> Vec<Schedule> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../explore-runner/tests/regression");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/regression");
     let mut paths = fs::read_dir(path)
         .unwrap()
         .map(|entry| entry.unwrap().path())

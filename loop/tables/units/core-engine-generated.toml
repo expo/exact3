@@ -131,7 +131,6 @@ paths = [
     "engine/wire/Cargo.toml",
     "engine/worker/Cargo.toml",
     "explore-engine/Cargo.toml",
-    "explore-runner/Cargo.toml",
     "explore/Cargo.toml",
     "filesystem/Cargo.toml",
     "fs/Cargo.toml",

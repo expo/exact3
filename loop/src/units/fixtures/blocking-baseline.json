@@ -177,7 +177,6 @@
   {"id": "engine-wire-door", "check": "cargo test -p exact-engine-wire --test door -- --exact door_fields_match_description"},
   {"id": "engine-worker", "check": "cargo test -p exact-engine-worker", "package": "exact-engine-worker"},
   {"id": "explore", "check": "cargo test -p exact-explore", "package": "exact-explore"},
-  {"id": "explore-runner-conformance-subset", "check": "cargo test -p exact-explore-runner --test conformance -- --skip all_contract_apps_compile_and_boot --skip catalogue_rows_reproduce_under_their_named_host_and_are_single_deletion_minimal --skip gate_search_keeps_runner_findings_distinct_from_the_durable_interface_gap", "package": "exact-explore-runner"},
   {"id": "fixture-workload", "check": "cargo test -p exact-fixture-workload", "package": "exact-fixture-workload"},
   {"id": "fs", "check": "cargo test -p exact-fs", "package": "exact-fs"},
   {"id": "governs-lib-tests-release", "check": "cargo test -p exact-governs --release --lib --tests -- --test-threads=1", "package": "exact-governs"},

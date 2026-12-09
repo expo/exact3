@@ -39,7 +39,7 @@ M0 is under way. On `main`:
 - the design record (`llp/`) and the rules (`rules/RULES.md`);
 - exact2's kernel, runner, compiler, semantics and web target, copied as the reference, each naming its oracle in `copied/`;
 - the operation table and the diagnostic record (`cli/`, `diag/`), with `exact fix`;
-- the engine's contracts as an executable model, and the explorer that holds it to its laws (`model/`, `explore/`), with the copied runner behind the same door (`explore-runner/`);
+- the engine's contracts as an executable model, and the explorer that holds it to its laws (`model/`, `explore/`, `explore-engine/`);
 - the location value (`location/`);
 - `exact governs <path>`: the documents, properties and checks that govern a path;
 - the web fixture's bar and the Forma workload, as definitions (`apps/web-fixture`, `apps/forma-workload`);

@@ -102,7 +102,6 @@ paths = [
     "engine/slice/tests",
     "engine/wire/tests",
     "explore-engine/tests",
-    "explore-runner/tests",
     "forma/tests",
     "fs/tests",
     "game/2d/src/lib.rs",

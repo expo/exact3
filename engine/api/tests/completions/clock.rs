@@ -388,20 +388,20 @@ fn completion_captured_live_clock_refuses_raw_and_invalid_firings() {
 pub(super) fn completion_explorer_restored_timer_instance_alias() {
     use exact_model::{Answer, Call, Command, Schedule};
     use std::collections::BTreeMap;
-    let source = include_str!("../../../../explore-runner/apps/timer.contract");
+    let source = include_str!("../../../../explore-engine/apps/timer.contract");
     for (script, expected, text) in [
         (
             "schedule",
             Verdict::StaleGeneration,
             include_str!(
-                "../../../../explore-runner/tests/regression/restored-timer-instance-alias.schedule"
+                "../../../../explore-engine/tests/regression/restored-timer-instance-alias.schedule"
             ),
         ),
         (
             "control",
             Verdict::Accepted,
             include_str!(
-                "../../../../explore-runner/tests/regression/restored-timer-instance-alias.control"
+                "../../../../explore-engine/tests/regression/restored-timer-instance-alias.control"
             ),
         ),
     ] {
