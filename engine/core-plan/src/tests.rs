@@ -282,6 +282,11 @@ component App
         .position(|row| poll_plan.str(row.name) == "readClock")
         .unwrap();
     let mut poll_builder = exact_plan::builder::PlanBuilder::from_plan(poll_plan);
+    poll_builder.set_resource_initial(
+        exact_plan::generated::ResourcesId(0),
+        &exact_plan::Value::record(vec![exact_plan::Value::Number(0.0)]),
+    );
+    poll_builder.set_resource_initial_args(exact_plan::generated::ResourcesId(0), &[]);
     poll_builder.module(
         exact_plan::generated::SourcesId(source_index as u32),
         ("fixture", "@fixture/meters"),

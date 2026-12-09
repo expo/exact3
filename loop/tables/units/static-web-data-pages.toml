@@ -1,0 +1,22 @@
+check = "cargo test --locked -p exact-static-web --test static_data_pages"
+measured_ms = 641
+budget_ms = 1300
+readings_ms = [636, 641, 636, 617, 608]
+
+gate = true
+
+package = "exact-static-web"
+
+paths = [
+  "web/src/static_pages.rs",
+  "web/src/routes.rs",
+  "web/src/route_codec.rs",
+  "web/src/markup.rs",
+  "web/src/markup-row.rs",
+  "web/src/build_record.rs",
+  "web/src/url_inputs.rs",
+  "web/tests/static_data_pages.rs",
+  "apps/web-fixture/static-blog",
+]
+
+reason = "Verifies LLP 1234/1235 static-web prerendering, exact-path 0-JS Markdown output, mixed static/interactive sites, closed-domain JS route codec parity, and --previous URL continuity."

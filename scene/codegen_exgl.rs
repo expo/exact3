@@ -302,7 +302,7 @@ pub fn encode_v1(lines: &[ExglLine], out: &mut Vec<u8>) {{
 /// Encode arbitrary bytes as standard RFC 4648 base64 without line breaks.
 pub fn encode_base64(input: &[u8]) -> String {{
     const TABLE: &[u8; 64] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123656789+/";
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = Vec::with_capacity(input.len().div_ceil(3) * 4);
     let mut chunks = input.chunks_exact(3);
     for chunk in &mut chunks {{

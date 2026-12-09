@@ -47,15 +47,33 @@ fn round(bytes: u64, step: u64) -> u64 {
 fn add_row(recorded: &str, after: &str, app: &str, row: &str) -> Result<String> {
     let rows: BTreeMap<String, toml::Spanned<toml::Table>> =
         toml::from_str(recorded).map_err(|error| error.to_string())?;
+    let header = format!("[{app}]");
+    let find_section = |name: &str| -> Option<std::ops::Range<usize>> {
+        let needle = format!("[{name}]");
+        let mut offset = 0usize;
+        let mut start = None;
+        for line in recorded.split_inclusive('\n') {
+            let trimmed = line.trim();
+            if start.is_none() {
+                if trimmed == needle {
+                    start = Some(offset);
+                }
+            } else if trimmed.starts_with('[') && !trimmed.starts_with("[[") {
+                return start.map(|s| s..recorded[s..offset].trim_end().len() + s);
+            }
+            offset += line.len();
+        }
+        start.map(|s| s..recorded[s..].trim_end().len() + s)
+    };
     if let Some(current) = rows.get(app) {
         let proposed: BTreeMap<String, toml::Table> =
             toml::from_str(row).map_err(|error| error.to_string())?;
         if proposed.get(app) == Some(current.get_ref()) {
             return Ok(recorded.to_owned());
         }
-        let span = current.span();
+        let span = find_section(app).unwrap_or_else(|| current.span());
         eprintln!(
-            "Device ledger [{app}] ceilings changed.\nOld:\n{}\nNew:\n{row}",
+            "Device ledger {header} ceilings changed.\nOld:\n{}\nNew:\n{row}",
             &recorded[span.clone()]
         );
         return Ok(format!(
@@ -64,11 +82,12 @@ fn add_row(recorded: &str, after: &str, app: &str, row: &str) -> Result<String> 
             &recorded[span.end..]
         ));
     }
-    let at = rows
+    let after_row = rows
         .get(after)
-        .ok_or_else(|| format!("the ledger has no {after} row"))?
-        .span()
-        .end;
+        .ok_or_else(|| format!("the ledger has no {after} row"))?;
+    let at = find_section(after)
+        .map(|s| s.end)
+        .unwrap_or_else(|| after_row.span().end);
     Ok(format!("{}\n\n{row}{}", &recorded[..at], &recorded[at..]))
 }
 

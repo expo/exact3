@@ -1,0 +1,28 @@
+check = "cargo test --locked -p contract --test it static_data_pages::"
+measured_ms = 343
+budget_ms = 700
+readings_ms = [331, 327, 343, 330, 321]
+
+gate = true
+
+package = "contract"
+
+paths = [
+  "contract/syntax/src/ast/vnext.rs",
+  "contract/syntax/src/parser/vnext_decls.rs",
+  "contract/syntax/src/routes.rs",
+  "contract/syntax/src/scope.rs",
+  "contract/types/src/static_data.rs",
+  "contract/types/src/routes_pages.rs",
+  "contract/lower/src/static_data.rs",
+  "contract/lower/src/routes.rs",
+  "contract/cli/src/sources/static_data.rs",
+  "contract/cli/src/route_pages.rs",
+  "contract/cli/src/workspace_policy.rs",
+  "contract/cli/src/vnext.rs",
+  "contract/cli/tests/it/static_data_pages.rs",
+  "plan/tables/format.json",
+  "route/src/table.rs",
+]
+
+reason = "Verifies LLP 1234 build-time typed static data parsing, validation, WorkspacePolicy containment, contract why provenance, zero-opcode lowering, and LLP 1235 pure pages= evaluation and closed-domain route parity."

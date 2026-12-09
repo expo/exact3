@@ -1567,6 +1567,7 @@ dependencies = [
  "exact-core-link",
  "exact-core-regions",
  "exact-kernel",
+ "exact-kernel-style",
  "exact-num",
  "exact-plan",
  "exact-scene",

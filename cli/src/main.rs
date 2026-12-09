@@ -1,6 +1,7 @@
 //! `exact`: the one command. Everything it does is a row of
 //! `tables/operations.toml`.
 
+mod dev_preflight;
 mod session;
 mod static_web;
 mod tui;
@@ -16,6 +17,7 @@ fn main() {
     {
         Some("--session") => return session::main(),
         Some("--static-web") => return static_web::main(),
+        Some("dev-preflight") => return dev_preflight::main(),
         Some("tui") => return tui::main(),
         _ => {}
     }
