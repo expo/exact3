@@ -47,7 +47,6 @@ pub use grants::kept_names as kept_secret_names;
 /// The Lean backend: a program as a term of `semantics/` (LLP-free; see
 /// `semantics/README.md`).
 pub mod lean;
-mod logic;
 mod lowered;
 use lowered::{
     compile_file_inline, compile_file_once, compile_loaded, compile_path_warned,
@@ -109,16 +108,11 @@ mod typescript;
 mod vnext;
 pub mod watch;
 pub use contract_lower::vocab::collection_edge_refusal;
+use contract_lower::CaptureSites;
 pub use contract_types::strings::Strings;
 /// The data seam, re-exported for an app's build script: the bake asks the
 /// crate its grants for the compatibility id (`Caltrain.grants()`).
 pub use exact_data_seam::DataSource;
-mod preload;
-use contract_lower::CaptureSites;
-pub use logic::{
-    apple_linked, linux_entry, native_storage_constructor, rust_entry, rust_entry_naming,
-    web_rust_mode,
-};
 pub use manifest::{
     web_auth, Activity, AuthManifest, CapturedManifest, Configuration, Manifest, Parameter,
     WebAuth, Widget, WEB_FIX, WEB_PATHS,
@@ -128,7 +122,6 @@ pub use map::{
     plan_digest, ComponentLocations, DevelopmentLocation, DevelopmentTable, SourceMap,
 };
 pub use module_rust::module_rust;
-pub use preload::preload_expression;
 pub use resolve::Origin;
 pub use rust::{compile_path_for_rust, rust};
 pub use sources::{
