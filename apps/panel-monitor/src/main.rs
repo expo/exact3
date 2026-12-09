@@ -2,7 +2,8 @@
 //! interface hosts an app. `panel-monitor --frame FILE` writes its first frame as a PPM
 //! image and exits, on any machine.
 
-use exact_linux::{Host, PANEL};
+use exact_linux::Host;
+use panel_monitor::flipper::PANEL;
 use panel_monitor::{History, Machine, PLAN};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -23,7 +24,10 @@ fn main() -> Result<(), String> {
         return std::fs::write(&file, host.frame()?.ppm()).map_err(|e| format!("{file}: {e}"));
     }
     #[cfg(target_os = "linux")]
-    exact_linux::wayland::run(&mut host, "panel-monitor")?;
+    {
+        panel_monitor::flipper::on_the_panel(&mut host);
+        exact_linux::wayland::run(&mut host, "panel-monitor")?;
+    }
     #[cfg(not(target_os = "linux"))]
     return Err("a display needs Linux and Wayland; on this machine use --frame FILE".into());
     #[cfg(target_os = "linux")]

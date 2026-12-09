@@ -32,7 +32,7 @@ pub use pointer::TOUCH_SLOP;
 pub trait Calls {
     /// Answer the call, here or by moving `answer` to the thread that does the work. A
     /// function that would wait (for a device, a child process, the network) answers
-    /// later, so that the panel keeps drawing and taking keys meanwhile.
+    /// later, so that the display keeps drawing and taking keys meanwhile.
     fn call(&mut self, source: &str, arguments: &[Value], answer: Answer);
 }
 
@@ -63,7 +63,8 @@ impl Http for () {
 pub enum After {
     /// It stays in front.
     Stay,
-    /// Back had no step left to take: the app goes to the background and keeps running.
+    /// Back had no step left, and the system took the app nowhere ([`Host::leave_with`]):
+    /// it ends.
     Leave,
     /// The app closes.
     Close,
@@ -72,6 +73,10 @@ pub enum After {
 /// The system's keyboard: asked with a title and the field's text, it gives what the
 /// person typed once it is put away.
 pub type Keyboard = Box<dyn FnMut(&str, &str, Typed)>;
+
+/// What the system does when Back has no step left in the app: it says whether it took
+/// the app to the background, where the app keeps running.
+pub type Leave = Box<dyn FnMut() -> bool>;
 
 /// The app's pictures: asked with an image's source, it gives the picture to show now,
 /// or nothing to keep the one it gave last.
@@ -128,10 +133,12 @@ pub struct Host<
     /// The app's pictures, and the one it last gave for each image source.
     pictures: Option<Pictures>,
     given: HashMap<String, Picture>,
-    /// The system's keyboard, where the panel has one.
+    /// The system's keyboard, where the system has one.
     keyboard: Option<Keyboard>,
     /// The field the system's keyboard is up for.
     typing: Option<u32>,
+    /// What the system does when Back has no step left.
+    leave: Option<Leave>,
     /// Which keys the display's keyboard is, and the modifier keys held on it.
     keys: Keys,
     modifiers: u8,
@@ -146,7 +153,7 @@ pub struct Host<
 }
 
 impl<C: Calls, H: Http> Host<C, H> {
-    /// Boot `plan` at `url` on a panel of `size` pixels, with links that admit any plan.
+    /// Boot `plan` at `url` on a display of `size` pixels, with links that admit any plan.
     /// A product boots with its own ([`Host::boot_product`]).
     pub fn boot(
         plan: Plan,
@@ -211,7 +218,8 @@ where
             given: HashMap::new(),
             keyboard: None,
             typing: None,
-            keys: Keys::Panel,
+            leave: None,
+            keys: Keys::Keyboard,
             modifiers: 0,
             ring: true,
             slop: TOUCH_SLOP,
@@ -477,13 +485,13 @@ where
             .frame)
     }
 
-    /// A key of the panel, against the frame presented. A shown button whose
+    /// A key of a keypad, against the frame presented. A shown button whose
     /// `aria-keyshortcuts` names the key takes it first, and is pressed unless it is
     /// disabled. Otherwise the page's `keydown` handlers hear it, at the focus and up
     /// from it, and one that calls `preventDefault()` keeps it. Otherwise the key does
-    /// what the panel's keys do: an arrow moves the focus, Ok presses it or puts the
+    /// what a keypad's keys do: an arrow moves the focus, Ok presses it or puts the
     /// system's keyboard up for a field, Back goes one step back, and Escape dismisses an
-    /// open dialog or else closes the app.
+    /// open dialog.
     pub fn key(&mut self, key: Key) -> Result<After, String> {
         self.strike(key, false)
     }
@@ -518,10 +526,16 @@ where
                 Some(focus) => self.press(focus)?,
                 None => {}
             },
-            Key::Back => return self.back(),
-            Key::Escape if self.companion.open_modals.is_empty() => return Ok(After::Close),
-            Key::Escape => return self.back(),
-            Key::Soft(_) => {}
+            Key::Back => {
+                return match self.back()? {
+                    After::Leave if self.leave.as_mut().is_some_and(|leave| leave()) => {
+                        Ok(After::Stay)
+                    }
+                    after => Ok(after),
+                }
+            }
+            Key::Named("Escape") if !self.companion.open_modals.is_empty() => return self.back(),
+            Key::Named(_) => {}
         }
         Ok(self.after())
     }
@@ -601,6 +615,12 @@ where
     /// Use `keyboard` as the system's keyboard: Ok on a field asks it for the field's text.
     pub fn keyboard_with(&mut self, keyboard: Keyboard) {
         self.keyboard = Some(keyboard);
+    }
+
+    /// Use `leave` as what the system does when a keypad's Back has no step left in the
+    /// app. With none, or when it takes the app nowhere, the key reports [`After::Leave`].
+    pub fn leave_with(&mut self, leave: Leave) {
+        self.leave = Some(leave);
     }
 
     /// Ok on the field `field`: put the system's keyboard up for it, titled with the
@@ -691,19 +711,25 @@ where
         false
     }
 
-    /// A control with a key of its own: one of the panel's soft keys sits under its label.
+    /// A control a keypad reaches by a key of its own: its `aria-keyshortcuts` names a
+    /// key the keypad has, as a soft key's label does.
     fn keyed(&self, node: u32) -> bool {
+        let Keys::Keypad(keypad) = self.keys else {
+            return false;
+        };
         let meta = self.companion.nodes.get(&node);
-        meta.is_some_and(|m| {
-            m.aria_keyshortcuts
-                .as_deref()
-                .is_some_and(|keys| !keys.trim().is_empty())
+        let chords = meta.and_then(|m| m.aria_keyshortcuts.as_deref());
+        let names = keypad.iter().filter_map(|(_, key)| key.name());
+        chords.unwrap_or("").split_ascii_whitespace().any(|chord| {
+            names
+                .clone()
+                .any(|name| chord_matches(chord, name, Held::default()))
         })
     }
 
     /// The presented controls the focus stops at, in paint order, each with its box. On
-    /// the panel a control with a key of its own is reached by that key and is no stop
-    /// for the arrows; `keyed` says whether such a control is a stop, as it is for Tab.
+    /// a keypad a control with a key of its own is reached by that key and is no stop for
+    /// the arrows; `keyed` says whether such a control is a stop, as it is for Tab.
     fn stops(&self, keyed: bool) -> Vec<(u32, Rect)> {
         let Some(shown) = self.presented.as_ref() else {
             return Vec::new();
@@ -863,7 +889,7 @@ where
     }
 
     /// Back: an open dialog is dismissed, else the route goes back one entry, else the
-    /// app has no step left and leaves for the background.
+    /// app has no step left to take.
     fn back(&mut self) -> Result<After, String> {
         if let Some(dialog) = self.companion.open_modals.last().cloned() {
             let node = self.find(&dialog);

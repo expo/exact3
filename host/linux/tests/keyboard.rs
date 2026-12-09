@@ -1,10 +1,9 @@
-//! Text entry through the system's keyboard, and the requests an app makes of the system
-//! interface (LLP 1231 D8).
-use exact_linux::{Direction, Host, Key, Typed, PANEL};
+//! Text entry on a keypad, through the system's keyboard (LLP 1231 D8).
+mod support;
+use exact_linux::{Direction, Host, Key, Keys, Typed};
 use std::cell::RefCell;
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixListener;
 use std::rc::Rc;
+use support::{KEYPAD, SMALL};
 
 const PAGE: &str = r#"component App
   state address = ""
@@ -25,7 +24,8 @@ struct Asked {
 
 fn boot() -> (Host, Rc<RefCell<Asked>>) {
     let plan = contract::compile(PAGE).unwrap_or_else(|e| panic!("{e:?}"));
-    let mut host: Host = Host::boot(plan, "/", (), (), PANEL).unwrap();
+    let mut host: Host = Host::boot(plan, "/", (), (), SMALL).unwrap();
+    host.keys_are(Keys::Keypad(KEYPAD));
     let asked = Rc::new(RefCell::new(Asked::default()));
     let record = asked.clone();
     host.keyboard_with(Box::new(move |title, text, typed| {
@@ -98,52 +98,10 @@ fn a_keyboard_put_away_with_nothing_types_nothing() {
 #[test]
 fn with_no_keyboard_ok_on_a_field_does_nothing() {
     let plan = contract::compile(PAGE).unwrap();
-    let mut host: Host = Host::boot(plan, "/", (), (), PANEL).unwrap();
+    let mut host: Host = Host::boot(plan, "/", (), (), SMALL).unwrap();
+    host.keys_are(Keys::Keypad(KEYPAD));
     host.frame().unwrap();
     host.key(Key::Arrow(Direction::Down)).unwrap();
     host.key(Key::Ok).unwrap();
     assert_eq!(host.text("shown").unwrap_or_default(), "");
-}
-
-/// The requests go to the interface's socket in HTTP's form, and the keyboard's answer is
-/// one JSON object, as the interface's guide to writing an app gives them.
-#[test]
-fn the_requests_are_the_system_interfaces_own() {
-    let socket = std::env::temp_dir().join(format!("exact-panel-{}.sock", std::process::id()));
-    let _ = std::fs::remove_file(&socket);
-    let listener = UnixListener::bind(&socket).unwrap();
-    let interface = std::thread::spawn(move || {
-        let mut requests = Vec::new();
-        for answer in ["{\"text\":\"a\\\"b\\\\c\"}", "{\"text\":null}", "{}"] {
-            let (stream, _) = listener.accept().unwrap();
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let (mut line, mut request) = (String::new(), String::new());
-            reader.read_line(&mut request).unwrap();
-            while reader.read_line(&mut line).unwrap() > 0 && line != "\r\n" {
-                line.clear();
-            }
-            let reply =
-                format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{answer}\n");
-            (&stream).write_all(reply.as_bytes()).unwrap();
-            requests.push(request.trim_end().to_string());
-        }
-        requests
-    });
-    use exact_linux::panel::{leave, type_text};
-    assert_eq!(
-        type_text(&socket, "Add IP address", "192.0.2.1"),
-        Ok(Some("a\"b\\c".to_string()))
-    );
-    assert_eq!(type_text(&socket, "Name", ""), Ok(None), "cancelled");
-    assert_eq!(leave(&socket), Ok(()));
-    let requests = interface.join().unwrap();
-    std::fs::remove_file(&socket).unwrap();
-    assert_eq!(
-        requests,
-        [
-            "POST /keyboard?title=Add%20IP%20address&text=192.0.2.1 HTTP/1.1",
-            "POST /keyboard?title=Name&text= HTTP/1.1",
-            "POST /leave HTTP/1.1",
-        ]
-    );
 }

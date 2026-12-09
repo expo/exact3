@@ -327,7 +327,7 @@ fn a_second_finger_is_not_followed_and_a_finger_taken_away_presses_nothing() {
 }
 
 #[test]
-fn on_the_panel_a_tap_on_a_field_asks_the_systems_keyboard() {
+fn on_a_keypad_a_tap_on_a_field_asks_the_systems_keyboard() {
     let mut host = boot();
     let asked: Rc<RefCell<Vec<(String, Typed)>>> = Rc::default();
     let record = asked.clone();

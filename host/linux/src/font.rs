@@ -1,4 +1,4 @@
-//! The panel's bitmap font: its glyph table, and the one line breaker that both layout's
+//! The host's bitmap font: its glyph table, and the one line breaker that both layout's
 //! measurement and the painter use, so that a measured line is the painted line.
 //!
 //! The strike is drawn at [`SIZE`] CSS pixels. Another font size is shown at the nearest

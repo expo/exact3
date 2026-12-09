@@ -1,9 +1,9 @@
 //! The scene painted into a frame (LLP 1231 D3). One walk over the applied snapshot and
 //! its companion: it holds no tree of its own and asks the engine nothing (P12).
 //!
-//! What an author wrote is painted as written. What a control leaves unsaid is drawn as
-//! the panel's own interface draws it: black ink on a white ground, a one pixel frame,
-//! and the control the keys are on shown with ink and ground swapped.
+//! What an author wrote is painted as written. What a control leaves unsaid is drawn
+//! plainly, as a small display's own interface draws it: black ink on a white ground, a
+//! one pixel frame, and the control the keys are on shown with ink and ground swapped.
 
 use crate::font;
 use crate::frame::{faded, inner, Clip, Frame, Picture, Radii, Rect, SQUARE};
@@ -13,7 +13,7 @@ use exact_scene::{flag, state, Authored, ClipRect, Font, Heading, Kind, Paint, P
 use exact_scene::{Snapshot, Text, TextColour, TextStyle};
 use std::collections::HashMap;
 
-/// The panel's ground and ink, and the pair a disabled control is drawn in.
+/// The display's ground and ink, and the pair a disabled control is drawn in.
 pub const GROUND: u32 = 0xffff_ffff;
 pub const INK: u32 = 0x0000_00ff;
 pub const DISABLED_GROUND: u32 = 0xcccc_ccff;
@@ -34,7 +34,7 @@ pub struct Control {
     pub clip: Rect,
 }
 
-/// A scrolling box: its port on the panel, and its content's height and painted offset.
+/// A scrolling box: its port on the display, and its content's height and painted offset.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Scroller {
     pub node: u32,
@@ -108,8 +108,8 @@ pub fn paint(view: &View<'_>) -> Painted {
         out.controls.clear();
         out.scrollers.clear();
         out.frame.fill(bounds, SQUARE, whole.clip, SCRIM);
-        // The dialog is centred on the panel, wherever layout left its box.
-        let centre = |panel: u32, length: f32| ((panel as f32 - length) / 2.0).max(0.0).round();
+        // The dialog is centred on the display, wherever layout left its box.
+        let centre = |side: u32, length: f32| ((side as f32 - length) / 2.0).max(0.0).round();
         let origin = (
             centre(view.size.0, record.width) - record.x,
             centre(view.size.1, record.height) - record.y,
@@ -279,7 +279,7 @@ fn boxed(
     inner(rect, radii, widths)
 }
 
-/// A control the scene leaves to its host, drawn as the panel draws its own. Returns the
+/// A control the scene leaves to its host, drawn plainly (above). Returns the
 /// corners its shape has.
 #[allow(clippy::too_many_arguments)]
 fn face(

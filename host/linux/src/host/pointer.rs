@@ -167,7 +167,7 @@ where
     /// type on, the system's keyboard is put up for it.
     fn activate(&mut self, node: u32) -> Result<(), String> {
         if self.enabled(node) && self.editable(node) {
-            if self.keys == Keys::Panel {
+            if matches!(self.keys, Keys::Keypad(_)) {
                 self.ask_keyboard(node);
             }
         } else if self.enabled(node) && self.pressable(node) {

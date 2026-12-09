@@ -1228,6 +1228,9 @@ check = "cargo test -p exact-linux"
 seeded = "cargo test -p exact-linux seeded_"
 interface = "host/linux/src/lib.rs"
 ceiling = 2890
+grow = [
+  [-83, "Move the Flipper One's system interface and key table into its app, which gives the host a keypad's table and the system's keyboard and background (LLP 1231 D4, D8)"],
+]
 
 [[piece]]
 path = "host/terminal"

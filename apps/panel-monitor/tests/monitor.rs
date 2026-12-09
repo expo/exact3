@@ -1,5 +1,6 @@
 //! The System Monitor on the panel, against a machine written down in `tests/machine`.
-use exact_linux::{After, Direction, Host, Key, PANEL};
+use exact_linux::{After, Direction, Host, Key, Keys};
+use panel_monitor::flipper::{KEYS, PANEL};
 use panel_monitor::{History, Machine, PLAN};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -18,6 +19,7 @@ fn boot(root: PathBuf) -> Host<Machine> {
     };
     let mut host = Host::boot(plan, "/", machine, (), PANEL).unwrap();
     host.pictures_with(Box::new(move |source| history.borrow_mut().picture(source)));
+    host.keys_are(Keys::Keypad(KEYS));
     host.frame().unwrap();
     host
 }
@@ -73,16 +75,19 @@ fn a_held_down_stops_at_the_last_row() {
     assert_eq!(host.url(), "/history");
 }
 
+/// The first soft key, which the interface sends as Z, goes back and then closes.
 #[test]
 fn the_first_soft_key_goes_back_and_then_closes() {
+    const Z: u32 = 44;
     let mut host = boot(machine());
     key(&mut host, Key::Arrow(Direction::Down));
     key(&mut host, Key::Ok);
     assert_eq!(host.url(), "/load");
     assert_eq!(host.text("cores").as_deref(), Some("4"));
-    assert_eq!(key(&mut host, Key::Escape), After::Stay);
+    assert_eq!(host.key_down(Z, false), Ok(After::Stay));
+    host.frame().unwrap();
     assert_eq!(host.url(), "/");
-    assert_eq!(key(&mut host, Key::Escape), After::Close);
+    assert_eq!(host.key_down(Z, false), Ok(After::Close));
 }
 
 #[test]

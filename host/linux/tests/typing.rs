@@ -5,6 +5,7 @@ mod support;
 use exact_linux::keys::chord_matches;
 use exact_linux::{After, Held, Host, Keys};
 use support::text;
+use support::KEYPAD;
 
 /// Linux key codes (`linux/input-event-codes.h`).
 const SHIFT: u32 = 42;
@@ -225,21 +226,21 @@ fn keys_type_into_the_focused_field_and_backspace_takes_the_last() {
 }
 
 #[test]
-fn seeded_on_the_panels_keys_the_same_codes_type_nothing() {
+fn seeded_on_a_keypad_the_same_codes_type_nothing() {
     let mut host = boot(FORM);
-    host.keys_are(Keys::Panel);
+    host.keys_are(Keys::Keypad(KEYPAD));
     focus(&mut host, "name");
     strike(&mut host, H);
     strike(&mut host, I);
     assert_eq!(
         text(&host, "shown"),
         "",
-        "H and I are no buttons of the panel"
+        "H and I are no keys of the keypad"
     );
     assert_eq!(
-        strike(&mut host, Z),
-        After::Close,
-        "and Z is its first soft key"
+        strike(&mut host, BACKSPACE),
+        After::Leave,
+        "and Backspace is its Back, with no step left"
     );
 }
 
@@ -351,9 +352,9 @@ fn a_focus_behind_an_open_dialog_takes_no_key() {
     focus(&mut host, "go");
     strike(&mut host, ENTER);
     assert_eq!(text(&host, "log"), "", "nor is a button behind it pressed");
-    host.keys_are(Keys::Panel);
+    host.keys_are(Keys::Keypad(KEYPAD));
     host.key(exact_linux::Key::Ok).unwrap();
-    assert_eq!(text(&host, "log"), "", "by the panel's Ok either");
+    assert_eq!(text(&host, "log"), "", "by a keypad's Ok either");
 }
 
 #[test]
@@ -404,8 +405,8 @@ fn a_focused_field_shows_where_the_next_key_goes() {
         after.len() == 1 && after[0] > rect.x + 5,
         "the caret is past the letter: {after:?}"
     );
-    // On the panel the system's keyboard types, and a field shows no caret.
-    host.keys_are(Keys::Panel);
+    // On a keypad the system's keyboard types, and a field shows no caret.
+    host.keys_are(Keys::Keypad(KEYPAD));
     host.frame().unwrap();
     assert_eq!(caret(&host), [0i32; 0]);
 }

@@ -1,5 +1,6 @@
 //! An app function's answer given later, and from another thread (LLP 1231 D8).
-use exact_linux::{Answer, Calls, Host, PANEL};
+mod support;
+use exact_linux::{Answer, Calls, Host};
 use exact_plan::Value;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -38,7 +39,7 @@ impl Kept {
 
 fn boot(kept: &Kept) -> Host<Kept> {
     let plan = contract::compile(PAGE).unwrap_or_else(|e| panic!("{e:?}"));
-    let mut host = Host::boot(plan, "/", kept.clone(), (), PANEL).unwrap();
+    let mut host = Host::boot(plan, "/", kept.clone(), (), support::SMALL).unwrap();
     host.frame().unwrap();
     host
 }

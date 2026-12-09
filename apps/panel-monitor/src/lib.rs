@@ -1,5 +1,8 @@
 //! The System Monitor's readings: what `panel.contract` asks as `stats`, read from the
-//! kernel's own files under a root, which a test points at a machine written down.
+//! kernel's own files under a root, which a test points at a machine written down. What
+//! the Flipper One gives the app beyond its display is in `flipper`.
+
+pub mod flipper;
 
 use exact_linux::{Answer, Calls, Picture};
 use exact_plan::Value;

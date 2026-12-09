@@ -6,7 +6,7 @@
 use super::{After, Calls, Host, Http};
 use crate::font;
 use crate::keymap;
-use crate::keys::{Held, Key, Keys};
+use crate::keys::{Held, Keys};
 use crate::paint::field_value;
 use exact_core_engine::{CoreEngine, DataPath};
 
@@ -21,7 +21,7 @@ impl<
 where
     CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
-    /// Say which keys the display's keyboard is. A session boots with the panel's.
+    /// Say which keys the display's keyboard is. A session boots with a keyboard to type on.
     pub fn keys_are(&mut self, keys: Keys) {
         self.keys = keys;
         self.stale = true;
@@ -35,11 +35,15 @@ where
     }
 
     /// A key of the display's keyboard went down, by its Linux key code, or repeats while
-    /// it is held. On the panel the code is one of its buttons ([`Host::key`]); on a
+    /// it is held. On a keypad the code is the key its table gives ([`Host::key`]); on a
     /// keyboard it is the key a US keyboard has there ([`Host::stroke`]).
     pub fn key_down(&mut self, code: u32, repeat: bool) -> Result<After, String> {
-        if self.keys == Keys::Panel {
-            return match (Key::of_code(code), repeat) {
+        if let Keys::Keypad(keypad) = self.keys {
+            let key = keypad
+                .iter()
+                .find(|&&(at, _)| at == code)
+                .map(|&(_, key)| key);
+            return match (key, repeat) {
                 (Some(key), false) => self.key(key),
                 (Some(key), true) => self.repeat(key),
                 (None, _) => Ok(After::Stay),
@@ -94,7 +98,7 @@ where
             self.tab(held.shift);
         } else if back || name == "Escape" {
             // Escape is an open dialog's. Back at the first screen has no step to take,
-            // and a window stays where the panel's app would leave.
+            // and a window stays open: only a keypad's Back asks the system to leave.
             if !repeat && (back || !self.companion.open_modals.is_empty()) {
                 self.back()?;
             }

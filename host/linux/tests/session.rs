@@ -1,12 +1,13 @@
-//! The session's own behaviour on the panel: timers, scrolling, Back and what is shown.
+//! The session's own behaviour on a keypad's display: timers, scrolling, Back and what is
+//! shown.
 mod support;
-use exact_linux::{After, Direction, Host, Key, PANEL};
+use exact_linux::{After, Direction, Held, Host, Key};
 use std::cell::Cell;
 use std::rc::Rc;
 use support::{key, text};
 
 fn boot(source: &str) -> Host {
-    support::boot(source, PANEL)
+    support::boot(source, support::SMALL)
 }
 
 const TICKS: &str = r#"component App
@@ -116,7 +117,7 @@ fn with_no_stop_the_arrows_scroll_the_page_a_line() {
 }
 
 /// A key reaches what the presented frame shows: a button the session has mounted and
-/// the panel has not yet shown takes no key.
+/// the display has not yet shown takes no key.
 #[test]
 fn a_button_not_yet_shown_takes_no_key() {
     let mut host = boot(
@@ -137,12 +138,12 @@ fn a_button_not_yet_shown_takes_no_key() {
       text `${fired}` testId="fired"
 "#,
     );
-    host.key(Key::Soft(1)).unwrap();
+    host.key(Key::Named("x")).unwrap();
     assert!(host.find("fire").is_some(), "the button is mounted");
-    host.key(Key::Soft(4)).unwrap();
+    host.key(Key::Named("b")).unwrap();
     assert_eq!(text(&host, "fired"), "0", "and not yet shown");
     host.frame().unwrap();
-    host.key(Key::Soft(4)).unwrap();
+    host.key(Key::Named("b")).unwrap();
     assert_eq!(text(&host, "fired"), "1");
 }
 
@@ -166,7 +167,7 @@ const DIALOG: &str = r##"component App
 "##;
 
 #[test]
-fn an_open_dialog_takes_the_keys_and_back_dismisses_it() {
+fn an_open_dialog_takes_the_keys_and_back_and_escape_dismiss_it() {
     let mut host = boot(DIALOG);
     let page: Vec<u32> = host
         .presented()
@@ -209,6 +210,19 @@ fn an_open_dialog_takes_the_keys_and_back_dismisses_it() {
     assert_eq!(text(&host, "said"), "");
     host.set_focus(host.find("ask"));
     key(&mut host, Key::Ok);
+    assert_eq!(key(&mut host, Key::Named("Escape")), After::Stay);
+    assert_eq!(
+        host.presented().unwrap().controls.len(),
+        1,
+        "Escape dismisses it too"
+    );
+    assert_eq!(
+        key(&mut host, Key::Named("Escape")),
+        After::Stay,
+        "and with no dialog open it closes nothing"
+    );
+    host.set_focus(host.find("ask"));
+    key(&mut host, Key::Ok);
     key(&mut host, Key::Arrow(Direction::Down));
     assert_eq!(host.focus(), host.find("yes"));
     key(&mut host, Key::Ok);
@@ -218,6 +232,27 @@ fn an_open_dialog_takes_the_keys_and_back_dismisses_it() {
         1,
         "the action closed it"
     );
+}
+
+/// Back with no step left in the app asks the system what to do: where the system takes
+/// the app to the background the app stays in it, and where it takes it nowhere the app
+/// ends. A keyboard's Back key leaves a window where it is and asks nothing.
+#[test]
+fn back_with_no_step_left_asks_the_system_to_leave() {
+    let mut host = boot("component App\n  view\n    text \"Page\"\n");
+    assert_eq!(key(&mut host, Key::Back), After::Leave, "no system to ask");
+    let (takes, asked) = (Rc::new(Cell::new(true)), Rc::new(Cell::new(0)));
+    let (system, count) = (takes.clone(), asked.clone());
+    host.leave_with(Box::new(move || {
+        count.set(count.get() + 1);
+        system.get()
+    }));
+    assert_eq!(key(&mut host, Key::Back), After::Stay, "in the background");
+    takes.set(false);
+    assert_eq!(key(&mut host, Key::Back), After::Leave, "taken nowhere");
+    let back = host.stroke("BrowserBack", Held::default(), false);
+    assert_eq!(back, Ok(After::Stay));
+    assert_eq!(asked.get(), 2);
 }
 
 /// The work of a frame (W10): the painter walks each node the scene holds once, however
@@ -254,10 +289,10 @@ fn changes_made_while_a_frame_is_on_its_way_arrive_after_it() {
       text `${count}` testId="count"
 "#,
     );
-    host.key(Key::Soft(1)).unwrap();
+    host.key(Key::Named("x")).unwrap();
     assert_eq!(text(&host, "count"), "1");
-    host.key(Key::Soft(1)).unwrap();
-    host.key(Key::Soft(1)).unwrap();
+    host.key(Key::Named("x")).unwrap();
+    host.key(Key::Named("x")).unwrap();
     assert_eq!(
         text(&host, "count"),
         "1",
@@ -297,12 +332,12 @@ fn an_action_focuses_a_node_its_own_turn_mounts() {
           text "Late"
 "#;
     let mut host = boot(page);
-    host.key(Key::Soft(4)).unwrap();
+    host.key(Key::Named("b")).unwrap();
     assert!(host.focus().is_some() && host.focus() == host.find("late"));
 
     let mut host = boot(page);
-    host.key(Key::Soft(1)).unwrap();
-    host.key(Key::Soft(4)).unwrap();
+    host.key(Key::Named("x")).unwrap();
+    host.key(Key::Named("b")).unwrap();
     assert_eq!(
         host.focus(),
         None,
@@ -312,7 +347,7 @@ fn an_action_focuses_a_node_its_own_turn_mounts() {
     assert!(host.focus().is_some() && host.focus() == host.find("late"));
 }
 
-/// The panel's settings rows show a value between chevrons and change it with Left and
+/// A handheld's settings rows show a value between chevrons and change it with Left and
 /// Right, and a row that is a switch changes with Ok. A page says both with a button and
 /// its `keydown` handler, which keeps the arrows it uses from moving the focus.
 #[test]

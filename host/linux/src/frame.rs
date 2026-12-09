@@ -1,6 +1,6 @@
 //! A frame of whole pixels and the few shapes the painter draws into it. Every edge is on
 //! a pixel boundary and a pixel is in a shape when its centre is, so nothing is
-//! antialiased: the panel shows each pixel as it is stored.
+//! antialiased: the display shows each pixel as it is stored.
 
 use crate::font;
 
@@ -15,7 +15,7 @@ pub struct Rect {
 
 impl Rect {
     /// A layout rectangle with each edge moved to the nearest pixel boundary, so that
-    /// boxes that share an edge in layout share it on the panel.
+    /// boxes that share an edge in layout share it on the display.
     pub fn snap(x: f32, y: f32, w: f32, h: f32) -> Self {
         let (left, top) = (x.round() as i32, y.round() as i32);
         let (right, bottom) = ((x + w).round() as i32, (y + h).round() as i32);
@@ -273,7 +273,7 @@ impl Frame {
         }
     }
 
-    /// Swap ink and ground in `rect`'s rounded shape: how the panel shows the control
+    /// Swap ink and ground in `rect`'s rounded shape: how the display shows the control
     /// the keys are on.
     pub fn invert(&mut self, rect: Rect, radii: Radii, clip: Clip) {
         let seen = rect.intersect(clip.rect).intersect(self.bounds());

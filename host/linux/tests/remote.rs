@@ -84,8 +84,9 @@ fn down_skips_a_box_that_is_no_control_and_a_hidden_node() {
     assert_eq!(arrow(&mut host, Direction::Down), "y");
 }
 
-/// A button with a key of its own, as each soft key's label is, is reached by that key:
-/// the arrows pass it, however long one is held.
+/// A button with a key of the keypad's own, as each soft key's label is, is reached by
+/// that key: the arrows pass it, however long one is held. A button whose chord the
+/// keypad cannot strike is reached by the arrows.
 #[test]
 fn the_arrows_pass_a_button_that_has_its_own_key() {
     let mut host = boot(
@@ -98,6 +99,7 @@ fn the_arrows_pass_a_button_that_has_its_own_key() {
       button "One" testId="one" width=100 height=40
       button "Two" testId="two" width=100 height=40
       button "Run" press=run aria-keyshortcuts="b" testId="soft" width=100 height=40
+      button "Save" aria-keyshortcuts="Control+S" testId="save" width=100 height=40
       text log testId="log"
 "#,
     );
@@ -107,8 +109,8 @@ fn the_arrows_pass_a_button_that_has_its_own_key() {
         host.repeat(Key::Arrow(Direction::Down)).unwrap();
         host.frame().unwrap();
     }
-    assert_eq!(focused(&host), "two", "the soft key's label is no stop");
-    key(&mut host, Key::Soft(4));
+    assert_eq!(focused(&host), "save", "the soft key's label is no stop");
+    key(&mut host, Key::Named("b"));
     assert_eq!(text(&host, "log"), "run;");
 }
 
@@ -168,9 +170,9 @@ fn a_held_ok_presses_once_and_a_held_shortcut_presses_once() {
         "{}",
         text(&host, "log")
     );
-    key(&mut host, Key::Escape);
+    key(&mut host, Key::Named("Escape"));
     for _ in 0..3 {
-        assert_eq!(host.repeat(Key::Escape).unwrap(), After::Stay);
+        assert_eq!(host.repeat(Key::Named("Escape")).unwrap(), After::Stay);
         host.frame().unwrap();
     }
     assert_eq!(
@@ -270,20 +272,13 @@ fn a_disabled_button_takes_its_key_and_a_column_does_not() {
     let mut host = boot(&page(
         r#"column aria-keyshortcuts="Escape" testId="box" width=100 height=40"#,
     ));
-    assert_eq!(key(&mut host, Key::Escape), After::Stay);
+    assert_eq!(key(&mut host, Key::Named("Escape")), After::Stay);
     assert_eq!(text(&host, "log"), "back;", "the column is passed over");
     let mut host = boot(&page(
         r#"button "Off" aria-keyshortcuts="Escape" disabled=true testId="off" width=100 height=40"#,
     ));
-    assert_eq!(key(&mut host, Key::Escape), After::Stay);
+    assert_eq!(key(&mut host, Key::Named("Escape")), After::Stay);
     assert_eq!(text(&host, "log"), "", "the disabled button keeps the key");
-}
-
-/// Escape with no button to answer it and no dialog open closes the app.
-#[test]
-fn escape_that_nothing_answers_closes_the_app() {
-    let mut host = boot("component App\n  view\n    text \"Page\"\n");
-    assert_eq!(key(&mut host, Key::Escape), After::Close);
 }
 
 #[test]

@@ -1,13 +1,65 @@
-//! What an app asks of the Flipper One's system interface (LLP 1231 D8). The interface
-//! hosts each app as a Wayland client and listens on the socket it names in
+//! What the Flipper One gives an app beyond its display (LLP 1231 §1, D8): the panel's
+//! size, its buttons as key codes, and what an app asks of its system interface. The
+//! interface hosts each app as a Wayland client and listens on the socket it names in
 //! `FLIPCTL_SOCKET`, for requests in HTTP's form. An app started outside it has no such
 //! socket, and there is nothing to ask.
 
+#[cfg(unix)]
+use exact_linux::{Calls, Host, Keys};
+use exact_linux::{Direction, Key};
+#[cfg(unix)]
 use std::io::{BufRead, BufReader, Write};
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
+#[cfg(unix)]
 use std::path::{Path, PathBuf};
 
+/// The panel's size, in pixels.
+pub const PANEL: (u32, u32) = (256, 144);
+
+/// The panel's buttons, which the interface sends as a keyboard's keys, by Linux key code
+/// (`linux/input-event-codes.h`): the D-pad as the arrows, its centre as Enter, Back as
+/// Backspace, and the five soft keys as Z, X, C, V and B. The first soft key's legend is
+/// Esc; each of the other four is named by the letter it sends, which a chord of
+/// `aria-keyshortcuts` may name.
+pub const KEYS: &[(u32, Key)] = &[
+    (103, Key::Arrow(Direction::Up)),
+    (108, Key::Arrow(Direction::Down)),
+    (105, Key::Arrow(Direction::Left)),
+    (106, Key::Arrow(Direction::Right)),
+    (28, Key::Ok),
+    (96, Key::Ok),
+    (14, Key::Back),
+    (1, Key::Named("Escape")),
+    (44, Key::Named("Escape")),
+    (45, Key::Named("x")),
+    (46, Key::Named("c")),
+    (47, Key::Named("v")),
+    (48, Key::Named("b")),
+];
+
+/// Give `host` what the panel gives an app: its buttons, the interface's keyboard for a
+/// field, and the background when Back has no step left in the app.
+#[cfg(unix)]
+pub fn on_the_panel<C: Calls>(host: &mut Host<C>) {
+    host.keys_are(Keys::Keypad(KEYS));
+    host.keyboard_with(Box::new(|title, text, typed| {
+        let (title, text) = (title.to_string(), text.to_string());
+        std::thread::spawn(move || {
+            let typed_text = socket().and_then(|socket| type_text(&socket, &title, &text));
+            typed.give(typed_text.unwrap_or_else(|why| {
+                eprintln!("exact: {why}");
+                None
+            }));
+        });
+    }));
+    host.leave_with(Box::new(|| {
+        socket().and_then(|socket| leave(&socket)).is_ok()
+    }));
+}
+
 /// The interface's socket, for an app the interface hosts.
+#[cfg(unix)]
 pub fn socket() -> Result<PathBuf, String> {
     let named = std::env::var_os("FLIPCTL_SOCKET").map(PathBuf::from);
     named.ok_or_else(|| {
@@ -18,6 +70,7 @@ pub fn socket() -> Result<PathBuf, String> {
 /// Go to the background, as Back does once the app has no step left: the interface
 /// shows the screen the app was opened from, and the app keeps running. The error says
 /// why the interface did not take the request.
+#[cfg(unix)]
 pub fn leave(socket: &Path) -> Result<(), String> {
     post(socket, "/leave").map(drop)
 }
@@ -25,6 +78,7 @@ pub fn leave(socket: &Path) -> Result<(), String> {
 /// Put the interface's keyboard over the app, titled `title` and holding `text`, and
 /// wait until the person puts it away: their text, or `None` if they cancelled. Only the
 /// app in front can ask, and the keys are the keyboard's meanwhile.
+#[cfg(unix)]
 pub fn type_text(socket: &Path, title: &str, text: &str) -> Result<Option<String>, String> {
     let path = format!("/keyboard?title={}&text={}", encoded(title), encoded(text));
     let body = post(socket, &path)?;
@@ -33,6 +87,7 @@ pub fn type_text(socket: &Path, title: &str, text: &str) -> Result<Option<String
 }
 
 /// One POST, and the first line of the answer's body.
+#[cfg(unix)]
 fn post(socket: &Path, path: &str) -> Result<String, String> {
     let refused = |e: std::io::Error| format!("the system interface did not take POST {path}: {e}");
     let mut stream = UnixStream::connect(socket).map_err(refused)?;

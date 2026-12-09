@@ -7,7 +7,6 @@
 
 use crate::host::{After, Calls, Host, Http};
 use crate::keys::Held;
-use crate::panel;
 use exact_core_engine::{CoreEngine, DataPath};
 use std::io::{Read, Write};
 use std::os::fd::{AsFd, OwnedFd};
@@ -80,7 +79,9 @@ struct Surface {
     closed: bool,
 }
 
-/// Show `host` in a window named `name` until the app closes, and say how it ended.
+/// Show `host` in a window named `name` until the app closes, and say how it ended. What
+/// the system gives an app beyond the display (its keyboard, the background) the app gives
+/// the host before ([`Host::keyboard_with`], [`Host::leave_with`]).
 pub fn run<
     C: Calls,
     H: Http,
@@ -129,17 +130,6 @@ where
     host.wake_with(Box::new(move || {
         // A full pipe already holds a wake.
         let _ = (&wake).write(&[0]);
-    }));
-    host.keyboard_with(Box::new(|title, text, typed| {
-        let (title, text) = (title.to_string(), text.to_string());
-        std::thread::spawn(move || {
-            let typed_text =
-                panel::socket().and_then(|socket| panel::type_text(&socket, &title, &text));
-            typed.give(typed_text.unwrap_or_else(|why| {
-                eprintln!("exact: {why}");
-                None
-            }));
-        });
     }));
     let mut state = Surface {
         surface,
@@ -242,14 +232,8 @@ where
                 *at = Instant::now() + every;
             }
         }
-        match after {
-            After::Stay => {}
-            // In the background the app keeps running; with no interface to ask, it ends.
-            After::Leave
-                if panel::socket()
-                    .and_then(|socket| panel::leave(&socket))
-                    .is_ok() => {}
-            after => return Ok(after),
+        if after != After::Stay {
+            return Ok(after);
         }
         // What arrived from other threads is delivered, then a timer that is due runs.
         host.settle()?;
@@ -521,8 +505,8 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Surface {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        // A key is its Linux code, whatever the keymap prints on it: the panel's buttons
-        // are those codes, and a keyboard is read as a US one (D10).
+        // A key is its Linux code, whatever the keymap prints on it: a keypad's table names
+        // codes, and a keyboard is read as a US one (D10).
         match event {
             wl_keyboard::Event::Key {
                 key: code,

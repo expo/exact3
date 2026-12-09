@@ -1,5 +1,6 @@
 //! Pictures an app gives for the scene's images (LLP 1231 D9).
-use exact_linux::{Host, Key, Picture, PANEL};
+mod support;
+use exact_linux::{Host, Key, Picture};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -28,7 +29,7 @@ struct Drawn {
 
 fn boot() -> (Host, Rc<RefCell<Drawn>>) {
     let plan = contract::compile(PAGE).unwrap_or_else(|e| panic!("{e:?}"));
-    let mut host: Host = Host::boot(plan, "/", (), (), PANEL).unwrap();
+    let mut host: Host = Host::boot(plan, "/", (), (), support::SMALL).unwrap();
     let drawn = Rc::new(RefCell::new(Drawn::default()));
     let app = drawn.clone();
     host.pictures_with(Box::new(move |source| {
@@ -103,7 +104,7 @@ fn a_picture_goes_with_its_image() {
     let (mut host, drawn) = boot();
     drawn.borrow_mut().next = Some(picture([BLACK; 8]));
     assert_eq!(at(&mut host, 0, 0), 0x00_0000);
-    host.key(Key::Soft(1)).unwrap();
+    host.key(Key::Named("x")).unwrap();
     host.frame().unwrap();
     let asked = drawn.borrow().asked.len();
     host.settle().unwrap();
@@ -135,5 +136,8 @@ fn seeded_a_picture_one_pixel_different_is_seen() {
         .zip(&second.pixels)
         .filter(|(a, b)| a != b)
         .count();
-    assert_eq!(differ, 4, "the one picture pixel, two by two on the panel");
+    assert_eq!(
+        differ, 4,
+        "the one picture pixel, two by two on the display"
+    );
 }

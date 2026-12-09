@@ -1,18 +1,20 @@
-//! The keys of a display's keyboard (LLP 1231 D4, D10). On the panel the system
-//! interface hands an app its buttons as ordinary keyboard keys; on any other display the
-//! keyboard is one to type on. Either way the host names each key as the web names it, so
-//! that a page's `keydown` handlers and `aria-keyshortcuts` read the same words here as on
-//! any host.
+//! The keys of a display's keyboard (LLP 1231 D4, D10). A device with no keyboard to type
+//! on, such as a handheld or a remote control, sends its D-pad and its other keys as
+//! ordinary keyboard keys, and the app says which code is which key; any other display has
+//! a keyboard to type on. Either way the host names each key as the web names it, so that a
+//! page's `keydown` handlers and `aria-keyshortcuts` read the same words here as on any
+//! host.
 
 use crate::remote::Direction;
 
 /// Which keys the display's keyboard is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Keys {
-    /// The Flipper One's buttons, which its system interface sends as a keyboard's keys.
-    Panel,
     /// A keyboard to type on.
     Keyboard,
+    /// A D-pad and a few keys, and no keyboard to type on: each key code the device sends,
+    /// with the key it is.
+    Keypad(&'static [(u32, Key)]),
 }
 
 /// The modifier keys held with a key.
@@ -51,7 +53,7 @@ impl Held {
     }
 }
 
-/// A button of the panel.
+/// A key of a keypad.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
     /// The D-pad's four directions.
@@ -60,36 +62,14 @@ pub enum Key {
     Ok,
     /// One step back.
     Back,
-    /// The first soft key, whose legend is Esc.
-    Escape,
-    /// The other soft keys, left to right from 1: View, Power, Edit and Run.
-    Soft(u8),
+    /// Any other key, by its name as UI Events names it (`KeyboardEvent.key`), such as
+    /// `Escape` or the letter a soft key sends.
+    Named(&'static str),
 }
 
 impl Key {
-    /// The key a Linux key code is, as `linux/input-event-codes.h` numbers them: the arrows,
-    /// Enter, Backspace, Escape, and Z X C V B for the five soft keys.
-    pub fn of_code(code: u32) -> Option<Self> {
-        Some(match code {
-            103 => Self::Arrow(Direction::Up),
-            108 => Self::Arrow(Direction::Down),
-            105 => Self::Arrow(Direction::Left),
-            106 => Self::Arrow(Direction::Right),
-            28 | 96 => Self::Ok,
-            14 => Self::Back,
-            1 | 44 => Self::Escape,
-            45 => Self::Soft(1),
-            46 => Self::Soft(2),
-            47 => Self::Soft(3),
-            48 => Self::Soft(4),
-            _ => return None,
-        })
-    }
-
-    /// The key's name as UI Events names it (`KeyboardEvent.key`): what a `keydown`
-    /// handler is given and what a chord of `aria-keyshortcuts` ends in. A soft key but
-    /// the first is the letter the system interface sends for it, which is a key a chord
-    /// may name. Back is the system's and has no name.
+    /// The key's name as UI Events names it: what a `keydown` handler is given and what a
+    /// chord of `aria-keyshortcuts` ends in. Back is the system's and has no name.
     pub fn name(self) -> Option<&'static str> {
         Some(match self {
             Self::Arrow(Direction::Up) => "ArrowUp",
@@ -97,11 +77,7 @@ impl Key {
             Self::Arrow(Direction::Left) => "ArrowLeft",
             Self::Arrow(Direction::Right) => "ArrowRight",
             Self::Ok => "Enter",
-            Self::Escape => "Escape",
-            Self::Soft(1) => "x",
-            Self::Soft(2) => "c",
-            Self::Soft(3) => "v",
-            Self::Soft(_) => "b",
+            Self::Named(name) => name,
             Self::Back => return None,
         })
     }
@@ -127,7 +103,7 @@ const NAMED: [&str; 14] = [
 
 /// Whether one chord as ARIA spells it (`K`, `Control+Plus`, `Meta++`, `F13`,
 /// `Meta+Shift+K`) is the key `name` (`KeyboardEvent.key`) with exactly the modifiers
-/// `held`. The key is compared without case. The panel's buttons hold no modifier.
+/// `held`. The key is compared without case. A keypad's keys hold no modifier.
 pub fn chord_matches(chord: &str, name: &str, held: Held) -> bool {
     let mut parts: Vec<&str> = chord.split('+').collect();
     // A chord that ends in the plus key is spelt with `Plus` or with a second `+`.
