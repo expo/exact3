@@ -1192,7 +1192,7 @@ pub fn mapped_source(
             .next()
             .expect("compiler refused with a diagnostic")
     })?;
-    Ok(exact_session_host::CompiledStyle { path, plan })
+    Ok(exact_session_host::CompiledStyle::new(path, plan))
 }
 
 /// The authored value addressed by a token edit in the restored design.

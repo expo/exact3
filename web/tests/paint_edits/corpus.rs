@@ -714,10 +714,7 @@ fn seeded_short_preparation_skips_a_changed_node_table() {
     let first = nodes[1].order;
     nodes[1].order = nodes[2].order;
     nodes[2].order = first;
-    let checked = exact_session_host::CompiledStyle {
-        path: entry.canonicalize().unwrap(),
-        plan: checked,
-    };
+    let checked = exact_session_host::CompiledStyle::new(entry.canonicalize().unwrap(), checked);
     let mut full = fast.clone();
     full.paint = None;
     let why = full
@@ -961,10 +958,7 @@ component App
         contract::compile_path_mapped_with_omissions(&app.join("app.contract"), true)
     })
     .unwrap();
-    let compiled = exact_session_host::CompiledStyle {
-        path: entry,
-        plan: compiled,
-    };
+    let compiled = exact_session_host::CompiledStyle::new(entry, compiled);
     let expected = installed
         .prepare_checked_source_edit(candidate.clone(), Some(&compiled))
         .unwrap();

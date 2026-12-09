@@ -508,8 +508,13 @@ impl Design {
                 .ok_or("The selected source is outside the published app; reopen the page")?;
             *before = std::mem::replace(&mut edited, self.source.clone());
         }
-        if let Some(checked) = checked {
-            for (path, text) in checked.plan.1.compiled_sources() {
+        let checked_plan = checked.map(|checked| {
+            checked
+                .plan::<(exact_plan::Plan, contract::SourceMap)>()
+                .expect("compiled contract plan")
+        });
+        if let Some((_, map)) = checked_plan {
+            for (path, text) in map.compiled_sources() {
                 let expected = if path == self.app.join("app.contract") {
                     Some(edited.as_str())
                 } else if Some(path) == self.design_path.as_deref() {
@@ -526,13 +531,7 @@ impl Design {
                 }
             }
         }
-        let (mut candidate, hash) = rebuilt(
-            self,
-            &edited,
-            &imported,
-            true,
-            checked.map(|checked| &checked.plan),
-        )?;
+        let (mut candidate, hash) = rebuilt(self, &edited, &imported, true, checked_plan)?;
         let paint = candidate.paint.take().expect("source edit preparation");
         #[cfg(test)]
         let fallback = paint.fallback;

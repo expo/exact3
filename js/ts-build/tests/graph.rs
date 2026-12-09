@@ -28,7 +28,14 @@ fn session_and_app_dependencies_do_not_reach_the_build_driver() {
         .iter()
         .map(|p| (p["name"].as_str().unwrap(), p))
         .collect();
-    for root in ["exact-session-ios", "exact-session-host", "caltrain"] {
+    for (root, reaches_contract) in [
+        ("exact-session-ios", true),
+        ("exact-session", true),
+        ("caltrain", true),
+        ("exact-session-host", false),
+        ("exact-session-api", false),
+        ("exact-studio-api", false),
+    ] {
         let mut pending = vec![root];
         let mut visited = BTreeSet::new();
         while let Some(name) = pending.pop() {
@@ -45,9 +52,10 @@ fn session_and_app_dependencies_do_not_reach_the_build_driver() {
                 }
             }
         }
-        assert!(
+        assert_eq!(
             visited.contains("contract"),
-            "{root} must exercise the compiler dependency"
+            reaches_contract,
+            "{root} compiler dependency reachability changed"
         );
         assert!(
             !visited.contains("exact-js-ts-build"),

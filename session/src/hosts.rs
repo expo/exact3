@@ -666,29 +666,28 @@ impl Held {
             let (at, result) = (self.at, Err(Box::new(d)));
             return json(Answer { at, result }).map(Said::Host);
         }
-        let edit = exact_session_host::edit_token(
-            app.parent().expect("app directory"),
-            name,
-            value,
-            || {
-                let mut taken = self.host.send(record.clone());
-                if let Ok(other) = &taken.result {
-                    if !matches!(other, Answered::TokenSet(_)) {
-                        taken = Answer {
-                            at: self.at,
-                            result: Err(Box::new(style::protocol_refusal("set-token", other))),
-                        };
-                    }
+        let edit = contract::forma_params::edit_design_token(&app, name, value, |_, _| {
+            let mut taken = self.host.send(record.clone());
+            if let Ok(other) = &taken.result {
+                if !matches!(other, Answered::TokenSet(_)) {
+                    taken = Answer {
+                        at: self.at,
+                        result: Err(Box::new(style::protocol_refusal("set-token", other))),
+                    };
                 }
-                let refused = taken.result.as_ref().err().map(|d| d.message.clone());
-                answer = Some(taken);
-                if let Some(refused) = refused {
-                    return Err(refused);
-                }
-                reached = Some(self.reached()?);
-                Ok(())
-            },
-        );
+            }
+            let refused = taken.result.as_ref().err().map(|d| d.message.clone());
+            answer = Some(taken);
+            if let Some(refused) = refused {
+                return Err(refused);
+            }
+            reached = Some(self.reached()?);
+            Ok(())
+        })
+        .and_then(|edit| {
+            let rev = exact_session_host::revision(app.parent().expect("app directory"))?;
+            Ok((edit.changed_lines(), rev))
+        });
         let refused = |e| {
             let message = format!("the design refused the edit: {e}");
             let d = Diagnostic::new(ids::SESSION_REFUSED, message).lost("Nothing ran.");

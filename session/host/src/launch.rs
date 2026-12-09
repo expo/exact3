@@ -96,7 +96,28 @@ pub struct CheckedStyle<'a> {
 /// The candidate compilation and the authored file changed by it.
 pub struct CompiledStyle {
     pub path: std::path::PathBuf,
-    pub plan: (exact_plan::Plan, contract::SourceMap),
+    plan: Box<dyn std::any::Any + Send + Sync>,
+}
+
+impl CompiledStyle {
+    pub fn new<T: Send + Sync + 'static>(path: std::path::PathBuf, plan: T) -> Self {
+        Self {
+            path,
+            plan: Box::new(plan),
+        }
+    }
+
+    pub fn plan<T: 'static>(&self) -> Option<&T> {
+        self.plan.downcast_ref::<T>()
+    }
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// The exact bytes of one accepted write. The preimage range is `start..start + was.len()`.
@@ -120,7 +141,7 @@ impl SourceSplice {
         }
         let mut after = before.to_owned();
         after.replace_range(range, &self.written);
-        if contract::plan_digest(after.as_bytes()) != self.after_sha256 {
+        if sha256_hex(after.as_bytes()) != self.after_sha256 {
             return Err(format!(
                 "{} changed; re-read or revert it before undoing",
                 self.file
@@ -383,6 +404,18 @@ impl Hosts {
     }
 }
 
+fn design_path(app: &Path) -> Option<std::path::PathBuf> {
+    let manifest: Option<serde_json::Value> = std::fs::read_to_string(app.join("app.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok());
+    manifest
+        .and_then(|json| json.get("forma")?.as_str().map(|p| app.join(p)))
+        .or_else(|| {
+            let beside = app.join("app.forma");
+            beside.is_file().then_some(beside)
+        })
+}
+
 /// The revision a launch reads. A missing optional design is distinct from an empty one;
 /// an unreadable source or design refuses launch rather than manufacturing a revision.
 pub fn revision(app: &Path) -> Result<String, String> {
@@ -391,7 +424,7 @@ pub fn revision(app: &Path) -> Result<String, String> {
         std::fs::read(path)
             .map_err(|e| format!("Cannot read {} ({e}). Restore it.", path.display()))
     };
-    let design = contract::design_path(&entry)
+    let design = design_path(app)
         .as_deref()
         .map(read)
         .transpose()?
@@ -408,21 +441,4 @@ pub fn revision_of(design: &[u8], source: &[u8]) -> String {
         }
     }
     format!("{hash:016x}")
-}
-
-/// Check and write one token edit, publishing it to one host or the board's live copies.
-/// The checked design is restored when publication refuses it.
-pub fn edit_token(
-    app: &Path,
-    token: &str,
-    value: &str,
-    publish: impl FnOnce() -> Result<(), String>,
-) -> Result<(Vec<String>, String), String> {
-    let edit = contract::forma_params::edit_design_token(
-        &app.join("app.contract"),
-        token,
-        value,
-        |_, _| publish(),
-    )?;
-    Ok((edit.changed_lines(), revision(app)?))
 }

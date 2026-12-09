@@ -232,22 +232,28 @@ impl Board {
         let one = self.faulty(Fault::EditOneCopy);
         let live = self.entries.iter_mut().filter(|e| e.copy.is_some());
         let live: Vec<_> = live.take(if one { 1 } else { usize::MAX }).collect();
-        let edited = exact_session_host::edit_token(&self.app, token, value, || {
-            for entry in live {
-                let (name, value) = (token.into(), value.into());
-                let copy = entry.copy.as_mut().expect("live");
-                match copy.send(Record::set_token(name, value)).result {
-                    Ok(Answered::TokenSet(applied)) => copies.push((entry, applied)),
-                    other => refused.push((entry, format!("{other:?}"))),
+        let edited = contract::forma_params::edit_design_token(
+            &self.app.join("app.contract"),
+            token,
+            value,
+            |_, _| {
+                for entry in live {
+                    let (name, value) = (token.into(), value.into());
+                    let copy = entry.copy.as_mut().expect("live");
+                    match copy.send(Record::set_token(name, value)).result {
+                        Ok(Answered::TokenSet(applied)) => copies.push((entry, applied)),
+                        other => refused.push((entry, format!("{other:?}"))),
+                    }
                 }
-            }
-            match (copies.is_empty(), refused.first()) {
-                (true, Some((_, why))) => Err(format!("every live copy refused it: {why}")),
-                _ => Ok(()),
-            }
-        });
+                match (copies.is_empty(), refused.first()) {
+                    (true, Some((_, why))) => Err(format!("every live copy refused it: {why}")),
+                    _ => Ok(()),
+                }
+            },
+        )
+        .and_then(|_| exact_session_host::revision(&self.app));
         let fix = "Name a token the design declares, with a value of its kind";
-        self.design = edited.map_err(|e| Refused::new(Code::Edit, e, fix))?.1;
+        self.design = edited.map_err(|e| Refused::new(Code::Edit, e, fix))?;
         for (entry, _) in refused {
             close(entry.copy.take().expect("live").as_mut());
         }

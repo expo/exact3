@@ -28,7 +28,7 @@ mod launch;
 pub use build::BuildPublication;
 pub use build::{splice_range, BuildInput, BuildRecord, BuildStatus, BuildStep};
 pub use launch::{
-    edit_token, revision, revision_of, superseded_edit, CandidateStyle, CheckedStyle, CheckedToken,
+    revision, revision_of, superseded_edit, CandidateStyle, CheckedStyle, CheckedToken,
     CompiledStyle, Copy, HostWake, HostedCalls, Hosts, InPlaceStyle, JournalDisposition,
     JournalReceipt, Launch, Launched, Reopened, ReplayCheck, ReplayHost, ReplayPoint, ScopedStyle,
     SourceSplice, StagedStyle, StagedStyleAt, StyleAccepted,
