@@ -1,7 +1,7 @@
 //! `lower-header-nested`: a route's `header` one or more boxes down from it, the first
 //! child of a box that is the route's first child, as a screen component's root `column`
 //! holds it when the route column that uses the component is in the root file. iOS makes
-//! the bar only of the route's own first child (`exact_kernel::bars::header_shape`), so
+//! the bar only of the route's own first child (`exact_kernel_style::bars::header_shape`), so
 //! this header is drawn in the page as written.A header that draws itself
 //! (`appearance="none"`) is not warned, here or as the route's first child (`no_bar`).
 

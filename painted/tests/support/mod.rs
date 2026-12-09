@@ -295,7 +295,9 @@ pub fn snapshot(k: &Kernel, visits: &[(u64, String)]) -> Snapshot {
 pub struct Mono;
 impl exact_engine_api::Platform for Mono {
     fn measure(&self, text: &str, size: f32, width: f32) -> exact_scene::Metrics {
-        use exact_kernel::{AxisOffer, TextMeasureRequest, TextMeasurer, TextRun, TextStyle};
+        use exact_kernel::{
+            AxisOffer, FromStyleRows as _, TextMeasureRequest, TextMeasurer, TextRun, TextStyle,
+        };
         let runs = [TextRun::new(
             text,
             TextStyle {

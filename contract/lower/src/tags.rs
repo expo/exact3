@@ -12,7 +12,7 @@
 //! with a stable id — there is no fallback attribute, and an old spelling
 //! (`size`, `fontSize`, `radius`, `label`) is refused with the CSS name it
 //! became.
-use exact_kernel::{NodeType, PropId, StyleId};
+use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::BindingsRow;
 /// What an attribute lowers to.
 #[derive(Debug, Clone, PartialEq)]
@@ -402,10 +402,10 @@ pub enum PropTy {
 /// The type a prop attribute takes, by the kernel prop's name.
 pub fn prop_ty(prop: PropId) -> PropTy {
     match prop.kind() {
-        exact_kernel::PropKind::Bool => PropTy::Bool,
-        exact_kernel::PropKind::Int => PropTy::Int,
-        exact_kernel::PropKind::Float => PropTy::Float,
-        exact_kernel::PropKind::Str => PropTy::Str,
+        exact_kernel_style::PropKind::Bool => PropTy::Bool,
+        exact_kernel_style::PropKind::Int => PropTy::Int,
+        exact_kernel_style::PropKind::Float => PropTy::Float,
+        exact_kernel_style::PropKind::Str => PropTy::Str,
     }
 }
 /// Whether an attribute sets style rows.

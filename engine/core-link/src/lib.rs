@@ -160,7 +160,7 @@ fn parse_in<const COLUMN: usize>(
 
 /// The dynamic loader's links for a session in `column`: every value a metric column
 /// decides is read in that one, at boot and at each later mount, and nothing reads the
-/// process's switch (`exact_kernel::style::metrics::set_column`).
+/// process's switch (`exact_kernel_style::style::metrics::set_column`).
 pub const fn dynamic(column: StyleColumn) -> Links {
     const fn unit<const COLUMN: usize>() -> StyleUnit {
         StyleUnit {
@@ -272,7 +272,7 @@ pub const fn terminal() -> Links {
 /// The column a call that builds no session is in: the one the process shows, read once
 /// as the call's input.
 fn hostless() -> Links {
-    dynamic(exact_kernel::style::metrics::column())
+    dynamic(exact_kernel_style::style::metrics::column())
 }
 
 /// Inspect table rows and referenced bodies, without issuing work or booting.
@@ -307,7 +307,7 @@ pub fn boot_at(
     now: f64,
     column: StyleColumn,
 ) -> Result<Session, String> {
-    let index = exact_kernel::style::relative::column_index(column);
+    let index = exact_kernel_style::style::relative::column_index(column);
     let inputs = exact_core::layout_seam::SessionInputs::with_column(session_id, index)
         .ok_or("the column names no text style column")?;
     exact_core_plan::boot_selected(plan, inputs, space, location, now, dynamic(column))
@@ -370,7 +370,7 @@ fn driver(p: &Plan, flex: bool, grid: bool, buttons: bool, tier2: bool) -> &'sta
 pub fn plan_uses_images(p: &Plan) -> bool {
     p.nodes
         .iter()
-        .any(|n| n.node_type == exact_kernel::generated::NodeType::Image as u8)
+        .any(|n| n.node_type == exact_kernel_style::generated::NodeType::Image as u8)
 }
 
 pub fn emit(p: &Plan) -> Result<String, String> {
@@ -451,7 +451,7 @@ fn emit_for(
     let mut base_links = if terminal_surface {
         terminal()
     } else {
-        DYNAMIC.in_column(exact_kernel::style::metrics::column())
+        DYNAMIC.in_column(exact_kernel_style::style::metrics::column())
     };
     if with_images {
         base_links.property_mask |= exact_core_plan::IMAGES;
@@ -750,7 +750,7 @@ fn style_entries(
         named |= exact_core_plan::names_text_style(p, &b, base_links);
         if b.kind != exact_plan::BindingKind::Style {
             styled |= b.kind == exact_plan::BindingKind::Prop
-                && b.id == exact_kernel::PropId::FontShorthand as u16;
+                && b.id == exact_kernel_style::PropId::FontShorthand as u16;
             continue;
         }
         if let Some((_, word)) = exact_core_plan::grid_literal(p, &b) {
@@ -866,14 +866,14 @@ fn style_entries(
                 b.id, b.written
             ));
         };
-        let id = exact_kernel::StyleId::from_bit(u32::from(b.id))?;
+        let id = exact_kernel_style::StyleId::from_bit(u32::from(b.id))?;
         if exact_core_plan::unread_style(id) {
             continue;
         }
         styled = true;
         borders |= style_operand(id).is_some_and(|p| p.border_style_side().is_some());
-        let paint =
-            paint::field(id.name()).is_some() || id == exact_kernel::StyleId::PlaceholderColor;
+        let paint = paint::field(id.name()).is_some()
+            || id == exact_kernel_style::StyleId::PlaceholderColor;
         // A literal a metric column decides has an answer for each column that gives it
         // one, and none from the column this process shows.
         if let Some(v) = exact_core_plan::literal_value(p, &b) {
@@ -897,7 +897,7 @@ fn style_entries(
             baked = true;
             continue;
         }
-        if paint || id == exact_kernel::StyleId::BoxShadow {
+        if paint || id == exact_kernel_style::StyleId::BoxShadow {
             if let Some(v) = exact_core_plan::literal_value(p, &b) {
                 let declaration = parse_fn(p, &b, &v)?;
                 paints |= paint && !matches!(declaration, Declaration::EmptyShadow);

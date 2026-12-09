@@ -1,8 +1,9 @@
-//! A native document is proved from a cold runner, including navigation effects.
+//! A native document is proved from a cold SSR snapshot and navigate action probe.
 use crate::plan::Plan;
+use exact_core_engine::DevStyleSnapshot;
+use exact_core_eval::{lower as lower_eval, run as eval_run, Scope, Step, Trap};
 use exact_kernel::{PropId, ViewId};
-use exact_plan::{EventKind, Opcode, RenderPolicy};
-use exact_runner::{Event, Runner};
+use exact_plan::{EventKind, Opcode, RenderPolicy, SlotsId, StrId, Value};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -199,7 +200,7 @@ fn first_state_slot(plan: &Plan, code: exact_plan::Code) -> Option<u32> {
         .find(|&id| plan.router != Some(exact_plan::SlotsId(id)))
 }
 
-fn visible(plan: &Plan, runner: &Runner<()>) -> Vec<ViewId> {
+fn visible(plan: &Plan, runner: &DevStyleSnapshot) -> Vec<ViewId> {
     let list = crate::routes::split::selected(plan)
         .then(|| crate::routes::split::cold_root(plan, runner))
         .flatten();
@@ -215,7 +216,7 @@ fn visible(plan: &Plan, runner: &Runner<()>) -> Vec<ViewId> {
             let in_list = in_list
                 || list.as_deref().is_some_and(|key| {
                     node.props.str(PropId::NavigationKey) == Some(key)
-                        && runner.site_of(id).is_some_and(|(site, _)| {
+                        && runner.view_site(id).is_some_and(|site| {
                             crate::routes::split::width(plan, site.0 as usize).is_some()
                         })
                 });
@@ -227,6 +228,86 @@ fn visible(plan: &Plan, runner: &Runner<()>) -> Vec<ViewId> {
         }
     }
     out
+}
+
+fn active_timer_task(plan: &Plan, snap: &DevStyleSnapshot) -> Option<Option<String>> {
+    let mut best: Option<(f64, String)> = None;
+    for timer in &plan.timers {
+        if timer.change {
+            continue;
+        }
+        let gate_ok = timer.gate.len == 0
+            || matches!(snap.eval_root(timer.gate), Ok(Value::Bool(true)));
+        if !gate_ok {
+            continue;
+        }
+        let due = f64::from(timer.interval_ms);
+        let name = authored_name(plan.str(timer.name));
+        if best.as_ref().is_none_or(|(b, _)| due < *b) {
+            best = Some((due, name));
+        }
+    }
+    best.map(|(_, name)| Some(name))
+}
+
+struct NavigateProbe<'a> {
+    plan: &'a exact_plan::Plan,
+    routes: Option<&'a exact_core_route::Routes>,
+    slots: Vec<Value>,
+    param: Value,
+    sent: bool,
+    commanded: bool,
+}
+
+impl Scope for NavigateProbe<'_> {
+    fn routes(&self) -> Option<&exact_core_route::Routes> {
+        self.routes
+    }
+    fn slot(&mut self, slot: SlotsId, pc: usize) -> Result<Value, Trap> {
+        self.slots
+            .get(slot.0 as usize)
+            .cloned()
+            .ok_or(Trap::Malformed { pc })
+    }
+    fn store(&mut self, slot: SlotsId, value: Value, pc: usize) -> Result<(), Trap> {
+        let Some(cell) = self.slots.get_mut(slot.0 as usize) else {
+            return Err(Trap::WriteNotDeclared { pc, slot: slot.0 });
+        };
+        *cell = value;
+        Ok(())
+    }
+    fn derive(&mut self, index: u32, pc: usize) -> Result<Value, Trap> {
+        let body = self
+            .plan
+            .derives
+            .get(index as usize)
+            .ok_or(Trap::Malformed { pc })?
+            .body;
+        let steps = lower_eval(self.plan.code(body)).map_err(|_| Trap::Malformed { pc })?;
+        eval_run(&steps, self.plan, self)
+    }
+    fn executable(&self, id: u32) -> Option<std::rc::Rc<[Step]>> {
+        let body = self.plan.derives.get(id as usize)?.body;
+        lower_eval(self.plan.code(body)).ok().map(std::rc::Rc::from)
+    }
+    fn cut(&self, _region: Option<u32>) -> Option<u16> {
+        Some(0)
+    }
+    fn param(&self, index: u16, pc: usize) -> Result<Value, Trap> {
+        if index == 0 {
+            Ok(self.param.clone())
+        } else {
+            Err(Trap::BadParam { pc, index })
+        }
+    }
+    fn send(&mut self, _index: usize, _source: StrId, _args: Vec<Value>, _pc: usize) -> Result<(), Trap> {
+        self.sent = true;
+        Ok(())
+    }
+    fn command(&mut self, _name: StrId, _args: Vec<Value>, _pc: usize) -> Result<(), Trap> {
+        self.commanded = true;
+        Ok(())
+    }
 }
 
 pub(crate) fn prove(plan: &Plan, map: &contract::SourceMap, app: &Path, url: &str) -> Proof {
@@ -260,26 +341,12 @@ pub(crate) fn prove(plan: &Plan, map: &contract::SourceMap, app: &Path, url: &st
     let Ok(runner) = plan.boot(url) else {
         return Proof::Refused(Reason::BootFailed);
     };
-    if runner.timer_due_ms().is_some() {
-        let task = runner
-            .tasks()
-            .into_iter()
-            .filter_map(|(name, due)| due.map(|ms| (ms, name)))
-            .min_by(|(a, _), (b, _)| a.total_cmp(b))
-            .map(|(_, name)| authored_name(&name));
+    if let Some(task) = active_timer_task(plan, &runner) {
         return Proof::Refused(Reason::Timer { task });
-    }
-    if runner.has_pending() {
-        let resource = runner
-            .in_flight()
-            .into_iter()
-            .next()
-            .map(|(name, _)| authored_name(&name));
-        return Proof::Refused(Reason::PendingRequest { resource });
     }
     let (mut owners, mut targets) = (BTreeSet::new(), BTreeSet::new());
     for id in visible(plan, &runner) {
-        let Some((site, _)) = runner.site_of(id) else {
+        let Some(site) = runner.view_site(id) else {
             return Proof::Refused(Reason::UnmappedNode);
         };
         let row = plan.node(site);
@@ -320,52 +387,62 @@ pub(crate) fn prove(plan: &Plan, map: &contract::SourceMap, app: &Path, url: &st
             }
         }
     }
+    let initial_slots: Vec<Value> = plan
+        .slots
+        .iter()
+        .map(|s| runner.slot(plan.str(s.name)).cloned().unwrap_or(Value::Unit))
+        .collect();
     let initial = plan
         .slots
         .iter()
         .enumerate()
         .filter(|(i, _)| plan.router != Some(exact_plan::SlotsId(*i as u32)))
-        .map(|(_, s)| (plan.str(s.name), runner.slot(plan.str(s.name)).cloned()))
+        .map(|(i, s)| (i, plan.str(s.name), initial_slots[i].clone()))
         .collect::<Vec<_>>();
-    drop(runner);
+    let routes = plan.evaluation_router().ok().flatten();
     for owner in owners {
+        let Some(handler) = plan
+            .node(exact_plan::NodesId(owner))
+            .handlers
+            .iter()
+            .map(|h| plan.handler(h))
+            .find(|h| h.event == EventKind::Navigate)
+        else {
+            return Proof::Refused(Reason::MissingOwner { node: owner });
+        };
+        let action = plan.action(handler.action);
+        let Ok(steps) = lower_eval(plan.code(action.body)) else {
+            return Proof::Refused(Reason::BootFailed);
+        };
         for target in &targets {
-            let Ok(mut runner) = plan.boot(url) else {
-                return Proof::Refused(Reason::BootFailed);
+            let mut probe = NavigateProbe {
+                plan,
+                routes: routes.as_deref(),
+                slots: initial_slots.clone(),
+                param: Value::str(target),
+                sent: false,
+                commanded: false,
             };
-            let Some(id) = visible(plan, &runner)
-                .into_iter()
-                .find(|id| runner.site_of(*id).is_some_and(|(s, _)| s.0 == owner))
-            else {
-                return Proof::Refused(Reason::MissingOwner { node: owner });
-            };
-            let event = Event::Navigate(target.clone());
-            if runner.dispatch(id, event).is_err() {
+            if eval_run(&steps, plan, &mut probe).is_err() {
                 return Proof::Refused(Reason::LinkFailed {
                     target: target.clone(),
                 });
             }
-            if !runner.take_requests().is_empty() {
+            if probe.sent {
                 return Proof::Refused(Reason::LinkEffect {
                     target: target.clone(),
                     effect: LinkEffect::Request,
                 });
             }
-            if !runner.take_commands().is_empty() {
+            if probe.commanded {
                 return Proof::Refused(Reason::LinkEffect {
                     target: target.clone(),
                     effect: LinkEffect::Command,
                 });
             }
-            if !runner.take_store_writes().is_empty() {
-                return Proof::Refused(Reason::LinkEffect {
-                    target: target.clone(),
-                    effect: LinkEffect::StoreWrite,
-                });
-            }
-            if let Some((name, _)) = initial
+            if let Some((_, name, _)) = initial
                 .iter()
-                .find(|(name, value)| runner.slot(name) != value.as_ref())
+                .find(|(i, _, value)| probe.slots.get(*i) != Some(value))
             {
                 return Proof::Refused(Reason::LinkSlotWrite {
                     target: target.clone(),

@@ -1,10 +1,10 @@
 //! The base scale in lowering: the compiler knows the nine base names
-//! (`exact_kernel::style::scale`), so a view reading one compiles with no design defining it,
+//! (`exact_kernel_style::style::scale`), so a view reading one compiles with no design defining it,
 //! as a role's name does, and the kernel reads its length in the process's column. The plan
 //! keeps nothing for one: the kernel holds every column.
 
 use exact_forma as forma;
-use exact_kernel::style::{metrics::Column, scale};
+use exact_kernel_style::style::{metrics::Column, scale};
 
 thread_local! {
     /// Every token name the design declares, of any kind, while its styles
@@ -110,7 +110,7 @@ pub(crate) fn shadow_columns(value: &str) -> Option<Vec<(&'static str, Option<St
 /// fails in is named, so no host meets a value it can't read. `None` for
 /// one every column reads, or any other value.
 pub(crate) fn refusal(kind: forma::Kind, name: &str, v: &str) -> Option<(&'static str, String)> {
-    use exact_kernel::style::{BoxShadows, TextShadow};
+    use exact_kernel_style::style::{BoxShadows, TextShadow};
     if kind == forma::Kind::Length {
         let column = unfolded(v)?;
         return Some((

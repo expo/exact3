@@ -28,17 +28,15 @@
 
 pub mod arena;
 pub mod bars;
-pub mod clip;
+pub use exact_kernel_style::{clip, corner, gradient, ratio, row_json};
 pub mod confirmation;
 pub mod control;
 pub mod control_measurement;
-pub mod corner;
 pub mod error;
 pub mod export;
 mod flow;
 pub mod fragment;
 pub mod generated;
-pub mod gradient;
 pub mod grouped;
 pub mod handoff;
 pub mod id;
@@ -50,10 +48,8 @@ pub mod node;
 pub mod paint_order;
 pub mod position_try;
 pub mod props;
-pub mod ratio;
 pub mod region;
 mod replaced;
-pub mod row_json;
 pub mod rows;
 pub mod segmented;
 pub mod selector;
@@ -101,7 +97,7 @@ pub use style::{
     link_segments, uses_env, BoxShadow, Color, ColorValue, Dimension, Edge, Env, EnvRefusal,
     GridFitContent, GridLine, GridPlacement, GridRepeat, GridRepeatCount, GridTrack,
     GridTrackComponent, GridTrackMax, GridTrackMin, GridTracks, LineHeight, Rect, Region, RowValue,
-    SegmentVar, StyleValue, TitleBarVar, Transitions, Vec2, ViewportUnit,
+    SegmentVar, StyleTaffy, StyleValue, TitleBarVar, Transitions, Vec2, ViewportUnit,
 };
 pub use text::case::link as link_text_transform;
 pub use text::case::{
@@ -109,8 +105,9 @@ pub use text::case::{
 };
 pub use text::inline_box::{FontEdges, InlineBox, INLINE_BOX_TEXT};
 pub use text::{
-    InlineEdges, Markup, MarkupAtoms, MonospaceMeasurer, OverEdge, ParagraphStamp, SymbolRequest,
-    TextEdges, TextMeasureRequest, TextMeasurer, TextMetrics, TextRun, TextStyle, UnderEdge,
+    FromStyleRows, InlineEdges, Markup, MarkupAtoms, MonospaceMeasurer, OverEdge, ParagraphStamp,
+    SymbolRequest, TextEdges, TextMeasureRequest, TextMeasurer, TextMetrics, TextRun, TextStyle,
+    UnderEdge,
 };
 pub use transform::TransformDragBinding;
 #[cfg(exact_native)]
@@ -127,11 +124,108 @@ pub use region::{
 pub use exact_textflow::{FlowShape, ShapeOutside};
 pub use flow::FlowRefusal;
 
-// A terminal host's stderr can share stdout's nonblocking open file description.
-// Drop diagnostics on write failure so stopped output cannot panic the host.
-fn diagnostic(args: std::fmt::Arguments<'_>) {
-    use std::io::Write;
-    let _ = writeln!(std::io::stderr().lock(), "{args}");
+use crate::style::wide::{Colors, Settle, WideMark};
+
+impl Colors for crate::wire::Op {
+    fn colors(&self, m: &mut WideMark) {
+        if let crate::wire::Op::SetStyle { patch, .. } = self {
+            patch.colors(m);
+        }
+    }
+}
+
+impl Colors for crate::svg::scene::ShapePaint {
+    fn colors(&self, m: &mut WideMark) {
+        m.color(self.color);
+        if let Some(server) = &self.server {
+            for s in &server.stops {
+                m.color(s.color);
+            }
+        }
+        if let Some(pattern) = &self.pattern {
+            pattern.items.colors(m);
+        }
+    }
+}
+
+impl Colors for crate::svg::Item {
+    fn colors(&self, m: &mut WideMark) {
+        if let Some(mask) = &self.mask {
+            mask.items.colors(m);
+        }
+        match &self.kind {
+            crate::svg::Kind::Group(items)
+            | crate::svg::Kind::Viewport {
+                children: items, ..
+            } => items.colors(m),
+            crate::svg::Kind::Shape(s) => {
+                s.fill.colors(m);
+                s.stroke.colors(m);
+                s.markers.colors(m);
+            }
+            crate::svg::Kind::Text(t) => {
+                for chunk in &t.chunks {
+                    for run in &chunk.runs {
+                        run.fill.colors(m);
+                        run.stroke.colors(m);
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Colors for crate::svg::Scene {
+    fn colors(&self, m: &mut WideMark) {
+        self.items.colors(m);
+    }
+}
+
+impl Settle for crate::svg::scene::ShapePaint {
+    fn settle(&mut self) {
+        self.color.settle();
+        if let Some(server) = &mut self.server {
+            for s in &mut server.stops {
+                s.color.settle();
+            }
+        }
+        if let Some(pattern) = &mut self.pattern {
+            pattern.items.settle();
+        }
+    }
+}
+
+impl Settle for crate::svg::Item {
+    fn settle(&mut self) {
+        if let Some(mask) = &mut self.mask {
+            mask.items.settle();
+        }
+        match &mut self.kind {
+            crate::svg::Kind::Group(items)
+            | crate::svg::Kind::Viewport {
+                children: items, ..
+            } => items.settle(),
+            crate::svg::Kind::Shape(s) => {
+                s.fill.settle();
+                s.stroke.settle();
+                s.markers.settle();
+            }
+            crate::svg::Kind::Text(t) => {
+                for chunk in &mut t.chunks {
+                    for run in &mut chunk.runs {
+                        run.fill.settle();
+                        run.stroke.settle();
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Settle for crate::svg::Scene {
+    fn settle(&mut self) {
+        self.items.settle();
+    }
 }
 
 pub use control::{

@@ -5,7 +5,6 @@
 use super::*;
 use contract::resolved_use::{EnclosingArm, ResolvedNode, UseViews};
 use contract::{ComponentLocations, DevelopmentLocation, DevelopmentTable, SourceMap};
-mod style_snapshot;
 use exact_core::scene_delta::StringProperty;
 use exact_plan::{ComponentUsesId, EventKind, Opcode, Plan, RegionKind, SlotsId};
 use exact_plan_observe as persist;
@@ -13,7 +12,6 @@ use serde_json::Value as Json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-pub use style_snapshot::{project_static_kernel, project_static_snapshot, DevStyleSnapshot};
 
 /// One turn's detail, beside the turn of the same index.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -258,7 +256,15 @@ struct Monospace;
 impl exact_scene::text::StyledPlatform for Monospace {
     fn measure(&self, request: &exact_scene::text::Measurement<'_>) -> Metrics {
         use exact_kernel::TextMeasurer;
-        let m = exact_kernel::MonospaceMeasurer::default().measure(request);
+        let kernel_request = exact_kernel::TextMeasureRequest {
+            runs: request.runs,
+            paragraph: request.paragraph,
+            width: request.width,
+            height: request.height,
+            exclusions: &[],
+            atoms: request.atoms,
+        };
+        let m = exact_kernel::MonospaceMeasurer::default().measure(&kernel_request);
         Metrics {
             width: m.width,
             height: m.height,

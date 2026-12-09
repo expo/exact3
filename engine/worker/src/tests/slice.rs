@@ -11,7 +11,9 @@ const DEFAULT_VIEWPORT: Viewport = Viewport {
 struct Mono;
 impl StyledPlatform for Mono {
     fn measure(&self, r: &Measurement<'_>) -> Metrics {
-        use exact_kernel::{AxisOffer, TextMeasureRequest, TextMeasurer, TextRun, TextStyle};
+        use exact_kernel::{
+            AxisOffer, FromStyleRows as _, TextMeasureRequest, TextMeasurer, TextRun, TextStyle,
+        };
         let width = match r.width {
             exact_scene::text::AxisOffer::Definite(w) => AxisOffer::Definite(w),
             exact_scene::text::AxisOffer::MinContent => AxisOffer::MinContent,

@@ -7,7 +7,7 @@
 
 use crate::{err, LowerError, Lowerer};
 use contract_syntax::{Attr, Expr, Node, Span};
-use exact_kernel::StyleId;
+use exact_kernel_style::StyleId;
 
 /// LLP 1021 §5.3 and LLP 1133.025 D4, D5: a button's place in the Mac's
 /// menu bar, as one menu id; `dock` beside it or alone files it in the Dock
@@ -388,7 +388,7 @@ fn most(rows: &[&Row], depth: usize) -> usize {
 }
 
 /// Whether a confirmation's rows, as written, are an alert's: the shape
-/// rule every host presents by (`exact_kernel::confirmation::is_alert`),
+/// rule every host presents by (`exact_kernel_style::confirmation::is_alert`),
 /// read off the source. It counts the most rows that can show at once: a
 /// text on any arm is its text, and a button under `for` can be any
 /// number of buttons, so it is a chooser's. Where an `if` leaves a state
@@ -400,7 +400,11 @@ fn alert_shaped(rows: &[Row]) -> bool {
     let actions = of(&|r| r.tag == "button" && has(&r.attrs, "press"));
     let cancels = of(&|r| r.tag == "button" && !has(&r.attrs, "press"));
     !actions.iter().chain(&cancels).any(|r| r.repeats)
-        && exact_kernel::confirmation::is_alert(texts.len(), most(&actions, 0), most(&cancels, 0))
+        && exact_kernel_style::confirmation::is_alert(
+            texts.len(),
+            most(&actions, 0),
+            most(&cancels, 0),
+        )
 }
 
 /// HTML's one-line text fields, what a prompt asks with

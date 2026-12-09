@@ -3,7 +3,7 @@
 
 use crate::LowerError;
 use contract_syntax::{Attr, Expr, Node, Span, StyleDecl};
-use exact_kernel::{
+use exact_kernel_style::{
     BoxSizing as Sizing, Dimension, Display, NodeType, Overflow, RowValue, StyleId, StyleMask,
     StyleProps, StyleValue,
 };
@@ -252,7 +252,7 @@ impl StaticStyle {
         let value = match expr {
             Expr::Str(s, _)
                 if s.trim().eq_ignore_ascii_case("auto")
-                    && id.codec() != exact_kernel::StyleCodec::Enum =>
+                    && id.codec() != exact_kernel_style::StyleCodec::Enum =>
             {
                 Some(StyleValue::Auto)
             }
@@ -262,8 +262,8 @@ impl StaticStyle {
         };
         self.unknown.set(id);
         if let Some(value) = value {
-            if matches!(&value, StyleValue::Text(s) if exact_kernel::style::theme::names(s.trim()))
-                || exact_kernel::style::metrics::of(id, &value).is_some()
+            if matches!(&value, StyleValue::Text(s) if exact_kernel_style::style::theme::names(s.trim()))
+                || exact_kernel_style::style::metrics::of(id, &value).is_some()
             {
                 return;
             }

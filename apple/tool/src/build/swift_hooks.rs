@@ -1,4 +1,8 @@
 use std::fmt::Write;
+#[path = "row_raster.rs"]
+mod row_raster;
+pub(super) use row_raster::attach_optional_bridges;
+pub use row_raster::emit_row_raster_list_links;
 #[path = "window_hooks.rs"]
 mod window_hooks;
 pub(super) use window_hooks::{attach_development_sources, attach_navigation_hosts};
@@ -92,24 +96,6 @@ impl SwiftHooks {
         self.route_split = !plan.route_splits.is_empty();
         self.route_splits = window_hooks::route_split_specs(plan);
         self.window_split_acceptance = navigation && development && self.route_split;
-    }
-}
-
-/// Appends optional Swift bridge headers and sources for selected capabilities (`P9`).
-pub(super) fn attach_optional_bridges(
-    ibex_carrier: bool,
-    gestures: bool,
-    root: &std::path::Path,
-    header: &mut String,
-    sources: &mut Vec<std::path::PathBuf>,
-) {
-    if ibex_carrier {
-        header.push_str(IBEX_CARRIER_C_HEADER);
-        sources.push(root.join("apple/swift/IbexCarrier.swift"));
-    }
-    if gestures {
-        header.push_str(GESTURE_BRIDGE_C_HEADER);
-        sources.push(root.join("apple/swift/GestureBridge.swift"));
     }
 }
 
@@ -243,6 +229,7 @@ pub(super) struct SwiftHooks {
     pub accessibility: bool,
     pub colour_scopes: bool,
     pub row_recycle: bool,
+    pub row_raster: bool,
     pub scroll: bool,
     pub scroll_touch: bool,
     pub viewport: bool,
@@ -879,6 +866,9 @@ impl SwiftHooks {
                 "@inline(__always) func drawsItsOwnText(_ view: UIView) -> Bool {{ {} }}",
                 owners.join(" || ")
             );
+        }
+        if self.row_raster {
+            out.push_str(row_raster::ROW_RASTER_HOOKS);
         }
         // Without delivery the session view's private generic fallbacks compile to nothing.
         if self.delivery != DeliveryHooks::None {

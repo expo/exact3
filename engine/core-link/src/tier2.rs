@@ -13,7 +13,7 @@ fn svg_sites(plan: &Plan) -> BTreeSet<u32> {
         .iter()
         .enumerate()
         .filter_map(|(i, n)| {
-            (n.node_type == exact_kernel::generated::NodeType::Svg as u8).then_some(i as u32)
+            (n.node_type == exact_kernel_style::generated::NodeType::Svg as u8).then_some(i as u32)
         })
         .collect();
     if roots.is_empty() {

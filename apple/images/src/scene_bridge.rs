@@ -67,7 +67,7 @@ impl CoreImageScene {
     }
 
     pub fn take(&mut self, engine: &mut CoreEngine) -> Result<Option<scene::Revision>, String> {
-        self.take_with_access(engine, None)
+        self.take_with_access(engine, false)
     }
 
     pub fn project_live(&self, engine: &CoreEngine) -> Result<Option<scene::Tables>, String> {
@@ -81,7 +81,7 @@ impl CoreImageScene {
     pub fn take_with_access(
         &mut self,
         engine: &mut CoreEngine,
-        access: Option<scene::Access>,
+        accessible: bool,
     ) -> Result<Option<scene::Revision>, String> {
         if self.producer.taken {
             return Ok(None);
@@ -104,8 +104,8 @@ impl CoreImageScene {
             return Ok(None);
         };
         let (images, vectors) = engine.image_and_vector_rows()?;
-        self.with_access = access.is_some();
-        let tables = convert_tables(core_tables, &images, &vectors, access.is_some())?;
+        self.with_access = accessible;
+        let tables = convert_tables(core_tables, &images, &vectors, accessible)?;
         let Some(rev) = self.producer.inner.walked(tables)? else {
             if let Some(inner_rev) = inner {
                 let h = inner_rev.header;
@@ -127,9 +127,9 @@ impl CoreImageScene {
     pub fn take_paired_with_access(
         &mut self,
         engine: &mut CoreEngine,
-        access: Option<scene::Access>,
+        accessible: bool,
     ) -> Result<Option<scene::Revision>, String> {
-        self.take_with_access(engine, access)
+        self.take_with_access(engine, accessible)
     }
 
     fn check_flight(&self, a: Acknowledgement) -> Result<(), Verdict> {
@@ -357,7 +357,7 @@ impl exact_apple_session::LifecyclePublisher<CoreEngine> for CoreImageScene {
     }
 
     fn take(&mut self, engine: &mut CoreEngine) -> Result<Option<Self::Publication>, String> {
-        self.take_with_access(engine, None)
+        self.take_with_access(engine, false)
     }
 
     fn acknowledge(&mut self, engine: &mut CoreEngine, shown: Acknowledgement) -> Verdict {

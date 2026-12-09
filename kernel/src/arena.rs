@@ -703,6 +703,7 @@ impl NodeArena {
 
     /// [`Self::paragraph`] at `scale` of its size, its strut included.
     pub(crate) fn paragraph_at(&self, slot: u32, scale: f32) -> crate::text::Paragraph {
+        use crate::text::FromStyleRows as _;
         let mut paragraph =
             crate::text::Paragraph::from_rows(&self.styles[slot as usize], |rows, take| {
                 self.copy_inherited(slot, rows, take)

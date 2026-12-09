@@ -78,14 +78,7 @@ fn opposite_baked_guards_resolve_in_cold_route_evaluation() {
     let gates = plan.baked_arms();
     assert_eq!(gates.len(), 2);
     for route in ["/", "/detail"] {
-        let runner = Runner::boot(
-            compiled.clone(),
-            (),
-            exact_kernel::Kernel::with_monospace(),
-            Default::default(),
-            route,
-        )
-        .unwrap();
+        let runner = crate::projection::boot(compiled.clone(), route).unwrap();
         for (&id, &arm) in gates {
             let actual = crate::regions::evaluate(&plan, &runner, plan.region(id).subject);
             assert_eq!(actual, Ok(Value::Bool(arm == 0)), "{route}, region {id:?}");
@@ -284,14 +277,7 @@ component App
     let baked = entry.evaluate(|_| Ok(answer.clone())).unwrap();
     let folded = entry.fold(baked).unwrap();
     assert!(folded.resources.is_empty());
-    let runner = Runner::boot(
-        folded,
-        (),
-        exact_kernel::Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
+    let runner = crate::projection::boot(folded, "/").unwrap();
     let node = runner.kernel().find_by_test_id("train")[0];
     assert_eq!(
         runner

@@ -253,12 +253,7 @@ pub struct RootTabs {
     pub search: Option<usize>,
 }
 
-/// Whether a `rel` value holds `token`: HTML's set of space-separated
-/// tokens, compared ASCII case-insensitively.
-pub fn rel_has(rel: &str, token: &str) -> bool {
-    rel.split(|c: char| c.is_ascii_whitespace())
-        .any(|t| t.eq_ignore_ascii_case(token))
-}
+pub use exact_schema::bars::rel_has;
 
 impl Kernel {
     /// The header of `route` as its bar is projected from it

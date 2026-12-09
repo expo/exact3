@@ -372,7 +372,8 @@ pub(super) fn font_uses<F>(
         if let Expr::Str(text, _) = &folded {
             if let Some((_, stacks)) = token_values(text) {
                 for stack in stacks {
-                    let members = exact_kernel::style::theme::typeface::family_members(&stack);
+                    let members =
+                        exact_kernel_style::style::theme::typeface::family_members(&stack);
                     names.extend(members.into_iter().filter(|(f, _)| *f).map(|(_, m)| m));
                 }
                 continue;

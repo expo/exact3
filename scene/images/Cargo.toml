@@ -8,7 +8,7 @@ build = "../build.rs"
 [lib]
 path = "../src/images.rs"
 [features]
-default = ["kernel"]
+default = []
 kernel = ["dep:exact-kernel"]
 native_headers = []
 [dependencies]

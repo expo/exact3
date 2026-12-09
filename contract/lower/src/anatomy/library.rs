@@ -7,7 +7,7 @@
 
 use crate::LowerError;
 use contract_syntax::{Attr, Component, Expr, File, Node, Span};
-use exact_kernel::StyleId;
+use exact_kernel_style::StyleId;
 
 /// Whether a row is a knob's (D1): spacing, a corner or a colour.
 fn knob(id: StyleId) -> bool {
@@ -94,11 +94,11 @@ fn named(text: &str) -> bool {
     t.is_empty()
         || zero(t)
         || KEYWORDS.iter().any(|k| t.eq_ignore_ascii_case(k))
-        || exact_kernel::style::theme::names(t)
+        || exact_kernel_style::style::theme::names(t)
         || crate::theme::measure_values(t).is_some()
         || crate::theme::role_named(t).is_some()
-        || exact_kernel::style::scale::is_base(t)
-        || exact_kernel::style::relative::named_length(t).is_some()
+        || exact_kernel_style::style::scale::is_base(t)
+        || exact_kernel_style::style::relative::named_length(t).is_some()
 }
 
 /// The zero length, `0` or `0px` however written (`0.0`, as a split side

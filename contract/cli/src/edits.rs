@@ -639,6 +639,16 @@ pub fn check_path(path: &Path) -> CheckReport {
     check_path_source(path, &src)
 }
 
+/// Multi-file check entrypoint over an in-memory root snapshot `src` at `path` scoped by a
+/// compiler-wide [`WorkspacePolicy`](crate::WorkspacePolicy) (`LLP 1238.001` D3).
+pub fn check_path_source_with_policy(
+    path: &Path,
+    src: &str,
+    policy: &crate::WorkspacePolicy,
+) -> CheckReport {
+    crate::workspace_policy::with_workspace_policy(policy, || check_path_source(path, src))
+}
+
 /// Multi-file check entrypoint over an in-memory root snapshot `src` at `path` (supports `--stdin`).
 pub fn check_path_source(path: &Path, src: &str) -> CheckReport {
     let display = path.to_string_lossy().to_string();
@@ -691,7 +701,7 @@ pub fn check_path_source(path: &Path, src: &str) -> CheckReport {
                     let ftext = if uf.path == canonical || uf.path == path {
                         src.to_string()
                     } else {
-                        std::fs::read_to_string(&uf.path).unwrap_or_default()
+                        crate::workspace_policy::read_for_diagnostics(&uf.path).unwrap_or_default()
                     };
                     files.entry(fdisp.clone()).or_insert_with(|| ftext.clone());
                     if let Some(df) = use_fix_to_diagnostic_fix(&fdisp, &ftext, &uf.lines) {
@@ -722,7 +732,7 @@ pub fn check_path_source(path: &Path, src: &str) -> CheckReport {
                     if p == path || p == canonical {
                         src.to_string()
                     } else {
-                        std::fs::read_to_string(p).unwrap_or_default()
+                        crate::workspace_policy::read_for_diagnostics(p).unwrap_or_default()
                     }
                 } else {
                     src.to_string()
@@ -856,7 +866,8 @@ pub(crate) fn fixes_for_compile_error(error: &CompileError) -> Vec<DiagnosticFix
     let Some(path) = error.file.as_deref() else {
         return Vec::new();
     };
-    let text = crate::sources::contract_text(path).or_else(|| std::fs::read_to_string(path).ok());
+    let text = crate::sources::contract_text(path)
+        .or_else(|| crate::workspace_policy::read_for_diagnostics(path));
     let Some(text) = text else {
         return Vec::new();
     };
@@ -1283,6 +1294,14 @@ fn sibling_use_fix(
         .or_else(|| extract_backticked_after(&error.message, "unknown name `"))
         .or_else(|| extract_backticked_after(&error.message, "`"))?;
     let dir = file_path.parent()?;
+    if let Some(pr) = crate::workspace_policy::active_root() {
+        let Ok(canon_dir) = dir.canonicalize() else {
+            return None;
+        };
+        if !canon_dir.starts_with(&pr) {
+            return None;
+        }
+    }
     let self_name = file_path.file_name()?.to_string_lossy().to_string();
     let mut matches: Vec<String> = Vec::new();
     for entry in std::fs::read_dir(dir).ok()?.flatten() {
@@ -1297,7 +1316,7 @@ fn sibling_use_fix(
         {
             continue;
         }
-        let Ok(sib_text) = std::fs::read_to_string(&p) else {
+        let Some(sib_text) = crate::workspace_policy::read_for_diagnostics(&p) else {
             continue;
         };
         let Ok(sib_file) = contract_syntax::parse(&sib_text) else {

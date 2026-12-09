@@ -100,7 +100,7 @@ impl Lowerer<'_> {
             );
         }
         bindings.push(super::prop_row(
-            exact_kernel::PropId::KeepMounted,
+            exact_kernel_style::PropId::KeepMounted,
             code,
             attr.written,
         ));

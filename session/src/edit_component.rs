@@ -141,10 +141,10 @@ impl Compiled<'_> {
 
         let mut prop = None;
         for binding in view.bindings() {
-            let row = exact_kernel::StyleId::from_bit(binding.id.into());
+            let row = exact_kernel_style::StyleId::from_bit(binding.id.into());
             let matches = match binding.kind {
                 BindingKind::Prop => {
-                    property == "testId" && binding.id == exact_kernel::PropId::TestId as u16
+                    property == "testId" && binding.id == exact_kernel_style::PropId::TestId as u16
                 }
                 BindingKind::Style => row.is_some_and(|row| rows.contains(&row)),
             };
@@ -271,7 +271,7 @@ impl Compiled<'_> {
         path: &Path,
         head: Span,
         attr: &Attr,
-        rows: &[exact_kernel::StyleId],
+        rows: &[exact_kernel_style::StyleId],
     ) -> bool {
         use exact_plan::{BindingKind, Opcode, StrId};
         let mut found = false;
@@ -287,7 +287,7 @@ impl Compiled<'_> {
                 if binding.kind != BindingKind::Style || !binding.written {
                     continue;
                 }
-                let Some(row) = exact_kernel::StyleId::from_bit(binding.id.into()) else {
+                let Some(row) = exact_kernel_style::StyleId::from_bit(binding.id.into()) else {
                     continue;
                 };
                 if !rows.contains(&row) {
@@ -323,8 +323,8 @@ impl Compiled<'_> {
         found && (matches!(attr.value, Expr::Str(..)) || numeric_argument(&attr.value))
     }
 
-    fn reads_style_name(&self, text: &str, row: exact_kernel::StyleId) -> bool {
-        use exact_kernel::style::{roles, scale, theme};
+    fn reads_style_name(&self, text: &str, row: exact_kernel_style::StyleId) -> bool {
+        use exact_kernel_style::style::{roles, scale, theme};
         let colors = theme::admits(theme::Kind::Color, row);
         let mentions = |name: &str| contract::forma_uses::names(text, name);
         self.plan.theme.iter().any(|token| {
@@ -334,7 +334,8 @@ impl Compiled<'_> {
         }) || ((theme::admits(theme::Kind::Length, row)
             || matches!(
                 row.codec(),
-                exact_kernel::StyleCodec::BoxShadow | exact_kernel::StyleCodec::TextShadow
+                exact_kernel_style::StyleCodec::BoxShadow
+                    | exact_kernel_style::StyleCodec::TextShadow
             ))
             && !scale::named_in(text).is_empty())
             || (colors

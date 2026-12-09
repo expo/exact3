@@ -23,11 +23,21 @@ pub mod bars;
 pub mod confirmation;
 pub mod control;
 mod enums;
+pub mod font_features;
+pub mod font_variations;
 pub mod metrics;
 mod node;
 pub mod paint_order;
 mod symbols;
+pub mod text;
 
 pub use control::ControlKind;
 pub use enums::{DialogAction, IdHasher, OverEdge, SnapAlign, UnderEdge};
+pub use font_features::FontFeatures;
+pub use font_variations::FontVariations;
 pub use symbols::{apple_symbol_name, symbol_path, symbol_path_in, Icon, SymbolPath, SymbolSet};
+pub use text::{
+    AxisOffer, ButtonFonts, ControlFont, ControlTextStyles, FontEdges, InlineBox, InlineEdges,
+    Markup, MarkupAtoms, Offer, Paragraph, SymbolRequest, TextEdges, TextMeasureRequest,
+    TextMetrics, TextRun, TextStyle, INLINE_BOX_TEXT,
+};

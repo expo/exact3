@@ -41,7 +41,7 @@ pub(super) fn row_syntax(rows: &[StyleId]) -> StyleSyntax {
                 ContentVisibility => (2, ContentVisibility),
                 PortableKeywords => (3, PortableKeywords),
                 EnumKeywords => (4, EnumKeywords),
-                _ if row.codec() == exact_kernel::StyleCodec::Enum => (4, EnumKeywords),
+                _ if row.codec() == exact_kernel_style::StyleCodec::Enum => (4, EnumKeywords),
                 _ => return None,
             };
             Some(priority)
@@ -63,7 +63,7 @@ fn row_kind(row: StyleId) -> StyleSyntax {
         StyleId::ContentVisibility => ContentVisibility,
         StyleId::Mode => ModePins,
         StyleId::Resize | StyleId::UserSelect => PortableKeywords,
-        _ if row.codec() == exact_kernel::StyleCodec::Enum => EnumKeywords,
+        _ if row.codec() == exact_kernel_style::StyleCodec::Enum => EnumKeywords,
         _ => Value,
     }
 }

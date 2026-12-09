@@ -85,7 +85,7 @@ impl Registry {
         let needs_lists = plan
             .nodes
             .iter()
-            .any(|node| node.node_type == exact_kernel::NodeType::List as u8);
+            .any(|node| node.node_type == exact_schema::NodeType::List as u8);
         if needs_lists && !self.lists {
             missing.push("lists");
         }

@@ -43,6 +43,9 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
   private var automaticRetry: DispatchWorkItem?
   private var usedAutomaticRetry = false
   private var openingViewport: (size: CGSize, font: Float)?
+  private var hasPositiveLayout = false
+  private var pendingReadySession: UnsafeMutableRawPointer?
+  private var pendingReadyViewport: (size: CGSize, font: Float)?
   private var refusal: UIStackView?
   private lazy var retryButton = UIButton(type: .system)
   private lazy var wake = OriginWake { [weak self] in self?.woke($0) }
@@ -50,12 +53,30 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
     let area = view.safeAreaLayoutGuide.layoutFrame
-    guard attempt >= 0, area.width > 0, area.height > 0 else { return }
-    if let mounted { _ = mounted.resize(area) }
-    if attempt == 0 { begin() }
+    guard area.width > 0, area.height > 0 else {
+      hasPositiveLayout = false
+      return
+    }
+    hasPositiveLayout = true
+    guard attempt >= 0 else { return }
+    if let mounted {
+      _ = mounted.resize(area)
+    } else if pendingReadySession != nil {
+      self.pump(attempt)
+    } else if attempt == 0 {
+      begin()
+    }
   }
 
-  private func begin() {
+  private func predictedViewport(for scene: UIWindowScene) -> (size: CGSize, font: Float)? {
+    let size = scene.coordinateSpace.bounds.size
+    guard size.width > 0, size.height > 0 else { return nil }
+    let font = Float(
+      UIFont.preferredFont(forTextStyle: .body, compatibleWith: scene.traitCollection).pointSize)
+    return (size, font)
+  }
+
+  private func begin(viewport predicted: (size: CGSize, font: Float)? = nil) {
     attempt = wake.advance()
     refusal?.removeFromSuperview()
     refusal = nil
@@ -65,12 +86,19 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
       // https://developer.apple.com/documentation/foundation/filemanager/url(for:in:appropriatefor:create:)
       let support = try FileManager.default.url(
         for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false)
-      let area = view.safeAreaLayoutGuide.layoutFrame
-      let font = bodyFont
-      openingViewport = (area.size, font)
+      let layoutArea = view.safeAreaLayoutGuide.layoutFrame
+      let initial =
+        predicted
+        ?? (layoutArea.width > 0 && layoutArea.height > 0
+          ? (layoutArea.size, bodyFont)
+          : window?.windowScene.flatMap(predictedViewport) ?? (layoutArea.size, bodyFont))
+      let width = Float(initial.size.width)
+      let height = Float(initial.size.height)
+      let font = initial.font
+      openingViewport = initial
       let context = Unmanaged.passRetained(wake).toOpaque()
       start = exact_origin_begin(
-        plan, support.appendingPathComponent("Origin").path, Float(area.width), Float(area.height),
+        plan, support.appendingPathComponent("Origin").path, width, height,
         font, measureStyledText, attempt, context,
         { Unmanaged<OriginWake>.fromOpaque($0!).takeUnretainedValue().signal($1) },
         { Unmanaged<OriginWake>.fromOpaque($0!).release() })
@@ -96,21 +124,43 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
     if let mounted, let raw = mounted.session {
       exact_origin_session_pump(raw)
       mounted.take()
-    } else if let start {
+    } else if pendingReadySession != nil || start != nil {
       deadline?.cancel()
       var session: UnsafeMutableRawPointer?
-      switch exact_origin_pump(start, &session) {
+      let fromParked = pendingReadySession != nil
+      let status: ExactOriginStatus
+      if let parked = pendingReadySession {
+        pendingReadySession = nil
+        openingViewport = pendingReadyViewport
+        pendingReadyViewport = nil
+        session = parked
+        status = ExactOriginReady
+      } else if let start {
+        status = exact_origin_pump(start, &session)
+      } else {
+        return
+      }
+      switch status {
       case ExactOriginWaiting:
+        guard let start else { return }
         let work = DispatchWorkItem { [weak self] in self?.pump(token) }
         deadline = work
         DispatchQueue.main.asyncAfter(
           deadline: .now() + .nanoseconds(Int(exact_origin_deadline_ns(start))), execute: work)
       case ExactOriginReady:
-        originStartupWitness(self, "ready")
+        if !fromParked {
+          originStartupWitness(self, "ready")
+        }
         guard let session, let openingViewport else {
           preconditionFailure("Ready must transfer a session with its opening viewport")
         }
         let area = view.safeAreaLayoutGuide.layoutFrame
+        guard hasPositiveLayout && area.width > 0 && area.height > 0 else {
+          pendingReadySession = session
+          pendingReadyViewport = openingViewport
+          dropStart()
+          return
+        }
         let font = bodyFont
         let host = SessionView(frame: area, identity: 1, openAtCreation: false)
         transferOriginDelivery(self, to: host)
@@ -132,6 +182,7 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
         originStartupWitness(self, "mounted")
         dropStart()
       default:
+        guard let start else { return }
         let retry = exact_origin_retry(start)
         let message = String(cString: exact_origin_message(start))
         dropStart()
@@ -187,7 +238,8 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
   }
 
   private func retry(_ token: Int) {
-    guard token > 0, token == attempt, start == nil, mounted == nil else { return }
+    guard token > 0, token == attempt, start == nil, mounted == nil, pendingReadySession == nil
+    else { return }
     cancelAutomaticRetry()
     begin()
   }
@@ -216,13 +268,22 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
     window.rootViewController = self
     self.window = window
     window.makeKeyAndVisible()
+    if attempt == 0, let predicted = predictedViewport(for: scene) {
+      begin(viewport: predicted)
+    }
   }
   // https://developer.apple.com/documentation/uikit/uiscenedelegate/scenediddisconnect(_:)
   func sceneDidDisconnect(_ scene: UIScene) {
     attempt = -1
+    hasPositiveLayout = false
     _ = wake.advance()
     cancelAutomaticRetry()
     dropStart()
+    if let pending = pendingReadySession {
+      exact_session_free(pending)
+      pendingReadySession = nil
+      pendingReadyViewport = nil
+    }
     mounted?.dispose()
     mounted = nil
     closeOriginDelivery(self)

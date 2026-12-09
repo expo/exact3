@@ -14,13 +14,16 @@ exact-core-fetch = { path = "../core-fetch" }
 exact-core-layout = { path = "../core-layout" }
 exact-core-link = { path = "../core-link" }
 exact-core-plan = { path = "../core-plan" }
-exact-engine-api = { path = "../api", features = ["kernel"] }
+exact-engine-api = { path = "../api" }
 exact-engine-cost = { path = "../cost" }
-exact-kernel = { path = "../../kernel" }
+exact-kernel-style = { path = "../../kernel/style" }
 exact-plan = { path = "../../plan" }
-exact-scene = { path = "../../scene", features = ["kernel"] }
+exact-scene = { path = "../../scene" }
 serde_json = "1"
 
 [build-dependencies]
 contract = { path = "../../contract/cli" }
 exact-core-link = { path = "../core-link" }
+
+[dev-dependencies]
+exact-kernel = { path = "../../kernel" }

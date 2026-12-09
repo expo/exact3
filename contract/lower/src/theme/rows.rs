@@ -440,14 +440,14 @@ fn component_of(a: &Attr, index: usize) -> Result<Expr, LowerError> {
 /// A shorthand or `flex` row's longhands, as lowering expands it before
 /// judging each (`bind_shorthand`, `values::flex_component`): `None` for
 /// any other row, and for a transition's or an animation's.
-fn expanded(a: &Attr) -> Option<Vec<exact_kernel::StyleId>> {
+fn expanded(a: &Attr) -> Option<Vec<exact_kernel_style::StyleId>> {
     let n = a.name.as_str();
     // A `font` is a type token's or a text style, never a design's longhands
     // (`type_font`; `shorthands::font` names only text styles).
     if n.contains("transition") || n.contains("animation") || n == "font" {
         return None;
     }
-    use exact_kernel::StyleId::{FlexBasis, FlexGrow, FlexShrink};
+    use exact_kernel_style::StyleId::{FlexBasis, FlexGrow, FlexShrink};
     match crate::tags::attr_valued(n, &a.value) {
         Some(crate::tags::AttrTarget::Shorthand) => Some(crate::shorthands::rows(n).to_vec()),
         Some(crate::tags::AttrTarget::Flex) => Some(vec![FlexGrow, FlexShrink, FlexBasis]),
@@ -462,7 +462,7 @@ fn expanded(a: &Attr) -> Option<Vec<exact_kernel::StyleId>> {
 /// refusal the row's.
 fn judge_expanded(
     a: &Attr,
-    rows: &[exact_kernel::StyleId],
+    rows: &[exact_kernel_style::StyleId],
     uses: &[crate::FontUse],
     scope: &contract_types::Scope,
     shapes: &contract_types::Shapes,
@@ -854,7 +854,10 @@ type Reached = (usize, u8, usize);
 fn reads_numbers(r: &Row) -> bool {
     r.computed.is_some()
         && crate::tags::rows(&r.attr).iter().all(|id| {
-            exact_kernel::style::theme::admits(exact_kernel::style::theme::Kind::Number, *id)
+            exact_kernel_style::style::theme::admits(
+                exact_kernel_style::style::theme::Kind::Number,
+                *id,
+            )
         })
 }
 

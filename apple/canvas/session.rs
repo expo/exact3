@@ -217,7 +217,7 @@ pub unsafe fn create<D: exact_engine_carrier::DrawingSource>(
         for canvas in plan
             .nodes
             .iter()
-            .filter(|node| node.node_type == exact_kernel::NodeType::Canvas as u8)
+            .filter(|node| node.node_type == exact_schema::NodeType::Canvas as u8)
         {
             let name = canvas
                 .surface

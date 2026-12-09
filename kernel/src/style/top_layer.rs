@@ -66,7 +66,7 @@ pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
         let direction = arena
             .computed_source(slot, crate::StyleId::Direction)
             .direction;
-        s.inset = style.env_resolved(&env).taffy_insets(direction, &env);
+        s.inset = super::sides::taffy_insets(&style.env_resolved(&env), direction, &env);
     }
 }
 

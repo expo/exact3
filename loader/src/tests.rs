@@ -1032,7 +1032,9 @@ impl exact_engine_api::StyledPlatform for Fixed {
 struct Mono;
 impl exact_engine_api::StyledPlatform for Mono {
     fn measure(&self, r: &exact_engine_api::Measurement<'_>) -> exact_engine_api::Metrics {
-        use exact_kernel::{AxisOffer, TextMeasureRequest, TextMeasurer, TextRun, TextStyle};
+        use exact_kernel::{
+            AxisOffer, FromStyleRows as _, TextMeasureRequest, TextMeasurer, TextRun, TextStyle,
+        };
         let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
         let size = r.runs[0].style.font_size;
         let runs = [TextRun::new(

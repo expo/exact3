@@ -345,3 +345,45 @@ pub fn header_bar<T: Tree>(
         tree.facts(shape.header) & (fact::HIDDEN | fact::AUTHORED | fact::LAYER) == 0
     })
 }
+
+/// Whether a `rel` value holds `token`: HTML's set of space-separated
+/// tokens, compared ASCII case-insensitively.
+pub fn rel_has(rel: &str, token: &str) -> bool {
+    rel.split(|c: char| c.is_ascii_whitespace())
+        .any(|t| t.eq_ignore_ascii_case(token))
+}
+
+/// The live-time formats accepted by `<time format="...">` (LLP 1126 D6).
+pub const TIME_FORMATS: &[&str] = &[
+    "relative",
+    "timer",
+    "countdown",
+    "date-short",
+    "date-medium",
+    "date-long",
+    "date-full",
+    "time-short",
+    "time-medium",
+];
+
+/// Whether a grouped list row authored box styles that require its own box.
+pub fn authored_row_box(written: crate::StyleMask, column: bool) -> bool {
+    [
+        crate::StyleId::Height,
+        crate::StyleId::BackgroundColor,
+        crate::StyleId::BorderRadiusTopLeft,
+        crate::StyleId::BorderRadiusTopRight,
+        crate::StyleId::BorderRadiusBottomLeft,
+        crate::StyleId::BorderRadiusBottomRight,
+    ]
+    .iter()
+    .any(|&id| written.has(id))
+        || column
+            && (written.has(crate::StyleId::AlignItems)
+                || written.has(crate::StyleId::JustifyContent))
+}
+
+/// A nested subtitle column's minimum height also needs its own views.
+pub fn authored_subtitle_box(written: crate::StyleMask) -> bool {
+    authored_row_box(written, true) || written.has(crate::StyleId::MinHeight)
+}

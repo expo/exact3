@@ -115,7 +115,7 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
                 let mut ok = s_snap.tables() == f_snap.tables();
                 if p.bindings.iter().any(|b| {
                     b.kind == exact_plan::BindingKind::Prop
-                        && b.id == exact_kernel::PropId::TestId as u16
+                        && b.id == exact_kernel_style::PropId::TestId as u16
                         && exact_core_plan::literal_value(&p, &b)
                             .is_some_and(|v| v.as_str() == Some("apply"))
                 }) {

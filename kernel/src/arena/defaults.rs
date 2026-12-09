@@ -464,6 +464,7 @@ impl NodeArena {
 
     /// The computed text style without copying unrelated rows.
     pub fn text_style(&self, slot: u32) -> crate::text::TextStyle {
+        use crate::text::FromStyleRows as _;
         let mut style =
             crate::text::TextStyle::from_rows(&self.styles[slot as usize], |rows, take| {
                 self.copy_inherited(slot, rows, take)

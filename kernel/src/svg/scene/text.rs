@@ -17,7 +17,7 @@ use crate::kernel::NodeRef;
 use crate::svg::length::{Length, Viewport};
 use crate::svg::server::{resolve, Resolved};
 use crate::svg::Paint;
-use crate::text::TextStyle;
+use crate::text::{FromStyleRows as _, TextStyle};
 
 /// A `text` element, resolved.
 #[derive(Debug, Clone, PartialEq)]

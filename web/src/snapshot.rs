@@ -1,11 +1,46 @@
-//! Build-time URL documents and declared response bytes; the runner evaluates both.
+//! Build-time URL documents and declared response bytes; CoreEngine settles both.
 use crate::diagnostic::{refusal, STATIC};
 use crate::plan::Plan;
+use exact_core_engine::{CoreEngine, DevStyleSnapshot, HostInputs};
 use exact_diag::Diagnostic;
+use exact_engine_api::{
+    Engine, Measurement, Metrics, Platform, Reply, StyledPlatform, Verdict, DEFAULT_VIEWPORT,
+};
 use exact_plan::{asm::Asm, BindingKind, NodesId, Stdlib};
-use exact_runner::{Outcome, Response, Runner};
 use serde::Deserialize;
 use std::{collections::BTreeMap, path::Path};
+
+struct MonospacePlatform;
+impl Platform for MonospacePlatform {
+    fn measure(&self, text: &str, size: f32, _: f32) -> Metrics {
+        Metrics {
+            width: text.chars().count() as f32 * size * 0.6,
+            height: size,
+            baseline: size * 0.8,
+        }
+    }
+}
+impl StyledPlatform for MonospacePlatform {
+    fn measure(&self, r: &Measurement<'_>) -> Metrics {
+        let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
+        Platform::measure(self, &text, r.runs[0].style.font_size, f32::INFINITY)
+    }
+}
+
+pub(crate) fn open_engine(plan: &exact_plan::Plan, url: &str) -> Result<CoreEngine, String> {
+    let mut engine = CoreEngine::new_origin(
+        plan.clone(),
+        1,
+        HostInputs {
+            viewport: DEFAULT_VIEWPORT,
+            platform: Box::new(MonospacePlatform),
+            column: exact_kernel::style::metrics::column(),
+        },
+        false,
+    )?;
+    engine.open(url).map_err(|e| format!("{e:?}"))?;
+    Ok(engine)
+}
 
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -43,54 +78,54 @@ impl Snapshot {
     }
     pub fn settle(
         &self,
-        runner: &mut Runner<()>,
+        plan: &Plan,
+        url: &str,
         census: &mut crate::census::Census,
-    ) -> Result<(), Box<Diagnostic>> {
+    ) -> Result<DevStyleSnapshot, Box<Diagnostic>> {
+        let mut engine = open_engine(plan, url)
+            .map_err(|e| error(format!("Snapshot settlement failed: {e}")))?;
         let mut answered = std::collections::BTreeSet::new();
         loop {
-            let work = runner.take_requests();
+            let work = engine.take_work();
             if work.is_empty() {
                 break;
             }
             for out in work {
-                let request = out.request;
                 let body = self
                     .replies
-                    .get(&request.url)
-                    .filter(|_| request.method == "GET" && request.body.is_empty())
-                    .ok_or_else(|| error(format!("Declare a GET snapshot for {}", request.url)))?;
-                if !answered.insert(request.url.clone()) {
+                    .get(&out.url)
+                    .filter(|_| out.method == "GET" && out.body.is_empty())
+                    .ok_or_else(|| error(format!("Declare a GET snapshot for {}", out.url)))?;
+                if !answered.insert(out.url.clone()) {
                     return Err(error(
                         "A snapshot request repeats; remove refresh or use request rendering",
                     ));
                 }
-                runner
-                    .fulfill(
-                        out.ticket,
-                        Outcome::Response(Response {
-                            status: 200,
-                            headers: vec![],
-                            body: body.clone(),
-                        }),
-                    )
-                    .map_err(|e| error(format!("Snapshot settlement failed: {e:?}")))?;
-                if let Some(e) = runner.land_then().error {
-                    return Err(error(format!("Snapshot continuation failed: {e:?}")));
+                let verdict = engine.deliver(
+                    &out.capability,
+                    Reply::Response {
+                        status: 200,
+                        headers: vec![],
+                        body: body.clone(),
+                    },
+                );
+                if verdict != Verdict::Accepted {
+                    return Err(error(format!("Snapshot settlement failed: {verdict:?}")));
                 }
             }
         }
-        if !runner.failed_resources().is_empty() {
-            return Err(error(format!(
-                "Snapshot resources failed: {:?}",
-                runner.failed_resources()
-            )));
+        let failed = engine.failed_resources();
+        if !failed.is_empty() {
+            return Err(error(format!("Snapshot resources failed: {failed:?}")));
         }
-        for (id, _) in runner.plan().resources.iter().enumerate() {
+        for (id, _) in plan.resources.iter().enumerate() {
             if !census.development {
                 census.record(format!("resource {id}"), "build");
             }
         }
-        Ok(())
+        engine
+            .style_snapshot()
+            .map_err(|e| error(format!("Snapshot projection failed: {e}")))
     }
 }
 

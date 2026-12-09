@@ -1,3 +1,4 @@
+import CoreText
 import UIKit
 
 @inline(never)
@@ -7,15 +8,34 @@ func loadBundledPlan() throws -> Data {
   }
   return try Data(contentsOf: url)
 }
+func measureSingleLineCoreText(
+  _ raw: UnsafeBufferPointer<UInt8>, _ font: UIFont, _ width: Float
+) -> ExactSceneMetrics? {
+  guard !raw.isEmpty, width > 0, !raw.contains(where: { $0 == 0x0A || $0 == 0x0D || $0 == 0x09 })
+  else { return nil }
+  let line = CTLineCreateWithAttributedString(
+    NSAttributedString(string: String(decoding: raw, as: UTF8.self), attributes: [.font: font]))
+  let w = CTLineGetTypographicBounds(line, nil, nil, nil)
+  return !width.isFinite || ceil(w) + 1 <= CGFloat(width)
+    ? ExactSceneMetrics(
+      width: Float(ceil(w)), height: Float(ceil(font.lineHeight)), baseline: Float(font.ascender))
+    : nil
+}
 func measureText(
   _ bytes: UnsafePointer<UInt8>?, _ count: Int, _ size: Float, _ width: Float,
   _ output: UnsafeMutablePointer<ExactSceneMetrics>?
 ) {
   guard let bytes, let output else { return }
-  let (font, label) = (UIFont.preferredFont(forTextStyle: .body).withSize(CGFloat(size)), UILabel())
-  (label.font, label.numberOfLines, label.text) = (
-    font, 0, String(decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self)
+  let (raw, font) = (
+    UnsafeBufferPointer(start: bytes, count: count),
+    UIFont.preferredFont(forTextStyle: .body).withSize(CGFloat(size))
   )
+  if let fast = measureSingleLineCoreText(raw, font, width) {
+    output.pointee = fast
+    return
+  }
+  let label = UILabel()
+  (label.font, label.numberOfLines, label.text) = (font, 0, String(decoding: raw, as: UTF8.self))
   let m = label.sizeThatFits(CGSize(width: CGFloat(width), height: .greatestFiniteMagnitude))
   output.pointee = ExactSceneMetrics(
     width: Float(ceil(m.width)), height: Float(ceil(m.height)), baseline: Float(font.ascender))
@@ -541,6 +561,7 @@ final class SessionView: UIView {
     if let session { exact_session_free(session) }
     session = nil
     closeDeliveryHost(self)
+    closeRowRasterHost(self)
     #if FIELD
       for (id, view) in views { if let field = view as? UITextField { retireField(id, field) } }
       postedRuns = 0
@@ -589,3 +610,7 @@ private func closeDeliveryHost<T: UIView>(_: T) {}
 // non-generic hook in `Links.swift`, which ends the view's open sheet.
 @inline(__always)
 private func closeAuthHost<T: UIView>(_: T) {}
+
+// Off-main list-row raster teardown for an app that does not opt in (LLP 1238.000 D4).
+@inline(__always)
+private func closeRowRasterHost<T: UIView>(_: T) {}
