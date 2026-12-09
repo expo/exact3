@@ -63,7 +63,7 @@ fn compile_checked(app: &Path, expression: &str, boolean: bool) -> Result<Until,
             format!("{kind:?}").to_lowercase()
         ));
     }
-    let schema = exact_runner::runner::persist::state_schema(&plan)?;
+    let schema = exact_plan_observe::state_schema(&plan)?;
     let plan = plan.encode();
     let paths = crate::observed::paths(&plan, &names)?;
     Ok(Until::State {

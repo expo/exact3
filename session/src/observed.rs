@@ -1,11 +1,13 @@
 //! The session's evaluation of a state wait: the root state paths an expression reads, and
-//! the expression over the values a host answers for them, in the existing VM. A host
+//! the expression over the values a host answers for them, in `exact-core-eval`. A host
 //! carries no evaluator; this module is linked by the session alone.
-use exact_plan::{Opcode, Plan, Value};
-use exact_runner::runner::persist;
-use exact_runner::vm::{self, instructions, Env, Strings};
-use exact_runner::RunnerLinks;
+use exact_core_eval::{run, Scope, Step, Trap};
+use exact_core_route::Routes;
+use exact_plan::bytecode::instructions;
+use exact_plan::{Opcode, Plan, SlotsId, Value};
+use exact_plan_observe as persist;
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 /// The root state paths the compiled observations read, through the derives they read.
 /// A resource or a mutation is not state a host answers, so it is refused by name.
@@ -51,6 +53,34 @@ pub fn paths(bytes: &[u8], names: &[String]) -> Result<Vec<String>, String> {
     }
     Ok(out.into_iter().collect())
 }
+
+struct ObservedScope {
+    slots: Vec<Value>,
+    derives: Vec<Option<Rc<[Step]>>>,
+    routes: Option<Routes>,
+}
+
+impl Scope for ObservedScope {
+    fn routes(&self) -> Option<&Routes> {
+        self.routes.as_ref()
+    }
+
+    fn slot(&mut self, slot: SlotsId, pc: usize) -> Result<Value, Trap> {
+        self.slots
+            .get(slot.0 as usize)
+            .cloned()
+            .ok_or(Trap::Malformed { pc })
+    }
+
+    fn executable(&self, id: u32) -> Option<Rc<[Step]>> {
+        self.derives.get(id as usize).and_then(|s| s.clone())
+    }
+
+    fn cut(&self, region: Option<u32>) -> Option<u16> {
+        region.is_none().then_some(0)
+    }
+}
+
 /// The observations evaluated over a host's answer for `paths`, each printed as untyped JSON.
 pub fn observed(
     bytes: &[u8],
@@ -81,43 +111,32 @@ pub fn observed(
             _ => Ok(Value::Unit),
         })
         .collect::<Result<Vec<_>, String>>()?;
-    let derives = vec![None; plan.derives.len()];
-    let strings = Strings::new(&plan);
-    let router = RunnerLinks::ALL
+    let derives = plan
+        .derives
+        .iter()
+        .map(|row| {
+            exact_core_eval::lower(plan.code(row.body))
+                .ok()
+                .map(Rc::from)
+        })
+        .collect::<Vec<_>>();
+    let routes = plan
         .router
-        .map(|f| f(&plan))
-        .transpose()
-        .map_err(|e| format!("{e:?}"))?
-        .flatten();
-    let env = Env {
-        demand: None,
-        plan: &plan,
-        strings: &strings,
-        router: router.as_deref(),
-        lists: RunnerLinks::ALL.lists,
-        format: RunnerLinks::ALL.format,
-        geometry: None,
-        slots: &slots,
-        derives: &derives,
-        resources: (&[]).into(),
-        params: &[],
-        frames: &[],
-        now_ms: 0.0,
-        pending_resources: (&[]).into(),
-        current_resources: (&[]).into(),
-        failed_resources: (&[]).into(),
-        failed_why: (&[]).into(),
-        pending_mutations: &[],
-        failed_mutations: &[],
-        store_dependent_derives: &[],
-        store_dependent_resources: (&[]).into(),
+        .is_some()
+        .then(|| Routes::new(&plan))
+        .transpose()?;
+    let mut scope = ObservedScope {
+        slots,
+        derives,
+        routes,
     };
     let mut out = vec![];
     for name in names {
         let i = derive(&plan, name)?;
-        let value = vm::eval(plan.code(plan.derives[i].body), &env, &[])
-            .map_err(|e| format!("{e:?}"))?
-            .value;
+        let steps = scope
+            .executable(i as u32)
+            .ok_or_else(|| format!("cannot lower observation `{name}`"))?;
+        let value = run(&steps, &plan, &mut scope).map_err(|e| format!("{e:?}"))?;
         if out.is_empty() && !matches!(value, Value::Bool(_)) {
             return Err(format!(
                 "state expression must be boolean; has {:?}",
@@ -125,7 +144,7 @@ pub fn observed(
             ));
         }
         let mut text = String::new();
-        exact_runner::agent::untyped_json(&value, &mut text);
+        exact_plan::value::untyped_json(&value, &mut text);
         out.push(text);
     }
     Ok(out)

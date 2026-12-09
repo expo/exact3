@@ -1,8 +1,7 @@
 //! Observe a failure load through the engine's committed frames.
 use contract::resolved_use::UseViews;
 use exact_core_engine::CoreEngine;
-use exact_plan::{Code, Opcode, Plan, RegionKind};
-use exact_runner::vm;
+use exact_plan::{bytecode, Code, Opcode, Plan, RegionKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -51,8 +50,8 @@ pub fn failure_read(
 pub fn witness(plan: &Plan, target: Target) -> Option<String> {
     let positive = |code: Code| {
         let mut reader = exact_plan::bytes::Reader::new(plan.code(code));
-        let first = vm::decode(&mut reader).ok()?;
-        let last = vm::decode(&mut reader).ok()?;
+        let first = bytecode::decode(&mut reader).ok()?;
+        let last = bytecode::decode(&mut reader).ok()?;
         let exact = matches!(first.op, Opcode::FailedResource | Opcode::FailedMutation)
             && target.reads(first.op, first.args[0])
             && last.op == Opcode::Return

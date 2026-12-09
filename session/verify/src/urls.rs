@@ -1,9 +1,10 @@
 //! The URL portion of the walk's state key (LLP 1172 P10).
 use crate::{key, replay, walk, Seed};
+use exact_core_route::Routes;
 use exact_engine_api::Engine;
 use exact_plan::Plan;
+use exact_plan_observe as persist;
 use exact_route::{Entry, Router};
-use exact_runner::runner::{persist, router};
 use exact_session::api::{Answer, Op};
 use exact_session::{Carries, Carrying, Provenance, Resolved};
 use exact_session_verify_api::{Claim, Counterexample, Evidence, Fact, Walked};
@@ -12,7 +13,7 @@ use std::path::Path;
 
 pub struct Projection<'a> {
     plan: &'a Plan,
-    routing: Option<Box<dyn router::Routing>>,
+    routing: Option<(exact_plan::SlotsId, Routes)>,
 }
 
 #[derive(Debug)]
@@ -33,8 +34,14 @@ struct Location<'a> {
 
 impl<'a> Projection<'a> {
     pub fn new(plan: &'a Plan) -> Result<Self, String> {
-        let routing =
-            router::routing(plan).map_err(|e| format!("cannot read the plan router: {e:?}"))?;
+        let routing = match plan.router {
+            Some(slot) => {
+                let routes =
+                    Routes::new(plan).map_err(|e| format!("cannot read the plan router: {e}"))?;
+                Some((slot, routes))
+            }
+            None => None,
+        };
         Ok(Self { plan, routing })
     }
 
@@ -42,12 +49,14 @@ impl<'a> Projection<'a> {
         &self,
         state: impl FnOnce(&str) -> Result<String, String>,
     ) -> Result<Option<Router>, String> {
-        let Some(routing) = &self.routing else { return Ok(None) };
-        let slot = self.plan.slot(routing.slot());
+        let Some((slot_id, routes)) = &self.routing else {
+            return Ok(None);
+        };
+        let slot = self.plan.slot(*slot_id);
         let text = state(self.plan.str(slot.name))?;
         let value = persist::decode_observed(self.plan, slot.ty, &text, |_| {})
             .ok_or("the engine's committed router has no readable value")?;
-        routing.read(&value).map(Some).ok_or("the engine's committed router is refused".into())
+        routes.router(&value).map(Some).ok_or("the engine's committed router is refused".into())
     }
 
     fn location<'s>(&'s self, url: &'s str, router: &'s Router) -> Result<Location<'s>, String> {

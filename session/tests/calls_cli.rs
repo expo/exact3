@@ -160,18 +160,18 @@ fn carrier() {
 
 struct Probed(caltrain_data::Caltrain, PathBuf);
 
-impl exact_runner::DataSource for Probed {
+impl exact_data_seam::DataSource for Probed {
     fn query(
         &mut self,
         source: &str,
-        args: &[exact_runner::Value],
-    ) -> Result<exact_runner::Value, exact_runner::DataError> {
+        args: &[exact_plan::Value],
+    ) -> Result<exact_plan::Value, exact_data_seam::DataError> {
         logged(&self.1, source);
         let asked = (source == "search").then(|| args.first().and_then(|a| a.as_str()));
         match asked.flatten() {
             Some("panic") => panic!("asked to panic"),
             Some("abort") => std::process::abort(),
-            Some("wrong") => Ok(exact_runner::Value::str("not a list")),
+            Some("wrong") => Ok(exact_plan::Value::str("not a list")),
             _ => self.0.query(source, args),
         }
     }

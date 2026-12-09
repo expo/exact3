@@ -244,7 +244,10 @@ impl Compiled<'_> {
             })
     }
 
-    fn value_instruction(&self, expr: exact_plan::Code) -> Option<exact_runner::vm::Instruction> {
+    fn value_instruction(
+        &self,
+        expr: exact_plan::Code,
+    ) -> Option<exact_plan::bytecode::Instruction> {
         single_value(self.plan.read_code(self.plan.code(expr)).0)
     }
 
@@ -394,8 +397,8 @@ impl IdSlots {
     }
 }
 
-fn single_value(code: &[u8]) -> Option<exact_runner::vm::Instruction> {
-    let mut ops = exact_runner::vm::instructions(code);
+fn single_value(code: &[u8]) -> Option<exact_plan::bytecode::Instruction> {
+    let mut ops = exact_plan::bytecode::instructions(code);
     match (ops.next(), ops.next(), ops.next()) {
         (Some(Ok(value)), Some(Ok(end)), None) if end.op == Opcode::Return => Some(value),
         _ => None,
