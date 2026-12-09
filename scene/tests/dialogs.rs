@@ -5,22 +5,16 @@ fn dialog_fixture_carries_shape_parts_and_invokers() {
     let path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/apple-alerts/app.contract");
     let plan = contract::compile_path(&path).unwrap();
-    let mut runner = exact_runner::Runner::boot(
-        plan,
-        (),
-        exact_kernel::Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
-    for root in runner.roots() {
-        runner
-            .kernel_mut()
-            .compute_layout(root, exact_kernel::Offer::definite(390., 844.))
-            .unwrap();
+    let mut kernel = exact_core_engine::project_static_kernel(&plan).unwrap();
+    for root in kernel.roots() {
+        kernel.compute_layout(root, exact_kernel::Offer::definite(390., 844.)).unwrap();
     }
-    let pressed = |id| runner.handlers_of(id).contains(&exact_plan::EventKind::Press);
-    let t = walk(runner.kernel(), &Facts { pressed: Some(&pressed), ..Facts::default() }).unwrap();
+    let pressed = |id: u32| {
+        kernel.node(id).is_some_and(|n| {
+            matches!(n.props.str(exact_kernel::PropId::TestId), Some("keep" | "remove" | "widen"))
+        })
+    };
+    let t = walk(&kernel, &Facts { pressed: Some(&pressed), ..Facts::default() }).unwrap();
     assert_eq!(t.sides.dialogs.len(), 3);
     assert!(t.sides.dialogparts.values().any(|(p, _)| p.style == 1));
     assert!(t.sides.dialogparts.values().any(|(p, _)| p.style == 2));
@@ -47,15 +41,8 @@ fn popover_commands_are_refused_by_name() {
     ] {
         let source=format!("component App\n  view\n    column\n      button commandfor=\"target\" command=\"{command}\"\n        text \"Open\"\n      dialog id=\"target\"\n        text \"Body\"\n");
         let plan = contract::compile(&source).unwrap();
-        let runner = exact_runner::Runner::boot(
-            plan,
-            (),
-            exact_kernel::Kernel::with_monospace(),
-            Default::default(),
-            "/",
-        )
-        .unwrap();
-        let error = walk(runner.kernel(), &Facts::default()).unwrap_err();
+        let kernel = exact_core_engine::project_static_kernel(&plan).unwrap();
+        let error = walk(&kernel, &Facts::default()).unwrap_err();
         assert!(error.contains("popover commands are not presented by UIKit"), "{error}");
     }
 }

@@ -12,27 +12,17 @@ fn inherited_pointer_eligibility_matches_the_kernel_and_refuses_a_mutated_record
     )
     .unwrap();
     let plan = contract::compile(&source).unwrap();
-    let mut runner = exact_runner::Runner::boot(
-        plan,
-        (),
-        exact_kernel::Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
-    for root in runner.roots() {
-        runner
-            .kernel_mut()
-            .compute_layout(root, exact_kernel::Offer::definite(390., 844.))
-            .unwrap();
+    let mut kernel = exact_core_engine::project_static_kernel(&plan).unwrap();
+    for root in kernel.roots() {
+        kernel.compute_layout(root, exact_kernel::Offer::definite(390., 844.)).unwrap();
     }
-    let tables = walk(runner.kernel(), &Facts::default()).unwrap();
+    let tables = walk(&kernel, &Facts::default()).unwrap();
     let named = |name| {
         tables
             .items
             .iter()
             .find(|i| {
-                runner.kernel().node(i.node.node).unwrap().props.str(exact_kernel::PropId::TestId)
+                kernel.node(i.node.node).unwrap().props.str(exact_kernel::PropId::TestId)
                     == Some(name)
             })
             .unwrap()

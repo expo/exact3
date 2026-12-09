@@ -34,4 +34,3 @@ exact-core-link = { path = "../engine/core-link" }
 exact-core-plan = { path = "../engine/core-plan" }
 exact-engine-slice = { path = "../engine/slice" }
 exact-plan = { path = "../plan" }
-exact-runner = { path = "../runner" }
