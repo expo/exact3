@@ -3,7 +3,7 @@
 use crate::no_std_prelude::*;
 use crate::{
     bidi::Paragraph,
-    items::{Flow, ItemKind},
+    items::{Cell, Flow, ItemKind},
 };
 use core::ops::Range;
 use exact_layout::{
@@ -25,8 +25,16 @@ pub struct Itemization {
     pub committed_through: usize,
     pub edges: Vec<Edge>,
     pub boxes: Vec<InlineBox>,
-    /// Innermost box containing each scalar. Parent links share nested stacks.
+    /// Innermost box containing each scalar. Empty when `boxes` is empty.
     pub contexts: Vec<Option<usize>>,
+}
+impl Itemization {
+    /// Returns the innermost inline box containing `cell`, or `None` when the
+    /// paragraph has no inline boxes (`contexts` omitted).
+    #[inline]
+    pub fn context(&self, cell: usize) -> Option<usize> {
+        self.contexts.get(cell).copied().flatten()
+    }
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct InlineBox {
@@ -95,24 +103,98 @@ impl Open {
         };
     }
 }
+enum ScriptSet {
+    Empty,
+    One(Script),
+    Many(Vec<Script>),
+}
+
+impl ScriptSet {
+    #[inline]
+    fn first(&self) -> Option<Script> {
+        match self {
+            Self::Empty => None,
+            Self::One(s) => Some(*s),
+            Self::Many(v) => v.first().copied(),
+        }
+    }
+
+    #[inline]
+    fn apply_one(&mut self, s: Script, out: &mut [Script], start: &mut usize, i: usize) {
+        match self {
+            Self::Empty => *self = Self::One(s),
+            Self::One(cur) if *cur == s => {}
+            Self::One(cur) => {
+                out[*start..i].fill(*cur);
+                *start = i;
+                *self = Self::One(s);
+            }
+            Self::Many(v) => {
+                if v.contains(&s) {
+                    *self = Self::One(s);
+                } else {
+                    out[*start..i].fill(v[0]);
+                    *start = i;
+                    *self = Self::One(s);
+                }
+            }
+        }
+    }
+}
+
+#[inline]
+fn ascii_bracket(ch: char) -> Option<(char, BidiBracketType)> {
+    match ch {
+        '(' => Some((')', BidiBracketType::Open)),
+        ')' => Some(('(', BidiBracketType::Close)),
+        '[' => Some((']', BidiBracketType::Open)),
+        ']' => Some(('[', BidiBracketType::Close)),
+        '{' => Some(('}', BidiBracketType::Open)),
+        '}' => Some(('{', BidiBracketType::Close)),
+        _ => None,
+    }
+}
+
 async fn scripts(flow: &Flow, work: &mut crate::work::Work) -> (Vec<Script>, usize) {
     let mut out = crate::work::filled(work, Script::Common, flow.cells.len()).await;
     let mut open = Open::default();
-    let mut choices: Vec<Script> = vec![];
+    let mut choices = ScriptSet::Empty;
     let mut start = 0;
     let mut committed = 0;
     for (i, c) in flow.cells.iter().enumerate() {
         charge!(work);
-        let mut allowed = script_extensions(c.ch)
-            .iter()
-            .copied()
-            .filter(|s| specific(*s))
-            .collect::<Vec<_>>();
-        if let Some((partner, kind)) = bidi_bracket(c.ch) {
+        let ch = c.ch();
+        if ch.is_ascii() {
+            if ch.is_ascii_alphabetic() {
+                choices.apply_one(Script::Latin, &mut out, &mut start, i);
+                committed = flow.byte(i + 1);
+                continue;
+            }
+            if let Some((partner, kind)) = ascii_bracket(ch) {
+                match kind {
+                    BidiBracketType::Open => open.push(partner, i),
+                    BidiBracketType::Close => {
+                        if let Some((j, k)) = open.closed_by(ch) {
+                            open.pop();
+                            while open.stack.len() > j {
+                                charge!(work);
+                                open.pop();
+                            }
+                            if k < start && specific(out[k]) {
+                                choices.apply_one(out[k], &mut out, &mut start, i);
+                            }
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+        let mut override_script = None;
+        if let Some((partner, kind)) = bidi_bracket(ch) {
             match kind {
                 BidiBracketType::Open => open.push(partner, i),
                 BidiBracketType::Close => {
-                    if let Some((j, k)) = open.closed_by(c.ch) {
+                    if let Some((j, k)) = open.closed_by(ch) {
                         // It goes, and then each bracket left open inside it, one a
                         // charge: closing the innermost takes no charge of its own.
                         open.pop();
@@ -121,37 +203,72 @@ async fn scripts(flow: &Flow, work: &mut crate::work::Work) -> (Vec<Script>, usi
                             open.pop();
                         }
                         if k < start && specific(out[k]) {
-                            allowed = vec![out[k]]
+                            override_script = Some(out[k]);
                         }
                     }
                 }
             }
         }
-        if allowed.is_empty() {
+        if let Some(s) = override_script {
+            choices.apply_one(s, &mut out, &mut start, i);
+            if specific(script(ch)) {
+                committed = flow.byte(i + 1);
+            }
             continue;
         }
-        if choices.is_empty() {
-            choices = allowed
-        } else {
-            let joint: Vec<_> = choices
-                .iter()
-                .copied()
-                .filter(|s| allowed.contains(s))
-                .collect();
-            if joint.is_empty() {
-                out[start..i].fill(choices[0]);
-                start = i;
-                choices = allowed
-            } else {
-                choices = joint
+        let exts = script_extensions(ch);
+        let mut first_spec = None;
+        let mut multi = false;
+        for &s in exts {
+            if specific(s) {
+                if first_spec.is_none() {
+                    first_spec = Some(s);
+                } else {
+                    multi = true;
+                    break;
+                }
             }
         }
-        if specific(script(c.ch)) {
-            committed = flow.byte(i + 1)
+        let Some(one) = first_spec else {
+            continue;
+        };
+        if !multi {
+            choices.apply_one(one, &mut out, &mut start, i);
+        } else {
+            let allowed: Vec<_> = exts.iter().copied().filter(|s| specific(*s)).collect();
+            match &mut choices {
+                ScriptSet::Empty => choices = ScriptSet::Many(allowed),
+                ScriptSet::One(cur) => {
+                    if !allowed.contains(cur) {
+                        out[start..i].fill(*cur);
+                        start = i;
+                        choices = ScriptSet::Many(allowed);
+                    }
+                }
+                ScriptSet::Many(cur) => {
+                    let joint: Vec<_> = cur
+                        .iter()
+                        .copied()
+                        .filter(|s| allowed.contains(s))
+                        .collect();
+                    if joint.is_empty() {
+                        out[start..i].fill(cur[0]);
+                        start = i;
+                        choices = ScriptSet::Many(allowed);
+                    } else if joint.len() == 1 {
+                        choices = ScriptSet::One(joint[0]);
+                    } else {
+                        *cur = joint;
+                    }
+                }
+            }
+        }
+        if specific(script(ch)) {
+            committed = flow.byte(i + 1);
         }
     }
     open.stack.discard(work).await;
-    out[start..].fill(choices.first().copied().unwrap_or(Script::Common));
+    out[start..].fill(choices.first().unwrap_or(Script::Common));
     (out, committed)
 }
 fn same_metrics(a: &TextStyle, b: &TextStyle) -> bool {
@@ -164,14 +281,11 @@ fn same_metrics(a: &TextStyle, b: &TextStyle) -> bool {
 /// A cell that is a run of its own. An undecorated empty inline box is not:
 /// its paint position is invisible to shaping, so a run (and a ligature)
 /// continues across it.
-fn special(kind: &ItemKind) -> bool {
-    matches!(
-        kind,
-        ItemKind::AtomicInline { .. }
-            | ItemKind::EmptyInline { decorated: true }
-            | ItemKind::Tab
-            | ItemKind::ForcedBreak
-    )
+fn special(c: &Cell) -> bool {
+    c.is_atomic()
+        || (c.is_empty_inline() && !c.is_undecorated_empty())
+        || c.is_tab()
+        || c.is_forced_break()
 }
 async fn edges(flow: &Flow, work: &mut crate::work::Work) -> Vec<Edge> {
     let mut stack = vec![];
@@ -245,8 +359,11 @@ pub(crate) async fn itemize_steps(
         }
     }
     let mut boxes = crate::work::Parts::<InlineBox>::default();
-    // The table has a place for each cell from the start, so a box's cells move none.
-    let mut contexts = Vec::with_capacity(flow.cells.len());
+    let mut contexts = if flow.edges.is_empty() {
+        Vec::new()
+    } else {
+        Vec::with_capacity(flow.cells.len())
+    };
     let mut active = None;
     for edge in &flow.edges {
         charge!(work);
@@ -304,53 +421,70 @@ pub(crate) async fn itemize_steps(
             _ => (),
         }
     }
-    crate::work::grow(work, &mut contexts, active, flow.cells.len()).await;
+    if !flow.edges.is_empty() {
+        crate::work::grow(work, &mut contexts, active, flow.cells.len()).await;
+    }
     let boxes = boxes.gather(work).await;
+    if boxes.is_empty() {
+        contexts = Vec::new();
+    }
     let mut runs = crate::work::Parts::default();
     // Removed format characters belong to the surrounding shaping run. In
     // particular, a discretionary hyphen inside a joining word stays invisible.
     let mut preceding = bidi.base;
-    let levels = crate::work::collect(
-        work,
-        bidi.levels.iter().map(|level| {
-            preceding = level.unwrap_or(preceding);
-            preceding
-        }),
-    )
-    .await;
+    let levels = if bidi.levels.is_empty() {
+        Vec::new()
+    } else {
+        crate::work::collect(
+            work,
+            bidi.levels.iter().map(|level| {
+                preceding = level.unwrap_or(preceding);
+                preceding
+            }),
+        )
+        .await
+    };
+    let level_at = |idx: usize| -> u8 {
+        if levels.is_empty() {
+            bidi.base
+        } else {
+            levels[idx]
+        }
+    };
     let mut i = 0;
     while i < flow.cells.len() {
         charge!(work);
         let start = i;
         let c = &flow.cells[i];
-        let style = &styles[c.style];
-        let level = BidiLevel(levels[i]);
+        let c_style = flow.style(i);
+        let style = &styles[c_style];
+        let level = BidiLevel(level_at(i));
         i += 1;
         while i < flow.cells.len() {
             charge!(work);
             let next = &flow.cells[i];
-            if special(&c.kind)
-                || special(&next.kind)
-                || scripts[start] != scripts[i]
-                || levels[i] != level.0
-                || !same_metrics(style, &styles[next.style])
-                || splits.binary_search(&next.byte).is_ok()
+            if special(c)
+                || special(next)
+                || level_at(i) != level.0
+                || !same_metrics(style, &styles[flow.style(i)])
+                || splits.binary_search(&next.byte()).is_ok()
             {
                 break;
             }
             i += 1;
         }
-        let bytes = c.byte..flow.byte(i);
+        let bytes = c.byte()..flow.byte(i);
         fallback_runs(
-            &flow.text,
+            flow,
+            &scripts,
+            start..i,
             bounds,
-            i - start,
             Run {
                 bytes,
                 level,
                 font: style.font.font,
                 script: scripts[start],
-                style: c.style,
+                style: c_style,
             },
             style,
             shaper,
@@ -370,17 +504,23 @@ pub(crate) async fn itemize_steps(
 
 /// Own the fallback cursor in the preparation task. A reply is read before
 /// the next target is posted, so only one window's reply is retained here.
+/// Coalesces font fallback across consecutive same-(style, level) script runs
+/// and splits each returned `(range, font)` back into uniform-script `Run`s.
+#[allow(clippy::too_many_arguments)]
 async fn fallback_runs(
-    paragraph: &str,
+    flow: &Flow,
+    scripts: &[Script],
+    cells: Range<usize>,
     paragraph_bounds: &[usize],
-    scalars: usize,
     run: Run,
     style: &TextStyle,
     shaper: &mut dyn Shaper,
     runs: &mut crate::work::Parts<Run>,
     work: &mut crate::work::Work,
 ) -> Result<(), exact_layout::LayoutRefusal> {
+    let paragraph = &flow.text;
     let text = &paragraph[run.bytes.clone()];
+    let scalars = cells.len();
     let limit = shaper
         .fallback_window_limit()
         .min(exact_layout::FALLBACK_BYTES_PER_POLL);
@@ -388,6 +528,7 @@ async fn fallback_runs(
     if text.len() > limit {
         bounds = Some(run_boundaries(paragraph_bounds, run.bytes.start, text, scalars, work).await);
     }
+    let mut cell_cursor = cells.start;
     let mut at = 0;
     while at < text.len() {
         let (target_end, next) = if text.len() - at > limit {
@@ -410,7 +551,9 @@ async fn fallback_runs(
         } else {
             (text.len(), text.len())
         };
-        crate::work::checkpoint().await;
+        if work.can_wait_for_shaping {
+            crate::work::checkpoint().await;
+        }
         let target = run.bytes.start + at..run.bytes.start + target_end;
         let fonts = shaper.fallback_window(paragraph, target, &style.font, style.lang);
         if fonts.len() > 1 && bounds.is_none() {
@@ -439,18 +582,72 @@ async fn fallback_runs(
             );
             consumed = range.end;
             let end = if end == target_end { next } else { end };
-            let end = run.bytes.start + end;
-            if at != 0 && range.start == 0 {
-                if let Some(previous) = runs.last_mut().filter(|previous| previous.font == font) {
-                    previous.bytes.end = end;
-                    continue;
-                }
+            let abs_start = run.bytes.start + start;
+            let abs_end = run.bytes.start + end;
+            let stitch_first = at != 0 && range.start == 0;
+            // Advance cell cursor to `abs_start` and split `abs_start..abs_end`
+            // by `scripts` so each emitted `Run` keeps a single script.
+            while cell_cursor < cells.end && flow.cells[cell_cursor].byte() < abs_start {
+                charge!(work);
+                cell_cursor += 1;
             }
-            runs.push(Run {
-                bytes: run.bytes.start + start..end,
-                font,
-                ..run
-            });
+            let mut seg_start = abs_start;
+            let mut seg_script = if cell_cursor < cells.end {
+                scripts[cell_cursor]
+            } else {
+                run.script
+            };
+            let mut first_piece = true;
+            while cell_cursor < cells.end && flow.cells[cell_cursor].byte() < abs_end {
+                charge!(work);
+                let c_byte = flow.cells[cell_cursor].byte();
+                let c_script = scripts[cell_cursor];
+                if c_script != seg_script && c_byte > seg_start {
+                    let seg_end = c_byte;
+                    if first_piece && stitch_first {
+                        if let Some(previous) = runs
+                            .last_mut()
+                            .filter(|p| p.font == font && p.script == seg_script)
+                        {
+                            previous.bytes.end = seg_end;
+                            first_piece = false;
+                            seg_start = seg_end;
+                            seg_script = c_script;
+                            cell_cursor += 1;
+                            continue;
+                        }
+                    }
+                    runs.push(Run {
+                        bytes: seg_start..seg_end,
+                        font,
+                        script: seg_script,
+                        ..run
+                    });
+                    first_piece = false;
+                    seg_start = seg_end;
+                    seg_script = c_script;
+                } else if c_byte == seg_start {
+                    seg_script = c_script;
+                }
+                cell_cursor += 1;
+            }
+            if seg_start < abs_end {
+                if first_piece && stitch_first {
+                    if let Some(previous) = runs
+                        .last_mut()
+                        .filter(|p| p.font == font && p.script == seg_script)
+                    {
+                        previous.bytes.end = abs_end;
+                        continue;
+                    }
+                }
+                runs.push(Run {
+                    bytes: seg_start..abs_end,
+                    font,
+                    script: seg_script,
+                    ..run
+                });
+            }
         }
         assert_eq!(
             at + consumed,
@@ -495,12 +692,12 @@ mod tests {
         let mut choices: Vec<Script> = vec![];
         let (mut start, mut committed) = (0, 0);
         for (i, c) in flow.cells.iter().enumerate() {
-            let mut allowed = script_extensions(c.ch).to_vec();
+            let mut allowed = script_extensions(c.ch()).to_vec();
             allowed.retain(|s| specific(*s));
-            match bidi_bracket(c.ch) {
+            match bidi_bracket(c.ch()) {
                 Some((partner, BidiBracketType::Open)) => open.push((partner, i)),
                 Some((_, BidiBracketType::Close)) => {
-                    if let Some(j) = open.iter().rposition(|&(p, _)| p == c.ch) {
+                    if let Some(j) = open.iter().rposition(|&(p, _)| p == c.ch()) {
                         let k = open[j].1;
                         match forgetful {
                             true => drop(open.remove(j)),
@@ -530,7 +727,7 @@ mod tests {
             } else {
                 choices = joint
             }
-            if specific(script(c.ch)) {
+            if specific(script(c.ch())) {
                 committed = flow.byte(i + 1)
             }
         }

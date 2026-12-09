@@ -21,6 +21,13 @@ pub fn phase_one(items: &Items, styles: &[TextStyle]) -> Flow {
         &mut Default::default(),
     ))
 }
+struct RawCell {
+    source: core::ops::Range<usize>,
+    ch: char,
+    style: usize,
+    kind: ItemKind,
+}
+
 /// `phase_one`, reading past out-of-flow places when `places` is set: a
 /// development paragraph can leave that out (`PlaceRule::Collapsing`).
 pub(crate) async fn collapsed(
@@ -30,7 +37,36 @@ pub(crate) async fn collapsed(
     boxes: bool,
     work: &mut crate::work::Work,
 ) -> Flow {
-    let mut raw = Vec::with_capacity(items.text().len());
+    // Fast single-pass path for plain single-item text with no collapsible runs
+    // or line-ending normalization (avoids temporary `RawCell` and `map` vectors).
+    if !work.can_wait_for_shaping {
+        let mut iter = items.iter();
+        if let (Some(first), None) = (iter.next(), iter.next()) {
+            if first.kind == ItemKind::Text
+                && first.style == 0
+                && first.source == first.bytes
+                && first.bytes.start == 0
+            {
+                let s = &items.text()[first.bytes.clone()];
+                let bytes = s.as_bytes();
+                let mut prev_space = false;
+                let mut clean = true;
+                for &b in bytes {
+                    if b <= b' '
+                        && (matches!(b, b'\r' | b'\n' | b'\t') || (b == b' ' && prev_space))
+                    {
+                        clean = false;
+                        break;
+                    }
+                    prev_space = b == b' ';
+                }
+                if clean {
+                    return Flow::from_plain_text(s);
+                }
+            }
+        }
+    }
+    let mut raw: Vec<RawCell> = Vec::with_capacity(items.text().len());
     let mut edges = vec![];
     // The preceding text cell crosses box edges and out-of-flow places.
     // If all the text of a leaf box collapses here, leave its empty paint
@@ -50,7 +86,7 @@ pub(crate) async fn collapsed(
                 }
                 open = Some((raw.len(), last_text, decorated_root.is_some()));
             } else if let Some((at, before, decorated)) = open.take() {
-                let blank = |c: &Cell| {
+                let blank = |c: &RawCell| {
                     collapses(styles[c.style].white_space)
                         && (matches!(c.ch, ' ' | '\t')
                             || c.ch == '\n' && styles[c.style].white_space != WhiteSpace::PreLine)
@@ -92,8 +128,7 @@ pub(crate) async fn collapsed(
             {
                 last_text = Some(raw.len());
             }
-            raw.push(Cell {
-                byte: 0,
+            raw.push(RawCell {
                 ch,
                 source,
                 kind: item.kind.clone(),
@@ -108,7 +143,12 @@ pub(crate) async fn collapsed(
     while i < raw.len() {
         charge!(work);
         let start = i;
-        let mut c = raw[i].clone();
+        let mut c = RawCell {
+            source: raw[i].source.clone(),
+            ch: raw[i].ch,
+            style: raw[i].style,
+            kind: raw[i].kind.clone(),
+        };
         let mode = styles[c.style].white_space;
         i += 1;
         if c.ch == '\r' && raw.get(i).is_some_and(|v| v.ch == '\n') {
@@ -137,25 +177,36 @@ pub(crate) async fn collapsed(
                 // Empty paint positions and directional controls have no
                 // character in the segment-break transformation. The captured
                 // wide-letter pairs, like Latin letters, retain one space.
-                let character = |v: &&Cell| {
-                    !(places && v.kind.place()
-                        || matches!(
-                            v.kind,
-                            ItemKind::EmptyInline { .. } | ItemKind::BidiControl(_)
-                        ))
-                };
-                let prev = flow.cells.iter().rev().find(character).map(|v| v.ch);
-                let next = raw[i..].iter().find(character).map(|v| v.ch);
-                emit = !(segment && (prev == Some('\u{200b}') || next == Some('\u{200b}'))
-                    || mode == WhiteSpace::PreLine
-                        && (prev == Some('\n') || matches!(next, Some('\n' | '\r'))));
+                if segment || mode == WhiteSpace::PreLine {
+                    let prev = flow
+                        .cells
+                        .iter()
+                        .rev()
+                        .find(|v| {
+                            !(places && v.is_place() || v.is_empty_inline() || v.is_bidi_control())
+                        })
+                        .map(|v| v.ch());
+                    let next = raw[i..]
+                        .iter()
+                        .find(|v| {
+                            !(places && v.kind.place()
+                                || matches!(
+                                    v.kind,
+                                    ItemKind::EmptyInline { .. } | ItemKind::BidiControl(_)
+                                ))
+                        })
+                        .map(|v| v.ch);
+                    emit = !(segment && (prev == Some('\u{200b}') || next == Some('\u{200b}'))
+                        || mode == WhiteSpace::PreLine
+                            && (prev == Some('\n') || matches!(next, Some('\n' | '\r'))));
+                }
                 c.ch = ' ';
                 c.kind = ItemKind::Text;
                 // A collapsible space after a collapsible space is removed
                 // even across an empty inline's paint position, a bidi
                 // control or an out-of-flow box's place, which are not
                 // characters of the text (CSS Text 3 §4.1.1).
-                if adjacent_space && flow.cells.last().is_some_and(|v| v.ch != ' ') {
+                if adjacent_space && flow.cells.last().is_some_and(|v| v.ch() != ' ') {
                     emit = false;
                 }
             }
@@ -174,7 +225,7 @@ pub(crate) async fn collapsed(
             {
                 adjacent_space = c.ch == ' ' && collapses(mode);
             }
-            flow.push_cell(c)
+            flow.push_raw(c.ch, c.source, c.style, c.kind);
         }
         map[start + 1..i].fill(flow.text.len());
     }
@@ -184,6 +235,7 @@ pub(crate) async fn collapsed(
         edge.bytes = map[index]..map[index];
         flow.edges.push(edge)
     }
+    flow.finish_indices();
     flow
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

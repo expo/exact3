@@ -157,6 +157,7 @@ pub type Counters = (
 struct QueuedInput {
     arrival_ms: Option<f64>,
     event: Event,
+    #[cfg(exact_native)]
     secure: bool,
     #[cfg(not(exact_core_no_std))]
     captured: bool,
@@ -207,6 +208,11 @@ pub struct CoreEngine<
     /// The plan as construction admitted it under `links`, which open boots.
     admitted: Admitted<DATA, SELECT>,
     measure: exact_core::layout_seam::MeasurePoints,
+    #[cfg(exact_tier2_text)]
+    layout_driver_override:
+        Option<Box<dyn FnMut() -> Box<dyn exact_core::layout_seam::LayoutDriver>>>,
+    #[cfg(exact_tier2_text)]
+    tier2_host_handle: Option<Box<dyn core::any::Any>>,
     /// The kernel text-style table column the host selected.
     column: usize,
     session: Option<Session<DATA, SELECT>>,
@@ -419,6 +425,10 @@ where
             body: sample.1,
             links,
             measure: viewport::measure_points(host.platform),
+            #[cfg(exact_tier2_text)]
+            layout_driver_override: None,
+            #[cfg(exact_tier2_text)]
+            tier2_host_handle: None,
             column,
             session: None,
             closed: None,
@@ -483,28 +493,12 @@ where
         self.admitted = Admitted::new(self.plan.clone(), self.links).expect("the plan is admitted");
     }
 
-    /// The work counted at the loops that can grow with a table: zero in a release build
-    /// and before boot.
-    pub fn table_work(&self) -> Option<exact_core::table_work::TableCounters> {
-        Some(self.session.as_ref()?.core().table_work().read())
-    }
-
-    /// The session's development work counters: zero in a release build and before boot.
-    pub fn work(&self) -> Option<Counters> {
-        let core = self.session.as_ref()?.core();
-        Some((
-            core.counters(),
-            core.layout_counters(),
-            core.demand_counters(),
-        ))
-    }
-
-    fn enqueue(&mut self, event: Event, secure: bool, _captured: bool) -> Verdict {
+    fn enqueue(&mut self, event: Event, _secure: bool, _captured: bool) -> Verdict {
         #[cfg(not(exact_core_no_std))]
         {
             self.push_input(
                 event,
-                secure,
+                _secure,
                 _captured,
                 None,
                 clock_arm::PostedOrder::Arrival,
@@ -516,7 +510,7 @@ where
                 return Verdict::QueueFull;
             }
             #[cfg(exact_native)]
-            let secure = secure || self.secure(&event);
+            let secure = _secure || self.secure(&event);
             let arrival_ms = if DATA
                 && self.links.data.is_some_and(|links| links.has_schedule())
                 && !matches!(event, Event::Clock { .. })
@@ -528,6 +522,7 @@ where
             self.queue.push_back(QueuedInput {
                 arrival_ms,
                 event,
+                #[cfg(exact_native)]
                 secure,
             });
             Verdict::Queued
@@ -755,6 +750,7 @@ where
         } else {
             &mut event
         };
+        #[cfg(exact_native)]
         let secure = queued.secure || self.secure(input);
         #[cfg(all(
             feature = "development",
@@ -766,6 +762,7 @@ where
         let verdict = self.dispatch(input, &mut writes);
         #[cfg(not(exact_core_no_std))]
         self.finish_timed_arrival(verdict == Verdict::Accepted);
+        #[cfg(exact_native)]
         if secure {
             input::mask(&mut event, &mut writes);
         }
@@ -786,7 +783,11 @@ where
             not(exact_core_product)
         ))]
         if let Some((target, handler, old)) = dev_aimed {
-            self.patch_dev_detail(turn_index, target, handler, old, secure);
+            #[cfg(exact_native)]
+            let dev_secure = secure;
+            #[cfg(not(exact_native))]
+            let dev_secure = false;
+            self.patch_dev_detail(turn_index, target, handler, old, dev_secure);
         }
         if due_verdict != Verdict::Accepted {
             due_verdict
@@ -990,6 +991,10 @@ where
         inputs.body = self.body;
         inputs.viewport_points = self.viewport_points;
         inputs.insets = self.insets;
+        #[cfg(exact_tier2_text)]
+        if let Some(make) = self.layout_driver_override.as_mut() {
+            inputs.driver_instance = Some(make());
+        }
         let launch_rooted = (ROUTES && self.rooted).then_some(exact_core_plan::LAUNCH_ROOTED);
         let split_geom = routing::viewport_geometry(self.viewport, self.dual_screen, self.hinge);
         let opened = self.admitted.boot_with_options(

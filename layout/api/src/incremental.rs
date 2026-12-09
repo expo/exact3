@@ -634,7 +634,12 @@ impl LayoutJob {
         }
         in_turn!(self, "txn_set_style");
         self.state.bookmarks.remove(&self.state.arena, &key);
-        self.child_changed(key);
+        let prev_size = self
+            .state
+            .caches
+            .observation(&key)
+            .and_then(|o| o.accepted)
+            .map(|fid| self.state.arena.with(fid, |f| f.size));
         self.ensure_txn_turn();
         if self.state.txn.active {
             let snapshot = Box::new(self.tree.snapshot_fields(key));
@@ -646,10 +651,19 @@ impl LayoutJob {
             });
         }
         let mut crossed = Vec::new();
-        self.tree.set_shared_style(key, style, &mut crossed);
-        self.state.txn.mark_dirty(key);
-        if let Some(p) = self.tree.parent(key) {
-            self.state.txn.mark_dirty(p);
+        let change = self
+            .tree
+            .set_shared_style(key, style, prev_size, &mut crossed);
+        if change != crate::style::StyleChangeKind::SelfOnly {
+            self.child_changed(key);
+        }
+        if change != crate::style::StyleChangeKind::PlacementOnly {
+            self.state.txn.mark_dirty(key);
+        }
+        if change != crate::style::StyleChangeKind::SelfOnly {
+            if let Some(p) = self.tree.parent(key) {
+                self.state.txn.mark_dirty(p);
+            }
         }
         for anc in crossed {
             self.state.txn.mark_dirty(anc);
@@ -692,6 +706,28 @@ impl LayoutJob {
                 self.state.txn.mark_dirty(p);
             }
         }
+    }
+
+    /// Update a node's inline `TextStyle` inside a turn, recording undo state.
+    pub fn txn_set_text_style(&mut self, key: NodeKey, mut style: TextStyle) {
+        style.font.font = style.font.font.at_size(style.font.size);
+        if *self.tree.text_style(key) == style {
+            return;
+        }
+        in_turn!(self, "txn_set_text_style");
+        self.state.bookmarks.remove(&self.state.arena, &key);
+        self.state.leaf_memos.remove(&key);
+        self.ensure_txn_turn();
+        if self.state.txn.active {
+            let snapshot = Box::new(self.tree.snapshot_fields(key));
+            self.state.txn.undo.push(TxnUndo::Fields {
+                key,
+                snapshot,
+                parent_epoch: None,
+            });
+        }
+        self.tree.set_text_style(key, style);
+        self.state.txn.mark_dirty(key);
     }
 
     /// Public for tests.
@@ -891,7 +927,9 @@ impl LayoutJob {
         work.preserve_layout_root = true;
         work.record_observations = true;
         let root_q = Question { solver, node, kind };
-        if self.state.bookmarks.get(&node).is_some() {
+        if self.state.bookmarks.get(&node).is_some()
+            && !self.tree.style(node).display.is_grid_lanes()
+        {
             self.ask(&mut work, root_q, None)?;
         } else {
             work.pending_ask = Some(root_q);
@@ -924,6 +962,19 @@ impl LayoutJob {
                 if let Err(e) = self.ask(&mut w, q, Some(budget)) {
                     self.state.retire(w);
                     return Err(e);
+                }
+                let (cold_q, cold_leaf) = w.cold_obs.take_counts();
+                if cold_q != 0 {
+                    counts.child_questions = counts.child_questions.saturating_add(cold_q);
+                    #[cfg(debug_assertions)]
+                    {
+                        budget.layout_work.child_questions =
+                            budget.layout_work.child_questions.saturating_add(cold_q);
+                        counts.measured_leaf_questions =
+                            counts.measured_leaf_questions.saturating_add(cold_leaf);
+                    }
+                    #[cfg(not(debug_assertions))]
+                    let _ = cold_leaf;
                 }
                 if w.stack.is_empty() {
                     let ans = w.answer.take().expect("isolated question answered")?;
@@ -969,6 +1020,19 @@ impl LayoutJob {
                         self.state.retire(w);
                         return Err(e);
                     }
+                    let (cold_q, cold_leaf) = w.cold_obs.take_counts();
+                    if cold_q != 0 {
+                        counts.child_questions = counts.child_questions.saturating_add(cold_q);
+                        #[cfg(debug_assertions)]
+                        {
+                            budget.layout_work.child_questions =
+                                budget.layout_work.child_questions.saturating_add(cold_q);
+                            counts.measured_leaf_questions =
+                                counts.measured_leaf_questions.saturating_add(cold_leaf);
+                        }
+                        #[cfg(not(debug_assertions))]
+                        let _ = cold_leaf;
+                    }
                     self.state.current = Some(w);
                 }
                 FrameStep::Refuse(error) => {
@@ -976,10 +1040,14 @@ impl LayoutJob {
                     self.state.retire(w);
                     return Err(error);
                 }
-                FrameStep::Shape(_) => {
-                    let w = self.state.current.take().unwrap();
-                    self.state.retire(w);
-                    return Err(LayoutRefusal::UnlinkedSolver("shaping"));
+                FrameStep::Shape(inputs) => {
+                    let mut w = self.state.current.take().unwrap();
+                    if self.shape_sync(&mut w, inputs) {
+                        self.state.current = Some(w);
+                    } else {
+                        self.state.retire(w);
+                        return Err(LayoutRefusal::UnlinkedSolver("shaping"));
+                    }
                 }
                 FrameStep::Finish(mut answer) => {
                     let mut w = self.state.current.take().unwrap();

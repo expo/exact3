@@ -54,6 +54,7 @@ struct FindFr {
     remaining: i64,
     weights: i128,
     fraction: Option<Fraction>,
+    nonzero_flex: Vec<usize>,
     changed: bool,
 }
 
@@ -66,6 +67,7 @@ impl FindFr {
             remaining,
             weights: 0,
             fraction: None,
+            nonzero_flex: Vec::new(),
             changed: false,
         }
     }
@@ -79,17 +81,44 @@ impl FindFr {
     }
 
     fn step(&mut self, tracks: &mut [Track], definite: bool) -> Option<Fraction> {
-        if self.index == self.range.end {
-            if let Some(fraction) = self.fraction {
+        if let Some(fraction) = self.fraction {
+            if self.index == self.nonzero_flex.len() {
                 if !self.changed {
                     return Some(fraction);
                 }
+                if self.weights == 0 || self.remaining <= 0 {
+                    return Some(Fraction::new(0, ONE_FR));
+                }
+                self.fraction = Some(Fraction::new(self.remaining, self.weights.max(ONE_FR)));
+                self.index = 0;
+                self.changed = false;
+                return None;
             }
+            let track_index = self.nonzero_flex[self.index];
+            self.index += 1;
+            let track = &mut tracks[track_index];
+            let weight = track.weight();
+            let base = i64::from(track.base.raw());
+            if !track.fr_frozen
+                && i128::from(base) * fraction.denominator > i128::from(fraction.numerator) * weight
+            {
+                track.fr_frozen = true;
+                self.remaining -= base;
+                self.add_weight(-weight, definite);
+                self.changed = true;
+            }
+            return None;
+        }
+        if self.index == self.range.end {
             if self.weights == 0 || self.remaining <= 0 {
                 return Some(Fraction::new(0, ONE_FR));
             }
-            self.fraction = Some(Fraction::new(self.remaining, self.weights.max(ONE_FR)));
-            self.index = self.range.start;
+            let fraction = Fraction::new(self.remaining, self.weights.max(ONE_FR));
+            if self.nonzero_flex.is_empty() {
+                return Some(fraction);
+            }
+            self.fraction = Some(fraction);
+            self.index = 0;
             self.changed = false;
             return None;
         }
@@ -98,20 +127,13 @@ impl FindFr {
         let track = &mut tracks[index];
         let weight = track.weight();
         let base = i64::from(track.base.raw());
-        if let Some(fraction) = self.fraction {
-            if weight != 0
-                && !track.fr_frozen
-                && i128::from(base) * fraction.denominator > i128::from(fraction.numerator) * weight
-            {
-                track.fr_frozen = true;
-                self.remaining -= base;
-                self.add_weight(-weight, definite);
-                self.changed = true;
-            }
-        } else if weight != 0 {
+        if weight != 0 {
             // Overlapping intrinsic spans start independent freeze searches.
             track.fr_frozen = false;
             self.add_weight(weight, definite);
+            if base > 0 {
+                self.nonzero_flex.push(index);
+            }
         } else {
             self.remaining -= base;
         }
@@ -135,9 +157,17 @@ pub(crate) enum Progress {
     Done,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ContributionNeed {
+    None,
+    MinOnly,
+    Full,
+}
+
 #[derive(Clone, Copy, Default)]
 struct TrackPrefix {
     intrinsic: usize,
+    full_content: usize,
     flexible: usize,
     unfixed_max: usize,
     fixed_max: i64,
@@ -157,19 +187,23 @@ pub(crate) struct AxisSizing {
     track_flags: u8,
     // Resolve span bounds from their endpoints, without walking the tracks.
     counts: Vec<TrackPrefix>,
-    groups: BTreeMap<GroupKey, Group>,
+    single_nonflex: Group,
+    single_flex: Group,
+    span_groups: Vec<(GroupKey, Group)>,
+    groups_sorted: bool,
     single_nonflex_slot: Vec<u32>,
     single_flex_slot: Vec<u32>,
     single_flex_item_slot: Vec<u32>,
     has_spanning_flex: bool,
-    baselines: BTreeMap<usize, (LayoutUnit, LayoutUnit)>,
+    baselines: Vec<(usize, LayoutUnit, LayoutUnit)>,
+    baseline_slot: Vec<u32>,
     group_key: GroupKey,
     group_serial: usize,
     group: Group,
     group_index: usize,
     intrinsic_stage: IntrinsicStage,
     spread: Option<Spread>,
-    planned: BTreeMap<usize, i64>,
+    planned: PlannedTracks,
     flex_items: Vec<(Range<usize>, LayoutUnit)>,
     find_fr: Option<FindFr>,
     fraction: Fraction,
@@ -217,19 +251,23 @@ impl AxisSizing {
             tracks: Vec::with_capacity(count),
             track_flags: 0,
             counts: Vec::with_capacity(count + 1),
-            groups: BTreeMap::new(),
+            single_nonflex: Vec::new(),
+            single_flex: Vec::new(),
+            span_groups: Vec::new(),
+            groups_sorted: false,
             single_nonflex_slot: Vec::new(),
             single_flex_slot: Vec::new(),
             single_flex_item_slot: Vec::new(),
             has_spanning_flex: false,
-            baselines: BTreeMap::new(),
+            baselines: Vec::new(),
+            baseline_slot: Vec::new(),
             group_key: (false, 0),
             group_serial: 0,
             group: Vec::new(),
             group_index: 0,
             intrinsic_stage: IntrinsicStage::Minimum,
             spread: None,
-            planned: BTreeMap::new(),
+            planned: PlannedTracks::default(),
             flex_items: Vec::new(),
             find_fr: None,
             fraction: Fraction::new(0, ONE_FR),
@@ -261,8 +299,16 @@ impl AxisSizing {
         }
     }
 
-    pub fn needs_contribution(&self, span: &Range<usize>) -> bool {
-        self.counts[span.start].intrinsic != self.counts[span.end].intrinsic
+    pub fn contribution_need(&self, span: &Range<usize>) -> ContributionNeed {
+        let start = self.counts[span.start];
+        let end = self.counts[span.end];
+        if start.intrinsic == end.intrinsic {
+            ContributionNeed::None
+        } else if start.full_content == end.full_content {
+            ContributionNeed::MinOnly
+        } else {
+            ContributionNeed::Full
+        }
     }
 
     pub fn contribution(&mut self, span: Range<usize>, mut contribution: Contribution) {
@@ -311,13 +357,12 @@ impl AxisSizing {
             if self.single_nonflex_slot.is_empty() {
                 self.single_nonflex_slot.resize(self.count, u32::MAX);
             }
-            let group = self.groups.entry((false, 1)).or_default();
             let slot = &mut self.single_nonflex_slot[span.start];
             if *slot == u32::MAX {
-                *slot = group.len() as u32;
-                group.push((span, contribution));
+                *slot = self.single_nonflex.len() as u32;
+                self.single_nonflex.push((span, contribution));
             } else {
-                merge_single(&mut group[*slot as usize].1, contribution);
+                merge_single(&mut self.single_nonflex[*slot as usize].1, contribution);
             }
             return;
         }
@@ -326,28 +371,40 @@ impl AxisSizing {
                 if self.single_flex_slot.is_empty() {
                     self.single_flex_slot.resize(self.count, u32::MAX);
                 }
-                let group = self.groups.entry((true, 0)).or_default();
                 let slot = &mut self.single_flex_slot[span.start];
                 if *slot == u32::MAX {
-                    *slot = group.len() as u32;
-                    group.push((span, contribution));
+                    *slot = self.single_flex.len() as u32;
+                    self.single_flex.push((span, contribution));
                 } else {
-                    merge_single(&mut group[*slot as usize].1, contribution);
+                    merge_single(&mut self.single_flex[*slot as usize].1, contribution);
                 }
                 return;
             }
             self.has_spanning_flex = true;
+            self.single_flex.push((span, contribution));
+            return;
         }
-        self.groups
-            .entry((flexible, if flexible { 0 } else { span.len() }))
-            .or_default()
-            .push((span, contribution));
+        let key = (false, span.len());
+        if let Some((_, g)) = self.span_groups.iter_mut().find(|(k, _)| *k == key) {
+            g.push((span, contribution));
+        } else {
+            self.span_groups.push((key, vec![(span, contribution)]));
+        }
     }
 
     pub fn include_baseline(&mut self, row: usize, ascent: LayoutUnit, descent: LayoutUnit) {
-        let entry = self.baselines.entry(row).or_default();
-        entry.0 = entry.0.max(ascent);
-        entry.1 = entry.1.max(descent);
+        if self.baseline_slot.is_empty() {
+            self.baseline_slot.resize(self.count, u32::MAX);
+        }
+        let slot = &mut self.baseline_slot[row];
+        if *slot == u32::MAX {
+            *slot = self.baselines.len() as u32;
+            self.baselines.push((row, ascent, descent));
+        } else {
+            let entry = &mut self.baselines[*slot as usize];
+            entry.1 = entry.1.max(ascent);
+            entry.2 = entry.2.max(descent);
+        }
     }
 
     pub fn needs_definite_pass(&self) -> bool {
@@ -447,9 +504,14 @@ impl AxisSizing {
                 }
                 self.cyclic_percentages |= cyclic_percentage;
                 let mut prefix = self.counts[self.index];
-                let fixed = matches!(track.min, Breadth::Fixed(_))
-                    && matches!(track.max, Breadth::Fixed(_));
-                prefix.intrinsic += usize::from(!fixed);
+                let no_content = matches!(track.min, Breadth::Fixed(_))
+                    && (matches!(track.max, Breadth::Fixed(_))
+                        || (self.basis.is_some() && matches!(track.max, Breadth::Flex(_))));
+                let min_only = self.basis.is_some()
+                    && track.min == Breadth::Auto
+                    && matches!(track.max, Breadth::Fixed(_) | Breadth::Flex(_));
+                prefix.intrinsic += usize::from(!no_content);
+                prefix.full_content += usize::from(!no_content && !min_only);
                 prefix.flexible += usize::from(matches!(track.max, Breadth::Flex(_)));
                 if let Breadth::Fixed(_) = track.max {
                     prefix.fixed_max += i64::from(track.limit().raw());
@@ -482,7 +544,7 @@ impl AxisSizing {
                 self.phase = Phase::BaselineContributions;
             }
             Phase::BaselineContributions => {
-                if let Some((row, (ascent, descent))) = self.baselines.pop_first() {
+                if let Some((row, ascent, descent)) = self.baselines.pop() {
                     let size = ascent + descent;
                     self.contribution(
                         row..row + 1,
@@ -500,7 +562,22 @@ impl AxisSizing {
                 }
             }
             Phase::BeginGroup => {
-                if let Some((key, group)) = self.groups.pop_first() {
+                if !self.groups_sorted {
+                    self.groups_sorted = true;
+                    if self.span_groups.len() > 1 {
+                        self.span_groups.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+                    }
+                }
+                let next = if !self.single_nonflex.is_empty() {
+                    Some(((false, 1), core::mem::take(&mut self.single_nonflex)))
+                } else if let Some(entry) = self.span_groups.pop() {
+                    Some(entry)
+                } else if !self.single_flex.is_empty() {
+                    Some(((true, 0), core::mem::take(&mut self.single_flex)))
+                } else {
+                    None
+                };
+                if let Some((key, group)) = next {
                     self.group_key = key;
                     self.group_serial += 1;
                     self.group = group;
@@ -514,6 +591,7 @@ impl AxisSizing {
             }
             Phase::Intrinsic => {
                 if let Some(spread) = &mut self.spread {
+                    self.planned.ensure_len(self.count);
                     if spread.step(
                         &self.tracks,
                         &mut self.planned,
@@ -577,7 +655,7 @@ impl AxisSizing {
                 }
             }
             Phase::Commit => {
-                if let Some((index, increase)) = self.planned.pop_first() {
+                if let Some((index, increase)) = self.planned.pop() {
                     self.intrinsic_stage.apply(
                         &mut self.tracks[index],
                         increase,

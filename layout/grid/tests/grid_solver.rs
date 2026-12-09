@@ -141,6 +141,7 @@ fn run_frame(
         child_proof: None,
         provisional: None,
         shaping: &[],
+        inline_cache: None,
     };
     let mut old_answer = None;
     loop {
@@ -1146,6 +1147,7 @@ fn assert_grid_refusal(tree: SimpleTree, root: NodeKey, expected: LayoutRefusal)
         child_proof: None,
         provisional: None,
         shaping: &[],
+        inline_cache: None,
     };
     for _ in 0..160 {
         match frame.step(&mut context, &mut Budget::new(1)) {

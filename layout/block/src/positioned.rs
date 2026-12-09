@@ -209,7 +209,10 @@ impl PositionedBox {
                     writing: self.space.writing,
                     epoch: ctx.tree.epoch(node),
                     env: self.space.env,
-                    percent_basis: self.space.normalize(ctx.tree.deps(node)).percent_basis,
+                    percent_basis: self
+                        .space
+                        .normalize_for(ctx.tree.deps(node), ctx.tree.hints(node))
+                        .percent_basis,
                     definite_block: self.space.fixed[1].filter(|v| v.1 .0).map(|v| v.0),
                     ..Default::default()
                 })
@@ -261,5 +264,63 @@ fn physical_sides([top, right, bottom, left]: [U; 4]) -> LayoutSides {
         right,
         bottom,
         left,
+    }
+}
+
+#[cfg(debug_assertions)]
+impl super::MeasuredBlockFrame {
+    /// The static position this development frame resolves with a rule of
+    /// its resolution left out (a seed): a safe start read as the
+    /// rectangle's start edge, the rectangle read from the physical left,
+    /// as a left-to-right exporter states it, or a safely centred box whose
+    /// static midpoint lies outside the containing block moved past the
+    /// midpoint by its distance from the nearer edge, as a space measured
+    /// through that edge places it.
+    pub(crate) fn seeded_static_entry(
+        &self,
+        mut e: OutOfFlow,
+        cb: PositioningContainer,
+    ) -> OutOfFlow {
+        use StaticAlignment::{Far, Near, SafeSpaceCenter, SafeSpaceStart};
+        let reversed = e.static_writing.reversed_physical_axes();
+        if !self.applies(super::BlockRule::CentredSpaceInContainingBlock) {
+            let (origin, bound) = (cb.padding_box.x, cb.padding_box.width);
+            if let Some(r) = e.static_rect.filter(|r| r.align[0] == SafeSpaceCenter) {
+                let half = U::from_raw(r.size.width.raw() / 2);
+                let from_start = if reversed[0] {
+                    r.size.width - half
+                } else {
+                    half
+                };
+                let point = e.static_position.x + from_start;
+                let reach = (point - origin).min(origin + bound - point);
+                if reach < Z {
+                    e.static_position.x = if cb.writing.reversed_physical_axes()[0] {
+                        e.static_position.x + reach
+                    } else {
+                        e.static_position.x - reach
+                    };
+                }
+            }
+        }
+        let Some(rect) = &mut e.static_rect else {
+            return e;
+        };
+        if !self.applies(super::BlockRule::SafeStartHeld) {
+            for axis in 0..2 {
+                if rect.align[axis] == SafeSpaceStart {
+                    rect.align[axis] = if reversed[axis] { Far } else { Near };
+                }
+            }
+        }
+        if !self.applies(super::BlockRule::StaticRectangleFromItsStart)
+            && e.static_writing.direction == Direction::Rtl
+        {
+            e.static_writing.direction = Direction::Ltr;
+            if rect.align[0] == Far {
+                rect.align[0] = Near;
+            }
+        }
+        e
     }
 }

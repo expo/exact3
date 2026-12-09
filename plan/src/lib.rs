@@ -42,6 +42,7 @@ pub mod i18n;
 pub mod pool;
 mod unsettled;
 pub use entry::entry_identifier;
+pub use unsettled::is_literal;
 /// ActivityKit's ordered placement identities (LLP 1126.001 WP8).
 pub const ACTIVITY_PLACEMENTS: [&str; 8] = [
     "lockScreen",

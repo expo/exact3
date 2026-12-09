@@ -67,7 +67,11 @@ pub(super) fn engine(
         platform: Box::new(Plain(measure)),
         column,
     };
-    Interim::product(plan, id, host, LINKS)
+    #[allow(unused_mut)]
+    let mut engine = Interim::product(plan, id, host, LINKS)?;
+    #[cfg(all(feature = "tier2-text", exact_tier2_text))]
+    crate::tier2_text::install(&mut engine);
+    Ok(engine)
 }
 
 /// Share `app.plan()` across multiple windows in one process (`LLP 1212.000` D1).
@@ -84,7 +88,11 @@ pub(super) fn engine_in_app(
         platform: Box::new(Plain(measure)),
         column,
     };
-    Interim::product(app.plan().clone(), id, host, LINKS)
+    #[allow(unused_mut)]
+    let mut engine = Interim::product(app.plan().clone(), id, host, LINKS)?;
+    #[cfg(all(feature = "tier2-text", exact_tier2_text))]
+    crate::tier2_text::install(&mut engine);
+    Ok(engine)
 }
 
 /// Share `app.plan()` across styled multi-window sessions (`LLP 1212.000` D1).
@@ -101,7 +109,11 @@ pub(super) fn engine_styled_in_app(
         platform,
         column,
     };
-    Interim::product(app.plan().clone(), id, host, LINKS)
+    #[allow(unused_mut)]
+    let mut engine = Interim::product(app.plan().clone(), id, host, LINKS)?;
+    #[cfg(all(feature = "tier2-text", exact_tier2_text))]
+    crate::tier2_text::install(&mut engine);
+    Ok(engine)
 }
 
 /// The core for a styled session: passes the platform's styled measurer directly.
@@ -119,5 +131,9 @@ pub(super) fn engine_styled(
         platform,
         column,
     };
-    Interim::product(plan, id, host, LINKS)
+    #[allow(unused_mut)]
+    let mut engine = Interim::product(plan, id, host, LINKS)?;
+    #[cfg(all(feature = "tier2-text", exact_tier2_text))]
+    crate::tier2_text::install(&mut engine);
+    Ok(engine)
 }

@@ -244,4 +244,9 @@ impl TextStyle {
         }
         self.line_height
     }
+    /// Computed font size (`1em`) converted once to `LayoutUnit` (nearest, ties away from zero).
+    #[inline]
+    pub fn font_size_unit(&self) -> Result<LayoutUnit, crate::UnitDiagnostic> {
+        LayoutUnit::saturating_from_f64(f64::from(self.font.size.max(0.)), Rounding::NearestAway)
+    }
 }

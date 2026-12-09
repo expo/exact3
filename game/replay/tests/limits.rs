@@ -283,6 +283,6 @@ fn the_kept_capsule_writes_its_own_bytes_again() {
     );
     assert_eq!(
         capsule.records.last().unwrap().hash,
-        Some(0xd0df_be0d_e116_b574)
+        Some(0x14cc_939f_fda6_8c5c)
     );
 }

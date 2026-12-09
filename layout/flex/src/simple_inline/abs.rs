@@ -86,6 +86,8 @@ pub(super) fn abs_child_is_simple(
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn place_simple_abs_children(
+    parent_node: NodeKey,
+    parent_run: u64,
     parent: &BoxStyle,
     env: EnvRevision,
     parent_size: LayoutSize,
@@ -220,22 +222,40 @@ pub(super) fn place_simple_abs_children(
             if size[0].is_none() && stretch_x.is_none() {
                 return None;
             }
-            let cid = if let Some(reused) = prev.and_then(|pf| {
-                ctx.arena.reuse_child_if_matches(
-                    pf,
-                    child_slot,
+            let csolver = super::patch::solver_for_display(cs.display);
+            let reused = if cold.has_patched(ch) {
+                None
+            } else {
+                prev.and_then(|pf| {
+                    ctx.arena.reuse_child_if_matches(
+                        pf,
+                        child_slot,
+                        ch,
+                        cinfo.epoch,
+                        &child_space,
+                        cinfo.deps,
+                        cinfo.hints,
+                    )
+                })
+            }
+            .or_else(|| {
+                cold.lookup_cached(
+                    ctx.arena,
                     ch,
-                    cinfo.epoch,
+                    csolver,
                     &child_space,
                     cinfo.deps,
+                    cinfo.hints,
+                    cinfo.epoch,
                 )
-            }) {
-                reused
+            });
+            let (cid, child_run) = if let Some(id) = reused {
+                (id, None)
             } else {
                 let child_prev = prev
                     .and_then(|pf| ctx.arena.prev_child_at(pf, child_slot, ch))
                     .map(|(id, _)| id);
-                solve_child_container(
+                let id = solve_child_container(
                     ch,
                     cs.display,
                     &child_space,
@@ -246,7 +266,12 @@ pub(super) fn place_simple_abs_children(
                     budget,
                     depth,
                     false,
-                )?
+                )?;
+                let crun = cold
+                    .recording_obs()
+                    .then(|| cold.last_serial())
+                    .filter(|&v| v != 0);
+                (id, crun)
             };
             let (sz, ov, _, _, oof_empty) = prebuilt_info(ctx.arena, cid, cs);
             if !oof_empty {
@@ -271,6 +296,22 @@ pub(super) fn place_simple_abs_children(
                 }
             };
             let offset = LayoutPoint { x, y };
+            if cold.recording_obs() {
+                let sp_id = ctx.arena.with(cid, |f| f.key.0);
+                cold.record_obs(ColdObs {
+                    parent: parent_node,
+                    parent_solver: Solver::Flex,
+                    parent_run,
+                    child: ch,
+                    child_solver: csolver,
+                    child_run,
+                    fragment: cid,
+                    space: sp_id,
+                    ineligible: false,
+                    measure_unconstrained_block: false,
+                    intrinsic_sizes: None,
+                });
+            }
             let child_size = LayoutSize {
                 width: w,
                 height: h,
@@ -437,6 +478,7 @@ pub(super) fn place_simple_abs_children(
         let cid = ctx.arena.insert_leaf_in_space(
             &child_space,
             cinfo.deps,
+            cinfo.hints,
             cinfo.epoch,
             ch,
             child_size,
@@ -446,6 +488,23 @@ pub(super) fn place_simple_abs_children(
             (!is_leaf && cs.display == Display::Block).then_some(ZERO),
             cproof,
         );
+        if cold.recording_obs() {
+            let sp_id = ctx.arena.with(cid, |f| f.key.0);
+            let crun = cold.alloc_serial();
+            cold.record_obs(ColdObs {
+                parent: parent_node,
+                parent_solver: Solver::Flex,
+                parent_run,
+                child: ch,
+                child_solver: super::patch::solver_for_display(cs.display),
+                child_run: Some(crun),
+                fragment: cid,
+                space: sp_id,
+                ineligible: size[0].is_none() && stretch_x.is_none(),
+                measure_unconstrained_block: false,
+                intrinsic_sizes: None,
+            });
+        }
         placed.push_retained(
             ctx.arena,
             PlacedChild {
@@ -492,9 +551,13 @@ pub(super) fn solve_abs_only_flex(
         width: w_inner + c.metrics.edges[0],
         height: h_inner + c.metrics.edges[1],
     };
+    let rec_obs = cold.recording_obs();
+    let my_serial = if rec_obs { cold.alloc_serial() } else { 0 };
     let mut placed = ChildList::with_hint(abs_count);
     let mut bounds = ScrollContent::default();
     place_simple_abs_children(
+        node,
+        my_serial,
         s,
         space.env,
         size,
@@ -540,8 +603,16 @@ pub(super) fn solve_abs_only_flex(
     let id = if key.is_some() {
         ctx.arena.insert(frag)
     } else {
-        ctx.arena
-            .insert_in_space(space, tree.deps(node), tree.epoch(node), frag)
+        ctx.arena.insert_in_space(
+            space,
+            tree.deps(node),
+            tree.hints(node),
+            tree.epoch(node),
+            frag,
+        )
     };
+    if rec_obs {
+        cold.set_last_serial(my_serial);
+    }
     Some(id)
 }

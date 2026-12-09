@@ -4,6 +4,18 @@ use super::*;
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 
+/// A single-use ticket already delivered by the host. Only a fully checked run
+/// can enter the metric cache or reach its frame.
+#[derive(Debug)]
+pub(crate) struct CheckingShape {
+    ticket: ShapeTicket,
+    index: usize,
+    input: ShapeInput,
+    run: ShapedRun,
+    checked: usize,
+}
+const GLYPHS_PER_CHECK: usize = 1024;
+
 pub(crate) trait ShapeStore {
     fn tables(&self) -> &ShapeTables;
     fn tables_mut(&mut self) -> &mut ShapeTables;
@@ -89,6 +101,48 @@ impl ShapePost for Posting {
 }
 
 impl<T: LayoutTree> LayoutJob<T> {
+    /// Attach a session-local synchronous shaper used by transactional revalidation
+    /// when a Tier-2 inline frame requests glyph shaping (`LLP 1186.003` D4).
+    /// Leaving this `None` preserves the Tier-1 `UnlinkedSolver("shaping")` refusal.
+    pub fn set_shaper(&mut self, shaper: Option<Box<dyn Shaper>>) {
+        self.state.shaper = shaper;
+    }
+
+    /// Borrow interned line records from the job's fragment arena.
+    pub fn with_lines<R>(&self, id: LinesId, read: impl FnOnce(&[LineRecord]) -> R) -> R {
+        self.state.arena.with_lines(id, read)
+    }
+
+    /// Resolve a `FrameStep::Shape` synchronously through the session-local shaper.
+    /// Returns `false` when no shaper is linked so callers emit `UnlinkedSolver("shaping")`.
+    pub(crate) fn shape_sync(&mut self, w: &mut Work, inputs: Vec<(NodeKey, ShapeInput)>) -> bool {
+        let Some(shaper) = self.state.shaper.as_mut() else {
+            return false;
+        };
+        let frame = w.stack.last_mut().unwrap();
+        self.state
+            .arena
+            .retire_values(core::mem::take(&mut frame.shaping));
+        frame.shaping.reserve(inputs.len());
+        let serial = self.state.serial;
+        for (_, input) in inputs {
+            let req = input.request();
+            let result = if !req.is_valid() {
+                Err(ShapeFailure::InvalidReply)
+            } else {
+                let run = shaper.shape(&req);
+                req.accepts(&run)
+                    .then(|| Rc::new(run))
+                    .ok_or(ShapeFailure::InvalidReply)
+            };
+            if result.is_err() {
+                frame.provisional = Some(EstimateRevision(serial));
+            }
+            frame.shaping.push(result);
+        }
+        true
+    }
+
     pub(super) fn start_post(&mut self, w: &mut Work, inputs: Vec<(NodeKey, ShapeInput)>) {
         let frame = w.stack.last_mut().unwrap();
         self.state

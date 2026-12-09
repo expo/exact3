@@ -10,7 +10,7 @@ use exact_js_test262::run::{judge, verdict, End, Judge, Run, Runs, State, HARNES
 use exact_js_test262::suite::{self, Dir};
 use exact_js_test262::totals::Totals;
 use exact_js_test262::{Engine, Failure, Limits, Profile, Program, Refused};
-use exact_js_vm_api::Thrown;
+use exact_js_test262::vm_api::Thrown;
 use std::path::Path;
 use std::sync::OnceLock;
 

@@ -610,6 +610,7 @@ where
         };
         detail.target = target;
         detail.handler = handler;
+        let mask = cfg!(exact_native) && secure;
         detail.old = writes
             .iter()
             .map(|name| {
@@ -617,14 +618,14 @@ where
                     .iter()
                     .find(|(slot, _)| slot == name)
                     .map(|(_, val)| val.clone());
-                if secure && before.is_some() {
+                if mask && before.is_some() {
                     Some("\"•••\"".into())
                 } else {
                     before
                 }
             })
             .collect();
-        if secure && detail.refusal.is_some() {
+        if mask && detail.refusal.is_some() {
             detail.refusal = Some("secure input was refused".into());
         }
     }

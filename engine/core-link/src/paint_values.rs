@@ -26,7 +26,7 @@ pub(super) fn parse(
     }) {
         return None;
     }
-    exact_runner::bridge::set_binding_style(&mut patch, b, v, p).ok()?;
+    super::set_binding_style(&mut patch, b, v, p).ok()?;
     if let Some((unit, n)) = patch.relative.get(k) {
         if let (PaintField::Corner(i), exact_kernel::style::relative::Unit::Em) = (f, unit) {
             return (n.is_finite() && n >= 0.).then(|| PaintOp::em(i, n.to_bits()));

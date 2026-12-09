@@ -2,7 +2,10 @@
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 #![forbid(unsafe_code)]
 
-use exact_game_bake::{bake_spec, verify_bundle, BakeSpec, ProbeStep, RendererKind, TargetKind};
+use exact_game_bake::{
+    bake_spec, capture_shaders, verify_bundle, verify_bundle_with_captured, BakeSpec, ProbeStep,
+    RendererKind, TargetKind,
+};
 use exact_game_host::ViewFacts;
 use exact_game_plant_life::contract_hud::{contract_producers, hosted_with_bundle_for};
 use exact_game_plant_life::Args;
@@ -54,6 +57,10 @@ fn spec() -> BakeSpec {
 }
 
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "requires pinned SPIRV-Tools 2025.1 spirv-val"
+)]
 fn plant_life_vulkan_bundle_bakes_verifies_and_refuses_seeded_mutations() {
     let spec = spec();
     let report = bake_spec(&spec, TargetKind::Vulkan).expect("plant-life Vulkan bake succeeds");
@@ -99,7 +106,7 @@ fn plant_life_textured_dual_family_assets_and_model_shaders_verify_end_to_end() 
     use exact_game_asset::model_picture::Encoding;
     use exact_game_asset::AssetBundle;
     use exact_game_asset_bake::model_picture::build_dual_family_bundle;
-    use exact_game_bake::{bake_asset_spec, verify_asset_bundle, AssetBakeSpec};
+    use exact_game_bake::{bake_asset_spec, capture_shaders_with_assets, AssetBakeSpec};
     use exact_game_plant_life::contract_hud::{
         contract_producers_with_assets, hosted_with_assets_for, select_asset_family,
     };
@@ -110,7 +117,20 @@ fn plant_life_textured_dual_family_assets_and_model_shaders_verify_end_to_end() 
         exact_game_plant_life::tuning::Tuning,
     >()
     .expect("plant-life description");
-    let assets_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let assets_dir =
+        std::env::temp_dir().join(format!("plant-life-shader-bundle-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&assets_dir);
+    let run = std::process::Command::new("bun")
+        .arg(fixture.join("art/art.mjs"))
+        .arg(assets_dir.join("art"))
+        .output()
+        .expect("bun runs plant-life art generator");
+    assert!(
+        run.status.success(),
+        "plant-life art generator failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
     let no_memo = assets_dir.join(".no-memo");
     let prepared = exact_game_asset_bake::prepare_dir(
         &assets_dir,
@@ -119,8 +139,9 @@ fn plant_life_textured_dual_family_assets_and_model_shaders_verify_end_to_end() 
         Vec::new(),
         described.hz,
         exact_game_asset_bake::Seeds::default(),
-    )
-    .expect("bake plant-life assets");
+    );
+    let _ = std::fs::remove_dir_all(&assets_dir);
+    let prepared = prepared.expect("bake plant-life assets");
     let bundle = build_dual_family_bundle(&prepared.baked).expect("dual-family asset bundle");
     let wire = bundle.encode().expect("encode EXASBND1");
     let decoded = AssetBundle::decode(&wire).expect("decode EXASBND1");
@@ -186,6 +207,43 @@ fn plant_life_textured_dual_family_assets_and_model_shaders_verify_end_to_end() 
     let target = TargetKind::Vulkan;
 
     let untextured = bake_spec(&spec(), target).expect("untextured bake");
+    let untextured_expected = capture_shaders(&spec(), target).expect("capture untextured");
+    #[cfg(target_os = "linux")]
+    let validator = Some(exact_game_bake::open_pinned_spirv_validator().expect("pinned spirv-val"));
+    #[cfg(target_os = "macos")]
+    let validator = None;
+    let (mut keys, manifest) = ShaderKeys::decode(&untextured.bundle).expect("decode keys");
+    let selections: Vec<_> = keys.0.keys().cloned().collect();
+    let (r0, r1) = (keys.0[&selections[0]], keys.0[&selections[1]]);
+    assert_ne!(r0, r1);
+    keys.0.insert(selections[0].clone(), r1);
+    keys.0.insert(selections[1].clone(), r0);
+    let mut swapped = keys.encode();
+    swapped.extend_from_slice(manifest);
+    let err = verify_bundle_with_captured(
+        "plant-life",
+        &swapped,
+        &untextured_expected,
+        target,
+        validator.as_ref(),
+    )
+    .expect_err("swapped plant-life EXGSKEY1 rows must be refused");
+    assert!(
+        err.contains("disagrees with source-derived expected table"),
+        "{err}"
+    );
+    #[cfg(target_os = "macos")]
+    {
+        let err = verify_bundle_with_captured(
+            "plant-life",
+            &untextured.bundle,
+            &untextured_expected,
+            TargetKind::MetalIos,
+            None,
+        )
+        .expect_err("macOS Metal bundle must be refused when MetalIos is requested");
+        assert!(err.contains("Metal library target mismatch"), "{err}");
+    }
     let textured = bake_asset_spec(&textured_spec, target).expect("textured bake");
     assert_ne!(
         textured.bundle_sha256, untextured.bundle_sha256,
@@ -199,10 +257,25 @@ fn plant_life_textured_dual_family_assets_and_model_shaders_verify_end_to_end() 
         untextured.key_rows,
         untextured.layout_count
     );
-    let verified = verify_asset_bundle(&textured_spec, &textured.bundle, target)
-        .expect("textured plant-life bundle verifies");
+    let textured_expected =
+        capture_shaders_with_assets(&textured_spec, target).expect("capture textured");
+    let verified = verify_bundle_with_captured(
+        "plant-life",
+        &textured.bundle,
+        &textured_expected,
+        target,
+        validator.as_ref(),
+    )
+    .expect("textured plant-life bundle verifies");
     assert_eq!(verified.bundle_sha256, textured.bundle_sha256);
 
     // Seeded mismatch: untextured bundle must fail verification against textured AssetBakeSpec.
-    assert!(verify_asset_bundle(&textured_spec, &untextured.bundle, target).is_err());
+    assert!(verify_bundle_with_captured(
+        "plant-life",
+        &untextured.bundle,
+        &textured_expected,
+        target,
+        validator.as_ref()
+    )
+    .is_err());
 }

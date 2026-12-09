@@ -157,6 +157,7 @@ impl<T: LayoutTree> LayoutJob<T> {
         if let Some(shaping) = state.shaping.take() {
             shaping.close(&state.arena);
         }
+        state.inline_cache.close(&state.arena);
         // What a revalidation abandoned with its job kept.
         mem::take(&mut state.txn.isolated).retire(&state.arena);
         state.txn.reclaim_marks(&state.arena);

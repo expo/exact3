@@ -2669,6 +2669,17 @@
         ["y_max", "f32"],
         ["targets", "str"]
       ]
+    },
+    {
+      "name": "GlyphLines",
+      "rows": "glyph_lines",
+      "feature": "tier2_text",
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["flags", "u32"],
+        ["wire", "str"]
+      ]
     }
   ],
   "uikit_styles": {

@@ -66,7 +66,7 @@ mod catalogue;
 mod core_product;
 pub use core_product::{
     build_app_core, build_app_core_from, build_app_core_seed, build_core, build_core_seed,
-    build_observed_pair,
+    build_observed_pair, build_tier2,
 };
 mod images;
 mod origin;
@@ -909,6 +909,7 @@ fn build_at(
             ibex_carrier,
             gestures,
             gesture_commits,
+            tier2_text: own.is_tier2(),
             delivery: delivery::hooks(&delivery_json, &origin, probe),
             auth: auth.as_deref().map(auth::hooks),
             ..Default::default()
@@ -967,8 +968,14 @@ fn build_at(
         if app == "notes" {
             fs::write(bundle.join("fixtures.json"), "[]").map_err(|e| e.to_string())?;
         }
-        let (scene_h, scene_swift) =
-            swift_hooks::scene_headers(scene_admission, vectors, native_hints, typography, images);
+        let (scene_h, scene_swift) = swift_hooks::scene_headers(
+            scene_admission,
+            vectors,
+            native_hints,
+            typography,
+            images,
+            own.is_tier2(),
+        );
         fs::write(out.join("Scene.h"), scene_h).map_err(|e| e.to_string())?;
         fs::write(out.join("Scene.swift"), scene_swift).map_err(|e| e.to_string())?;
         sources.extend([
@@ -1361,6 +1368,7 @@ fn build_at(
         }
     }
     args.extend(strings(SWIFT_FRAMEWORKS));
+    own.link_frameworks(&mut args);
     delivery::link(&mut args, delivery_json.is_some(), simulator)?;
     account_origin::link(&mut args, auth.is_some(), origin.as_ref(), simulator)?;
     world::link_if_selected(&root(), app_dir, &app_worlds, simulator, &out, &mut args)?;
@@ -1461,27 +1469,14 @@ fn build_at(
         ),
     ];
     publication::check_executable_markers(flavor, platform, &markers)?;
-    run("xcrun", &["strip".into(), executable.display().to_string()])?;
     let plist = own.named(publication::plist_for_app(
         &identifier,
         images,
         !app_worlds.is_empty(),
         multiple_scenes,
     ));
-    fs::write(bundle.join("Info.plist"), plist).map_err(|e| e.to_string())?;
-    if simulator {
-        run(
-            "/usr/bin/codesign",
-            &[
-                "--force".into(),
-                "--sign".into(),
-                "-".into(),
-                bundle.display().to_string(),
-            ],
-        )?;
-    }
-    Ok(Some(publication::record_product(
-        &out, bundle, executable, identifier,
+    Ok(Some(publication::finalize_bundle(
+        &out, bundle, executable, identifier, &plist, simulator,
     )?))
 }
 

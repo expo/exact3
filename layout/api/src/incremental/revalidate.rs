@@ -47,9 +47,10 @@ impl LayoutJob {
                 continue;
             }
             let deps = self.tree.deps(r);
+            let hints = self.tree.hints(r);
             let mut root_space = space.clone();
             root_space.layout_root = true;
-            let space_id = self.state.arena.intern_space(&root_space, deps);
+            let space_id = self.state.arena.intern_space_for(&root_space, deps, hints);
             let changed = match self.state.accepted_roots.get(&r) {
                 None => true,
                 Some(&(old_space, old_solver, _)) => old_space != space_id || old_solver != solver,
@@ -143,10 +144,11 @@ impl LayoutJob {
                     .await;
                     consumed.push(node);
                     self.consume_patched_live(consumed, slices).await;
-                    let space_id = self
-                        .state
-                        .arena
-                        .intern_space(&root_space, self.tree.deps(node));
+                    let space_id = self.state.arena.intern_space_for(
+                        &root_space,
+                        self.tree.deps(node),
+                        self.tree.hints(node),
+                    );
                     self.save_accepted_root_for_txn(node);
                     self.state.arena.retain(new_frag);
                     if let Some((old_s, _, old_f)) = self

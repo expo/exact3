@@ -247,8 +247,8 @@ fn core_text_shapes_a_range_in_context_and_only_the_whole_run_keeps_joining() {
         shaper.capabilities(),
         ShaperCapabilities {
             range_in_context: true,
-            unsafe_to_break: false,
-            unsafe_to_concat: false,
+            unsafe_to_break: true,
+            unsafe_to_concat: true,
         }
     );
     let ids = |run: &ShapedRun, range: Range<u32>| -> Vec<u32> {

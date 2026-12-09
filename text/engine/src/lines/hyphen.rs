@@ -31,9 +31,9 @@ pub fn following(
     levels: &[Option<u8>],
     cell: usize,
 ) -> Option<(usize, Following)> {
-    let style = flow.cells[cell].style;
+    let style = flow.style(cell);
     if flow.cells.get(cell + 1).is_some_and(|next| {
-        next.ch == ' ' && styles[next.style].white_space == WhiteSpace::BreakSpaces
+        next.ch() == ' ' && styles[flow.style(cell + 1)].white_space == WhiteSpace::BreakSpaces
     }) {
         // A kept space fits separately. Its preceding word is still
         // offered with the discretionary glyph when deciding its bidi run.
@@ -42,11 +42,12 @@ pub fn following(
     let mut space = None;
     let mut end = cell + 1;
     while let Some(c) = flow.cells.get(end) {
-        if c.ch == ' '
-            && whitespace::phase_two(styles[c.style].white_space) != whitespace::Trailing::Keep
+        if c.ch() == ' '
+            && whitespace::phase_two(styles[flow.style(end)].white_space)
+                != whitespace::Trailing::Keep
         {
             space.get_or_insert(end);
-        } else if !c.kind.outside_line_breaking() {
+        } else if !c.is_outside_line_breaking() {
             break;
         }
         end += 1;
@@ -55,24 +56,22 @@ pub fn following(
         return (end == flow.cells.len()).then_some((end, Following::Hidden));
     };
     let same_start =
-        space == cell + 1 && flow.cells[space].style == style && flow.same_text_item(cell, space);
+        space == cell + 1 && flow.style(space) == style && flow.same_text_item(cell, space);
     let same_text = same_start
         && flow
             .cells
             .get(end)
-            .is_some_and(|next| next.kind == ItemKind::Text && next.style == style)
-        && flow.cells[space..end]
-            .iter()
-            .all(|c| c.ch == ' ' && c.style == style)
+            .is_some_and(|next| next.is_text() && flow.style(end) == style)
+        && (space..end).all(|idx| flow.cells[idx].ch() == ' ' && flow.style(idx) == style)
         && flow.same_text_item(space, end)
         && levels[space] == levels[end];
-    let hanging = whitespace::phase_two(styles[flow.cells[space].style].white_space)
-        == whitespace::Trailing::Hang;
+    let hanging =
+        whitespace::phase_two(styles[flow.style(space)].white_space) == whitespace::Trailing::Hang;
     let trailing_item = same_start
         && hanging
         && end < flow.cells.len()
         && flow.same_text_item(cell, end - 1)
-        && flow.cells[space..end].iter().all(|c| c.ch == ' ')
+        && flow.cells[space..end].iter().all(|c| c.ch() == ' ')
         && flow.opens_inline_at(flow.byte(end));
     let following = if same_text {
         Following::WithinText
@@ -89,12 +88,12 @@ pub fn following(
 /// A soft wrap trims the separator after an untaken discretionary. It can
 /// leave a distinct zero-width bidi fragment where that separator changes
 /// level. A hanging separator already has a fragment of its own.
-pub(super) fn hidden_piece(p: &Prepared, cell: usize, start: usize, end: usize) -> bool {
+pub(super) fn hidden_piece(p: PreparedRef<'_>, cell: usize, start: usize, end: usize) -> bool {
     p.spaced_hyphen(start, end).is_some_and(|h| {
         h.cell == cell
-            && (whitespace::phase_two(p.styles[p.flow.cells[cell].style].white_space)
+            && (whitespace::phase_two(p.styles[p.flow.style(cell)].white_space)
                 == whitespace::Trailing::Hang
-                || cell > 0 && p.bidi.levels.get(cell - 1) == p.bidi.levels.get(cell + 1))
+                || cell > 0 && p.bidi.level(cell - 1) == p.bidi.level(cell + 1))
     })
 }
 
@@ -113,7 +112,7 @@ impl Following {
 impl SpacedHyphen {
     pub(super) fn selection_extension(
         &self,
-        p: &Prepared,
+        p: PreparedRef<'_>,
         first: usize,
         before: f64,
         available: f64,
@@ -129,10 +128,10 @@ impl SpacedHyphen {
         let signed = |rtl| if rtl { LayoutUnit::ZERO - width } else { width };
         Some((
             LineSelectionExtension {
-                source: p.flow.cells[first].source.start..p.flow.cells[self.end - 1].source.end,
-                advance: signed(p.bases[self.cell] == 1),
+                source: p.flow.source_start(first)..p.flow.source_end(self.end - 1),
+                advance: signed(p.base_at(self.cell) == 1),
             },
-            signed(p.bidi.levels[space].is_some_and(|level| level % 2 != 0)),
+            signed(p.bidi.level(space).is_some_and(|level| level % 2 != 0)),
         ))
     }
 
@@ -144,7 +143,7 @@ impl SpacedHyphen {
 /// Empty decorations that push a fitting hyphenated word past the offer
 /// follow the unhyphenated word. An opening inline starts a fresh item.
 pub(super) fn decoration_displaces(
-    p: &Prepared,
+    p: PreparedRef<'_>,
     cell: usize,
     end: usize,
     word: f64,

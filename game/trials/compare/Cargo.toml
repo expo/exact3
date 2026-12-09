@@ -1,6 +1,6 @@
 [package]
 name = "exact-game-compare"
-description = "A trial: exact3's core against exact2's engine on exact2's own cubes and forest simulations (LLP 1183 §8, P0), and what a drawn cubes frame costs the CPU on each."
+description = "Self-benchmark and cost-law workloads for the game engine: cubes, forest, garden, and offscreen drawn cube frames across executors."
 edition.workspace = true
 version.workspace = true
 license.workspace = true
@@ -12,8 +12,6 @@ exact-game-plant-life = { path = "../../fixtures/plant-life" }
 # native executor, on this machine's adapter.
 exact-game-render-core.workspace = true
 exact-game-mesh.workspace = true
-exact-game-3d.workspace = true
-exact-game-post.workspace = true
 exact-gpu-device.workspace = true
 exact-gpu-wgpu.workspace = true
 pollster.workspace = true

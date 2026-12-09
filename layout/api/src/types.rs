@@ -343,3 +343,50 @@ impl SubtreeDeps {
         self.nan_lengths = self.nan_lengths - old.nan_lengths + new.nan_lengths;
     }
 }
+
+/// Subtree-wide optimization invariants and node-local firewall flags.
+/// Default-deny (`UNPROVEN`) when a tree does not track them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SubtreeHints {
+    /// Default-deny count of nodes in this subtree not positively proven natural-height invariant.
+    pub unproven_natural_height: u64,
+    /// Count of nodes in this subtree whose inline intrinsic size can depend on block constraints.
+    pub intrinsic_depends_on_block: u64,
+    /// Purely node-local firewall flags (never summed across children in `replace`).
+    pub node_flags: u8,
+}
+impl SubtreeHints {
+    pub const NODE_NO_OWN_INLINE_BASIS: u8 = 1 << 0;
+    pub const NODE_FIXED_PX_INLINE: u8 = 1 << 1;
+
+    /// Conservative default-deny summary for trees or synthetic nodes that do not track hints.
+    pub const UNPROVEN: Self = Self {
+        unproven_natural_height: 1,
+        intrinsic_depends_on_block: 1,
+        node_flags: 0,
+    };
+
+    #[inline(always)]
+    pub const fn node_no_own_inline_basis(&self) -> bool {
+        (self.node_flags & Self::NODE_NO_OWN_INLINE_BASIS) != 0
+    }
+
+    #[inline(always)]
+    pub const fn node_fixed_px_inline(&self) -> bool {
+        (self.node_flags & Self::NODE_FIXED_PX_INLINE) != 0
+    }
+
+    #[inline(always)]
+    pub(crate) const fn counts_equal(self, other: Self) -> bool {
+        self.unproven_natural_height == other.unproven_natural_height
+            && self.intrinsic_depends_on_block == other.intrinsic_depends_on_block
+    }
+
+    pub(crate) fn replace(&mut self, old: Self, new: Self) {
+        self.unproven_natural_height = self.unproven_natural_height - old.unproven_natural_height
+            + new.unproven_natural_height;
+        self.intrinsic_depends_on_block = self.intrinsic_depends_on_block
+            - old.intrinsic_depends_on_block
+            + new.intrinsic_depends_on_block;
+    }
+}

@@ -52,6 +52,8 @@ pub(crate) fn separate(s: &BoxStyle) -> bool {
                 | Display::InlineFlex
                 | Display::Grid
                 | Display::InlineGrid
+                | Display::GridLanes
+                | Display::InlineGridLanes
                 | Display::InlineBlock
                 | Display::Table
                 | Display::TableCell
@@ -62,7 +64,9 @@ pub(crate) fn separate(s: &BoxStyle) -> bool {
 pub fn solver(s: &BoxStyle) -> Solver {
     match s.display {
         Display::Flex | Display::InlineFlex => Solver::Flex,
-        Display::Grid | Display::InlineGrid => Solver::Grid,
+        Display::Grid | Display::InlineGrid | Display::GridLanes | Display::InlineGridLanes => {
+            Solver::Grid
+        }
         Display::Table => Solver::Table,
         _ => Solver::Block,
     }
@@ -72,7 +76,11 @@ pub fn is_inline(s: &BoxStyle) -> bool {
         && s.float == FloatSide::None
         && matches!(
             s.display,
-            Display::Inline | Display::InlineBlock | Display::InlineGrid | Display::InlineFlex
+            Display::Inline
+                | Display::InlineBlock
+                | Display::InlineGrid
+                | Display::InlineGridLanes
+                | Display::InlineFlex
         )
 }
 pub(crate) fn point(x: U, y: U) -> LayoutPoint {

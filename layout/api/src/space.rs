@@ -158,17 +158,39 @@ impl ConstraintSpace {
 
     #[inline]
     pub fn normalize(&self, deps: &SubtreeDeps) -> Self {
+        self.normalize_for(deps, SubtreeHints::UNPROVEN)
+    }
+
+    #[inline]
+    pub fn normalize_for(&self, deps: &SubtreeDeps, hints: SubtreeHints) -> Self {
         let mut key = *self;
-        for axis in 0..2 {
-            if deps.percentage[axis] == 0 && deps.calc[axis] == 0 {
-                key.percent_basis[axis] = None
-            }
+        if (deps.percentage[0] == 0 && deps.calc[0] == 0)
+            || (hints.node_no_own_inline_basis()
+                && (key.fixed[0].is_some()
+                    || (hints.node_fixed_px_inline() && !key.ignore_own_size[0]))
+                && key.fragmentainer.is_none()
+                && key.writing.mode == WritingMode::HorizontalTb)
+        {
+            key.percent_basis[0] = None;
+        }
+        if deps.percentage[1] == 0 && deps.calc[1] == 0 {
+            key.percent_basis[1] = None;
+        }
+        if hints.node_fixed_px_inline()
+            && matches!(key.available[0], Available::Definite(_))
+            && key.fixed[0].is_none()
+            && !key.ignore_own_size[0]
+            && key.writing.mode == WritingMode::HorizontalTb
+            && key.fragmentainer.is_none()
+            && key.exclusions.is_none()
+        {
+            key.available[0] = Available::MaxContent;
         }
         if deps.available_block == 0 {
-            key.available[1] = Available::MaxContent
+            key.available[1] = Available::MaxContent;
         }
         if key.exclusions.is_none() && key.clearance_floor.is_none() && deps.clearance == 0 {
-            key.bfc_offset = None
+            key.bfc_offset = None;
         }
         key
     }
@@ -458,7 +480,15 @@ impl SpaceInterner {
         self.by_value.get(&key).copied().map(SpaceId)
     }
     pub fn intern(&mut self, value: &ConstraintSpace, deps: &SubtreeDeps) -> SpaceId {
-        let norm = value.normalize(deps);
+        self.intern_for(value, deps, SubtreeHints::UNPROVEN)
+    }
+    pub fn intern_for(
+        &mut self,
+        value: &ConstraintSpace,
+        deps: &SubtreeDeps,
+        hints: SubtreeHints,
+    ) -> SpaceId {
+        let norm = value.normalize_for(deps, hints);
         let hash = fast_hash(&norm);
         self.intern_hashed(norm, hash)
     }

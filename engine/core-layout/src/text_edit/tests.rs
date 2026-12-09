@@ -10,6 +10,7 @@ fn plain(size: FontSize) -> MeasureFont<'static> {
     MeasureFont {
         size,
         typography: None,
+        runs: None,
     }
 }
 
@@ -386,6 +387,7 @@ fn styled_answers(text: &DriverText, reference: &str) -> Vec<(LeafMetrics, LeafM
             let font = MeasureFont {
                 size: font,
                 typography: Some(&rows),
+                runs: None,
             };
             exact_core::layout_seam::GridMeasure::measure(&monospace, reference, font, width)
                 .unwrap()

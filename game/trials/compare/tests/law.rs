@@ -6,8 +6,10 @@
 
 use exact_game_compare::drive::{counts, Cell, Kind};
 use exact_game_compare::forest::{Options, Seeded};
-use exact_game_compare::report::{FEED_PROPAGATED, FEED_WRITTEN};
 use exact_game_core::Counters;
+
+const FEED_WRITTEN: f64 = 64.0;
+const FEED_PROPAGATED: f64 = 24.0;
 
 const SIZES: [u32; 2] = [1_000, 8_000];
 

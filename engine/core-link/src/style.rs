@@ -98,7 +98,7 @@ fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration>
     if id == K::BoxShadow {
         use super::paint::{ShadowColour, ShadowLayer, ShadowList};
         let mut patch = StyleProps::default();
-        exact_runner::bridge::set_binding_style(&mut patch, binding, value, plan).ok()?;
+        set_binding_style(&mut patch, binding, value, plan).ok()?;
         if !patch.mask.has(id) {
             return None;
         }
@@ -123,7 +123,7 @@ fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration>
         return Some(Declaration::Shadows(ShadowList::new(layers)));
     }
     if let Some(field) = super::paint::field(id.name()) {
-        if matches!(value, Value::Option(None)) || exact_runner::bridge::unsets(binding.id, value) {
+        if matches!(value, Value::Option(None)) || unsets(binding.id, value) {
             return Some(Declaration::Clear);
         }
         return paint_values::parse(plan, binding, id, field, value).map(Declaration::Paint);
@@ -193,17 +193,17 @@ fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration>
         }
     }
     // A branch that leaves no value removes the declaration, as an authored clear does.
-    if matches!(value, Value::Option(None)) || exact_runner::bridge::unsets(binding.id, value) {
+    if matches!(value, Value::Option(None)) || unsets(binding.id, value) {
         return Some(Declaration::Clear);
     }
     math::link_segments();
     let mut patch = StyleProps::default();
-    if exact_runner::bridge::set_binding_style(&mut patch, binding, value, plan).is_err() {
+    if set_binding_style(&mut patch, binding, value, plan).is_err() {
         if id == K::PlaceholderColor {
             return None;
         }
         let mut shown = String::new();
-        exact_runner::agent::untyped_json(value, &mut shown);
+        exact_plan::value::untyped_json(value, &mut shown);
         return Some(Declaration::Invalid(format!(
             "invalid {} value {shown}; unset",
             id.name().replace('_', "-")
@@ -340,4 +340,174 @@ pub fn metric(plan: &Plan, b: &BindingsRow, value: &Value, column: Column) -> Op
         ) => Some(v),
         _ => None,
     }
+}
+
+/// Whether `value` is a CSS-wide keyword that leaves row `id` unset.
+pub(super) fn unsets(id: u16, value: &Value) -> bool {
+    value.as_str().is_some_and(|text| {
+        exact_kernel::StyleId::from_bit(u32::from(id)).is_some_and(|style| {
+            exact_kernel::StyleValue::text_unsets(text, style)
+                || (style == exact_kernel::StyleId::FontFamily
+                    && ["revert", "revert-layer"]
+                        .iter()
+                        .any(|kw| text.trim().eq_ignore_ascii_case(kw)))
+        })
+    })
+}
+
+/// Parse one style binding of `plan` into `patch` without depending on `exact-runner`.
+pub(super) fn set_binding_style(
+    patch: &mut exact_kernel::StyleProps,
+    binding: &BindingsRow,
+    value: &Value,
+    plan: &Plan,
+) -> Result<exact_kernel::StyleId, ()> {
+    use exact_kernel::{style, StyleCodec, StyleId, StyleProps, StyleValue};
+    if binding.written
+        && value
+            .as_str()
+            .is_some_and(|t| style::metrics::named(t).is_some())
+    {
+        return Err(());
+    }
+    if let Some(text) = value.as_str() {
+        if text.contains("-exact-platform-color(") && !plan.strings.iter().any(|s| s == text) {
+            return Err(());
+        }
+    }
+    let has_profile_fn = value.as_str().is_some_and(|t| {
+        t.as_bytes()
+            .windows(8)
+            .any(|w| w.eq_ignore_ascii_case(b"color(--"))
+    });
+    let _profiles =
+        (has_profile_fn || (!plan.theme.is_empty() && !plan.profiles.is_empty())).then(|| {
+            style::profiled::declarations(
+                plan.profiles
+                    .iter()
+                    .map(|r| (plan.str(r.name), plan.str(r.src), plan.str(r.intent))),
+            )
+        });
+    let _theme = (!plan.theme.is_empty() && value.is_str())
+        .then(|| style::theme::bind(&plan_theme_table(plan)));
+    let style = StyleId::from_bit(u32::from(binding.id)).ok_or(())?;
+    if style == StyleId::FontFamily {
+        if value
+            .as_str()
+            .is_some_and(|t| t.trim().eq_ignore_ascii_case("initial"))
+        {
+            let initial = f64::from(StyleProps::default().font_family);
+            patch
+                .set_dynamic(style, &StyleValue::Number(initial))
+                .map_err(|_| ())?;
+        } else if let Some(text) = value
+            .as_str()
+            .map(str::trim)
+            .filter(|t| style::theme::names(t))
+        {
+            patch
+                .set_dynamic(style, &StyleValue::Text(text.into()))
+                .map_err(|_| ())?;
+        } else {
+            let Value::Number(n) = value else {
+                return Err(());
+            };
+            if !n.is_finite() || n.fract() != 0.0 || *n < 0.0 || (*n as usize) >= plan.stacks.len()
+            {
+                return Err(());
+            }
+            patch
+                .set_dynamic(style, &StyleValue::Number(*n))
+                .map_err(|_| ())?;
+        }
+    } else {
+        let style_value = match value {
+            Value::Number(n) => StyleValue::Number(*n),
+            v @ exact_plan::str_value!() => match v.text() {
+                t if style.codec() == StyleCodec::Dimension
+                    && t.trim_matches(['\t', '\n', '\u{c}', '\r', ' '])
+                        .eq_ignore_ascii_case("auto") =>
+                {
+                    StyleValue::Auto
+                }
+                t => match t
+                    .strip_suffix('%')
+                    .and_then(|p| exact_num::parse_f64(p).ok())
+                {
+                    Some(p) => StyleValue::Percent(p),
+                    None => StyleValue::Text(t.into()),
+                },
+            },
+            _ => return Err(()),
+        };
+        patch.set_dynamic(style, &style_value).map_err(|_| ())?;
+    }
+    if binding.written {
+        patch.written.set(style);
+    } else {
+        patch.written.clear(style);
+    }
+    Ok(style)
+}
+
+fn plan_theme_table(plan: &Plan) -> exact_kernel::style::theme::Table {
+    use exact_kernel::style::{
+        roles,
+        theme::{self, typeface, Kind},
+    };
+    let stacks: Vec<(String, u16)> = plan
+        .stacks
+        .iter()
+        .enumerate()
+        .map(|(id, stack)| {
+            let names = stack.members.iter().map(|m| {
+                let member = plan.stack_member(m);
+                match member.family {
+                    Some(f) => (true, plan.str(plan.familie(f).name)),
+                    None => (false, member.kind.name()),
+                }
+            });
+            (typeface::family_key(names), id as u16)
+        })
+        .collect();
+    let stack = |family: &str| {
+        let key = typeface::family_key_of(family);
+        stacks.iter().find(|(k, _)| *k == key).map(|(_, id)| *id)
+    };
+    let entries: Vec<_> = plan
+        .theme
+        .iter()
+        .flat_map(|row| {
+            let kind = Kind::of(row.kind);
+            let (name, role) = (plan.str(row.name), plan.str(row.role));
+            let raw = match row.slices.len {
+                0 => plan.str(row.value),
+                _ => plan.str(plan.theme_slices[row.slices.start as usize].value),
+            };
+            let tint = roles::role(role).is_some_and(roles::tint);
+            let varies = row.slices.len > 0;
+            let value: std::borrow::Cow<'_, str> = match kind {
+                Some(k @ (Kind::Type | Kind::Family)) => typeface::entry(k, raw, stack)
+                    .map_or(std::borrow::Cow::Borrowed(raw), std::borrow::Cow::Owned),
+                _ => std::borrow::Cow::Borrowed(raw),
+            };
+            kind.filter(|_| !tint)
+                .map(|kind| (name, value.clone(), false, kind, varies))
+                .into_iter()
+                .chain(
+                    (!role.is_empty() && !tint && kind == Some(Kind::Color)).then_some((
+                        role,
+                        value,
+                        true,
+                        Kind::Color,
+                        varies,
+                    )),
+                )
+        })
+        .collect();
+    theme::kinded(
+        entries
+            .iter()
+            .map(|(n, v, r, k, va)| (*n, v.as_ref(), *r, *k, *va)),
+    )
 }

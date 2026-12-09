@@ -1,7 +1,7 @@
 //! The build-time and dynamic side of the core: emit a plan's selected links at build
-//! time, and admit and boot any plan with every link. The runner and the kernel's
-//! style parser are dependencies of this crate only, so a generated product, which
-//! names only `exact-core-plan` and its own links, compiles neither.
+//! time, and admit and boot any plan with every link. The kernel's style parser is a
+//! dependency of this crate only, so a generated product, which names only
+//! `exact-core-plan` and its own links, compiles neither.
 #![forbid(unsafe_code)]
 use exact_core::layout_seam::Constraints;
 use exact_core_plan::{
@@ -18,7 +18,7 @@ mod style;
 /// Emit the native collection entries named by the admitted plan's census, the page loop
 /// among them when the plan was read from a paged envelope.
 pub fn emit_collection(plan: &exact_plan::collection::CollectionPlan) -> String {
-    if exact_runner::runner::notebook_write_stamps(plan) {
+    if exact_plan::collection::notebook_write_stamps(plan) {
         return String::from("exact_engine_origin::CollectionLinks::NOTEBOOK");
     }
     let declaration = plan.declaration();
@@ -41,7 +41,7 @@ pub fn emit_collection(plan: &exact_plan::collection::CollectionPlan) -> String 
     links
 }
 /// The current engine's rule for a binding written as a literal: a field's value policy.
-pub use exact_runner::vm::is_literal;
+pub use exact_plan::is_literal;
 /// Look up an interned CSS math / environment dimension by its `StyleValue::Math` id.
 pub use style::math::dimension as math_dimension;
 /// The current engine's style parser for one declaration.

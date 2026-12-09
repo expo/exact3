@@ -243,8 +243,12 @@ impl SimpleTree {
         if measured_at != self.epoch(node) {
             return Err(LeafSuperseded);
         }
-        let reads = |present: bool| SubtreeDeps {
+        let reads_d = |present: bool| SubtreeDeps {
             available_block: u64::from(present),
+            ..Default::default()
+        };
+        let reads_h = |present: bool, final_block: Option<bool>| SubtreeHints {
+            unproven_natural_height: u64::from(present && final_block != Some(true)),
             ..Default::default()
         };
         let present = source.is_some();
@@ -254,10 +258,17 @@ impl SimpleTree {
             .get_or_insert_with(|| Box::<MeasuredLeaves>::default())
             .set(node, source.map(Some));
         self.set_node_has_leaf(node, present);
+        self.refresh_node_flags(node);
         if was != present || old_final != new_final {
             self.bump_natural_gen();
         }
-        self.adjust(Some(node), reads(was), reads(present));
+        self.adjust(
+            Some(node),
+            reads_d(was),
+            reads_d(present),
+            reads_h(was, old_final),
+            reads_h(present, new_final),
+        );
         self.touch(node);
         Ok(())
     }
@@ -275,24 +286,37 @@ impl SimpleTree {
         let present = source.is_some();
         let old_final = current.and_then(|c| c.as_ref().map(|s| s.natural_block_is_final()));
         let new_final = source.as_ref().map(|s| s.natural_block_is_final());
+        let was_unfinal = was && old_final != Some(true);
+        let now_unfinal = present && new_final != Some(true);
         self.leaves
             .get_or_insert_with(|| Box::<MeasuredLeaves>::default())
             .set(node, source.map(Some));
         self.set_node_has_leaf(node, present);
+        self.refresh_node_flags(node);
         if was != present || old_final != new_final {
             self.bump_natural_gen();
         }
-        if was == present {
+        if was == present && was_unfinal == now_unfinal {
             self.touch_local(node);
             true
         } else {
-            let reads = |on: bool| SubtreeDeps {
+            let reads_d = |on: bool| SubtreeDeps {
                 available_block: u64::from(on),
                 ..Default::default()
             };
-            self.adjust(Some(node), reads(was), reads(present));
+            let reads_h = |unfinal: bool| SubtreeHints {
+                unproven_natural_height: u64::from(unfinal),
+                ..Default::default()
+            };
+            self.adjust(
+                Some(node),
+                reads_d(was),
+                reads_d(present),
+                reads_h(was_unfinal),
+                reads_h(now_unfinal),
+            );
             self.touch_local(node);
-            false
+            was == present
         }
     }
 

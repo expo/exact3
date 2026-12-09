@@ -41,6 +41,14 @@ pub fn emit_image_loader_hooks(source: &mut String) {
     .emit(source);
 }
 
+/// C header declarations for the opt-in Tier-2 CoreText glyph renderer (`exact-apple-session --features tier2-text`).
+pub const TIER2_TEXT_C_HEADER: &str = "\
+const void *exact_session_font_ref(void *, uint32_t, uint32_t);\n\
+const uint8_t *exact_session_tier2_benchmark(void *, size_t *);\n\
+size_t exact_tier2_benchmark_into(uint32_t, uint8_t *, size_t);\n\
+const uint8_t *exact_session_stress_prepare(void *, uint32_t, size_t *);\n\
+const uint8_t *exact_session_stress_reflow(void *, float, float, float, uint32_t, size_t *);\n";
+
 /// C header declarations for the opt-in hybrid gesture bridge (`exact-apple-session --features gestures`).
 pub const GESTURE_BRIDGE_C_HEADER: &str = "\
 typedef void (*ExactGestureCommitEmit)(void *, uint64_t, uint32_t, const uint8_t *, size_t);\n\
@@ -323,6 +331,7 @@ pub(super) struct SwiftHooks {
     pub route_split: bool,
     pub route_splits: Vec<(u32, u32, u32, u32)>,
     pub window_split_acceptance: bool,
+    pub tier2_text: bool,
 }
 
 /// The Swift function a host calls to create its session. A session keeps its turn
@@ -499,6 +508,19 @@ impl SwiftHooks {
             "  @inline(__always) func canvasViewType() -> UIView.Type? {{ {canvas_type} }}"
         );
         super::world::emit_swift_hooks(out, self.worlds, self.world_surface.as_deref());
+        if self.tier2_text {
+            out.push_str("  func tier2TextViewType(_ id: UInt32) -> UIView.Type? { (snapshot?.row(id, .glyphlines) as ExactSceneGlyphLines?) != nil ? GlyphTextView.self : nil }\n");
+            out.push_str("  @inline(__always) func isNonInteractiveTextView(_ view: UIView) -> Bool { view is UILabel || view is GlyphTextView }\n");
+            out.push_str("  func glyphTextFace(_ id: UInt32) { syncGlyphTextFace(id) }\n");
+            out.push_str("  func addGlyphTextTouched(_ touched: inout Set<UInt32>, _ revision: Revision) { touched.formUnion(revision.glyph_lines.map(\\.node)) }\n");
+            out.push_str("  func runTier2BenchIfNeeded(_ raw: UnsafeMutableRawPointer) { runTier2BenchIfRequested(raw) }\n");
+        } else {
+            out.push_str("  @inline(__always) func tier2TextViewType(_ id: UInt32) -> UIView.Type? { nil }\n");
+            out.push_str("  @inline(__always) func isNonInteractiveTextView(_ view: UIView) -> Bool { view is UILabel }\n");
+            out.push_str("  @inline(__always) func glyphTextFace(_ id: UInt32) {}\n");
+            out.push_str("  @inline(__always) func addGlyphTextTouched(_ touched: inout Set<UInt32>, _ revision: Revision) {}\n");
+            out.push_str("  @inline(__always) func runTier2BenchIfNeeded(_ raw: UnsafeMutableRawPointer) {}\n");
+        }
         if !self.heading {
             out.push_str("  @inline(__always) func headingFont(_ id: UInt32) -> UIFont? { nil }\n");
         }
@@ -1168,7 +1190,20 @@ pub(super) fn scene_headers(
     native_hints: bool,
     typography: bool,
     images: bool,
+    tier2_text: bool,
 ) -> (&'static str, &'static str) {
+    if tier2_text && !vectors && !images {
+        let index = if scene_admission {
+            3
+        } else if native_hints {
+            2
+        } else if typography {
+            1
+        } else {
+            0
+        };
+        return exact_scene::TIER2_HEADERS[index];
+    }
     if scene_admission {
         if vectors {
             exact_scene_images::VECTORS_ADMISSION_HEADERS

@@ -50,11 +50,11 @@ fn space_modes_and_source_map() {
         }],
     );
     assert_eq!(f.text, "a\nb");
-    assert_eq!(f.cells[1].source, 4..5);
+    assert_eq!(f.source(1), 4..5);
     let f = whitespace::phase_one(&Items::plain("界 \r\n 語  😀"), &[TextStyle::default()]);
     assert_eq!(f.text, "界 語 😀");
-    assert_eq!(f.cells[1].source, 3..7);
-    assert_eq!(f.cells[3].source.len(), 2);
+    assert_eq!(f.source(1), 3..7);
+    assert_eq!(f.source(3).len(), 2);
     let mut items = Items::plain("a😀");
     assert_eq!(items.utf16_offset(5), Some(3));
     assert_eq!(items.utf16_offset(3), None);
@@ -110,7 +110,13 @@ fn browser_corpus() {
         let mut host = support::RecordedWords(
             words
                 .into_iter()
-                .map(|b: usize| flow.byte(flow.cells.partition_point(|c| c.source.start < b)))
+                .map(|b: usize| {
+                    flow.byte(
+                        (0..flow.cells.len())
+                            .collect::<Vec<_>>()
+                            .partition_point(|&i| flow.source(i).start < b),
+                    )
+                })
                 .collect(),
         );
         let p = Prepared::new(
@@ -229,7 +235,7 @@ fn contextual_glyphs_and_span_edges() {
         )
         .unwrap();
     let mut b = a.clone();
-    b.glyphs[0] = cached.shaped.glyphs[0].clone();
+    b.glyphs[0] = cached.glyphs[0].clone();
     assert_eq!(a.glyphs[0].advance, b.glyphs[0].advance);
     assert!(!shaping::runs_glyph_equal(&a, &b));
     for change in 0..3 {
@@ -296,7 +302,7 @@ fn tabs_indent_and_bands() {
 
     let mut settings = p.settings.clone();
     settings.direction = Direction::Rtl;
-    let rtl = Prepared::new(&p.items, &p.styles, settings, &mut s).unwrap();
+    let rtl = Prepared::new(&Items::plain("a\tb\nc\td"), &p.styles, settings, &mut s).unwrap();
     for (left, right, advance) in [(1., 20., 1.), (0., 19., 4.)] {
         let lines = rtl.layout(&mut s, Some(&|_, _| vec![(px(left), px(right))]));
         let tab = lines[0]
@@ -330,7 +336,6 @@ fn emergency_joining_and_cluster_assignment() {
         assert_eq!(l.len(), 2);
         for glyph in l.iter().flat_map(|l| &l.glyphs) {
             let reference = p.runs[0]
-                .shaped
                 .glyphs
                 .iter()
                 .find(|g| g.cluster == glyph.glyph.cluster)
@@ -704,7 +709,7 @@ fn direct_preparation_refuses_a_cluster_at_paragraph_end() {
     .unwrap();
     assert_eq!(host.calls, 1);
     assert_eq!(p.shape_failure, Some(ShapeFailure::InvalidReply));
-    assert!(p.runs[0].shaped.glyphs.is_empty());
+    assert!(p.runs[0].glyphs.is_empty());
 }
 
 #[test]

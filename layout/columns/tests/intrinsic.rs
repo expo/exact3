@@ -143,6 +143,7 @@ fn intrinsic_admission_visits_children_once_across_yields() {
             child_proof: None,
             provisional: None,
             shaping: &[],
+            inline_cache: None,
         };
         let frame = || {
             exact_layout_columns::columns_factory(

@@ -16,8 +16,18 @@ pub struct GraphemeState {
 }
 impl GraphemeState {
     /// Consumes one scalar and reports a boundary immediately before it.
+    #[inline]
     pub fn advance(&mut self, ch: char) -> bool {
         use G::*;
+        if matches!(ch, ' '..='~') {
+            let split = self.previous != Some(Prepend);
+            self.ri_odd = false;
+            self.linker = false;
+            self.pictographic_zwj = false;
+            self.pictographic = false;
+            self.previous = Some(Other);
+            return split;
+        }
         let current = grapheme_break_class(ch);
         let indic = indic_conjunct_break(ch);
         let pict = is_extended_pictographic(ch);
@@ -50,6 +60,37 @@ pub(crate) async fn boundary_steps(
     scalars: usize,
     work: &mut crate::work::Work,
 ) -> Vec<usize> {
+    let bytes = text.as_bytes();
+    if bytes.is_ascii() {
+        let mut bounds = Vec::with_capacity(bytes.len() + 1);
+        let mut state = GraphemeState::default();
+        let mut i = 0;
+        while i < bytes.len() {
+            let end = (i + 256).min(bytes.len());
+            let chunk = &bytes[i..end];
+            if work.due_chunk(chunk.len()) {
+                crate::work::checkpoint().await;
+            }
+            if state.previous != Some(G::Prepend)
+                && chunk.iter().all(|&b| (0x20..=0x7E).contains(&b))
+            {
+                bounds.extend(i..end);
+                state = GraphemeState {
+                    previous: Some(G::Other),
+                    ..GraphemeState::default()
+                };
+            } else {
+                for (off, &b) in chunk.iter().enumerate() {
+                    if state.advance(b as char) {
+                        bounds.push(i + off);
+                    }
+                }
+            }
+            i = end;
+        }
+        bounds.push(bytes.len());
+        return bounds;
+    }
     let mut state = GraphemeState::default();
     let mut bounds = Vec::with_capacity(scalars + 1);
     for (i, c) in text.char_indices() {
@@ -60,4 +101,19 @@ pub(crate) async fn boundary_steps(
     }
     bounds.push(text.len());
     bounds
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn printable_ascii_matches_unicode_grapheme_tables() {
+        for b in 0x20u8..=0x7E {
+            let ch = b as char;
+            assert_eq!(grapheme_break_class(ch), G::Other, "byte {b:#x}");
+            assert_eq!(indic_conjunct_break(ch), I::None, "byte {b:#x}");
+            assert!(!is_extended_pictographic(ch), "byte {b:#x}");
+        }
+    }
 }

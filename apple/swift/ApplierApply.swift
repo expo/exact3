@@ -281,6 +281,7 @@ extension SessionView {
     var touched = Set(revision.nodes.map(\.node))
     touched.formUnion(revision.presented)
     addVectorTouched(&touched, revision, snapshot)
+    addGlyphTextTouched(&touched, revision)
     #if APPEARANCE
       if whole { paintOrderNodes.removeAll(keepingCapacity: true) }
       for s in revision.stacking { paintOrderNodes.insert(s.node) }
@@ -520,7 +521,7 @@ extension SessionView {
           view.isUserInteractionEnabled = interactive
         }
       #elseif !HOVER
-        let interactive = enabled && (!(view is UILabel) || seeded("touching-labels"))
+        let interactive = enabled && (!isNonInteractiveTextView(view) || seeded("touching-labels"))
         if view.isUserInteractionEnabled != interactive {
           view.isUserInteractionEnabled = interactive
         }
@@ -743,6 +744,9 @@ extension SessionView {
       if n.kind == SceneKind.canvas.rawValue, let canvasType = canvasViewType() {
         type = canvasType
       }
+      if n.kind == SceneKind.text.rawValue, let glyphType = tier2TextViewType(id) {
+        type = glyphType
+      }
       #if VECTORS
         if n.kind == SceneKind.svg.rawValue { type = SceneVectorView.self }
       #endif
@@ -819,6 +823,7 @@ extension SessionView {
     gestureFace(id)
     imageFace(id)
     worldFace(id)
+    glyphTextFace(id)
     #if APPEARANCE
       if let layer = layers[id], views[id] == nil && layer.superlayer == nil { mount(id) }
     #endif

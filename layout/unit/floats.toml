@@ -93,11 +93,13 @@ reason = "Computed style holds authored pixels, binary fractions, flex factors, 
 "eq" = "local 6, comparison 5, call 3, field 10"
 "fmt" = "local 3, field 6"
 "has_nan" = "local 2, call 3, field 2"
+"is_nonneg_finite_px" = "local 1, call 1"
 "insert" = "named 1, call 1, constant 1, field 2"
 "is_percentage_in" = "comparison 1, constant 1, field 1"
 "is_zero_px" = "local 1, call 1"
 "reads_basis" = "comparison 1, constant 1, field 1"
 "resolve" = "local 2, call 4, field 2"
+"same_flex_factors" = "call 4, field 4"
 "set_text_style" = "call 1, field 1"
 
 ["layout/api/src/style/resolve.rs"]
@@ -330,11 +332,6 @@ class = "distribution"
 reason = "Exact intrinsic inline sizing tests a flex child's grow and shrink factors against zero to check whether it participates as an inflexible item."
 "exact_intrinsic_inline" = "comparison 2, constant 2, field 2"
 
-["layout/api/src/job/cold.rs"]
-class = "style"
-reason = "Root space normalization checks whether an authored pixel width is finite and non-negative before normalizing the root available width."
-"normalize_root_space" = "local 1, comparison 1, call 1, constant 1"
-
 ["layout/flex/src/layout/cold.rs"]
 class = "distribution"
 reason = "An item's shrink factor is tested against zero before asking for its automatic minimum."
@@ -355,6 +352,7 @@ reason = "Computed tab multipliers and unitless line heights retain their number
 "default" = "call 1, constant 2"
 "eq" = "local 4, call 3, field 2"
 "fmt" = "local 2, field 1"
+"font_size_unit" = "named 1, call 3, constant 1, field 1"
 "refusal" = "local 2, comparison 2, call 3, constant 2, field 1"
 "set_line_height" = "named 1, local 2, comparison 1, call 4, constant 1, field 2"
 "used_line_height" = "named 2, local 1, arithmetic 1, call 4, field 2"

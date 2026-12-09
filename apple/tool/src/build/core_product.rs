@@ -19,6 +19,7 @@ const FIX: [&str; 7] = [
 pub(super) enum Own {
     Core,
     Seed,
+    Tier2,
 }
 
 impl Own {
@@ -28,8 +29,10 @@ impl Own {
         match (self, observed) {
             (Self::Core, false) => "-core",
             (Self::Seed, false) => "-core-seed",
+            (Self::Tier2, false) => "-tier2",
             (Self::Core, true) => "-core-observed",
             (Self::Seed, true) => "-core-seed-observed",
+            (Self::Tier2, true) => "-tier2-observed",
         }
     }
 }
@@ -89,6 +92,13 @@ pub fn build_core_seed(options: Options) -> Result<Product> {
     hello(options, Own::Seed, false)
 }
 
+/// Build the Tier-2 inline text vertical slice (`apps/tier2-text/app.contract`, `LLP 1186.003` D4):
+/// `exact-text` + session-local `CoreTextShaper` + `CTFontDrawGlyphs` rendering.
+pub fn build_tier2(options: Options) -> Result<Product> {
+    let source = root().join("apps/tier2-text/app.contract");
+    product_for(options, "tier2-text", &source, Own::Tier2, false)
+}
+
 /// Build any app whose plan the incremental core admits whole, on the core.
 pub fn build_app_core(options: Options, app: &str) -> Result<Product> {
     let source = root().join(format!("apps/{app}/app.contract"));
@@ -140,7 +150,12 @@ impl Selected {
 
     /// Whether the product builds on the incremental core.
     pub(super) fn is_core(&self) -> bool {
-        self.own == Some(Own::Core)
+        matches!(self.own, Some(Own::Core | Own::Tier2))
+    }
+
+    /// Whether the product selects the Tier-2 inline text stack (`LLP 1186.003` D4).
+    pub(super) fn is_tier2(&self) -> bool {
+        self.own == Some(Own::Tier2)
     }
 
     /// Selects `exact_apple_world` on a core product when the app declares `worlds`.
@@ -156,10 +171,27 @@ impl Selected {
         self.observed
     }
 
-    /// Compiles the launch mark's report into the observed link, and into no other.
+    /// Compiles the launch mark's report into the observed link and `GlyphTextView.swift`
+    /// into a Tier-2 product, and into no other.
     pub(super) fn mark(&self, sources: &mut Vec<PathBuf>) {
         if self.observed {
             sources.push(root().join("apple/swift/LaunchMark.swift"));
+        }
+        if self.is_tier2() {
+            sources.push(root().join("apple/swift/GlyphTextView.swift"));
+            sources.push(root().join("apple/swift/Tier2StressLab.swift"));
+        }
+    }
+
+    /// Extra Apple frameworks required by an opt-in product (`CoreText` for Tier-2 text).
+    pub(super) fn link_frameworks(&self, args: &mut Vec<String>) {
+        if self.is_tier2() {
+            args.extend(strings(&[
+                "-framework",
+                "CoreText",
+                "-framework",
+                "CoreFoundation",
+            ]));
         }
     }
 
@@ -202,7 +234,7 @@ impl Selected {
         header: &mut String,
         registry: &mut String,
     ) -> Result<()> {
-        if self.own != Some(Own::Core) {
+        if !self.is_core() {
             return Ok(());
         }
         self.images = images;
@@ -218,6 +250,9 @@ impl Selected {
             )
         })?);
         header.clear();
+        if self.is_tier2() {
+            header.push_str(swift_hooks::TIER2_TEXT_C_HEADER);
+        }
         let entries = if router {
             ""
         } else {
@@ -238,12 +273,13 @@ impl Selected {
         (catalogue, target, piece): (&str, &str, &str),
     ) -> Result<PathBuf> {
         match self.own {
-            Some(_) => archive(
+            Some(own) => archive(
                 out,
                 options,
                 (catalogue, piece),
                 self.images,
                 self.worlds,
+                own == Own::Tier2,
                 &self.links,
             ),
             None => Ok(prebuilt.join(format!(
@@ -306,14 +342,17 @@ fn admit(_development: bool, catalogue: &str, piece: &str) -> Result<(&'static s
 /// The directory, under a product's own, that its session archive is built in, and the
 /// cfg that selects the core in it. No catalogue recipe has either.
 const DIRECTORY: &str = "rust-core";
+const DIRECTORY_TIER2: &str = "rust-core-tier2";
 const SELECTS: &str = "exact_core_product";
 const NO_STD: &str = "exact_core_no_std";
+const TIER2_TEXT: &str = "exact_tier2_text";
 
 /// Cargo's arguments for one product's session archive: the catalogue's recipe for the
 /// piece, into `directory`; with the generated `links`, the core selected for them.
-/// Minimal release `hello` (`!development && !images && catalogue == "rust" && piece == "session"`)
+/// Minimal release `hello` (`!development && !images && !tier2 && catalogue == "rust" && piece == "session"`)
 /// compiles with `exact_core_no_std` to keep zero std/symbolizer/parser bytes.
 #[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 fn recipe(
     directory: &str,
     target: &str,
@@ -321,9 +360,10 @@ fn recipe(
     catalogue: &str,
     piece: &str,
     images: bool,
+    tier2: bool,
     links: Option<&str>,
 ) -> Vec<String> {
-    recipe_with_worlds(
+    recipe_with_options(
         directory,
         target,
         development,
@@ -331,11 +371,13 @@ fn recipe(
         piece,
         images,
         false,
+        tier2,
         links,
     )
 }
 
-fn recipe_with_worlds(
+#[allow(clippy::too_many_arguments)]
+fn recipe_with_options(
     directory: &str,
     target: &str,
     development: bool,
@@ -343,6 +385,7 @@ fn recipe_with_worlds(
     piece: &str,
     images: bool,
     worlds: bool,
+    tier2: bool,
     links: Option<&str>,
 ) -> Vec<String> {
     let (package, _) = package_for(piece).expect("admitted core product piece");
@@ -364,6 +407,14 @@ fn recipe_with_worlds(
         "--config",
         "toolchain/device/release.toml",
     ]);
+    if tier2 {
+        let feature = if piece == "session" {
+            "tier2-text"
+        } else {
+            "exact-apple-session/tier2-text"
+        };
+        args.extend(strings(&["--features", feature]));
+    }
     let mut flags: Vec<&str> = Vec::new();
     if links.is_some() {
         flags.extend([
@@ -391,9 +442,13 @@ fn recipe_with_worlds(
     if worlds {
         flags.extend(["--cfg", "exact_apple_world"]);
     }
+    if tier2 {
+        flags.extend(["--cfg", TIER2_TEXT]);
+    }
     if let Some(links) = links {
         flags.extend(["--cfg", SELECTS]);
-        if !development && !images && !worlds && catalogue == "rust" && piece == "session" {
+        if !development && !images && !worlds && !tier2 && catalogue == "rust" && piece == "session"
+        {
             flags.extend(["--cfg", NO_STD]);
         }
         args.push("--config".into());
@@ -422,10 +477,11 @@ fn archive(
     selected: (&str, &str),
     images: bool,
     worlds: bool,
+    tier2: bool,
     links: &Option<String>,
 ) -> Result<PathBuf> {
     let (_, library) = admit(options.development, selected.0, selected.1)?;
-    let (cargo, args) = command_with_images(out, options, selected, images, worlds, links)?;
+    let (cargo, args) = command_with_options(out, options, selected, images, worlds, tier2, links)?;
     let messages = catalogue::run_recipe_command(&root(), cargo, "cargo", &args)?;
     artifact_archive(&messages, library)
         .ok_or_else(|| Failure::Internal(format!("Cargo reported no {library} archive")))
@@ -438,15 +494,16 @@ pub(super) fn command(
     selected: (&str, &str),
     links: &Option<String>,
 ) -> Result<(std::process::Command, Vec<String>)> {
-    command_with_images(out, options, selected, false, false, links)
+    command_with_options(out, options, selected, false, false, false, links)
 }
 
-fn command_with_images(
+fn command_with_options(
     out: &Path,
     options: Options,
     (catalogue, piece): (&str, &str),
     images: bool,
     worlds: bool,
+    tier2: bool,
     links: &Option<String>,
 ) -> Result<(std::process::Command, Vec<String>)> {
     admit(options.development, catalogue, piece)?;
@@ -463,8 +520,8 @@ fn command_with_images(
         }
         None => None,
     };
-    let directory = out.join(DIRECTORY);
-    let mut args = recipe_with_worlds(
+    let directory = out.join(if tier2 { DIRECTORY_TIER2 } else { DIRECTORY });
+    let mut args = recipe_with_options(
         &text(directory.clone())?,
         catalogue::target(options.simulator),
         options.development,
@@ -472,6 +529,7 @@ fn command_with_images(
         piece,
         images,
         worlds,
+        tier2,
         generated.as_deref(),
     );
     Ok((
@@ -529,6 +587,7 @@ mod tests {
             "rust",
             "session",
             false,
+            false,
             Some("links.rs"),
         );
         assert!(hello.iter().any(|a| a.contains(NO_STD)), "{hello:?}");
@@ -538,6 +597,7 @@ mod tests {
             false,
             "rust",
             "shown",
+            false,
             false,
             Some("links.rs"),
         );
@@ -551,6 +611,7 @@ mod tests {
             "rust-native",
             "inputs",
             true,
+            false,
             Some("links.rs"),
         );
         assert!(
@@ -559,6 +620,22 @@ mod tests {
                 .any(|a| a.contains("exact_native") && a.contains("exact_canvas_images")),
             "{imaged:?}"
         );
+        let tier2 = recipe(
+            "out",
+            "aarch64-apple-ios",
+            false,
+            "rust-typography",
+            "shown",
+            false,
+            true,
+            Some("links.rs"),
+        );
+        assert!(
+            tier2.iter().any(|a| a == "exact-apple-session/tier2-text"),
+            "{tier2:?}"
+        );
+        assert!(tier2.iter().any(|a| a.contains(TIER2_TEXT)), "{tier2:?}");
+        assert!(!tier2.iter().any(|a| a.contains(NO_STD)), "{tier2:?}");
     }
 
     /// The reference app links no engine, so neither build of the pair exists for it.
@@ -652,6 +729,7 @@ mod tests {
             "rust",
             "session",
             false,
+            false,
             Some("links.rs")
         )));
         assert!(names(&recipe(
@@ -660,6 +738,7 @@ mod tests {
             false,
             "rust",
             "session",
+            false,
             false,
             None
         )));

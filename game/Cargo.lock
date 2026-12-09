@@ -787,11 +787,9 @@ dependencies = [
 name = "exact-game-compare"
 version = "0.1.0"
 dependencies = [
- "exact-game-3d",
  "exact-game-core",
  "exact-game-mesh",
  "exact-game-plant-life",
- "exact-game-post",
  "exact-game-render-core",
  "exact-gpu-bake",
  "exact-gpu-device",

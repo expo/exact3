@@ -326,13 +326,22 @@ where
     pub fn type_from_host(&mut self, test_id: &str, text: String) -> Result<Option<bool>, Verdict> {
         self.drain();
         let session = self.session.as_ref().ok_or(Verdict::Ended)?;
-        let Some(slot) = session.target(test_id) else {
-            return Ok(None);
+        let eligible = |slot: exact_core::SlotId| {
+            let (exact_scene::Kind::Field, site) = self.sites.site(session.core(), slot)? else {
+                return None;
+            };
+            let node = session.reader().number(slot)?;
+            (!self.covers(slot, node)).then_some((slot, site, node))
         };
-        let Some((exact_scene::Kind::Field, site)) = self.sites.site(session.core(), slot) else {
-            return Ok(None);
-        };
-        let Some(node) = session.reader().number(slot) else {
+        let mut chosen = session.target(test_id).and_then(eligible);
+        if chosen.is_none() {
+            session.for_each_test_identifier(|slot, name| {
+                if chosen.is_none() && name == test_id {
+                    chosen = eligible(slot);
+                }
+            });
+        }
+        let Some((slot, site, node)) = chosen else {
             return Ok(None);
         };
         let secure = self.is_secure_slot(session, slot, site);

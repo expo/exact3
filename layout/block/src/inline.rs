@@ -8,7 +8,7 @@ use core::task::Poll as Ready;
 use exact_layout::no_std_collections::HashMap;
 use exact_text::{
     items::{ItemKind, Items},
-    lines::{BalancedLines, LineJob, Preparation, Prepared, Settings},
+    lines::{BalancedLines, BreakFilter, LineJob, Preparation, Prepared, Settings},
 };
 
 struct Span {
@@ -35,6 +35,8 @@ pub(crate) struct Paragraph {
     )>,
     job: LineJob,
     min_pass: bool,
+    has_varying_atomic: bool,
+    min_filter: Option<(usize, usize)>,
     intrinsic_width: U,
     shaper: BatchShaper,
     waiting: bool,
@@ -65,6 +67,14 @@ pub(crate) struct Paragraph {
     opener: bool,
     /// In-flow inline content has been met in the run.
     inline_met: bool,
+    /// Index of this inline run within its owning block frame.
+    run_index: u32,
+    /// Default-deny gate (`LLP 1186.004` D3): remains `true` strictly for plain
+    /// single-style text runs with zero inline boxes, floats, positioned boxes,
+    /// atomics, or `display: contents` nodes.
+    plain_cacheable: bool,
+    /// Incremental O(1)-per-node digest of visited text node versions/epochs.
+    text_digest: u64,
 }
 pub(crate) enum InlineStep {
     Work(FrameStep),
@@ -88,9 +98,17 @@ fn start(f: &mut MeasuredBlockFrame, ctx: &StepContext<'_>, text: Option<NodeKey
     } else {
         f.cursor() + sum(f.pending)
     };
+    let run_index = f.inline_run_index;
+    f.inline_run_index = f.inline_run_index.wrapping_add(1);
     f.own_text = false;
     f.phase = Phase::Inline;
-    Paragraph::new(ctx, point(f.metrics.start.x, y), text, f.intrinsic())
+    Paragraph::new(
+        ctx,
+        point(f.metrics.start.x, y),
+        text,
+        f.intrinsic(),
+        run_index,
+    )
 }
 
 pub(crate) fn paragraph(f: &mut MeasuredBlockFrame, ctx: &StepContext<'_>, text: Option<NodeKey>) {
@@ -144,6 +162,7 @@ impl Paragraph {
         start: LayoutPoint,
         text: Option<NodeKey>,
         intrinsic: bool,
+        run_index: u32,
     ) -> Self {
         let mut p = Self {
             items: Preparation::<BatchShaper>::collect_items(ctx.arena.clone()),
@@ -162,6 +181,8 @@ impl Paragraph {
             preparing: None,
             job: LineJob::default(),
             min_pass: false,
+            has_varying_atomic: false,
+            min_filter: None,
             intrinsic_width: Z,
             shaper: BatchShaper::default(),
             waiting: false,
@@ -182,6 +203,9 @@ impl Paragraph {
             balanced: None,
             opener: text.is_none(),
             inline_met: text.is_some(),
+            run_index,
+            plain_cacheable: true,
+            text_digest: 0,
         };
         if let Some(node) = text {
             p.anonymous_text(ctx, node);
@@ -231,6 +255,16 @@ impl Paragraph {
         } else {
             self.intern_style(baseline(ctx.tree.text_style(node)), true)
         };
+        if style != 0 {
+            self.plain_cacheable = false;
+        }
+        let (_, version, _) = ctx.tree.text_source(node);
+        self.text_digest = crate::inline_cache::mix_text_node(
+            self.text_digest,
+            node,
+            ctx.tree.epoch(node),
+            version,
+        );
         self.text_cursor = Some((node, 0, style));
     }
     fn next_node(
@@ -359,6 +393,9 @@ impl Paragraph {
             };
             self.items
                 .push(kind(w), self.source..self.source + 1, style);
+            if min != w {
+                self.has_varying_atomic = true;
+            }
             if let Some(m) = &mut self.minimum_items {
                 m.push(kind(min), self.source..self.source + 1, style)
             }
@@ -378,6 +415,10 @@ impl Paragraph {
             FlowChild::End => None,
         };
         if let Some(n) = node {
+            // Strict default-deny (`LLP 1186.004` D3): any element child
+            // (inline box, float, positioned box, atomic, display: contents,
+            // or display: none) disables plain single-style PreparedCore caching.
+            self.plain_cacheable = false;
             let s = ctx.tree.style(n);
             if s.display == Display::None {
                 return Ok(Some(FrameStep::Continue));
@@ -620,7 +661,17 @@ impl Paragraph {
             }
             self.waiting = false;
         }
+        if let Some((mut cursor, mut kept)) = self.min_filter.take() {
+            let p = self.prepared.as_mut().unwrap();
+            if p.switch_to_min_intrinsic_step(&mut cursor, &mut kept, budget) {
+                self.job = p.job();
+            } else {
+                self.min_filter = Some((cursor, kept));
+            }
+            return InlineStep::Work(FrameStep::Continue);
+        }
         if self.prepared.is_none() {
+            let cache_key = self.cache_key(f, ctx);
             if self.preparing.is_none() {
                 if (f.has_content || f.preceding_block)
                     && self.styles[0]
@@ -643,57 +694,109 @@ impl Paragraph {
                     omitted: f.omitted_place(),
                     ..Default::default()
                 };
-                let items = if self.min_pass {
-                    self.minimum_items.take().unwrap()
+                let cached = cache_key.and_then(|key| {
+                    ctx.inline_cache?
+                        .with_if_present::<crate::inline_cache::PreparedCoreCache, _>(|cache| {
+                            cache.get(key)
+                        })
+                        .flatten()
+                        .filter(|core| {
+                            core.styles.as_slice() == self.styles.as_slice()
+                                && core.direction == settings.direction
+                                && core.itemization.boxes.is_empty()
+                        })
+                });
+                if let Some(core) = cached {
+                    let resolved = match Prepared::resolve_settings(
+                        &self.styles,
+                        settings,
+                        f.metrics.inner(0),
+                        Some(ctx.tree.calc_table()),
+                    ) {
+                        Ok(s) => s,
+                        Err(reason) => return InlineStep::Work(FrameStep::Refuse(reason)),
+                    };
+                    let mut p = Prepared::from_core(core, resolved, BreakFilter::Layout);
+                    if f.intrinsic() {
+                        p.set_filter(if self.min_pass {
+                            BreakFilter::MinContent
+                        } else {
+                            BreakFilter::MaxContent
+                        });
+                    }
+                    let _ = core::mem::take(&mut self.items);
+                    let _ = self.minimum_items.take();
+                    self.prepared = Some(p);
                 } else {
-                    core::mem::take(&mut self.items)
-                };
-                let io = alloc::rc::Rc::new(crate::shaper::PreparationReply::new(
-                    ctx.node,
-                    ctx.arena.clone(),
-                ));
-                self.shaper.preparation = Some(io.clone());
-                let job = Preparation::new(
-                    items,
-                    self.styles.clone(),
-                    settings,
-                    core::mem::take(&mut self.shaper),
-                    f.metrics.inner(0),
-                    ctx.tree.calc_table(),
-                    f.intrinsic().then_some(if self.min_pass {
-                        Available::MinContent
+                    let items = if self.min_pass {
+                        self.minimum_items.take().unwrap()
                     } else {
-                        Available::MaxContent
-                    }),
-                    ctx.arena.clone(),
-                );
-                match job {
-                    Ok(job) => self.preparing = Some((job, io)),
-                    Err(reason) => return InlineStep::Work(FrameStep::Refuse(reason)),
+                        core::mem::take(&mut self.items)
+                    };
+                    let io = alloc::rc::Rc::new(crate::shaper::PreparationReply::new(
+                        ctx.node,
+                        ctx.arena.clone(),
+                    ));
+                    self.shaper.preparation = Some(io.clone());
+                    let job = Preparation::new(
+                        items,
+                        self.styles.clone(),
+                        settings,
+                        core::mem::take(&mut self.shaper),
+                        f.metrics.inner(0),
+                        ctx.tree.calc_table(),
+                        f.intrinsic().then_some(if self.min_pass {
+                            Available::MinContent
+                        } else {
+                            Available::MaxContent
+                        }),
+                        ctx.arena.clone(),
+                    );
+                    match job {
+                        Ok(job) => self.preparing = Some((job, io)),
+                        Err(reason) => return InlineStep::Work(FrameStep::Refuse(reason)),
+                    }
                 }
             }
-            let (job, io) = self.preparing.as_mut().unwrap();
-            let Ready::Ready(result) = job.step(budget) else {
-                if let Some(request) = io.take_post() {
-                    self.waiting = true;
-                    return InlineStep::Work(request);
+            if self.prepared.is_none() {
+                let (job, io) = self.preparing.as_mut().unwrap();
+                let Ready::Ready(result) = job.step(budget) else {
+                    if let Some(request) = io.take_post() {
+                        self.waiting = true;
+                        return InlineStep::Work(request);
+                    }
+                    return InlineStep::Work(FrameStep::Continue);
+                };
+                self.preparing = None;
+                let (p, shaper) = match result {
+                    Ok(pair) => pair,
+                    Err(reason) => return InlineStep::Work(FrameStep::Refuse(reason)),
+                };
+                self.shaper = shaper;
+                self.shaper.preparation = None;
+                self.piece_indices.reserve(
+                    p.itemization
+                        .boxes
+                        .len()
+                        .saturating_sub(self.piece_indices.len()),
+                );
+                if let Some((key, slot)) = cache_key.zip(ctx.inline_cache) {
+                    if p.shape_failure.is_none()
+                        && ctx.provisional.is_none()
+                        && p.styles.len() == 1
+                        && p.itemization.boxes.is_empty()
+                    {
+                        let evicted = slot.with_or_init(
+                            crate::inline_cache::PreparedCoreCache::default,
+                            |cache| cache.insert(key, p.core.clone()),
+                        );
+                        if !evicted.is_empty() {
+                            ctx.arena.retire_values(evicted);
+                        }
+                    }
                 }
-                return InlineStep::Work(FrameStep::Continue);
-            };
-            self.preparing = None;
-            let (p, shaper) = match result {
-                Ok(pair) => pair,
-                Err(reason) => return InlineStep::Work(FrameStep::Refuse(reason)),
-            };
-            self.shaper = shaper;
-            self.shaper.preparation = None;
-            self.piece_indices.reserve(
-                p.itemization
-                    .boxes
-                    .len()
-                    .saturating_sub(self.piece_indices.len()),
-            );
-            self.prepared = Some(p);
+                self.prepared = Some(p);
+            }
         }
         let p = self.prepared.as_ref().unwrap();
         let origin = translate(f.origin(), self.start);
@@ -833,15 +936,50 @@ impl Paragraph {
         }
     }
 
+    fn cache_key(
+        &self,
+        f: &MeasuredBlockFrame,
+        ctx: &StepContext<'_>,
+    ) -> Option<crate::inline_cache::PreparedCacheKey> {
+        #[cfg(debug_assertions)]
+        if f.omitted_place().is_some() {
+            return None;
+        }
+        if !self.plain_cacheable
+            || self.styles.len() != 1
+            || !self.box_edges.is_empty()
+            || !self.vertical_calc.is_empty()
+            || !self.deferred.is_empty()
+            || !self.fragments.is_empty()
+            || self.has_varying_atomic
+        {
+            return None;
+        }
+        Some(crate::inline_cache::PreparedCacheKey {
+            block_node: ctx.node,
+            run_index: self.run_index,
+            block_epoch: ctx.tree.epoch(ctx.node),
+            text_digest: self.text_digest,
+            source_len: self.source,
+            env_revision: f.space.env.0,
+            direction: ctx.tree.style(ctx.node).writing.direction,
+            tab_size_bits: 0x4020_0000_0000_0000, // default 8.0 tab-size; CSS tab-size is checked via `styles[0]`
+        })
+    }
+
     fn finish_pass(&mut self, f: &mut MeasuredBlockFrame) -> InlineStep {
         if f.intrinsic() && !self.min_pass {
             f.intrinsics.max_content = f.intrinsics.max_content.max(self.intrinsic_width);
             self.min_pass = true;
             self.intrinsic_width = Z;
             self.committed = 0;
-            self.prepared = None;
             self.shifts = None;
-            self.job = LineJob::default();
+            if self.has_varying_atomic {
+                self.prepared = None;
+                self.job = LineJob::default();
+            } else {
+                self.min_filter = Some((0, 0));
+            }
             InlineStep::Work(FrameStep::Continue)
         } else {
             if f.intrinsic() {

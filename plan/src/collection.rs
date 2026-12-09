@@ -1430,6 +1430,30 @@ pub use paging::*;
 #[cfg(feature = "account-work")]
 pub use write_sites::WriteSites;
 
+/// Whether an admitted plan selects Notebook's increasing write stamps.
+pub fn notebook_write_stamps(opened: &CollectionPlan) -> bool {
+    let plan = opened.plan();
+    let declaration = opened.declaration();
+    let Some((field, true)) = declaration.projected_order() else {
+        return false;
+    };
+    let field = plan.field(field);
+    plan.app_id == "com.exact.notebook"
+        && declaration.name == "notes"
+        && declaration.authority == ORIGIN
+        && plan.str(field.name) == "updatedAt"
+        && row_field(plan, field.ty, false) == Some((TypeKind::Number, false))
+        && !declaration.sites.is_empty()
+        && declaration
+            .sites
+            .iter()
+            .all(|site| matches!(site.operation, Operation::Add | Operation::Put))
+        && plan
+            .resources
+            .iter()
+            .any(|row| plan.str(row.source) == "exactTime")
+}
+
 /// The write sites in a collection declaration.
 #[cfg(not(feature = "account-work"))]
 pub type WriteSites = Vec<WriteSite>;

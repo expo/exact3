@@ -1,0 +1,44 @@
+// Tier-2 inline text vertical slice (LLP 1186.003 D4): exact-text breaking +
+// session-local CoreText shaping + CTFontDrawGlyphs rendering across 9 scripts
+// with live width reflow.
+component Tier2Text
+  state colWidth = 280
+  action setNarrow
+    colWidth = 190
+  action setMedium
+    colWidth = 270
+  action setWide
+    colWidth = 330
+  view
+    scroll width="100%" height="100%" overflow="scroll" background-color="#f5f5f7"
+      column padding=14 gap=10 width="100%"
+        column height=96
+        column width="100%" padding=14 gap=6 background-color="#ffffff" border-radius=14
+          text "Tier-2 Contract Slice" font-size=20 font-weight=700 color="#111111"
+          text `Contract → CoreLayout → exact-text · ${colWidth} pt` font-size=12 color="#555555"
+          row gap=8 padding=4
+            button appearance="none" press=setNarrow background-color=(colWidth == 190 ? "#007aff" : "#e5e5ea") border-radius=8 padding=8
+              text "190 pt" font-size=13 font-weight=600 color=(colWidth == 190 ? "#ffffff" : "#111111")
+            button appearance="none" press=setMedium background-color=(colWidth == 270 ? "#007aff" : "#e5e5ea") border-radius=8 padding=8
+              text "270 pt" font-size=13 font-weight=600 color=(colWidth == 270 ? "#ffffff" : "#111111")
+            button appearance="none" press=setWide background-color=(colWidth == 330 ? "#007aff" : "#e5e5ea") border-radius=8 padding=8
+              text "330 pt" font-size=13 font-weight=600 color=(colWidth == 330 ? "#ffffff" : "#111111")
+        column width=colWidth padding=14 gap=10 background-color="#ffffff" border-radius=14
+          text "LATIN" font-size=11 font-weight=700 color="#007aff"
+          text "Efficient typography shapes each paragraph once through Core Text and reflows across widths in pure Rust without re-shaping." font-size=15 color="#1c1c1e"
+          text "JAPANESE (日本語)" font-size=11 font-weight=700 color="#007aff"
+          text "日本語の段落も禁則処理と約物の詰めを含めて、幅が変わるたびに再シェイプせず高速に折り返されます。" font-size=15 color="#1c1c1e"
+          text "CHINESE (中文)" font-size=11 font-weight=700 color="#007aff"
+          text "中文排版在改变容器宽度时无需重新塑形，只需在缓存的字形与断点表上执行线性折行。" font-size=15 color="#1c1c1e"
+          text "ARABIC RTL (العربية)" font-size=11 font-weight=700 color="#007aff"
+          text "يدعم المحرك تشكيل النصوص العربية من اليمين إلى اليسار مع الروابط بدقة كاملة عند تغيير العرض." font-size=16 direction="rtl" color="#1c1c1e"
+          text "HEBREW RTL (עברית)" font-size=11 font-weight=700 color="#007aff"
+          text "טקסט בעברית מוצג מימין לשמאל עם סידור דו-כיווני מדויק 2026." font-size=16 direction="rtl" color="#1c1c1e"
+          text "KOREAN (한국어)" font-size=11 font-weight=700 color="#007aff"
+          text "한국어 문단도 음절 경계와 단어 간격을 유지하면서 다양한 화면 너비에 맞춰 즉시 재배치됩니다." font-size=15 color="#1c1c1e"
+          text "DEVANAGARI (हिन्दी)" font-size=11 font-weight=700 color="#007aff"
+          text "देवनागरी लिपि में संयुक्त अक्षर और मात्राएँ सही स्थान पर बैठती हैं और चौड़ाई बदलने पर पुनः व्यवस्थित होती हैं।" font-size=15 color="#1c1c1e"
+          text "THAI (ภาษาไทย)" font-size=11 font-weight=700 color="#007aff"
+          text "ภาษาไทยไม่มีช่องว่างระหว่างคำแต่ระบบแบ่งคำตามพจนานุกรมและจัดบรรทัดได้อย่างถูกต้องในทุกความกว้าง" font-size=15 color="#1c1c1e"
+          text "MIXED BIDI & EMOJI" font-size=11 font-weight=700 color="#007aff"
+          text "Mixed BiDi: Hello مرحبا שלום 世界 — 12345 🚀🎨📱" font-size=15 color="#1c1c1e"

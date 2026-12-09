@@ -1,7 +1,10 @@
 //! A session's font catalogue over Core Text: a `FontId` is a face's index
 //! and a CSS pixel size, and a face Core Text substitutes joins the catalogue
 //! by its PostScript name.
-use crate::ffi::*;
+use crate::{
+    certify::{cmap_ascii_mask, FaceCert},
+    ffi::*,
+};
 use exact_layout::{FontId, FontMetrics, Lang};
 use std::collections::HashMap;
 
@@ -9,11 +12,19 @@ struct Face {
     name: String,
     /// Any size of the face; other sizes are copies of it.
     font: CtFont,
+    /// Cached OpenType table certification & glyph overhang flags for this face.
+    cert: Option<FaceCert>,
+    /// Lazily parsed 128-bit coverage mask for printable ASCII (`0x20..=0x7E`).
+    ascii_cmap: Option<Option<[u64; 2]>>,
 }
 
 pub struct Fonts {
     faces: Vec<Face>,
     sized: HashMap<FontId, CtFont>,
+    /// Cached Core Text attribute dictionaries keyed by `(FontId, Lang)`.
+    attrs_cache: HashMap<(FontId, Lang), CfDictionary>,
+    /// Cached metrics per sized `FontId`.
+    metrics_cache: HashMap<FontId, FontMetrics>,
     /// The fonts Core Text has reported for runs, by address.
     met: HashMap<usize, (CtFont, FontId)>,
     langs: Vec<(String, CfString)>,
@@ -31,8 +42,15 @@ impl Fonts {
         let font = CtFont::system(16.);
         let name = font.postscript_name();
         Self {
-            faces: vec![Face { name, font }],
+            faces: vec![Face {
+                name,
+                font,
+                cert: None,
+                ascii_cmap: None,
+            }],
             sized: HashMap::new(),
+            attrs_cache: HashMap::new(),
+            metrics_cache: HashMap::new(),
             met: HashMap::new(),
             langs: vec![],
         }
@@ -81,6 +99,37 @@ impl Fonts {
         }
         (&self.sized[&id], self.lang_tag(lang))
     }
+    /// Returns a cached Core Text attributes dictionary for `(id, lang)`.
+    pub(crate) fn attributes(&mut self, id: FontId, lang: Lang) -> &CfDictionary {
+        if !self.attrs_cache.contains_key(&(id, lang)) {
+            let dict = {
+                let (font, tag) = self.font_and_lang(id, lang);
+                CfDictionary::text_attributes(font, tag)
+            };
+            self.attrs_cache.insert((id, lang), dict);
+        }
+        &self.attrs_cache[&(id, lang)]
+    }
+    /// Returns the lazily parsed 128-bit printable-ASCII `cmap` coverage mask for `id`.
+    pub(crate) fn ascii_cmap_mask(&mut self, id: FontId) -> Option<[u64; 2]> {
+        let face = self.faces.get_mut(id.0 as usize)?;
+        *face.ascii_cmap.get_or_insert_with(|| {
+            face.font
+                .table(*b"cmap")
+                .and_then(|data| cmap_ascii_mask(data.bytes()))
+        })
+    }
+    /// Returns `true` when every byte of `text` is printable ASCII (`0x20..=0x7E`)
+    /// and mapped to a non-zero glyph ID in the face's OpenType `cmap` table.
+    pub(crate) fn covers_printable_ascii(&mut self, id: FontId, text: &str) -> bool {
+        let Some(mask) = self.ascii_cmap_mask(id) else {
+            return false;
+        };
+        text.bytes().all(|b| {
+            (0x20..=0x7E).contains(&b)
+                && (mask[(b as usize) >> 6] & (1u64 << ((b as usize) & 63))) != 0
+        })
+    }
     /// The catalogue id of a font Core Text reports for a run. The
     /// catalogue retains it.
     pub(crate) fn intern(&mut self, font: &CtFont) -> FontId {
@@ -100,12 +149,28 @@ impl Fonts {
         id
     }
     fn push(&mut self, name: String, font: CtFont) -> FontId {
-        self.faces.push(Face { name, font });
+        self.faces.push(Face {
+            name,
+            font,
+            cert: None,
+            ascii_cmap: None,
+        });
         FontId(self.faces.len() as u32 - 1)
     }
+    /// Returns the face's cached certification state alongside a `CtFont` handle
+    /// for lazy glyph overhang queries.
+    pub(crate) fn face_cert(&mut self, id: FontId) -> (&mut FaceCert, &CtFont) {
+        let face = &mut self.faces[id.0 as usize];
+        let font = &face.font;
+        let cert = face.cert.get_or_insert_with(|| FaceCert::analyze(font));
+        (cert, font)
+    }
     pub fn metrics(&mut self, id: FontId) -> FontMetrics {
+        if let Some(&cached) = self.metrics_cache.get(&id) {
+            return cached;
+        }
         let [ascent, descent, leading, x_height] = self.font(id).metrics();
-        FontMetrics {
+        let metrics = FontMetrics {
             ascent: ascent as f32,
             descent: descent as f32,
             line_gap: leading as f32,
@@ -113,6 +178,8 @@ impl Fonts {
             alphabetic_baseline: 0.,
             ideographic_baseline: -descent as f32,
             hanging_baseline: ascent as f32,
-        }
+        };
+        self.metrics_cache.insert(id, metrics);
+        metrics
     }
 }

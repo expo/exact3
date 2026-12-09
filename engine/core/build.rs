@@ -5,6 +5,7 @@ use std::{env, fmt::Write, fs, path::PathBuf};
 
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_typography)");
+    println!("cargo:rustc-check-cfg=cfg(exact_tier2_text)");
     // The names are apart from the rows: a product's literals are read by name, and only
     // a product whose plan names a style links the rows.
     let bodies = exact_kernel::TEXT_STYLE_BODIES;
