@@ -107,9 +107,9 @@ pub const CLOSED_STATICS: &[(&str, &str, StaticClass)] = &[
     ("engine/core-link/src/math.rs", "SEGMENTS_LINKED", StaticClass::Fixed),
     ("engine/core-link/src/math.rs", "TABLE", StaticClass::InternTable),
     // runner/src
-    ("runner/src/bridge.rs", "EDITS", StaticClass::Diagnostic),
-    ("runner/src/bridge.rs", "THEME_TABLE", StaticClass::Diagnostic),
-    ("runner/src/bridge.rs", "TUPLE", StaticClass::Diagnostic),
+    ("plan/kernel-helpers/src/bridge.rs", "EDITS", StaticClass::Diagnostic),
+    ("plan/kernel-helpers/src/bridge.rs", "THEME_TABLE", StaticClass::Diagnostic),
+    ("plan/kernel-helpers/src/bridge.rs", "TUPLE", StaticClass::Diagnostic),
     ("runner/src/frame_health.rs", "COLLECTORS", StaticClass::Diagnostic),
     ("runner/src/geometry.rs", "KERNEL", StaticClass::Fixed),
     ("runner/src/instance.rs", "LISTS", StaticClass::Fixed),

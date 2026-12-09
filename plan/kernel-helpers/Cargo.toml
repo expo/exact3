@@ -9,8 +9,11 @@ description = "Bounded exact-kernel-coupled static plan helpers isolated for exa
 [dependencies]
 exact-plan = { path = ".." }
 exact-plan-analysis = { path = "../analysis" }
+exact-core-eval = { path = "../../engine/core-eval" }
 exact-data-seam = { path = "../../data/seam" }
 exact-grants = { path = "../../grants" }
 exact-kernel = { path = "../../kernel" }
+exact-motion = { path = "../../motion" }
+exact-num = { path = "../../num" }
 serde_json = "1.0"
 sha2 = "0.10"

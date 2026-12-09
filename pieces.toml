@@ -592,6 +592,7 @@ check = "cargo test -p exact-plan-kernel-helpers --lib"
 seeded = "cargo test -p exact-plan-kernel-helpers --lib seeded_invalid_decoration_table_is_refused"
 interface = "plan/kernel-helpers/src/lib.rs"
 ceiling = 1800
+grow = [[1100, "Relocate kernel-coupled bridge.rs (theme_table, pinned, set_binding_style, prop_value, keyframes) from runner/src/ into plan/kernel-helpers (LLP 1230 Wave 2C)."]]
 
 [[piece]]
 path = "route"

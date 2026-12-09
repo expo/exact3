@@ -2739,9 +2739,12 @@ dependencies = [
 name = "exact-plan-kernel-helpers"
 version = "0.1.0"
 dependencies = [
+ "exact-core-eval",
  "exact-data-seam",
  "exact-grants",
  "exact-kernel",
+ "exact-motion",
+ "exact-num",
  "exact-plan",
  "exact-plan-analysis",
  "serde_json",
