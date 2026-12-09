@@ -2,10 +2,10 @@
 //! and the kernel without pulling `exact-kernel` or `taffy`.
 
 use crate::{
-    Direction, FontFeatures, FontOpticalSizing, FontStyle, FontVariations, Hyphens, OverEdge,
-    OverflowWrap, StyleId, TextAlign, TextBoxEdge, TextBoxTrim, TextOverflow, TextWrapStyle,
-    UnderEdge, VerticalAlign, WhiteSpace,
+    Direction, FontOpticalSizing, FontStyle, Hyphens, OverEdge, OverflowWrap, StyleId, TextAlign,
+    TextBoxEdge, TextBoxTrim, TextOverflow, TextWrapStyle, UnderEdge, VerticalAlign, WhiteSpace,
 };
+pub use crate::{FontFeatures, FontVariations};
 use alloc::borrow::Cow;
 
 /// Typed available-space offer for one layout axis.

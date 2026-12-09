@@ -45,6 +45,7 @@ extension SessionView: UIScrollViewDelegate {
   func scrollViewDidScroll(_ scroll: UIScrollView) {
     let id = UInt32(clamping: scroll.tag)
     let active = scroll.isTracking || scroll.isDragging || scroll.isDecelerating
+    if active { setRowRasterScrolling(self, true) }
     enqueueScroll(scroll, allowQuiet: active || reports.scrollingToTop.contains(id))
   }
   func scrollViewShouldScrollToTop(_ scroll: UIScrollView) -> Bool {
@@ -53,12 +54,19 @@ extension SessionView: UIScrollViewDelegate {
   }
   func scrollViewDidScrollToTop(_ scroll: UIScrollView) {
     reports.scrollingToTop.remove(UInt32(clamping: scroll.tag))
+    setRowRasterScrolling(self, false)
     flushSkipped(scroll)
   }
   func scrollViewDidEndDragging(_ scroll: UIScrollView, willDecelerate decelerate: Bool) {
-    if !decelerate { flushSkipped(scroll) }
+    if !decelerate {
+      setRowRasterScrolling(self, false)
+      flushSkipped(scroll)
+    }
   }
-  func scrollViewDidEndDecelerating(_ scroll: UIScrollView) { flushSkipped(scroll) }
+  func scrollViewDidEndDecelerating(_ scroll: UIScrollView) {
+    setRowRasterScrolling(self, false)
+    flushSkipped(scroll)
+  }
   private func flushSkipped(_ scroll: UIScrollView) {
     let id = UInt32(clamping: scroll.tag)
     if (reports.skipped.remove(id) != nil) || (reports.settle.remove(id) != nil) {
@@ -154,3 +162,5 @@ extension SessionView: UIScrollViewDelegate {
     #endif
   }
 }
+@inline(__always)
+private func setRowRasterScrolling<T: UIView>(_: T, _: Bool) {}

@@ -287,4 +287,6 @@ mod tests;
 #[path = "../../development/src/calls_wire.rs"]
 pub mod calls_wire;
 
+#[path = "build/order_file.rs"]
+pub mod order_file;
 pub mod recorded_canvas;

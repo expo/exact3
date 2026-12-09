@@ -19,9 +19,15 @@ final class TextMeasurementResources {
     _ bytes: UnsafeBufferPointer<UInt8>, _ width: Float,
     _ resolveFont: (ExactSceneResolvedStyle) -> UIFont
   ) -> ExactSceneMetrics {
+    let rtl = paragraph.direction == SceneKernelDirection.rtl.rawValue
+    if runs.count == 1 && !rtl {
+      let r = runs[0]
+      let slice = UnsafeBufferPointer(
+        rebasing: bytes[Int(r.text_offset)..<Int(r.text_offset + r.text_count)])
+      if let fast = measureSingleLineCoreText(slice, resolveFont(r.style), width) { return fast }
+    }
     let content = NSMutableAttributedString(string: "")
     let alignment = textAlignment(paragraph.alignment)
-    let rtl = paragraph.direction == SceneKernelDirection.rtl.rawValue
     let key = 2 * alignment.rawValue + (rtl ? 1 : 0)
     let style: NSParagraphStyle
     if let held = paragraphs[key] {

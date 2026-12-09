@@ -270,6 +270,47 @@ impl Forbidden {
             .collect()
     }
 
+    /// Scoped copied-engine findings for `std` Core products (LLP 1237.000 D3): refuses
+    /// any `exact_kernel`, `exact_runner`, or `taffy` object/contribution/sentinel plus
+    /// unread Rust symbols while allowing `std` and `serde_json`.
+    pub fn copied_engine_findings(&self) -> Vec<String> {
+        let objects = self
+            .objects
+            .iter()
+            .filter(|o| o.starts_with("object of copied-engine:"))
+            .cloned();
+        let own = self
+            .crates
+            .iter()
+            .filter(|c| c.group == "copied-engine" && c.owned > 0)
+            .map(|c| {
+                let (group, name, bytes) = (c.group, c.name, c.owned);
+                format!("contribution of {group}: {name} holds {bytes} B")
+            });
+        let inlined = self
+            .crates
+            .iter()
+            .filter(|c| c.group == "copied-engine" && c.inlined > 0)
+            .map(|c| {
+                let (group, name, bytes) = (c.group, c.name, c.inlined);
+                format!("contribution of {group}: symbols instantiated over {name}'s functions hold {bytes} B")
+            });
+        let sentinels = self
+            .sentinels
+            .iter()
+            .filter(|s| s.starts_with("sentinel of copied-engine:"))
+            .cloned();
+        let unread = self.unread.iter().map(|(count, bytes, first)| {
+            format!("unread: {count} Rust symbols holding {bytes} B have names the gate cannot read, the first {first}")
+        });
+        objects
+            .chain(own)
+            .chain(inlined)
+            .chain(sentinels)
+            .chain(unread)
+            .collect()
+    }
+
     /// What the link holds that only names a forbidden crate's types: reported beside
     /// the findings, and charged to no one.
     pub fn named_only(&self) -> Vec<String> {
