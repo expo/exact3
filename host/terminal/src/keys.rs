@@ -131,6 +131,12 @@ impl Decoder {
         self.pending_escape
     }
 
+    /// Whether the input decoder is mid-escape, mid-SS3, or mid-bracketed-paste
+    /// (used to defer live-reload swaps until the interaction completes, LLP 1211.003).
+    pub fn is_in_interaction(&self) -> bool {
+        self.pending_escape || self.state.pasting || self.state.ss3
+    }
+
     /// Flush a pending trailing `0x1b` as a standalone `Escape` key after the
     /// disambiguation timeout elapses with no following bytes.
     pub fn flush_escape(&mut self) -> Option<TermInput> {

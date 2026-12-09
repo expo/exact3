@@ -206,6 +206,46 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         result.map(|_| true)
     }
 
+    /// Force-refresh all mounted resources backed by `sources` (or all non-runner-owned
+    /// resources when `sources` is empty) without requiring a dummy `terminal.seq` argument
+    /// (`ibex3` LLP 0016.001 §3.3).
+    pub fn refresh_terminal_sources(
+        &mut self,
+        sources: &[&str],
+    ) -> Result<bool, super::ActionError> {
+        if !DATA {
+            return Ok(false);
+        }
+        let refresh: alloc::collections::BTreeSet<usize> = self
+            .plan
+            .resources
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| {
+                let name = self.plan.str(row.source);
+                if exact_plan::runner_owned_source(name) {
+                    return false;
+                }
+                sources.is_empty() || sources.contains(&name)
+            })
+            .map(|(i, _)| i)
+            .collect();
+        if refresh.is_empty() {
+            return Ok(false);
+        }
+        self.settle(
+            &Default::default(),
+            |_, _| {
+                Ok(super::ActionIntents {
+                    refresh: refresh.clone(),
+                    ..Default::default()
+                })
+            },
+            |_, _| Ok(()),
+        )?;
+        Ok(true)
+    }
+
     /// Current host-owned facts held by the session's data book, when linked.
     pub fn host_facts(&self) -> Option<&exact_core_data::host_facts::HostFacts> {
         if DATA {

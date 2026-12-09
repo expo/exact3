@@ -124,6 +124,10 @@ path = "host/terminal"
 owner = "runner"
 
 [[owner]]
+path = "host/tui-stub"
+owner = "runner"
+
+[[owner]]
 path = "data"
 owner = "contract"
 

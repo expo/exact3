@@ -8,6 +8,10 @@ use crate::color::ColorDepth;
 use crate::grid::{CellRect, Grid, Rgb, Style};
 use crate::image::Images;
 use crate::measure::{columns, wrap_text};
+use crate::raster::blit_surface_with_override;
+#[cfg(feature = "kernel-override")]
+use crate::raster::PixelRasterOverride;
+use crate::surface::SurfaceStore;
 use crate::{COLUMN, ROW};
 use exact_core_engine::{TerminalCompanion, TerminalNodeMeta};
 use exact_scene::{Kind, Paint, Snapshot, Text, TextColour, TextStyle};
@@ -44,10 +48,37 @@ pub struct PaintContext<'a> {
     pub dark: bool,
     pub colors: ColorDepth,
     pub images: &'a Images,
+    pub surfaces: Option<&'a SurfaceStore>,
+    pub cell_px: (u16, u16),
     pub center_modals: bool,
     pub override_text: &'a HashMap<u32, String>,
     /// Optional active terminal cursor override (e.g. `apps/vim` active buffer cell).
     pub cursor_override: Option<(usize, usize)>,
+    /// Optional dev-only VM override for the compiled-in `raster.ibx.ts` kernel (`LLP 1211.004`).
+    #[cfg(feature = "kernel-override")]
+    pub raster_override: Option<&'a dyn PixelRasterOverride>,
+}
+
+/// Inner content rectangle after subtracting drawn 1-cell borders.
+pub(crate) fn inner_content_rect(rect: CellRect, paint_row: Option<Paint>) -> CellRect {
+    let border_inset = paint_row.map_or((0, 0, 0, 0), |p| {
+        (
+            i32::from(p.top > 0.0),
+            i32::from(p.right > 0.0),
+            i32::from(p.bottom > 0.0),
+            i32::from(p.left > 0.0),
+        )
+    });
+    if border_inset == (0, 0, 0, 0) {
+        rect
+    } else {
+        CellRect {
+            x: rect.x + border_inset.3,
+            y: rect.y + border_inset.0,
+            w: (rect.w - border_inset.3 - border_inset.1).max(0),
+            h: (rect.h - border_inset.0 - border_inset.2).max(0),
+        }
+    }
 }
 
 fn rgba_to_rgb(rgba: u32) -> Option<Rgb> {
@@ -289,6 +320,33 @@ fn paint_node(
     // Draw box borders if present.
     if let Some(p) = paint_row {
         draw_border(&mut out.grid, rect, visible, p, meta, ctx.dark, faint, bg);
+    }
+
+    let inner_rect = inner_content_rect(rect, paint_row);
+    let inner_visible = inner_rect.intersect(visible);
+
+    // Retained terminal surfaces (`LLP 1211.002`): paint-only fill inside the inner content box
+    // before any child overlays so fallback text/HUDs and modals compose cleanly on top.
+    if let (Some(surfaces), Some(id)) = (ctx.surfaces, meta.and_then(|m| m.id.as_deref())) {
+        if let Some(frame) = surfaces.get_frame(id) {
+            #[cfg(feature = "kernel-override")]
+            blit_surface_with_override(
+                &mut out.grid,
+                inner_rect,
+                inner_visible,
+                &frame,
+                ctx.cell_px,
+                ctx.raster_override,
+            );
+            #[cfg(not(feature = "kernel-override"))]
+            blit_surface_with_override(
+                &mut out.grid,
+                inner_rect,
+                inner_visible,
+                &frame,
+                ctx.cell_px,
+            );
+        }
     }
 
     // Register hit targets for interactive nodes.

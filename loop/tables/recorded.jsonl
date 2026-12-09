@@ -1414,3 +1414,4 @@
 {"command":"bun game/dev/tests/web-reload-browser.mjs","seconds":11.5,"build_seconds":0.0,"evidence":"measured"}
 {"command":"cargo test -p exact-linux","seconds":0.872,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p panel-monitor","seconds":0.544,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test -p exact-tui-stub","seconds":3.094,"build_seconds":0.0,"evidence":"apportioned"}

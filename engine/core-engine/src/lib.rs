@@ -111,6 +111,10 @@ mod submit;
 #[cfg(not(exact_core_no_std))]
 mod terminal_companion;
 #[cfg(not(exact_core_no_std))]
+mod terminal_reload;
+#[cfg(not(exact_core_no_std))]
+pub use exact_core_plan::CarryReport;
+#[cfg(not(exact_core_no_std))]
 pub use terminal_companion::{TerminalCompanion, TerminalNodeMeta, TerminalSurfaceSample};
 
 use alloc::collections::VecDeque;

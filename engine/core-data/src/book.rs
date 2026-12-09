@@ -14,7 +14,7 @@ pub struct MutationEffects {
 
 /// The implementation is named only by a selected source link. Prepared
 /// work crosses back into the same book after the core seals the turn.
-pub trait Book {
+pub trait Book: Any {
     #[cfg(debug_assertions)]
     fn retained_work(&self) -> String;
     #[cfg(debug_assertions)]

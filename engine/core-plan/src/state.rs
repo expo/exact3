@@ -26,6 +26,8 @@ pub(crate) use list::Windows;
 mod mount;
 mod selection;
 pub use selection::{direct, needs_session};
+mod terminal_reload;
+pub use terminal_reload::{types_compatible, CarryReport, TerminalCarry};
 
 pub const MAX_CLOCK: f64 = 9_007_199_254_740_991.;
 #[derive(Clone, Copy)]

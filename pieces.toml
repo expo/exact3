@@ -123,6 +123,7 @@ grow = [
   [14, "Wire opt-in --agent-manifest flag into exact --static-web build (LLP 1216.002 D1)."],
   [128, "Add --embed, --history, and --element flags with mutual-exclusion validation to exact --static-web build (LLP 1212.002 D4)."],
   [158, "Wire multi-file exact check --json structured holes and edits, exact fix - stdin pipeline, exact fmt --canonical, and end-to-end process tests (LLP 1223.003 D2)."],
+  [43, "Add exact tui build/dev subcommand routing in cli/src/tui.rs (LLP 1211.001, LLP 1211.003)."],
 ]
 
 [[piece]]
@@ -393,6 +394,7 @@ grow = [
   [498, "Add opt-in Tier-2 inline CoreLayoutDriver, EXGL glyph-line encoding, and exact_tier2_text CoreEngine driver/publication seam (P9, LLP 1186.003 D4)."],
   [50, "Restore invalid reply refusal cause, textarea non-secure check, test-id field fallback, native-only masking, and keyed row design-plan updates across core-engine and core-plan."],
   [10, "Attach write sources in replay_single_clock_step so replayed ClockFired turns match live write provenance."],
+  [839, "Add terminal plan reload state carry, live ticket drain, and queued-work keydown detection across core-data, core-plan, and core-engine (LLP 1211.003)."],
 ]
 
 [[piece]]
@@ -1214,6 +1216,7 @@ grow = [
   [261, "Add runtime plan hot-reload (Host::reload_plan, CallHandler::take_hot_reload) and multiline textarea editing/painting with Shift+Enter/Alt+Enter chords in host/terminal (LLP 1211)."],
   [154, "Read a PNG file within 32 MiB with its IHDR checked first, check decoded size before allocating, and bound the image cache by bytes and entries, evicting unshown sources in one sort and unshown failures at once."],
   [14, "Check IHDR chunk length before reading PNG body and skip eviction scans on unchanged live refreshes."],
+  [3027, "Add retained cell/pixel SurfaceStore, certified raster.ibx.ts kernel with build.rs C11 emit, generic InteractiveDriver, plan reload with state carry, and gated kernel-override VM dispatch in host/terminal (LLP 1211.002-1211.004)."],
 ]
 
 [[piece]]

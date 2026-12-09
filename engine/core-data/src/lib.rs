@@ -34,6 +34,7 @@ pub mod host_facts;
 mod members;
 mod mutations;
 pub mod polls;
+pub mod terminal_reload;
 pub mod terminal_surface;
 pub mod viewport;
 pub use book::{Book, MutationEffects};

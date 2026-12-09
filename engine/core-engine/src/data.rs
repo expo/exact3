@@ -14,6 +14,10 @@ pub struct Capability {
 }
 
 impl Capability {
+    pub fn ticket(&self) -> Ticket {
+        self.record.ticket()
+    }
+
     pub fn info(&self) -> CapabilityInfo {
         self.info.clone()
     }

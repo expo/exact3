@@ -7,6 +7,66 @@ use crate::vocab::no_std_prelude::*;
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
+    session: Session<DATA, SELECT>,
+    used: &crate::Counts,
+    order: &[exact_plan::NodesId],
+    marker: Option<(exact_plan::NodesId, usize)>,
+    layout: &[u8],
+    location: &str,
+    points: [f32; 2],
+    links: crate::Links,
+    launch_rooted: Option<crate::LaunchRoute>,
+    split_geom: exact_core_eval::routes::ViewportGeometry,
+    host_facts: Option<exact_core_data::host_facts::HostFacts>,
+) -> Result<Session<DATA, SELECT>, String> {
+    stateful_inner::<DATA, SELECT, false>(
+        session,
+        used,
+        order,
+        marker,
+        layout,
+        location,
+        points,
+        links,
+        launch_rooted,
+        split_geom,
+        host_facts,
+        None,
+    )
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn stateful_with_carry<const DATA: bool, const SELECT: u32>(
+    session: Session<DATA, SELECT>,
+    used: &crate::Counts,
+    order: &[exact_plan::NodesId],
+    marker: Option<(exact_plan::NodesId, usize)>,
+    layout: &[u8],
+    location: &str,
+    points: [f32; 2],
+    links: crate::Links,
+    carry: &mut terminal_reload::CarrySeed<'_>,
+) -> Result<Session<DATA, SELECT>, String> {
+    stateful_inner::<DATA, SELECT, true>(
+        session,
+        used,
+        order,
+        marker,
+        layout,
+        location,
+        points,
+        links,
+        None,
+        exact_core_eval::routes::ViewportGeometry::default(),
+        None,
+        Some(carry),
+    )
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn stateful_inner<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     mut session: Session<DATA, SELECT>,
     used: &crate::Counts,
     order: &[exact_plan::NodesId],
@@ -18,6 +78,7 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
     launch_rooted: Option<crate::LaunchRoute>,
     split_geom: exact_core_eval::routes::ViewportGeometry,
     host_facts: Option<exact_core_data::host_facts::HostFacts>,
+    mut carry: Option<&mut terminal_reload::CarrySeed<'_>>,
 ) -> Result<Session<DATA, SELECT>, String> {
     let plan = session.plan.clone();
     let p = &*plan;
@@ -98,6 +159,19 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
     if let (true, Some(facts), Some(data)) = (DATA, host_facts, state.data.as_mut()) {
         data.replace_host_facts(facts);
     }
+    if CARRY {
+        if let Some(seed) = carry.as_deref() {
+            state.open_modals = terminal_reload::filter_open_modals(p, &seed.carry.open_modals);
+            if DATA {
+                if let Some(book) = state.data.as_deref_mut() {
+                    exact_core_data::terminal_reload::set_initial_terminal_surface(
+                        book,
+                        seed.carry.surface.clone(),
+                    );
+                }
+            }
+        }
+    }
     #[cfg(not(exact_core_no_std))]
     if DATA && links.data.is_some_and(|d| d.accounts) {
         if let Some(data) = state.data.as_mut() {
@@ -127,6 +201,11 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
     }
     for (i, row) in p.slots.iter().enumerate() {
         if row.owner.is_some() {
+            if CARRY {
+                if let Some(seed) = carry.as_deref_mut() {
+                    seed.boot_inits.push(None);
+                }
+            }
             state.graph.slots.push(Source {
                 cell: None,
                 value: Value::Unit,
@@ -134,6 +213,11 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
             continue;
         }
         if row.late {
+            if CARRY {
+                if let Some(seed) = carry.as_deref_mut() {
+                    seed.boot_inits.push(None);
+                }
+            }
             state
                 .graph
                 .source(core, Value::Unit)
@@ -141,16 +225,51 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
             continue;
         }
         let mut scope = Image::<DATA>::new(&state, &changes);
-        let value = if Some(SlotsId(i as u32)) == p.router {
+        let init_value = if Some(SlotsId(i as u32)) == p.router {
             router.clone().ok_or("missing route table")?
         } else {
             evaluator(&lower(p.code(row.init))?, p, &mut scope)
                 .map_err(|e| format!("slot {i}: {e:?}"))?
         };
         journal.append(&mut scope.journal);
-        if !value.conforms(p, row.ty) {
+        if !init_value.conforms(p, row.ty) {
             return Err(format!("slot {i} initializer violates its declared type"));
         }
+        let value = if CARRY {
+            let slot_id = SlotsId(i as u32);
+            let carryable = terminal_reload::is_carryable_root_slot(p, slot_id);
+            if let Some(seed) = carry.as_deref_mut() {
+                seed.boot_inits.push(carryable.then(|| init_value.clone()));
+                if carryable {
+                    let name = p.str(row.name);
+                    if let Some((_, old_ty, live_val)) =
+                        seed.carry.root_slots.iter().find(|(n, _, _)| n == name)
+                    {
+                        if terminal_reload::types_compatible(
+                            &seed.carry.old_plan,
+                            *old_ty,
+                            p,
+                            row.ty,
+                        ) && live_val.conforms(p, row.ty)
+                        {
+                            seed.report.carried_slots.push(name.to_owned());
+                            live_val.clone()
+                        } else {
+                            seed.report.reset_slots.push(name.to_owned());
+                            init_value
+                        }
+                    } else {
+                        init_value
+                    }
+                } else {
+                    init_value
+                }
+            } else {
+                init_value
+            }
+        } else {
+            init_value
+        };
         state
             .graph
             .source(core, value)
@@ -222,13 +341,27 @@ pub(super) fn stateful<const DATA: bool, const SELECT: u32>(
     if state.route_guards.is_empty() {
         for index in root_order {
             if DATA && index >= p.derives.len() {
-                data::boot_question(
-                    p,
-                    &mut state,
-                    &changes,
-                    &mut questions,
-                    index - p.derives.len(),
-                )?;
+                let res_idx = index - p.derives.len();
+                data::boot_question(p, &mut state, &changes, &mut questions, res_idx)?;
+                if CARRY {
+                    if let Some(seed) = carry.as_deref_mut() {
+                        if let Some(exact_core_data::Question::Ask { args, .. }) =
+                            questions.get(&res_idx)
+                        {
+                            if let Some(val) = terminal_reload::match_carried_resource(
+                                seed.carry, p, res_idx, args,
+                            ) {
+                                let v_idx = exact_core_data::cell(
+                                    p,
+                                    res_idx,
+                                    exact_core_eval::ResourcePart::Value,
+                                );
+                                state.graph.slots[v_idx].value = val.clone();
+                                seed.report.carried_resources += 1;
+                            }
+                        }
+                    }
+                }
                 continue;
             }
             eval_root_derive(

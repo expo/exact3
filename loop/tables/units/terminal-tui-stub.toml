@@ -1,0 +1,9 @@
+check = "cargo test -p exact-tui-stub"
+measured_ms = 3094
+budget_ms = 6200
+readings_ms = [3094, 2862, 2651, 2586, 2977]
+
+gate = true
+package = "exact-tui-stub"
+paths = ["host/tui-stub", "host/terminal"]
+reason = "Standalone TUI stub runtime, retained cell surface, live reload, and kernel override integration tests."

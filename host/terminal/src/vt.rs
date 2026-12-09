@@ -53,6 +53,25 @@ impl Vt {
         self.inline.as_ref().map_or(0, Inline::unanswered)
     }
 
+    /// Rebind the inline writer after an in-place Contract `Plan` live reload (LLP 1211.003).
+    pub fn rebind_inline_after_reload<
+        C: CallHandler,
+        H: HttpHandler,
+        const DATA: bool,
+        const EDITS: bool,
+        const ROUTES: bool,
+        const SELECT: u32,
+    >(
+        &mut self,
+        host: &Host<C, H, DATA, EDITS, ROUTES, SELECT>,
+    ) where
+        CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
+    {
+        if let Some(inline) = self.inline.as_mut() {
+            inline.rebind_after_reload(host);
+        }
+    }
+
     /// Stage the next frame, emit diffing ANSI bytes into `vt100`, answer any `ESC[6n`
     /// cursor-position query, activate the presented hit map, acknowledge the revision,
     /// and publish post-flush `exactSurface("terminal")` scrollback progress.
@@ -89,6 +108,7 @@ impl Vt {
                     self.feed(&out);
                 }
                 host.commit_presented(staged);
+                host.mark_surfaces_presented(0);
                 out
             }
             Mode::Inline => {
@@ -117,6 +137,7 @@ impl Vt {
                     }
                 }
                 host.commit_presented(staged);
+                host.mark_surfaces_presented(0);
                 if let Some((log, printed)) = surface_update {
                     let _ = host.sync_surface_printed(log, printed);
                 }

@@ -97,6 +97,27 @@ pub fn typescript_exporting(
         }
     )
     .unwrap();
+    let resource_sources: BTreeSet<_> = plan
+        .resources
+        .iter()
+        .map(|row| plan.str(row.source))
+        .filter(|source| {
+            !exact_plan::host_owned_source(source)
+                && plan.module_named(source).is_none()
+                && plan.fetch_named(source).is_none()
+        })
+        .map(quoted)
+        .collect();
+    writeln!(
+        out,
+        "\n/** Sources called by compiled resources (valid arguments to `tui.invalidate`). */\nexport type ResourceSource = {};",
+        if resource_sources.is_empty() {
+            "never".into()
+        } else {
+            resource_sources.into_iter().collect::<Vec<_>>().join(" | ")
+        }
+    )
+    .unwrap();
     out.push_str("\nexport interface SourceMap {\n");
     for row in &plan.sources {
         let name = plan.str(row.name);

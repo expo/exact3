@@ -1,0 +1,88 @@
+[package]
+name = "exact-tui-stub"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+publish = false
+description = "Standalone single-file TypeScript + Contract TUI runtime stub (exact-tui-stub) and packager (exact-tui-build) — LLP 1211.001–1211.004"
+
+[features]
+default = ["builder", "crypto", "dev-reload"]
+crypto = ["ibex-standalone/crypto"]
+net = [
+    "crypto",
+    "ibex-standalone/net",
+    "dep:tokio",
+    "dep:hyper",
+    "dep:hyper-util",
+    "dep:http",
+    "dep:http-body-util",
+    "dep:tokio-tungstenite",
+    "dep:futures-util",
+    "dep:sha1",
+    "dep:base64",
+]
+sqlite = ["net", "ibex-standalone/sqlite"]
+dev-reload = ["dep:serde", "dep:serde_json", "exact-terminal/kernel-override"]
+builder = [
+    "ibex-standalone/builder",
+    "dep:contract",
+    "dep:ibex-compile",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:sha2",
+    "dep:oxc_allocator",
+    "dep:oxc_ast",
+    "dep:oxc_parser",
+    "dep:oxc_span",
+    "dev-reload",
+]
+
+[[bin]]
+name = "exact-tui-stub"
+path = "src/bin/exact_tui_stub.rs"
+
+[[bin]]
+name = "exact-tui-build"
+path = "src/bin/exact_tui_build.rs"
+required-features = ["builder"]
+
+[dependencies]
+exact-core-engine = { path = "../../engine/core-engine" }
+exact-engine-api = { path = "../../engine/api" }
+exact-plan = { path = "../../plan" }
+exact-terminal = { path = "../terminal", features = ["dynamic-links", "markdown", "png-images"] }
+ibex-heap.workspace = true
+ibex-standalone = { workspace = true, default-features = false, features = ["web-fetch", "zlib"] }
+ibex-value.workspace = true
+ibex-vm.workspace = true
+libc = "0.2"
+rustix = { version = "1.1", features = ["pipe", "fs"] }
+
+# Optional `+net` in-process local HTTP/1.1 + WebSocket server (`tui.serve` / `tui.upgradeWebSocket`).
+tokio = { version = "1", default-features = false, features = ["rt", "net", "time", "sync", "io-util"], optional = true }
+hyper = { version = "1", default-features = false, features = ["server", "http1"], optional = true }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"], optional = true }
+http = { version = "1", optional = true }
+http-body-util = { version = "0.1", optional = true }
+tokio-tungstenite = { version = "0.29", default-features = false, optional = true }
+futures-util = { version = "0.3", default-features = false, features = ["sink"], optional = true }
+sha1 = { version = "0.10", optional = true }
+base64 = { version = "0.22", optional = true }
+
+# Dev-reload & build-time only (0 bytes in shipping exact-tui-stub)
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+
+# Build-time only (0 bytes in any exact-tui-stub)
+contract = { path = "../../contract/cli", optional = true }
+ibex-compile = { workspace = true, optional = true }
+sha2 = { version = "0.10", optional = true }
+oxc_allocator = { version = "0.158", optional = true }
+oxc_ast = { version = "0.158", optional = true }
+oxc_parser = { version = "0.158", optional = true }
+oxc_span = { version = "0.158", optional = true }
+
+[dev-dependencies]
+exact-terminal = { path = "../terminal", features = ["dynamic-links", "vt", "markdown", "png-images", "kernel-override"] }
+ibex-compile.workspace = true

@@ -5,4 +5,4 @@
 mod unix;
 
 #[cfg(unix)]
-pub use unix::{run_interactive, TerminalSize};
+pub use unix::{run_interactive, run_interactive_with_driver, InteractiveDriver, TerminalSize};

@@ -52,8 +52,8 @@ pub use sites::{button_box, needs_clips, Site};
 #[cfg(not(exact_core_no_std))]
 pub use state::hooks::{ActionHook, CanonicalPlanOptions};
 pub use state::{
-    boot_linked, boot_product, boot_selected, direct, needs_session, ActionError, Admitted,
-    Session, TabGuardVerdict, WindowFeedback, MAX_CLOCK,
+    boot_linked, boot_product, boot_selected, direct, needs_session, types_compatible, ActionError,
+    Admitted, CarryReport, Session, TabGuardVerdict, TerminalCarry, WindowFeedback, MAX_CLOCK,
 };
 pub use vocab::Column as StyleColumn;
 

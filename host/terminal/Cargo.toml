@@ -23,6 +23,9 @@ markdown = ["dep:exact-markdown"]
 png-images = ["dep:png", "dep:base64"]
 # Stateless TypeScript/JS module carrier over `ibex3` (`exact_terminal::IbexModule`).
 ibex = ["dep:exact-js-api", "dep:exact-js-ibex", "dep:exact-js-value"]
+# Dev-only runtime override seam for certified AOT `.ibx.ts` host kernels (LLP 1211.004).
+# Disabled in all shipping binaries (P9, LLP 1172.010 E9).
+kernel-override = []
 
 [dependencies]
 exact-core = { path = "../../engine/core" }
@@ -51,6 +54,10 @@ vt100 = { version = "0.15", optional = true }
 libc = "0.2"
 rustix = { version = "1.1", features = ["termios", "event", "stdio"] }
 signal-hook = { version = "0.3", default-features = false }
+
+[build-dependencies]
+cc = "1"
+ibex-ts.workspace = true
 
 [dev-dependencies]
 contract = { path = "../../contract/cli" }

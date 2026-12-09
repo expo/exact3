@@ -11,6 +11,7 @@ pub const ROW: f32 = 16.0;
 
 pub mod color;
 pub mod grid;
+pub mod handlers;
 pub mod host;
 #[cfg(feature = "ibex")]
 pub mod ibex;
@@ -20,6 +21,9 @@ pub mod keys;
 pub mod measure;
 pub mod paint;
 pub mod pointer;
+pub mod raster;
+pub mod reload;
+pub mod surface;
 pub mod term;
 #[cfg(feature = "vt")]
 pub mod vt;
@@ -44,5 +48,12 @@ pub use ibex::IbexModule;
 pub use keys::{Decoder, Key, MouseEvent, MouseKind, TermInput};
 pub use measure::{columns, wrap_text, CellPlatform};
 pub use paint::{paint, PaintContext, Painted};
+#[cfg(feature = "kernel-override")]
+pub use raster::{rasterize_pixels_c11, PixelRasterOverride, RasterParams};
+pub use reload::{render_overlay_grid, OverlayTone, ReloadReport, StagedPlanReload};
+pub use surface::{
+    cell_flag, CellFrame, PixelFormat, PixelFrame, PresentAck, RasterMode, ScaleFit, SurfaceFrame,
+    SurfaceGeometry, SurfaceStore, TerminalCapabilities, CELL_STRIDE,
+};
 #[cfg(feature = "vt")]
 pub use vt::Vt;

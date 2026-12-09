@@ -246,6 +246,7 @@ where
         };
         let cmds_before = session.commands().len();
         let modals_before = session.open_modals().map(<[String]>::to_vec);
+        let work_before = session.queued_terminal_work_count();
         let changed = session
             .dispatch_at(
                 slot,
@@ -256,7 +257,8 @@ where
             .map_err(|e| format!("key dispatch failed: {e:?}"))?;
         let acted = !changed.is_empty()
             || session.commands().len() > cmds_before
-            || session.open_modals().map(<[String]>::to_vec) != modals_before;
+            || session.open_modals().map(<[String]>::to_vec) != modals_before
+            || session.queued_terminal_work_count() > work_before;
         if acted {
             self.publication.changed(false);
         }

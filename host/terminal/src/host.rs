@@ -6,19 +6,21 @@
 //! flush (post-flush arming), and owns zero mirror trees (P12).
 
 use crate::color::ColorDepth;
+pub use crate::handlers::{CallHandler, FixtureHttp, HttpHandler};
 use crate::image::{Images, Protocol};
 use crate::keys::{Key, MouseEvent, MouseKind};
 use crate::measure::CellPlatform;
 use crate::paint::{paint, PaintContext, Painted};
 use crate::pointer::{hit_test, primary_scroller, scroller_at, Hit};
+use crate::surface::TerminalCapabilities;
 use crate::{COLUMN, ROW};
 use exact_core_engine::{
     Capability, CoreEngine, DataPath, TerminalCompanion, TerminalSurfaceSample,
 };
 use exact_core_plan::Links;
 use exact_engine_api::{
-    Acknowledgement, Call, CallFailure, CallFailureKind, Engine, Event, FailureKind, Reply,
-    ScrollMotion, ScrollPosition, Viewport, Work,
+    Acknowledgement, Call, CallFailure, CallFailureKind, Engine, Event, Reply, ScrollMotion,
+    ScrollPosition, Viewport, Work,
 };
 use exact_plan::{Plan, Value};
 use exact_scene::{Kind, Snapshot};
@@ -51,118 +53,13 @@ pub enum After {
     Quit,
 }
 
-/// Synchronous or host-backed app call handler wired to `CoreEngine::take_calls()`.
-pub trait CallHandler {
-    fn call(&mut self, source: &str, args: &[Value]) -> Result<Value, String>;
-
-    /// Optional explicit hardware cursor cell `(col, row)` (e.g. modal editors).
-    fn cursor_override(&self) -> Option<(usize, usize)> {
-        None
-    }
-
-    /// Whether the handler requested clean host exit (e.g. `:q` / `:wq`).
-    fn should_quit(&self) -> bool {
-        false
-    }
-
-    /// Notify the handler when the terminal viewport size changes.
-    fn on_resize(&mut self, _cols: usize, _rows: usize) {}
-
-    /// Whether background work produced a new snapshot needing a synchronous `seq` bump.
-    fn poll_changed(&mut self) -> bool {
-        false
-    }
-
-    /// Optional live in-memory RGBA frame for an `<image src="...">` node.
-    fn live_image(&mut self, _src: &str) -> Option<crate::image::Decoded> {
-        None
-    }
-
-    /// Preferred interactive poll interval in milliseconds (default 50 ms).
-    fn poll_interval_ms(&self) -> u64 {
-        50
-    }
-
-    /// Optional hot-reloaded terminal plan ready to swap into the running host
-    /// without losing `CallHandler` session state.
-    fn take_hot_reload(&mut self) -> Option<Plan> {
-        None
-    }
-}
-
-impl CallHandler for () {
-    fn call(&mut self, source: &str, _args: &[Value]) -> Result<Value, String> {
-        Err(format!("unhandled call `{source}`"))
-    }
-}
-
-/// Optional HTTP handler wired to `CoreEngine::take_work()` so both fixture-backed tests
-/// (`apps/notes/data/`) and live HTTP tools share one door.
-pub trait HttpHandler {
-    fn fetch(&mut self, method: &str, url: &str, body: Option<&str>) -> Reply;
-}
-
-impl HttpHandler for () {
-    fn fetch(&mut self, _method: &str, url: &str, _body: Option<&str>) -> Reply {
-        Reply::Failed {
-            kind: FailureKind::Refused,
-            message: format!("no HTTP executor configured for {url}"),
-        }
-    }
-}
-
-/// Map-backed fixture HTTP handler for deterministic headless tests and demos.
-#[derive(Default, Clone)]
-pub struct FixtureHttp {
-    pub routes: Vec<(String, String, u16, String)>,
-    pub requests: Vec<(String, String, Option<String>)>,
-}
-
-impl FixtureHttp {
-    pub fn on(&mut self, method: &str, url: &str, status: u16, body: impl Into<String>) {
-        self.routes.push((
-            method.to_ascii_uppercase(),
-            url.to_string(),
-            status,
-            body.into(),
-        ));
-    }
-}
-
-impl HttpHandler for FixtureHttp {
-    fn fetch(&mut self, method: &str, url: &str, body: Option<&str>) -> Reply {
-        self.requests.push((
-            method.to_string(),
-            url.to_string(),
-            body.map(str::to_string),
-        ));
-        let m = method.to_ascii_uppercase();
-        if let Some((_, _, status, resp)) = self
-            .routes
-            .iter()
-            .rev()
-            .find(|(rm, ru, _, _)| *rm == m && ru == url)
-        {
-            Reply::Response {
-                status: *status,
-                headers: vec![("content-type".into(), "application/json".into())],
-                body: resp.as_bytes().to_vec(),
-            }
-        } else {
-            Reply::Response {
-                status: 404,
-                headers: Vec::new(),
-                body: format!("{{\"error\":\"no fixture for {m} {url}\"}}").into_bytes(),
-            }
-        }
-    }
-}
-
 /// One child of a `role="log"` transcript container for inline scrollback retirement.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TranscriptEntry {
     pub node: u32,
     pub id: String,
+    /// Authored `id="..."` attribute when declared (stable across live reloads).
+    pub authored_id: Option<String>,
     pub busy: bool,
     pub bottom: usize,
 }
@@ -176,24 +73,25 @@ pub struct Host<
     const ROUTES: bool = true,
     const SELECT: u32 = { u32::MAX },
 > {
-    engine: CoreEngine<DATA, EDITS, ROUTES, SELECT>,
+    pub(crate) engine: CoreEngine<DATA, EDITS, ROUTES, SELECT>,
     links: Links,
-    engine_id: u64,
+    pub(crate) engine_id: u64,
+    pub(crate) boot_inits: Vec<Option<Value>>,
     /// Monotonic counter incremented whenever the plan is hot-reloaded.
     pub reload_epoch: u64,
-    calls: C,
+    pub(crate) calls: C,
     http: H,
     pub mode: Mode,
     cols: usize,
     rows: usize,
-    snapshot: Snapshot,
-    companion: TerminalCompanion,
+    pub(crate) snapshot: Snapshot,
+    pub(crate) companion: TerminalCompanion,
     /// Revision pending post-flush acknowledgement (LLP 1211 D3).
-    pending_ack: Option<u64>,
+    pub(crate) pending_ack: Option<u64>,
     /// Active presented painting (activated only after flush).
-    presented: Option<Painted>,
+    pub(crate) presented: Option<Painted>,
     /// Revision at which each node was first shown on screen (typed-ahead arming).
-    shown_at_frame: HashMap<u32, u64>,
+    pub(crate) shown_at_frame: HashMap<u32, u64>,
     /// Number of flushed frames.
     pub frames: u64,
     /// Monotonic visual generation incremented on scene, focus, caret, scroll, or modal change.
@@ -205,19 +103,21 @@ pub struct Host<
     surface_printed: String,
     surface_seq: u64,
     /// Current keyboard focus responder (host-owned over applied snapshot).
-    focus: Option<u32>,
+    pub(crate) focus: Option<u32>,
     /// Caret offset in grapheme clusters for focused editable field.
-    caret: usize,
+    pub(crate) caret: usize,
     /// Live editable text values mirrored locally while typing.
-    field_text: HashMap<u32, String>,
+    pub(crate) field_text: HashMap<u32, String>,
     /// Per-scroller vertical scroll offset in layout pixels.
-    scroll: HashMap<u32, f32>,
+    pub(crate) scroll: HashMap<u32, f32>,
     /// Whether dark appearance is active (`OSC 11` or `prefer`).
     pub dark: bool,
     /// Color quantization depth.
     pub colors: ColorDepth,
     /// Image protocol.
     pub image_protocol: Protocol,
+    /// Probed terminal cell pixel dimensions `(width, height)`.
+    pub(crate) cell_px: (u16, u16),
     /// Decoded PNG image cache.
     pub images: Images,
     /// URLs opened via `openURL` (for headless inspection).
@@ -226,6 +126,9 @@ pub struct Host<
     pub closed: bool,
     /// Optional explicit cursor override `(col, row)` (e.g. modal editors).
     pub cursor_override: Option<(usize, usize)>,
+    /// Dev-only runtime VM override for the compiled-in `raster.ibx.ts` kernel (`LLP 1211.004`).
+    #[cfg(feature = "kernel-override")]
+    pub(crate) raster_override: Option<std::sync::Arc<dyn crate::raster::PixelRasterOverride>>,
 }
 
 #[cfg(feature = "dynamic-links")]
@@ -285,11 +188,20 @@ where
         };
         let mut engine =
             CoreEngine::open_terminal(plan, 1, Box::new(CellPlatform), viewport, links)?;
-        engine.open(url).map_err(|r| format!("{r:?}"))?;
+        let initial_surface = TerminalSurfaceSample {
+            mode: mode.name().to_string(),
+            images: "blocks".to_string(),
+            colors: ColorDepth::TrueColor as u8,
+            log: 0,
+            printed: String::new(),
+            seq: 0,
+        };
+        let boot_inits = engine.open_terminal_with_surface(url, initial_surface)?;
         let mut host = Self {
             engine,
             links,
             engine_id: 1,
+            boot_inits,
             reload_epoch: 0,
             calls,
             http,
@@ -314,12 +226,14 @@ where
             dark: true,
             colors: ColorDepth::TrueColor,
             image_protocol: Protocol::Blocks,
+            cell_px: (8, 16),
             images: Images::default(),
             opened_urls: Vec::new(),
             closed: false,
             cursor_override: None,
+            #[cfg(feature = "kernel-override")]
+            raster_override: None,
         };
-        let _ = host.push_surface_sample();
         host.settle()?;
         Ok(host)
     }
@@ -417,6 +331,42 @@ where
         Ok(())
     }
 
+    /// Monotonic generation of any retained `SurfaceStore` attached to the call handler.
+    pub fn surface_generation(&self) -> u64 {
+        self.calls
+            .surfaces()
+            .map_or(0, crate::surface::SurfaceStore::generation)
+    }
+
+    /// Update probed terminal capabilities (`colors`, `graphics`, `cell_px`, `dark`) and notify
+    /// the call handler if any capability changed (`LLP 1211.002` D2).
+    pub fn set_capabilities(
+        &mut self,
+        colors: ColorDepth,
+        graphics: Protocol,
+        cell_px: (u16, u16),
+        dark: bool,
+    ) {
+        self.colors = colors;
+        self.image_protocol = graphics;
+        self.cell_px = (cell_px.0.max(1), cell_px.1.max(1));
+        self.dark = dark;
+        let caps = TerminalCapabilities {
+            colors,
+            graphics,
+            cell_px_w: self.cell_px.0,
+            cell_px_h: self.cell_px.1,
+            dark,
+        };
+        let changed = self
+            .calls
+            .surfaces()
+            .is_none_or(|store| store.set_capabilities(caps));
+        if changed {
+            self.calls.on_capabilities_changed(caps);
+        }
+    }
+
     /// Navigate to `url` via `CoreEngine::open`.
     pub fn open_url_route(&mut self, url: &str) -> Result<(), String> {
         self.engine.open(url).map_err(|r| format!("{r:?}"))?;
@@ -427,41 +377,36 @@ where
     /// Does NOT acknowledge the revision until [`Self::commit_presented`] is called
     /// after frame bytes are written.
     pub fn settle(&mut self) -> Result<(), String> {
+        let async_mode = self.calls.is_async();
         for _ in 0..64 {
-            while self.engine.run() != exact_engine_api::Verdict::Idle {}
             let mut delivered_any = false;
 
-            // Drain app calls (`Calls::take_calls` -> `Reply::Called`).
-            let pending_calls: Vec<Call<Capability>> = self.engine.released_calls();
-            for call in pending_calls {
-                let mut reader = exact_plan::bytes::Reader::new(&call.args);
-                let decoded_args: Vec<Value> = match Value::decode(&mut reader) {
-                    Ok(Value::List(items)) => items.to_vec(),
-                    Ok(other) => vec![other],
-                    Err(e) => {
-                        self.engine.deliver(
-                            &call.capability,
-                            Reply::Called(Err(CallFailure {
-                                kind: CallFailureKind::BadArguments,
-                                message: format!("decode call args: {e:?}"),
-                            })),
-                        );
+            if async_mode {
+                let replies = self.calls.drain_replies();
+                if !replies.is_empty() {
+                    for (cap, reply) in replies {
+                        self.engine.deliver(&cap, reply);
+                    }
+                    delivered_any = true;
+                }
+                if let Some(sources) = self.calls.take_refresh_sources() {
+                    let refs: Vec<&str> = sources.iter().map(String::as_str).collect();
+                    if self.engine.refresh_terminal_sources(&refs)? {
                         delivered_any = true;
-                        continue;
                     }
-                };
-                let reply = match self.calls.call(&call.source, &decoded_args) {
-                    Ok(val) => {
-                        let mut writer = exact_plan::bytes::Writer::default();
-                        val.encode(&mut writer);
-                        Reply::Called(Ok(writer.into_vec()))
-                    }
-                    Err(err) => Reply::Called(Err(CallFailure {
-                        kind: CallFailureKind::Unavailable,
-                        message: err,
-                    })),
-                };
-                self.engine.deliver(&call.capability, reply);
+                }
+            }
+
+            while !matches!(
+                self.engine.run(),
+                exact_engine_api::Verdict::Idle
+                    | exact_engine_api::Verdict::Ended
+                    | exact_engine_api::Verdict::Suspended
+            ) {}
+
+            // Drain app calls (`released_calls` -> `Reply::Called`).
+            let pending_calls: Vec<Call<Capability>> = self.engine.released_calls();
+            if self.dispatch_pending_calls(pending_calls) {
                 delivered_any = true;
             }
 
@@ -532,6 +477,7 @@ where
             self.generation = self.generation.wrapping_add(1);
             self.reconcile_focus();
             self.clamp_scroll_offsets();
+            self.sync_surface_layout();
         } else {
             let calls = &mut self.calls;
             if self.images.refresh_live(|src| calls.live_image(src)) {
@@ -556,6 +502,53 @@ where
             self.closed = true;
         }
         Ok(())
+    }
+
+    fn dispatch_pending_calls(&mut self, pending_calls: Vec<Call<Capability>>) -> bool {
+        if self.calls.is_async() {
+            let cancelled = self.engine.take_cancelled();
+            if !cancelled.is_empty() {
+                self.calls.on_cancelled(&cancelled);
+            }
+            for call in pending_calls {
+                self.calls.dispatch_async(call);
+            }
+            false
+        } else {
+            let mut delivered_any = false;
+            for call in pending_calls {
+                let mut reader = exact_plan::bytes::Reader::new(&call.args);
+                let decoded_args: Vec<Value> = match Value::decode(&mut reader) {
+                    Ok(Value::List(items)) => items.to_vec(),
+                    Ok(other) => vec![other],
+                    Err(e) => {
+                        self.engine.deliver(
+                            &call.capability,
+                            Reply::Called(Err(CallFailure {
+                                kind: CallFailureKind::BadArguments,
+                                message: format!("decode call args: {e:?}"),
+                            })),
+                        );
+                        delivered_any = true;
+                        continue;
+                    }
+                };
+                let reply = match self.calls.call(&call.source, &decoded_args) {
+                    Ok(val) => {
+                        let mut writer = exact_plan::bytes::Writer::default();
+                        val.encode(&mut writer);
+                        Reply::Called(Ok(writer.into_vec()))
+                    }
+                    Err(err) => Reply::Called(Err(CallFailure {
+                        kind: CallFailureKind::Unavailable,
+                        message: err,
+                    })),
+                };
+                self.engine.deliver(&call.capability, reply);
+                delivered_any = true;
+            }
+            delivered_any
+        }
     }
 
     fn clamp_scroll_offsets(&mut self) {
@@ -707,9 +700,13 @@ where
             dark: self.dark,
             colors: self.colors,
             images: &self.images,
+            surfaces: self.calls.surfaces(),
+            cell_px: self.cell_px,
             center_modals: self.mode == Mode::Fullscreen,
             override_text: &self.field_text,
             cursor_override: self.cursor_override,
+            #[cfg(feature = "kernel-override")]
+            raster_override: self.raster_override.as_deref(),
         };
         paint(&ctx, &roots, self.cols, rows.max(1), top, include_modals)
     }
@@ -736,9 +733,8 @@ where
         let mut out = Vec::with_capacity(item.children.len());
         for &cid in &item.children {
             let meta = self.companion.nodes.get(&cid);
-            let id = meta
-                .and_then(|m| m.id.clone())
-                .unwrap_or_else(|| cid.to_string());
+            let authored_id = meta.and_then(|m| m.id.clone());
+            let id = authored_id.clone().unwrap_or_else(|| cid.to_string());
             let busy = meta.is_some_and(|m| m.aria_busy);
             let bottom = self
                 .snapshot
@@ -747,6 +743,7 @@ where
             out.push(TranscriptEntry {
                 node: cid,
                 id,
+                authored_id,
                 busy,
                 bottom,
             });
@@ -807,7 +804,7 @@ where
         self.anchor_row = screen_row.max(0);
     }
 
-    fn current_surface_sample(&self) -> TerminalSurfaceSample {
+    pub(crate) fn current_surface_sample(&self) -> TerminalSurfaceSample {
         let images = match self.image_protocol {
             Protocol::Kitty => "kitty",
             Protocol::Iterm => "iterm",

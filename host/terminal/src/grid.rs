@@ -142,6 +142,26 @@ impl Grid {
         &self.cells[y * self.cols + x]
     }
 
+    /// Copy rows from `src` into `self` starting at row `dst_y`, preserving link table entries
+    /// and clipping to the overlapping width and height.
+    pub fn blit_rows(&mut self, dst_y: usize, src: &Grid) {
+        let link_remap: Vec<u16> = src.links.iter().map(|url| self.link(url)).collect();
+        let copy_cols = self.cols.min(src.cols);
+        let copy_rows = self.rows.saturating_sub(dst_y).min(src.rows);
+        for y in 0..copy_rows {
+            for x in 0..copy_cols {
+                let mut cell = src.cell(x, y).clone();
+                if cell.style.link > 0 {
+                    cell.style.link = link_remap
+                        .get((cell.style.link - 1) as usize)
+                        .copied()
+                        .unwrap_or(0);
+                }
+                self.cells[(dst_y + y) * self.cols + x] = cell;
+            }
+        }
+    }
+
     fn cell_mut(&mut self, x: i32, y: i32) -> Option<&mut Cell> {
         if x < 0 || y < 0 || x as usize >= self.cols || y as usize >= self.rows {
             return None;

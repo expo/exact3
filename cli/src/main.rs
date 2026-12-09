@@ -3,6 +3,7 @@
 
 mod session;
 mod static_web;
+mod tui;
 
 fn main() {
     if let Err(error) = parts() {
@@ -15,6 +16,7 @@ fn main() {
     {
         Some("--session") => return session::main(),
         Some("--static-web") => return static_web::main(),
+        Some("tui") => return tui::main(),
         _ => {}
     }
     std::process::exit(exact_cli::main(std::env::args_os().skip(1).collect()));
