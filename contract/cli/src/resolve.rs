@@ -59,7 +59,11 @@ pub(crate) struct Resolved {
 impl Resolved {
     pub(crate) fn read(&self, app: &Path) -> io::Result<String> {
         if matches!(self.origin, Origin::Pinned(_)) {
-            return read_under(&pinned_declarations(), &self.key);
+            return crate::workspace_policy::read_bounded_under(
+                &pinned_declarations(),
+                &self.key,
+                true,
+            );
         }
         let root = self
             .origin
@@ -72,14 +76,7 @@ impl Resolved {
 /// The key was resolved within this root. Open each canonical component
 /// through an owned parent so later pathname changes cannot redirect the read.
 pub(crate) fn read_under(root: &Path, key: &Path) -> io::Result<String> {
-    let root_name = root
-        .to_str()
-        .ok_or_else(|| exact_filesystem::refuse("source root must be UTF-8"))?;
-    let relative = key
-        .strip_prefix(root)
-        .map_err(|_| exact_filesystem::refuse("source leaves its authorized root"))?;
-    let directory = exact_filesystem::Directory::root(root_name, false)?;
-    crate::sources::read_relative(directory, relative)
+    crate::workspace_policy::read_bounded_under(root, key, false)
 }
 
 /// A refusal: its id and message; the caller adds the span.
@@ -178,8 +175,17 @@ pub(crate) fn resolve_reading(
     } else {
         importer
     };
-    let boundary =
-        bounded.then(|| package_boundary(spec, dir, boundary, importer, workspace_root(app_root)));
+    let policy_root = crate::workspace_policy::active_root();
+    let effective_bounded = bounded || policy_root.is_some();
+    let boundary = effective_bounded.then(|| {
+        let mut bound = package_boundary(spec, dir, boundary, importer, workspace_root(app_root));
+        if let Some(pr) = policy_root.as_deref() {
+            if !bound.starts_with(pr) {
+                bound = pr;
+            }
+        }
+        bound
+    });
     package(spec, dir, consulted, boundary, true, unreadable)
 }
 
@@ -190,7 +196,17 @@ pub(crate) fn resolve_view(
     consulted: &mut Vec<PathBuf>,
     bounded: bool,
 ) -> Result<Resolved, Refusal> {
-    let boundary = bounded.then(|| package_boundary(spec, app, app, app, workspace_root(app)));
+    let policy_root = crate::workspace_policy::active_root();
+    let effective_bounded = bounded || policy_root.is_some();
+    let boundary = effective_bounded.then(|| {
+        let mut bound = package_boundary(spec, app, app, app, workspace_root(app));
+        if let Some(pr) = policy_root.as_deref() {
+            if !bound.starts_with(pr) {
+                bound = pr;
+            }
+        }
+        bound
+    });
     package(spec, app, consulted, boundary, false, &mut None)
 }
 
@@ -288,44 +304,49 @@ fn contract_file(spec: &str, key: &Path, in_package: bool) -> Result<(), Refusal
 }
 
 fn workspace_root(app: &Path) -> Option<&Path> {
-    app.ancestors().skip(1).find(|root| {
-        let manifest = read_under(root, &root.join("package.json"))
-            .ok()
-            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
-        let Some(manifest) = manifest else {
-            return false;
-        };
-        let workspaces = &manifest["workspaces"];
-        let patterns = workspaces
-            .as_array()
-            .or_else(|| workspaces["packages"].as_array());
-        let Some(relative) = app.strip_prefix(root).ok() else {
-            return false;
-        };
-        let options = glob::MatchOptions {
-            require_literal_separator: true,
-            ..Default::default()
-        };
-        let mut included = false;
-        for pattern in patterns
-            .into_iter()
-            .flatten()
-            .filter_map(serde_json::Value::as_str)
-        {
-            let (pattern, include) = pattern
-                .strip_prefix('!')
-                .map_or((pattern, true), |p| (p, false));
-            let pattern = pattern
-                .strip_prefix("./")
-                .unwrap_or(pattern)
-                .trim_end_matches('/');
-            if glob::Pattern::new(pattern).is_ok_and(|pat| pat.matches_path_with(relative, options))
+    let policy_root = crate::workspace_policy::active_root();
+    app.ancestors()
+        .skip(1)
+        .take_while(|root| policy_root.as_deref().is_none_or(|pr| root.starts_with(pr)))
+        .find(|root| {
+            let manifest = read_under(root, &root.join("package.json"))
+                .ok()
+                .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+            let Some(manifest) = manifest else {
+                return false;
+            };
+            let workspaces = &manifest["workspaces"];
+            let patterns = workspaces
+                .as_array()
+                .or_else(|| workspaces["packages"].as_array());
+            let Some(relative) = app.strip_prefix(root).ok() else {
+                return false;
+            };
+            let options = glob::MatchOptions {
+                require_literal_separator: true,
+                ..Default::default()
+            };
+            let mut included = false;
+            for pattern in patterns
+                .into_iter()
+                .flatten()
+                .filter_map(serde_json::Value::as_str)
             {
-                included = include;
+                let (pattern, include) = pattern
+                    .strip_prefix('!')
+                    .map_or((pattern, true), |p| (p, false));
+                let pattern = pattern
+                    .strip_prefix("./")
+                    .unwrap_or(pattern)
+                    .trim_end_matches('/');
+                if glob::Pattern::new(pattern)
+                    .is_ok_and(|pat| pat.matches_path_with(relative, options))
+                {
+                    included = include;
+                }
             }
-        }
-        included
-    })
+            included
+        })
 }
 
 fn package_boundary<'a>(
@@ -489,6 +510,11 @@ fn package(
             format!("{name}/package.json: {e}"),
         )
     })?;
+    if let Some(pr) = crate::workspace_policy::active_root() {
+        if !manifest.starts_with(&pr) {
+            return Err(outside(spec));
+        }
+    }
     if boundary.is_some_and(|bound| !manifest.starts_with(bound)) {
         let linked = specified.as_ref().and_then(|(at, version)| {
             let path = version.as_str()?.strip_prefix("file:")?;
@@ -598,7 +624,7 @@ pub(crate) struct PackageDesign {
 
 pub(crate) fn package_design(root: &Path, manifest: &Path) -> Option<PackageDesign> {
     let json: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(manifest).ok()?).ok()?;
+        serde_json::from_str(&crate::workspace_policy::read_for_diagnostics(manifest)?).ok()?;
     let name = json["name"].as_str()?.to_owned();
     if let Some(named) = json["forma"].as_str() {
         return Some(PackageDesign {

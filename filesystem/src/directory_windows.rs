@@ -244,6 +244,20 @@ impl Directory {
         }
         Ok(Some(bytes))
     }
+    /// Reads a regular file via this directory handle, failing closed if it exceeds `max_bytes`
+    /// without allocating more than `max_bytes + 1` bytes (`LLP 1238.001` D3).
+    pub fn read_bounded(&self, leaf: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
+        let file = self.file(leaf, libc::O_RDONLY)?;
+        let limit = (max_bytes as u64).saturating_add(1);
+        let mut bytes = Vec::new();
+        file.take(limit).read_to_end(&mut bytes)?;
+        if bytes.len() > max_bytes {
+            return Err(refuse(format!(
+                "file `{leaf}` exceeds {max_bytes}-byte read limit"
+            )));
+        }
+        Ok(bytes)
+    }
     pub fn kind(&self, leaf: &str) -> io::Result<Kind> {
         let file = open(&self.0, leaf, FILE_READ_ATTRIBUTES, FILE_OPEN, false)?;
         let info = file.metadata()?;
@@ -255,13 +269,21 @@ impl Directory {
         })
     }
     pub fn names(&self) -> io::Result<Vec<String>> {
+        let (names, _) = self.names_bounded(usize::MAX)?;
+        Ok(names)
+    }
+
+    /// Enumerates up to `limit` direct child names via the retained directory handle,
+    /// stopping immediately once `limit` entries are collected (`LLP 1238.001` D3).
+    pub fn names_bounded(&self, limit: usize) -> io::Result<(Vec<String>, bool)> {
         // An empty NT relative name reopens the owned object, creating an
         // independent enumeration cursor without looking up its old pathname.
         let cursor = open_encoded(&self.0, Vec::new(), FILE_LIST_DIRECTORY, FILE_OPEN, true)?;
         let mut storage = vec![0u64; 8192];
         let mut names = Vec::new();
+        let mut truncated = false;
         let mut class = FileIdBothDirectoryRestartInfo;
-        loop {
+        'outer: loop {
             // SAFETY: storage is aligned and holds 65536 writable bytes.
             if unsafe {
                 GetFileInformationByHandleEx(
@@ -303,6 +325,10 @@ impl Directory {
                 let leaf = String::from_utf16(units).map_err(|_| refuse("non-Unicode filename"))?;
                 if leaf != "." && leaf != ".." {
                     name(&leaf)?;
+                    if names.len() >= limit {
+                        truncated = true;
+                        break 'outer;
+                    }
                     names.push(leaf);
                 }
                 if entry.NextEntryOffset == 0 {
@@ -316,7 +342,7 @@ impl Directory {
             }
         }
         names.sort();
-        Ok(names)
+        Ok((names, truncated))
     }
     pub fn unlink(&self, leaf: &str) -> io::Result<()> {
         let file = open(&self.0, leaf, DELETE, FILE_OPEN, false)?;

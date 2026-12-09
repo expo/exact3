@@ -20,22 +20,23 @@ pub use collection::{
     compile_path_collection_mapped, compile_path_ported, compile_path_ported_for_target,
     CompiledCollection, PortCompiled,
 };
-
 mod activities;
 /// Build-time agent capability manifest and platform projections (LLP 1213.001).
 pub mod agent_manifest;
 mod assert_scenarios;
 /// Multi-file check and machine-applicable `exact_diag::Fix` edit harvesting (`LLP 1223.003` D2).
 pub mod edits;
+pub mod workspace_policy;
 pub use edits::{
-    check_and_fix_path, check_path, check_path_source, CheckDiagnostic, CheckReport, DiagnosticFix,
-    FileReplacement, FixApplicability, TextReplacement,
+    check_and_fix_path, check_path, check_path_source, check_path_source_with_policy,
+    CheckDiagnostic, CheckReport, DiagnosticFix, FileReplacement, FixApplicability,
+    TextReplacement,
 };
+pub use workspace_policy::WorkspacePolicy;
 mod excerpt;
 #[doc(hidden)]
 pub mod testing;
 pub use excerpt::{cap_diagnostics, excerpt};
-
 mod declaration;
 /// A faced tool's signature and digest (LLP 1133.023 D8).
 pub mod faces;

@@ -129,7 +129,29 @@ impl Directory {
         }
         Ok(Some(bytes))
     }
+    /// Reads a regular file via this directory handle, failing closed if it exceeds `max_bytes`
+    /// without allocating more than `max_bytes + 1` bytes (`LLP 1238.001` D3).
+    pub fn read_bounded(&self, leaf: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
+        let file = self.file(leaf, libc::O_RDONLY)?;
+        let limit = (max_bytes as u64).saturating_add(1);
+        let mut bytes = Vec::new();
+        file.take(limit).read_to_end(&mut bytes)?;
+        if bytes.len() > max_bytes {
+            return Err(refuse(format!(
+                "file `{leaf}` exceeds {max_bytes}-byte read limit"
+            )));
+        }
+        Ok(bytes)
+    }
     pub fn names(&self) -> io::Result<Vec<String>> {
+        let (names, _) = self.names_bounded(usize::MAX)?;
+        Ok(names)
+    }
+
+    /// Enumerates up to `limit` direct child names via the retained directory handle,
+    /// stopping `readdir` immediately once `limit` entries are collected (`LLP 1238.001` D3).
+    /// Returns `(sorted_names, truncated)`.
+    pub fn names_bounded(&self, limit: usize) -> io::Result<(Vec<String>, bool)> {
         let fd = open(&self.0, ".", libc::O_RDONLY | libc::O_DIRECTORY)?.into_raw_fd();
         // SAFETY: dup creates a new fd; fdopendir assumes its ownership.
         let stream = unsafe { libc::fdopendir(fd) };
@@ -145,6 +167,7 @@ impl Directory {
         }
         let entries = Entries(stream);
         let mut names = Vec::new();
+        let mut truncated = false;
         loop {
             // SAFETY: stream is owned and each name is copied before readdir advances.
             #[cfg(target_vendor = "apple")]
@@ -166,11 +189,15 @@ impl Directory {
                 .to_str()
                 .map_err(|_| refuse("non-UTF8 filename"))?;
             if leaf != "." && leaf != ".." {
+                if names.len() >= limit {
+                    truncated = true;
+                    break;
+                }
                 names.push(leaf.to_owned());
             }
         }
         names.sort();
-        Ok(names)
+        Ok((names, truncated))
     }
     pub fn kind(&self, leaf: &str) -> io::Result<Kind> {
         let leaf = name(leaf)?;
@@ -327,5 +354,37 @@ impl Directory {
         })();
         let _ = self.unlink(&temp);
         result
+    }
+}
+
+#[cfg(test)]
+mod bounded_tests {
+    use super::*;
+
+    #[test]
+    fn names_bounded_stops_early_and_flags_truncation() {
+        let base = std::env::temp_dir().join(format!("exact-fs-bounded-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        for name in [
+            "a.contract",
+            "b.contract",
+            "c.contract",
+            "d.contract",
+            "e.contract",
+        ] {
+            std::fs::write(base.join(name), "view\n").unwrap();
+        }
+        let dir = Directory::root(base.to_str().unwrap(), false).unwrap();
+        let (bounded, truncated) = dir.names_bounded(3).unwrap();
+        assert_eq!(bounded.len(), 3);
+        assert!(truncated, "limit 3 on 5 files must flag truncated");
+        let (all, truncated_all) = dir.names_bounded(10).unwrap();
+        assert_eq!(all.len(), 5);
+        assert!(
+            !truncated_all,
+            "limit 10 on 5 files must not flag truncated"
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -50,6 +50,7 @@ interface = "agent/mcp/src/lib.rs"
 ceiling = 1600
 grow = [
   [1070, "Add verified approval diffs, isolated commit audits, session budgets, cursor-safe queries, exact://context validation, field redaction, and standalone manifest runner (LLP 1216.000/001/002)."],
+  [591, "Add separated offline DevPreflightSession MCP surface, exact-agent-mcp dev-preflight subcommand, and 6 end-to-end containment/budget/normalization integration tests (LLP 1238.001 D1-D4)."],
 ]
 
 [[piece]]
