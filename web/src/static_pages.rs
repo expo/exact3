@@ -67,7 +67,7 @@ pub(crate) fn is_scalar_session(plan: &Plan) -> bool {
 /// arms/Markdown stay out of interactive sibling bundles (`LLP 1235` D3/D4).
 pub(crate) fn live_route_arms(
     plan: &Plan,
-    runner: &exact_runner::Runner<()>,
+    runner: &exact_core_engine::DevStyleSnapshot,
     live_page: bool,
     development: bool,
 ) -> Option<std::collections::BTreeMap<u32, usize>> {

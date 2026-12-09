@@ -386,6 +386,7 @@ pub struct DevStyleSnapshot {
     collections: HashMap<ViewId, SsrCollection>,
     active_regions: BTreeSet<(RegionsId, usize, Option<ComponentUsesId>)>,
     viewport_dark: bool,
+    journal: Vec<String>,
     eval: EvalState,
 }
 
@@ -551,6 +552,11 @@ impl DevStyleSnapshot {
     /// Active `(RegionsId, arm_index, Option<ComponentUsesId>)` regions in this snapshot.
     pub fn active_regions(&self) -> &BTreeSet<(RegionsId, usize, Option<ComponentUsesId>)> {
         &self.active_regions
+    }
+
+    /// Binding evaluation traps recorded while building this snapshot.
+    pub fn journal(&self) -> impl Iterator<Item = &str> {
+        self.journal.iter().map(String::as_str)
     }
 
     /// Root slot value by authored name.
@@ -901,6 +907,7 @@ where
             tuples,
             collections,
             active_regions,
+            journal,
             ..
         } = builder;
 
@@ -915,6 +922,7 @@ where
             collections,
             active_regions,
             viewport_dark: false,
+            journal,
             eval,
         })
     }
@@ -995,6 +1003,7 @@ pub fn project_static_snapshot_at(
         tuples,
         collections,
         active_regions,
+        journal,
         ..
     } = builder;
     Ok(DevStyleSnapshot {
@@ -1008,6 +1017,7 @@ pub fn project_static_snapshot_at(
         collections,
         active_regions,
         viewport_dark: false,
+        journal,
         eval,
     })
 }

@@ -32,7 +32,10 @@ pub(crate) fn uses_ink(plan: &Plan, site: usize) -> bool {
     }
 }
 
-pub(crate) fn live(plan: &Plan, runner: &exact_runner::Runner<()>) -> (bool, BTreeSet<NodesId>) {
+pub(crate) fn live(
+    plan: &Plan,
+    runner: &exact_core_engine::DevStyleSnapshot,
+) -> (bool, BTreeSet<NodesId>) {
     if !plan.bindings.iter().any(|binding| {
         binding.kind == BindingKind::Prop && binding.id == PropId::Destructive as u16
     }) {

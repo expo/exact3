@@ -356,7 +356,7 @@ pub(crate) fn selected(plan: &exact_plan::Plan) -> bool {
 
 pub(crate) fn document_sheet(
     plan: &Plan,
-    runner: &exact_runner::Runner<()>,
+    runner: &exact_core_engine::DevStyleSnapshot,
     changes_route: bool,
 ) -> String {
     let mut document = Plan::new(plan);

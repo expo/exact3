@@ -1,7 +1,8 @@
 use crate::{census::Census, plan::Plan, projection::props};
 use exact_kernel::{NodeRef, PropId};
 use exact_plan::{Opcode, StrId};
-use exact_runner::{Runner, Value};
+use exact_core_engine::DevStyleSnapshot;
+use exact_plan::Value;
 
 const SPLIT_MINIMUM_PX: u16 = 900;
 
@@ -93,7 +94,7 @@ pub(crate) fn unwitnessed(
         while let Some(id) = nodes.pop() {
             let node = runner.kernel().node(id).expect("a mounted node");
             nodes.extend(node.child_nodes().map(|child| child.id));
-            if let Some((site, _)) = runner.site_of(id) {
+            if let Some(site) = runner.view_site(id) {
                 let site = site.0 as usize;
                 if missing.contains(&site) {
                     if !stack_root(&node, &runner) {
@@ -273,7 +274,7 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
     style
 }
 
-fn selected_stack<'a>(plan: &Plan, runner: &'a Runner<()>) -> Option<&'a [Value]> {
+fn selected_stack<'a>(plan: &Plan, runner: &'a DevStyleSnapshot) -> Option<&'a [Value]> {
     let slot = plan.slot(plan.router?);
     let Value::Record(router) = runner.slot(plan.str(slot.name))? else {
         return None;
@@ -313,7 +314,7 @@ fn visit_route_name(value: &Value) -> Option<&str> {
 /// Returns `(Some((width, min_width)) if this visit is a split list column, col_index)`.
 pub(crate) fn cold_decl_split_info(
     plan: &Plan,
-    runner: &Runner<()>,
+    runner: &DevStyleSnapshot,
     key: &str,
 ) -> Option<(Option<(u32, u32)>, usize)> {
     if plan.route_splits.is_empty() {
@@ -366,11 +367,11 @@ pub(crate) fn cold_decl_split_info(
     None
 }
 
-pub(crate) fn cold_root(plan: &Plan, runner: &Runner<()>) -> Option<String> {
+pub(crate) fn cold_root(plan: &Plan, runner: &DevStyleSnapshot) -> Option<String> {
     visit_key(selected_stack(plan, runner)?.first()?)
 }
 
-pub(crate) fn cold_modal(plan: &Plan, node: &NodeRef<'_>, runner: &Runner<()>) -> bool {
+pub(crate) fn cold_modal(plan: &Plan, node: &NodeRef<'_>, runner: &DevStyleSnapshot) -> bool {
     let Some(stack) = selected_stack(plan, runner) else {
         return false;
     };
@@ -388,7 +389,7 @@ pub(crate) fn cold_modal(plan: &Plan, node: &NodeRef<'_>, runner: &Runner<()>) -
         })
 }
 
-pub(crate) fn stack_root(node: &NodeRef<'_>, runner: &Runner<()>) -> bool {
+pub(crate) fn stack_root(node: &NodeRef<'_>, runner: &DevStyleSnapshot) -> bool {
     node.props
         .str(PropId::NavigationKey)
         .and_then(|key| key.parse().ok())

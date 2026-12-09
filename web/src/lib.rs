@@ -996,7 +996,7 @@ fn prepare_inner(
                     if snapshot_data {
                         admission::snapshot_data(&plan, &runner, url, map, &app)?;
                     }
-                    snapshot.settle(&mut runner, census)?;
+                    runner = snapshot.settle(&plan, url, census)?;
                     if snapshot_data && options.development {
                         for id in 0..plan.resources.len() {
                             census.record(format!("resource {id}"), "build");

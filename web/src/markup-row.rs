@@ -4,7 +4,7 @@ use crate::{census::Census, expr::Scope, plan::Plan};
 use contract_syntax::{Component, Expr, File, Node, Span};
 use exact_plan::bytecode::{instructions, Instruction};
 use exact_plan::{ArmsId, BindingsRow, Code, NodesId, Opcode, RegionKind, RegionsId, Value};
-use exact_runner::Runner;
+use exact_core_engine::DevStyleSnapshot;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -365,7 +365,7 @@ fn field<'a>(mut value: &'a Value, fields: &[usize]) -> Result<&'a Value, String
 impl Bake {
     pub(crate) fn prepare(
         plan: &Plan,
-        runner: &Runner<()>,
+        runner: &DevStyleSnapshot,
         readers: Readers,
     ) -> Result<Self, String> {
         let mut baked = Self {
@@ -377,7 +377,7 @@ impl Bake {
             let value = runner
                 .derive(plan.str(name))
                 .ok_or("Row Markdown needs its baked value")?;
-            let Value::List(items) = field(value, &list)? else {
+            let Value::List(items) = field(&value, &list)? else {
                 return Err("Row Markdown needs its declared list".into());
             };
             let mut rows = Vec::with_capacity(items.len());

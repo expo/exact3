@@ -2,10 +2,10 @@ use crate::{
     diagnostic::{refusal, STATIC},
     provenance,
 };
+use exact_core_engine::{project_static_snapshot_at, DevStyleSnapshot, SsrInstanceStep};
 use exact_diag::{Diagnostic, Range};
-use exact_kernel::{Kernel, NodeRef, NodeType, PropId, StyleId};
+use exact_kernel::{NodeRef, NodeType, PropId, StyleId};
 use exact_plan::{ArmsId, NodesId};
-use exact_runner::Runner;
 use std::{collections::BTreeMap, path::Path};
 #[cfg(test)]
 #[path = "length_writer_tests.rs"]
@@ -254,7 +254,7 @@ fn pattern_key_is_stable(plan: &crate::plan::Plan, site: NodesId) -> bool {
 
 #[cfg(test)]
 pub(crate) fn project(
-    runner: &Runner<()>,
+    runner: &DevStyleSnapshot,
     map: &contract::SourceMap,
     app: &Path,
     routes: &[(String, String)],
@@ -275,7 +275,7 @@ pub(crate) fn project(
 
 pub(crate) fn project_plan<'p>(
     mut plan: crate::plan::Plan<'p>,
-    runner: &'p Runner<()>,
+    runner: &'p DevStyleSnapshot,
     map: &'p contract::SourceMap,
     app: &Path,
     routes: &[(String, String)],
@@ -399,7 +399,7 @@ pub(crate) fn project_plan<'p>(
             .filter(|_| (covers || split) && node.props.str(PropId::NavigationBack).is_some())
         {
             Some(key) if context.census.pattern_cover => {
-                let site = runner.site_of(node.id).map(|(site, _)| site);
+                let site = runner.view_site(node.id);
                 if site.is_some_and(|site| pattern_key_is_stable(plan, site)) {
                     ColdOutlet::Known(key)
                 } else {
@@ -506,23 +506,26 @@ pub(crate) fn project_plan<'p>(
 
 fn painted_viewport_reads(
     plan: &crate::plan::Plan,
-    runner: &Runner<()>,
+    runner: &DevStyleSnapshot,
 ) -> Result<exact_plan_analysis::viewport_reads::Reads, String> {
-    use exact_runner::instance::InstanceStep;
     use std::collections::BTreeSet;
 
     let mut sites = BTreeSet::new();
     let mut arms = BTreeSet::new();
-    for (_, site, path) in runner.sites_all() {
+    for (_, site, path) in runner.view_sites_all() {
         sites.insert(site);
         arms.extend(path.into_iter().filter_map(|step| match step {
-            InstanceStep::Row { region, .. } => plan.region(region).arms.iter().next(),
-            InstanceStep::Arm { region, arm } => {
+            SsrInstanceStep::Row { region, .. } => plan.region(region).arms.iter().next(),
+            SsrInstanceStep::Arm { region, arm } => {
                 arm.and_then(|index| plan.region(region).arms.iter().nth(index))
             }
         }));
     }
-    viewport_empty_arms(plan, runner, &sites, &mut arms)?;
+    for &(region, idx, _) in runner.active_regions() {
+        if let Some(arm) = plan.region(region).arms.iter().nth(idx) {
+            arms.insert(arm);
+        }
+    }
     let mut codes = Vec::new();
     let mut handlers = Vec::new();
     for site in &sites {
@@ -580,87 +583,18 @@ fn viewport_inputs(plan: &crate::plan::Plan, codes: &mut Vec<exact_plan::Code>) 
     }
 }
 
-fn viewport_empty_arms(
+fn mounted_live_shadow(
+    node: NodeRef<'_>,
+    runner: &DevStyleSnapshot,
     plan: &crate::plan::Plan,
-    runner: &Runner<()>,
-    sites: &std::collections::BTreeSet<NodesId>,
-    active: &mut std::collections::BTreeSet<ArmsId>,
-) -> Result<(), String> {
-    use exact_plan::NodesRow;
-    use exact_plan_analysis::viewport::FIELDS;
-    use exact_plan_analysis::viewport_reads::Reads;
-    use std::collections::BTreeSet;
-
-    let reads_viewport = |code| {
-        let mut codes = vec![code];
-        viewport_inputs(plan, &mut codes);
-        let reads = Reads::of_codes(plan, &codes, &[]);
-        FIELDS.iter().any(|name| reads.reads(name))
-    };
-    let mut missing = BTreeSet::new();
-    for region in &plan.regions {
-        if region.parent.is_some_and(|site| !sites.contains(&site)) {
-            continue;
-        }
-        if let Some(arm) = region.arm.filter(|arm| !active.contains(arm)) {
-            if reads_viewport(region.subject) || reads_viewport(region.key) {
-                missing.insert(arm);
-            }
-        }
-        if region.kind == exact_plan::RegionKind::Each && reads_viewport(region.key) {
-            missing.extend(region.arms.iter().filter(|arm| !active.contains(arm)));
-        }
-    }
-    if missing.is_empty() {
-        return Ok(());
-    }
-
-    // A settled arm can contain only regions, leaving no view whose path names it.
-    // Give each such arm a site in a detached copy, using the runner's own scopes.
-    let mut probe = plan.copy_program();
-    let first = probe.nodes.len();
-    for &arm in &missing {
-        probe.nodes.to_mut().push(NodesRow {
-            node_type: NodeType::Text as u8,
-            parent: None,
-            arm: Some(arm),
-            order: u32::MAX,
-            bindings: Default::default(),
-            handlers: Default::default(),
-            surface: None,
-        });
-    }
-    let carried = runner.carry();
-    let location = carried
-        .router
-        .as_ref()
-        .and_then(|(_, router)| exact_route::top(router))
-        .map_or_else(|| "/".to_owned(), |entry| entry.location());
-    let probe = Runner::boot_carrying(
-        probe,
-        (),
-        Kernel::detached(),
-        &carried,
-        runner.viewport(),
-        &location,
-    )
-    .map_err(|error| format!("Cannot settle viewport membership for first paint: {error:?}"))?;
-    active.extend(probe.sites_all().into_iter().filter_map(|(_, site, _)| {
-        (site.0 as usize >= first)
-            .then(|| probe.plan().node(site).arm)
-            .flatten()
-    }));
-    Ok(())
-}
-
-fn mounted_live_shadow(node: NodeRef<'_>, runner: &Runner<()>, plan: &crate::plan::Plan) -> bool {
+) -> bool {
     if node.node_type == NodeType::Head
         || node.node_type == NodeType::List && node.props.bool(PropId::Virtualized) == Some(true)
     {
         // The live projection omits head nodes and substitutes a window mount for the list.
         return false;
     }
-    runner.site_of(node.id).is_some_and(|(site, _)| {
+    runner.view_site(node.id).is_some_and(|site| {
         plan.node(site)
             .bindings
             .iter()
@@ -673,7 +607,7 @@ fn mounted_live_shadow(node: NodeRef<'_>, runner: &Runner<()>, plan: &crate::pla
 fn emit(
     node: NodeRef<'_>,
     path: &str,
-    runner: &Runner<()>,
+    runner: &DevStyleSnapshot,
     page: &mut Page,
     context: &mut Context<'_>,
     collect_links: bool,
@@ -690,7 +624,7 @@ fn emit(
     ) {
         Ok(()) => Ok(()),
         Err(d) => {
-            if let Some((site, _)) = runner.site_of(node.id) {
+            if let Some(site) = runner.view_site(node.id) {
                 let site = site.0;
                 let message = d
                     .message
@@ -701,7 +635,7 @@ fn emit(
                 let parent =
                     |node: &NodeRef<'_>| node.parent.and_then(|id| runner.kernel().node(id));
                 let site = std::iter::successors(parent(&node), parent)
-                    .find_map(|ancestor| runner.site_of(ancestor.id).map(|(site, _)| site));
+                    .find_map(|ancestor| runner.view_site(ancestor.id));
                 context.census.refuse_unmapped_node(site, *d);
             }
             for (index, child) in node.child_nodes().enumerate() {
@@ -723,7 +657,7 @@ fn emit(
 fn emit_checked(
     node: NodeRef<'_>,
     path: &str,
-    runner: &Runner<()>,
+    runner: &DevStyleSnapshot,
     page: &mut Page,
     context: &mut Context<'_>,
     mut collect_links: bool,
@@ -742,20 +676,17 @@ fn emit_checked(
         outlet,
         ids,
     } = context;
-    let site = runner
-        .site_of(node.id)
-        .ok_or_else(|| {
-            if node.props.str(PropId::ListItemKey).is_some() {
-                refusal(
-                    STATIC,
-                    "A windowed list row needs its live web projection",
-                    "Remove virtualized=true to render this as an ordinary list",
-                )
-            } else {
-                unsupported("A node lacks its plan site")
-            }
-        })?
-        .0;
+    let site = runner.view_site(node.id).ok_or_else(|| {
+        if node.props.str(PropId::ListItemKey).is_some() {
+            refusal(
+                STATIC,
+                "A windowed list row needs its live web projection",
+                "Remove virtualized=true to render this as an ordinary list",
+            )
+        } else {
+            unsupported("A node lacks its plan site")
+        }
+    })?;
     if node.is_root {
         page.root_height |= styles::root_value(node.style);
     }
@@ -927,7 +858,7 @@ fn emit_checked(
         String::new()
     } + if pressable { " type=\"button\"" } else { "" };
     if *live && crate::mode::has_pin(plan, site) && crate::mode::folded(plan, site).is_none() {
-        let tuple = crate::mode::words(plan, runner.tuple_at(node.id)).join(" ");
+        let tuple = crate::mode::words(plan, runner.view_tuple_at(node.id)).join(" ");
         attrs.push_str(&format!(" data-exact-mode=\"{}\"", escape(&tuple)));
     }
     if crate::height_drag::target(plan, site) {
@@ -969,8 +900,8 @@ fn emit_checked(
             let key = child.props.str(PropId::NavigationKey);
             key.is_some()
                 && runner
-                    .site_of(child.id)
-                    .is_some_and(|(site, _)| !outlet.covers(plan, site, key, census.pattern_cover))
+                    .view_site(child.id)
+                    .is_some_and(|site| !outlet.covers(plan, site, key, census.pattern_cover))
         });
         attrs.push_str(if top {
             " data-route-top=\"true\""
@@ -1322,11 +1253,11 @@ fn emit_checked(
                 .node(row.root)
                 .ok_or_else(|| unsupported("A baked row needs its authored root"))?;
             let item = runner
-                .site_of(child.id)
+                .view_site_path(child.id)
                 .and_then(|(_, path)| {
                     path.into_iter().rev().find_map(|step| match step {
-                        exact_runner::instance::InstanceStep::Row { key, .. } => Some(key),
-                        exact_runner::instance::InstanceStep::Arm { .. } => None,
+                        SsrInstanceStep::Row { key, .. } => Some(key),
+                        SsrInstanceStep::Arm { .. } => None,
                     })
                 })
                 .ok_or_else(|| unsupported("A baked row needs its item key"))?;
@@ -1414,7 +1345,7 @@ fn styles(
     site: u32,
     plan: &crate::plan::Plan,
     census: &mut crate::census::Census,
-    mode_runner: Option<&Runner<()>>,
+    mode_runner: Option<&DevStyleSnapshot>,
 ) -> Result<String, String> {
     let mut css =
         nodes::default_css(node.node_type, node.style.mask.has(StyleId::OverflowY)).to_owned();
@@ -1436,9 +1367,9 @@ fn styles(
             census.record(key, "markup");
             continue;
         }
-        let token = mode_runner.and_then(|runner| runner.row_token(node.id, id));
+        let token = mode_runner.and_then(|runner| runner.view_row_token(node.id, id));
         let binding = || crate::mode::style(plan, &plan.node(exact_plan::NodesId(site)), id);
-        let declaration = if let Some(((_, value, _, _), binding)) =
+        let declaration = if let Some(((_, value), binding)) =
             token.and_then(|token| Some((token, binding()?)))
         {
             let tuples = (0..exact_plan_kernel_helpers::bridge::tuples(plan)).collect();
@@ -1472,15 +1403,12 @@ fn styles(
     Ok(css)
 }
 
-pub(crate) fn boot(plan: exact_plan::Plan, route: &str) -> Result<Runner<()>, Box<Diagnostic>> {
-    Runner::boot(
-        plan,
-        (),
-        Kernel::with_monospace(),
-        Default::default(),
-        route,
-    )
-    .map_err(|e| unsupported(format!("Static settlement failed: {e:?}")).into())
+pub(crate) fn boot(
+    plan: exact_plan::Plan,
+    route: &str,
+) -> Result<DevStyleSnapshot, Box<Diagnostic>> {
+    project_static_snapshot_at(&plan, route, None, &[])
+        .map_err(|e| unsupported(format!("Static settlement failed: {e}")).into())
 }
 
 pub(crate) fn heading_tag(props: &exact_kernel::PropList) -> Result<Option<String>, String> {

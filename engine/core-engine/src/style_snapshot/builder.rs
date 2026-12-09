@@ -12,6 +12,7 @@ pub(super) struct Builder<'a> {
     pub(super) active_regions: BTreeSet<(RegionsId, usize, Option<ComponentUsesId>)>,
     pub(super) row_keys: HashMap<ViewId, Vec<String>>,
     pub(super) roots: Vec<ViewId>,
+    pub(super) journal: Vec<String>,
 }
 
 impl<'a> Builder<'a> {
@@ -28,6 +29,7 @@ impl<'a> Builder<'a> {
             active_regions: BTreeSet::new(),
             row_keys: HashMap::new(),
             roots: Vec::new(),
+            journal: Vec::new(),
         }
     }
 
@@ -286,8 +288,13 @@ impl<'a> Builder<'a> {
 
         for b_id in row.bindings.iter() {
             let b = self.plan.binding(b_id);
-            let Ok(val) = self.eval.eval_in(self.plan, b.expr, frames) else {
-                continue;
+            let val = match self.eval.eval_in(self.plan, b.expr, frames) {
+                Ok(val) => val,
+                Err(err) => {
+                    self.journal
+                        .push(format!("binding {} trapped: {err}", b_id.0));
+                    continue;
+                }
             };
             match b.kind {
                 BindingKind::Prop => {

@@ -2,7 +2,7 @@
 use crate::{active, mutation, plan::Plan, regions, resource::quote, resource::sources};
 use exact_plan::launch_set::{Launch as Term, LaunchSet};
 use exact_plan::{RenderPolicy, TypeKind, Value};
-use exact_runner::Runner;
+use exact_core_engine::DevStyleSnapshot;
 use std::collections::BTreeSet;
 
 pub(crate) fn attach_launch(startup: bool) -> String {
@@ -25,7 +25,7 @@ pub(crate) struct Launch {
 /// Whether a resource may ask at the top route: one whose gate is not false there, a launch
 /// row's or a refused resource's, or a refused resource whose gate the set could not read.
 /// A gate is decided as the launch script decides it (`decide`).
-pub(crate) fn initial_read(plan: &Plan, runner: &Runner<()>, set: &LaunchSet) -> bool {
+pub(crate) fn initial_read(plan: &Plan, runner: &DevStyleSnapshot, set: &LaunchSet) -> bool {
     if plan.resources.is_empty() || !super::stateful(plan) {
         return false;
     }
@@ -46,7 +46,7 @@ pub(crate) fn initial_read(plan: &Plan, runner: &Runner<()>, set: &LaunchSet) ->
 /// the URL, and none when it sends no row (LLP 1162.000 D4).
 pub(crate) fn document(
     plan: &Plan,
-    runner: &Runner<()>,
+    runner: &DevStyleSnapshot,
     set: &LaunchSet,
 ) -> Result<Launch, String> {
     // The paired lab check publishes the same fixture through the ordinary request path.
