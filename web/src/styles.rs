@@ -478,27 +478,21 @@ pub(crate) fn value(
     printer: Printer,
     plan: &crate::plan::Plan,
 ) -> Result<String, String> {
-    use exact_kernel::style::relative::Unit;
     if !style.mask.has(id) {
         return Ok("unset".into());
     }
     if let Some((relative, value)) = style.relative.get(id) {
-        return Ok(match relative {
-            Unit::Rem => format!("{value}rem"),
-            Unit::Em => format!("{value}em"),
-            Unit::Viewport(unit) => format!("{value}{}", unit.name()),
-            Unit::TextStyle(_) => {
-                let medium = exact_kernel::style::relative::MEDIUM;
-                let rem = relative.px(value, medium, medium, 1., &Default::default()) / medium;
-                format!("{rem}rem")
-            }
-            _ => return Err(format!("relative style {} projection", id.name())),
-        });
+        let mut out = String::new();
+        return if exact_kernel::style::css::relative_into(&mut out, relative, value, None) {
+            Ok(out)
+        } else {
+            Err(format!("relative style {} projection", id.name()))
+        };
     }
     let refused = || format!("style {} value projection", id.name());
     Ok(match (printer, style.get(id)) {
         (Printer::Keyword, RowValue::Enum(keyword)) if id == StyleId::TextBoxEdge => {
-            keyword.replace('-', " ")
+            exact_kernel::style::css::text_box_edge(keyword).into()
         }
         (Printer::Keyword | Printer::Color | Printer::Number, RowValue::Enum(keyword)) => {
             keyword.into()
@@ -518,37 +512,15 @@ pub(crate) fn value(
         (Printer::Percent, RowValue::Number(n)) => format!("{n}%"),
         (Printer::Clamp, RowValue::Number(0.)) => "none".into(),
         (Printer::Clamp, RowValue::Number(n)) => format!("{n}"),
-        (Printer::Length, RowValue::Dimension(dimension)) => match dimension {
-            Dimension::Auto => "auto".into(),
-            Dimension::Points(n) => format!("{n}px"),
-            Dimension::Percent(n) => format!("{n}%"),
-            Dimension::Calc(percent, points) => format!(
-                "calc({percent}% {} {}px)",
-                if points < 0.0 { "-" } else { "+" },
-                points.abs()
-            ),
-            Dimension::Viewport(unit, n) => format!("{n}{}", unit.name()),
-            Dimension::Env(edge, plus) | Dimension::Region(_, edge, plus) => {
-                let value = format!("env(safe-area-inset-{})", edge.name());
-                if plus == 0.0 {
-                    value
-                } else if plus < 0.0 {
-                    format!("calc({value} - {}px)", plus.abs())
-                } else {
-                    format!("calc({value} + {plus}px)")
-                }
-            }
-            Dimension::Segment(var, x, y, plus) => {
-                let mut css = String::new();
-                exact_kernel::style::env::css(var, x, y, plus, &mut css);
+        (Printer::Length, RowValue::Dimension(dimension)) => {
+            let mut css = String::new();
+            exact_kernel::style::css::dimension_into(&mut css, &dimension);
+            if matches!(dimension, Dimension::Compare(_)) {
+                comparison_css(plan, id, css)?
+            } else {
                 css
             }
-            Dimension::Compare(calculation) => {
-                let mut css = String::new();
-                exact_kernel::style::env::browser_css(calculation, &mut css);
-                comparison_css(plan, id, css)?
-            }
-        },
+        }
         (Printer::LineHeight, RowValue::LineHeight(line)) => line.css(),
         (Printer::Bits, RowValue::Number(bits)) => bits_text(id, bits).ok_or_else(refused)?,
         (Printer::Text, RowValue::BoxShadow(v)) => {

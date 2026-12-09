@@ -697,7 +697,7 @@ pub(crate) fn stateful(plan: &Plan) -> bool {
 pub(crate) fn admit(plan: &Plan) -> Result<(), Box<exact_diag::Diagnostic>> {
     if scalar_session(plan)
         && plan.handlers.iter().any(|h| {
-            exact_runner::vm::instructions(plan.code(plan.action(h.action).body))
+            exact_plan::bytecode::instructions(plan.code(plan.action(h.action).body))
                 .any(|i| i.is_ok_and(|i| i.op == exact_plan::Opcode::Refresh))
         })
     {
@@ -1072,7 +1072,7 @@ pub(crate) fn session(
         if back && replace && select && reset && authored_shorten && saved_router && router_store {
             return;
         }
-        let instructions = exact_runner::vm::instructions(plan.code(code))
+        let instructions = exact_plan::bytecode::instructions(plan.code(code))
             .flatten()
             .collect::<Vec<_>>();
         for op in &instructions {
@@ -1233,7 +1233,7 @@ pub(crate) fn entry_frame(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     node.bindings.iter().map(|b| plan.binding(b)).any(|b| {
         b.kind == exact_plan::BindingKind::Prop
             && b.id == exact_kernel::PropId::NavigationKey as u16
-            && exact_runner::vm::instructions(plan.code(b.expr))
+            && exact_plan::bytecode::instructions(plan.code(b.expr))
                 .any(|i| i.is_ok_and(|i| i.op == exact_plan::Opcode::LoadItem && i.args[0] == 0))
     })
 }
@@ -1421,7 +1421,7 @@ fn back_or_select(plan: &Plan) -> bool {
         Stdlib::Reset as u64,
     ];
     plan.actions.iter().any(|action| {
-        exact_runner::vm::instructions(plan.code(action.body))
+        exact_plan::bytecode::instructions(plan.code(action.body))
             .flatten()
             .any(|i| i.op == Opcode::Call && calls.contains(&i.args[0]))
     })

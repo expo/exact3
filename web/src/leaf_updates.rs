@@ -77,7 +77,7 @@ pub(crate) fn slots<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
                         )
                     }));
                 }
-                let ops = exact_runner::vm::instructions(plan.code(binding.expr))
+                let ops = exact_plan::bytecode::instructions(plan.code(binding.expr))
                     .map(Result::unwrap)
                     .collect::<Vec<_>>();
                 let body = ops

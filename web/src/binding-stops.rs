@@ -1,8 +1,8 @@
 //! Prove the finite values of a root numeric slot before printing its length.
 use crate::{expr::Scope, plan::Plan};
 use contract_syntax::{Expr, Span, Stmt, UnOp};
+use exact_plan::bytecode::instructions;
 use exact_plan::{Code, Opcode, SlotsId, TypeKind, Value};
-use exact_runner::vm::instructions;
 use serde::Deserialize;
 use std::{
     cell::OnceCell,

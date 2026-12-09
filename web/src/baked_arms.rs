@@ -1,6 +1,6 @@
 //! A boolean field of a fixed publication answer can select a view arm.
+use exact_plan::bytecode::{instructions, Instruction};
 use exact_plan::{asm::Asm, builder::PlanBuilder, Code, Opcode, Plan, RegionKind, Value};
-use exact_runner::vm::{instructions, Instruction};
 
 const GUARDS: [&str; 2] = ["#app-data-guard-false", "#app-data-guard-true"];
 

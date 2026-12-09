@@ -20,8 +20,12 @@
 //! sums its result's extent; a `Record`/`List` is `K`, a `Concat` `cc`, and
 //! the roster's string builders take their pc (budget.js).
 
+use exact_plan::bytecode::{
+    instructions, js_binary_operator, js_number_expr, stdlib_checks_string_extent,
+    stdlib_list_stepped, transitive_instructions, Instruction, MAX_LIST_STEPS, MAX_VALUE_BYTES,
+    MAX_VALUE_NODES,
+};
 use exact_plan::{Opcode, Plan, Stdlib};
-use exact_runner::vm::{instructions, Instruction};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What names a body may read, from where it is compiled.
@@ -107,36 +111,14 @@ impl Uses {
 /// The roster entries that build a string past `MAX_STRING`'s reach, and
 /// `sortBy`'s list: budget.js checks their result at the call's pc.
 fn checked(f: Stdlib) -> bool {
-    matches!(
-        f,
-        Stdlib::Join
-            | Stdlib::SortBy
-            | Stdlib::T
-            | Stdlib::EncodeURIComponent
-            | Stdlib::EncodeRouteSegment
-            | Stdlib::ReplaceAll
-            | Stdlib::ToLowerCase
-            | Stdlib::ToUpperCase
-    )
+    stdlib_checks_string_extent(f) || matches!(f, Stdlib::Join | Stdlib::SortBy)
 }
 
 /// The roster entries that take list steps on the caller's budget: `join`,
 /// and the list builders (LLP 1088 §9.1), which take its `$s` and leave
 /// their own steps in budget.js's `ST`.
 fn stepped(f: u64) -> bool {
-    [
-        Stdlib::Join,
-        Stdlib::Concat,
-        Stdlib::Slice,
-        Stdlib::Includes,
-        Stdlib::IndexOf,
-        Stdlib::Split,
-        Stdlib::Sum,
-        Stdlib::Range,
-        Stdlib::Flat,
-    ]
-    .iter()
-    .any(|&g| f == g as u64)
+    Stdlib::from_wire(f as u8).is_some_and(stdlib_list_stepped)
 }
 
 /// Whether `ins` takes list steps, so its function counts them (D1).
@@ -148,12 +130,10 @@ fn metered(ins: &[Instruction]) -> bool {
 
 /// Whether `code` reads or writes a row slot.
 pub fn touches_rows(plan: &Plan, code: &[u8]) -> bool {
-    exact_runner::vm::transitive_instructions(plan, code)
-        .flatten()
-        .any(|i| {
-            matches!(i.op, Opcode::LoadSlot | Opcode::StoreSlot)
-                && plan.slots[i.args[0] as usize].owner.is_some()
-        })
+    transitive_instructions(plan, code).flatten().any(|i| {
+        matches!(i.op, Opcode::LoadSlot | Opcode::StoreSlot)
+            && plan.slots[i.args[0] as usize].owner.is_some()
+    })
 }
 
 /// A JavaScript function expression for `code` (`() => …`, or `(p0, …) =>`
@@ -508,21 +488,21 @@ impl Translator<'_> {
                     let k = self.uses.budget("K");
                     self.push(format!("{k}([{}],{})", f.join(","), x.pc))
                 }
-                Opcode::Add => self.bin("+")?,
                 Opcode::Concat => {
                     let b = self.pop()?;
                     let a = self.pop()?;
                     let cc = self.uses.budget("cc");
                     self.push(format!("{cc}({a},{b},{})", x.pc))
                 }
-                Opcode::Sub => self.bin("-")?,
-                Opcode::Mul => self.bin("*")?,
-                Opcode::Div => self.bin("/")?,
-                Opcode::Rem => self.bin("%")?,
-                Opcode::Lt => self.bin("<")?,
-                Opcode::Le => self.bin("<=")?,
-                Opcode::Gt => self.bin(">")?,
-                Opcode::Ge => self.bin(">=")?,
+                Opcode::Add
+                | Opcode::Sub
+                | Opcode::Mul
+                | Opcode::Div
+                | Opcode::Rem
+                | Opcode::Lt
+                | Opcode::Le
+                | Opcode::Gt
+                | Opcode::Ge => self.bin(js_binary_operator(x.op).unwrap())?,
                 Opcode::Eq | Opcode::Ne => {
                     let b = self.pop()?;
                     let a = self.pop()?;
@@ -559,7 +539,7 @@ impl Translator<'_> {
                             }
                         }
                         self.out.push_str(&format!(
-                            "if(({steps}+={list}.length)>65536){t}(\"IterationLimit\",{pc});{list}={join}({list},{sep},{pc});",
+                            "if(({steps}+={list}.length)>{MAX_LIST_STEPS}){t}(\"IterationLimit\",{pc});{list}={join}({list},{sep},{pc});",
                             pc = x.pc,
                             steps = if self.shared { "$budget.s" } else { "$s" }
                         ));
@@ -823,10 +803,10 @@ impl Translator<'_> {
         // (then a part counts its own exactly); a scalar part inline.
         let kept = if map { "$k+1" } else { "$o.length" };
         let add = format!(
-            "if(typeof $v===\"string\"){{$c++;$b+=$e?{u}($v):3*$v.length}}else if(typeof $v===\"object\"&&$v!==null){{$c+={p}($v,$e);$b+={eb}}}else $c++;if($c>16777216||$b>67108864&&($e||($e=1,$b={q}($o,{kept}))>67108864)){t}(\"ValueTooLarge\",{pc})"
+            "if(typeof $v===\"string\"){{$c++;$b+=$e?{u}($v):3*$v.length}}else if(typeof $v===\"object\"&&$v!==null){{$c+={p}($v,$e);$b+={eb}}}else $c++;if($c>{MAX_VALUE_NODES}||$b>{MAX_VALUE_BYTES}&&($e||($e=1,$b={q}($o,{kept}))>{MAX_VALUE_BYTES})){t}(\"ValueTooLarge\",{pc})"
         );
         let steps = if self.shared { "$budget.s" } else { "$s" };
-        let step = format!("if(++{steps}>65536){t}(\"IterationLimit\",{pc});");
+        let step = format!("if(++{steps}>{MAX_LIST_STEPS}){t}(\"IterationLimit\",{pc});");
         let each = if map {
             format!("const $v=$f($a[$k],$k);$o[$k]=$v;{add}")
         } else {
@@ -859,17 +839,7 @@ const LONG_STRING: usize = 64;
 
 /// A number as a JavaScript literal.
 pub fn number(n: f64) -> String {
-    if n.is_nan() {
-        "NaN".into()
-    } else if n.is_infinite() {
-        if n > 0.0 { "Infinity" } else { "(-Infinity)" }.into()
-    } else if n == 0.0 && n.is_sign_negative() {
-        "(-0)".into()
-    } else if n < 0.0 {
-        format!("({n})")
-    } else {
-        format!("{n}")
-    }
+    js_number_expr(n)
 }
 
 /// Whether a translated expression is a primitive literal, so `===` is the

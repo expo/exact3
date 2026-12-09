@@ -29,7 +29,7 @@ impl Constants<'_> {
             return None;
         }
         let plan = self.plan;
-        for instruction in vm::instructions(plan.code(code)) {
+        for instruction in exact_plan::bytecode::instructions(plan.code(code)) {
             use Opcode::*;
             let instruction = instruction.ok()?;
             let id = instruction.args[0] as usize;

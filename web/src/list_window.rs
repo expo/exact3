@@ -105,7 +105,7 @@ fn fixed_pixels(value: Value) -> Option<f64> {
 fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
     use StyleId::*;
     let constant = |binding: exact_plan::BindingsRow| {
-        let mut ops = exact_runner::vm::instructions(plan.code(binding.expr));
+        let mut ops = exact_plan::bytecode::instructions(plan.code(binding.expr));
         let value = ops.next()?.ok()?;
         if ops.next()?.ok()?.op != Opcode::Return || ops.next().is_some() {
             return None;
@@ -279,7 +279,7 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
             )
             || node.bindings.iter().any(|id| {
                 let binding = plan.binding(id);
-                !exact_runner::vm::is_literal(plan, plan.code(binding.expr))
+                !exact_plan::bytecode::is_literal(plan, plan.code(binding.expr))
             })
     };
     let patch_items = changing(&row, 0) || descendants(plan, parent, row.arm, 0, &changing);
@@ -373,7 +373,7 @@ fn can_pin(plan: &Plan, node: &NodesRow) -> bool {
     }) || kind == Some(NodeType::Text)
         && !matches!(
             binding(plan, node, BindingKind::Style, StyleId::UserSelect as u16)
-                .and_then(|b| exact_runner::vm::instructions(plan.code(b.expr))
+                .and_then(|b| exact_plan::bytecode::instructions(plan.code(b.expr))
                     .next()?
                     .ok())
                 .filter(|instruction| instruction.op == Opcode::Str)

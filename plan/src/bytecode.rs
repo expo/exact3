@@ -1,7 +1,30 @@
-//! Pure `#![no_std]` plan bytecode instruction decoding (LLP 1230 D2).
+//! Pure `#![no_std]` plan bytecode instruction decoding, extent limits,
+//! and shared JS-target lowering tables (LLP 1230 D2).
+
+use alloc::collections::BTreeSet;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
 
 use crate::bytes::Reader;
-use crate::{Opcode, Operand};
+pub use crate::is_literal;
+pub use crate::strings::MAX_STRING;
+use crate::{Opcode, Operand, Plan, Stdlib};
+
+/// The most values a list, record or option the VM builds may hold, a shared
+/// one counted once per place it appears: that expanded tree is what
+/// equality, shape checks and conversions walk.
+pub const MAX_VALUE_NODES: u64 = 1 << 24;
+
+/// The most string bytes such a value may hold, counted the same way.
+pub const MAX_VALUE_BYTES: u64 = MAX_STRING as u64;
+
+/// The deepest such a value may nest: [`crate::Value::decode`]'s bound.
+pub const MAX_VALUE_DEPTH: u32 = 64;
+
+/// The most list steps one evaluation takes (LLP 1017.003 D3).
+pub const MAX_LIST_STEPS: u32 = 1 << 16;
 
 /// One decoded bytecode instruction.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -62,4 +85,171 @@ pub fn instructions(code: &[u8]) -> impl Iterator<Item = Result<Instruction, Dec
         failed = next.is_err();
         Some(next)
     })
+}
+
+/// Instructions reachable through at-read derive rows, each row scanned once.
+/// This is a dependency walk; nested offsets remain local to their bodies.
+pub fn transitive_instructions<'a>(
+    plan: &'a Plan,
+    code: &'a [u8],
+) -> impl Iterator<Item = Result<Instruction, DecodeError>> + 'a {
+    let mut bodies = vec![code];
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    while let Some(body) = bodies.pop() {
+        for i in instructions(body) {
+            if let Ok(i) = &i {
+                if i.op == Opcode::LoadDerive {
+                    if let Some(row) = plan.unsettled_body(i.args[0] as u32) {
+                        if seen.insert(i.args[0]) {
+                            bodies.push(plan.code(row.body));
+                        }
+                    }
+                }
+            }
+            out.push(i);
+        }
+    }
+    out.into_iter()
+}
+
+/// Whether `function` charges list steps on the evaluation's iteration budget
+/// (`MAX_LIST_STEPS`, LLP 1088 §9.1). Exhaustive over [`Stdlib`] so new
+/// entries must declare their budget behaviour.
+pub const fn stdlib_list_stepped(function: Stdlib) -> bool {
+    use Stdlib::*;
+    match function {
+        Join | Concat | Slice | Includes | IndexOf | Split | Sum | Range | Flat => true,
+        SortBy | EncodeRouteSegment | EncodeURIComponent | ReplaceAll | ToLowerCase
+        | ToUpperCase | T | ToFixed | FormatNumber | FormatDecimal | Map | Filter | Frame
+        | RangeFrame | Measure | ElementFromPoint | ElementsFromPoint | QuerySelectorAll | Open
+        | Push | Replace | Back | Select | Go | Reset | SharedFiles | PerformanceNow
+        | FormatTime | Length | IsEmpty | ToString | Floor | Max | Min | Stack | Top | Depth
+        | Params | SearchParam | Trim | First | At | FormatDate | StartsWith | EndsWith
+        | ParseNumber | Ceil | Round | CalendarDiff | FormatDay | Sin | Cos | Fragment => false,
+    }
+}
+
+/// Whether `function` builds a string whose UTF-8 byte length must be bounded
+/// by [`MAX_STRING`] (beyond stepped list calls like `join` and `sortBy`).
+/// Exhaustive over [`Stdlib`].
+pub const fn stdlib_checks_string_extent(function: Stdlib) -> bool {
+    use Stdlib::*;
+    match function {
+        EncodeRouteSegment | EncodeURIComponent | ReplaceAll | ToLowerCase | ToUpperCase | T => {
+            true
+        }
+        Join | Concat | Slice | Includes | IndexOf | Split | Sum | Range | Flat | SortBy
+        | ToFixed | FormatNumber | FormatDecimal | Map | Filter | Frame | RangeFrame | Measure
+        | ElementFromPoint | ElementsFromPoint | QuerySelectorAll | Open | Push | Replace
+        | Back | Select | Go | Reset | SharedFiles | PerformanceNow | FormatTime | Length
+        | IsEmpty | ToString | Floor | Max | Min | Stack | Top | Depth | Params | SearchParam
+        | Trim | First | At | FormatDate | StartsWith | EndsWith | ParseNumber | Ceil | Round
+        | CalendarDiff | FormatDay | Sin | Cos | Fragment => false,
+    }
+}
+
+/// Whether `function` returns an optional value (`Option<T>`). Exhaustive over [`Stdlib`].
+pub const fn stdlib_returns_option(function: Stdlib) -> bool {
+    use Stdlib::*;
+    match function {
+        First | At | ParseNumber | CalendarDiff | ElementFromPoint => true,
+        Join | Concat | Slice | Includes | IndexOf | Split | Sum | Range | Flat | SortBy
+        | EncodeRouteSegment | EncodeURIComponent | ReplaceAll | ToLowerCase | ToUpperCase | T
+        | ToFixed | FormatNumber | FormatDecimal | Map | Filter | Frame | RangeFrame | Measure
+        | ElementsFromPoint | QuerySelectorAll | Open | Push | Replace | Back | Select | Go
+        | Reset | SharedFiles | PerformanceNow | FormatTime | Length | IsEmpty | ToString
+        | Floor | Max | Min | Stack | Top | Depth | Params | SearchParam | Trim | FormatDate
+        | StartsWith | EndsWith | Ceil | Round | FormatDay | Sin | Cos | Fragment => false,
+    }
+}
+
+/// JavaScript infix operator for arithmetic, string concatenation, and
+/// ordered comparison opcodes.
+pub const fn js_binary_operator(op: Opcode) -> Option<&'static str> {
+    match op {
+        Opcode::Add | Opcode::Concat => Some("+"),
+        Opcode::Sub => Some("-"),
+        Opcode::Mul => Some("*"),
+        Opcode::Div => Some("/"),
+        Opcode::Rem => Some("%"),
+        Opcode::Lt => Some("<"),
+        Opcode::Le => Some("<="),
+        Opcode::Gt => Some(">"),
+        Opcode::Ge => Some(">="),
+        _ => None,
+    }
+}
+
+/// Finite `f64` as a parenthesized-when-negative JavaScript number literal,
+/// keeping a leading `-` apart from any preceding unary or binary operator.
+pub fn js_number_literal(n: f64) -> Option<String> {
+    if !n.is_finite() {
+        return None;
+    }
+    if n.is_sign_negative() {
+        Some(format!("({n})"))
+    } else {
+        Some(format!("{n}"))
+    }
+}
+
+/// Any `f64` (including `NaN`, `Infinity`, and `-Infinity`) as a JavaScript
+/// expression.
+pub fn js_number_expr(n: f64) -> String {
+    if let Some(literal) = js_number_literal(n) {
+        return literal;
+    }
+    if n.is_nan() {
+        String::from("NaN")
+    } else if n > 0.0 {
+        String::from("Infinity")
+    } else {
+        String::from("(-Infinity)")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::asm::Asm;
+    use crate::builder::PlanBuilder;
+
+    #[test]
+    fn js_number_formatting_handles_signed_zero_and_non_finite() {
+        assert_eq!(js_number_literal(0.0).as_deref(), Some("0"));
+        assert_eq!(js_number_literal(-0.0).as_deref(), Some("(-0)"));
+        assert_eq!(js_number_literal(-3.5).as_deref(), Some("(-3.5)"));
+        assert_eq!(js_number_literal(42.0).as_deref(), Some("42"));
+        assert_eq!(js_number_literal(f64::NAN), None);
+        assert_eq!(js_number_expr(f64::NAN), "NaN");
+        assert_eq!(js_number_expr(f64::INFINITY), "Infinity");
+        assert_eq!(js_number_expr(f64::NEG_INFINITY), "(-Infinity)");
+    }
+
+    #[test]
+    fn stdlib_tables_and_transitive_walk_agree() {
+        assert!(stdlib_list_stepped(Stdlib::Join));
+        assert!(stdlib_list_stepped(Stdlib::Slice));
+        assert!(!stdlib_list_stepped(Stdlib::Length));
+        assert!(stdlib_checks_string_extent(Stdlib::EncodeRouteSegment));
+        assert!(!stdlib_checks_string_extent(Stdlib::Trim));
+        assert!(stdlib_returns_option(Stdlib::ParseNumber));
+        assert!(!stdlib_returns_option(Stdlib::Sum));
+        assert_eq!(js_binary_operator(Opcode::Add), Some("+"));
+        assert_eq!(js_binary_operator(Opcode::Ge), Some(">="));
+        assert_eq!(js_binary_operator(Opcode::Not), None);
+
+        let mut builder = PlanBuilder::new(0, 1);
+        let mut a = Asm::new();
+        a.number(1.0);
+        let body = builder.code(a);
+        let plan = builder.finish().unwrap();
+        let ops: Vec<_> = transitive_instructions(&plan, plan.code(body))
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(ops.len(), 2);
+        assert_eq!(ops[0].op, Opcode::Number);
+        assert_eq!(ops[1].op, Opcode::Return);
+    }
 }

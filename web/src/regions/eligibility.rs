@@ -141,7 +141,7 @@ pub(super) fn supports_deferred_regions(plan: &Plan) -> bool {
                     exact_plan::TypeKind::Number
                         | exact_plan::TypeKind::String
                         | exact_plan::TypeKind::Bool
-                ) && exact_runner::vm::is_literal(plan, plan.code(s.init))
+                ) && exact_plan::bytecode::is_literal(plan, plan.code(s.init))
         })
 }
 
@@ -254,7 +254,7 @@ pub(super) fn needs_router(plan: &Plan, timers: &[usize], stack_views: &BTreeSet
         })
 }
 
-pub(super) fn uses_router_value(plan: &Plan, ops: &[vm::Instruction]) -> bool {
+pub(super) fn uses_router_value(plan: &Plan, ops: &[exact_plan::bytecode::Instruction]) -> bool {
     ops.iter().enumerate().any(|(index, op)| {
         router_operation(plan, op)
             || op.op == Opcode::LoadSlot
@@ -269,7 +269,7 @@ pub(super) fn uses_router_value(plan: &Plan, ops: &[vm::Instruction]) -> bool {
     })
 }
 
-pub(super) fn router_operation(plan: &Plan, op: &vm::Instruction) -> bool {
+pub(super) fn router_operation(plan: &Plan, op: &exact_plan::bytecode::Instruction) -> bool {
     writes_router(plan, op)
         || op.op == Opcode::Call
             && matches!(
@@ -287,6 +287,6 @@ pub(super) fn router_operation(plan: &Plan, op: &vm::Instruction) -> bool {
             )
 }
 
-pub(super) fn writes_router(plan: &Plan, op: &vm::Instruction) -> bool {
+pub(super) fn writes_router(plan: &Plan, op: &exact_plan::bytecode::Instruction) -> bool {
     op.op == Opcode::StoreSlot && plan.router.is_some_and(|id| u64::from(id.0) == op.args[0])
 }

@@ -187,7 +187,7 @@ fn cold_route_row(
     if region.kind != RegionKind::Each {
         return None;
     }
-    let code = exact_runner::vm::instructions(plan.code(region.subject))
+    let code = exact_plan::bytecode::instructions(plan.code(region.subject))
         .collect::<Result<Vec<_>, _>>()
         .ok()?;
     let [load, read, end] = code.as_slice() else {

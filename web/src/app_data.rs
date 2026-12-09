@@ -1,10 +1,11 @@
 //! Publication-time app sources (LLP 1177.023 §5.4 and §6).
 use crate::{diagnostic, lowering, plan::Plan, provenance};
 use exact_diag::Diagnostic;
+use exact_plan::bytecode::instructions;
 use exact_plan::{
     asm::Asm, builder::PlanBuilder, DerivesId, Opcode, Operand, TypeKind, TypesId, Value,
 };
-use exact_runner::{vm::instructions, DataError, DataSource};
+use exact_runner::{DataError, DataSource};
 use std::{fs::File, io::Read, path::Path};
 
 #[path = "app_data_rust.rs"]
@@ -222,7 +223,9 @@ fn fixed_lifetime(row: &exact_plan::ResourcesRow) -> bool {
         && row.gate.is_empty()
 }
 
-fn resource_steps(plan: &exact_plan::Plan) -> Result<Vec<exact_runner::vm::Instruction>, String> {
+fn resource_steps(
+    plan: &exact_plan::Plan,
+) -> Result<Vec<exact_plan::bytecode::Instruction>, String> {
     let mut reads = Vec::new();
     for step in instructions(&plan.code) {
         let step = step.map_err(|error| format!("cannot read plan code ({error:?})"))?;
@@ -236,7 +239,7 @@ fn resource_steps(plan: &exact_plan::Plan) -> Result<Vec<exact_runner::vm::Instr
 
 fn fold(
     mut b: PlanBuilder,
-    reads: &[exact_runner::vm::Instruction],
+    reads: &[exact_plan::bytecode::Instruction],
     selected: &[bool],
 ) -> Result<exact_plan::Plan, String> {
     let guards = crate::baked_arms::mark(&mut b, selected);

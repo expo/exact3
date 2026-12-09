@@ -6,8 +6,8 @@ use crate::{
     resource::{decode, expr, quote, slots, view},
     window_mode,
 };
+use exact_plan::bytecode::instructions;
 use exact_plan::{Opcode, TypeKind};
-use exact_runner::vm::instructions;
 type Checked<T> = Result<T, String>;
 
 const COLD_TRANSPORT_MIN_VIEW_ROWS: usize = 1200;

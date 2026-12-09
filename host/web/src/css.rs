@@ -13,10 +13,10 @@ pub mod text_style;
 pub use decorations::{atom_faces, decoration_styles};
 pub use fonts::{font_alias, font_family_names, runtime_font_family};
 
-use exact_kernel::style::ColorValue;
+use exact_kernel::style::{css as kernel_css, ColorValue};
 use exact_kernel::{Color, Dimension, Display, Overflow, RowValue, StyleId, StyleProps};
 use exact_motion::{Easing, Property, TimingFunction, Transition, TransitionProperty, Transitions};
-use exact_num::{push_text, Piece, Shortest32};
+use exact_num::push_text;
 use std::fmt::Write as _;
 
 /// Rows this host cannot lower, with the reason reported to the author.
@@ -60,36 +60,7 @@ fn css_text_in(
         else {
             return false;
         };
-        match unit {
-            Unit::Rem => {
-                num_into(out, n);
-                out.push_str("rem");
-            }
-            Unit::Em => {
-                num_into(out, n);
-                out.push_str("em");
-            }
-            Unit::Viewport(unit) => {
-                num_into(out, n);
-                out.push_str(unit.name());
-            }
-            // @ref LLP 1115 D3 — a text style is the ramp's size at CSS's
-            // `medium`, in `rem`, so it follows the browser's root size.
-            // @ref LLP 1137 — a length ramp likewise.
-            Unit::TextStyle(_) | Unit::Ramp(_) => {
-                let medium = exact_kernel::style::relative::MEDIUM;
-                num_into(
-                    out,
-                    n * unit.basis(medium, medium, 1.0, &exact_kernel::Env::default()) / medium,
-                );
-                out.push_str("rem");
-            }
-            Unit::TextStyleAtMost(_) => out.push_str(&unit.capped_css(n)),
-            // @ref LLP 1115.000 D10.3 — one device pixel: the page's sheet
-            // keeps `--exact-hairline` at it, whatever the display's scale.
-            Unit::Hairline => out.push_str(HAIRLINE),
-        }
-        true
+        kernel_css::relative_into(out, unit, n, Some(HAIRLINE))
     };
     let mut out = String::from(exact_kernel::style::roles::scheme_color(style));
     let mut skipped = Vec::new();
@@ -1056,48 +1027,7 @@ pub fn easing_css(e: &Easing) -> String {
 }
 
 pub(crate) fn dimension(out: &mut String, d: Dimension) {
-    match d {
-        Dimension::Viewport(unit, n) => {
-            num_into(out, n);
-            out.push_str(unit.name());
-        }
-        Dimension::Auto => out.push_str("auto"),
-        Dimension::Points(p) => {
-            num_into(out, p);
-            out.push_str("px");
-        }
-        Dimension::Percent(p) => {
-            num_into(out, p);
-            out.push('%');
-        }
-        Dimension::Calc(p, plus) => {
-            out.push_str("calc(");
-            num_into(out, p);
-            out.push_str(if plus < 0.0 { "% - " } else { "% + " });
-            num_into(out, plus.abs());
-            out.push_str("px)");
-        }
-        // The browser resolves the inset itself (under `viewport-fit=cover`, which the glue sets
-        // from the root's prop; zero otherwise); a layout region is its safe area (LLP 1123 D10).
-        Dimension::Env(edge, plus) | Dimension::Region(_, edge, plus) => {
-            let inset = if plus == 0.0 { "env(" } else { "calc(env(" };
-            out.push_str(inset);
-            out.push_str("safe-area-inset-");
-            out.push_str(edge.name());
-            out.push(')');
-            if plus != 0.0 {
-                out.push_str(if plus < 0.0 { " - " } else { " + " });
-                num_into(out, plus.abs());
-                out.push_str("px)");
-            }
-        }
-        // The browser resolves the segment itself too (LLP 1078 D6): the
-        // text is CSS-ENV-1's, untouched.
-        Dimension::Segment(var, x, y, plus) => exact_kernel::style::env::css(var, x, y, plus, out),
-        // CSS's own `min()`, `max()` and `clamp()`: the browser resolves
-        // them, the insets with the rest (LLP 1001 §2).
-        Dimension::Compare(c) => exact_kernel::style::env::browser_css(c, out),
-    }
+    kernel_css::dimension_into(out, &d);
 }
 
 /// `rgba(r,g,b,a)` with the alpha as a fraction.
@@ -1127,11 +1057,7 @@ pub fn num(n: f32) -> String {
 /// [`num`], appended, without the formatter (the slow part of a page's
 /// first styles): a whole number as an integer, the rest shortest.
 fn num_into(out: &mut String, n: f32) {
-    if n.fract() == 0.0 && n.abs() < 1e9 {
-        (n as i64).push_to(out);
-    } else {
-        Shortest32(n).push_to(out);
-    }
+    kernel_css::number_into(out, n);
 }
 
 #[cfg(test)]

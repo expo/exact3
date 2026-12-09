@@ -70,7 +70,7 @@ pub(super) fn hint_values(entry: &Entry, hints: &mut BTreeSet<String>) {
 
 // Function arguments and lexical values are strict, kept values. A use inside
 // a callback is repeated even when it occurs only once in the bytecode.
-pub(super) fn reused(ops: &[exact_runner::vm::Instruction], id: usize) -> bool {
+pub(super) fn reused(ops: &[exact_plan::bytecode::Instruction], id: usize) -> bool {
     let (mut depth, mut reads) = (0, 0);
     let mut callbacks = Vec::new();
     for i in ops {

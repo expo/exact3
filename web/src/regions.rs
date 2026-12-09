@@ -390,7 +390,7 @@ fn navigation(plan: &Plan, hints: &mut BTreeSet<String>) -> bool {
     let mut redirects = false;
     for handler in navigate_handlers(plan) {
         let body = plan.action(handler.action).body;
-        if vm::instructions(plan.code(body))
+        if exact_plan::bytecode::instructions(plan.code(body))
             .flatten()
             .any(|op| writes_router(plan, &op))
         {
@@ -513,10 +513,14 @@ impl vm::Demand for TimerReads {
 // A pattern document knows its route name even when its parameters and query
 // are supplied by the URL that opens it.
 fn only_route_names(plan: &Plan, gate: Code, router: u64) -> bool {
-    let is_top = |op: vm::Instruction| op.op == Opcode::Call && op.args[0] == Stdlib::Top as u64;
-    let is_router = |op: vm::Instruction| op.op == Opcode::LoadSlot && op.args[0] == router;
-    let is_name = |op: vm::Instruction| op.op == Opcode::Field && op.args[0] == 1;
-    let instructions = |code| vm::instructions(plan.code(code)).map(Result::unwrap);
+    let is_top = |op: exact_plan::bytecode::Instruction| {
+        op.op == Opcode::Call && op.args[0] == Stdlib::Top as u64
+    };
+    let is_router =
+        |op: exact_plan::bytecode::Instruction| op.op == Opcode::LoadSlot && op.args[0] == router;
+    let is_name = |op: exact_plan::bytecode::Instruction| op.op == Opcode::Field && op.args[0] == 1;
+    let instructions =
+        |code| exact_plan::bytecode::instructions(plan.code(code)).map(Result::unwrap);
     let mut pending = vec![gate];
     let mut seen = BTreeSet::new();
     while let Some(body) = pending.pop() {
@@ -601,7 +605,7 @@ fn cold_timers(plan: &Plan, runner: &Runner<()>, dynamic_url: bool) -> Vec<usize
         .collect()
 }
 
-fn written_slots(ops: &[vm::Instruction]) -> BTreeSet<u32> {
+fn written_slots(ops: &[exact_plan::bytecode::Instruction]) -> BTreeSet<u32> {
     ops.iter()
         .filter(|op| op.op == Opcode::StoreSlot)
         .map(|op| op.args[0] as u32)

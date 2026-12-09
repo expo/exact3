@@ -1,6 +1,6 @@
 use crate::{expr::Scope, plan::Plan};
+use exact_plan::bytecode::{instructions, Instruction};
 use exact_plan::{Code, NodesId, Opcode, RegionKind, RegionsId, Stdlib};
-use exact_runner::{machine::Instruction, vm::instructions};
 
 fn projection(plan: &Plan, code: Code, op: Opcode, arg: u64) -> Option<Instruction> {
     let mut ops = instructions(plan.code(code));

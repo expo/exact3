@@ -105,7 +105,7 @@ fn fragment_sources(
     let mut output = FragmentSources::default();
     let mut stack = Some(FragmentStack::default());
     let mut joins = BTreeMap::<usize, FragmentStack>::new();
-    for op in exact_runner::vm::instructions(plan.code(code)) {
+    for op in exact_plan::bytecode::instructions(plan.code(code)) {
         let op = op.ok()?;
         if let Some(incoming) = joins.remove(&op.pc) {
             if let Some(stack) = &mut stack {

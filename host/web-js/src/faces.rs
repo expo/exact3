@@ -11,8 +11,8 @@
 //! host's does (build.mjs's `main.js`): an `optional` face first needed while
 //! still loading would otherwise never be used, as with an uncached font file.
 
+use exact_plan::bytecode::instructions;
 use exact_plan::{Opcode, Plan};
-use exact_runner::vm::instructions;
 
 /// The faces' `@font-face` rules, the preload links for the head, and the
 /// declared-name → CSS-family map canvas text uses (`exact.fontAliases`,

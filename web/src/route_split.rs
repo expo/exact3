@@ -16,7 +16,7 @@ fn literal<'a>(plan: &'a Plan, site: usize, property: PropId) -> Option<&'a str>
 }
 
 pub(crate) fn literal_value(plan: &exact_plan::Plan, value: exact_plan::Code) -> Option<&str> {
-    let mut code = exact_runner::vm::instructions(plan.code(value));
+    let mut code = exact_plan::bytecode::instructions(plan.code(value));
     let value = code.next()?.ok()?;
     let end = code.next()?.ok()?;
     (value.op == Opcode::Str && end.op == Opcode::Return && code.next().is_none())

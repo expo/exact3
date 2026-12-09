@@ -141,7 +141,7 @@ impl<'a> Inputs<'a> {
     // Only expressions whose external inputs are pointer reads can be run in
     // this build-time environment. The interpreter owns equality and branches.
     fn read(&self, code: Code) -> Option<Choices> {
-        let mut instructions = vm::instructions(self.plan.code(code));
+        let mut instructions = exact_plan::bytecode::instructions(self.plan.code(code));
         let mut pointer = false;
         while let Some(instruction) = instructions.next() {
             let instruction = instruction.ok()?;
@@ -367,7 +367,8 @@ fn passive(
             && node.bindings.iter().all(|id| {
                 let binding = plan.binding(id);
                 (binding.kind != BindingKind::Prop || binding.id != PropId::Id as u16)
-                    && (sheet.binding(id.0) || vm::is_literal(plan, plan.code(binding.expr)))
+                    && (sheet.binding(id.0)
+                        || exact_plan::bytecode::is_literal(plan, plan.code(binding.expr)))
             });
         let site = NodesId(site as u32);
         if !safe || !passive(plan, inputs, sheet, arm, Some(site), None) {
@@ -378,7 +379,7 @@ fn passive(
         }
     }
     for (_, region) in plan.regions_at(parent, Some(arm)) {
-        let constant = vm::is_literal(plan, plan.code(region.subject));
+        let constant = exact_plan::bytecode::is_literal(plan, plan.code(region.subject));
         if region.kind != RegionKind::When || !(constant || inputs.read(region.subject).is_some()) {
             return false;
         }
@@ -437,7 +438,7 @@ fn bake_unused_derives(plan: &mut exact_plan::Plan, baked: Vec<Option<Value>>) {
         return;
     }
     fn references(plan: &exact_plan::Plan, code: Code) -> impl Iterator<Item = usize> + '_ {
-        vm::instructions(plan.code(code))
+        exact_plan::bytecode::instructions(plan.code(code))
             .flatten()
             .filter(|i| i.op == Op::LoadDerive)
             .map(|i| i.args[0] as usize)

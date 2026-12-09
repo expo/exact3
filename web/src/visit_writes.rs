@@ -5,8 +5,8 @@ use crate::{
     projection::props,
 };
 use exact_kernel::{NodeType, PropId};
+use exact_plan::bytecode::instructions;
 use exact_plan::{Code, Opcode, RegionKind, Stdlib, StrId};
-use exact_runner::vm::instructions;
 use std::{
     cell::OnceCell,
     collections::{BTreeMap, BTreeSet},

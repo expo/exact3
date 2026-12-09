@@ -1,6 +1,10 @@
 use super::{entry, function, function_helper, known, opcode, Checked, Disposition, Entry, Helper};
 use crate::plan::Plan;
 use crate::resource::{guarded, quote};
+use exact_plan::bytecode::{
+    js_binary_operator, js_number_literal, stdlib_returns_option, Instruction, MAX_VALUE_BYTES,
+    MAX_VALUE_DEPTH, MAX_VALUE_NODES,
+};
 use exact_plan::{Opcode, Stdlib, Value};
 
 /// `form` with `{0}`, `{1}` and `{2}` replaced by the arguments, in one pass.
@@ -58,6 +62,8 @@ pub(crate) fn primitive(op: Opcode, args: &[impl AsRef<str>], scalar: bool) -> S
             (Opcode::Eq, false) => format!("(equal({a},{b}))"),
             _ => format!("(!equal({a},{b}))"),
         }
+    } else if let Some(bin) = js_binary_operator(op) {
+        format!("({}{bin}{})", args[0].as_ref(), args[1].as_ref())
     } else {
         let Disposition::Lowered(form) = opcode(op) else {
             unreachable!("primitive opcode {op:?}");
@@ -105,12 +111,7 @@ pub(super) fn merge_entries(
 /// A constant as script, where it has one.
 pub(super) fn literal(v: &Value) -> Option<String> {
     match v {
-        // A negative constant keeps its sign apart from an operator before it.
-        Value::Number(n) if n.is_finite() => Some(if n.is_sign_negative() {
-            format!("({n})")
-        } else {
-            n.to_string()
-        }),
+        Value::Number(n) => js_number_literal(*n),
         Value::Bool(b) => Some(b.to_string()),
         Value::Option(None) => Some("null".into()),
         Value::Option(Some(v)) if !matches!(**v, Value::Option(_)) => literal(v),
@@ -120,14 +121,7 @@ pub(super) fn literal(v: &Value) -> Option<String> {
 
 /// Whether `f` answers an option.
 pub(super) fn optional_result(f: Stdlib) -> bool {
-    matches!(
-        f,
-        Stdlib::First
-            | Stdlib::At
-            | Stdlib::ParseNumber
-            | Stdlib::CalendarDiff
-            | Stdlib::ElementFromPoint
-    )
+    stdlib_returns_option(f)
 }
 
 /// Apply the runner's standard function to arguments the build knows.
@@ -193,12 +187,11 @@ pub(crate) fn event_arguments(
     )
 }
 
-pub(super) fn joins_strings(instruction: &exact_runner::vm::Instruction) -> bool {
+pub(super) fn joins_strings(instruction: &Instruction) -> bool {
     instruction.op == Opcode::Call && instruction.args[0] == Stdlib::Join as u64
 }
 
 pub(super) fn check_list(plan: &Plan, value: &mut Entry) {
-    use exact_runner::vm::{MAX_VALUE_BYTES, MAX_VALUE_DEPTH, MAX_VALUE_NODES};
     Helper::CheckedList.require(plan);
     value.js = format!(
         "$checkedList({},{MAX_VALUE_BYTES},{MAX_VALUE_NODES},{MAX_VALUE_DEPTH})",
@@ -206,14 +199,11 @@ pub(super) fn check_list(plan: &Plan, value: &mut Entry) {
     );
 }
 
-pub(super) fn ordered_instruction(
-    plan: &Plan,
-    instruction: &exact_runner::vm::Instruction,
-) -> bool {
+pub(super) fn ordered_instruction(plan: &Plan, instruction: &Instruction) -> bool {
     matches!(instruction.op, Opcode::Div | Opcode::Rem) || can_refuse(plan, instruction)
 }
 
-pub(super) fn can_refuse(plan: &Plan, instruction: &exact_runner::vm::Instruction) -> bool {
+pub(super) fn can_refuse(plan: &Plan, instruction: &Instruction) -> bool {
     let id = instruction.args[0] as usize;
     match instruction.op {
         Opcode::Concat | Opcode::Unwrap => true,

@@ -695,7 +695,7 @@ pub(crate) fn request(plan: &Plan, f: &exact_plan::FetchesRow) -> Checked<String
 
 pub(crate) fn constant(plan: &Plan, slot: &exact_plan::SlotsRow) -> bool {
     use exact_plan::Opcode::*;
-    exact_runner::vm::instructions(plan.code(slot.init)).all(|i| {
+    exact_plan::bytecode::instructions(plan.code(slot.init)).all(|i| {
         i.is_ok_and(|i| {
             matches!(
                 i.op,
@@ -733,7 +733,7 @@ pub(crate) fn state(plan: &Plan, slot: &exact_plan::SlotsRow) -> Checked<()> {
         .iter()
         .position(|s| s.name == slot.name)
         .ok_or("initializer slot is absent")?;
-    for instruction in exact_runner::vm::instructions(plan.code(slot.init)) {
+    for instruction in exact_plan::bytecode::instructions(plan.code(slot.init)) {
         let i = instruction.map_err(|e| format!("source state initializer instruction: {e:?}"))?;
         let allowed = match i.op {
             LoadSlot => {
@@ -982,7 +982,7 @@ pub(crate) fn omit_unread_viewport(plan: &mut exact_plan::Plan) {
         bodies.insert((0, plan.code.len() as u32));
     }
     let code = bodies.into_iter().flat_map(|(start, len)| {
-        exact_runner::vm::instructions(&plan.code[start as usize..(start + len) as usize])
+        exact_plan::bytecode::instructions(&plan.code[start as usize..(start + len) as usize])
             .map(move |instruction| instruction.map(|i| (start as usize, i)))
     });
     let Ok(code) = code.collect::<Result<Vec<_>, _>>() else {

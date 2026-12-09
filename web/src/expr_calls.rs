@@ -1,6 +1,7 @@
 //! Refusal effects of the runner's standard calls, over admitted arguments
 //! and linked capabilities. The plan roster supplies the exhaustive domain.
 
+use exact_plan::bytecode::{stdlib_checks_string_extent, stdlib_list_stepped};
 use exact_plan::Stdlib;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -14,24 +15,29 @@ pub(crate) enum CallCheck {
 pub(crate) const fn check(function: Stdlib) -> CallCheck {
     use CallCheck::*;
     use Stdlib::*;
+    if stdlib_checks_string_extent(function) {
+        return StringExtent;
+    }
+    if stdlib_list_stepped(function) {
+        return match function {
+            Slice | Includes | IndexOf => ListWork,
+            _ => Refuses,
+        };
+    }
     match function {
-        // The VM charges these calls for visited items or the result's extent.
-        Join | Concat | Flat | Sum | Split | Range | SortBy => Refuses,
-        Slice | Includes | IndexOf => ListWork,
-        // The encoder can also refuse a path parameter before checking its result.
-        EncodeRouteSegment | EncodeURIComponent | ReplaceAll | ToLowerCase | ToUpperCase | T => {
-            StringExtent
-        }
-        ToFixed | FormatNumber | FormatDecimal => Refuses,
-        // These entries are admitted only as dedicated operations or host reads.
-        Map | Filter | Frame | RangeFrame | Measure | ElementFromPoint | ElementsFromPoint
-        | QuerySelectorAll => Refuses,
+        SortBy | ToFixed | FormatNumber | FormatDecimal | Map | Filter | Frame | RangeFrame
+        | Measure | ElementFromPoint | ElementsFromPoint | QuerySelectorAll => Refuses,
         // Route verbs return the previous value and report a declined move
         // through the router, separately from the expression evaluator.
         Open | Push | Replace | Back | Select | Go | Reset | SharedFiles | PerformanceNow
         | FormatTime | Length | IsEmpty | ToString | Floor | Max | Min | Stack | Top | Depth
         | Params | SearchParam | Trim | First | At | FormatDate | StartsWith | EndsWith
         | ParseNumber | Ceil | Round | CalendarDiff | FormatDay | Sin | Cos | Fragment => Total,
+        // Handled by `stdlib_checks_string_extent` / `stdlib_list_stepped` above.
+        Join | Concat | Flat | Sum | Split | Range | Slice | Includes | IndexOf
+        | EncodeRouteSegment | EncodeURIComponent | ReplaceAll | ToLowerCase | ToUpperCase | T => {
+            unreachable!()
+        }
     }
 }
 

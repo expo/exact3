@@ -256,7 +256,7 @@ fn seeded_visit_derive_ownership_controls_shape_admission() {
         .iter()
         .position(|d| {
             d.owner.is_some()
-                && exact_runner::vm::instructions(compiled.code(d.body))
+                && exact_plan::bytecode::instructions(compiled.code(d.body))
                     .map(Result::unwrap)
                     .any(|op| op.op == Opcode::LoadSlot && op.args[0] == label as u64)
         })

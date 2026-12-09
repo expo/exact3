@@ -256,7 +256,7 @@ pub(crate) fn bound_value(plan: &crate::plan::Plan, node: &NodesRow) -> bool {
         let property = PropId::from_wire(binding.id);
         binding.kind == exact_plan::BindingKind::Prop
             && matches!(property, Some(PropId::Value | PropId::Checked))
-            && !exact_runner::vm::is_literal(plan, plan.code(binding.expr))
+            && !exact_plan::bytecode::is_literal(plan, plan.code(binding.expr))
     })
 }
 
@@ -430,7 +430,7 @@ pub(crate) fn runtime(
     let presence = plan.view_bindings().any(|b| {
         b.kind == exact_plan::BindingKind::Prop
             && PropId::from_wire(b.id).is_some_and(super::props::is_presence)
-            && (!exact_runner::vm::instructions(plan.code(b.expr)).all(|i| {
+            && (!exact_plan::bytecode::instructions(plan.code(b.expr)).all(|i| {
                 i.is_ok_and(|i| {
                     matches!(i.op, exact_plan::Opcode::Bool | exact_plan::Opcode::Return)
                 })

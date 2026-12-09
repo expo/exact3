@@ -5,7 +5,7 @@ use crate::{
 };
 use exact_kernel::{style::theme, StyleId, StyleProps};
 use exact_plan::{BindingKind, Opcode, StrId, Value};
-use exact_runner::{bridge, vm};
+use exact_runner::bridge;
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
@@ -99,7 +99,7 @@ fn mode_binding_shape_census() {
                     {
                         leaves.clear();
                         leaves.extend(
-                            vm::instructions(plan.code(b.expr))
+                            exact_plan::bytecode::instructions(plan.code(b.expr))
                                 .map(Result::unwrap)
                                 .filter(|ins| ins.op == Opcode::Str)
                                 .map(|ins| Value::str(plan.str(StrId(ins.args[0] as u32)))),

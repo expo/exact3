@@ -1,8 +1,8 @@
 //! Focus uses the same site and row identities as the DOM projection.
 use crate::{expr, plan::Plan, projection::props};
 use exact_kernel::PropId;
+use exact_plan::bytecode::{instructions, MAX_LIST_STEPS};
 use exact_plan::{Opcode, RegionKind, RegionsId, Stdlib, Value};
-use exact_runner::vm;
 
 pub(crate) fn reachable(plan: &Plan, site: usize) -> bool {
     let node = plan.node(exact_plan::NodesId(site as u32));
@@ -42,7 +42,7 @@ fn row_count(plan: &Plan, id: RegionsId) -> Option<usize> {
     }
     // A literal range gives its cardinality without materializing its rows.
     let region = plan.region(id);
-    let mut ops = vm::instructions(plan.code(region.subject));
+    let mut ops = instructions(plan.code(region.subject));
     let (count, range, end) = (ops.next()?.ok()?, ops.next()?.ok()?, ops.next()?.ok()?);
     if count.op != Opcode::Number
         || range.op != Opcode::Call
@@ -53,7 +53,7 @@ fn row_count(plan: &Plan, id: RegionsId) -> Option<usize> {
         return None;
     }
     let count = count.number;
-    ((0.0..=f64::from(vm::MAX_LIST_STEPS)).contains(&count) && count.fract() == 0.0)
+    ((0.0..=f64::from(MAX_LIST_STEPS)).contains(&count) && count.fract() == 0.0)
         .then_some(count as usize)
 }
 

@@ -4,8 +4,8 @@ use crate::{
     expr::{self, Disposition, Helpers},
     plan::Plan,
 };
+use exact_plan::bytecode::Instruction;
 use exact_plan::{Code, Opcode, Stdlib, TypeKind, Value};
-use exact_runner::machine::Instruction;
 use std::{collections::BTreeSet, rc::Rc};
 
 type Args = Vec<Rc<Expr>>;
@@ -534,7 +534,7 @@ fn lower_at(
     let mut choices = Vec::<Choice>::new();
     let mut joins = Vec::<(usize, Rc<Expr>, Frame, (usize, usize))>::new();
     let mut writes = Vec::new();
-    let ops = exact_runner::vm::instructions(plan.code(code))
+    let ops = exact_plan::bytecode::instructions(plan.code(code))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| format!("{e:?}"))?;
     let routed = plan.router.is_some();

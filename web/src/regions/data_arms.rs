@@ -50,7 +50,7 @@ const NAMES: [&str; 7] = [
 pub(crate) fn route_test<'p>(plan: &'p Plan, region: usize) -> Option<&'p str> {
     let router = u64::from(plan.router?.0);
     let ops = |code| {
-        exact_runner::vm::instructions(plan.code(code))
+        exact_plan::bytecode::instructions(plan.code(code))
             .map(|i| i.ok().map(|i| (i.op, i.args[0])))
             .collect::<Option<Vec<_>>>()
             .unwrap_or_default()

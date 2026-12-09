@@ -2,8 +2,9 @@
 use super::{parse, text_binding, Content};
 use crate::{census::Census, expr::Scope, plan::Plan};
 use contract_syntax::{Component, Expr, File, Node, Span};
+use exact_plan::bytecode::{instructions, Instruction};
 use exact_plan::{ArmsId, BindingsRow, Code, NodesId, Opcode, RegionKind, RegionsId, Value};
-use exact_runner::{vm, Runner};
+use exact_runner::Runner;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -301,18 +302,18 @@ fn frames<'a>(plan: &'a Plan, arm: Option<ArmsId>) -> impl Iterator<Item = Regio
         .map(|id| plan.arm(id).region)
 }
 
-fn ops<'a>(plan: &'a Plan, code: Code) -> impl Iterator<Item = vm::Instruction> + 'a {
-    vm::instructions(plan.code(code)).map(|op| op.expect("validated plan code"))
+fn ops<'a>(plan: &'a Plan, code: Code) -> impl Iterator<Item = Instruction> + 'a {
+    instructions(plan.code(code)).map(|op| op.expect("validated plan code"))
 }
 
-fn path(plan: &Plan, code: Code) -> Option<(vm::Instruction, Vec<usize>)> {
+fn path(plan: &Plan, code: Code) -> Option<(Instruction, Vec<usize>)> {
     let mut steps = ops(plan, code).peekable();
     let base = steps.next()?;
     let fields = fields(&mut steps);
     (steps.next()?.op == Opcode::Return && steps.next().is_none()).then_some((base, fields))
 }
 
-fn fields(steps: &mut std::iter::Peekable<impl Iterator<Item = vm::Instruction>>) -> Vec<usize> {
+fn fields(steps: &mut std::iter::Peekable<impl Iterator<Item = Instruction>>) -> Vec<usize> {
     let mut path = vec![];
     while steps.peek().is_some_and(|op| op.op == Opcode::Field) {
         path.push(steps.next().unwrap().args[0] as usize);

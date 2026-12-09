@@ -848,7 +848,7 @@ impl Active {
 pub(crate) fn walk(
     plan: &Plan,
     mut pending: Vec<exact_plan::Code>,
-) -> Vec<exact_runner::vm::Instruction> {
+) -> Vec<exact_plan::bytecode::Instruction> {
     use exact_plan::{Opcode, Operand};
     let mut seen = BTreeSet::new();
     let mut result = vec![];
@@ -856,7 +856,7 @@ pub(crate) fn walk(
         if !seen.insert((code.offset, code.len)) {
             continue;
         }
-        for i in exact_runner::vm::instructions(plan.code(code)).map(Result::unwrap) {
+        for i in exact_plan::bytecode::instructions(plan.code(code)).map(Result::unwrap) {
             if i.op == Opcode::LoadDerive {
                 pending.push(plan.derives[i.args[0] as usize].body);
             }

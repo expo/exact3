@@ -1,8 +1,8 @@
 //! The evaluation budget's emission (LLP 1090 §4): what a body counts and
 //! checks, where it resets, and that every check names the VM's pc.
 
+use exact_plan::bytecode::instructions;
 use exact_plan::{Opcode, Stdlib};
-use exact_runner::vm::instructions;
 
 fn js(src: &str) -> (exact_plan::Plan, String) {
     let plan = contract::compile(src).unwrap_or_else(|e| panic!("{src}\n{e}"));
@@ -265,7 +265,7 @@ fn emitted_row_graphs_stop_at_the_shared_work_and_depth_limits() {
         let pcs = plan
             .derives
             .iter()
-            .flat_map(|r| exact_runner::vm::instructions(plan.code(r.body)).map(Result::unwrap))
+            .flat_map(|r| exact_plan::bytecode::instructions(plan.code(r.body)).map(Result::unwrap))
             .filter(|i| i.op == exact_plan::Opcode::LoadDerive)
             .map(|i| i.pc)
             .collect::<Vec<_>>();

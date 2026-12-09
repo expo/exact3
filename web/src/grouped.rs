@@ -78,7 +78,9 @@ pub(crate) fn neutral(plan: &mut exact_plan::Plan) {
 
 // Walk backwards from returns through the joins that carry a value. A
 // conditional jump consumes a condition, so its operands never reach here.
-fn result_operands(ops: &[exact_runner::vm::Instruction]) -> Vec<&exact_runner::vm::Instruction> {
+fn result_operands(
+    ops: &[exact_plan::bytecode::Instruction],
+) -> Vec<&exact_plan::bytecode::Instruction> {
     let mut needed = HashSet::new();
     let mut operands = Vec::new();
     let mut next = usize::MAX;
@@ -108,7 +110,7 @@ fn specialize(
     code: Code,
     strings: &mut BTreeMap<StrId, StrId>,
 ) -> Option<Code> {
-    let ops = exact_runner::vm::instructions(plan.code(code))
+    let ops = exact_plan::bytecode::instructions(plan.code(code))
         .collect::<Result<Vec<_>, _>>()
         .expect("compiled style bytecode");
     let changes = result_operands(&ops)
@@ -594,7 +596,7 @@ fn visibility(plan: &Plan, node: &exact_plan::NodesRow) -> (bool, bool) {
     }
     // Some presentation-only inputs are consumed by the pointer lowerer.
     // Direct literals at the value's joins still establish the alternatives.
-    let ops = exact_runner::vm::instructions(plan.code(display.expr))
+    let ops = exact_plan::bytecode::instructions(plan.code(display.expr))
         .collect::<Result<Vec<_>, _>>()
         .expect("compiled display bytecode");
     let leaves = result_operands(&ops);
