@@ -3593,14 +3593,15 @@ name = "exact-web-js"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-core-engine",
  "exact-data-seam",
+ "exact-engine-api",
  "exact-kernel",
  "exact-motion",
  "exact-origin-state",
  "exact-plan",
  "exact-plan-analysis",
  "exact-plan-kernel-helpers",
- "exact-runner",
  "exact-web",
  "exact-web-capabilities",
  "serde_json",

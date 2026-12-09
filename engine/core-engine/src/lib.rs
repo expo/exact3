@@ -57,8 +57,8 @@ pub use clock_arm::PostedInputs;
     not(exact_core_product)
 ))]
 pub use development::{
-    project_static_kernel, Compiled, Declaration, Detail, DevStyleSnapshot, Exclusion, Place,
-    SelectionMount,
+    project_static_kernel, project_static_snapshot, Compiled, Declaration, Detail,
+    DevStyleSnapshot, Exclusion, Place, SelectionMount,
 };
 #[cfg(not(exact_core_no_std))]
 pub use exact_core_plan::{

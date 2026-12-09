@@ -714,6 +714,15 @@ impl<'a> Builder<'a> {
             }
         }
 
+        // A mode boundary that does not itself author `color` implies a non-written
+        // `TextColor` row for its pinned tuple (LLP 1121 D7) so descendants stop
+        // inheriting the outer authored ink bit (`NodeRef::symbol_color_said`).
+        if tuple != parent_tuple && !style_patch.written.has(StyleId::TextColor) {
+            style_patch.mask.set(StyleId::TextColor);
+            style_patch.written.clear(StyleId::TextColor);
+            has_style = true;
+        }
+
         if has_style {
             self.ops.push(Op::SetStyle {
                 id,
@@ -947,9 +956,12 @@ where
     }
 }
 
-/// Project a static [`Plan`] (at its initial state, with no running `CoreEngine`) into an
-/// `exact_kernel::Kernel` using `exact-core-eval` + `exact-plan-kernel-helpers`.
-pub fn project_static_kernel(plan: &Plan) -> Result<Kernel, String> {
+/// Project a static [`Plan`] (at its initial state, or with explicit root slot overrides) into a
+/// [`DevStyleSnapshot`] without booting `CoreEngine`.
+pub fn project_static_snapshot(
+    plan: &Plan,
+    slot_overrides: &[(&str, Value)],
+) -> Result<DevStyleSnapshot, String> {
     let routes = plan
         .router
         .is_some()
@@ -996,6 +1008,13 @@ pub fn project_static_kernel(plan: &Plan) -> Result<Kernel, String> {
             }
         }
     }
+    for &(name, ref val) in slot_overrides {
+        for (i, s) in plan.slots.iter().enumerate() {
+            if s.owner.is_none() && plan.str(s.name) == name {
+                eval.slots[i] = val.clone();
+            }
+        }
+    }
     let mut builder = Builder {
         plan,
         eval: &eval,
@@ -1016,5 +1035,35 @@ pub fn project_static_kernel(plan: &Plan) -> Result<Kernel, String> {
             .apply(root, 1, &builder.ops)
             .map_err(|e| format!("static kernel apply failed: {e:?}"))?;
     }
-    Ok(kernel)
+    let mut core_to_kernel = HashMap::new();
+    let mut kernel_to_core = HashMap::new();
+    for &view in builder.sites.keys() {
+        core_to_kernel.insert(view, view);
+        kernel_to_core.insert(view, view);
+    }
+    let Builder {
+        sites,
+        tokens,
+        tuples,
+        active_regions,
+        ..
+    } = builder;
+    Ok(DevStyleSnapshot {
+        plan: plan.clone(),
+        kernel,
+        core_to_kernel,
+        kernel_to_core,
+        sites,
+        tokens,
+        tuples,
+        active_regions,
+        viewport_dark: false,
+        eval,
+    })
+}
+
+/// Project a static [`Plan`] (at its initial state, with no running `CoreEngine`) into an
+/// `exact_kernel::Kernel` using `exact-core-eval` + `exact-plan-kernel-helpers`.
+pub fn project_static_kernel(plan: &Plan) -> Result<Kernel, String> {
+    project_static_snapshot(plan, &[]).map(DevStyleSnapshot::into_kernel)
 }

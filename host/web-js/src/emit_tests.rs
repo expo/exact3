@@ -1,5 +1,5 @@
 //! What the emitted program says about a plan's resources.
-use exact_runner::{DataError, DataSource, Value};
+use exact_data_seam::{DataError, DataSource, Value};
 
 #[test]
 fn collection_edges_keep_the_compilers_refusal_for_a_plan_without_virtualization() {

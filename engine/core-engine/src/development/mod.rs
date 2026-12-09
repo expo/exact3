@@ -13,7 +13,7 @@ use serde_json::Value as Json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-pub use style_snapshot::{project_static_kernel, DevStyleSnapshot};
+pub use style_snapshot::{project_static_kernel, project_static_snapshot, DevStyleSnapshot};
 
 /// One turn's detail, beside the turn of the same index.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

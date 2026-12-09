@@ -1,13 +1,4 @@
-use exact_kernel::Kernel;
-use exact_plan::{BindingKind, Value};
-use exact_runner::{DataError, DataSource, Runner};
-
-struct Empty;
-impl DataSource for Empty {
-    fn query(&mut self, name: &str, _: &[Value]) -> Result<Value, DataError> {
-        Err(DataError::UnknownSource(name.into()))
-    }
-}
+use exact_plan::BindingKind;
 
 #[test]
 fn child_aliases_keep_static_values_tags_styles_and_image_priority() {
@@ -91,14 +82,7 @@ fn child_aliases_keep_static_values_tags_styles_and_image_priority() {
                     )
                 })
                 .collect();
-            let runner = Runner::boot(
-                plan,
-                Empty,
-                Kernel::with_monospace(),
-                Default::default(),
-                "/",
-            )
-            .unwrap();
+            let _ = exact_core_engine::project_static_kernel(&plan).unwrap();
             if value == "[1]" || value == "stack(nav)" {
                 assert!(
                     !generated.js.contains("\"loading\",\"lazy\""),
@@ -111,7 +95,7 @@ fn child_aliases_keep_static_values_tags_styles_and_image_priority() {
                 prepared,
                 classifications,
                 generated.css,
-                exact_runner::uses(runner.plan()),
+                exact_plan_kernel_helpers::uses::uses(&plan),
             ));
         }
         assert_eq!(observations[0], observations[1], "{value}: {view}");
