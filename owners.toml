@@ -244,6 +244,11 @@ owner = "root"
 prose = true
 
 [[owner]]
+path = "TESTING.md"
+owner = "root"
+prose = true
+
+[[owner]]
 path = "LICENSE"
 owner = "root"
 prose = true

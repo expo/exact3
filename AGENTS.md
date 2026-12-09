@@ -24,6 +24,7 @@ A merge queue is the only writer to `main`. Do not push to `main`.
 
 - Hand the queue your branch (`scripts/queue submit <branch> --message-file <file>`). It merges it with `main`, runs the gate and the privacy check on the merged revision, and lands it at once if they pass. A conflict bounces; the queue resolves nothing.
 - A bounce returns the command that reproduces it. Fix that and resubmit; do not rebase over someone else's landed change to make yours pass.
+- Before you hand a change over, its code has been simplified, its tests follow the [test optimization guidelines](TESTING.md), and its prose and commit message follow the [writing guidelines](#writing). Do this before testing; prose edited after testing needs no rerun unless it changes behavior, like a prompt or agent context.
 - Each integrated revision has a qualification record: what passed, what was reused from the store and what is pending, by host and capability scope.
 
 ## Repository rules
@@ -37,6 +38,7 @@ A merge queue is the only writer to `main`. Do not push to `main`.
 - **No new unattached subsystems.** Join new crates to the root workspace; `Cargo.toml`'s `exclude` list is capped.
 - **Author app logic on the `Contract → .ts → Rust` ladder** (LLP 1208, LLP 1208.000, LLP 1208.001, LLP 1229 D2). Declare UI, schemas, queries, and closed synced writes in Contract; write ordinary app logic in TypeScript (`.ts`, compiled to `.ibc` on `ibex3` for mobile hot reload and OTA, and plain ESM on the web); drop to custom Rust only when Contract declared operations and `.ts` cannot express the work well (deterministic games in `game/`, zero-GC 120 Hz sims/physics, SIMD/bit-exact codecs, OS/native bindings, or Rust crates). Native `.ibx.ts` / AOT compilation with `.ibc` fallback remains deferred post-Beta and post-`LLP 1208` S2 (`LLP 1208.000`, `LLP 1208.001`).
 - **Kill only processes you started,** by the PID you recorded.
+- **Writing or changing a test:** read [`TESTING.md`](TESTING.md) (reliability, waits, isolation, coverage, measuring).
 - **Add no apparatus** (scripts, checks, services) unless a person asks for it.
 
 ## Writing a fresh piece
@@ -59,9 +61,15 @@ Scrub each file as you copy it: comments name no people and cite LLPs by number 
 
 ## Writing
 
-Everything here is written as if public: name no people, compare with no other framework, link to nothing private. The privacy check runs in the queue, on each candidate revision, over the tree and the commit messages, and reports file, line and category.
+For all prose: comments, commit messages, guides, LLPs, issues and PR text.
 
-Write plainly: what the reader needs, once, without history. A comment says what the code cannot. A decision is stated as the design, with its reason.
+- Write with clarity of mind. A reader should understand it on first reading and find nothing ambiguous.
+- Say what the reader needs to know about the topic and nothing more. Do not recount history or keep a diary; an alternative not chosen earns a line when it explains the choice. State a decision as the design, with its reason.
+- Cite sources where they help: standard specifications, and host platform API documentation and guidelines.
+- Comments should communicate information that cannot be easily inferred from the code. Judiciously omit or remove comments or parts of comments that do not clearly explain anything that is not already communicated by the code, though take care not to delete comments with meaningful marginal value.
+- Before opening a PR or handing a change to the queue, do an editing pass: reread the prose you added or changed as a reader new to the work would, and hold each line to the points above.
+
+Everything here is written as if public: name no people, compare with no other framework, link to nothing private. The privacy check runs in the queue, on each candidate revision, over the tree and the commit messages, and reports file, line and category.
 
 ## The design record
 
