@@ -5,21 +5,33 @@
 //! corpus per session inside `CoreEngine`'s opaque host handle so `GlyphTextView.swift`
 //! draws with the exact `CTFont` that `exact-text` shaped with and zero process-wide
 //! mutable state exists.
-use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
-use core::{cell::RefCell, ffi::c_void, ptr, task::Poll};
-use exact_layout::{Budget, Direction, FontId, FontStyle, LayoutUnit, Rounding, Shaper, TextStyle};
+use alloc::{boxed::Box, rc::Rc};
+#[cfg(feature = "tier2-stress-lab")]
+use alloc::{string::String, vec::Vec};
+#[cfg(feature = "tier2-stress-lab")]
+use core::task::Poll;
+use core::{cell::RefCell, ffi::c_void, ptr};
+#[cfg(feature = "tier2-stress-lab")]
+use exact_layout::{Budget, Direction, FontStyle, LayoutUnit, Rounding, TextStyle};
+use exact_layout::{FontId, Shaper};
+#[cfg(feature = "tier2-stress-lab")]
 use exact_text::{
     items::Items,
     lines::{Line, LineOffer, Prepared, PreparedCore, Settings},
 };
-use exact_text_coretext::{ffi::CtTypesetter, CoreTextShaper, CoreTextTypesetter};
+use exact_text_coretext::CoreTextShaper;
+#[cfg(feature = "tier2-stress-lab")]
+use exact_text_coretext::{ffi::CtTypesetter, CoreTextTypesetter};
+#[cfg(feature = "tier2-stress-lab")]
 use exact_text_typeset::{rest, EngineTypesetter, ParagraphLines, Typesetter};
+#[cfg(feature = "tier2-stress-lab")]
 use std::time::Instant;
 
 pub(crate) type SharedCoreTextShaper = Rc<RefCell<CoreTextShaper>>;
 
 /// Realistic multilingual corpus covering 9 scripts & prose lengths.
 /// Shared between the interactive Stress Lab and the head-to-head A13 benchmark.
+#[cfg(feature = "tier2-stress-lab")]
 const SAMPLES: &[(Direction, &str)] = &[
     (Direction::Ltr, "Exact shapes every paragraph once through Core Text and reflows across widths in pure Rust with deterministic CSS line breaking and zero per-frame Core Text calls."),
     (Direction::Ltr, "When you drag the width slider or sweep at 60 to 120 Hz, layout walks every paragraph's compact PreparedCore prefix table while only visible viewport paragraphs materialize glyph runs."),
@@ -30,14 +42,17 @@ const SAMPLES: &[(Direction, &str)] = &[
     (Direction::Rtl, "טקסט בעברית מוצג מימין לשמאל עם סידור דו-כיווני מדויק גם כאשר משלבים מספרים ומילים באנגלית 2026 בכל רוחב עמודה."),
     (Direction::Ltr, "देवनागरी लिपि में संयुक्त अक्षर और मात्राएँ सही स्थान पर बैठती हैं और चौड़ाई बदलने पर तुरंत पुनः व्यवस्थित होती हैं।"),
     (Direction::Ltr, "ภาษาไทยไม่มีช่องว่างระหว่างคำแต่ระบบแบ่งคำตามพจนานุกรมและจัดบรรทัดได้อย่างถูกต้องในทุกความกว้างของหน้าจอ"),
-    (Direction::Ltr, "Mixed bidirectional prose: Hello مرحبا שלום 世界 12345 — Emoji 🚀🎨📱 measured at 15pt across live widths without re-shaping."),
+    (Direction::Ltr, "Mixed bidirectional prose: Hello مرحبا שלום 世界 12365 — Emoji 🚀🎨📱 measured at 15pt across live widths without re-shaping."),
     (Direction::Ltr, "Incremental text layout separates width-independent shaping from width-dependent line breaking. Each paragraph keeps a compact immutable core instead of retaining full platform framesetters."),
     (Direction::Ltr, "Performance under real scrolling documents depends on measuring thousands of offscreen paragraphs quickly while painting only the ten or twelve paragraphs currently intersecting the screen."),
 ];
 
+#[cfg(feature = "tier2-stress-lab")]
 const STRESS_FONT_SIZE: f32 = 15.0;
+#[cfg(feature = "tier2-stress-lab")]
 const STRESS_PARAGRAPH_GAP: f32 = 10.0;
 
+#[cfg(feature = "tier2-stress-lab")]
 struct StressParagraph {
     prepared: Prepared,
     direction: Direction,
@@ -46,6 +61,7 @@ struct StressParagraph {
     lines: u32,
 }
 
+#[cfg(feature = "tier2-stress-lab")]
 struct StressCorpus {
     paragraphs: Vec<StressParagraph>,
 }
@@ -53,20 +69,35 @@ struct StressCorpus {
 struct Tier2HostState {
     shaper: SharedCoreTextShaper,
     env_revision: core::cell::Cell<u64>,
+    #[cfg(feature = "tier2-stress-lab")]
     stress: RefCell<Option<StressCorpus>>,
+    #[cfg(feature = "tier2-stress-lab")]
     wire_scratch: RefCell<Vec<u8>>,
 }
 
-/// Attach a fresh session-local `CoreTextShaper` and `driver_all_with_inline` to `engine`.
+/// Attach a fresh session-local `CoreTextShaper` to `engine` via late-bound shaper attachment
+/// on product builds (`driver_*_tier2`, preserving per-plan `P9` solver selection) or via
+/// `driver_all_with_inline` on dynamic hosts (`LLP 1236.000` D1, `P12`).
 pub(crate) fn install(engine: &mut crate::CoreEngine) {
     let shaper: SharedCoreTextShaper = Rc::new(RefCell::new(CoreTextShaper::default()));
     let for_driver = shaper.clone();
     let state = Tier2HostState {
         shaper,
         env_revision: core::cell::Cell::new(0),
+        #[cfg(feature = "tier2-stress-lab")]
         stress: RefCell::new(None),
+        #[cfg(feature = "tier2-stress-lab")]
         wire_scratch: RefCell::new(Vec::new()),
     };
+    #[cfg(all(exact_core_product, not(exact_apple_world)))]
+    engine.set_tier2_shaper_attach(
+        Box::new(move || {
+            let s: Rc<RefCell<dyn Shaper>> = for_driver.clone();
+            Box::new(move |driver| exact_core_layout::attach_shaper(driver, s))
+        }),
+        Box::new(state),
+    );
+    #[cfg(any(not(exact_core_product), exact_apple_world))]
     engine.set_tier2_layout_factory(
         Box::new(move || {
             let s: Rc<RefCell<dyn Shaper>> = for_driver.clone();
@@ -94,6 +125,7 @@ unsafe fn session_state<'a>(raw: *mut c_void) -> Option<&'a Tier2HostState> {
     handle.downcast_ref::<Tier2HostState>()
 }
 
+#[cfg(feature = "tier2-stress-lab")]
 unsafe fn write_session_output<'a>(raw: *mut c_void, text: String) -> &'a [u8] {
     #[cfg(not(feature = "captured-archive"))]
     {
@@ -160,6 +192,7 @@ pub unsafe extern "C" fn exact_session_tier2_invalidate_env(raw: *mut c_void) ->
 ///
 /// # Safety
 /// `raw` is a live exclusive session handle and `out_len` is writable.
+#[cfg(feature = "tier2-stress-lab")]
 #[no_mangle]
 pub unsafe extern "C" fn exact_session_tier2_benchmark(
     raw: *mut c_void,
@@ -179,6 +212,7 @@ pub unsafe extern "C" fn exact_session_tier2_benchmark(
 ///
 /// # Safety
 /// `buf` must be writable for `cap` bytes (or null if `cap == 0`).
+#[cfg(feature = "tier2-stress-lab")]
 #[no_mangle]
 pub unsafe extern "C" fn exact_tier2_benchmark_into(count: u32, buf: *mut u8, cap: usize) -> usize {
     let clamped = (count as usize).clamp(12, 2000);
@@ -197,6 +231,7 @@ pub unsafe extern "C" fn exact_tier2_benchmark_into(count: u32, buf: *mut u8, ca
 ///
 /// # Safety
 /// `raw` is a live main-thread session handle and `out_len` is writable.
+#[cfg(feature = "tier2-stress-lab")]
 #[no_mangle]
 pub unsafe extern "C" fn exact_session_stress_prepare(
     raw: *mut c_void,
@@ -269,6 +304,7 @@ pub unsafe extern "C" fn exact_session_stress_prepare(
 /// # Safety
 /// `raw` is a live main-thread session handle and `out_len` is writable. Returned pointer is
 /// valid until the next `exact_session_stress_reflow` call on the same session.
+#[cfg(feature = "tier2-stress-lab")]
 #[no_mangle]
 pub unsafe extern "C" fn exact_session_stress_reflow(
     raw: *mut c_void,
@@ -384,6 +420,7 @@ pub unsafe extern "C" fn exact_session_stress_reflow(
     wire.as_ptr()
 }
 
+#[cfg(feature = "tier2-stress-lab")]
 fn append_visible_record(wire: &mut Vec<u8>, index: u32, y: f32, height: f32, lines: &[Line]) {
     wire.extend_from_slice(&index.to_le_bytes());
     wire.extend_from_slice(&y.to_le_bytes());
@@ -397,26 +434,14 @@ fn append_visible_record(wire: &mut Vec<u8>, index: u32, y: f32, height: f32, li
     wire[len_at..len_at + 4].copy_from_slice(&exgl_len.to_le_bytes());
 }
 
+#[cfg(feature = "tier2-stress-lab")]
 fn encode_raw_exgl(bytes: &mut Vec<u8>, lines: &[Line], font_size_px: f32) {
+    use exact_scene::exgl::{encode_v1, ExglGlyph, ExglLine, ExglRun};
+
     let size_bits = font_size_px.to_bits();
-    bytes.extend_from_slice(b"EXGL");
-    bytes.extend_from_slice(&1u16.to_le_bytes());
-    bytes.extend_from_slice(&0u16.to_le_bytes());
-    bytes.extend_from_slice(&(lines.len() as u32).to_le_bytes());
+    let mut encoded_lines = Vec::with_capacity(lines.len());
     for line in lines {
-        let origin_x = line.origin.raw() as f32 / 64.0;
-        let origin_y = line.block.raw() as f32 / 64.0;
-        let baseline = line.baseline.raw() as f32 / 64.0;
-        let used = line.used.raw() as f32 / 64.0;
-        let height = line.height.raw() as f32 / 64.0;
-        bytes.extend_from_slice(&origin_x.to_le_bytes());
-        bytes.extend_from_slice(&origin_y.to_le_bytes());
-        bytes.extend_from_slice(&baseline.to_le_bytes());
-        bytes.extend_from_slice(&used.to_le_bytes());
-        bytes.extend_from_slice(&height.to_le_bytes());
-        let run_count_at = bytes.len();
-        bytes.extend_from_slice(&0u32.to_le_bytes());
-        let mut run_count = 0u32;
+        let mut runs = Vec::new();
         let mut i = 0;
         while i < line.glyphs.len() {
             let face = line.glyphs[i].font.0;
@@ -424,24 +449,39 @@ fn encode_raw_exgl(bytes: &mut Vec<u8>, lines: &[Line], font_size_px: f32) {
             while end < line.glyphs.len() && line.glyphs[end].font.0 == face {
                 end += 1;
             }
-            bytes.extend_from_slice(&face.to_le_bytes());
-            bytes.extend_from_slice(&size_bits.to_le_bytes());
-            bytes.extend_from_slice(&((end - i) as u32).to_le_bytes());
+            let mut glyphs = Vec::with_capacity(end - i);
             for g in &line.glyphs[i..end] {
-                let gid = u16::try_from(g.glyph.id).unwrap_or(0);
-                let x = g.inline.raw() as f32 / 64.0 + g.glyph.x_offset;
-                let y = (line.block + g.baseline).raw() as f32 / 64.0 - g.glyph.y_offset;
-                bytes.extend_from_slice(&gid.to_le_bytes());
-                bytes.extend_from_slice(&x.to_le_bytes());
-                bytes.extend_from_slice(&y.to_le_bytes());
+                glyphs.push(ExglGlyph {
+                    gid: u16::try_from(g.glyph.id).unwrap_or(0),
+                    x: g.inline.raw() as f32 / 64.0 + g.glyph.x_offset,
+                    y: (line.block + g.baseline).raw() as f32 / 64.0 - g.glyph.y_offset,
+                    advance: 0.0,
+                    source_start: 0,
+                    source_end: 0,
+                });
             }
-            run_count += 1;
+            runs.push(ExglRun {
+                face_index: face,
+                size_bits,
+                color_rgba: 0,
+                decorations: 0,
+                glyphs,
+            });
             i = end;
         }
-        bytes[run_count_at..run_count_at + 4].copy_from_slice(&run_count.to_le_bytes());
+        encoded_lines.push(ExglLine {
+            origin_x: line.origin.raw() as f32 / 64.0,
+            origin_y: line.block.raw() as f32 / 64.0,
+            baseline: line.baseline.raw() as f32 / 64.0,
+            used: line.used.raw() as f32 / 64.0,
+            height: line.height.raw() as f32 / 64.0,
+            runs,
+        });
     }
+    encode_v1(&encoded_lines, bytes);
 }
 
+#[cfg(feature = "tier2-stress-lab")]
 #[repr(C)]
 #[derive(Default)]
 struct MallocStats {
@@ -451,10 +491,12 @@ struct MallocStats {
     size_allocated: usize,
 }
 
+#[cfg(feature = "tier2-stress-lab")]
 extern "C" {
     fn malloc_zone_statistics(zone: *mut c_void, statistics: *mut MallocStats);
 }
 
+#[cfg(feature = "tier2-stress-lab")]
 fn heap_in_use() -> usize {
     let mut stats = MallocStats::default();
     // SAFETY: null zone sums all malloc zones into a valid `MallocStats`.
@@ -462,6 +504,7 @@ fn heap_in_use() -> usize {
     stats.size_in_use
 }
 
+#[cfg(feature = "tier2-stress-lab")]
 fn bench_settings(width: f64, direction: Direction) -> Settings {
     Settings {
         width: LayoutUnit::from_f64(width, Rounding::Trunc).unwrap(),
@@ -470,6 +513,7 @@ fn bench_settings(width: f64, direction: Direction) -> Settings {
     }
 }
 
+#[cfg(feature = "tier2-stress-lab")]
 struct BenchReading {
     first_ns: u128,
     sweep_ns: u128,
@@ -477,6 +521,7 @@ struct BenchReading {
     lines: usize,
 }
 
+#[cfg(feature = "tier2-stress-lab")]
 fn measure_typesetter(
     typesetter: &mut dyn Typesetter,
     paragraphs: &[(Items, Direction)],
@@ -519,6 +564,7 @@ fn measure_typesetter(
     }
 }
 
+#[cfg(feature = "tier2-stress-lab")]
 fn measure_walk_vs_suggest(
     paragraphs: &[(Items, Direction)],
     count: usize,
@@ -595,6 +641,7 @@ fn measure_walk_vs_suggest(
     )
 }
 
+#[cfg(feature = "tier2-stress-lab")]
 fn run_device_benchmark(count: usize) -> String {
     const SWEEP: [f64; 8] = [304.0, 288.0, 272.0, 256.0, 240.0, 224.0, 208.0, 192.0];
 

@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 exact-core = { path = "../core" }
+exact-scene = { path = "../../scene" }
 exact-layout = { path = "../../layout/api" }
 exact-layout-block = { path = "../../layout/block" }
 exact-layout-flex = { path = "../../layout/flex" }
@@ -23,4 +24,4 @@ exact-plan = { path = "../../plan" }
 libc = "0.2"
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_core_no_std)', 'cfg(exact_typography)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_core_no_std)', 'cfg(exact_typography)', 'cfg(exact_tier2_text)'] }

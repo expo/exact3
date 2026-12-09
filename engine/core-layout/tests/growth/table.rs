@@ -204,14 +204,14 @@ core driver: unmount | depth | layout/api/src/incremental.rs:849
 core driver: unmount | roots | engine/core-layout/src/unmount.rs:34
 core driver: unmount | * | layout/api/src/style/order.rs:90
 core driver: place_before | * | layout/api/src/style/order.rs:90
-core driver: set_text | held | engine/core-layout/src/lib.rs:681
-core driver: set_text | chars lines | engine/core-layout/src/lib.rs:1103
-core driver: set_kind | * | engine/core-layout/src/lib.rs:1148
-core driver: mount | chars lines | engine/core-layout/src/lib.rs:903
-core driver: drop of a flush | held | engine/core-layout/src/lib.rs:1283
-core driver: poll of a flush | chars lines shaping | engine/core/src/layout_seam.rs:244
+core driver: set_text | held | engine/core-layout/src/lib.rs:654
+core driver: set_text | chars lines | engine/core-layout/src/lib.rs:1098
+core driver: set_kind | * | engine/core-layout/src/lib.rs:1132
+core driver: mount | chars lines | engine/core-layout/src/lib.rs:871
+core driver: drop of a flush | held | engine/core-layout/src/lib.rs:1262
+core driver: poll of a flush | chars lines shaping | engine/core/src/layout_seam.rs:228
 core driver: mount | depth | layout/api/src/incremental/children.rs:451
-core driver: mount | * | engine/core-layout/src/lib.rs:972
+core driver: mount | * | engine/core-layout/src/lib.rs:943
 ";
 
 /// The lines of `SITES`: a call's name, the worlds and the site.

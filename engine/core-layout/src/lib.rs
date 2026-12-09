@@ -49,13 +49,18 @@ pub mod templates;
 mod text_edit;
 mod undo;
 mod unmount;
-pub use inline::{driver_all_with_inline, driver_block_with_inline};
+pub use inline::{
+    attach_shaper, driver_all_tier2, driver_all_with_inline, driver_block_buttons_tier2,
+    driver_block_tier2, driver_block_with_inline, driver_flex_buttons_tier2, driver_flex_tier2,
+    driver_grid_buttons_tier2, driver_grid_flex_tier2, driver_grid_rows_buttons_tier2,
+    driver_grid_rows_tier2, driver_grid_tier2, driver_rows_buttons_tier2, driver_rows_tier2,
+};
 pub use leaf::with_typography;
 #[cfg(test)]
 use leaf::CoreLeaf;
 pub use math::{with_math, MathResolver};
 use modal::{refused, viewport_style};
-use state::{FlushMarks, Receipts};
+use state::{FlushMarks, Receipts, RootMeta};
 pub use terminal::driver_terminal;
 use text_edit::{DriverText, TextEdit};
 use undo::UndoLog;
@@ -218,33 +223,6 @@ struct NodeMeta {
     last_delta: Option<LayoutDelta>,
 }
 
-#[derive(Clone, Copy)]
-struct RootMeta {
-    space: Option<Constraints>,
-    /// A root's viewport: the box the solvers place it in, which no slot names.
-    viewport: Option<NodeKey>,
-}
-
-impl NodeMeta {
-    fn root(space: Option<Constraints>, viewport: Option<NodeKey>) -> Option<Box<RootMeta>> {
-        (space.is_some() || viewport.is_some()).then(|| Box::new(RootMeta { space, viewport }))
-    }
-    fn root_space(&self) -> Option<Constraints> {
-        self.root.as_ref().and_then(|root| root.space)
-    }
-    fn viewport(&self) -> Option<NodeKey> {
-        self.root.as_ref().and_then(|root| root.viewport)
-    }
-    fn root_mut(&mut self) -> &mut RootMeta {
-        self.root.get_or_insert_with(|| {
-            Box::new(RootMeta {
-                space: None,
-                viewport: None,
-            })
-        })
-    }
-}
-
 /// A box made for a slot: its key, a root's viewport, its shared style and the cell
 /// its measured leaf writes its first line to.
 type NewBox = (
@@ -352,6 +330,7 @@ pub struct CoreLayoutDriver {
     unmounting: Option<Box<unmount::Unmounting>>,
     columns: Option<templates::Columns>,
     typography: Option<leaf::Typography>,
+    late_shaper: Option<inline::LateShaperSlot>,
     inline: Option<Box<inline::InlineState>>,
 }
 
@@ -607,6 +586,7 @@ impl CoreLayoutDriver {
             unmounting: None,
             columns: None,
             typography: None,
+            late_shaper: None,
             inline: None,
         }
     }

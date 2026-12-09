@@ -10,6 +10,7 @@ path = "../src/images.rs"
 [features]
 default = ["kernel"]
 kernel = ["dep:exact-kernel"]
+native_headers = []
 [dependencies]
 exact-kernel = { path = "../../kernel", optional = true }
 exact-schema = { path = "../../kernel/schema" }

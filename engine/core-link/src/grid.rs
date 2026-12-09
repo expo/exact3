@@ -1,5 +1,5 @@
 //! Lower the current engine's canonical grid syntax to the core solver's track recipes.
-use exact_core::layout_seam::{LayoutDriver, LayoutDriverFactory, GRID_TRACK_LIMIT};
+use exact_core::layout_seam::{LayoutDriver, GRID_TRACK_LIMIT};
 use exact_core_layout::templates::{install, Breadth, Track};
 use exact_plan::Plan;
 
@@ -149,9 +149,9 @@ pub const TERMINAL_LINK: super::GridLink = super::GridLink {
 
 fn configure_with(
     plan: &Plan,
-    factory: LayoutDriverFactory,
+    driver: Box<dyn LayoutDriver>,
     installer: fn(
-        LayoutDriverFactory,
+        Box<dyn LayoutDriver>,
         std::collections::BTreeMap<u32, Vec<Track>>,
     ) -> Result<Box<dyn LayoutDriver>, String>,
 ) -> Result<Box<dyn LayoutDriver>, String> {
@@ -162,22 +162,22 @@ fn configure_with(
         })
         .collect::<Result<std::collections::BTreeMap<_, _>, String>>()?;
     if rows.is_empty() {
-        return Ok(factory());
+        return Ok(driver);
     }
-    installer(factory, rows)
+    installer(driver, rows)
 }
 
-fn configure(plan: &Plan, factory: LayoutDriverFactory) -> Result<Box<dyn LayoutDriver>, String> {
-    configure_with(plan, factory, install)
+fn configure(plan: &Plan, driver: Box<dyn LayoutDriver>) -> Result<Box<dyn LayoutDriver>, String> {
+    configure_with(plan, driver, install)
 }
 
 fn configure_terminal(
     plan: &Plan,
-    factory: LayoutDriverFactory,
+    driver: Box<dyn LayoutDriver>,
 ) -> Result<Box<dyn LayoutDriver>, String> {
     configure_with(
         plan,
-        factory,
+        driver,
         exact_core_layout::terminal::install_grid_templates,
     )
 }

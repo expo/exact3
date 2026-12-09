@@ -33,15 +33,19 @@ pub fn dimension(id: u32) -> Option<Dimension> {
     table.get(id.checked_sub(1)? as usize).cloned()
 }
 
+pub fn attach(driver: Box<dyn LayoutDriver>) -> Result<Box<dyn LayoutDriver>, String> {
+    exact_core_layout::with_math(driver, resolve)
+}
+
+#[allow(dead_code)]
 pub fn driver_all() -> Box<dyn LayoutDriver> {
-    exact_core_layout::with_math(exact_core_layout::driver_all_without_inline(), resolve)
+    attach(exact_core_layout::driver_all_without_inline())
         .expect("CoreLayoutDriver accepts math resolver")
 }
 
 #[allow(dead_code)]
 pub fn driver_terminal() -> Box<dyn LayoutDriver> {
-    exact_core_layout::with_math(exact_core_layout::driver_terminal(), resolve)
-        .expect("CoreLayoutDriver accepts math resolver")
+    attach(exact_core_layout::driver_terminal()).expect("CoreLayoutDriver accepts math resolver")
 }
 
 fn resolve(

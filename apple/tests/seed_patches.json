@@ -2190,8 +2190,8 @@
         "touching-labels"
       ],
       "infrastructure": false,
-      "find": "      if view is UILabel {\n        return node.flags & SceneFlag.nativeHover != 0\n      }\n",
-      "replace": "      if view is UILabel {\n        if node.flags & SceneFlag.nativeHover != 0 && !seeded(\"style-drops-hover-label\") {\n          return true\n        }\n        return seeded(\"touching-labels\")\n      }\n"
+      "find": "      if isNonInteractiveTextView(view) {\n        return node.flags & SceneFlag.nativeHover != 0\n      }\n",
+      "replace": "      if isNonInteractiveTextView(view) {\n        if node.flags & SceneFlag.nativeHover != 0 && !seeded(\"style-drops-hover-label\") {\n          return true\n        }\n        return seeded(\"touching-labels\")\n      }\n"
     },
     {
       "file": "Style.swift",

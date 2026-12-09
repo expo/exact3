@@ -14,7 +14,8 @@ captured-archive = []
 canvas-draw = ["exact-core-engine/canvas-draw", "dep:exact-engine-carrier", "dep:exact-canvas", "dep:exact-textflow"]
 ibex-carrier = ["dep:exact-js-ibex", "dep:exact-js-api"]
 gestures = ["dep:exact-motion"]
-tier2-text = ["dep:exact-text-coretext", "dep:exact-text", "dep:exact-text-typeset", "dep:exact-layout"]
+tier2-text = ["dep:exact-text-coretext", "dep:exact-text", "dep:exact-layout"]
+tier2-stress-lab = ["tier2-text", "dep:exact-text-typeset"]
 
 [dependencies]
 exact-textflow = { path = "../textflow", optional = true }

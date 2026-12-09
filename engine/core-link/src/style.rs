@@ -166,6 +166,7 @@ fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration>
                 | K::TextDecorationLine
                 | K::OverflowWrap
                 | K::Hyphens
+                | K::TextWrapStyle
         )
     {
         return None;
@@ -289,6 +290,7 @@ fn set(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration>
         K::TextDecorationLine => StyleValue::Keyword(patch.text_decoration_line as u16),
         K::OverflowWrap => StyleValue::Keyword(patch.overflow_wrap as u16),
         K::Hyphens => StyleValue::Keyword(patch.hyphens as u16),
+        K::TextWrapStyle => StyleValue::Keyword(patch.text_wrap_style as u16),
         K::FontStyle => StyleValue::Keyword(patch.font_style as u16),
         K::FontFamily => StyleValue::Keyword(patch.font_family),
         K::FontVariantNumeric => StyleValue::Keyword(patch.font_variant_numeric.into()),

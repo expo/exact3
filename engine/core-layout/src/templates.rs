@@ -3,7 +3,7 @@
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 use alloc::collections::BTreeMap;
-use exact_core::layout_seam::{LayoutDriver, LayoutDriverFactory};
+use exact_core::layout_seam::LayoutDriver;
 use exact_layout::{AuthoredPercentage, GridAutoRepeat, GridTrackSize, LengthValue};
 
 pub(crate) type Columns =
@@ -90,10 +90,10 @@ impl super::CoreLayoutDriver {
 }
 
 pub fn install(
-    factory: LayoutDriverFactory,
+    driver: Box<dyn LayoutDriver>,
     rows: BTreeMap<u32, Vec<Track>>,
 ) -> Result<Box<dyn LayoutDriver>, String> {
-    let driver = (factory() as Box<dyn core::any::Any>)
+    let driver = (driver as Box<dyn core::any::Any>)
         .downcast::<super::CoreLayoutDriver>()
         .map_err(|_| "grid templates require the core layout driver")?;
     Ok(Box::new(driver.with_columns(rows)))

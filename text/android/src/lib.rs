@@ -202,6 +202,10 @@ impl AndroidFonts {
             .unwrap_or((SYSTEM_REGULAR_FACE, 400))
     }
 
+    pub fn faces(&self) -> &[(String, u16)] {
+        &self.faces
+    }
+
     pub fn lang(&mut self, tag: &str) -> Lang {
         if tag.is_empty() {
             return Lang(0);
@@ -300,6 +304,71 @@ impl<B: AndroidShaperBridge> AndroidShaper<B> {
             }
         }
         None
+    }
+}
+
+/// Compute UAX #29 extended grapheme cluster boundaries in `text` (sorted, including `0`
+/// and `text.len()`). Used to snap host fallback font transitions onto grapheme boundaries
+/// so multi-scalar clusters (Devanagari conjuncts, combining marks, ZWJ emoji) are never
+/// split across font runs (`LLP 1186` §5.4).
+fn grapheme_boundaries(text: &str) -> Vec<usize> {
+    use exact_text_tables::{
+        grapheme_break_class, indic_conjunct_break, is_extended_pictographic,
+        GraphemeBreakClass as G, IndicConjunctBreak as I,
+    };
+    let mut bounds = Vec::with_capacity(text.len() / 2 + 2);
+    let mut prev: Option<G> = None;
+    let mut ri_odd = false;
+    let mut linker = false;
+    let mut pictographic = false;
+    let mut pictographic_zwj = false;
+    for (byte, ch) in text.char_indices() {
+        let split = if matches!(ch, ' '..='~') {
+            let s = prev != Some(G::Prepend);
+            ri_odd = false;
+            linker = false;
+            pictographic_zwj = false;
+            pictographic = false;
+            prev = Some(G::Other);
+            s
+        } else {
+            let current = grapheme_break_class(ch);
+            let indic = indic_conjunct_break(ch);
+            let pict = is_extended_pictographic(ch);
+            let s = match (prev, current) {
+                (None, _) => true,
+                (Some(G::CR), G::LF) => false,
+                (Some(G::Control | G::CR | G::LF), _) | (_, G::Control | G::CR | G::LF) => true,
+                (Some(G::L), G::L | G::V | G::LV | G::LVT)
+                | (Some(G::LV | G::V), G::V | G::T)
+                | (Some(G::LVT | G::T), G::T) => false,
+                (_, G::Extend | G::ZWJ | G::SpacingMark) | (Some(G::Prepend), _) => false,
+                _ if linker && indic == I::Consonant => false,
+                _ if pictographic_zwj && pict => false,
+                (Some(G::RegionalIndicator), G::RegionalIndicator) => !ri_odd,
+                _ => true,
+            };
+            ri_odd = current == G::RegionalIndicator && !ri_odd;
+            linker = indic == I::Linker || (indic == I::Extend && linker);
+            pictographic_zwj = pictographic && current == G::ZWJ;
+            pictographic = pict || (current == G::Extend && pictographic);
+            prev = Some(current);
+            s
+        };
+        if split {
+            bounds.push(byte);
+        }
+    }
+    bounds.push(text.len());
+    bounds
+}
+
+/// Snap `byte` down to the start of the enclosing extended grapheme cluster in `bounds`.
+#[inline]
+fn snap_to_grapheme_start(bounds: &[usize], byte: usize) -> usize {
+    match bounds.binary_search(&byte) {
+        Ok(i) => bounds[i],
+        Err(i) => bounds[i.saturating_sub(1)],
     }
 }
 
@@ -515,9 +584,14 @@ impl<B: AndroidShaperBridge> Shaper for AndroidShaper<B> {
         }
 
         // Group glyphs into contiguous byte ranges by resolved FontId.
+        // Snap every glyph's byte offset down to its enclosing UAX #29 grapheme cluster
+        // start so approximate host cluster offsets (e.g. Android PositionedGlyphs) or
+        // font changes on combining marks/matras can never split a grapheme cluster.
+        let g_bounds = grapheme_boundaries(text);
         let mut pairs: Vec<(usize, FontId)> = Vec::with_capacity(host_out.glyphs.len());
         for g in &host_out.glyphs {
-            let byte = self.utf16.byte(g.utf16_index as usize);
+            let raw_byte = self.utf16.byte(g.utf16_index as usize);
+            let byte = snap_to_grapheme_start(&g_bounds, raw_byte.min(text.len()));
             let fid = if g.face_key.is_empty() {
                 requested
             } else {
@@ -533,14 +607,22 @@ impl<B: AndroidShaperBridge> Shaper for AndroidShaper<B> {
             let end = pairs
                 .get(i + 1)
                 .map_or(text.len(), |next| next.0.max(start));
+            if start >= end {
+                continue;
+            }
             match out.last_mut() {
                 Some(last) if last.1 == font => last.0.end = end,
-                _ if start < end => out.push((start..end, font)),
-                _ => {}
+                _ => out.push((start..end, font)),
             }
         }
         if out.is_empty() {
             out.push((0..text.len(), requested));
+        } else {
+            // Guarantee exact `[0, text.len())` contiguous coverage with no gaps.
+            out[0].0.start = 0;
+            if let Some(last) = out.last_mut() {
+                last.0.end = text.len();
+            }
         }
         // If the entire paragraph shaped cleanly in one LTR font face, retain
         // its glyphs for immediate reuse by the following `shape()` call.

@@ -18,6 +18,7 @@ pub type MathResolver =
     fn(u32, [f32; 4], [f32; 2], bool, &mut dyn FnMut(CalcValue) -> CalcId) -> Option<LengthValue>;
 
 /// Attach a CSS math/environment length resolver to a `CoreLayoutDriver` or terminal driver.
+/// Non-core custom drivers (e.g. test doubles) are returned unchanged.
 pub fn with_math(
     mut driver: Box<dyn LayoutDriver>,
     resolver: MathResolver,
@@ -26,15 +27,12 @@ pub fn with_math(
         (&mut *driver as &mut dyn core::any::Any).downcast_mut::<CoreLayoutDriver>()
     {
         inner.math = Some(resolver);
-        return Ok(driver);
-    }
-    if let Some(term) = (&mut *driver as &mut dyn core::any::Any)
+    } else if let Some(term) = (&mut *driver as &mut dyn core::any::Any)
         .downcast_mut::<crate::terminal::TerminalLayoutDriver>()
     {
         term.0.math = Some(resolver);
-        return Ok(driver);
     }
-    Err(String::from("math link requires CoreLayoutDriver"))
+    Ok(driver)
 }
 
 pub(crate) fn has_math(style: &ComputedStyle) -> bool {

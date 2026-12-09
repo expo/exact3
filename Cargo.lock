@@ -1538,6 +1538,7 @@ dependencies = [
  "exact-layout-flex",
  "exact-layout-grid",
  "exact-plan",
+ "exact-scene",
  "exact-text",
  "exact-text-balance",
  "libc",
@@ -3401,6 +3402,7 @@ version = "0.1.0"
 dependencies = [
  "exact-layout",
  "exact-text",
+ "exact-text-tables",
 ]
 
 [[package]]

@@ -1,6 +1,7 @@
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::vocab::no_std_prelude::*;
+use exact_core::layout_seam::LayoutDriver;
 use exact_plan::{Opcode, Plan};
 
 pub fn direct(body: &[u8], load: Opcode) -> Option<u32> {
@@ -23,4 +24,38 @@ pub fn needs_session(p: &Plan, usage: &crate::Counts, opcodes: fn(&str) -> bool)
             Some(("opcode", name)) => !matches!(name, "Str" | "Number" | "Return") && opcodes(name),
             _ => false,
         })
+}
+
+/// Single-chain layout driver pipeline (`LLP 1236.000` D1): constructs or adopts the
+/// driver once, attaches an optional Tier-2 shaper hook, then runs `grid -> math -> typography`
+/// identically for generated Tier-1, generated Tier-2, dynamic Tier-1, dynamic Tier-2, and terminal.
+pub(super) fn build_layout_driver(
+    p: &Plan,
+    links: crate::Links,
+    override_driver: Option<Box<dyn LayoutDriver>>,
+    #[cfg(exact_tier2_text)] shaper_hook: Option<exact_core::layout_seam::ShaperAttachHook>,
+) -> Result<Option<Box<dyn LayoutDriver>>, String> {
+    let mut driver = match (override_driver, links.layout) {
+        (Some(d), _) => d,
+        (None, Some(factory)) => factory(),
+        (None, None) => return Ok(None),
+    };
+    #[cfg(exact_tier2_text)]
+    if let Some(attach_shaper) = shaper_hook {
+        driver = attach_shaper(driver)?;
+    }
+    if let Some(grid) = links.styles.and_then(|unit| unit.grid) {
+        driver = (grid.configure)(p, driver)?;
+    }
+    if let Some(math) = links.styles.and_then(|unit| unit.math) {
+        driver = math(driver)?;
+    }
+    if let Some(typography) = links
+        .styles
+        .and_then(|unit| unit.typography)
+        .filter(|_| links.product.is_some() || crate::measures_typography(p))
+    {
+        driver = typography(driver)?;
+    }
+    Ok(Some(driver))
 }

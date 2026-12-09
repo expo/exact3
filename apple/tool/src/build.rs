@@ -83,6 +83,7 @@ use paths::{list_fixtures, source_paths};
 pub mod prebuilt;
 mod publication;
 pub use publication::build_app_with_launch_audit;
+mod scene_headers;
 mod swift_hooks;
 pub use paths::build_scroll_only_automation_seed;
 pub use publication::outcome;
@@ -464,6 +465,7 @@ fn build_at(
     };
     if let Some(((plan, map), bytes, vector_data)) = compiled {
         vectors = vector_data.is_some();
+        scene_headers::check_tier2_vectors(own.is_tier2(), vectors)?;
         sdui = crate::selection::sdui(&plan);
         if let Some(bytes) = vector_data {
             fs::write(bundle.join("vectors.bin"), bytes).map_err(|e| e.to_string())?;
@@ -988,7 +990,7 @@ fn build_at(
         if app == "notes" {
             fs::write(bundle.join("fixtures.json"), "[]").map_err(|e| e.to_string())?;
         }
-        let (scene_h, scene_swift) = swift_hooks::scene_headers(
+        let (scene_h, scene_swift) = scene_headers::scene_headers(
             scene_admission,
             vectors,
             native_hints,
@@ -998,6 +1000,11 @@ fn build_at(
         );
         fs::write(out.join("Scene.h"), scene_h).map_err(|e| e.to_string())?;
         fs::write(out.join("Scene.swift"), scene_swift).map_err(|e| e.to_string())?;
+        if own.is_tier2() {
+            fs::write(out.join("ExglWire.swift"), exact_scene::EXGL_SWIFT)
+                .map_err(|e| e.to_string())?;
+            sources.push(out.join("ExglWire.swift"));
+        }
         sources.extend([
             out.join("Scene.swift"),
             root().join("apple/swift/Applier.swift"),

@@ -12,32 +12,9 @@ import UIKit
 /// long-press word selection + Copy/Select All menu, VoiceOver accessibility,
 /// and session-scoped Dynamic Type / Bold Text / locale cache invalidation.
 final class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
-  struct GlyphRun {
-    let faceIndex: UInt32
-    let sizeBits: UInt32
-    let colorRgba: UInt32
-    let decorations: UInt8
-    let glyphs: [CGGlyph]
-    let positions: [CGPoint]
-    let advances: [CGFloat]
-    let sourceStarts: [Int]
-    let sourceEnds: [Int]
-  }
-
-  struct DecodedLine {
-    let originX: CGFloat
-    let originY: CGFloat
-    let baseline: CGFloat
-    let used: CGFloat
-    let height: CGFloat
-    let runs: [GlyphRun]
-  }
-
-  struct DecodedDocument {
-    let lines: [DecodedLine]
-    let sourceText: String
-    let isRTL: Bool
-  }
+  typealias GlyphRun = ExglWire.GlyphRun
+  typealias DecodedLine = ExglWire.DecodedLine
+  typealias DecodedDocument = ExglWire.DecodedDocument
 
   weak var host: SessionView?
   private var wireString: String = ""
@@ -112,7 +89,9 @@ final class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
       sourceText = doc.sourceText
       isRTL = doc.isRTL
       accessibilityLabel = sourceText.isEmpty ? nil : sourceText
-      if let sel = selectedRange, sel.upperBound > sourceText.utf8.count {
+      if sourceText.isEmpty {
+        selectedRange = nil
+      } else if let sel = selectedRange, sel.upperBound > sourceText.utf8.count {
         selectedRange = nil
       }
     }
@@ -402,6 +381,11 @@ final class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
   }
 
   override func draw(_ rect: CGRect) {
+    var at = superview
+    while let view = at {
+      if view is UIButton || view is UITextField { return }
+      at = view.superview
+    }
     guard let ctx = UIGraphicsGetCurrentContext(), let session = host?.session else { return }
     if let sel = selectedRange, !sel.isEmpty {
       let rects = selectionRects(for: sel)
@@ -506,140 +490,15 @@ final class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
     ctx.restoreGState()
   }
 
-  /// Decodes either EXGL v1 (10 B/glyph, fast raw stress path) or EXGL v2
-  /// (22 B/glyph + UTF-8 source text for interactive selection and hit-testing).
+  /// Decodes EXGL v1-v3 via the table-generated fail-closed `ExglWire` reader
+  /// (`LLP 1236.000` D2).
   static func decodeRawDocument(
     _ buf: UnsafeRawBufferPointer,
     start: Int,
     length: Int
   ) -> DecodedDocument {
-    let empty = DecodedDocument(lines: [], sourceText: "", isRTL: false)
-    let endLimit = start + length
-    guard start >= 0, length >= 12, endLimit <= buf.count else { return empty }
-    if buf[start] != 0x45 || buf[start + 1] != 0x58 || buf[start + 2] != 0x47
-      || buf[start + 3] != 0x4C
-    {
-      return empty
-    }
-    var at = start + 4
-    func readU16() -> UInt16? {
-      guard at + 2 <= endLimit else { return nil }
-      let v = UInt16(buf[at]) | (UInt16(buf[at + 1]) << 8)
-      at += 2
-      return v
-    }
-    func readU32() -> UInt32? {
-      guard at + 4 <= endLimit else { return nil }
-      let v =
-        UInt32(buf[at])
-        | (UInt32(buf[at + 1]) << 8)
-        | (UInt32(buf[at + 2]) << 16)
-        | (UInt32(buf[at + 3]) << 24)
-      at += 4
-      return v
-    }
-    func readF32() -> CGFloat? {
-      readU32().map { CGFloat(Float(bitPattern: $0)) }
-    }
-
-    guard
-      let version = readU16(),
-      version == 1 || version == 2 || version == 3,
-      let flags = readU16(),
-      let lineCount = readU32()
-    else { return empty }
-    let isRTL = (flags & 1) != 0
-    let hasRichGlyphs = version >= 2
-    var sourceText = ""
-    if hasRichGlyphs {
-      guard let textLen = readU32() else { return empty }
-      let n = Int(textLen)
-      guard at + n <= endLimit else { return empty }
-      if n > 0 {
-        let slice = UnsafeRawBufferPointer(rebasing: buf[at..<(at + n)])
-        sourceText = String(decoding: slice, as: UTF8.self)
-      }
-      at += n
-    }
-
-    var lines: [DecodedLine] = []
-    lines.reserveCapacity(Int(lineCount))
-    for _ in 0..<lineCount {
-      guard
-        let originX = readF32(),
-        let originY = readF32(),
-        let baseline = readF32(),
-        let used = readF32(),
-        let height = readF32(),
-        let runCount = readU32()
-      else { break }
-      var runs: [GlyphRun] = []
-      runs.reserveCapacity(Int(runCount))
-      for _ in 0..<runCount {
-        guard
-          let faceIndex = readU32(),
-          let sizeBits = readU32()
-        else { break }
-        let colorRgba: UInt32
-        let decorations: UInt8
-        if version >= 3 {
-          guard let c = readU32(), at < endLimit else { break }
-          colorRgba = c
-          decorations = buf[at]
-          at += 1
-        } else {
-          colorRgba = 0
-          decorations = 0
-        }
-        guard let glyphCount = readU32() else { break }
-        let count = Int(glyphCount)
-        var glyphs: [CGGlyph] = []
-        var positions: [CGPoint] = []
-        var advances: [CGFloat] = []
-        var sourceStarts: [Int] = []
-        var sourceEnds: [Int] = []
-        glyphs.reserveCapacity(count)
-        positions.reserveCapacity(count)
-        if hasRichGlyphs {
-          advances.reserveCapacity(count)
-          sourceStarts.reserveCapacity(count)
-          sourceEnds.reserveCapacity(count)
-        }
-        for _ in 0..<count {
-          guard let gid = readU16(), let x = readF32(), let y = readF32() else { break }
-          glyphs.append(CGGlyph(gid))
-          positions.append(CGPoint(x: x, y: y))
-          if hasRichGlyphs {
-            guard let adv = readF32(), let s0 = readU32(), let s1 = readU32() else { break }
-            advances.append(adv)
-            sourceStarts.append(Int(s0))
-            sourceEnds.append(Int(s1))
-          }
-        }
-        runs.append(
-          GlyphRun(
-            faceIndex: faceIndex,
-            sizeBits: sizeBits,
-            colorRgba: colorRgba,
-            decorations: decorations,
-            glyphs: glyphs,
-            positions: positions,
-            advances: advances,
-            sourceStarts: sourceStarts,
-            sourceEnds: sourceEnds
-          ))
-      }
-      lines.append(
-        DecodedLine(
-          originX: originX,
-          originY: originY,
-          baseline: baseline,
-          used: used,
-          height: height,
-          runs: runs
-        ))
-    }
-    return DecodedDocument(lines: lines, sourceText: sourceText, isRTL: isRTL)
+    ExglWire.decodeRaw(buf, start: start, length: length)
+      ?? DecodedDocument(version: 0, lines: [], sourceText: "", isRTL: false)
   }
 
   static func decodeRawEXGL(
@@ -647,14 +506,12 @@ final class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
     start: Int,
     length: Int
   ) -> [DecodedLine] {
-    decodeRawDocument(buf, start: start, length: length).lines
+    ExglWire.decodeRaw(buf, start: start, length: length)?.lines ?? []
   }
 
   private static func decodeWireDocument(_ b64: String) -> DecodedDocument {
-    guard let data = Data(base64Encoded: b64) else {
-      return DecodedDocument(lines: [], sourceText: "", isRTL: false)
-    }
-    return data.withUnsafeBytes { decodeRawDocument($0, start: 0, length: $0.count) }
+    ExglWire.decodeWire(b64)
+      ?? DecodedDocument(version: 0, lines: [], sourceText: "", isRTL: false)
   }
 }
 
@@ -718,19 +575,6 @@ extension SessionView {
       ink = .label
     }
     view.apply(wire: wire, ink: ink, host: self)
-    // Keep Contract scroll views locked to vertical scrolling when content fits horizontally.
-    var cur: UIView? = view.superview
-    while let ancestor = cur {
-      if let scroll = ancestor as? UIScrollView {
-        scroll.alwaysBounceHorizontal = false
-        scroll.showsHorizontalScrollIndicator = false
-        if scroll.contentSize.width > scroll.bounds.width && scroll.bounds.width > 0 {
-          scroll.contentSize.width = scroll.bounds.width
-        }
-        break
-      }
-      cur = ancestor.superview
-    }
     bringTier2OverlayToFront()
   }
 }

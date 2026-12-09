@@ -313,6 +313,8 @@ pub struct Session {
     dark: bool,
     pending_theme_refresh: bool,
     error: String,
+    #[cfg(all(feature = "tier2-text", exact_tier2_text))]
+    tier2_delta: tier2_text::Tier2DeltaState,
     #[cfg(test)]
     seed_drop_quiet_interval: bool,
     #[cfg(test)]
@@ -394,7 +396,9 @@ impl Session {
             Box::new(CachedMeasure::new(measure)),
             viewport,
         )?;
-        let _ = tier2_text::install_jni(&mut engine, vm, env);
+        if !tier2_text::install_jni(&mut engine, vm, env) {
+            return Err("failed to initialize Android Tier-2 JNI shaper bridge".into());
+        }
         Self::finish_boot(engine, viewport, insets)
     }
 
@@ -437,6 +441,8 @@ impl Session {
             dark: false,
             pending_theme_refresh: false,
             error: String::new(),
+            #[cfg(all(feature = "tier2-text", exact_tier2_text))]
+            tier2_delta: tier2_text::Tier2DeltaState::default(),
             #[cfg(test)]
             seed_drop_quiet_interval: false,
             #[cfg(test)]
@@ -1371,6 +1377,7 @@ impl Session {
             &self.snapshot,
             &self.engine,
             &node_entries,
+            &mut self.tier2_delta,
         );
 
         self.delta_buf = buf;

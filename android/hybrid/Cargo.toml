@@ -27,6 +27,9 @@ exact-plan = { path = "../../plan" }
 exact-route = { path = "../../route" }
 exact-scene = { path = "../../scene", features = ["kernel"] }
 
+[target.'cfg(not(exact_core_product))'.dependencies]
+exact-core-link = { path = "../../engine/core-link" }
+
 [target.'cfg(exact_canvas_images)'.dependencies]
 exact-schema = { path = "../../kernel/schema" }
 exact-svg-parse = { path = "../../svg-parse" }

@@ -221,11 +221,14 @@ impl<'a> Checks<'a> {
         nodes: &[NodeKey],
         hidden: &[bool],
         rtl: bool,
+        auto_overflow: &[(NodeKey, [bool; 2])],
         laid: &LaidOut,
         select: impl Fn(&str) -> bool,
     ) -> Result<Reading, String> {
         let frames = frames(laid);
-        if viewport_has_overflow(laid, &frames, rtl) {
+        if viewport_has_overflow(laid, &frames, rtl)
+            || inner_auto_has_overflow(&frames, auto_overflow)
+        {
             return Err("scrollbar geometry".into());
         }
         let mut reading = Reading {
@@ -352,6 +355,26 @@ fn margin_bound(laid: &LaidOut, value: LengthValue, widest: f64) -> f64 {
 /// Whether any box, with its end margin, reaches past the viewport on a side
 /// that can be scrolled to: the right and bottom, and the left as well when
 /// the viewport is right-to-left.
+fn inner_auto_has_overflow(
+    frames: &HashMap<NodeKey, BoxGeometry>,
+    auto_overflow: &[(NodeKey, [bool; 2])],
+) -> bool {
+    auto_overflow.iter().any(|&(node, axes)| {
+        let Some(frame) = frames.get(&node) else {
+            return false;
+        };
+        let Some(scroll) = frame.fragment.scroll.as_deref() else {
+            return false;
+        };
+        let x_overflow = axes[0]
+            && (scroll.overflow.x < LayoutUnit::ZERO || scroll.overflow.width > scroll.port.width);
+        let y_overflow = axes[1]
+            && (scroll.overflow.y < LayoutUnit::ZERO
+                || scroll.overflow.height > scroll.port.height);
+        x_overflow || y_overflow
+    })
+}
+
 fn viewport_has_overflow(
     laid: &LaidOut,
     frames: &HashMap<NodeKey, BoxGeometry>,

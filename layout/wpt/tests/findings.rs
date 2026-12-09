@@ -118,7 +118,7 @@ fn seeded_arrow_parameters_end_on_their_line() {
     let (mut refused, mut admitted) = (0, 0);
     for form in forms {
         for line in ['\n', '\r', '\u{2028}', '\u{2029}'] {
-            let mut variant = |from: &str, to: String| {
+            let variant = |from: &str, to: String| {
                 assert_eq!(form.matches(from).count(), 1, "{form}");
                 format!("<script>{}</script>", form.replace(from, &to))
             };
@@ -242,4 +242,140 @@ fn seeded_checker_calls_admit_only_the_literal_grammar() {
         }
     }
     assert_eq!((admitted, refused), (32, 928));
+}
+
+#[test]
+fn seeded_honest_declarative_admissions_and_fail_closed_refusals() {
+    // Non-flex intrinsic keywords remain strictly refused (no converter probe).
+    for page in [
+        r#"<div id="t" style="width:min-content" data-expected-width="20"><div style="width:20px"></div></div>"#,
+        r#"<div id="t" style="float:left;width:max-content" data-expected-width="20"><div style="width:20px"></div></div>"#,
+        r#"<div style="display:grid"><div id="t" style="width:fit-content" data-expected-width="20"><div style="width:20px"></div></div></div>"#,
+        r#"<div style="display:flex"><div id="t" style="position:absolute;width:min-content" data-expected-width="20"><div style="width:20px"></div></div></div>"#,
+    ] {
+        refuse(page, CHECK, "value width");
+    }
+
+    // Flex-item intrinsic sizing keywords lower natively onto BoxStyle::flex_item_keywords.
+    admit(
+        r#"<div style="display:flex;width:100px"><div id="t" style="width:min-content" data-expected-width="30"><div style="float:left;width:30px;height:10px"></div><div style="float:left;width:20px;height:10px"></div></div></div>"#,
+        CHECK,
+    );
+    admit(
+        r#"<div style="display:flex;width:100px"><div id="t" style="flex-shrink:0;flex-basis:max-content" data-expected-width="50"><div style="float:left;width:30px;height:10px"></div><div style="float:left;width:20px;height:10px"></div></div></div>"#,
+        CHECK,
+    );
+
+    // <br style="clear: ..."> remains strictly refused.
+    refuse(
+        r#"<div id="t" data-expected-height="0"><br style="clear:both"></div>"#,
+        CHECK,
+        "br attributes",
+    );
+    refuse(
+        r#"<style>br{clear:both}</style><div id="t" data-expected-height="0"><br></div>"#,
+        CHECK,
+        "br style",
+    );
+
+    // Unknown named grid lines remain fail-closed as Err("grid-line").
+    refuse(
+        r#"<div style="display:grid;grid-template-columns:[a] 50px [b]"><div id="t" style="grid-column:missing / auto" data-expected-width="50"></div></div>"#,
+        CHECK,
+        "grid-line",
+    );
+    // Known named lines and grid-template-areas with auto-tracks rotation are admitted.
+    admit(
+        r#"<div style="display:grid;grid-template-columns:[a] 40px [b] 60px [c];grid-template-rows:20px"><div id="t" style="grid-column:b / c" data-expected-width="60" data-offset-x="48"></div></div>"#,
+        CHECK,
+    );
+    admit(
+        r#"<div style="display:grid;grid-template-areas:'a b c' 'd e f';grid-template-columns:20px;grid-auto-columns:30px 40px;grid-template-rows:10px;grid-auto-rows:15px"><div id="t" style="grid-area:c" data-expected-width="40" data-expected-height="10"></div></div>"#,
+        CHECK,
+    );
+
+    // Imperative / multi-phase style-change.js scripts remain strictly refused.
+    refuse(
+        r#"<script src="support/style-change.js"></script><div id="t" data-expected-height="0"></div>"#,
+        "<script>evaluateStyleChange(t, 'before', 'data-expected-width', '100');</script>",
+        "external script",
+    );
+
+    // Flex justify-content: left|right, first baseline, and align-items/self self-start/self-end
+    // are admitted; last baseline and non-grid align-self left/right stay refused.
+    admit(
+        r#"<div style="display:flex;width:100px;justify-content:right;position:relative"><div id="t" style="width:20px;height:10px" data-offset-x="80"></div></div>"#,
+        CHECK,
+    );
+    admit(
+        r#"<div style="display:flex;direction:rtl;width:100px;justify-content:left;position:relative"><div id="t" style="width:20px;height:10px" data-offset-x="0"></div></div>"#,
+        CHECK,
+    );
+    admit(
+        r#"<div style="display:flex;flex-direction:column;height:100px;justify-content:right;position:relative"><div id="t" style="width:20px;height:10px" data-offset-y="0"></div></div>"#,
+        CHECK,
+    );
+    admit(
+        r#"<div style="display:flex;height:50px;align-items:self-end;position:relative"><div id="t" style="width:20px;height:10px" data-offset-y="40"></div></div>"#,
+        CHECK,
+    );
+    admit(
+        r#"<div style="display:flex;align-items:first baseline;position:relative"><div style="width:20px;height:30px"></div><div id="t" style="width:20px;height:10px" data-offset-y="20"></div></div>"#,
+        CHECK,
+    );
+    refuse(
+        r#"<div style="display:flex;align-items:last baseline"><div id="t" style="height:10px" data-expected-height="10"></div></div>"#,
+        CHECK,
+        "value align-items",
+    );
+    refuse(
+        r#"<div style="display:flex"><div id="t" style="align-self:left;height:10px" data-expected-height="10"></div></div>"#,
+        CHECK,
+        "value align-self",
+    );
+
+    // Viewport units (800x600), CSS color functions, z-index, scrollbar-gutter: stable with
+    // scrollbar-width: none, and inner overflow: auto validated post-layout via ScrollGeometry.
+    admit(
+        r#"<div id="t" style="width:10vw;height:10vh;min-width:5vmin;max-width:20vmax;background:rgba(10, 20, 30, 0.5);border:2px solid hsla(120, 50%, 50%, 0.5);z-index:2" data-expected-width="84" data-expected-height="64"></div>"#,
+        CHECK,
+    );
+    admit(
+        r#"<div id="t" style="width:100px;height:40px;overflow:auto;scrollbar-gutter:stable;scrollbar-width:none" data-expected-width="100"><div style="width:80px;height:20px"></div></div>"#,
+        CHECK,
+    );
+    refuse(
+        r#"<div id="t" style="width:100px;height:40px;overflow:auto;scrollbar-gutter:stable" data-expected-width="100"><div style="width:80px;height:20px"></div></div>"#,
+        CHECK,
+        "scrollbar geometry",
+    );
+    refuse(
+        r#"<div id="t" style="width:100px;height:40px;overflow:auto" data-expected-width="100"><div style="width:200px;height:20px"></div></div>"#,
+        CHECK,
+        "scrollbar geometry",
+    );
+    admit(
+        r#"<div id="t" style="width:100px;height:40px;overflow:auto" data-expected-width="100"><div style="width:80px;height:20px"></div></div>"#,
+        CHECK,
+    );
+
+    // Safe atomic-inline strut dominance: line-height: 0 and dominant verified Ahem admit;
+    // non-Ahem Display::Inline (<span>) remains strictly refused.
+    admit(
+        r#"<div style="line-height:0"><div id="t" style="display:inline-block;width:30px;height:20px" data-expected-width="30" data-expected-height="20"></div></div>"#,
+        CHECK,
+    );
+    admit(
+        &format!(
+            r#"{AHEM}<div id="t" style="display:inline-grid;font:20px/1 Ahem" data-expected-width="20" data-expected-height="20"><div>X</div></div>"#
+        ),
+        READY,
+    );
+    refuse(
+        &format!(
+            r#"{AHEM}<div id="t" style="display:inline-grid;font:10px/1 Ahem" data-expected-width="10" data-expected-height="10"><div>X</div></div>"#
+        ),
+        READY,
+        "font",
+    );
 }

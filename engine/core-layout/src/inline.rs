@@ -33,6 +33,55 @@ impl Shaper for SharedShaper {
     }
 }
 
+/// Session-local slot populated once by [`attach_shaper`] before the first layout turn.
+pub(crate) type LateShaperSlot = Rc<RefCell<Option<Rc<RefCell<dyn Shaper>>>>>;
+
+/// Late-bound `Shaper` wrapper held by emit-selected `driver_*_tier2` factories.
+struct LateShaper(LateShaperSlot);
+
+impl LateShaper {
+    fn with_shaper<R>(&self, f: impl FnOnce(&mut dyn Shaper) -> R) -> R {
+        let shaper = self
+            .0
+            .borrow()
+            .as_ref()
+            .cloned()
+            .expect("Tier-2 layout driver invoked before attach_shaper");
+        let mut guard = shaper.borrow_mut();
+        f(&mut *guard)
+    }
+}
+
+impl Shaper for LateShaper {
+    fn shape(&mut self, req: &ShapeRequest<'_>) -> ShapedRun {
+        self.with_shaper(|s| s.shape(req))
+    }
+    fn metrics(&mut self, font: FontId) -> FontMetrics {
+        self.with_shaper(|s| s.metrics(font))
+    }
+    fn fallback(
+        &mut self,
+        text: &str,
+        style: &FontStyle,
+        lang: Lang,
+    ) -> Vec<(Range<usize>, FontId)> {
+        self.with_shaper(|s| s.fallback(text, style, lang))
+    }
+    fn word_boundaries(&mut self, text: &str, lang: Lang) -> Option<Segmentation> {
+        self.with_shaper(|s| s.word_boundaries(text, lang))
+    }
+    fn capabilities(&self) -> ShaperCapabilities {
+        let shaper = self
+            .0
+            .borrow()
+            .as_ref()
+            .cloned()
+            .expect("Tier-2 layout driver invoked before attach_shaper");
+        let guard = shaper.borrow();
+        guard.capabilities()
+    }
+}
+
 /// Function pointer installed only by `driver_all_with_inline` so Tier-1
 /// builds (`hello`) link zero bytes of `exact-text` (`P9`).
 type TightWidthFn =
@@ -94,6 +143,61 @@ fn default_balance_policy() -> exact_text::lines::BalancePolicy {
     }
 }
 
+fn tier2_block_frame(kind: &QuestionKind, slot: &LateShaperSlot) -> Box<dyn SolverFrame> {
+    Box::new(
+        exact_layout_block::BlockFrame::new(kind)
+            .with_block_alignment()
+            .with_font_services(Box::new(LateShaper(slot.clone())))
+            .with_inline_policies(None, Some(default_balance_policy())),
+    )
+}
+
+#[inline(always)]
+fn finish_tier2_plain(mut reg: SolverRegistry) -> Box<dyn LayoutDriver> {
+    let slot: LateShaperSlot = Rc::new(RefCell::new(None));
+    let slot_for_cfg = slot.clone();
+    reg = reg.with_configured_factory(move |q| {
+        (q.solver == Solver::Block).then(|| Ok(tier2_block_frame(&q.kind, &slot_for_cfg)))
+    });
+    reg.register_measured_leaves();
+    let mut driver = CoreLayoutDriver::new(reg, None);
+    driver.late_shaper = Some(slot);
+    Box::new(driver)
+}
+
+#[inline(always)]
+fn finish_tier2_buttons(mut reg: SolverRegistry) -> Box<dyn LayoutDriver> {
+    let buttons: ButtonMap = Rc::new(RefCell::new(HashMap::new()));
+    let slot: LateShaperSlot = Rc::new(RefCell::new(None));
+    let flex_factory = reg.flex;
+    let grid_factory = reg.grid;
+    let buttons_for_cfg = buttons.clone();
+    let slot_for_cfg = slot.clone();
+    reg = reg.with_configured_factory(move |q| {
+        if let Some(&(fits, inner)) = buttons_for_cfg.borrow().get(&q.node) {
+            let node = q.node;
+            let slot_btn = slot_for_cfg.clone();
+            return Some(Ok(Box::new(exact_layout_block::ButtonFrame::new(
+                &q.kind,
+                fits,
+                move |k| match inner {
+                    Solver::Flex => flex_factory(node, k),
+                    Solver::Grid => grid_factory(node, k),
+                    _ => Ok(tier2_block_frame(k, &slot_btn)),
+                },
+            ))));
+        }
+        if q.solver == Solver::Block {
+            return Some(Ok(tier2_block_frame(&q.kind, &slot_for_cfg)));
+        }
+        None
+    });
+    reg.register_measured_leaves();
+    let mut driver = CoreLayoutDriver::new(reg, Some(buttons));
+    driver.late_shaper = Some(slot);
+    Box::new(driver)
+}
+
 /// Block-only driver with the solvers' inline phase (links `exact-text` and
 /// `exact-text-tables`). No plan selects it: it is the reading of what that phase weighs.
 pub fn driver_block_with_inline() -> Box<dyn LayoutDriver> {
@@ -102,53 +206,118 @@ pub fn driver_block_with_inline() -> Box<dyn LayoutDriver> {
     Box::new(CoreLayoutDriver::new(reg, None))
 }
 
-/// Full Tier-2 solver set (block + inline + flex + grid + `ButtonFrame` + measured leaves
-/// for controls/images) wired to a session-local host `Shaper` (`LLP 1186.003` D4, `P12`).
-pub fn driver_all_with_inline(shaper: Rc<RefCell<dyn Shaper>>) -> Box<dyn LayoutDriver> {
-    let buttons: ButtonMap = Rc::new(RefCell::new(HashMap::new()));
+/// Block-only Tier-2 driver with late-bound shaper (`P9`: zero flex, grid, or `ButtonFrame`).
+pub fn driver_block_tier2() -> Box<dyn LayoutDriver> {
+    let reg = SolverRegistry::new(exact_layout_block::block_factory);
+    finish_tier2_plain(reg)
+}
+
+/// Block + flex Tier-2 driver with late-bound shaper (`P9`: zero grid or `ButtonFrame`).
+pub fn driver_flex_tier2() -> Box<dyn LayoutDriver> {
     let mut reg = SolverRegistry::new(exact_layout_block::block_factory);
     reg.flex = exact_layout_flex::flex_factory;
-    table::register_grid_and_table(&mut reg);
-    let flex_factory = reg.flex;
-    let grid_factory = reg.grid;
-    let buttons_for_cfg = buttons.clone();
-    let shaper_for_cfg = shaper.clone();
-    reg = reg.with_configured_factory(move |q| {
-        if let Some(&(fits, inner)) = buttons_for_cfg.borrow().get(&q.node) {
-            let node = q.node;
-            let shaper_btn = shaper_for_cfg.clone();
-            return Some(Ok(Box::new(exact_layout_block::ButtonFrame::new(
-                &q.kind,
-                fits,
-                move |k| match inner {
-                    Solver::Flex => flex_factory(node, k),
-                    Solver::Grid => grid_factory(node, k),
-                    _ => Ok(Box::new(
-                        exact_layout_block::BlockFrame::new(k)
-                            .with_block_alignment()
-                            .with_font_services(Box::new(SharedShaper(shaper_btn.clone())))
-                            .with_inline_policies(None, Some(default_balance_policy())),
-                    )),
-                },
-            ))));
-        }
-        if q.solver == Solver::Block {
-            return Some(Ok(Box::new(
-                exact_layout_block::BlockFrame::new(&q.kind)
-                    .with_block_alignment()
-                    .with_font_services(Box::new(SharedShaper(shaper_for_cfg.clone())))
-                    .with_inline_policies(None, Some(default_balance_policy())),
-            )));
-        }
-        None
-    });
-    reg.register_measured_leaves();
-    let mut driver = CoreLayoutDriver::new(reg, Some(buttons));
+    finish_tier2_plain(reg)
+}
+
+/// Block + row-only flex Tier-2 driver with late-bound shaper.
+pub fn driver_rows_tier2() -> Box<dyn LayoutDriver> {
+    let mut reg = SolverRegistry::new(exact_layout_block::block_factory);
+    reg.flex = exact_layout_flex::row_factory;
+    finish_tier2_plain(reg)
+}
+
+/// Block + `ButtonFrame` Tier-2 driver with late-bound shaper.
+pub fn driver_block_buttons_tier2() -> Box<dyn LayoutDriver> {
+    let reg = SolverRegistry::new(exact_layout_block::block_factory);
+    finish_tier2_buttons(reg)
+}
+
+/// Block + flex + `ButtonFrame` Tier-2 driver with late-bound shaper.
+pub fn driver_flex_buttons_tier2() -> Box<dyn LayoutDriver> {
+    let mut reg = SolverRegistry::new(exact_layout_block::block_factory);
+    reg.flex = exact_layout_flex::flex_factory;
+    finish_tier2_buttons(reg)
+}
+
+/// Block + row-only flex + `ButtonFrame` Tier-2 driver with late-bound shaper.
+pub fn driver_rows_buttons_tier2() -> Box<dyn LayoutDriver> {
+    let mut reg = SolverRegistry::new(exact_layout_block::block_factory);
+    reg.flex = exact_layout_flex::row_factory;
+    finish_tier2_buttons(reg)
+}
+
+/// Block + inline grid/table Tier-2 driver with late-bound shaper.
+pub fn driver_grid_tier2() -> Box<dyn LayoutDriver> {
+    let mut reg = SolverRegistry::new(exact_layout_block::block_factory);
+    table::register_inline_grid_and_table(&mut reg);
+    finish_tier2_plain(reg)
+}
+
+/// Block + inline grid/table + flex Tier-2 driver with late-bound shaper.
+pub fn driver_grid_flex_tier2() -> Box<dyn LayoutDriver> {
+    let mut reg = SolverRegistry::new(exact_layout_block::block_factory);
+    reg.flex = exact_layout_flex::flex_factory;
+    table::register_inline_grid_and_table(&mut reg);
+    finish_tier2_plain(reg)
+}
+
+/// Block + inline grid/table + row-only flex Tier-2 driver with late-bound shaper.
+pub fn driver_grid_rows_tier2() -> Box<dyn LayoutDriver> {
+    let mut reg = SolverRegistry::new(exact_layout_block::block_factory);
+    reg.flex = exact_layout_flex::row_factory;
+    table::register_inline_grid_and_table(&mut reg);
+    finish_tier2_plain(reg)
+}
+
+/// Block + inline grid/table + `ButtonFrame` Tier-2 driver with late-bound shaper.
+pub fn driver_grid_buttons_tier2() -> Box<dyn LayoutDriver> {
+    let mut reg = SolverRegistry::new(exact_layout_block::block_factory);
+    table::register_inline_grid_and_table(&mut reg);
+    finish_tier2_buttons(reg)
+}
+
+/// Block + inline grid/table + row-only flex + `ButtonFrame` Tier-2 driver with late-bound shaper.
+pub fn driver_grid_rows_buttons_tier2() -> Box<dyn LayoutDriver> {
+    let mut reg = SolverRegistry::new(exact_layout_block::block_factory);
+    reg.flex = exact_layout_flex::row_factory;
+    table::register_inline_grid_and_table(&mut reg);
+    finish_tier2_buttons(reg)
+}
+
+/// Full Tier-2 solver set (block + inline + flex + grid/table + `ButtonFrame`) with late-bound shaper.
+pub fn driver_all_tier2() -> Box<dyn LayoutDriver> {
+    let mut reg = SolverRegistry::new(exact_layout_block::block_factory);
+    reg.flex = exact_layout_flex::flex_factory;
+    table::register_inline_grid_and_table(&mut reg);
+    finish_tier2_buttons(reg)
+}
+
+/// Attach a session-local host `Shaper` to a Tier-2 `CoreLayoutDriver` constructed by
+/// `driver_*_tier2` (`LLP 1236.000` D1, `P9`, `P12`).
+pub fn attach_shaper(
+    driver: Box<dyn LayoutDriver>,
+    shaper: Rc<RefCell<dyn Shaper>>,
+) -> Result<Box<dyn LayoutDriver>, String> {
+    let mut driver = (driver as Box<dyn core::any::Any>)
+        .downcast::<CoreLayoutDriver>()
+        .map_err(|_| String::from("attach_shaper requires CoreLayoutDriver"))?;
+    let Some(slot) = driver.late_shaper.as_ref() else {
+        return Err(String::from(
+            "attach_shaper requires a Tier-2 driver constructor (driver_*_tier2)",
+        ));
+    };
+    *slot.borrow_mut() = Some(shaper.clone());
     driver
         .job
         .set_shaper(Some(Box::new(SharedShaper(shaper.clone()))));
     driver.inline = Some(Box::new(InlineState::new(shaper)));
-    Box::new(driver)
+    Ok(driver)
+}
+
+/// Full Tier-2 solver set (block + inline + flex + grid + `ButtonFrame` + measured leaves
+/// for controls/images) wired to a session-local host `Shaper` (`LLP 1186.003` D4, `P12`).
+pub fn driver_all_with_inline(shaper: Rc<RefCell<dyn Shaper>>) -> Box<dyn LayoutDriver> {
+    attach_shaper(driver_all_tier2(), shaper).expect("driver_all_tier2 accepts attach_shaper")
 }
 
 /// Map a core `TextFace` (`family`, `slant`) onto a portable `FontId`:
@@ -282,20 +451,8 @@ pub(crate) struct RunPresentation {
 }
 
 /// Encode settled `LineRecord`s into a UTF-8 Base64 `EXGL` v3 glyph-line payload
-/// carrying per-glyph advances, UTF-8 source byte ranges, per-run font sizes,
-/// optional per-run `0xRRGGBBAA` foreground colors, text-decoration masks, and
-/// the paragraph source text for hit-testing, selection, and accessibility.
-///
-/// Binary layout (little-endian):
-/// - Header (`16 B + text_len`): magic `"EXGL"`, `version: u16 = 3`,
-///   `flags: u16` (`bit 0 = rtl`), `line_count: u32`, `text_len: u32`, UTF-8 bytes
-/// - Per line (`24 B` + runs): `origin_x: f32`, `origin_y: f32`, `baseline: f32`,
-///   `used: f32`, `height: f32`, `run_count: u32`
-/// - Per contiguous same-`(face, size, color, decorations)` run (`17 B` + glyphs):
-///   `face_index: u32`, `size_bits: u32`, `color_rgba: u32` (`0` = inherit),
-///   `decorations: u8` (`1` = underline, `2` = line-through), `glyph_count: u32`
-/// - Per glyph (`22 B`): `gid: u16`, `x: f32`, `y: f32`, `advance: f32`,
-///   `source_start: u32`, `source_end: u32`.
+/// via the single-source `exact_scene::exgl` codec generated from `scene/tables/exgl.json`
+/// (`P11`, `P15`, `LLP 1236.000` D2).
 pub(crate) fn encode_glyph_lines(
     records: &[LineRecord],
     font_size_px: f32,
@@ -304,6 +461,7 @@ pub(crate) fn encode_glyph_lines(
     rtl: bool,
     runs: &[RunPresentation],
 ) -> String {
+    use exact_scene::exgl::{ExglDocument, ExglGlyph, ExglLine, ExglRun};
     let default_size_bits = font_size_px.to_bits();
     let style_for = |source_start: usize| -> (u32, u32, u8) {
         for r in runs {
@@ -318,31 +476,9 @@ pub(crate) fn encode_glyph_lines(
         }
         (default_size_bits, 0, default_decorations)
     };
-    let text_bytes = source_text.as_bytes();
-    let total_glyphs: usize = records.iter().map(|r| r.glyphs.len()).sum();
-    let mut bytes =
-        Vec::with_capacity(16 + text_bytes.len() + records.len() * 41 + total_glyphs * 22);
-    bytes.extend_from_slice(b"EXGL");
-    bytes.extend_from_slice(&3u16.to_le_bytes());
-    let flags: u16 = u16::from(rtl);
-    bytes.extend_from_slice(&flags.to_le_bytes());
-    bytes.extend_from_slice(&(records.len() as u32).to_le_bytes());
-    bytes.extend_from_slice(&(text_bytes.len() as u32).to_le_bytes());
-    bytes.extend_from_slice(text_bytes);
+    let mut lines = Vec::with_capacity(records.len());
     for line in records {
-        let origin_x = line.origin.x.raw() as f32 / 64.0;
-        let origin_y = line.origin.y.raw() as f32 / 64.0;
-        let baseline = line.baseline.raw() as f32 / 64.0;
-        let used = line.used.raw() as f32 / 64.0;
-        let height = line.height.raw() as f32 / 64.0;
-        bytes.extend_from_slice(&origin_x.to_le_bytes());
-        bytes.extend_from_slice(&origin_y.to_le_bytes());
-        bytes.extend_from_slice(&baseline.to_le_bytes());
-        bytes.extend_from_slice(&used.to_le_bytes());
-        bytes.extend_from_slice(&height.to_le_bytes());
-        let run_count_at = bytes.len();
-        bytes.extend_from_slice(&0u32.to_le_bytes());
-        let mut run_count = 0u32;
+        let mut exgl_runs = Vec::new();
         let mut i = 0;
         while i < line.glyphs.len() {
             let face = line.glyphs[i].face;
@@ -354,62 +490,45 @@ pub(crate) fn encode_glyph_lines(
             {
                 end += 1;
             }
-            bytes.extend_from_slice(&face.to_le_bytes());
-            bytes.extend_from_slice(&sz_bits.to_le_bytes());
-            bytes.extend_from_slice(&color_rgba.to_le_bytes());
-            bytes.push(decorations);
-            bytes.extend_from_slice(&((end - i) as u32).to_le_bytes());
+            let mut glyphs = Vec::with_capacity(end - i);
             for g in &line.glyphs[i..end] {
                 let gid = u16::try_from(g.glyph.id).unwrap_or(0);
-                let x = g.position.x.raw() as f32 / 64.0 + g.glyph.x_offset;
-                let y = g.position.y.raw() as f32 / 64.0 - g.glyph.y_offset;
-                let adv = g.glyph.advance;
                 let src_start = u32::try_from(g.source.start).unwrap_or(0);
                 let src_end = u32::try_from(g.source.end).unwrap_or(src_start);
-                bytes.extend_from_slice(&gid.to_le_bytes());
-                bytes.extend_from_slice(&x.to_le_bytes());
-                bytes.extend_from_slice(&y.to_le_bytes());
-                bytes.extend_from_slice(&adv.to_le_bytes());
-                bytes.extend_from_slice(&src_start.to_le_bytes());
-                bytes.extend_from_slice(&src_end.to_le_bytes());
+                glyphs.push(ExglGlyph {
+                    gid,
+                    x: g.position.x.raw() as f32 / 64.0 + g.glyph.x_offset,
+                    y: g.position.y.raw() as f32 / 64.0 - g.glyph.y_offset,
+                    advance: g.glyph.advance,
+                    source_start: src_start,
+                    source_end: src_end,
+                });
             }
-            run_count += 1;
+            exgl_runs.push(ExglRun {
+                face_index: face,
+                size_bits: sz_bits,
+                color_rgba,
+                decorations,
+                glyphs,
+            });
             i = end;
         }
-        bytes[run_count_at..run_count_at + 4].copy_from_slice(&run_count.to_le_bytes());
+        lines.push(ExglLine {
+            origin_x: line.origin.x.raw() as f32 / 64.0,
+            origin_y: line.origin.y.raw() as f32 / 64.0,
+            baseline: line.baseline.raw() as f32 / 64.0,
+            used: line.used.raw() as f32 / 64.0,
+            height: line.height.raw() as f32 / 64.0,
+            runs: exgl_runs,
+        });
     }
-    base64_encode(&bytes)
-}
-
-fn base64_encode(input: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = Vec::with_capacity(input.len().div_ceil(3) * 4);
-    let mut chunks = input.chunks_exact(3);
-    for chunk in &mut chunks {
-        let n = (u32::from(chunk[0]) << 16) | (u32::from(chunk[1]) << 8) | u32::from(chunk[2]);
-        out.push(TABLE[((n >> 18) & 63) as usize]);
-        out.push(TABLE[((n >> 12) & 63) as usize]);
-        out.push(TABLE[((n >> 6) & 63) as usize]);
-        out.push(TABLE[(n & 63) as usize]);
-    }
-    match chunks.remainder() {
-        [a] => {
-            let n = u32::from(*a) << 16;
-            out.push(TABLE[((n >> 18) & 63) as usize]);
-            out.push(TABLE[((n >> 12) & 63) as usize]);
-            out.push(b'=');
-            out.push(b'=');
-        }
-        [a, b] => {
-            let n = (u32::from(*a) << 16) | (u32::from(*b) << 8);
-            out.push(TABLE[((n >> 18) & 63) as usize]);
-            out.push(TABLE[((n >> 12) & 63) as usize]);
-            out.push(TABLE[((n >> 6) & 63) as usize]);
-            out.push(b'=');
-        }
-        _ => {}
-    }
-    String::from_utf8(out).expect("ASCII base64 is valid UTF-8")
+    let doc = ExglDocument {
+        version: exact_scene::exgl::MAX_VERSION,
+        rtl,
+        source_text: String::from(source_text),
+        lines,
+    };
+    exact_scene::exgl::encode_base64(&exact_scene::exgl::encode_v3(&doc))
 }
 
 impl CoreLayoutDriver {
@@ -1306,5 +1425,55 @@ mod tests {
             Err(CoreFault::DivByZero)
         });
         assert_eq!(session.glyph_lines(para).unwrap(), before_wire);
+    }
+
+    #[test]
+    fn late_shaper_attaches_to_block_only_and_grid_tier2_drivers_and_refuses_tier1() {
+        let shaper: Rc<RefCell<dyn Shaper>> = Rc::new(RefCell::new(DeterministicShaper::default()));
+        // Tier-1 driver must reject attach_shaper.
+        assert!(attach_shaper(driver_block_without_inline(), shaper.clone()).is_err());
+
+        // Block-only Tier-2 driver shapes text cleanly after attach_shaper and guards reservations.
+        let mut driver = attach_shaper(driver_block_tier2(), shaper.clone()).unwrap();
+        let root = SlotId::initial(1);
+        let text = SlotId::initial(2);
+        let mut style = ComputedStyle::default();
+        style.font_size = 16 * 64;
+        driver.begin();
+        assert!(driver
+            .mount(
+                root,
+                None,
+                LayoutKind::Container,
+                &style,
+                "",
+                Some(Constraints::new(240 * 64, 400 * 64))
+            )
+            .unwrap());
+        assert!(driver
+            .mount(
+                text,
+                Some(root),
+                LayoutKind::Text,
+                &style,
+                "Balanced Tier-2 text with live time reservation",
+                None
+            )
+            .unwrap());
+        // Setting a `<time>` reservation on a Tier-2 text node must NOT attach a Tier-1 leaf
+        // over the inline paragraph.
+        driver
+            .set_text_reservation(text, Some("999 days ago\n59 minutes ago"))
+            .unwrap();
+        driver
+            .flush_sync(&TextSource::default(), &mut |_| Ok(()))
+            .unwrap();
+        while !driver.commit() {}
+        let wire = driver
+            .glyph_lines(text)
+            .expect("reservation must not clobber Tier-2 inline glyph lines");
+        let (src, widths, _) = exgl_v2_line_widths(&wire);
+        assert_eq!(src, "Balanced Tier-2 text with live time reservation");
+        assert!(!widths.is_empty());
     }
 }

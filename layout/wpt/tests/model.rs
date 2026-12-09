@@ -49,6 +49,11 @@ struct Resolved {
     bidi: UnicodeBidi,
     hidden: bool,
     positioned: bool,
+    flex_item_keywords: FlexItemKeywords,
+    grid_areas: Option<Vec<String>>,
+    grid_line_names: [Option<exact_layout_grid::GridLineNames>; 2],
+    grid_placement_raw: [[String; 2]; 2],
+    inner_auto_overflow: [bool; 2],
 }
 
 pub struct Case {
@@ -59,6 +64,8 @@ pub struct Case {
     pub reading: Vec<String>,
     /// The root or the body is right-to-left, so the viewport can scroll leftward.
     pub rtl: bool,
+    /// Inner boxes using `overflow: auto` that must not overflow their scrollport.
+    pub auto_overflow: Vec<(NodeKey, [bool; 2])>,
     shaper: Ahem,
     pub area: &'static str,
 }
@@ -205,6 +212,51 @@ fn bidi_name(value: UnicodeBidi) -> &'static str {
         UnicodeBidi::Plaintext => "plaintext",
         _ => "normal",
     }
+}
+
+fn intrinsic_keyword(value: &str) -> Option<IntrinsicSizeKeyword> {
+    match value {
+        "min-content" => Some(IntrinsicSizeKeyword::MinContent),
+        "max-content" => Some(IntrinsicSizeKeyword::MaxContent),
+        "fit-content" => Some(IntrinsicSizeKeyword::FitContent),
+        _ => None,
+    }
+}
+
+fn keyword_css(kw: IntrinsicSizeKeyword) -> &'static str {
+    match kw {
+        IntrinsicSizeKeyword::MinContent => "min-content",
+        IntrinsicSizeKeyword::MaxContent => "max-content",
+        IntrinsicSizeKeyword::FitContent => "fit-content",
+    }
+}
+
+fn parse_grid_line_value(
+    value: &str,
+    names: Option<&exact_layout_grid::GridLineNames>,
+    end: bool,
+) -> Result<GridLine, String> {
+    let value = value.trim();
+    if value == "auto" {
+        return Ok(GridLine::Auto);
+    }
+    if let Some(span) = value.strip_prefix("span ") {
+        return span
+            .parse()
+            .ok()
+            .filter(|&n| n > 0)
+            .map(GridLine::Span)
+            .ok_or_else(|| "grid-line".to_owned());
+    }
+    if let Ok(line) = value.parse::<i32>() {
+        return (line != 0)
+            .then_some(GridLine::Line(line))
+            .ok_or_else(|| "grid-line".to_owned());
+    }
+    names
+        .ok_or_else(|| "grid-line".to_owned())?
+        .resolve_edge(value, end)
+        .map_err(str::to_owned)
 }
 
 fn compute(doc: &Document<'_>) -> Result<Vec<Resolved>, String> {
@@ -383,12 +435,44 @@ fn compute(doc: &Document<'_>) -> Result<Vec<Resolved>, String> {
             emit("white-space", "pre");
         }
         let mut overflow = [Overflow::Visible; 2];
+        let mut flex_item_keywords = FlexItemKeywords::default();
+        let mut grid_areas: Option<Vec<String>> = None;
+        let mut grid_placement_raw = [
+            ["auto".to_owned(), "auto".to_owned()],
+            ["auto".to_owned(), "auto".to_owned()],
+        ];
+        let mut reading_extras = String::new();
+        let mut scrollbar_gutter_stable = false;
+        let mut scrollbar_width_none = false;
+        let flex_parent = formatting_parent.is_some_and(|id| flex(styles[id].display));
+        let grid_parent = formatting_parent.is_some_and(|id| grid(styles[id].display));
+        let in_flow_flex_item = flex_parent && !positioned && display != Display::None;
+        let flex_column = matches!(get("flex-direction"), Some("column" | "column-reverse"));
         for (name, value) in &rules {
             match name.as_str() {
                 "display" | "direction" | "writing-mode" | "font-family" | "font-size"
                 | "font-weight" | "line-height" | "float" | "clear" | "text-align"
                 | "background" | "background-color" | "color" | "outline" | "outline-offset"
-                | "unicode-bidi" => continue,
+                | "unicode-bidi" | "z-index" => continue,
+                "scrollbar-gutter" => {
+                    scrollbar_gutter_stable = value == "stable";
+                    continue;
+                }
+                "scrollbar-width" => {
+                    scrollbar_width_none = value == "none";
+                    if value == "thin" {
+                        return Err("scrollbar geometry".into());
+                    }
+                    continue;
+                }
+                "grid-template-areas" => {
+                    let rows = values::parse_grid_template_areas(value)
+                        .ok_or_else(|| "value grid-template-areas".to_owned())?;
+                    if !rows.is_empty() {
+                        grid_areas = Some(rows);
+                    }
+                    continue;
+                }
                 "overflow-x" | "overflow-y" => {
                     overflow[usize::from(name == "overflow-y")] = match value.as_str() {
                         "hidden" => Overflow::Hidden,
@@ -404,13 +488,33 @@ fn compute(doc: &Document<'_>) -> Result<Vec<Resolved>, String> {
                     }
                     continue;
                 }
-                "justify-self" if !formatting_parent.is_some_and(|id| grid(styles[id].display)) => {
-                    if !matches!(value.as_str(), "auto" | "normal")
-                        && (!formatting_parent.is_some_and(|id| flex(styles[id].display))
-                            || positioned)
+                "justify-self" if !grid_parent => {
+                    if !matches!(value.as_str(), "auto" | "normal") && (!flex_parent || positioned)
                     {
                         return Err("property justify-self".into());
                     }
+                    continue;
+                }
+                "width" | "height" | "flex-basis" => {
+                    if let Some(kw) = intrinsic_keyword(value) {
+                        if !in_flow_flex_item {
+                            return Err(format!("value {name}"));
+                        }
+                        match name.as_str() {
+                            "width" => flex_item_keywords.set_preferred(0, Some(kw)),
+                            "height" => flex_item_keywords.set_preferred(1, Some(kw)),
+                            "flex-basis" => flex_item_keywords.set_basis(Some(kw)),
+                            _ => unreachable!(),
+                        }
+                        reading_extras.push_str(&format!("{name}:{};", keyword_css(kw)));
+                        continue;
+                    }
+                }
+                "grid-column-start" | "grid-column-end" | "grid-row-start" | "grid-row-end" => {
+                    let axis = usize::from(name.starts_with("grid-row"));
+                    let side = usize::from(name.ends_with("-end"));
+                    grid_placement_raw[axis][side] = value.clone();
+                    reading_extras.push_str(&format!("{name}:{value};"));
                     continue;
                 }
                 _ => (),
@@ -418,7 +522,6 @@ fn compute(doc: &Document<'_>) -> Result<Vec<Resolved>, String> {
             if name.starts_with("border-") && name.ends_with("-color") {
                 continue;
             }
-            let grid_parent = formatting_parent.is_some_and(|id| grid(styles[id].display));
             let grid_alignment = (matches!(name.as_str(), "justify-self" | "align-self")
                 && grid_parent)
                 || (matches!(name.as_str(), "justify-items" | "align-items") && grid(display));
@@ -433,17 +536,54 @@ fn compute(doc: &Document<'_>) -> Result<Vec<Resolved>, String> {
                 | "justify-self" | "justify-items"
                     if grid_alignment =>
                 {
-                    value.clone()
+                    value
+                        .strip_prefix("first ")
+                        .filter(|v| *v == "baseline")
+                        .unwrap_or(value)
+                        .to_owned()
                 }
                 "justify-content" | "align-content" | "align-items" | "align-self"
                 | "justify-items" | "justify-self" => {
+                    let value = value
+                        .strip_prefix("first ")
+                        .filter(|v| *v == "baseline")
+                        .unwrap_or(value);
                     let position = value.strip_prefix("unsafe ").unwrap_or(value);
-                    if position.starts_with("safe ")
-                        || matches!(position, "self-start" | "self-end" | "left" | "right")
-                    {
+                    if position.starts_with("safe ") {
                         return Err(format!("value {name}"));
                     }
-                    position.to_owned()
+                    match name.as_str() {
+                        "justify-content"
+                            if flex(display) && matches!(position, "left" | "right") =>
+                        {
+                            if flex_column {
+                                "start".to_owned()
+                            } else {
+                                let is_start = (position == "left") ^ (direction == Direction::Rtl);
+                                if is_start { "start" } else { "end" }.to_owned()
+                            }
+                        }
+                        "justify-content"
+                            if grid(display) && matches!(position, "left" | "right") =>
+                        {
+                            let is_start = (position == "left") ^ (direction == Direction::Rtl);
+                            if is_start { "start" } else { "end" }.to_owned()
+                        }
+                        "align-items"
+                            if flex(display) && matches!(position, "self-start" | "self-end") =>
+                        {
+                            position.to_owned()
+                        }
+                        "align-self"
+                            if flex_parent && matches!(position, "self-start" | "self-end") =>
+                        {
+                            position.to_owned()
+                        }
+                        _ if matches!(position, "self-start" | "self-end" | "left" | "right") => {
+                            return Err(format!("value {name}"));
+                        }
+                        _ => position.to_owned(),
+                    }
                 }
                 "flex-grow" | "flex-shrink" | "order" | "aspect-ratio" => value.clone(),
                 "top" | "right" | "bottom" | "left" => units.translate_length(value, true)?,
@@ -459,16 +599,28 @@ fn compute(doc: &Document<'_>) -> Result<Vec<Resolved>, String> {
             };
             emit(&canonical_name, &canonical);
         }
+        if scrollbar_gutter_stable && !scrollbar_width_none {
+            return Err("scrollbar geometry".into());
+        }
+        let mut inner_auto_overflow = [false; 2];
         if name == "html" {
             root_overflow = overflow;
         } else if name != "body" || root_overflow != [Overflow::Visible; 2] {
-            if overflow[0] != overflow[1] || overflow[0] == Overflow::Auto {
-                return Err("scrollbar geometry".into());
+            let computed = Overflow::computed_pair(overflow);
+            if computed[0] == Overflow::Auto || computed[1] == Overflow::Auto {
+                inner_auto_overflow =
+                    [computed[0] == Overflow::Auto, computed[1] == Overflow::Auto];
             }
-            match overflow[0] {
-                Overflow::Hidden => emit("overflow", "hidden"),
-                Overflow::Clip => emit("overflow", "clip"),
-                _ => (),
+            if computed[0] == computed[1] {
+                match computed[0] {
+                    Overflow::Hidden => emit("overflow", "hidden"),
+                    Overflow::Clip => emit("overflow", "clip"),
+                    Overflow::Auto => emit("overflow", "auto"),
+                    _ => (),
+                }
+            } else {
+                emit("overflow-x", overflow_name(computed[0]));
+                emit("overflow-y", overflow_name(computed[1]));
             }
         }
         if name == "body" && overflow != [Overflow::Visible; 2] && display == Display::None {
@@ -481,6 +633,25 @@ fn compute(doc: &Document<'_>) -> Result<Vec<Resolved>, String> {
                 reading.push_str(&format!("{axis}:{};", overflow_name(value)));
             }
         }
+        if let Some(rows) = &grid_areas {
+            reading.push_str("grid-template-areas:");
+            for (i, row) in rows.iter().enumerate() {
+                if i > 0 {
+                    reading.push(' ');
+                }
+                reading.push('"');
+                reading.push_str(row);
+                reading.push('"');
+            }
+            reading.push(';');
+        }
+        if scrollbar_gutter_stable {
+            reading.push_str("scrollbar-gutter:stable;");
+        }
+        if scrollbar_width_none {
+            reading.push_str("scrollbar-width:none;");
+        }
+        reading.push_str(&reading_extras);
         reading.push_str(&format!(
             "font-family:Ahem;font-weight:{};float:{};clear:{};text-align:{};unicode-bidi:{};",
             font.weight,
@@ -501,18 +672,24 @@ fn compute(doc: &Document<'_>) -> Result<Vec<Resolved>, String> {
             bidi,
             hidden,
             positioned,
+            flex_item_keywords,
+            grid_areas,
+            grid_line_names: [None, None],
+            grid_placement_raw,
+            inner_auto_overflow,
         });
     }
     Ok(styles)
 }
 
 pub fn convert(doc: &Document<'_>, font: &Font<'_>) -> Result<Case, String> {
-    let styles = compute(doc)?;
+    let mut styles = compute(doc)?;
     let mut tree = SimpleTree::default();
     let mut computed: Vec<parity::Computed> = Vec::new();
-    for (index, input) in styles.iter().enumerate() {
-        let parent = doc.elements[index].parent.map(|id| &computed[id]);
-        let mut style = parity::compute(&input.css, parent, &mut tree.calc)
+    for index in 0..styles.len() {
+        let parent_id = doc.elements[index].parent;
+        let parent = parent_id.map(|id| &computed[id]);
+        let mut style = parity::compute(&styles[index].css, parent, &mut tree.calc)
             .map_err(|reason| format!("style adapter {reason}"))?;
         if doc.inline_call
             && matches!(doc.elements[index].name.as_str(), "html" | "body")
@@ -526,18 +703,85 @@ pub fn convert(doc: &Document<'_>, font: &Font<'_>) -> Result<Case, String> {
         if index == 0
             && (style.style.margin != [LengthValue::Px(0.); 4]
                 || style.style.inset != [LengthValue::Auto; 4]
-                || input.positioned
-                || input.float != FloatSide::None
-                || input.display != Display::Block)
+                || styles[index].positioned
+                || styles[index].float != FloatSide::None
+                || styles[index].display != Display::Block)
         {
             return Err("root placement".into());
         }
-        style.style.float = input.float;
-        style.style.clear = input.clear;
-        style.text.font.weight = input.font.weight;
+        style.style.float = styles[index].float;
+        style.style.clear = styles[index].clear;
+        style.style.flex_item_keywords = styles[index].flex_item_keywords;
+        style.text.font.weight = styles[index].font.weight;
         style.text.font.font = FontId(index.try_into().unwrap());
-        style.text.text_align = input.text_align;
-        style.text.unicode_bidi = input.bidi;
+        style.text.text_align = styles[index].text_align;
+        style.text.unicode_bidi = styles[index].bidi;
+
+        // Named lines from explicit templates + `grid-template-areas`.
+        let mut line_names: [Option<exact_layout_grid::GridLineNames>; 2] = [None, None];
+        for decl in styles[index].css.split(';').filter(|d| !d.is_empty()) {
+            if let Some((k, v)) = decl.split_once(':') {
+                if matches!(k, "grid-template-columns" | "grid-template-rows")
+                    && v.contains(['[', ']'])
+                {
+                    let axis = usize::from(k == "grid-template-rows");
+                    if let Ok((_, lines)) = exact_layout_grid::GridLineNames::split_template(v) {
+                        line_names[axis] = Some(lines);
+                    }
+                }
+            }
+        }
+        if let Some(rows) = &styles[index].grid_areas {
+            let refs: Vec<&str> = rows.iter().map(String::as_str).collect();
+            let [area_rows, area_cols] =
+                exact_layout_grid::GridLineNames::from_areas(&refs).map_err(str::to_owned)?;
+            let [row_count, col_count] = exact_layout_grid::GridLineNames::area_tracks(&refs);
+            for (axis, (area_names, area_count)) in [(area_cols, col_count), (area_rows, row_count)]
+                .into_iter()
+                .enumerate()
+            {
+                match &mut line_names[axis] {
+                    Some(existing) => existing.merge(&area_names),
+                    None => line_names[axis] = Some(area_names),
+                }
+                let explicit = if axis == 0 {
+                    &mut style.style.grid.columns
+                } else {
+                    &mut style.style.grid.rows
+                };
+                if area_count > explicit.len() {
+                    if style.style.grid_container.auto_repeat[axis].is_some() {
+                        return Err("grid-template-areas".into());
+                    }
+                    let auto_tracks = &mut style.style.grid_container.auto_tracks[axis];
+                    let extra = area_count - explicit.len();
+                    if auto_tracks.is_empty() {
+                        explicit.resize(area_count, GridTrackSize::Auto);
+                    } else {
+                        for i in 0..extra {
+                            explicit.push(auto_tracks[i % auto_tracks.len()].clone());
+                        }
+                        let shift = extra % auto_tracks.len();
+                        auto_tracks.rotate_left(shift);
+                    }
+                }
+            }
+        }
+        styles[index].grid_line_names = line_names;
+
+        if let Some(pid) = parent_id.filter(|&pid| grid(styles[pid].display)) {
+            for axis in 0..2 {
+                let names = styles[pid].grid_line_names[axis].as_ref();
+                let start = parse_grid_line_value(
+                    &styles[index].grid_placement_raw[axis][0],
+                    names,
+                    false,
+                )?;
+                let end =
+                    parse_grid_line_value(&styles[index].grid_placement_raw[axis][1], names, true)?;
+                style.style.grid_item.placement[axis] = [start, end];
+            }
+        }
         computed.push(style);
     }
     let mut nodes = vec![NodeKey::default(); styles.len()];
@@ -570,12 +814,21 @@ pub fn convert(doc: &Document<'_>, font: &Font<'_>) -> Result<Case, String> {
         matches!(doc.elements[index].name.as_str(), "html" | "body")
             && style.direction == Direction::Rtl
     });
+    let auto_overflow = styles
+        .iter()
+        .enumerate()
+        .filter(|(_, style)| {
+            !style.hidden && (style.inner_auto_overflow[0] || style.inner_auto_overflow[1])
+        })
+        .map(|(i, style)| (nodes[i], style.inner_auto_overflow))
+        .collect();
     Ok(Case {
         tree,
         nodes,
         hidden,
         reading,
         rtl,
+        auto_overflow,
         area,
         shaper: Ahem::new(sizes, glyphs),
     })
@@ -606,6 +859,19 @@ fn break_run(run: &str) -> bool {
 }
 
 impl Build<'_, '_, '_> {
+    fn subtree_has_text(&self, index: usize) -> bool {
+        if self.styles[index].hidden {
+            return false;
+        }
+        self.doc.elements[index]
+            .children
+            .iter()
+            .any(|child| match child {
+                Child::Text(t) => !css_whitespace(t),
+                Child::Element(id) => self.subtree_has_text(*id),
+            })
+    }
+
     fn inline_neighbor<'a>(&self, children: impl Iterator<Item = &'a Child>) -> bool {
         children
             .filter_map(|child| match child {
@@ -697,12 +963,58 @@ impl Build<'_, '_, '_> {
         if !style.hidden && !verified_font && style.display == Display::Inline {
             return Err("font".into());
         }
-        if !style.hidden && !verified_font && !atomic(style.display)
-            && node.children.iter().any(|child| matches!(child, Child::Element(id)
-                if !self.styles[*id].hidden && !self.styles[*id].positioned
-                    && self.styles[*id].float == FloatSide::None && inline(self.styles[*id].display)))
-        {
-            return Err("font".into());
+        if !style.hidden && !verified_font && !atomic(style.display) {
+            let line_height_zero = matches!(
+                style.font.line_height,
+                LineHeight::Factor(n) | LineHeight::Px(n) if n == 0.
+            );
+            let mut has_inline_atom = false;
+            let mut has_inline_box = false;
+            let mut atom_dominates = true;
+            for child in &node.children {
+                if let Child::Element(id) = child {
+                    let cs = &self.styles[*id];
+                    if !cs.hidden
+                        && !cs.positioned
+                        && cs.float == FloatSide::None
+                        && inline(cs.display)
+                    {
+                        if cs.display == Display::Inline {
+                            has_inline_box = true;
+                        } else {
+                            has_inline_atom = true;
+                            if !(cs.font.ready(self.doc) && cs.font.size >= style.font.size) {
+                                atom_dominates = false;
+                            }
+                        }
+                    }
+                }
+            }
+            if has_inline_box {
+                return Err("font".into());
+            }
+            if has_inline_atom && !line_height_zero {
+                let has_visible_text = node.children.iter().any(|child| {
+                    matches!(child, Child::Text(t) if !css_whitespace(t) || maintained_space)
+                });
+                if has_visible_text {
+                    return Err("font".into());
+                }
+                if !atom_dominates {
+                    // Atomic-inline boxes with no sibling text still get a line strut
+                    // from their parent unless every inline atom has a dominant Ahem
+                    // font or there are no text nodes in the entire document's checked
+                    // line. Refuse unless the parent line-box height cannot affect layout
+                    // or an Ahem atomic inline dominates the strut.
+                    let all_atoms_no_text = node.children.iter().all(|child| match child {
+                        Child::Text(t) => css_whitespace(t) && !maintained_space,
+                        Child::Element(id) => !self.subtree_has_text(*id),
+                    });
+                    if !all_atoms_no_text {
+                        return Err("font".into());
+                    }
+                }
+            }
         }
         let mut children = Vec::new();
         for child in &node.children {

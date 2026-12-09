@@ -489,3 +489,135 @@ fn a_caption_left_by_its_removed_button_is_laid_out_as_a_root() {
     assert_eq!(rect(&s, caption), rect(&fresh, alone));
     assert_eq!(rect(&s, nested), in_px(0, 0, 30, 10));
 }
+
+/// Single-chain Tier-2 boot (`LLP 1236.000` D1): a Tier-2 Contract plan combining
+/// `grid-template-columns`, `calc(12px + env(safe-area-inset-bottom))`, dynamic
+/// `min(100px, 50vw)`, bound `text-wrap=(bal ? "balance" : "auto")`, `<time>`
+/// reservation, and Arabic RTL text boots and lays out cleanly through the ONE
+/// `driver -> attach_shaper -> grid -> math -> typography` pipeline.
+#[cfg(exact_tier2_text)]
+#[test]
+fn single_chain_tier2_boot_grid_math_env_bound_wrap_time_and_rtl() {
+    use exact_core::layout_seam::SessionInputs;
+    use exact_core_plan::{Admitted, StyleColumn};
+    use exact_layout::{DeterministicShaper, Shaper};
+    use exact_plan::ActionsId;
+
+    let src = r#"
+component App
+  state bal = true
+  state eventAt = 1796774400000
+  action toggle
+    bal = !bal
+  view
+    view display="grid" grid-template-columns="120px 1fr" padding-bottom="calc(12px + env(safe-area-inset-bottom))" width="100%"
+      view width="min(100px, 50vw)" height=40 testId="math-box"
+      view testId="col-right"
+        text "Balanced headlines avoid an awkward short orphan word across widths." text-wrap=(bal ? "balance" : "auto") testId="bound-wrap"
+        text "يدعم المحرك تشكيل النصوص العربية من اليمين إلى اليسار" direction="rtl" testId="rtl-text"
+        time datetime=eventAt format="relative" testId="live-time"
+"#;
+    let plan = exact_plan::Plan::decode(&contract::compile(src).unwrap().encode()).unwrap();
+    assert!(exact_core_plan::needs_tier2_text(&plan));
+
+    let links = exact_core_link::dynamic(StyleColumn::Web);
+    let admitted = Admitted::<true, { u32::MAX }>::new(plan, links).unwrap();
+    let shaper: Rc<RefCell<dyn Shaper>> = Rc::new(RefCell::new(DeterministicShaper::default()));
+
+    // Dynamic host supplies driver_all_with_inline via driver_instance and STILL receives
+    // grid.configure + math + typography in the single pipeline.
+    let mut inputs = SessionInputs::with_column(1, 0).unwrap();
+    inputs.insets = [0, 0, 20 * 64, 0]; // bottom safe-area inset = 20px
+    inputs.driver_instance = Some(exact_core_layout::driver_all_with_inline(shaper.clone()));
+    let mut session = admitted
+        .boot(inputs, Constraints::new(360 * 64, 600 * 64), "/", 0.0)
+        .unwrap();
+
+    // 1. Grid columns installed (`grid.configure` ran!): second column starts at x == 120px.
+    let right_id = session.target("col-right").expect("col-right");
+    let right_rect = session.core().layout_output(right_id).unwrap().rect;
+    assert_eq!(
+        right_rect.x,
+        120 * 64,
+        "grid-template-columns must place col-right at 120px"
+    );
+    assert_eq!(
+        right_rect.width,
+        240 * 64,
+        "1fr second track must span 360 - 120 = 240px"
+    );
+
+    // 2. Dynamic math + env(safe-area-inset-bottom) resolved (`math` decorator ran!).
+    let math_id = session.target("math-box").expect("math-box");
+    assert_eq!(
+        session.core().layout_output(math_id).unwrap().rect.width,
+        100 * 64,
+        "min(100px, 50vw) at 360px viewport must resolve to 100px"
+    );
+    let root_id = session.reader().node_at(0).unwrap().id;
+    let root_h = session.core().layout_output(root_id).unwrap().rect.height;
+    let content_bottom = right_rect.y + right_rect.height;
+    assert!(
+        root_h >= content_bottom + 32 * 64,
+        "padding-bottom calc(12px + 20px inset) must add 32px: root_h={} content_bottom={}",
+        root_h / 64,
+        content_bottom / 64
+    );
+
+    // 3. Bound `text-wrap=(bal ? "balance" : "auto")` toggles cleanly and produces EXGL glyph lines.
+    let wrap_id = session.target("bound-wrap").expect("bound-wrap");
+    assert_eq!(
+        session
+            .core()
+            .computed_style(wrap_id)
+            .unwrap()
+            .typography()
+            .text_wrap_style,
+        1
+    );
+    assert!(
+        session.core().glyph_lines(wrap_id).is_some(),
+        "Tier-2 bound-wrap text must emit EXGL glyph lines"
+    );
+    session.action(ActionsId(0), &[]).unwrap();
+    assert_eq!(
+        session
+            .core()
+            .computed_style(wrap_id)
+            .unwrap()
+            .typography()
+            .text_wrap_style,
+        0
+    );
+    assert!(session.core().glyph_lines(wrap_id).is_some());
+
+    // 4. Arabic RTL + live `<time>` reservation both emit Tier-2 EXGL glyph lines cleanly.
+    let rtl_id = session.target("rtl-text").expect("rtl-text");
+    assert!(session.core().glyph_lines(rtl_id).is_some());
+    let time_id = session.target("live-time").expect("live-time");
+    assert!(
+        session.core().glyph_lines(time_id).is_some(),
+        "<time> with reservation must stay on Tier-2 inline pipeline"
+    );
+
+    // 5. Same plan booted via `shaper_attach` on a `driver_grid_tier2` factory (as generated
+    // Tier-2 products do) produces identical grid + RTL + glyph-lines layout!
+    let mut prod_links = links;
+    prod_links.layout = Some(exact_core_layout::driver_grid_tier2);
+    let prod_admitted = Admitted::<true, { u32::MAX }>::new(admitted.plan(), prod_links).unwrap();
+    let mut prod_inputs = SessionInputs::with_column(2, 0).unwrap();
+    prod_inputs.insets = [0, 0, 20 * 64, 0];
+    prod_inputs.shaper_attach = Some(Box::new(move |d| {
+        exact_core_layout::attach_shaper(d, shaper)
+    }));
+    let prod_session = prod_admitted
+        .boot(prod_inputs, Constraints::new(360 * 64, 600 * 64), "/", 0.0)
+        .unwrap();
+    let prod_right = prod_session.target("col-right").unwrap();
+    assert_eq!(
+        prod_session.core().layout_output(prod_right).unwrap().rect,
+        right_rect
+    );
+    let prod_rtl = prod_session.target("rtl-text").unwrap();
+    assert!(prod_session.core().glyph_lines(prod_rtl).is_some());
+}

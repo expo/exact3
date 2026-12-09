@@ -490,11 +490,32 @@ pub(super) fn sample(v: Viewport) -> Result<Option<(Constraints, BodyFont)>, Lay
     }
 }
 
+#[cfg(exact_tier2_text)]
+pub(super) enum Tier2DriverHook {
+    Override(
+        alloc::boxed::Box<
+            dyn FnMut() -> alloc::boxed::Box<dyn exact_core::layout_seam::LayoutDriver>,
+        >,
+    ),
+    Attach(alloc::boxed::Box<dyn FnMut() -> exact_core::layout_seam::ShaperAttachHook>),
+}
+
+#[cfg(exact_tier2_text)]
+impl Tier2DriverHook {
+    pub(super) fn apply(&mut self, inputs: &mut SessionInputs) {
+        match self {
+            Self::Override(make) => inputs.driver_instance = Some(make()),
+            Self::Attach(make) => inputs.shaper_attach = Some(make()),
+        }
+    }
+}
+
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     crate::CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
     /// Install a per-session Tier-2 layout driver factory and opaque host handle
-    /// (for example the session's font catalogue) used when opening this engine.
+    /// (for example the session's font catalogue) used when opening this engine
+    /// under dynamic links.
     #[cfg(exact_tier2_text)]
     pub fn set_tier2_layout_factory(
         &mut self,
@@ -503,7 +524,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         >,
         host_handle: alloc::boxed::Box<dyn core::any::Any>,
     ) {
-        self.host.layout_driver_override = Some(factory);
+        self.host.tier2_driver = Some(Tier2DriverHook::Override(factory));
+        self.host.tier2_handle = Some(host_handle);
+    }
+
+    /// Install a per-session Tier-2 late-bound shaper attachment hook and opaque host
+    /// handle for generated Tier-2 products whose `links.layout` is `driver_*_tier2`
+    /// (`LLP 1236.000` D1, `P9`).
+    #[cfg(exact_tier2_text)]
+    pub fn set_tier2_shaper_attach(
+        &mut self,
+        attach: alloc::boxed::Box<dyn FnMut() -> exact_core::layout_seam::ShaperAttachHook>,
+        host_handle: alloc::boxed::Box<dyn core::any::Any>,
+    ) {
+        self.host.tier2_driver = Some(Tier2DriverHook::Attach(attach));
         self.host.tier2_handle = Some(host_handle);
     }
 
@@ -513,6 +547,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.host.tier2_handle.as_deref()
     }
 
+    #[cfg(exact_tier2_text)]
+    pub fn set_layout_env_revision(&mut self, rev: u64) {
+        if let Some(session) = self.session.as_mut() {
+            session.set_layout_env_revision(rev);
+            self.view.status.force_whole_projection();
+        }
+    }
+    #[cfg(not(exact_tier2_text))]
     pub fn set_layout_env_revision(&mut self, rev: u64) {
         if let Some(session) = self.session.as_mut() {
             session.set_layout_env_revision(rev);

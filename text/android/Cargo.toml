@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 exact-layout = { path = "../../layout/api" }
+exact-text-tables = { path = "../tables" }
 
 [dev-dependencies]
 exact-text = { path = "../engine" }

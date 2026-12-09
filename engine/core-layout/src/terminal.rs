@@ -7,8 +7,7 @@ use crate::{templates::Track, CoreLayoutDriver};
 use alloc::{boxed::Box, collections::BTreeMap, string::String, vec::Vec};
 use exact_core::{
     layout_seam::{
-        Constraints, LayoutDriver, LayoutDriverFactory, LayoutFlush, LayoutKind, LayoutRetirement,
-        TextSource,
+        Constraints, LayoutDriver, LayoutFlush, LayoutKind, LayoutRetirement, TextSource,
     },
     style_ir::{ComputedStyle, StyleValue},
     CoreFault, SlotId,
@@ -148,10 +147,10 @@ pub fn with_typography(driver: Box<dyn LayoutDriver>) -> Result<Box<dyn LayoutDr
 
 /// Install grid column templates on a terminal layout driver while preserving cell quantization.
 pub fn install_grid_templates(
-    factory: LayoutDriverFactory,
+    driver: Box<dyn LayoutDriver>,
     rows: BTreeMap<u32, Vec<Track>>,
 ) -> Result<Box<dyn LayoutDriver>, String> {
-    let driver = (factory() as Box<dyn core::any::Any>)
+    let driver = (driver as Box<dyn core::any::Any>)
         .downcast::<TerminalLayoutDriver>()
         .map_err(|_| String::from("terminal grid templates require the terminal layout driver"))?;
     Ok(Box::new(TerminalLayoutDriver(driver.0.with_columns(rows))))
