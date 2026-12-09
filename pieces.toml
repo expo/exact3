@@ -254,6 +254,7 @@ grow = [
   [51, "Emit a unique per-app URL scheme before exact3 in iOS Info.plist and normalize exact3-<slug>:// and bare scheme:// opens in exact-apple-session, origin, and account-origin."],
   [10, "Widen Apple release world_audit.rs WGSL markers with 10 high-specificity binding and helper tokens (LLP 1233.000 D1.6)."],
   [76, "Extract apple/tool/src/build/scene_headers.rs for Tier-2 image headers and vectors+tier2 refusal, split tier2-stress-lab out of tier2-text, and harden GlyphTextView interaction and control drawing (P9, LLP 1236.000 D3)."],
+  [159, "Direct solid-background layer paint, geometryFrames pruning, scroll-child view promotion, and O(N log N) LIS mount reordering in Apple Swift applier."],
 ]
 
 [[piece]]
@@ -412,6 +413,7 @@ grow = [
   [22, "Populate Route.allowed_values and check retired-slug literal redirects for closed-domain static pages in engine/core-route/src/lib.rs (LLP 1235 D2)."],
   [301, "Unify single-chain Tier-2 layout boot with GridLink::configure(driver), dynamic StyleUnit.math, emit-selected per-plan driver_*_tier2 + attach_shaper, env-revision publication flush, shared exact_core_plan::tier2, and exact_scene::exgl integration (P9, P11, P18, LLP 1236.000 D1)."],
   [485, "Promote DevStyleSnapshot under opt-in ssr feature with full SSR readback, virtualized List projection, icon/atom-face bridging, tracked evaluation, and binding-trap journal for exact-static-web (LLP 1230 Wave 5C-2)."],
+  [322, "Fast i64 remainder path in core-eval, incremental indexed-row reorder in core-plan, and fixed-size single-line text leaf skip with invalidation and unit tests in core-layout."],
 ]
 
 [[piece]]

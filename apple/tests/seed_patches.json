@@ -564,8 +564,8 @@
         "keeps-raised-tier"
       ],
       "infrastructure": false,
-      "find": "      for id in revision.raising\n      where (views[id] != nil) != (snapshot.node(id).map(snapshot.tier) == .view) {\n        replaced.append(id)\n",
-      "replace": "      for id in revision.raising\n      where (views[id] != nil) != (snapshot.node(id).map(snapshot.tier) == .view)\n        && !seeded(\"keeps-raised-tier\")\n      {\n        replaced.append(id)\n"
+      "find": "      for id in revision.raising + movedChildren\n      where (views[id] != nil) != (snapshot.node(id).map(snapshot.tier) == .view) {\n        tierChanged.append(id)\n        replaced.append(id)\n",
+      "replace": "      for id in revision.raising + movedChildren\n      where (views[id] != nil) != (snapshot.node(id).map(snapshot.tier) == .view)\n        && !seeded(\"keeps-raised-tier\")\n      {\n        tierChanged.append(id)\n        replaced.append(id)\n"
     },
     {
       "file": "ApplierApply.swift",
@@ -591,8 +591,8 @@
         "remounts-all"
       ],
       "infrastructure": false,
-      "find": "    #endif\n    let frames = whole ? snapshot.all : snapshot.subtree(geometry)\n    if !whole {\n",
-      "replace": "    #endif\n    let frames = whole || seeded(\"remounts-all\") ? snapshot.all : snapshot.subtree(geometry)\n    if !whole {\n"
+      "find": "    #endif\n    let replacedSet = Set(replaced)\n    let frames = whole ? snapshot.all : geometryFrames(geometry, replaced: replacedSet, snapshot)\n    if !whole {\n",
+      "replace": "    #endif\n    let replacedSet = Set(replaced)\n    let frames =\n      whole || seeded(\"remounts-all\")\n      ? snapshot.all : geometryFrames(geometry, replaced: replacedSet, snapshot)\n    if !whole {\n"
     },
     {
       "file": "ApplierApply.swift",
@@ -2049,8 +2049,8 @@
         "root-paint-lifts-scroll"
       ],
       "infrastructure": false,
-      "find": "            var ancestors = Set<UInt32>()\n            var at = Int64(destination?.view.tag ?? 0)\n            while at >= 0 {\n              let id = UInt32(at)\n              ancestors.insert(id)\n              at = navigationParent(snapshot, id)\n              guard at >= 0, backing == nil,\n                let view = views[UInt32(at)], layers[UInt32(at)] != nil,\n                !view.isDescendant(of: nav.view),\n                view.convert(view.bounds, to: target).contains(placed?.1 ?? bounds),\n                target.isDescendant(of: view) || view.isDescendant(of: target)\n              else { continue }\n              backing = view\n              if view.isDescendant(of: target) {\n                target = view\n              }\n",
-      "replace": "            var ancestors = Set<UInt32>()\n            for _ in 0..<(seeded(\"root-paint-excess-work\") ? 16 : 1) {\n              var at = Int64(destination?.view.tag ?? 0)\n              while at >= 0 {\n                let id = UInt32(at)\n                ancestors.insert(id)\n                at = navigationParent(snapshot, id)\n                guard at >= 0, backing == nil,\n                  !seeded(\"lifts-stack-outside-wrapper\"),\n                  let view = views[UInt32(at)], layers[UInt32(at)] != nil,\n                  !view.isDescendant(of: nav.view),\n                  view.convert(view.bounds, to: target).contains(placed?.1 ?? bounds),\n                  target.isDescendant(of: view) || view.isDescendant(of: target)\n                else { continue }\n                backing = view\n                if !seeded(\"root-paint-in-front\")\n                  && (view.isDescendant(of: target) || seeded(\"root-paint-lifts-scroll\"))\n                {\n                  target = view\n                }\n              }\n"
+      "find": "            var ancestors = Set<UInt32>()\n            var at = Int64(destination?.view.tag ?? 0)\n            while at >= 0 {\n              let id = UInt32(at)\n              ancestors.insert(id)\n              at = navigationParent(snapshot, id)\n              guard at >= 0, backing == nil,\n                let view = views[UInt32(at)],\n                layers[UInt32(at)] != nil || view.layer.backgroundColor != nil,\n                !view.isDescendant(of: nav.view),\n                view.convert(view.bounds, to: target).contains(placed?.1 ?? bounds),\n                target.isDescendant(of: view) || view.isDescendant(of: target)\n              else { continue }\n              backing = view\n              if view.isDescendant(of: target) {\n                target = view\n              }\n",
+      "replace": "            var ancestors = Set<UInt32>()\n            for _ in 0..<(seeded(\"root-paint-excess-work\") ? 16 : 1) {\n              var at = Int64(destination?.view.tag ?? 0)\n              while at >= 0 {\n                let id = UInt32(at)\n                ancestors.insert(id)\n                at = navigationParent(snapshot, id)\n                guard at >= 0, backing == nil,\n                  !seeded(\"lifts-stack-outside-wrapper\"),\n                  let view = views[UInt32(at)],\n                  layers[UInt32(at)] != nil || view.layer.backgroundColor != nil,\n                  !view.isDescendant(of: nav.view),\n                  view.convert(view.bounds, to: target).contains(placed?.1 ?? bounds),\n                  target.isDescendant(of: view) || view.isDescendant(of: target)\n                else { continue }\n                backing = view\n                if !seeded(\"root-paint-in-front\")\n                  && (view.isDescendant(of: target) || seeded(\"root-paint-lifts-scroll\"))\n                {\n                  target = view\n                }\n              }\n"
     },
     {
       "file": "Navigation.swift",
@@ -2060,8 +2060,8 @@
         "root-paint-clears-nonfill"
       ],
       "infrastructure": false,
-      "find": "          }\n          let clear = backing.flatMap { layers[UInt32($0.tag)]?.backgroundColor?.alpha } == 1\n          let backingEntry = destination\n          for entry in nav.viewControllers {\n            #if BACK_GUARDS\n",
-      "replace": "          }\n          let clear =\n            backing.flatMap { layers[UInt32($0.tag)]?.backgroundColor?.alpha } == 1\n            || (backing != nil && seeded(\"root-paint-clears-nonfill\"))\n          #if BACK_GUARDS\n            let backingEntry =\n              seeded(\"keeps-outgoing-backing\") ? nav.topViewController : destination\n          #else\n            let backingEntry = destination\n          #endif\n          for entry in nav.viewControllers\n          where entry === backingEntry || !seeded(\"keeps-covered-backing\") {\n            #if BACK_GUARDS\n"
+      "find": "          }\n          let clear =\n            backing.flatMap {\n              (layers[UInt32($0.tag)]?.backgroundColor ?? $0.layer.backgroundColor)?.alpha\n            } == 1\n          let backingEntry = destination\n          for entry in nav.viewControllers {\n            #if BACK_GUARDS\n",
+      "replace": "          }\n          let clear =\n            backing.flatMap {\n              (layers[UInt32($0.tag)]?.backgroundColor ?? $0.layer.backgroundColor)?.alpha\n            } == 1\n            || (backing != nil && seeded(\"root-paint-clears-nonfill\"))\n          #if BACK_GUARDS\n            let backingEntry =\n              seeded(\"keeps-outgoing-backing\") ? nav.topViewController : destination\n          #else\n            let backingEntry = destination\n          #endif\n          for entry in nav.viewControllers\n          where entry === backingEntry || !seeded(\"keeps-covered-backing\") {\n            #if BACK_GUARDS\n"
     },
     {
       "file": "Navigation.swift",
