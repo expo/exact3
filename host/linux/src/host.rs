@@ -1,0 +1,852 @@
+//! One session on the panel (LLP 1231 D2, D4): the engine driven through its doors, the
+//! revision it published, and what only the host holds while that revision is shown,
+//! which is the focus, each scroller's offset and a field's text as typed.
+//!
+//! Input is aimed at the frame that was presented, and a revision is acknowledged only
+//! once its frame has been handed to the display.
+
+use crate::answer::{Answer, Mail, Mailbox, Typed};
+use crate::font;
+use crate::frame::{Frame, Picture, Rect};
+use crate::keys::{chord_matches, Key};
+use crate::paint::{field_value, paint, Painted, View};
+use crate::remote::{nearest, Direction};
+use exact_core_engine::{Capability, CoreEngine, DataPath, HostInputs, TerminalCompanion};
+use exact_core_plan::{Links, StyleColumn};
+use exact_engine_api::{
+    Acknowledgement, CallFailureKind, Deadlines, Engine, Event, FailureKind, Reply, ScrollMotion,
+    ScrollPosition, Verdict, Viewport,
+};
+use exact_plan::{Plan, Value};
+use exact_scene::{flag, Kind, Snapshot};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// The app's own functions, which answer the sources its plan asks as calls.
+pub trait Calls {
+    /// Answer the call, here or by moving `answer` to the thread that does the work. A
+    /// function that would wait (for a device, a child process, the network) answers
+    /// later, so that the panel keeps drawing and taking keys meanwhile.
+    fn call(&mut self, source: &str, arguments: &[Value], answer: Answer);
+}
+
+impl Calls for () {
+    fn call(&mut self, source: &str, _: &[Value], answer: Answer) {
+        answer.give(Err(format!(
+            "no function answers `{source}`; give the host the app's calls"
+        )));
+    }
+}
+
+/// What carries the plan's HTTP work.
+pub trait Http {
+    fn fetch(&mut self, method: &str, url: &str, body: &[u8]) -> Reply;
+}
+
+impl Http for () {
+    fn fetch(&mut self, _: &str, url: &str, _: &[u8]) -> Reply {
+        Reply::Failed {
+            kind: FailureKind::Refused,
+            message: format!("no HTTP carrier is configured for {url}; give the host one"),
+        }
+    }
+}
+
+/// What the app does after a key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum After {
+    /// It stays in front.
+    Stay,
+    /// Back had no step left to take: the app goes to the background and keeps running.
+    Leave,
+    /// The app closes.
+    Close,
+}
+
+/// The system's keyboard: asked with a title and the field's text, it gives what the
+/// person typed once it is put away.
+pub type Keyboard = Box<dyn FnMut(&str, &str, Typed)>;
+
+/// The app's pictures: asked with an image's source, it gives the picture to show now,
+/// or nothing to keep the one it gave last.
+pub type Pictures = Box<dyn FnMut(&str) -> Option<Picture>>;
+
+/// What an action asks of a node it names.
+#[derive(Clone, Copy)]
+enum Aimed {
+    Focus,
+    Reveal,
+}
+
+/// Of the stops given, each with its box, the one the focus moves to from a box in a
+/// direction.
+pub type Search = fn(Direction, Rect, &[(u32, Rect)]) -> Option<u32>;
+
+/// A session's engine with the product's selections (`exact_core_engine::CoreEngine`).
+pub struct Host<
+    C: Calls = (),
+    H: Http = (),
+    const DATA: bool = true,
+    const EDITS: bool = true,
+    const ROUTES: bool = true,
+    const SELECT: u32 = { u32::MAX },
+> {
+    engine: CoreEngine<DATA, EDITS, ROUTES, SELECT>,
+    calls: C,
+    http: H,
+    /// What reaches the session from other threads, until a pass delivers it.
+    mailbox: Arc<Mailbox>,
+    /// The calls asked and not yet answered, by the number each answer carries.
+    asked: HashMap<u64, Capability>,
+    calls_asked: u64,
+    size: (u32, u32),
+    snapshot: Snapshot,
+    companion: TerminalCompanion,
+    /// The revision applied and not yet presented.
+    unshown: Option<u64>,
+    presented: Option<Painted>,
+    focus: Option<u32>,
+    scroll: HashMap<u32, f32>,
+    typed: HashMap<u32, String>,
+    /// A `keydown` handler called `preventDefault()` in the turn just settled.
+    prevented: bool,
+    /// Input was posted that no turn has run yet.
+    posted: bool,
+    /// What actions asked of a node by name, until the revision that may hold it is applied.
+    aimed: Vec<(Aimed, String)>,
+    closed: bool,
+    /// What is presented no longer shows the session: a new frame is due.
+    stale: bool,
+    /// The focus search an arrow runs.
+    search: Search,
+    /// The app's pictures, and the one it last gave for each image source.
+    pictures: Option<Pictures>,
+    given: HashMap<String, Picture>,
+    /// The system's keyboard, where the panel has one.
+    keyboard: Option<Keyboard>,
+    /// The field the system's keyboard is up for.
+    typing: Option<u32>,
+}
+
+impl<C: Calls, H: Http> Host<C, H> {
+    /// Boot `plan` at `url` on a panel of `size` pixels, with links that admit any plan.
+    /// A product boots with its own ([`Host::boot_product`]).
+    pub fn boot(
+        plan: Plan,
+        url: &str,
+        calls: C,
+        http: H,
+        size: (u32, u32),
+    ) -> Result<Self, String> {
+        let links = exact_core_link::dynamic_images(StyleColumn::Neutral);
+        Self::boot_product(plan, url, calls, http, size, links)
+    }
+}
+
+impl<
+        C: Calls,
+        H: Http,
+        const DATA: bool,
+        const EDITS: bool,
+        const ROUTES: bool,
+        const SELECT: u32,
+    > Host<C, H, DATA, EDITS, ROUTES, SELECT>
+where
+    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
+{
+    pub fn boot_product(
+        plan: Plan,
+        url: &str,
+        calls: C,
+        http: H,
+        size: (u32, u32),
+        links: Links,
+    ) -> Result<Self, String> {
+        let inputs = HostInputs {
+            viewport: viewport(size),
+            platform: Box::new(font::Measurer),
+            column: StyleColumn::Neutral,
+        };
+        let mut engine = CoreEngine::product(plan, 1, inputs, links)?;
+        engine.open(url).map_err(|refusal| format!("{refusal:?}"))?;
+        let mut host = Self {
+            engine,
+            calls,
+            http,
+            mailbox: Arc::default(),
+            asked: HashMap::new(),
+            calls_asked: 0,
+            size,
+            snapshot: Snapshot::default(),
+            companion: TerminalCompanion::default(),
+            unshown: None,
+            presented: None,
+            focus: None,
+            scroll: HashMap::new(),
+            typed: HashMap::new(),
+            prevented: false,
+            posted: false,
+            aimed: Vec::new(),
+            closed: false,
+            stale: true,
+            search: |direction, from, stops| nearest(direction, from, stops.iter().copied()),
+            pictures: None,
+            given: HashMap::new(),
+            keyboard: None,
+            typing: None,
+        };
+        host.settle()?;
+        Ok(host)
+    }
+
+    pub fn snapshot(&self) -> &Snapshot {
+        &self.snapshot
+    }
+
+    pub fn companion(&self) -> &TerminalCompanion {
+        &self.companion
+    }
+
+    pub fn focus(&self) -> Option<u32> {
+        self.focus
+    }
+
+    /// Put the focus on `node`, or on nothing, as a page's `focus()` does.
+    pub fn set_focus(&mut self, node: Option<u32>) {
+        self.focus = node;
+        self.stale = true;
+    }
+
+    /// Replace the focus search, for a check that seeds another rule.
+    pub fn search_with(&mut self, search: Search) {
+        self.search = search;
+    }
+
+    /// The frame presented, which input is aimed at.
+    pub fn presented(&self) -> Option<&Painted> {
+        self.presented.as_ref()
+    }
+
+    /// Whether a frame is due: the session changed since the last one was presented.
+    pub fn stale(&self) -> bool {
+        self.stale
+    }
+
+    /// The node an author named with `id` or `testId`, in the applied revision.
+    pub fn find(&self, name: &str) -> Option<u32> {
+        let named = |m: &exact_core_engine::TerminalNodeMeta| {
+            m.id.as_deref() == Some(name) || m.test_id.as_deref() == Some(name)
+        };
+        let found = self.companion.nodes.iter().find(|(_, m)| named(m));
+        found.map(|(&node, _)| node)
+    }
+
+    /// The text of the node an author named `name`, as the applied revision holds it.
+    pub fn text(&self, name: &str) -> Option<String> {
+        let row = self.snapshot.row::<exact_scene::Text>(self.find(name)?);
+        row.map(|(_, text)| text.clone())
+    }
+
+    /// The session's location.
+    pub fn url(&self) -> String {
+        self.engine.url()
+    }
+
+    /// Lay the session out again for a panel of `size` pixels.
+    pub fn resize(&mut self, size: (u32, u32)) -> Result<(), String> {
+        self.size = size;
+        self.engine.resize(viewport(size));
+        self.stale = true;
+        self.settle()
+    }
+
+    /// Run every turn that is ready, answer the calls and the HTTP work they release, do
+    /// what their actions ask of the host, and apply the revision they publish, which is
+    /// acknowledged when its frame is presented ([`Host::present`]). This is the one place
+    /// that runs the engine: what posts input sets `posted` and leaves the turn to it.
+    pub fn settle(&mut self) -> Result<(), String> {
+        // Each pass runs what the last one released or posted.
+        for _ in 0..64 {
+            while self.engine.run() != Verdict::Idle {}
+            let calls: Vec<exact_engine_api::Call<Capability>> = self.engine.released_calls();
+            let work = self.engine.take_work();
+            let commands = self.engine.drain_terminal_commands();
+            for call in &calls {
+                self.ask(call);
+            }
+            // What a function answered at once is here already; the rest arrives later.
+            let mail = self.mailbox.take();
+            let quiet =
+                calls.is_empty() && work.is_empty() && commands.is_empty() && mail.is_empty();
+            for arrived in mail {
+                match arrived {
+                    Mail::Called(call, reply) => {
+                        if let Some(capability) = self.asked.remove(&call) {
+                            self.engine.deliver(&capability, Reply::Called(reply));
+                        }
+                    }
+                    Mail::Typed(field, text) => {
+                        self.typing = None;
+                        if let Some(text) = text {
+                            self.type_text(field, text);
+                        }
+                    }
+                }
+            }
+            for item in work {
+                let reply = self.http.fetch(&item.method, &item.url, &item.body);
+                self.engine.deliver(&item.capability, reply);
+            }
+            for (name, arguments) in commands {
+                self.command(&name, &arguments);
+            }
+            self.take()?;
+            if quiet && !std::mem::take(&mut self.posted) {
+                let open = self.engine.open_modals();
+                if self.companion.open_modals != open {
+                    self.companion.open_modals = open;
+                    self.stale = true;
+                }
+                let gone = |focus: u32| self.snapshot.item(focus).is_none();
+                if self.focus.is_some_and(gone) {
+                    self.focus = None;
+                }
+                self.refresh();
+                return Ok(());
+            }
+        }
+        Err("the session ran 64 passes without settling; check its resources and actions for one that asks again on every answer".into())
+    }
+
+    /// Apply the revision the engine has published, then do what actions asked of a node
+    /// it may hold. While an applied revision waits for its frame the engine keeps what
+    /// changes and publishes it as one revision once that frame is presented, so a call
+    /// that returns here loses nothing: [`Host::present`] settles again.
+    fn take(&mut self) -> Result<(), String> {
+        if self.unshown.is_some() {
+            return Ok(());
+        }
+        let taken = self
+            .engine
+            .take_revision_with_terminal(Some(&self.companion))?;
+        if let Some((revision, companion)) = taken {
+            self.snapshot.apply(&revision)?;
+            self.companion = companion;
+            self.unshown = Some(revision.header.revision);
+            // What the engine now holds as a field's value replaces what was typed into it.
+            let held = &self.companion.nodes;
+            self.typed
+                .retain(|node, _| held.get(node).is_none_or(|m| m.value.is_none()));
+            self.stale = true;
+        }
+        for (name, target) in std::mem::take(&mut self.aimed) {
+            let Some(node) = self.find(&target) else {
+                continue;
+            };
+            match name {
+                Aimed::Focus => {
+                    self.focus = Some(node);
+                    self.stale = true;
+                }
+                Aimed::Reveal => self.reveal(node),
+            }
+        }
+        Ok(())
+    }
+
+    /// Hand a call to the app's function, with the answer it is to give.
+    fn ask(&mut self, call: &exact_engine_api::Call<Capability>) {
+        self.calls_asked += 1;
+        self.asked.insert(self.calls_asked, call.capability.clone());
+        let answer = Answer::to(self.calls_asked, self.mailbox.clone());
+        let mut reader = exact_plan::bytes::Reader::new(&call.args);
+        match Value::decode(&mut reader) {
+            Ok(Value::List(items)) => self.calls.call(&call.source, &items, answer),
+            Ok(other) => self.calls.call(&call.source, &[other], answer),
+            Err(e) => {
+                let source = &call.source;
+                let message = format!("the arguments of `{source}` do not decode: {e:?}");
+                answer.fail_or(Err(message), CallFailureKind::BadArguments);
+            }
+        }
+    }
+
+    /// Call `wake` whenever something arrives for the session from another thread: the
+    /// loop that shows the session wakes and settles it.
+    pub fn wake_with(&self, wake: Box<dyn Fn() + Send>) {
+        self.mailbox.wake_with(wake);
+    }
+
+    /// How many calls the app's functions have yet to answer.
+    pub fn unanswered(&self) -> usize {
+        self.asked.len()
+    }
+
+    fn acknowledgement(&self, revision: u64) -> Acknowledgement {
+        Acknowledgement {
+            session: self.snapshot.header.session,
+            generation: self.snapshot.header.generation,
+            revision,
+        }
+    }
+
+    /// A command a committed action gave the host. One that names a node waits until the
+    /// revision that may hold the node is applied ([`Host::take`]).
+    fn command(&mut self, name: &str, arguments: &[Value]) {
+        let word = |at: usize| arguments.get(at).and_then(Value::as_str);
+        match (name, word(0)) {
+            ("preventDefault", _) => self.prevented = true,
+            ("close", None | Some("")) => self.closed = true,
+            ("close", Some(dialog)) => {
+                self.engine.close_terminal_modal_silently(dialog);
+            }
+            ("focus", Some(target)) => self.aimed.push((Aimed::Focus, target.to_string())),
+            ("scrollIntoView", Some(target)) => {
+                self.aimed.push((Aimed::Reveal, target.to_string()));
+            }
+            _ => {}
+        }
+    }
+
+    /// Paint the session as it stands. The frame takes input once it is presented.
+    pub fn stage(&self) -> Painted {
+        paint(&View {
+            snapshot: &self.snapshot,
+            companion: &self.companion,
+            scroll: &self.scroll,
+            focus: self.focus,
+            typed: &self.typed,
+            pictures: &self.given,
+            size: self.size,
+        })
+    }
+
+    /// `painted` has been handed to the display: input is aimed at it from now on. The
+    /// revision it shows is acknowledged, and what the session changed while the frame
+    /// was on its way is applied, for the next frame.
+    pub fn present(&mut self, painted: Painted) -> Result<(), String> {
+        self.presented = Some(painted);
+        self.stale = false;
+        if let Some(revision) = self.unshown.take() {
+            self.engine.acknowledge(self.acknowledgement(revision));
+            self.settle()?;
+        }
+        Ok(())
+    }
+
+    /// Paint and present in one step, where nothing is between the two: a test, or a
+    /// frame written to a file.
+    pub fn frame(&mut self) -> Result<&Frame, String> {
+        let staged = self.stage();
+        self.present(staged)?;
+        Ok(&self
+            .presented
+            .as_ref()
+            .expect("a frame was just presented")
+            .frame)
+    }
+
+    /// A key of the panel, against the frame presented. A shown button whose
+    /// `aria-keyshortcuts` names the key takes it first, and is pressed unless it is
+    /// disabled. Otherwise the page's `keydown` handlers hear it, at the focus and up
+    /// from it, and one that calls `preventDefault()` keeps it. Otherwise the key does
+    /// what the panel's keys do: an arrow moves the focus, Ok presses it or puts the
+    /// system's keyboard up for a field, Back goes one step back, and Escape dismisses an
+    /// open dialog or else closes the app.
+    pub fn key(&mut self, key: Key) -> Result<After, String> {
+        self.strike(key, false)
+    }
+
+    /// A key still held, repeating. A repeat is not a press: a button takes its key again
+    /// and is not pressed again, and Ok, Back and Escape act once for one hold. An arrow
+    /// keeps moving the focus.
+    pub fn repeat(&mut self, key: Key) -> Result<After, String> {
+        self.strike(key, true)
+    }
+
+    fn strike(&mut self, key: Key, repeat: bool) -> Result<After, String> {
+        if let Some(name) = key.name() {
+            if let Some(button) = self.answers(name) {
+                if !repeat && self.enabled(button) {
+                    self.press(button)?;
+                }
+                return Ok(self.after());
+            }
+            self.prevented = false;
+            let dialog = self
+                .companion
+                .open_modals
+                .last()
+                .and_then(|id| self.find(id));
+            self.engine
+                .dispatch_terminal_key(self.focus, dialog, name)?;
+            self.settle()?;
+            if self.prevented || self.closed {
+                return Ok(self.after());
+            }
+        }
+        match key {
+            Key::Arrow(direction) => {
+                self.step(direction);
+                self.settle()?;
+            }
+            _ if repeat => {}
+            Key::Ok => match self.focus.filter(|&focus| self.enabled(focus)) {
+                Some(field) if self.editable(field) => self.ask_keyboard(field),
+                Some(focus) => self.press(focus)?,
+                None => {}
+            },
+            Key::Back => return self.back(),
+            Key::Escape if self.companion.open_modals.is_empty() => return Ok(After::Close),
+            Key::Escape => return self.back(),
+            Key::Soft(_) => {}
+        }
+        Ok(self.after())
+    }
+
+    fn after(&self) -> After {
+        match self.closed {
+            true => After::Close,
+            false => After::Stay,
+        }
+    }
+
+    /// Press `node` as the frame shows it.
+    pub fn press(&mut self, node: u32) -> Result<(), String> {
+        self.engine.post(Event::Press { node });
+        self.settle()
+    }
+
+    /// Give the field `node` the text `text`, as typing it would.
+    pub fn enter(&mut self, node: u32, text: String) -> Result<(), String> {
+        self.type_text(node, text);
+        self.settle()
+    }
+
+    fn type_text(&mut self, field: u32, text: String) {
+        self.typed.insert(field, text.clone());
+        self.stale = true;
+        self.posted = true;
+        self.engine.post(Event::Text { node: field, text });
+    }
+
+    /// Use `pictures` as the app's pictures: each image the scene holds shows the picture
+    /// given for its source. An app that draws (a graph, a camera's frame) wakes the loop
+    /// when it has a new picture, and the session asks for it as it settles.
+    pub fn pictures_with(&mut self, pictures: Pictures) {
+        self.pictures = Some(pictures);
+        self.refresh();
+    }
+
+    /// Ask the app for the picture of each image source the scene holds, and forget the
+    /// pictures of sources it no longer holds.
+    fn refresh(&mut self) {
+        let Some(pictures) = self.pictures.as_mut() else {
+            return;
+        };
+        let nodes = self.companion.nodes.values();
+        let mut held: Vec<&str> = nodes.filter_map(|m| m.image_source.as_deref()).collect();
+        held.sort_unstable();
+        held.dedup();
+        let before = self.given.len();
+        self.given
+            .retain(|source, _| held.binary_search(&source.as_str()).is_ok());
+        self.stale |= self.given.len() != before;
+        for source in held {
+            if let Some(picture) = pictures(source) {
+                self.given.insert(source.to_string(), picture);
+                self.stale = true;
+            }
+        }
+    }
+
+    /// Use `keyboard` as the system's keyboard: Ok on a field asks it for the field's text.
+    pub fn keyboard_with(&mut self, keyboard: Keyboard) {
+        self.keyboard = Some(keyboard);
+    }
+
+    /// Ok on the field `field`: put the system's keyboard up for it, titled with the
+    /// field's name. The keys are the keyboard's until it gives its text.
+    fn ask_keyboard(&mut self, field: u32) {
+        let Some(keyboard) = self.keyboard.as_mut().filter(|_| self.typing.is_none()) else {
+            return;
+        };
+        let title = self.snapshot.name(field).unwrap_or_default();
+        let text = field_value(&self.snapshot, &self.companion, &self.typed, field);
+        self.typing = Some(field);
+        keyboard(&title, text, Typed::into(field, self.mailbox.clone()));
+    }
+
+    fn editable(&self, node: u32) -> bool {
+        let item = self.snapshot.item(node);
+        item.is_some_and(|item| item.node.flags & flag::EDITABLE != 0)
+    }
+
+    fn enabled(&self, node: u32) -> bool {
+        let item = self.snapshot.item(node);
+        item.is_some_and(|item| item.node.flags & flag::DISABLED == 0)
+    }
+
+    /// The first button presented whose `aria-keyshortcuts` names `key`, enabled or not:
+    /// a disabled one still takes its key. Ok on a focused button is that button's.
+    fn answers(&self, key: &str) -> Option<u32> {
+        let shown = self.presented.as_ref()?;
+        if key == "Enter" && self.focus.is_some_and(|focus| self.button(focus)) {
+            return None;
+        }
+        let declares = |node: &u32| {
+            let meta = self.companion.nodes.get(node);
+            let chords = meta
+                .and_then(|m| m.aria_keyshortcuts.as_deref())
+                .unwrap_or("");
+            chords
+                .split_ascii_whitespace()
+                .any(|chord| chord_matches(chord, key))
+        };
+        let mut controls = shown.controls.iter().map(|control| control.node);
+        controls.find(|node| self.button(*node) && declares(node))
+    }
+
+    /// A button, or a box an author made pressable.
+    fn button(&self, node: u32) -> bool {
+        let kind = self
+            .snapshot
+            .item(node)
+            .and_then(|item| Kind::of(item.node.kind));
+        matches!(kind, Some(Kind::Button | Kind::Pressable))
+    }
+
+    fn pressable(&self, node: u32) -> bool {
+        let item = self.snapshot.item(node);
+        let flagged = item.is_some_and(|item| item.node.flags & flag::PRESSABLE != 0);
+        flagged || self.companion.nodes.get(&node).is_some_and(|m| m.has_press)
+    }
+
+    /// A node that is focusable for its handlers alone: not a control, a field or a
+    /// pressable. One that holds a stop is no stop itself.
+    fn container(&self, node: u32) -> bool {
+        let item = self.snapshot.item(node);
+        let kind = item.and_then(|item| Kind::of(item.node.kind));
+        let plain = kind.is_some_and(|kind| !kind.drawn_by_role() && kind != Kind::Pressable);
+        plain && !self.pressable(node)
+    }
+
+    fn inside(&self, node: u32, ancestor: u32) -> bool {
+        let mut at = self.snapshot.parent(node);
+        while let Some(parent) = at {
+            if parent == ancestor {
+                return true;
+            }
+            at = self.snapshot.parent(parent);
+        }
+        false
+    }
+
+    /// A control with a key of its own: one of the panel's soft keys sits under its label.
+    fn keyed(&self, node: u32) -> bool {
+        let meta = self.companion.nodes.get(&node);
+        meta.is_some_and(|m| {
+            m.aria_keyshortcuts
+                .as_deref()
+                .is_some_and(|keys| !keys.trim().is_empty())
+        })
+    }
+
+    /// The presented controls the arrows stop at, in paint order, each with its box. A
+    /// control with a key of its own is reached by that key, and is no stop.
+    fn stops(&self) -> Vec<(u32, Rect)> {
+        let Some(shown) = self.presented.as_ref() else {
+            return Vec::new();
+        };
+        let reachable = |node: u32| {
+            let flags = self.snapshot.item(node).map_or(0, |item| item.node.flags);
+            let takes =
+                flags & flag::DISABLED == 0 && flags & (flag::FOCUSABLE | flag::EDITABLE) != 0;
+            takes && !self.keyed(node)
+        };
+        let all: Vec<(u32, Rect)> = shown
+            .controls
+            .iter()
+            .filter(|control| reachable(control.node))
+            .map(|control| (control.node, control.rect))
+            .collect();
+        let holds = |node: u32| all.iter().any(|&(other, _)| self.inside(other, node));
+        let stop = |&(node, _): &(u32, Rect)| !(self.container(node) && holds(node));
+        all.iter().copied().filter(stop).collect()
+    }
+
+    /// An arrow: the focus moves to the nearest stop that way, which is scrolled into
+    /// view. From no focus it takes the first stop; from a container, the first stop in
+    /// it. With no stop that way the focus stays, and up or down scrolls the page a line.
+    fn step(&mut self, direction: Direction) {
+        let stops = self.stops();
+        let shown = self.presented.as_ref();
+        let boxed = |node: u32| {
+            let controls = shown
+                .map(|painted| painted.controls.as_slice())
+                .unwrap_or(&[]);
+            controls
+                .iter()
+                .find(|control| control.node == node)
+                .map(|control| control.rect)
+        };
+        let next = match self.focus.and_then(|focus| Some((focus, boxed(focus)?))) {
+            Some((focus, from)) => {
+                let inner = stops.iter().find(|&&(stop, _)| self.inside(stop, focus));
+                match inner.filter(|_| self.container(focus)) {
+                    Some(&(inner, _)) => Some(inner),
+                    None => {
+                        let others: Vec<_> =
+                            stops.iter().copied().filter(|s| s.0 != focus).collect();
+                        (self.search)(direction, from, &others)
+                    }
+                }
+            }
+            None => stops.first().map(|&(stop, _)| stop),
+        };
+        match (next, direction) {
+            (Some(next), _) => {
+                self.focus = Some(next);
+                self.stale = true;
+                self.reveal(next);
+            }
+            (None, Direction::Down) => self.scroll_by(font::LINE as f32),
+            (None, Direction::Up) => self.scroll_by(-(font::LINE as f32)),
+            (None, _) => {}
+        }
+    }
+
+    /// Scroll each scroller above `node` the least that brings `node` into its port.
+    fn reveal(&mut self, node: u32) {
+        let Some((_, top, _, height)) = self.snapshot.window_frame(node) else {
+            return;
+        };
+        let mut at = self.snapshot.parent(node);
+        while let Some(scroller) = at {
+            at = self.snapshot.parent(scroller);
+            let Some((port_top, port, content)) = self.port(scroller) else {
+                continue;
+            };
+            let (within, offset) = (top - port_top, self.offset(scroller));
+            let wanted = if within < offset {
+                within
+            } else if within + height > offset + port {
+                within + height - port
+            } else {
+                offset
+            };
+            self.scroll_to(scroller, wanted, port, content);
+        }
+    }
+
+    /// A scroller's top in the window, its port's height and its content's.
+    fn port(&self, node: u32) -> Option<(f32, f32, f32)> {
+        let item = self.snapshot.item(node)?;
+        if item.node.flags & flag::SCROLLS == 0 {
+            return None;
+        }
+        let (_, top, _, port) = self.snapshot.window_frame(node)?;
+        let content = self
+            .companion
+            .nodes
+            .get(&node)
+            .and_then(|m| m.content_bottom);
+        Some((top, port, content.unwrap_or(port)))
+    }
+
+    fn offset(&self, scroller: u32) -> f32 {
+        self.scroll.get(&scroller).copied().unwrap_or(0.0)
+    }
+
+    fn scroll_to(&mut self, scroller: u32, wanted: f32, port: f32, content: f32) {
+        let most = (content - port).max(0.0);
+        let next = wanted.clamp(0.0, most);
+        if next == self.offset(scroller) {
+            return;
+        }
+        self.scroll.insert(scroller, next);
+        self.stale = true;
+        self.posted = true;
+        self.engine.post(Event::Scroll {
+            node: scroller,
+            motion: ScrollMotion::Offset(f64::from(next)),
+            position: Some(ScrollPosition {
+                offset: f64::from(next),
+                maximum: f64::from(most),
+            }),
+        });
+    }
+
+    /// Scroll the presented frame's first scroller that can move by `by` pixels.
+    fn scroll_by(&mut self, by: f32) {
+        let scrollers = self
+            .presented
+            .as_ref()
+            .map(|painted| painted.scrollers.clone());
+        for scroller in scrollers.unwrap_or_default() {
+            let Some((_, port, content)) = self.port(scroller.node) else {
+                continue;
+            };
+            let before = self.offset(scroller.node);
+            self.scroll_to(scroller.node, before + by, port, content);
+            if self.offset(scroller.node) != before {
+                return;
+            }
+        }
+    }
+
+    /// Back: an open dialog is dismissed, else the route goes back one entry, else the
+    /// app has no step left and leaves for the background.
+    fn back(&mut self) -> Result<After, String> {
+        if let Some(dialog) = self.companion.open_modals.last().cloned() {
+            let node = self.find(&dialog);
+            self.engine.dismiss_terminal_modal(&dialog, node)?;
+            self.settle()?;
+            return Ok(self.after());
+        }
+        let before = self.engine.url();
+        self.engine.post(Event::Back);
+        self.settle()?;
+        Ok(match self.engine.url() == before {
+            true => After::Leave,
+            false => self.after(),
+        })
+    }
+
+    /// Make the session clock the host's, in milliseconds. A plan with a timer needs
+    /// one before its first wake.
+    pub fn lend_clock(&mut self, now_ms: Box<dyn FnMut() -> f64>) -> Result<(), String> {
+        match self.engine.live_clock(now_ms) {
+            Verdict::Accepted => Ok(()),
+            verdict => Err(format!(
+                "the engine refused the live clock ({verdict:?}); lend it once, after boot"
+            )),
+        }
+    }
+
+    /// When the session next needs a wake, on the lent clock; none while no timer is armed.
+    pub fn deadline(&mut self) -> Option<f64> {
+        self.engine.armed_deadline().map(|arm| arm.time.at_ms)
+    }
+
+    /// The lent clock reads `now_ms`: run the timer that is due, if one is.
+    pub fn wake(&mut self, now_ms: f64) -> Result<(), String> {
+        if let Some(arm) = self
+            .engine
+            .armed_deadline()
+            .filter(|arm| arm.time.at_ms <= now_ms)
+        {
+            self.engine.post_deadline(arm, now_ms);
+            self.settle()?;
+        }
+        Ok(())
+    }
+}
+
+fn viewport(size: (u32, u32)) -> Viewport {
+    Viewport {
+        width: size.0 as f32,
+        height: size.1 as f32,
+        font: font::SIZE,
+    }
+}

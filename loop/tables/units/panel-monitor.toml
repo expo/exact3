@@ -1,0 +1,9 @@
+check = "cargo test -p panel-monitor"
+measured_ms = 544
+budget_ms = 1100
+readings_ms = [544, 433, 382, 353, 397]
+
+gate = true
+package = "panel-monitor"
+paths = ["apps/panel-monitor", "host/linux"]
+reason = "The panel's System Monitor: its plan built from Contract, its readings from a machine written down, and its keys."

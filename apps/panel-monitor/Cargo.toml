@@ -1,0 +1,26 @@
+# The Flipper One's System Monitor, in Contract on the Linux host (LLP 1231 D7).
+[package]
+name = "panel-monitor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "System monitor for the Flipper One panel"
+publish = false
+
+# The tests are in `tests/`: neither target has any of its own to build a binary for.
+[lib]
+test = false
+bench = false
+
+[[bin]]
+name = "panel-monitor"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+exact-linux = { path = "../../host/linux" }
+exact-plan = { path = "../../plan" }
+
+[build-dependencies]
+contract = { path = "../../contract/cli" }

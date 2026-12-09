@@ -1,0 +1,94 @@
+# LLP 1231: The Linux host paints the scene in whole pixels, first on the Flipper One's panel
+
+**Type:** RFC
+**Status:** Draft, 2026-12-08
+**Systems:** the Linux host (`host/linux`, crate `exact-linux`) and its first app (`apps/panel-monitor`)
+**Scope:** `rules/DEFERRED.md` defers Linux app hosts, and that line stays. This is code contributed ahead of the line's removal, for use when it is removed; no beta lane depends on it.
+**Governs:** `host/linux/`, `apps/panel-monitor/`, `loop/tables/units/linux-host.toml`, `loop/tables/units/panel-monitor.toml`
+**Related:** LLP 1172.023 (the painted host; step 9, the desktop window); LLP 1211 (the terminal host, whose engine doors this host uses); LLP 1115.001.003 (D3, D4: a device with no pointer); LLP 1177.010 (W1 to W10); LLP 1207 (D8, scope); P1, P9, P12, P13, P18
+
+## Properties
+
+| Id | Statement | Check | Status |
+|---|---|---|---|
+| `1231/pixels` | Where exact2's CPU painter drew a flat colour this host draws that colour, and where it blended an edge this host draws a flat colour beside it (D3). | `cargo test -p exact-linux --test pixels frames_agree_with_exact2s_cpu_painter` | holds |
+| `1231/remote` | The arrows move the focus by the rules of LLP 1115.001.003 D4, on the cases exact2 holds its own remote to (D4). | `cargo test -p exact-linux --test remote` | holds |
+| `1231/shown` | A key reaches only what the presented frame shows (D2). | `cargo test -p exact-linux --test session a_button_not_yet_shown_takes_no_key` | holds |
+| `1231/acknowledged` | A revision is acknowledged when its frame is presented, and what changes before that arrives as one revision afterwards (D2). | `cargo test -p exact-linux --test session changes_made_while_a_frame_is_on_its_way_arrive_after_it` | holds |
+| `1231/frame-work` | A frame walks each node of the scene once, and one is due only when the session changed (D3, W10). | `cargo test -p exact-linux --test session a_frame_visits_each_node_once` | holds |
+| `1231/late-answer` | An app function's answer given later, from another thread, reaches the page, and one dropped without being given fails its call (D8). | `cargo test -p exact-linux --test answers` | holds |
+| `1231/keyboard` | Ok on a field asks the system's keyboard and types what it gives, and the requests are in the system interface's own form (D8). | `cargo test -p exact-linux --test keyboard` | holds |
+| `1231/pictures` | An image shows the picture the app gives for its source, a new one replaces it, and the app is not asked for an image that is gone (D9). | `cargo test -p exact-linux --test pictures` | holds |
+| `1231/monitor` | The System Monitor runs on the panel from Contract source and the machine's own files (D7). | `cargo test -p panel-monitor` | holds |
+
+## Summary
+
+The Flipper One is a Linux computer with a 256 by 144 pixel greyscale panel, a D-pad, a Back key and five soft keys, and no pointer. Its system interface hosts each app as an ordinary Wayland client on an output of the app's own, reads the app's frames from that output and sends the app its keys as a keyboard's.
+
+This document adds a Linux host for that panel. One session's scene is painted by the CPU into a frame of whole pixels, shown on a Wayland surface or kept as a frame with no display. The host is small because the panel asks little: no pointer, no antialiasing, one bitmap font, no input method.
+
+It is the first slice of Linux, not the desktop window of LLP 1172.023 step 9, which stays as that document plans it. The two share the engine's doors and the scene's reader. A desktop window adds what the panel does not need: a pointer, a text stack with shaping, an accessibility tree, text editing and a GPU renderer.
+
+## 1. What the panel gives an app
+
+These are the system interface's own rules, from its guide to writing an app (`docs/apps.md` in `github.com/flipperdevices/flipctl-slint`).
+
+- **Display.** The app draws a Wayland surface of 256 by 144 pixels. The panel shows eight bits of grey a pixel, so a colour is seen as its luma. The interface can paint its status bar over the top 13 rows.
+- **Keys.** The D-pad arrives as the arrow keys, its centre as Enter, Back as Backspace, and the five soft keys as Z, X, C, V and B. The first soft key's legend is Esc.
+- **Back** is one step back. On an app's first screen it sends the app to the background, where it keeps running. **Esc**, left to its default, closes the app.
+- **Requests.** The app asks the interface for the background, its on-screen keyboard, or a piece of hardware over a socket named in `FLIPCTL_SOCKET`, in HTTP's form.
+- **Everything else** is Linux's: files under `/proc` and `/sys`, sockets, and device nodes.
+
+## 2. The design
+
+- **D1. One crate, linked only by Linux binaries.** `exact-linux` holds the session's driver, the painter, the font, the keys and the Wayland surface. No other host carries a byte of it (P9). The Wayland module is compiled on Linux only; the rest runs anywhere, so its checks run on any machine.
+- **D2. The engine's doors, and input against what was shown.**
+  - The host drives `CoreEngine` as the terminal host does: turns run until idle, calls and HTTP work are answered through `deliver`, and a revision is taken with its companion (`take_revision_with_terminal`), which carries the facts the scene's core tables do not: ids, opacity, overflow extents, open dialogs, whether a node has handlers.
+  - The style column is `Neutral`.
+  - A revision is acknowledged when its frame has been handed to the display, never before. While it waits, the engine keeps what changes and publishes it as one revision afterwards (`1231/acknowledged`).
+  - Keys are aimed at the frame presented: a control the session has mounted and the panel has not yet shown takes none (`1231/shown`).
+  - Timers use the engine's deadlines: the host lends its clock, sleeps until the armed deadline, and posts the wake.
+- **D3. The painter.**
+  - One walk over the applied snapshot in paint order, holding no tree of its own (P12). It walks each node once (`1231/frame-work`).
+  - Each edge of a box is moved to the nearest pixel boundary, so boxes that share an edge in layout share it on the panel. A pixel is in a shape when its centre is. Nothing is antialiased.
+  - A box's background, border, corner radii, clip and stacking are painted as CSS defines them: elliptical corners fitted to the box (CSS Backgrounds 3, section 5.5), a border's inner edge from its widths (section 5.3), and a scroller's content clipped at its padding edge, rounded where the scroller is.
+  - The check is against images from outside the scene: exact2's CPU painter's drawings of six pages (`painted/tests/pixels`). exact2 antialiases and this host does not, so the two must agree where exact2 drew a flat colour, and this host must draw a neighbouring flat colour where exact2 blended an edge (`1231/pixels`). Six seeded pages, each one thing different, are refused.
+  - A control the scene leaves to its host (a button, a field, a progress bar) is drawn as the panel's interface draws its own: black ink on white, a one pixel frame. The control the keys are on is shown with ink and ground swapped.
+  - An open dialog is painted above the page, centred, over a wash; the page behind takes no key.
+- **D4. The keys.**
+  - Each key is named as UI Events names it: `ArrowUp`, `Enter`, `Escape`, and for the other four soft keys the letter the interface sends, `x`, `c`, `v` and `b`. Those are keys a chord of `aria-keyshortcuts` may name, so a soft key's label is a button with that chord, and Contract needs no new form.
+  - A key goes, in order, to: a shown button whose `aria-keyshortcuts` names it (a disabled one takes the key and presses nothing); the page's `keydown` handlers, at the focus and up, where `preventDefault()` keeps it; the panel's default.
+  - The defaults are LLP 1115.001.003's for a device with no pointer. An arrow moves the focus to the nearest stop that way, by the search copied from exact2 (`host/linux/src/remote.rs`), and scrolls it into view; with no stop that way, up and down scroll the page a line. Enter presses the focus. The checks are exact2's own cases (`1231/remote`), and a seeded search by nearest centre is refused.
+  - A button with a key of its own (`aria-keyshortcuts`) is reached by that key and is no stop for the arrows: a soft key's label is not something the D-pad selects.
+  - A held key repeats at the compositor's rate. A repeat is not a press: an arrow keeps moving the focus, and a button, Enter, Back and Escape act once for one hold.
+  - Back dismisses an open dialog, else goes back one entry, else reports that the app should leave for the background. Escape that nothing answers dismisses an open dialog, else closes the app.
+- **D5. Text.** One strike of one bitmap font, the public-domain font the panel's interface sets a selected row in, drawn at 16 CSS pixels with an 18 pixel line. Another font size is shown at the nearest whole multiple. The font is a BDF file compiled to a table at build (P18). One line breaker answers layout's measurement and breaks the painter's lines, so a measured line is the painted line.
+- **D6. The surface.** The frame goes to the compositor as shared memory (`wl_shm`, `xdg-shell`), two buffers in one pool. The host draws when the compositor asks for a frame and not before, so an app whose output is slowed or hidden draws at that pace. A key is its Linux key code, whatever the keymap prints on it, since the panel's buttons are those codes. The binary links no C library but the system's.
+- **D7. The first app.** `apps/panel-monitor` is the panel's System Monitor: a menu and four pages, readings from `/proc` and `/sys` through one Rust function, a timer that reads them each second, two graphs of the last two minutes that the app draws as pictures (D9), and the soft keys' labels as buttons. Its plan is compiled at build, so the binary holds no Contract compiler.
+- **D8. What arrives from outside a turn.**
+  - An app function answers a call at once, or keeps the answer and gives it later from any thread. A function that waits for a device, a child process or the network does not hold the panel: it draws and takes keys meanwhile. An answer dropped without being given fails its call (`1231/late-answer`).
+  - Ok on a field puts the system interface's keyboard up for it, titled with the field's name and holding its text. What the person leaves in it is typed into the field; if they cancel, nothing is. The keys are the keyboard's meanwhile (`1231/keyboard`).
+  - What arrives writes a byte to a pipe the loop waits on beside the display and the timer. The session's one settling pass delivers it, so nothing outside that pass runs the engine.
+  - The requests an app makes of the system interface (the background, the keyboard) are HTTP's form over the socket in `FLIPCTL_SOCKET`. An app started outside the interface has no socket: Back at its first screen ends it, and a field's keyboard is put away with nothing.
+- **D9. Pictures.** A session boots with the links that admit images. An image reaches the host as a box and the name of its source, and the app gives the picture for a source: pixels as scene colours, drawn over the box with each of the box's pixels taking the picture's nearest, so a picture the size of its box is drawn pixel for pixel. An app that draws (a graph, a spectrum, a camera's frame) wakes the loop when it has a new picture; the session asks for it as it settles, and a source that gives nothing keeps its last (`1231/pictures`).
+
+## 3. What does not hold yet
+
+Each is a limit of this slice, stated so that no reader assumes otherwise.
+
+- **Run on a device.** The host has not run on a Flipper One, nor under its system interface.
+- **The surface has no check in the gate.** `wayland.rs` is compiled on Linux only. It is type-checked for Linux and has been run by hand under a headless compositor, with keys pressed by Linux key code through a virtual keyboard; no unit runs it.
+- **Pictures from files.** The host decodes no image file: an app gives each picture as pixels. An SVG is laid out and not drawn, and a canvas node is laid out and not drawn.
+- **Paint.** `overflow="hidden"` on a box that does not scroll publishes no clip, and a dashed border is drawn solid: `pixels.rs` lists both pages as awaited, and each must differ until it is fixed. Opacity multiplies each paint's alpha, which is group opacity only where nothing in the group overlaps. Of nested rounded clips only the nearest rounds.
+- **Text.** One font and one weight, ASCII only. A field's Return is not sent: text typed on the system's keyboard reaches the page's `input` handler and no `submit`.
+- **Streams.** A stream is a call answered when there is more, which the page asks again. The answer can now come later; no app here streams yet.
+- **Input.** No horizontal scrolling and no pointer. No `tabindex` reaches the host from the engine: a box with `tabindex=0` is no stop, and a button with `tabindex=-1` would be one but for the rule of D4. A key's release reaches no page: the engine has a door for `keydown` and none for `keyup`. A `keydown` handler cannot tell a repeat from a press.
+- **Controls the engine does not size.** A checkbox, radio, switch, select or range is refused by the engine's admission in every configuration. A page says the panel's own settings rows with a button and its `keydown` handler, which `session.rs` holds (`a_settings_row_changes_its_value_with_left_and_right`).
+- **Building.** A session boots with links that admit any plan, which links the evaluator and the style parser. A product's own links, an HTTP carrier, and packaging as the interface's app bundle are not built.
+- **Work law (W10).** `1231/frame-work` counts the walk at three sizes; no seeded walk that does more is kept.
+
+## 4. Open questions
+
+1. **A metric column for the panel.** The `Neutral` column sizes an unstyled button at 34 pixels, a quarter of the panel. The panel's own rows are 20. *Recommendation:* a column for the panel in the metrics table, before more controls are drawn. *Confidence:* 70.
+2. **The other faces.** The panel's interface sets a row at rest and its titles in two more fonts, one of which is share-alike. *Recommendation:* carry the permissively licensed one beside its notice; leave the share-alike face to an app that accepts its terms. *Confidence:* 60.
+3. **Where the engine's driver lives.** This host and the terminal host each hold the loop that settles a session. *Recommendation:* move it to one crate both link, once a second painted host needs it. *Confidence:* 65.

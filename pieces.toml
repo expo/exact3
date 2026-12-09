@@ -1197,6 +1197,13 @@ grow = [
 ]
 
 [[piece]]
+path = "host/linux"
+check = "cargo test -p exact-linux"
+seeded = "cargo test -p exact-linux seeded_"
+interface = "host/linux/src/lib.rs"
+ceiling = 2260
+
+[[piece]]
 path = "host/terminal"
 check = "cargo test -p exact-terminal"
 seeded = "cargo test -p exact-terminal --test zero_cost seeded_"

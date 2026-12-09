@@ -1412,3 +1412,5 @@
 {"command":"env RUSTFLAGS='--cfg exact_native --cfg exact_canvas_field_events' cargo test --release -p exact-core-engine --test oracle -- --exact oracle::native_field_handlers_and_missing_handlers_match_lean_dispatch","seconds":2.201701,"build_seconds":394.032431,"evidence":"measured"}
 {"command": "cargo test -p exact-engine-wire --test actor_v2", "seconds": 0.21, "build_seconds": 0.0, "evidence": "apportioned"}
 {"command":"bun game/dev/tests/web-reload-browser.mjs","seconds":11.5,"build_seconds":0.0,"evidence":"measured"}
+{"command":"cargo test -p exact-linux","seconds":0.872,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test -p panel-monitor","seconds":0.544,"build_seconds":0.0,"evidence":"apportioned"}

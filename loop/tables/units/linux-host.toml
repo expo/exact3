@@ -1,0 +1,9 @@
+check = "cargo test -p exact-linux"
+measured_ms = 872
+budget_ms = 1800
+readings_ms = [872, 582, 585, 598, 611]
+
+gate = true
+package = "exact-linux"
+paths = ["host/linux", "painted/tests/pixels"]
+reason = "Linux host: frames against exact2's CPU painter images, the D-pad's focus on exact2's remote cases, and the session's timers, scrolling, dialogs and shown-frame input."

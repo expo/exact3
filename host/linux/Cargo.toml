@@ -1,0 +1,31 @@
+# Linux host over `CoreEngine` + `exact-scene` (LLP 1231). Linked only by Linux
+# binaries and tests; zero bytes in web, iOS, Android and terminal builds (P9).
+[package]
+name = "exact-linux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Linux host: the scene painted in whole pixels into a Wayland surface, or headless into a frame"
+publish = false
+
+# The tests are in `tests/`: the library has none of its own to build a binary for.
+[lib]
+test = false
+bench = false
+
+[dependencies]
+exact-core-engine = { path = "../../engine/core-engine" }
+exact-core-link = { path = "../../engine/core-link" }
+exact-core-plan = { path = "../../engine/core-plan" }
+exact-engine-api = { path = "../../engine/api", features = ["kernel"] }
+exact-plan = { path = "../../plan" }
+exact-scene = { path = "../../scene", features = ["kernel"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1.1", features = ["event", "fs", "time"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client"] }
+
+[dev-dependencies]
+contract = { path = "../../contract/cli" }
+png = "0.17"

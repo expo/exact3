@@ -1,0 +1,339 @@
+//! A frame of whole pixels and the few shapes the painter draws into it. Every edge is on
+//! a pixel boundary and a pixel is in a shape when its centre is, so nothing is
+//! antialiased: the panel shows each pixel as it is stored.
+
+use crate::font;
+
+/// A rectangle of whole pixels. An empty one has no width or no height.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+impl Rect {
+    /// A layout rectangle with each edge moved to the nearest pixel boundary, so that
+    /// boxes that share an edge in layout share it on the panel.
+    pub fn snap(x: f32, y: f32, w: f32, h: f32) -> Self {
+        let (left, top) = (x.round() as i32, y.round() as i32);
+        let (right, bottom) = ((x + w).round() as i32, (y + h).round() as i32);
+        Self {
+            x: left,
+            y: top,
+            w: (right - left).max(0),
+            h: (bottom - top).max(0),
+        }
+    }
+
+    pub fn intersect(self, other: Self) -> Self {
+        let (left, top) = (self.x.max(other.x), self.y.max(other.y));
+        let right = (self.x + self.w).min(other.x + other.w);
+        let bottom = (self.y + self.h).min(other.y + other.h);
+        Self {
+            x: left,
+            y: top,
+            w: (right - left).max(0),
+            h: (bottom - top).max(0),
+        }
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.w <= 0 || self.h <= 0
+    }
+
+    pub fn contains(self, x: i32, y: i32) -> bool {
+        x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
+    }
+
+    /// The rectangle `by` pixels inside each edge: top, right, bottom, left.
+    pub fn inset(self, by: [i32; 4]) -> Self {
+        Self {
+            x: self.x + by[3],
+            y: self.y + by[0],
+            w: (self.w - by[1] - by[3]).max(0),
+            h: (self.h - by[0] - by[2]).max(0),
+        }
+    }
+}
+
+/// A scene colour, `0xRRGGBBAA`, as the frame stores an opaque one: `0xFFRRGGBB`.
+pub fn opaque(rgba: u32) -> u32 {
+    0xff00_0000 | rgba >> 8
+}
+
+/// `rgba` with its alpha scaled by `alpha` of 255.
+pub fn faded(rgba: u32, alpha: u32) -> u32 {
+    rgba & !0xff | (rgba & 0xff) * alpha / 255
+}
+
+/// Each corner's horizontal and vertical radius in whole pixels: top left, top right,
+/// bottom right, bottom left.
+pub type Radii = [(i32, i32); 4];
+
+/// Corners with no radius.
+pub const SQUARE: Radii = [(0, 0); 4];
+
+/// How many pixels a corner of radii `(rx, ry)` cuts from the row `row` rows from its edge.
+fn cut((rx, ry): (i32, i32), row: i32) -> i32 {
+    if row >= ry || rx <= 0 {
+        return 0;
+    }
+    // Centres are at half pixels: compare in doubled units, on the ellipse's own scale.
+    let (rx, ry) = (i64::from(rx), i64::from(ry));
+    let dy = (2 * (ry - i64::from(row)) - 1) * rx;
+    let outside = |column: &i64| {
+        let dx = (2 * (rx - column) - 1) * ry;
+        dx * dx + dy * dy > 4 * rx * rx * ry * ry
+    };
+    (0..rx).take_while(outside).count() as i32
+}
+
+/// `radii` as CSS fits them to `rect`: where two corners would overlap along a side, all
+/// are scaled down together (CSS Backgrounds 3, section 5.5).
+fn fitted(rect: Rect, radii: Radii) -> Radii {
+    let [tl, tr, br, bl] = radii.map(|(rx, ry)| (rx.max(0), ry.max(0)));
+    let sides = [
+        (rect.w, tl.0 + tr.0),
+        (rect.h, tr.1 + br.1),
+        (rect.w, bl.0 + br.0),
+        (rect.h, tl.1 + bl.1),
+    ];
+    let over = sides
+        .iter()
+        .filter(|(side, sum)| sum > side)
+        .min_by(|a, b| (i64::from(a.0) * i64::from(b.1)).cmp(&(i64::from(b.0) * i64::from(a.1))));
+    match over {
+        Some(&(side, sum)) => [tl, tr, br, bl].map(|(rx, ry)| (rx * side / sum, ry * side / sum)),
+        None => [tl, tr, br, bl],
+    }
+}
+
+/// The columns of `rect` inside its rounded shape on row `y`.
+fn span(rect: Rect, radii: Radii, y: i32) -> (i32, i32) {
+    let [tl, tr, br, bl] = fitted(rect, radii);
+    let (above, below) = (y - rect.y, rect.y + rect.h - 1 - y);
+    let left = cut(tl, above).max(cut(bl, below));
+    let right = cut(tr, above).max(cut(br, below));
+    (rect.x + left, rect.x + rect.w - right)
+}
+
+/// The padding edge of a box with a border: the box `widths` inside each edge (top, right,
+/// bottom, left), each corner's radii less the borders beside it (CSS Backgrounds 3,
+/// section 5.3). The outer radii are fitted first, as the border's outer edge is.
+pub fn inner(rect: Rect, radii: Radii, widths: [i32; 4]) -> (Rect, Radii) {
+    let [top, right, bottom, left] = widths;
+    let [tl, tr, br, bl] = fitted(rect, radii);
+    let less = |(rx, ry): (i32, i32), across: i32, down: i32| match (rx - across, ry - down) {
+        (rx, ry) if rx > 0 && ry > 0 => (rx, ry),
+        _ => (0, 0),
+    };
+    let radii = [
+        less(tl, left, top),
+        less(tr, right, top),
+        less(br, right, bottom),
+        less(bl, left, bottom),
+    ];
+    (rect.inset(widths), radii)
+}
+
+/// What a subtree is seen through: a rectangle, and within it the rounded padding edge
+/// of the nearest box that clips with rounded corners.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Clip {
+    pub rect: Rect,
+    pub round: Option<(Rect, Radii)>,
+}
+
+impl Clip {
+    pub fn to(rect: Rect) -> Self {
+        Self { rect, round: None }
+    }
+
+    /// This clip within `rect` as well.
+    pub fn within(self, rect: Rect) -> Self {
+        Self {
+            rect: self.rect.intersect(rect),
+            ..self
+        }
+    }
+
+    /// The part of columns `from..to` of row `y` that shows.
+    fn columns(self, y: i32, from: i32, to: i32) -> (i32, i32) {
+        if y < self.rect.y || y >= self.rect.y + self.rect.h {
+            return (0, 0);
+        }
+        let (mut from, mut to) = (from.max(self.rect.x), to.min(self.rect.x + self.rect.w));
+        if let Some((shape, radii)) = self.round {
+            let (left, right) = span(shape, radii, y);
+            (from, to) = (from.max(left), to.min(right));
+        }
+        (from, to)
+    }
+}
+
+/// A picture an app gives for an image: its pixels row by row from the top left, each a
+/// scene colour, `0xRRGGBBAA`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Picture {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u32>,
+}
+
+/// The pixels of one presented frame, row by row from the top left.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Frame {
+    pub width: u32,
+    pub height: u32,
+    /// Each pixel as `0xFFRRGGBB`.
+    pub pixels: Vec<u32>,
+}
+
+impl Frame {
+    pub fn new(width: u32, height: u32, ground: u32) -> Self {
+        Self {
+            width,
+            height,
+            pixels: vec![opaque(ground); (width * height) as usize],
+        }
+    }
+
+    pub fn bounds(&self) -> Rect {
+        Rect {
+            x: 0,
+            y: 0,
+            w: self.width as i32,
+            h: self.height as i32,
+        }
+    }
+
+    pub fn pixel(&self, x: i32, y: i32) -> Option<u32> {
+        self.bounds()
+            .contains(x, y)
+            .then(|| self.pixels[(y as u32 * self.width + x as u32) as usize])
+    }
+
+    /// Paint what `clip` shows of columns `from..to` of row `y` with `rgba`, over what is
+    /// there.
+    fn row(&mut self, clip: Clip, y: i32, from: i32, to: i32, rgba: u32) {
+        let alpha = rgba & 0xff;
+        let (from, to) = clip.within(self.bounds()).columns(y, from, to);
+        if alpha == 0 || from >= to {
+            return;
+        }
+        let start = (y as u32 * self.width) as usize;
+        for pixel in &mut self.pixels[start + from as usize..start + to as usize] {
+            *pixel = if alpha == 255 {
+                opaque(rgba)
+            } else {
+                let channel = |shift: u32| {
+                    let (over, under) = (rgba >> (shift + 8) & 0xff, *pixel >> shift & 0xff);
+                    ((over * alpha + under * (255 - alpha) + 127) / 255) << shift
+                };
+                0xff00_0000 | channel(16) | channel(8) | channel(0)
+            };
+        }
+    }
+
+    /// Fill `rect`'s rounded shape with `rgba`.
+    pub fn fill(&mut self, rect: Rect, radii: Radii, clip: Clip, rgba: u32) {
+        let seen = rect.intersect(clip.rect).intersect(self.bounds());
+        for y in seen.y..seen.y + seen.h {
+            let (left, right) = span(rect, radii, y);
+            self.row(clip, y, left, right, rgba);
+        }
+    }
+
+    /// Paint `rect`'s border: what its rounded shape holds outside the shape `widths`
+    /// inside it (top, right, bottom, left), each side in its own colour. A corner
+    /// belongs to the top or bottom side.
+    pub fn border(
+        &mut self,
+        rect: Rect,
+        radii: Radii,
+        widths: [i32; 4],
+        colours: [u32; 4],
+        clip: Clip,
+    ) {
+        let seen = rect.intersect(clip.rect).intersect(self.bounds());
+        let (inner, inner_radii) = inner(rect, radii, widths);
+        for y in seen.y..seen.y + seen.h {
+            let (left, right) = span(rect, radii, y);
+            if y < inner.y || inner.is_empty() {
+                self.row(clip, y, left, right, colours[0]);
+            } else if y >= inner.y + inner.h {
+                self.row(clip, y, left, right, colours[2]);
+            } else {
+                let (hole_left, hole_right) = span(inner, inner_radii, y);
+                self.row(clip, y, left, hole_left, colours[3]);
+                self.row(clip, y, hole_right, right, colours[1]);
+            }
+        }
+    }
+
+    /// Swap ink and ground in `rect`'s rounded shape: how the panel shows the control
+    /// the keys are on.
+    pub fn invert(&mut self, rect: Rect, radii: Radii, clip: Clip) {
+        let seen = rect.intersect(clip.rect).intersect(self.bounds());
+        for y in seen.y..seen.y + seen.h {
+            let (left, right) = span(rect, radii, y);
+            let (from, to) = clip.within(self.bounds()).columns(y, left, right);
+            if from < to {
+                let start = (y as u32 * self.width) as usize;
+                for pixel in &mut self.pixels[start + from as usize..start + to as usize] {
+                    *pixel ^= 0x00ff_ffff;
+                }
+            }
+        }
+    }
+
+    /// Draw one line of `text` with its top left at `(x, y)`, each font pixel `scale`
+    /// frame pixels across.
+    pub fn text(&mut self, text: &str, x: i32, y: i32, scale: u32, clip: Clip, rgba: u32) {
+        let (scale, mut pen) = (scale as i32, x);
+        for character in text.chars() {
+            let (advance, rows) = font::glyph(character);
+            for (line, bits) in rows.iter().enumerate().filter(|(_, bits)| **bits != 0) {
+                for column in (0..16).filter(|column| bits & 0x8000 >> column != 0) {
+                    let dot = Rect {
+                        x: pen + column * scale,
+                        y: y + line as i32 * scale,
+                        w: scale,
+                        h: scale,
+                    };
+                    self.fill(dot, SQUARE, clip, rgba);
+                }
+            }
+            pen += advance as i32 * scale;
+        }
+    }
+
+    /// Draw `picture` over `rect`, each of the rectangle's pixels taking the picture's
+    /// pixel nearest it: a picture the size of its box is drawn pixel for pixel.
+    pub fn picture(&mut self, picture: &Picture, rect: Rect, clip: Clip) {
+        let whole = picture.pixels.len() == (picture.width * picture.height) as usize;
+        let seen = rect.intersect(clip.rect).intersect(self.bounds());
+        if !whole || picture.pixels.is_empty() {
+            return;
+        }
+        for y in seen.y..seen.y + seen.h {
+            let from = (y - rect.y) as u32 * picture.height / rect.h as u32;
+            for x in seen.x..seen.x + seen.w {
+                let across = (x - rect.x) as u32 * picture.width / rect.w as u32;
+                let rgba = picture.pixels[(from * picture.width + across) as usize];
+                self.row(clip, y, x, x + 1, rgba);
+            }
+        }
+    }
+
+    /// The frame as a binary PPM image, for a person or a test to look at.
+    pub fn ppm(&self) -> Vec<u8> {
+        let mut out = format!("P6\n{} {}\n255\n", self.width, self.height).into_bytes();
+        for pixel in &self.pixels {
+            out.extend_from_slice(&[(pixel >> 16) as u8, (pixel >> 8) as u8, *pixel as u8]);
+        }
+        out
+    }
+}

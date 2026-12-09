@@ -1,0 +1,139 @@
+//! Pictures an app gives for the scene's images (LLP 1231 D9).
+use exact_linux::{Host, Key, Picture, PANEL};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+const PAGE: &str = r#"component App
+  state shown = true
+  action hide
+    shown = false
+  view
+    column
+      if shown
+        image "scope" width=8 height=4 aria-label="Scope"
+      button press=hide aria-keyshortcuts="x" appearance="none"
+        text "Hide"
+"#;
+
+const BLACK: u32 = 0x0000_00ff;
+const GREY: u32 = 0x8080_80ff;
+const CLEAR: u32 = 0;
+
+/// What the app has to give, and each source it was asked for.
+#[derive(Default)]
+struct Drawn {
+    next: Option<Picture>,
+    asked: Vec<String>,
+}
+
+fn boot() -> (Host, Rc<RefCell<Drawn>>) {
+    let plan = contract::compile(PAGE).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut host: Host = Host::boot(plan, "/", (), (), PANEL).unwrap();
+    let drawn = Rc::new(RefCell::new(Drawn::default()));
+    let app = drawn.clone();
+    host.pictures_with(Box::new(move |source| {
+        let mut drawn = app.borrow_mut();
+        drawn.asked.push(source.to_string());
+        drawn.next.take()
+    }));
+    (host, drawn)
+}
+
+/// Four pixels by two: the image's box is eight by four, so each covers two by two.
+fn picture(pixels: [u32; 8]) -> Picture {
+    Picture {
+        width: 4,
+        height: 2,
+        pixels: pixels.to_vec(),
+    }
+}
+
+fn at(host: &mut Host, x: i32, y: i32) -> u32 {
+    host.settle().unwrap();
+    host.frame().unwrap().pixel(x, y).unwrap() & 0x00ff_ffff
+}
+
+#[test]
+fn an_image_shows_the_picture_given_for_its_source() {
+    let (mut host, drawn) = boot();
+    assert_eq!(drawn.borrow().asked, ["scope"]);
+    assert_eq!(at(&mut host, 0, 0), 0xff_ffff, "no picture yet: the ground");
+    drawn.borrow_mut().next = Some(picture([
+        BLACK, GREY, CLEAR, BLACK, GREY, BLACK, BLACK, CLEAR,
+    ]));
+    let row = |host: &mut Host, y: i32| [0, 1, 2, 3, 4, 5, 6, 7].map(|x| at(host, x, y));
+    let (black, grey, white) = (0x00_0000, 0x80_8080, 0xff_ffff);
+    assert_eq!(
+        row(&mut host, 0),
+        [black, black, grey, grey, white, white, black, black]
+    );
+    assert_eq!(
+        row(&mut host, 1),
+        row(&mut host, 0),
+        "each pixel covers two rows"
+    );
+    assert_eq!(
+        row(&mut host, 3),
+        [grey, grey, black, black, black, black, white, white]
+    );
+    assert_eq!(
+        at(&mut host, 8, 0),
+        white,
+        "and nothing outside the image's box"
+    );
+}
+
+#[test]
+fn a_new_picture_replaces_the_last_and_none_keeps_it() {
+    let (mut host, drawn) = boot();
+    drawn.borrow_mut().next = Some(picture([BLACK; 8]));
+    assert_eq!(at(&mut host, 0, 0), 0x00_0000);
+    assert!(!host.stale());
+    host.settle().unwrap();
+    assert!(!host.stale(), "nothing new was given: no frame is due");
+    assert_eq!(at(&mut host, 0, 0), 0x00_0000, "the last picture stays");
+    drawn.borrow_mut().next = Some(picture([GREY; 8]));
+    host.settle().unwrap();
+    assert!(host.stale(), "a new picture is to be shown");
+    assert_eq!(at(&mut host, 0, 0), 0x80_8080);
+}
+
+#[test]
+fn a_picture_goes_with_its_image() {
+    let (mut host, drawn) = boot();
+    drawn.borrow_mut().next = Some(picture([BLACK; 8]));
+    assert_eq!(at(&mut host, 0, 0), 0x00_0000);
+    host.key(Key::Soft(1)).unwrap();
+    host.frame().unwrap();
+    let asked = drawn.borrow().asked.len();
+    host.settle().unwrap();
+    assert_eq!(
+        drawn.borrow().asked.len(),
+        asked,
+        "the app is not asked for an image that is gone"
+    );
+}
+
+/// The image was eight by four: a picture one pixel different must show, so a painter
+/// that drew the first picture again is refused.
+#[test]
+fn seeded_a_picture_one_pixel_different_is_seen() {
+    let (mut host, drawn) = boot();
+    drawn.borrow_mut().next = Some(picture([BLACK; 8]));
+    let first = {
+        at(&mut host, 0, 0);
+        host.frame().unwrap().clone()
+    };
+    drawn.borrow_mut().next = Some(picture([
+        BLACK, BLACK, BLACK, BLACK, BLACK, BLACK, BLACK, GREY,
+    ]));
+    host.settle().unwrap();
+    let second = host.frame().unwrap().clone();
+    let differ = first
+        .pixels
+        .iter()
+        .zip(&second.pixels)
+        .filter(|(a, b)| a != b)
+        .count();
+    assert_eq!(differ, 4, "the one picture pixel, two by two on the panel");
+}

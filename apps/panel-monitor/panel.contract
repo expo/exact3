@@ -1,0 +1,112 @@
+// System Monitor for the Flipper One's panel: 256 by 144 pixels, a D-pad and five soft
+// keys. The History page's two graphs are pictures the app draws (`src/lib.rs`). The top 13 pixels are the system's status bar, which it paints over the app.
+// The bottom row holds the soft keys' labels, each over its key: Escape, then x, c, v, b.
+
+routes nav
+  menu "/"
+    load "/load"
+    memory "/memory"
+    system "/system"
+    history "/history"
+
+shape Stats
+  host: string
+  cores: number
+  load: string
+  busy: number
+  used: string
+  total: string
+  full: number
+  uptime: string
+  heat: string
+
+component Monitor
+  state now = 0
+  resource stats = stats(now) as shape Stats
+  task tick mount
+    every(1000, refresh)
+  action refresh
+    now = performanceNow()
+  action openLoad
+    nav = push(nav, path("load"))
+  action openMemory
+    nav = push(nav, path("memory"))
+  action openSystem
+    nav = push(nav, path("system"))
+  action openHistory
+    nav = push(nav, path("history"))
+  action escape
+    if top(nav).name == "menu"
+      close()
+    else
+      nav = back(nav)
+  view
+    main navigationKey=`${top(nav).id}` width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` position="absolute" inset=0 padding-top=13 background-color="#ffffff"
+          row height=18 padding="0 4px" background-color="#d9d9d9" align-items="center"
+            text (e.name == "menu" ? "System Monitor" : e.name == "load" ? "Load" : e.name == "memory" ? "Memory" : e.name == "system" ? "System" : "History") testId="title"
+          if e.name == "menu"
+            column flex=1 testId="rows"
+              button press=openLoad appearance="none" height=20 padding="0 8px" testId="row-load"
+                row width="100%" height="100%" justify-content="space-between" align-items="center"
+                  text "Load"
+                  text stats.load testId="menu-load"
+              button press=openMemory appearance="none" height=20 padding="0 8px" border-top="1px solid #cccccc" testId="row-memory"
+                row width="100%" height="100%" justify-content="space-between" align-items="center"
+                  text "Memory"
+                  text stats.used testId="menu-memory"
+              button press=openSystem appearance="none" height=20 padding="0 8px" border-top="1px solid #cccccc" testId="row-system"
+                row width="100%" height="100%" justify-content="space-between" align-items="center"
+                  text "System"
+                  text stats.host testId="menu-host"
+              button press=openHistory appearance="none" height=20 padding="0 8px" border-top="1px solid #cccccc" testId="row-history"
+                row width="100%" height="100%" justify-content="space-between" align-items="center"
+                  text "History"
+                  text `${stats.cores} cores`
+          if e.name == "load"
+            column flex=1 padding="4px 8px" gap=4
+              row justify-content="space-between"
+                text "Load average"
+                text stats.load testId="load"
+              progress value=stats.busy height=10 aria-label="Load" testId="load-bar"
+              row justify-content="space-between"
+                text "Cores"
+                text `${stats.cores}` testId="cores"
+          if e.name == "memory"
+            column flex=1 padding="4px 8px" gap=4
+              row justify-content="space-between"
+                text "Used"
+                text `${stats.used} of ${stats.total}` testId="used"
+              progress value=stats.full height=10 aria-label="Memory used" testId="memory-bar"
+          if e.name == "system"
+            column flex=1 padding="4px 8px" gap=2
+              row justify-content="space-between"
+                text "Host"
+                text stats.host testId="host"
+              row justify-content="space-between"
+                text "Uptime"
+                text stats.uptime testId="uptime"
+              row justify-content="space-between"
+                text "Temperature"
+                text stats.heat testId="heat"
+          if e.name == "history"
+            column flex=1 padding="2px 8px" gap=2
+              row justify-content="space-between"
+                text "Load"
+                text stats.load
+              image "load-history" width=240 height=26 aria-label="Load over the last two minutes" testId="load-history"
+              row justify-content="space-between"
+                text "Memory"
+                text stats.used
+              image "memory-history" width=240 height=26 aria-label="Memory over the last two minutes" testId="memory-history"
+          row height=14 border-top="1px solid #000000"
+            button press=escape appearance="none" aria-keyshortcuts="Escape" tabindex=-1 flex=1 testId="soft-escape"
+              row width="100%" height="100%" align-items="center" justify-content="center"
+                text (e.name == "menu" ? "Close" : "Back")
+            box flex=1
+            box flex=1
+            box flex=1
+            button press=refresh appearance="none" aria-keyshortcuts="b" tabindex=-1 flex=1 testId="soft-run"
+              row width="100%" height="100%" align-items="center" justify-content="center"
+                text "Refresh"
