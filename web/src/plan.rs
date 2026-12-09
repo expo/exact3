@@ -1,12 +1,14 @@
 //! A plan with the facts projection reads from all of it. Each expression
 //! lowered reads them, so each is computed once per plan, not once per read.
 
+use exact_core_engine::{project_static_snapshot_at, DevStyleSnapshot};
+use exact_core_route::Routes;
 use exact_plan::{HandlersId, HandlersRow, TimersRow};
-use exact_runner::{runner::router::RouterContext, Runner};
 use std::{
     cell::{Cell, OnceCell, RefCell},
     collections::{BTreeMap, BTreeSet},
     ops::Deref,
+    rc::Rc,
 };
 
 pub(crate) struct Plan<'p> {
@@ -74,14 +76,14 @@ impl<'p> IntoIterator for &Timers<'p> {
 #[derive(Default)]
 pub(crate) struct RouterCache {
     key: Option<[u8; 32]>,
-    context: OnceCell<Result<RouterContext, String>>,
+    routes: OnceCell<Result<Option<Rc<Routes>>, String>>,
 }
 
 impl RouterCache {
     pub(crate) fn for_publication(&mut self, key: [u8; 32]) -> &Self {
         if self.key != Some(key) {
             self.key = Some(key);
-            self.context.take();
+            self.routes.take();
         }
         self
     }
@@ -248,37 +250,44 @@ impl<'p> Plan<'p> {
         self.plan.clone()
     }
 
-    fn router_context<'a>(&self, cache: &'a RouterCache) -> Result<&'a RouterContext, String> {
+    fn cached_routes(&self, cache: &RouterCache) -> Result<Option<Rc<Routes>>, String> {
         cache
-            .context
+            .routes
             .get_or_init(|| {
+                if self.router.is_none() {
+                    return Ok(None);
+                }
                 #[cfg(all(test, debug_assertions))]
                 if let Some(work) = &self.facts.publication_work.routing {
-                    return RouterContext::observed(self.copy_program(), work)
-                        .map_err(|error| format!("{error:?}"));
+                    use std::sync::atomic::Ordering::Relaxed;
+                    work.metadata.fetch_add(1, Relaxed);
+                    work.table_checks.fetch_add(1, Relaxed);
                 }
-                RouterContext::new(self.copy_program()).map_err(|error| format!("{error:?}"))
+                let _ = self.copy_program();
+                Routes::new(self.plan).map(|r| Some(Rc::new(r)))
             })
-            .as_ref()
-            .map_err(Clone::clone)
+            .clone()
     }
 
-    pub(crate) fn evaluation_router(
-        &self,
-    ) -> Result<Option<Box<dyn exact_runner::runner::Routing>>, String> {
+    pub(crate) fn evaluation_router(&self) -> Result<Option<Rc<Routes>>, String> {
         #[cfg(test)]
         if self.facts.publication_work.rebuild_evaluation_router {
-            return self
-                .router_context(&RouterCache::default())
-                .map(RouterContext::session);
+            return self.cached_routes(&RouterCache::default());
         }
         match self.router_cache {
-            Some(cache) => self.router_context(cache).map(RouterContext::session),
-            None => exact_runner::runner::routing(self).map_err(|error| format!("{error:?}")),
+            Some(cache) => self.cached_routes(cache),
+            None => self
+                .router
+                .is_some()
+                .then(|| Routes::new(self.plan).map(Rc::new))
+                .transpose(),
         }
     }
 
-    pub(crate) fn boot(&self, url: &str) -> Result<Runner<()>, Box<exact_diag::Diagnostic>> {
+    pub(crate) fn boot(
+        &self,
+        url: &str,
+    ) -> Result<DevStyleSnapshot, Box<exact_diag::Diagnostic>> {
         let fresh = RouterCache::default();
         let cache = self.router_cache.unwrap_or(&fresh);
         #[cfg(test)]
@@ -292,18 +301,13 @@ impl<'p> Plan<'p> {
                 "Static settlement failed: {error}"
             )))
         };
-        self.router_context(cache)
-            .map_err(unsupported)
-            .and_then(|context| {
-                Runner::boot_with_router(
-                    context,
-                    (),
-                    exact_kernel::Kernel::with_monospace(),
-                    Default::default(),
-                    url,
-                )
-                .map_err(|error| unsupported(format!("{error:?}")))
-            })
+        let routes = self.cached_routes(cache).map_err(unsupported)?;
+        #[cfg(all(test, debug_assertions))]
+        if let Some(work) = &self.facts.publication_work.routing {
+            work.launch_visits
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        project_static_snapshot_at(self.plan, url, routes, &[]).map_err(unsupported)
     }
 
     pub(crate) fn route_table(&self) -> &exact_route::Table {

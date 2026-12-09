@@ -151,7 +151,7 @@ impl Drawings {
         !self.by_name.is_empty()
     }
 
-    pub(crate) fn on_route(&self, plan: &Plan, runner: &exact_runner::Runner<()>) -> bool {
+    pub(crate) fn on_route(&self, plan: &Plan, runner: &exact_core_engine::DevStyleSnapshot) -> bool {
         if !self.enabled() {
             return false;
         }

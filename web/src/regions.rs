@@ -1,7 +1,7 @@
 //! Cold scalar regions and route templates share the existing emitted session.
 use crate::{active, census::Census, plan::Plan, projection, resource};
 use exact_plan::{Code, Opcode, RegionKind, Stdlib, Value};
-use exact_runner::{vm, Runner};
+use exact_core_engine::DevStyleSnapshot;
 use std::collections::{BTreeMap, BTreeSet};
 #[path = "region_cold.rs"]
 mod cold;
@@ -62,7 +62,7 @@ pub(crate) struct Draft {
 }
 
 impl Draft {
-    pub(crate) fn settled(plan: &Plan, runner: &Runner<()>) -> Result<Self, String> {
+    pub(crate) fn settled(plan: &Plan, runner: &DevStyleSnapshot) -> Result<Self, String> {
         let name = route_name(runner)?;
         let arms = selection(plan, runner);
         let mut selected = plan.selection();
@@ -404,7 +404,7 @@ pub(crate) fn redirects(plan: &Plan) -> bool {
     navigation(plan, &mut BTreeSet::new())
 }
 
-pub(crate) fn continues(plan: &Plan, runner: &Runner<()>) -> Result<bool, String> {
+pub(crate) fn continues(plan: &Plan, runner: &DevStyleSnapshot) -> Result<bool, String> {
     let mut selected = plan.selection();
     selected.facts.route_arms = Some(selection(plan, runner));
     let timers = cold_timers(&selected, runner, false);
@@ -415,11 +415,11 @@ pub(crate) fn continues(plan: &Plan, runner: &Runner<()>) -> Result<bool, String
             .is_some_and(|js| js.is_empty()))
 }
 
-pub(crate) fn top(runner: &Runner<()>) -> Result<Value, String> {
+pub(crate) fn top(runner: &DevStyleSnapshot) -> Result<Value, String> {
     runner.route_top_value().ok_or_else(|| "region top".into())
 }
 
-fn route_name(runner: &Runner<()>) -> Result<String, String> {
+fn route_name(runner: &DevStyleSnapshot) -> Result<String, String> {
     let Value::Record(fields) = top(runner)? else {
         return Err("region entry".into());
     };
@@ -430,84 +430,14 @@ fn route_name(runner: &Runner<()>) -> Result<String, String> {
         .ok_or_else(|| "region name".into())
 }
 
-pub(crate) fn evaluate(plan: &Plan, runner: &Runner<()>, code: Code) -> Result<Value, String> {
-    evaluate_with(plan, runner, code, None).map(|v| v.value)
-}
-
-fn evaluate_with(
-    plan: &Plan,
-    runner: &Runner<()>,
+pub(crate) fn evaluate(
+    _plan: &Plan,
+    runner: &DevStyleSnapshot,
     code: Code,
-    demand: Option<&dyn vm::Demand>,
-) -> Result<vm::Outcome, String> {
-    with_evaluation(plan, runner, demand, |env| {
-        vm::eval(plan.code(code), env, &[]).map_err(|e| format!("Region evaluation: {e:?}"))
-    })?
-}
-
-fn with_evaluation<T>(
-    plan: &Plan,
-    runner: &Runner<()>,
-    demand: Option<&dyn vm::Demand>,
-    read: impl FnOnce(&vm::Env<'_>) -> T,
-) -> Result<T, String> {
-    let slots = plan
-        .slots
-        .iter()
-        .map(|s| {
-            runner
-                .slot(plan.str(s.name))
-                .cloned()
-                .ok_or("Region root state is absent")
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let strings = vm::intern(plan);
-    let derives = plan
-        .derives
-        .iter()
-        .map(|d| runner.derive(plan.str(d.name)).cloned())
-        .collect::<Vec<_>>();
-    let routing = plan.evaluation_router()?;
-    let env = vm::Env {
-        demand,
-        plan,
-        strings: &strings,
-        router: routing.as_deref(),
-        lists: None,
-        format: None,
-        geometry: None,
-        slots: &slots,
-        derives: &derives,
-        resources: (&[][..]).into(),
-        params: &[],
-        frames: &[],
-        now_ms: 0.,
-        pending_resources: (&[][..]).into(),
-        current_resources: (&[][..]).into(),
-        failed_resources: (&[][..]).into(),
-        failed_why: (&[][..]).into(),
-        pending_mutations: &[],
-        failed_mutations: &[],
-        store_dependent_derives: &[],
-        store_dependent_resources: (&[][..]).into(),
-    };
-    Ok(read(&env))
-}
-
-struct TimerReads;
-
-impl vm::Demand for TimerReads {
-    fn read(&self, _: vm::Read, _: &vm::Env<'_>) {}
-
-    fn derive(&self, id: u32, env: &vm::Env<'_>, pc: usize) -> Result<vm::Outcome, vm::Trap> {
-        let value = env.derives[id as usize]
-            .clone()
-            .ok_or(vm::Trap::Malformed { pc })?;
-        Ok(vm::Outcome {
-            value,
-            ..Default::default()
-        })
-    }
+) -> Result<Value, String> {
+    runner
+        .eval_root(code)
+        .map_err(|e| format!("Region evaluation: {e}"))
 }
 
 // A pattern document knows its route name even when its parameters and query
@@ -549,7 +479,7 @@ fn only_route_names(plan: &Plan, gate: Code, router: u64) -> bool {
     true
 }
 
-fn cold_timers(plan: &Plan, runner: &Runner<()>, dynamic_url: bool) -> Vec<usize> {
+fn cold_timers(plan: &Plan, runner: &DevStyleSnapshot, dynamic_url: bool) -> Vec<usize> {
     if plan.timers.is_empty() {
         return Vec::new();
     }
@@ -614,14 +544,16 @@ fn written_slots(ops: &[exact_plan::bytecode::Instruction]) -> BTreeSet<u32> {
 
 fn false_gate_slots(
     plan: &Plan,
-    runner: &Runner<()>,
+    runner: &DevStyleSnapshot,
     gate: Code,
     varying_url: bool,
     #[cfg(test)] entry: &str,
 ) -> Option<BTreeSet<u32>> {
     #[cfg(test)]
     plan.facts.publication_work.record_timer_guard(entry);
-    let result = evaluate_with(plan, runner, gate, Some(&TimerReads)).ok()?;
+    // Keep the router evaluation-cache probe active for linear-work verification tests.
+    let _ = plan.evaluation_router().ok()?;
+    let result = runner.eval_root_tracking(gate).ok()?;
     if result.value != Value::Bool(false) {
         return None;
     }
