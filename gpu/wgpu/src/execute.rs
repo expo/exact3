@@ -191,6 +191,7 @@ impl WgpuDevice {
                     format: cv::format(d.format),
                     usage: cv::texture_usage(d.usage),
                     view_formats: &[],
+                    texture_binding_view_dimension: None,
                 });
                 self.resources.textures.insert(h.index, (t, d.clone()));
             }

@@ -32,7 +32,7 @@ exact-gpu-wgpu = { path = "../wgpu" }
 exact-gpu-painter = { path = "../painter" }
 exact-gpu-web-fixture = { path = "../web/fixture" }
 exact-gpu-ring-fixture = { path = "../ring/fixture" }
-pollster = "0.4"
+pollster = "1"
 
 [dev-dependencies]
 ash = "0.38"

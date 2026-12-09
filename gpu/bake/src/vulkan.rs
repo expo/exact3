@@ -100,6 +100,7 @@ pub fn bake_vulkan(
                         descriptor_set: b.group,
                         binding: b.binding,
                         binding_array_size: None,
+                        external_texture: false,
                     },
                 ))
             })
@@ -307,6 +308,7 @@ mod tests {
                             descriptor_set: b.group,
                             binding: b.binding,
                             binding_array_size: None,
+                            external_texture: false,
                         },
                     ))
                 })

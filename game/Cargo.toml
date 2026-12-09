@@ -72,8 +72,8 @@ exact-game-id-pass = { path = "id-pass" }
 exact-gpu-device = { path = "../gpu/device" }
 exact-gpu-manifest = { path = "../gpu/manifest" }
 exact-gpu-wgpu = { path = "../gpu/wgpu" }
-naga = { version = "30", default-features = false, features = ["wgsl-in"] }
-pollster = "0.4"
+naga = { version = "31", default-features = false, features = ["wgsl-in"] }
+pollster = "1"
 libm = "0.2"
 proc-macro2 = "1"
 quote = "1"

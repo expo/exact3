@@ -13,5 +13,5 @@ exact-gpu-manifest = { path = "../manifest" }
 exact-gpu-metal = { path = "../metal" }
 exact-gpu-web-fixture = { path = "../web/fixture" }
 exact-gpu-wgpu = { path = "../wgpu" }
-pollster = "0.4"
+pollster = "1"
 tiny-skia = { version = "=0.12.0", default-features = false, features = ["std", "simd"] }
