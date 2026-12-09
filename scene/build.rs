@@ -777,6 +777,14 @@ fn generate_tier2_headers(source: &Value) {
     generate_pair(with_typography(&non_native, "typography"), "-typography-tier2");
     non_native["version"] = non_native["core_version"].clone();
     generate_pair(non_native, "-tier2");
+    for (flavor, suffix) in [
+        (0, "-images-vectors-tier2"),
+        (1, "-images-vectors-typography-tier2"),
+        (2, "-images-vectors-native-tier2"),
+        (3, "-images-vectors-admission-tier2"),
+    ] {
+        generate(&vector_build::headers(source, flavor), suffix);
+    }
 }
 
 fn generate_pair(mut table: Value, suffix: &str) {

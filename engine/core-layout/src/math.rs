@@ -17,6 +17,330 @@ pub use exact_layout::{
 pub type MathResolver =
     fn(u32, [f32; 4], [f32; 2], bool, &mut dyn FnMut(CalcValue) -> CalcId) -> Option<LengthValue>;
 
+/// Viewport axis for `#![no_std]` static CSS math tables (`O5`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ViewportAxis {
+    Width,
+    Height,
+    Min,
+    Max,
+}
+
+/// Compact `#![no_std]`-compatible immutable expression IR emitted into generated
+/// products that author CSS math/viewport/environment lengths (`P9`, `O5`).
+///
+/// Composite nodes store `(start, len)` subslice ranges into the same static
+/// `&[MathOp]` slice; the root expression for `StyleValue::Math(id)` (`1..=k`)
+/// lives at `roots[id - 1]`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MathOp {
+    Auto,
+    Points(f32),
+    Percent(f32),
+    Number(f64),
+    Calc(f32, f32),
+    Env(u8, f32),
+    Viewport(ViewportAxis, f32),
+    Rem(f64),
+    Px(f64),
+    PercentF64(f64),
+    ViewportF64(ViewportAxis, f64),
+    EnvInset(u8),
+    Sum(u16, u16),
+    Product(u16, u16),
+    Negate(u16),
+    Invert(u16),
+    Min(u16, u16),
+    Max(u16, u16),
+    /// `(min_idx, val_idx, max_idx)` where `u16::MAX` represents CSS `none`.
+    Clamp(u16, u16, u16),
+}
+
+/// Immutable per-product math expression table emitted only when a plan uses
+/// `StyleValue::Math(_)` (`P9`: 0 B when unused).
+#[derive(Clone, Copy, Debug)]
+pub struct MathTable {
+    pub roots: &'static [u16],
+    pub ops: &'static [MathOp],
+}
+
+const MAX_CALC_PX: f64 = 33_554_432.0;
+
+#[inline]
+fn narrow_px(v: f64) -> f32 {
+    if v.is_nan() {
+        0.0
+    } else {
+        v.clamp(-MAX_CALC_PX, MAX_CALC_PX) as f32 + 0.0
+    }
+}
+
+#[inline]
+fn clamp_px(v: f32, signed: bool) -> Option<LengthValue> {
+    if !v.is_finite() {
+        return None;
+    }
+    Some(LengthValue::Px(if signed { v } else { v.max(0.0) }))
+}
+
+#[inline]
+fn vp_basis(axis: ViewportAxis, vp: [f32; 2]) -> f32 {
+    match axis {
+        ViewportAxis::Width => vp[0],
+        ViewportAxis::Height => vp[1],
+        ViewportAxis::Min => vp[0].min(vp[1]),
+        ViewportAxis::Max => vp[0].max(vp[1]),
+    }
+}
+
+#[inline]
+fn pick_f64(a: f64, b: f64, max: bool) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        return f64::NAN;
+    }
+    let a_first = if a == b {
+        a.is_sign_negative() != max
+    } else {
+        (a < b) != max
+    };
+    if a_first {
+        a
+    } else {
+        b
+    }
+}
+
+fn eval_scalar(ops: &[MathOp], idx: u16, safe: [f32; 4], vp: [f32; 2]) -> Option<f64> {
+    let op = *ops.get(usize::from(idx))?;
+    match op {
+        MathOp::Px(v) | MathOp::Number(v) => Some(v),
+        MathOp::Points(v) => Some(f64::from(v)),
+        MathOp::Rem(v) => Some(16.0 * v),
+        MathOp::Viewport(axis, n) => Some(f64::from(vp_basis(axis, vp)) * f64::from(n) / 100.0),
+        MathOp::ViewportF64(axis, n) => Some(f64::from(vp_basis(axis, vp)) * n / 100.0),
+        MathOp::Env(edge, plus) => Some(f64::from(*safe.get(usize::from(edge))? + plus)),
+        MathOp::EnvInset(edge) => Some(f64::from(*safe.get(usize::from(edge))?)),
+        MathOp::Sum(start, len) => {
+            let mut total = 0.0;
+            for i in start..start.checked_add(len)? {
+                total += eval_scalar(ops, i, safe, vp)?;
+            }
+            Some(total)
+        }
+        MathOp::Product(start, len) => {
+            let mut total = 1.0;
+            for i in start..start.checked_add(len)? {
+                total *= eval_scalar(ops, i, safe, vp)?;
+            }
+            Some(total)
+        }
+        MathOp::Negate(inner) => Some(-eval_scalar(ops, inner, safe, vp)?),
+        MathOp::Invert(inner) => Some(1.0 / eval_scalar(ops, inner, safe, vp)?),
+        MathOp::Min(start, len) | MathOp::Max(start, len) => {
+            let is_max = matches!(op, MathOp::Max(..));
+            let mut out: Option<f64> = None;
+            for i in start..start.checked_add(len)? {
+                let v = eval_scalar(ops, i, safe, vp)?;
+                out = Some(out.map_or(v, |o| pick_f64(o, v, is_max)));
+            }
+            out
+        }
+        MathOp::Clamp(lo, val, hi) => {
+            let mut v = eval_scalar(ops, val, safe, vp)?;
+            if hi != u16::MAX {
+                v = pick_f64(v, eval_scalar(ops, hi, safe, vp)?, false);
+            }
+            if lo != u16::MAX {
+                v = pick_f64(eval_scalar(ops, lo, safe, vp)?, v, true);
+            }
+            Some(v)
+        }
+        MathOp::Auto | MathOp::Percent(_) | MathOp::PercentF64(_) | MathOp::Calc(..) => None,
+    }
+}
+
+#[inline]
+fn linear_px(px: f64) -> CalcValue {
+    CalcValue::Linear(CalcExpression {
+        px,
+        fraction: 0.0,
+        percent: AuthoredPercentage::from_basis_points(0),
+    })
+}
+
+fn eval_calc(ops: &[MathOp], idx: u16, safe: [f32; 4], vp: [f32; 2]) -> Option<CalcValue> {
+    let op = *ops.get(usize::from(idx))?;
+    match op {
+        MathOp::Px(v) => Some(linear_px(v)),
+        MathOp::Points(v) => Some(linear_px(f64::from(v))),
+        MathOp::Percent(p) => Some(CalcValue::Linear(CalcExpression {
+            px: 0.0,
+            fraction: f64::from(p) / 100.0,
+            percent: AuthoredPercentage::from_basis_points(0),
+        })),
+        MathOp::PercentF64(p) => Some(CalcValue::Linear(CalcExpression {
+            px: 0.0,
+            fraction: p / 100.0,
+            percent: AuthoredPercentage::from_basis_points(0),
+        })),
+        MathOp::Number(v) => Some(CalcValue::Number(v)),
+        MathOp::Rem(v) => Some(linear_px(16.0 * v)),
+        MathOp::Viewport(axis, n) => Some(linear_px(
+            f64::from(vp_basis(axis, vp)) * f64::from(n) / 100.0,
+        )),
+        MathOp::ViewportF64(axis, n) => Some(linear_px(f64::from(vp_basis(axis, vp)) * n / 100.0)),
+        MathOp::Env(edge, plus) => Some(linear_px(f64::from(*safe.get(usize::from(edge))? + plus))),
+        MathOp::EnvInset(edge) => Some(linear_px(f64::from(*safe.get(usize::from(edge))?))),
+        MathOp::Calc(p, v) => Some(CalcValue::Linear(CalcExpression {
+            px: f64::from(v),
+            fraction: f64::from(p) / 100.0,
+            percent: AuthoredPercentage::from_basis_points(0),
+        })),
+        MathOp::Sum(start, len) => {
+            let end = start.checked_add(len)?;
+            if start >= end {
+                return None;
+            }
+            let mut acc = eval_calc(ops, start, safe, vp)?;
+            for i in (start + 1)..end {
+                let rhs = eval_calc(ops, i, safe, vp)?;
+                acc = CalcValue::binary(CalcOperator::Add, acc, rhs).ok()?;
+            }
+            Some(acc)
+        }
+        MathOp::Product(start, len) => {
+            let end = start.checked_add(len)?;
+            if start >= end {
+                return None;
+            }
+            let mut acc = eval_calc(ops, start, safe, vp)?;
+            for i in (start + 1)..end {
+                let rhs = eval_calc(ops, i, safe, vp)?;
+                acc = CalcValue::binary(CalcOperator::Multiply, acc, rhs).ok()?;
+            }
+            Some(acc)
+        }
+        MathOp::Negate(inner) => {
+            let v = eval_calc(ops, inner, safe, vp)?;
+            CalcValue::binary(CalcOperator::Multiply, CalcValue::Number(-1.0), v).ok()
+        }
+        MathOp::Invert(inner) => {
+            let v = eval_calc(ops, inner, safe, vp)?;
+            CalcValue::binary(CalcOperator::Divide, CalcValue::Number(1.0), v).ok()
+        }
+        MathOp::Min(start, len) | MathOp::Max(start, len) => {
+            let end = start.checked_add(len)?;
+            let func = if matches!(op, MathOp::Min(..)) {
+                CalcFunction::Min
+            } else {
+                CalcFunction::Max
+            };
+            let mut args = Vec::with_capacity(usize::from(len));
+            for i in start..end {
+                args.push(eval_calc(ops, i, safe, vp)?);
+            }
+            CalcValue::compare(func, args).ok()
+        }
+        MathOp::Clamp(lo, val, hi) => {
+            let v = eval_calc(ops, val, safe, vp)?;
+            match (lo != u16::MAX, hi != u16::MAX) {
+                (true, true) => CalcValue::compare(
+                    CalcFunction::Clamp,
+                    vec![
+                        eval_calc(ops, lo, safe, vp)?,
+                        v,
+                        eval_calc(ops, hi, safe, vp)?,
+                    ],
+                )
+                .ok(),
+                (true, false) => {
+                    CalcValue::compare(CalcFunction::Max, vec![eval_calc(ops, lo, safe, vp)?, v])
+                        .ok()
+                }
+                (false, true) => {
+                    CalcValue::compare(CalcFunction::Min, vec![v, eval_calc(ops, hi, safe, vp)?])
+                        .ok()
+                }
+                (false, false) => Some(v),
+            }
+        }
+        MathOp::Auto => None,
+    }
+}
+
+/// Evaluate an entry `id` (`1..=table.roots.len()`) from an immutable static
+/// [`MathTable`] with exact parity to dynamic `exact-core-link::math::resolve`
+/// (`#![no_std]`, zero `exact-kernel` dependency).
+pub fn eval_table(
+    table: &MathTable,
+    id: u32,
+    safe: [f32; 4],
+    vp: [f32; 2],
+    signed: bool,
+    intern_calc: &mut dyn FnMut(CalcValue) -> CalcId,
+) -> Option<LengthValue> {
+    let root = *table.roots.get(id.checked_sub(1)? as usize)?;
+    let op = *table.ops.get(usize::from(root))?;
+    match op {
+        MathOp::Auto => Some(LengthValue::Auto),
+        MathOp::Points(v) => clamp_px(v, signed),
+        MathOp::Percent(p) => {
+            let scaled = f64::from(p) * 100.0;
+            let bp = if scaled >= 0.0 {
+                (scaled + 0.5) as i32
+            } else {
+                (scaled - 0.5) as i32
+            };
+            if (f64::from(bp) / 100.0) as f32 == p {
+                Some(LengthValue::AuthoredPercent(
+                    AuthoredPercentage::from_basis_points(bp),
+                ))
+            } else {
+                Some(LengthValue::Percent(p / 100.0))
+            }
+        }
+        MathOp::Calc(p, v) => {
+            let expr = CalcExpression {
+                px: f64::from(v),
+                fraction: f64::from(p) / 100.0,
+                percent: AuthoredPercentage::from_basis_points(0),
+            };
+            let val = if signed {
+                CalcValue::Linear(expr)
+            } else {
+                CalcValue::compare(
+                    CalcFunction::Max,
+                    vec![
+                        CalcValue::Linear(CalcExpression::default()),
+                        CalcValue::Linear(expr),
+                    ],
+                )
+                .ok()?
+            };
+            Some(LengthValue::Calc(intern_calc(val)))
+        }
+        MathOp::Env(edge, plus) => clamp_px(*safe.get(usize::from(edge))? + plus, signed),
+        MathOp::Viewport(axis, n) => clamp_px(vp_basis(axis, vp) * n / 100.0, signed),
+        _ => {
+            let calc = eval_calc(table.ops, root, safe, vp)?;
+            if !calc.reads_basis() {
+                let v = narrow_px(eval_scalar(table.ops, root, safe, vp)?);
+                return clamp_px(v, signed);
+            }
+            let val = if signed {
+                calc
+            } else {
+                CalcValue::compare(
+                    CalcFunction::Max,
+                    vec![CalcValue::Linear(CalcExpression::default()), calc],
+                )
+                .ok()?
+            };
+            Some(LengthValue::Calc(intern_calc(val)))
+        }
+    }
+}
+
 /// Attach a CSS math/environment length resolver to a `CoreLayoutDriver` or terminal driver.
 /// Non-core custom drivers (e.g. test doubles) are returned unchanged.
 pub fn with_math(

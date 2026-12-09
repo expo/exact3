@@ -359,11 +359,19 @@ fn package_for(piece: &str) -> Option<(&'static str, &'static str)> {
 }
 
 /// Core products support the session, transport, shown, and inputs archives of the
-/// base, typography, native, and admission catalogues, in both release and development builds.
+/// base, typography, native, admission, and vector catalogues, in both release and development builds.
 fn admit(_development: bool, catalogue: &str, piece: &str) -> Result<(&'static str, &'static str)> {
+    let base_catalogue = catalogue.strip_suffix("-images").unwrap_or(catalogue);
     if !matches!(
-        catalogue,
-        "rust" | "rust-typography" | "rust-native" | "rust-admission"
+        base_catalogue,
+        "rust"
+            | "rust-typography"
+            | "rust-native"
+            | "rust-admission"
+            | "rust-vectors"
+            | "rust-vectors-typography"
+            | "rust-vectors-native"
+            | "rust-vectors-admission"
     ) {
         return Err(Failure::finding(
             format!(
@@ -485,8 +493,13 @@ fn recipe_with_options(
             "--remap-path-prefix=/rustc/=/rustc/",
         ]);
     }
-    match catalogue {
-        "rust-admission" => flags.extend([
+    let base_catalogue = catalogue.strip_suffix("-images").unwrap_or(catalogue);
+    let is_vectors = base_catalogue.starts_with("rust-vectors");
+    if is_vectors {
+        flags.extend(["--cfg", "exact_vectors"]);
+    }
+    match base_catalogue {
+        "rust-admission" | "rust-vectors-admission" => flags.extend([
             "--cfg",
             "exact_typography",
             "--cfg",
@@ -494,13 +507,20 @@ fn recipe_with_options(
             "--cfg",
             "exact_scene_admission",
         ]),
-        "rust-native" => flags.extend(["--cfg", "exact_typography", "--cfg", "exact_native"]),
-        "rust-typography" => flags.extend(["--cfg", "exact_typography"]),
+        "rust-native" | "rust-vectors-native" => {
+            flags.extend(["--cfg", "exact_typography", "--cfg", "exact_native"])
+        }
+        "rust-typography" | "rust-vectors-typography" => {
+            flags.extend(["--cfg", "exact_typography"])
+        }
         _ if images => flags.extend(["--cfg", "exact_typography"]),
         _ => {}
     }
     if images {
         flags.extend(["--cfg", "exact_canvas_images"]);
+        if is_vectors {
+            flags.extend(["--cfg", "exact_vector_images"]);
+        }
     }
     if worlds {
         flags.extend(["--cfg", "exact_apple_world"]);
@@ -652,7 +672,18 @@ mod tests {
     #[test]
     fn core_products_admit_session_transport_shown_and_inputs_and_refuse_companions() {
         for development in [false, true] {
-            for catalogue in ["rust", "rust-typography", "rust-native", "rust-admission"] {
+            for catalogue in [
+                "rust",
+                "rust-typography",
+                "rust-native",
+                "rust-admission",
+                "rust-vectors",
+                "rust-vectors-typography",
+                "rust-vectors-native",
+                "rust-vectors-admission",
+                "rust-vectors-images",
+                "rust-vectors-native-images",
+            ] {
                 for piece in ["session", "transport", "shown", "inputs"] {
                     assert!(
                         admit(development, catalogue, piece).is_ok(),
@@ -662,9 +693,10 @@ mod tests {
             }
         }
         for (development, catalogue, piece, lacks) in [
-            (false, "rust-vectors", "vectors", "rust-vectors"),
+            (false, "rust-vectors", "vectors", "vectors archive"),
             (false, "rust", "images", "images archive"),
             (false, "rust", "images_shown", "images_shown archive"),
+            (false, "rust-unknown", "session", "rust-unknown"),
         ] {
             let refusal = admit(development, catalogue, piece).unwrap_err();
             assert!(format!("{refusal:?}").contains(lacks), "{refusal:?}");
@@ -765,6 +797,53 @@ mod tests {
                 .iter()
                 .any(|a| a == "exact-apple-session/tier2-stress-lab"),
             "{stress_shown:?}"
+        );
+
+        let vec_tier2 = recipe_with_options(
+            "out",
+            "aarch64-apple-ios",
+            false,
+            "rust-vectors-native",
+            "session",
+            false,
+            false,
+            true,
+            false,
+            false,
+            Some("links.rs"),
+        );
+        assert!(
+            vec_tier2.iter().any(|a| {
+                a.contains("exact_vectors")
+                    && a.contains("exact_native")
+                    && a.contains(TIER2_TEXT)
+                    && !a.contains("exact_vector_images")
+            }),
+            "{vec_tier2:?}"
+        );
+
+        let vec_img_tier2 = recipe_with_options(
+            "out",
+            "aarch64-apple-ios",
+            false,
+            "rust-vectors-admission-images",
+            "shown",
+            true,
+            false,
+            true,
+            false,
+            false,
+            Some("links.rs"),
+        );
+        assert!(
+            vec_img_tier2.iter().any(|a| {
+                a.contains("exact_vectors")
+                    && a.contains("exact_vector_images")
+                    && a.contains("exact_canvas_images")
+                    && a.contains("exact_scene_admission")
+                    && a.contains(TIER2_TEXT)
+            }),
+            "{vec_img_tier2:?}"
         );
     }
 

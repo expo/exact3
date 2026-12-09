@@ -206,6 +206,30 @@ fn exgl_rust_roundtrip_v1_v2_v3_and_malformed_seeds() {
     let v2_raw = encode_v2(&v2);
     assert_eq!(decode_raw(&v2_raw).unwrap(), v2);
     assert_eq!(decode_base64(&encode_base64(&v2_raw)).unwrap(), v2);
+    // Exhaustively check all 64 RFC 4648 base64 sextets (`A-Z`, `a-z`, `0-9`, `+`, `/`),
+    // including sextet 56 ('4') inside a full EXGL v3 document carrying all 64 sextet patterns.
+    let sextet_doc = ExglDocument {
+        version: 3,
+        rtl: false,
+        source_text: (0x20u8..=0x7Eu8).map(char::from).collect(),
+        lines: v3.lines.clone(),
+    };
+    let sextet_raw = encode_v3(&sextet_doc);
+    let sextet_b64 = encode_base64(&sextet_raw);
+    assert!(sextet_b64.contains('4'), "base64 output must cover sextet 56 ('4')");
+    assert_eq!(decode_base64(&sextet_b64).unwrap(), sextet_doc);
+    // Direct check of all 64 sextets packed into 48 bytes (`0, 1, ..., 63`).
+    let mut packed_64 = Vec::with_capacity(48);
+    for g in (0u8..64).step_by(4) {
+        let (a, b, c, d) = (g, g + 1, g + 2, g + 3);
+        packed_64.push((a << 2) | (b >> 4));
+        packed_64.push((b << 4) | (c >> 2));
+        packed_64.push((c << 6) | d);
+    }
+    assert_eq!(
+        encode_base64(&packed_64),
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    );
 
     let v1_lines = sample_v1_lines();
     let mut v1_raw = Vec::new();
