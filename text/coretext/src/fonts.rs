@@ -110,18 +110,19 @@ impl Fonts {
         }
         &self.attrs_cache[&(id, lang)]
     }
-    /// Returns `true` when every byte of `text` is printable ASCII (`0x20..=0x7E`)
-    /// and mapped to a non-zero glyph ID in the face's OpenType `cmap` table.
-    pub(crate) fn covers_printable_ascii(&mut self, id: FontId, text: &str) -> bool {
-        let Some(face) = self.faces.get_mut(id.0 as usize) else {
-            return false;
-        };
-        let mask = *face.ascii_cmap.get_or_insert_with(|| {
+    /// Returns the lazily parsed 128-bit printable-ASCII `cmap` coverage mask for `id`.
+    pub(crate) fn ascii_cmap_mask(&mut self, id: FontId) -> Option<[u64; 2]> {
+        let face = self.faces.get_mut(id.0 as usize)?;
+        *face.ascii_cmap.get_or_insert_with(|| {
             face.font
                 .table(*b"cmap")
                 .and_then(|data| cmap_ascii_mask(data.bytes()))
-        });
-        let Some(mask) = mask else {
+        })
+    }
+    /// Returns `true` when every byte of `text` is printable ASCII (`0x20..=0x7E`)
+    /// and mapped to a non-zero glyph ID in the face's OpenType `cmap` table.
+    pub(crate) fn covers_printable_ascii(&mut self, id: FontId, text: &str) -> bool {
+        let Some(mask) = self.ascii_cmap_mask(id) else {
             return false;
         };
         text.bytes().all(|b| {

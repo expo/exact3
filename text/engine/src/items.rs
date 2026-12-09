@@ -473,6 +473,32 @@ impl Flow {
         }
     }
 
+    /// Single-pass constructor for plain single-style text requiring no
+    /// white-space collapsing, avoiding temporary `RawCell` and `map` tables.
+    pub(crate) fn from_plain_text(s: &str) -> Self {
+        let mut cells = if s.is_ascii() {
+            let mut v = Vec::with_capacity(s.len());
+            for (byte, &b) in s.as_bytes().iter().enumerate() {
+                v.push(Cell::new(byte, b as char, CellTag::Text));
+            }
+            v
+        } else {
+            let mut v = Vec::with_capacity(s.len());
+            for (byte, ch) in s.char_indices() {
+                v.push(Cell::new(byte, ch, CellTag::Text));
+            }
+            v
+        };
+        cells.shrink_to_fit();
+        let mut flow = Self {
+            text: exact_layout::ShapeParagraph::from(s),
+            cells,
+            ..Self::default()
+        };
+        flow.finish_indices();
+        flow
+    }
+
     pub(crate) fn push_raw(
         &mut self,
         ch: char,

@@ -339,7 +339,7 @@ impl CfTokenizer {
                 std::ptr::null(),
                 empty.0.as_ptr(),
                 CFRange::default(),
-                kCFStringTokenizerUnitWordBoundary,
+                kCFStringTokenizerUnitLineBreak,
                 locale,
             ))
         }
@@ -376,7 +376,7 @@ pub fn words(string: &CfString, locale: Option<&CfLocale>) -> Option<Vec<CFRange
         Some(locale) => locale.0.as_ptr().cast_const(),
         None => std::ptr::null(),
     };
-    let unit = kCFStringTokenizerUnitWordBoundary;
+    let unit = kCFStringTokenizerUnitLineBreak;
     // SAFETY: the string is live and the range is the whole of it, the
     // locale is live or null, and the string outlives the tokenizer, which
     // is dropped before this returns.
@@ -775,6 +775,11 @@ pub struct Run<'a> {
 }
 
 impl CtLine {
+    /// A single line shaped directly from `string` without building a typesetter.
+    pub fn from_attributed(string: &CfAttributedString) -> Self {
+        // SAFETY: `string` is a live `CFAttributedString`; the returned `CTLine` is owned.
+        unsafe { Self::own(CTLineCreateWithAttributedString(string.0.as_ptr())) }.expect("a line")
+    }
     /// The line's typographic width.
     pub fn width(&self) -> f64 {
         let null = std::ptr::null_mut();

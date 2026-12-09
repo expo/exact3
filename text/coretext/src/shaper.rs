@@ -2,9 +2,7 @@
 //! request's context is the typesetter's whole string, the embedding level
 //! is forced, and the target's glyphs are the line Core Text makes of it.
 use crate::{
-    certify::{
-        is_safe_cjk_or_kana_slice, is_safe_ideograph_or_hangul, is_safe_space_neighbor, FaceSafety,
-    },
+    certify::{is_safe_cjk_or_kana_slice, is_safe_space_neighbor, is_safe_thai_base, FaceSafety},
     ffi::*,
     Fonts,
 };
@@ -39,8 +37,9 @@ struct CachedFallbackRun {
     rtl: bool,
     /// `true` when `!rtl` and `(width - sum_advances).abs() <= 1e-3`.
     single_clean: bool,
-    /// Glyphs with cluster offsets relative to `bytes.start`.
-    glyphs: Vec<Glyph>,
+    /// Glyphs with cluster offsets relative to `bytes.start` (`None` once moved out
+    /// by an exact 1-to-1 `try_reuse_fallback` hit).
+    glyphs: Option<Vec<Glyph>>,
     /// Cursor inside `0..bytes.len()` for sequential certified sub-slicing.
     sub_cursor: usize,
 }
@@ -72,6 +71,9 @@ pub struct CoreTextShaper {
     /// Bounded transient buffer of recent `fallback()` `CTLine` runs reused by
     /// the immediately following isolated `shape()` pass in `Prepared::new`.
     fallback_windows: VecDeque<FallbackWindow>,
+    /// Session-local `(requested_font, lang)` -> exact `char -> FontId` cascade map
+    /// learned directly from Core Text `fallback()` runs for space-separated scripts.
+    cascade_chars: HashMap<(FontId, Lang), HashMap<char, FontId>>,
 }
 
 /// `text` in one font and language, as an attributed string.
@@ -98,6 +100,24 @@ fn snap_x_offset(x_off: f64) -> f32 {
     } else {
         x_off as f32
     }
+}
+
+/// Non-ASCII scalars in space-separated scripts where Core Text splits words
+/// around ASCII spaces when the authored face covers ASCII.
+#[inline]
+fn is_coalescable_script_char(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        // Hebrew letters & marks.
+        0x0591..=0x05F4
+            // Arabic letters & marks (excluding U+061C ALM bidi control).
+            | 0x0600..=0x061B
+            | 0x061D..=0x06FF
+            // Devanagari letters, matras, and dandas.
+            | 0x0900..=0x097F
+            // Hangul Syllables.
+            | 0xAC00..=0xD7A3
+    )
 }
 
 /// Whether `ch` can undergo Core Text line-edge or adjacent-punctuation
@@ -158,6 +178,256 @@ impl CoreTextShaper {
         }
     }
 
+    /// Attempts to resolve and shape space-separated single-script prose (e.g.
+    /// Korean, Arabic, Hebrew, Devanagari) in ONE Core Text `CTLine` call using
+    /// the learned OpenType fallback face, replacing intervening ASCII runs with
+    /// `' '` so Core Text does not split the paragraph into ~40 alternating runs.
+    ///
+    /// Strictly fail-closed: requires every character to be proven by `cmap` or
+    /// previously observed Core Text cascade, requires `FaceSafety::OpenType`
+    /// with untouched `space_gid` on the fallback face, verifies zero pair
+    /// interaction at every word/space edge, and falls back to raw Core Text on
+    /// any unexpected run split or lead discrepancy.
+    fn try_coalesced_fallback(
+        &mut self,
+        text: &str,
+        requested: FontId,
+        lang: Lang,
+        features: FeatureSetId,
+    ) -> Option<Vec<(Range<usize>, FontId)>> {
+        if text.len() > MAX_FALLBACK_WINDOW_BYTES {
+            return None;
+        }
+        let req_mask = self.fonts.ascii_cmap_mask(requested)?;
+        let learned = self.cascade_chars.get(&(requested, lang))?;
+
+        let mut out: Vec<(Range<usize>, FontId)> = Vec::new();
+        let mut fb_font: Option<FontId> = None;
+        let mut fb_runs = 0usize;
+        for (byte, ch) in text.char_indices() {
+            let end = byte + ch.len_utf8();
+            let font = if ch.is_ascii() {
+                let b = ch as u8;
+                if !(0x20..=0x7E).contains(&b)
+                    || (req_mask[(b as usize) >> 6] & (1u64 << ((b as usize) & 63))) == 0
+                {
+                    return None;
+                }
+                requested
+            } else {
+                if !is_coalescable_script_char(ch) {
+                    return None;
+                }
+                let &f = learned.get(&ch)?;
+                if f == requested || fb_font.is_some_and(|prev| prev != f) {
+                    return None;
+                }
+                fb_font = Some(f);
+                f
+            };
+            match out.last_mut() {
+                Some(last) if last.1 == font => last.0.end = end,
+                _ => {
+                    if font != requested {
+                        fb_runs += 1;
+                    }
+                    out.push((byte..end, font));
+                }
+            }
+        }
+        if fb_runs < 2 {
+            return None;
+        }
+        let fb_font = fb_font?;
+
+        // Prove the fallback face is inspectable OpenType with an untouched space glyph.
+        let sp_gid = {
+            let (cert, _) = self.fonts.face_cert(fb_font);
+            cert.opentype_safe_space_gid()?
+        };
+
+        let span_start = out.iter().find(|r| r.1 == fb_font)?.0.start;
+        let span_end = out.iter().rfind(|r| r.1 == fb_font)?.0.end;
+
+        // Build a synthetic UTF-16 buffer spanning `span_start..span_end` where
+        // every intervening ASCII unit is replaced with `0x0020` (`' '`). Since
+        // ASCII and `' '` are both 1 UTF-16 unit, every byte offset is preserved.
+        self.scratch.utf16.fill(&text[span_start..span_end]);
+        for u in &mut self.scratch.utf16.units {
+            if *u < 0x80 {
+                *u = 0x20;
+            }
+        }
+        let cf_str = CfString::new(&self.scratch.utf16.units);
+        let string = {
+            let attrs = self.fonts.attributes(fb_font, lang);
+            CfAttributedString::new(&cf_str, attrs)
+        };
+        let line = CtLine::from_attributed(&string);
+        let glyph_runs = line.glyph_runs();
+        if glyph_runs.len() != 1 {
+            return None;
+        }
+        let run = &glyph_runs[0];
+        let ct_font = run.font()?;
+        if self.fonts.intern(&ct_font) != fb_font {
+            return None;
+        }
+        let rtl = run.rtl();
+        let width = run.width();
+        run.copy_into(
+            &mut self.scratch.glyphs,
+            &mut self.scratch.positions,
+            &mut self.scratch.advances,
+            &mut self.scratch.indices,
+        );
+        let advances_sum: f64 = self.scratch.advances.iter().map(|a| a.width).sum();
+        if (width - advances_sum).abs() > 1e-3 {
+            return None;
+        }
+        let first_nz = self
+            .scratch
+            .advances
+            .iter()
+            .position(|a| a.width != 0.0)
+            .unwrap_or(0);
+        let mut pen = self
+            .scratch
+            .positions
+            .get(first_nz)
+            .map_or(0.0, |pos| pos.x);
+        let n = self.scratch.glyphs.len();
+        let mut all_glyphs = Vec::with_capacity(n);
+        for i in 0..n {
+            let advance = self.scratch.advances[i].width;
+            let byte = span_start + self.scratch.utf16.byte(self.scratch.indices[i]);
+            all_glyphs.push(Glyph {
+                id: self.scratch.glyphs[i].into(),
+                advance: advance as f32,
+                x_offset: snap_x_offset(self.scratch.positions[i].x - pen),
+                y_offset: self.scratch.positions[i].y as f32,
+                cluster: byte as u32,
+            });
+            pen += advance;
+        }
+
+        // Partition the single CTRun into one `CachedFallbackRun` per `fb_font` word,
+        // verifying every separator glyph is `sp_gid` with zero pair interaction.
+        let (cert, _) = self.fonts.face_cert(fb_font);
+        let mut cached_runs = Vec::with_capacity(fb_runs);
+        let mut g_idx = 0usize;
+        let step_range =
+            |g_idx: &mut usize, os: usize, oe: usize| -> Option<Option<CachedFallbackRun>> {
+                while *g_idx < all_glyphs.len() {
+                    let c = all_glyphs[*g_idx].cluster as usize;
+                    if c >= os && c < oe {
+                        break;
+                    }
+                    if all_glyphs[*g_idx].id != u32::from(sp_gid) {
+                        return None;
+                    }
+                    *g_idx += 1;
+                }
+                let word_g0 = *g_idx;
+                while *g_idx < all_glyphs.len() {
+                    let c = all_glyphs[*g_idx].cluster as usize;
+                    if c < os || c >= oe {
+                        break;
+                    }
+                    *g_idx += 1;
+                }
+                let word_g1 = *g_idx;
+                if word_g0 == word_g1 {
+                    return None;
+                }
+                if word_g0 > 0 && all_glyphs[word_g0 - 1].id != u32::from(sp_gid) {
+                    return None;
+                }
+                if word_g1 < all_glyphs.len() && all_glyphs[word_g1].id != u32::from(sp_gid) {
+                    return None;
+                }
+                // Fail closed on words with negative-advance glyphs (e.g. Arabic
+                // overhanging cursive endings), shifted/mark edge glyphs (whose
+                // overhang is absorbed into `lead` when shaped in isolation), or
+                // explicit space-pair adjustments, letting `shape()` compute exact
+                // per-run `lead` for those words.
+                let rtl_ends_with_mark = rtl
+                    && text[os..oe].chars().next_back().is_some_and(|c| {
+                        matches!(
+                            c as u32,
+                            0x0591..=0x05C7 | 0x064B..=0x065F | 0x0670 | 0x06D6..=0x06ED
+                        )
+                    });
+                if rtl_ends_with_mark || all_glyphs[word_g0].advance < 0.0 {
+                    return Some(None);
+                }
+                if word_g0 > 0 {
+                    let first_gid = CGGlyph::try_from(all_glyphs[word_g0].id).ok()?;
+                    if !cert.is_space_pair_safe(sp_gid, first_gid, false)
+                        || !cert.is_space_pair_safe(first_gid, sp_gid, true)
+                    {
+                        return Some(None);
+                    }
+                }
+                if word_g1 < all_glyphs.len() {
+                    let last_gid = CGGlyph::try_from(all_glyphs[word_g1 - 1].id).ok()?;
+                    if !cert.is_space_pair_safe(last_gid, sp_gid, true)
+                        || !cert.is_space_pair_safe(sp_gid, last_gid, false)
+                    {
+                        return Some(None);
+                    }
+                }
+                let mut gs = Vec::with_capacity(word_g1 - word_g0);
+                for g in &all_glyphs[word_g0..word_g1] {
+                    let mut copy = *g;
+                    copy.cluster -= os as u32;
+                    gs.push(copy);
+                }
+                monotone(&mut gs, rtl, |g| &mut g.cluster);
+                Some(Some(CachedFallbackRun {
+                    bytes: os..oe,
+                    font: fb_font,
+                    rtl,
+                    single_clean: !rtl,
+                    glyphs: Some(gs),
+                    sub_cursor: 0,
+                }))
+            };
+
+        if rtl {
+            for (r, f) in out.iter().rev() {
+                if *f == fb_font {
+                    if let Some(cached) = step_range(&mut g_idx, r.start, r.end)? {
+                        cached_runs.push(cached);
+                    }
+                }
+            }
+            cached_runs.reverse();
+        } else {
+            for (r, f) in &out {
+                if *f == fb_font {
+                    if let Some(cached) = step_range(&mut g_idx, r.start, r.end)? {
+                        cached_runs.push(cached);
+                    }
+                }
+            }
+        }
+        if g_idx != all_glyphs.len() {
+            return None;
+        }
+        if self.fallback_windows.len() >= MAX_FALLBACK_WINDOWS {
+            self.fallback_windows.pop_front();
+        }
+        self.fallback_windows.push_back(FallbackWindow {
+            text: text.to_owned(),
+            lang,
+            features,
+            runs: cached_runs,
+            cursor: 0,
+        });
+        Some(out)
+    }
+
     /// Attempts to serve an isolated `shape()` request (`target == context`)
     /// directly from a `CTRun` already shaped during the preceding `fallback()`.
     fn try_reuse_fallback(&mut self, req: &ShapeRequest<'_>, rtl: bool) -> Option<ShapedRun> {
@@ -174,14 +444,15 @@ impl CoreTextShaper {
             let start_i = win.cursor % n;
             for step in 0..n {
                 let r_idx = (start_i + step) % n;
-                let run = &win.runs[r_idx];
+                let run = &mut win.runs[r_idx];
                 if run.font == req.font
                     && run.rtl == rtl
                     && run.bytes.len() == slice.len()
+                    && run.glyphs.is_some()
                     && &win.text[run.bytes.clone()] == slice
                 {
                     let single_clean = run.single_clean;
-                    let mut glyphs = run.glyphs.clone();
+                    let mut glyphs = run.glyphs.take().unwrap();
                     for g in &mut glyphs {
                         g.cluster += target_start;
                     }
@@ -213,6 +484,9 @@ impl CoreTextShaper {
                 continue;
             }
             for (r_idx, run) in win.runs.iter().enumerate() {
+                let Some(run_glyphs) = run.glyphs.as_deref() else {
+                    continue;
+                };
                 if !run.single_clean || run.font != req.font || slice.len() >= run.bytes.len() {
                     continue;
                 }
@@ -232,12 +506,8 @@ impl CoreTextShaper {
                     continue;
                 };
                 let local_end = local_start + slice.len();
-                let g_start = run
-                    .glyphs
-                    .partition_point(|g| (g.cluster as usize) < local_start);
-                let g_end = run
-                    .glyphs
-                    .partition_point(|g| (g.cluster as usize) < local_end);
+                let g_start = run_glyphs.partition_point(|g| (g.cluster as usize) < local_start);
+                let g_end = run_glyphs.partition_point(|g| (g.cluster as usize) < local_end);
                 if g_start < g_end {
                     found = Some((w_idx, r_idx, local_start, local_end, g_start, g_end));
                     break 'outer;
@@ -260,8 +530,9 @@ impl CoreTextShaper {
             return None;
         }
         let run = &self.fallback_windows[w_idx].runs[r_idx];
+        let run_glyphs = run.glyphs.as_deref()?;
         let mut glyphs = Vec::with_capacity(g_end - g_start);
-        for g in &run.glyphs[g_start..g_end] {
+        for g in &run_glyphs[g_start..g_end] {
             let mut copy = *g;
             copy.cluster = copy.cluster - local_start as u32 + target_start;
             glyphs.push(copy);
@@ -296,7 +567,9 @@ impl CoreTextShaper {
         let win = &self.fallback_windows[w_idx];
         let run = &win.runs[r_idx];
         let run_text = &win.text[run.bytes.clone()];
-        let glyphs = &run.glyphs;
+        let Some(glyphs) = run.glyphs.as_deref() else {
+            return false;
+        };
 
         // Collect the up to 2 interior cuts `(prev_ch, prev_gid, cur_ch, cur_gid)`.
         let mut cuts = [(char::default(), 0u16, char::default(), 0u16); 2];
@@ -531,22 +804,17 @@ impl Shaper for CoreTextShaper {
         if text.is_ascii() && self.fonts.covers_printable_ascii(requested, text) {
             return vec![(0..text.len(), requested)];
         }
+        if let Some(coalesced) = self.try_coalesced_fallback(text, requested, lang, style.features)
+        {
+            return coalesced;
+        }
         self.scratch.utf16.fill(text);
         let cf_str = CfString::new(&self.scratch.utf16.units);
-        let all = CFRange {
-            location: 0,
-            length: self.scratch.utf16.units.len() as CFIndex,
-        };
         let string = {
             let attrs = self.fonts.attributes(requested, lang);
             CfAttributedString::new(&cf_str, attrs)
         };
-        let line = {
-            let opts = self.options_for(None);
-            CtTypesetter::with_options(&string, opts)
-                .line(all, 0.)
-                .expect("a line")
-        };
+        let line = CtLine::from_attributed(&string);
         let glyph_runs = line.glyph_runs();
         let mut found: Vec<(Range<usize>, FontId, usize)> = Vec::with_capacity(glyph_runs.len());
         for (idx, run) in glyph_runs.iter().enumerate() {
@@ -712,7 +980,7 @@ impl Shaper for CoreTextShaper {
                     font: *out_font,
                     rtl: first_rtl,
                     single_clean,
-                    glyphs: gs,
+                    glyphs: Some(gs),
                     sub_cursor: 0,
                 });
             }
@@ -727,6 +995,25 @@ impl Shaper for CoreTextShaper {
                     runs: cached_runs,
                     cursor: 0,
                 });
+            }
+        }
+        // Learn exact `(requested, lang) -> char -> FontId` cascade mappings for
+        // clean space-separated scripts (skipping paragraphs with join/VS controls).
+        if out.iter().any(|(_, f)| *f != requested)
+            && !text
+                .chars()
+                .any(|c| matches!(c as u32, 0x200C..=0x200D | 0xFE00..=0xFE0F | 0xE0100..=0xE01EF))
+        {
+            let map = self.cascade_chars.entry((requested, lang)).or_default();
+            for (range, font) in &out {
+                if *font == requested {
+                    continue;
+                }
+                for ch in text[range.clone()].chars() {
+                    if is_coalescable_script_char(ch) {
+                        map.entry(ch).or_insert(*font);
+                    }
+                }
             }
         }
         out
@@ -802,8 +1089,8 @@ impl CoreTextShaper {
             let (prev_byte, prev_g0, prev_g1) = clusters[i - 1];
             let (cur_byte, cur_g0, cur_g1) = clusters[i];
             let next_byte = clusters.get(i + 1).map_or(target.end, |c| c.0);
-            // Require single-glyph 1-to-1 clusters on both sides of the cut.
-            if prev_g1 - prev_g0 != 1 || cur_g1 - cur_g0 != 1 {
+            // Require a single-glyph, single-scalar cluster on the right of the cut.
+            if cur_g1 - cur_g0 != 1 {
                 continue;
             }
             if prev_byte < target.start || cur_byte <= prev_byte || next_byte > target.end {
@@ -815,26 +1102,54 @@ impl CoreTextShaper {
             let Some(cur_slice) = paragraph.get(cur_byte..next_byte) else {
                 continue;
             };
-            let mut prev_chars = prev_slice.chars();
-            let (Some(prev_ch), None) = (prev_chars.next(), prev_chars.next()) else {
-                continue;
-            };
             let mut cur_chars = cur_slice.chars();
             let (Some(cur_ch), None) = (cur_chars.next(), cur_chars.next()) else {
-                continue;
-            };
-            let Ok(prev_gid) = CGGlyph::try_from(glyphs[prev_g0].id) else {
                 continue;
             };
             let Ok(cur_gid) = CGGlyph::try_from(glyphs[cur_g0].id) else {
                 continue;
             };
-            let table_safe = if cur_ch == ' ' {
-                cert.is_space_pair_safe(prev_gid, cur_gid, true) && is_safe_space_neighbor(prev_ch)
-            } else if prev_ch == ' ' {
-                cert.is_space_pair_safe(prev_gid, cur_gid, false) && is_safe_space_neighbor(cur_ch)
-            } else if is_safe_ideograph_or_hangul(prev_ch) && is_safe_ideograph_or_hangul(cur_ch) {
-                cert.is_glyph_untouched(prev_gid) && cert.is_glyph_untouched(cur_gid)
+            let table_safe = if is_safe_thai_base(cur_ch) {
+                // Clean OpenType base-barrier proof: no multi-glyph lookup can
+                // cross a cut immediately before `cur_gid`, even when `prev`
+                // carries Thai combining marks. Exclude leading Thai vowels
+                // (`0x0E40..=0x0E44`) and negative-advance glyphs on `prev`.
+                let prev_ok = prev_slice.chars().all(|c| {
+                    matches!(
+                        c as u32,
+                        0x0E01..=0x0E3A | 0x0E45..=0x0E4E
+                    )
+                }) && glyphs[prev_g0..prev_g1].iter().all(|g| g.advance >= 0.0);
+                prev_ok && cert.is_clean_base_barrier(cur_gid)
+            } else if prev_g1 - prev_g0 == 1 {
+                let mut prev_chars = prev_slice.chars();
+                match (prev_chars.next(), prev_chars.next()) {
+                    (Some(prev_ch), None) => match CGGlyph::try_from(glyphs[prev_g0].id) {
+                        Ok(prev_gid) => {
+                            if cur_ch == ' ' {
+                                cert.is_space_pair_safe(prev_gid, cur_gid, true)
+                                    && is_safe_space_neighbor(prev_ch)
+                            } else if prev_ch == ' ' {
+                                cert.is_space_pair_safe(prev_gid, cur_gid, false)
+                                    && is_safe_space_neighbor(cur_ch)
+                            } else if prev_ch == '-'
+                                && cur_ch != '-'
+                                && is_safe_space_neighbor(cur_ch)
+                            {
+                                cert.is_hyphen_right_safe(prev_gid, cur_gid)
+                            } else if is_safe_cjk_or_kana_slice(prev_ch)
+                                && is_safe_cjk_or_kana_slice(cur_ch)
+                            {
+                                cert.is_glyph_untouched(prev_gid)
+                                    && cert.is_glyph_untouched(cur_gid)
+                            } else {
+                                false
+                            }
+                        }
+                        Err(_) => false,
+                    },
+                    _ => false,
+                }
             } else {
                 false
             };

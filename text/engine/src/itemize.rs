@@ -432,14 +432,25 @@ pub(crate) async fn itemize_steps(
     // Removed format characters belong to the surrounding shaping run. In
     // particular, a discretionary hyphen inside a joining word stays invisible.
     let mut preceding = bidi.base;
-    let levels = crate::work::collect(
-        work,
-        bidi.levels.iter().map(|level| {
-            preceding = level.unwrap_or(preceding);
-            preceding
-        }),
-    )
-    .await;
+    let levels = if bidi.levels.is_empty() {
+        Vec::new()
+    } else {
+        crate::work::collect(
+            work,
+            bidi.levels.iter().map(|level| {
+                preceding = level.unwrap_or(preceding);
+                preceding
+            }),
+        )
+        .await
+    };
+    let level_at = |idx: usize| -> u8 {
+        if levels.is_empty() {
+            bidi.base
+        } else {
+            levels[idx]
+        }
+    };
     let mut i = 0;
     while i < flow.cells.len() {
         charge!(work);
@@ -447,14 +458,14 @@ pub(crate) async fn itemize_steps(
         let c = &flow.cells[i];
         let c_style = flow.style(i);
         let style = &styles[c_style];
-        let level = BidiLevel(levels[i]);
+        let level = BidiLevel(level_at(i));
         i += 1;
         while i < flow.cells.len() {
             charge!(work);
             let next = &flow.cells[i];
             if special(c)
                 || special(next)
-                || levels[i] != level.0
+                || level_at(i) != level.0
                 || !same_metrics(style, &styles[flow.style(i)])
                 || splits.binary_search(&next.byte()).is_ok()
             {
@@ -540,7 +551,9 @@ async fn fallback_runs(
         } else {
             (text.len(), text.len())
         };
-        crate::work::checkpoint().await;
+        if work.can_wait_for_shaping {
+            crate::work::checkpoint().await;
+        }
         let target = run.bytes.start + at..run.bytes.start + target_end;
         let fonts = shaper.fallback_window(paragraph, target, &style.font, style.lang);
         if fonts.len() > 1 && bounds.is_none() {

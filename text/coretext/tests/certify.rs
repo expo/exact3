@@ -334,6 +334,51 @@ fn unsafe_boundaries_are_refused_and_seeded_mutant_is_caught() {
         "oracle must catch seeded mutant slicing kerned AV"
     );
 
+    // Seeded mutant on kerned hyphen pair "-T" vs unkerned "-i" in SF Pro:
+    // "-i" is certified safe, while "-T" stays unsafe and slicing "-T" differs from isolated "T".
+    let hyphen_pair = "a-T a-i";
+    let hy_full = shaper.shape(&ShapeRequest {
+        paragraph: hyphen_pair,
+        shared: None,
+        context: 0..hyphen_pair.len(),
+        target: 0..hyphen_pair.len(),
+        font: FontId(0).at_size(17.),
+        lang: Lang(0),
+        level: BidiLevel(0),
+        script: Script::default(),
+        features: FeatureSetId::default(),
+    });
+    let hy_utb = hy_full
+        .unsafe_to_break
+        .as_ref()
+        .expect("SF Pro must emit boundary safety bits");
+    assert!(hy_utb[2], "kerned hyphen pair '-T' must stay unsafe");
+    assert!(
+        !hy_utb[6],
+        "unkerned hyphen pair '-i' should be certified safe"
+    );
+    let hy_iso = shaper.shape(&ShapeRequest {
+        paragraph: hyphen_pair,
+        shared: None,
+        context: 0..2,
+        target: 0..2,
+        font: FontId(0).at_size(17.),
+        lang: Lang(0),
+        level: BidiLevel(0),
+        script: Script::default(),
+        features: FeatureSetId::default(),
+    });
+    let hy_sliced: Vec<Glyph> = hy_full
+        .glyphs
+        .iter()
+        .copied()
+        .filter(|g| (g.cluster as usize) < 2)
+        .collect();
+    assert!(
+        glyphs_equal(&hy_sliced, &hy_iso.glyphs).is_err(),
+        "oracle must catch seeded mutant slicing kerned '-T'"
+    );
+
     // 3. Combining mark after space and ZWSP stay unsafe on SF Pro.
     for text in ["a \u{0301}b", "hello\u{200b}world"] {
         let run = shaper.shape(&ShapeRequest {

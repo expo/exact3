@@ -608,4 +608,73 @@ fn seeded_fast_path_hazards_are_refused() {
     let mut oracle = OracleShaper::default();
     let o_th = oracle.lang("th");
     assert_eq!(short_wb, oracle.word_boundaries(short_th, o_th).unwrap());
+
+    // 4. Coalesced single-run fallback shaping across repeated space-separated
+    //    script paragraphs must match fresh uncached Core Text fallback ranges,
+    //    faces, and glyphs bit-for-bit, including Arabic words with leading
+    //    negative advance ("في") and word-final combining marks ("صلاحا\u{64b}").
+    let ar = shaper.fonts.lang("ar");
+    let ar_style = FontStyle {
+        font: FontId(0),
+        size: 17.,
+        ..Default::default()
+    };
+    let ar_samples = [
+        "يدعم المحرك تشكيل النصوص العربية في كل مكان وصلاحا\u{64b} دائما.",
+        "في هذا النص العربي صلاحا\u{64b} وتشكيل النصوص العربية بدقة.",
+    ];
+    for text in ar_samples {
+        let mut fresh = CoreTextShaper::default();
+        let f_ar = fresh.fonts.lang("ar");
+        let fb_fast = shaper.fallback(text, &ar_style, ar);
+        let fb_fresh = fresh.fallback(text, &ar_style, f_ar);
+        assert_eq!(
+            fb_fast.len(),
+            fb_fresh.len(),
+            "fallback run count on {text:?}"
+        );
+        for ((rf, ff), (ro, fo)) in fb_fast.iter().zip(&fb_fresh) {
+            assert_eq!(rf, ro);
+            assert_eq!(
+                shaper.fonts.font(*ff).postscript_name(),
+                fresh.fonts.font(*fo).postscript_name()
+            );
+        }
+        let items = Items::plain(text);
+        let styles = [TextStyle {
+            font: ar_style.clone(),
+            lang: ar,
+            ..Default::default()
+        }];
+        let f_styles = [TextStyle {
+            font: ar_style.clone(),
+            lang: f_ar,
+            ..Default::default()
+        }];
+        let settings = Settings {
+            width: LayoutUnit::from_f64(240., Rounding::Trunc).unwrap(),
+            direction: Direction::Rtl,
+            ..Default::default()
+        };
+        let p_fast = Prepared::new(&items, &styles, settings.clone(), &mut shaper).unwrap();
+        let p_fresh = Prepared::new(&items, &f_styles, settings, &mut fresh).unwrap();
+        assert_eq!(p_fast.runs.len(), p_fresh.runs.len());
+        for (cf, co) in p_fast.runs.iter().zip(p_fresh.runs.iter()) {
+            compare_runs(&cf.glyphs, &co.glyphs).unwrap_or_else(|why| {
+                panic!(
+                    "coalesced Arabic shaping diverged on {:?}: {why}",
+                    &p_fast.flow.text[cf.run.bytes.clone()]
+                )
+            });
+            let slice = &p_fast.flow.text[cf.run.bytes.clone()];
+            if slice == "في" || slice == "صلاحا\u{64b}" {
+                let mut seeded = cf.glyphs.to_vec();
+                seeded[0].advance -= 3.0;
+                assert!(
+                    compare_runs(&seeded, &cf.glyphs).is_err(),
+                    "oracle must refuse unadjusted negative/mark-edge advance on {slice:?}"
+                );
+            }
+        }
+    }
 }

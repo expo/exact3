@@ -38,8 +38,9 @@ impl<S: Shaper + 'static> Preparation<S> {
                 settings.admit_style(style, i == 0)?;
             }
             let mut prepared =
-                Prepared::prepare_steps(items, styles, settings, &mut shaper, None, false, work)
+                Prepared::prepare_steps(&items, styles, settings, &mut shaper, None, false, work)
                     .await?;
+            drop(items);
             if let Some(offer) = intrinsic {
                 prepared.set_filter(if offer == Available::MinContent {
                     BreakFilter::MinContent
@@ -123,7 +124,7 @@ impl Prepared {
         editable: bool,
     ) -> Result<Self, LayoutRefusal> {
         crate::work::finish(Self::prepare_steps(
-            items.clone(),
+            items,
             alloc::rc::Rc::new(styles.to_vec()),
             settings,
             shaper,
@@ -134,7 +135,7 @@ impl Prepared {
     }
 
     async fn prepare_steps(
-        items: Items,
+        items: &Items,
         owned_styles: alloc::rc::Rc<Vec<TextStyle>>,
         settings: Settings,
         shaper: &mut dyn Shaper,
@@ -145,7 +146,7 @@ impl Prepared {
         let styles = &owned_styles[..];
         let work = &mut work;
         let mut flow = whitespace::collapsed(
-            &items,
+            items,
             styles,
             settings.applies(PlaceRule::Collapsing),
             settings.applies(PlaceRule::CollapsedBox),
@@ -206,13 +207,14 @@ impl Prepared {
         } else {
             ("", "")
         };
+        let compact_pure_ltr = !editable && flow.space_or_hyphen_shapes.is_empty();
         let (mut merged, mut bases) = if parts.len() == 1 && open0.is_empty() {
             let part = &flow.text[..parts[0]];
             let base = (style0.unicode_bidi != UnicodeBidi::Plaintext).then_some(default_base);
             let p = if let Some((checkpoint, _)) = seed {
-                bidi::resolve_steps(part, None, Some(checkpoint), work).await
+                bidi::resolve_steps(part, None, Some(checkpoint), editable, false, work).await
             } else {
-                bidi::resolve_steps(part, base, None, work).await
+                bidi::resolve_steps(part, base, None, editable, compact_pure_ltr, work).await
             };
             (p, Vec::new())
         } else {
@@ -224,7 +226,9 @@ impl Prepared {
                 table.reserve(cells);
             }
             merged.levels.reserve(cells);
-            merged.checkpoints.reserve(cells);
+            if editable {
+                merged.checkpoints.reserve(cells);
+            }
             for end in parts {
                 let part = &flow.text[start..end];
                 start = end;
@@ -236,12 +240,14 @@ impl Prepared {
                     format!("{open0}{part}{close0}")
                 };
                 let p = if let Some((checkpoint, _)) = seed.filter(|_| offset == 0) {
-                    bidi::resolve_steps(part, None, Some(checkpoint), work).await
+                    bidi::resolve_steps(part, None, Some(checkpoint), editable, false, work).await
                 } else {
                     bidi::resolve_steps(
                         if open0.is_empty() { part } else { &wrapped },
                         base,
                         None,
+                        editable,
+                        false,
                         work,
                     )
                     .await
@@ -567,7 +573,7 @@ impl Prepared {
                             if run.end == i
                                 && flow.cells[i - 1].is_text()
                                 && flow.style(i - 1) == c_style
-                                && merged.levels[i - 1] == merged.levels[i] =>
+                                && merged.level(i - 1) == merged.level(i) =>
                         {
                             run.end += 1
                         }
@@ -768,9 +774,6 @@ impl Prepared {
             .saturating_add(itemization.runs.capacity() * core::mem::size_of::<itemize::Run>())
             .saturating_add(run_payload_bytes)
             .min(u32::MAX as usize) as u32;
-        // Drop input `Items` once collapsed into `flow` so non-editable
-        // prepared paragraphs do not retain `Parts<Item>`.
-        drop(items);
         let core = alloc::rc::Rc::new(PreparedCore {
             flow,
             styles: owned_styles,

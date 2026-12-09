@@ -90,6 +90,45 @@ pub(crate) async fn isolated_steps(
     edges: Edges,
     work: &mut crate::work::Work,
 ) -> Result<ShapedRun, ShapeFailure> {
+    // Fast synchronous path avoiding per-character/per-glyph state-machine
+    // transitions when there are no virtual joiners or hidden format controls.
+    if !work.can_wait_for_shaping && !edges.join_start && !edges.join_end {
+        if let Some(slice) = text.as_str().get(range.clone()) {
+            let has_hidden = !slice.is_ascii() && slice.chars().any(hidden);
+            if !has_hidden {
+                let mut font = run.font;
+                for attempt in 0..2 {
+                    let request = ShapeRequest {
+                        paragraph: text.as_str(),
+                        shared: Some(text),
+                        context: range.clone(),
+                        target: range.clone(),
+                        font,
+                        features: style.font.features,
+                        level: run.level,
+                        script: Script(run.script as u32),
+                        lang: style.lang,
+                    };
+                    if !request.is_valid() {
+                        return Err(ShapeFailure::InvalidReply);
+                    }
+                    let reply = shaper.shape(&request);
+                    let mut previous = None;
+                    for glyph in &reply.glyphs {
+                        if !request.accepts_glyph(glyph, previous) {
+                            return Err(ShapeFailure::InvalidReply);
+                        }
+                        previous = Some(glyph.cluster);
+                    }
+                    if attempt == 0 && reply.font != font {
+                        font = reply.font;
+                        continue;
+                    }
+                    return Ok(reply);
+                }
+            }
+        }
+    }
     let mut shape = IsolatedShape::new(run, style, range.clone(), range, edges);
     loop {
         charge!(work);

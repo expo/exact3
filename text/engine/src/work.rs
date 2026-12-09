@@ -28,12 +28,18 @@ impl Work {
 
     #[inline]
     pub(crate) fn due(&mut self) -> bool {
+        if !self.can_wait_for_shaping {
+            return false;
+        }
         self.steps = self.steps.wrapping_add(1);
         self.steps == 0
     }
 
     #[inline]
     pub(crate) fn due_chunk(&mut self, n: usize) -> bool {
+        if !self.can_wait_for_shaping {
+            return false;
+        }
         let sum = usize::from(self.steps) + n;
         self.steps = (sum & 0xFF) as u8;
         sum >= 256

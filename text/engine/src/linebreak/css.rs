@@ -474,31 +474,40 @@ async fn breaks_in_flow(
     let mut recorded = vec![];
     let mut words = vec![];
     let mut start = 0;
-    while start < flow.cells.len() {
-        charge!(work);
-        let lang = styles[flow.style(start)].lang;
-        let mut end = start;
-        let mut sa = false;
-        while end < flow.cells.len() && styles[flow.style(end)].lang == lang {
+    if !flow.text.is_ascii() {
+        while start < flow.cells.len() {
             charge!(work);
-            sa |= line_break_class(flow.cells[end].ch()) == SA;
-            end += 1;
-        }
-        let byte = flow.byte(start);
-        if let Some(mut seg) = sa
-            .then(|| shaper.word_boundaries(&flow.text[byte..flow.byte(end)], lang))
-            .flatten()
-        {
-            for b in &mut seg.boundaries {
+            let lang = styles[flow.style(start)].lang;
+            let mut end = start;
+            let mut sa = false;
+            while end < flow.cells.len() && styles[flow.style(end)].lang == lang {
                 charge!(work);
-                *b += byte
+                let ch = flow.cells[end].ch();
+                if !ch.is_ascii() {
+                    sa |= line_break_class(ch) == SA;
+                }
+                end += 1;
             }
-            words.extend_from_slice(&seg.boundaries);
-            recorded.push(seg)
+            let byte = flow.byte(start);
+            if let Some(mut seg) = sa
+                .then(|| shaper.word_boundaries(&flow.text[byte..flow.byte(end)], lang))
+                .flatten()
+            {
+                for b in &mut seg.boundaries {
+                    charge!(work);
+                    *b += byte
+                }
+                words.extend_from_slice(&seg.boundaries);
+                recorded.push(seg)
+            }
+            start = end;
         }
-        start = end;
     }
-    let config = |byte| CssLineBreakConfig::from(&styles[flow.style(flow.index(byte))]);
+    let single_config = (styles.len() == 1).then(|| CssLineBreakConfig::from(&styles[0]));
+    let config = |byte| {
+        single_config
+            .unwrap_or_else(|| CssLineBreakConfig::from(&styles[flow.style(flow.index(byte))]))
+    };
     (
         tailored_from(&flow.text, config, clusters, &words, state, work).await,
         recorded,
@@ -528,7 +537,12 @@ async fn tailored_from(
         work,
     )
     .await;
-    let mut out = crate::work::Parts::default();
+    let mut out_parts = crate::work::Parts::default();
+    let mut out_sync: Vec<CssBreak> = if !work.can_wait_for_shaping {
+        Vec::with_capacity(clusters.len() / 4 + 2)
+    } else {
+        Vec::new()
+    };
     let mut i = 0;
     for byte in clusters.iter().copied().filter(|&b| b != 0) {
         charge!(work);
@@ -539,7 +553,11 @@ async fn tailored_from(
         }
         let before = text[..byte].chars().next_back().unwrap();
         let config = at(byte - before.len_utf8());
-        let a = line_break_class(before);
+        let a = if before.is_ascii() {
+            ASCII_LINE_BREAK[before as usize]
+        } else {
+            line_break_class(before)
+        };
         let kind = if mandatory(a) {
             BreakKind::Forced
         } else if byte == text.len() {
@@ -548,7 +566,11 @@ async fn tailored_from(
             continue;
         } else {
             let after = text[byte..].chars().next().unwrap();
-            let b = line_break_class(after);
+            let b = if after.is_ascii() {
+                ASCII_LINE_BREAK[after as usize]
+            } else {
+                line_break_class(after)
+            };
             let uax = tokens.get(i).is_some_and(|&(pos, t)| {
                 pos == byte
                     && state.allows(
@@ -558,30 +580,6 @@ async fn tailored_from(
                     )
             });
             let word = |c| matches!(c, AL | AI | HL | NU | ID | CJ | JL | JV | JT | H2 | H3 | SA);
-            let cjk = matches!(
-                exact_text_tables::script(before),
-                exact_text_tables::Script::Han
-                    | exact_text_tables::Script::Hiragana
-                    | exact_text_tables::Script::Katakana
-            );
-            let loose = config.line_break == LineBreak::Loose;
-            let specific = match after {
-                '〜' | '゠' => Some(cjk && !matches!(config.line_break, LineBreak::Strict)),
-                '‐' | '–' => {
-                    Some(loose && (a == ID || config.word_break == WordBreak::BreakAll && word(a)))
-                }
-                '々' | '〻' | 'ゝ' | 'ゞ' | 'ヽ' | 'ヾ' => Some(loose),
-                '・' | '：' | '；' | '･' | '‼' | '⁇' | '⁈' | '⁉' | '！' | '？' => {
-                    Some(loose && cjk)
-                }
-                _ if a == IN && b == IN => Some(loose),
-                _ if b == PO
-                    && matches!(east_asian_width(after), Width::A | Width::W | Width::F) =>
-                {
-                    Some(loose && cjk)
-                }
-                _ => None,
-            };
             let soft = if mandatory(b) {
                 false
             } else if config.line_break == LineBreak::Anywhere
@@ -604,8 +602,47 @@ async fn tailored_from(
                 && word(b)
             {
                 true
-            } else if config.line_break != LineBreak::Auto && specific.is_some() {
-                specific.unwrap_or(false)
+            } else if config.line_break != LineBreak::Auto {
+                let cjk = !before.is_ascii()
+                    && matches!(
+                        exact_text_tables::script(before),
+                        exact_text_tables::Script::Han
+                            | exact_text_tables::Script::Hiragana
+                            | exact_text_tables::Script::Katakana
+                    );
+                let loose = config.line_break == LineBreak::Loose;
+                let specific = match after {
+                    '〜' | '゠' => Some(cjk && !matches!(config.line_break, LineBreak::Strict)),
+                    '‐' | '–' => Some(
+                        loose && (a == ID || config.word_break == WordBreak::BreakAll && word(a)),
+                    ),
+                    '々' | '〻' | 'ゝ' | 'ゞ' | 'ヽ' | 'ヾ' => Some(loose),
+                    '・' | '：' | '；' | '･' | '‼' | '⁇' | '⁈' | '⁉' | '！' | '？' => {
+                        Some(loose && cjk)
+                    }
+                    _ if a == IN && b == IN => Some(loose),
+                    _ if b == PO
+                        && !after.is_ascii()
+                        && matches!(east_asian_width(after), Width::A | Width::W | Width::F) =>
+                    {
+                        Some(loose && cjk)
+                    }
+                    _ => None,
+                };
+                if let Some(allow) = specific {
+                    allow
+                } else if before == '/' && after.is_ascii_alphanumeric()
+                    || before.is_ascii_punctuation() && after == '>'
+                {
+                    false
+                } else if before == '-' && after.is_ascii_digit() {
+                    text[..byte - 1]
+                        .chars()
+                        .next_back()
+                        .is_some_and(|c| c.is_ascii_alphanumeric())
+                } else {
+                    uax
+                }
             } else if before == '/' && after.is_ascii_alphanumeric()
                 || before.is_ascii_punctuation() && after == '>'
             {
@@ -635,12 +672,21 @@ async fn tailored_from(
                 after_lookahead.push(t)
             }
         }
-        out.push(CssBreak {
+        let brk = CssBreak {
             byte,
             kind,
             state,
             after_lookahead,
-        })
+        };
+        if !work.can_wait_for_shaping {
+            out_sync.push(brk);
+        } else {
+            out_parts.push(brk);
+        }
     }
-    out.gather(work).await
+    if !work.can_wait_for_shaping {
+        out_sync
+    } else {
+        out_parts.gather(work).await
+    }
 }

@@ -37,6 +37,35 @@ pub(crate) async fn collapsed(
     boxes: bool,
     work: &mut crate::work::Work,
 ) -> Flow {
+    // Fast single-pass path for plain single-item text with no collapsible runs
+    // or line-ending normalization (avoids temporary `RawCell` and `map` vectors).
+    if !work.can_wait_for_shaping {
+        let mut iter = items.iter();
+        if let (Some(first), None) = (iter.next(), iter.next()) {
+            if first.kind == ItemKind::Text
+                && first.style == 0
+                && first.source == first.bytes
+                && first.bytes.start == 0
+            {
+                let s = &items.text()[first.bytes.clone()];
+                let bytes = s.as_bytes();
+                let mut prev_space = false;
+                let mut clean = true;
+                for &b in bytes {
+                    if b <= b' '
+                        && (matches!(b, b'\r' | b'\n' | b'\t') || (b == b' ' && prev_space))
+                    {
+                        clean = false;
+                        break;
+                    }
+                    prev_space = b == b' ';
+                }
+                if clean {
+                    return Flow::from_plain_text(s);
+                }
+            }
+        }
+    }
     let mut raw: Vec<RawCell> = Vec::with_capacity(items.text().len());
     let mut edges = vec![];
     // The preceding text cell crosses box edges and out-of-flow places.

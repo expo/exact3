@@ -963,6 +963,7 @@ grow = [
   [881, "Add cached-glyph intrinsic width fast path, direct single-run LTR line paint emitter, ASCII bidi/grapheme/line-break tables, zero-alloc script itemization, single-part bidi move, and parity tests."],
   [2505, "Add fail-closed per-face Apple safe-break certification with overhang proof and S0 audit tests (LLP 1186.003 D3), compact immutable PreparedCore with detached EditState and 8-byte Cell (LLP 1186.004 S1), and single-breaker glyphless line walking with Attempt::Probe reuse and tight_width_exact (LLP 1186.004 S2)."],
   [864, "Add Apple cold first-layout fast paths: ASCII cmap bypass, transient fallback CTRun reuse and certified sub-slicing, reused CFStringTokenizer, cached attribute and option dictionaries, batched overhang queries, and coalesced script fallback."],
+  [833, "Add kCFStringTokenizerUnitLineBreak, coalesced OpenType fallback shaping, hyphen/kana/base-barrier certification in certify/tables.rs, and synchronous exact-text preparation fast paths (LLP 1186.003)."],
 ]
 
 [[piece]]

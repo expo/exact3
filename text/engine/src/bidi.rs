@@ -348,13 +348,22 @@ struct Status {
 }
 /// Resolve one P1 paragraph, including its optional terminal separator. None selects P2/P3.
 pub fn resolve(text: &str, base: Option<u8>) -> Paragraph {
-    crate::work::finish(resolve_steps(text, base, None, &mut Default::default()))
+    crate::work::finish(resolve_steps(
+        text,
+        base,
+        None,
+        true,
+        false,
+        &mut Default::default(),
+    ))
 }
 pub fn resume(text: &str, checkpoint: &Checkpoint) -> Paragraph {
     crate::work::finish(resolve_steps(
         text,
         None,
         Some(checkpoint),
+        true,
+        false,
         &mut Default::default(),
     ))
 }
@@ -386,11 +395,64 @@ pub(crate) async fn resolve_steps(
     text: &str,
     requested: Option<u8>,
     seed: Option<&Checkpoint>,
+    want_checkpoints: bool,
+    compact_pure_ltr: bool,
     work: &mut crate::work::Work,
 ) -> Paragraph {
     let requested = seed.map(|c| c.base).or(requested);
     let restart = seed.map(|c| c.strong);
     let mut pure_ltr = requested != Some(1) && !matches!(restart, Some(R | AL));
+    let emit_checkpoints = want_checkpoints && requested.is_some();
+    if compact_pure_ltr && !emit_checkpoints && pure_ltr {
+        if text.is_ascii() {
+            let bytes = text.as_bytes();
+            let mut all_ltr = true;
+            for chunk in bytes.chunks(256) {
+                if work.due_chunk(chunk.len()) {
+                    crate::work::checkpoint().await;
+                }
+                if !chunk
+                    .iter()
+                    .all(|&b| matches!(ASCII_BIDI[b as usize], L | EN | ES | ET | CS | WS | ON | S))
+                {
+                    all_ltr = false;
+                    break;
+                }
+            }
+            if all_ltr {
+                return Paragraph {
+                    base: 0,
+                    levels: Vec::new(),
+                    classes: Vec::new(),
+                    original: Vec::new(),
+                    checkpoints: Vec::new(),
+                };
+            }
+        } else {
+            let mut all_ltr = true;
+            for ch in text.chars() {
+                charge!(work);
+                let c = if ch.is_ascii() {
+                    ASCII_BIDI[ch as usize]
+                } else {
+                    bidi_class(ch)
+                };
+                if !matches!(c, L | EN | ES | ET | CS | WS | ON | S | NSM) {
+                    all_ltr = false;
+                    break;
+                }
+            }
+            if all_ltr {
+                return Paragraph {
+                    base: 0,
+                    levels: Vec::new(),
+                    classes: Vec::new(),
+                    original: Vec::new(),
+                    checkpoints: Vec::new(),
+                };
+            }
+        }
+    }
     let mut original = Vec::with_capacity(text.len());
     let mut chars;
     if text.is_ascii() {
@@ -408,7 +470,7 @@ pub(crate) async fn resolve_steps(
             }
         }
         if pure_ltr {
-            return resolve_pure_ltr_ascii_steps(bytes, original, requested.is_some(), work).await;
+            return resolve_pure_ltr_ascii_steps(bytes, original, emit_checkpoints, work).await;
         }
         chars = Vec::with_capacity(bytes.len());
         for chunk in bytes.chunks(256) {
@@ -433,7 +495,7 @@ pub(crate) async fn resolve_steps(
             original.push(c);
         }
         if pure_ltr {
-            return resolve_pure_ltr_steps(&chars, original, requested.is_some(), work).await;
+            return resolve_pure_ltr_steps(&chars, original, emit_checkpoints, work).await;
         }
     }
     let n = chars.len();
@@ -466,7 +528,7 @@ pub(crate) async fn resolve_steps(
         isolate: false,
     }];
     let (mut overflow_iso, mut overflow_embed, mut valid_iso) = (0, 0, 0);
-    let mut checkpoints = Vec::with_capacity(if requested.is_some() { n } else { 0 });
+    let mut checkpoints = Vec::with_capacity(if emit_checkpoints { n } else { 0 });
     let mut brackets = vec![];
     let mut bracket_overflow = false;
     let mut byte = 0;
@@ -531,13 +593,13 @@ pub(crate) async fn resolve_steps(
             BN => (),
             _ => types[i] = top.override_dir.unwrap_or(c),
         }
-        byte += chars[i].len_utf8();
-        if requested.is_some()
+        if emit_checkpoints
             && !bracket_overflow
             && stack.len() == 1
             && overflow_iso == 0
             && overflow_embed == 0
         {
+            byte += chars[i].len_utf8();
             if let Some((paired, kind)) = bidi_bracket(chars[i]) {
                 match kind {
                     BidiBracketType::Open if brackets.len() == 63 => bracket_overflow = true,
@@ -552,6 +614,8 @@ pub(crate) async fn resolve_steps(
             if brackets.is_empty() && matches!(c, L | R | AL) {
                 checkpoints.push((i, byte));
             }
+        } else if emit_checkpoints {
+            byte += chars[i].len_utf8();
         }
     }
     let mut active = Vec::with_capacity(n);
@@ -941,7 +1005,7 @@ mod tests {
         let mut tagged = String::with_capacity(text.len() + 2);
         tagged.push_str(text);
         tagged.push('\u{00ad}');
-        let mut p = resolve_steps(&tagged, requested, seed, work).await;
+        let mut p = resolve_steps(&tagged, requested, seed, true, false, work).await;
         p.levels.pop();
         p.classes.pop();
         p.original.pop();
