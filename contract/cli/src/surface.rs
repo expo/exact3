@@ -93,11 +93,11 @@ pub(super) fn newer_rust_than(app_root: &Path, declaration: &str) -> Option<std:
 
 /// Surface records are runner-owned and default before the module loads.
 pub(super) fn shape(plan: &Plan) -> Result<(), BakeError> {
-    use exact_runner::surface_record::{surface_name, SOURCE};
+    use exact_plan_analysis::surface_record::{surface_name, SOURCE};
     for row in plan.resources.iter().filter(|r| {
         matches!(
             plan.str(r.source),
-            SOURCE | exact_runner::canvas_performance::SOURCE
+            SOURCE | exact_plan_analysis::canvas_performance::SOURCE
         )
     }) {
         let name = plan.str(row.name);
@@ -115,8 +115,8 @@ pub(super) fn shape(plan: &Plan) -> Result<(), BakeError> {
         if plan.type_(row.ty).kind != exact_plan::TypeKind::Record {
             return Err(fail(format!("{source} must be `as shape` a record")));
         }
-        if source == exact_runner::canvas_performance::SOURCE {
-            exact_runner::canvas_performance::validate(plan, row.ty).map_err(fail)?;
+        if source == exact_plan_analysis::canvas_performance::SOURCE {
+            exact_plan_analysis::canvas_performance::validate(plan, row.ty).map_err(fail)?;
         }
         if !plan.surfaces.iter().any(|s| plan.str(s.name) == surface) {
             return Err(fail(format!("surface `{surface}` is not used by a canvas")));

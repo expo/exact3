@@ -574,8 +574,8 @@ fn images_are_local_and_clock_reads_are_refused_even_on_live_leaves() {
 
 #[test]
 fn refresh_sources_are_typed_and_data_changes_fail_the_bake() {
+    use exact_data_seam::{DataError, DataSource};
     use exact_plan::{TypeKind, Value};
-    use exact_runner::{DataError, DataSource};
     struct Data {
         broken_shape: bool,
     }
@@ -770,8 +770,8 @@ fn live_times_and_links_must_own_their_paragraph() {
 
 #[test]
 fn refresh_checks_distinguish_pending_sources_and_result_mismatches() {
+    use exact_data_seam::{Answer, DataError, DataSource, Request, Store};
     use exact_plan::Value;
-    use exact_runner::{Answer, DataError, DataSource, Request, Store};
     struct Data(Result<Answer, DataError>, bool);
     impl DataSource for Data {
         fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
@@ -810,7 +810,7 @@ fn refresh_checks_distinguish_pending_sources_and_result_mismatches() {
     for failure in [
         DataError::BadArguments("argument 0 is not a number".into()),
         DataError::Failed(
-            exact_runner::failure::FailureCode::Offline,
+            exact_data_seam::failure::FailureCode::Offline,
             "no session".into(),
             String::new(),
         ),

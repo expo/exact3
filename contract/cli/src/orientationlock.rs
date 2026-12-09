@@ -8,7 +8,7 @@
 
 use super::{CompileError, Manifest};
 use contract_syntax::{Expr, File, Node, Span};
-use exact_runner::orientation::{types, ALL};
+use exact_plan_analysis::orientation::{types, ALL};
 
 /// Every `orientationlock` in `file`: its value as written and whether it
 /// lies inside a `dialog` or popover of its own component.
