@@ -246,7 +246,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         refs: rows::can_refer(plan),
         site_attrs,
         dev_reload,
-        panels: exact_runner::instance::tabs::panel_sites(plan),
+        panels: exact_plan_kernel_helpers::panel_sites(plan),
     };
     em.heights = em.drag_targets(PropId::HeightDragFor);
     em.transforms = em.drag_targets(PropId::TransformDragFor);

@@ -19,6 +19,7 @@ contract = { path = "../../contract/cli" }
 exact-data-seam = { path = "../../data/seam" }
 exact-kernel = { path = "../../kernel" }
 exact-motion = { path = "../../motion" }
+exact-origin-state = { path = "../../engine/origin-state" }
 exact-plan = { path = "../../plan" }
 exact-plan-analysis = { path = "../../plan/analysis" }
 exact-plan-kernel-helpers = { path = "../../plan/kernel-helpers" }

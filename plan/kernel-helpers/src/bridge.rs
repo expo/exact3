@@ -39,7 +39,7 @@ impl RuntimeFonts {
     }
 
     /// The map from a list to its id, by list.
-    
+
     pub fn interned(&self) -> Vec<(String, u16)> {
         let mut ids: Vec<_> = self.ids.iter().map(|(n, id)| (n.clone(), *id)).collect();
         ids.sort();
@@ -50,7 +50,7 @@ impl RuntimeFonts {
     /// leaves them.
     pub fn truncate(&mut self, len: usize) {
         for name in self.names.drain(len..) {
-                        self.ids.remove(&name);
+            self.ids.remove(&name);
         }
     }
 }
@@ -964,7 +964,6 @@ impl KeyframesTable {
         .collect()
     }
 }
-
 
 const ORIENTATION_WORDS: [&str; 10] = [
     "portrait",

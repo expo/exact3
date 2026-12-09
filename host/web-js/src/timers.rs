@@ -73,7 +73,7 @@ pub(super) fn timers(em: &mut Em<'_>, body: &mut String) -> Result<(), String> {
 /// and whether the plan uses MIDI, for midi.js (LLP 1125 D6); whether the
 /// module imports it.
 pub(super) fn midi(em: &mut Em<'_>, body: &mut String) -> Result<bool, String> {
-    use exact_runner::midi::{FIELDS, PORT_FIELDS, SENT_FIELDS, SOURCE};
+    use exact_plan_analysis::midi::{FIELDS, PORT_FIELDS, SENT_FIELDS, SOURCE};
     let plan = em.plan;
     if !exact_plan_kernel_helpers::uses::keeps_midi(plan) {
         return Ok(false);
@@ -128,7 +128,7 @@ pub(super) fn midi(em: &mut Em<'_>, body: &mut String) -> Result<bool, String> {
 /// The `exactTransport` readers, for transport.js; whether the module
 /// imports it (a plan that reads the transport or declares a sequence).
 pub(super) fn transport(em: &mut Em<'_>, body: &mut String) -> Result<bool, String> {
-    use exact_runner::transport::{FIELDS, SOURCE};
+    use exact_plan_analysis::transport::{FIELDS, SOURCE};
     let plan = em.plan;
     let mut readers = Vec::new();
     for r in plan

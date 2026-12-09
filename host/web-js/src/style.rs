@@ -335,7 +335,8 @@ pub fn project(
                 .props
                 .insert("data-exact-animation-trigger".into(), "none".into());
         }
-        if let Some(writes) = exact_runner::press_writes_router(plan, exact_plan::NodesId(i as u32))
+        if let Some(writes) =
+            exact_plan_analysis::press_writes_router_at(plan, exact_plan::NodesId(i as u32))
         {
             parts
                 .props

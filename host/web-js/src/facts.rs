@@ -10,7 +10,8 @@ use std::fmt::Write as _;
 /// `exactSurface` readers with their surface and shape. `exactTime`'s
 /// readers too, though the entry answers it (build.mjs). Returns the import.
 pub fn reserved(plan: &Plan, body: &mut String) -> Result<String, String> {
-    use exact_runner::{delivery, page, surface_record, time, viewport};
+    use exact_origin_state::time;
+    use exact_plan_analysis::{delivery, page, surface_record, viewport};
     let mut imports = Vec::new();
     for (source, fields, name) in [
         ("exactViewport", viewport::FIELDS, "viewport"),

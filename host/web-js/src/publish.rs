@@ -58,10 +58,13 @@ pub(crate) fn install(
     ];
     let flags = [
         ("files.flag", files),
-        ("wakelock.flag", exact_runner::wakelock::bound(plan)),
+        (
+            "wakelock.flag",
+            exact_plan_kernel_helpers::wakelock_bound(plan),
+        ),
         (
             "orientationlock.flag",
-            exact_runner::wakelock::bound_prop(plan, exact_kernel::PropId::Orientationlock),
+            exact_plan_kernel_helpers::bound_prop(plan, exact_kernel::PropId::Orientationlock),
         ),
         ("markdown.flag", output.markdown),
         ("motion.flag", output.motion),

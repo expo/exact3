@@ -337,7 +337,8 @@ pub fn uses(plan: &Plan) -> Uses {
         || plan.resources.iter().any(|r| {
             matches!(
                 plan.str(r.source),
-                exact_plan_analysis::surface_record::SOURCE | exact_plan_analysis::canvas_performance::SOURCE
+                exact_plan_analysis::surface_record::SOURCE
+                    | exact_plan_analysis::canvas_performance::SOURCE
             )
         })
     {

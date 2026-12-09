@@ -565,4 +565,3 @@ fn holds(op: Opcode, value: &Value, constant: &Constant) -> bool {
         _ => order.is_ne(),
     }
 }
-

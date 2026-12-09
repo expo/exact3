@@ -17,6 +17,42 @@ pub mod viewport_reads;
 /// Maximum timer fires allowed in one advance step before refusing as a runaway loop.
 pub const TIMER_FIRE_LIMIT: usize = 10_000;
 
+/// Reserved MIDI resource source and schema field names.
+pub mod midi {
+    /// Reserved resource source name.
+    pub const SOURCE: &str = "exactMIDI";
+    /// Top-level fields on `exactMIDI`.
+    pub const FIELDS: &[&str] = &["state", "inputs", "outputs", "sent"];
+    /// Fields on each MIDI port record.
+    pub const PORT_FIELDS: &[&str] = &["id", "name", "manufacturer", "state"];
+    /// Fields on each sent MIDI message record.
+    pub const SENT_FIELDS: &[&str] = &["output", "data", "timeStamp"];
+}
+
+/// Reserved transport resource source and schema field names.
+pub mod transport {
+    /// Reserved resource source name.
+    pub const SOURCE: &str = "exactTransport";
+    /// Top-level fields on `exactTransport`.
+    pub const FIELDS: &[&str] = &["state", "reason", "bpm", "anchorAt", "anchorBeat", "clock"];
+}
+
+/// The press handler's router write-set fact for a node site, shared with web projection.
+pub fn press_writes_router_at(plan: &exact_plan::Plan, site: exact_plan::NodesId) -> Option<bool> {
+    let handler = plan
+        .node(site)
+        .handlers
+        .iter()
+        .map(|h| plan.handler(h))
+        .find(|h| h.event == exact_plan::EventKind::Press)?;
+    Some(plan.router.is_some_and(|slot| {
+        plan.action(handler.action)
+            .writes
+            .iter()
+            .any(|w| plan.write(w).slot == slot)
+    }))
+}
+
 /// Whether any `Press` handler in `plan` writes to the plan's router slot.
 pub fn press_writes_router(plan: &exact_plan::Plan) -> bool {
     let Some(router) = plan.router else {

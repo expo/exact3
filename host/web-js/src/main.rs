@@ -509,7 +509,7 @@ fn main() -> ExitCode {
             }
         }
     };
-    if let Some(name) = exact_runner::runner::account_source(&plan) {
+    if let Some(name) = plan.account_call() {
         eprintln!(
             "{input}: the web host cannot answer `{name}`; select a host with account support"
         );

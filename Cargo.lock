@@ -3580,6 +3580,7 @@ dependencies = [
  "exact-data-seam",
  "exact-kernel",
  "exact-motion",
+ "exact-origin-state",
  "exact-plan",
  "exact-plan-analysis",
  "exact-plan-kernel-helpers",

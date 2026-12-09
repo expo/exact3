@@ -597,9 +597,9 @@ mod tests {
     fn fold_fields_fill_by_name_and_default_flat() {
         use exact_plan::Value;
 
-/// Refusal returned when a viewport or fold fact is non-finite or out of range.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct InvalidViewport;
+        /// Refusal returned when a viewport or fold fact is non-finite or out of range.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub struct InvalidViewport;
         let v = Viewport::default();
         assert_eq!(v.fold, Fold::FLAT);
         assert_eq!(v.field("devicePosture"), Some(Value::str("continuous")));
@@ -752,4 +752,3 @@ pub struct InvalidViewport;
         }
     }
 }
-

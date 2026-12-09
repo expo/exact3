@@ -3,9 +3,9 @@
 //! questions: the render host here, the JavaScript render server through
 //! what the JS build writes from these (`names.js` `activation`).
 
-use exact_plan_analysis::viewport_reads::{Media, Reads};
 use exact_kernel::{NodeType, PropId};
 use exact_plan::{BindingKind, EventKind, Plan};
+use exact_plan_analysis::viewport_reads::{Media, Reads};
 
 /// The handlers the capture script replays once the runtime has adopted
 /// the page (`host/web-js/capture.js`): a press, a change, typing, and a
