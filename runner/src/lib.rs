@@ -60,7 +60,9 @@ pub mod device;
 pub mod failure;
 pub mod fetch_template;
 pub mod file_pickers;
-mod format;
+pub use exact_core_eval::format;
+pub use exact_core_eval::lists;
+pub use exact_core_eval::strings;
 /// The native hosts' frame-health reducer (LLP 1079.000 §5.1): Apple's and Android's collectors.
 pub mod frame_health;
 pub mod geometry;
@@ -71,7 +73,6 @@ pub mod held;
 pub mod instance;
 pub mod launch_env;
 pub mod listen;
-pub mod lists;
 pub mod local_network;
 pub mod orientation;
 pub mod page;
@@ -89,6 +90,7 @@ pub use runner::picker as picker_support;
 /// A received share's helpers a host shares (LLP 1133.024 D2, D3).
 pub use runner::picker::shared as share_in;
 pub mod canvas_performance;
+#[path = "../../semantics/vm-extract/src/machine.rs"]
 pub mod machine;
 pub mod midi;
 pub mod rows;
@@ -98,7 +100,6 @@ pub mod sound;
 pub mod stdlib;
 pub mod store;
 pub mod stream_timing;
-pub mod strings;
 pub mod surface_record;
 pub mod time;
 pub mod tools;

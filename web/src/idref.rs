@@ -111,7 +111,7 @@ fn keyed_template(plan: &crate::plan::Plan, site: usize) -> Option<(String, Stri
     let scope = id_scope(plan, site);
     let value = crate::expr::lower(plan, binding.expr, &scope).ok()?;
     let key = crate::expr::lower(plan, region.key, &scope).ok()?;
-    let literals: Vec<_> = exact_runner::vm::instructions(plan.code(binding.expr))
+    let literals: Vec<_> = exact_plan::bytecode::instructions(plan.code(binding.expr))
         .filter_map(|i| i.ok())
         .filter(|i| i.op == exact_plan::Opcode::Str)
         .map(|i| plan.str(exact_plan::StrId(i.args[0] as u32)).to_string())

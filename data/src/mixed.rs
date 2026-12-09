@@ -9,11 +9,11 @@ mod delivery_tests;
 mod turns;
 
 use crate::envelope;
-use exact_plan::{Plan, Value};
-use exact_runner::{
+use exact_data_seam::{
     Answer, DataError, DataSource, Dispatch, InFlight, Interrupt, Outcome, Placement, Request,
     Store, Target, Work,
 };
+use exact_plan::{Plan, Value};
 use serde_json::Value as Json;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
@@ -149,7 +149,7 @@ struct Route {
 pub struct Mixed<J, R> {
     javascript: J,
     rust: R,
-    generations: [Option<exact_runner::ModuleInstance>; 2],
+    generations: [Option<exact_data_seam::ModuleInstance>; 2],
     sources: BTreeMap<String, bool>,
     javascript_reached: bool,
     app_id: String,
@@ -584,10 +584,10 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
     }
 }
 
-impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, R> {
+impl<J: DataSource, R: DataSource> exact_data_seam::DataSourceWrapper for Mixed<J, R> {
     fn prepare_snapshot(
         &mut self,
-        module: Option<exact_runner::SnapshotModule<'_>>,
+        module: Option<exact_data_seam::SnapshotModule<'_>>,
         deadline: std::time::Instant,
     ) -> Result<(), DataError> {
         self.javascript.prepare_snapshot(module, deadline)?;
@@ -650,7 +650,7 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
         self.route_set(rust, None, answer, true)
     }
 
-    fn module_identity(&self, source: &str) -> Option<exact_runner::ModuleIdentity> {
+    fn module_identity(&self, source: &str) -> Option<exact_data_seam::ModuleIdentity> {
         if source.is_empty() || !self.owner(source).ok()? {
             self.javascript.module_identity(source)
         } else {
@@ -752,8 +752,8 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
         source: &str,
         args: &[Value],
         answer: &Value,
-        writes: &[exact_runner::Write<'_>],
-    ) -> Result<Option<exact_runner::Overlaid>, DataError> {
+        writes: &[exact_data_seam::Write<'_>],
+    ) -> Result<Option<exact_data_seam::Overlaid>, DataError> {
         let rust = self.owner(source)?;
         // A child on another thread can't be called synchronously; one on main that
         // only shares ordering with a worker can.
@@ -825,7 +825,7 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
             return dispatch;
         }
         // Background work is the JavaScript child's (LLP 1097 D5).
-        if token == exact_runner::BACKGROUND {
+        if token == exact_data_seam::BACKGROUND {
             return self.javascript.dispatch(token, store);
         }
         if let Some((set, _)) = self.recorded.get(&token) {
@@ -900,7 +900,7 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
     /// end it. The running turn is judged by key and by the calls recorded
     /// here, never by its own token, which a forwarder above can't translate
     /// once dispatched. Each child hears what is in flight in its own tokens.
-    fn forgotten(&mut self, store: &exact_runner::Store, in_flight: &[InFlight<'_>]) {
+    fn forgotten(&mut self, store: &exact_data_seam::Store, in_flight: &[InFlight<'_>]) {
         let tokens: HashSet<u64> = in_flight.iter().filter_map(|f| f.continuation).collect();
         self.recorded
             .retain(|token, (_, call)| recorded_key(call).1.is_none() || tokens.contains(token));
@@ -1060,10 +1060,10 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
     fn app_id(&self) -> &str {
         &self.app_id
     }
-    fn launch(&self) -> Option<exact_runner::request::Launch> {
+    fn launch(&self) -> Option<exact_data_seam::request::Launch> {
         self.rust.launch()
     }
-    fn preloads(&self) -> &[exact_runner::request::Preload] {
+    fn preloads(&self) -> &[exact_data_seam::request::Preload] {
         if self.javascript.preloads().is_empty() {
             self.rust.preloads()
         } else {
@@ -1097,18 +1097,18 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
         &mut self,
         surface: &str,
         args: &[Value],
-        ctx: &exact_runner::exact_canvas::Context2d,
-        frame: &exact_runner::exact_canvas::Frame,
-    ) -> Result<bool, exact_runner::exact_canvas::DrawError> {
+        ctx: &exact_data_seam::exact_canvas::Context2d,
+        frame: &exact_data_seam::exact_canvas::Frame,
+    ) -> Result<bool, exact_data_seam::exact_canvas::DrawError> {
         self.canvas_source(surface)
             .draw_2d(surface, args, ctx, frame)
     }
 
     fn draw(
         &mut self,
-        request: &exact_runner::DrawRequest<'_>,
-        ctx: &exact_runner::exact_canvas::Context2d,
-    ) -> exact_runner::Drawn {
+        request: &exact_data_seam::DrawRequest<'_>,
+        ctx: &exact_data_seam::exact_canvas::Context2d,
+    ) -> exact_data_seam::Drawn {
         self.canvas_source(request.surface).draw(request, ctx)
     }
 
@@ -1119,7 +1119,7 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
 
     /// Stops whichever child is running a call.
     /// Only TypeScript calls `native.later`; a Rust source calls its own code.
-    fn native(&self) -> Option<exact_runner::Native> {
+    fn native(&self) -> Option<exact_data_seam::Native> {
         self.javascript.native()
     }
 
@@ -1172,7 +1172,7 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
 
     fn configure_secrets(
         &mut self,
-        secrets: std::sync::Arc<dyn exact_runner::SharedSecrets>,
+        secrets: std::sync::Arc<dyn exact_data_seam::SharedSecrets>,
     ) -> Result<(), DataError> {
         self.javascript.configure_secrets(secrets.clone())?;
         self.rust.configure_secrets(secrets)
@@ -1189,7 +1189,7 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
         self.rust.configure_storage(data, cache, temporary)
     }
 
-    fn background(&mut self, store: &Store) -> Option<exact_runner::Request> {
+    fn background(&mut self, store: &Store) -> Option<exact_data_seam::Request> {
         self.javascript.background(store)
     }
 
@@ -1197,11 +1197,11 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
         &mut self,
         store: &Store,
         outcome: Outcome,
-    ) -> Result<Option<exact_runner::Request>, DataError> {
+    ) -> Result<Option<exact_data_seam::Request>, DataError> {
         self.javascript.background_landed(store, outcome)
     }
 
-    fn background_state(&self) -> Option<exact_runner::BackgroundState> {
+    fn background_state(&self) -> Option<exact_data_seam::BackgroundState> {
         self.javascript.background_state()
     }
 
@@ -1341,7 +1341,7 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
     }
 
     fn continuation(&mut self, token: u64) -> Option<Box<dyn FnOnce() -> Outcome + Send>> {
-        if token == exact_runner::BACKGROUND {
+        if token == exact_data_seam::BACKGROUND {
             return self.javascript.continuation(token);
         }
         let (rust, child, tool) = *self.continuations.get(&token)?;

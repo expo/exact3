@@ -253,6 +253,10 @@ grow = [
   [240, "Upgrade GlyphTextView to EXGL v2 hit-testing, BiDi selection, edit menu, VoiceOver, and session-scoped Tier2EnvironmentObserver invalidation (P9, P12, LLP 1186.003)."],
   [7, "LLP 1232.002 D2: refuse raw @compute and @workgroup_size WGSL markers in Apple release binaries in apple/tool/src/build/world_audit.rs."],
   [205, "Implement per-feature Tier-2 build promotion predicate (LLP 1186.003 D1) and EXGL v3 per-run color and text-decoration painting in GlyphTextView.swift."],
+  [-88, "Delegate Apple Tier-2 promotion predicate to shared exact_core_link::tier2 single source of truth (P11, LLP 1186.003 D1)."],
+  [335, "Add exact_snapshot_admits_canvas link-time invariant for Canvas/World builds, fix worlds ordering and worlds+gestures archive bypass in apple/tool, and add --app <name|path> support to exact-apple-tool CLI with unit and seeded tests (including swift-format on ResidentCanvas.swift)."],
+  [51, "Emit a unique per-app URL scheme before exact3 in iOS Info.plist and normalize exact3-<slug>:// and bare scheme:// opens in exact-apple-session, origin, and account-origin."],
+  [10, "Widen Apple release world_audit.rs WGSL markers with 10 high-specificity binding and helper tokens (LLP 1233.000 D1.6)."],
 ]
 
 [[piece]]
@@ -399,6 +403,15 @@ grow = [
   [10, "Attach write sources in replay_single_clock_step so replayed ClockFired turns match live write provenance."],
   [839, "Add terminal plan reload state carry, live ticket drain, and queued-work keydown detection across core-data, core-plan, and core-engine (LLP 1211.003)."],
   [126, "Extend EXGL v3 with per-run color and paint-only text-decoration forwarding, map portable generic font families and italic, and wire flex intrinsic size keywords in engine/core and engine/core-layout (LLP 1186.003)."],
+  [262, "Share Tier-2 promotion predicate in engine/core-link (P11), wire Contract multi-run inline paragraphs and intrinsic sizing keywords through CoreSession/CoreLayoutDriver/CoreEngine, and fix implied start.weight resolution (LLP 1186.003, LLP 1186.005)."],
+  [13, "Relocate pure no_std Value::same helper from runner/src/compare.rs into engine/core-eval and re-export Draws in engine/origin (LLP 1230 D1, D3)."],
+  [3130, "Relocate format/, lists.rs, strings.rs, format_number, and collection list geometry out of runner/src/ into engine/core-eval and engine/core-plan, expand dep_gate.rs, and harden CoreEngine::set_surface_record and host_facts JSON duplicate-key refusal (LLP 1230 Wave 1 & D8)."],
+  [96, "Decompose CoreEngine's 61 flat fields into eight cohesive owned sub-structs in engine/core-engine/src/state.rs and extract publication/settlement into publish.rs, bringing lib.rs from 1,500 to 1,040 lines."],
+  [463, "Replace shadow Runner in engine/core-engine/src/development with runner-free DevStyleSnapshot over exact-core-eval + exact-kernel and decouple exact-core-engine, exact-style, and exact-session completely from exact-runner (LLP 1230 Wave 4B)."],
+  [38, "Admit baked resource initial values (resources.initial, resources.initial_args, resources.reader) in exact-core-data and exact-core-plan so baked apps like apps/caltrain boot on CoreEngine without issuing boot queries (LLP 1230 Wave 5A)."],
+  [6, "Expose DevStyleSnapshot::kernel and DevStyleSnapshot::view_site in engine/core-engine for vector and apple/tool SVG inspection tests without exact-runner (LLP 1230 Wave 7D)."],
+  [198, "Support component prop code/slots, lexical cut depths, and project_static_kernel in DevStyleSnapshot, dispatch root navigate handlers in CoreEngine::open, and decouple painted, apps/forma-workload, and engine/host from exact-runner (LLP 1230 Wave 7D)."],
+  [42, "Expose project_static_snapshot with slot overrides and mode-boundary implied TextColor mask in DevStyleSnapshot and remove exact-runner completely from host/web-js (LLP 1230 Wave 5B)."],
 ]
 
 [[piece]]
@@ -560,6 +573,32 @@ reason = "Changed in place against its oracle (copied/kernel.toml)."
 path = "plan"
 exception = "copied"
 reason = "Changed in place against its oracle (copied/runner.toml)."
+
+[[piece]]
+path = "plan/observe"
+check = "cargo test -p exact-plan-observe --lib"
+seeded = "cargo test -p exact-plan-observe --lib seeded_oversize_observed_input_is_refused"
+interface = "plan/observe/src/lib.rs"
+ceiling = 400
+
+[[piece]]
+path = "plan/analysis"
+check = "cargo test -p exact-plan-analysis --lib"
+seeded = "cargo test -p exact-plan-analysis --lib seeded_oversize_surface_record_message_names_limit"
+interface = "plan/analysis/src/lib.rs"
+ceiling = 800
+grow = [
+  [1600, "Relocate zero-kernel page, delivery, and device static schema modules from runner/src/ into plan/analysis (LLP 1230 Wave 2C)."],
+  [1350, "Relocate zero-kernel viewport and viewport_reads static analysis modules from runner/src/ into plan/analysis (LLP 1230 Wave 2C)."],
+]
+
+[[piece]]
+path = "plan/kernel-helpers"
+check = "cargo test -p exact-plan-kernel-helpers --lib"
+seeded = "cargo test -p exact-plan-kernel-helpers --lib seeded_invalid_decoration_table_is_refused"
+interface = "plan/kernel-helpers/src/lib.rs"
+ceiling = 1800
+grow = [[1100, "Relocate kernel-coupled bridge.rs (theme_table, pinned, set_binding_style, prop_value, keyframes) from runner/src/ into plan/kernel-helpers (LLP 1230 Wave 2C)."]]
 
 [[piece]]
 path = "route"
@@ -726,8 +765,8 @@ grow = [
 
 [[piece]]
 path = "game"
-check = "cargo test --manifest-path game/core/Cargo.toml"
-seeded = "cargo test --manifest-path game/core/Cargo.toml seeded_"
+check = "cargo test --manifest-path game/Cargo.toml -p exact-game-tiles"
+seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-tiles seeded_"
 interface = "game/Cargo.toml"
 ceiling = 155300
 grow = [
@@ -800,7 +839,90 @@ grow = [
     [97, "Wire opt-in game/3d effects, IBL, cloud-shadow, and shadow-quality hooks plus compile-time LIT post schedule guard to shrink lit 3D web delivery bytes."],
     [10, "Gate plant-life compute diagnostics WGSL source behind not(exact_baked_shaders) so iOS/Android release builds carry zero @compute markers."],
     [28, "Auto-generate plant-life art into a cleaned-up temp dir in bake_shaders --bake-assets when assets/art is absent on fresh checkouts."],
+    [213, "Add compile-time baked-shader gating (shader_baked_or!, Registrar::shader/PRELUDE/time cfg), close 2d/3d/sky/terrain/foliage WGSL leaks, and wire host-only RenderShaderDecl into game/bake (LLP 1233.000 D1)."],
+    [125, "Account for mod/use submodule headers from splitting 9 game/ render hub files strictly below 1,100 lines (LLP 1233.000 D3.1)."],
+    [153, "Account for mod/use submodule headers from splitting 14 game/ core/store/session/physics/scenario/playtest hub files and HeightfieldError wasm zero-format separation (LLP 1233.000 D3.1, D4.1)."],
+    [-18840, "Extract game/core into its own pieces.toml row (LLP 1233.000 D3.2)."],
+    [-7446, "Extract game/store into its own pieces.toml row (LLP 1233.000 D3.2)."],
+    [-15101, "Extract game/render-core into its own pieces.toml row (LLP 1233.000 D3.2)."],
+    [-6377, "Extract game/2d into its own pieces.toml row (LLP 1233.000 D3.2)."],
+    [-11736, "Extract game/3d into its own pieces.toml row (LLP 1233.000 D3.2)."],
+    [-2395, "Extract game/post into its own pieces.toml row (LLP 1233.000 D3.2)."],
+    [-5164, "Extract game/session into its own pieces.toml row (LLP 1233.000 D3.2)."],
+    [-3373, "Extract game/asset into its own pieces.toml row (LLP 1233.000 D3.2)."],
+    [-6663, "Extract game/asset-bake into its own pieces.toml row (LLP 1233.000 D3.2)."],
+    [-5097, "Extract game/web into its own pieces.toml row (LLP 1233.000 D3.2)."],
 ]
+
+[[piece]]
+path = "game/core"
+check = "cargo test --manifest-path game/Cargo.toml -p exact-game-core"
+seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-core seeded_"
+interface = "game/core/src/lib.rs"
+ceiling = 18840
+
+[[piece]]
+path = "game/store"
+check = "cargo test --manifest-path game/Cargo.toml -p exact-game-store"
+seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-store seeded_"
+interface = "game/store/src/lib.rs"
+ceiling = 7446
+
+[[piece]]
+path = "game/render-core"
+check = "cargo test --manifest-path game/Cargo.toml -p exact-game-render-core --lib"
+seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-render-core --lib seeded_"
+interface = "game/render-core/src/lib.rs"
+ceiling = 15101
+
+[[piece]]
+path = "game/2d"
+check = "cargo test --manifest-path game/Cargo.toml -p exact-game-2d --lib"
+seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-2d --lib seeded_"
+interface = "game/2d/src/lib.rs"
+ceiling = 6377
+
+[[piece]]
+path = "game/3d"
+check = "cargo test --manifest-path game/Cargo.toml -p exact-game-3d --lib"
+seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-3d --lib seeded_"
+interface = "game/3d/src/lib.rs"
+ceiling = 11736
+
+[[piece]]
+path = "game/post"
+check = "cargo test --manifest-path game/Cargo.toml -p exact-game-post --lib"
+seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-post --lib seeded_"
+interface = "game/post/src/lib.rs"
+ceiling = 2395
+
+[[piece]]
+path = "game/session"
+check = "cargo test --manifest-path game/Cargo.toml -p exact-game-session --lib"
+seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-session --lib seeded_"
+interface = "game/session/src/lib.rs"
+ceiling = 5164
+
+[[piece]]
+path = "game/asset"
+check = "cargo test --manifest-path game/Cargo.toml -p exact-game-asset"
+seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-asset seeded_"
+interface = "game/asset/src/lib.rs"
+ceiling = 3373
+
+[[piece]]
+path = "game/asset-bake"
+check = "cargo test --manifest-path game/Cargo.toml -p exact-game-asset-bake"
+seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-asset-bake seeded_"
+interface = "game/asset-bake/src/lib.rs"
+ceiling = 6663
+
+[[piece]]
+path = "game/web"
+check = "cargo test --manifest-path game/Cargo.toml -p exact-game-web -p exact-game-web-sounding -p exact-game-web-fixture"
+seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-web -p exact-game-web-sounding -p exact-game-web-fixture seeded_"
+interface = "game/web/src/lib.rs"
+ceiling = 5097
 
 [[piece]]
 path = "game/hosted"
@@ -832,6 +954,7 @@ interface = "game/id-pass/src/lib.rs"
 ceiling = 900
 grow = [
   [371, "Add geometry-backed Rgba8Unorm + Depth32Float GPU ID-pass frame builder, reference rasterizer, and exact rasterized-coverage occlusion audit in game/id-pass/src/geometry.rs (LLP 1226.000 D2)."],
+  [44, "Add baked-key build_geometry_id_frame_with_shader, geometry_id_selection, geometry_id_vertex_layouts, and IdError::BakedShaderRequired without baking deps (LLP 1233.000 D1.5)."],
 ]
 
 [[piece]]
@@ -878,6 +1001,7 @@ grow = [
   [459, "Add deterministic timed flick, detent_drag, and longpress gesture verbs and W1 tests (LLP 1215.002)."],
     [530, "LLP 1226.003 D1 reusable run_stdio_jsonl driver, capsule export/replay, verify_held_save, and geometry-backed pick_pixel"],
     [-8, "LLP 1229: delegate verify_held_save classification to canonical Sim::adopt_save (P11)"],
+    [48, "Account for mod/use submodule headers from splitting game/playtest/src/{session,json}.rs strictly below 1,100 lines (LLP 1233.000 D3.1)."],
 ]
 
 [[piece]]
@@ -1050,6 +1174,13 @@ interface = "data/actor-api/src/lib.rs"
 ceiling = 900
 
 [[piece]]
+path = "data/seam"
+check = "cargo test -p exact-data-seam"
+seeded = "cargo test -p exact-data-seam seeded_"
+interface = "data/seam/src/lib.rs"
+ceiling = 6600
+
+[[piece]]
 path = "issues"
 exception = "record"
 reason = "Filesystem issue records track verified defects and their resolutions."
@@ -1145,7 +1276,7 @@ check = "cargo test -p exact-android-tool --lib"
 seeded = "cargo test -p exact-android-tool --lib seeded_"
 interface = "android/tool/src/lib.rs"
 ceiling = 1250
-grow = [[13, "Give the release wrapper and staged plan precedence in Cargo."], [42, "Bind the wrapper and handle both Cargo plan settings in 41 lines, with one line from the integrated catalogue check."], [14, "Read the Cargo plan setting from the resolved env table as JSON."], [2, "Take the app and ceiling an APK is built from, and the manifest its library is exported for."], [30, "Sign an APK only when Hello's build script admitted the plan it stages."], [2, "Enable android+relr dynamic relocation packing in android/tool/src/build.rs."], [215, "Link opt-in delivery through exact-android-hello, measure it against its own ledger row, and build it hourly, per LLP 1172.014."], [14, "Link the manifest the app's resolved module slices contribute to, per LLP 1172.008 E10."], [568, "Package the game: ExactSurfaceActivity, libexact_surface.so linked for Android, and each game's baked Vulkan bundle as an asset, signed with a development key kept outside the tree, made owner-only and never the published package, and verified from the signed package's own entries by name, storage, the Activity's class, bundle framing and the host's decode, load alignment, exports and needed libraries, badging with target API 35, and signature, per LLP 1183.014 N11, N12, N13."], [1, "Pass --cfg=exact_baked_shaders when building release libexact_surface.so (LLP 1221.000 D3.1)."], [594, "Add two-stage, race-free, non-circular verify-hybrid command and W1 tests for hybrid and embedded-world APKs (LLP 1224.000 D3)."], [16, "Hold the game's sole Activity in the display's natural orientation and refuse a signed package with missing/rotating orientation or duplicate activity/application elements, read through one manifest-tree attribute reader shared with the native-extraction check (LLP 1183.014 N7)."], [9, "Admit the local-dev origin rewrite asset in a hybrid APK only with --allow-cleartext (LLP 1224.000 D3)."], [413, "Add canonical fail-closed app.json worlds parser, gen-world-table generator, cross-world symbol isolation checks, and W1 tests (LLP 1225.001 D2)."], [85, "LLP 1226.001 D3: Android world_table and hybrid_verify support for opt-in EXASBND1 world assets"], [14, "LLP 1227 D3: wire open_aaudio_stream into generated exact-android-world-table Library::open_audio"], [1, "Name libaaudio.so among the libraries the platform provides to the game package, which links it since AAudio landed (LLP 1183.014 N13)."], [2, "LLP 1232.002 D2: refuse raw @compute and @workgroup_size WGSL markers in Android hybrid release binaries in android/tool/src/hybrid_verify.rs."]]
+grow = [[13, "Give the release wrapper and staged plan precedence in Cargo."], [42, "Bind the wrapper and handle both Cargo plan settings in 41 lines, with one line from the integrated catalogue check."], [14, "Read the Cargo plan setting from the resolved env table as JSON."], [2, "Take the app and ceiling an APK is built from, and the manifest its library is exported for."], [30, "Sign an APK only when Hello's build script admitted the plan it stages."], [2, "Enable android+relr dynamic relocation packing in android/tool/src/build.rs."], [215, "Link opt-in delivery through exact-android-hello, measure it against its own ledger row, and build it hourly, per LLP 1172.014."], [14, "Link the manifest the app's resolved module slices contribute to, per LLP 1172.008 E10."], [568, "Package the game: ExactSurfaceActivity, libexact_surface.so linked for Android, and each game's baked Vulkan bundle as an asset, signed with a development key kept outside the tree, made owner-only and never the published package, and verified from the signed package's own entries by name, storage, the Activity's class, bundle framing and the host's decode, load alignment, exports and needed libraries, badging with target API 35, and signature, per LLP 1183.014 N11, N12, N13."], [1, "Pass --cfg=exact_baked_shaders when building release libexact_surface.so (LLP 1221.000 D3.1)."], [594, "Add two-stage, race-free, non-circular verify-hybrid command and W1 tests for hybrid and embedded-world APKs (LLP 1224.000 D3)."], [16, "Hold the game's sole Activity in the display's natural orientation and refuse a signed package with missing/rotating orientation or duplicate activity/application elements, read through one manifest-tree attribute reader shared with the native-extraction check (LLP 1183.014 N7)."], [9, "Admit the local-dev origin rewrite asset in a hybrid APK only with --allow-cleartext (LLP 1224.000 D3)."], [413, "Add canonical fail-closed app.json worlds parser, gen-world-table generator, cross-world symbol isolation checks, and W1 tests (LLP 1225.001 D2)."], [85, "LLP 1226.001 D3: Android world_table and hybrid_verify support for opt-in EXASBND1 world assets"], [14, "LLP 1227 D3: wire open_aaudio_stream into generated exact-android-world-table Library::open_audio"], [1, "Name libaaudio.so among the libraries the platform provides to the game package, which links it since AAudio landed (LLP 1183.014 N13)."], [2, "LLP 1232.002 D2: refuse raw @compute and @workgroup_size WGSL markers in Android hybrid release binaries in android/tool/src/hybrid_verify.rs."], [10, "Widen Android hybrid_verify.rs WGSL markers with 10 high-specificity binding and helper tokens (LLP 1233.000 D1.6)."]]
 
 [[piece]]
 path = "android/hello"
@@ -1302,3 +1433,10 @@ check = "cargo test --manifest-path game/Cargo.toml -p exact-game-storm"
 seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-storm seeded_"
 interface = "game/fixtures/storm/src/lib.rs"
 ceiling = 1600
+
+[[piece]]
+path = "engine/origin-state"
+check = "cargo test -p exact-origin-state"
+seeded = "cargo test -p exact-origin-state seeded_"
+interface = "engine/origin-state/src/lib.rs"
+ceiling = 3200

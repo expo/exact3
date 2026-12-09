@@ -1,8 +1,8 @@
 mod fixture;
 mod map;
 
-use exact_runner::exact_canvas::{Context2d, DrawError, Frame};
-use exact_runner::{DataError, DataSource, Value};
+use exact_canvas::{Context2d, DrawError, Frame};
+use exact_data_seam::{DataError, DataSource, Value};
 
 pub struct App;
 

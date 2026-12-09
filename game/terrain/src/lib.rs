@@ -5,8 +5,9 @@
 mod road;
 pub use road::{RoadProfile, ROAD_PROFILE_WGSL};
 
-use exact_game_3d::{shadow_receiver_wgsl, SceneLighting, CLOUD_SHADOW_WGSL, SHADOW_PASSES};
-use exact_game_core::data::fnv1a;
+#[cfg(not(exact_baked_shaders))]
+use exact_game_3d::{shadow_receiver_wgsl, CLOUD_SHADOW_WGSL};
+use exact_game_3d::{SceneLighting, SHADOW_PASSES};
 use exact_game_core::math::Vec3;
 use exact_game_core::{components, Owner, Tick, ViewId};
 use exact_game_render_core::{
@@ -148,7 +149,11 @@ impl TerrainPatch {
 components! { looks: [TerrainPatch], }
 pub use self::list as terrain_list;
 
+#[cfg(not(exact_baked_shaders))]
 const TERRAIN_WGSL: &str = include_str!("terrain.wgsl");
+/// Deterministic shader-source version pinned to the combined `fnv1a` digest
+/// across `cascades in 0..=3` by normal-build unit tests (`LLP 1233.000` D1.4).
+pub(crate) const TERRAIN_SHADER_VERSION: u32 = 0xa00d_11af;
 
 /// Direct procedural terrain producer receiving `"sun.0..cascades"` shadows and
 /// writing `"post.depth"` (never `"sun.*"`).
@@ -254,7 +259,8 @@ impl ProceduralTerrain {
         (vertices, indices)
     }
 
-    fn shader_source(cascades: u32) -> String {
+    #[cfg(not(exact_baked_shaders))]
+    pub(crate) fn shader_source(cascades: u32) -> String {
         let mut s = String::with_capacity(4096);
         s.push_str(CLOUD_SHADOW_WGSL);
         s.push('\n');
@@ -275,10 +281,8 @@ impl Producer for ProceduralTerrain {
         r.deadline();
         r.payload(PAYLOAD_BYTES);
 
-        let src = Self::shader_source(self.cascades);
-        let digest = fnv1a(src.as_bytes());
-        r.shader_part(1, &[self.cascades, digest as u32, (digest >> 32) as u32]);
-        r.shader(src);
+        r.shader_part(1, &[self.cascades, TERRAIN_SHADER_VERSION]);
+        exact_game_render_core::shader_baked_or!(r, Self::shader_source(self.cascades));
 
         let layout = [VertexFormat::Float32x3, VertexFormat::Float32x3];
         let (verts, idx) = self.build_mesh();
@@ -384,4 +388,18 @@ impl Producer for ProceduralTerrain {
             _ => {}
         }
     }
+}
+
+#[cfg(all(test, not(exact_baked_shaders)))]
+#[test]
+fn terrain_shader_version_pins_source_digest() {
+    let mut combined = String::new();
+    for c in 0..=3 {
+        combined.push_str(&ProceduralTerrain::shader_source(c));
+    }
+    let digest = exact_game_core::data::fnv1a(combined.as_bytes()) as u32;
+    assert_eq!(
+        TERRAIN_SHADER_VERSION, digest,
+        "bump TERRAIN_SHADER_VERSION to 0x{digest:08x} when terrain WGSL changes"
+    );
 }

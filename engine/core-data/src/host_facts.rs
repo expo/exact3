@@ -10,6 +10,43 @@ use exact_plan::{Opcode, ResourcesRow, StrId};
 
 const MAX_JSON_DEPTH: usize = 32;
 
+/// Maximum surface record payload accepted on the host boundary (16 MiB, matching `MAX_HOST_WORK_BYTES`).
+pub const MAX_SURFACE_BYTES: usize = 16 * 1024 * 1024;
+
+/// Whether `plan` declares at least one `exactSurface(name)` resource reading `name`.
+pub fn plan_reads_surface(plan: &Plan, name: &str) -> bool {
+    plan.resources.iter().any(|row| {
+        row.each.len == 0
+            && plan.str(row.source) == "exactSurface"
+            && surface_name(plan, row) == Some(name)
+    })
+}
+
+/// Validate a surface JSON payload against every `exactSurface(name)` resource in `plan`.
+/// Refuses oversize payloads, malformed JSON, duplicate JSON object keys, and schema mismatches.
+pub fn validate_surface_record(plan: &Plan, name: &str, text: &str) -> bool {
+    if text.len() > MAX_SURFACE_BYTES {
+        return false;
+    }
+    let Some(Json::Object(map)) = parse_json(text) else {
+        return false;
+    };
+    let json = Json::Object(map);
+    for row in &plan.resources {
+        if row.each.len == 0
+            && plan.str(row.source) == "exactSurface"
+            && surface_name(plan, row) == Some(name)
+        {
+            if plan.type_(row.ty).kind != TypeKind::Record
+                || decode_surface(plan, row.ty, Some(&json), 0).is_none()
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 /// Host-supplied delivery metadata observed by `exactDelivery()`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeliveryFacts {
@@ -459,7 +496,9 @@ impl<'a> JsonReader<'a> {
             }
             self.at += 1;
             let val = self.value(depth)?;
-            map.insert(key, val);
+            if map.insert(key, val).is_some() {
+                return None;
+            }
             self.ws();
             match self.peek()? {
                 b',' => self.at += 1,

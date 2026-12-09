@@ -5,6 +5,7 @@
 use crate::lamps::{Lamp, Lamps, RowKey, Spot};
 use crate::producer::{Solids, LAMP_PART, SPOT_PART};
 use crate::Shadows;
+#[cfg(not(exact_baked_shaders))]
 use exact_game_core::data::{decimal, Replaced};
 use exact_game_core::math::{tan, Lerp, Pose, Vec3};
 use exact_game_core::{components, Owner, Tick, ViewId};
@@ -194,6 +195,7 @@ pub(crate) type SocketLookup<'a> =
 pub struct Hooks {
     pub register: fn(&State, &mut Registrar<'_>, Option<Shadows>, Filter),
     pub read: fn(Pipeline, u32) -> Pipeline,
+    #[cfg(not(exact_baked_shaders))]
     pub text: fn(&State, u32, &mut String),
     pub sync: fn(&mut State, &Changes<'_>, &mut Records<'_>),
     pub fit: fn(
@@ -235,6 +237,7 @@ pub(crate) static HOOKS: Hooks = Hooks {
         }
     },
     read: |pipeline, cascades| pipeline.samples(cascades, ATLAS_NAME, Sampled::Depth),
+    #[cfg(not(exact_baked_shaders))]
     text: |state, cascades, out| {
         if cascades == 0 {
             out.push_str("@group(1) @binding(1) var lit_compare: sampler_comparison;\n");

@@ -102,7 +102,7 @@ where
         drawers: &[&str],
         scale: f64,
     ) -> Result<Self, String> {
-        if core.scene.session() != incarnation.session() {
+        if core.view.scene.session() != incarnation.session() {
             return Err(
                 "take the drawing incarnation from the session that owns this engine".into(),
             );
@@ -171,7 +171,7 @@ where
         let Some(shown) = self.shown else {
             return Verdict::Dropped;
         };
-        if snapshot.header.session != self.core.scene.session() {
+        if snapshot.header.session != self.core.view.scene.session() {
             return Verdict::WrongSession;
         }
         if snapshot.header.revision != shown.outer {
@@ -214,7 +214,7 @@ where
     }
 
     fn check_ack(&self, shown: Acknowledgement) -> Result<Flight, Verdict> {
-        if shown.session != self.core.scene.session() {
+        if shown.session != self.core.view.scene.session() {
             return Err(Verdict::WrongSession);
         }
         if shown.generation != self.scene_generation() {
@@ -234,7 +234,7 @@ where
         ) -> Result<T, Verdict>,
     ) -> Result<T, Verdict> {
         let shown = shown.for_incarnation(&self.incarnation)?;
-        if shown.session == self.core.scene.session()
+        if shown.session == self.core.view.scene.session()
             && shown.generation == self.scene_generation()
             && self
                 .shown
@@ -260,11 +260,18 @@ where
             return;
         };
         let now_ms = session.now();
-        let evaluated = session.evaluate_canvas_surfaces(&self.core.sites.roots, &self.drawers);
+        let evaluated =
+            session.evaluate_canvas_surfaces(&self.core.view.sites.roots, &self.drawers);
         let reader = session.reader();
         let mut live = Vec::with_capacity(evaluated.len());
         for (slot, name, names, values) in evaluated {
-            if let Some(node) = self.core.numbers.held(slot).or_else(|| reader.number(slot)) {
+            if let Some(node) = self
+                .core
+                .view
+                .numbers
+                .held(slot)
+                .or_else(|| reader.number(slot))
+            {
                 live.push((
                     (node, slot.generation),
                     SurfaceInputs {
@@ -286,7 +293,7 @@ where
         let core = session.core();
         let style_reader = session.style_reader();
         let reader = style_reader.reader();
-        let slot = self.core.numbers.resolve(&reader, key.0)?;
+        let slot = self.core.view.numbers.resolve(&reader, key.0)?;
         if slot.generation != key.1 {
             return None;
         }
@@ -315,6 +322,7 @@ where
         };
         let p3 = self
             .core
+            .view
             .sites
             .site(core, slot)
             .and_then(|(_, site)| self.core.plan.nodes.get(site.declaration as usize))
@@ -356,13 +364,15 @@ where
         let dark = self.core.platform_dark();
         let keys: Vec<(CanvasKey, Option<(DrawBox, DrawEnvironment)>)> = {
             let session = self.core.session.as_ref().expect("open session");
-            let evaluated = session.evaluate_canvas_surfaces(&self.core.sites.roots, &self.drawers);
+            let evaluated =
+                session.evaluate_canvas_surfaces(&self.core.view.sites.roots, &self.drawers);
             let reader = session.reader();
             evaluated
                 .into_iter()
                 .filter_map(|(slot, _, _, _)| {
                     let node = self
                         .core
+                        .view
                         .numbers
                         .held(slot)
                         .or_else(|| reader.number(slot))?;
@@ -379,7 +389,7 @@ where
 
     fn draw_reply(&mut self, identity: &DrawIdentity, reply: Reply) -> Verdict {
         let ticket = draw_ticket(identity);
-        if identity.session != self.core.scene.session() {
+        if identity.session != self.core.view.scene.session() {
             return self
                 .core
                 .record_external_delivery(ticket, Verdict::WrongSession);
@@ -471,7 +481,7 @@ where
                 .or_else(|| self.flight.map(|f| f.stamp).filter(|s| s.outer == outer))
                 .map(|s| s.inner)
         };
-        let session = self.core.scene.session();
+        let session = self.core.view.scene.session();
         let generation = self.scene_generation();
         if let Some(front) = self.core.queue.front_mut() {
             match &mut front.event {
@@ -520,7 +530,7 @@ where
         match &capability.0 {
             Door::Draw(identity) => self.draw_reply(identity, reply),
             Door::Ordinary(cap, incarnation) => {
-                if cap.info().session == self.core.scene.session()
+                if cap.info().session == self.core.view.scene.session()
                     && incarnation != self.incarnation.stamp()
                 {
                     return self
@@ -642,7 +652,7 @@ where
             return Ok(vec![]);
         };
         self.draws.take(
-            self.core.scene.session(),
+            self.core.view.scene.session(),
             self.incarnation.stamp(),
             self.scale,
             session.now(),
@@ -707,7 +717,7 @@ where
                 .core
                 .project_tables()?
                 .ok_or("open the app before republishing")?;
-            exact_scene::Producer::new(self.core.scene.session(), 1)?.next(tables)?
+            exact_scene::Producer::new(self.core.view.scene.session(), 1)?.next(tables)?
         } else {
             None
         };
@@ -746,7 +756,7 @@ where
             scene.header.base = self.shown.map_or(0, |stamp| stamp.outer);
         }
         let drawings = self.draws.publish(
-            self.core.scene.session(),
+            self.core.view.scene.session(),
             self.incarnation.stamp(),
             self.scale,
             revision,

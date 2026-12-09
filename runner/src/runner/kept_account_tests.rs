@@ -37,17 +37,14 @@ impl DataSource for Module {
     fn answer(&mut self, _: &mut Store, source: &str, _: &[Value]) -> Result<Answer, DataError> {
         Err(DataError::UnknownSource(source.into()))
     }
-    fn kept_entry() -> Option<KeptEntry<Self>> {
-        Some(KeptEntry::linked(
-            |m| std::mem::take(&mut m.0),
-            |_, _| false,
-        ))
-    }
 }
 
 fn boot(image: Vec<(String, Vec<u8>)>) -> Runner<Module> {
+    let selection = crate::RunnerSelection::from(RunnerLinks::ALL).with_kept_entry(Some(
+        KeptEntry::linked(|m: &mut Module| std::mem::take(&mut m.0), |_, _| false),
+    ));
     Runner::boot_fresh_with_delivery_linked(
-        RunnerLinks::ALL,
+        selection,
         Plan::decode(&contract::compile(SOURCE).unwrap().encode()).unwrap(),
         Module(image),
         Kernel::with_monospace(),

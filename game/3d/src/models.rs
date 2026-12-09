@@ -8,11 +8,16 @@ use exact_gpu_device::{AddressMode, Format};
 use std::cell::RefCell;
 use std::rc::Rc;
 
+#[path = "model_animated.rs"]
+mod animated_state;
 #[path = "model_arrival.rs"]
 mod arrival;
 pub use arrival::{ArrivalFault, ModelArrival};
 #[path = "model_draw.rs"]
 mod draw;
+#[path = "model_look.rs"]
+mod look;
+pub use look::ModelLook;
 
 const CLASS: u64 = 64;
 const LAYOUT: [VertexFormat; 4] = [
@@ -29,236 +34,6 @@ const POOLS: [&str; 6] = [
     "models.data.512",
     "models.data.1024",
 ];
-
-/// A rigid asset at its owner's pose. An override names one material index;
-/// it allocates one payload shared by all of this instance's parts. Until the
-/// model's group has arrived its stand-in is drawn, a solid of the producer's
-/// (under 256 shapes and 65,536 models), or with none the placeholder.
-/// Compact inline GPU effect parameters for [`ModelLook`] (24 bytes total).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct ModelFx {
-    /// Bitmask: 1=grow, 2=sway, 4=fx, 8=opacity, 16=clearcoat, 32=rim, 64=distance, 128=all_materials, 256=no_cast_shadows, 512=translucency.
-    flags: u16,
-    /// `SurfaceEffect` discriminant (`0..=3`).
-    fx_mode: u8,
-    /// Fixed-point 0..=255 opacity (255 = 1.0).
-    opacity_u8: u8,
-    clearcoat_u8: u8,
-    rim_u8: u8,
-    fx_strength_u8: u8,
-    /// Fixed-point 0..=255 foliage translucency (255 = 1.0).
-    translucency_u8: u8,
-    /// Wind sway amplitude in 1/1000ths.
-    sway_u16: u16,
-    /// Distance range in 0.1 m steps (`0` disables).
-    dist_min_u16: u16,
-    dist_max_u16: u16,
-    /// Grow scale ramp endpoints in 1/1000ths (`0..=65.535`).
-    grow_from_u16: u16,
-    grow_to_u16: u16,
-    grow_dur: u32,
-    grow_start: u64,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct ModelLook {
-    pub model: Model,
-    pub material: u32,
-    pub base: Option<[f32; 4]>,
-    pub emissive: Option<[f32; 3]>,
-    pub metallic: Option<f32>,
-    pub roughness: Option<f32>,
-    pub stand_in: Option<Solid>,
-    pub(crate) fx: ModelFx,
-}
-
-impl ModelLook {
-    pub fn of(model: Model) -> Self {
-        Self {
-            model,
-            material: 0,
-            base: None,
-            emissive: None,
-            metallic: None,
-            roughness: None,
-            stand_in: None,
-            fx: ModelFx::default(),
-        }
-    }
-    pub fn material(mut self, index: u32) -> Self {
-        self.material = index;
-        self
-    }
-    pub fn base(mut self, colour: [f32; 4]) -> Self {
-        self.base = Some(colour);
-        self
-    }
-    pub fn emissive(mut self, colour: [f32; 3]) -> Self {
-        self.emissive = Some(colour);
-        self
-    }
-    pub fn metallic(mut self, metallic: f32) -> Self {
-        self.metallic = Some(metallic);
-        self
-    }
-    pub fn roughness(mut self, roughness: f32) -> Self {
-        self.roughness = Some(roughness);
-        self
-    }
-    pub fn stand_in(mut self, solid: Solid) -> Self {
-        self.stand_in = Some(solid);
-        self
-    }
-    /// GPU-evaluated smooth growth scale track (requires [`Solids::effects`]).
-    pub fn grow(mut self, track: crate::GrowTrack) -> Self {
-        self.fx.flags |= 1;
-        self.fx.grow_start = track.start_tick;
-        self.fx.grow_dur = track.duration_ticks;
-        self.fx.grow_from_u16 = (track.from_scale.clamp(0.0, 65.0) * 1000.0) as u16;
-        self.fx.grow_to_u16 = (track.to_scale.clamp(0.0, 65.0) * 1000.0) as u16;
-        self
-    }
-    /// GPU procedural wind sway amplitude in metres per metre^1.5 (requires [`Solids::effects`]).
-    pub fn sway(mut self, amplitude: f32) -> Self {
-        self.fx.flags |= 2;
-        self.fx.sway_u16 = (amplitude.clamp(0.0, 65.0) * 1000.0) as u16;
-        self
-    }
-    /// GPU-animated surface effect across all materials of this model (requires [`Solids::effects`]).
-    pub fn surface_fx(mut self, effect: crate::SurfaceEffect, strength: f32) -> Self {
-        self.fx.flags |= 4 | 128;
-        self.fx.fx_mode = effect as u8;
-        self.fx.fx_strength_u8 = (strength.clamp(0.0, 2.0) * 127.5) as u8;
-        self
-    }
-    /// Dithered screen-door opacity in `0..=1` (requires [`Solids::effects`]).
-    pub fn opacity(mut self, opacity: f32) -> Self {
-        self.fx.flags |= 8;
-        self.fx.opacity_u8 = (opacity.clamp(0.0, 1.0) * 255.0) as u8;
-        self
-    }
-    pub fn clearcoat(mut self, clearcoat: f32) -> Self {
-        self.fx.flags |= 16;
-        self.fx.clearcoat_u8 = (clearcoat.clamp(0.0, 1.0) * 255.0) as u8;
-        self
-    }
-    pub fn rim(mut self, rim: f32) -> Self {
-        self.fx.flags |= 32;
-        self.fx.rim_u8 = (rim.clamp(0.0, 2.0) * 127.5) as u8;
-        self
-    }
-    /// GPU distance fade/cull range `(min_m, max_m)`; `0.0` disables either bound (requires [`Solids::effects`]).
-    pub fn distance_range(mut self, min: f32, max: f32) -> Self {
-        self.fx.flags |= 64;
-        self.fx.dist_min_u16 = (min.clamp(0.0, 6553.0) * 10.0) as u16;
-        self.fx.dist_max_u16 = (max.clamp(0.0, 6553.0) * 10.0) as u16;
-        self
-    }
-    /// Foliage subsurface translucency in `0..=1` (requires [`Solids::translucency`]).
-    pub fn translucency(mut self, amount: f32) -> Self {
-        let amount = if amount.is_finite() {
-            amount.clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        self.fx.flags |= 512;
-        self.fx.translucency_u8 = (amount * 255.0) as u8;
-        self
-    }
-    /// Applies material overrides to every material of this model rather than one index.
-    pub fn all_materials(mut self) -> Self {
-        self.fx.flags |= 128;
-        self
-    }
-    /// Sets whether this model (and any unready stand-in) casts directional sun
-    /// shadows (default `true`, LLP 1183.007 L3).
-    pub fn cast_shadows(mut self, cast: bool) -> Self {
-        if cast {
-            self.fx.flags &= !256;
-        } else {
-            self.fx.flags |= 256;
-        }
-        self
-    }
-    pub(crate) fn casts_shadows(&self) -> bool {
-        self.fx.flags & 256 == 0
-    }
-
-    pub(crate) fn grow_end(&self) -> Option<exact_game_core::Tick> {
-        (self.fx.flags & 1 != 0).then(|| {
-            exact_game_core::Tick(
-                self.fx
-                    .grow_start
-                    .saturating_add(u64::from(self.fx.grow_dur)),
-            )
-        })
-    }
-
-    pub(crate) fn animated_surface(&self) -> bool {
-        self.fx.flags & 4 != 0 && self.fx.fx_mode != 0 && self.fx.fx_strength_u8 > 0
-    }
-
-    pub(crate) fn has_effects(&self) -> bool {
-        self.fx.flags & (127 | 512) != 0
-    }
-
-    pub(crate) fn pack_override(&self, first_row: Option<u32>) -> [u8; 128] {
-        let mut slots = [0.0f32; 32];
-        slots[..4].copy_from_slice(&self.base.unwrap_or([0.0; 4]));
-        slots[4..7].copy_from_slice(&self.emissive.unwrap_or([0.0; 3]));
-        slots[7] = self.metallic.unwrap_or(0.0);
-        slots[8] = self.roughness.unwrap_or(0.0);
-        slots[11] = if self.fx.flags & 128 != 0 {
-            -1.0
-        } else {
-            self.material as f32
-        };
-        let mut flags = u32::from(self.base.is_some())
-            | (u32::from(self.emissive.is_some()) << 1)
-            | (u32::from(self.metallic.is_some()) << 2)
-            | (u32::from(self.roughness.is_some()) << 3);
-        if self.fx.flags & 1 != 0 {
-            flags |= 16;
-            slots[20] = f32::from_bits(self.fx.grow_start as u32);
-            slots[21] = f32::from_bits((self.fx.grow_start >> 32) as u32);
-            slots[22] = self.fx.grow_dur as f32;
-            slots[23] = f32::from(self.fx.grow_from_u16) * 0.001;
-            slots[24] = f32::from(self.fx.grow_to_u16) * 0.001;
-        }
-        if self.fx.flags & 2 != 0 {
-            flags |= 32;
-            slots[17] = f32::from(self.fx.sway_u16) * 0.001;
-        }
-        if self.fx.flags & 4 != 0 {
-            flags |= 64;
-            slots[18] = f32::from(self.fx.fx_mode);
-            slots[19] = f32::from(self.fx.fx_strength_u8) / 127.5;
-        }
-        if self.fx.flags & 8 != 0 {
-            flags |= 128;
-            slots[15] = f32::from(self.fx.opacity_u8) / 255.0;
-        }
-        if self.fx.flags & 16 != 0 {
-            flags |= 256;
-            slots[13] = f32::from(self.fx.clearcoat_u8) / 255.0;
-        }
-        if self.fx.flags & 32 != 0 {
-            flags |= 512;
-            slots[14] = f32::from(self.fx.rim_u8) / 127.5;
-        }
-        if self.fx.flags & 64 != 0 {
-            slots[25] = f32::from(self.fx.dist_max_u16) * 0.1;
-            slots[26] = f32::from(self.fx.dist_min_u16) * 0.1;
-        }
-        if self.fx.flags & 512 != 0 {
-            flags |= 1024;
-            slots[27] = f32::from(self.fx.translucency_u8) / 255.0;
-        }
-        slots[12] = flags as f32;
-        slots[16] = first_row.unwrap_or(0) as f32;
-        bytes(&slots)
-    }
-}
 
 #[derive(Clone)]
 struct HeldModel {
@@ -306,6 +81,7 @@ pub trait Motion {
     fn register(&mut self, r: &mut Registrar<'_>);
     fn pipeline(&mut self, r: &mut Registrar<'_>, p: Pipeline) -> PipelineId;
     fn pick(&self, original: PipelineId, handle: u64) -> PipelineId;
+    #[cfg(not(exact_baked_shaders))]
     fn text(&self, text: &mut String);
     fn row(&mut self, scope: Option<ViewId>, owner: &Owner, model: Option<u64>) -> Option<u32>;
     fn sync(&mut self, changes: &Changes<'_>, out: &mut Records<'_>);
@@ -613,6 +389,7 @@ type StandIns = Vec<(Owner, Option<Solid>, u64)>;
 
 pub(crate) struct Hooks<M: Mode> {
     pub register: fn(&mut Attached<M>, &mut Solids<M>, &mut Registrar<'_>, &mut &'static Hooks<M>),
+    #[cfg(not(exact_baked_shaders))]
     pub text: fn(&Attached<M>, &mut String),
     pub sync: fn(&Attached<M>, &Changes<'_>, &mut Records<'_>, PoseOrder, &mut StandIns),
     pub sync_effects: fn(&mut crate::effects::Effects, &Changes<'_>, Option<ViewId>),
@@ -624,6 +401,7 @@ pub(crate) struct Hooks<M: Mode> {
 
 static HOOKS: Hooks<()> = Hooks {
     register: draw::register,
+    #[cfg(not(exact_baked_shaders))]
     text: draw::text,
     sync: sync_parts::<false>,
     sync_effects: crate::effects::Effects::sync_models,
@@ -635,6 +413,7 @@ static HOOKS: Hooks<()> = Hooks {
 impl<M: Moving> Hooks<M> {
     const VALUE: Self = Self {
         register: draw::animated::register::<M>,
+        #[cfg(not(exact_baked_shaders))]
         text: draw::animated::text::<M>,
         sync: animated_state::sync::<M>,
         sync_effects: crate::effects::Effects::sync_models,
@@ -1069,205 +848,6 @@ fn sync_parts<const CULL: bool>(
         s.work[1].set(s.work[1].get() + visits);
     }
 }
-mod animated_state {
-    use super::*;
-    /// Moves a stand-in's record from the count of its old class and shape to its new.
-    pub(super) fn count<M: Moving>(a: &Attached<M>, old: Option<u64>, new: Option<u64>) {
-        let mut s = a.assets.0.borrow_mut();
-        for (sort, up) in [(old, false), (new, true)].iter().filter(|_| old != new) {
-            let Some(sort) = sort else { continue };
-            let key = (sort >> 56 & !STAND, (sort >> 32 & 255) as usize);
-            let stands = &mut s.models[(sort >> 40 & 0xffff) as usize].stands;
-            match (stands.binary_search_by_key(&key, |e| e.0), up) {
-                (Ok(i), true) => stands[i].1 += 1,
-                (Err(i), true) => stands.insert(i, (key, 1)),
-                (Ok(i), false) if stands[i].1 > 1 => stands[i].1 -= 1,
-                (at, false) => drop(stands.remove(at.expect("a stand-in counted"))),
-            }
-        }
-    }
-    pub(super) fn sync<M: Moving>(
-        a: &Attached<M>,
-        changes: &Changes<'_>,
-        out: &mut Records<'_>,
-        rule: PoseOrder,
-        stand: &mut StandIns,
-    ) {
-        let mut s = a.assets.0.borrow_mut();
-        let stand_part = [STAND_PART, SPOT_PART][usize::from(a.seeded(SolidsFault::StandInOnSpot))];
-        let mut visits = 0;
-        for (owner, look) in changes.of::<ModelLook>() {
-            visits += 1;
-            let had = out.record(owner, 1);
-            if let Some(h) = had {
-                let m = &mut s.models[(h.words[1] & SHAPE) as usize];
-                let drawn = &mut m.drawn[drawn_slot(h.sort >> 56)][winding(h.words)];
-                *drawn = drawn.saturating_sub(1);
-            }
-            let own = had
-                .filter(|h| h.words[1] & OWN != 0)
-                .and_then(|h| h.payload);
-            let next = look.map(|look| {
-            let i = s
-                .models
-                .binary_search_by_key(&look.model.0, |m| m.entry.handle)
-                .expect("M-absent: declare the model in assets");
-            let Cells::Grid([_, materials]) = s.models[i].entry.cells else {
-                unreachable!()
-            };
-            assert!(
-                look.material < materials,
-                "M-material: name a material index in the model"
-            );
-            assert!(
-                look.base
-                    .into_iter()
-                    .flatten()
-                    .chain(look.metallic)
-                    .chain(look.roughness)
-                    .all(|f| (0.0..=1.0).contains(&f))
-                    && look
-                        .emissive
-                        .into_iter()
-                        .flatten()
-                        .all(|f| f.is_finite() && (0.0..60000.0).contains(&f)),
-                "M-factor: give finite base, metallic and roughness in 0..1 and emission in 0..60000"
-            );
-            i
-        });
-            let first_row = a.motion.motion().and_then(|motion| {
-                motion
-                    .borrow_mut()
-                    .row(out.view(), owner, next.map(|i| s.models[i].entry.handle))
-            });
-            let previous = had.map(|h| (h.words[1] & SHAPE) as usize);
-            if let Some(i) = previous.filter(|i| Some(*i) != next) {
-                for part in 0..s.models[i].payloads.len() {
-                    out.remove(owner, part as u32 + 1);
-                }
-            }
-            // A stand-in while the model has not arrived; one written before is kept
-            // until its owner's look changes, and not drawn once the model is.
-            let stands = look
-                .zip(next)
-                .and_then(|(l, i)| l.stand_in.clone().filter(|_| !s.models[i].ready));
-            if stands.is_some() || out.record(owner, stand_part).is_some() {
-                let i = next.unwrap_or(0);
-                assert!(
-                    i < 1 << 16 && stands.as_ref().is_none_or(|solid| solid.shape.0 < 256),
-                    "M-stand: a stand-in names shape {:?} of model {i}: give one of the first 256 shapes, under 65,536 models",
-                    stands.as_ref().map(|solid| solid.shape.0)
-                );
-                let no_cast = look.is_some_and(|l| !l.casts_shadows());
-                stand.push((
-                    owner.clone(),
-                    stands.clone(),
-                    (STAND | (NO_CAST * u64::from(no_cast))) << 56 | (i as u64) << 40,
-                ));
-            }
-            let Some((look, i)) = look.zip(next) else {
-                if let Some(own) = own {
-                    out.free_payload(own);
-                }
-                continue;
-            };
-            let unready = a.seeded(SolidsFault::StoodWithoutStandIn) && !s.models[i].ready;
-            let class = CLASS
-                | (STOOD * u64::from(stands.is_some() || unready))
-                | (MODEL_NO_CAST * u64::from(!look.casts_shadows()));
-            let overrides = look.base.is_some()
-                || look.emissive.is_some()
-                || look.metallic.is_some()
-                || look.roughness.is_some()
-                || look.has_effects()
-                || first_row.is_some();
-            let payload = overrides.then(|| {
-                let bytes = look.pack_override(first_row);
-                match own {
-                    Some(p) => {
-                        out.update_payload(p, &bytes);
-                        p
-                    }
-                    None => out.payload(&bytes),
-                }
-            });
-            let m = &mut s.models[i];
-            let tie = match owner {
-                Owner::Entity(e) => e.index,
-                Owner::Instance { .. } => u32::MAX,
-            };
-            let pose = changes.pose(owner);
-            let turned = rule(CLASS << 56, &pose) >> 56 & MIRRORED != 0;
-            m.drawn[drawn_slot(class)][usize::from(turned)] += 1;
-            for (part, &shared) in m.payloads.iter().enumerate() {
-                let sort = rule(
-                    class << 56 | u64::from(m.first + part as u32) << 32 | u64::from(tie),
-                    &pose,
-                );
-                let counted = if part == 0 && turned { TURNED } else { 0 };
-                let words = [
-                    shared.index(),
-                    i as u32 | (overrides as u32 * OWN) | counted,
-                ];
-                let draw = Draw::new(sort)
-                    .payload(payload.unwrap_or(shared))
-                    .words(words)
-                    .ordered_by_pose(true);
-                let old = out.record(owner, part as u32 + 1);
-                if old.is_none_or(|old| {
-                    old.sort != sort
-                        || old.payload != Some(payload.unwrap_or(shared))
-                        || old.words != words
-                }) {
-                    out.set(owner, part as u32 + 1, draw);
-                }
-            }
-            if let Some(own) = own.filter(|p| Some(*p) != payload) {
-                out.free_payload(own);
-            }
-        }
-        // A move that turns an owner's handedness moves it to the other winding's count.
-        let moved = changes
-            .changed_poses()
-            .filter(|_| !a.seeded(SolidsFault::TurnsUncounted));
-        for (owner, pose) in moved {
-            visits += 1;
-            let Some(h) = out
-                .record(owner, 1)
-                .filter(|h| h.sort >> 56 & !(MIRRORED | STOOD | MODEL_NO_CAST) == CLASS)
-            else {
-                continue;
-            };
-            let turned = rule(CLASS << 56, pose) >> 56 & MIRRORED != 0;
-            let was = winding(h.words);
-            if usize::from(turned) == was {
-                continue;
-            }
-            let drawn =
-                &mut s.models[(h.words[1] & SHAPE) as usize].drawn[drawn_slot(h.sort >> 56)];
-            drawn[was] = drawn[was].saturating_sub(1);
-            drawn[usize::from(turned)] += 1;
-            let sort = rule(h.sort, pose);
-            let payload = h.payload.expect("a model's record names its payload");
-            let words = [h.words[0], h.words[1] ^ TURNED];
-            out.set(
-                owner,
-                1,
-                Draw::new(sort)
-                    .payload(payload)
-                    .words(words)
-                    .ordered_by_pose(true),
-            );
-        }
-        if cfg!(debug_assertions) {
-            s.work[1].set(s.work[1].get() + visits);
-        }
-        drop(s);
-        if let Some(motion) = a.motion.motion() {
-            motion.borrow_mut().sync(changes, out);
-        }
-    }
-}
 
 impl ModelAssets {
     pub(crate) fn animation_counts(&self) -> Option<(u32, u32)> {
@@ -1356,6 +936,7 @@ impl<M: Mode> Solids<M> {
     }
 }
 
+#[cfg(not(exact_baked_shaders))]
 pub(super) fn patch_mip_bias(text: &mut String) {
     *text = text
         .replaced(

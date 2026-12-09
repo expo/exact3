@@ -7,7 +7,7 @@
 
 use super::BakeError;
 use exact_plan::{Plan, TypeKind};
-use exact_runner::midi::{PORT_FIELDS, SENT_FIELDS, SOURCE};
+use exact_plan_analysis::midi::{PORT_FIELDS, SENT_FIELDS, SOURCE};
 
 /// Each `exactMIDI` reader's lists: a record of [`PORT_FIELDS`] only, or
 /// of [`SENT_FIELDS`] for `sent`.

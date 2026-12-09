@@ -318,7 +318,7 @@ fn a_rearmed_continuation_reports_its_retry_without_replaying_the_answer() {
         .capability;
     let s = h.engine.session.as_mut().unwrap();
     s.limits().outcome_records = s.core().outcomes().len() + 1;
-    let turn = h.engine.turns.len() as u64;
+    let turn = h.engine.log.turns.len() as u64;
     assert_eq!(h.engine.deliver(&cap, value(7.)), Verdict::Delayed);
     assert_eq!(h.engine.refusal(turn), Some("action.retry"));
     assert!(h
@@ -333,7 +333,7 @@ fn a_rearmed_continuation_reports_its_retry_without_replaying_the_answer() {
         .any(|w| w.slot == "answer"));
     assert_eq!(h.engine.deliver(&cap, value(7.)), Verdict::Consumed);
     let deadline = h.engine.deadline().unwrap();
-    let retry = h.engine.turns.len() as u64;
+    let retry = h.engine.log.turns.len() as u64;
     h.engine.post(Event::Clock { by_ms: Some(0.) });
     assert_eq!(h.engine.run(), Verdict::Delayed);
     assert_eq!(h.engine.refusal(retry), Some("action.retry"));
@@ -371,7 +371,7 @@ fn a_refused_answer_reports_the_reader_and_the_other_committed_write() {
         .unwrap();
     let ticket = h.engine.capability(cap("answer"));
     h.engine.live_clock(Box::new(|| 19.));
-    let turn = h.engine.turns.len() as u64;
+    let turn = h.engine.log.turns.len() as u64;
     assert_eq!(
         h.engine.deliver(&ticket, value(0.5)),
         Verdict::CommitRefused

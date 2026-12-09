@@ -250,7 +250,7 @@ impl<D: DataSource> Runner<D> {
         page: bool,
     ) {
         self.seed_at_boot(seeded, ready, private);
-        if let Some(kept) = D::kept_entry().filter(|_| !page) {
+        if let Some(kept) = self.kept_entry.filter(|_| !page) {
             (kept.hook)(self, Hook::Seed(seeded));
         }
     }
@@ -266,7 +266,7 @@ impl<D: DataSource> Runner<D> {
         ticket: u64,
         message: bool,
     ) {
-        if let Some(kept) = D::kept_entry() {
+        if let Some(kept) = self.kept_entry {
             let whole = !(kept.no_store)(&mut self.data, ticket) && !message;
             if (kept.hook)(
                 self,
@@ -287,7 +287,7 @@ impl<D: DataSource> Runner<D> {
     /// since boot: never an answer to a checkpoint or a carry, which would restore it current.
     #[inline(always)]
     pub(super) fn unanswered_kept(&self, i: usize) -> bool {
-        D::kept_entry().is_some()
+        self.kept_entry.is_some()
             && kept_declared(&self.plan, i)
             && (self.resources[i].state.as_ref()).is_some_and(|s| s.slept)
     }
@@ -390,9 +390,11 @@ impl<D: DataSource> Runner<D> {
             return;
         }
         let locked = self.store.opened_locked();
-        let image = D::kept_entry().map_or_else(Vec::new, |kept| (kept.image)(&mut self.data));
+        let image = self
+            .kept_entry
+            .map_or_else(Vec::new, |kept| (kept.image)(&mut self.data));
         #[cfg(debug_assertions)]
-        let counts = D::kept_entry().and_then(|kept| (kept.counts)(&self.data));
+        let counts = self.kept_entry.and_then(|kept| (kept.counts)(&self.data));
         #[cfg(debug_assertions)]
         if let Some(counts) = &counts {
             let taken = counts.images.get() + usize::from(!image.is_empty());

@@ -12,26 +12,15 @@
 #![deny(missing_docs)]
 
 pub mod animations;
-pub mod auth;
 pub mod backdrop;
-pub mod collections;
 pub mod dataset;
-pub mod documents;
-pub mod drag;
 pub mod effects;
-pub mod format;
 pub mod gradients;
 pub mod grid;
-pub mod inspection;
 pub mod markdown;
 pub mod materials;
 pub mod motion;
-pub mod picker;
-pub mod router;
 pub mod segments;
-pub mod share;
-pub mod surfaces;
-pub mod tabs;
 pub mod text_transform;
 pub mod timelines;
 pub mod wide_colors;
@@ -97,19 +86,9 @@ macro_rules! linked {
 pub const ALL: exact_web::Linked = linked!(
     markdown,
     motion,
-    collections,
-    drag,
-    surfaces,
-    router,
-    format,
-    inspection,
     wide_colors,
     materials,
     backdrop,
-    auth,
-    share,
-    documents,
-    picker,
     timelines,
     text_transform,
     effects,
@@ -122,6 +101,5 @@ pub const ALL: exact_web::Linked = linked!(
     text_stroke,
     symbol_palette,
     segments,
-    dataset,
-    tabs
+    dataset
 );

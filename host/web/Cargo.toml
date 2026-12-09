@@ -18,13 +18,7 @@ exact-kernel = { path = "../../kernel" }
 exact-motion = { path = "../../motion" }
 exact-num = { path = "../../num" }
 exact-plan = { path = "../../plan" }
-exact-runner = { path = "../../runner" }
-exact-route = { path = "../../route" }
 serde_json = "1.0"
-
-[features]
-# The native reference host is used only by cross-executor tests.
-reference-host = []
 
 [dev-dependencies]
 contract = { path = "../../contract/cli" }

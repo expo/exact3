@@ -314,7 +314,7 @@ impl Driver {
             Err(DeliveryError::HeldInputLimit) => {
                 out.extend([
                     "outcome interrupted".into(),
-                    format!("# input still held after {} resumptions; inspect the due tasks and continuations", exact_runner::TIMER_FIRE_LIMIT),
+                    format!("# input still held after {} resumptions; inspect the due tasks and continuations", exact_plan_analysis::TIMER_FIRE_LIMIT),
                 ]);
                 true
             }
@@ -456,7 +456,7 @@ fn deliver<D: DataSource>(
     });
     let mut receipts = 0;
     let mut refusal = None;
-    for resumes in 0..=exact_runner::TIMER_FIRE_LIMIT {
+    for resumes in 0..=exact_plan_analysis::TIMER_FIRE_LIMIT {
         receipts += advanced.receipts.len();
         if handler.get() == Some(&false) {
             return (
@@ -473,7 +473,7 @@ fn deliver<D: DataSource>(
                 receipts,
             );
         }
-        if resumes == exact_runner::TIMER_FIRE_LIMIT {
+        if resumes == exact_plan_analysis::TIMER_FIRE_LIMIT {
             break;
         }
         // Observe the held input in this step. Stop at its receipt so any

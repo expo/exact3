@@ -135,9 +135,7 @@ fn scene_presentation(p: exact_route::StackPresentation) -> Presentation {
 pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32>(
     plan: &Plan,
     session: &Session<DATA, SELECT>,
-    viewport: Constraints,
-    dual_screen: bool,
-    hinge: Option<exact_route::HingeRect>,
+    geom: exact_route::ViewportGeometry,
 ) -> Option<(String, Entries)> {
     let route = if ROUTES { session.route() } else { None };
     let Some((routes, value)) = route else {
@@ -152,7 +150,6 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
         .routes
         .iter()
         .position(|r| r.tab && r.name == router.tab);
-    let geom = viewport_geometry(viewport, dual_screen, hinge);
     let projected = exact_route::project_stacks_for_viewport(
         &routes.table,
         &router,
@@ -264,9 +261,7 @@ pub(super) fn seat<const DATA: bool, const SELECT: u32>(
 pub(super) fn reproject<const DATA: bool, const ROUTES: bool, const SELECT: u32>(
     plan: &Plan,
     session: &Session<DATA, SELECT>,
-    viewport: Constraints,
-    dual_screen: bool,
-    hinge: Option<exact_route::HingeRect>,
+    geom: exact_route::ViewportGeometry,
     url: &mut String,
     entries: &mut Entries,
     covered: &covered::Covered,
@@ -274,9 +269,7 @@ pub(super) fn reproject<const DATA: bool, const ROUTES: bool, const SELECT: u32>
     if ROUTES {
         covered.clear();
     }
-    if let Some(projected) =
-        projection::<DATA, ROUTES, SELECT>(plan, session, viewport, dual_screen, hinge)
-    {
+    if let Some(projected) = projection::<DATA, ROUTES, SELECT>(plan, session, geom) {
         (*url, *entries) = projected;
     }
 }
@@ -377,7 +370,7 @@ where
     /// Pop the selected stack; a root is unchanged.
     pub(super) fn back(&mut self, writes: &mut Vec<Write>) -> Verdict {
         #[cfg(test)]
-        if self.seed == Seed::InertBack {
+        if self.tests.seed == Seed::InertBack {
             return Verdict::Accepted;
         }
         self.navigate(
@@ -409,7 +402,7 @@ where
     /// Atomically dismiss the topmost modal group for the current viewport width class,
     /// falling back to `back` when no modal is presented (LLP 1212 D3).
     pub fn dismiss(&mut self) -> Verdict {
-        let width = width_class(self.viewport);
+        let width = width_class(self.window.viewport);
         let presentations: Vec<exact_route::StackPresentation> = self
             .plan
             .routes
@@ -483,21 +476,19 @@ where
                 session.slot(slot).unwrap(),
             ));
             #[cfg(test)]
-            if self.seed == Seed::StaleRoute {
-                self.publication.changed(true);
+            if self.tests.seed == Seed::StaleRoute {
+                self.view.status.changed(true);
                 return Verdict::Accepted;
             }
             reproject::<DATA, ROUTES, SELECT>(
                 &self.plan,
                 session,
-                self.viewport,
-                self.dual_screen,
-                self.hinge,
+                self.window.split_geometry(),
                 &mut self.url,
-                &mut self.entries,
-                &self.covered,
+                &mut self.view.entries,
+                &self.view.covered,
             );
-            self.publication.changed(true);
+            self.view.status.changed(true);
             self.sync_window_target();
         }
         Verdict::Accepted
@@ -533,14 +524,12 @@ where
                 reproject::<DATA, ROUTES, SELECT>(
                     &self.plan,
                     session,
-                    self.viewport,
-                    self.dual_screen,
-                    self.hinge,
+                    self.window.split_geometry(),
                     &mut self.url,
-                    &mut self.entries,
-                    &self.covered,
+                    &mut self.view.entries,
+                    &self.view.covered,
                 );
-                self.publication.changed(true);
+                self.view.status.changed(true);
                 self.sync_window_target();
                 Verdict::Accepted
             }

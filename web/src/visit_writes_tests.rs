@@ -140,7 +140,7 @@ component App
         .iter()
         .find(|binding| {
             binding.id == PropId::Text as u16
-                && exact_runner::vm::instructions(plan.code(binding.expr))
+                && exact_plan::bytecode::instructions(plan.code(binding.expr))
                     .flatten()
                     .any(|op| op.op == Opcode::LoadSlot)
         })

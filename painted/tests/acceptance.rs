@@ -1,36 +1,9 @@
-use exact_kernel::{Kernel, Offer};
-use exact_runner::{DataError, DataSource, Runner};
+use exact_kernel::Kernel;
 use exact_scene::{Facts, Producer, Snapshot};
 use std::path::Path;
 
-struct NoData;
-impl DataSource for NoData {
-    fn query(
-        &mut self,
-        name: &str,
-        _: &[exact_plan::Value],
-    ) -> Result<exact_plan::Value, DataError> {
-        Err(DataError::UnknownSource(name.into()))
-    }
-}
-fn boot(path: &str) -> Runner<NoData> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(path);
-    let plan = contract::compile_path(&path).expect("fixture compiles");
-    let mut runner = Runner::boot(
-        plan,
-        NoData,
-        Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
-    for root in runner.roots() {
-        runner
-            .kernel_mut()
-            .compute_layout(root, Offer::definite(390., 844.))
-            .unwrap();
-    }
-    runner
+fn boot(path: &str) -> support::Harness {
+    support::boot(path)
 }
 fn whole(kernel: &Kernel) -> exact_scene::Revision {
     Producer::new(1, 1)
@@ -133,27 +106,70 @@ fn snapshot_bytes() {
 
 #[test]
 fn notes_tables_measurement() {
-    use support::*;
-    let mut runner = boot("apps/notes/app.contract");
-    let mut visits = runner.take_router_change().unwrap().visits;
-    reply(&mut runner, "list", "notes.json");
+    let plan = contract::compile_path(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/notes/app.contract"),
+    )
+    .unwrap();
+    let mut e = exact_core_engine::CoreEngine::new(
+        plan,
+        1,
+        exact_core_engine::HostInputs {
+            viewport: exact_engine_api::Viewport {
+                width: 390.,
+                height: 844.,
+                font: 17.,
+            },
+            platform: Box::new(support::Mono),
+            column: exact_kernel::style::metrics::column(),
+        },
+    )
+    .unwrap();
+    use exact_engine_api::*;
+    e.open("/").unwrap();
+    let list_body =
+        std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/notes/data/notes.json"))
+            .unwrap();
+    let work = e.take_work();
+    e.deliver(
+        &work[0].capability,
+        Reply::Response {
+            status: 200,
+            headers: vec![],
+            body: list_body,
+        },
+    );
     for detail in [false, true] {
         if detail {
-            press(&mut runner, "row-2");
-            visits = runner.take_router_change().unwrap().visits;
-            reply(&mut runner, "detail", "note-2.json");
-        }
-        let r = Producer::new(1, 1)
-            .unwrap()
-            .publish(
-                runner.kernel(),
-                &Facts {
-                    visits: &visits,
-                    ..Facts::default()
-                },
+            let Answered::Node(Some(node)) = e
+                .sync(Question::Find {
+                    test_id: "row-2".into(),
+                })
+                .unwrap()
+            else {
+                panic!("row-2 is present");
+            };
+            e.post(Event::Press { node });
+            e.run();
+            let detail_body = std::fs::read(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/notes/data/note-2.json"),
             )
-            .unwrap()
             .unwrap();
+            let work = e.take_work();
+            e.deliver(
+                &work[0].capability,
+                Reply::Response {
+                    status: 200,
+                    headers: vec![],
+                    body: detail_body,
+                },
+            );
+        }
+        let r = e.take_revision().unwrap().unwrap();
+        let _ = e.acknowledge(exact_scene::Acknowledgement::new(
+            r.header.session,
+            r.header.revision,
+            r.header.generation,
+        ));
         notes_bytes(&r, detail).unwrap();
         assert!(r.clips.is_empty());
         println!("{} total={} header={} nodes={} text={} fonts={} labels={} entries={} paint={} order={} colours={} clips={} utf8={} children={}",

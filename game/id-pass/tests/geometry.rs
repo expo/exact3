@@ -245,6 +245,22 @@ fn seeded_invalid_geometry_refused_and_gpu_frame_validates_cleanly() {
     let table = ResourceTable::new(1, Capabilities::default());
     validate(&frame, &table).expect("frame validates cleanly");
 
+    // LLP 1233.000 D1.5: baked-key path validates cleanly and emits CreateBakedShaderModule.
+    let sel = exact_game_id_pass::geometry_id_selection();
+    assert_eq!(sel.name, "id-pass-geometry");
+    assert_eq!(sel.words, vec![1, 1, 1]);
+    assert_eq!(exact_game_id_pass::geometry_id_vertex_layouts().len(), 1);
+    let baked_key = exact_gpu_device::ShaderKey([0x42; 32]);
+    let baked_frame =
+        exact_game_id_pass::build_geometry_id_frame_with_shader(&scene, 0, 1, 99, Some(baked_key))
+            .expect("baked-key frame builds cleanly");
+    exact_gpu_device::validate_native(&baked_frame, &table, |_, _| Ok(()))
+        .expect("baked-key frame validates cleanly on native executor");
+    assert!(baked_frame.commands.iter().any(|cmd| matches!(
+        cmd,
+        exact_gpu_device::Command::CreateBakedShaderModule(_, key, _) if *key == baked_key
+    )));
+
     let Ok(mut dev) = pollster::block_on(WgpuDevice::new(Capabilities::default())) else {
         return;
     };

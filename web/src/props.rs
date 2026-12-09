@@ -292,7 +292,7 @@ pub(crate) fn hatch(binding: &exact_plan::BindingsRow) -> bool {
 
 pub(crate) fn hatch_word(plan: &exact_plan::Plan, code: exact_plan::Code) -> Option<&str> {
     use exact_plan::{Opcode, StrId};
-    let mut ops = exact_runner::vm::instructions(plan.code(code));
+    let mut ops = exact_plan::bytecode::instructions(plan.code(code));
     let word = ops.next()?.ok()?;
     let end = ops.next()?.ok()?;
     (word.op == Opcode::Str && end.op == Opcode::Return && ops.next().is_none())

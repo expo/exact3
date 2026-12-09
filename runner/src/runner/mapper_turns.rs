@@ -305,7 +305,11 @@ impl<D: DataSource> Runner<D> {
         self.arm_next(stood);
         self.log_outcome(&what, &result);
         if let (Err(e), true) = (&result, !stood && self.holds(stream)) {
-            return self.release_failed_as_asked(stream, target, Failure::of(e));
+            return self.release_failed_as_asked(
+                stream,
+                target,
+                crate::failure::of_runner_error(e),
+            );
         }
         result.map(Some)
     }

@@ -42,7 +42,7 @@ pub fn cascade_room(shadows: &Shadows) -> f32 {
 pub const SHADOW_HIGH_CORE_WGSL: &str = crate::text::shader!("shadow_high_core.wgsl");
 
 /// Applies a debug-only `ShadowQualityFault` mutation to `SHADOW_HIGH_CORE_WGSL`.
-#[cfg(debug_assertions)]
+#[cfg(all(debug_assertions, not(exact_baked_shaders)))]
 pub(crate) fn apply_high_shadow_fault(
     mut text: String,
     fault: Option<ShadowQualityFault>,

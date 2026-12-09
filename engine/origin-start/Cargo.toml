@@ -17,6 +17,6 @@ exact-store-api = { path = "../../store/api" }
 [dev-dependencies]
 contract = { path = "../../contract/cli" }
 exact-engine-origin = { path = "../origin" }
-exact-runner = { path = "../../runner" }
+exact-origin-state = { path = "../origin-state" }
 exact-store-file-host = { path = "../../store/file-host" }
 tempfile = "3"

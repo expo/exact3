@@ -9,8 +9,8 @@
 use super::*;
 use exact_collection_api::source::{self, Kind as ConvertKind, View};
 use exact_core_fetch::MappedFieldFailure;
+use exact_data_seam::failure::FailureCode;
 use exact_plan::{FetchesId, TypesId};
-use exact_runner::failure::FailureCode;
 
 /// A capability for a served collection's request, minted by this engine's door.
 #[derive(Clone, Debug)]
@@ -76,7 +76,7 @@ pub(crate) struct Served {
     pub(crate) convert_ranked: Option<ConvertRows>,
     /// The request, formed at admission and sent once, when the app opens; for a paged
     /// collection, each next page's, staged after its predecessor's commit.
-    pub(crate) request: Option<exact_runner::Request>,
+    pub(crate) request: Option<exact_data_seam::Request>,
     /// A paged collection's load; none for a flat one, which pays a pointer.
     pub(crate) paging: Option<crate::paged::PageSlot>,
     /// Its work, until the carrier takes it.
@@ -153,8 +153,8 @@ impl Served {
                 inner.str(inner.type_(declaration.shape).name)
             ));
         }
-        let request = exact_runner::runner::request_of(inner, fetch, &source, &[], |_| None)
-            .map_err(|why| {
+        let request =
+            exact_data_seam::request_of(inner, fetch, &source, &[], |_| None).map_err(|why| {
                 format!(
                     "collection {name:?} is served by `{source}`, whose request cannot be sent: \
                      {why:?}; a served collection's source names no kept secret in this slice"
@@ -273,8 +273,8 @@ impl Served {
     /// Data errors keep the ordinary declared source's code, message and reason.
     /// The store applies the collection's declared order when it writes the rows.
     fn rows(&mut self, reply: Reply) -> Result<Vec<Row>, PortRefusal> {
-        let refused = |why: exact_runner::DataError| match why {
-            exact_runner::DataError::Failed(code, message, reason) => PortRefusal {
+        let refused = |why: exact_data_seam::DataError| match why {
+            exact_data_seam::DataError::Failed(code, message, reason) => PortRefusal {
                 code: code.name(),
                 message,
                 reason,
@@ -286,7 +286,7 @@ impl Served {
         let fetch = &plan.fetches[self.row.0 as usize];
         let ordinary = |outcome| {
             let decoded =
-                exact_runner::runner::decode_reply_of(plan, fetch, self.ty, &self.source, outcome);
+                exact_data_seam::decode_reply_of(plan, fetch, self.ty, &self.source, outcome);
             decoded.map_or_else(refused, |_| {
                 let message = format!("{}: the reply is outside the declared shape", self.source);
                 refusal(FailureCode::Shape.name(), &message, "")

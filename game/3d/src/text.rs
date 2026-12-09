@@ -72,13 +72,3 @@ macro_rules! shader {
     };
 }
 pub(crate) use shader;
-
-#[cfg(not(exact_baked_shaders))]
-pub(crate) fn baked_or(build: impl FnOnce() -> String) -> String {
-    build()
-}
-
-#[cfg(exact_baked_shaders)]
-pub(crate) fn baked_or(_build: impl FnOnce() -> String) -> String {
-    String::new()
-}

@@ -414,6 +414,8 @@ impl Turn<'_> {
                 if let Some(driver) = s.layout_links.driver.as_mut() {
                     driver.set_kind(id, kind)?;
                 }
+                s.layout
+                    .sync_paragraph_runs(id, None, &mut s.layout_links.driver)?;
                 s.layout.needs_flush = true;
             }
             Ok(())

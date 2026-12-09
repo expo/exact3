@@ -98,7 +98,7 @@ pub(super) fn name_guards<'a>(plan: &'a Plan<'_>) -> &'a NameGuards {
 
 pub(super) fn direct_name_guard<'a>(plan: &'a Plan<'_>, code: Code) -> Option<&'a str> {
     use Opcode::{Call, Eq, Field, LoadSlot, Return, Str};
-    let ops = vm::instructions(plan.code(code))
+    let ops = exact_plan::bytecode::instructions(plan.code(code))
         .map(|op| op.map(|op| (op.op, op.args[0])))
         .collect::<Result<Vec<_>, _>>()
         .ok()?;

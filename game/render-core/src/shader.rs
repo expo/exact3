@@ -1,6 +1,7 @@
 //! The core's shader text. Every producer's shader is this text followed by its own.
 
 /// Group 0, and the functions a producer's vertex stage draws with.
+#[cfg(not(exact_baked_shaders))]
 const PRELUDE: [&str; 4] = [
     r#"struct ExactGlobals {
     // The pass's camera: world to clip space.
@@ -135,6 +136,7 @@ pub struct Shader {
     pub text: String,
 }
 
+#[cfg(not(exact_baked_shaders))]
 impl Shader {
     #[doc(hidden)]
     pub fn assemble(name: &'static str, text: &str) -> Shader {

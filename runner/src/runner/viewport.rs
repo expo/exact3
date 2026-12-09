@@ -49,7 +49,7 @@ impl<D: DataSource> Runner<D> {
             keyboard_height: keyboard.unwrap_or(self.viewport.keyboard_height),
             ..self.viewport
         };
-        if let Err(error) = viewport.validate() {
+        if let Err(error) = viewport.validate().map_err(RunnerError::from) {
             let (width, height) = (exact_num::Shortest(width), exact_num::Shortest(height));
             let keyboard = exact_num::Shortest(viewport.keyboard_height);
             self.log(format!(

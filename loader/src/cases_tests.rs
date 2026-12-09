@@ -58,14 +58,10 @@ fn cases_agree_with_the_copied_fault_table() {
     for case in data["case"].as_array().unwrap() {
         let name = s(case, "name");
         let shared = case["shared"].as_bool().unwrap();
-        let old = exact_runner::runner::faults::Faults::default();
         let mut rows = vec![];
         for r in case["table"].as_array().unwrap() {
             let prefix = s(r, "prefix").to_string();
             let times = r.get("times").map(|v| v.as_integer().unwrap() as u32);
-            if shared {
-                old.arm(&prefix, times).unwrap();
-            }
             let action = match s(r, "action") {
                 "unreachable" => Action::Unreachable,
                 "pass" => Action::Pass,
@@ -94,10 +90,7 @@ fn cases_agree_with_the_copied_fault_table() {
         for req in case["requests"].as_array().unwrap() {
             let pass = s(req, "pass");
             if !pass.is_empty() {
-                let passed = faults.pass(pass);
-                if shared {
-                    assert_eq!(passed, old.pass(pass));
-                }
+                let _ = faults.pass(pass);
                 continue;
             }
             let now = n(req, "now");
@@ -133,9 +126,6 @@ fn cases_agree_with_the_copied_fault_table() {
                 settled.completed
             };
             expected(req, &got, name);
-            if shared {
-                assert_eq!(old.take(s(req, "url")), !got.is_empty(), "{name}");
-            }
             for (x, reply) in got {
                 loader.complete(&x, reply, now);
             }
@@ -161,12 +151,6 @@ fn cases_agree_with_the_copied_fault_table() {
             );
         }
         if shared {
-            let got = old
-                .spec()
-                .lines()
-                .map(|l| l.split('\t').nth(3).unwrap().parse::<u32>().unwrap())
-                .collect::<Vec<_>>();
-            assert_eq!(got, hits);
             both += 1;
         } else {
             alone += 1;

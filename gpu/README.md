@@ -5,7 +5,11 @@ baker, 2D GPU painter, and executors (LLP 1221.000 D1). It has zero dependencies
 on the root or `game/` workspaces (`root` reaches `gpu/` via `canvas-painter`,
 and `game/` depends on `gpu/`).
 The design is LLP 1183 D0 to D2 and D14. The lifecycle follows the slice contract;
-LLP 1172.018 has no public lifecycle definition in this checkout.
+LLP 1172.018 has no public lifecycle definition in this checkout. For the
+canonical shipping vs. dev/reference vs. deferred GPU pillar map (`gpu/device`,
+`gpu/manifest`, `gpu/bake`, `gpu/metal`, `gpu/vulkan`, `gpu/ring`, `gpu/web`
+versus dev/reference `gpu/wgpu` and deferred `gpu/painter`), see
+[LLP 1233 §1.3](../llp/1233-text-2d-gpu-and-game-graphics-architecture.research.md#13-canonical-pillar-map-shipping-vs-legacy-copied-vs-deferred).
 
 `exact-gpu-device` has no dependencies and forbids unsafe code. Its declarations
 produce owned records, exhaustive codecs and generated test inputs. Required

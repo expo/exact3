@@ -19,18 +19,25 @@ crate-type = ["rlib"]
 observe = ["state-schema"]
 state-schema = []
 # Linked ONLY by development binaries and test suites; production binaries omit this feature (LLP 1193 D3).
-dev-authority = []
+dev-authority = ["exact-plan-analysis/dev-authority"]
 
 [dependencies]
+exact-core-eval = { path = "../engine/core-eval" }
+exact-data-seam = { path = "../data/seam" }
 exact-grants = { path = "../grants" }
 exact-js-value = { path = "../js/value" }
 exact-canvas = { path = "../canvas" }
+exact-forma = { path = "../forma" }
 exact-kernel = { path = "../kernel" }
 exact-model = { path = "../model" }
 exact-motion = { path = "../motion" }
 exact-num = { path = "../num" }
+exact-origin-state = { path = "../engine/origin-state" }
 exact-stdlib = { path = "../engine/stdlib" }
 exact-plan = { path = "../plan" }
+exact-plan-analysis = { path = "../plan/analysis" }
+exact-plan-kernel-helpers = { path = "../plan/kernel-helpers" }
+exact-plan-observe = { path = "../plan/observe" }
 exact-route = { path = "../route" }
 sha2 = "0.10"
 serde_json = "1.0"

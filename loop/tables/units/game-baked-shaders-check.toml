@@ -1,12 +1,21 @@
-check = "cargo test --manifest-path game/Cargo.toml -p exact-game-render-core --test baked_warnings"
-builds = "Compiles exact-game-2d, exact-game-3d, exact-game-render-core, and exact-game-post under --cfg exact_baked_shaders -D warnings in game/target/baked-warnings-check."
+check = "cargo test --manifest-path game/Cargo.toml -p exact-gpu-census --test selection_parity && cargo test --manifest-path game/Cargo.toml -p exact-game-render-core --test baked_warnings -- --include-ignored"
+builds = "Runs normal-build golden Selection parity across all nine game render and environment crates, compiles all nine crates plus Storm and Plant Life under --cfg exact_baked_shaders -D warnings, links a no-wgpu release probe binary, scans its pre-strip link map, all nine .rlib object archives, and the probe executable for forbidden WGSL/naga markers, and verifies baked-mode Selection parity against golden_selections.txt."
 exclusive = ["build-directory"]
 gate = false
 platform = "linux"
 paths = [
     "game/2d",
     "game/3d",
+    "game/bake",
+    "game/fixtures/plant-life",
+    "game/fixtures/storm",
+    "game/foliage",
+    "game/id-pass",
+    "game/mesh",
     "game/post",
     "game/render-core",
+    "game/sky",
+    "game/terrain",
+    "game/tools/gpu-census",
 ]
-reason = "Locks zero warnings under --cfg exact_baked_shaders -D warnings across game 2D/3D/render-core/post crates with a seeded unguarded WGSL helper refusal (LLP 1224.000 D1)."
+reason = "Locks compile-time baked-shader cleanliness, zero WGSL/.o/link-map naga leaks across all nine render and environment crates, and cross-cfg golden Selection parity (LLP 1224.000 D1, LLP 1233.000 D1)."

@@ -11,9 +11,9 @@
 use exact_kernel::{
     Kernel, NodeType, Op, PropId, PropKind, PropValue, StyleCodec, StyleId, ViewId,
 };
+use exact_plan::bytecode::instructions;
 use exact_plan::{BindingKind, Opcode, Plan};
-use exact_runner::bridge;
-use exact_runner::vm::instructions;
+use exact_plan_kernel_helpers::bridge;
 use exact_web::host::template::{self, Parts};
 
 /// A canvas's explicit bitmap size (LLP 1056 D6 r3) and getContext settings
@@ -66,7 +66,7 @@ pub fn literal(plan: &Plan, code: &[u8]) -> Option<exact_plan::Value> {
 /// Whether a binding's code pushes a string `used` accepts: what it can be,
 /// as runner/src/uses.rs asks it.
 pub fn can_be(plan: &Plan, code: &[u8], used: &dyn Fn(&str) -> bool) -> bool {
-    exact_runner::vm::transitive_instructions(plan, code).any(|i| {
+    exact_plan::bytecode::transitive_instructions(plan, code).any(|i| {
         i.is_ok_and(|i| i.op == Opcode::Str && used(plan.str(exact_plan::StrId(i.args[0] as u32))))
     })
 }
@@ -335,7 +335,8 @@ pub fn project(
                 .props
                 .insert("data-exact-animation-trigger".into(), "none".into());
         }
-        if let Some(writes) = exact_runner::press_writes_router(plan, exact_plan::NodesId(i as u32))
+        if let Some(writes) =
+            exact_plan_analysis::press_writes_router_at(plan, exact_plan::NodesId(i as u32))
         {
             parts
                 .props
@@ -545,7 +546,8 @@ fn theme_map(plan: &Plan) -> Option<String> {
     if plan.theme.is_empty() {
         return None;
     }
-    let _theme = exact_kernel::style::theme::bind(&exact_runner::bridge::theme_table(plan));
+    let _theme =
+        exact_kernel::style::theme::bind(&exact_plan_kernel_helpers::bridge::theme_table(plan));
     let _profiles = exact_kernel::style::profiled::declarations(
         plan.profiles
             .iter()
@@ -638,7 +640,7 @@ const PLATFORM: &str = "-exact-platform-color(";
 pub fn metric_map(plan: &Plan, code: &[u8]) -> Option<String> {
     use exact_kernel::style::metrics::{column, named, value};
     let mut pairs: Vec<String> = Vec::new();
-    for i in exact_runner::vm::transitive_instructions(plan, code).flatten() {
+    for i in exact_plan::bytecode::transitive_instructions(plan, code).flatten() {
         if i.op != Opcode::Str {
             continue;
         }

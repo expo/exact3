@@ -241,15 +241,12 @@ fn register_pools(
     );
 }
 
-#[cfg(exact_baked_shaders)]
-pub(super) fn text(_: &Attached<()>, _text: &mut String) {}
-
 #[cfg(not(exact_baked_shaders))]
 pub(super) fn text(_: &Attached<()>, text: &mut String) {
     material_text(text);
 }
 
-#[cfg(any(not(exact_baked_shaders), test))]
+#[cfg(not(exact_baked_shaders))]
 fn material_text(text: &mut String) {
     let vertex = text[data::find(text, "@vertex\nfn lit_vertex").expect("vertex")
         ..data::find(text, "\nfn lit_det").expect("vertex end")]
@@ -626,9 +623,6 @@ pub(super) mod animated {
             s.work[0].set(s.work[0].get() + given);
         }
     }
-
-    #[cfg(exact_baked_shaders)]
-    pub(in crate::producer::models) fn text<M: Moving>(_a: &Attached<M>, _text: &mut String) {}
 
     #[cfg(not(exact_baked_shaders))]
     pub(in crate::producer::models) fn text<M: Moving>(a: &Attached<M>, text: &mut String) {

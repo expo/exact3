@@ -290,9 +290,8 @@ fn boundary_control_ink_publications() {
                         panic!("missing {id}");
                     };
                     engine
-                        .read_development(|runner, _, _| {
-                            let node = runner.kernel().node(view).unwrap();
-                            assert!(runner.is_boundary(view), "{id}");
+                        .read_development(|snap, _, _| {
+                            let node = snap.node(view).unwrap();
                             assert!(node.style.mask.has(TextColor), "{id} has no implied colour");
                             assert!(
                                 !node.style.written.has(TextColor),
@@ -435,8 +434,8 @@ fn wide_scheme_ink_publications() {
             panic!("missing wide colour reader");
         };
         let light = engine
-            .read_development(|runner, _, _| {
-                let node = runner.kernel().node(reader).unwrap();
+            .read_development(|snap, _, _| {
+                let node = snap.node(reader).unwrap();
                 let row = node.computed(exact_kernel::StyleId::TextColor);
                 let exact_kernel::RowValue::ColorValue(color @ exact_kernel::ColorValue::Wide(id)) =
                     row

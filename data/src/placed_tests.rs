@@ -394,7 +394,7 @@ fn a_turn_handed_over_after_its_call_was_let_go_never_begins() {
         matches!(
             outcome,
             Outcome::Failed {
-                kind: exact_runner::FailureKind::Aborted,
+                kind: exact_data_seam::FailureKind::Aborted,
                 ..
             }
         ),
@@ -781,7 +781,7 @@ fn a_kept_reply_waits_off_the_host_while_its_owner_has_unrelated_work() {
 struct Retiring {
     started: Sender<()>,
     release: std::sync::mpsc::Receiver<()>,
-    identity: exact_runner::ModuleIdentity,
+    identity: exact_data_seam::ModuleIdentity,
 }
 impl DataSource for Retiring {
     fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
@@ -795,12 +795,12 @@ impl DataSource for Retiring {
         self.release.recv_timeout(Duration::from_secs(5)).unwrap();
         self.identity.retire("heap exhausted".into());
         Err(DataError::Failed(
-            exact_runner::failure::FailureCode::Error,
+            exact_data_seam::failure::FailureCode::Error,
             "heap exhausted".into(),
             String::new(),
         ))
     }
-    fn module_identity(&self, _: &str) -> Option<exact_runner::ModuleIdentity> {
+    fn module_identity(&self, _: &str) -> Option<exact_data_seam::ModuleIdentity> {
         Some(self.identity.clone())
     }
 }

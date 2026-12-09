@@ -187,6 +187,7 @@ fn bake_contract(
         frames: 8,
         period_ns: 16_666_667,
         probes: CONTRACT_PROBES,
+        render_shaders: None,
     };
     let report = exact_game_bake::bake_asset_spec(&spec, target).unwrap_or_else(|e| {
         eprintln!("plant-life shader bake failed: {e}");
@@ -261,6 +262,7 @@ fn verify_contract(
         frames: 8,
         period_ns: 16_666_667,
         probes: CONTRACT_PROBES,
+        render_shaders: None,
     };
     let report = exact_game_bake::verify_asset_bundle(&spec, &bytes, target).unwrap_or_else(|e| {
         eprintln!("verify shader bundle {} failed: {e}", path.display());

@@ -109,6 +109,7 @@ impl Kind2d for PixelState {
         false
     }
 
+    #[cfg(not(exact_baked_shaders))]
     fn patch_shader(&self, wgsl: String, faults: u32) -> String {
         shader::patch_pixel(wgsl, !crate::has_fault(faults, Fault2d::BilinearPlacement))
     }

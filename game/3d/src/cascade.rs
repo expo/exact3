@@ -36,6 +36,18 @@ pub fn shadow_receiver_wgsl(cascades: u32) -> String {
         cascades <= 3,
         "shadow_receiver_wgsl supports 0..=3 cascades, got {cascades}"
     );
+    #[cfg(exact_baked_shaders)]
+    {
+        String::new()
+    }
+    #[cfg(not(exact_baked_shaders))]
+    {
+        shadow_receiver_wgsl_source(cascades)
+    }
+}
+
+#[cfg(not(exact_baked_shaders))]
+fn shadow_receiver_wgsl_source(cascades: u32) -> String {
     if cascades == 0 {
         return String::from(
             "fn exact_shadow_sunlit(world: vec3f, n: vec3f, toward_sun: vec3f) -> f32 { return 1.0; }
@@ -130,6 +142,7 @@ type Declare<M> = fn(&Solids<M>, &mut Registrar<'_>, (&Shadows, Filter), &mut Ve
 /// read the cascades and depth pipelines that draw them, by kind; what makes a
 /// colour pipeline read them; its fit, and what drops a view's.
 pub(crate) struct Parts<M: crate::producer::models::Mode> {
+    #[cfg(not(exact_baked_shaders))]
     pub text: fn(&mut String, &Shadows),
     pub declare: Declare<M>,
     pub read: fn(Pipeline, &Shadows) -> Pipeline,
@@ -138,6 +151,7 @@ pub(crate) struct Parts<M: crate::producer::models::Mode> {
 }
 
 pub(crate) static PARTS: Parts<()> = Parts {
+    #[cfg(not(exact_baked_shaders))]
     text: text_standard,
     declare: declare_rigid,
     read: read_cascades,
@@ -145,6 +159,7 @@ pub(crate) static PARTS: Parts<()> = Parts {
     forget: Solids::<()>::forget_fit,
 };
 pub(crate) static PARTS_HIGH: Parts<()> = Parts {
+    #[cfg(not(exact_baked_shaders))]
     text: text_high,
     declare: declare_rigid,
     read: read_cascades,
@@ -186,11 +201,18 @@ fn read_cascades(mut pipeline: Pipeline, shadows: &Shadows) -> Pipeline {
 }
 
 impl<M: crate::producer::models::Moving> Parts<M> {
+    #[cfg(not(exact_baked_shaders))]
     pub(crate) const VALUE: Self = Self::with_text(text_standard);
+    #[cfg(not(exact_baked_shaders))]
     pub(crate) const VALUE_HIGH: Self = Self::with_text(text_high);
+    #[cfg(exact_baked_shaders)]
+    pub(crate) const VALUE: Self = Self::with_text();
+    #[cfg(exact_baked_shaders)]
+    pub(crate) const VALUE_HIGH: Self = Self::with_text();
 
-    const fn with_text(text: fn(&mut String, &Shadows)) -> Self {
+    const fn with_text(#[cfg(not(exact_baked_shaders))] text: fn(&mut String, &Shadows)) -> Self {
         Self {
+            #[cfg(not(exact_baked_shaders))]
             text,
             declare: |solids, r, (shadows, filter), pipelines| {
                 let names = &NAMES[..shadows.cascades as usize];
@@ -222,6 +244,7 @@ impl<M: crate::producer::models::Moving> Parts<M> {
 /// The shader text of `n` cascades: each one's depth at its binding of the
 /// input group, the comparison sampler at the producer's group's binding 1,
 /// the text that reads them, and their count.
+#[cfg(not(exact_baked_shaders))]
 fn text_common(out: &mut String, shadows: &Shadows) {
     use exact_game_core::data::{decimal, replace};
     let n = shadows.cascades;
@@ -244,11 +267,13 @@ fn text_common(out: &mut String, shadows: &Shadows) {
     out.push_str("u;\n");
 }
 
+#[cfg(not(exact_baked_shaders))]
 fn text_standard(out: &mut String, shadows: &Shadows) {
     text_common(out, shadows);
     out.push_str(crate::text::shader!("shadow.wgsl"));
 }
 
+#[cfg(not(exact_baked_shaders))]
 fn text_high(out: &mut String, shadows: &Shadows) {
     text_common(out, shadows);
     out.push_str(crate::shadow_quality::SHADOW_HIGH_CORE_WGSL);

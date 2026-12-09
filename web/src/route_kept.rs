@@ -1,6 +1,6 @@
 use crate::{expr::Scope, plan::Plan, route_scroll::entry_tabs, visit_writes};
+use exact_plan::bytecode::instructions;
 use exact_plan::{ArmsId, Opcode, RegionKind, RegionsId, SlotsId, StrId, TypesId};
-use exact_runner::vm::instructions;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, path::Path};

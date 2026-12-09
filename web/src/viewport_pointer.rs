@@ -15,7 +15,8 @@ pub(crate) fn declared(plan: &exact_plan::Plan) -> bool {
 
 fn field(plan: &exact_plan::Plan, row: &exact_plan::ResourcesRow) -> Option<usize> {
     let ty = plan.type_(row.ty);
-    if plan.str(row.source) != exact_runner::viewport::SOURCE || ty.kind != TypeKind::Record {
+    if plan.str(row.source) != exact_plan_analysis::viewport::SOURCE || ty.kind != TypeKind::Record
+    {
         return None;
     }
     ty.fields
@@ -141,7 +142,7 @@ impl<'a> Inputs<'a> {
     // Only expressions whose external inputs are pointer reads can be run in
     // this build-time environment. The interpreter owns equality and branches.
     fn read(&self, code: Code) -> Option<Choices> {
-        let mut instructions = vm::instructions(self.plan.code(code));
+        let mut instructions = exact_plan::bytecode::instructions(self.plan.code(code));
         let mut pointer = false;
         while let Some(instruction) = instructions.next() {
             let instruction = instruction.ok()?;
@@ -265,7 +266,9 @@ pub(crate) fn lower(plan: &mut exact_plan::Plan) -> Sheet {
             let render = |value: &Value| {
                 let mut patch = exact_kernel::StyleProps::default();
                 let (applied, names) = exact_kernel::style::theme::recorded(|| {
-                    exact_runner::bridge::set_binding_style(&mut patch, &binding, value, plan)
+                    exact_plan_kernel_helpers::bridge::set_binding_style(
+                        &mut patch, &binding, value, plan,
+                    )
                 });
                 // Compound declarations and themed values keep their original lowering.
                 applied.ok()?;
@@ -367,7 +370,8 @@ fn passive(
             && node.bindings.iter().all(|id| {
                 let binding = plan.binding(id);
                 (binding.kind != BindingKind::Prop || binding.id != PropId::Id as u16)
-                    && (sheet.binding(id.0) || vm::is_literal(plan, plan.code(binding.expr)))
+                    && (sheet.binding(id.0)
+                        || exact_plan::bytecode::is_literal(plan, plan.code(binding.expr)))
             });
         let site = NodesId(site as u32);
         if !safe || !passive(plan, inputs, sheet, arm, Some(site), None) {
@@ -378,7 +382,7 @@ fn passive(
         }
     }
     for (_, region) in plan.regions_at(parent, Some(arm)) {
-        let constant = vm::is_literal(plan, plan.code(region.subject));
+        let constant = exact_plan::bytecode::is_literal(plan, plan.code(region.subject));
         if region.kind != RegionKind::When || !(constant || inputs.read(region.subject).is_some()) {
             return false;
         }
@@ -437,7 +441,7 @@ fn bake_unused_derives(plan: &mut exact_plan::Plan, baked: Vec<Option<Value>>) {
         return;
     }
     fn references(plan: &exact_plan::Plan, code: Code) -> impl Iterator<Item = usize> + '_ {
-        vm::instructions(plan.code(code))
+        exact_plan::bytecode::instructions(plan.code(code))
             .flatten()
             .filter(|i| i.op == Op::LoadDerive)
             .map(|i| i.args[0] as usize)
@@ -464,7 +468,7 @@ pub(crate) struct Subscriber {
 }
 
 pub(crate) fn subscriber(plan: &Plan) -> Option<Subscriber> {
-    use exact_runner::viewport_reads::{Constant, Reads};
+    use exact_plan_analysis::viewport_reads::{Constant, Reads};
 
     if !declared(plan) {
         return None;

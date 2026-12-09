@@ -591,8 +591,7 @@ impl Producer for ScreenHud {
         r.named_look::<HudText>("HudText");
         r.named_look::<HudNumber>("HudNumber");
         r.shader_part(1, &[1]);
-        #[cfg(not(exact_baked_shaders))]
-        r.shader(HUD_WGSL);
+        exact_game_render_core::shader_baked_or!(r, HUD_WGSL);
         r.payload(PAYLOAD);
         r.texture(1, self.atlas.size, self.atlas.rgba.clone());
         r.sampler(2, Filter::Nearest);

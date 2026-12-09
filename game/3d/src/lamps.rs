@@ -1,6 +1,7 @@
 //! Local lights and the optional frame path (LLP 1183.007 L4).
 use crate::clusters::{Grid, Light, CELLS};
 use crate::producer::Solids;
+#[cfg(not(exact_baked_shaders))]
 use exact_game_core::data::Replaced;
 use exact_game_core::math::{cos, Lerp};
 use exact_game_core::{components, Owner, ViewId};
@@ -94,6 +95,7 @@ pub struct Hooks {
     pub register: fn(&mut Registrar<'_>),
     pub sync: fn(&mut Lamps, &Changes<'_>, &mut Records<'_>),
     pub frame: fn(&mut Lamps, &FrameAt, &mut FrameData<'_>, Option<crate::Shadows>),
+    #[cfg(not(exact_baked_shaders))]
     pub text: fn(&Lamps, &mut String),
     pub report: fn(&Posed<'_>, &ViewMath) -> Option<Placed>,
     pub forget: fn(&mut Lamps, ViewId),
@@ -109,6 +111,7 @@ pub(crate) static HOOKS: Hooks = Hooks {
     sync: Lamps::sync,
     frame: Lamps::frame,
     socket_frame: None,
+    #[cfg(not(exact_baked_shaders))]
     text: |lamps, text| {
         text.push_str(crate::text::shader!("clusters.wgsl"));
         *text = text.replaced(
@@ -160,6 +163,7 @@ impl<M: crate::producer::models::Moving> Solids<M> {
         const SOCKET_HOOKS: Hooks = Hooks {
             register: HOOKS.register,
             sync: HOOKS.sync,
+            #[cfg(not(exact_baked_shaders))]
             text: HOOKS.text,
             report: HOOKS.report,
             forget: HOOKS.forget,

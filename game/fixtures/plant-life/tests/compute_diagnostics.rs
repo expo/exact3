@@ -52,6 +52,7 @@ fn opt_in_spec() -> BakeSpec {
                 wgsl: HISTOGRAM_SHADER.into(),
             }]
         }),
+        render_shaders: None,
     }
 }
 

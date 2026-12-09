@@ -32,6 +32,7 @@ fn drift_spec() -> BakeSpec {
         period_ns: PERIOD,
         probes: &[],
         compute_shaders: None,
+        render_shaders: None,
     }
 }
 
@@ -53,6 +54,7 @@ fn greybox_spec() -> BakeSpec {
         period_ns: PERIOD,
         probes: &[],
         compute_shaders: None,
+        render_shaders: None,
     }
 }
 
@@ -656,5 +658,116 @@ fn bake_shader_keys_are_invariant_to_pure_runtime_capabilities() {
                 spec.name, target
             );
         }
+    }
+}
+
+/// LLP 1233.000 D1.5: Host-only RenderShaderDecl integrates into add_render_keys,
+/// capture_render_decls, BakeSpec, bake_spec, and verify_bundle, and refuses invalid decls.
+#[test]
+fn render_shader_decl_bakes_verifies_and_refuses_invalid_inputs() {
+    use exact_gpu_device::VertexLayout;
+
+    const SIMPLE_RENDER_WGSL: &str = r#"
+struct VsOut {
+    @builtin(position) pos: vec4f,
+};
+
+@vertex
+fn vs_main(@location(0) p: vec3f) -> VsOut {
+    var out: VsOut;
+    out.pos = vec4f(p, 1.0);
+    return out;
+}
+
+@fragment
+fn fs_main() -> @location(0) vec4f {
+    return vec4f(1.0, 0.0, 0.0, 1.0);
+}
+"#;
+    let layout = vec![VertexLayout {
+        stride: 12,
+        step: VertexStep::Vertex,
+        attributes: vec![VertexAttribute {
+            location: 0,
+            offset: 0,
+            format: VertexFormat::Float32x3,
+        }],
+    }];
+    let valid_decl = RenderShaderDecl {
+        name: "test-render-decl".into(),
+        words: vec![7],
+        wgsl: SIMPLE_RENDER_WGSL.into(),
+        layouts: vec![layout.clone()],
+    };
+
+    // W1 refusal: empty vertex layouts list.
+    let mut table = ShaderKeys::default();
+    let empty_layouts = RenderShaderDecl {
+        layouts: Vec::new(),
+        ..valid_decl.clone()
+    };
+    let err = add_render_keys(&mut table, "test", &[empty_layouts])
+        .expect_err("empty vertex layouts must be refused");
+    assert!(err.contains("at least one vertex layout"), "{err}");
+
+    // W1 refusal: missing @vertex entry point.
+    let no_vertex = RenderShaderDecl {
+        wgsl: "@fragment fn fs_main() -> @location(0) vec4f { return vec4f(1.0); }".into(),
+        ..valid_decl.clone()
+    };
+    let err = add_render_keys(&mut table, "test", &[no_vertex])
+        .expect_err("render shader without @vertex must be refused");
+    assert!(err.contains("@vertex"), "{err}");
+
+    // Standalone capture_render_decls path.
+    let captured_standalone =
+        capture_render_decls("standalone-render", std::slice::from_ref(&valid_decl))
+            .expect("capture_render_decls succeeds");
+    assert_eq!(captured_standalone.modules.len(), 1);
+    assert_eq!(captured_standalone.modules[0].layouts, vec![layout.clone()]);
+    assert!(captured_standalone.table.0.contains_key(&Selection {
+        name: "test-render-decl".into(),
+        words: vec![7],
+    }));
+
+    // Full BakeSpec::render_shaders -> expected_table -> bake_spec -> verify_bundle path.
+    let mut with_render = drift_spec();
+    with_render.render_shaders = Some(|_| {
+        vec![RenderShaderDecl {
+            name: "drift-extra-render".into(),
+            words: vec![3],
+            wgsl: SIMPLE_RENDER_WGSL.into(),
+            layouts: vec![vec![VertexLayout {
+                stride: 12,
+                step: VertexStep::Vertex,
+                attributes: vec![VertexAttribute {
+                    location: 0,
+                    offset: 0,
+                    format: VertexFormat::Float32x3,
+                }],
+            }]],
+        }]
+    });
+    let expected = expected_table(&with_render, TargetKind::Vulkan).expect("expected table");
+    assert!(expected.0.contains_key(&Selection {
+        name: "drift-extra-render".into(),
+        words: vec![3],
+    }));
+    #[cfg(target_os = "macos")]
+    {
+        let metal = bake_spec(&with_render, TargetKind::MetalMacOs)
+            .expect("Metal bake_spec with render_shaders");
+        assert!(metal.key_rows >= expected.0.len());
+        let verified = verify_bundle(&with_render, &metal.bundle, TargetKind::MetalMacOs)
+            .expect("verify_bundle succeeds for Metal bundle with render_shaders");
+        assert_eq!(verified.bundle_sha256, metal.bundle_sha256);
+    }
+    if open_pinned_spirv_validator().is_ok() {
+        let report =
+            bake_spec(&with_render, TargetKind::Vulkan).expect("bake_spec with render_shaders");
+        assert!(report.key_rows >= expected.0.len());
+        let verified = verify_bundle(&with_render, &report.bundle, TargetKind::Vulkan)
+            .expect("verify_bundle succeeds for Vulkan bundle with render_shaders");
+        assert_eq!(verified.bundle_sha256, report.bundle_sha256);
     }
 }

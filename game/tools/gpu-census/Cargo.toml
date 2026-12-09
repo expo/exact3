@@ -18,6 +18,9 @@ exact-game-tiles = { path = "../../tiles" }
 exact-game-3d = { path = "../../3d" }
 exact-game-post = { path = "../../post" }
 exact-game-mesh = { path = "../../mesh" }
+exact-game-sky = { path = "../../sky" }
+exact-game-terrain = { path = "../../terrain" }
+exact-game-foliage = { path = "../../foliage" }
 exact-game-fx = { path = "../../fx" }
 exact-game-asset = { path = "../../asset" }
 exact-game-asset-bake = { path = "../../asset-bake" }

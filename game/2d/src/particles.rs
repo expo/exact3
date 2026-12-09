@@ -2,6 +2,7 @@
 use super::*;
 #[path = "particle_report.rs"]
 mod report;
+#[cfg(not(exact_baked_shaders))]
 use exact_game_core::data::Replaced;
 use exact_game_core::{Tick, ViewId};
 use exact_game_fx::{Content, Definition, Emit, Generation, Ring, Table};
@@ -277,6 +278,7 @@ impl<const HISTORY: bool, const REGIONS: bool, const REPORT: bool, const FILES: 
             )
         }));
     }
+    #[cfg(not(exact_baked_shaders))]
     fn patch_shader(&self, wgsl: String, faults: u32) -> String {
         let mut source = self.other.patch_shader(wgsl, faults);
         source.push_str(exact_game_fx::LOCAL_WGSL);
@@ -564,11 +566,14 @@ impl<const HISTORY: bool, const REGIONS: bool, const REPORT: bool, const FILES: 
 }
 
 // The kept-atlas rewrite consumes the spaces in this sampling expression.
+#[cfg(not(exact_baked_shaders))]
 const PICTURE: &str = "fn particle_picture(in:VertexOut)->vec4f{return textureSampleLevel(sprite_atlas, sprite_sampler, in.uv_or_local, 0.0)*in.colour;}";
+#[cfg(not(exact_baked_shaders))]
 const SHADER: &str = {
     const TEXT: ([u8; SOURCE.len()], usize) = exact_game_fx::minify::compact(SOURCE, false);
     exact_game_fx::minify::text(&TEXT)
 };
+#[cfg(not(exact_baked_shaders))]
 const SOURCE: &str = r#"
 fn fx_word(base: u32, offset: u32) -> u32 {
     let p = payloads_2d[base + offset / 12u];

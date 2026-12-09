@@ -40,7 +40,8 @@ where
         let Some(session) = self.session.as_ref() else {
             return Verdict::Dropped;
         };
-        let Some(target_id) = session.shown_target(&self.numbers, target.node, target.generation)
+        let Some(target_id) =
+            session.shown_target(&self.view.numbers, target.node, target.generation)
         else {
             return Verdict::Dropped;
         };
@@ -58,6 +59,7 @@ where
             return Verdict::Dropped;
         };
         if !self
+            .view
             .sites
             .site(session.core(), target_id)
             .is_some_and(|(_, site)| site.node_type == NodeType::List as u8)
@@ -124,18 +126,18 @@ where
             Value::record(vec![Value::str(&p.from_list_id), Value::str(&p.to_list_id)]);
         let sample = {
             #[cfg(not(exact_core_no_std))]
-            let cached = self.clock_arm.turn_sample;
+            let cached = self.timing.arm.turn_sample;
             #[cfg(exact_core_no_std)]
             let cached = None;
-            cached.or_else(|| self.clock.as_mut().map(|clock| clock()))
+            cached.or_else(|| self.timing.clock.as_mut().map(|clock| clock()))
         };
         let changed = match session
             .dispatch_reorder_drop(target_id, item_val, before_val, record_val, sample)
         {
             Ok(changed) => changed,
             Err(error) => {
-                self.refused.push((
-                    self.forgotten + self.turns.len() as u64,
+                self.log.refused.push((
+                    self.log.forgotten + self.log.turns.len() as u64,
                     refusal::Reason::Action(ActionRefusal::new(
                         session.handler(target_id, exact_plan::EventKind::Reorderdrop),
                         error,
@@ -156,20 +158,18 @@ where
                 routing::reproject::<DATA, ROUTES, SELECT>(
                     &self.plan,
                     session,
-                    self.viewport,
-                    self.dual_screen,
-                    self.hinge,
+                    self.window.split_geometry(),
                     &mut self.url,
-                    &mut self.entries,
-                    &self.covered,
+                    &mut self.view.entries,
+                    &self.view.covered,
                 );
-                self.publication.changed(true);
+                self.view.status.changed(true);
                 did_route_change = true;
             }
         }
         let (did_reset, opened_windows) =
-            Self::collect_window_commit(session, self.webpage_origin.as_deref());
-        self.publication.changed(false);
+            Self::collect_window_commit(session, self.window.webpage_origin.as_deref());
+        self.view.status.changed(false);
         self.apply_window_commit(did_route_change, did_reset, opened_windows);
         Verdict::Accepted
     }
@@ -190,6 +190,7 @@ where
             };
             let slot = row.id;
             if self
+                .view
                 .sites
                 .site(session.core(), slot)
                 .is_some_and(|(_, site)| site.node_type == NodeType::List as u8)

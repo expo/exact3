@@ -12,11 +12,11 @@ mod order;
 use order::{Running, Waiting};
 mod worker;
 use crate::envelope;
-use exact_plan::{Plan, Value};
-use exact_runner::{
+use exact_data_seam::{
     Answer, DataError, DataSource, Dispatch, InFlight, Interrupt, Outcome, Placement, Reply,
     Request, Store, Target, Work,
 };
+use exact_plan::{Plan, Value};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Sender};
@@ -33,7 +33,7 @@ pub type Obtain<D> = Box<dyn FnOnce() -> Result<D, DataError> + Send + 'static>;
 /// `Value` is not `Send`, so arguments cross as their canonical bytes.
 enum Job {
     Answer {
-        instance: Option<exact_runner::ModuleInstance>,
+        instance: Option<exact_data_seam::ModuleInstance>,
         target: Option<Target>,
         source: String,
         args: Vec<Vec<u8>>,
@@ -43,7 +43,7 @@ enum Job {
         reply: Reply,
     },
     Resume {
-        instance: Option<exact_runner::ModuleInstance>,
+        instance: Option<exact_data_seam::ModuleInstance>,
         fetch: Option<u64>,
         continuation: Option<u64>,
         target: Option<Target>,
@@ -155,7 +155,7 @@ fn publish_aborts(
 }
 
 struct RetirementWake {
-    instance: Option<exact_runner::ModuleInstance>,
+    instance: Option<exact_data_seam::ModuleInstance>,
     wake: Arc<Mutex<Option<AbortWake>>>,
 }
 
@@ -186,13 +186,13 @@ fn decode_args(args: &[Vec<u8>]) -> Result<Vec<Value>, DataError> {
 /// A call recorded at `answer` or `parse`, dispatched later.
 enum Recorded {
     Answer {
-        instance: Option<exact_runner::ModuleInstance>,
+        instance: Option<exact_data_seam::ModuleInstance>,
         target: Option<Target>,
         source: String,
         args: Vec<Value>,
     },
     Resume {
-        instance: Option<exact_runner::ModuleInstance>,
+        instance: Option<exact_data_seam::ModuleInstance>,
         fetch: Option<u64>,
         continuation: Option<u64>,
         target: Option<Target>,
@@ -258,20 +258,20 @@ pub struct Placed<D> {
     /// The source (`Main`), the template (`Worker`, built there), or nothing
     /// once moved to its owner (`Worker`, moved there).
     inner: Option<D>,
-    identity: Option<exact_runner::ModuleIdentity>,
-    generation: Option<exact_runner::ModuleInstance>,
+    identity: Option<exact_data_seam::ModuleIdentity>,
+    generation: Option<exact_data_seam::ModuleInstance>,
     placement: Placement,
     spawn: Spawn<D>,
     app_id: String,
     grants: String,
-    preloads: Vec<exact_runner::request::Preload>,
-    launch: Option<exact_runner::request::Launch>,
+    preloads: Vec<exact_data_seam::request::Preload>,
+    launch: Option<exact_data_seam::request::Launch>,
     revision: Option<String>,
     /// Taken at construction: a moved source's handle still reaches it on its
     /// owner, and a built instance shares its template's.
     interrupt: Option<Interrupt>,
     /// Taken at construction too: the instance on the owner fills it.
-    native: Option<exact_runner::Native>,
+    native: Option<exact_data_seam::Native>,
     /// The Canvas 2D roster, read at construction (LLP 1056 D1).
     canvas_surfaces: Vec<(String, usize)>,
     owner: Option<Arc<Mutex<OwnerQueue>>>,
@@ -405,10 +405,10 @@ impl<D: DataSource + 'static> Placed<D> {
     }
 }
 
-impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
+impl<D: DataSource + 'static> exact_data_seam::DataSourceWrapper for Placed<D> {
     fn prepare_snapshot(
         &mut self,
-        module: Option<exact_runner::SnapshotModule<'_>>,
+        module: Option<exact_data_seam::SnapshotModule<'_>>,
         deadline: std::time::Instant,
     ) -> Result<(), DataError> {
         self.here()?.prepare_snapshot(module, deadline)?;
@@ -488,7 +488,7 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
             .ok_or_else(|| unavailable("the tool has no reply in flight"))
     }
 
-    fn module_identity(&self, source: &str) -> Option<exact_runner::ModuleIdentity> {
+    fn module_identity(&self, source: &str) -> Option<exact_data_seam::ModuleIdentity> {
         if self.inline() {
             self.inner.as_ref()?.module_identity(source)
         } else {
@@ -518,10 +518,10 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
         &self.app_id
     }
 
-    fn launch(&self) -> Option<exact_runner::request::Launch> {
+    fn launch(&self) -> Option<exact_data_seam::request::Launch> {
         self.launch.clone()
     }
-    fn preloads(&self) -> &[exact_runner::request::Preload] {
+    fn preloads(&self) -> &[exact_data_seam::request::Preload] {
         &self.preloads
     }
 
@@ -537,7 +537,7 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
         self.interrupt.clone()
     }
 
-    fn native(&self) -> Option<exact_runner::Native> {
+    fn native(&self) -> Option<exact_data_seam::Native> {
         self.native.clone()
     }
 
@@ -558,9 +558,9 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
         &mut self,
         surface: &str,
         args: &[Value],
-        ctx: &exact_runner::exact_canvas::Context2d,
-        frame: &exact_runner::exact_canvas::Frame,
-    ) -> Result<bool, exact_runner::exact_canvas::DrawError> {
+        ctx: &exact_data_seam::exact_canvas::Context2d,
+        frame: &exact_data_seam::exact_canvas::Frame,
+    ) -> Result<bool, exact_data_seam::exact_canvas::DrawError> {
         match (&self.owner, self.inner.as_mut()) {
             (None, Some(inner)) => inner.draw_2d(surface, args, ctx, frame),
             _ => Err("a worker-placed module does not draw Canvas 2D yet".into()),
@@ -569,12 +569,12 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
 
     fn draw(
         &mut self,
-        request: &exact_runner::DrawRequest<'_>,
-        ctx: &exact_runner::exact_canvas::Context2d,
-    ) -> exact_runner::Drawn {
+        request: &exact_data_seam::DrawRequest<'_>,
+        ctx: &exact_data_seam::exact_canvas::Context2d,
+    ) -> exact_data_seam::Drawn {
         match (&self.owner, self.inner.as_mut()) {
             (None, Some(inner)) => inner.draw(request, ctx),
-            _ => exact_runner::Drawn::Now(exact_runner::DrawReply {
+            _ => exact_data_seam::Drawn::Now(exact_data_seam::DrawReply {
                 error: Some("a worker-placed module does not draw Canvas 2D yet".into()),
                 ..Default::default()
             }),
@@ -617,7 +617,7 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
 
     fn configure_secrets(
         &mut self,
-        secrets: std::sync::Arc<dyn exact_runner::SharedSecrets>,
+        secrets: std::sync::Arc<dyn exact_data_seam::SharedSecrets>,
     ) -> Result<(), DataError> {
         self.here()?.configure_secrets(secrets)
     }
@@ -715,8 +715,8 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
         source: &str,
         args: &[Value],
         answer: &Value,
-        writes: &[exact_runner::Write<'_>],
-    ) -> Result<Option<exact_runner::Overlaid>, DataError> {
+        writes: &[exact_data_seam::Write<'_>],
+    ) -> Result<Option<exact_data_seam::Overlaid>, DataError> {
         if self.inline() {
             return self.here()?.overlay(source, args, answer, writes);
         }
@@ -770,7 +770,7 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
     /// on the owner ends there; the runner drops its reply. The source hears
     /// the same, in turn order on its owner, where it has no call yet for a
     /// key whose recorded call hasn't been dispatched.
-    fn forgotten(&mut self, store: &exact_runner::Store, in_flight: &[InFlight<'_>]) {
+    fn forgotten(&mut self, store: &exact_data_seam::Store, in_flight: &[InFlight<'_>]) {
         let tokens: HashSet<u64> = in_flight.iter().filter_map(|f| f.continuation).collect();
         let live: HashMap<Key, Option<u64>> = in_flight
             .iter()
@@ -1157,7 +1157,7 @@ impl<D: DataSource + 'static> exact_runner::DataSourceWrapper for Placed<D> {
         self.here()?.module_landed(store, token, outcome)
     }
 
-    fn background_state(&self) -> Option<exact_runner::BackgroundState> {
+    fn background_state(&self) -> Option<exact_data_seam::BackgroundState> {
         match self.inner.as_ref() {
             Some(inner) if self.owner.is_none() => inner.background_state(),
             _ => None,

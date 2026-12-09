@@ -6,5 +6,5 @@ license.workspace = true
 publish = false
 
 [dependencies]
+exact-data-seam = { path = "../../data/seam" }
 exact-plan = { path = "../../plan" }
-exact-runner = { path = "../../runner" }

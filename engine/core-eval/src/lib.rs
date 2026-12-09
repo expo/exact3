@@ -24,15 +24,20 @@ mod expressions;
 mod native_props;
 mod record;
 pub use record::untyped;
-/// The `en-US` formatters, one source with the current engine's linked `format` module.
+/// The `en-US` and localized formatters, owned by `exact-core-eval`.
 #[allow(dead_code)]
-#[path = "../../../runner/src/format/mod.rs"]
-mod format;
-#[path = "../../../runner/src/lists.rs"]
-mod lists;
+pub mod format;
+pub use format::formatting;
+pub mod lists;
 pub use exact_core_route as routes;
-#[path = "../../../runner/src/strings.rs"]
-mod strings;
+pub mod strings;
+
+/// Format a number as JavaScript's `String(n)` (ECMA-262 §6.1.6.1.20).
+pub fn format_number(n: f64) -> String {
+    let mut s = String::new();
+    exact_num::push_js(n, &mut s);
+    s
+}
 use exact_plan::{bytes::Reader, Opcode, Operand, Plan, SlotsId, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -906,6 +911,22 @@ pub fn linked_body(bytes: &[u8]) -> Result<String, String> {
 /// and exact UTF-16/UTF-8 strings. Returns `None` on mismatched value kinds.
 pub fn equal(a: &Value, b: &Value) -> Option<bool> {
     expressions::compare(a, b, false)
+}
+
+/// Whether `a` and `b` are the same object: equal scalars (numbers by bits),
+/// or one shared allocation (O(1)).
+pub fn same(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(a), Value::Number(b)) => a.to_bits() == b.to_bits(),
+        (Value::Bool(a), Value::Bool(b)) => a == b,
+        (Value::Unit, Value::Unit) | (Value::Option(None), Value::Option(None)) => true,
+        (exact_plan::str_value!(), _) => Value::same_str(a, b),
+        (Value::List(a), Value::List(b)) | (Value::Record(a), Value::Record(b)) => {
+            exact_plan::Items::ptr_eq(a, b)
+        }
+        (Value::Option(Some(a)), Value::Option(Some(b))) => alloc::rc::Rc::ptr_eq(a, b),
+        _ => false,
+    }
 }
 
 /// Substitution preserves the sign of zero, including within records and lists.

@@ -4,8 +4,8 @@
 
 use super::{type_code, type_json, Em};
 use crate::code::{self, Frame, Scope};
+use exact_plan::bytecode::instructions;
 use exact_plan::{Opcode, Plan, RegionKind, RegionsRow, Stdlib};
-use exact_runner::vm::instructions;
 use std::fmt::Write as _;
 
 impl Em<'_> {

@@ -42,6 +42,7 @@ mod viewport;
 pub use viewport::ViewportUnit;
 pub mod cells;
 mod color_parse;
+pub mod css;
 mod features;
 pub mod metrics;
 pub mod profiled;

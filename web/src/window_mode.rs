@@ -215,7 +215,7 @@ pub(crate) fn bare(plan: &Plan) -> Option<u32> {
     {
         return None;
     }
-    let ops: Vec<_> = exact_runner::vm::instructions(plan.code(plan.action(h.action).body))
+    let ops: Vec<_> = exact_plan::bytecode::instructions(plan.code(plan.action(h.action).body))
         .map(Result::unwrap)
         .filter(|i| i.op != Return)
         .map(|i| (i.op, i.args))

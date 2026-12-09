@@ -35,7 +35,7 @@ fn name_guard(plan: &Plan, code: Code, scope: &Scope, visit: RegionsId) -> Optio
         BindLocal, Bool, DropLocal, Eq, Field, Jump, JumpIfFalse, LoadItem, LoadLocal, Ne, Not,
         Pop, Return, Str,
     };
-    let mut ops = vm::instructions(plan.code(code)).map(Result::unwrap);
+    let mut ops = exact_plan::bytecode::instructions(plan.code(code)).map(Result::unwrap);
     let mut depth = None;
     while let Some(op) = ops.next() {
         match op.op {
@@ -122,7 +122,7 @@ fn visit_answer(
 
 fn visit_name(plan: &Plan, code: Code, scope: &Scope, visit: RegionsId) -> Option<(u64, String)> {
     use Opcode::{Eq, Field, LoadItem, Return, Str};
-    let ops = exact_runner::vm::instructions(plan.code(code))
+    let ops = exact_plan::bytecode::instructions(plan.code(code))
         .map(Result::unwrap)
         .map(|i| (i.op, i.args[0]))
         .collect::<Vec<_>>();
@@ -144,7 +144,7 @@ fn visit_name(plan: &Plan, code: Code, scope: &Scope, visit: RegionsId) -> Optio
 // A guard with no members still runs in the existing walk. Ignore its inputs
 // only when evaluating it cannot refuse or register a local owner.
 fn simple_guard(plan: &Plan, code: Code) -> bool {
-    exact_runner::vm::instructions(plan.code(code)).all(|i| {
+    exact_plan::bytecode::instructions(plan.code(code)).all(|i| {
         let i = i.unwrap();
         match i.op {
             Opcode::LoadSlot => plan.slots[i.args[0] as usize].owner.is_none(),

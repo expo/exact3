@@ -47,39 +47,7 @@ use exact_plan::Value;
 use serde_json::json;
 use std::collections::BTreeMap;
 
-/// Who a call comes from (LLP 1133.002 D12), least privileged first.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub enum CallOrigin {
-    /// The device: an event a package emitted (LLP 1133.004 D6).
-    Device,
-    /// A background wake (LLP 1133.017 D5).
-    Wake,
-    /// A tool invocation (LLP 1111).
-    Tool,
-    /// A notification's background action the person chose (LLP 1133.004
-    /// stage 2): the person's act for that one
-    /// declared action, run with no view. It may call a name held to the
-    /// app (`"origin": "app"`) that shows nothing; it opens no UI, so a
-    /// prompt, a presence check, a name only the foreground may call and
-    /// the host commands a wake may not run are refused, as for a wake.
-    Action,
-    /// A person's input, or the app's own code in a foreground session.
-    #[default]
-    App,
-}
-
-impl CallOrigin {
-    /// Its word in the journal, a ticket and `state.extensions`.
-    pub fn word(self) -> &'static str {
-        match self {
-            CallOrigin::Device => "device",
-            CallOrigin::Wake => "wake",
-            CallOrigin::Tool => "tool",
-            CallOrigin::Action => "action",
-            CallOrigin::App => "app",
-        }
-    }
-}
+pub use exact_data_seam::CallOrigin;
 
 /// A set of origins: every cause a commit or a request has (LLP 1133.035
 /// D16 item 6). A request that a later commit keeps with newer arguments

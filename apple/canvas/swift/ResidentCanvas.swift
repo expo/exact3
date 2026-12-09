@@ -1,27 +1,27 @@
 import UIKit
 
 #if CANVAS_FIELD_EVENTS
-let exact_session_press = exact_canvas_post_press
-let exact_session_text = exact_canvas_post_text
+  let exact_session_press = exact_canvas_post_press
+  let exact_session_text = exact_canvas_post_text
 #endif
 
 private final class CanvasWake {
-    let source = DispatchSource.makeUserDataAddSource(queue: .main)
+  let source = DispatchSource.makeUserDataAddSource(queue: .main)
 
-    init(_ host: SessionView) {
-        source.setEventHandler { [weak host] in
-            guard let host else { return }
-            host.take()
-#if RESIDENT && IMAGES
-            if host.presentationIsSettled {
-                host.afterPresentation?()
-            }
-#endif
+  init(_ host: SessionView) {
+    source.setEventHandler { [weak host] in
+      guard let host else { return }
+      host.take()
+      #if RESIDENT && IMAGES
+        if host.presentationIsSettled {
+          host.afterPresentation?()
         }
-        source.resume()
+      #endif
     }
+    source.resume()
+  }
 
-    deinit { source.cancel() }
+  deinit { source.cancel() }
 }
 
 extension SessionView {
@@ -79,105 +79,117 @@ extension SessionView {
 }
 
 func settleCanvasPublication(
-    _ session: UnsafeMutableRawPointer,
-    _ publication: UnsafePointer<ExactSceneAcknowledgement>,
-    refused: Bool
+  _ session: UnsafeMutableRawPointer,
+  _ publication: UnsafePointer<ExactSceneAcknowledgement>,
+  refused: Bool
 ) -> Bool {
-    exact_canvas_settle(session, publication, refused)
+  exact_canvas_settle(session, publication, refused)
 }
 
 final class SceneCanvas: UIView {
-    var drawerFailure: String?
+  var drawerFailure: String?
 
-    lazy var drawing: CanvasView = {
-        let view = CanvasView(frame: .zero)
-        view.isUserInteractionEnabled = false
-        view.isAccessibilityElement = false
-        view.layer.zPosition = -.greatestFiniteMagnitude
-        addSubview(view)
-        return view
-    }()
+  lazy var drawing: CanvasView = {
+    precondition(exact_snapshot_admits_canvas())
+    let view = CanvasView(frame: .zero)
+    view.isUserInteractionEnabled = false
+    view.isAccessibilityElement = false
+    view.layer.zPosition = -.greatestFiniteMagnitude
+    addSubview(view)
+    return view
+  }()
 
 }
 
 final class CanvasFrame {
-    private let raw: UnsafeMutableRawPointer
-    let scene: UnsafeMutableRawPointer
-    private let count: Int
-    let drawingOnly: Bool
+  private let raw: UnsafeMutableRawPointer
+  let scene: UnsafeMutableRawPointer
+  private let count: Int
+  let drawingOnly: Bool
 
-    init(_ raw: UnsafeMutableRawPointer) {
-        self.raw = raw
-        var count = 0, drawingOnly = false
-        scene = UnsafeMutableRawPointer(mutating: exact_canvas_scene(raw, &count, &drawingOnly))
-        self.drawingOnly = drawingOnly
-        self.count = count
+  init(_ raw: UnsafeMutableRawPointer) {
+    self.raw = raw
+    var count = 0
+    var drawingOnly = false
+    scene = UnsafeMutableRawPointer(mutating: exact_canvas_scene(raw, &count, &drawingOnly))
+    self.drawingOnly = drawingOnly
+    self.count = count
+  }
+
+  deinit { exact_canvas_free(raw) }
+
+  func present(_ host: SessionView, revision: UInt64) {
+    guard let snapshot = host.snapshot, snapshot.header.revision == revision else { return }
+    #if CANVAS_DEVELOPMENT && CANVAS_ACCEPTANCE
+      if count > 0 { host.canvasVisits += host.canvasPixels.excessViews() }
+    #endif
+    for index in 0..<count {
+      #if CANVAS_DEVELOPMENT
+        host.canvasVisits += 1
+      #endif
+      var row = ExactCanvasRow()
+      var count = 0
+      let commands = exact_canvas_row(raw, index, &row, &count)
+      guard snapshot.node(row.node)?.generation == row.generation,
+        let canvas = host.views[row.node] as? SceneCanvas
+      else { continue }
+      let failure = stringBytes { exact_canvas_row_error(raw, index, $0) }
+      canvas.drawing.budget = host.canvasBudget
+      let box = CGRect(
+        x: CGFloat(row.x), y: CGFloat(row.y), width: CGFloat(row.width), height: CGFloat(row.height)
+      )
+      #if CANVAS_DEVELOPMENT
+        let before = canvas.drawing.work
+      #endif
+      let backingFailure = canvas.drawing.present(
+        CanvasPublication(
+          box: box, revision: revision,
+          commands: UnsafeBufferPointer(start: commands, count: count).lazy.map(runtimeCommand),
+          scale: row.scale, reset: row.reset != 0))
+      if let backingFailure {
+        let message = "Canvas node \(row.node): \(backingFailure)"
+        canvas.drawerFailure = message
+        NSLog("Exact refused: %@", message)
+      } else {
+        canvas.drawerFailure = failure.isEmpty ? nil : failure
+      }
+      #if CANVAS_DEVELOPMENT
+        let after = canvas.drawing.work
+        host.canvasWork.draws += after.draws - before.draws
+        host.canvasWork.marks += after.marks - before.marks
+        host.canvasWork.commands += after.commands - before.commands
+        host.canvasWork.milliseconds += after.milliseconds - before.milliseconds
+      #endif
     }
-
-    deinit { exact_canvas_free(raw) }
-
-    func present(_ host: SessionView, revision: UInt64) {
-        guard let snapshot = host.snapshot, snapshot.header.revision == revision else { return }
-#if CANVAS_DEVELOPMENT && CANVAS_ACCEPTANCE
-        if count > 0 { host.canvasVisits += host.canvasPixels.excessViews() }
-#endif
-        for index in 0..<count {
-#if CANVAS_DEVELOPMENT
-            host.canvasVisits += 1
-#endif
-            var row = ExactCanvasRow(), count = 0
-            let commands = exact_canvas_row(raw, index, &row, &count)
-            guard snapshot.node(row.node)?.generation == row.generation,
-                  let canvas = host.views[row.node] as? SceneCanvas else { continue }
-            let failure = stringBytes { exact_canvas_row_error(raw, index, $0) }
-            canvas.drawing.budget = host.canvasBudget
-            let box = CGRect(x: CGFloat(row.x), y: CGFloat(row.y), width: CGFloat(row.width), height: CGFloat(row.height))
-#if CANVAS_DEVELOPMENT
-            let before = canvas.drawing.work
-#endif
-            let backingFailure = canvas.drawing.present(CanvasPublication(box: box, revision: revision,
-                commands: UnsafeBufferPointer(start: commands, count: count).lazy.map(runtimeCommand),
-                scale: row.scale, reset: row.reset != 0))
-            if let backingFailure {
-                let message = "Canvas node \(row.node): \(backingFailure)"
-                canvas.drawerFailure = message
-                NSLog("Exact refused: %@", message)
-            } else {
-                canvas.drawerFailure = failure.isEmpty ? nil : failure
-            }
-#if CANVAS_DEVELOPMENT
-            let after = canvas.drawing.work
-            host.canvasWork.draws += after.draws - before.draws
-            host.canvasWork.marks += after.marks - before.marks
-            host.canvasWork.commands += after.commands - before.commands
-            host.canvasWork.milliseconds += after.milliseconds - before.milliseconds
-#endif
-        }
-    }
+  }
 }
 
 private func runtimeCommand(_ command: ExactCanvasCommand) -> CanvasCommand {
-    let (a, b, c, d, x, y) = command.operands
-    let point = CGPoint(x: a, y: b)
-    let rect = CGRect(x: a, y: b, width: c, height: d)
-    switch command.op {
-    case ExactCanvasSetTransform: return .setTransform(CGAffineTransform(a: a, b: b, c: c, d: d, tx: x, ty: y))
-    case ExactCanvasFillColor: return .fillColor(CGColor(srgbRed: a / 255, green: b / 255, blue: c / 255, alpha: d))
-    case ExactCanvasStrokeColor: return .strokeColor(CGColor(srgbRed: a / 255, green: b / 255, blue: c / 255, alpha: d))
-    case ExactCanvasLineWidth: return .lineWidth(a)
-    case ExactCanvasBeginPath: return .beginPath
-    case ExactCanvasMoveTo: return .move(point)
-    case ExactCanvasLineTo: return .line(point)
-    case ExactCanvasQuadTo: return .quad(control: point, end: CGPoint(x: c, y: d))
-    case ExactCanvasCubicTo: return .cubic(first: point, second: CGPoint(x: c, y: d), end: CGPoint(x: x, y: y))
-    case ExactCanvasClosePath: return .closePath
-    case ExactCanvasFill: return .fill(a == 0 ? .winding : .evenOdd)
-    case ExactCanvasStroke: return .stroke
-    case ExactCanvasFillRect: return .fillRect(rect)
-    case ExactCanvasStrokeRect: return .strokeRect(rect)
-    case ExactCanvasClearRect: return .clearRect(rect)
-    default: preconditionFailure("replay only validated Canvas 2D commands")
-    }
+  let (a, b, c, d, x, y) = command.operands
+  let point = CGPoint(x: a, y: b)
+  let rect = CGRect(x: a, y: b, width: c, height: d)
+  switch command.op {
+  case ExactCanvasSetTransform:
+    return .setTransform(CGAffineTransform(a: a, b: b, c: c, d: d, tx: x, ty: y))
+  case ExactCanvasFillColor:
+    return .fillColor(CGColor(srgbRed: a / 255, green: b / 255, blue: c / 255, alpha: d))
+  case ExactCanvasStrokeColor:
+    return .strokeColor(CGColor(srgbRed: a / 255, green: b / 255, blue: c / 255, alpha: d))
+  case ExactCanvasLineWidth: return .lineWidth(a)
+  case ExactCanvasBeginPath: return .beginPath
+  case ExactCanvasMoveTo: return .move(point)
+  case ExactCanvasLineTo: return .line(point)
+  case ExactCanvasQuadTo: return .quad(control: point, end: CGPoint(x: c, y: d))
+  case ExactCanvasCubicTo:
+    return .cubic(first: point, second: CGPoint(x: c, y: d), end: CGPoint(x: x, y: y))
+  case ExactCanvasClosePath: return .closePath
+  case ExactCanvasFill: return .fill(a == 0 ? .winding : .evenOdd)
+  case ExactCanvasStroke: return .stroke
+  case ExactCanvasFillRect: return .fillRect(rect)
+  case ExactCanvasStrokeRect: return .strokeRect(rect)
+  case ExactCanvasClearRect: return .clearRect(rect)
+  default: preconditionFailure("replay only validated Canvas 2D commands")
+  }
 }
 
 // Without `delivery.json` the canvas reads its bundled plan; `Links.swift`'s hook outranks this.

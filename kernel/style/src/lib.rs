@@ -28,6 +28,7 @@ pub mod generated;
 pub mod gradient;
 pub mod position_try;
 pub mod ratio;
+pub mod row_json;
 pub mod style;
 pub mod svg;
 pub mod timeline;

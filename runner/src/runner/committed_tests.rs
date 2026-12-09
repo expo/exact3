@@ -318,12 +318,15 @@ impl DataSource for Collected {
         }
         vec![None; let_go.len()]
     }
-    fn origin_hooks() -> Option<OriginHooks<Self>> {
-        Some(OriginHooks::new(
+}
+
+impl Collected {
+    fn origin_hooks() -> OriginHooks<Self> {
+        OriginHooks::new(
             |source| source.1,
             |source| source.0.as_deref(),
             |source| source.0.as_deref_mut(),
-        ))
+        )
     }
 }
 
@@ -401,7 +404,19 @@ pub(super) fn collecting_from(
         persist: false,
     });
     let kernel = exact_kernel::Kernel::with_monospace();
-    let mut r = Runner::boot(plan, Collected::default(), kernel, Default::default(), "/").unwrap();
+    let selection =
+        RunnerSelection::from(RunnerLinks::ALL).with_origin_hooks(Some(Collected::origin_hooks()));
+    let mut r = Runner::boot_fresh_with_delivery_linked(
+        selection,
+        plan,
+        Collected::default(),
+        kernel,
+        Vec::new(),
+        Default::default(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
     let projected = declaration.projected_order().map(|(field, descending)| {
         let index = field.0 as usize - (declaration.key.0 as usize - key_index);
         (index, descending, &ProjectedOrderLinks::PROJECTED)
@@ -420,7 +435,13 @@ pub(super) fn collection(r: &mut Runner<Collected>) -> &mut OriginState {
 fn units<D: DataSource>(r: &Runner<D>) -> Vec<(String, usize)> {
     (r.plan.actions.iter().enumerate())
         .map(|(at, row)| {
-            let walked = Runner::action_units(&r.plan, &r.data, ActionsId(at as u32), row.body);
+            let walked = Runner::action_units(
+                &r.plan,
+                &r.data,
+                r.origin_hooks,
+                ActionsId(at as u32),
+                row.body,
+            );
             (r.plan.str(row.name).to_owned(), walked.count())
         })
         .collect()
@@ -483,7 +504,13 @@ fn every_unit<'a>(
     action: ActionsId,
     body: exact_plan::Code,
 ) -> Box<dyn Iterator<Item = &'a [u8]> + 'a> {
-    Box::new(Runner::action_units(plan, data, action, body))
+    Box::new(Runner::action_units(
+        plan,
+        data,
+        Some(Collected::origin_hooks()),
+        action,
+        body,
+    ))
 }
 
 /// The defect, kept as the seed: the body alone, which holds only the write marker.

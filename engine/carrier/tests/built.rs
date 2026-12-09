@@ -1,9 +1,9 @@
 //! The carrier built from Caltrain's data crate, as a session builds it: cold, then from its
 //! cache, and answering `defaultLocation` over the pipe. Hourly: the cold build compiles the
 //! runner.
+use exact_data_seam::Value;
 use exact_engine_api::Reply;
 use exact_engine_carrier::{built, Answered, Asked, Carrier, Heard};
-use exact_runner::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};

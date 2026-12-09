@@ -545,17 +545,60 @@ fn empty_values_and_id_exhaustion_refuse_without_partial_changes() {
 }
 
 // @ref LLP 1038 D9 — replay the existing expected values through the real VM.
-#[path = "../../runner/tests/it/support/router.rs"]
+#[path = "support_router.rs"]
 mod runner_plan;
 
-struct NoData;
-impl exact_runner::DataSource for NoData {
-    fn query(
+struct RouteVmScope<'a> {
+    nav_slot: exact_plan::SlotsId,
+    nav: exact_plan::Value,
+    params: Vec<exact_plan::Value>,
+    routes: &'a exact_core_route::Routes,
+    refusals: Vec<String>,
+}
+
+impl exact_core_eval::Scope for RouteVmScope<'_> {
+    fn slot(
         &mut self,
-        source: &str,
-        _: &[exact_plan::Value],
-    ) -> Result<exact_plan::Value, exact_runner::DataError> {
-        panic!("corpus has no source {source}")
+        slot: exact_plan::SlotsId,
+        pc: usize,
+    ) -> Result<exact_plan::Value, exact_core_eval::Trap> {
+        if slot == self.nav_slot {
+            Ok(self.nav.clone())
+        } else {
+            Err(exact_core_eval::Trap::Malformed { pc })
+        }
+    }
+    fn store(
+        &mut self,
+        slot: exact_plan::SlotsId,
+        value: exact_plan::Value,
+        pc: usize,
+    ) -> Result<(), exact_core_eval::Trap> {
+        if slot == self.nav_slot {
+            self.nav = value;
+            Ok(())
+        } else {
+            Err(exact_core_eval::Trap::Malformed { pc })
+        }
+    }
+    fn param(&self, index: u16, pc: usize) -> Result<exact_plan::Value, exact_core_eval::Trap> {
+        self.params
+            .get(index as usize)
+            .cloned()
+            .ok_or(exact_core_eval::Trap::BadParam { pc, index })
+    }
+    fn executable(&self, _: u32) -> Option<std::rc::Rc<[exact_core_eval::Step]>> {
+        None
+    }
+    fn cut(&self, _: Option<u32>) -> Option<u16> {
+        None
+    }
+    fn routes(&self) -> Option<&exact_core_route::Routes> {
+        Some(self.routes)
+    }
+    fn refuse(&mut self, intent: &str, message: &str) {
+        self.refusals
+            .push(format!("router {intent} refused: {message}"));
     }
 }
 
@@ -565,44 +608,57 @@ fn corpus_verb_sequences_through_the_runner() {
     let mut failures = Vec::new();
     for sequence in &c.sequences {
         let plan = runner_plan::plan(&c.tables[&sequence.table]);
-        let mut runner = None;
+        let nav_slot = plan.router.expect("router slot");
+        let routes = exact_core_route::Routes::new(&plan).unwrap();
+        let mut scope: Option<RouteVmScope<'_>> = None;
         for (i, step) in sequence.steps.iter().enumerate() {
             if step.verb == "launch" {
-                runner = Some(
-                    exact_runner::Runner::boot(
-                        plan.clone(),
-                        NoData,
-                        exact_kernel::Kernel::with_monospace(),
-                        Default::default(),
-                        step.arg.as_deref().unwrap(),
-                    )
-                    .unwrap(),
-                );
+                let url = step.arg.as_deref().unwrap();
+                let mut refusals = Vec::new();
+                let nav = routes.launch(url).unwrap();
+                if let Some(msg) = routes.launch_refusal() {
+                    refusals.push(format!("router launch refused: {msg}"));
+                }
+                scope = Some(RouteVmScope {
+                    nav_slot,
+                    nav,
+                    params: Vec::new(),
+                    routes: &routes,
+                    refusals,
+                });
             } else {
-                let args = step
+                let s = scope.as_mut().expect("launch first");
+                s.refusals.clear();
+                s.params = step
                     .arg
                     .as_deref()
                     .map(exact_plan::Value::str)
                     .into_iter()
                     .collect();
-                runner
-                    .as_mut()
-                    .expect("launch first")
-                    .act(&step.verb, args)
-                    .unwrap();
+                let action = plan
+                    .actions
+                    .iter()
+                    .find(|a| plan.str(a.name) == step.verb)
+                    .unwrap_or_else(|| panic!("action {}", step.verb));
+                let steps = exact_core_eval::lower(plan.code(action.body)).unwrap();
+                exact_core_eval::run(&steps, &plan, s).unwrap();
             }
-            let r = runner.as_ref().unwrap();
-            let value = r.carry().router.unwrap().1;
+            let s = scope.as_ref().unwrap();
+            let value = routes.router(&s.nav).unwrap();
             if value != step.expected {
                 failures.push(format!(
-                    "runner {} step {i}: {value:?} != {:?}",
+                    "vm {} step {i}: {value:?} != {:?}",
                     sequence.name, step.expected
                 ));
             }
             if let Some(refusal) = &step.refusal {
-                if !r.journal().any(|line| line.contains(&refusal.message)) {
+                if !s
+                    .refusals
+                    .iter()
+                    .any(|line| line.contains(&refusal.message))
+                {
                     failures.push(format!(
-                        "runner {} step {i}: missing refusal {refusal}",
+                        "vm {} step {i}: missing refusal {refusal}",
                         sequence.name
                     ));
                 }

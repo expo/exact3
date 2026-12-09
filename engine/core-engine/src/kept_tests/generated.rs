@@ -301,12 +301,12 @@ fn two_equal_edits_visit_only_their_runs() {
         };
         let plan = contract::compile(&source("0")).unwrap();
         let mut live = booted(&plan);
-        live.engine.check = Some((0, vec![]));
+        live.engine.tests.check = Some((0, vec![]));
         let before = live.engine.table_work().unwrap();
         assert!(live.apply(&Op::Type("go", "1".into())).contains("Accepted"));
         settle(&mut live).unwrap();
         let after = live.engine.table_work().unwrap();
-        let (checked, found) = live.engine.check.take().unwrap();
+        let (checked, found) = live.engine.tests.check.take().unwrap();
         assert!(found.is_empty(), "{found:#?}");
         assert_eq!(checked, 1, "one revision built from the delta");
         assert_eq!(after.whole_projections, before.whole_projections);

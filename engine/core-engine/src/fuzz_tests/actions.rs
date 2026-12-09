@@ -87,7 +87,7 @@ fn compare(
                 };
                 let node = find(&mut host, id);
                 let saved = matches!(action, Action::Bad).then(|| action_image(&host));
-                let before = host.engine.turns.len();
+                let before = host.engine.log.turns.len();
                 assert_eq!(host.engine.post(Event::Press { node }), Verdict::Queued);
                 if host.engine.run() != expected {
                     return Err(format!("step {i} {id}: verdict"));

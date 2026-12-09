@@ -700,7 +700,11 @@ impl CoreLayoutDriver {
         }
         if !matches!(
             kind,
-            LayoutKind::Button | LayoutKind::Svg | LayoutKind::WebView
+            LayoutKind::Button
+                | LayoutKind::Svg
+                | LayoutKind::WebView
+                | LayoutKind::Text
+                | LayoutKind::AbsentText
         ) {
             for caption in self.take_captions(slot) {
                 self.uncaption(caption, Some(key))?;
@@ -878,7 +882,9 @@ impl LayoutDriver for CoreLayoutDriver {
                     matches!(
                         p.kind,
                         LayoutKind::Button | LayoutKind::Svg | LayoutKind::WebView
-                    ) || p.is_caption
+                    ) || (matches!(p.kind, LayoutKind::Text | LayoutKind::AbsentText)
+                        && matches!(kind, LayoutKind::Text | LayoutKind::AbsentText))
+                        || p.is_caption
                 });
         let grid = !is_caption && self.keeps_line_lengths(kind);
         let core::task::Poll::Ready(text) =

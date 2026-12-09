@@ -35,6 +35,7 @@ bool exact_session_acknowledge(void *, const ExactSceneAcknowledgement *);
 void exact_session_keep_turns(void *);
 const uint8_t *exact_session_drive(void *, const uint8_t *, size_t, size_t *);
 void *exact_snapshot_create(void);
+bool exact_snapshot_admits_canvas(void);
 bool exact_snapshot_apply(void *, const void *);
 const ExactSceneHeader *exact_snapshot_header(const void *);
 const ExactSceneNode *exact_snapshot_node(const void *, uint32_t);

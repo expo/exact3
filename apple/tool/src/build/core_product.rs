@@ -46,6 +46,7 @@ pub(super) struct Selected {
     stress_lab: bool,
     images: bool,
     worlds: bool,
+    gestures: bool,
     links: Option<String>,
 }
 
@@ -146,6 +147,7 @@ impl Selected {
             stress_lab: own == Some(Own::Tier2),
             images: false,
             worlds: false,
+            gestures: false,
             links: None,
         }
     }
@@ -183,6 +185,13 @@ impl Selected {
         }
     }
 
+    /// Enables the `gestures` Cargo feature on a core/world/tier2 product archive
+    /// so `worlds` or `tier2` products that also declare `gesture="..."` never drop
+    /// `--cfg exact_apple_world` or `--cfg exact_tier2_text`.
+    pub(super) fn set_gestures(&mut self, gestures: bool) {
+        self.gestures = gestures;
+    }
+
     /// Whether the product is the pair's second link, which a device build observes.
     pub(super) fn observed(&self) -> bool {
         self.observed
@@ -202,14 +211,23 @@ impl Selected {
         }
     }
 
-    /// Extra Apple frameworks required by an opt-in product (`CoreText` for Tier-2 text).
-    pub(super) fn link_frameworks(&self, args: &mut Vec<String>) {
+    /// Extra Apple frameworks and link-time invariants required by an opt-in product
+    /// (`CoreText` for Tier-2 text; `_exact_snapshot_admits_canvas` for Canvas/World).
+    pub(super) fn link_frameworks(&self, canvas: bool, has_engine: bool, args: &mut Vec<String>) {
         if self.is_tier2() {
             args.extend(strings(&[
                 "-framework",
                 "CoreText",
                 "-framework",
                 "CoreFoundation",
+            ]));
+        }
+        if has_engine && (canvas || self.worlds) {
+            args.extend(strings(&[
+                "-Xlinker",
+                "-u",
+                "-Xlinker",
+                "_exact_snapshot_admits_canvas",
             ]));
         }
     }
@@ -299,6 +317,7 @@ impl Selected {
                 self.images,
                 self.worlds,
                 own == Own::Tier2,
+                self.gestures,
                 &self.links,
             ),
             None => Ok(prebuilt.join(format!(
@@ -391,6 +410,7 @@ fn recipe(
         images,
         false,
         tier2,
+        false,
         links,
     )
 }
@@ -405,6 +425,7 @@ fn recipe_with_options(
     images: bool,
     worlds: bool,
     tier2: bool,
+    gestures: bool,
     links: Option<&str>,
 ) -> Vec<String> {
     let (package, _) = package_for(piece).expect("admitted core product piece");
@@ -426,13 +447,24 @@ fn recipe_with_options(
         "--config",
         "toolchain/device/release.toml",
     ]);
+    let mut features = Vec::new();
     if tier2 {
-        let feature = if piece == "session" {
+        features.push(if piece == "session" {
             "tier2-text"
         } else {
             "exact-apple-session/tier2-text"
-        };
-        args.extend(strings(&["--features", feature]));
+        });
+    }
+    if gestures {
+        features.push(if piece == "session" {
+            "gestures"
+        } else {
+            "exact-apple-session/gestures"
+        });
+    }
+    if !features.is_empty() {
+        args.push("--features".into());
+        args.push(features.join(","));
     }
     let mut flags: Vec<&str> = Vec::new();
     if links.is_some() {
@@ -466,7 +498,13 @@ fn recipe_with_options(
     }
     if let Some(links) = links {
         flags.extend(["--cfg", SELECTS]);
-        if !development && !images && !worlds && !tier2 && catalogue == "rust" && piece == "session"
+        if !development
+            && !images
+            && !worlds
+            && !tier2
+            && !gestures
+            && catalogue == "rust"
+            && piece == "session"
         {
             flags.extend(["--cfg", NO_STD]);
         }
@@ -490,6 +528,7 @@ fn recipe_with_options(
 /// The session's archive for one product, built in the product's own directory: with
 /// `links`, the core selected for them; with none, the current engine, as the catalogue
 /// builds it.
+#[allow(clippy::too_many_arguments)]
 fn archive(
     out: &Path,
     options: Options,
@@ -497,10 +536,13 @@ fn archive(
     images: bool,
     worlds: bool,
     tier2: bool,
+    gestures: bool,
     links: &Option<String>,
 ) -> Result<PathBuf> {
     let (_, library) = admit(options.development, selected.0, selected.1)?;
-    let (cargo, args) = command_with_options(out, options, selected, images, worlds, tier2, links)?;
+    let (cargo, args) = command_with_options(
+        out, options, selected, images, worlds, tier2, gestures, links,
+    )?;
     let messages = catalogue::run_recipe_command(&root(), cargo, "cargo", &args)?;
     artifact_archive(&messages, library)
         .ok_or_else(|| Failure::Internal(format!("Cargo reported no {library} archive")))
@@ -513,9 +555,10 @@ pub(super) fn command(
     selected: (&str, &str),
     links: &Option<String>,
 ) -> Result<(std::process::Command, Vec<String>)> {
-    command_with_options(out, options, selected, false, false, false, links)
+    command_with_options(out, options, selected, false, false, false, false, links)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn command_with_options(
     out: &Path,
     options: Options,
@@ -523,6 +566,7 @@ fn command_with_options(
     images: bool,
     worlds: bool,
     tier2: bool,
+    gestures: bool,
     links: &Option<String>,
 ) -> Result<(std::process::Command, Vec<String>)> {
     admit(options.development, catalogue, piece)?;
@@ -549,6 +593,7 @@ fn command_with_options(
         images,
         worlds,
         tier2,
+        gestures,
         generated.as_deref(),
     );
     Ok((
@@ -716,6 +761,7 @@ mod tests {
                 stress_lab: false,
                 images: false,
                 worlds: false,
+                gestures: false,
                 links: None,
             };
             selected
@@ -837,5 +883,134 @@ mod tests {
         let every_other = Selected::of(&BuildAction::Link);
         assert_eq!(every_other.named(list()), list());
         assert!(!marks(&every_other));
+    }
+
+    /// Worlds combined with gestures or Tier-2 keep `--cfg exact_apple_world` (never
+    /// bypassed to a non-world archive) and require `_exact_snapshot_admits_canvas` at
+    /// link time while non-canvas products emit zero canvas linker flags (`P9`).
+    #[test]
+    fn worlds_with_gestures_preserve_world_cfg_and_canvas_link_guard() {
+        let world_gestures = recipe_with_options(
+            "out",
+            "aarch64-apple-ios",
+            false,
+            "rust-native",
+            "inputs",
+            false,
+            true,
+            false,
+            true,
+            Some("links.rs"),
+        );
+        assert!(
+            world_gestures
+                .iter()
+                .any(|a| a.contains("exact_apple_world")),
+            "{world_gestures:?}"
+        );
+        assert!(
+            world_gestures
+                .windows(2)
+                .any(|w| w[0] == "--features" && w[1] == "exact-apple-session/gestures"),
+            "{world_gestures:?}"
+        );
+        assert!(!world_gestures.iter().any(|a| a.contains(NO_STD)));
+
+        let world_tier2_gestures = recipe_with_options(
+            "out",
+            "aarch64-apple-ios",
+            false,
+            "rust-native",
+            "session",
+            false,
+            true,
+            true,
+            true,
+            Some("links.rs"),
+        );
+        assert!(
+            world_tier2_gestures
+                .iter()
+                .any(|a| a.contains("exact_apple_world") && a.contains(TIER2_TEXT)),
+            "{world_tier2_gestures:?}"
+        );
+        assert!(
+            world_tier2_gestures
+                .windows(2)
+                .any(|w| w[0] == "--features" && w[1] == "tier2-text,gestures"),
+            "{world_tier2_gestures:?}"
+        );
+
+        let mut hello_args = Vec::new();
+        Selected::of(&BuildAction::Link).link_frameworks(false, true, &mut hello_args);
+        assert!(
+            !hello_args.iter().any(|a| a.contains("admits_canvas")),
+            "{hello_args:?}"
+        );
+
+        let mut world_sel = Selected::of(&BuildAction::Link);
+        world_sel.set_worlds(true);
+        let mut world_args = Vec::new();
+        world_sel.link_frameworks(false, true, &mut world_args);
+        assert!(
+            world_args
+                .windows(2)
+                .any(|w| w[0] == "-u" && w[1] == "_exact_snapshot_admits_canvas")
+                || world_args
+                    .windows(4)
+                    .any(|w| w[1] == "-u" && w[3] == "_exact_snapshot_admits_canvas"),
+            "{world_args:?}"
+        );
+
+        // Seeded (W1): a Canvas/World executable missing `exact_snapshot_admits_canvas`
+        // must fail verification, and a non-canvas executable carrying it must fail too.
+        let seeded_missing = publication::verify_executable_markers(
+            "T _exact_snapshot_create\n",
+            b"",
+            publication::MarkerExpectations {
+                flavor: "release",
+                platform: "device",
+                development: false,
+                reference: false,
+                resident: false,
+                launch_marks: false,
+                notes_checks: false,
+                observed: false,
+                own_observed: false,
+                admits_canvas: true,
+                sites_symbol: "exact_session_development_sites",
+            },
+        );
+        assert!(
+            seeded_missing
+                .unwrap_err()
+                .to_string()
+                .contains("exact_snapshot_admits_canvas"),
+            "seeded non-canvas archive for a world build must be refused"
+        );
+        let seeded_leaked = publication::verify_executable_markers(
+            "T _exact_snapshot_admits_canvas\n",
+            b"",
+            publication::MarkerExpectations {
+                flavor: "release",
+                platform: "device",
+                development: false,
+                reference: false,
+                resident: false,
+                launch_marks: false,
+                notes_checks: false,
+                observed: false,
+                own_observed: false,
+                admits_canvas: false,
+                sites_symbol: "exact_session_development_sites",
+            },
+        );
+        assert!(
+            seeded_leaked
+                .unwrap_err()
+                .to_string()
+                .contains("exact_snapshot_admits_canvas"),
+            "non-canvas build must not carry exact_snapshot_admits_canvas"
+        );
     }
 }

@@ -206,16 +206,20 @@ version = "0.1.0"
 dependencies = [
  "caltrain-data",
  "contract",
- "exact-kernel",
+ "exact-core-engine",
+ "exact-core-plan",
+ "exact-data-seam",
+ "exact-engine-api",
+ "exact-engine-carrier",
  "exact-plan",
- "exact-runner",
+ "exact-scene",
 ]
 
 [[package]]
 name = "caltrain-data"
 version = "0.1.0"
 dependencies = [
- "exact-runner",
+ "exact-data-seam",
 ]
 
 [[package]]
@@ -340,6 +344,7 @@ dependencies = [
  "contract-types",
  "exact-core-eval",
  "exact-data",
+ "exact-data-seam",
  "exact-filesystem",
  "exact-forma",
  "exact-kernel",
@@ -347,6 +352,8 @@ dependencies = [
  "exact-motion",
  "exact-num",
  "exact-plan",
+ "exact-plan-analysis",
+ "exact-plan-kernel-helpers",
  "exact-runner",
  "glob",
  "libc",
@@ -397,9 +404,13 @@ dependencies = [
  "contract-lower",
  "contract-syntax",
  "contract-types",
+ "exact-core-eval",
+ "exact-data-seam",
  "exact-kernel",
  "exact-motion",
  "exact-plan",
+ "exact-plan-analysis",
+ "exact-plan-observe",
  "exact-runner",
  "serde_json",
  "sha2 0.10.9",
@@ -743,8 +754,8 @@ dependencies = [
 name = "duo-lab-data"
 version = "0.1.0"
 dependencies = [
+ "exact-data-seam",
  "exact-logic-abi",
- "exact-runner",
  "serde_json",
  "sha2 0.10.9",
 ]
@@ -1057,9 +1068,9 @@ dependencies = [
  "exact-engine-api",
  "exact-engine-origin",
  "exact-origin-start",
+ "exact-origin-state",
  "exact-partition-writer",
  "exact-plan",
- "exact-runner",
  "exact-scene",
  "exact-store-api",
  "exact-store-file-host",
@@ -1143,7 +1154,6 @@ dependencies = [
  "exact-op",
  "exact-partition-writer",
  "exact-plan",
- "exact-runner",
  "exact-scene",
  "exact-scene-images",
  "exact-schema",
@@ -1194,12 +1204,13 @@ dependencies = [
  "exact-auth-test-idp",
  "exact-collection-api",
  "exact-collection-door",
+ "exact-data-seam",
  "exact-engine-api",
  "exact-engine-origin",
  "exact-origin-start",
+ "exact-origin-state",
  "exact-partition-writer",
  "exact-plan",
- "exact-runner",
  "exact-secrets",
  "exact-store-api",
  "exact-store-file-host",
@@ -1262,7 +1273,7 @@ dependencies = [
 name = "exact-canvas-fixture"
 version = "0.1.0"
 dependencies = [
- "exact-runner",
+ "exact-data-seam",
 ]
 
 [[package]]
@@ -1461,8 +1472,9 @@ dependencies = [
  "exact-location",
  "exact-num",
  "exact-plan",
+ "exact-plan-kernel-helpers",
+ "exact-plan-observe",
  "exact-route",
- "exact-runner",
  "exact-scene",
  "exact-schema",
  "exact-textflow",
@@ -1615,11 +1627,11 @@ name = "exact-data"
 version = "0.1.0"
 dependencies = [
  "exact-data-crypto",
+ "exact-data-seam",
  "exact-fs",
  "exact-grants",
  "exact-kernel",
  "exact-plan",
- "exact-runner",
  "getrandom 0.3.4",
  "libc",
  "p256",
@@ -1641,6 +1653,18 @@ name = "exact-data-crypto"
 version = "0.1.0"
 dependencies = [
  "sha2 0.10.9",
+]
+
+[[package]]
+name = "exact-data-seam"
+version = "0.1.0"
+dependencies = [
+ "exact-canvas",
+ "exact-grants",
+ "exact-js-value",
+ "exact-num",
+ "exact-plan",
+ "serde_json",
 ]
 
 [[package]]
@@ -1693,7 +1717,6 @@ dependencies = [
  "exact-location",
  "exact-model",
  "exact-plan",
- "exact-runner",
  "exact-scene",
  "exact-scene-images",
  "exact-session",
@@ -1708,9 +1731,9 @@ name = "exact-engine-carrier"
 version = "0.1.0"
 dependencies = [
  "exact-canvas-fixture",
+ "exact-data-seam",
  "exact-engine-api",
  "exact-logic-abi",
- "exact-runner",
  "serde",
  "serde_json",
 ]
@@ -1721,10 +1744,10 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "exact-core-engine",
+ "exact-data-seam",
  "exact-engine-api",
  "exact-kernel",
  "exact-plan",
- "exact-runner",
  "exact-scene",
  "libc",
  "serde_json",
@@ -1745,7 +1768,6 @@ dependencies = [
  "exact-location",
  "exact-plan",
  "exact-route",
- "exact-runner",
  "exact-scene",
  "libc",
  "serde_json",
@@ -1797,11 +1819,12 @@ dependencies = [
  "exact-core-fetch",
  "exact-core-link",
  "exact-core-plan",
+ "exact-data-seam",
  "exact-engine-api",
  "exact-location",
+ "exact-origin-state",
  "exact-partition-writer",
  "exact-plan",
- "exact-runner",
  "exact-scene",
  "exact-store-api",
  "exact-store-memory",
@@ -1820,8 +1843,8 @@ dependencies = [
  "exact-core-plan",
  "exact-engine-api",
  "exact-engine-origin",
+ "exact-origin-state",
  "exact-plan",
- "exact-runner",
  "exact-style",
  "exact-style-api",
  "tempfile",
@@ -1916,9 +1939,14 @@ name = "exact-fixture-workload"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-core-engine",
+ "exact-core-plan",
+ "exact-data-seam",
+ "exact-engine-api",
+ "exact-engine-carrier",
  "exact-kernel",
  "exact-plan",
- "exact-runner",
+ "exact-scene",
  "serde_json",
  "toml 1.2.1+spec-1.1.0",
 ]
@@ -2316,6 +2344,7 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "exact-core-engine",
+ "exact-core-eval",
  "exact-core-link",
  "exact-core-plan",
  "exact-engine-api",
@@ -2326,7 +2355,6 @@ dependencies = [
  "exact-num",
  "exact-plan",
  "exact-route",
- "exact-runner",
  "toml 0.8.23",
 ]
 
@@ -2341,8 +2369,8 @@ dependencies = [
 name = "exact-logic-abi"
 version = "0.1.0"
 dependencies = [
+ "exact-data-seam",
  "exact-plan",
- "exact-runner",
 ]
 
 [[package]]
@@ -2491,12 +2519,21 @@ dependencies = [
  "exact-collection-door",
  "exact-engine-api",
  "exact-engine-origin",
+ "exact-origin-state",
  "exact-partition-writer",
  "exact-plan",
- "exact-runner",
  "exact-store-api",
  "exact-store-file-host",
  "tempfile",
+]
+
+[[package]]
+name = "exact-origin-state"
+version = "0.1.0"
+dependencies = [
+ "exact-core-eval",
+ "exact-num",
+ "exact-plan",
 ]
 
 [[package]]
@@ -2505,11 +2542,11 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "exact-core-engine",
+ "exact-core-route",
  "exact-engine-api",
  "exact-engine-slice",
  "exact-kernel",
  "exact-plan",
- "exact-runner",
  "exact-scene",
  "png",
  "serde_json",
@@ -2531,8 +2568,8 @@ dependencies = [
  "exact-collection-door",
  "exact-engine-api",
  "exact-engine-origin",
+ "exact-origin-state",
  "exact-plan",
- "exact-runner",
  "exact-store-api",
  "exact-store-faults",
  "exact-store-file-host",
@@ -2723,6 +2760,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-plan-analysis"
+version = "0.1.0"
+dependencies = [
+ "exact-data-seam",
+ "exact-js-value",
+ "exact-num",
+ "exact-plan",
+ "serde_json",
+]
+
+[[package]]
+name = "exact-plan-kernel-helpers"
+version = "0.1.0"
+dependencies = [
+ "exact-core-eval",
+ "exact-data-seam",
+ "exact-grants",
+ "exact-kernel",
+ "exact-motion",
+ "exact-num",
+ "exact-plan",
+ "exact-plan-analysis",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "exact-plan-observe"
+version = "0.1.0"
+dependencies = [
+ "exact-num",
+ "exact-plan",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "exact-raw-sqlite"
 version = "0.1.0"
 dependencies = [
@@ -2734,10 +2807,11 @@ dependencies = [
 name = "exact-route"
 version = "0.1.0"
 dependencies = [
+ "exact-core-eval",
+ "exact-core-route",
  "exact-kernel",
  "exact-location",
  "exact-plan",
- "exact-runner",
  "serde",
  "serde_json",
 ]
@@ -2752,14 +2826,21 @@ dependencies = [
  "contract-syntax",
  "contract-types",
  "exact-canvas",
+ "exact-core-eval",
+ "exact-data-seam",
  "exact-engine-cost",
+ "exact-forma",
  "exact-grants",
  "exact-js-value",
  "exact-kernel",
  "exact-model",
  "exact-motion",
  "exact-num",
+ "exact-origin-state",
  "exact-plan",
+ "exact-plan-analysis",
+ "exact-plan-kernel-helpers",
+ "exact-plan-observe",
  "exact-route",
  "exact-stdlib",
  "serde_json",
@@ -2778,7 +2859,6 @@ dependencies = [
  "exact-engine-slice",
  "exact-kernel",
  "exact-plan",
- "exact-runner",
  "exact-scene-focus",
  "exact-scene-images",
  "exact-schema",
@@ -2791,9 +2871,10 @@ name = "exact-scene-focus"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-core-engine",
+ "exact-engine-api",
  "exact-engine-host",
  "exact-kernel",
- "exact-runner",
  "exact-scene",
  "serde",
  "serde_json",
@@ -2866,8 +2947,8 @@ name = "exact-secrets"
 version = "0.1.0"
 dependencies = [
  "exact-data",
+ "exact-data-seam",
  "exact-grants",
- "exact-runner",
  "libc",
  "rustix",
  "serde",
@@ -2888,7 +2969,10 @@ dependencies = [
  "exact-collection-api",
  "exact-collection-door",
  "exact-core-engine",
+ "exact-core-eval",
  "exact-core-plan",
+ "exact-core-route",
+ "exact-data-seam",
  "exact-diag",
  "exact-engine-api",
  "exact-engine-carrier",
@@ -2903,7 +2987,7 @@ dependencies = [
  "exact-origin-start",
  "exact-partition-writer",
  "exact-plan",
- "exact-runner",
+ "exact-plan-observe",
  "exact-scene",
  "exact-session-api",
  "exact-session-host",
@@ -3006,7 +3090,9 @@ dependencies = [
  "exact-core-engine",
  "exact-core-link",
  "exact-core-plan",
+ "exact-core-route",
  "exact-data-actor-api",
+ "exact-data-seam",
  "exact-diag",
  "exact-engine-api",
  "exact-engine-carrier",
@@ -3014,8 +3100,8 @@ dependencies = [
  "exact-module-doubles",
  "exact-module-schema",
  "exact-plan",
+ "exact-plan-observe",
  "exact-route",
- "exact-runner",
  "exact-scene",
  "exact-schema",
  "exact-session",
@@ -3062,8 +3148,10 @@ dependencies = [
  "contract-types",
  "cssparser 0.37.0",
  "exact-core-engine",
+ "exact-core-eval",
  "exact-core-link",
  "exact-core-plan",
+ "exact-data-seam",
  "exact-delivery",
  "exact-diag",
  "exact-engine-api",
@@ -3076,6 +3164,9 @@ dependencies = [
  "exact-motion",
  "exact-op",
  "exact-plan",
+ "exact-plan-analysis",
+ "exact-plan-kernel-helpers",
+ "exact-plan-observe",
  "exact-route",
  "exact-runner",
  "exact-scene",
@@ -3252,7 +3343,6 @@ dependencies = [
  "exact-engine-api",
  "exact-kernel-style",
  "exact-plan",
- "exact-runner",
  "exact-style-api",
  "serde_json",
  "sha2 0.10.9",
@@ -3466,7 +3556,6 @@ dependencies = [
  "exact-engine-api",
  "exact-kernel",
  "exact-plan",
- "exact-runner",
  "exact-svg-parse",
  "serde",
  "serde_json",
@@ -3493,8 +3582,6 @@ dependencies = [
  "exact-motion",
  "exact-num",
  "exact-plan",
- "exact-route",
- "exact-runner",
  "serde_json",
 ]
 
@@ -3522,7 +3609,6 @@ version = "0.1.0"
 dependencies = [
  "exact-kernel",
  "exact-markdown",
- "exact-runner",
  "exact-web",
 ]
 
@@ -3531,10 +3617,15 @@ name = "exact-web-js"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-core-engine",
+ "exact-data-seam",
+ "exact-engine-api",
  "exact-kernel",
  "exact-motion",
+ "exact-origin-state",
  "exact-plan",
- "exact-runner",
+ "exact-plan-analysis",
+ "exact-plan-kernel-helpers",
  "exact-web",
  "exact-web-capabilities",
  "serde_json",
@@ -3828,8 +3919,8 @@ dependencies = [
 name = "hello-data"
 version = "0.1.0"
 dependencies = [
+ "exact-data-seam",
  "exact-plan",
- "exact-runner",
 ]
 
 [[package]]

@@ -5,8 +5,8 @@
 //! @ref LLP 1069.006 D1 (a request, answered with the callback URL) / D2
 //! (the callback is known before PAR)
 
-use exact_runner::auth::Session;
-use exact_runner::{DataError, Outcome, Request, Store};
+use exact_data_seam::auth::Session;
+use exact_data_seam::{DataError, Outcome, Request, Store};
 
 /// The request for `openAuthSession(url, {callback, state, ephemeral})`:
 /// return it as `Answer::Later`, and read the reply with [`reply`].
@@ -49,7 +49,7 @@ pub fn callback(store: &Store, grants: &str) -> Result<String, DataError> {
                 .into(),
         ));
     }
-    exact_runner::auth::carrier_callback(grants, None).ok_or_else(|| {
+    exact_data_seam::auth::carrier_callback(grants, None).ok_or_else(|| {
         DataError::Unavailable("authCallback: the grants name no auth.callback".into())
     })
 }
@@ -57,7 +57,7 @@ pub fn callback(store: &Store, grants: &str) -> Result<String, DataError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use exact_runner::Response;
+    use exact_data_seam::Response;
 
     #[test]
     fn the_request_and_its_reply() {

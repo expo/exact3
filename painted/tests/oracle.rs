@@ -353,12 +353,12 @@ fn notes_names_roles_order_and_bounds_have_goldens() {
     .unwrap();
     engine.open("/").unwrap();
     let mut applied = Snapshot::default();
-    let mut visits = r.take_router_change().unwrap().visits;
+    let mut visits = r.visits();
     reply(&mut r, "list", "notes.json");
     for (file, detail) in [("list", false), ("detail", true)] {
         if detail {
             press(&mut r, "row-2");
-            visits = r.take_router_change().unwrap().visits;
+            visits = r.visits();
             reply(&mut r, "detail", "note-2.json");
         }
         if detail {

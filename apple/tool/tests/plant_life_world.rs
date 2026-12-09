@@ -54,7 +54,20 @@ fn plant_life_builds_embedded_hud_with_metal_world_and_hello_links_zero_world() 
         "Plant Life must link Metal.framework: {plant_libs}"
     );
 
+    let plant_symbols = std::fs::read_to_string(plant.bundle.parent().unwrap().join("symbols.txt"))
+        .expect("read Plant Life symbols.txt");
+    assert!(
+        plant_symbols.contains("exact_snapshot_admits_canvas"),
+        "Plant Life must link exact_snapshot_admits_canvas"
+    );
+
     let hello = build::build_app_core(sim, "hello").expect("build apps/hello for iOS Simulator");
+    let hello_symbols = std::fs::read_to_string(hello.bundle.parent().unwrap().join("symbols.txt"))
+        .expect("read hello symbols.txt");
+    assert!(
+        !hello_symbols.contains("exact_snapshot_admits_canvas"),
+        "P9: apps/hello must not link exact_snapshot_admits_canvas"
+    );
     let hello_bin = hello.bundle.join("Hello");
     let hello_otool = Command::new("xcrun")
         .args(["otool", "-L", &hello_bin.display().to_string()])

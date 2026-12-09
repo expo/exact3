@@ -139,7 +139,7 @@ struct ShapeKey {
 
 // Literal projection cannot register a helper in the page being inspected.
 fn literal(plan: &Plan, code: exact_plan::Code) -> Option<Value> {
-    if !exact_runner::vm::is_literal(plan, plan.code(code)) {
+    if !exact_plan::bytecode::is_literal(plan, plan.code(code)) {
         return None;
     }
     serde_json::from_str(&crate::expr::expr(&Plan::new(plan), code).ok()?).ok()
@@ -212,7 +212,7 @@ fn column(plan: &Plan, census: &Census, id: usize) -> Option<Column> {
     }
     let binding = text_binding?;
     let expr = plan.binding(binding).expr;
-    let ops: Vec<_> = exact_runner::vm::instructions(plan.code(expr))
+    let ops: Vec<_> = exact_plan::bytecode::instructions(plan.code(expr))
         .collect::<Result<_, _>>()
         .ok()?;
     let stringify = match ops.as_slice() {
@@ -462,7 +462,7 @@ fn in_list(plan: &Plan, mut parent: Option<NodesId>, mut arm: Option<ArmsId>) ->
             let Some(router) = plan.router else {
                 return true;
             };
-            let ops: Vec<_> = exact_runner::vm::instructions(plan.code(region.subject))
+            let ops: Vec<_> = exact_plan::bytecode::instructions(plan.code(region.subject))
                 .map(Result::unwrap)
                 .collect();
             let [load, operation, ret] = ops.as_slice() else {

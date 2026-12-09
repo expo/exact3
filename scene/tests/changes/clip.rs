@@ -297,24 +297,43 @@ fn seeded_clip_readers_are_refused() {
 
 #[test]
 fn visible_scroll_without_clip_rect_hits_overflowing_child() {
-    use exact_kernel::{Kernel, Offer};
-    use exact_runner::Runner;
+    use exact_core_engine::{CoreEngine, HostInputs};
+    use exact_engine_api::{Engine, Measurement, Metrics, StyledPlatform, Viewport};
+    use exact_kernel::Offer;
+
+    struct Mono;
+    impl StyledPlatform for Mono {
+        fn measure(&self, r: &Measurement<'_>) -> Metrics {
+            let size = r.runs.first().map_or(16., |run| run.style.font_size);
+            Metrics::new(40., size * 1.25, size * 0.75)
+        }
+    }
 
     for (overflow, expected_hit) in [("visible", true), ("scroll", false)] {
         let source = format!(
             "component Open\n  action act\n    let x = 1\n  view\n    scroll width=100 height=50 overflow=\"{overflow}\" testId=\"scroller\"\n      button press=act width=200 height=100 flex-shrink=0 testId=\"wide\"\n        text \"Wide\"\n"
         );
         let plan = contract::compile(&source).unwrap();
-        let mut runner =
-            Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
-        for root in runner.roots() {
-            runner.kernel_mut().compute_layout(root, Offer::definite(300., 300.)).unwrap();
+        let mut engine = CoreEngine::new(
+            plan,
+            1,
+            HostInputs {
+                viewport: Viewport { width: 300., height: 300., font: 16. },
+                platform: Box::new(Mono),
+                column: exact_kernel::style::metrics::column(),
+            },
+        )
+        .unwrap();
+        engine.open("/").unwrap();
+        let mut kernel = engine.style_snapshot().unwrap().into_kernel();
+        for root in kernel.roots() {
+            kernel.compute_layout(root, Offer::definite(300., 300.)).unwrap();
         }
-        let kernel = runner.kernel();
         let scroller =
             kernel.node_by_key(kernel.find_first_by_test_id("scroller").unwrap()).unwrap().id;
         let button = kernel.node_by_key(kernel.find_first_by_test_id("wide").unwrap()).unwrap().id;
-        let rev = Producer::new(1, 1).unwrap().publish(kernel, &Facts::default()).unwrap().unwrap();
+        let rev =
+            Producer::new(1, 1).unwrap().publish(&kernel, &Facts::default()).unwrap().unwrap();
         let mut snapshot = Snapshot::default();
         snapshot.apply(&rev).unwrap();
 

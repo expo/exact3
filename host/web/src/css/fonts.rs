@@ -3,18 +3,67 @@ use super::{css_string, generic_stack, is_generic_family};
 
 /// A runtime list as safe CSS family members in authored fallback order.
 pub fn runtime_font_family(list: &str) -> String {
-    exact_runner::bridge::runtime_family_members(list)
+    runtime_family_members(list)
         .iter()
-        .map(|member| {
-            let lower = member.name.to_ascii_lowercase();
-            if !member.quoted && is_generic_family(&lower) {
+        .map(|(name, quoted)| {
+            let lower = name.to_ascii_lowercase();
+            if !quoted && is_generic_family(&lower) {
                 generic_stack(&lower).to_string()
             } else {
-                css_string(&member.name)
+                css_string(name)
             }
         })
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+fn runtime_family_members(list: &str) -> Vec<(String, bool)> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut quote = None;
+    let mut escaped = false;
+    for (i, c) in list.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if c == '\\' {
+            escaped = true;
+        } else if let Some(q) = quote {
+            if c == q {
+                quote = None;
+            }
+        } else if c == '\'' || c == '"' {
+            quote = Some(c);
+        } else if c == ',' {
+            out.push(&list[start..i]);
+            start = i + 1;
+        }
+    }
+    out.push(&list[start..]);
+    if quote.is_some() || escaped || out.len() > 64 {
+        return Vec::new();
+    }
+    out.into_iter()
+        .map(|part| {
+            let part = part.trim();
+            let quoted = part.len() >= 2
+                && ((part.starts_with('"') && part.ends_with('"'))
+                    || (part.starts_with('\'') && part.ends_with('\'')));
+            let name = if quoted {
+                &part[1..part.len() - 1]
+            } else if part.contains(['"', '\'']) {
+                return None;
+            } else {
+                part
+            };
+            if name.is_empty() || (!quoted && !exact_plan::is_css_family_name(name)) {
+                return None;
+            }
+            Some((name.to_string(), quoted))
+        })
+        .collect::<Option<Vec<_>>>()
+        .unwrap_or_default()
 }
 
 /// CSS family aliases for declared fonts; local families keep their CSS names.

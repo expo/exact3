@@ -217,7 +217,10 @@ pub fn android_reach(
     plan: &exact_plan::Plan,
     out_dir: &Path,
 ) -> Result<(), String> {
-    let uses: Vec<&str> = exact_runner::uses(plan).iter().map(|c| c.name()).collect();
+    let uses: Vec<&str> = exact_plan_kernel_helpers::uses::uses(plan)
+        .iter()
+        .map(|c| c.name())
+        .collect();
     std::fs::write(out_dir.join("uses.txt"), uses.join("\n")).map_err(|e| e.to_string())?;
     // The grant ceiling of the compatibility id the build script wrote
     // beside it, when it wrote one.
@@ -246,7 +249,8 @@ pub fn android_permissions(
         .collect();
     for (line, permission) in derived(plan, text, "android") {
         let granted = |g: &str| {
-            (line.strip_prefix("device.")).is_none_or(|n| exact_runner::device::granted(g, n))
+            (line.strip_prefix("device."))
+                .is_none_or(|n| exact_plan_analysis::device::granted(g, n))
         };
         if ceiling.is_none_or(granted) && !permissions.contains(&permission) {
             permissions.push(permission);
@@ -368,10 +372,10 @@ pub fn android_write_permissions(
             .iter()
             .filter_map(|l| l.as_str()?.strip_prefix("device."))
         {
-            if grants.is_some_and(|g| !exact_runner::device::granted(g, name)) {
+            if grants.is_some_and(|g| !exact_plan_analysis::device::granted(g, name)) {
                 continue;
             }
-            let row = exact_runner::device::DEVICES
+            let row = exact_plan_analysis::device::DEVICES
                 .iter()
                 .find(|d| d.name == name);
             out.extend(row.map_or(&[][..], |d| d.android_writes));

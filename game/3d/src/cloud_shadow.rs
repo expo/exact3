@@ -2,6 +2,7 @@
 //! [`SceneLighting`] bundle (`E0253`, `P12`) for LLP 1228.001 D2.
 
 use crate::{Atmosphere, Environment, Fill, Sun};
+#[cfg(not(exact_baked_shaders))]
 use exact_game_core::data::{find, Replaced};
 use exact_game_core::{components, Owner, Tick};
 use exact_game_render_core::{Changes, PayloadId, Records, Registrar};
@@ -100,6 +101,10 @@ pub use self::list as cloud_shadow_list;
 ///
 /// Depends on no producer-private buffers so `Solids::cloud_shadow()`,
 /// `VolumetricSky`, `ProceduralTerrain`, and `FoliageField` share one law.
+#[cfg(exact_baked_shaders)]
+pub const CLOUD_SHADOW_WGSL: &str = "";
+
+#[cfg(not(exact_baked_shaders))]
 pub const CLOUD_SHADOW_WGSL: &str = r#"
 fn exact_cloud_hash(p: vec2f) -> f32 {
     let q = fract(p * vec2f(123.34, 456.21));
@@ -172,6 +177,7 @@ pub(crate) struct CloudShadows {
 
 pub(crate) struct Hooks {
     pub register: fn(&mut CloudShadows, &mut Registrar<'_>, &mut Option<PayloadId>, &[u8; 128]),
+    #[cfg(not(exact_baked_shaders))]
     pub text: fn(&CloudShadows, &mut String),
     pub sync: fn(&mut CloudShadows, &Changes<'_>, &mut Records<'_>),
     pub until: fn(&CloudShadows) -> Option<Tick>,
@@ -179,6 +185,7 @@ pub(crate) struct Hooks {
 
 pub(crate) static HOOKS: Hooks = Hooks {
     register: CloudShadows::register,
+    #[cfg(not(exact_baked_shaders))]
     text: CloudShadows::text,
     sync: CloudShadows::sync,
     until: CloudShadows::until,
@@ -202,6 +209,7 @@ impl CloudShadows {
         self.slot = Some(slot);
     }
 
+    #[cfg(not(exact_baked_shaders))]
     pub(crate) fn text(&self, text: &mut String) {
         let index = self.slot.expect("cloud shadow registered").index();
         text.push_str(CLOUD_SHADOW_WGSL);

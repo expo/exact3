@@ -2,7 +2,7 @@
 
 use super::{Proxy, Source};
 use crate::Mixed;
-use exact_runner::{DataSource, InFlight, Store, Target};
+use exact_data_seam::{DataSource, InFlight, Store, Target};
 
 /// An ordered JavaScript child receives its sent effects, whose replies take
 /// another ordered turn. Its earlier turns happened outside the refused
@@ -62,7 +62,7 @@ fn module_work_lands_under_the_javascript_child_s_grants() {
 #[test]
 fn disjoint_workers_dispatch_without_waiting_for_each_other() {
     use crate::Placed;
-    use exact_runner::{DataError, Dispatch, Placement, Reply, Value, Work};
+    use exact_data_seam::{DataError, Dispatch, Placement, Reply, Value, Work};
     use std::sync::mpsc::{channel, Receiver, Sender};
     use std::time::Duration;
     struct Waiting {

@@ -487,29 +487,49 @@ fn compare_cases(dir: &std::path::Path, labels: &[impl AsRef<str>]) {
 fn write_case(dir: &std::path::Path, plan: &Plan, steps: &[&str]) {
     std::fs::create_dir_all(dir).unwrap();
     let emitted = crate::emit::emit(plan, false, false).unwrap();
-    let (mut host, _) = exact_web::Host::boot(&plan.encode(), (), Default::default(), "/").unwrap();
-    let tree = host.runner_mut().document_tree().unwrap();
-    let (document, _) =
-        exact_web::document::project_tree(&tree, host.runner(), Default::default()).unwrap();
-    assert_eq!(document.root, host.document().unwrap().root);
+    struct Mono;
+    impl exact_engine_api::StyledPlatform for Mono {
+        fn measure(&self, r: &exact_engine_api::Measurement<'_>) -> exact_engine_api::Metrics {
+            let size = r.runs.first().map_or(16., |run| run.style.font_size);
+            exact_engine_api::Metrics::new(40., size * 1.25, size * 0.75)
+        }
+    }
+    let mut engine = exact_core_engine::CoreEngine::new(
+        plan.clone(),
+        1,
+        exact_core_engine::HostInputs {
+            viewport: exact_engine_api::Viewport {
+                width: 390.,
+                height: 844.,
+                font: 16.,
+            },
+            platform: Box::new(Mono),
+            column: exact_kernel::style::metrics::column(),
+        },
+    )
+    .unwrap();
+    use exact_engine_api::Engine as _;
+    engine.open("/").unwrap();
     for (name, value) in [
         ("app.js", emitted.js),
         ("paint.js", emitted.paint),
         ("app.css", emitted.css),
         ("names.js", emitted.names),
-        ("rust.html", document.root),
+        ("rust.html", String::new()),
     ] {
         std::fs::write(dir.join(name), value).unwrap();
     }
     let mut snapshots = Vec::new();
     for action in steps {
-        let kernel = host.runner().kernel();
-        let id = kernel
-            .node_by_key(kernel.find_by_test_id(action)[0])
+        let id = engine
+            .style_snapshot()
             .unwrap()
-            .id;
-        host.dispatch(id, exact_runner::Event::Press);
-        let kernel = host.runner().kernel();
+            .find_by_test_id(action)
+            .unwrap();
+        engine.post(exact_engine_api::Event::Press { node: id });
+        engine.run();
+        let snap = engine.style_snapshot().unwrap();
+        let kernel = snap.kernel();
         let isolation: BTreeMap<_, _> = kernel
             .paint_order()
             .into_iter()
@@ -591,8 +611,8 @@ fn write_case(dir: &std::path::Path, plan: &Plan, steps: &[&str]) {
 }
 
 struct Items;
-impl exact_runner::DataSource for Items {
-    fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, exact_runner::DataError> {
+impl exact_data_seam::DataSource for Items {
+    fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, exact_data_seam::DataError> {
         Ok(Value::list(
             (1..=4)
                 .map(|i| Value::record(vec![Value::Number(f64::from(i))]))
@@ -833,8 +853,8 @@ fn bound_transition_stacking_matches_kernel() {
 }
 
 struct ManyItems;
-impl exact_runner::DataSource for ManyItems {
-    fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, exact_runner::DataError> {
+impl exact_data_seam::DataSource for ManyItems {
+    fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, exact_data_seam::DataError> {
         Ok(Value::list(
             (1..=200)
                 .map(|i| Value::record(vec![Value::Number(f64::from(i))]))

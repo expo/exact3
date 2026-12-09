@@ -8,8 +8,8 @@
 use crate::plan::Plan;
 use crate::projection::props::idref::IdText;
 use crate::resource::{guarded, quote, slots, transactional};
+use exact_plan::bytecode::instructions;
 use exact_plan::{Code, Opcode, Stdlib, TypeKind, TypesId, Value};
-use exact_runner::vm::instructions;
 use std::collections::BTreeMap;
 
 #[path = "expr_alternatives.rs"]

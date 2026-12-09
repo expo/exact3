@@ -20,19 +20,21 @@ fn release_sampler_storage_is_absent() {
     // the preimages of the layout rows that stood before a turn, a 24-byte list; and the
     // keyed collections keep the one style program a declared tree's rows start from, 16
     // bytes.
-    // The paged draft-text index adds 24 bytes to the session. These limits
-    // also include the test-only fields of the nested types. Without test
-    // configuration, the session is 1,424 bytes and the layout seam is 80.
+    // The paged draft-text index adds 24 bytes to the session; Wave 4A2 safe-area insets
+    // add one 8-byte optional pointer on `LayoutSeam`, and bounded layout retirement and
+    // keyed-order bookkeeping account for the remaining net +16 bytes (with `Scene` down
+    // from 248 to 232 bytes). Every ceiling matches its exact release size so restoring
+    // `CoreCounters` (80 bytes) or any other sampler field fails immediately.
     let sizes = [
         (
             "CoreSession",
             size_of::<CoreSession>() - size_of::<Seeds>(),
-            1488,
+            1512,
         ),
         ("CompletionDoor", size_of::<CompletionDoor>(), 104),
-        ("LayoutSeam", size_of::<layout_seam::LayoutSeam>(), 88),
+        ("LayoutSeam", size_of::<layout_seam::LayoutSeam>(), 96),
         ("DemandGraph", size_of::<demand::DemandGraph>(), 48),
-        ("Scene", size_of::<Scene>(), 248),
+        ("Scene", size_of::<Scene>(), 232),
         ("KeyedCollection", size_of::<keyed::KeyedCollection>(), 160),
         ("KeyedIndex", size_of::<codec::KeyedIndex>(), 32),
         (

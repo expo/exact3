@@ -28,7 +28,7 @@
 
 pub mod arena;
 pub mod bars;
-pub use exact_kernel_style::{clip, corner, gradient, ratio};
+pub use exact_kernel_style::{clip, corner, gradient, ratio, row_json};
 pub mod confirmation;
 pub mod control;
 pub mod control_measurement;

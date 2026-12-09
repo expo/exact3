@@ -160,6 +160,14 @@ fn two_sessions_have_independent_owned_snapshots() {
     assert_eq!(other.utf8, snapshot.utf8);
     assert_ne!(other.header.session, snapshot.header.session);
     assert!(second.open("exact3:///"));
+    assert!(second.open("exact3://"));
+    assert!(second.open("exact3-tier2-text://"));
+    assert!(second.open("exact3-tier2-text:///"));
+    assert_eq!(strip_app_scheme("exact3-tier2-text:///items/1"), "/items/1");
+    assert_eq!(
+        strip_app_scheme("https://example.com"),
+        "https://example.com"
+    );
     assert!(second.take().is_none());
 }
 

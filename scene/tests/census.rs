@@ -2,7 +2,6 @@
 use exact_kernel::ControlKind;
 use exact_kernel::{generated::StyleId, Kernel, Offer, PropId};
 use exact_plan::Plan;
-use exact_runner::Runner;
 use exact_scene_images::{kind_of, Role};
 use std::{
     collections::BTreeSet,
@@ -195,23 +194,6 @@ fn value(p: &Plan, ty: exact_plan::TypesId) -> exact_plan::Value {
         T::Record => V::record(t.fields.iter().map(|f| value(p, p.field(f).ty)).collect()),
     }
 }
-impl exact_runner::DataSource for Shapes {
-    fn query(
-        &mut self,
-        name: &str,
-        _: &[exact_plan::Value],
-    ) -> Result<exact_plan::Value, exact_runner::DataError> {
-        let ty = self
-            .0
-            .resources
-            .iter()
-            .find(|r| self.0.str(r.source) == name)
-            .map(|r| r.ty)
-            .or_else(|| self.0.sources.iter().find(|s| self.0.str(s.name) == name).map(|s| s.ty))
-            .ok_or_else(|| exact_runner::DataError::UnknownSource(name.into()))?;
-        Ok(value(&self.0, ty))
-    }
-}
 fn requires(missing: &Missing) -> Result<(), String> {
     // Every role and kind has a scene row (scene/tests/vocabulary.rs): a link's destination is
     // the fact this inventory still finds.
@@ -221,25 +203,63 @@ fn requires(missing: &Missing) -> Result<(), String> {
     }
     Ok(())
 }
-fn start(plan: &Plan, url: &str) -> Result<Runner<Shapes>, String> {
-    let mut runner = Runner::boot(
+fn start(plan: &Plan, url: &str) -> Result<Kernel, String> {
+    let mut engine = exact_core_engine::CoreEngine::new(
         plan.clone(),
-        Shapes(plan.clone()),
-        Kernel::with_monospace(),
-        Default::default(),
-        url,
-    )
-    .map_err(|e| format!("{e:?}"))?;
-    for root in runner.roots() {
-        runner
-            .kernel_mut()
-            .compute_layout(root, Offer::definite(390., 844.))
-            .map_err(|e| format!("{e:?}"))?;
+        1,
+        exact_core_engine::HostInputs {
+            viewport: exact_engine_api::Viewport { width: 390., height: 844., font: 16. },
+            platform: Box::new(Mono),
+            column: exact_kernel::style::metrics::column(),
+        },
+    )?;
+    use exact_engine_api::{Calls, Engine, Reply};
+    engine.open(url).map_err(|e| format!("{e:?}"))?;
+    let shapes = Shapes(plan.clone());
+    loop {
+        let calls = engine.take_calls();
+        if calls.is_empty() {
+            break;
+        }
+        for call in calls {
+            let ty = shapes
+                .0
+                .resources
+                .iter()
+                .find(|r| shapes.0.str(r.source) == call.source)
+                .map(|r| r.ty)
+                .or_else(|| {
+                    shapes
+                        .0
+                        .sources
+                        .iter()
+                        .find(|s| shapes.0.str(s.name) == call.source)
+                        .map(|s| s.ty)
+                });
+            if let Some(ty) = ty {
+                let bytes = value(&shapes.0, ty).to_bytes();
+                let _ = engine.deliver(&call.capability, Reply::Called(Ok(bytes)));
+            }
+        }
+        let _ = engine.run();
     }
-    Ok(runner)
+    let mut kernel = engine.style_snapshot()?.into_kernel();
+    for root in kernel.roots() {
+        kernel.compute_layout(root, Offer::definite(390., 844.)).map_err(|e| format!("{e:?}"))?;
+    }
+    Ok(kernel)
 }
+
+struct Mono;
+impl exact_engine_api::StyledPlatform for Mono {
+    fn measure(&self, r: &exact_engine_api::Measurement<'_>) -> exact_engine_api::Metrics {
+        let size = r.runs.first().map_or(16., |run| run.style.font_size);
+        exact_engine_api::Metrics::new(40., size * 1.25, size * 0.75)
+    }
+}
+
 fn sample(plan: &Plan, url: &str) -> Result<Missing, String> {
-    Ok(facts(start(plan, url)?.kernel()))
+    Ok(facts(&start(plan, url)?))
 }
 
 #[test]
@@ -303,8 +323,8 @@ fn routed_apps_and_generated_fallback_census() {
         "compiler fallback | 1 | {}",
         missing.iter().map(|(c, f)| format!("{c}: {f}")).collect::<Vec<_>>().join("; ")
     );
-    let runner = start(&generated, "/__scene_census_missing__").unwrap();
-    exact_scene_images::walk(runner.kernel(), &exact_scene_images::Facts::default()).unwrap();
+    let kernel = start(&generated, "/__scene_census_missing__").unwrap();
+    exact_scene_images::walk(&kernel, &exact_scene_images::Facts::default()).unwrap();
     requires(&missing).unwrap();
     // Each seeded category omission must fail the same acceptance path.
     let seeded = missing.iter().filter(|(c, _)| c != "side record").cloned().collect();

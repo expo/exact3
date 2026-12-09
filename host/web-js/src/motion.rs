@@ -101,7 +101,7 @@ impl Em<'_> {
             .map(|b| plan.binding(b))
             .find(|b| b.kind == BindingKind::Prop && b.id == PropId::Dataset as u16)?;
         let code = plan.read_code(plan.code(b.expr)).0;
-        let ins: Vec<_> = exact_runner::vm::instructions(code)
+        let ins: Vec<_> = exact_plan::bytecode::instructions(code)
             .collect::<Result<_, _>>()
             .ok()?;
         if ins.len() < 4 || ins.last()?.op != Opcode::Return {

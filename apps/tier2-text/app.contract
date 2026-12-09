@@ -33,12 +33,24 @@ component Tier2Text
           text "const exgl = encodeGlyphLines(records, 3); // ui-monospace" font-size=13 font-family="ui-monospace" color="#5856d6"
           text "Underlined link style" font-size=15 text-decoration="underline" color="#007aff"
           text "Deprecated strikethrough copy" font-size=15 text-decoration="line-through" color="#8e8e93"
+          text font-size=15 color="#1c1c1e"
+            text "Inline runs: "
+            strong "bold"
+            text ", "
+            em "serif italic" font-family="ui-serif"
+            text ", "
+            text "monospace" font-family="ui-monospace" color="#5856d6"
+            text ", "
+            text "underlined" color="#007aff" text-decoration="underline"
+            text ", and "
+            text "struck" color="#8e8e93" text-decoration="line-through"
+            text " in one paragraph."
           row gap=6
-            column padding=6 background-color="#e5f1ff" border-radius=8
+            column width="fit-content" padding=6 background-color="#e5f1ff" border-radius=8
               text "EXGL v3" font-size=12 font-weight=700 color="#007aff"
-            column padding=6 background-color="#f2eaff" border-radius=8
+            column width="fit-content" padding=6 background-color="#f2eaff" border-radius=8
               text "Auto-Promote" font-size=12 font-weight=700 color="#5856d6"
-            column padding=6 background-color="#e8f8ed" border-radius=8
+            column width="fit-content" padding=6 background-color="#e8f8ed" border-radius=8
               text "Fit-Content" font-size=12 font-weight=700 color="#248a3d"
           text "LATIN" font-size=11 font-weight=700 color="#007aff"
           text "Efficient typography shapes each paragraph once through Core Text and reflows across widths in pure Rust without re-shaping." font-size=15 color="#1c1c1e"

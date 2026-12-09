@@ -154,7 +154,7 @@ macro_rules! entry {
 entry!(exact_account_view_open(v, url: *const u8, len: usize) -> bool {
     v.call(|engine| {
         let url = read(url, len)?;
-        let url = url.strip_prefix("exact3://").unwrap_or(url);
+        let url = exact_apple_session::strip_app_scheme(url);
         engine
             .open(url)
             .map_err(|e| format!("unknown location {url}: {e:?}; open exact3:///"))

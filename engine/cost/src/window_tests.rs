@@ -139,7 +139,7 @@ fn window_input(
     walk_entered_pairs(extra.entered);
     if let Some(array) = extra.unchanged_array {
         let mut encoded = String::new();
-        exact_runner::agent::untyped_json(array, &mut encoded);
+        exact_plan::value::untyped_json(array, &mut encoded);
         std::hint::black_box(encoded);
     }
     // The worker offers a report to the engine's worker receiver first.

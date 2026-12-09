@@ -56,7 +56,7 @@ macro_rules! admission {
                 writeln!(out, "({:?}, {}),", $key, stringify!($lower)).unwrap();
             })*
             if native { $(writeln!(out,"({:?}, Metadata),",$native).unwrap();)* }
-            if metadata { $(writeln!(out, "(\"node.{}\", Node(LayoutKind::{})),", NodeType::$node.name(), stringify!($kind)).unwrap();)* }
+            if metadata || !native { $(writeln!(out, "(\"node.{}\", Node(LayoutKind::{})),", NodeType::$node.name(), stringify!($kind)).unwrap();)* }
             if field_events { $(writeln!(out,"({:?}, Metadata),",$field).unwrap();)* }
             out.push_str("];\n");
             out.push_str("#[cfg(exact_native)] pub(crate) fn native_reader(prop: u16) -> u8 { match prop {\n");

@@ -98,9 +98,9 @@ pub fn native_storage_constructor(
     let linked = inputs["linked"]
         .as_array()
         .is_none_or(|names| names.iter().any(|name| name == "sqlite"));
-    let required =
-        exact_runner::Uses::NONE.with_grants(inputs["grantCeiling"].as_str().unwrap_or(""));
-    if !linked && required.has(exact_runner::Capability::Sqlite) {
+    let required = exact_plan_kernel_helpers::uses::Uses::NONE
+        .with_grants(inputs["grantCeiling"].as_str().unwrap_or(""));
+    if !linked && required.has(exact_plan_kernel_helpers::uses::Capability::Sqlite) {
         return Err("Unlinked(\"sqlite\")".into());
     }
     if linked {
@@ -395,13 +395,13 @@ fn grants(inputs: &serde_json::Value, capability: &str) -> bool {
 /// compatibility `inputs` name a Rust module replaced in the browser (LLP
 /// 1029.000); every other build refuses `exact_boot_module` by name.
 pub fn web_linked(plan: &exact_plan::Plan, inputs: &serde_json::Value) -> String {
-    use exact_runner::{Capability, Uses};
+    use exact_plan_kernel_helpers::uses::{Capability, Uses};
     println!("cargo:rerun-if-env-changed=EXACT_WEB_LINK");
     let all = std::env::var_os("EXACT_WEB_LINK").is_some_and(|v| v == "all");
     let uses = if all {
         Capability::ALL.into_iter().fold(Uses::NONE, Uses::with)
     } else {
-        exact_runner::uses(plan)
+        exact_plan_kernel_helpers::uses::uses(plan)
     };
     let replacement = all
         || (inputs["rustMode"] == "browser"
@@ -500,8 +500,8 @@ pub fn web_linked(plan: &exact_plan::Plan, inputs: &serde_json::Value) -> String
 /// it names. `host` is the crate whose `host!` the entry calls
 /// (`exact_apple`, or `exact_apple_update` above it). Which capabilities an
 /// archive links is `exact_bake::apple_link`'s to say.
-pub fn apple_linked(uses: exact_runner::Uses, host: &str) -> String {
-    use exact_runner::Capability;
+pub fn apple_linked(uses: exact_plan_kernel_helpers::uses::Uses, host: &str) -> String {
+    use exact_plan_kernel_helpers::uses::Capability;
     let apple = if host == "exact_apple" {
         "::exact_apple".to_owned()
     } else {
@@ -635,7 +635,7 @@ mod tests {
     /// groups of what it names, through whichever host crate it calls.
     #[test]
     fn an_apple_entry_names_its_set_and_its_groups() {
-        use exact_runner::{Capability, Uses};
+        use exact_plan_kernel_helpers::uses::{Capability, Uses};
         let grouped = Uses::NONE.with(Capability::GroupedLists);
         let entry = super::apple_linked(grouped, "exact_apple");
         assert!(

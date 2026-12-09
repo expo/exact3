@@ -2,14 +2,17 @@
 //! producer (LLP 1228.003 D2). Leaf crate (`0 B` when unused, `P9`).
 #![forbid(unsafe_code)]
 
-use exact_game_3d::{shadow_receiver_wgsl, SceneLighting, CLOUD_SHADOW_WGSL, SHADOW_PASSES};
-use exact_game_core::data::fnv1a;
+#[cfg(not(exact_baked_shaders))]
+use exact_game_3d::{shadow_receiver_wgsl, CLOUD_SHADOW_WGSL};
+use exact_game_3d::{SceneLighting, SHADOW_PASSES};
 use exact_game_core::{components, Owner, Tick, ViewId};
 use exact_game_render_core::{
     Batch, Changes, Draw, Filter, GeometryId, Pass, PassTarget, PayloadId, Pipeline, PipelineId,
     Producer, Records, Registrar, Reported, Role, Sampled, VertexFormat, ViewMath,
 };
-use exact_game_terrain::{RoadProfile, ROAD_PROFILE_WGSL};
+use exact_game_terrain::RoadProfile;
+#[cfg(not(exact_baked_shaders))]
+use exact_game_terrain::ROAD_PROFILE_WGSL;
 
 /// Maximum blades in a single [`FoliageField`] record (`21` vertices/blade).
 pub const MAX_BLADE_COUNT: u32 = 160_000;
@@ -226,7 +229,11 @@ impl FoliageField {
 components! { looks: [FoliageField], }
 pub use self::list as foliage_list;
 
+#[cfg(not(exact_baked_shaders))]
 const FOLIAGE_WGSL: &str = include_str!("foliage.wgsl");
+/// Deterministic shader-source version pinned to the combined `fnv1a` digest
+/// across `cascades in 0..=3` by normal-build unit tests (`LLP 1233.000` D1.4).
+pub(crate) const FOLIAGE_SHADER_VERSION: u32 = 0x7faa_5427;
 
 /// Direct single-record GPU-instanced foliage producer (`Draw::count`).
 pub struct FoliageFieldProducer {
@@ -270,7 +277,8 @@ impl FoliageFieldProducer {
         self
     }
 
-    fn shader_source(cascades: u32) -> String {
+    #[cfg(not(exact_baked_shaders))]
+    pub(crate) fn shader_source(cascades: u32) -> String {
         let mut s = String::with_capacity(6144);
         s.push_str(CLOUD_SHADOW_WGSL);
         s.push('\n');
@@ -291,10 +299,8 @@ impl Producer for FoliageFieldProducer {
         r.deadline();
         r.payload(PAYLOAD_BYTES);
 
-        let src = Self::shader_source(self.cascades);
-        let digest = fnv1a(src.as_bytes());
-        r.shader_part(1, &[self.cascades, digest as u32, (digest >> 32) as u32]);
-        r.shader(src);
+        r.shader_part(1, &[self.cascades, FOLIAGE_SHADER_VERSION]);
+        exact_game_render_core::shader_baked_or!(r, Self::shader_source(self.cascades));
 
         let dummy_layout = [VertexFormat::Float32];
         self.dummy = Some(r.geometry(&dummy_layout, vec![0; 4], None));
@@ -433,4 +439,18 @@ impl Producer for FoliageFieldProducer {
             _ => {}
         }
     }
+}
+
+#[cfg(all(test, not(exact_baked_shaders)))]
+#[test]
+fn foliage_shader_version_pins_source_digest() {
+    let mut combined = String::new();
+    for c in 0..=3 {
+        combined.push_str(&FoliageFieldProducer::shader_source(c));
+    }
+    let digest = exact_game_core::data::fnv1a(combined.as_bytes()) as u32;
+    assert_eq!(
+        FOLIAGE_SHADER_VERSION, digest,
+        "bump FOLIAGE_SHADER_VERSION to 0x{digest:08x} when foliage WGSL changes"
+    );
 }

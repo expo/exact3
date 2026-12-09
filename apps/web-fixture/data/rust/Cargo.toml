@@ -11,4 +11,4 @@ crate-type = ["cdylib"]
 
 [dependencies]
 exact-logic-abi = { path = "../../../../logic/abi" }
-exact-runner = { path = "../../../../runner" }
+exact-data-seam = { path = "../../../../data/seam" }

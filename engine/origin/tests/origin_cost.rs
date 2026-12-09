@@ -35,7 +35,7 @@
 mod support;
 use exact_collection_door::Collections;
 use exact_engine_api::*;
-use exact_runner::runner::OriginCounts;
+use exact_origin_state::OriginCounts;
 use support::*;
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Default)]

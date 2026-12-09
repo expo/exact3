@@ -1,7 +1,7 @@
 use super::{collect, entry, known, lower_checked, quote, Checked, Entry, Helper};
 use crate::plan::Plan;
+use exact_plan::bytecode::Instruction;
 use exact_plan::{Code, Opcode, Stdlib, Value};
-use exact_runner::vm::Instruction;
 use std::ops::Range;
 
 #[path = "dataset-format.rs"]
@@ -84,7 +84,7 @@ fn constant_dataset(plan: &Plan, code: Code) -> Option<Checked<String>> {
 pub(super) fn definitions() -> String {
     format!(
         "const $dataLimit={};{}",
-        exact_runner::vm::MAX_STRING,
+        exact_plan::bytecode::MAX_STRING,
         Helper::Data.source()
     )
 }
@@ -359,7 +359,7 @@ fn status_text(plan: &Plan, code: Code) -> bool {
         BindLocal, Call, DropLocal, FailedResource, FailureResource, Field, Jump, JumpIfNone,
         LoadLocal, PendingResource, Pop, Return, Str, Unwrap,
     };
-    let mut instructions = exact_runner::vm::instructions(plan.code(code)).map(Result::unwrap);
+    let mut instructions = exact_plan::bytecode::instructions(plan.code(code)).map(Result::unwrap);
     let Some(status) = instructions.next() else {
         return false;
     };

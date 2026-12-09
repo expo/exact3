@@ -104,6 +104,7 @@ impl Kind2d for ShapesState {
     ) -> bool {
         r.look::<Shape>();
         r.shader_part(2, &[]);
+        #[cfg(not(exact_baked_shaders))]
         shader::shapes(
             parts,
             has_fault(faults, Fault2d::NarrowEdge),
@@ -111,6 +112,8 @@ impl Kind2d for ShapesState {
             has_fault(faults, Fault2d::RimWritesDepth),
             has_fault(faults, Fault2d::RadialCaps),
         );
+        #[cfg(exact_baked_shaders)]
+        let _ = (parts, faults);
         false
     }
     fn sync(

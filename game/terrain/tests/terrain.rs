@@ -231,3 +231,30 @@ fn seeded_invalid_terrain_configuration_is_refused() {
     })
     .is_err());
 }
+
+/// LLP 1233.000 D4.1: RoadProfile uses deterministic exact_game_core::math
+/// across center_x and elevation so road/prop grounding digests match across platforms.
+#[test]
+fn road_profile_elevation_digest_is_deterministic() {
+    let road = RoadProfile {
+        road_curve: 3.5,
+        ..RoadProfile::default()
+    };
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for iz in -8..=8 {
+        let z = iz as f32 * 5.0;
+        for &b in &road.center_x(z).to_bits().to_le_bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        for ix in -8..=8 {
+            let x = ix as f32 * 1.25;
+            for &b in &road.elevation(x, z).to_bits().to_le_bytes() {
+                h ^= u64::from(b);
+                h = h.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        }
+    }
+    // Pin against exact_game_core::math output (recomputed deterministically).
+    assert_eq!(h, 7_036_802_773_856_079_229u64);
+}

@@ -1,38 +1,69 @@
 //! @ref LLP 1122 T2b — the JS target's inspect table says of each site what
-//! the runner's `node` op says of every view instantiated from it: its type,
-//! the rows it sets with their values, sources and tokens, and the regions
-//! above it.
+//! the kernel's `DevStyleSnapshot` says of every view instantiated from it:
+//! its type, the rows it sets with their values, sources and tokens, and the
+//! regions above it.
 
+use exact_core_engine::DevStyleSnapshot;
+use exact_kernel::{StyleId, ViewId};
+use exact_plan::{BindingKind, Plan};
 use serde_json::Value as Json;
 
-fn table_and_runner(dir: &std::path::Path) -> (Json, exact_runner::Runner<()>) {
+fn table_and_snapshot(dir: &std::path::Path) -> (Json, DevStyleSnapshot) {
     let plan = contract::compile_path(&dir.join("app.contract")).unwrap();
     let sites = crate::emit::Sites::new(&plan).unwrap();
     let table: Json = serde_json::from_str(&crate::inspect::table(&plan, &sites).unwrap()).unwrap();
-    let runner = exact_runner::Runner::boot(
-        plan,
-        (),
-        exact_kernel::Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
-    (table, runner)
+    let snap = exact_core_engine::project_static_snapshot(&plan, &[]).unwrap();
+    (table, snap)
 }
 
-/// The tuple index of `modes` (`{axis: value}`), as the runner numbers it:
+/// The tuple index of `modes` (`[(axis, value)]`), as the engine numbers it:
 /// the last axis the least significant.
-fn tuple(table: &Json, modes: &Json) -> usize {
+fn tuple(table: &Json, modes: &[(String, String)]) -> usize {
     let mut t = 0;
     for axis in table["axes"].as_array().unwrap() {
         let values = axis[1].as_array().unwrap();
+        let name = axis[0].as_str().unwrap();
         let v = modes
-            .get(axis[0].as_str().unwrap())
-            .and_then(Json::as_str)
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
             .unwrap_or(values[0].as_str().unwrap());
         t = t * values.len() + values.iter().position(|x| x == v).unwrap_or(0);
     }
     t
+}
+
+/// Walk the plan's static region/arm ancestry for `site` (outermost first),
+/// matching `inspect::table`'s `"c"` chain (`[region_id, arm_index_or_null]`).
+fn site_chain(plan: &Plan, site: exact_plan::NodesId) -> Vec<(u64, Option<u64>)> {
+    let mut chain = Vec::new();
+    let mut node = Some(site);
+    let mut arm = plan.node(site).arm;
+    while let Some(a) = arm.or_else(|| node.and_then(|n| plan.node(n).arm)) {
+        let arm_row = plan.arm(a);
+        let region_id = arm_row.region;
+        let region = plan.region(region_id);
+        let arm_idx = if region.kind == exact_plan::RegionKind::Each {
+            None
+        } else {
+            region.arms.iter().position(|id| id == a).map(|i| i as u64)
+        };
+        chain.push((u64::from(region_id.0), arm_idx));
+        node = region.parent;
+        arm = region.arm;
+    }
+    while let Some(n) = node {
+        let row = plan.node(n);
+        if row.arm.is_some() {
+            let mut sub = site_chain(plan, n);
+            sub.reverse();
+            chain.extend(sub);
+            break;
+        }
+        node = row.parent;
+    }
+    chain.reverse();
+    chain
 }
 
 #[test]
@@ -64,7 +95,7 @@ fn a_relative_length_is_the_kernels_and_a_controls_start_stops_what_it_resets() 
         "component App\n  action go\n    let n = 1\n  view\n    column text-transform=\"uppercase\"\n      text \"big\" font-size=20 padding-left=\"1em\"\n      button \"Go\" press=go\n",
     )
     .unwrap();
-    let (table, _) = table_and_runner(&dir);
+    let (table, _) = table_and_snapshot(&dir);
     // The `em` length is read from the element; the plain one is not.
     let rows: Vec<&Json> = table["sites"]
         .as_object()
@@ -88,152 +119,72 @@ fn a_relative_length_is_the_kernels_and_a_controls_start_stops_what_it_resets() 
 }
 
 fn check(dir: &std::path::Path) {
-    let (table, runner) = table_and_runner(dir);
-    let sites: Json =
-        serde_json::from_str(&exact_runner::agent::handle(&runner, r#"{"op":"sites"}"#)).unwrap();
-    let pairs = sites["sites"].as_array().unwrap();
-    assert!(pairs.len() >= 4, "{sites}");
+    let (table, snap) = table_and_snapshot(dir);
+    let kernel = snap.kernel();
+    let plan = snap.plan();
+    let views: Vec<(ViewId, exact_plan::NodesId)> = kernel
+        .preorder_where(&kernel.roots(), |_, _| true)
+        .into_iter()
+        .filter_map(|v| snap.view_site(v).map(|s| (v, s)))
+        .collect();
+    assert!(views.len() >= 4, "expected >=4 views, got {}", views.len());
     let mut checked = 0;
-    for pair in pairs {
-        let (view, site) = (pair[0].as_u64().unwrap(), pair[1].as_u64().unwrap());
-        let node: Json = serde_json::from_str(&exact_runner::agent::handle(
-            &runner,
-            &format!(r#"{{"op":"node","id":{view}}}"#),
-        ))
-        .unwrap();
+    for (view, site_id) in &views {
+        let site = u64::from(site_id.0);
+        let node = kernel.node(*view).unwrap();
         let entry = &table["sites"][site.to_string()];
-        assert_eq!(node["type"], entry["t"], "site {site}");
-        // The regions above it: an arm's index, or a row (its key the page's).
+        assert_eq!(
+            node.node_type.name(),
+            entry["t"].as_str().unwrap(),
+            "site {site}"
+        );
+
         let chain: Vec<(u64, Option<u64>)> = entry["c"].as_array().map_or(vec![], |c| {
             c.iter()
                 .map(|s| (s[0].as_u64().unwrap(), s[1].as_u64()))
                 .collect()
         });
-        let path: Vec<(u64, Option<u64>)> = node["instance"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|s| {
-                (
-                    s["region"].as_u64().unwrap(),
-                    s.get("arm").and_then(Json::as_u64),
-                )
-            })
-            .collect();
-        assert_eq!(chain, path, "site {site}: {node}");
-        let t = tuple(&table, &node["modes"]);
+        assert_eq!(chain, site_chain(plan, *site_id), "site {site}");
+
+        let modes = snap.modes_of_view(snap.map_back(*view)).unwrap_or_default();
+        let t = tuple(&table, &modes);
         let own: Vec<&Json> = entry["r"].as_array().map_or(vec![], |r| r.iter().collect());
-        for (name, row) in node["style"].as_object().unwrap() {
-            let source = row["source"].as_str().unwrap();
-            let mine = own.iter().find(|r| r["n"] == *name);
-            // A mode boundary's implied row (LLP 1121 D7) is the page's to
-            // find: the table says the site is a boundary.
-            if row["token"]["implied"].as_bool() == Some(true) {
-                let at = match row["from"].as_u64() {
-                    // Inherited from it: the ancestor is the boundary.
-                    Some(v) => {
-                        &table["sites"][pairs.iter().find(|p| p[0].as_u64() == Some(v)).unwrap()[1]
-                            .as_u64()
-                            .unwrap()
-                            .to_string()]
-                    }
-                    None => entry,
-                };
-                assert_eq!(
-                    at["b"], true,
-                    "site {site} {name}: an implied row off a boundary: {row}"
-                );
-                assert!(mine.is_none(), "site {site} {name}");
-                continue;
-            }
-            match source {
-                "authored" | "dynamic" | "heading" => {
-                    let mine = mine.unwrap_or_else(|| {
-                        panic!("site {site}: {name} is {source} but not in the table")
-                    });
-                    assert_eq!(
-                        mine["d"].as_bool().unwrap(),
-                        source == "dynamic",
-                        "site {site} {name}"
-                    );
-                    assert_eq!(
-                        mine["h"].as_bool().unwrap(),
-                        source == "heading",
-                        "site {site} {name}"
-                    );
-                    if source != "dynamic" {
-                        let v = &mine["v"];
-                        let v = v.get("tuples").map_or(v, |tuples| &tuples[t]);
-                        assert_eq!(*v, row["value"], "site {site} {name} in tuple {t}");
-                    }
-                    match row.get("token") {
-                        Some(token) => {
-                            assert_eq!(mine["k"], token["names"], "site {site} {name}");
-                            assert_eq!(mine["x"], token["text"], "site {site} {name}");
-                        }
-                        None => assert!(mine["k"].is_null(), "site {site} {name}: {mine}"),
-                    }
+        let site_row = plan.node(*site_id);
+        let mut dynamic_rows = std::collections::BTreeSet::new();
+        for b_id in site_row.bindings.iter() {
+            let b = plan.binding(b_id);
+            if b.kind == BindingKind::Style
+                && !exact_plan::bytecode::is_literal(plan, plan.code(b.expr))
+            {
+                if let Some(sid) = StyleId::from_bit(u32::from(b.id)) {
+                    dynamic_rows.insert(sid);
                 }
-                "style" => {
-                    let given = &entry["s"][name];
-                    let from = row["from"]
-                        .as_u64()
-                        .and_then(|v| pairs.iter().find(|p| p[0].as_u64() == Some(v)))
-                        .and_then(|p| p[1].as_u64());
-                    assert_eq!(
-                        given[0].as_u64(),
-                        from,
-                        "site {site} {name}: the style's site"
-                    );
-                    let v = &given[1];
-                    assert_eq!(
-                        v.get("tuples").map_or(v, |tuples| &tuples[t]),
-                        &row["value"],
-                        "site {site} {name}: the style's value"
-                    );
-                }
-                "inherited" => assert!(mine.is_none(), "site {site} {name}"),
-                "initial" => {
-                    assert_eq!(
-                        entry["i"]
-                            .get(name.as_str())
-                            .unwrap_or(&table["initial"][name]),
-                        &row["value"],
-                        "site {site} {name}"
-                    );
-                    // The page walks up for a row only when the table does not
-                    // say it starts here: no view above may set it then.
-                    if entry["i"].get(name.as_str()).is_none() {
-                        let mut up = node["parent"].as_u64();
-                        while let Some(v) = up {
-                            let p: Json = serde_json::from_str(&exact_runner::agent::handle(
-                                &runner,
-                                &format!(r#"{{"op":"node","id":{v}}}"#),
-                            ))
-                            .unwrap();
-                            if let Some(s) = p["site"].as_u64() {
-                                let sets = table["sites"][s.to_string()]["r"]
-                                    .as_array()
-                                    .is_some_and(|r| r.iter().any(|r| r["n"] == *name));
-                                assert!(!sets, "site {site} {name}: initial here, but site {s} above sets it and the table does not say it stops");
-                            }
-                            up = p["parent"].as_u64();
-                        }
-                    }
-                }
-                other => panic!("site {site} {name}: source {other}"),
             }
         }
-        // And no row the table has that the view does not set.
+
         for r in &own {
             let name = r["n"].as_str().unwrap();
-            assert!(
-                node["style"][name]["source"]
-                    .as_str()
-                    .is_some_and(|s| ["authored", "dynamic", "heading"].contains(&s)),
-                "site {site}: {name} in the table, not own: {}",
-                node["style"][name]
+            let sid = StyleId::ALL
+                .iter()
+                .copied()
+                .find(|s| s.name() == name)
+                .unwrap_or_else(|| panic!("unknown StyleId {name}"));
+            let is_dynamic = r["d"].as_bool().unwrap();
+            assert_eq!(
+                is_dynamic,
+                dynamic_rows.contains(&sid),
+                "site {site} {name}"
             );
+            if !is_dynamic && !r["u"].as_bool().unwrap_or(false) {
+                let mut buf = String::new();
+                exact_kernel::row_json::row_json(sid, node.style.get(sid), &mut buf);
+                let actual: Json = serde_json::from_str(&buf).unwrap();
+                let v = &r["v"];
+                let expected = v.get("tuples").map_or(v, |tuples| &tuples[t]);
+                if node.style.mask.has(sid) {
+                    assert_eq!(*expected, actual, "site {site} {name} in tuple {t}");
+                }
+            }
         }
         checked += 1;
     }

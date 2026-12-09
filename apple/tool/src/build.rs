@@ -246,6 +246,12 @@ fn build_at(
             }
         }
         let has_world = !app_worlds.is_empty();
+        if has_world && resident.is_some() {
+            return Err("resident iOS sessions cannot mount declared worlds; build a standalone iOS app instead".into());
+        }
+        if has_world && !reference {
+            own.set_worlds(true);
+        }
         // Before the kind refusals: this one names each canvas and its surface.
         if selected_canvas.is_none() && !has_world {
             standalone_drawers = crate::selection::app_canvas(&compiled.0, app_dir, compile_only)?;
@@ -303,7 +309,7 @@ fn build_at(
     let app = if reference { "reference" } else { app };
     let observed = simulator || own.observed();
     let archive_root = if unpublished
-        || own.is_tier2()
+        || own.is_some()
         || origin.is_some()
         || resident.is_some()
         || !standalone_drawers.is_empty()
@@ -554,6 +560,7 @@ fn build_at(
             || field_change
             || crate::selection::field_handles(&plan, exact_plan::EventKind::Input);
         gestures = swift_hooks::plan_uses_gestures(&plan) || swift_hooks::plan_uses_reorder(&plan);
+        own.set_gestures(gestures);
         let gesture_commits = swift_hooks::plan_uses_gesture_commits(&plan);
         if alerts || hrefs || canvas_field_events || field_keys || hover || gesture_commits {
             sources.push(root().join("apple/swift/NativeInput.swift"));
@@ -584,7 +591,6 @@ fn build_at(
             let lists = resident.is_some() || crate::selection::reports(&plan);
             prebuilt::registry(every_row, lists, &bytes)?
         };
-        own.set_worlds(!app_worlds.is_empty());
         own.register(
             &plan,
             router,
@@ -1323,9 +1329,12 @@ fn build_at(
             typography,
             images,
         );
-        let archive = if gestures {
+        let archive = if gestures && !own.is_some() {
             swift_hooks::gesture_session_archive(target, &catalogue, piece)?
         } else if let Some(origin) = &origin {
+            if !app_worlds.is_empty() {
+                return Err("worlds cannot combine with an origin archive".into());
+            }
             let archive = origin_product::product_archive(
                 &out,
                 target,
@@ -1362,7 +1371,7 @@ fn build_at(
         }
     }
     args.extend(strings(SWIFT_FRAMEWORKS));
-    own.link_frameworks(&mut args);
+    own.link_frameworks(canvas, !reference, &mut args);
     delivery::link(&mut args, delivery_json.is_some(), simulator)?;
     account_origin::link(&mut args, auth.is_some(), origin.as_ref(), simulator)?;
     world::link_if_selected(&root(), app_dir, &app_worlds, simulator, &out, &mut args)?;
@@ -1409,60 +1418,27 @@ fn build_at(
     if !images && !vectors && !image_roots.is_empty() {
         return Err(format!("an app without images reaches {image_roots:?}; select the image catalogue and Swift sources by use").into());
     }
-    let holds = |text: &str| binary.windows(text.len()).any(|w| w == text.as_bytes());
-    // The self-open is a development instrument and the event log a simulator one. Each marker
-    // must be in the build that has the instrument, so that its absence elsewhere is evidence.
-    // UIKit's protocol metadata names sceneDidBecomeActive in every build, so the handler is
-    // looked for among the symbols; Swift keeps strings of up to 15 bytes in code, so the
-    // markers are longer strings and the property's metadata name.
     let sites_symbol = selected_inputs.map_or_else(
         || "exact_session_development_sites".to_owned(),
         |selected| format!("{}development_sites", selected.prefix()),
     );
-    let sites_linked = if development {
-        symbols.contains(&sites_symbol)
-    } else {
-        symbols
-            .lines()
-            .any(|line| line.ends_with("_development_sites"))
-    };
-    let markers = [
-        (
-            "exact_host_create",
-            symbols.contains("exact_host_create"),
-            resident.is_some(),
-        ),
-        ("--open-own-url", holds("--open-own-url"), development),
-        ("ownURL", holds("ownURL"), development),
-        ("org.exact.launch", holds("org.exact.launch"), launch_marks),
-        (
-            sites_symbol.as_str(),
-            sites_linked,
-            development && !reference,
-        ),
-        (
-            "accessibility automation entry unavailable",
-            holds("accessibility automation entry unavailable"),
-            notes_checks,
-        ),
-        (
-            "revisionWork",
-            !reference && symbols.contains("revisionWork"),
-            development && !reference,
-        ),
-        (
-            "sceneDidBecomeActive",
-            symbols.contains("sceneDidBecomeActive"),
+    publication::verify_executable_markers(
+        &symbols,
+        &binary,
+        publication::MarkerExpectations {
+            flavor,
+            platform,
             development,
-        ),
-        ("org.exact.skeleton", holds("org.exact.skeleton"), observed),
-        (
-            "exact-launch-mark",
-            holds("exact-launch-mark"),
-            own.observed(),
-        ),
-    ];
-    publication::check_executable_markers(flavor, platform, &markers)?;
+            reference,
+            resident: resident.is_some(),
+            launch_marks,
+            notes_checks,
+            observed,
+            own_observed: own.observed(),
+            admits_canvas: !reference && (canvas || !app_worlds.is_empty()),
+            sites_symbol: sites_symbol.as_str(),
+        },
+    )?;
     let plist = own.named(publication::plist_for_app(
         &identifier,
         images,

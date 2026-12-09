@@ -1,8 +1,8 @@
 //! The kernel’s CSS for computed presence declarations.
 
 use exact_kernel::StyleId;
+use exact_plan::bytecode::transitive_instructions;
 use exact_plan::{Opcode, Plan};
-use exact_runner::vm::transitive_instructions;
 
 /// Source literals parsed by the kernel for a bound presence declaration.
 /// A held value may write no CSS (`none`); an unset value clears its row.
@@ -40,7 +40,7 @@ pub fn layout_transition_map(parser: &str, view: &str, say: &str) -> String {
 }
 
 pub fn exit_animations(plan: &Plan, code: &[u8], press: bool) -> PresenceValues {
-    let keyframes = exact_runner::bridge::keyframes(plan);
+    let keyframes = exact_plan_kernel_helpers::bridge::keyframes(plan);
     named_values(plan, code, StyleId::ExitAnimation, |value| {
         let mut style = exact_kernel::StyleProps::default();
         style

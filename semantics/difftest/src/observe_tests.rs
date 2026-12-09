@@ -820,7 +820,7 @@ fn a_resumed_press_leaves_its_new_continuation_for_landing() {
 
 #[test]
 fn a_reply_cycle_reports_its_limit_and_dispatches_the_press() {
-    use exact_runner::TIMER_FIRE_LIMIT;
+    use exact_plan_analysis::TIMER_FIRE_LIMIT;
 
     let plan = contract::compile(REARMING_REPLIES).unwrap();
     let oracle = Oracle::new(&plan, 0);

@@ -2,6 +2,7 @@
 //! sway, animated surface FX, dithered opacity & distance range fading,
 //! world-space grid, clearcoat, Fresnel rim, linear fog, and dusk horizon glow.
 
+#[cfg(not(exact_baked_shaders))]
 use exact_game_core::data::{find, Replaced};
 use exact_game_core::{components, Owner, Tick, ViewId};
 use exact_game_render_core::{Changes, PayloadId, Records, Registrar};
@@ -111,6 +112,7 @@ components! {
 }
 pub use self::list as effects_list;
 
+#[cfg(not(exact_baked_shaders))]
 const WGSL: &str = crate::text::shader!("effects.wgsl");
 
 #[derive(Default)]
@@ -119,12 +121,13 @@ pub(crate) struct Effects {
     held: Option<(Owner, Atmosphere)>,
     deadlines: Vec<(Option<ViewId>, Owner, Tick)>,
     animated_records: Vec<(Option<ViewId>, Owner, u32)>,
-    translucency: Option<fn(&mut String)>,
+    translucency: bool,
     no_dither_discard: bool,
 }
 
 pub(crate) struct Hooks {
     pub register: fn(&mut Effects, &mut Registrar<'_>, &mut Option<PayloadId>, &[u8; 128]),
+    #[cfg(not(exact_baked_shaders))]
     pub text: fn(&Effects, bool, &mut String),
     pub sync: fn(&mut Effects, &Changes<'_>, &mut Records<'_>),
     pub note_record: fn(&mut Effects, Option<ViewId>, &Owner, u32, bool),
@@ -134,6 +137,7 @@ pub(crate) struct Hooks {
 
 pub(crate) static HOOKS: Hooks = Hooks {
     register: Effects::register,
+    #[cfg(not(exact_baked_shaders))]
     text: Effects::text,
     sync: Effects::sync,
     note_record: Effects::note_record,
@@ -141,6 +145,7 @@ pub(crate) static HOOKS: Hooks = Hooks {
     until: Effects::until,
 };
 
+#[cfg(not(exact_baked_shaders))]
 fn apply_translucency(text: &mut String) {
     text.push_str(TRANSLUCENCY_WGSL);
     *text = text
@@ -155,6 +160,7 @@ fn apply_translucency(text: &mut String) {
         );
 }
 
+#[cfg(not(exact_baked_shaders))]
 const TRANSLUCENCY_WGSL: &str = r#"
 fn fx_translucency(
     n: vec3f,
@@ -183,7 +189,7 @@ fn fx_translucency(
 
 impl Effects {
     pub(crate) fn enable_translucency(&mut self) {
-        self.translucency = Some(apply_translucency);
+        self.translucency = true;
     }
 
     pub(crate) fn set_dither_discard(&mut self, enabled: bool) {
@@ -204,7 +210,7 @@ impl Effects {
         }
         let atmo = r.payload_record(&encode(&Atmosphere::default()));
         r.shader_part(12, &[1, atmo.index()]);
-        if self.translucency.is_some() {
+        if self.translucency {
             r.shader_part(15, &[1]);
         }
         if self.no_dither_discard {
@@ -213,6 +219,7 @@ impl Effects {
         self.atmo = Some(atmo);
     }
 
+    #[cfg(not(exact_baked_shaders))]
     pub(crate) fn text(&self, has_models: bool, text: &mut String) {
         let index = self.atmo.expect("effects registered").index();
         let header = format!("\nconst LIT_ATMO: u32 = {index}u;\n");
@@ -286,7 +293,7 @@ impl Effects {
             )
             .replaced(
                 "c = mix(c, l[5].rgb, 1.0 - exp(-optical));",
-                if self.translucency.is_some() {
+                if self.translucency {
                     "c += (fx_s.emissive - m[1].rgb) + fx_clearcoat_and_rim(n, v, nv, sun, fx_s.clearcoat, fx_s.rim) + fx_translucency(n, v, base, metallic, sun, fx_s.translucency);\nc = mix(c, l[5].rgb, fx_fog_factor(optical, far));"
                 } else {
                     "c += (fx_s.emissive - m[1].rgb) + fx_clearcoat_and_rim(n, v, nv, sun, fx_s.clearcoat, fx_s.rim);\nc = mix(c, l[5].rgb, fx_fog_factor(optical, far));"
@@ -296,8 +303,8 @@ impl Effects {
                 "var c = lit_sky(d);",
                 "var c = lit_sky(d) + fx_sky_dusk(d) + fx_sky_clouds(d);",
             );
-        if let Some(apply) = self.translucency {
-            apply(text);
+        if self.translucency {
+            apply_translucency(text);
         }
     }
 

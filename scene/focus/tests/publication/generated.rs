@@ -117,7 +117,7 @@ pub(super) fn check(
     Ok(count)
 }
 
-fn generated(size: usize, variation: usize) -> Runner<()> {
+fn generated(size: usize, variation: usize) -> super::fixture::Fixture {
     let horizontal = variation & 1 == 0;
     let mut source = concat!(
         "component App\n  view\n    column testId=\"outlet\"\n",

@@ -39,10 +39,10 @@ pub use refusal::Refusal;
 pub use views::{IndexedViews, ViewStorage};
 
 use exact_game_core::data;
+#[cfg(not(target_arch = "wasm32"))]
 use exact_game_core::data::refusal::Fragment;
-use exact_game_core::{Identity, InputEvent, InputKind, PointerPhase, Settings, Sim};
+use exact_game_core::{Identity, InputEvent, InputKind, Settings, Sim};
 use exact_game_core::{Size, Tick, View, ViewId};
-use exact_game_render_core::LookReport;
 use exact_gpu_device::{Capabilities, Command, Format, Frame, Handle, PresentTarget, SampleCount};
 use exact_gpu_device::{SurfaceId, TextureDesc, TextureUsage};
 #[cfg(not(target_arch = "wasm32"))]
@@ -56,46 +56,12 @@ pub const CAP: u64 = 4;
 /// The most pixels a view's target has a side.
 pub const MOST: u32 = 8192;
 
-/// What a host hands a session to record the ticks it runs (LLP 1183.008.000 W2): each
-/// event the session admits passes through `input`, and `before` and `after` run around
-/// each tick, one tick a call however many an advance runs. The replay crate's `Recorder`
-/// and `History` have these methods; a host joins one to this with a few lines.
-pub trait Tape: std::any::Any {
-    /// Admits a live event into `sim`, or refuses it.
-    fn input(&mut self, sim: &mut Sim, event: InputEvent) -> Result<(), Fragment>;
-    /// Runs before each tick.
-    fn before(&mut self, sim: &mut Sim) -> Result<(), Fragment>;
-    /// Runs after each tick.
-    fn after(&mut self, sim: &mut Sim) -> Result<(), Fragment>;
-    /// Stops recording and releases the world's input log, so another tape may record
-    /// it. Given the world (a healthy session's), a recorder first keeps what the log
-    /// holds that it has not taken, so attaching again loses nothing; a poisoned session
-    /// gives none, and the tape reads nothing of the world.
-    fn detach(&mut self, sim: Option<&Sim>);
-    /// Records again from the world as it is, after a detach: a replacement refused
-    /// leaves the tape it would have replaced recording.
-    fn attach(&mut self, sim: &Sim) -> Result<(), Fragment>;
-    /// Whether the tape supplies the world's inputs (a capsule's): while it does, the
-    /// device rules admit nothing and reconcile nothing.
-    fn supplies(&self) -> bool {
-        false
-    }
-}
 /// A view's size in points, its pixels a point, and the target it draws to.
 #[derive(Clone, Copy)]
 pub struct Seat {
     pub size: Size,
     pub scale: f32,
     target: Handle<()>,
-}
-
-/// What one reading of a live clock did: the ticks it ran, the phase to draw at,
-/// and whether a view wants that frame.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Turn {
-    pub ticks: u64,
-    pub phase: f32,
-    pub draw: bool,
 }
 
 /// One world, the renderer with the game's producers, the views with their targets,
@@ -203,6 +169,8 @@ mod arrive;
 mod devices;
 mod held;
 mod hosted;
+mod live;
+pub use live::Turn;
 #[cfg(not(all(target_arch = "wasm32", not(debug_assertions))))]
 mod reload;
 #[cfg(not(all(target_arch = "wasm32", not(debug_assertions))))]
@@ -213,6 +181,9 @@ pub use reload::ReloadSeed;
 mod keys;
 #[cfg(not(target_arch = "wasm32"))]
 mod settings;
+mod tape;
+use tape::contact;
+pub use tape::Tape;
 mod views;
 #[cfg(not(target_arch = "wasm32"))]
 pub use settings::{PlayerSettings, Volume};
@@ -682,468 +653,6 @@ impl<V: ViewStorage> Session<V> {
         Ok(())
     }
 
-    /// Queues an event by the one rule for a pointer, taped or not (LLP 1183.008.000
-    /// W2): a contact's moves for the next tick are held, its latest and the farthest
-    /// from where it went down ([`held::hold`]), until a tick runs
-    /// ([`Session::settle`]); a contact's down, up or cancel is queued after its own
-    /// held moves and no other's. A tape is given what is queued. The device rules
-    /// make no move outside a contact; one a host queues itself is queued, and no
-    /// tick admits it.
-    fn queue(&mut self, event: InputEvent) -> Result<(), Refusal> {
-        let p = match &event.kind {
-            InputKind::Pointer(p) => *p,
-            _ => return self.enqueue(event),
-        };
-        let key = (event.player, p.view);
-        let next = event.at == self.sim_mut().tick();
-        let holds = self.taped.is_some() || !self.seeded(Seed::CoalesceOnlyTaped);
-        if p.phase == PointerPhase::Move && next && holds && !self.supplied {
-            let anchor = self.sim_mut().contact_anchor(event.player, p.view);
-            let latest_only = self.seeded(Seed::HoldLatestOnly);
-            held::hold(self.sim_mut().held_moves(), event, anchor, latest_only);
-            return Ok(());
-        }
-        let at = self
-            .sim_mut()
-            .held_moves()
-            .iter()
-            .position(|e| e.at == event.at && contact(e) == key);
-        if next && self.seeded(Seed::FlushEveryContact) {
-            self.commit()?;
-        } else if let Some(at) = at {
-            self.release(at)?;
-        }
-        self.enqueue(event)
-    }
-
-    /// Queues each contact's held move, in the order they came.
-    fn commit(&mut self) -> Result<(), Refusal> {
-        while !self.sim_mut().held_moves().is_empty() {
-            self.release(0)?;
-        }
-        Ok(())
-    }
-
-    /// Queues the held moves of the contact at `at`, its farthest and then its latest,
-    /// through the tape where one is installed. Both leave the held list first, as the
-    /// world drops a contact's held moves when it admits one of its moves; a latest
-    /// behind a refused farthest is held again.
-    fn release(&mut self, at: usize) -> Result<(), Refusal> {
-        let (first, latest) = held::take(self.sim_mut().held_moves(), at);
-        let release = match self.taped {
-            Some((.., release)) => release,
-            None => Self::release_untaped,
-        };
-        let key = contact(&first);
-        if let Err(refused) = release(self, at, first) {
-            let moves = self.sim_mut().held_moves();
-            let after = at + usize::from(moves.get(at).is_some_and(|e| contact(e) == key));
-            moves.splice(after..after, latest);
-            return Err(refused);
-        }
-        latest.map_or(Ok(()), |latest| release(self, at, latest))
-    }
-
-    fn release_untaped(&mut self, _: usize, held: InputEvent) -> Result<(), Refusal> {
-        self.enqueue(held)
-    }
-
-    /// Queues a held move through the tape; one it refuses is held again at `at`.
-    fn release_taped(&mut self, at: usize, held: InputEvent) -> Result<(), Refusal> {
-        let (when, player) = (held.at, held.player);
-        let kept = match held.kind {
-            InputKind::Pointer(p) if !self.seeded(Seed::RefusedMoveDropped) => Some(p),
-            _ => None,
-        };
-        let queued = self.enqueue(held);
-        if let (Err(_), Some(p)) = (&queued, kept) {
-            let kind = InputKind::Pointer(p);
-            let held = InputEvent {
-                at: when,
-                player,
-                kind,
-            };
-            self.sim_mut().held_moves().insert(at, held);
-        }
-        queued
-    }
-
-    /// Before ticks run: queues each contact's held move. A paused world runs no tick,
-    /// and the moves stay held.
-    fn settle(&mut self) -> Result<(), Refusal> {
-        if self.sim_mut().is_paused() && !self.seeded(Seed::CommitWhilePaused) {
-            return Ok(());
-        }
-        self.commit()
-    }
-
-    /// Queues an event the world admits: through the tape where one is installed.
-    #[inline(never)]
-    fn enqueue(&mut self, event: InputEvent) -> Result<(), Refusal> {
-        if let Some((_, admit, _)) = self.taped {
-            return admit(self, event);
-        }
-        let sim = self.sim.as_mut().expect("checked ready");
-        sim.input(event).map_err(refusal::refused_error)
-    }
-
-    /// Admits an event through the tape.
-    fn admit_taped(&mut self, event: InputEvent) -> Result<(), Refusal> {
-        let tape = self.tape.as_mut().expect("a tape");
-        let sim = self.sim.as_mut().expect("checked ready");
-        tape.input(sim, event).map_err(refusal::content_error)
-    }
-
-    /// Runs `n` ticks as an untaped advance does, presenting the last two, the tape told
-    /// before and after each.
-    fn taped(&mut self, n: u64) -> Result<(), Refusal> {
-        if self.seeded(Seed::TapeOncePerAdvance) || self.seeded(Seed::PresentEachTick) {
-            return self.taped_each(n);
-        }
-        let tape = self.tape.as_mut().expect("a tape");
-        let mut refused = None;
-        let mut around = |sim: &mut Sim, after: bool| {
-            let told = match after {
-                false => tape.before(sim),
-                true => tape.after(sim),
-            };
-            told.map_err(|e| refused = Some(e)).is_ok()
-        };
-        let mut views: Vec<&mut View> = self.views.iter_mut().collect();
-        let renderer = self.renderer.as_mut().expect("checked ready");
-        let sim = self.sim.as_mut().expect("checked ready");
-        renderer.advance_around(sim, &mut views, n, &Settings::default(), &mut around);
-        self.invalidate_view_work();
-        refused.map_or(Ok(()), |e| Err(refusal::content_error(e)))
-    }
-
-    /// Runs `n` ticks a call of `each` at a time, presenting each call's last two: the
-    /// seeded failures `TapeOncePerAdvance` and `PresentEachTick`.
-    fn taped_each(&mut self, n: u64) -> Result<(), Refusal> {
-        let each = match self.seeded(Seed::TapeOncePerAdvance) {
-            true => n,
-            false => 1,
-        };
-        for _ in 0..n / each {
-            let tape = self.tape.as_mut().expect("a tape");
-            let sim = self.sim.as_mut().expect("checked ready");
-            tape.before(sim).map_err(refusal::content_error)?;
-            self.sync(each);
-            let tape = self.tape.as_mut().expect("a tape");
-            let sim = self.sim.as_mut().expect("checked ready");
-            tape.after(sim).map_err(refusal::content_error)?;
-        }
-        Ok(())
-    }
-
-    /// Installs the tape `make` gives for the world, which records each tick from now on
-    /// and admits each event, and returns the one it replaces, detached first. A refusal
-    /// of `make` leaves the tape there was recording, with all it was given. A tape that
-    /// supplies the world's inputs starts with no move held. An advance presents its last
-    /// two ticks, taped or not.
-    #[inline]
-    pub fn tape(
-        &mut self,
-        make: impl FnOnce(&mut Sim) -> Result<Box<dyn Tape>, Fragment>,
-    ) -> Result<Option<Box<dyn Tape>>, Refusal> {
-        call!(self, |s| {
-            s.ready()?;
-            let mut old = s.tape.take();
-            let early = s.seeded(Seed::TapeBeforeDetach);
-            let blind = s.seeded(Seed::DetachDropsLog);
-            if let Some(old) = old.as_mut().filter(|_| !early) {
-                old.detach(s.sim.as_ref().filter(|_| !blind));
-            }
-            let tape = match make(s.sim_mut()) {
-                Ok(tape) => tape,
-                Err(e) => {
-                    if let Some(old) = old.as_mut() {
-                        old.attach(s.sim_mut()).map_err(refusal::content_error)?;
-                    }
-                    s.tape = old;
-                    return Err(refusal::content_error(e));
-                }
-            };
-            if tape.supplies() && !s.seeded(Seed::SupplyKeepsHeld) {
-                s.sim_mut().held_moves().clear();
-            }
-            s.suspend(tape.supplies());
-            s.taped = Some((Self::taped, Self::admit_taped, Self::release_taped));
-            s.tape = Some(tape);
-            Ok(old)
-        })
-    }
-
-    /// Takes the tape away, detached, a poisoned session's too: a host takes a history
-    /// whose tick panicked to make its capsule. The moves held for the next tick stay
-    /// held, and the next tick admits them.
-    pub fn untape(&mut self) -> Option<Box<dyn Tape>> {
-        self.taped = None;
-        let drops = !self.poisoned && self.seeded(Seed::UntapeDropsHeld);
-        if let Some(sim) = self.sim.as_mut().filter(|_| drops) {
-            sim.held_moves().clear();
-        }
-        let mut tape = self.tape.take()?;
-        let blind = self.poisoned || self.seeded(Seed::DetachDropsLog);
-        tape.detach(self.sim.as_ref().filter(|_| !blind));
-        if !self.poisoned {
-            self.suspend(false);
-        }
-        Some(tape)
-    }
-
-    /// Suspends the device rules while a tape supplies the world's inputs; when it no
-    /// longer does, the world is due to be reconciled with them.
-    fn suspend(&mut self, supplied: bool) {
-        if self.supplied != supplied && self.sim.is_some() {
-            if let Some(rules) = self.restored {
-                // Replacement only clears the installed rules. No input is admitted.
-                let Ok(()) = rules(self, devices::DeviceTurn::Replace) else {
-                    unreachable!()
-                };
-            }
-        }
-        self.supplied = supplied;
-    }
-
-    /// Reconciles a restored world with the device rules, if they are installed.
-    fn follow(&mut self, turn: devices::DeviceTurn) -> Result<(), Refusal> {
-        self.run_resume()?;
-        match self.restored {
-            Some(restored) if !self.seeded(Seed::RestoreCallsNobody) => restored(self, turn),
-            _ => Ok(()),
-        }
-    }
-
-    fn run_resume(&mut self) -> Result<(), Refusal> {
-        match self.resume.take() {
-            Some((resume, held)) => resume(self, held),
-            None => Ok(()),
-        }
-    }
-
-    fn run_resume_before_input(&mut self) -> Result<(), Refusal> {
-        #[cfg(debug_assertions)]
-        if self.seeded(Seed::LiveResumeAtTick) {
-            return Ok(());
-        }
-        self.run_resume()
-    }
-
-    #[cfg(debug_assertions)]
-    fn release_at_tick(&mut self, _: Vec<InputEvent>) -> Result<(), Refusal> {
-        let held = self.sim.as_ref().expect("checked ready").holding();
-        self.release_saved(held)
-    }
-
-    fn release_saved(&mut self, held: Vec<InputEvent>) -> Result<(), Refusal> {
-        if self.seeded(Seed::LiveResumeDoesNothing) {
-            return Ok(());
-        }
-        let at = self.sim.as_ref().expect("checked ready").tick();
-        for event in held {
-            use exact_game_core::{InputKind as K, PointerPhase};
-            let kind = match event.kind {
-                K::Pressed(name) | K::Released(name) => K::Released(name),
-                K::Axis(name, _) => K::Axis(name, [0.0; 2]),
-                K::Pointer(mut pointer) => {
-                    pointer.phase = PointerPhase::Cancel;
-                    K::Pointer(pointer)
-                }
-                _ => continue,
-            };
-            self.queue(InputEvent {
-                at,
-                player: event.player,
-                kind,
-            })?;
-        }
-        self.nudged = true;
-        Ok(())
-    }
-
-    /// Starts a live host from a loaded save. It queues releases for the save's
-    /// held controls before later input.
-    pub fn resume_live(&mut self) -> Result<(), Refusal> {
-        call!(self, |s| {
-            s.ready()?;
-            if let Some(rules) = s.restored {
-                return rules(s, devices::DeviceTurn::Replace);
-            }
-            let held = s.sim.as_ref().expect("checked ready").holding();
-            #[cfg(debug_assertions)]
-            if s.seeded(Seed::LiveResumeAtTick) {
-                s.resume = Some((Self::release_at_tick, vec![]));
-                return Ok(());
-            }
-            s.resume = Some((Self::release_saved, held));
-            Ok(())
-        })
-    }
-
-    /// Reads the live clock at `now` (time since any fixed start) and runs the ticks
-    /// due. The host draws at the turn's phase if it says so, then asks to `rest`.
-    #[inline]
-    pub fn live(&mut self, now: u64) -> Result<Turn, Refusal> {
-        call!(self, |s| {
-            s.ready()?;
-            #[cfg(not(all(target_arch = "wasm32", not(debug_assertions))))]
-            if s.staged {
-                return Err(reload::staged_advance_refused());
-            }
-            // While `start` arrives, a turn writes a step of it and runs no tick.
-            let arriving = s.arriving;
-            let (ticks, phase) = match arriving {
-                true => (0, 1.0),
-                false => s.clock.due(now),
-            };
-            if ticks > 0 || arriving {
-                s.advance_by(ticks)?;
-            }
-            let draw = s.wanting();
-            Ok(Turn {
-                ticks,
-                phase: s.clock.presentation_phase(phase),
-                draw,
-            })
-        })
-    }
-
-    /// Reads the live clock at `now` nanoseconds without advancing ticks yet,
-    /// returning `(ticks_due, phase, arriving)` and stepping arrival when active.
-    #[inline]
-    pub fn live_due(&mut self, now: u64) -> Result<(u64, f32, bool), Refusal> {
-        call!(self, |s| {
-            s.ready()?;
-            if s.arriving {
-                s.advance_by(0)?;
-                return Ok((0, 1.0, true));
-            }
-            let (ticks, phase) = s.clock.due(now);
-            Ok((ticks, phase, false))
-        })
-    }
-
-    /// Completes a live turn after per-tick advancement with clock `phase`.
-    #[inline]
-    pub fn live_turn(&mut self, ticks: u64, phase: f32) -> Result<Turn, Refusal> {
-        call!(self, |s| {
-            s.ready()?;
-            Ok(Turn {
-                ticks,
-                phase: s.clock.presentation_phase(phase),
-                draw: s.wanting(),
-            })
-        })
-    }
-
-    /// Rests the live clock unless something moves: a frame is `owed` (drawn and
-    /// not shown), an input waits for its tick, or a view wants a frame. At rest
-    /// the time until the next reading is not played. Returns whether it rests.
-    #[inline]
-    pub fn rest(&mut self, owed: bool) -> bool {
-        let moving = owed || self.nudged || self.wants();
-        let resting = self.clock.rest(moving);
-        if resting {
-            if let Some(slots) = self
-                .view_slots
-                .indexed_mut()
-                .and_then(|index| index.0.as_mut())
-            {
-                slots.settle(self.renderer.as_ref().map(Renderer::view_epoch));
-            }
-        }
-        resting
-    }
-
-    /// Whether an input, or the start, waits for a tick to run.
-    pub fn nudged(&self) -> bool {
-        self.nudged
-    }
-
-    /// The live clock, which only `live` reads.
-    pub fn clock(&self) -> &Clock {
-        &self.clock
-    }
-
-    /// Wakes the live clock: it does not rest until a tick runs.
-    #[inline]
-    pub fn wake(&mut self) {
-        self.nudged = true;
-    }
-
-    /// Stops the live clock: suspension, or a change of clock. The time until the
-    /// next reading is not played.
-    #[inline]
-    pub fn stop(&mut self) {
-        self.clock.stop();
-    }
-
-    /// The frame that draws view `id` at `phase` between the last two ticks, after
-    /// what was made or retired since the last frame (its first `made` commands),
-    /// for one submission; a refusal changes nothing.
-    #[inline]
-    pub fn frame(&mut self, id: ViewId, phase: f32) -> Result<(Frame, usize), Refusal> {
-        call!(self, |s| {
-            s.ready()?;
-            let at = s.at(id)?;
-            if !(0.0..=1.0).contains(&phase) {
-                return Err(refusal::invalid_frame_phase());
-            }
-            if s.arriving && !s.seeded(Seed::ShowsArriving) {
-                return Err(refusal::arriving());
-            }
-            let phase = match s.seeded(Seed::WallPhase) {
-                true => wall_phase(),
-                false => phase,
-            };
-            #[cfg(debug_assertions)]
-            s.visit_view();
-            let target = s.target_of(at);
-            let (renderer, sim) = (s.renderer.as_mut(), s.sim.as_ref());
-            let (renderer, sim) = renderer.zip(sim).expect("checked ready");
-            let drawn = renderer.frame(sim, &s.views[at], phase, target);
-            if let Some(slots) = s
-                .view_slots
-                .indexed_mut()
-                .and_then(|index| index.0.as_mut())
-            {
-                slots.dirty(at);
-            }
-            let mut commands = std::mem::take(&mut s.pending);
-            let made = commands.len();
-            commands.extend(drawn.commands);
-            let bytes = drawn.bytes;
-            Ok((Frame { commands, bytes }, made))
-        })
-    }
-
-    /// What view `id` would draw at `phase`, as numbers; draws nothing.
-    pub fn report(&mut self, id: ViewId, phase: f32) -> Result<LookReport, Refusal> {
-        call!(self, |s| { s.report_of(id, phase) })
-    }
-
-    /// The look report as bytes: its rectangles and each colour's visible pixels,
-    /// as JSON in a development build or a native host, in binary in a delivery.
-    #[inline]
-    pub fn report_bytes(&mut self, id: ViewId, phase: f32) -> Result<Vec<u8>, Refusal> {
-        call!(self, |s| {
-            let report = s.report_of(id, phase)?;
-            Ok(report::bytes(report, &mut s.sort))
-        })
-    }
-
-    fn report_of(&self, id: ViewId, phase: f32) -> Result<LookReport, Refusal> {
-        self.ready()?;
-        let at = self.at(id)?;
-        if !(0.0..=1.0).contains(&phase) {
-            return Err(refusal::invalid_report_phase());
-        }
-        let (renderer, sim) = (self.renderer.as_ref(), self.sim.as_ref());
-        let (renderer, sim) = renderer.zip(sim).expect("checked ready");
-        Ok(renderer.report(sim, &self.views[at], phase))
-    }
-
     /// What `f` reads of the world, under the session's guard: `f` may be the
     /// game's, and a panic in it poisons the session.
     #[inline]
@@ -1373,14 +882,6 @@ impl<V: ViewStorage> Session<V> {
     }
 }
 
-/// The contact a pointer event is of: its player and view.
-fn contact(event: &InputEvent) -> (exact_game_core::Player, u32) {
-    match &event.kind {
-        InputKind::Pointer(p) => (event.player, p.view),
-        _ => (event.player, u32::MAX),
-    }
-}
-
 /// Refuses a target with a side of no pixels or more than [`MOST`].
 #[inline(never)]
 fn within(pixels: [u32; 2]) -> Result<[u32; 2], Refusal> {
@@ -1388,16 +889,6 @@ fn within(pixels: [u32; 2]) -> Result<[u32; 2], Refusal> {
         true => Ok(pixels),
         false => Err(refusal::invalid_size()),
     }
-}
-
-#[cfg(debug_assertions)]
-fn wall_phase() -> f32 {
-    let now = std::time::UNIX_EPOCH.elapsed();
-    now.map_or(0, |t| t.subsec_nanos()) as f32 / 1e9
-}
-#[cfg(not(debug_assertions))]
-fn wall_phase() -> f32 {
-    0.0
 }
 
 /// Hands the renderer to a game's producers, and refuses a lit view's statement

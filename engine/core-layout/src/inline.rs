@@ -172,10 +172,10 @@ fn face_font_id(face: exact_core::style_ir::TextFace, size: f32) -> FontId {
 /// Convert a core `ComputedStyle` into a Tier-2 `exact_layout::TextStyle`.
 pub(crate) fn text_style(kind: LayoutKind, style: &ComputedStyle) -> TextStyle {
     let size = font_size(kind, style).points();
-    let weight = if style.text.weight != 0 {
-        style.text.weight
-    } else {
-        400
+    let weight = match (style.text.weight, style.text.start.weight) {
+        (0, 0) => 400,
+        (0, start) => start,
+        (own, _) => own,
     };
     let text_align = match style.text.alignment {
         1 => TextAlign::Left,
@@ -462,7 +462,7 @@ impl CoreLayoutDriver {
         kind: LayoutKind,
         style: &ComputedStyle,
     ) {
-        if self.inline.is_some() && kind == LayoutKind::Text {
+        if self.is_tier2_text(kind) {
             self.job.txn_set_text_style(key, text_style(kind, style));
         }
     }
@@ -496,26 +496,26 @@ impl CoreLayoutDriver {
         let base_ts = text_style(kind, style);
         self.job.txn_set_text_style(key, base_ts.clone());
         let runs = self.text_runs.get(&id).cloned();
-        if kind == LayoutKind::Text {
-            if let Some(runs) = runs.filter(|r| !r.is_empty()) {
-                self.job.txn_set_text(key, String::new());
-                let inline_box_style = BoxStyle {
-                    display: Display::Inline,
-                    ..BoxStyle::default()
-                };
-                let mut created = Vec::with_capacity(runs.len());
-                for run in runs.iter() {
-                    let child = self.job.txn_insert(Some(key), inline_box_style.clone());
-                    self.job
-                        .txn_set_text_style(child, run_text_style(&base_ts, run));
-                    self.job.txn_set_text(child, String::from(&*run.text));
-                    created.push(child);
-                }
-                if let Some(inline) = self.inline.as_mut() {
-                    inline.run_children.insert(id, created);
-                }
-                return;
+        if let Some(runs) = runs.filter(|r| !r.is_empty()) {
+            self.job.txn_set_text(key, String::new());
+            let inline_box_style = BoxStyle {
+                display: Display::Inline,
+                ..BoxStyle::default()
+            };
+            let mut created = Vec::with_capacity(runs.len());
+            for run in runs.iter() {
+                let child = self.job.txn_insert(Some(key), inline_box_style.clone());
+                self.job
+                    .txn_set_text_style(child, run_text_style(&base_ts, run));
+                self.job.txn_set_text(child, String::from(&*run.text));
+                created.push(child);
             }
+            if let Some(inline) = self.inline.as_mut() {
+                inline.run_children.insert(id, created);
+            }
+            return;
+        }
+        if kind == LayoutKind::Text {
             self.job.txn_set_text(key, String::from(&**fallback_text));
         } else {
             self.job.txn_set_text(key, String::new());
@@ -626,7 +626,8 @@ impl CoreLayoutDriver {
         let inline = self.inline.as_ref()?;
         let lines_id = *inline.lines.get(&id)?;
         let meta = self.nodes.find(&slot_key(id))?;
-        if meta.kind != LayoutKind::Text {
+        let has_runs = self.text_runs.get(&id).is_some_and(|r| !r.is_empty());
+        if meta.kind != LayoutKind::Text && !(meta.kind == LayoutKind::AbsentText && has_runs) {
             return None;
         }
         let size = font_size(meta.kind, &meta.style).points();
@@ -1232,5 +1233,78 @@ mod tests {
         let (_, _, strike_runs) = exgl_v2_line_widths(&session.glyph_lines(strike).unwrap());
         assert_eq!(under_runs[0].3, 1, "underline bit must reach EXGL v3");
         assert_eq!(strike_runs[0].3, 2, "line-through bit must reach EXGL v3");
+    }
+
+    #[test]
+    fn nested_text_children_form_multi_run_paragraph_and_roll_back() {
+        use exact_core::layout_seam::Constraints;
+        use exact_core::style_ir::{StyleIr, StyleOperand, StylePropId, StyleSite, StyleValue};
+        use exact_core::{CoreFault, CoreSession};
+
+        let shaper: Rc<RefCell<dyn Shaper>> = Rc::new(RefCell::new(DeterministicShaper::default()));
+        let mut session = CoreSession::new(1);
+        session.set_layout_driver(Some(driver_all_with_inline(shaper)));
+        let empty = StyleSite::new(StyleIr::compile(&[]).unwrap());
+        let (para, link) = session
+            .turn(|turn| {
+                let root = turn.layout_node(
+                    "",
+                    None,
+                    LayoutKind::Container,
+                    Constraints::new(260 * 64, 200 * 64),
+                    empty.clone(),
+                )?;
+                let p = turn.layout_node(
+                    "",
+                    Some(root),
+                    LayoutKind::AbsentText,
+                    Constraints::default(),
+                    empty.clone(),
+                )?;
+                let _lead = turn.layout_node(
+                    "Read ",
+                    Some(p),
+                    LayoutKind::Text,
+                    Constraints::default(),
+                    empty.clone(),
+                )?;
+                let lnk = turn.layout_node(
+                    "docs",
+                    Some(p),
+                    LayoutKind::Text,
+                    Constraints::default(),
+                    empty.clone(),
+                )?;
+                turn.set_style_value(
+                    lnk,
+                    StylePropId::COLOR,
+                    Some(StyleOperand::Value(StyleValue::Color(0x007a_ffff))),
+                )?;
+                turn.set_style_value(
+                    lnk,
+                    StylePropId::TEXT_DECORATION,
+                    Some(StyleOperand::Value(StyleValue::Keyword(1))),
+                )?;
+                Ok((p, lnk))
+            })
+            .unwrap();
+        let before_wire = session.glyph_lines(para).unwrap();
+        let (src, _, runs) = exgl_v2_line_widths(&before_wire);
+        assert_eq!(src, "Read docs");
+        assert!(
+            runs.iter()
+                .any(|&(_, _, color, deco, _)| color == 0x007a_ffff && deco == 1),
+            "expected colored underlined child run in paragraph EXGL v3, got {runs:?}"
+        );
+        // Refused edit to a child run must roll back the paragraph's EXGL v3 wire cleanly.
+        let _ = session.turn(|turn| -> Result<(), CoreFault> {
+            turn.set_style_value(
+                link,
+                StylePropId::TEXT_DECORATION,
+                Some(StyleOperand::Value(StyleValue::Keyword(2))),
+            )?;
+            Err(CoreFault::DivByZero)
+        });
+        assert_eq!(session.glyph_lines(para).unwrap(), before_wire);
     }
 }

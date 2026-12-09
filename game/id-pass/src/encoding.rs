@@ -44,6 +44,9 @@ pub enum IdError {
         report: [u32; 2],
     },
     InvalidGeometry(&'static str),
+    /// `--cfg exact_baked_shaders` build attempted to build a geometry ID frame
+    /// without supplying a baked [`exact_gpu_device::ShaderKey`] (`LLP 1233.000` D1.5).
+    BakedShaderRequired,
 }
 
 /// Encodes an object ID (`1..=MAX_OBJECT_ID`) into opaque RGBA8 `[r, g, b, 255]`.

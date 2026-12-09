@@ -1,15 +1,13 @@
-use exact_kernel::{Kernel, Offer};
-use exact_runner::Runner;
+use exact_kernel::Offer;
 use exact_scene_images::*;
 
 fn scene(source: &str) -> Tables {
     let plan = contract::compile(source).unwrap();
-    let mut runner =
-        Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
-    for root in runner.roots() {
-        runner.kernel_mut().compute_layout(root, Offer::definite(390., 844.)).unwrap();
+    let mut kernel = exact_core_engine::project_static_kernel(&plan).unwrap();
+    for root in kernel.roots() {
+        kernel.compute_layout(root, Offer::definite(390., 844.)).unwrap();
     }
-    walk(runner.kernel(), &Facts { access: Some(access::read), ..Facts::default() }).unwrap()
+    walk(&kernel, &Facts { access: Some(access::read), ..Facts::default() }).unwrap()
 }
 fn agree(
     tables: Tables,

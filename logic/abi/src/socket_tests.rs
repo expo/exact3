@@ -1,6 +1,6 @@
 //! A Rust source's two-way socket across the module seam (LLP 1016.003 D5).
 use super::*;
-use exact_runner::Message;
+use exact_data_seam::Message;
 
 /// `feed` opens a socket; its mapper subscribes on `open`, answering with
 /// the `bufferedAmount` it read, describes a binary frame and the close,

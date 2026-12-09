@@ -141,11 +141,11 @@ where
         let covered = self.judged(id, node);
         // Where a test asks, every answer is compared with a projection made for it.
         #[cfg(test)]
-        if self.navigates() && self.coverage.borrow().is_some() {
+        if self.navigates() && self.tests.coverage.borrow().is_some() {
             let nodes = self.live_coverage().expect("a live scene");
             let session = self.session.as_ref().expect("a mounted scroller");
             let live = session.reader().ancestor(id, |at| nodes.contains(&at));
-            let mut coverage = self.coverage.borrow_mut();
+            let mut coverage = self.tests.coverage.borrow_mut();
             let (checked, found) = coverage.as_mut().unwrap();
             *checked += 1;
             if live.is_some() != covered {
@@ -157,41 +157,41 @@ where
 
     fn judged(&self, id: SlotId, node: u32) -> bool {
         if !self.navigates() {
-            return self.scene.snapshot().inert(node);
+            return self.view.scene.snapshot().inert(node);
         }
         #[cfg(test)]
-        if self.seed == Seed::PresentedScroll {
-            return self.scene.snapshot().inert(node);
+        if self.tests.seed == Seed::PresentedScroll {
+            return self.view.scene.snapshot().inert(node);
         }
-        let moved = match self.publication.dirty() {
+        let moved = match self.view.status.dirty() {
             true => self.moved(),
             false => Moved::default(),
         };
         #[cfg(test)]
-        let moved = match self.seed {
+        let moved = match self.tests.seed {
             Seed::BlindCoverage => Moved::default(),
             _ => moved,
         };
-        if !self.publication.routed() && moved.is_empty() {
+        if !self.view.status.routed() && moved.is_empty() {
             return self.published_covers(id, node);
         }
         #[cfg(test)]
-        if self.seed == Seed::RepeatedCoverage {
-            self.covered.forget();
+        if self.tests.seed == Seed::RepeatedCoverage {
+            self.view.covered.forget();
         }
         let session = self.session.as_ref().expect("a mounted scroller");
         let covers = |nodes: &[u64]| {
             let covered = |at| nodes.binary_search(&number(at)).is_ok();
             session.reader().ancestor(id, covered).is_some()
         };
-        if let Some(covered) = self.covered.read(&moved, covers) {
+        if let Some(covered) = self.view.covered.read(&moved, covers) {
             return covered;
         }
         // No live scene can be made, so none takes the scroll.
         let Some(nodes) = self.live_coverage() else {
             return true;
         };
-        self.covered.hold(&moved, &nodes);
+        self.view.covered.hold(&moved, &nodes);
         let covered = |at| nodes.contains(&at);
         session.reader().ancestor(id, covered).is_some()
     }
@@ -201,7 +201,7 @@ where
     /// answers.
     fn navigates(&self) -> bool {
         #[cfg(exact_native)]
-        if SELECT & exact_core_plan::NATIVE_BAR != 0 && self.sites.navigation {
+        if SELECT & exact_core_plan::NATIVE_BAR != 0 && self.view.sites.navigation {
             return true;
         }
         ROUTES && self.plan.router.is_some()
@@ -211,11 +211,11 @@ where
     #[cfg(not(exact_native))]
     fn seated(&self) -> Option<core::ops::Range<u32>> {
         #[cfg(test)]
-        if self.seed == Seed::FlatTabs {
+        if self.tests.seed == Seed::FlatTabs {
             return None;
         }
         let session = self.session.as_ref()?;
-        let seat = self.covered.seat(|| routing::seat(session));
+        let seat = self.view.covered.seat(|| routing::seat(session));
         (!seat.is_empty()).then_some(seat)
     }
 
@@ -223,14 +223,14 @@ where
     /// is the one selected. A node newly mounted while a revision is held is not yet in the
     /// published scene, so its nearest published ancestor stands for it.
     fn published_covers(&self, id: SlotId, node: u32) -> bool {
-        let scene = self.scene.snapshot();
+        let scene = self.view.scene.snapshot();
         let target = if scene.parent(node).is_some() {
             node
         } else if let Some(session) = self.session.as_ref() {
             let reader = session.reader();
             let mut found = node;
             reader.ancestor(id, |at| {
-                if let Some(n) = self.numbers.held(at) {
+                if let Some(n) = self.view.numbers.held(at) {
                     if scene.parent(n).is_some() {
                         found = n;
                         return true;
@@ -243,7 +243,7 @@ where
             node
         };
         #[cfg(not(exact_native))]
-        if let Some(last) = &self.last {
+        if let Some(last) = &self.view.last {
             return self.covered_in(&scene, last, target);
         }
         scene.inert(target)
@@ -264,24 +264,28 @@ where
     ) -> bool {
         let tabs = SELECT & self.links.property_mask & exact_core_plan::TABS != 0;
         #[cfg(test)]
-        let tabs = tabs || self.seed == Seed::ScannedRoutes;
+        let tabs = tabs || self.tests.seed == Seed::ScannedRoutes;
         if !tabs {
             return scene.inert(node);
         }
         let route = self.session.as_ref().and_then(Session::route);
         let read = || {
             #[cfg(test)]
-            self.declarations_read.set(self.declarations_read.get() + 1);
+            self.tests
+                .declarations_read
+                .set(self.tests.declarations_read.get() + 1);
         };
         let selected = route.and_then(|(routes, value)| routes.selected(value, read));
         #[cfg(test)]
-        let selected = selected.filter(|_| self.seed != Seed::FlatTabs);
+        let selected = selected.filter(|_| self.tests.seed != Seed::FlatTabs);
         let Some(selected) = selected else {
             return scene.inert(node);
         };
         let entry = |visit: u64| {
             #[cfg(test)]
-            self.entries_read.set(self.entries_read.get() + 1);
+            self.tests
+                .entries_read
+                .set(self.tests.entries_read.get() + 1);
             Some(last.tables.sides.entries.get(&visit)?.0)
         };
         let covered = |node: u32| {
@@ -311,15 +315,15 @@ where
         let reader = core.reader();
         let whole = || vec![reader.epoch()];
         #[cfg(exact_native)]
-        if self.sites.dialogs || self.sites.navigation {
+        if self.view.sites.dialogs || self.view.sites.navigation {
             return whole();
         }
         // A refused revision is published whole: its rows have left the delta.
-        let change = match self.publication.recovering() {
+        let change = match self.view.status.recovering() {
             true => None,
             false => core.pending_change(),
         };
-        let (Some(change), Some(last)) = (change, &self.last) else {
+        let (Some(change), Some(last)) = (change, &self.view.last) else {
             return whole();
         };
         let back = |row: &TextNode| row.properties.string(StringProperty::NavigationBack);
@@ -338,7 +342,7 @@ where
             let key = last.keyed.nodes.get(&number).map(|(key, _)| *key);
             (key, last.keyed.backs.contains(&number))
         };
-        let held = |id: SlotId| self.numbers.held(id).map_or((None, false), said);
+        let held = |id: SlotId| self.view.numbers.held(id).map_or((None, false), said);
         let (mut moved, mut made) = (Vec::new(), Vec::new());
         let created = change.created.iter().filter_map(|id| reader.get(*id));
         for (row, published) in (created.map(|row| (row, (None, false))))
@@ -372,8 +376,8 @@ where
     fn live_coverage(&self) -> Option<BTreeSet<SlotId>> {
         let session = self.session.as_ref()?;
         let core = &session.style_reader();
-        let mut numbers = self.numbers.clone();
-        let projection = (self.sites).project::<EDITS>(core, &self.entries, &mut numbers);
+        let mut numbers = self.view.numbers.clone();
+        let projection = (self.view.sites).project::<EDITS>(core, &self.view.entries, &mut numbers);
         let tables = projection.ok()?.tables;
         core.table_work()
             .count(|c| c.pending_projected += tables.items.len() as u64);
@@ -381,7 +385,8 @@ where
         let nodes = covered(tables.sides.entries.values(), self.seated().as_ref());
         #[cfg(exact_native)]
         let nodes = {
-            let mut producer = Producer::new(self.scene.session(), self.generation).ok()?;
+            let mut producer =
+                Producer::new(self.view.scene.session(), self.view.generation).ok()?;
             producer.walked(tables).ok()?;
             let scene = producer.snapshot();
             let entries = scene.entries().into_iter().map(|(entry, _)| entry.node);

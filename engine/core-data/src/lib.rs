@@ -186,6 +186,7 @@ struct Resource {
     pub ty: TypesId,
     pub context: usize,
     pub placeholder: Value,
+    baked: Option<(Vec<Value>, Value)>,
     args: Vec<Vec<Step>>,
     gate: Option<Vec<Step>>,
     /// A component-owned resource's second gate entry: whether its instance
@@ -293,6 +294,16 @@ impl Resource {
         if !force && held.asked.as_ref() == Some(&args) {
             return Ok(None);
         }
+        if !force && held.asked.is_none() {
+            if let Some((baked_args, baked_val)) = &self.baked {
+                if baked_args == &args {
+                    return Ok(Some(Question::Baked {
+                        args,
+                        value: baked_val.clone(),
+                    }));
+                }
+            }
+        }
         let work = if let Some((row, fetch)) = &self.fetch {
             let built = match (seal, fetch.sealed_request) {
                 (Some(seal), Some(req)) => req(plan, row, &args, seal),
@@ -357,6 +368,7 @@ pub fn cell(plan: &Plan, resource: usize, part: ResourcePart) -> usize {
 /// is the stand-in carried here.
 pub enum Question {
     Sample(Value),
+    Baked { args: Vec<Value>, value: Value },
     Family(members::Change),
     Close,
     Unmount(Value),
@@ -530,7 +542,7 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Data<SENDS, CALL
     pub fn question_current(&self, resource: usize, question: &Question) -> bool {
         let row = &self.resources[resource];
         match question {
-            Question::Sample(_) => true,
+            Question::Sample(_) | Question::Baked { .. } => true,
             Question::Close | Question::Unmount(_) => false,
             Question::Family(update) => update.current,
             Question::Reuse { args }
@@ -619,6 +631,7 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Data<SENDS, CALL
                     unreachable!("prepared family change")
                 }
                 Question::Sample(_)
+                | Question::Baked { .. }
                 | Question::Close
                 | Question::Unmount(_)
                 | Question::Reuse { .. }
@@ -700,6 +713,8 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Data<SENDS, CALL
                 row.held.answered = None;
             } else if matches!(&question, Question::Sample(_)) {
                 row.held.answered = Some(Vec::new());
+            } else if let Question::Baked { args, .. } = &question {
+                row.held.answered = Some(args.clone());
             }
             #[cfg(not(exact_core_no_std))]
             {
@@ -713,6 +728,7 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool> Data<SENDS, CALL
                     unreachable!("prepared family change")
                 }
                 Question::Sample(_) => Some(Vec::new()),
+                Question::Baked { args, .. } => Some(args),
                 Question::Close | Question::Unmount(_) => None,
                 Question::Reuse { .. } => unreachable!("kept the in-flight request"),
                 Question::Rejected { args, .. } => Some(args),
@@ -987,6 +1003,20 @@ fn lower<const SENDS: bool, const CALLS: bool, const MEMBERS: bool>(
         }
         .filter(|value| value.conforms(plan, row.ty))
         .ok_or_else(|| format!("declare a stand-in of the resource's type for {name}"))?;
+        let baked = if !sampled && row.initial.len != 0 && row.initial_args.len != 0 {
+            let val = Value::from_bytes(plan.bytes(row.initial))
+                .ok()
+                .filter(|v| v.conforms(plan, row.ty));
+            let args = match Value::from_bytes(plan.bytes(row.initial_args)).ok() {
+                Some(Value::List(items)) if items.len() == row.args.len as usize => {
+                    Some(items.to_vec())
+                }
+                _ => None,
+            };
+            val.zip(args).map(|(v, a)| (a, v))
+        } else {
+            None
+        };
         let body = |i| lower(plan.code(plan.arg(i).expr));
         resources.push(Resource {
             name: name.into(),
@@ -994,6 +1024,7 @@ fn lower<const SENDS: bool, const CALLS: bool, const MEMBERS: bool>(
             ty,
             context: row.context as usize,
             placeholder,
+            baked,
             args: row.args.iter().map(body).collect::<Result<_, _>>()?,
             gate: row.gate.iter().next().map(body).transpose()?,
             mount: row.gate.iter().nth(1).map(body).transpose()?,

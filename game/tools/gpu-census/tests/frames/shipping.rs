@@ -11,13 +11,16 @@
 //!   actual release-baked `AssetBakeSpec` shader bundle).
 
 use exact_game_asset_bake::astc::encode_image_4x4;
+use exact_game_bake::{RenderShaderDecl, TargetKind, bake_captured, capture_render_decls};
 use exact_game_core::{Owner, Sim, View, ViewId};
 use exact_game_host::{RenderScale, ViewFacts};
 use exact_game_id_pass::{
-    ExactVisibility, IdAlphaMask, IdBuffer, IdDrawItem, IdScene, IdVertex, OwnerRef,
-    ProducerIdTable, audit_geometry_visibility, build_geometry_id_frame, encode_id,
-    rasterize_geometry_id,
+    ExactVisibility, ID_GEOMETRY_WGSL, IdAlphaMask, IdBuffer, IdDrawItem, IdScene, IdVertex,
+    OwnerRef, ProducerIdTable, audit_geometry_visibility, build_geometry_id_frame,
+    build_geometry_id_frame_with_shader, encode_id, geometry_id_selection,
+    geometry_id_vertex_layouts, rasterize_geometry_id,
 };
+use exact_game_render_core::ShaderKeys;
 use exact_gpu_bake::{GameShaderLedger, GameTarget, ShaderRequest, bake_game, shader_key};
 use exact_gpu_device::{
     AddressMode, Binding, BindingKind, BindingLayout, BindingResource, Buffer, BufferDesc,
@@ -277,10 +280,30 @@ pub fn qualify_id_pass_geometry(target: &GameTarget, submit_fn: SubmitFn) -> Res
     };
     let cpu_buf = rasterize_geometry_id(&scene).map_err(|e| format!("{e:?}"))?;
     let text_frame = build_geometry_id_frame(&scene, 1, 1, 1).map_err(|e| format!("{e:?}"))?;
-    let (keyed_frame, manifest) = bake_frame_shaders(&text_frame, target)?;
+    let sel = geometry_id_selection();
+    let decl = RenderShaderDecl {
+        name: sel.name.clone(),
+        words: sel.words.clone(),
+        wgsl: ID_GEOMETRY_WGSL.into(),
+        layouts: geometry_id_vertex_layouts(),
+    };
+    let captured = capture_render_decls("id-pass-geometry", &[decl])?;
+    #[cfg(target_os = "macos")]
+    let target_kind = TargetKind::MetalMacOs;
+    #[cfg(target_os = "linux")]
+    let target_kind = TargetKind::Vulkan;
+    let baked = bake_captured("id-pass-geometry", &captured, target_kind, target)?;
+    let (keys, manifest) = ShaderKeys::decode(&baked.bundle)?;
+    let shader_key = keys
+        .0
+        .get(&sel)
+        .ok_or_else(|| "baked id-pass bundle missing geometry_id_selection key".to_string())?
+        .key;
+    let keyed_frame = build_geometry_id_frame_with_shader(&scene, 1, 1, 1, Some(shader_key))
+        .map_err(|e| format!("{e:?}"))?;
 
     let mut reference = pollster::block_on(WgpuDevice::new(Capabilities::default()))?;
-    let mut native = open_native_with_caps(&manifest, Capabilities::BASE_INSTANCE)?;
+    let mut native = open_native_with_caps(manifest, Capabilities::BASE_INSTANCE)?;
 
     let ref_px = submit_fn(&mut reference, &text_frame, 1)?.pop().unwrap();
     let nat_px = submit_fn(&mut *native, &keyed_frame, 1)?.pop().unwrap();
@@ -898,6 +921,7 @@ pub fn qualify_plant_life_packaged_shipping(submit_fn: SubmitFn) -> Result<(), S
         frames: 4,
         period_ns: 33_333_334,
         probes: PROBES,
+        render_shaders: None,
     };
     let baked = bake_asset_spec(&bake_spec, TargetKind::MetalMacOs)?;
     verify_asset_bundle(&bake_spec, &baked.bundle, TargetKind::MetalMacOs)?;

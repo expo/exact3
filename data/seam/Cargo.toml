@@ -1,0 +1,19 @@
+[package]
+name = "exact-data-seam"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Engine-independent data source seam: DataSource, Request, Response, Outcome, Store, SharedSecrets, grants, and declared fetch codecs"
+publish = false
+
+[lib]
+name = "exact_data_seam"
+crate-type = ["rlib"]
+
+[dependencies]
+exact-canvas = { path = "../../canvas" }
+exact-grants = { path = "../../grants" }
+exact-js-value = { path = "../../js/value" }
+exact-num = { path = "../../num" }
+exact-plan = { path = "../../plan" }
+serde_json = "1.0"

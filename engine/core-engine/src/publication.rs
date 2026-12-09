@@ -559,6 +559,32 @@ impl<const SELECT: u32> Sites<SELECT> {
         core.table_work()
             .count(|c| c.bytes_copied += extent(&last.tables).1);
         let reader = core.reader();
+        #[cfg(exact_tier2_text)]
+        let updates = {
+            let mut updates = updates;
+            let mut extras = Vec::new();
+            for row in &updates {
+                let mut cur = row.layout.and_then(|l| l.parent);
+                while let Some(pid) = cur {
+                    if self.site(core, pid).is_some_and(|(k, _)| k == Kind::Text) {
+                        if !updates.iter().any(|u| u.id == pid)
+                            && !extras
+                                .iter()
+                                .any(|u: &exact_core::scene_delta::TextNode| u.id == pid)
+                        {
+                            if let Some(prow) = reader.get(pid) {
+                                extras.push(prow);
+                            }
+                        }
+                        cur = reader.get(pid).and_then(|r| r.layout?.parent);
+                    } else {
+                        break;
+                    }
+                }
+            }
+            updates.extend(extras);
+            updates
+        };
         let changes = next.rows.changes(&reader, updates, frame);
         for (at, row) in changes.map_err(fault)? {
             let node = numbers.number(&reader, row.id).map_err(fault)?;
@@ -1342,59 +1368,6 @@ fn remove_rows(sides: &mut exact_scene::Sides, node: u32) {
         }
     }
     exact_scene::each_side(&mut Remove(sides, u64::from(node)));
-}
-
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
-{
-    pub(super) fn settle(&mut self, shown: Acknowledgement, present: bool) -> Verdict {
-        if shown.session != self.scene.session() {
-            return Verdict::WrongSession;
-        }
-        if shown.generation != self.generation {
-            return Verdict::StaleGeneration;
-        }
-        let Some(session) = &mut self.session else {
-            return Verdict::OutOfOrder;
-        };
-        let result = session.settle_receipt(&mut self.publication, shown.revision, present);
-        if result.is_err() {
-            return Verdict::OutOfOrder;
-        }
-        if !present {
-            self.scene.refused();
-            #[cfg(exact_native)]
-            if self.sites.submit {
-                self.receiver.refused.push(shown.revision);
-            }
-            #[cfg(all(exact_native, not(exact_core_no_std)))]
-            self.clear_dialog_flight(shown);
-        } else if self.scene.acknowledge(&shown).is_err() {
-            return Verdict::OutOfOrder;
-        }
-        // The revision builder retires the revision in flight.
-        #[cfg(not(exact_native))]
-        if let Some(session) = &self.session {
-            session
-                .core()
-                .table_work()
-                .count(|c| c.acknowledgement_visits += 1);
-        }
-        // A whole-table producer releases the tables it held as acknowledged.
-        #[cfg(exact_native)]
-        {
-            let released = core::mem::replace(&mut self.held.0, self.held.1);
-            if let Some(session) = &self.session {
-                session
-                    .core()
-                    .table_work()
-                    .count(|c| c.acknowledgement_visits += released);
-            }
-        }
-        Verdict::Accepted
-    }
 }
 
 #[cfg(exact_canvas_images)]

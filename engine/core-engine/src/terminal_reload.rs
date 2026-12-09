@@ -41,7 +41,7 @@ where
             .refresh_terminal_sources(sources)
             .map_err(|e| format!("terminal source refresh failed: {e:?}"))?;
         if changed {
-            self.publication.changed(false);
+            self.view.status.changed(false);
         }
         Ok(changed)
     }
@@ -98,119 +98,13 @@ where
     }
 
     fn construct_terminal_sibling(&self, plan: Plan, id: u64) -> Result<Self, String> {
-        let shared = PlanRef::new(plan);
-        let plan_ref = &*shared;
-        let links = self.links;
-        let admitted = Admitted::<DATA, SELECT>::new(shared.clone(), links)?;
-        let used = admitted.used();
-        if links.routes.is_some() && plan_ref.router.is_some() {
-            exact_core_route::canonical_url(plan_ref, None).map_err(|e| e.to_string())?;
-        }
-        let mut epoch = reply_authority::ReplyEpoch::default();
-        let generation = epoch.construction(id).stamp.scene_generation()?;
-        let scene = Scene::new(id, generation)?;
-        #[cfg(not(exact_native))]
-        let scene = match EDITS || ROUTES {
-            true => scene.fold_behind(),
-            false => scene,
-        };
-        let choices = SELECT & links.property_mask;
-        if ROUTES && choices & exact_core_plan::TABS == 0 && exact_core_plan::tabs(plan_ref) != 0 {
-            return Err("routes.tab: regenerate the product links with its tabs".into());
-        }
-        Ok(Self {
-            plan: shared.clone(),
-            #[cfg(not(exact_core_no_std))]
-            origin: None,
-            #[cfg(not(exact_core_no_std))]
-            receiver: submit::Receiver::new(epoch.clone()),
-            #[cfg(not(exact_core_no_std))]
-            development_sites: None,
-            #[cfg(all(
-                feature = "development",
-                not(exact_core_no_std),
-                not(exact_core_product)
-            ))]
-            dev: None,
-            reply_epoch: (DATA && exact_core_plan::uses_data(plan_ref, used)).then_some(epoch),
-            viewport_points: self.viewport_points,
-            viewport: self.viewport,
-            dual_screen: self.dual_screen,
-            hinge: self.hinge,
-            rooted: self.rooted,
-            webpage_origin: self.webpage_origin.clone(),
-            window_intents: Vec::new(),
-            surface_messages: Vec::new(),
-            #[cfg(not(exact_core_no_std))]
-            app: self.app.clone(),
-            #[cfg(not(exact_core_no_std))]
-            seen_auth_epoch: self.seen_auth_epoch,
-            #[cfg(not(exact_core_no_std))]
-            is_primary_window: self.is_primary_window,
-            insets: self.insets,
-            host_facts: self.host_facts.clone(),
-            body: self.body,
-            links,
-            measure: self.measure.clone(),
-            column: self.column,
-            session: None,
-            closed: None,
-            url: String::new(),
-            queue: VecDeque::new(),
-            turns: Vec::new(),
-            forgotten: 0,
-            refused: Vec::new(),
-            resize_refused: None,
-            clock: None,
-            boot_clock: 0.,
-            #[cfg(not(exact_core_no_std))]
-            clock_arm: clock_arm::ClockArm::default(),
-            scene,
-            generation,
-            sites: publication::Sites::new(shared.clone(), used, links)?,
-            admitted,
-            numbers: Default::default(),
-            last: None,
-            entries: Default::default(),
-            covered: Default::default(),
-            #[cfg(exact_tier2_text)]
-            layout_driver_override: None,
-            #[cfg(exact_tier2_text)]
-            tier2_host_handle: None,
-            #[cfg(exact_native)]
-            covered_headers: Default::default(),
-            publication: Default::default(),
-            #[cfg(exact_native)]
-            held: (0, 0),
-            #[cfg(exact_native)]
-            native_decision: exact_scene::NativeDecision::default(),
-            #[cfg(exact_native)]
-            key_receiver_installed: false,
-            #[cfg(all(exact_native, not(exact_core_no_std)))]
-            dialogs: dialogs::DialogState::default(),
-            #[cfg(not(exact_core_no_std))]
-            image_intrinsics: Default::default(),
-            #[cfg(not(exact_core_no_std))]
-            platform_dark: self.platform_dark,
-            #[cfg(not(exact_core_no_std))]
-            call_refusals: Default::default(),
-            #[cfg(not(exact_core_no_std))]
-            keep_finished: Default::default(),
-            #[cfg(not(exact_core_no_std))]
-            settled_calls: Default::default(),
-            #[cfg(not(exact_core_no_std))]
-            ticket_visits: Default::default(),
-            #[cfg(test)]
-            seed: Seed::None,
-            #[cfg(test)]
-            check: None,
-            #[cfg(all(test, not(exact_native)))]
-            entries_read: Default::default(),
-            #[cfg(all(test, not(exact_native)))]
-            declarations_read: Default::default(),
-            #[cfg(test)]
-            coverage: Default::default(),
-        })
+        Self::build_shell(
+            PlanRef::new(plan),
+            id,
+            self.links,
+            |_| self.window.sibling(),
+            self.host.sibling(),
+        )
     }
 
     fn open_with_terminal_carry(
@@ -225,21 +119,20 @@ where
             (false, "/") => url.into(),
             _ => return Err(format!("open / for a plan without routes (got {url})")),
         };
-        let mut inputs = SessionInputs::with_column(self.scene.session(), self.column)
-            .expect("kernel font column");
-        inputs.measure = Some(self.measure.clone());
-        inputs.body = self.body;
-        inputs.viewport_points = self.viewport_points;
-        inputs.insets = self.insets;
-        let (mut session, boot_inits, report) =
-            self.admitted
-                .boot_terminal_with_carry(inputs, self.viewport, &canonical, 0., carry)?;
+        let inputs = self
+            .host
+            .session_inputs(self.view.scene.session(), &self.window);
+        let (mut session, boot_inits, report) = self.admitted.boot_terminal_with_carry(
+            inputs,
+            self.window.viewport,
+            &canonical,
+            0.,
+            carry,
+        )?;
         let Some((canonical, entries)) = routing::projection::<DATA, ROUTES, SELECT>(
             &self.plan,
             &session,
-            self.viewport,
-            self.dual_screen,
-            self.hinge,
+            self.window.split_geometry(),
         ) else {
             self.closed = after(self.closed.take(), session.take_layout_retirement());
             return Err(format!(
@@ -247,10 +140,10 @@ where
             ));
         };
         let writes = journal::initial_writes(&self.plan, &session);
-        self.entries = entries;
+        self.view.entries = entries;
         self.session = Some(session);
         self.url = canonical.clone();
-        self.publication.changed(false);
+        self.view.status.changed(false);
         self.record(Cause::Open(canonical), Verdict::Accepted, writes);
         Ok((boot_inits, report))
     }

@@ -169,7 +169,7 @@ pub fn kept_names(root: &Path) -> Vec<String> {
     let Some(text) = literals::decode_grant(&literal.text, typescript) else {
         return Vec::new();
     };
-    exact_runner::grants::parse(&text)
+    exact_data_seam::grants::parse(&text)
         .map(|grants| grants.secrets().map(str::to_owned).collect())
         .unwrap_or_default()
 }
@@ -291,7 +291,7 @@ pub(crate) fn check(file: &File, root: &Path, strings: Option<&Strings>) -> Vec<
         let last = grants.last().cloned().unwrap_or_default();
         // A device line names its purpose key; any other its target (`auth.passkey <rp id>`).
         let named = |d: &str| {
-            (exact_runner::device::DEVICES.iter()).any(|row| row.name == d && row.purpose)
+            (exact_plan_analysis::device::DEVICES.iter()).any(|row| row.name == d && row.purpose)
         };
         let add = match last.strip_prefix("device.") {
             Some(device) if !named(device) => format!("`{last}` to the app's grants"),

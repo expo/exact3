@@ -131,7 +131,7 @@ impl Drawings {
         for module in modules.values() {
             hash.update(Sha256::digest(module));
         }
-        let encoded = exact_runner::agent::base64(&hash.finalize()[..16]);
+        let encoded = exact_data_seam::encoding::base64(&hash.finalize()[..16]);
         let stem = encoded
             .trim_end_matches('=')
             .replace('+', "-")

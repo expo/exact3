@@ -1,9 +1,9 @@
 //! Portable storage requests; handles stay inside their host (LLP 1027.001 D2).
-use exact_runner::{Outcome, Request};
+use exact_data_seam::{Outcome, Request};
 use serde_json::{json, Value};
 
 /// Bounded serialized request/result, including byte representation overhead.
-pub const MAX_BYTES: usize = exact_runner::MAX_HOST_WORK_BYTES;
+pub const MAX_BYTES: usize = exact_data_seam::MAX_HOST_WORK_BYTES;
 /// Encode a storage operation. Validation occurs before the host performs effects.
 pub fn request(op: &str, args: Value) -> Request {
     Request::storage(serde_json::to_vec(&json!({"version":1,"op":op,"args":args})).unwrap())

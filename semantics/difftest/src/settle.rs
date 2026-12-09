@@ -121,7 +121,7 @@ pub(crate) fn expand(script: &mut Scripted, plan: Option<&exact_plan::Plan>) -> 
                         .and_then(|hex| u64::from_str_radix(hex, 16).ok())
                         .map_or_else(
                             || got.to_string(),
-                            |bits| exact_runner::stdlib::format_number(f64::from_bits(bits)),
+                            |bits| exact_core_eval::format_number(f64::from_bits(bits)),
                         );
                     script.delivery.stopped = Some((
                         span,

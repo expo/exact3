@@ -138,7 +138,7 @@ fn pointer_difference(reads: &Reads, baked: Viewport) -> Option<String> {
 pub(crate) fn paint_guard(
     plan: &Plan,
     document: bool,
-    painted: Option<&exact_runner::viewport_reads::Reads>,
+    painted: Option<&exact_plan_analysis::viewport_reads::Reads>,
 ) -> Checked<String> {
     if !document {
         return Err(

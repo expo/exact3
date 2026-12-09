@@ -14,9 +14,8 @@
 use crate::{refusal, Region};
 use exact_game_asset::record::ReadSeed;
 use exact_game_asset::{Arrival, Missed, Place, Sampling, Shelf, Target, NAMED};
-use exact_game_core::data::Replaced;
 #[cfg(not(exact_baked_shaders))]
-use exact_game_core::data::{decimal, text};
+use exact_game_core::data::{decimal, text, Replaced};
 use exact_game_core::math::Vec2;
 use exact_game_render_core::{Filter, Registrar, Renderer, Reported, ViewMath};
 use std::cell::RefCell;
@@ -64,8 +63,11 @@ pub(crate) trait Pictures: crate::report::Sample + 'static {
     /// sets its pictures' glyph sets are given to, and whether it is the
     /// producer's first glyph picture.
     fn keep_glyphs(&mut self, handle: u64, size: [u32; 2]) -> (Rc<RefCell<GlyphPictures>>, u32);
-    /// Registers the arrays and returns the shader that samples them.
-    fn register(&self, r: &mut Registrar<'_>, source: String, hook: Option<LayerKinds>) -> String;
+    /// Registers the arrays, samplers, and shader selection parts unconditionally.
+    fn register_resources(&self, r: &mut Registrar<'_>, has_hook: bool);
+    /// Patches the WGSL source to declare and sample the registered arrays.
+    #[cfg(not(exact_baked_shaders))]
+    fn patch_shader(&self, source: String, hook: Option<LayerKinds>) -> String;
     /// A sprite of a layer or a picture: none for a picture not arrived. A
     /// named rectangle sets `pivot` to its own, mirrored with its texels.
     fn place(
@@ -180,11 +182,9 @@ impl Pictures for Arrays {
         (self.glyph_sets.clone(), at as u32)
     }
 
-    /// Registers each array asked for, the linear sampler with the linear array, and
-    /// the shader that declares them and samples a sprite of either at its layer, by
-    /// explicit level so the choice may be made per fragment; and the arrays of
-    /// the pictures this producer keeps, each named on the shelf as it is.
-    fn register(&self, r: &mut Registrar<'_>, source: String, hook: Option<LayerKinds>) -> String {
+    /// Registers each array asked for, the linear sampler with the linear array,
+    /// the selection parts, and the arrays of the pictures this producer keeps.
+    fn register_resources(&self, r: &mut Registrar<'_>, has_hook: bool) {
         if let Some(pending) = &self.pending {
             pending.register(r);
         }
@@ -199,12 +199,7 @@ impl Pictures for Arrays {
         }
         let shelf = self.shelf.as_ref();
         let kept = self.atlas.is_some() && shelf.is_some();
-        let present = [
-            layers[0].is_some(),
-            layers[1].is_some(),
-            kept,
-            hook.is_some(),
-        ];
+        let present = [layers[0].is_some(), layers[1].is_some(), kept, has_hook];
         r.shader_part(7, &present.map(u32::from));
         #[cfg(debug_assertions)]
         if shelf.is_some_and(|s| s.seeded(ReadSeed::PlaceholderSampled)) {
@@ -220,114 +215,101 @@ impl Pictures for Arrays {
                 r.shader_part(9, &g.size);
             }
         }
-        #[cfg(not(exact_baked_shaders))]
-        let mut source = {
-            let mut declared = String::from("@group(1) @binding(2) var sprite_sampler: sampler;");
-            let mut sampled = String::new();
-            let arrays = [
-                ("sprite_nearest", "sprite_sampler", KIND_NEAREST),
-                ("sprite_linear", "sprite_linear_sampler", KIND_LINEAR),
-            ];
-            for (i, (texture, sampler, kind)) in arrays.into_iter().enumerate() {
-                if layers[i].is_none() {
-                    continue;
-                }
-                let binding = BINDINGS[i];
-                let (binding, kind) = (decimal(binding.into()), decimal(kind.into()));
-                declared += &text(&[
-                    "\n@group(1) @binding(",
-                    &binding,
-                    ") var ",
-                    texture,
-                    ": texture_2d_array<f32>;",
-                ]);
-                sampled += &text(&[
-                    "    if (kind == ",
-                    &kind,
-                    "u) { let s = textureSampleLevel(",
-                    texture,
-                    ", ",
-                    sampler,
-                    ", in.uv_or_local, (in.meta_word >> 8u) & 0xffu, 0.0) * in.colour; return select(s, vec4f(s.rgb, 1.0), blend == 0u); }\n",
-                ]);
-            }
-            if layers[1].is_some() {
-                declared += "\n@group(1) @binding(8) var sprite_linear_sampler: sampler;";
-            }
-            // The placeholder's path, in every build so a delivery's shader is a
-            // development build's: only a development build draws one.
-            let placeholder = "    if (kind == 13u) { return in.colour; }\n";
-            #[cfg(debug_assertions)]
-            let placeholder = match self
-                .shelf
-                .as_ref()
-                .filter(|s| s.seeded(ReadSeed::PlaceholderSampled))
-            {
-                Some(_) => {
-                    "    if (kind == 13u) { return textureSampleLevel(sprite_atlas, sprite_sampler, in.uv_or_local, 0.0) * in.colour; }\n"
-                }
-                None => placeholder,
-            };
-            sampled += placeholder;
-            sampled += "    if (kind == 0u) {";
-            let source = layer_kinds(source, hook).replaced(
-            "    out.meta_word = record.word1;",
-            "    out.meta_word = record.word1;\n    if ((kind == 0u || kind == 11u || kind == 12u || kind == 13u) && p.b.x == p.b.z) {\n        out.colour = vec4f(1.0, 0.0, 1.0, out.colour.a);\n        out.meta_word = (record.word1 & ~15u) | 13u;\n        if (p.b.w == 0.0) { out.position = vec4f(2.0, 2.0, 2.0, 1.0); }\n    }",
-        );
-            let source = source
-                .replaced(
-                    "@group(1) @binding(2) var sprite_sampler: sampler;",
-                    &declared,
-                )
-                .replaced("    if (kind == 0u) {", &sampled);
-            source
-        };
-        #[cfg(exact_baked_shaders)]
-        let _ = (&source, hook);
-        let shelf = self.shelf.as_ref();
         #[cfg(debug_assertions)]
         if let Some(shelf) = shelf.filter(|s| s.seeded(ReadSeed::SecondRegistration)) {
             for (i, o) in shelf.kept().into_iter().enumerate() {
                 r.array(20 + i as u32, o.name, o.size, 1);
             }
         }
-        // Each pattern is a literal: a pattern known only at run time would
-        // link the standard library's one-byte replacement into every page.
         if let (Some(kept), Some(shelf)) = (&self.atlas, shelf) {
             r.array(ATLAS, shelf.keep(kept.handle, kept.size), kept.size, 1);
-            #[cfg(not(exact_baked_shaders))]
-            {
-                source = source
-                    .replaced(
-                        "textureSampleLevel(sprite_atlas, sprite_sampler, in.uv_or_local, 0.0)",
-                        "textureSampleLevel(sprite_atlas_kept, sprite_sampler, in.uv_or_local, 0, 0.0)",
-                    )
-                    .replaced(
-                        "struct VertexOut",
-                        "@group(1) @binding(9) var sprite_atlas_kept: texture_2d_array<f32>;\nstruct VertexOut",
-                    );
-            }
         }
         if let (false, Some(shelf)) = (self.glyphs.is_empty(), shelf) {
-            #[cfg(not(exact_baked_shaders))]
-            {
-                source = self.register_glyphs(r, shelf, source);
-            }
-            #[cfg(exact_baked_shaders)]
-            {
-                for (i, g) in self.glyphs.iter().enumerate() {
-                    r.array(GLYPHS + i as u32, shelf.keep(g.handle, g.size), g.size, 1);
-                }
+            for (i, g) in self.glyphs.iter().enumerate() {
+                r.array(GLYPHS + i as u32, shelf.keep(g.handle, g.size), g.size, 1);
             }
         }
-        #[cfg(not(exact_baked_shaders))]
-        {
-            source
+    }
+
+    #[cfg(not(exact_baked_shaders))]
+    fn patch_shader(&self, source: String, hook: Option<LayerKinds>) -> String {
+        let layers = &self.layers;
+        let mut declared = String::from("@group(1) @binding(2) var sprite_sampler: sampler;");
+        let mut sampled = String::new();
+        let arrays = [
+            ("sprite_nearest", "sprite_sampler", KIND_NEAREST),
+            ("sprite_linear", "sprite_linear_sampler", KIND_LINEAR),
+        ];
+        for (i, (texture, sampler, kind)) in arrays.into_iter().enumerate() {
+            if layers[i].is_none() {
+                continue;
+            }
+            let binding = BINDINGS[i];
+            let (binding, kind) = (decimal(binding.into()), decimal(kind.into()));
+            declared += &text(&[
+                "\n@group(1) @binding(",
+                &binding,
+                ") var ",
+                texture,
+                ": texture_2d_array<f32>;",
+            ]);
+            sampled += &text(&[
+                "    if (kind == ",
+                &kind,
+                "u) { let s = textureSampleLevel(",
+                texture,
+                ", ",
+                sampler,
+                ", in.uv_or_local, (in.meta_word >> 8u) & 0xffu, 0.0) * in.colour; return select(s, vec4f(s.rgb, 1.0), blend == 0u); }\n",
+            ]);
         }
-        #[cfg(exact_baked_shaders)]
-        {
-            String::new()
+        if layers[1].is_some() {
+            declared += "\n@group(1) @binding(8) var sprite_linear_sampler: sampler;";
         }
+        // The placeholder's path, in every build so a delivery's shader is a
+        // development build's: only a development build draws one.
+        let placeholder = "    if (kind == 13u) { return in.colour; }\n";
+        #[cfg(debug_assertions)]
+        let placeholder = match self
+            .shelf
+            .as_ref()
+            .filter(|s| s.seeded(ReadSeed::PlaceholderSampled))
+        {
+            Some(_) => {
+                "    if (kind == 13u) { return textureSampleLevel(sprite_atlas, sprite_sampler, in.uv_or_local, 0.0) * in.colour; }\n"
+            }
+            None => placeholder,
+        };
+        sampled += placeholder;
+        sampled += "    if (kind == 0u) {";
+        let source = layer_kinds(source, hook).replaced(
+            "    out.meta_word = record.word1;",
+            "    out.meta_word = record.word1;\n    if ((kind == 0u || kind == 11u || kind == 12u || kind == 13u) && p.b.x == p.b.z) {\n        out.colour = vec4f(1.0, 0.0, 1.0, out.colour.a);\n        out.meta_word = (record.word1 & ~15u) | 13u;\n        if (p.b.w == 0.0) { out.position = vec4f(2.0, 2.0, 2.0, 1.0); }\n    }",
+        );
+        let mut source = source
+            .replaced(
+                "@group(1) @binding(2) var sprite_sampler: sampler;",
+                &declared,
+            )
+            .replaced("    if (kind == 0u) {", &sampled);
+        let shelf = self.shelf.as_ref();
+        // Each pattern is a literal: a pattern known only at run time would
+        // link the standard library's one-byte replacement into every page.
+        if self.atlas.is_some() && shelf.is_some() {
+            source = source
+                .replaced(
+                    "textureSampleLevel(sprite_atlas, sprite_sampler, in.uv_or_local, 0.0)",
+                    "textureSampleLevel(sprite_atlas_kept, sprite_sampler, in.uv_or_local, 0, 0.0)",
+                )
+                .replaced(
+                    "struct VertexOut",
+                    "@group(1) @binding(9) var sprite_atlas_kept: texture_2d_array<f32>;\nstruct VertexOut",
+                );
+        }
+        if let (false, Some(shelf)) = (self.glyphs.is_empty(), shelf) {
+            source = self.patch_glyphs_shader(shelf, source);
+        }
+        source
     }
 
     /// A sprite of a layer: its texture coordinates, its rectangle's first pixel
@@ -430,14 +412,17 @@ impl Arrays {
     /// atlas (`GLYPH_STRIDE` apart a picture), recovers its pixels exactly,
     /// and hands the fragment stage the picture's coordinates and which it is.
     #[cfg(not(exact_baked_shaders))]
-    fn register_glyphs(&self, r: &mut Registrar<'_>, shelf: &Shelf, source: String) -> String {
+    fn patch_glyphs_shader(
+        &self,
+        #[cfg_attr(not(debug_assertions), allow(unused_variables))] shelf: &Shelf,
+        source: String,
+    ) -> String {
         let [aw, ah] = self.glyph_sets.borrow().atlas;
         let mut declared = String::new();
         let mut sizes = String::new();
         let mut sampled = String::new();
         for (i, g) in self.glyphs.iter().enumerate() {
             let binding = GLYPHS + i as u32;
-            r.array(binding, shelf.keep(g.handle, g.size), g.size, 1);
             let [w, h] = g.size;
             let (binding, n) = (decimal(binding.into()), decimal(i as u64 + 1));
             declared += &text(&[
@@ -642,18 +627,28 @@ pub fn write_rows(renderer: &mut Renderer, target: Target, rect: [u32; 4], rows:
     }
 }
 
+#[cfg(not(exact_baked_shaders))]
 pub(crate) type LayerKinds = fn(String) -> String;
+#[cfg(exact_baked_shaders)]
+pub(crate) type LayerKinds = ();
 
 impl crate::Sprites {
     /// Installs the layer shader hook for a producer whose shader has a particle vertex.
     #[doc(hidden)]
     pub fn particle_layers(mut self) -> Self {
-        self.layer_kinds = Some(particle_layer_kinds);
+        #[cfg(not(exact_baked_shaders))]
+        {
+            self.layer_kinds = Some(particle_layer_kinds);
+        }
+        #[cfg(exact_baked_shaders)]
+        {
+            self.layer_kinds = Some(());
+        }
         self
     }
 }
 
-#[cfg(any(not(exact_baked_shaders), test))]
+#[cfg(not(exact_baked_shaders))]
 fn layer_kinds(source: String, hook: Option<LayerKinds>) -> String {
     match hook {
         Some(hook) => hook(source),
@@ -662,6 +657,7 @@ fn layer_kinds(source: String, hook: Option<LayerKinds>) -> String {
 }
 
 /// Particle kinds follow the layer kinds; their vertex entry is the opt-in marker.
+#[cfg(not(exact_baked_shaders))]
 fn particle_layer_kinds(source: String) -> String {
     let marker = b"fn particle_vertex(";
     if source
@@ -678,7 +674,7 @@ fn particle_layer_kinds(source: String) -> String {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(exact_baked_shaders)))]
 mod seam_tests {
     fn check(seed: u8) -> Result<(), &'static str> {
         let plain = "if (kind <= 1u) { layer(); }";

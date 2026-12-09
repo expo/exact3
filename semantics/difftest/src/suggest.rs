@@ -360,7 +360,7 @@ fn already_written(candidate: &PropertyDecl, existing: &[PropertyDecl]) -> bool 
 }
 fn literal(value: &str) -> Option<String> {
     if let Some(n) = number(value) {
-        let text = exact_runner::stdlib::format_number(n);
+        let text = exact_core_eval::format_number(n);
         return (n.is_finite()
             && text
                 .parse::<f64>()

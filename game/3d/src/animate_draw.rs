@@ -5,9 +5,6 @@ use super::*;
 use exact_game_core::data::Replaced;
 use exact_game_core::math::Vec3;
 
-#[cfg(exact_baked_shaders)]
-pub(super) fn text(_text: &mut String) {}
-
 #[cfg(not(exact_baked_shaders))]
 pub(super) fn text(text: &mut String) {
     *text = text.replaced("@location(5) @interpolate(flat) over: u32,", "@location(5) @interpolate(flat) over: u32,\n@location(6) @interpolate(flat) animated_mirror: u32,");

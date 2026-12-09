@@ -4,17 +4,17 @@ use records::origin::EditLink;
 
 /// Whether the admitted resource table reads the wall clock.
 pub fn reads_wall_clock(opened: &CollectionPlan) -> bool {
-    exact_runner::time::reads_wall_clock(opened.plan())
+    exact_origin_state::time::reads_wall_clock(opened.plan())
 }
 
 /// Whether the origin's executable code units read the elapsed clock.
 pub fn reads_elapsed_clock(opened: &CollectionPlan) -> bool {
+    use exact_plan::units::Units;
     use exact_plan::Stdlib;
-    use exact_runner::uses::Units;
     let plan = opened.plan();
     let mut clock = false;
     opened.each_unit(&mut |code| {
-        clock |= exact_runner::vm::instructions(plan.code(code)).any(|instruction| {
+        clock |= exact_plan::bytecode::instructions(plan.code(code)).any(|instruction| {
             let instruction = instruction.expect("the admitted plan reads each instruction");
             instruction.op == Opcode::Call
                 && Stdlib::from_wire(instruction.args[0] as u8) == Some(Stdlib::PerformanceNow)

@@ -551,6 +551,7 @@ impl crate::producer::models::Motion for Palettes {
             original
         }
     }
+    #[cfg(not(exact_baked_shaders))]
     fn text(&self, text: &mut String) {
         draw::text(text);
     }

@@ -2,9 +2,11 @@
 //! sky dome, GGX-prefiltered glossy reflections in a packed square-root RGBM
 //! atlas, and L2 spherical harmonics diffuse irradiance.
 
+#[cfg(not(exact_baked_shaders))]
 use exact_game_core::data::Replaced;
 use exact_game_render_core::{PayloadId, Registrar};
 
+#[cfg(not(exact_baked_shaders))]
 const WGSL: &str = crate::text::shader!("ibl.wgsl");
 
 /// Precomputed image-based lighting from an HDRI panorama.
@@ -121,11 +123,13 @@ pub(crate) struct Ibl {
 
 pub(crate) struct Hooks {
     pub register: fn(&mut Ibl, &mut Registrar<'_>, &mut Option<PayloadId>, &[u8; 128]),
+    #[cfg(not(exact_baked_shaders))]
     pub text: fn(&Ibl, &mut String),
 }
 
 pub(crate) static HOOKS: Hooks = Hooks {
     register: Ibl::register,
+    #[cfg(not(exact_baked_shaders))]
     text: Ibl::text,
 };
 
@@ -155,6 +159,7 @@ impl Ibl {
         self.payload = Some(id);
     }
 
+    #[cfg(not(exact_baked_shaders))]
     pub(crate) fn text(&self, text: &mut String) {
         let index = self.payload.expect("ibl registered").index();
         text.push_str(&format!("\nconst LIT_IBL_SH: u32 = {index}u;\n"));

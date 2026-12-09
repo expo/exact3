@@ -15,14 +15,13 @@ pub(super) fn lookup(key: &str) -> Option<Lower> {
 
 use crate::vocab::{NodeType, PropId, StyleId};
 use exact_plan::{BindingKind, BindingsRow, EventKind, NodesId, Plan, RegionKind, Value};
-#[path = "../../../runner/src/instance/collection/margin.rs"]
 mod margin;
 use margin::Margin;
 
-/// Both engines maintain the same keyed geometry. Only a selected window links it.
+/// Keyed collection geometry. Only a selected window links it.
 #[allow(dead_code)]
 pub(crate) mod index {
-    include!("../../../runner/src/instance/collection/index/geometry.rs");
+    include!("lists/index/geometry.rs");
 }
 
 pub const EXTENT: &str = "list.extent-range. Reduce the number or height of list rows so their total fits the signed 1/64-point layout range.";

@@ -36,7 +36,7 @@ pub struct Entry<'a> {
     known: Vec<bool>,
     name: &'a str,
     names: BTreeSet<&'a str>,
-    reads: Vec<exact_runner::vm::Instruction>,
+    reads: Vec<exact_plan::bytecode::Instruction>,
 }
 
 impl<'a> Entry<'a> {
@@ -160,7 +160,7 @@ impl<'a> Entry<'a> {
                     .filter_map(|row| row.placeholder.map(|id| id.0 as usize)),
             )
             .collect();
-        let writes: BTreeSet<_> = exact_runner::vm::instructions(&self.plan.code)
+        let writes: BTreeSet<_> = exact_plan::bytecode::instructions(&self.plan.code)
             .filter_map(Result::ok)
             .filter(|step| step.op == Opcode::StoreSlot)
             .map(|step| step.args[0] as u32)
@@ -187,7 +187,7 @@ impl<'a> Entry<'a> {
                 .at(source));
             }
         }
-        if let Some((source, row)) = exact_runner::vm::instructions(&self.plan.code)
+        if let Some((source, row)) = exact_plan::bytecode::instructions(&self.plan.code)
             .filter_map(Result::ok)
             .filter(|step| step.op == Opcode::Send)
             .find_map(|step| {

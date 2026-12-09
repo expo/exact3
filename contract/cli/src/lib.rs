@@ -110,7 +110,7 @@ pub use contract_lower::vocab::collection_edge_refusal;
 pub use contract_types::strings::Strings;
 /// The data seam, re-exported for an app's build script: the bake asks the
 /// crate its grants for the compatibility id (`Caltrain.grants()`).
-pub use exact_runner::DataSource;
+pub use exact_data_seam::DataSource;
 mod preload;
 use contract_lower::CaptureSites;
 pub use logic::{
@@ -179,7 +179,7 @@ impl std::fmt::Display for BakeError {
             // build passes.
             BakeError::Runner(RunnerError::Data {
                 resource,
-                error: exact_runner::DataError::Unavailable(m),
+                error: exact_data_seam::DataError::Unavailable(m),
             }) if m == "storage is unavailable during bake" => write!(
                 f,
                 "`{resource}` read storage while baking, where there is none ({m}): catch \
@@ -1170,8 +1170,8 @@ pub fn check(plan: &Plan) -> Result<(), BakeError> {
             &mut self,
             source: &str,
             _: &[exact_plan::Value],
-        ) -> Result<exact_plan::Value, exact_runner::DataError> {
-            Err(exact_runner::DataError::Unavailable(format!(
+        ) -> Result<exact_plan::Value, exact_data_seam::DataError> {
+            Err(exact_data_seam::DataError::Unavailable(format!(
                 "{source} answers in the page, not at build"
             )))
         }
@@ -1180,7 +1180,7 @@ pub fn check(plan: &Plan) -> Result<(), BakeError> {
     // else the boot refuses fails here as a bake fails.
     match first_frame(plan, Unanswered, false) {
         Err(BakeError::Runner(RunnerError::Data {
-            error: exact_runner::DataError::Unavailable(_),
+            error: exact_data_seam::DataError::Unavailable(_),
             ..
         }))
         | Ok(_) => Ok(()),
@@ -1197,11 +1197,11 @@ fn first_frame<D: DataSource>(
     data: D,
     answered: bool,
 ) -> Result<Runner<D>, BakeError> {
-    use exact_runner::{delivery, page, transport, viewport};
+    use exact_plan_analysis::{delivery, page, transport, viewport};
     fact_shape(
         plan,
-        exact_runner::midi::SOURCE,
-        exact_runner::midi::FIELDS,
+        exact_plan_analysis::midi::SOURCE,
+        exact_plan_analysis::midi::FIELDS,
         "bake-midi-field",
     )?;
     midi::shape(plan)?;
@@ -1236,7 +1236,10 @@ fn first_frame<D: DataSource>(
         plan.clone(),
         data,
         Kernel::with_monospace(),
-        exact_runner::Viewport::sized(LINT_VIEWPORT.0 as f64, LINT_VIEWPORT.1 as f64),
+        exact_plan_analysis::viewport::Viewport::sized(
+            LINT_VIEWPORT.0 as f64,
+            LINT_VIEWPORT.1 as f64,
+        ),
         "/",
     )?;
     // A binding that traps on the baked answers fails the build, where the

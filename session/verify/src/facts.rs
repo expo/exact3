@@ -58,7 +58,7 @@ pub fn claims(
 }
 
 pub fn termination(mut checked: contract::AppTermination, app: &Path, seed: Option<Seed>) -> Claim {
-    let limit = exact_runner::vm::MAX_LIST_STEPS;
+    let limit = exact_plan::bytecode::MAX_LIST_STEPS;
     let meter = format!("{},{:03}", limit / 1000, limit % 1000);
     if seed == Some(Seed::TerminationDropsWarning) {
         checked.entries[0].report.warnings.pop();

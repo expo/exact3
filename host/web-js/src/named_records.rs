@@ -207,7 +207,7 @@ console.log(JSON.stringify({{ out: JSON.parse(out), journal }}));
     /// to the compiler's shape).
     #[test]
     fn a_faces_fields_land_under_their_names() {
-        let fields = exact_runner::decorations::ATOM_FACE_FIELDS;
+        let fields = exact_plan_kernel_helpers::decorations::ATOM_FACE_FIELDS;
         let value = |name: &str| match name {
             "color" => "red".to_string(),
             "backgroundColor" => "blue".to_string(),

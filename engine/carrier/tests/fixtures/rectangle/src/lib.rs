@@ -1,5 +1,5 @@
-use exact_runner::exact_canvas::{Context2d, DrawError, Frame};
-use exact_runner::{DataError, DataSource, Value};
+use exact_data_seam::exact_canvas::{Context2d, DrawError, Frame};
+use exact_data_seam::{DataError, DataSource, Value};
 use std::thread::{self, ThreadId};
 
 pub struct Rectangle {

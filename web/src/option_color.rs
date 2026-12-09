@@ -1,7 +1,7 @@
 //! Prove the literal payload of a root background's option state at build time.
 use crate::plan::Plan;
+use exact_plan::bytecode::{instructions, Instruction};
 use exact_plan::{Opcode, StrId, TypeKind};
-use exact_runner::{machine::Instruction, vm::instructions};
 use std::collections::BTreeSet;
 
 pub(crate) fn payload<'a>(plan: &'a Plan, id: u32) -> Result<Option<&'a str>, String> {

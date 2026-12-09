@@ -422,15 +422,15 @@ fn resolved_color(
     let node = node?;
     Some(
         engine
-            .read_development(|runner, _, _| {
-                let node = runner.kernel().node(node).unwrap();
+            .read_development(|snap, _, _| {
+                let node = snap.node(node).unwrap();
                 let exact_kernel::RowValue::ColorValue(color) = node.computed(row) else {
                     panic!("expected themed colour");
                 };
                 let color =
                     color.resolve(scheme.or_else(|| node.color_scheme_dark()).unwrap_or(false));
                 let mut rendered = String::new();
-                exact_runner::agent::row_json(
+                exact_kernel::row_json::row_json(
                     row,
                     exact_kernel::RowValue::ColorValue(exact_kernel::ColorValue::Fixed(color)),
                     &mut rendered,
@@ -793,7 +793,7 @@ fn trapping_pin_publications() {
                     panic!("missing state text");
                 };
                 let tuple = engine
-                    .read_development(|runner, _, _| Ok(runner.tuple_at(boundary)))
+                    .read_development(|snap, _, _| Ok(snap.tuple_at(boundary)))
                     .unwrap();
                 let gap = &engine.style_trace(boundary, "row_gap").unwrap()[0].value;
                 let h = engine.take_revision().unwrap().unwrap().header;
@@ -1189,10 +1189,10 @@ fn inherited_rows_awaiting_live_pin_projection_are_named() {
                 panic!("missing engine node");
             };
             engine
-                .read_development(|runner, _, _| {
-                    let node = runner.kernel().node(node).unwrap();
+                .read_development(|snap, _, _| {
+                    let node = snap.node(node).unwrap();
                     let mut css = String::new();
-                    exact_runner::agent::row_json(row, node.computed(row), &mut css);
+                    exact_kernel::row_json::row_json(row, node.computed(row), &mut css);
                     Ok(css)
                 })
                 .unwrap()

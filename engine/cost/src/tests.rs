@@ -817,13 +817,13 @@ fn decoder_errors() -> Vec<String> {
         for n in [10, 100, 1000, 10000] {
             let body = bodies(n, true);
             let cost = low((0..5).map(|_| {
-                let reply = exact_runner::Outcome::Response(exact_runner::Response {
+                let reply = exact_data_seam::Outcome::Response(exact_data_seam::Response {
                     status: 200,
                     headers: vec![],
                     body: body.clone(),
                 });
                 let (value, cost) = measured(|| {
-                    exact_runner::runner::decode_source_reply(&plan, ty, source, reply).unwrap()
+                    exact_data_seam::fetches::decode_source_reply(&plan, ty, source, reply).unwrap()
                 });
                 std::hint::black_box(value);
                 cost.instructions
@@ -1007,7 +1007,7 @@ fn seeded_measured_quadratic_decoder_is_refused() {
             .map(|n| {
                 let body = bodies(n, true);
                 let cost = low((0..3).map(|_| {
-                    let reply = exact_runner::Outcome::Response(exact_runner::Response {
+                    let reply = exact_data_seam::Outcome::Response(exact_data_seam::Response {
                         status: 200,
                         headers: vec![],
                         body: body.clone(),
@@ -1019,7 +1019,7 @@ fn seeded_measured_quadratic_decoder_is_refused() {
                     };
                     let (value, cost) = measured(|| {
                         let value =
-                            exact_runner::runner::decode_source_reply(&plan, ty, "rows", reply)
+                            exact_data_seam::fetches::decode_source_reply(&plan, ty, "rows", reply)
                                 .unwrap();
                         let mut sum = 0u64;
                         for i in 0..count {

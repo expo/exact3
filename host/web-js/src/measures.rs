@@ -79,7 +79,7 @@ fn base(value: &str) -> bool {
 fn font_part(plan: &Plan, kind: Kind, id: StyleId, value: &str) -> Option<String> {
     use exact_kernel::style::theme::typeface;
     let family = |text: &str| {
-        let stack = exact_runner::bridge::plan_stack(plan, text)?;
+        let stack = exact_plan_kernel_helpers::bridge::plan_stack(plan, text)?;
         exact_web::css::font_family_names(plan)
             .get(usize::from(stack))
             .cloned()

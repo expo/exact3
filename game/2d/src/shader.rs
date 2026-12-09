@@ -1,5 +1,6 @@
 //! Unified WGSL for sprites, signed-distance shapes, and built-in bitmap digits.
 
+#[cfg(not(exact_baked_shaders))]
 use exact_game_core::data::{text, Replaced};
 
 /// `depth_2d` is the 2D depth rule: a look's clip depth times `1 + layer / 2^22`,
@@ -85,6 +86,7 @@ pub(crate) fn seed_depth(source: String, seed: crate::LayerDepthSeed) -> String 
     source.replaced(from, to)
 }
 
+#[cfg(not(exact_baked_shaders))]
 #[derive(Default)]
 pub(crate) struct Parts {
     vertex: String,
@@ -96,6 +98,10 @@ pub(crate) struct Parts {
     #[cfg(debug_assertions)]
     fixed_digit_strip: bool,
 }
+
+#[cfg(exact_baked_shaders)]
+#[derive(Default)]
+pub(crate) struct Parts;
 
 #[cfg(not(exact_baked_shaders))]
 pub(crate) fn source(parts: Parts) -> String {
@@ -118,6 +124,7 @@ pub(crate) fn source(parts: Parts) -> String {
         )
 }
 
+#[cfg(not(exact_baked_shaders))]
 pub(crate) fn patch_text(source: String) -> String {
     source
         .replaced(
@@ -137,6 +144,7 @@ pub(crate) fn patch_text(source: String) -> String {
         )
 }
 
+#[cfg(not(exact_baked_shaders))]
 pub(crate) fn patch_pixel(source: String, snapping: bool) -> String {
     let snap = if snapping {
         "if pixel_view_2d.snapping != 0u { let origin = pixel_parallax(pose, vec3f(0.0), factor); let origin_ndc = origin.xy / origin.w; var virtual_position = (origin_ndc * vec2f(0.5, -0.5) + vec2f(0.5)) * exact_globals.viewport; virtual_position = sign(virtual_position) * floor(abs(virtual_position) + vec2f(0.5)); let snapped_ndc = (virtual_position / exact_globals.viewport - vec2f(0.5)) * vec2f(2.0, -2.0); clip = vec4f(clip.xy + (snapped_ndc - origin_ndc) * clip.w, clip.zw); }"
@@ -158,6 +166,7 @@ pub(crate) fn patch_pixel(source: String, snapping: bool) -> String {
         .replaced(", 0.0)))", ", 0.0), parallax)")
 }
 
+#[cfg(not(exact_baked_shaders))]
 const PIXEL_FUNCTION: &str = r#"fn pixel_parallax(pose: ExactPose, local: vec3f, factor: f32) -> vec4f {
     var world = exact_world(pose, local);
     world += pixel_view_2d.camera * (1.0 - factor);
@@ -169,6 +178,7 @@ fn pixel_clip(pose: ExactPose, local: vec3f, factor: f32) -> vec4f {
     return clip;
 }"#;
 
+#[cfg(not(exact_baked_shaders))]
 pub(crate) fn numbers(parts: &mut Parts, shared: bool, _fixed_strip: bool) {
     parts
         .vertex
@@ -185,6 +195,7 @@ pub(crate) fn numbers(parts: &mut Parts, shared: bool, _fixed_strip: bool) {
     }
 }
 
+#[cfg(not(exact_baked_shaders))]
 pub(crate) fn shapes(
     parts: &mut Parts,
     narrow: bool,
@@ -218,6 +229,7 @@ pub(crate) fn shapes(
     parts.finish = Some(finish);
 }
 
+#[cfg(not(exact_baked_shaders))]
 const SHAPE_VERTEX: &str = r#"        let center = p.a.xy;
         let c0 = exact_clip(exact_world(pose, vec3f(center, 0.0)));
         let cx = exact_clip(exact_world(pose, vec3f(center + vec2f(1.0, 0.0), 0.0)));
@@ -231,6 +243,7 @@ const SHAPE_VERTEX: &str = r#"        let center = p.a.xy;
         out.position = exact_clip(exact_world(pose, vec3f(local, 0.0)));
 "#;
 
+#[cfg(not(exact_baked_shaders))]
 const DISTANCE: &str = r#"fn sdf_box(p: vec2f, half: vec2f, r: f32) -> f32 {
     let q = abs(p) - (half - vec2f(r));
     return length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - r;
@@ -274,6 +287,7 @@ fn arc_gradient(pt: vec2f, radius: f32, hw: f32, from_a: f32, to_a: f32) -> vec2
 
 "#;
 
+#[cfg(not(exact_baked_shaders))]
 const DIGIT_FRAGMENT: &str = r#"    if (kind == 1u) {
         let digit = (in.meta_word>>8u)&0xffu;
         let cell = min(vec2u(in.uv_or_local * vec2f(5.0, 7.0)), vec2u(4u, 6u));
@@ -282,6 +296,7 @@ const DIGIT_FRAGMENT: &str = r#"    if (kind == 1u) {
     }
 "#;
 
+#[cfg(not(exact_baked_shaders))]
 const DIGIT_FRAGMENT_SHARED: &str = r#"    if (kind == 1u) {
         let digit = (in.meta_word>>8u)&0xffu;
         var ascii = digit+16u;
@@ -296,6 +311,7 @@ const DIGIT_FRAGMENT_SHARED: &str = r#"    if (kind == 1u) {
     }
 "#;
 
+#[cfg(not(exact_baked_shaders))]
 const TEXT_FRAGMENT: &str = r#"    if (kind == 9u) {
         let s = textureSampleLevel(text_atlas, sprite_sampler, in.uv_or_local, 0.0) * in.colour;
         return select(s, vec4f(s.rgb, 1.0), blend == 0u);
@@ -303,6 +319,7 @@ const TEXT_FRAGMENT: &str = r#"    if (kind == 9u) {
     if (kind == 10u) { discard; }
 "#;
 
+#[cfg(not(exact_baked_shaders))]
 const SHAPE_COLOUR: &str = r#"    let kind = in.meta_word & 0xfu;
     let p = payloads_2d[in.payload_index];
     let pt = in.uv_or_local;
@@ -343,6 +360,7 @@ const SHAPE_COLOUR: &str = r#"    let kind = in.meta_word & 0xfu;
     if (alpha <= 0.0) { return vec4f(0.0); }
     return vec4f(in.colour.rgb, alpha);"#;
 
+#[cfg(not(exact_baked_shaders))]
 const OLD_CAP_METRIC: &str = r#"    var metric = d;
     if (kind == 3u || kind == 4u) { metric = length(pt) - p.b.x; }
     var width = 1e6;
@@ -358,6 +376,7 @@ const OLD_CAP_METRIC: &str = r#"    var metric = d;
     let px = max(length(vec2f(dpdx(metric), dpdy(metric))), 1e-6) * PIXEL_SCALE;
 "#;
 
+#[cfg(not(exact_baked_shaders))]
 const CAP_METRIC: &str = r#"    var metric = d;
     var width = 1e6;
     var gradient = vec2f(0.0);
@@ -386,34 +405,24 @@ const CAP_METRIC: &str = r#"    var metric = d;
     let px = max(length(screen_gradient), 1e-6) * PIXEL_SCALE;
 "#;
 
+#[cfg(not(exact_baked_shaders))]
 pub(crate) fn assemble(
     parts: Parts,
     cutout: bool,
     #[cfg(debug_assertions)] depth_seed: Option<crate::LayerDepthSeed>,
     patch_extras: impl FnOnce(String) -> String,
-    register_layers: impl FnOnce(String) -> String,
+    patch_layers: impl FnOnce(String) -> String,
 ) -> String {
-    #[cfg(not(exact_baked_shaders))]
-    {
-        let mut wgsl = register_layers(patch_extras(source(parts)));
-        if cutout {
-            wgsl = wgsl.replaced(
-                "return select(s, vec4f(s.rgb, 1.0), blend == 0u);",
-                "if (blend == 0u && s.a < 0.5) { discard; } return select(s, vec4f(s.rgb, 1.0), blend == 0u);",
-            );
-        }
-        #[cfg(debug_assertions)]
-        if let Some(seed) = depth_seed {
-            wgsl = seed_depth(wgsl, seed);
-        }
-        wgsl
+    let mut wgsl = patch_layers(patch_extras(source(parts)));
+    if cutout {
+        wgsl = wgsl.replaced(
+            "return select(s, vec4f(s.rgb, 1.0), blend == 0u);",
+            "if (blend == 0u && s.a < 0.5) { discard; } return select(s, vec4f(s.rgb, 1.0), blend == 0u);",
+        );
     }
-    #[cfg(exact_baked_shaders)]
-    {
-        let _ = (parts, cutout, patch_extras);
-        #[cfg(debug_assertions)]
-        let _ = depth_seed;
-        let _ = register_layers(String::new());
-        String::new()
+    #[cfg(debug_assertions)]
+    if let Some(seed) = depth_seed {
+        wgsl = seed_depth(wgsl, seed);
     }
+    wgsl
 }

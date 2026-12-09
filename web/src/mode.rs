@@ -8,7 +8,7 @@ use crate::{
 };
 use exact_kernel::{StyleId, StyleProps};
 use exact_plan::{ArmsId, BindingKind, BindingsRow, Code, NodesId, Value};
-use exact_runner::bridge;
+use exact_plan_kernel_helpers::bridge;
 use std::collections::BTreeSet;
 
 pub(crate) type Tuples = BTreeSet<u32>;

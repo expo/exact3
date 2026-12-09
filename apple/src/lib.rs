@@ -98,6 +98,33 @@ pub struct SessionState<E: Engine> {
 
 pub type Session = SessionState<Interim>;
 
+/// Strip an `exact3://` or per-app `exact3-<slug>://` URL scheme into an app route.
+/// Bare `scheme://` launches (with no trailing `/`, as from external openers) normalize to `"/"`.
+pub fn strip_app_scheme(original: &str) -> &str {
+    let rest = if let Some(rest) = original.strip_prefix("exact3://") {
+        rest
+    } else if let Some(after) = original.strip_prefix("exact3-") {
+        match after.split_once("://") {
+            Some((slug, rest))
+                if !slug.is_empty()
+                    && slug
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'+')) =>
+            {
+                rest
+            }
+            _ => return original,
+        }
+    } else {
+        return original;
+    };
+    if rest.is_empty() {
+        "/"
+    } else {
+        rest
+    }
+}
+
 impl<E: Engine> SessionState<E> {
     #[doc(hidden)]
     pub fn prepared<const OPEN: bool>(engine: E) -> Result<Self, String> {
@@ -200,7 +227,7 @@ impl<E: Engine> SessionState<E> {
 
     pub fn open(&mut self, original: &str) -> bool {
         let settle = self.settler();
-        let url = original.strip_prefix("exact3://").unwrap_or(original);
+        let url = strip_app_scheme(original);
         let result = self.engine().and_then(|e| {
             e.open(url)
                 .map_err(|e| format!("unknown location {original}: {e:?}; open exact3:///"))?;

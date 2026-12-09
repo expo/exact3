@@ -305,10 +305,7 @@ impl Producer for Meshes {
         r.name("meshes");
         r.look::<Mesh>();
         r.look::<PartTint>();
-        #[cfg(not(exact_baked_shaders))]
-        r.shader(WGSL);
-        #[cfg(exact_baked_shaders)]
-        r.shader("");
+        exact_game_render_core::shader_baked_or!(r, WGSL);
         r.shader_part(1, &[]);
         r.payload(MATERIAL);
         // Every model's vertices and indices are one geometry: a batch draws a

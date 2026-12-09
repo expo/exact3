@@ -1,6 +1,5 @@
 mod support;
 use exact_kernel::PropId;
-use exact_runner::Event;
 use support::*;
 
 #[test]
@@ -24,7 +23,8 @@ fn every_session_target_is_in_the_selected_compiled_route() {
         } else {
             starter_plan()
         };
-        let r = boot(plan, if app == "duo-lab" { url } else { "/" });
+        let e = boot(plan, if app == "duo-lab" { url } else { "/" });
+        let r = snap(&e);
         let active_panel = match url {
             "/arrangement" => "panel-arrangement",
             "/panes" => "panel-panes",
@@ -67,12 +67,12 @@ fn every_session_target_is_in_the_selected_compiled_route() {
             }
         }
         if let Some(component) = row.get("component").and_then(toml::Value::as_str) {
-            let mut pending = r.roots();
+            let mut pending = r.kernel().roots();
             let mut found = false;
             while let Some(id) = pending.pop() {
                 let node = r.kernel().node(id).unwrap();
                 pending.extend(node.children());
-                let Some((site, _)) = r.site_of(node.id) else {
+                let Some(site) = r.view_site(node.id) else {
                     continue;
                 };
                 if map["nodes"][site.0 as usize]["component"].as_str() == Some(component)
@@ -118,7 +118,8 @@ fn the_unnamed_icon_brief_introduces_a_new_compiled_name_and_keeps_activation() 
     );
     let (plan, warnings) = contract::compile_warned(&source);
     assert!(warnings.is_empty(), "{warnings:?}");
-    let mut r = boot(plan.unwrap(), "/");
+    let mut e = boot(plan.unwrap(), "/");
+    let r = snap(&e);
     let id = view(&r, target);
     assert_eq!(
         r.kernel()
@@ -128,6 +129,6 @@ fn the_unnamed_icon_brief_introduces_a_new_compiled_name_and_keeps_activation() 
             .str(PropId::AccessibilityLabel),
         Some(after)
     );
-    r.dispatch(id, Event::Press).unwrap();
-    assert_eq!(text(&r, "starter-count"), "1 action");
+    press(&mut e, target);
+    assert_eq!(text(&snap(&e), "starter-count"), "1 action");
 }

@@ -17,8 +17,8 @@ pub mod storage;
 pub use mixed::Mixed;
 pub use placed::Placed;
 
+use exact_data_seam::{Answer, DataError, DataSource, Outcome, Store, Target};
 use exact_plan::Value;
-use exact_runner::{Answer, DataError, DataSource, Outcome, Store, Target};
 
 /// `answer`, for `target` when the caller named one: a composer records a
 /// call with its target and hands the target on (LLP 1027 D1a).

@@ -71,6 +71,16 @@ impl Held {
 pub unsafe extern "C" fn exact_snapshot_create() -> *mut c_void {
     Box::into_raw(Box::<Held>::default()).cast()
 }
+
+/// Link-time invariant paired with `uikit_presentation`: exported only when
+/// this archive admits `Kind::Canvas`, so linking `SceneCanvas` or `WorldView`
+/// against a non-canvas Rust archive fails at link time instead of refusing
+/// `Canvas` on the first frame.
+#[cfg(any(exact_apple_canvas, exact_apple_world))]
+#[no_mangle]
+pub extern "C" fn exact_snapshot_admits_canvas() -> bool {
+    true
+}
 /// # Safety
 /// Consumer and revision are live and exclusive for this call. Refusal changes nothing.
 #[no_mangle]

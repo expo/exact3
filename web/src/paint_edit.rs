@@ -329,7 +329,7 @@ pub(crate) fn eligible(row: &BindingsRow) -> bool {
 }
 
 fn value(plan: &Plan, code: Code) -> Option<Value> {
-    let mut ops = exact_runner::vm::instructions(plan.code(code));
+    let mut ops = exact_plan::bytecode::instructions(plan.code(code));
     let value = ops.next()?.ok()?;
     if ops.next()?.ok()?.op != Opcode::Return || ops.next().is_some() {
         return None;
@@ -453,8 +453,8 @@ fn same_code(old: &Plan, before: Code, new: &Plan, after: Code, same_strings: bo
     if same_strings {
         return a == b;
     }
-    let a = exact_runner::vm::instructions(a);
-    let b = exact_runner::vm::instructions(b);
+    let a = exact_plan::bytecode::instructions(a);
+    let b = exact_plan::bytecode::instructions(b);
     a.zip(b).all(|(a, b)| {
         let (Ok(a), Ok(b)) = (a, b) else { return false };
         a.op == b.op

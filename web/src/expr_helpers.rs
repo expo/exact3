@@ -147,7 +147,7 @@ impl Helpers {
                 Data => definitions.push_str(&super::dataset::definitions()),
                 Range if selected.has(RangeLimit) => definitions.push_str(&format!(
                     "const $rangeLimit={};{}",
-                    exact_runner::vm::MAX_LIST_STEPS,
+                    exact_plan::bytecode::MAX_LIST_STEPS,
                     RangeLimit.source(),
                 )),
                 RangeLimit => (),

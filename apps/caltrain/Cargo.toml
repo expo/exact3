@@ -16,6 +16,10 @@ crate-type = ["rlib"]
 [dependencies]
 caltrain-data = { path = "data" }
 contract = { path = "../../contract/cli" }
-exact-kernel = { path = "../../kernel" }
+exact-core-engine = { path = "../../engine/core-engine" }
+exact-core-plan = { path = "../../engine/core-plan" }
+exact-data-seam = { path = "../../data/seam" }
+exact-engine-api = { path = "../../engine/api" }
+exact-engine-carrier = { path = "../../engine/carrier" }
 exact-plan = { path = "../../plan" }
-exact-runner = { path = "../../runner" }
+exact-scene = { path = "../../scene" }

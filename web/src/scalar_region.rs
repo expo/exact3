@@ -3,7 +3,7 @@ use super::*;
 use exact_kernel::{PropId, ViewId};
 use exact_plan::{BindingKind, EventKind, NodesId, SlotsId};
 
-fn reads_frame(op: &vm::Instruction) -> bool {
+fn reads_frame(op: &exact_plan::bytecode::Instruction) -> bool {
     matches!(
         op.op,
         Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound | Opcode::LoadParam
@@ -286,7 +286,7 @@ fn native_navigation(plan: &Plan, runner: &Runner<()>) -> Result<bool, String> {
         .iter()
         .filter(|h| h.event == EventKind::Navigate)
     {
-        let ops = exact_runner::vm::instructions(plan.code(plan.action(handler.action).body))
+        let ops = exact_plan::bytecode::instructions(plan.code(plan.action(handler.action).body))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| format!("{e:?}"))?;
         if ops.iter().any(|op| super::writes_router(plan, op))

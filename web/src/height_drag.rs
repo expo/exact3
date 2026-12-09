@@ -118,7 +118,7 @@ fn shape(plan: &Plan) -> Result<Option<Shape>, Refusal> {
 }
 
 fn literal(plan: &Plan, code: exact_plan::Code) -> Option<String> {
-    let mut ops = exact_runner::vm::instructions(plan.code(code));
+    let mut ops = exact_plan::bytecode::instructions(plan.code(code));
     let value = ops.next()?.ok()?;
     let end = ops.next()?.ok()?;
     (value.op == Opcode::Str && end.op == Opcode::Return && ops.next().is_none())
@@ -175,7 +175,7 @@ fn repeats(plan: &Plan, site: NodesId) -> bool {
             {
                 let scope = crate::projection::props::site_scope(plan, node.parent, node.arm);
                 visit_panes.extend(
-                    exact_runner::vm::instructions(plan.code(key.expr))
+                    exact_plan::bytecode::instructions(plan.code(key.expr))
                         .flatten()
                         .filter(|op| op.op == Opcode::LoadItem)
                         .filter_map(|op| scope.frame_region(op.args[0])),

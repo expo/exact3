@@ -11,13 +11,14 @@ use crate::encoding::{decode_id, encode_id, IdError};
 use crate::table::ProducerIdTable;
 use exact_game_core::Owner;
 use exact_game_data::{shared_sort_by, OrderedMap};
+use exact_game_render_core::Selection;
 use exact_gpu_device::{
     AddressMode, BindGroup, BindGroupLayout, Binding, BindingKind, BindingLayout, BindingResource,
     Buffer, BufferDesc, BufferUsage, ByteRange, Capabilities, ColorAttachment, ColorLoad,
     ColorTarget, Command, Compare, Cull, DepthAttachment, DepthLoad, DepthState, Filter, Format,
     Frame, FrontFace, Handle, IndexFormat, PassDesc, PipelineDesc, PipelineLayout, ReadbackId,
-    Rect, RenderPipeline, SampleCount, Sampler, SamplerDesc, Scalar, ShaderModule, Size, Span,
-    Stages, StencilState, Store, Texture, TextureDesc, TextureUsage, TextureView, Topology,
+    Rect, RenderPipeline, SampleCount, Sampler, SamplerDesc, Scalar, ShaderKey, ShaderModule, Size,
+    Span, Stages, StencilState, Store, Texture, TextureDesc, TextureUsage, TextureView, Topology,
     VertexAttribute, VertexFormat, VertexLayout, VertexStep, Viewport,
 };
 
@@ -130,6 +131,12 @@ impl IdScene {
 }
 
 /// Portable WGSL shader for geometry-backed `Rgba8Unorm` + reversed-Z `Depth32Float` ID passes.
+/// Empty under `--cfg exact_baked_shaders` (`LLP 1233.000` D1.5).
+#[cfg(exact_baked_shaders)]
+pub const ID_GEOMETRY_WGSL: &str = "";
+
+/// Portable WGSL shader for geometry-backed `Rgba8Unorm` + reversed-Z `Depth32Float` ID passes.
+#[cfg(not(exact_baked_shaders))]
 pub const ID_GEOMETRY_WGSL: &str = r#"
 struct Uniforms {
     mvp: mat4x4<f32>,
@@ -178,6 +185,34 @@ fn push_bytes(arena: &mut Vec<u8>, data: &[u8]) -> ByteRange {
     }
 }
 
+/// Deterministic `EXGSKEY1` selection identifying the geometry ID shader (`LLP 1233.000` D1.5).
+pub fn geometry_id_selection() -> Selection {
+    Selection {
+        name: "id-pass-geometry".into(),
+        words: vec![1, 1, 1],
+    }
+}
+
+/// Vertex layout closure used by the geometry ID render pipeline (`LLP 1233.000` D1.5).
+pub fn geometry_id_vertex_layouts() -> Vec<Vec<VertexLayout>> {
+    vec![vec![VertexLayout {
+        stride: 20,
+        step: VertexStep::Vertex,
+        attributes: vec![
+            VertexAttribute {
+                format: VertexFormat::Float32x3,
+                offset: 0,
+                location: 0,
+            },
+            VertexAttribute {
+                format: VertexFormat::Float32x2,
+                offset: 12,
+                location: 1,
+            },
+        ],
+    }]]
+}
+
 /// Builds a complete, portable `exact-gpu-device::Frame` that renders every
 /// indexed triangle item in `scene` with reversed-Z `Depth32Float` testing and
 /// optional `R8Unorm` alpha-cutout masks into `Rgba8Unorm`, then reads it back
@@ -188,7 +223,24 @@ pub fn build_geometry_id_frame(
     generation: u32,
     readback_id: ReadbackId,
 ) -> Result<Frame, IdError> {
+    build_geometry_id_frame_with_shader(scene, base_handle, generation, readback_id, None)
+}
+
+/// Like [`build_geometry_id_frame`], emitting `Command::CreateBakedShaderModule`
+/// when `baked_shader` is `Some(key)`. Under `--cfg exact_baked_shaders`, `None`
+/// refuses with [`IdError::BakedShaderRequired`] (`P13`, `LLP 1233.000` D1.5).
+pub fn build_geometry_id_frame_with_shader(
+    scene: &IdScene,
+    base_handle: u32,
+    generation: u32,
+    readback_id: ReadbackId,
+    baked_shader: Option<ShaderKey>,
+) -> Result<Frame, IdError> {
     scene.validate()?;
+    #[cfg(exact_baked_shaders)]
+    if baked_shader.is_none() {
+        return Err(IdError::BakedShaderRequired);
+    }
     let mut commands = Vec::new();
     let mut bytes = Vec::new();
     let mut next_idx = base_handle;
@@ -279,14 +331,30 @@ pub fn build_geometry_id_frame(
         },
     ));
 
-    let wgsl_range = push_bytes(&mut bytes, ID_GEOMETRY_WGSL.as_bytes());
     let vs_entry = push_bytes(&mut bytes, b"vs_main");
     let fs_entry = push_bytes(&mut bytes, b"fs_main");
-    commands.push(Command::CreateShaderModule(
-        shader,
-        wgsl_range,
-        Capabilities::default(),
-    ));
+    match baked_shader {
+        Some(key) => {
+            commands.push(Command::CreateBakedShaderModule(
+                shader,
+                key,
+                Capabilities::default(),
+            ));
+        }
+        None => {
+            #[cfg(not(exact_baked_shaders))]
+            {
+                let wgsl_range = push_bytes(&mut bytes, ID_GEOMETRY_WGSL.as_bytes());
+                commands.push(Command::CreateShaderModule(
+                    shader,
+                    wgsl_range,
+                    Capabilities::default(),
+                ));
+            }
+            #[cfg(exact_baked_shaders)]
+            return Err(IdError::BakedShaderRequired);
+        }
+    }
     commands.push(Command::CreateBindGroupLayout(
         bgl,
         vec![
@@ -315,22 +383,7 @@ pub fn build_geometry_id_frame(
             shader,
             vertex_entry: vs_entry,
             fragment_entry: Some(fs_entry),
-            vertices: vec![VertexLayout {
-                stride: 20,
-                step: VertexStep::Vertex,
-                attributes: vec![
-                    VertexAttribute {
-                        format: VertexFormat::Float32x3,
-                        offset: 0,
-                        location: 0,
-                    },
-                    VertexAttribute {
-                        format: VertexFormat::Float32x2,
-                        offset: 12,
-                        location: 1,
-                    },
-                ],
-            }],
+            vertices: geometry_id_vertex_layouts().remove(0),
             targets: vec![ColorTarget {
                 format: Format::Rgba8Unorm,
                 blend: None,

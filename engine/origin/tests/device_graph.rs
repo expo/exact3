@@ -336,17 +336,17 @@ fn the_check_refuses_a_new_compiler_edge_and_an_awaited_edge_gone() {
     println!("seeds refused: {refused:#?} {crossed:#?}");
 }
 
-/// The listing's seed: the unit's paths without the runner's manifest, whose dev-only
+/// The listing's seed: the unit's paths without `engine/origin/Cargo.toml`, whose dev-only
 /// dependencies reach the compiler, are refused naming it.
 #[test]
 fn a_manifest_the_lock_cannot_see_is_refused_unless_listed() {
     let (_, unlocked) = read();
     let mut paths = unit_paths(workspace());
-    paths.retain(|path| path != "runner/Cargo.toml");
+    paths.retain(|path| path != "engine/origin/Cargo.toml");
     let refused = unlisted(unlocked, &paths);
     assert_eq!(refused.len(), 1, "{refused:#?}");
     assert!(
-        refused[0].starts_with("runner/Cargo.toml: "),
+        refused[0].starts_with("engine/origin/Cargo.toml: "),
         "{refused:#?}"
     );
     println!("seed refused: {refused:#?}");

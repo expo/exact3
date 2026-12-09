@@ -198,21 +198,6 @@ pub fn restricts_touch(n: &NodeFacts<'_>) -> bool {
         || n.props.str(PropId::ReorderFor).is_some()
 }
 
-/// A node of `kernel`'s CSS with its fold's ([`contents`]), as its tree stands.
-#[cfg(any(test, feature = "reference-host"))]
-pub(super) fn folded_css(
-    kernel: &Kernel,
-    node: &NodeRef<'_>,
-    css: String,
-    handled: bool,
-) -> String {
-    contents(
-        css,
-        folded(kernel, node, handled),
-        touch_scoped(kernel, node),
-    )
-}
-
 /// Whether a node of `kernel` sits under a box that [`restricts_touch`].
 pub(super) fn touch_scoped(kernel: &Kernel, node: &NodeRef<'_>) -> bool {
     let mut up = node.parent;
@@ -585,20 +570,6 @@ const FE_TAGS: [&str; 24] = [
     "fePointLight",
     "feSpotLight",
 ];
-
-/// Props as DOM attributes/properties. Names are the DOM's.
-/// The rows a node's `cssText` carries. A nested `svg` takes `x`, `y`,
-/// `width` and `height` as attributes instead ([`props_for`]): Chrome 154
-/// lays one out from its attributes and ignores those CSS properties
-/// (LLP 1055.000 D4).
-#[cfg(any(test, feature = "reference-host"))]
-pub(super) fn css_style<'a>(
-    kernel: &Kernel,
-    node: &NodeRef<'a>,
-) -> std::borrow::Cow<'a, exact_kernel::StyleProps> {
-    let style = css_style_of(&|from, id| kernel.resolve_id(from, id), &node.facts());
-    with_style_rows(animation_style(kernel, node, style), node)
-}
 
 pub(super) fn animation_style<'a>(
     kernel: &Kernel,
@@ -1349,101 +1320,6 @@ pub fn props_of(node: &NodeFacts<'_>) -> SortedMap<String, String> {
 #[path = "element_name_tests.rs"]
 mod name_tests;
 
-#[cfg(any(test, feature = "reference-host"))]
-impl<D: exact_runner::DataSource> super::Host<D> {
-    pub(super) fn reveal_animations(
-        &mut self,
-        receipt: &exact_kernel::CommitReceipt,
-        batch: &mut super::Batch,
-    ) {
-        let kernel = self.runner.kernel();
-        let mut pending: Vec<_> = receipt
-            .revealed
-            .iter()
-            .filter_map(|key| kernel.node_by_key(*key).map(|n| n.id))
-            .collect();
-        let mut changed = std::collections::BTreeSet::new();
-        while let Some(id) = pending.pop() {
-            let Some(node) = kernel.node(id) else {
-                continue;
-            };
-            if !node.style.animation.0.is_empty()
-                && node.style.rare.animation_trigger == exact_kernel::AnimationTrigger::View
-            {
-                changed.insert(id);
-            }
-            pending.extend(node.children());
-        }
-        for id in changed {
-            self.update(id, batch);
-        }
-    }
-
-    /// A view's CSS as the page has it: the rows, the host's additions, a
-    /// folded text's (LLP 1007.001) and its paint isolation.
-    pub(crate) fn view_css(&self, node: &exact_kernel::NodeRef<'_>) -> String {
-        let kernel = self.runner.kernel();
-        let m = self.mirror.get(&node.id);
-        let (css, _) = crate::css::css_text(&css_style(kernel, node), &self.font_names);
-        let css = host_css(
-            kernel,
-            node,
-            css,
-            tag_for(node, m.is_some_and(|m| m.in_button)),
-        );
-        let css = folded_css(kernel, node, css, m.is_some_and(|m| m.handled));
-        let handled = |c| self.mirror.get(&c).is_some_and(|m| m.handled);
-        let css = blocks(css, holds_folded(kernel, node, &handled), &node.facts());
-        self.paint_css(node, css)
-    }
-
-    /// Refresh isolation in newly computed or server-cached CSS. An authored
-    /// `isolate` keeps its value; required isolation overrides authored `auto`.
-    pub(super) fn paint_css(&self, node: &NodeRef<'_>, css: String) -> String {
-        if node.style.mask.has(StyleId::Isolation) && !self.layers.isolated(node.id) {
-            return css;
-        }
-        let css = css
-            .split_inclusive(';')
-            .filter(|row| !row.starts_with("isolation:"))
-            .collect();
-        super::layers::with_isolation(css, self.layers.isolated(node.id))
-    }
-
-    /// Refresh child dependencies: text folds (LLP 1007.001), button metrics
-    /// and a progress's or canvas's width in block flow.
-    pub(super) fn refold(&mut self, id: exact_kernel::ViewId, batch: &mut crate::batch::Batch) {
-        let kernel = self.runner.kernel();
-        let children = kernel.node(id).map(|n| n.children()).unwrap_or_default();
-        // A button's fold reads its parent's rows ([`content_tall`]): a
-        // button child is refolded, and so is the one text it holds.
-        let held = |c: &exact_kernel::ViewId| {
-            let n = kernel
-                .node(*c)
-                .filter(|n| n.node_type == NodeType::Pressable)?;
-            let t = n.children();
-            (t.len() == 1).then(|| t[0])
-        };
-        let texts: Vec<_> = children.iter().filter_map(held).collect();
-        for child in std::iter::once(id).chain(children).chain(texts) {
-            let Some(node) = kernel.node(child) else {
-                continue;
-            };
-            if child != id
-                && !matches!(node.node_type, NodeType::Text | NodeType::Pressable)
-                && !is_progress(&node.facts())
-                && node.node_type != NodeType::Canvas
-            {
-                continue;
-            }
-            let css = self.view_css(&node);
-            if let Some(m) = self.mirror.get_mut(&child).filter(|m| m.css != css) {
-                batch.style(child, &css);
-                m.css = css;
-            }
-        }
-    }
-}
 #[cfg(test)]
 #[path = "element_tests.rs"]
 mod dataset_tests;

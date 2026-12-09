@@ -615,6 +615,8 @@ pub struct Runner<D: DataSource> {
     reply: Option<reply::ReplyDriver<D>>,
     request_entry: Option<request_links::RequestEntry<D>>,
     list_feedback: Option<collection::ListEntries<D>>,
+    origin_hooks: Option<OriginHooks<D>>,
+    kept_entry: Option<crate::KeptEntry<D>>,
     router: Option<Box<dyn router::Routing>>,
     /// What happened, one line each, for the agent API's `logs`: the last
     /// [`JOURNAL_RING`] lines, and how many were dropped before them.
@@ -658,7 +660,16 @@ pub struct Runner<D: DataSource> {
 /// timer); older ones are dropped, and `logs` reports where its window starts.
 pub const JOURNAL_RING: usize = 4096;
 /// Largest accepted clock value: JavaScript's exact integer domain in ms.
-pub const MAX_CLOCK_MS: f64 = 9_007_199_254_740_991.0;
+pub use exact_origin_state::MAX_CLOCK_MS;
+
+impl From<exact_origin_state::time::TimeError> for RunnerError {
+    fn from(error: exact_origin_state::time::TimeError) -> Self {
+        match error {
+            exact_origin_state::time::TimeError::InvalidTime => RunnerError::InvalidTime,
+            exact_origin_state::time::TimeError::InvalidPlace => RunnerError::InvalidPlace,
+        }
+    }
+}
 
 /// Maximum timer commits one call to [`Runner::advance_timed`] may perform.
 pub const TIMER_FIRE_LIMIT: usize = 4096;
@@ -757,6 +768,8 @@ impl<D: DataSource> Runner<D> {
             request_entry,
             list_feedback,
             tree_check,
+            origin_hooks,
+            kept_entry,
         }: RunnerSelection<D>,
         plan: impl Into<crate::Program>,
         mut data: D,
@@ -772,7 +785,7 @@ impl<D: DataSource> Runner<D> {
         let plan = &*program;
         // An origin source checks its data links through its hooks;
         // an ordinary source's check is the one it always was.
-        links::checked!(D, links, &program).map_err(|message| RunnerError::Data {
+        links::checked!(origin_hooks, links, &program).map_err(|message| RunnerError::Data {
             resource: "plan".into(),
             error: DataError::Unavailable(message),
         })?;
@@ -1014,6 +1027,8 @@ impl<D: DataSource> Runner<D> {
             reply,
             request_entry,
             list_feedback,
+            origin_hooks,
+            kept_entry,
             router,
             full: false,
             row_writes: Default::default(),

@@ -82,6 +82,9 @@ admission! {
         ("resources.args", Metadata),
         ("resources.gate", Metadata),
         ("resources.placeholder_value", Metadata),
+        ("resources.initial", Metadata),
+        ("resources.initial_args", Metadata),
+        ("resources.reader", Metadata),
         // A declared source's `keep` is a host's kept image (LLP 1162.000 D2); an engine that
         // boots with none asks the resource as it would without it.
         ("resources.keep", Metadata),

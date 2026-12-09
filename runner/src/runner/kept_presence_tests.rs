@@ -743,7 +743,7 @@ fn a_launch_that_begins_locked_keeps_and_seeds_no_declared_answer() {
         let key = super::kept_declared::request_key(&plan, 0, &[]).unwrap();
         let image = vec![(kept::kept_name("list"), kept::encode(&[key], &kept))];
         let mut r = Runner::boot_fresh_with_delivery_linked(
-            crate::RunnerLinks::ALL,
+            KeptSource::selection(),
             plan,
             KeptSource(image),
             Kernel::with_monospace(),
@@ -833,7 +833,7 @@ fn a_locked_launch_scrubs_an_account_entry_from_the_kept_image() {
                 && (obsolete || !name.starts_with(Store::KEPT))
         });
         let mut r = Runner::boot_fresh_with_delivery_linked(
-            crate::RunnerLinks::ALL,
+            KeptSource::selection(),
             plan.clone(),
             KeptSource(image),
             Kernel::with_monospace(),
@@ -885,11 +885,12 @@ impl DataSource for KeptSource {
     fn grants(&self) -> &str {
         GRANTS
     }
+}
 
-    fn kept_entry() -> Option<crate::KeptEntry<Self>> {
-        Some(crate::KeptEntry::linked(
-            |s| std::mem::take(&mut s.0),
-            |_, _| false,
+impl KeptSource {
+    fn selection() -> crate::RunnerSelection<Self> {
+        crate::RunnerSelection::from(crate::RunnerLinks::ALL).with_kept_entry(Some(
+            crate::KeptEntry::linked(|s| std::mem::take(&mut s.0), |_, _| false),
         ))
     }
 }

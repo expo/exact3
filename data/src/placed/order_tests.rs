@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 /// writes `landed`, or exhausts the VM when `exhaust` says so.
 #[derive(Default)]
 struct Counter {
-    identity: exact_runner::ModuleIdentity,
+    identity: exact_data_seam::ModuleIdentity,
     exhaust: bool,
     /// When set, a kept reply's landing waits for the test before it lands.
     hold: Option<Receiver<()>>,
@@ -22,7 +22,7 @@ impl DataSource for Counter {
     fn grants(&self) -> &str {
         "secret.keep count\nsecret.keep landed"
     }
-    fn module_identity(&self, _: &str) -> Option<exact_runner::ModuleIdentity> {
+    fn module_identity(&self, _: &str) -> Option<exact_data_seam::ModuleIdentity> {
         Some(self.identity.clone())
     }
     fn answer(&mut self, store: &mut Store, _: &str, _: &[Value]) -> Result<Answer, DataError> {
@@ -37,7 +37,7 @@ impl DataSource for Counter {
         if self.exhaust {
             self.identity.retire("heap exhausted".into());
             return Err(DataError::Failed(
-                exact_runner::failure::FailureCode::Error,
+                exact_data_seam::failure::FailureCode::Error,
                 "heap exhausted".into(),
                 String::new(),
             ));
@@ -173,11 +173,11 @@ fn a_delivery_whose_vm_fails_does_not_hold_the_next_generation() {
 fn a_delivery_s_failed_acknowledgement_lets_the_next_turn_go() {
     for outcome in [
         Outcome::Failed {
-            kind: exact_runner::FailureKind::Aborted,
+            kind: exact_data_seam::FailureKind::Aborted,
             message: "aborted".into(),
         },
         Outcome::Failed {
-            kind: exact_runner::FailureKind::Refused,
+            kind: exact_data_seam::FailureKind::Refused,
             message: "refused".into(),
         },
     ] {

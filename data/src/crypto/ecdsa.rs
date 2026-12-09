@@ -5,7 +5,7 @@
 //! nonce, so each is a counted read; importing and exporting are pure. The nonce is always
 //! the OS's, never the agent's stream (the web's browser draws its own).
 
-use exact_runner::{DataError, Store};
+use exact_data_seam::{DataError, Store};
 use p256::ecdsa::signature::RandomizedSigner;
 use p256::ecdsa::{Signature, SigningKey, VerifyingKey};
 use p256::elliptic_curve::rand_core::{TryCryptoRng, TryRng};

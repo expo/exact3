@@ -237,15 +237,13 @@ pub(super) fn kept(e: &CoreEngine) -> Option<String> {
     let (url, entries) = crate::routing::projection::<true, true, { u32::MAX }>(
         &e.plan,
         e.session.as_ref()?,
-        e.viewport,
-        e.dual_screen,
-        e.hinge,
+        e.window.split_geometry(),
     )?;
     if url != e.url {
         return Some(format!("url {} kept, {url} projected", e.url));
     }
     let (kept, fresh) = (
-        format!("{:?}", e.entries.rows),
+        format!("{:?}", e.view.entries.rows),
         format!("{:?}", entries.rows),
     );
     (kept != fresh).then(|| format!("entries {kept} kept, {fresh} projected"))

@@ -400,20 +400,21 @@ fn every_mounted_style_writer_in_the_selection_trace_has_a_record() {
     engine.open("/").unwrap();
     let (mut writes, mut selections) = (0, 0);
     for revision in 0..2 {
-        let writers = engine
-            .read_snapshot_runner(|runner, plan, _, runner_to_core| {
-                let mut writers = std::collections::BTreeSet::new();
-                for (node, site, _) in runner.sites_all() {
-                    let core_node = runner_to_core.get(&node).copied().unwrap_or(node);
-                    for b in plan.node(site).bindings.iter().map(|b| plan.binding(b)) {
-                        if b.kind == BindingKind::Style {
-                            writers.insert((core_node, b.id));
-                        }
-                    }
+        let snap = engine.style_snapshot().unwrap();
+        let mut writers = std::collections::BTreeSet::new();
+        for (core_node, site) in snap.sites_all() {
+            for b in snap
+                .plan()
+                .node(site)
+                .bindings
+                .iter()
+                .map(|b| snap.plan().binding(b))
+            {
+                if b.kind == BindingKind::Style {
+                    writers.insert((core_node, b.id));
                 }
-                Ok(writers)
-            })
-            .unwrap();
+            }
+        }
         for (node, id) in writers {
             let row = exact_kernel::StyleId::from_bit(id as u32).unwrap();
             let trace = engine.style_trace_from(node, row.name(), &bytes).unwrap();
@@ -481,20 +482,21 @@ fn hourly_runtime_style_writers_on_notes_and_feed() {
         let bytes = map.selection_table(&plan.encode(), &app).unwrap();
         let mut engine = CoreEngine::from_app(&app.join("app.contract"), 1).unwrap();
         engine.open("/").unwrap();
-        let writers = engine
-            .read_snapshot_runner(|runner, plan, _, runner_to_core| {
-                let mut writers = std::collections::BTreeSet::new();
-                for (node, site, _) in runner.sites_all() {
-                    let core_node = runner_to_core.get(&node).copied().unwrap_or(node);
-                    for b in plan.node(site).bindings.iter().map(|b| plan.binding(b)) {
-                        if b.kind == exact_plan::BindingKind::Style {
-                            writers.insert((core_node, b.id));
-                        }
-                    }
+        let snap = engine.style_snapshot().unwrap();
+        let mut writers = std::collections::BTreeSet::new();
+        for (core_node, site) in snap.sites_all() {
+            for b in snap
+                .plan()
+                .node(site)
+                .bindings
+                .iter()
+                .map(|b| snap.plan().binding(b))
+            {
+                if b.kind == exact_plan::BindingKind::Style {
+                    writers.insert((core_node, b.id));
                 }
-                Ok(writers)
-            })
-            .unwrap();
+            }
+        }
         assert!(
             !writers.is_empty(),
             "{name}: census accepted no live writers"
@@ -554,12 +556,7 @@ fn seeded_losing_declaration_is_refused_by_the_real_reader() {
             let mut payload: Value =
                 serde_json::from_slice(&bytes[start..bytes.len() - 32]).unwrap();
             if id == "mode" {
-                let tuple = engine
-                    .read_snapshot_runner(|runner, _, core_to_runner, _| {
-                        let mapped = core_to_runner.get(&n).copied().unwrap_or(n);
-                        Ok(runner.tuple_at(mapped) as usize)
-                    })
-                    .unwrap();
+                let tuple = engine.style_snapshot().unwrap().tuple_at(n) as usize;
                 let token = plan
                     .theme
                     .iter()
@@ -568,14 +565,9 @@ fn seeded_losing_declaration_is_refused_by_the_real_reader() {
                     .to_string();
                 payload["tokens"][&token]["tuples"][tuple][0]["winner"] = json!(loser);
             } else {
-                let key = engine
-                    .read_snapshot_runner(|runner, _, core_to_runner, _| {
-                        let mapped = core_to_runner.get(&n).copied().unwrap_or(n);
-                        Ok(((runner.site_of(mapped).unwrap().0 .0 as u64) << 32)
-                            | exact_kernel::StyleId::Opacity as u64)
-                    })
-                    .unwrap()
-                    .to_string();
+                let site = engine.style_snapshot().unwrap().site_of(n).unwrap().0;
+                let key =
+                    (((site as u64) << 32) | exact_kernel::StyleId::Opacity as u64).to_string();
                 let program: Vec<u8> = serde_json::from_value(payload["program"].clone()).unwrap();
                 let mut builder =
                     PlanBuilder::from_plan(exact_plan::Plan::decode(&program).unwrap());

@@ -55,7 +55,7 @@ pub struct Snapshot {
     pub(crate) authored_inert: u32,
     pub(crate) modals: Ids,
     /// Navigation references, outlet order and sheet membership, allocated with the first entry.
-    #[cfg(any(not(target_os = "ios"), exact_native))]
+    #[cfg(all(not(exact_core_no_std), any(not(target_os = "ios"), exact_native)))]
     pub(crate) entry_index: Option<Box<crate::entry_index::EntryIndex>>,
     /// Side rows touched or copied by delta applies in the selected development build.
     #[cfg(any(test, exact_canvas_measure))]
@@ -305,7 +305,7 @@ impl Snapshot {
             self.work.count(|work| work.removal_probes += 1);
             !removed.contains_key(visit) && !new_entries.contains_key(visit)
         };
-        #[cfg(any(not(target_os = "ios"), exact_native))]
+        #[cfg(all(not(exact_core_no_std), any(not(target_os = "ios"), exact_native)))]
         if let Some(index) = &self.entry_index {
             for g in gone.iter().filter(|g| !ids.contains(g)) {
                 for visit in index.referring(*g) {
@@ -322,17 +322,17 @@ impl Snapshot {
                 }
             }
         }
-        // Portable Entry rows are also accepted in the core iOS catalogue.
-        #[cfg(all(target_os = "ios", not(exact_native)))]
+        // Portable Entry rows are also accepted in the core iOS / no_std catalogue.
+        #[cfg(any(exact_core_no_std, all(target_os = "ios", not(exact_native))))]
         if let Some(visit) = self.held_unbound(gone, ids, kept) {
             note(visit);
         }
         first
     }
 
-    /// The core iOS catalogue keeps no entry index, so it finds a held entry that names a
+    /// The core iOS / no_std catalogue keeps no entry index, so it finds a held entry that names a
     /// removed node, and is neither removed nor sent again, by reading every held entry.
-    #[cfg(any(test, all(target_os = "ios", not(exact_native))))]
+    #[cfg(any(test, exact_core_no_std, all(target_os = "ios", not(exact_native))))]
     fn held_unbound(&self, gone: &Ids, ids: &Ids, kept: impl Fn(&u64) -> bool) -> Option<u64> {
         let (&visit, _) = self.sides.entries.iter().find(|&(visit, (entry, _))| {
             #[cfg(test)]
@@ -367,7 +367,7 @@ impl Snapshot {
             self.clear_navigation();
             return;
         }
-        #[cfg(any(not(target_os = "ios"), exact_native))]
+        #[cfg(all(not(exact_core_no_std), any(not(target_os = "ios"), exact_native)))]
         self.entry_index.get_or_insert_with(Default::default).update(
             changes,
             &self.sides.entries,
@@ -376,12 +376,12 @@ impl Snapshot {
             #[cfg(test)]
             _keep_empty_top,
         );
-        #[cfg(all(target_os = "ios", not(exact_native)))]
+        #[cfg(any(exact_core_no_std, all(target_os = "ios", not(exact_native))))]
         self.cover_reference();
     }
 
     fn clear_navigation(&mut self) {
-        #[cfg(any(not(target_os = "ios"), exact_native))]
+        #[cfg(all(not(exact_core_no_std), any(not(target_os = "ios"), exact_native)))]
         {
             self.entry_index = None;
         }
@@ -502,7 +502,7 @@ impl Snapshot {
         if self.sides.entries.is_empty() {
             return;
         }
-        #[cfg(any(not(target_os = "ios"), exact_native))]
+        #[cfg(all(not(exact_core_no_std), any(not(target_os = "ios"), exact_native)))]
         self.entry_index.get_or_insert_with(Default::default).update(
             self.sides.entries.values().map(|&(entry, _)| (None, Some(entry))),
             &self.sides.entries,
@@ -510,17 +510,17 @@ impl Snapshot {
             &mut self.modals,
             false,
         );
-        #[cfg(all(target_os = "ios", not(exact_native)))]
+        #[cfg(any(exact_core_no_std, all(target_os = "ios", not(exact_native))))]
         self.cover_reference();
     }
 
-    #[cfg(any(test, all(target_os = "ios", not(exact_native))))]
+    #[cfg(any(test, exact_core_no_std, all(target_os = "ios", not(exact_native))))]
     fn cover_reference(&mut self) {
         self.modals.clear();
         self.collect_coverage::<true>(true);
     }
 
-    #[cfg(any(test, all(target_os = "ios", not(exact_native))))]
+    #[cfg(any(test, exact_core_no_std, all(target_os = "ios", not(exact_native))))]
     fn collect_coverage<const COUNT: bool>(&mut self, track_sheets: bool) {
         self.covered.clear();
         let (mut top, mut outlet) = (BTreeMap::new(), 0);

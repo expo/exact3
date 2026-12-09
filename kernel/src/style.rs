@@ -5,7 +5,7 @@
 //! codecs live in `exact-kernel-style` and are re-exported here.
 
 pub use exact_kernel_style::style::{
-    calc, cells, effects, env, grid, inset_color, intern, link_backdrop_filter, link_corners,
+    calc, cells, css, effects, env, grid, inset_color, intern, link_backdrop_filter, link_corners,
     link_effects, link_gradients, link_grid, link_rotate, link_segments, link_shadows,
     link_symbol_palette, link_text_stroke, link_wide_colors, metrics, profiled, relative, roles,
     snap, space, stroke, symbols, takes_text, theme, uses_env, wide, BackdropFilter, BackdropOp,

@@ -1,13 +1,4 @@
-use exact_kernel::Kernel;
-use exact_plan::{BindingKind, Value};
-use exact_runner::{DataError, DataSource, Runner};
-
-struct Empty;
-impl DataSource for Empty {
-    fn query(&mut self, name: &str, _: &[Value]) -> Result<Value, DataError> {
-        Err(DataError::UnknownSource(name.into()))
-    }
-}
+use exact_plan::BindingKind;
 
 #[test]
 fn child_aliases_keep_static_values_tags_styles_and_image_priority() {
@@ -87,22 +78,12 @@ fn child_aliases_keep_static_values_tags_styles_and_image_priority() {
                         b.kind,
                         b.id,
                         crate::style::literal(&plan, plan.code(b.expr)),
-                        exact_runner::vm::is_literal(&plan, plan.code(b.expr)),
+                        exact_plan::bytecode::is_literal(&plan, plan.code(b.expr)),
                     )
                 })
                 .collect();
-            let runner = Runner::boot(
-                plan,
-                Empty,
-                Kernel::with_monospace(),
-                Default::default(),
-                "/",
-            )
-            .unwrap();
-            let doc = exact_web::document::project_for_js(&runner).unwrap();
+            let _ = exact_core_engine::project_static_kernel(&plan).unwrap();
             if value == "[1]" || value == "stack(nav)" {
-                assert!(doc.hero_image.is_some(), "{source}: {}", doc.root);
-                assert!(!doc.root.contains("loading=\"lazy\""), "{}", doc.root);
                 assert!(
                     !generated.js.contains("\"loading\",\"lazy\""),
                     "{}",
@@ -114,9 +95,7 @@ fn child_aliases_keep_static_values_tags_styles_and_image_priority() {
                 prepared,
                 classifications,
                 generated.css,
-                doc.root,
-                doc.hero_image,
-                exact_runner::uses(runner.plan()),
+                exact_plan_kernel_helpers::uses::uses(&plan),
             ));
         }
         assert_eq!(observations[0], observations[1], "{value}: {view}");

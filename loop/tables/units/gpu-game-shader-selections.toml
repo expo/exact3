@@ -1,4 +1,4 @@
-check = "cargo test --manifest-path game/Cargo.toml -p exact-gpu-census --test selections -- --include-ignored --nocapture && cargo test --release --manifest-path game/Cargo.toml -p exact-gpu-census --test selections -- --include-ignored"
+check = "cargo test --manifest-path game/Cargo.toml -p exact-gpu-census --test selection_parity && cargo test --manifest-path game/Cargo.toml -p exact-gpu-census --test selections -- --include-ignored --nocapture && cargo test --release --manifest-path game/Cargo.toml -p exact-gpu-census --test selections -- --include-ignored"
 builds = "Cargo builds the census package's selections integration test, with the engine's renderer crates it registers through, in the development and the release profile of the standalone GPU workspace target."
 gate = false
 daily = true

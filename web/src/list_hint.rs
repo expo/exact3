@@ -6,11 +6,12 @@ use crate::{
     projection::{props, styles},
 };
 use exact_kernel::{Dimension, NodeType, RowValue, StyleId, StyleProps, StyleValue};
+use exact_plan::bytecode::{instructions, MAX_LIST_STEPS};
 use exact_plan::{
     ArmsId, BindingKind, BindingsRow, Code, NodesId, NodesRow, Opcode, RegionKind, RegionsId,
     Stdlib, StrId, TypeKind, TypesId, Value,
 };
-use exact_runner::{vm, Runner};
+use exact_runner::Runner;
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -165,7 +166,7 @@ fn field_type(plan: &Plan, ty: TypesId, position: usize) -> Option<TypesId> {
 }
 
 fn resource_may_be_long(plan: &Plan, code: Code, visited: &mut BTreeSet<u32>) -> bool {
-    let Ok(ops) = vm::instructions(plan.code(code)).collect::<Result<Vec<_>, _>>() else {
+    let Ok(ops) = instructions(plan.code(code)).collect::<Result<Vec<_>, _>>() else {
         return false;
     };
     let mut i = 0;
@@ -222,7 +223,7 @@ fn resource_may_be_long(plan: &Plan, code: Code, visited: &mut BTreeSet<u32>) ->
 }
 
 fn reads_any_resource(plan: &Plan, code: Code, visited: &mut BTreeSet<u32>) -> bool {
-    let Ok(ops) = vm::instructions(plan.code(code)).collect::<Result<Vec<_>, _>>() else {
+    let Ok(ops) = instructions(plan.code(code)).collect::<Result<Vec<_>, _>>() else {
         return false;
     };
     for op in ops {
@@ -246,7 +247,7 @@ fn reads_any_resource(plan: &Plan, code: Code, visited: &mut BTreeSet<u32>) -> b
 }
 
 fn literal_range_count(plan: &Plan, code: Code) -> Option<usize> {
-    let mut ops = vm::instructions(plan.code(code));
+    let mut ops = instructions(plan.code(code));
     let (count, range, end) = (ops.next()?.ok()?, ops.next()?.ok()?, ops.next()?.ok()?);
     if count.op != Opcode::Number
         || range.op != Opcode::Call
@@ -262,7 +263,7 @@ fn literal_range_count(plan: &Plan, code: Code) -> Option<usize> {
     }
     if n <= 0.0 {
         Some(0)
-    } else if n <= f64::from(vm::MAX_LIST_STEPS) {
+    } else if n <= f64::from(MAX_LIST_STEPS) {
         Some(n as usize)
     } else {
         None
@@ -270,7 +271,7 @@ fn literal_range_count(plan: &Plan, code: Code) -> Option<usize> {
 }
 
 fn literal_list_count(plan: &Plan, code: Code) -> Option<usize> {
-    let ops: Vec<_> = vm::instructions(plan.code(code))
+    let ops: Vec<_> = instructions(plan.code(code))
         .collect::<Result<Vec<_>, _>>()
         .ok()?;
     if ops.len() < 2 || ops.last()?.op != Opcode::Return {
@@ -355,7 +356,7 @@ fn binding(plan: &Plan, node: &NodesRow, kind: BindingKind, id: u16) -> Option<B
 }
 
 fn literal_value(plan: &Plan, code: Code) -> Option<Value> {
-    let mut ops = vm::instructions(plan.code(code));
+    let mut ops = instructions(plan.code(code));
     let value = ops.next()?.ok()?;
     if ops.next()?.ok()?.op != Opcode::Return || ops.next().is_some() {
         return None;

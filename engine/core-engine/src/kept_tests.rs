@@ -154,7 +154,7 @@ pub(crate) fn shown_agrees(host: &Host) -> Option<String> {
         part.sides.entries = applied.sides.entries.clone();
         part
     };
-    let shown = host.engine.scene.snapshot().tables();
+    let shown = host.engine.view.scene.snapshot().tables();
     first_difference(&normal(&shown), &normal(&part)).map(|d| format!("shown snapshot {d}"))
 }
 
@@ -220,8 +220,8 @@ fn run_inner(s: &Schedule, seed: Seed, compare: bool) -> (usize, Vec<String>) {
     let first = s.steps.first().map_or("0", |s| s.0);
     let plan = contract::compile(&(s.source)(first)).unwrap();
     let mut live = booted(&plan);
-    live.engine.check = Some((0, vec![]));
-    live.engine.seed = seed;
+    live.engine.tests.check = Some((0, vec![]));
+    live.engine.tests.seed = seed;
     #[cfg(debug_assertions)]
     if s.name != "routed" {
         let retained = live.engine.session.as_ref().unwrap().retained();
@@ -249,19 +249,19 @@ fn run_inner(s: &Schedule, seed: Seed, compare: bool) -> (usize, Vec<String>) {
         // tables and has no change to refuse.
         #[cfg(not(exact_native))]
         if s.refused_takes.contains(&step) {
-            live.engine.scene.refuse = true;
+            live.engine.view.scene.refuse = true;
             if let Ok(Some(r)) = live.engine.take_revision() {
                 live.scene.apply(&r).unwrap();
                 let h = r.header;
                 let a = Acknowledgement::new(h.session, h.revision, h.generation);
                 assert_eq!(live.engine.acknowledge(a), Verdict::Accepted);
             }
-            live.engine.scene.refuse = false;
+            live.engine.view.scene.refuse = false;
         }
         if let Err(e) = settle(&mut live) {
             fail(&mut failures, format!("publication {e}"));
         }
-        for d in live.engine.check.as_mut().unwrap().1.drain(..) {
+        for d in live.engine.tests.check.as_mut().unwrap().1.drain(..) {
             fail(&mut failures, d);
         }
         if let Some(d) = shown_agrees(&live) {
@@ -291,7 +291,7 @@ fn run_inner(s: &Schedule, seed: Seed, compare: bool) -> (usize, Vec<String>) {
         if a != b {
             fail(&mut failures, format!("press: live {a}, cold {b}"));
         }
-        for d in live.engine.check.as_mut().unwrap().1.drain(..) {
+        for d in live.engine.tests.check.as_mut().unwrap().1.drain(..) {
             fail(&mut failures, d);
         }
         if let Some(d) = shown_agrees(&live) {
@@ -304,7 +304,7 @@ fn run_inner(s: &Schedule, seed: Seed, compare: bool) -> (usize, Vec<String>) {
     if !compare {
         failures.retain(|f| !f.contains("built from rows") && !f.contains("in place"));
     }
-    (live.engine.check.as_ref().unwrap().0, failures)
+    (live.engine.tests.check.as_ref().unwrap().0, failures)
 }
 
 /// A list chosen by step: `lists[i]` while `step` is `i`.
@@ -529,11 +529,11 @@ fn a_refused_rows_only_publication_retries_as_a_clean_control() {
             assert!(h.apply(&Op::Type("go", to.into())).contains("Accepted"));
         }
         match seed {
-            "after the first row" => seeded.engine.sites.refuse_after_row = true,
-            _ => seeded.engine.scene.refuse = true,
+            "after the first row" => seeded.engine.view.sites.refuse_after_row = true,
+            _ => seeded.engine.view.scene.refuse = true,
         }
         let refused = seeded.engine.take_revision();
-        seeded.engine.sites.refuse_after_row = false;
+        seeded.engine.view.sites.refuse_after_row = false;
         if refused.is_ok() {
             failures.push(format!(
                 "{seed}: the seeded take was not refused: {refused:?}"
@@ -627,8 +627,8 @@ fn notes_checked(seed: Seed) -> (usize, Vec<String>) {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../apps/notes/app.contract");
     let plan = contract::compile_path(std::path::Path::new(path)).unwrap();
     let mut host = booted(&plan);
-    host.engine.check = Some((0, vec![]));
-    host.engine.seed = seed;
+    host.engine.tests.check = Some((0, vec![]));
+    host.engine.tests.seed = seed;
     let reply = |host: &mut Host, suffix: &str, body: &str| {
         let work = host.engine.take_work();
         let w = work.iter().find(|w| w.url.ends_with(suffix)).expect(suffix);
@@ -654,7 +654,7 @@ fn notes_checked(seed: Seed) -> (usize, Vec<String>) {
     step(&mut host, Op::Press("row-2"));
     reply(&mut host, "/notes/2", r#"{"id":2,"title":"Note 2"}"#);
     step(&mut host, Op::Back);
-    host.engine.check.take().unwrap()
+    host.engine.tests.check.take().unwrap()
 }
 
 /// A grid holding a repeated row is admitted; a delivery of 4,097 rows needs 4,097

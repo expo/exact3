@@ -42,6 +42,8 @@ mod animation_states;
 mod animation_ticks;
 #[path = "arch.rs"]
 mod arch;
+#[path = "arch_heightfield.rs"]
+mod arch_heightfield;
 #[path = "cascades.rs"]
 mod cascades;
 #[path = "cinematic_hooks.rs"]

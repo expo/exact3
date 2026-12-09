@@ -631,6 +631,7 @@ impl Kind2d for TextState {
         true
     }
 
+    #[cfg(not(exact_baked_shaders))]
     fn patch_shader(&self, wgsl: String, _: u32) -> String {
         if self.active {
             shader::patch_text(wgsl)

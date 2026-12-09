@@ -90,7 +90,33 @@ impl CanonicalEncoder {
     pub(crate) fn tag(&mut self, name: &[u8]) {
         self.buf.extend_from_slice(name);
     }
+}
 
+impl exact_data_seam::store::StoreCanonicalSink for CanonicalEncoder {
+    fn tag(&mut self, tag: &[u8]) {
+        self.tag(tag);
+    }
+    fn count_item(&mut self) {
+        self.items += 1;
+    }
+    fn u8(&mut self, value: u8) {
+        self.u8(value);
+    }
+    fn u64(&mut self, value: u64) {
+        self.u64(value);
+    }
+    fn bool(&mut self, value: bool) {
+        self.bool(value);
+    }
+    fn str(&mut self, value: &str) {
+        self.str(value);
+    }
+    fn bytes(&mut self, value: &[u8]) {
+        self.bytes(value);
+    }
+}
+
+impl CanonicalEncoder {
     /// Encode a [`Value`] using exact IEEE 754 bits for numbers (`+0.0` != `-0.0`,
     /// matching [`crate::compare::equivalent`]).
     pub(crate) fn value(&mut self, v: &Value) {

@@ -694,9 +694,12 @@ fn a_refused_publication_leaves_the_host_numbers() {
     for op in &row.prefix {
         host.apply(op);
     }
-    let held = host.engine.numbers.clone();
+    let held = host.engine.view.numbers.clone();
     assert!(host.apply(&row.failing).starts_with("Err"));
-    assert_eq!(host.engine.numbers, held, "a refused take numbers nothing");
+    assert_eq!(
+        host.engine.view.numbers, held,
+        "a refused take numbers nothing"
+    );
     let outcome = difference(&plan, &row).unwrap();
     assert!(outcome.starts_with("Err"), "{outcome}");
     println!("equal after {}: {outcome}", row.name);

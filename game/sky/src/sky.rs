@@ -1,7 +1,8 @@
 //! Direct far-plane HDR volumetric storm sky producer (LLP 1228.002 D1).
 
-use exact_game_3d::{SceneLighting, CLOUD_SHADOW_WGSL};
-use exact_game_core::data::fnv1a;
+use exact_game_3d::SceneLighting;
+#[cfg(not(exact_baked_shaders))]
+use exact_game_3d::CLOUD_SHADOW_WGSL;
 use exact_game_core::{components, Owner, Tick, ViewId};
 use exact_game_render_core::{
     Batch, Changes, Draw, GeometryId, Pass, PassTarget, PayloadId, Pipeline, PipelineId, Producer,
@@ -189,7 +190,11 @@ impl StormSky {
 components! { looks: [StormSky], }
 pub use self::list as sky_list;
 
+#[cfg(not(exact_baked_shaders))]
 const SKY_WGSL: &str = include_str!("sky.wgsl");
+/// Deterministic shader-source version pinned to `fnv1a(VolumetricSky::shader_source()) as u32`
+/// by normal-build unit tests (`LLP 1233.000` D1.4).
+pub(crate) const SKY_SHADER_VERSION: u32 = 0xfa6d_ffd4;
 
 /// Direct far-plane HDR sky and supercell cloud producer.
 ///
@@ -209,7 +214,8 @@ impl VolumetricSky {
         Self::default()
     }
 
-    fn shader_source() -> String {
+    #[cfg(not(exact_baked_shaders))]
+    pub(crate) fn shader_source() -> String {
         let mut s = String::with_capacity(CLOUD_SHADOW_WGSL.len() + SKY_WGSL.len() + 64);
         s.push_str(CLOUD_SHADOW_WGSL);
         s.push('\n');
@@ -226,10 +232,8 @@ impl Producer for VolumetricSky {
         r.deadline();
         r.payload(PAYLOAD_BYTES);
 
-        let src = Self::shader_source();
-        let digest = fnv1a(src.as_bytes());
-        r.shader_part(1, &[digest as u32, (digest >> 32) as u32]);
-        r.shader(src);
+        r.shader_part(1, &[SKY_SHADER_VERSION]);
+        exact_game_render_core::shader_baked_or!(r, Self::shader_source());
 
         let corners = [-1.0f32, -1.0, 3.0, -1.0, -1.0, 3.0];
         let bytes = corners.iter().flat_map(|f| f.to_le_bytes()).collect();
@@ -297,4 +301,14 @@ impl Producer for VolumetricSky {
         };
         pass.draw(Batch::new(pipeline, triangle).keys(0..1));
     }
+}
+
+#[cfg(all(test, not(exact_baked_shaders)))]
+#[test]
+fn sky_shader_version_pins_source_digest() {
+    let digest = exact_game_core::data::fnv1a(VolumetricSky::shader_source().as_bytes()) as u32;
+    assert_eq!(
+        SKY_SHADER_VERSION, digest,
+        "bump SKY_SHADER_VERSION to 0x{digest:08x} when sky WGSL changes"
+    );
 }

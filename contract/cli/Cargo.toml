@@ -40,8 +40,11 @@ exact-filesystem = { path = "../../filesystem" }
 # `contract forma`: the design's own check, eval and IR (LLP 1121 D2).
 exact-forma = { path = "../../forma" }
 exact-core-eval = { path = "../../engine/core-eval" }
+exact-data-seam = { path = "../../data/seam" }
 exact-num = { path = "../../num" }
 exact-plan = { path = "../../plan" }
+exact-plan-analysis = { path = "../../plan/analysis" }
+exact-plan-kernel-helpers = { path = "../../plan/kernel-helpers" }
 exact-runner = { path = "../../runner" }
 # The app manifest, diagnostics and source maps as JSON; plan digests.
 serde = { version = "1.0", features = ["derive"] }

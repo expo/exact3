@@ -1,0 +1,12 @@
+[package]
+name = "exact-plan-observe"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Plan state observation: persisted-value encoding, state-schema digests, and observed-value decoding (LLP 1230 D2)"
+
+[dependencies]
+exact-plan = { path = ".." }
+exact-num = { path = "../../num" }
+sha2 = "0.10"

@@ -38,8 +38,8 @@ pub(super) fn image(h: &Host) -> Vec<String> {
         )),
         None => out.push("change none".into()),
     }
-    out.push(format!("numbers {:?}", e.numbers));
-    if let Some(last) = &e.last {
+    out.push(format!("numbers {:?}", e.view.numbers));
+    if let Some(last) = &e.view.last {
         out.extend(last.rows.image().iter().map(|r| format!("row {r:?}")));
         let k = &last.keyed;
         out.push(format!("keyed {:?} {:?} {:?}", k.backs, k.nodes, k.by_key));

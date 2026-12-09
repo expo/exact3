@@ -94,4 +94,4 @@ The native host alone depends on the executor (`../gpu/wgpu`) and a window libra
 - Steering is pure (`exact-game-steer`): nothing is saved, stepped or written to the world; callers write each `Steer` into their own state, and `school_each` reads a tick's poses before movers advance.
 - Planar steering (`Plane::Xy`, `Plane::Xz`) keeps velocity along the normal and facing tilt out of the plane at exact zero; steering durations are ticks (`u32`, LLP 1183.003 T10).
 
-The design: LLP 1183 (how it is built; §8 is the order), LLP 1183.000 (F1 to F8), LLP 1183.001 (A2, A9, A17, A18), LLP 1183.003 (T1, T2, T4, T10).
+The design: LLP 1183 (how it is built; §8 is the order), LLP 1183.000 (F1 to F8), LLP 1183.001 (A2, A9, A17, A18), LLP 1183.003 (T1, T2, T4, T10). For the canonical shipping vs. legacy-copied vs. deferred map across text, 2D graphics, GPU, and game crates, see [LLP 1233 §1.3](../llp/1233-text-2d-gpu-and-game-graphics-architecture.research.md#13-canonical-pillar-map-shipping-vs-legacy-copied-vs-deferred).

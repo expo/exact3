@@ -244,7 +244,7 @@ fn portable_sites_match_maps_and_refuse_seeded_shift_and_wrong_digest() {
         assert_eq!(map.sites.nodes.len(), plan.nodes.len());
         let mut writes = 0;
         for (index, action) in plan.actions.iter().enumerate() {
-            for instruction in exact_runner::vm::instructions(plan.code(action.body)) {
+            for instruction in exact_plan::bytecode::instructions(plan.code(action.body)) {
                 let instruction = instruction.unwrap();
                 if instruction.op == exact_plan::Opcode::StoreSlot {
                     let pc = ((index as u64) << 32) | instruction.pc as u64;

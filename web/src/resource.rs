@@ -1468,8 +1468,8 @@ fn heading_tag(plan: &Plan, node: &exact_plan::NodesRow, scope: &Scope) -> Check
             }
             _ => return Err("Heading levels need constant numbers".into()),
         };
-        let (id, value) =
-            exact_runner::bridge::prop_value(b.id, &value).map_err(|e| format!("{e:?}"))?;
+        let (id, value) = exact_plan_kernel_helpers::bridge::prop_value(b.id, &value)
+            .map_err(|e| format!("{e:?}"))?;
         props.set(id, value);
     }
     crate::projection::heading_tag(&props)

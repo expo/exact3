@@ -16,6 +16,7 @@
 //! told links none of it, and its shader text is as it was.
 
 use crate::Solid;
+#[cfg(not(exact_baked_shaders))]
 use exact_game_core::data::{find, Replaced};
 use exact_game_core::{components, Owner, Track};
 use exact_game_render_core::{Changes, Registrar};
@@ -71,6 +72,7 @@ exact_game_core::math::shader_fns! {
 
 /// What the lit shader adds for glows: the track's definition and the glow's
 /// emission at the displayed time, which replaces the material's.
+#[cfg(not(exact_baked_shaders))]
 const WGSL: &str = r"
 fn lit_glow(m: array<vec4f, 8>) -> vec3f {
     if (m[3].w == 0.0) {
@@ -89,6 +91,7 @@ fn lit_glow(m: array<vec4f, 8>) -> vec3f {
 
 /// The start of the lit shader's line the glow replaces: the material's emission
 /// (local lights, where given, add theirs after it).
+#[cfg(not(exact_baked_shaders))]
 const EMISSION: &str = "var c = m[1].rgb";
 
 /// An owner, its glow's track, and the solid last put for it.
@@ -106,6 +109,7 @@ pub(crate) trait Glowing {
     /// Declares the glow look and the displayed time the shader reads.
     fn register(&self, r: &mut Registrar<'_>);
     /// Adds the glow to the lit shader's text.
+    #[cfg(not(exact_baked_shaders))]
     fn text(&self, text: &mut String);
     /// Keeps each changed glow's track, and returns the owners whose glow
     /// changed, each with the solid last put for it, to put again.
@@ -130,6 +134,7 @@ impl Glowing for Glows {
         r.shader_part(11, &[1]);
     }
 
+    #[cfg(not(exact_baked_shaders))]
     fn text(&self, text: &mut String) {
         let at = find(text, EMISSION).expect("the lit shader's emission");
         let after = &text[at + EMISSION.len()..];

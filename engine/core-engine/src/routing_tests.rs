@@ -67,7 +67,7 @@ fn two_field_values_are_two_turns_each_with_its_own_clock() {
     assert!(sampled > 0., "the refused turn read the clock");
     let second = (h.engine.post(observe("/item/222")), h.engine.run());
     assert_eq!(second, (Verdict::Queued, Verdict::Accepted));
-    let turns = &h.engine.turns;
+    let turns = &h.engine.log.turns;
     let verdicts: Vec<_> = turns.iter().map(|t| (t.index, t.verdict)).collect();
     assert_eq!(
         verdicts,
@@ -110,11 +110,11 @@ fn a_hundred_refused_repeats_are_a_hundred_turns_each_with_its_diagnostic() {
     assert_eq!(type_("/item/1"), Verdict::Accepted);
     let e = &h.engine;
     assert_eq!(
-        e.turns.len(),
+        e.log.turns.len(),
         102,
         "launch, a hundred refusals and the commit"
     );
-    for (i, turn) in e.turns.iter().enumerate() {
+    for (i, turn) in e.log.turns.iter().enumerate() {
         assert_eq!(turn.index, i as u64);
     }
     let refused: Vec<u64> = (0..102)
@@ -125,7 +125,7 @@ fn a_hundred_refused_repeats_are_a_hundred_turns_each_with_its_diagnostic() {
         (1..=100).collect::<Vec<_>>(),
         "one diagnostic a refused turn"
     );
-    assert_eq!(e.refused.len(), 100);
+    assert_eq!(e.log.refused.len(), 100);
     assert_eq!(e.url, "/item/1");
 }
 
@@ -156,7 +156,7 @@ fn a_scroll_is_judged_by_the_route_and_not_by_the_presented_scene() {
     let plan = contract::compile(STACKED).unwrap();
     let run = |seed: Seed| {
         let (mut h, _) = host(&plan);
-        h.engine.seed = seed;
+        h.engine.tests.seed = seed;
         let mut verdicts = vec![h.apply(&Op::Scroll("rows"))];
         // A revision taken and not acknowledged: what follows waits behind it.
         h.apply(&Op::Press("more"));
@@ -193,7 +193,7 @@ fn a_scroll_is_judged_by_the_selected_tabs_stack() {
     let (taken, dropped) = ("(Queued, Accepted)", "(Queued, Dropped)");
     let run = |seed: Seed, held: bool| {
         let (mut h, _) = host(&plan);
-        h.engine.seed = seed;
+        h.engine.tests.seed = seed;
         let mut verdicts = Vec::new();
         // Both panels are seeded: the second tab is visited and the first selected again.
         h.apply(&Op::Press("away"));
@@ -279,9 +279,9 @@ const CHANGING: &str = "routes nav\n  tab home \"/\"\n    item \"/item/:id\"\n  
 fn whole_rule(h: &Host, node: u32) -> bool {
     let engine = &h.engine;
     let session = engine.session.as_ref().unwrap();
-    let mut numbers = engine.numbers.clone();
+    let mut numbers = engine.view.numbers.clone();
     let core = session.style_reader();
-    let projection = (engine.sites).project::<true>(&core, &engine.entries, &mut numbers);
+    let projection = (engine.view.sites).project::<true>(&core, &engine.view.entries, &mut numbers);
     let tables = projection.unwrap().tables;
     #[cfg(exact_native)]
     {
@@ -343,7 +343,7 @@ fn answers(defect: Seed) -> (usize, usize, usize, Vec<String>) {
     let mut differing = Vec::new();
     for seed in 1..=200u64 {
         let (mut h, _) = host(&plan);
-        h.engine.seed = defect;
+        h.engine.tests.seed = defect;
         let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
         let mut steps = Vec::new();
         for _ in 0..60 {
@@ -378,7 +378,7 @@ fn answers(defect: Seed) -> (usize, usize, usize, Vec<String>) {
                 continue;
             };
             let whole = whole_rule(&h, node);
-            waiting += usize::from(h.engine.publication.dirty());
+            waiting += usize::from(h.engine.view.status.dirty());
             let said = h.apply(&op).contains("Dropped");
             checked += 1;
             dropped += usize::from(said);
@@ -402,7 +402,7 @@ fn a_list_mounted_under_a_covered_entry_while_a_revision_is_held_takes_no_scroll
     let plan = contract::compile(MOUNTED).unwrap();
     let run = |seed: Seed, covered: bool| {
         let (mut h, _) = host(&plan);
-        h.engine.seed = seed;
+        h.engine.tests.seed = seed;
         if covered {
             h.apply(&Op::Press("open"));
             while h.apply(&Op::Present).starts_with("taken") {}
@@ -432,7 +432,7 @@ fn a_bar_mode_changed_while_a_revision_is_held_covers_and_uncovers_its_header() 
     let (taken, dropped) = ("(Queued, Accepted)", "(Queued, Dropped)");
     let run = |seed: Seed, pushed: bool| {
         let (mut h, _) = host(&plan);
-        h.engine.seed = seed;
+        h.engine.tests.seed = seed;
         let mut verdicts = vec![h.apply(&Op::Scroll("rows"))];
         h.apply(&Op::Press("more"));
         assert!(h.apply(&Op::Take).starts_with("taken"));
@@ -472,7 +472,7 @@ fn a_bar_with_no_router_decides_which_scroller_moves() {
         let plan = contract::compile(&source).unwrap();
         assert!(plan.router.is_none());
         let (mut h, _) = host(&plan);
-        h.engine.seed = seed;
+        h.engine.tests.seed = seed;
         let mut positions = Vec::new();
         let mut scroll = |h: &mut Host| {
             positions.push(["header", "page"].map(|name| {
@@ -490,8 +490,8 @@ fn a_bar_with_no_router_decides_which_scroller_moves() {
                 assert_eq!(h.engine.post(event), Verdict::Queued);
                 h.engine.run();
                 let core = h.engine.session.as_ref().unwrap().reader();
-                let id = h.engine.numbers.resolve(&core, node).unwrap();
-                h.engine.numbers.scroll_offset(id)
+                let id = h.engine.view.numbers.resolve(&core, node).unwrap();
+                h.engine.view.numbers.scroll_offset(id)
             }));
         };
         scroll(&mut h);

@@ -106,6 +106,16 @@ pub struct ComputeShaderDecl {
     pub wgsl: String,
 }
 
+/// One explicitly declared non-producer render shader for `EXGSKEY1` selection-table
+/// registration, manifest baking, and bundle verification (`LLP 1233.000` D1.5).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RenderShaderDecl {
+    pub name: String,
+    pub words: Vec<u32>,
+    pub wgsl: String,
+    pub layouts: Vec<Vec<VertexLayout>>,
+}
+
 /// Authoritative bake specification for one hosted world.
 pub struct BakeSpec {
     pub name: &'static str,
@@ -117,6 +127,7 @@ pub struct BakeSpec {
     pub period_ns: u64,
     pub probes: &'static [ProbeStep],
     pub compute_shaders: Option<fn(Capabilities) -> Vec<ComputeShaderDecl>>,
+    pub render_shaders: Option<fn(Capabilities) -> Vec<RenderShaderDecl>>,
 }
 
 /// Authoritative bake specification for a hosted world carrying pre-baked
@@ -131,6 +142,7 @@ pub struct AssetBakeSpec<'a> {
     pub frames: u64,
     pub period_ns: u64,
     pub probes: &'static [ProbeStep],
+    pub render_shaders: Option<fn(Capabilities) -> Vec<RenderShaderDecl>>,
 }
 
 /// One WGSL shader module and every distinct vertex layout combination captured for it.
@@ -282,8 +294,49 @@ pub fn add_compute_keys(
     Ok(())
 }
 
+/// Merge explicit non-producer render shader declarations into an `EXGSKEY1`
+/// selection table, verifying vertex-stage reflection and non-empty vertex
+/// layout closures (`LLP 1233.000` D1.5).
+pub fn add_render_keys(
+    table: &mut ShaderKeys,
+    world: &str,
+    decls: &[RenderShaderDecl],
+) -> Result<(), String> {
+    let mut builder = TableBuilder::default();
+    builder
+        .merge(table, world)
+        .map_err(|errs| format!("{world}: {}", errs.join("; ")))?;
+    for decl in decls {
+        if decl.layouts.is_empty() {
+            return Err(format!(
+                "{world}: render shader `{}` must declare at least one vertex layout",
+                decl.name
+            ));
+        }
+        let (key, reflection) = reflect_wgsl(&decl.wgsl).map_err(|e| {
+            format!(
+                "{world}: render shader `{}` failed reflection: {e}",
+                decl.name
+            )
+        })?;
+        if !reflection.entries.iter().any(|e| e.stage == Stages::Vertex) {
+            return Err(format!(
+                "{world}: render shader `{}` declares no @vertex entry point",
+                decl.name
+            ));
+        }
+        let selection = Selection {
+            name: decl.name.clone(),
+            words: decl.words.clone(),
+        };
+        builder.insert(selection, Row::new(key, &decl.wgsl), &decl.name)?;
+    }
+    *table = builder.table();
+    Ok(())
+}
+
 /// Derive a world's authoritative `EXGSKEY1` selection table from its producers
-/// and optional compute shader declarations using the exact target capabilities.
+/// and optional compute/render shader declarations using the exact target capabilities.
 pub fn expected_table(spec: &BakeSpec, target: TargetKind) -> Result<ShaderKeys, String> {
     let producers = spec.producers;
     expected_table_inner(
@@ -294,6 +347,7 @@ pub fn expected_table(spec: &BakeSpec, target: TargetKind) -> Result<ShaderKeys,
             Ok(())
         },
         spec.compute_shaders,
+        spec.render_shaders,
         target,
     )
 }
@@ -303,7 +357,14 @@ pub fn expected_table_with_assets(
     spec: &AssetBakeSpec<'_>,
     target: TargetKind,
 ) -> Result<ShaderKeys, String> {
-    expected_table_inner(spec.name, spec.renderer, spec.producers, None, target)
+    expected_table_inner(
+        spec.name,
+        spec.renderer,
+        spec.producers,
+        None,
+        spec.render_shaders,
+        target,
+    )
 }
 
 fn expected_table_inner(
@@ -311,6 +372,7 @@ fn expected_table_inner(
     renderer_kind: RendererKind,
     producers: &dyn Fn(&mut Renderer, Capabilities) -> Result<(), String>,
     compute_shaders: Option<fn(Capabilities) -> Vec<ComputeShaderDecl>>,
+    render_shaders: Option<fn(Capabilities) -> Vec<RenderShaderDecl>>,
     target: TargetKind,
 ) -> Result<ShaderKeys, String> {
     let caps = target.capabilities();
@@ -337,6 +399,10 @@ fn expected_table_inner(
     if let Some(compute_fn) = compute_shaders {
         let decls = compute_fn(caps);
         add_compute_keys(&mut table, name, &decls)?;
+    }
+    if let Some(render_fn) = render_shaders {
+        let decls = render_fn(caps);
+        add_render_keys(&mut table, name, &decls)?;
     }
     if table.0.is_empty() {
         return Err(format!(
@@ -451,6 +517,47 @@ impl CaptureAccumulator {
         Ok(())
     }
 
+    fn add_declared_render(
+        &mut self,
+        world: &str,
+        decls: &[RenderShaderDecl],
+    ) -> Result<(), String> {
+        for decl in decls {
+            if decl.layouts.is_empty() {
+                return Err(format!(
+                    "{world}: declared render WGSL `{}` has zero vertex layouts",
+                    decl.name
+                ));
+            }
+            let idx = match self.by_text.get(&decl.wgsl).copied() {
+                Some(existing) => existing,
+                None => {
+                    let key = shader_key(&decl.wgsl).map_err(|e| {
+                        format!(
+                            "{world}: declared render WGSL `{}` failed reflection: {e}",
+                            decl.name
+                        )
+                    })?;
+                    let idx = self.modules.len();
+                    self.by_text.insert(decl.wgsl.clone(), idx);
+                    self.modules.push(CapturedModule {
+                        key,
+                        wgsl: decl.wgsl.clone(),
+                        layouts: Vec::new(),
+                    });
+                    idx
+                }
+            };
+            let layouts = &mut self.modules[idx].layouts;
+            for layout in &decl.layouts {
+                if !layouts.iter().any(|existing| existing == layout) {
+                    layouts.push(layout.clone());
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn finalize(self, world: &str, table: ShaderKeys) -> Result<CapturedShaders, String> {
         if self.modules.is_empty() {
             return Err(format!(
@@ -503,6 +610,19 @@ pub fn capture_from_frames(
     acc.finalize(world, table)
 }
 
+/// Capture standalone non-producer render shader declarations into a canonical
+/// [`CapturedShaders`] table and layout closure (`LLP 1233.000` D1.5).
+pub fn capture_render_decls(
+    world: &str,
+    decls: &[RenderShaderDecl],
+) -> Result<CapturedShaders, String> {
+    let mut table = ShaderKeys(BTreeMap::new());
+    add_render_keys(&mut table, world, decls)?;
+    let mut acc = CaptureAccumulator::default();
+    acc.add_declared_render(world, decls)?;
+    acc.finalize(world, table)
+}
+
 /// Capture every shader module and vertex layout emitted by `spec` under
 /// `target.capabilities()` with `materialize_pipelines()` enabled.
 pub fn capture_shaders(spec: &BakeSpec, target: TargetKind) -> Result<CapturedShaders, String> {
@@ -521,6 +641,7 @@ pub fn capture_shaders(spec: &BakeSpec, target: TargetKind) -> Result<CapturedSh
             frames: spec.frames,
             period_ns: spec.period_ns,
             probes: spec.probes,
+            render_shaders: spec.render_shaders,
         },
         spec.compute_shaders,
         target,
@@ -558,6 +679,7 @@ fn capture_shaders_inner(
         spec.renderer,
         spec.producers,
         compute_shaders,
+        spec.render_shaders,
         target,
     )?;
     let made = (spec.make_world)(target.capabilities(), true)
@@ -610,6 +732,10 @@ fn capture_shaders_inner(
     if let Some(compute_fn) = compute_shaders {
         let decls = compute_fn(target.capabilities());
         acc.add_declared_compute(spec.name, &decls)?;
+    }
+    if let Some(render_fn) = spec.render_shaders {
+        let decls = render_fn(target.capabilities());
+        acc.add_declared_render(spec.name, &decls)?;
     }
     acc.finalize(spec.name, table)
 }

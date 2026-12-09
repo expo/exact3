@@ -14,25 +14,22 @@ type Declare<M> = fn(&Solids<M>, &mut Registrar<'_>, &mut Vec<PipelineId>, &mut 
 /// colour pipelines, single and double sided, without the sun's shadow and,
 /// with cascades, reading them, where they start set in `at`.
 pub(crate) struct Panes<M: crate::producer::models::Mode> {
+    #[cfg(not(exact_baked_shaders))]
     pub text: fn(&mut String, bool),
     pub declare: Declare<M>,
 }
 
 pub(crate) static PANES: Panes<()> = Panes {
+    #[cfg(not(exact_baked_shaders))]
     text: |out, shadowed| {
-        #[cfg(not(exact_baked_shaders))]
-        {
-            out.push_str(shader!("pane.wgsl"));
-            if shadowed {
-                out.push_str(
-                    "@fragment\nfn lit_blended_sun(in: LitOut, @builtin(front_facing) front: bool) \
-                     -> @location(0) vec4f {\nreturn lit_pane(in, lit_shade(in, front, \
-                     lit_shadow(in, front)));\n}\n",
-                );
-            }
+        out.push_str(shader!("pane.wgsl"));
+        if shadowed {
+            out.push_str(
+                "@fragment\nfn lit_blended_sun(in: LitOut, @builtin(front_facing) front: bool) \
+                 -> @location(0) vec4f {\nreturn lit_pane(in, lit_shade(in, front, \
+                 lit_shadow(in, front)));\n}\n",
+            );
         }
-        #[cfg(exact_baked_shaders)]
-        let _ = (out, shadowed);
     },
     declare: |solids, r, pipelines, at| {
         r.back_to_front();
@@ -55,20 +52,16 @@ pub(crate) static PANES: Panes<()> = Panes {
 };
 impl<M: crate::producer::models::Moving> Panes<M> {
     pub(crate) const VALUE: Self = Self {
+        #[cfg(not(exact_baked_shaders))]
         text: |out, shadowed| {
-            #[cfg(not(exact_baked_shaders))]
-            {
-                out.push_str(shader!("pane.wgsl"));
-                if shadowed {
-                    out.push_str(
-                        "@fragment\nfn lit_blended_sun(in: LitOut, @builtin(front_facing) front: bool) \
-                         -> @location(0) vec4f {\nreturn lit_pane(in, lit_shade(in, front, \
-                         lit_shadow(in, front)));\n}\n",
-                    );
-                }
+            out.push_str(shader!("pane.wgsl"));
+            if shadowed {
+                out.push_str(
+                    "@fragment\nfn lit_blended_sun(in: LitOut, @builtin(front_facing) front: bool) \
+                     -> @location(0) vec4f {\nreturn lit_pane(in, lit_shade(in, front, \
+                     lit_shadow(in, front)));\n}\n",
+                );
             }
-            #[cfg(exact_baked_shaders)]
-            let _ = (out, shadowed);
         },
         declare: |solids, r, pipelines, at| {
             r.back_to_front();

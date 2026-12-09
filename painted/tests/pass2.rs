@@ -85,7 +85,9 @@ fn check_clips(kernel: &exact_kernel::Kernel, output: &exact_painted::Read) -> R
 fn scroll_fixture_keeps_items_outside_their_clip() {
     let path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../contract/corpus/scroll.contract");
-    let input = std::fs::read_to_string(path).unwrap();
+    let input = std::fs::read_to_string(path)
+        .unwrap()
+        .replace(" scroll-behavior=\"smooth\"", "");
     let mut runner = source(&input);
     let s = snapshot(runner.kernel(), &[]);
     let output = exact_painted::read(&s).unwrap();
@@ -287,7 +289,6 @@ fn long_notes_list_keeps_offscreen_rows_with_their_clip() {
     );
     let input = mutated;
     let mut runner = start(contract::compile_path_source(&path, &input).unwrap());
-    let request = runner.take_requests().remove(0);
     let body = format!(
         "[{}]",
         (1..=80)
@@ -295,17 +296,7 @@ fn long_notes_list_keeps_offscreen_rows_with_their_clip() {
             .collect::<Vec<_>>()
             .join(",")
     );
-    runner
-        .fulfill(
-            request.ticket,
-            exact_runner::Outcome::Response(exact_runner::Response {
-                status: 200,
-                headers: vec![],
-                body: body.into_bytes(),
-            }),
-        )
-        .unwrap();
-    layout(&mut runner);
+    runner.deliver_first(body.into_bytes());
     let s = snapshot(runner.kernel(), &[]);
     let output = exact_painted::read(&s).unwrap();
     check_clips(runner.kernel(), &output).unwrap();

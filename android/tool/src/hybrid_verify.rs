@@ -326,6 +326,16 @@ pub(crate) fn no_wgsl_payload(bytes: &[u8]) -> Result<()> {
         b"@workgroup_size",
         b"fn vs_main",
         b"fn fs_main",
+        b"@group(",
+        b"@binding(",
+        b"var<uniform>",
+        b"var<storage",
+        b"fn exact_cloud_transmittance",
+        b"fn fx_translucency",
+        b"fn exact_road_elevation",
+        b"fn particle_picture",
+        b"fn sdf_box",
+        b"lit_payloads[",
     ] {
         if bytes.windows(needle.len()).any(|w| w == needle) {
             let text = String::from_utf8_lossy(needle);

@@ -10,15 +10,7 @@ pub fn push_edge(edge: &str, out: &mut String) {
 /// `text-box-edge`'s row as CSS writes it: a lone `cap` or `ex` is no edge
 /// in CSS, so its `text` under edge is spelled out.
 pub fn text_box_edge(edge: &str) -> &'static str {
-    match edge {
-        "text" => "text",
-        "cap" => "cap text",
-        "ex" => "ex text",
-        "text-alphabetic" => "text alphabetic",
-        "cap-alphabetic" => "cap alphabetic",
-        "ex-alphabetic" => "ex alphabetic",
-        _ => "auto",
-    }
+    exact_kernel::style::css::text_box_edge(edge)
 }
 
 #[cfg(test)]

@@ -174,7 +174,7 @@ pub(crate) fn sites(
     let table = exact_style::SelectionTable::read(&bytes, &encoded)?;
     let mut modes = serde_json::Map::new();
     if crate::mode::retained(plan) {
-        let count = exact_runner::bridge::tuples(plan);
+        let count = exact_plan_kernel_helpers::bridge::tuples(plan);
         for (id, token) in plan.theme.iter().enumerate() {
             let tuples = (0..count)
                 .filter_map(|n| {

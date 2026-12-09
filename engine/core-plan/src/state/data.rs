@@ -139,7 +139,9 @@ pub(super) fn boot_question(
         .map_err(|e| format!("resource {resource}: {e:?}"))?;
     let reads = scope.reads;
     if let Some(question) = question {
-        if let Question::Sample(value) | Question::Unmount(value) = &question {
+        if let Question::Sample(value) | Question::Baked { value, .. } | Question::Unmount(value) =
+            &question
+        {
             state.graph.slots[cell(plan, resource, ResourcePart::Value)].value = value.clone();
         }
         let data = state.data.as_ref().expect("selected resource");
@@ -151,7 +153,10 @@ pub(super) fn boot_question(
             state.graph.slots[index].value =
                 exact_core_data::Failure::option(data.cause(resource, &question));
         }
-        if matches!(question, Question::Sample(_) | Question::Rejected { .. }) {
+        if matches!(
+            question,
+            Question::Sample(_) | Question::Baked { .. } | Question::Rejected { .. }
+        ) {
             state.settled_guard_resources.insert(resource);
         }
         questions.insert(resource, question);
@@ -225,7 +230,9 @@ pub(super) fn stage_question(
             exact_core_eval::equivalent,
         )?;
     }
-    if let Question::Sample(value) | Question::Unmount(value) = question {
+    if let Question::Sample(value) | Question::Baked { value, .. } | Question::Unmount(value) =
+        question
+    {
         candidate.stage(
             &state.graph,
             turn,

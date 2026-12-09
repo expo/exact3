@@ -8,15 +8,10 @@ use std::{
 
 pub fn emitted(command: &mut Command) -> Result<BTreeMap<String, PathBuf>, String> {
     let fix = format!("{command:?}");
-    if !command
-        .get_args()
-        .any(|a| a.to_string_lossy().starts_with("--message-format"))
-    {
+    if !command.get_args().any(|a| a.to_string_lossy().starts_with("--message-format")) {
         command.arg("--message-format=json");
     }
-    let output = command
-        .output()
-        .map_err(|e| format!("tool build {fix}: {e}; run {fix}"))?;
+    let output = command.output().map_err(|e| format!("tool build {fix}: {e}; run {fix}"))?;
     if !output.status.success() {
         return Err(format!(
             "tool build {fix}: {}; run {fix}",
@@ -52,9 +47,7 @@ pub fn try_tool(root: &Path, name: &str, args: &[&str]) -> Result<PathBuf, Strin
         ),
         Err(std::env::VarError::NotPresent) => None,
         Err(error) => {
-            return Err(format!(
-                "EXACT_TEST_TOOLS must contain Cargo artifact paths: {error}"
-            ));
+            return Err(format!("EXACT_TEST_TOOLS must contain Cargo artifact paths: {error}"));
         }
     };
     let path = if let Some(paths) = provided {
@@ -65,20 +58,12 @@ pub fn try_tool(root: &Path, name: &str, args: &[&str]) -> Result<PathBuf, Strin
             })?
             .clone()
     } else {
-        emitted(
-            Command::new("cargo")
-                .current_dir(root)
-                .arg("build")
-                .args(args),
-        )?
-        .remove(name)
-        .ok_or_else(|| format!("tool {name} was not emitted; run `{fix}`"))?
+        emitted(Command::new("cargo").current_dir(root).arg("build").args(args))?
+            .remove(name)
+            .ok_or_else(|| format!("tool {name} was not emitted; run `{fix}`"))?
     };
     if !path.is_file() {
-        return Err(format!(
-            "tool {name} is missing at {}; run `{fix}`",
-            path.display()
-        ));
+        return Err(format!("tool {name} is missing at {}; run `{fix}`", path.display()));
     }
     Ok(path)
 }

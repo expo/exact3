@@ -54,6 +54,7 @@ fn spec() -> BakeSpec {
         period_ns: 16_666_667,
         probes: PROBES,
         compute_shaders: None,
+        render_shaders: None,
     }
 }
 
@@ -201,6 +202,7 @@ fn plant_life_textured_dual_family_assets_and_model_shaders_verify_end_to_end() 
         frames: 8,
         period_ns: 16_666_667,
         probes: PROBES,
+        render_shaders: None,
     };
     #[cfg(target_os = "macos")]
     let target = TargetKind::MetalMacOs;

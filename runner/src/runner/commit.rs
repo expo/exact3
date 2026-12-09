@@ -209,7 +209,7 @@ impl<D: DataSource> Runner<D> {
             Some(e) => {
                 self.unmounted_tickets.clear();
                 self.samples_refused();
-                self.refuse_batches(c.sockets, &crate::failure::Failure::of(e).message);
+                self.refuse_batches(c.sockets, &crate::failure::of_runner_error(e).message);
                 // What the refused commit asked is let go with it.
                 self.forgot = true;
                 let kept = self.restore_store_refused(c.store);

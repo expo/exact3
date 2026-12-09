@@ -11,11 +11,11 @@ exact-scene = { path = "../scene" }
 [dev-dependencies]
 contract = { path = "../contract/cli" }
 exact-engine-api = { path = "../engine/api" }
-exact-core-engine = { path = "../engine/core-engine" }
+exact-core-engine = { path = "../engine/core-engine", features = ["development"] }
+exact-core-route = { path = "../engine/core-route" }
 exact-engine-slice = { path = "../engine/slice" }
 exact-kernel = { path = "../kernel" }
 exact-plan = { path = "../plan" }
-exact-runner = { path = "../runner" }
 png = "0.17"
 serde_json = "1"
 tempfile = "3"

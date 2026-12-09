@@ -1,7 +1,9 @@
 //! Device rows and reports share one composed attachment matrix.
 use super::*;
+#[cfg(not(exact_baked_shaders))]
 use exact_game_core::data::Replaced;
 
+#[cfg(not(exact_baked_shaders))]
 pub(super) fn text<const ENABLED: bool>(text: &mut String) {
     text.push_str(crate::text::shader!("sockets.wgsl"));
     for (entry, replace) in [

@@ -513,7 +513,7 @@ impl<'p> Live<'p> {
         host.engine.restyle(styles);
         host.engine.open("/").expect("the plan opens");
         if config.oracles.contains("revision") {
-            host.engine.check = Some((0, vec![]));
+            host.engine.tests.check = Some((0, vec![]));
         }
         if let Some(defect) = config.defect {
             seed(&mut host.engine, defect);
@@ -636,10 +636,10 @@ impl<'p> Live<'p> {
             Step::Refresh => self.press("refresh".into()),
             Step::Open(_) | Step::Back | Step::Follow(_) => {
                 let expected = self.model.stack.step(step);
-                let before = self.host.engine.turns.len();
+                let before = self.host.engine.log.turns.len();
                 let v = routes::navigate(&mut self.host.engine, step);
                 // Every input that opens a turn is one turn, as the current engine counts it.
-                let opened = self.host.engine.turns.len() - before;
+                let opened = self.host.engine.log.turns.len() - before;
                 let one = (opened != usize::from(expected.is_some()))
                     .then(|| format!("opened {opened} turns, the stack's {expected:?}"));
                 let found = routes::differs(&self.host.engine, &self.model.stack, expected, v);
@@ -743,7 +743,7 @@ impl<'p> Live<'p> {
     }
 
     fn drain_check(&mut self) {
-        let Some((_, found)) = self.host.engine.check.as_mut() else {
+        let Some((_, found)) = self.host.engine.tests.check.as_mut() else {
             return;
         };
         let found: Vec<String> = found.drain(..).collect();
@@ -761,7 +761,7 @@ impl<'p> Live<'p> {
         let e = &self.host.engine;
         let pending = e.session.as_ref().and_then(|s| s.core().pending_change());
         let updated: Vec<u32> = (pending.iter())
-            .flat_map(|c| c.updated.iter().filter_map(|n| e.numbers.held(n.id)))
+            .flat_map(|c| c.updated.iter().filter_map(|n| e.view.numbers.held(n.id)))
             .collect();
         let taken = self.host.engine.take_revision();
         let r = match taken {
@@ -987,23 +987,24 @@ impl<'p> Live<'p> {
 /// recovery is pending. Such a take does no publication work.
 pub(crate) fn idle(e: &CoreEngine, held: bool) -> bool {
     let pending = e.session.as_ref().is_some_and(|s| s.core().has_revision());
-    held || !(pending || e.publication.routed() || e.publication.recovering())
+    held || !(pending || e.view.status.routed() || e.view.status.recovering())
 }
 
 /// The publisher's kept projection against a whole projection of the same session: the
 /// whole rows index (each row's place and origins, and no other row) and the keyed and
 /// back-action indices.
 fn kept_projection(e: &CoreEngine) -> Option<String> {
-    let (session, last) = (e.session.as_ref()?, e.last.as_ref()?);
-    let mut numbers = e.numbers.clone();
-    let whole = e
-        .sites
-        .project::<true>(&session.style_reader(), &e.entries, &mut numbers);
+    let (session, last) = (e.session.as_ref()?, e.view.last.as_ref()?);
+    let mut numbers = e.view.numbers.clone();
+    let whole =
+        e.view
+            .sites
+            .project::<true>(&session.style_reader(), &e.view.entries, &mut numbers);
     let whole = match whole {
         Ok(w) => w,
         Err(err) => return Some(format!("projection: {err}")),
     };
-    if numbers != e.numbers {
+    if numbers != e.view.numbers {
         return Some("a whole projection numbers a node the kept numbers lack".into());
     }
     // The whole index, origins and surplus rows included.
@@ -1085,7 +1086,7 @@ fn cold(
         h.engine.post(Event::Press { node });
         h.engine.run();
     }
-    if h.engine.scene.based() {
+    if h.engine.view.scene.based() {
         return Err("it was presented before its first publication".into());
     }
     settle(&mut h)?;

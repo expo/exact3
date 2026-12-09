@@ -1,14 +1,23 @@
-//! Composable procedural 3D mesh builders outputting [`exact_game_3d::Shape`]
-//! (LLP 1228.001 D1). Opt-in leaf crate (`0 B` when unused, `P9`).
+//! Opt-in multi-part compound procedural 3D mesh composer outputting
+//! [`exact_game_3d::Shape`] (`LLP 1228.001` D1, `LLP 1233.000` D4.1).
+//!
+//! Single-piece [`exact_game_3d::Shape`] constructors (`beveled_cuboid`,
+//! `wedge`, `gable_roof`, `arch`, `extrude_polygon`, `lathe`, `heightfield`,
+//! `try_heightfield_bounds`, `grass_tuft`, `boulder`, `canopy`, `ribbon`) live
+//! in `exact-game-3d`. Use [`MeshBuilder`] to compose multiple positioned,
+//! oriented, per-vertex-coloured sub-parts (including existing [`Shape`]s via
+//! [`MeshBuilder::add_shape`]) into one validated [`Shape`]. Leaf crate (`0 B`
+//! when unused, `P9`). All geometry math uses deterministic
+//! `exact_game_core::math` rather than platform `std` trig/rounding.
 #![forbid(unsafe_code)]
 
 use exact_game_3d::{Shape, Vertex};
-use exact_game_core::math::{Quat, Vec3};
+use exact_game_core::math::{atan2, round, sin_cos, sqrt, Quat, Vec3};
 use std::f32::consts::TAU;
 
 /// Quantises linear-light RGBA `[0, 1]` channels to `exact_game_3d::Vertex` colour bytes.
 pub fn linear_rgba(r: f32, g: f32, b: f32, a: f32) -> [u8; 4] {
-    let q = |x: f32| -> u8 { (x.clamp(0.0, 1.0) * 255.0).round() as u8 };
+    let q = |x: f32| -> u8 { round(x.clamp(0.0, 1.0) * 255.0) as u8 };
     [q(r), q(g), q(b), q(a)]
 }
 
@@ -56,6 +65,77 @@ impl MeshBuilder {
             self.vertices.push(Vertex::new(p, n).colour(colour));
         }
         self.indices.extend([base, base + 1, base + 2]);
+    }
+
+    /// Appends an existing [`exact_game_3d::Shape`] transformed by `offset` and
+    /// `rot`, modulating vertex colour in linear RGBA (`LLP 1233.000` D4.1).
+    ///
+    /// Preserves baked vertex ambient occlusion on organic primitives (such as
+    /// `Shape::grass_tuft` and `Shape::canopy`) while applying `colour` directly
+    /// to white `[255; 4]` primitives. Refuses non-finite offsets, non-finite or
+    /// zero quaternions, incomplete/out-of-bounds indices, and `u32` overflow
+    /// without mutating builder state.
+    pub fn add_shape(
+        &mut self,
+        shape: &Shape,
+        offset: Vec3,
+        rot: Quat,
+        colour: [u8; 4],
+    ) -> &mut Self {
+        if !self.finite_vec3(offset, "shape offset") {
+            return self;
+        }
+        let rot_finite =
+            rot.x.is_finite() && rot.y.is_finite() && rot.z.is_finite() && rot.w.is_finite();
+        let norm2 = rot.dot(rot);
+        if !rot_finite || !norm2.is_finite() || norm2 <= 0.0 {
+            self.fail("shape rotation quaternion must be finite and non-zero");
+            return self;
+        }
+        if !shape.indices.len().is_multiple_of(3) {
+            self.fail("shape indices must form complete triangles");
+            return self;
+        }
+        let shape_verts = shape.vertices.len();
+        if shape
+            .indices
+            .iter()
+            .any(|&idx| (idx as usize) >= shape_verts)
+        {
+            self.fail("shape contains out-of-bounds vertex index");
+            return self;
+        }
+        let Ok(base) = u32::try_from(self.vertices.len()) else {
+            self.fail("mesh vertex count exceeds u32::MAX");
+            return self;
+        };
+        match self.vertices.len().checked_add(shape_verts) {
+            Some(total) if total <= u32::MAX as usize => {}
+            _ => {
+                self.fail("mesh vertex count exceeds u32::MAX");
+                return self;
+            }
+        }
+        let mut rebased = Vec::with_capacity(shape.indices.len());
+        for &idx in &shape.indices {
+            let Some(mapped) = base.checked_add(idx) else {
+                self.fail("shape index rebasing overflowed u32");
+                return self;
+            };
+            rebased.push(mapped);
+        }
+        let rot = rot.normalize();
+        self.vertices.reserve(shape_verts);
+        for v in &shape.vertices {
+            let pos = offset + rot.rotate(v.position);
+            let n = rot.rotate(v.normal).normalize_or_zero();
+            let modulated = std::array::from_fn(|i| {
+                ((u16::from(v.colour[i]) * u16::from(colour[i]) + 127) / 255) as u8
+            });
+            self.vertices.push(Vertex::new(pos, n).colour(modulated));
+        }
+        self.indices.extend(rebased);
+        self
     }
 
     /// Appends an axis-aligned box centred at `center` with positive `half_extents`.
@@ -274,8 +354,9 @@ impl MeshBuilder {
         for i in 0..=segments {
             let t = i as f32 / segments as f32;
             let theta = std::f32::consts::PI * (1.0 - t); // pi -> 0 (-X to +X)
-            let x = center.x + hx * theta.cos();
-            let y = center.y + arch_height * theta.sin();
+            let (st, ct) = sin_cos(theta);
+            let x = center.x + hx * ct;
+            let y = center.y + arch_height * st;
             profile.push((x, y));
         }
         let fz = center.z + hz;
@@ -351,7 +432,8 @@ impl MeshBuilder {
         let ring_start = self.vertices.len() as u32;
         for i in 0..=segments {
             let ang = TAU * (i as f32 / segments as f32);
-            let radial = u * ang.cos() + v * ang.sin();
+            let (sa, ca) = sin_cos(ang);
+            let radial = u * ca + v * sa;
             let n = (radial + axis * slope).normalize_or_zero();
             self.vertices
                 .push(Vertex::new(base + radial * r_bottom, n).colour(colour));
@@ -371,7 +453,8 @@ impl MeshBuilder {
             self.vertices.push(Vertex::new(base, -axis).colour(colour));
             for i in 0..segments {
                 let ang = TAU * (i as f32 / segments as f32);
-                let radial = u * ang.cos() + v * ang.sin();
+                let (sa, ca) = sin_cos(ang);
+                let radial = u * ca + v * sa;
                 self.vertices
                     .push(Vertex::new(base + radial * r_bottom, -axis).colour(colour));
             }
@@ -384,7 +467,8 @@ impl MeshBuilder {
             self.vertices.push(Vertex::new(top, axis).colour(colour));
             for i in 0..segments {
                 let ang = TAU * (i as f32 / segments as f32);
-                let radial = u * ang.cos() + v * ang.sin();
+                let (sa, ca) = sin_cos(ang);
+                let radial = u * ca + v * sa;
                 self.vertices
                     .push(Vertex::new(top + radial * r_top, axis).colour(colour));
             }
@@ -456,7 +540,7 @@ impl MeshBuilder {
                 let sin_a = axis.length();
                 if sin_a > 1e-5 {
                     let cos_a = t_prev.dot(t).clamp(-1.0, 1.0);
-                    let q = Quat::from_axis_angle(axis / sin_a, sin_a.atan2(cos_a));
+                    let q = Quat::from_axis_angle(axis / sin_a, atan2(sin_a, cos_a));
                     u = q.rotate(u);
                 }
                 u = (u - t * u.dot(t)).normalize_or_zero();
@@ -465,7 +549,8 @@ impl MeshBuilder {
             }
             for s in 0..=sides {
                 let ang = TAU * (s as f32 / sides as f32);
-                let n = (u * ang.cos() + v * ang.sin()).normalize_or_zero();
+                let (sa, ca) = sin_cos(ang);
+                let n = (u * ca + v * sa).normalize_or_zero();
                 self.vertices
                     .push(Vertex::new(center + n * radius, n).colour(colour));
             }
@@ -514,7 +599,7 @@ impl MeshBuilder {
             std::array::from_fn(|i| {
                 let a = base_colour[i] as f32;
                 let b = tip_colour[i] as f32;
-                (a + (b - a) * t).round().clamp(0.0, 255.0) as u8
+                round(a + (b - a) * t).clamp(0.0, 255.0) as u8
             })
         };
         // Delicate, fine-scale crossed leaf sprigs so foreground trees read as realistic
@@ -530,22 +615,20 @@ impl MeshBuilder {
                 radius * (0.24 + 0.50 * rand01())
             };
             let h_norm = ((elev + 0.52) / 1.46).clamp(0.0, 1.0);
+            let (sp, cp) = sin_cos(phi);
             let lobe_c = center
                 + Vec3::new(
-                    phi.cos() * dist + lean_xz[0] * (0.26 + h_norm * 0.88),
+                    cp * dist + lean_xz[0] * (0.26 + h_norm * 0.88),
                     elev * radius * 0.66,
-                    phi.sin() * dist + lean_xz[1] * (0.26 + h_norm * 0.88),
+                    sp * dist + lean_xz[1] * (0.26 + h_norm * 0.88),
                 );
             for _ in 0..tufts_per_lobe {
                 let ta = rand01() * TAU;
                 let te = rand01() * 2.0 - 1.0;
                 let tr = radius * (0.05 + 0.25 * rand01());
-                let tc = lobe_c
-                    + Vec3::new(
-                        ta.cos() * (1.0 - te * te).sqrt() * tr,
-                        te * tr * 0.68,
-                        ta.sin() * (1.0 - te * te).sqrt() * tr,
-                    );
+                let (sta, cta) = sin_cos(ta);
+                let horiz = sqrt((1.0 - te * te).max(0.0)) * tr;
+                let tc = lobe_c + Vec3::new(cta * horiz, te * tr * 0.68, sta * horiz);
                 let sz = radius * (0.042 + 0.048 * rand01());
                 let yaw = rand01() * TAU;
                 let pitch = (rand01() - 0.5) * 1.3;
@@ -579,74 +662,51 @@ impl MeshBuilder {
         self
     }
 
-    /// Appends a subdivided XZ height grid with finite-difference unit normals.
+    /// Appends a subdivided XZ height grid with finite-difference unit normals
+    /// delegated to [`Shape::try_heightfield_bounds`] (`min_span = 1e-5`) and
+    /// per-vertex `colour_fn(x, y, z)`.
     pub fn add_height_grid(
         &mut self,
         min_xz: [f32; 2],
         max_xz: [f32; 2],
         seg_x: u32,
         seg_z: u32,
-        mut height_fn: impl FnMut(f32, f32) -> f32,
+        height_fn: impl FnMut(f32, f32) -> f32,
         mut colour_fn: impl FnMut(f32, f32, f32) -> [u8; 4],
     ) -> &mut Self {
-        if !(min_xz[0].is_finite()
-            && min_xz[1].is_finite()
-            && max_xz[0].is_finite()
-            && max_xz[1].is_finite())
-            || max_xz[0] <= min_xz[0]
-            || max_xz[1] <= min_xz[1]
-            || seg_x == 0
-            || seg_z == 0
-        {
-            self.fail("height grid requires min < max and seg_x, seg_z >= 1");
-            return self;
-        }
-        let nx = seg_x as usize + 1;
-        let nz = seg_z as usize + 1;
-        let dx = (max_xz[0] - min_xz[0]) / seg_x as f32;
-        let dz = (max_xz[1] - min_xz[1]) / seg_z as f32;
-        let mut heights = vec![0.0f32; nx * nz];
-        for iz in 0..nz {
-            let z = min_xz[1] + dz * iz as f32;
-            for ix in 0..nx {
-                let x = min_xz[0] + dx * ix as f32;
-                let y = height_fn(x, z);
-                if !y.is_finite() {
-                    self.fail("height_fn returned non-finite elevation");
+        let grid =
+            match Shape::try_heightfield_bounds(min_xz, max_xz, seg_x, seg_z, 1e-5, height_fn) {
+                Ok(grid) => grid,
+                Err(err) => {
+                    self.fail(err);
                     return self;
                 }
-                heights[iz * nx + ix] = y;
+            };
+        let Ok(base) = u32::try_from(self.vertices.len()) else {
+            self.fail("height grid vertex count exceeds u32::MAX");
+            return self;
+        };
+        match self.vertices.len().checked_add(grid.vertices.len()) {
+            Some(total) if total <= u32::MAX as usize => {}
+            _ => {
+                self.fail("height grid vertex count exceeds u32::MAX");
+                return self;
             }
         }
-        let start = self.vertices.len() as u32;
-        for iz in 0..nz {
-            let z = min_xz[1] + dz * iz as f32;
-            let zm = iz.saturating_sub(1);
-            let zp = (iz + 1).min(nz - 1);
-            let span_z = ((zp - zm) as f32 * dz).max(1e-5);
-            for ix in 0..nx {
-                let x = min_xz[0] + dx * ix as f32;
-                let xm = ix.saturating_sub(1);
-                let xp = (ix + 1).min(nx - 1);
-                let span_x = ((xp - xm) as f32 * dx).max(1e-5);
-                let y = heights[iz * nx + ix];
-                let dydx = (heights[iz * nx + xp] - heights[iz * nx + xm]) / span_x;
-                let dydz = (heights[zp * nx + ix] - heights[zm * nx + ix]) / span_z;
-                let n = Vec3::new(-dydx, 1.0, -dydz).normalize_or_zero();
-                self.vertices
-                    .push(Vertex::new(Vec3::new(x, y, z), n).colour(colour_fn(x, y, z)));
-            }
+        let mut rebased = Vec::with_capacity(grid.indices.len());
+        for &idx in &grid.indices {
+            let Some(mapped) = base.checked_add(idx) else {
+                self.fail("height grid index rebasing overflowed u32");
+                return self;
+            };
+            rebased.push(mapped);
         }
-        for iz in 0..seg_z {
-            for ix in 0..seg_x {
-                let a = start + iz * nx as u32 + ix;
-                let b = a + 1;
-                let c = a + nx as u32;
-                let d = c + 1;
-                // CCW upward (+Y normal) in right-handed coordinates (+X right, +Z toward viewer).
-                self.indices.extend([a, c, b, b, c, d]);
-            }
+        self.vertices.reserve(grid.vertices.len());
+        for mut v in grid.vertices {
+            v.colour = colour_fn(v.position.x, v.position.y, v.position.z);
+            self.vertices.push(v);
         }
+        self.indices.extend(rebased);
         self
     }
 

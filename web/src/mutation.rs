@@ -6,8 +6,8 @@ use crate::{
     resource::{decode, expr, quote, slots, view},
     window_mode,
 };
+use exact_plan::bytecode::instructions;
 use exact_plan::{Opcode, TypeKind};
-use exact_runner::vm::instructions;
 type Checked<T> = Result<T, String>;
 
 const COLD_TRANSPORT_MIN_VIEW_ROWS: usize = 1200;
@@ -1045,7 +1045,7 @@ pub(crate) fn script(
             .iter()
             .map(|id| plan.str(plan.slots[*id as usize].name))
             .collect::<Vec<_>>();
-        let state_schema = exact_runner::runner::persist::state_schema(plan)?;
+        let state_schema = exact_plan_observe::state_schema(plan)?;
         let (sites, styles) = if census.edit_only {
             ("[]".into(), "{}".into())
         } else {
@@ -1084,7 +1084,7 @@ pub(crate) fn script(
             .into_iter()
             .map(|id| {
                 let mut value = String::new();
-                exact_runner::agent::row_json(id, defaults.get(id), &mut value);
+                exact_kernel::row_json::row_json(id, defaults.get(id), &mut value);
                 let value: serde_json::Value =
                     serde_json::from_str(&value).expect("the schema default prints JSON");
                 let css = css_names.get(id.name());

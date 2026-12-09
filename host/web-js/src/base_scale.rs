@@ -324,7 +324,7 @@ fn frame_value(
 fn walk(plan: &Plan, code: &[u8], arm: Option<exact_plan::ArmsId>, nested: u8) -> Option<Value> {
     let (code, owner) = plan.read_code(code);
     let arm = owner.unwrap_or(arm);
-    let program: Vec<_> = exact_runner::vm::instructions(code)
+    let program: Vec<_> = exact_plan::bytecode::instructions(code)
         .collect::<Result<_, _>>()
         .ok()?;
     let at = |pc: usize| program.iter().position(|i| i.pc == pc);

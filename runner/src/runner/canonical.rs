@@ -152,6 +152,8 @@ impl<D: DataSource> Runner<D> {
             reply,
             request_entry,
             list_feedback,
+            origin_hooks,
+            kept_entry,
         } = self;
 
         // Excluded immutable plan / static wiring / diagnostic / trace / counter / derived fields:
@@ -220,6 +222,8 @@ impl<D: DataSource> Runner<D> {
             reply,
             request_entry,
             list_feedback,
+            origin_hooks,
+            kept_entry,
         );
         #[cfg(test)]
         let _ = refusal_fault;
@@ -491,7 +495,7 @@ impl<D: DataSource> Runner<D> {
         }
 
         // 8. Durable store, viewport, host/device/media state, roles (content only, not ROLES_MADE).
-        store.canonical(&mut enc, &mut opaque, &mut boundary_violations);
+        store.project_canonical(&mut enc, &mut boundary_violations);
         enc.u64(persist_oversized.len() as u64);
         for (&idx, msg) in persist_oversized {
             enc.u64(idx as u64);

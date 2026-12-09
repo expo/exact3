@@ -19,7 +19,9 @@ exact-engine-carrier = { path = "../engine/carrier" }
 exact-kernel-style = { path = "../kernel/style" }
 exact-location = { path = "../location" }
 exact-plan = { path = "../plan" }
-exact-runner = { path = "../runner", features = ["observe"] }
+exact-plan-observe = { path = "../plan/observe" }
+exact-core-eval = { path = "../engine/core-eval" }
+exact-core-route = { path = "../engine/core-route" }
 exact-op = { path = "../cli/op" }
 exact-scene = { path = "../scene" }
 exact-session-api = { path = "api" }
@@ -42,6 +44,7 @@ tempfile = "3"
 
 [dev-dependencies]
 caltrain-data = { path = "../apps/caltrain/data" }
+exact-data-seam = { path = "../data/seam" }
 exact-kernel = { path = "../kernel" }
 exact-engine-slice = { path = "../engine/slice" }
 exact-session-host-interim = { path = "host/interim" }

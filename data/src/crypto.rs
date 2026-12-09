@@ -13,7 +13,7 @@ pub use ecdsa::{
 };
 pub use exact_data_crypto::{digest, format_uuid, AgentStream, Sha, MAX_RANDOM_BYTES};
 
-use exact_runner::{DataError, Store};
+use exact_data_seam::{DataError, Store};
 
 /// Fill `out` with secure random bytes, and mark the answer being made as
 /// having drawn them (LLP 1069.005 D2, D5): a device read, so bake compiles

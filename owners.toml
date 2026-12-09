@@ -513,6 +513,10 @@ path = "data/actor-api"
 owner = "data"
 
 [[owner]]
+path = "data/seam"
+owner = "data"
+
+[[owner]]
 path = "js/admit"
 owner = "data"
 
@@ -543,6 +547,10 @@ owner = "data"
 
 [[owner]]
 path = "engine/js-carrier"
+owner = "engine"
+
+[[owner]]
+path = "engine/origin-state"
 owner = "engine"
 
 [[owner]]

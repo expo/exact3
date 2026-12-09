@@ -31,33 +31,10 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-/// The longest string, in UTF-8 bytes, an expression may build or an
-/// action may take or keep: doubling a string every few instructions
-/// otherwise outruns memory within one evaluation.
-pub use exact_plan::strings::MAX_STRING;
-
-/// The most values a list, record or option the VM builds may hold, a shared
-/// one counted once per place it appears: that expanded tree is what
-/// equality, shape checks and conversions walk. A list doubled through a
-/// local (`[x, x]`, then again) is otherwise exponential in instructions.
-/// A `some` is not counted (LLP 1090 D2): the checker refuses an option
-/// directly inside an option, so a walk meets at most one per counted value.
-pub const MAX_VALUE_NODES: u64 = 1 << 24;
-
-/// The most string bytes such a value may hold, counted the same way: a
-/// shared string repeated in a doubled list multiplies what encoding writes.
-pub const MAX_VALUE_BYTES: u64 = MAX_STRING as u64;
-
-/// The deepest such a value may nest: [`Value::decode`]'s bound, so that
-/// whatever the VM builds can cross the data seam, and a value nested once
-/// per action cannot grow past what walking or dropping it recurses through.
-pub const MAX_VALUE_DEPTH: u32 = 64;
-
-/// The most list steps one evaluation takes (LLP 1017.003 D3): each run of a
-/// `map` or `filter` callback body is a step, nested runs each counted, and
-/// each item `join` prints is a step. A body is straight-line code with
-/// forward jumps, so this bounds how many instructions an evaluation runs.
-pub const MAX_LIST_STEPS: u32 = 1 << 16;
+/// Extent and iteration bounds shared with bytecode compilers and evaluators.
+pub use exact_plan::bytecode::{
+    MAX_LIST_STEPS, MAX_STRING, MAX_VALUE_BYTES, MAX_VALUE_DEPTH, MAX_VALUE_NODES,
+};
 
 /// Only extents at least this large are remembered: smaller ones cost less
 /// to walk again than to look up.

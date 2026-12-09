@@ -128,10 +128,16 @@ fn with_scene_metadata(stored: &str) -> String {
 /// The apps this census does not read, each with why: an app with an origin collection,
 /// which the ordinary compile refuses for want of the collection port, runs on the origin
 /// engine, not the core. Each must still refuse by that id.
-const NAMED: &[(&str, &str)] = &[(
-    "notebook",
-    "an origin collection: the ordinary compile has no collection port and the core no origin engine",
-)];
+const NAMED: &[(&str, &str)] = &[
+    (
+        "notebook",
+        "an origin collection: the ordinary compile has no collection port and the core no origin engine",
+    ),
+    (
+        "notebook-auth",
+        "an origin collection: the ordinary compile has no collection port and the core no origin engine",
+    ),
+];
 
 /// Leave out each app [`NAMED`] names, having seen its compile refuse by the port's id.
 fn named(root: &Path, dirs: &mut Vec<PathBuf>) {

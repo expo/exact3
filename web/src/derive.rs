@@ -1,7 +1,7 @@
 //! The declared dependency graph is emitted data, not discovered by executing a derive.
 use crate::{expr::Scope, plan::Plan, resource::slots};
+use exact_plan::bytecode::instructions;
 use exact_plan::{Code, Opcode};
-use exact_runner::vm::instructions;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) fn equality() -> &'static str {
@@ -139,7 +139,7 @@ pub(crate) fn read_may_refuse(plan: &Plan, id: u32) -> bool {
 
 // A direct projection carries exactly the value read. Aliases and dynamic
 // indexing retain their whole input; unioning both branches remains sound.
-fn projected(ops: &[exact_runner::vm::Instruction], mut value: String) -> String {
+fn projected(ops: &[exact_plan::bytecode::Instruction], mut value: String) -> String {
     let mut rest = ops;
     if value == "nav"
         && rest.first().is_some_and(|i| {
@@ -415,7 +415,7 @@ fn range_may_refuse(plan: &Plan, body: Code, actions: impl Iterator<Item = Code>
     // Contract bounds toFixed's digits at admission. A range count can still
     // trap unless its operand and every possible writer stay within the VM bound.
     let ops = crate::active::walk(plan, vec![body]);
-    let is_range = |op: &exact_runner::vm::Instruction| {
+    let is_range = |op: &exact_plan::bytecode::Instruction| {
         op.op == Opcode::Call && op.args[0] == exact_plan::Stdlib::Range as u64
     };
     let mut ranges = ops.iter().enumerate().filter(|(_, op)| is_range(op));
@@ -456,10 +456,10 @@ fn range_may_refuse(plan: &Plan, body: Code, actions: impl Iterator<Item = Code>
             .any(|action| !bounded_range_writes(plan, action, slot))
 }
 
-fn range_literal(op: &exact_runner::vm::Instruction) -> bool {
+fn range_literal(op: &exact_plan::bytecode::Instruction) -> bool {
     op.op == Opcode::Number
         && op.number.fract() == 0.0
-        && (0.0..=f64::from(exact_runner::vm::MAX_LIST_STEPS)).contains(&op.number)
+        && (0.0..=f64::from(exact_plan::bytecode::MAX_LIST_STEPS)).contains(&op.number)
 }
 
 fn bounded_range_writes(plan: &Plan, action: Code, slot: u64) -> bool {
@@ -467,7 +467,7 @@ fn bounded_range_writes(plan: &Plan, action: Code, slot: u64) -> bool {
         .map(Result::unwrap)
         .collect::<Vec<_>>();
     let stores =
-        |op: &exact_runner::vm::Instruction| op.op == Opcode::StoreSlot && op.args[0] == slot;
+        |op: &exact_plan::bytecode::Instruction| op.op == Opcode::StoreSlot && op.args[0] == slot;
     !ops.iter().any(stores)
         || !ops.iter().any(|op| {
             matches!(

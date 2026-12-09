@@ -180,7 +180,7 @@ fn shared_href(plan: &Plan, expression: Code, arm: Option<ArmsId>) -> bool {
         if !visited.insert((code.offset, code.len, arm)) {
             continue;
         }
-        for op in exact_runner::vm::instructions(plan.code(code)).map(Result::unwrap) {
+        for op in exact_plan::bytecode::instructions(plan.code(code)).map(Result::unwrap) {
             let id = op.args[0];
             match op.op {
                 Opcode::LoadSlot if plan.router.is_some_and(|slot| u64::from(slot.0) == id) => {

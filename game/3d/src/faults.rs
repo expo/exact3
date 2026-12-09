@@ -112,6 +112,7 @@ pub enum SolidsFault {
 }
 
 #[cfg(debug_assertions)]
+#[cfg(all(debug_assertions, not(exact_baked_shaders)))]
 pub(crate) fn apply_shader_faults(faults: u64, text: &mut String) {
     for (fault, from, to) in [
         (

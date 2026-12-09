@@ -120,7 +120,7 @@ fn reached<'a>(plan: &'a Plan, codes: Vec<Code>) -> impl Iterator<Item = &'a str
         .filter(|i| i.op == Opcode::Command)
         .map(|i| plan.str(exact_plan::StrId(i.args[0] as u32)))
 }
-pub(crate) fn show_modal(plan: &Plan, i: &exact_runner::machine::Instruction) -> bool {
+pub(crate) fn show_modal(plan: &Plan, i: &exact_plan::bytecode::Instruction) -> bool {
     i.op == Opcode::Command && plan.str(exact_plan::StrId(i.args[0] as u32)) == "showModal"
 }
 
@@ -164,7 +164,7 @@ pub(crate) fn prove_row_ids(plan: &Plan) {
 }
 
 fn body_shows_dialog(plan: &Plan, body: Code) -> bool {
-    exact_runner::vm::instructions(plan.code(body))
+    exact_plan::bytecode::instructions(plan.code(body))
         .flatten()
         .any(|i| show_modal(plan, &i))
 }

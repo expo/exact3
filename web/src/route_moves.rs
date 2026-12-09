@@ -23,7 +23,7 @@ fn merge_router_operands(values: &mut [RouterOperand], other: &[RouterOperand]) 
 #[rustfmt::skip]
 pub(super) fn stores_live(
     plan: &Plan,
-    code: &[exact_runner::vm::Instruction],
+    code: &[exact_plan::bytecode::Instruction],
     router: u64,
     allow_shrinking: bool,
 ) -> Option<()> {

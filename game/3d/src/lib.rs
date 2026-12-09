@@ -16,6 +16,14 @@
 //! Every owner of a material shares its payload; a solid that overrides a
 //! parameter ([`Override`]) has one of its own. The crate saves nothing.
 //!
+//! Single-piece procedural [`Shape`] constructors (`beveled_cuboid`, `wedge`,
+//! `gable_roof`, `arch`, `extrude_polygon`, `lathe`, `heightfield`,
+//! `try_heightfield_bounds`, `grass_tuft`, `boulder`, `canopy`, `ribbon`) live
+//! here so LTO dead-strips unused constructors with zero overhead (`P9`). For
+//! opt-in multi-part compound mesh composition with positioned, oriented,
+//! per-vertex-coloured sub-parts, use `exact-game-mesh-gen::MeshBuilder`
+//! (`LLP 1233.000` D4.1).
+//!
 //! The sun casts shadows when it says so ([`Sun::shadows`]) and the producer
 //! was given cascades ([`Solids::shadows`]): up to three depth passes, each
 //! fitted at every frame to a slice of the depth the view's camera sees at that
@@ -24,6 +32,7 @@
 
 mod animate;
 mod arch;
+pub use arch::MAX_HEIGHTFIELD_VERTICES;
 mod sockets;
 pub use sockets::{list as socket_list, AtJoint};
 mod cascade;

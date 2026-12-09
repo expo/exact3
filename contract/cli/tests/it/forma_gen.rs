@@ -351,7 +351,7 @@ fn every_kind_with_a_binding_is_generated() {
     assert!(gen("rust", &dir).0);
     let rust = std::fs::read_to_string(dir.join(".exact/forma/forma.rs")).unwrap();
     assert!(
-        rust.contains("use exact_runner::forma::{Color, Length, Number, Type, Token};"),
+        rust.contains("use exact_forma::tokens::{Color, Length, Number, Type, Token};"),
         "{rust}"
     );
     assert!(

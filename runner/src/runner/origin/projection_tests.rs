@@ -9,15 +9,21 @@ struct Stream {
     origin: Option<OriginState>,
 }
 
-impl DataSource for Stream {
-    fn origin_hooks() -> Option<OriginHooks<Self>> {
-        Some(OriginHooks::new(
+impl Stream {
+    fn origin_hooks() -> OriginHooks<Self> {
+        OriginHooks::new(
             |_| CaptureEntry::PLAIN,
             |source: &Self| source.origin.as_ref(),
             |source: &mut Self| source.origin.as_mut(),
-        ))
+        )
     }
 
+    fn selection() -> RunnerSelection<Self> {
+        RunnerSelection::from(RunnerLinks::ALL).with_origin_hooks(Some(Self::origin_hooks()))
+    }
+}
+
+impl DataSource for Stream {
     fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
         unreachable!("the fixture answers with a stream")
     }
@@ -87,10 +93,13 @@ fn an_equal_reply_preserves_status_captured_without_a_kernel_root() {
         entities: vec![],
         served: None,
     };
-    let mut runner = Runner::boot(
+    let mut runner = Runner::boot_fresh_with_delivery_linked(
+        Stream::selection(),
         plan,
         Stream::default(),
         Kernel::with_monospace(),
+        Vec::new(),
+        Default::default(),
         Default::default(),
         "/",
     )
@@ -185,7 +194,17 @@ fn origin_runner(rows: &str) -> (Runner<Stream>, u64) {
     let window = slot("window");
     let stream = Stream::default();
     let kernel = Kernel::with_monospace();
-    let mut runner = Runner::boot(plan, stream, kernel, Default::default(), "/").unwrap();
+    let mut runner = Runner::boot_fresh_with_delivery_linked(
+        Stream::selection(),
+        plan,
+        stream,
+        kernel,
+        Vec::new(),
+        Default::default(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
     let requests = runner.take_requests();
     let label = requests.into_iter().find(|r| r.target == "label").unwrap();
     let draws = Draws::Replay(Default::default());
@@ -395,10 +414,13 @@ fn a_plan_without_requests_records_no_reply_status() {
     };
     let (window, zero) = (slot("window"), slot("zero"));
     let stream = Stream::default();
-    let mut runner = Runner::boot(
+    let mut runner = Runner::boot_fresh_with_delivery_linked(
+        Stream::selection(),
         plan,
         stream,
         Kernel::with_monospace(),
+        Vec::new(),
+        Default::default(),
         Default::default(),
         "/",
     )

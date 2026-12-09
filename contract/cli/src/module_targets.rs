@@ -319,7 +319,7 @@ fn compiled_calls(plan: &Plan) -> impl Iterator<Item = CompiledCall<'_>> {
             .chain(
                 plan.actions
                     .iter()
-                    .flat_map(|action| exact_runner::vm::instructions(plan.code(action.body)))
+                    .flat_map(|action| exact_plan::bytecode::instructions(plan.code(action.body)))
                     .flatten()
                     .filter_map(|instruction| match instruction.op {
                         Opcode::Send => Some(StrId(instruction.args[1] as u32)),

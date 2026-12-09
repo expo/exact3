@@ -11,7 +11,7 @@ use exact_collection_door::CollectionKind::{self, Edit, Open, Read};
 use exact_collection_door::Collections;
 use exact_engine_api::{Engine, Verdict};
 use exact_engine_origin::{Collecting, CollectionCapability, Origin};
-use exact_runner::runner::Draws;
+use exact_origin_state::Draws;
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;

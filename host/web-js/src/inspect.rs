@@ -16,14 +16,14 @@
 
 use crate::emit::Sites;
 use crate::style;
-use exact_kernel::{StyleId, StyleProps};
+use exact_kernel::{row_json::row_json, StyleId, StyleProps};
 use exact_plan::{BindingKind, Plan, RegionKind};
-use exact_runner::{agent, bridge};
+use exact_plan_kernel_helpers::bridge;
 use serde_json::{json, Map, Value as Json};
 
 fn row_value(row: StyleId, props: &StyleProps) -> Json {
     let mut s = String::new();
-    agent::row_json(row, props.get(row), &mut s);
+    row_json(row, props.get(row), &mut s);
     serde_json::from_str(&s).unwrap_or(Json::Null)
 }
 
@@ -99,7 +99,7 @@ pub fn table(plan: &Plan, sites: &Sites) -> Result<String, String> {
             // value, as the emitter reads it.
             let literal = binding.and_then(|b| style::literal(plan, plan.code(b.expr)));
             let dynamic =
-                binding.is_some_and(|b| !exact_runner::vm::is_literal(plan, plan.code(b.expr)));
+                binding.is_some_and(|b| !exact_plan::bytecode::is_literal(plan, plan.code(b.expr)));
             // A platform text style that gives the row where no own row
             // does (an expression's row cleared falls back to it too).
             if !view.style.mask.has(row) {
@@ -110,7 +110,7 @@ pub fn table(plan: &Plan, sites: &Sites) -> Result<String, String> {
                         .map(|k| {
                             k.node(i as u32 + 1).map_or(Json::Null, |n| {
                                 let mut s = String::new();
-                                agent::row_json(row, n.computed(row), &mut s);
+                                row_json(row, n.computed(row), &mut s);
                                 serde_json::from_str(&s).unwrap_or(Json::Null)
                             })
                         })
@@ -135,7 +135,7 @@ pub fn table(plan: &Plan, sites: &Sites) -> Result<String, String> {
                     // row (a control's start stops it: the page must not
                     // inherit it).
                     let mut s = String::new();
-                    agent::row_json(row, view.computed(row), &mut s);
+                    row_json(row, view.computed(row), &mut s);
                     let v: Json = serde_json::from_str(&s).unwrap_or(Json::Null);
                     let mut up = view.parent;
                     let mut stopped = false;
@@ -200,7 +200,7 @@ pub fn table(plan: &Plan, sites: &Sites) -> Result<String, String> {
                 (Some(v @ exact_plan::str_value!()), false) => json!(v.text()),
                 (Some(v), false) => {
                     let mut s = String::new();
-                    agent::untyped_json(v, &mut s);
+                    exact_plan::value::untyped_json(v, &mut s);
                     json!(s)
                 }
                 _ => Json::Null,

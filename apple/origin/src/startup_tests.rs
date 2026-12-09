@@ -588,8 +588,8 @@ fn clock_engine(app: &contract::CompiledCollection) -> Collecting {
 
 #[test]
 fn clocked_origin_open_uses_the_first_supplied_exact_time_answer() {
+    use exact_origin_state::time::{launching_with, Launch, Place, WallTime};
     use exact_plan::Value;
-    use exact_runner::time::{launching_with, Launch, Place, WallTime};
     let app = clock_fixture(CLOCK_FIXTURE);
     let mut engine = clock_engine(&app);
     let facts = Launch {
@@ -752,8 +752,8 @@ fn wall_only_origin_open_reads_the_local_offset_and_keeps_the_seek_clock() {
 #[test]
 fn elapsed_only_origin_open_samples_the_live_clock_on_each_action() {
     use exact_engine_api::{Answered, Engine, Event, Question};
+    use exact_origin_state::time::WallTime;
     use exact_plan::Value;
-    use exact_runner::time::WallTime;
     use std::{cell::Cell, rc::Rc};
     let anchor = "  resource wall = exactTime() as shape Clock\n";
     assert_eq!(CLOCK_FIXTURE.matches(anchor).count(), 1);

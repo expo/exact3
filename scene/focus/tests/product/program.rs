@@ -1,6 +1,5 @@
-use exact_kernel::{Kernel, Op, PropId};
+use exact_kernel::{Op, PropId};
 use exact_plan::Plan;
-use exact_runner::Runner;
 use exact_scene::Acknowledgement;
 use std::io::{self, Write};
 
@@ -8,14 +7,12 @@ mod publisher;
 
 fn main() {
     let plan = Plan::decode(include_bytes!("fixture.plan")).unwrap();
-    let mut app =
-        Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
+    let mut kernel = exact_core_engine::project_static_kernel(&plan).unwrap();
     let mut publisher = publisher::Publisher::new();
     let subject = std::env::args().nth(1).expect("choose the compiled subject");
     let mut bytes = io::stdout().lock();
     for turn in 0..2 {
         if turn == 1 {
-            let kernel = app.kernel_mut();
             let (id, prop) = if subject == "hello" {
                 let node = kernel.preorder_where(&kernel.roots(), |kind, _| {
                     kind == exact_kernel::NodeType::Text
@@ -40,7 +37,7 @@ fn main() {
             }
             kernel.apply(0, 0, &ops).unwrap();
         }
-        let (scene, focus) = publisher.next(app.kernel());
+        let (scene, focus) = publisher.next(&kernel);
         let header = scene.header;
         let ack = Acknowledgement::new(header.session, header.revision, header.generation);
         serde_json::to_writer(&mut bytes, &(scene.size(), scene, focus)).unwrap();

@@ -30,7 +30,7 @@
 use exact_kernel::style::theme::Kind;
 use exact_kernel::StyleId;
 use exact_plan::{BindingKind, Plan};
-use exact_runner::bridge;
+use exact_plan_kernel_helpers::bridge;
 use exact_web::host::template::Parts;
 use std::fmt::Write as _;
 
@@ -522,10 +522,10 @@ impl Modes {
         let design = match every_token() {
             true => format!(
                 ",{},{}",
-                json(&exact_runner::design::digest(
-                    &exact_runner::design::tokens(plan)
+                json(&exact_plan_kernel_helpers::design::digest(
+                    &exact_plan_kernel_helpers::design::tokens(plan)
                 )),
-                json(&exact_runner::design::shape(plan))
+                json(&exact_plan_kernel_helpers::design::shape(plan))
             ),
             false => String::new(),
         };
@@ -642,7 +642,7 @@ fn css_of(entry: &exact_kernel::style::theme::Entry) -> String {
 /// each token the page declares, its property and its CSS per full tuple, as
 /// [`rules`] writes them. The dev loop sends the changed ones as a batch.
 pub fn design(plan: &Plan) -> serde_json::Value {
-    use exact_runner::design;
+    use exact_plan_kernel_helpers::design;
     let tokens = design::tokens(plan);
     serde_json::json!({
         "structure": structure(plan),
@@ -664,7 +664,7 @@ pub fn structure(plan: &Plan) -> String {
 /// `design-serve`): the plan's own, as patching appends to its pool, and the
 /// base names the patched values may read.
 pub fn structure_of(plan: &Plan, values: &Plan) -> String {
-    let structure = exact_runner::design::structure(plan);
+    let structure = exact_plan_kernel_helpers::design::structure(plan);
     match crate::base_scale::named(values).join(" ") {
         bases if bases.is_empty() => structure,
         bases => format!("{structure} {bases}"),
@@ -693,7 +693,7 @@ impl Declared {
 /// The design rows of `plan`'s tokens, as [`design`] gives them: every one,
 /// or those `only` names.
 pub fn rows(plan: &Plan, declared: &Declared, only: Option<&[String]>) -> Vec<serde_json::Value> {
-    use exact_runner::design;
+    use exact_plan_kernel_helpers::design;
     // The app's profiles, as `rules` reads a profile colour.
     let _profiles = exact_kernel::style::profiled::declarations(
         plan.profiles

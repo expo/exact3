@@ -1,6 +1,8 @@
 //! Shared analytical road & prairie elevation law (`P11`) used identically by
 //! Rust mesh generation, prop grounding, `exact-game-terrain`, and `exact-game-foliage`.
 
+use exact_game_core::math::{cos, exp, sin};
+
 /// Analytical country-road and undulating prairie elevation parameters.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RoadProfile {
@@ -66,7 +68,7 @@ impl RoadProfile {
 
     /// Road centreline X at world coordinate Z.
     pub fn center_x(&self, z: f32) -> f32 {
-        self.road_curve * (z * 0.015).sin()
+        self.road_curve * sin(z * 0.015)
     }
 
     /// Analytical ground elevation `y(x, z)` matching [`ROAD_PROFILE_WGSL`] within `1e-4 m`.
@@ -79,15 +81,15 @@ impl RoadProfile {
         );
         let hf = self.hill_freq;
         let hills = self.hill_amp
-            * ((x * hf + 0.4).sin() * (z * hf * 0.85 - 0.3).cos()
-                + 0.45 * ((x * 0.7 - z * 0.6) * hf * 1.9).sin())
+            * (sin(x * hf + 0.4) * cos(z * hf * 0.85 - 0.3)
+                + 0.45 * sin((x * 0.7 - z * 0.6) * hf * 1.9))
             * road_blend;
         let in_road =
             1.0 - smoothstep(self.road_half_width * 0.88, self.road_half_width + 0.45, dx);
         let crown = 0.045 * (1.0 - smoothstep(0.0, self.road_half_width, dx));
         let rut_d = (dx - self.rut_offset).abs();
         let rw = self.rut_width.max(0.05);
-        let rut = -self.rut_depth * (-(rut_d * rut_d) / (rw * rw)).exp() * in_road;
+        let rut = -self.rut_depth * exp(-(rut_d * rut_d) / (rw * rw)) * in_road;
         hills + crown + rut
     }
 
@@ -111,6 +113,11 @@ impl RoadProfile {
 }
 
 /// Pure WGSL road centreline and elevation helper matching [`RoadProfile::elevation`] (`P11`).
+#[cfg(exact_baked_shaders)]
+pub const ROAD_PROFILE_WGSL: &str = "";
+
+/// Pure WGSL road centreline and elevation helper matching [`RoadProfile::elevation`] (`P11`).
+#[cfg(not(exact_baked_shaders))]
 pub const ROAD_PROFILE_WGSL: &str = r#"
 fn exact_road_center_x(z: f32, r1: vec4f) -> f32 {
     return r1.w * sin(z * 0.015);

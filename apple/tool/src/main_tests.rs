@@ -75,3 +75,42 @@ fn a_phone_command_without_its_arguments_is_usage() {
         assert_eq!(class(args), Usage, "{args:?}");
     }
 }
+
+#[test]
+fn app_flag_refuses_missing_duplicate_and_incompatible_combinations() {
+    use exact_diag::Class::Usage;
+    for args in [
+        &["build", "simulator", "--app"][..],
+        &["build", "simulator", "--app", ""][..],
+        &["build", "simulator", "--app", "../escape"][..],
+        &[
+            "build",
+            "simulator",
+            "--app",
+            "plant-life",
+            "--app",
+            "hello",
+        ][..],
+        &["build", "simulator", "--app", "plant-life", "reference"][..],
+        &["build", "simulator", "--app", "plant-life", "tier2"][..],
+        &[
+            "build",
+            "simulator",
+            "--app",
+            "apps/plant-life/app.contract",
+            "core-seed",
+        ][..],
+        &["prebuild", "simulator", "--app", "plant-life"][..],
+    ] {
+        assert_eq!(class(args), Usage, "{args:?}");
+    }
+    assert!(matches!(
+        parse_app_target("plant-life").unwrap(),
+        AppTarget::Named(ref name) if name == "plant-life"
+    ));
+    assert!(matches!(
+        parse_app_target("apps/plant-life/app.contract").unwrap(),
+        AppTarget::Path(ref name, ref path)
+            if name == "plant-life" && path == std::path::Path::new("apps/plant-life/app.contract")
+    ));
+}

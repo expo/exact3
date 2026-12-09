@@ -396,6 +396,7 @@ impl<const ENABLED: bool> Motion for Sockets<ENABLED> {
             .find(|p| p.0 == original)
             .map_or(original, |p| p.1)
     }
+    #[cfg(not(exact_baked_shaders))]
     fn text(&self, text: &mut String) {
         self.palettes.borrow().text(text);
         drawing::text::<ENABLED>(text);

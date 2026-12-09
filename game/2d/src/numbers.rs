@@ -63,7 +63,10 @@ impl Kind2d for NumbersState {
             r.texture(3, FONT_ATLAS_SIZE, font::font_atlas_rgba());
         }
         r.shader_part(3, &[u32::from(shared)]);
+        #[cfg(not(exact_baked_shaders))]
         shader::numbers(parts, shared, has_fault(faults, Fault2d::FixedDigitStrip));
+        #[cfg(exact_baked_shaders)]
+        let _ = (parts, faults);
         false
     }
     fn sync(

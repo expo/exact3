@@ -46,7 +46,7 @@ pub fn tools(plan: &Plan, body: &mut String) -> String {
                 t.additive,
                 t.idempotent,
                 t.closed,
-                exact_runner::tools::sends(plan, i),
+                exact_plan_analysis::tools::sends(plan, i),
                 text(plan.str(t.description)),
                 thunk(t.fails),
                 thunk(t.returns),

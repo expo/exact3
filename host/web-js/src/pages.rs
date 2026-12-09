@@ -12,7 +12,7 @@ pub(super) fn build_pages(plan: &Plan) -> String {
             if !plan.str(r.pages).is_empty() {
                 let args = exact_plan::Value::from_bytes(plan.bytes(r.pages_args)).unwrap();
                 let mut json = String::new();
-                exact_runner::instance::value_json(&args, &mut json);
+                exact_data_seam::encoding::value_json(&args, &mut json);
                 return format!(
                     "{{\"name\":{},\"pattern\":{},\"source\":{},\"args\":{json}}}",
                     serde_json::to_string(plan.str(r.name)).unwrap(),

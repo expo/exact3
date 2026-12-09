@@ -6,7 +6,7 @@ mod support;
 use exact_collection_door::Write;
 use exact_collection_door::*;
 use exact_engine_api::*;
-use exact_runner::runner::{DrawRefusal, Draws, RecordedDraw};
+use exact_origin_state::{DrawRefusal, Draws, RecordedDraw};
 use std::collections::BTreeMap;
 use support::*;
 

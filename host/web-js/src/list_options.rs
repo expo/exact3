@@ -4,7 +4,7 @@ use super::{style, value_js, Em};
 use crate::code::{self, Scope};
 use exact_kernel::{PropId, StyleId};
 use exact_plan::{BindingKind, NodesId};
-use exact_runner::instance::Input;
+use exact_plan_analysis::row_deps::Input;
 use std::fmt::Write as _;
 
 impl Em<'_> {

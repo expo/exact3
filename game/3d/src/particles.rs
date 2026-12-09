@@ -248,10 +248,7 @@ impl Producer for Particles3D {
         r.back_to_front();
         r.pose_order(keep_key);
         r.shader_part(1, &[1]);
-        #[cfg(not(exact_baked_shaders))]
-        r.shader(WGSL);
-        #[cfg(exact_baked_shaders)]
-        r.shader("");
+        exact_game_render_core::shader_baked_or!(r, WGSL);
         self.dummy = Some(r.geometry(
             &[exact_game_render_core::VertexFormat::Float32],
             vec![0; 4],

@@ -1,11 +1,11 @@
 //! A presence secret's calls from Rust data code (LLP 1133.010 D5, D14):
-//! `store.has` and `store.locked` are the [`exact_runner::Store`]'s own; the
+//! `store.has` and `store.locked` are the [`exact_data_seam::Store`]'s own; the
 //! calls that wait on the host's backend are a request a source returns as
 //! `Answer::Later` from `answer` and reads in `parse`, as the module calls
 //! are. The reply carries an unlocked value to that parse alone.
 
 use crate::modules::ModuleError;
-use exact_runner::{Outcome, Request};
+use exact_data_seam::{Outcome, Request};
 use serde_json::{json, Value as Json};
 
 fn request(op: &str, name: &str, reason: &str) -> Request {

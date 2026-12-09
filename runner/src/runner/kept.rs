@@ -18,16 +18,16 @@ use exact_plan::Value;
 /// canonical bytes together. Reading, decoding and shape-checking one this
 /// size at boot takes under a millisecond on an iPhone simulator (LLP 1027
 /// D4, 2026-10-16): a library a first screen shows, never a feed.
-const KEPT_DATA_BYTES: usize = 256 * 1024;
+const KEPT_DATA_BYTES: usize = Store::KEPT_DATA_BYTES;
 /// The longest kept entry: the data, with the arguments' list header
-pub(super) const MAX_KEPT_BYTES: usize = KEPT_DATA_BYTES + 5;
+pub(super) const MAX_KEPT_BYTES: usize = Store::MAX_KEPT_BYTES;
 /// The longest the kept entries are together: what a boot reads and
 /// decodes in all, on Apple's main thread (about 2 ms for two entries on a
 /// loaded iPhone simulator), what a native host keeps on disk beside the
 /// app's own files, and, as base64, about 700 K of the characters a web
 /// page's `localStorage` shares with the app's secrets and persisted
 /// states (LLP 1027 D4).
-pub(crate) const KEPT_TOTAL_BYTES: usize = 2 * MAX_KEPT_BYTES;
+pub(crate) const KEPT_TOTAL_BYTES: usize = Store::KEPT_TOTAL_BYTES;
 
 /// Whether answers are kept, and the resources an answer too big to keep was said of, once each
 #[derive(Debug, Default)]

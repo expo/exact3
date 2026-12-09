@@ -49,7 +49,7 @@ impl CoreEngine {
             ..base
         };
         let mut engine = Self::selected(plan, id, host, links)?;
-        engine.origin = origin;
+        engine.inspect.origin = origin;
         Ok(engine)
     }
 
@@ -66,7 +66,7 @@ where
 {
     /// The session identifier this engine was constructed with.
     pub fn session(&self) -> u64 {
-        self.scene.session()
+        self.view.scene.session()
     }
 
     /// Whether the engine has an open session.
@@ -76,7 +76,10 @@ where
 
     /// The decoded plan this engine runs (authored plan when shared components were expanded).
     pub fn plan(&self) -> &Plan {
-        self.origin.as_ref().map_or(&self.plan, |o| &o.authored)
+        self.inspect
+            .origin
+            .as_ref()
+            .map_or(&self.plan, |o| &o.authored)
     }
 
     /// Names of app sources declared on this plan that need a host call carrier.
@@ -91,19 +94,20 @@ where
 
     /// Set the initial elapsed session clock reading applied when `open()` boots.
     pub fn set_boot_clock(&mut self, start_ms: f64) {
-        self.boot_clock = start_ms;
+        self.timing.boot_clock = start_ms;
     }
 
     /// Lend a live elapsed-time sampler without enabling captured-clock arrival settlement
     /// (origin hosts manage timer cutoffs explicitly via `clock_to` or `Event::Clock`).
     pub fn lend_uncaptured_clock(&mut self, clock: Box<dyn FnMut() -> f64>) -> Verdict {
-        self.clock_arm.uncaptured_live = true;
+        self.timing.arm.uncaptured_live = true;
         self.lend_clock(clock)
     }
 
     /// Current wall-clock host facts (`epoch_at_zero`, `utc_offset`), if configured.
     pub fn wall_time(&self) -> (f64, f64) {
-        self.host_facts
+        self.host
+            .facts
             .as_deref()
             .or_else(|| self.session.as_ref().and_then(Session::host_facts))
             .map_or((0., 0.), |f| (f.epoch_at_zero, f.utc_offset))
@@ -119,14 +123,15 @@ where
     /// Snapshot root-relative laid-out border-box frames for mounted nodes carrying `id="..."`,
     /// so `measure(id)` / `frame(id)` read the current scene's geometry during action dispatch.
     pub(super) fn sync_geometry_frames(&mut self) {
-        let (Some(projection), Some(session)) = (self.last.as_ref(), self.session.as_mut()) else {
+        let (Some(projection), Some(session)) = (self.view.last.as_ref(), self.session.as_mut())
+        else {
             return;
         };
         let mut origins = alloc::collections::BTreeMap::new();
         let mut frames = alloc::collections::BTreeMap::new();
         let reader = session.reader();
         for item in &projection.tables.items {
-            if let Some(slot) = self.numbers.resolve(&reader, item.node.node) {
+            if let Some(slot) = self.view.numbers.resolve(&reader, item.node.node) {
                 if let Some(row) = reader.get(slot) {
                     let parent = row
                         .layout
@@ -211,8 +216,8 @@ where
         let Some(session) = self.session.as_mut() else {
             return Verdict::Ended;
         };
-        let index = self.forgotten + self.turns.len() as u64;
-        let webpage_origin = self.webpage_origin.clone();
+        let index = self.log.forgotten + self.log.turns.len() as u64;
+        let webpage_origin = self.window.webpage_origin.clone();
         match session.write_slots(writes, journal_lines) {
             Ok(changed) => {
                 let routed = ROUTES && self.plan.router.is_some_and(|s| changed.contains(&s));
@@ -220,17 +225,15 @@ where
                     routing::reproject::<DATA, ROUTES, SELECT>(
                         &self.plan,
                         session,
-                        self.viewport,
-                        self.dual_screen,
-                        self.hinge,
+                        self.window.split_geometry(),
                         &mut self.url,
-                        &mut self.entries,
-                        &self.covered,
+                        &mut self.view.entries,
+                        &self.view.covered,
                     );
                 }
                 let (did_reset, opened) =
                     Self::collect_window_commit(session, webpage_origin.as_deref());
-                self.publication.changed(routed);
+                self.view.status.changed(routed);
                 let recorded: Vec<Write> = changed
                     .into_iter()
                     .map(|id| {
@@ -251,7 +254,7 @@ where
                     session.set_slots_direct(&facts);
                 }
                 let (reason, verdict) = refusal::Reason::delivery(None, error);
-                self.refused.push((index, reason));
+                self.log.refused.push((index, reason));
                 self.record(Cause::Deliver(ticket), verdict, Vec::new());
                 verdict
             }
@@ -327,7 +330,8 @@ where
         self.drain();
         let session = self.session.as_ref().ok_or(Verdict::Ended)?;
         let eligible = |slot: exact_core::SlotId| {
-            let (exact_scene::Kind::Field, site) = self.sites.site(session.core(), slot)? else {
+            let (exact_scene::Kind::Field, site) = self.view.sites.site(session.core(), slot)?
+            else {
                 return None;
             };
             let node = session.reader().number(slot)?;
@@ -365,10 +369,11 @@ where
         };
         let core = session.core();
         let reader = session.reader();
-        let mut stack: Vec<_> = self.sites.roots.iter().copied().rev().collect();
+        let mut stack: Vec<_> = self.view.sites.roots.iter().copied().rev().collect();
         let mut out = Vec::new();
         while let Some(slot) = stack.pop() {
             let is_scroll = self
+                .view
                 .sites
                 .site(core, slot)
                 .filter(|(_, s)| s.declaration != exact_core_plan::lists::VIEW)
@@ -399,10 +404,11 @@ where
         };
         let core = session.core();
         let reader = session.reader();
-        let mut stack: Vec<_> = self.sites.roots.iter().copied().rev().collect();
+        let mut stack: Vec<_> = self.view.sites.roots.iter().copied().rev().collect();
         let mut out = Vec::new();
         while let Some(slot) = stack.pop() {
             let is_image = self
+                .view
                 .sites
                 .site(core, slot)
                 .filter(|(_, s)| s.declaration != exact_core_plan::lists::VIEW)
@@ -439,7 +445,7 @@ where
             let generation = match &mut event {
                 Event::Observed { record, .. } if admitted_observation => Some(core::mem::replace(
                     &mut record.generation,
-                    self.scene.snapshot().header.generation,
+                    self.view.scene.snapshot().header.generation,
                 )),
                 _ => None,
             };
@@ -465,7 +471,7 @@ where
     /// The scene document generation currently bound to this engine's publisher.
     #[doc(hidden)]
     pub fn scene_generation(&self) -> u32 {
-        self.generation
+        self.view.generation
     }
 
     /// Preserve a session's scene document generation across journal replay before any
@@ -475,12 +481,12 @@ where
         if generation == 0 {
             return;
         }
-        self.generation = generation;
+        self.view.generation = generation;
         #[cfg(not(exact_native))]
-        self.scene.set_generation(generation);
+        self.view.scene.set_generation(generation);
         #[cfg(exact_native)]
-        if let Ok(scene) = Scene::new(self.scene.session(), generation) {
-            self.scene = scene;
+        if let Ok(scene) = Scene::new(self.view.scene.session(), generation) {
+            self.view.scene = scene;
         }
     }
 
@@ -489,17 +495,17 @@ where
     pub fn finish_journal_replay(&mut self) -> bool {
         #[cfg(exact_native)]
         {
-            if self.dialogs.discard_replay() {
+            if self.view.dialogs.discard_replay() {
                 if let Ok(fresh) = self
                     .receiver
                     .epoch
-                    .construction(self.scene.session())
+                    .construction(self.view.scene.session())
                     .stamp
                     .scene_generation()
                 {
-                    self.generation = fresh;
-                    if let Ok(scene) = Scene::new(self.scene.session(), fresh) {
-                        self.scene = scene;
+                    self.view.generation = fresh;
+                    if let Ok(scene) = Scene::new(self.view.scene.session(), fresh) {
+                        self.view.scene = scene;
                     }
                 }
                 return true;
@@ -514,7 +520,7 @@ where
     pub fn development_sites(&mut self, bytes: &[u8]) -> Result<(), String> {
         let encoded = self.plan().encode();
         let table = sites::DevelopmentSites::read(bytes, &encoded)?;
-        self.development_sites = Some(table);
+        self.inspect.sites = Some(table);
         #[cfg(all(feature = "development", not(exact_core_product)))]
         self.install_dev_table(bytes, &encoded)?;
         Ok(())
@@ -529,7 +535,7 @@ where
     ) -> Option<(u64, u64)> {
         let session = self.session.as_ref()?;
         let reader = session.reader();
-        let state = (self.scene.session(), reader.epoch());
+        let state = (self.view.scene.session(), reader.epoch());
         if since == Some(state) {
             return None;
         }
@@ -545,7 +551,8 @@ where
     pub fn field_edit_queued(&self, target: Target) -> bool {
         let live_matches = || {
             self.session.as_ref().is_none_or(|session| {
-                self.numbers
+                self.view
+                    .numbers
                     .resolve(&session.reader(), target.node)
                     .is_none_or(|id| id.generation == target.generation)
             })
@@ -595,36 +602,36 @@ where
 
     /// Kept turn records starting at `from` or the oldest record still kept.
     pub fn call_turns(&self, from: u64) -> impl Iterator<Item = &Turn> + '_ {
-        let offset = usize::try_from(from.saturating_sub(self.forgotten)).unwrap_or(usize::MAX);
-        self.turns.get(offset..).unwrap_or_default().iter()
+        let offset = usize::try_from(from.saturating_sub(self.log.forgotten)).unwrap_or(usize::MAX);
+        self.log.turns.get(offset..).unwrap_or_default().iter()
     }
 
     /// The newest kept turn record, if any.
     pub fn latest_turn(&self) -> Option<&Turn> {
-        self.turns.last()
+        self.log.turns.last()
     }
 
     /// Why an app-call reply to `ticket` was refused when its payload failed type checks.
     pub fn call_refusal(&self, ticket: Ticket) -> Option<&str> {
-        self.call_refusals.get(&ticket).map(String::as_str)
+        self.calls.refusals.get(&ticket).map(String::as_str)
     }
 
     /// Take the app-call ticket lookup counter (and arm the history-scan seed if requested).
     pub fn take_ticket_visits(&self, seed_scan: bool) -> usize {
-        self.keep_finished.set(seed_scan);
-        self.ticket_visits.take()
+        self.calls.keep_finished.set(seed_scan);
+        self.calls.ticket_visits.take()
     }
 
     /// Record the host window's dark appearance preference for Canvas 2D draws.
     pub fn set_platform_dark(&mut self, dark: bool) -> bool {
-        let changed = self.platform_dark != dark;
-        self.platform_dark = dark;
+        let changed = self.host.platform_dark != dark;
+        self.host.platform_dark = dark;
         changed
     }
 
     /// Current host window dark appearance preference.
     pub fn platform_dark(&self) -> bool {
-        self.platform_dark
+        self.host.platform_dark
     }
 
     /// Record an external delivery verdict (such as a Canvas 2D draw reply) in the turn log.
